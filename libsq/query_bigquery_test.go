@@ -135,6 +135,105 @@ func TestQuery_BigQuery_Names(t *testing.T) {
 			name: "order_by_renamed", ordered: true, wantCount: 16049,
 			in: ".payment | .staff_id:amount, .payment_id | order_by(.payment.amount, .payment_id)",
 		},
+		{
+			name: "group_key_unique", wantCount: 35,
+			in: ".payment | unique | group_by(.amount, .staff_id) | .staff_id:amount, count:n",
+		},
+		{
+			name: "group_key_unique_having", wantCount: 26,
+			in: ".payment | unique | group_by(.amount, .staff_id) | having(.amount > 3) | .staff_id:amount, count:n",
+		},
+		{
+			name: "group_key_range", wantCount: 19,
+			in: ".payment | order_by(.payment_id) | .[0:100] | group_by(.amount, .staff_id) | " +
+				".staff_id:amount, count:n",
+		},
+		{
+			name: "group_key_named_as_table", wantCount: 600,
+			in: ".city | unique | group_by(.city, .country_id) | .country_id:city, count:n",
+		},
+		{
+			name: "group_key_other_case", wantCount: 35,
+			in: ".payment | .staff_id:AMOUNT, count:n | group_by(.amount, .staff_id)",
+		},
+		{
+			name: "group_key_other_case_having", wantCount: 26,
+			in: ".payment | .staff_id:AMOUNT, count:n | group_by(.amount, .staff_id) | having(.amount > 3)",
+		},
+		{
+			name: "group_key_other_case_unique", wantCount: 35,
+			in: ".payment | unique | .staff_id:AMOUNT, count:n | group_by(.amount, .staff_id)",
+		},
+		{
+			name: "group_key_other_case_join", wantCount: 35,
+			in: ".payment | join(.customer, .customer_id) | .customer.store_id:AMOUNT, count:n | " +
+				"group_by(.amount, .customer.store_id)",
+		},
+		{
+			name: "group_key_join", wantCount: 35,
+			in: ".payment | join(.customer, .customer_id) | group_by(.amount, .customer.store_id) | " +
+				".customer.store_id:amount, count:n",
+		},
+		{
+			name: "group_key_unique_of_join", wantCount: 35,
+			in: ".payment | join(.customer, .customer_id) | unique | group_by(.amount, .staff_id) | " +
+				".staff_id:amount, count:n",
+		},
+		{
+			name: "group_key_sorted", wantCount: 35,
+			in: ".payment | group_by(.amount, .staff_id) | order_by(.amount) | .staff_id:amount, count:n",
+		},
+		{
+			name: "group_key_aggregate_join", wantCount: 2,
+			in: ".payment | join(.customer, .customer_id) | max(.amount):store_id, count:n | group_by(.store_id)",
+		},
+		{
+			name: "group_key_is_alias", wantCount: 599,
+			in: ".payment | group_by(.k) | .customer_id:k, count:n",
+		},
+		{
+			name: "group_key_is_alias_unique", wantCount: 599,
+			in: ".payment | unique | group_by(.k) | .customer_id:k, count:n",
+		},
+		{
+			name: "group_key_is_alias_join", wantCount: 2,
+			in: ".payment | join(.customer, .customer_id) | group_by(.k) | .customer.store_id:k, count:n",
+		},
+		{
+			name: "group_key_is_alias_other_case", wantCount: 599,
+			in: ".payment | .customer_id:K, count:n | group_by(.k)",
+		},
+		{
+			name: "group_key_same_col", wantCount: 11,
+			in: ".payment | join(.customer, .customer_id) | .amount:amount, count:n | group_by(.amount) | " +
+				"having(max(.amount) > 5)",
+		},
+		{
+			name: "group_key_same_col_before", wantCount: 11,
+			in: ".payment | join(.customer, .customer_id) | group_by(.amount) | having(max(.amount) > 5) | " +
+				".amount:amount, count:n",
+		},
+		{
+			name: "group_key_col_of_unknown_table", wantCount: 22,
+			in: ".payment | join(.customer, .customer_id) | .amount:k, .customer.store_id:amount, count:K | " +
+				"group_by(.k, .customer.store_id) | having(.k > 3) | .[0:99] | where(.K > 1)",
+		},
+		{
+			name: "having_arg_join", wantCount: 2,
+			in: ".payment | join(.staff, .staff_id) | .staff.last_name:amount, count:n | " +
+				"group_by(.staff.last_name) | having(max(.amount) > 5)",
+		},
+		{
+			name: "having_expr", wantCount: 1,
+			in: ".payment | 100-.staff_id:staff_id, (.staff_id+max(.amount)):k, count:K | " +
+				"group_by(.staff_id) | having(.k > 13.5) | .[0:5] | where(.K > 0)",
+		},
+		{
+			// DuckDB doesn't let a function's argument in a HAVING name an alias.
+			name: "having_arg_is_alias", wantCount: 1,
+			in:   ".payment | .staff_id:k, count:n | group_by(.k) | having(max(.k) > 1)",
+			duck: ".payment | .staff_id:k, count:n | group_by(.staff_id) | having(max(.staff_id) > 1)",
+		},
 	}
 
 	th := testh.New(t)

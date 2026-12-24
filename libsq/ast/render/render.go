@@ -67,8 +67,10 @@ type Context struct {
 	ColRefs map[string]string
 
 	// ArgRef, if non-nil, returns the rendered reference of a selector without
-	// a table in a function's arguments, or an empty string if it renders as
-	// any other selector does. It's set for a query's HAVING, if the renderer's
+	// a table that names a column that the query reads, or an empty string if it
+	// renders as any other selector does. Such a selector is one in a function's
+	// arguments, or in a result column's expression, which is rendered while
+	// ColRefs is nil. ArgRef is set for a query's HAVING, if the renderer's
 	// ResultColsFirst is true.
 	ArgRef func(sel *ast.ColSelectorNode) (string, error)
 
@@ -544,10 +546,13 @@ type Renderer struct {
 	// SLQ query. It must preserve the original error and keep SQL private.
 	QueryError func(rc *Context, handle, sql string, err error) error
 
-	// RowNumGroupKeyIsAlias is set on databases where GROUP BY can name a
-	// rownum() alias. If ORDER BY needs the same key, it reports whether
-	// the name binds to the alias or to a column of the FROM clause.
-	RowNumGroupKeyIsAlias func(ctx context.Context, db sqlz.Preparer, from, name string) (bool, error)
+	// InputHasCol, if non-nil, asks the database whether the input of a query
+	// has a column of the name, which it matches as the database does. The from
+	// arg is the FROM clause. It's nil by default. A database needs it if
+	// RowNumGroupKey or ResultColsFirst is true: a name in a GROUP BY can then
+	// be a result column's, and the query doesn't always show if it's the
+	// input's too.
+	InputHasCol func(ctx context.Context, db sqlz.DB, from, name string) (bool, error)
 
 	// FromAliasPrefix, if non-empty, gives every table and subquery in a FROM
 	// or JOIN an alias: the prefix, and then its name in SLQ. Qualified columns
@@ -575,10 +580,16 @@ type Renderer struct {
 	// other column, though the query groups by that very expression.
 	HavingAlias bool
 
+	// RowNumGroupKey is true on databases where GROUP BY can name a rownum()
+	// alias. If ORDER BY needs the same key, InputHasCol tells whether the name
+	// binds to the alias or to a column of the FROM clause.
+	RowNumGroupKey bool
+
 	// ResultColsFirst is true if a name that both a result column and a column
 	// that the query reads have is the result column in a HAVING, even in a
 	// function's arguments, and as a key of a GROUP BY. Where SLQ means the
-	// column that the query reads, it's then named with its table. It's false
+	// column that the query reads, it's then named with its table. If the query
+	// doesn't show whether there is such a column, InputHasCol tells. It's false
 	// by default. BigQuery needs it.
 	ResultColsFirst bool
 
@@ -744,7 +755,7 @@ const (
 // or ".last_name".
 func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 	d := rc.Dialect
-	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ArgRef != nil && inFuncArgs(node) {
+	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ArgRef != nil && (rc.ColRefs == nil || inFuncArgs(node)) {
 		if ref, err := rc.ArgRef(col); err != nil || ref != "" {
 			return ref, err
 		}

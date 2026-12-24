@@ -22,8 +22,9 @@ const (
 )
 
 // fromAliasPrefix starts the alias of every table and subquery in a query that
-// the driver renders. BigQuery limits neither the length of a table's alias nor
-// its characters more than those of a table's name.
+// the driver renders. BigQuery accepts the alias of any table's name: this was
+// tested with names of 1,024 bytes, which is the limit, both ASCII and not, and
+// with a space, a dash, non-ASCII letters and a wildcard.
 const fromAliasPrefix = "sq_tbl_"
 
 // newRenderer returns the BigQuery renderer: the default renderer, with the
@@ -42,6 +43,7 @@ func newRenderer() *render.Renderer {
 
 	// BigQuery reads max(x) in a HAVING as the result column x, if there is one.
 	r.ResultColsFirst = true
+	r.InputHasCol = inputHasCol
 
 	selectCols := r.SelectCols
 	r.SelectCols = func(rc *render.Context, cols []ast.ResultColumn) (string, error) {

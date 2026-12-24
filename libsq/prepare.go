@@ -341,17 +341,6 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 		case clauseHaving:
 			ref = r.groupRef(sel, qm.havingBeforeProj, true)
 		}
-		if ref.kind == refUnknown && p.rc.Renderer.ResultColsFirst && r.isInputGroupKey(sel) {
-			// The database would bind the key to the result column.
-			input, taken, err := r.takenInput(sel)
-			if err != nil {
-				return nil, err
-			}
-			if taken {
-				ref = colRef{kind: refInput, input: input}
-			}
-		}
-
 		rendered, ok, err := p.renderRef(r, isInner, clause, name, ref)
 		if err != nil {
 			return nil, err
@@ -400,7 +389,7 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 	enquote := p.rc.Dialect.Enquote
 	switch ref.kind {
 	case refInput:
-		if ref.rowNumAlias && p.rc.Renderer.RowNumGroupKeyIsAlias != nil {
+		if ref.rowNumAlias && p.rc.Renderer.RowNumGroupKey {
 			return enquote(name), true, nil
 		}
 		if r.sc == nil && len(r.qm.Joins) == 0 && !r.shadows(name) {
@@ -462,6 +451,12 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 			return p.inputRef(in), true, nil
 		}
 		if clause == clauseHaving && p.rc.Renderer.HavingAlias && r.havingByAlias(ref.result, isInner) {
+			return enquote(alias), true, nil
+		}
+		if selectorColName(col) != "" && p.rc.Renderer.ResultColsFirst &&
+			(clause == clauseGroupBy || clause == clauseHaving) {
+			// The table of the selector's column isn't known, and another
+			// result column could take the column's name.
 			return enquote(alias), true, nil
 		}
 		expr, err := p.colExpr(col)
@@ -658,7 +653,8 @@ func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
 // renderHaving renders qm's HAVING. Its names are resolved as those of the
 // GROUP BY are: see renderGroupBy.
 //
-// A name in a function's arguments is a column that the query reads. See
+// A name in a function's arguments, or in a result column's expression, is a
+// column that the query reads. See
 // render.Renderer.ResultColsFirst for the databases that would read it as a
 // result column.
 func (p *pipeline) renderHaving(qm *queryModel, isInner bool) (string, error) {

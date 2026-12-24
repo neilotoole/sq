@@ -29,6 +29,7 @@ const (
 	reasonNotFound     = "notFound"
 	reasonAccessDenied = "accessDenied"
 	reasonInvalid      = "invalid"
+	reasonInvalidQuery = "invalidQuery"
 	reasonBytesLimit   = "bytesBilledLimitExceeded"
 	reasonStopped      = "stopped"
 	reasonRateLimit    = "rateLimitExceeded"
@@ -289,6 +290,23 @@ func httpReason(err error) string {
 		return httpErr.Errors[0].Reason
 	}
 	return ""
+}
+
+// queryErrInfo returns the reason and message that BigQuery gives for err, the
+// error of a query, or empty strings if err isn't from BigQuery.
+func queryErrInfo(err error) (reason, msg string) {
+	var (
+		httpErr *googleapi.Error
+		jobErr  *bigquery.Error
+	)
+	switch {
+	case errors.As(err, &httpErr):
+		return httpReason(err), httpErr.Message
+	case errors.As(err, &jobErr):
+		return jobErr.Reason, jobErr.Message
+	default:
+		return "", ""
+	}
 }
 
 // isPermanent returns true if the request that returned err would fail again:

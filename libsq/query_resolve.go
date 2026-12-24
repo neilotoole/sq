@@ -544,7 +544,23 @@ func (r *resolver) orderKey(sel ast.Node, beforeProj bool) (orderKey, bool) {
 // A having filters the groups, so a name of it that isn't a result column's
 // is a group key: see havingKeyRef. Any other name that could be either is a
 // result column's, such as an aggregate's alias.
+//
+// Some databases would bind a name that's left to them to a result column. For
+// these, sq has asked the database what a key means that the query alone doesn't
+// decide: see queryModel.resolveTakenNames.
 func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) colRef {
+	ref := r.queryGroupRef(sel, beforeProj, having)
+	if col, asked := r.qm.askedCols[sel.ColName()]; asked && !having && r.isUnknownKey(sel.ColName(), beforeProj, ref) {
+		if col == nil {
+			return colRef{kind: refName}
+		}
+		return colRef{kind: refInput, input: *col}
+	}
+	return ref
+}
+
+// queryGroupRef is groupRef without the database's answers.
+func (r *resolver) queryGroupRef(sel *ast.ColSelectorNode, beforeProj, having bool) colRef {
 	name := sel.ColName()
 	col, known := r.inputColOf(sel)
 	result := r.resultNamed(name)
@@ -648,40 +664,94 @@ func (r *resolver) havingKeyRef(name string) (colRef, bool) {
 	return colRef{}, false
 }
 
-// isInputGroupKey returns true if sel, a selector without a table in the query's
-// group_by or having, names a key of a group_by that's written before the
-// projection. That's a column that the projection reads: see groupRef.
-func (r *resolver) isInputGroupKey(sel *ast.ColSelectorNode) bool {
-	return r.qm.groupBeforeProj && r.groupKeySelector(sel.ColName(), false) != nil
+// resultTakes returns true if a result column has the name, in any case, and
+// isn't the input's column of that name. A selector without a table, such as
+// ".amount" or ".amount:amount", is that column.
+func (r *resolver) resultTakes(name string) bool {
+	return slices.ContainsFunc(r.qm.Cols, func(col ast.ResultColumn) bool {
+		_, isBare := col.(*ast.ColSelectorNode)
+		isSame := isBare && strings.EqualFold(selectorColName(col), name)
+		return strings.EqualFold(naturalName(col), name) && !isSame
+	})
 }
 
-// takenInput returns the column that sel, a selector without a table, names
-// among the columns that the query reads, and true, if a result column takes
-// its name. Otherwise it returns false: the name can only be that column. It
-// returns an error if the column's table isn't known, because the query joins
-// tables. See render.Renderer.ResultColsFirst.
-func (r *resolver) takenInput(sel *ast.ColSelectorNode) (inputCol, bool, error) {
-	name := sel.ColName()
-	taken := slices.ContainsFunc(r.qm.Cols, func(col ast.ResultColumn) bool {
-		// A result column that selects the same name is the same column.
-		_, isBare := col.(*ast.ColSelectorNode)
-		return strings.EqualFold(naturalName(col), name) && (col.Alias() != "" || !isBare)
-	})
-	if !taken {
-		return inputCol{}, false, nil
+// isUnknownKey returns true if ref, the result of queryGroupRef for a key of the
+// query's group_by, leaves it to the database to decide whether the name means a
+// column that the query reads or a result column that has the name too. A name
+// that a result column has as it's written means that result column, in a
+// group_by after the projection, unless the query can't group by it.
+func (r *resolver) isUnknownKey(name string, beforeProj bool, ref colRef) bool {
+	if ref.kind != refUnknown && ref.kind != refName || !r.resultTakes(name) {
+		return false
+	}
+	result := r.resultNamed(name)
+	return beforeProj || result < 0 || readsManyRows(r.qm.Cols[result])
+}
+
+// unknownNames returns the names, without a table, in the query's group_by and
+// having that a result column has too, and that the query doesn't show to be
+// those of columns that it reads: the keys of the group_by for which
+// isUnknownKey returns true, and the names in the arguments of the having's
+// functions, which mean the input's columns if it has them. A name of the having
+// outside a function is a group key or a result column: see groupRef.
+func (r *resolver) unknownNames() []string {
+	if r.inputsKnown() {
+		return nil
 	}
 
+	var names []string
+	add := func(name string) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if r.qm.GroupBy != nil {
+		for _, key := range bareSelectors(r.qm.GroupBy) {
+			ref := r.queryGroupRef(key, r.qm.groupBeforeProj, false)
+			if r.isUnknownKey(key.ColName(), r.qm.groupBeforeProj, ref) {
+				add(key.ColName())
+			}
+		}
+	}
+	if r.qm.Having != nil {
+		for _, sel := range argSelectors(r.qm.Having) {
+			if _, known := r.inputColOf(sel); !known && r.resultTakes(sel.ColName()) {
+				add(sel.ColName())
+			}
+		}
+	}
+	return names
+}
+
+// takenInput returns the column that sel names, a selector without a table that
+// means a column that the query reads, and true, if a result column takes the
+// name. Otherwise it returns false, and the name alone is right: no result
+// column takes it, or the input has no such column. It returns an error if the
+// column's table isn't known. See render.Renderer.ResultColsFirst.
+func (r *resolver) takenInput(sel *ast.ColSelectorNode) (inputCol, bool, error) {
+	name := sel.ColName()
+	if !r.resultTakes(name) {
+		return inputCol{}, false, nil
+	}
 	if col, ok := r.inputColOf(sel); ok {
 		return col, true, nil
 	}
-	if len(r.qm.Joins) > 0 {
-		return inputCol{}, false, errz.Errorf(
-			"invalid query: column {%s} is ambiguous: a result column has that name, and the column's table isn't known",
-			sel.Text(),
-		)
+	if r.inputsKnown() && len(r.qm.Joins) == 0 {
+		return inputCol{}, false, nil
 	}
-	col, ok := r.loneInputCol(name)
-	return col, ok, nil
+	if col, asked := r.qm.askedCols[name]; asked {
+		if col == nil {
+			return inputCol{}, false, nil
+		}
+		return *col, true, nil
+	}
+	if col, ok := r.loneInputCol(name); ok {
+		return col, true, nil
+	}
+	return inputCol{}, false, errz.Errorf(
+		"invalid query: column {%s} is ambiguous: a result column has that name, and the column's table isn't known",
+		sel.Text(),
+	)
 }
 
 // havingByAlias returns true if a HAVING can name result column i by its
@@ -799,6 +869,25 @@ func tablesNaming(node ast.Node, name string) []string {
 	}
 	_ = ast.NewWalker(node).AddVisitor(reflect.TypeFor[*ast.TblColSelectorNode](), visit).Walk()
 	return tbls
+}
+
+// argSelectors returns the column selectors without a table in the arguments of
+// the functions in node.
+func argSelectors(node ast.Node) []*ast.ColSelectorNode {
+	var sels []*ast.ColSelectorNode
+	var walk func(n ast.Node, inFunc bool)
+	walk = func(n ast.Node, inFunc bool) {
+		if sel, ok := n.(*ast.ColSelectorNode); ok && inFunc {
+			sels = append(sels, sel)
+			return
+		}
+		_, isFunc := n.(*ast.FuncNode)
+		for _, child := range n.Children() {
+			walk(child, inFunc || isFunc)
+		}
+	}
+	walk(node, false)
+	return sels
 }
 
 // bareSelectors returns the column selectors without a table in node, other

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 
 	"cloud.google.com/go/bigquery"
@@ -320,6 +321,24 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 		return nil, errw(err)
 	}
 	return colTypes, errw(rows.Err())
+}
+
+// noColRe matches BigQuery's error for a query whose first result column, right
+// after "SELECT ", is a name that nothing has.
+var noColRe = regexp.MustCompile(`(?s)^Unrecognized name: .* at \[1:8\]$`)
+
+// inputHasCol implements render.Renderer.InputHasCol. BigQuery bills nothing for
+// the query.
+func inputHasCol(ctx context.Context, db sqlz.DB, from, name string) (bool, error) {
+	rows, err := db.QueryContext(ctx, "SELECT "+enquote(name)+" "+from+" WHERE FALSE")
+	if err == nil {
+		defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+		return true, errw(rows.Err())
+	}
+	if reason, msg := queryErrInfo(err); reason == reasonInvalidQuery && noColRe.MatchString(msg) {
+		return false, nil
+	}
+	return false, errw(err)
 }
 
 // DBSemver implements driver.SQLDriver. It always returns an error, without any
