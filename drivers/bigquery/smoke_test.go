@@ -2,6 +2,7 @@ package bigquery_test
 
 import (
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -10,8 +11,10 @@ import (
 	"github.com/neilotoole/sq/drivers/bigquery"
 	"github.com/neilotoole/sq/drivers/bigquery/bqfixture"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -41,9 +44,12 @@ func TestBQSakila(t *testing.T) {
 
 	md, err := grip.SourceMetadata(ctx, false)
 	require.NoError(t, err)
-	require.Equal(t, int64(16), md.TableCount)
-	require.Equal(t, int64(7), md.ViewCount)
+	// Tests in other packages may be writing to the same dataset.
+	md.Tables = slices.DeleteFunc(md.Tables, func(tbl *metadata.Table) bool {
+		return stringz.HasUniqTableNameSuffix(tbl.Name)
+	})
 	require.Equal(t, sakila.AllTblsViews(), md.TableNames())
+	require.Equal(t, int64(7), md.ViewCount)
 
 	db, err := grip.DB(ctx)
 	require.NoError(t, err)
