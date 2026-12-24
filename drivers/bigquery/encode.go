@@ -315,10 +315,18 @@ func encodeNumber(buf *bytes.Buffer, f *bigquery.FieldSchema, v any) error {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return errNotFit(f, stringz.FormatFloat(v))
 		}
-		d = decimal.NewFromFloat(v)
+		if f.Type == bigquery.IntegerFieldType && v == math.Trunc(v) && v >= math.MinInt64 && v < math.MaxInt64 {
+			// Its shortest text can be another integer.
+			d = decimal.NewFromInt(int64(v))
+		} else {
+			d = decimal.NewFromFloat(v)
+		}
 	case decimal.Decimal:
 		d = v
 	case string:
+		if f.Type == bigquery.FloatFieldType && isNonFinite(v) {
+			return writeJSONScalar(buf, v)
+		}
 		var err error
 		if d, err = parseDecimal(v); err != nil {
 			return err
@@ -349,6 +357,12 @@ func parseDecimal(s string) (decimal.Decimal, error) {
 		return d, errz.Errorf("invalid number {%s}", s)
 	}
 	return d, nil
+}
+
+// isNonFinite returns true if s is the text of a FLOAT64 that isn't a finite
+// number.
+func isNonFinite(s string) bool {
+	return s == "NaN" || s == "Infinity" || s == "-Infinity"
 }
 
 // errNotFit returns the error for a number that f's type can't hold: see
@@ -407,6 +421,12 @@ func encodeBool(buf *bytes.Buffer, v any) error {
 	switch v := v.(type) {
 	case bool:
 		return writeJSONScalar(buf, v)
+	case int64:
+		// SQLite has no bool type, and stores a flag as 0 or 1.
+		if v != 0 && v != 1 {
+			return errz.Errorf("value {%d} isn't 0 or 1", v)
+		}
+		return writeJSONScalar(buf, v == 1)
 	case string:
 		b, err := stringz.ParseBool(v)
 		if err != nil {
@@ -582,7 +602,7 @@ func checkNested(f *bigquery.FieldSchema, v any) error {
 func checkNestedText(f *bigquery.FieldSchema, s string) error {
 	switch f.Type { //nolint:exhaustive
 	case bigquery.FloatFieldType, bigquery.NumericFieldType, bigquery.BigNumericFieldType, bigquery.JSONFieldType:
-		if f.Type == bigquery.FloatFieldType && slices.Contains([]string{"NaN", "Infinity", "-Infinity"}, s) {
+		if f.Type == bigquery.FloatFieldType && isNonFinite(s) {
 			return nil
 		}
 		d, err := parseDecimal(s)

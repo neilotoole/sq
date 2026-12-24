@@ -214,6 +214,9 @@ func TestRowEncoder(t *testing.T) {
 		{f: fld(tInt), v: int64(math.MaxInt64), want: `"9223372036854775807"`},
 		{f: fld(tInt), v: int64(math.MinInt64), want: `"-9223372036854775808"`},
 		{f: fld(tInt), v: 5.0, want: `"5"`},
+		{f: fld(tInt), v: float64(1 << 60), want: `"1152921504606846976"`}, // Not its shortest text.
+		{f: fld(tInt), v: -float64(1 << 63), want: `"-9223372036854775808"`},
+		{f: fld(tInt), v: float64(1 << 63), wantErr: "doesn't fit"},
 		{f: fld(tInt), v: dec("5.00"), want: `"5"`},
 		{f: fld(tInt), v: "42", want: `"42"`},
 		{f: fld(tInt), v: 1.5, wantErr: "value {1.5} doesn't fit"},
@@ -236,6 +239,10 @@ func TestRowEncoder(t *testing.T) {
 		{f: fld(tFloat), v: "66.666666666666667", want: `66.66666666666667`},
 		{f: fld(tFloat), v: int64(1)<<53 + 1, want: `9007199254740992`},
 		{f: fld(tFloat), v: dec("0.10"), want: `0.1`},
+		{f: fld(tFloat), v: "NaN", want: `"NaN"`},
+		{f: fld(tFloat), v: "Infinity", want: `"Infinity"`},
+		{f: fld(tFloat), v: "-Infinity", want: `"-Infinity"`},
+		{f: fld(tNumeric), v: "NaN", wantErr: "invalid number {NaN}"},
 		{f: fld(tFloat), v: "1e400", wantErr: "doesn't fit FLOAT64"}, // It would be infinite.
 		{f: fld(tFloat), v: dec("-1e400"), wantErr: "doesn't fit FLOAT64"},
 
@@ -269,7 +276,9 @@ func TestRowEncoder(t *testing.T) {
 		{f: fld(tBool), v: true, want: `true`},
 		{f: fld(tBool), v: "false", want: `false`},
 		{f: fld(tBool), v: "maybe", wantErr: "maybe"},
-		{f: fld(tBool), v: int64(1), wantErr: "unsupported value type {int64}"},
+		{f: fld(tBool), v: int64(0), want: `false`}, // As SQLite stores a flag.
+		{f: fld(tBool), v: int64(1), want: `true`},
+		{f: fld(tBool), v: int64(2), wantErr: "value {2} isn't 0 or 1"},
 
 		{f: fld(tString), v: nil, want: `null`},
 		{f: fld(tString), v: "", want: `""`},
@@ -277,6 +286,7 @@ func TestRowEncoder(t *testing.T) {
 		{f: fld(tString), v: []byte("ab"), want: `"ab"`},
 		{f: fld(tString), v: []byte(nil), want: `null`},
 		{f: fld(tString), v: dec("1.50"), want: `"1.5"`},
+		{f: fld(tString), v: 1234567.5, want: `"1234567.5"`},
 		{f: fld(tString), v: midnight, want: `"2024-01-01T00:00:00+05:00"`},
 		{f: fld(tString), v: "a\xffb", wantErr: "invalid UTF-8"},
 		{f: fld(tString), v: []byte("a\xffb"), wantErr: "invalid UTF-8"},

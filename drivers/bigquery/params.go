@@ -13,6 +13,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
 // The GoogleSQL types of params that need particular handling.
@@ -130,10 +131,10 @@ func argText(typ string, arg any) string {
 	case int64:
 		return strconv.FormatInt(arg, 10)
 	case float64:
-		if typ == typeFloat64 || typ == typeString {
+		if typ == typeFloat64 {
 			return strconv.FormatFloat(arg, 'g', -1, 64)
 		}
-		return strconv.FormatFloat(arg, 'f', -1, 64)
+		return stringz.FormatFloat(arg)
 	case bool:
 		return strconv.FormatBool(arg)
 	case time.Time:
