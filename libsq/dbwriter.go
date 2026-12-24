@@ -421,10 +421,10 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 		return nil, nil, errz.Combine(w.errs...)
 	}
 	for _, hook := range hooks {
-		created, err := hook.Write(ctx, recMeta, w.destGrip, conn)
+		created, hookErr := hook.Write(ctx, recMeta, w.destGrip, conn)
 		w.mayHaveCreated = w.mayHaveCreated || created
-		if err != nil {
-			w.endFailure(ctx, err)
+		if hookErr != nil {
+			w.endFailure(ctx, hookErr)
 			return nil, nil, errz.Combine(w.errs...)
 		}
 	}
