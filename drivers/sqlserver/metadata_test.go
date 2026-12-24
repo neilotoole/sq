@@ -89,6 +89,134 @@ END`)
 	require.NotEmpty(t, tr.Definition)
 }
 
+// TestInspect_HiddenDefinitions_SQLServer checks that inspect succeeds, and
+// still reports the check constraint or trigger, when SQL Server returns NULL
+// for its definition. That happens for a trigger created WITH ENCRYPTION, and
+// for a user without permission to view definitions. See gh2286.
+func TestInspect_HiddenDefinitions_SQLServer(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, src, _, _, db := testh.NewWith(t, sakila.MS)
+	tblName := stringz.UniqTableName("gh2286_def")
+	plain, encrypted, user := tblName+"_a_plain", tblName+"_b_enc", tblName+"_user"
+
+	t.Cleanup(func() {
+		for _, stmt := range []string{"DROP TABLE IF EXISTS " + tblName, "DROP USER IF EXISTS " + user} {
+			_, err := db.ExecContext(th.Context, stmt)
+			assert.NoError(t, err)
+		}
+	})
+	for _, stmt := range []string{
+		"CREATE TABLE " + tblName + " (a INT PRIMARY KEY DEFAULT (7), b AS (a + 1), CONSTRAINT " +
+			tblName + "_ck CHECK (a > 0))",
+		"CREATE TRIGGER " + plain + " ON " + tblName + " AFTER INSERT AS SELECT 1",
+		"CREATE TRIGGER " + encrypted + " ON " + tblName + " WITH ENCRYPTION AFTER UPDATE AS SELECT 1",
+		"CREATE USER " + user + " WITHOUT LOGIN",
+		"GRANT SELECT ON " + tblName + " TO " + user,
+	} {
+		_, err := db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	requireNames := func(t *testing.T, md *metadata.Table) {
+		t.Helper()
+		require.Len(t, md.CheckConstraints, 1)
+		require.Equal(t, tblName+"_ck", md.CheckConstraints[0].Name)
+		require.Len(t, md.Triggers, 2)
+		require.Equal(t, plain, md.Triggers[0].Name)
+		require.Equal(t, []string{"INSERT"}, md.Triggers[0].Events)
+		require.Equal(t, encrypted, md.Triggers[1].Name)
+		require.Equal(t, []string{"UPDATE"}, md.Triggers[1].Events)
+		require.Empty(t, md.Triggers[1].Definition)
+	}
+
+	t.Run("table", func(t *testing.T) {
+		md, err := th.Open(src).TableMetadata(th.Context, tblName)
+		require.NoError(t, err)
+		requireNames(t, md)
+		require.NotEmpty(t, md.CheckConstraints[0].Clause)
+		require.NotEmpty(t, md.Triggers[0].Definition)
+	})
+
+	t.Run("source", func(t *testing.T) {
+		srcMeta, err := th.Open(src).SourceMetadata(th.Context, false)
+		require.NoError(t, err)
+		md := srcMeta.Table(tblName)
+		require.NotNil(t, md)
+		requireNames(t, md)
+	})
+
+	t.Run("select_only_user", func(t *testing.T) {
+		conn, err := db.Conn(th.Context)
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, conn.Close()) }()
+
+		var catalog string
+		require.NoError(t, conn.QueryRowContext(th.Context, "SELECT DB_NAME()").Scan(&catalog))
+		_, err = conn.ExecContext(th.Context, "EXECUTE AS USER = '"+user+"'")
+		require.NoError(t, err)
+		defer func() {
+			_, err := conn.ExecContext(th.Context, "REVERT")
+			assert.NoError(t, err)
+		}()
+
+		md, err := sqlserver.GetTableMetadata(th.Context, conn, catalog, "dbo", tblName, "BASE TABLE", true)
+		require.NoError(t, err)
+		requireNames(t, md)
+		require.Empty(t, md.CheckConstraints[0].Clause)
+		require.Empty(t, md.Triggers[0].Definition)
+	})
+}
+
+// TestInspect_PartitionedIndexColumns_SQLServer checks that an index on a
+// partitioned table reports only its own key columns. SQL Server adds the
+// partitioning column to such an index if it isn't already in the key. See
+// gh2286.
+func TestInspect_PartitionedIndexColumns_SQLServer(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, src, _, _, db := testh.NewWith(t, sakila.MS)
+	tblName := stringz.UniqTableName("gh2286_part")
+	pf, ps := tblName+"_pf", tblName+"_ps"
+
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			"DROP TABLE IF EXISTS " + tblName,
+			"IF EXISTS (SELECT 1 FROM sys.partition_schemes WHERE name = '" + ps + "') DROP PARTITION SCHEME " + ps,
+			"IF EXISTS (SELECT 1 FROM sys.partition_functions WHERE name = '" + pf + "') DROP PARTITION FUNCTION " + pf,
+		} {
+			_, err := db.ExecContext(th.Context, stmt)
+			assert.NoError(t, err)
+		}
+	})
+	on := " ON " + ps + " (a)"
+	for _, stmt := range []string{
+		"CREATE PARTITION FUNCTION " + pf + " (INT) AS RANGE LEFT FOR VALUES (10)",
+		"CREATE PARTITION SCHEME " + ps + " AS PARTITION " + pf + " ALL TO ([PRIMARY])",
+		"CREATE TABLE " + tblName + " (a INT NOT NULL, b INT NOT NULL, c INT, x XML, CONSTRAINT " +
+			tblName + "_pk PRIMARY KEY CLUSTERED (b, a)" + on + ")" + on,
+		"CREATE INDEX ix_c ON " + tblName + " (c) INCLUDE (b)" + on,
+		"CREATE INDEX ix_ca ON " + tblName + " (c, a)" + on,
+		"CREATE PRIMARY XML INDEX ix_x ON " + tblName + " (x)",
+	} {
+		_, err := db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	md, err := th.Open(src).TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	got := map[string][]string{}
+	for _, idx := range md.Indexes {
+		got[idx.Name] = idx.Columns
+	}
+	require.Equal(t, map[string][]string{
+		tblName + "_pk": {"b", "a"},
+		"ix_c":          {"c"},
+		"ix_ca":         {"c", "a"},
+		"ix_x":          {"x"},
+	}, got)
+}
+
 // TestInspect_ViewInsteadOfTrigger_SQLServer verifies that an INSTEAD OF
 // trigger on a view is returned by the per-table inspect path
 // (Grip.TableMetadata), matching the behavior of source-wide inspect.

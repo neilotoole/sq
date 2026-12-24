@@ -15,3 +15,7 @@ var (
 	GetPrimaryKeyColumns = getPrimaryKeyColumns
 	GetMSSQLIndexes      = getMSSQLIndexes
 )
+
+// GetTableMetadata exports getTableMetadata, so that a test can call it on a
+// connection that impersonates another user.
+var GetTableMetadata = getTableMetadata

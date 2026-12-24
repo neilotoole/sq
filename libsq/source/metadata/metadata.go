@@ -763,7 +763,8 @@ type CheckConstraint struct {
 	// Table is the owning table name.
 	Table string `json:"table" yaml:"table"`
 	// Clause is the raw, engine-specific CHECK expression text. It is
-	// not comparable across engines.
+	// not comparable across engines. Empty when the database doesn't let the
+	// user see it.
 	Clause string `json:"clause" yaml:"clause"`
 	// TODO(inspect-gaps): capture participating Columns []string where the
 	// engine exposes them cheaply (pg via pg_attribute, sqlserver, oracle).

@@ -734,11 +734,11 @@ jq: `.check_constraints[]` · object
 
 Each entry in [`check_constraints`](#table-check_constraints) is one `CHECK` constraint.
 
-| Field    | Type   | Description                                                                                      |
-| -------- | ------ | ------------------------------------------------------------------------------------------------ |
-| `name`   | string | The constraint name.                                                                             |
-| `table`  | string | The table the constraint is on. Always present.                                                  |
-| `clause` | string | The constraint's expression, as the database reports it. It's database-specific. Always present. |
+| Field    | Type   | Description                                                                                                                                             |
+| -------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`   | string | The constraint name.                                                                                                                                    |
+| `table`  | string | The table the constraint is on. Always present.                                                                                                         |
+| `clause` | string | The constraint's expression, as the database reports it. It's database-specific. Always present, but empty if the database doesn't let the user see it. |
 
 ```shell
 $ sq inspect @sakila_ms.film --yaml

@@ -202,7 +202,7 @@
       ],
       "properties": {
         "clause": {
-          "description": "clause is the raw, engine-specific CHECK expression text. It is not comparable across engines.",
+          "description": "clause is the raw, engine-specific CHECK expression text. It is not comparable across engines. Empty when the database doesn't let the user see it.",
           "type": "string"
         },
         "name": {

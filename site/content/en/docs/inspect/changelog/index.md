@@ -167,6 +167,26 @@ sq inspect @fk --json |
 If a script matches `ref_table` against the spelling in the `CREATE TABLE` statement, match the
 parent table's own name instead.
 
+### Hidden definitions and partitioned indexes on SQL Server
+
+`sq inspect` no longer fails if SQL Server hides the definition of a check constraint or trigger.
+That happens if the login isn't allowed to view definitions, or if the trigger was created
+`WITH ENCRYPTION`. `sq` still lists the constraint or trigger, but the check constraint's `clause` is
+an empty string, and the trigger has no `definition`. If a script uses either field, handle those
+cases.
+
+An index on a partitioned table now lists only its own key columns. SQL Server adds the partitioning
+column to the index if it isn't already in the key, and `sq` used to list that column first. In this
+example, `orders` is partitioned by `region`, and has an index on `total`:
+
+```shell
+$ sq inspect @ms.orders --json | jq -c '.indexes[] | [.name, .columns]'
+# v0.58.2
+["ix_total",["region","total"]]
+# Unreleased
+["ix_total",["total"]]
+```
+
 ## v0.58.1 {#v0-58-1}
 
 Upgrading from `v0.57.0`
