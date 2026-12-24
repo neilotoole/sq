@@ -214,20 +214,34 @@ func authErrText(err *auth.Error) string {
 	return loginErrText(code, err.Body)
 }
 
+// statusRe matches a status of Google's APIs, such as PERMISSION_DENIED.
+var statusRe = regexp.MustCompile(`^[A-Z_]+$`)
+
 // loginErrText returns the text for a login server's response. The response
 // isn't shown in full, since it could repeat a part of the request. The code is
 // 0 if there was no response.
+//
+// The response's error is a word, or, from Google's APIs, an object whose
+// status is one.
 func loginErrText(code int, respBody []byte) string {
 	parts := []string{"login failed"}
 	if code != 0 {
 		parts = append(parts, fmt.Sprintf("HTTP %d", code))
 	}
 	var body struct {
-		Error       string `json:"error"`
-		Description string `json:"error_description"`
+		Description string          `json:"error_description"`
+		Error       json.RawMessage `json:"error"`
 	}
 	if json.Unmarshal(respBody, &body) == nil {
-		parts = append(parts, body.Error, body.Description)
+		var word string
+		var apiErr struct {
+			Status string `json:"status"`
+		}
+		if json.Unmarshal(body.Error, &word) != nil && json.Unmarshal(body.Error, &apiErr) == nil &&
+			statusRe.MatchString(apiErr.Status) {
+			word = apiErr.Status
+		}
+		parts = append(parts, word, body.Description)
 	}
 	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), ": ")
 }

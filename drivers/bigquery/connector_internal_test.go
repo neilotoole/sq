@@ -469,6 +469,15 @@ func TestErrw(t *testing.T) {
 				"bigquery: login failed: HTTP 403: denied: No.",
 			},
 			{`impersonate: status code 403: {"error": {"message": "s3cret"}}`, "bigquery: login failed: HTTP 403"},
+			{
+				`credentials: status code 403: {"error": {"code": 403, "message": "s3cret", "status": "PERMISSION_DENIED"}}`,
+				"bigquery: login failed: HTTP 403: PERMISSION_DENIED",
+			},
+			{
+				`credentials: status code 403: {"error": {"code": 403, "message": "x", "status": "NOT OK s3cret"}}`,
+				"bigquery: login failed: HTTP 403",
+			},
+			{`credentials: status code 403: {"error": {"status": ["s3cret"]}}`, "bigquery: login failed: HTTP 403"},
 		} {
 			got := errw(&url.Error{Op: "Get", URL: "https://example.com", Err: errors.New(tc.text)})
 			require.EqualError(t, got, tc.want)
@@ -806,6 +815,14 @@ func TestRunJob_FailedJobClass(t *testing.T) {
 	}}
 	nullParamNoStats := query("")
 	nullParamNoStats.Configuration, nullParamNoStats.Statistics = nullParam.Configuration, nil
+	nullParamNoDetails := query("")
+	nullParamNoDetails.Configuration, nullParamNoDetails.Statistics.Query = nullParam.Configuration, nil
+	noDetailsChildren := query("")
+	noDetailsChildren.Statistics = &bq.JobStatistics{NumChildJobs: 1}
+	noTypeChildren := query("")
+	noTypeChildren.Statistics.NumChildJobs = 1
+	noDetailsNoConfig := query("")
+	noDetailsNoConfig.Statistics.Query, noDetailsNoConfig.Configuration = nil, nil
 
 	testCases := []struct {
 		name string
@@ -824,17 +841,24 @@ func TestRunJob_FailedJobClass(t *testing.T) {
 		{"load", &bq.Job{Configuration: &bq.JobConfiguration{Load: &bq.JobConfigurationLoad{}}}, driver.ExecErrRejected},
 		{"copy", &bq.Job{Configuration: &bq.JobConfiguration{Copy: &bq.JobConfigurationTableCopy{}}}, driver.ExecErrRejected},
 
+		// BigQuery refused the query before it ran, so it has no type.
+		{"no_type", query(""), driver.ExecErrRejected},
+		{"no_details", noDetails, driver.ExecErrRejected},
+		{"null_param_no_details", nullParamNoDetails, driver.ExecErrRejected},
+
 		// The statements before the one that failed took effect.
 		{"script", query("SCRIPT"), driver.ExecErrUnconfirmed},
 		{"call", query("CALL"), driver.ExecErrUnconfirmed},
 		{"child_jobs", withChildren, driver.ExecErrUnconfirmed},
+		{"no_type_child_jobs", noTypeChildren, driver.ExecErrUnconfirmed},
+		{"no_details_child_jobs", noDetailsChildren, driver.ExecErrUnconfirmed},
 		// It drops the tables in the dataset too, and may drop only some.
 		{"drop_schema", query("DROP_SCHEMA"), driver.ExecErrUnconfirmed},
 		// These could be anything.
 		{"unknown_type", query("CREATE_SOMETHING_NEW"), driver.ExecErrUnconfirmed},
-		{"no_type", query(""), driver.ExecErrUnconfirmed},
-		{"no_details", noDetails, driver.ExecErrUnconfirmed},
+		{"select", query("SELECT"), driver.ExecErrUnconfirmed},
 		{"no_stats", noStats, driver.ExecErrUnconfirmed},
+		{"no_details_no_config", noDetailsNoConfig, driver.ExecErrUnconfirmed},
 		{"null_param_no_stats", nullParamNoStats, driver.ExecErrUnconfirmed},
 		{"no_config", noConfig, driver.ExecErrUnconfirmed},
 	}

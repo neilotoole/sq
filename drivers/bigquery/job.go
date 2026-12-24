@@ -21,8 +21,8 @@ import (
 
 // atomicStatements are the types of the single statements that, if they fail,
 // change nothing. SCRIPT and CALL aren't here, since they run other statements,
-// nor are DROP_SCHEMA and UNDROP_SCHEMA, which can affect many tables. For any
-// type that's not here, a failure may leave changes behind.
+// nor are DROP_SCHEMA and UNDROP_SCHEMA, which can affect many tables. If a
+// statement's type is known but isn't here, a failure may leave changes behind.
 var atomicStatements = []string{
 	"INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE_TABLE",
 
@@ -49,9 +49,9 @@ func newJobID() string { return "sq_" + uuid.NewString() }
 //
 // Any error is an outcomeError, whose class says whether the job wrote
 // anything. The class is ExecErrRejected, meaning that nothing was written,
-// only if the job itself finished with an error, and was a load, a copy or a
-// single atomic statement, or if the only attempt to submit it was refused and
-// the job doesn't exist. It's ExecErrLocal if nothing was submitted. If start
+// only if the job itself finished with an error, and was a load, a copy, a
+// single atomic statement or a query that never ran, or if the only attempt to
+// submit it was refused and the job doesn't exist. It's ExecErrLocal if nothing was submitted. If start
 // knows better, it can return an outcomeError of its own. The returned status
 // is nil if the job's final state isn't known.
 //
@@ -259,7 +259,7 @@ func finalStatus(ctx context.Context, job *bigquery.Job, st *bigquery.JobStatus)
 	}
 
 	class := driver.ExecErrUnconfirmed
-	if isAtomic(job, st) {
+	if wroteNothing(job, st) {
 		class = driver.ExecErrRejected
 	}
 
@@ -270,19 +270,27 @@ func finalStatus(ctx context.Context, job *bigquery.Job, st *bigquery.JobStatus)
 	return st, newOutcomeError(class, err)
 }
 
-// isAtomic returns true if job, whose final status is st, is known to have
-// changed nothing if it failed.
-func isAtomic(job *bigquery.Job, st *bigquery.JobStatus) bool {
-	// The error isn't needed. It means that the client can't parse the
-	// parameters of a query.
-	cfg, _ := job.Config()
+// wroteNothing returns true if job, which failed with the final status st, is
+// known to have changed nothing.
+func wroteNothing(job *bigquery.Job, st *bigquery.JobStatus) bool {
+	cfg, err := job.Config()
 	switch cfg.(type) {
 	case *bigquery.LoadConfig, *bigquery.CopyConfig:
 		return true
-	default:
-		stats := queryStats(st)
-		return stats != nil && st.Statistics.NumChildJobs == 0 && slices.Contains(atomicStatements, stats.StatementType)
 	}
+	if st.Statistics == nil || st.Statistics.NumChildJobs != 0 {
+		return false
+	}
+
+	if stats := queryStats(st); stats != nil && stats.StatementType != "" {
+		return slices.Contains(atomicStatements, stats.StatementType)
+	}
+	// BigQuery gives a type to any query that it starts to run. If there's none,
+	// it refused the query first, such as for a syntax error or a missing table.
+	// An error from Config means that the client can't parse the parameters, so
+	// that's a query too.
+	_, isQuery := cfg.(*bigquery.QueryConfig)
+	return isQuery || err != nil
 }
 
 // jobError returns the most useful error of a failed job: the first one that

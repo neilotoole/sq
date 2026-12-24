@@ -695,6 +695,33 @@ func TestExec_RetryableJobError(t *testing.T) {
 	}
 }
 
+func TestExec_NeverRan(t *testing.T) {
+	// These are BigQuery's answers to an INSERT that it can't run. The job is
+	// already done when it's submitted, and has no query statistics.
+	for _, e := range []*bq.ErrorProto{
+		{Reason: "invalidQuery", Location: "query", Message: "Syntax error: Unexpected end of statement at [1:23]"},
+		{Reason: "notFound", Message: "Not found: Dataset proj:nope was not found in location US"},
+		{Reason: "accessDenied", Message: "Access Denied: Table proj:ds.a: User does not have permission"},
+	} {
+		t.Run(e.Reason, func(t *testing.T) {
+			failed := func(id string) fakeResp {
+				job := queryJob(id, "DONE", 0, e)
+				job.Statistics = &bq.JobStatistics{CreationTime: 1, StartTime: 2, EndTime: 2}
+				return respOK(job)
+			}
+			f := newFakeBQ(t)
+			f.handle(routeInsert, func(r *fakeReq) fakeResp { return failed(insertedID(t, r)) })
+			f.handle(routeGet, func(r *fakeReq) fakeResp { return failed(r.ID) })
+			db, _ := openFake(t, f, testConfig())
+			ctx, log := logContext(t)
+			_, err := db.ExecContext(ctx, "INSERT INTO a VALUES (")
+			require.ErrorContains(t, err, e.Message)
+			require.Equal(t, driver.ExecErrRejected, classifyExecErr(err, true))
+			require.NotContains(t, log.String(), "level=WARN")
+		})
+	}
+}
+
 func TestJobLocation(t *testing.T) {
 	// BigQuery finds a job outside the US and EU only by its location.
 	const location = "asia-south1"
