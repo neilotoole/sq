@@ -296,3 +296,107 @@ func TestDocumentSourceOptions_NotAppliedToCacheDB(t *testing.T) {
 		require.NoError(t, th.Grips().Reset(), name)
 	}
 }
+
+// TestInsert_SelfInsert_ConnMaxOpen verifies that --insert into the source that
+// the query reads fails, instead of waiting forever, if the source's
+// conn.max-open is 1: the query and the insert each need a connection. The
+// query must not run, because it could change data. See #2254.
+func TestInsert_SelfInsert_ConnMaxOpen(t *testing.T) {
+	t.Parallel()
+
+	const wantErr = "needs two connections, but its conn.max-open is 1"
+
+	for _, handle := range []string{sakila.SL3, sakila.Duck} {
+		for _, tc := range []struct {
+			name    string
+			maxOpen int
+			// srcOpt sets the option on the source instead of in base config.
+			srcOpt  bool
+			args    func(handle, destTbl string) []string
+			wantErr string
+		}{
+			{name: "sql_base", maxOpen: 1, args: selfInsertSQL, wantErr: wantErr},
+			{name: "sql_src", maxOpen: 1, srcOpt: true, args: selfInsertSQL, wantErr: wantErr},
+			{name: "slq_base", maxOpen: 1, args: selfInsertSLQ, wantErr: wantErr},
+			{name: "slq_src", maxOpen: 1, srcOpt: true, args: selfInsertSLQ, wantErr: wantErr},
+			{name: "sql_max_open_2", maxOpen: 2, args: selfInsertSQL},
+			{name: "slq_max_open_2", maxOpen: 2, args: selfInsertSLQ},
+			{
+				name: "query_not_run", maxOpen: 1, wantErr: wantErr,
+				args: func(handle, destTbl string) []string {
+					return []string{
+						"sql", "--src=" + handle, "--insert=" + handle + "." + destTbl,
+						"DELETE FROM film_text RETURNING film_id",
+					}
+				},
+			},
+		} {
+			t.Run(handle+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				th := testh.New(t)
+				ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+				t.Cleanup(cancel)
+
+				src := th.Source(handle)
+				opts := options.Options{driver.OptConnMaxOpen.Key(): tc.maxOpen}
+				baseOpts := opts
+				if tc.srcOpt {
+					src.Options = options.Merge(src.Options, opts)
+					baseOpts = options.Options{}
+				}
+				tr := newBaseOptsRun(t, baseOpts, *src)
+				tr.Context = ctx
+
+				count := func(tbl string) string {
+					require.NoError(t, tr.Reset().Exec("sql", "--src="+src.Handle, "--csv", "--no-header",
+						"SELECT count(*) FROM "+tbl))
+					return strings.TrimSpace(tr.Out.String())
+				}
+				wantFilmText := count("film_text")
+
+				destTbl := stringz.UniqSuffix("copy")
+				err := tr.Reset().Exec(tc.args(src.Handle, destTbl)...)
+				if tc.wantErr != "" {
+					require.ErrorContains(t, err, tc.wantErr)
+					require.Equal(t, wantFilmText, count("film_text"))
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, "5", count(destTbl))
+			})
+		}
+	}
+}
+
+func selfInsertSQL(handle, destTbl string) []string {
+	return []string{
+		"sql", "--src=" + handle, "--insert=" + handle + "." + destTbl,
+		"SELECT * FROM actor LIMIT 5",
+	}
+}
+
+func selfInsertSLQ(handle, destTbl string) []string {
+	return []string{handle + ".actor | .[0:5]", "--insert=" + handle + "." + destTbl}
+}
+
+// TestInsert_JoinIncludingDest_ConnMaxOpen verifies that --insert of a
+// cross-source join that includes the destination still works if conn.max-open
+// is 1: the join runs against the join DB, not the destination.
+func TestInsert_JoinIncludingDest_ConnMaxOpen(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+	t.Cleanup(cancel)
+
+	origin, dest := th.Source(sakila.CSVActor), th.Source(sakila.SL3)
+	destTbl := stringz.UniqSuffix("copy")
+	tr := newBaseOptsRun(t, options.Options{driver.OptConnMaxOpen.Key(): 1}, *origin, *dest)
+	tr.Context = ctx
+	require.NoError(t, tr.Exec(dest.Handle+".actor | join("+origin.Handle+".data, .actor_id) | .actor.first_name | .[0:5]",
+		"--insert="+dest.Handle+"."+destTbl))
+	require.NoError(t, tr.Reset().Exec("sql", "--src="+dest.Handle, "--csv", "--no-header",
+		"SELECT count(*) FROM "+destTbl))
+	require.Equal(t, "5", strings.TrimSpace(tr.Out.String()))
+}
