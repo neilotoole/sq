@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"cloud.google.com/go/bigquery"
+	gax "github.com/googleapis/gax-go/v2"
 	bq "google.golang.org/api/bigquery/v2"
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
@@ -77,6 +78,21 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	case <-time.After(d):
 		return true
 	}
+}
+
+// retryRead calls fn, a request that only reads, and that doesn't go through
+// Google's client, which has its own retries. If fn fails in a way that may
+// pass, retryRead tries again for w.retry.
+func (w waits) retryRead(ctx context.Context, fn func(ctx context.Context) error) error {
+	start := time.Now()
+	backoff := gax.Backoff{Initial: w.pause, Max: w.maxPause, Multiplier: 2}
+	return errz.Err(gax.Invoke(ctx, func(ctx context.Context, _ gax.CallSettings) error {
+		return fn(ctx)
+	}, gax.WithRetry(func() gax.Retryer {
+		return gax.OnErrorFunc(backoff, func(err error) bool {
+			return isRetryable(err) && time.Since(start) < w.retry
+		})
+	})))
 }
 
 // connector implements driver.Connector over Google's client. The API is

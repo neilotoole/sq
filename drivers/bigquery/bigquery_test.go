@@ -573,8 +573,8 @@ func TestTableColumnTypes(t *testing.T) {
 	}, got)
 }
 
-// TestUnavailable checks that the methods that aren't implemented say so, and
-// make no request.
+// TestUnavailable checks that the write methods, which aren't implemented, say
+// so, and make no request.
 func TestUnavailable(t *testing.T) {
 	f := newFakeBQ(t)
 	d := newTestDriver(f)
@@ -617,5 +617,18 @@ func TestUnavailable(t *testing.T) {
 			require.Equal(t, Type, got.Driver)
 		})
 	}
+	require.Empty(t, f.requests())
+}
+
+// TestDBProperties checks that the error says that it's BigQuery that has no
+// properties, rather than the driver.
+func TestDBProperties(t *testing.T) {
+	f := newFakeBQ(t)
+	db, _ := openFake(t, f, testConfig())
+	got, err := newTestDriver(f).DBProperties(t.Context(), db)
+	require.Nil(t, got)
+	unavailable, ok := errz.As[*driver.FeatureUnavailableError](err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, driver.ReasonDBMS, unavailable.Reason)
 	require.Empty(t, f.requests())
 }

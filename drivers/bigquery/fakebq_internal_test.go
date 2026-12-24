@@ -35,6 +35,8 @@ const (
 	routeTableData  = "tabledata.list"
 	routeDatasetGet = "datasets.get"
 	routeDatasets   = "datasets.list"
+	routeTableGet   = "tables.get"
+	routeTables     = "tables.list"
 )
 
 // fakeBQ is an HTTP server that stands in for the BigQuery REST API. Each

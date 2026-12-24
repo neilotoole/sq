@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"cloud.google.com/go/bigquery"
 	"google.golang.org/api/option"
 
 	"github.com/neilotoole/sq/libsq/ast"
@@ -394,34 +395,103 @@ func unavailable(feature string, reason driver.FeatureUnavailableReason) error {
 	}, errz.Skip(1))
 }
 
-// ListCatalogs implements driver.SQLDriver.
-func (d *driveri) ListCatalogs(context.Context, sqlz.DB) ([]string, error) {
-	return nil, unavailable("listing catalogs", driver.ReasonDriver)
+// ListCatalogs implements driver.SQLDriver. It returns only the current project.
+// The API's list of projects has only those that the user belongs to, and so
+// leaves out others that the user can read, such as public ones.
+func (d *driveri) ListCatalogs(ctx context.Context, db sqlz.DB) ([]string, error) {
+	project, err := d.CurrentCatalog(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return []string{project}, nil
 }
 
-// ListSchemas implements driver.SQLDriver.
-func (d *driveri) ListSchemas(context.Context, sqlz.DB) ([]string, error) {
-	return nil, unavailable("listing schemas", driver.ReasonDriver)
+// ListSchemas implements driver.SQLDriver. It lists the datasets of the current
+// project, sorted.
+func (d *driveri) ListSchemas(ctx context.Context, db sqlz.DB) (names []string, err error) {
+	err = withConnector(ctx, db, func(c *connector) error {
+		names, err = listDatasets(ctx, c)
+		return err
+	})
+	return names, err
 }
 
-// ListSchemaMetadata implements driver.SQLDriver.
-func (d *driveri) ListSchemaMetadata(context.Context, sqlz.DB) ([]*metadata.Schema, error) {
-	return nil, unavailable("listing schemas", driver.ReasonDriver)
+// ListSchemaMetadata implements driver.SQLDriver. It lists the same datasets as
+// ListSchemas. Their owners aren't reported.
+func (d *driveri) ListSchemaMetadata(ctx context.Context, db sqlz.DB) ([]*metadata.Schema, error) {
+	project, err := d.CurrentCatalog(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	names, err := d.ListSchemas(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	schemas := make([]*metadata.Schema, len(names))
+	for i, name := range names {
+		schemas[i] = &metadata.Schema{Name: name, Catalog: project}
+	}
+	return schemas, nil
 }
 
-// ListTableNames implements driver.SQLDriver.
-func (d *driveri) ListTableNames(context.Context, sqlz.DB, string, bool, bool) ([]string, error) {
-	return nil, unavailable("listing tables", driver.ReasonDriver)
+// ListTableNames implements driver.SQLDriver. The names are sorted. Views
+// include materialized views, and tables include external tables and snapshots.
+func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, tables, views bool,
+) ([]string, error) {
+	names := []string{}
+	if !tables && !views {
+		return names, nil
+	}
+	err := withConnector(ctx, db, func(c *connector) error {
+		if schma == "" {
+			if err := requireDataset(c); err != nil {
+				return err
+			}
+			schma = c.cfg.Dataset
+		}
+		tbls, err := listTables(ctx, c, schma)
+		if err != nil {
+			return err
+		}
+		for _, tbl := range tbls {
+			isTable := canonicalTableType(tbl.typ) == sqlz.TableTypeTable
+			if isTable && tables || !isTable && views {
+				names = append(names, tbl.name)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return names, nil
 }
 
-// TableExists implements driver.SQLDriver.
-func (d *driveri) TableExists(context.Context, sqlz.DB, string) (bool, error) {
-	return false, unavailable("checking for a table", driver.ReasonDriver)
+// TableExists implements driver.SQLDriver. It returns true for a view too. The
+// case of tbl matters.
+func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
+	if tbl == "" {
+		return false, nil
+	}
+	exists := false
+	err := withConnector(ctx, db, func(c *connector) error {
+		if err := requireDataset(c); err != nil {
+			return err
+		}
+		_, err := c.dataset().Table(tbl).Metadata(ctx, bigquery.WithMetadataView(bigquery.BasicMetadataView))
+		if httpCode(err) == http.StatusNotFound {
+			return nil
+		}
+		exists = err == nil
+		return errw(err)
+	})
+	return exists, err
 }
 
-// DBProperties implements driver.SQLDriver.
+// DBProperties implements driver.SQLDriver. It always returns an error, because
+// BigQuery has no server to have properties.
 func (d *driveri) DBProperties(context.Context, sqlz.DB) (map[string]any, error) {
-	return nil, unavailable("properties", driver.ReasonDriver)
+	return nil, unavailable("server properties", driver.ReasonDBMS)
 }
 
 // PrepareInsertStmt implements driver.SQLDriver.

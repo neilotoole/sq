@@ -11,7 +11,6 @@ import (
 
 	"cloud.google.com/go/bigquery"
 	"cloud.google.com/go/civil"
-	gax "github.com/googleapis/gax-go/v2"
 	bq "google.golang.org/api/bigquery/v2"
 	"google.golang.org/api/iterator"
 
@@ -112,20 +111,14 @@ func (r *rawReader) fetch() (*bq.TableSchema, error) {
 	}
 
 	var resp *bq.GetQueryResultsResponse
-	start := time.Now()
-	backoff := gax.Backoff{Initial: r.waits.pause, Max: r.waits.maxPause, Multiplier: 2}
-	err := gax.Invoke(r.ctx, func(ctx context.Context, _ gax.CallSettings) (err error) {
+	// The query has been billed by now, so a passing failure shouldn't lose its
+	// result.
+	err := r.waits.retryRead(r.ctx, func(ctx context.Context) (err error) {
 		resp, err = call.Context(ctx).Do()
 		return err
-	}, gax.WithRetry(func() gax.Retryer {
-		// The query has been billed by now, so a passing failure shouldn't lose
-		// its result.
-		return gax.OnErrorFunc(backoff, func(err error) bool {
-			return isRetryable(err) && time.Since(start) < r.waits.retry
-		})
-	}))
+	})
 	if err != nil {
-		return nil, errz.Err(err)
+		return nil, err
 	}
 	if !resp.JobComplete || resp.Schema == nil {
 		return nil, errz.New("bigquery: the query's result isn't available")

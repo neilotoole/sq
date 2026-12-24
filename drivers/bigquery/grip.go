@@ -42,13 +42,21 @@ func (g *grip) Source() *source.Source {
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(context.Context, bool) (*metadata.Source, error) {
-	return nil, unavailable("source metadata", driver.ReasonDriver)
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (md *metadata.Source, err error) {
+	err = withConnector(ctx, g.db, func(c *connector) error {
+		md, err = sourceMetadata(ctx, c, g.src, noSchema)
+		return err
+	})
+	return md, err
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(context.Context, string) (*metadata.Table, error) {
-	return nil, unavailable("table metadata", driver.ReasonDriver)
+func (g *grip) TableMetadata(ctx context.Context, tblName string) (md *metadata.Table, err error) {
+	err = withConnector(ctx, g.db, func(c *connector) error {
+		md, err = tableMetadata(ctx, c, tblName)
+		return err
+	})
+	return md, err
 }
 
 // DBSemver implements driver.Grip. It always returns an error: see
