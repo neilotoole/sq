@@ -3,6 +3,7 @@ package sqlserver
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -164,6 +165,22 @@ func loadWithRetry[T any](ctx context.Context, load func() (T, error)) (T, error
 	return result, err
 }
 
+// canonicalSchemaName returns the name of the schema that SQL Server matches to
+// schma, as the catalog spells it. The two can differ in case, if the
+// database's collation ignores case. If there's no such schema, it returns
+// schma.
+func canonicalSchemaName(ctx context.Context, db sqlz.DB, schma string) (string, error) {
+	const q = `SELECT name FROM sys.schemas WHERE name = @p1`
+	return loadWithRetry(ctx, func() (string, error) {
+		var name string
+		err := db.QueryRowContext(ctx, q, schma).Scan(&name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return schma, nil
+		}
+		return name, errw(err)
+	})
+}
+
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 	ctx = options.NewContext(ctx, src.Options)
@@ -199,7 +216,9 @@ GROUP BY database_id) AS total_size_bytes`
 	}
 
 	if src.Schema != "" {
-		schema = src.Schema
+		if schema, err = canonicalSchemaName(ctx, db, src.Schema); err != nil {
+			return nil, err
+		}
 	}
 	md.Name = catalog
 	md.FQName = catalog + "." + schema
