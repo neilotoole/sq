@@ -1,6 +1,7 @@
 package bigquery
 
 import (
+	"errors"
 	"net/url"
 	"path/filepath"
 	"testing"
@@ -66,8 +67,10 @@ func TestValidateLocation(t *testing.T) {
 func TestCanonicalLocation(t *testing.T) {
 	// The directories are absolute on every OS. A "$" in one of them
 	// mustn't become a placeholder in the location.
-	home := filepath.Join(tu.TempDir(t), "home $me")
-	cwd := filepath.Join(tu.TempDir(t), "work")
+	homeDir := filepath.Join(tu.TempDir(t), "home $me")
+	cwdDir := filepath.Join(tu.TempDir(t), "work")
+	home := func() (string, error) { return homeDir, nil }
+	cwd := func() (string, error) { return cwdDir, nil }
 	abs := filepath.Join(tu.TempDir(t), "k.json")
 
 	const base = "bigquery://p/d?billing_project=b&credentials_file="
@@ -75,11 +78,11 @@ func TestCanonicalLocation(t *testing.T) {
 	testCases := []struct {
 		name, file, want string
 	}{
-		{name: "tilde", file: "~/k.json", want: filepath.Join(home, "k.json")},
-		{name: "tilde_alone", file: "~", want: home},
-		{name: "relative", file: "k.json", want: filepath.Join(cwd, "k.json")},
-		{name: "escaped_dollar", file: "a$$b.json", want: filepath.Join(cwd, "a$b.json")},
-		{name: "percent_encoded", file: "a%20b.json", want: filepath.Join(cwd, "a b.json")},
+		{name: "tilde", file: "~/k.json", want: filepath.Join(homeDir, "k.json")},
+		{name: "tilde_alone", file: "~", want: homeDir},
+		{name: "relative", file: "k.json", want: filepath.Join(cwdDir, "k.json")},
+		{name: "escaped_dollar", file: "a$$b.json", want: filepath.Join(cwdDir, "a$b.json")},
+		{name: "percent_encoded", file: "a%20b.json", want: filepath.Join(cwdDir, "a b.json")},
 	}
 
 	for _, tc := range testCases {
@@ -119,12 +122,26 @@ func TestCanonicalLocation(t *testing.T) {
 	got, err := canonicalLocation("bigquery://${file:/a?b}/d?credentials_file=k.json&billing_project=b", home, cwd)
 	require.NoError(t, err)
 	require.Equal(t, "bigquery://${file:/a?b}/d?credentials_file="+
-		encodeParam(filepath.Join(cwd, "k.json"))+"&billing_project=b", got)
+		encodeParam(filepath.Join(cwdDir, "k.json"))+"&billing_project=b", got)
 
 	got, err = canonicalLocation("bigquery://${env:U}:my-proj/d?credentials_file=k.json", home, cwd)
 	require.NoError(t, err)
-	require.Equal(t, "bigquery://${env:U}:my-proj/d?credentials_file="+encodeParam(filepath.Join(cwd, "k.json")), got)
+	require.Equal(t, "bigquery://${env:U}:my-proj/d?credentials_file="+encodeParam(filepath.Join(cwdDir, "k.json")), got)
 
 	_, err = canonicalLocation("bigquery://p?credentials_file=k.json", home, cwd)
 	require.Error(t, err)
+
+	// A directory is looked up only if the path needs it.
+	errDir := errors.New("no such directory")
+	noDir := func() (string, error) { return "", errDir }
+	_, err = canonicalLocation(base+url.QueryEscape(abs), noDir, noDir)
+	require.NoError(t, err)
+	_, err = canonicalLocation(base+"~/k.json", home, noDir)
+	require.NoError(t, err)
+	_, err = canonicalLocation(base+"k.json", noDir, cwd)
+	require.NoError(t, err)
+	_, err = canonicalLocation(base+"~/k.json", noDir, cwd)
+	require.ErrorIs(t, err, errDir)
+	_, err = canonicalLocation(base+"k.json", home, noDir)
+	require.ErrorIs(t, err, errDir)
 }

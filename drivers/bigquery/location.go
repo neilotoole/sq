@@ -104,9 +104,9 @@ func validateLocation(loc string) error {
 
 // canonicalLocation returns loc in the form that sq stores: a relative
 // credentials_file path, or one starting with "~", is made absolute, using
-// the cwd and home directories. Otherwise loc is returned unchanged, as it
-// is if the path contains a placeholder.
-func canonicalLocation(loc, home, cwd string) (string, error) {
+// the directory that cwd or home returns. Otherwise loc is returned unchanged,
+// as it is if the path contains a placeholder.
+func canonicalLocation(loc string, home, cwd func() (string, error)) (string, error) {
 	if err := validateLocation(loc); err != nil {
 		return "", err
 	}
@@ -150,7 +150,10 @@ func canonicalLocation(loc, home, cwd string) (string, error) {
 			return "", errz.New("bigquery: invalid location: invalid query params")
 		}
 
-		abs := absPath(path, home, cwd)
+		abs, err := absPath(path, home, cwd)
+		if err != nil {
+			return "", err
+		}
 		if abs == path {
 			return loc, nil
 		}
@@ -161,21 +164,31 @@ func canonicalLocation(loc, home, cwd string) (string, error) {
 }
 
 // absPath returns the absolute form of path, resolving a leading "~"
-// against home, and a relative path against cwd.
-func absPath(path, home, cwd string) string {
-	switch {
-	case path == "~":
-		return home
-	case strings.HasPrefix(path, "~/"), strings.HasPrefix(path, "~"+string(filepath.Separator)):
-		return filepath.Join(home, path[2:])
-	case filepath.IsAbs(path):
-		return path
-	case strings.HasPrefix(filepath.FromSlash(path), string(filepath.Separator)):
-		// On Windows, a rooted path without a volume is on the cwd's volume.
-		return filepath.Join(filepath.VolumeName(cwd)+string(filepath.Separator), path)
-	default:
-		return filepath.Join(cwd, path)
+// against the directory that home returns, and a relative path against that of
+// cwd. It calls home or cwd only if it needs the directory.
+func absPath(path string, home, cwd func() (string, error)) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
 	}
+
+	sep := string(filepath.Separator)
+	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~"+sep) {
+		dir, err := home()
+		if err != nil {
+			return "", errz.Err(err)
+		}
+		return filepath.Join(dir, path[1:]), nil
+	}
+
+	dir, err := cwd()
+	if err != nil {
+		return "", errz.Err(err)
+	}
+	if strings.HasPrefix(filepath.FromSlash(path), sep) {
+		// On Windows, a rooted path without a volume is on the cwd's volume.
+		dir = filepath.VolumeName(dir) + sep
+	}
+	return filepath.Join(dir, path), nil
 }
 
 // encodeParam encodes a query param value. It encodes "$", so that a value

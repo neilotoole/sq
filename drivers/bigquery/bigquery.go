@@ -140,8 +140,8 @@ func classifyFunc(name string, _ int) ast.FuncClass {
 		"grouping", "logical_and", "logical_or", "max_by", "min_by", "st_centroid_agg", "st_extent", "st_union_agg",
 		"stddev", "stddev_pop", "stddev_samp", "string_agg", "var_pop", "var_samp", "variance":
 		return ast.FuncAggregate
-	case "percentile_cont", "percentile_disc":
-		// Unlike in other databases, these need an OVER clause.
+	case "percentile_cont", "percentile_disc", "st_clusterdbscan":
+		// These need an OVER clause. In other databases, the percentiles don't.
 		return ast.FuncWindow
 	default:
 		return dialect.DefaultFuncClass(name)
@@ -191,15 +191,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 		return src, nil
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, errz.Err(err)
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return nil, errz.Err(err)
-	}
-	loc, err := canonicalLocation(src.Location, home, cwd)
+	loc, err := canonicalLocation(src.Location, os.UserHomeDir, os.Getwd)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +251,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 }
 
 // Ping implements driver.Driver. Unlike Open, it returns a driver.NotExistError
-// if the dataset doesn't exist. It bills nothing.
+// if the dataset or project doesn't exist. It bills nothing.
 func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessMode) error {
 	db, err := d.doOpen(ctx, src)
 	if err != nil {
@@ -269,8 +261,8 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 
 	err = withConnector(ctx, db, func(c *connector) error {
 		if c.cfg.Dataset == "" {
-			// Connecting has checked the project.
-			return nil
+			// Connecting doesn't fail if the project doesn't exist.
+			return checkProject(ctx, c.client, c.cfg.Project)
 		}
 		_, mdErr := c.dataset().Metadata(ctx)
 		return errw(mdErr)
@@ -352,8 +344,9 @@ func (d *driveri) CurrentSchema(ctx context.Context, db sqlz.DB) (dataset string
 	return dataset, err
 }
 
-// CatalogExists implements driver.SQLDriver. A project that the user may not
-// list the datasets of, such as a public one, counts as existing.
+// CatalogExists implements driver.SQLDriver. A project whose datasets the user
+// may not list counts as existing, since the user may have access to one of
+// them.
 func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string) (bool, error) {
 	if catalog == "" {
 		return false, nil
@@ -361,10 +354,10 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 	exists := false
 	err := withConnector(ctx, db, func(c *connector) error {
 		err := checkProject(ctx, c.client, catalog)
-		switch httpCode(err) {
-		case http.StatusNotFound:
+		switch {
+		case httpCode(err) == http.StatusNotFound:
 			return nil
-		case http.StatusForbidden:
+		case httpCode(err) == http.StatusForbidden && httpReason(err) == reasonAccessDenied:
 			err = nil
 		}
 		exists = err == nil

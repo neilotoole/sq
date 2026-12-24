@@ -75,6 +75,7 @@ func TestDialect(t *testing.T) {
 
 	require.Equal(t, ast.FuncAggregate, d.ClassifyFunc("countif", 1))
 	require.Equal(t, ast.FuncWindow, d.ClassifyFunc("percentile_cont", 2))
+	require.Equal(t, ast.FuncWindow, d.ClassifyFunc("st_clusterdbscan", 3))
 	require.Equal(t, ast.FuncWindow, d.ClassifyFunc("first_value", 1))
 	require.Equal(t, ast.FuncScalar, d.ClassifyFunc("farm_fingerprint", 1))
 
@@ -255,6 +256,23 @@ func TestValidateSource(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestValidateSource_NoHome checks that the home directory is needed only for a
+// path that starts with "~".
+func TestValidateSource_NoHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "") // For Windows.
+	d := newTestDriver(nil)
+
+	for _, loc := range []string{"bigquery://p/d", "bigquery://p/d?credentials_file=k.json"} {
+		_, err := d.ValidateSource(&source.Source{Handle: "@bq", Type: Type, Location: loc})
+		require.NoError(t, err, loc)
+	}
+	_, err := d.ValidateSource(&source.Source{
+		Handle: "@bq", Type: Type, Location: "bigquery://p/d?credentials_file=~/k.json",
+	})
+	require.Error(t, err)
+}
+
 func TestDBSemver(t *testing.T) {
 	f := newFakeBQ(t)
 	db, _ := openFake(t, f, testConfig())
@@ -333,6 +351,25 @@ func TestPing_MissingDataset(t *testing.T) {
 	require.ErrorContains(t, err, "Not found: Dataset proj:ds")
 }
 
+// TestPing_NoDataset checks a source whose catalog is overridden without a
+// schema, so that it has no dataset.
+func TestPing_NoDataset(t *testing.T) {
+	f := newFakeBQ(t)
+	src := testSource()
+	src.Catalog = "proj2"
+
+	f.handle(routeDatasets, func(*fakeReq) fakeResp { return respOK(&bq.DatasetList{}) })
+	require.NoError(t, newTestDriver(f).Ping(t.Context(), src, driver.ModeReadOnly))
+
+	f.handle(routeDatasets, func(*fakeReq) fakeResp {
+		return respErr(http.StatusNotFound, "notFound", "Not found: Project proj2")
+	})
+	err := newTestDriver(f).Ping(t.Context(), src, driver.ModeReadOnly)
+	require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
+	require.EqualError(t, err, "ping @bq: bigquery: Not found: Project proj2")
+	require.Equal(t, f.requests(routeDatasets), f.requests(), "ping must be free")
+}
+
 func TestPing_Error(t *testing.T) {
 	f := newFakeBQ(t)
 	f.handle(routeDatasetGet, func(*fakeReq) fakeResp {
@@ -345,11 +382,11 @@ func TestPing_Error(t *testing.T) {
 
 func TestExists(t *testing.T) {
 	f := newFakeBQ(t)
-	code := 0
+	code, reason := 0, ""
 	respond := func(body any) fakeHandler {
 		return func(*fakeReq) fakeResp {
 			if code != 0 {
-				return respErr(code, "x", "server says no")
+				return respErr(code, reason, "server says no")
 			}
 			return respOK(body)
 		}
@@ -364,6 +401,7 @@ func TestExists(t *testing.T) {
 
 	testCases := []struct {
 		name        string
+		reason      string
 		code        int
 		wantSchema  bool
 		schemaErr   bool
@@ -371,14 +409,25 @@ func TestExists(t *testing.T) {
 		catalogErr  bool
 	}{
 		{name: "found", wantSchema: true, wantCatalog: true},
-		{name: "not_found", code: http.StatusNotFound},
-		// A public project doesn't let its datasets be listed.
-		{name: "forbidden", code: http.StatusForbidden, schemaErr: true, wantCatalog: true},
-		{name: "unauthorized", code: http.StatusUnauthorized, schemaErr: true, catalogErr: true},
+		{name: "not_found", code: http.StatusNotFound, reason: "notFound"},
+		// A user can have access to a dataset, but not to its project's list.
+		{
+			name: "access_denied", code: http.StatusForbidden, reason: "accessDenied",
+			schemaErr: true, wantCatalog: true,
+		},
+		// Such as when the API is disabled. That says nothing about the project.
+		{
+			name: "forbidden", code: http.StatusForbidden, reason: "accessNotConfigured",
+			schemaErr: true, catalogErr: true,
+		},
+		{
+			name: "unauthorized", code: http.StatusUnauthorized, reason: "authError",
+			schemaErr: true, catalogErr: true,
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			code = tc.code
+			code, reason = tc.code, tc.reason
 
 			got, err := d.SchemaExists(t.Context(), db, "ds2")
 			require.Equal(t, tc.schemaErr, err != nil, "%v", err)

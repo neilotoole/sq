@@ -26,11 +26,12 @@ import (
 
 // The reasons that BigQuery gives for some errors.
 const (
-	reasonNotFound   = "notFound"
-	reasonBytesLimit = "bytesBilledLimitExceeded"
-	reasonStopped    = "stopped"
-	reasonRateLimit  = "rateLimitExceeded"
-	reasonBackend    = "backendError"
+	reasonNotFound     = "notFound"
+	reasonAccessDenied = "accessDenied"
+	reasonBytesLimit   = "bytesBilledLimitExceeded"
+	reasonStopped      = "stopped"
+	reasonRateLimit    = "rateLimitExceeded"
+	reasonBackend      = "backendError"
 )
 
 // bytesLimitRe matches the text of an error whose reason is reasonBytesLimit.
@@ -277,6 +278,16 @@ func httpCode(err error) int {
 		return httpErr.Code
 	}
 	return 0
+}
+
+// httpReason returns the reason that BigQuery gives for err, or an empty string
+// if err isn't an HTTP error, or has no reason.
+func httpReason(err error) string {
+	var httpErr *googleapi.Error
+	if errors.As(err, &httpErr) && len(httpErr.Errors) > 0 {
+		return httpErr.Errors[0].Reason
+	}
+	return ""
 }
 
 // isPermanent returns true if the request that returned err would fail again:
