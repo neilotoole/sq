@@ -40,6 +40,8 @@ func TestConfigSchema(t *testing.T) {
 		{"development version", "config.version: v0.0.0-dev.3+abc.1", true},
 		{"different drivers", base + "options: {driver.csv.delim: tab, driver.mysql.tinyint1-as: int}", true},
 		{"stored diff format", base + "options: {diff.data.format: raw}", true},
+		{"byte counts", base + "options:\n  tuning.scan-buffer-limit: 4096\n" +
+			"  tuning.buffer-spill-limit: 0\n  tuning.output-flush-threshold: 1024", true},
 		{"commented defaults", base + "options:\n  #header: true", true},
 		{"commented options", csv + "      #ingest.header: false", true},
 		{"csv", csv + "      driver.csv.empty-as-null: false", true},
@@ -58,6 +60,9 @@ func TestConfigSchema(t *testing.T) {
 		{"unknown field", base + "header: true", false},
 		{"unknown option", base + "options: {conn.max-opeen: 3}", false},
 		{"wrong type", base + "options: {conn.max-open: '3'}", false},
+		{"negative bytes", base + "options: {tuning.scan-buffer-limit: -1}", false},
+		{"fractional bytes", base + "options: {tuning.buffer-spill-limit: 1.5}", false},
+		{"boolean byte size", base + "options: {tuning.output-flush-threshold: true}", false},
 		{"invalid format", base + "options: {format: bogus}", false},
 		{"invalid group", base + "collection: {active.group: 'bad//group'}", false},
 		{"invalid handle", sources + `{handle: sales, driver: csv, location: test.csv}`, false},
@@ -66,6 +71,7 @@ func TestConfigSchema(t *testing.T) {
 		{"blank location", sources + `{handle: "@db", driver: csv, location: " "}`, false},
 		{"unknown source option", csv + "      ingest.heder: true", false},
 		{"base only", csv + "      format: json", false},
+		{"base only byte count", csv + "      tuning.scan-buffer-limit: 4096", false},
 		{"wrong driver", csv + "      driver.mysql.tinyint1-as: int", false},
 		{"wrong value", csv + "      driver.csv.empty-as-null: 0", false},
 		{"custom driver scope", sources +
@@ -166,7 +172,10 @@ func TestConfigEditorSchemas(t *testing.T) {
 	for _, tc := range []struct {
 		name, valid, invalid string
 	}{
-		{"Options", "format: json\nconn.max-open: 0", "options: {format: json}"},
+		{
+			"Options", "format: json\nconn.max-open: 0\ntuning.scan-buffer-limit: 4096\ntuning.buffer-spill-limit: 4KB",
+			"options: {format: json}",
+		},
 		{
 			"Source", "handle: '@db'\ndriver: csv\nlocation: file.csv\noptions:\n  #ingest.header: true",
 			"handle: '@db'\ndriver: mysql\nlocation: example\noptions:\n  driver.csv.delim: tab",

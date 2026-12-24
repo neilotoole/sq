@@ -7,6 +7,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/drivers/mysql"
+	"github.com/neilotoole/sq/libsq/core/datasize"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -36,7 +37,14 @@ func configFileSchema() (*jsonschema.Schema, error) {
 		if p.Type == "" {
 			return nil, errz.Errorf("missing configuration schema type for %s (%T)", opt.Key(), opt)
 		}
-		prop := &jsonschema.Schema{Description: p.Description, Type: p.Type}
+		prop := &jsonschema.Schema{Description: p.Description}
+		if _, ok := opt.(datasize.Opt); ok {
+			// YAML accepts a byte count (4096) or a size (4KB). Command output uses strings.
+			prop.Extras = map[string]any{"type": []string{"string", "integer"}}
+			prop.Minimum = "0"
+		} else {
+			prop.Type = p.Type
+		}
 		for _, v := range configOptionValues(opt) {
 			prop.Enum = append(prop.Enum, v)
 		}

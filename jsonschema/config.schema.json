@@ -665,7 +665,11 @@
         },
         "tuning.buffer-spill-limit": {
           "description": "Buffer swap file memory limit",
-          "type": "string"
+          "type": [
+            "string",
+            "integer"
+          ],
+          "minimum": 0
         },
         "tuning.errgroup-limit": {
           "description": "Max goroutines in any one errgroup",
@@ -673,7 +677,11 @@
         },
         "tuning.output-flush-threshold": {
           "description": "Output writer buffer flush threshold.",
-          "type": "string"
+          "type": [
+            "string",
+            "integer"
+          ],
+          "minimum": 0
         },
         "tuning.record-buffer": {
           "description": "Size of record buffer",
@@ -681,7 +689,11 @@
         },
         "tuning.scan-buffer-limit": {
           "description": "Scan token buffer limit",
-          "type": "string"
+          "type": [
+            "string",
+            "integer"
+          ],
+          "minimum": 0
         },
         "update.check": {
           "description": "Check for new sq releases",
