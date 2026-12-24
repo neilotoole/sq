@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -1256,6 +1257,80 @@ func TestCmd_SQLiteModeRO(t *testing.T) {
 			require.NoError(t, tr.Reset().Exec("sql", "--src", h, "--csv", "--no-header", "SELECT id FROM t"))
 			require.Equal(t, "1\n", tr.Out.String())
 		})
+	}
+}
+
+// TestCmdInsert_SQLiteSameFile verifies that an --insert into the SQLite file
+// that the query reads doesn't wait for the busy timeout each time that the
+// insert outgrows SQLite's page cache (#2212). The small cache and the long
+// timeout make the unfixed insert take far longer than the test allows.
+func TestCmdInsert_SQLiteSameFile(t *testing.T) {
+	const wantRows = 5000
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"sql_new_table", []string{"sql", "--src=@a", "--insert=@a.t2", "SELECT * FROM t"}},
+		{"sql_other_handle", []string{"sql", "--src=@a", "--insert=@b.t2", "SELECT * FROM t"}},
+		{"sql_same_table", []string{"sql", "--src=@a", "--insert=@a.t", "SELECT * FROM t"}},
+		{"slq_new_table", []string{"@a.t", "--insert=@a.t2"}},
+		{"slq_other_handle", []string{"@a.t", "--insert=@b.t2"}},
+		{"slq_active_source", []string{".t", "--insert=@a.t2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			path := filepath.ToSlash(filepath.Join(tu.TempDir(t), "test.db"))
+			a := source.Source{
+				Handle:   "@a",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + path + "?_cache_size=10&_busy_timeout=10000",
+			}
+			b := a
+			b.Handle = "@b"
+
+			ctx, cancel := context.WithTimeout(th.Context, 60*time.Second)
+			defer cancel()
+			tr := testrun.New(ctx, t, nil).Add(a, b).Hush()
+			require.NoError(t, tr.Exec("src", "@a"))
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@a", `CREATE TABLE t AS
+WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM n WHERE id < 5000)
+SELECT id, printf('%0100d', id) AS s FROM n`))
+
+			start := time.Now()
+			require.NoError(t, tr.Reset().Exec(tc.args...))
+			require.Less(t, time.Since(start), 10*time.Second, "insert waited for the busy timeout")
+
+			want := wantRows
+			tbl := "t2"
+			if tc.name == "sql_same_table" {
+				want, tbl = 2*wantRows, "t"
+			}
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@a", "--csv", "--no-header",
+				"SELECT count(*), count(DISTINCT id) FROM "+tbl))
+			require.Equal(t, fmt.Sprintf("%d,%d\n", want, wantRows), tr.Out.String())
+		})
+	}
+}
+
+// TestCmdInspect_SQLiteMemory verifies that "sq inspect" works in each
+// output format for an in-memory SQLite source, which has no file size.
+func TestCmdInspect_SQLiteMemory(t *testing.T) {
+	th := testh.New(t)
+	path := filepath.Join(tu.TempDir(t), "mem.db")
+	src := source.Source{
+		Handle:   "@mem",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(path) + "?mode=memory",
+	}
+	tr := testrun.New(th.Context, t, nil).Add(src).Hush()
+	for _, format := range []string{"--text", "--json", "--yaml", "--markdown", "--html"} {
+		for _, args := range [][]string{{"inspect", "@mem", format}, {"inspect", "@mem", "--overview", format}} {
+			require.NoError(t, tr.Reset().Exec(args...), args)
+			require.Contains(t, tr.Out.String(), "mem.db", args)
+			if format == "--json" {
+				require.NotContains(t, tr.Out.String(), `"size"`, args)
+			}
+		}
 	}
 }
 

@@ -495,6 +495,10 @@ created by this command]: <cause>`. A client whose `BeginTx` is a
 silent no-op, as clickhouse-go's and gorqlite's are, must set `TxNoOp`, or a failed write would
 be reported as rolled back when it wasn't.
 
+A `TxFull` driver that needs to configure the connection before the transaction begins can
+implement `driver.InsertConnPreparer`, as SQLite does for an insert into the file that the query
+reads.
+
 Without real transactions, what a failed batch wrote depends on the error. A driver can implement
 `driver.ExecErrClassifierProvider`, whose `ExecErrClassifier` sorts an error into
 `ExecErrRejected` (the server ran the statement and wrote nothing), `ExecErrUnconfirmed` (the
