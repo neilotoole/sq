@@ -10,6 +10,11 @@ export NO_COLOR=1
 # Always execute in this dir
 cd -- "$(dirname "$0")"
 
+# Keep local settings and custom drivers out of the published examples.
+config_dir="$(mktemp -d)"
+trap 'rm -rf "$config_dir"' EXIT
+export SQ_CONFIG="$config_dir"
+
 cmds=(
   "add"
   "completion"
