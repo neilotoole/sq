@@ -1206,6 +1206,78 @@ func TestCmdSQL_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
 	}
 }
 
+// TestCmdSQL_Insert_NotQuery verifies that "sq sql --insert" returns an error,
+// and doesn't panic, if the input returns no columns, whether or not the
+// destination table exists. If the input is a statement such as DELETE, the
+// source is unchanged (#2234).
+func TestCmdSQL_Insert_NotQuery(t *testing.T) {
+	testCases := []struct {
+		name         string
+		query        string
+		wantErr      string
+		wantSrcCount int
+	}{
+		{
+			name:         "delete",
+			query:        "DELETE FROM data",
+			wantErr:      "--insert requires a query",
+			wantSrcCount: 3,
+		},
+		{
+			name:         "create_table",
+			query:        "CREATE TABLE data2 (id INTEGER)",
+			wantErr:      "--insert requires a query",
+			wantSrcCount: 3,
+		},
+		{
+			// Only the start of the input is checked before it runs, so the
+			// DELETE has run by the time that the error is returned.
+			name:         "select_then_delete",
+			query:        "SELECT id FROM data; DELETE FROM data",
+			wantErr:      "returned no columns",
+			wantSrcCount: 0,
+		},
+	}
+
+	for _, tc := range testCases {
+		for _, destExists := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/dest_exists_%v", tc.name, destExists), func(t *testing.T) {
+				th := testh.New(t)
+				newSrc := func(name string) source.Source {
+					return source.Source{
+						Handle:   "@" + name + "_" + stringz.Uniq8(),
+						Type:     drivertype.SQLite,
+						Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), name+".db")),
+					}
+				}
+				src, dest := newSrc("src"), newSrc("dest")
+
+				srcDB, destDB := th.OpenDB(&src), th.OpenDB(&dest)
+				_, err := srcDB.ExecContext(th.Context,
+					"CREATE TABLE data (id INTEGER); INSERT INTO data VALUES (1), (2), (3)")
+				require.NoError(t, err)
+				wantTables := 0
+				if destExists {
+					wantTables = 1
+					_, err = destDB.ExecContext(th.Context, "CREATE TABLE out (id INTEGER)")
+					require.NoError(t, err)
+				}
+
+				tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
+				err = tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out", tc.query)
+				require.ErrorContains(t, err, tc.wantErr)
+
+				var got int
+				require.NoError(t, srcDB.QueryRowContext(th.Context, "SELECT COUNT(*) FROM data").Scan(&got))
+				require.Equal(t, tc.wantSrcCount, got)
+				require.NoError(t, destDB.QueryRowContext(th.Context,
+					"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").Scan(&got))
+				require.Equal(t, wantTables, got)
+			})
+		}
+	}
+}
+
 // TestCmdSQL_Insert_SelfMissingFile pins the behavior of a self-insert from
 // a SQLite source whose file doesn't exist: the source is the destination,
 // so it's opened read-write, which creates the file. A query that names no

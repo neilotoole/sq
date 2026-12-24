@@ -1,0 +1,524 @@
+package duckdb
+
+import (
+	"context"
+	"database/sql"
+	sqldriver "database/sql/driver"
+	"encoding/hex"
+	"math"
+	"math/big"
+	"strconv"
+	"strings"
+	"time"
+
+	duckdbdriver "github.com/duckdb/duckdb-go/v2"
+	"github.com/shopspring/decimal"
+	"go.uber.org/atomic"
+
+	"github.com/neilotoole/sq/libsq/core/debugz"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
+)
+
+// NewBatchInsert implements driver.SQLDriver. It uses DuckDB's Appender API,
+// which is many times faster than the multi-row INSERT of
+// driver.DefaultNewBatchInsert (gh2230).
+//
+// The Appender works on the raw DuckDB connection, which it gets from conn. Its
+// rows are part of the transaction, if any, that's open on conn.
+//
+// Unlike INSERT, the Appender doesn't cast a value to the column's type. So the
+// inserter converts each value itself (see appendConverter), but only where the
+// result is the same as that of the INSERT. If it can't convert every value of
+// a chunk of rows, it writes that chunk with INSERT. If it can't convert to one
+// of the column types at all, such as an enum, or the Appender doesn't accept
+// the table, it uses driver.DefaultNewBatchInsert.
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn, db sqlz.DB,
+	_ *source.Source, destTbl string, destColNames []string,
+) (*driver.BatchInsert, error) {
+	if err := sqlz.RequireSingleConn(db); err != nil {
+		return nil, err
+	}
+
+	destMeta, err := d.getTableRecordMeta(ctx, db, destTbl, destColNames)
+	if err != nil {
+		return nil, err
+	}
+
+	log := lg.FromContext(ctx)
+	useInsert := func(reason string, err error) (*driver.BatchInsert, error) {
+		log.Debug("Not using DuckDB Appender", lga.Table, destTbl, "reason", reason, lga.Err, err)
+		return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
+	}
+
+	converters := make([]appendConverter, len(destMeta))
+	for i, fm := range destMeta {
+		if converters[i] = newAppendConverter(fm.DatabaseTypeName()); converters[i] == nil {
+			return useInsert("column type "+fm.DatabaseTypeName(), nil)
+		}
+	}
+
+	appender, err := newAppender(conn, destTbl, destMeta.Names())
+	if err != nil {
+		// For example, a column named twice. If the table can't be written at
+		// all, the INSERT returns DuckDB's usual error.
+		return useInsert("create appender", err)
+	}
+
+	recCh := make(chan []any, appendChunkRows)
+	errCh := make(chan error, 1)
+	bi := &appendInserter{
+		drvr:       d,
+		conn:       conn,
+		db:         db,
+		tbl:        destTbl,
+		cols:       destColNames,
+		converters: converters,
+		appender:   appender,
+		written:    atomic.NewInt64(0),
+		stmts:      map[int]*driver.StmtExecer{},
+	}
+
+	go func() {
+		defer close(errCh)
+		if err := bi.run(ctx, msg, recCh); err != nil {
+			errCh <- err
+		}
+	}()
+
+	return driver.NewBatchInsert(recCh, errCh, bi.written, newInsertMungeFunc(destTbl, destMeta)), nil
+}
+
+// newAppender returns an Appender for cols of tbl. DuckDB finds tbl as it does
+// for an unqualified name in SQL. A column that isn't in cols gets its default.
+func newAppender(conn *sql.Conn, tbl string, cols []string) (*duckdbdriver.Appender, error) {
+	var appender *duckdbdriver.Appender
+	err := conn.Raw(func(driverConn any) error {
+		c, ok := driverConn.(sqldriver.Conn)
+		if !ok {
+			return errz.Errorf("unexpected DuckDB connection type: %T", driverConn)
+		}
+		var err error
+		appender, err = duckdbdriver.NewAppenderWithColumns(c, "", "", tbl, cols)
+		return err
+	})
+	return appender, errw(err)
+}
+
+// appendChunkRows is the number of rows that appendInserter writes at a time.
+// It must not be more than the Appender buffers in Go, which is DuckDB's vector
+// size: see appendInserter.appendChunk.
+const appendChunkRows = 2048
+
+// appendInserter is the goroutine side of the BatchInsert returned by
+// driveri.NewBatchInsert.
+type appendInserter struct {
+	drvr       *driveri
+	conn       *sql.Conn
+	db         sqlz.DB
+	appender   *duckdbdriver.Appender
+	written    *atomic.Int64
+	stmts      map[int]*driver.StmtExecer // INSERT statements by row count.
+	tbl        string
+	cols       []string
+	converters []appendConverter
+}
+
+// run writes the records received on recCh until recCh is closed, ctx is done,
+// or a write fails. It then releases the Appender and any statements.
+func (bi *appendInserter) run(ctx context.Context, msg string, recCh <-chan []any) (err error) {
+	pbar := progress.FromContext(ctx).NewUnitCounter(msg, "rec")
+	defer pbar.Stop()
+
+	defer func() {
+		if closeErr := bi.close(); closeErr != nil {
+			if err == nil {
+				err = closeErr
+				return
+			}
+			lg.WarnIfError(lg.FromContext(ctx), lgm.CloseDBStmt, closeErr)
+		}
+	}()
+
+	chunk := make([][]any, 0, appendChunkRows)
+	flush := func() error {
+		if len(chunk) == 0 {
+			return nil
+		}
+		n, writeErr := bi.writeChunk(ctx, chunk)
+		if writeErr != nil {
+			return writeErr
+		}
+		bi.written.Add(n)
+		pbar.Incr(int(n))
+		debugz.DebugSleep(ctx)
+		clear(chunk) // Release the records.
+		chunk = chunk[:0]
+		return nil
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case rec, ok := <-recCh:
+			if !ok {
+				return flush()
+			}
+			if len(rec) != len(bi.converters) {
+				return errz.Errorf("batch insert: record should have %d values but found %d",
+					len(bi.converters), len(rec))
+			}
+			chunk = append(chunk, rec)
+			if len(chunk) == appendChunkRows {
+				if err = flush(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+}
+
+// writeChunk writes chunk to the table, and returns the number of rows written.
+func (bi *appendInserter) writeChunk(ctx context.Context, chunk [][]any) (int64, error) {
+	if rows, ok := bi.convertChunk(chunk); ok {
+		appended, err := bi.appendChunk(ctx, rows)
+		if err != nil {
+			return 0, err
+		}
+		if appended {
+			return int64(len(chunk)), nil
+		}
+	}
+	return bi.insertChunk(ctx, chunk)
+}
+
+// convertChunk returns the rows of chunk as values for the Appender. It returns
+// false if there's a value that it can't convert. It doesn't change chunk.
+func (bi *appendInserter) convertChunk(chunk [][]any) ([][]sqldriver.Value, bool) {
+	numCols := len(bi.converters)
+	vals := make([]sqldriver.Value, len(chunk)*numCols)
+	rows := make([][]sqldriver.Value, len(chunk))
+	for i, rec := range chunk {
+		row := vals[i*numCols : (i+1)*numCols : (i+1)*numCols]
+		for j, v := range rec {
+			if v == nil {
+				continue
+			}
+			var ok bool
+			if row[j], ok = bi.converters[j](v); !ok {
+				return nil, false
+			}
+		}
+		rows[i] = row
+	}
+	return rows, true
+}
+
+// appendChunk writes rows with the Appender. If the Appender rejects a value,
+// appendChunk writes nothing and returns false.
+func (bi *appendInserter) appendChunk(ctx context.Context, rows [][]sqldriver.Value) (appended bool, err error) {
+	// The Appender uses the connection directly, so hold the connection's
+	// lock, which Raw does.
+	err = bi.conn.Raw(func(any) error {
+		for _, row := range rows {
+			// The Appender buffers a whole chunk in Go, so an error here is
+			// about a value. DuckDB hasn't seen any of the rows.
+			if bi.appender.AppendRow(row...) != nil {
+				return bi.appender.Clear()
+			}
+		}
+		appended = true
+		return bi.appender.FlushWithCancel(ctx)
+	})
+	if err != nil {
+		return false, errw(err)
+	}
+	return appended, nil
+}
+
+// insertChunk writes chunk with INSERT statements.
+func (bi *appendInserter) insertChunk(ctx context.Context, chunk [][]any) (int64, error) {
+	numCols := len(bi.cols)
+	maxRows := max(bi.drvr.Dialect().MaxBatchValues/numCols, 1)
+
+	var written int64
+	for len(chunk) > 0 {
+		n := min(maxRows, len(chunk))
+		stmt, ok := bi.stmts[n]
+		if !ok {
+			var err error
+			if stmt, err = bi.drvr.PrepareInsertStmt(ctx, bi.db, bi.tbl, bi.cols, n); err != nil {
+				return 0, err
+			}
+			// Every chunk but the last has the same number of rows, so there
+			// are only a few distinct values of n.
+			bi.stmts[n] = stmt
+		}
+
+		vals := make([]any, 0, n*numCols)
+		for _, rec := range chunk[:n] {
+			vals = append(vals, rec...)
+		}
+		affected, err := stmt.Exec(ctx, vals...)
+		if err != nil {
+			return 0, err
+		}
+		written += affected
+		chunk = chunk[n:]
+	}
+	return written, nil
+}
+
+// close releases the Appender and the INSERT statements. It returns the first
+// error.
+func (bi *appendInserter) close() error {
+	var firstErr error
+	for _, stmt := range bi.stmts {
+		if err := stmt.Close(); err != nil && firstErr == nil {
+			firstErr = errz.Err(err)
+		}
+	}
+
+	err := bi.conn.Raw(func(any) error {
+		// Close would write any rows still buffered after a failed flush, and
+		// return that flush's error again.
+		clearErr := bi.appender.Clear()
+		closeErr := bi.appender.Close()
+		if clearErr != nil {
+			return clearErr
+		}
+		return closeErr
+	})
+	if err != nil && firstErr == nil {
+		firstErr = errw(err)
+	}
+	return firstErr
+}
+
+// appendConverter converts v, which isn't nil, to a value that the Appender
+// accepts for a column. It returns false unless the stored value is certain to
+// be the same as if v were an INSERT parameter. For example, it returns false
+// for a number that's out of range for the column: the INSERT returns an error,
+// but the Appender doesn't check.
+type appendConverter func(v any) (sqldriver.Value, bool)
+
+// newAppendConverter returns the appendConverter for a column type, or nil if
+// the type isn't supported. JSON, for example, isn't: the Appender doesn't check
+// that the text is valid JSON.
+func newAppendConverter(dbTypeName string) appendConverter {
+	switch dbTypeName {
+	case "BOOLEAN":
+		return convertSame[bool]
+	case "TINYINT":
+		return convertInt(math.MinInt8, math.MaxInt8)
+	case "SMALLINT":
+		return convertInt(math.MinInt16, math.MaxInt16)
+	case "INTEGER":
+		return convertInt(math.MinInt32, math.MaxInt32)
+	case "BIGINT":
+		return convertInt(math.MinInt64, math.MaxInt64)
+	case "UTINYINT":
+		return convertInt(0, math.MaxUint8)
+	case "USMALLINT":
+		return convertInt(0, math.MaxUint16)
+	case "UINTEGER":
+		return convertInt(0, math.MaxUint32)
+	case "UBIGINT":
+		return convertUint64
+	case "HUGEINT":
+		return convertHugeint
+	case "FLOAT":
+		return convertFloat32
+	case "DOUBLE":
+		return convertFloat64
+	case "VARCHAR":
+		return convertText
+	case "BLOB":
+		return convertBytes
+	case "DATE":
+		return convertDate
+	case "TIME":
+		return convertTime
+	case "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS", "TIMESTAMPTZ":
+		return convertSame[time.Time]
+	case "UUID":
+		return convertUUID
+	default:
+		if typ, ok := parseDecimalType(dbTypeName); ok {
+			return typ.convertAppend
+		}
+		return nil
+	}
+}
+
+// convertSame accepts only a T, which it returns as is.
+func convertSame[T any](v any) (sqldriver.Value, bool) {
+	_, ok := v.(T)
+	return v, ok
+}
+
+// decimalToBigInt returns d as an integer. It returns false if d has a fraction,
+// or more digits than any DuckDB integer type can hold.
+func decimalToBigInt(d decimal.Decimal) (*big.Int, bool) {
+	const maxDigits = 39 // Of a HUGEINT.
+	if d.IsZero() {
+		return new(big.Int), true
+	}
+	// Check the size first, because a huge exponent is expensive to expand.
+	if int64(d.NumDigits())+int64(d.Exponent()) > maxDigits || !d.IsInteger() {
+		return nil, false
+	}
+	return d.BigInt(), true
+}
+
+// convertInt returns an appendConverter for an integer column that holds minVal
+// to maxVal.
+func convertInt(minVal, maxVal int64) appendConverter {
+	return func(v any) (sqldriver.Value, bool) {
+		var n int64
+		switch v := v.(type) {
+		case int64:
+			n = v
+		case decimal.Decimal:
+			i, ok := decimalToBigInt(v)
+			if !ok || !i.IsInt64() {
+				return nil, false
+			}
+			n = i.Int64()
+		default:
+			return nil, false
+		}
+		return n, n >= minVal && n <= maxVal
+	}
+}
+
+func convertUint64(v any) (sqldriver.Value, bool) {
+	switch v := v.(type) {
+	case int64:
+		return v, v >= 0
+	case decimal.Decimal:
+		if i, ok := decimalToBigInt(v); ok && i.IsUint64() {
+			return i.Uint64(), true
+		}
+	}
+	return nil, false
+}
+
+func convertHugeint(v any) (sqldriver.Value, bool) {
+	switch v := v.(type) {
+	case int64:
+		return v, true
+	case decimal.Decimal:
+		// The Appender returns an error if the value is out of range.
+		return decimalToBigInt(v)
+	}
+	return nil, false
+}
+
+func convertFloat32(v any) (sqldriver.Value, bool) {
+	switch v := v.(type) {
+	case float64:
+		f := float32(v)
+		// DuckDB returns an error if the value is too large.
+		return f, math.IsInf(v, 0) || !math.IsInf(float64(f), 0)
+	case int64:
+		return float32(v), true
+	}
+	return nil, false
+}
+
+func convertFloat64(v any) (sqldriver.Value, bool) {
+	switch v := v.(type) {
+	case float64:
+		return v, true
+	case int64:
+		return float64(v), true
+	}
+	return nil, false
+}
+
+func convertText(v any) (sqldriver.Value, bool) {
+	switch v := v.(type) {
+	case string:
+		return v, true
+	case int64:
+		return strconv.FormatInt(v, 10), true
+	case bool:
+		return strconv.FormatBool(v), true
+	case decimal.Decimal:
+		return v.String(), true
+	}
+	return nil, false
+}
+
+func convertBytes(v any) (sqldriver.Value, bool) {
+	b, ok := v.([]byte)
+	return b, ok && b != nil
+}
+
+func convertDate(v any) (sqldriver.Value, bool) {
+	switch v := v.(type) {
+	case time.Time:
+		return v, true
+	case string:
+		if len(v) != len(time.DateOnly) {
+			return nil, false
+		}
+		t, err := time.Parse(time.DateOnly, v)
+		return t, err == nil
+	}
+	return nil, false
+}
+
+// convertTime accepts text because that's how some sources represent a time.
+func convertTime(v any) (sqldriver.Value, bool) {
+	switch v := v.(type) {
+	case time.Time:
+		return v, true
+	case string:
+		// Go also accepts a single-digit hour, a comma before the fraction, and
+		// more digits than the microseconds that DuckDB stores.
+		const n = len(time.TimeOnly)
+		if len(v) < n || len(v) > n+len(".000000") || v[2] != ':' || (len(v) > n && v[n] != '.') {
+			return nil, false
+		}
+		t, err := time.Parse(time.TimeOnly, v)
+		return t, err == nil
+	}
+	return nil, false
+}
+
+func convertUUID(v any) (sqldriver.Value, bool) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, false
+	}
+	s, err := uuidz.Canonical(s)
+	if err != nil {
+		return nil, false
+	}
+	b, err := hex.DecodeString(strings.ReplaceAll(s, "-", ""))
+	return b, err == nil
+}
+
+// convertAppend is an appendConverter for a column of type t.
+func (t decimalType) convertAppend(v any) (sqldriver.Value, bool) {
+	switch v := v.(type) {
+	case duckdbdriver.Decimal:
+		// The insert munge func has already converted it to type t.
+		return v, v.Width == t.width && v.Scale == t.scale
+	case int64:
+		return t.convert(decimal.NewFromInt(v))
+	case decimal.Decimal:
+		return t.convert(v)
+	}
+	return nil, false
+}

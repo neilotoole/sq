@@ -313,7 +313,7 @@ func TestDriver_NewBatchInsert(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = conn.Close() })
 
-			bi, err := drvr.NewBatchInsert(ctx, "insert", conn, src, tblName, []string{"id", "name"})
+			bi, err := drvr.NewBatchInsert(ctx, "insert", conn, conn, src, tblName, []string{"id", "name"})
 			require.NoError(t, err)
 
 			recs := [][]any{{int64(1), "alice"}, {int64(2), "bob"}}

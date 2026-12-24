@@ -28,6 +28,7 @@ func TestNewBatchInsert(t *testing.T) {
 				th.Context,
 				"Insert records",
 				conn,
+				conn,
 				src,
 				tblName,
 				recMeta.Names(),

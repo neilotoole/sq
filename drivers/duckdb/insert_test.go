@@ -28,7 +28,7 @@ func TestBatchInsert_Decimal(t *testing.T) {
 	defer func() { require.NoError(t, conn.Close()) }()
 
 	cols := []string{"id", "d", "small", "big", "dbl", "txt"}
-	bi, err := drvr.NewBatchInsert(th.Context, "test", conn, src, "t", cols)
+	bi, err := drvr.NewBatchInsert(th.Context, "test", conn, conn, src, "t", cols)
 	require.NoError(t, err)
 
 	// "1.0000000005" and "1.255" have too many fractional digits for their
@@ -94,7 +94,7 @@ func TestBatchInsert_Decimal_OutOfRange(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, conn.Close()) }()
 
-	bi, err := grip.SQLDriver().NewBatchInsert(th.Context, "test", conn, src, "t", []string{"small"})
+	bi, err := grip.SQLDriver().NewBatchInsert(th.Context, "test", conn, conn, src, "t", []string{"small"})
 	require.NoError(t, err)
 	rec := record.Record{decimal.RequireFromString("1000")}
 	require.NoError(t, bi.Munge(rec))
