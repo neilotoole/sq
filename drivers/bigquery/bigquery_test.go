@@ -609,7 +609,6 @@ func TestUnavailable(t *testing.T) {
 			return err
 		},
 		"CreateTable":            func() error { return d.CreateTable(ctx, db, &schema.Table{Name: "t"}) },
-		"DropTable":              func() error { return d.DropTable(ctx, db, tbl, true) },
 		"CreateSchema":           func() error { return d.CreateSchema(ctx, db, "s") },
 		"DropSchema":             func() error { return d.DropSchema(ctx, db, "s") },
 		"AlterTableRename":       func() error { return d.AlterTableRename(ctx, db, "t", "t2") },
@@ -624,6 +623,51 @@ func TestUnavailable(t *testing.T) {
 		})
 	}
 	require.Empty(t, f.requests())
+}
+
+func TestDropTable(t *testing.T) {
+	testCases := []struct {
+		name     string
+		tbl      tablefq.T
+		ifExists bool
+		want     string
+	}{
+		{"table", tablefq.From("t"), false, "DROP TABLE `t`"},
+		{"if_exists", tablefq.From("t"), true, "DROP TABLE IF EXISTS `t`"},
+		{"schema", tablefq.T{Schema: "ds2", Table: "a b"}, false, "DROP TABLE `ds2`.`a b`"},
+		{
+			"catalog",
+			tablefq.T{Catalog: "proj-2", Schema: "ds2", Table: "t"},
+			true,
+			"DROP TABLE IF EXISTS `proj-2`.`ds2`.`t`",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeBQ(t)
+			handleExec(t, f, 0)
+			db, _ := openFake(t, f, testConfig())
+			require.NoError(t, newTestDriver(f).DropTable(t.Context(), db, tc.tbl, tc.ifExists))
+
+			reqs := f.requests(routeInsert)
+			require.Len(t, reqs, 1)
+			var job bq.Job
+			reqs[0].decode(t, &job)
+			require.Equal(t, tc.want, job.Configuration.Query.Query)
+		})
+	}
+
+	t.Run("not_found", func(t *testing.T) {
+		f := newFakeBQ(t)
+		notFound := &bq.ErrorProto{Reason: "notFound", Message: "Not found: Table proj:ds.t"}
+		f.handle(routeInsert, func(r *fakeReq) fakeResp {
+			return respOK(queryJob(insertedID(t, r), "DONE", 0, notFound))
+		})
+		f.handle(routeGet, func(r *fakeReq) fakeResp { return respOK(queryJob(r.ID, "DONE", 0, notFound)) })
+		db, _ := openFake(t, f, testConfig())
+		err := newTestDriver(f).DropTable(t.Context(), db, tablefq.From("t"), false)
+		require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
+	})
 }
 
 // TestDBProperties checks that there are no properties, which isn't an error:

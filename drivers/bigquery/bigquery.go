@@ -560,9 +560,14 @@ func (d *driveri) CopyTable(context.Context, sqlz.DB, tablefq.T, tablefq.T, bool
 	return 0, unavailable("copying a table", driver.ReasonDriver)
 }
 
-// DropTable implements driver.SQLDriver.
-func (d *driveri) DropTable(context.Context, sqlz.DB, tablefq.T, bool) error {
-	return unavailable("dropping a table", driver.ReasonDriver)
+// DropTable implements driver.SQLDriver. BigQuery bills nothing for it.
+func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifExists bool) error {
+	stmt := "DROP TABLE "
+	if ifExists {
+		stmt += "IF EXISTS "
+	}
+	_, err := db.ExecContext(ctx, stmt+tbl.Render(enquote))
+	return errw(err)
 }
 
 // AlterTableRename implements driver.SQLDriver.
