@@ -139,7 +139,7 @@ func toDriverValue(f *bigquery.FieldSchema, v bigquery.Value) (sqldriver.Value, 
 
 	got, err := convertValue(f, v)
 	if err != nil {
-		return nil, errz.Wrapf(err, "bigquery: column {%s}", f.Name)
+		return nil, errz.Wrapf(err, "bigquery: column {%s}", decodeName(f.Name))
 	}
 	return got, nil
 }

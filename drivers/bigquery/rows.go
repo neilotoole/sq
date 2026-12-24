@@ -131,11 +131,12 @@ func (r *rows) cancel() {
 	}
 }
 
-// Columns implements driver.Rows.
+// Columns implements driver.Rows. The name of a column whose alias was encoded
+// is the original alias.
 func (r *rows) Columns() []string {
 	names := make([]string, len(r.schema))
 	for i, f := range r.schema {
-		names[i] = f.Name
+		names[i] = decodeName(f.Name)
 	}
 	return names
 }

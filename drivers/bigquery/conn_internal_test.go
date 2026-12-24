@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"cloud.google.com/go/bigquery"
 	"github.com/stretchr/testify/require"
 	bq "google.golang.org/api/bigquery/v2"
 
@@ -172,6 +173,110 @@ func TestQuery_Request(t *testing.T) {
 	req := run(t, cfg, 1)[0]
 	require.Zero(t, req.MaximumBytesBilled)
 	require.Nil(t, req.DefaultDataset)
+}
+
+func TestQuery_NamedParams(t *testing.T) {
+	// run returns the params that are sent for query, and the request's body.
+	run := func(t *testing.T, cfg config, query string) ([]*bq.QueryParameter, string) {
+		t.Helper()
+		f := newFakeBQ(t)
+		f.handle(routeDatasets, func(*fakeReq) fakeResp { return respOK(&bq.DatasetList{}) })
+		f.handle(routeQuery, func(*fakeReq) fakeResp {
+			return queryResult("job1", schemaOf(col("a", "STRING")), "", rawRowOf("x"))
+		})
+		db, _ := openFake(t, f, cfg)
+		rows, err := db.QueryContext(t.Context(), query)
+		require.NoError(t, err)
+		scanAll(t, rows)
+		var req bq.QueryRequest
+		r := f.requests(routeQuery)[0]
+		r.decode(t, &req)
+		require.Equal(t, query, req.Query)
+		require.NotEqual(t, "POSITIONAL", req.ParameterMode)
+		return req.QueryParameters, string(r.Body)
+	}
+
+	params, _ := run(t, testConfig(), "SELECT @sq_dataset, @sq_project")
+	require.Len(t, params, 2)
+	for i, want := range []struct{ name, val string }{{"sq_dataset", "ds"}, {"sq_project", "proj"}} {
+		require.Equal(t, want.name, params[i].Name)
+		require.Equal(t, "STRING", params[i].ParameterType.Type)
+		require.Equal(t, want.val, params[i].ParameterValue.Value)
+	}
+
+	params, _ = run(t, testConfig(), "SELECT @sq_project, '@sq_dataset'")
+	require.Len(t, params, 1)
+	require.Equal(t, "sq_project", params[0].Name)
+
+	params, _ = run(t, testConfig(), "SELECT '@sq_dataset'")
+	require.Empty(t, params)
+
+	// Without a default dataset, schema() is NULL.
+	cfg := testConfig()
+	cfg.Dataset = ""
+	params, body := run(t, cfg, "SELECT @sq_dataset")
+	require.Len(t, params, 1)
+	require.Equal(t, "STRING", params[0].ParameterType.Type)
+	require.Contains(t, body, `"parameterValue":{"value":null}`)
+}
+
+func TestExec_NamedParams(t *testing.T) {
+	f := newFakeBQ(t)
+	handleExec(t, f, 1)
+	db, _ := openFake(t, f, testConfig())
+
+	_, err := db.ExecContext(t.Context(), "INSERT INTO t SELECT @sq_project")
+	require.NoError(t, err)
+	var job bq.Job
+	f.requests(routeInsert)[0].decode(t, &job)
+	params := job.Configuration.Query.QueryParameters
+	require.Len(t, params, 1)
+	require.Equal(t, "sq_project", params[0].Name)
+	require.Equal(t, "proj", params[0].ParameterValue.Value)
+}
+
+func TestMixedParams(t *testing.T) {
+	const query = "SELECT @sq_dataset, ?"
+	f := newFakeBQ(t)
+	db, _ := openFake(t, f, testConfig())
+
+	_, err := db.QueryContext(t.Context(), query, 1) //nolint:rowserrcheck,sqlclosecheck // There are no rows.
+	require.ErrorContains(t, err, "@sq_dataset")
+
+	_, err = db.ExecContext(t.Context(), query, 1)
+	require.ErrorContains(t, err, "@sq_dataset")
+	// The statement wasn't submitted, so it can't have written anything.
+	require.Equal(t, driver.ExecErrLocal, classifyExecErr(err, true))
+
+	require.Empty(t, f.requests(routeQuery, routeInsert))
+}
+
+func TestQuery_DecodesNames(t *testing.T) {
+	f := newFakeBQ(t)
+	names := []string{"ǃǃsumǃ28ǃ2eamountǃ29", "aǃ28", "plain"}
+	f.handle(routeQuery, func(*fakeReq) fakeResp {
+		return queryResult("job1", schemaOf(col(names[0], "INTEGER"), col(names[1], "INTEGER"), col(names[2], "INTEGER")),
+			"", rawRowOf("1", "2", "3"))
+	})
+	db, _ := openFake(t, f, testConfig())
+	rows, err := db.QueryContext(t.Context(), "SELECT 1")
+	require.NoError(t, err)
+	cols, err := rows.Columns()
+	require.NoError(t, err)
+	require.Equal(t, []string{"sum(.amount)", "aǃ28", "plain"}, cols)
+	require.Equal(t, [][]string{{"1", "2", "3"}}, scanAll(t, rows))
+
+	// An error has the original name too, whether or not the client converts
+	// the values.
+	_, err = toDriverValue(&bigquery.FieldSchema{Name: names[0], Type: bigquery.IntegerFieldType}, struct{}{})
+	require.ErrorContains(t, err, "column {sum(.amount)}")
+
+	schema := schemaOf(col(names[0], "INTEGER"), col("iv", "INTERVAL"))
+	row := rawRowOf("x", "0-0 0 0:0:0")
+	f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("job1", schema, "", row) })
+	f.handle(routeResults, func(*fakeReq) fakeResp { return resultPage("job1", schema, "", row) })
+	_, err = db.QueryContext(t.Context(), "SELECT 1") //nolint:rowserrcheck,sqlclosecheck // There are no rows.
+	require.ErrorContains(t, err, "column {sum(.amount)}")
 }
 
 func TestQuery_CancelBeforeRows(t *testing.T) {

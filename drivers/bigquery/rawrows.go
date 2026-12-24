@@ -93,7 +93,7 @@ func (r *rawReader) next() ([]bigquery.Value, error) {
 	for i, f := range r.schema {
 		var err error
 		if row[i], err = rawValue(f, cells[i].V); err != nil {
-			return nil, errz.Wrapf(err, "bigquery: column {%s}", f.Name)
+			return nil, errz.Wrapf(err, "bigquery: column {%s}", decodeName(f.Name))
 		}
 	}
 	return row, nil

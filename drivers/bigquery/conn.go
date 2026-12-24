@@ -2,14 +2,17 @@ package bigquery
 
 import (
 	"context"
+	"database/sql"
 	sqldriver "database/sql/driver"
 	"errors"
+	"slices"
 	"time"
 
 	"cloud.google.com/go/bigquery"
 	"github.com/google/uuid"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 // queryLabel is the label on each query's job. Its value is unique, so that
@@ -74,8 +77,9 @@ func (c *conn) CheckNamedValue(arg *sqldriver.NamedValue) error {
 	return nil
 }
 
-// newQuery returns a query with the source's settings.
-func (c *conn) newQuery(query string, args []sqldriver.NamedValue) *bigquery.Query {
+// newQuery returns a query with the source's settings. If the query uses the
+// parameters paramDataset or paramProject, newQuery supplies them.
+func (c *conn) newQuery(query string, args []sqldriver.NamedValue) (*bigquery.Query, error) {
 	cfg := c.connector.cfg
 	q := c.connector.client.Query(query)
 	q.MaxBytesBilled = cfg.MaxBytesBilled
@@ -85,7 +89,34 @@ func (c *conn) newQuery(query string, args []sqldriver.NamedValue) *bigquery.Que
 	for _, arg := range args {
 		q.Parameters = append(q.Parameters, bigquery.QueryParameter{Name: arg.Name, Value: arg.Value})
 	}
-	return q
+	if err := c.addNamedParams(q); err != nil {
+		return nil, err
+	}
+	return q, nil
+}
+
+// addNamedParams adds the parameters paramDataset and paramProject to q, if its
+// SQL uses them. BigQuery doesn't allow both positional and named parameters.
+func (c *conn) addNamedParams(q *bigquery.Query) error {
+	positional := slices.ContainsFunc(q.Parameters, func(p bigquery.QueryParameter) bool { return p.Name == "" })
+	for _, p := range []struct{ name, val string }{
+		{paramDataset, c.connector.cfg.Dataset},
+		{paramProject, c.connector.cfg.Project},
+	} {
+		if !usesParam(q.Q, p.name) {
+			continue
+		}
+		if positional {
+			return errz.Errorf("bigquery: the query has both positional parameters and @%s", p.name)
+		}
+		// A missing value is NULL, as when the source has no default dataset.
+		val, err := paramFor(nil, sql.NullString{String: p.val, Valid: p.val != ""})
+		if err != nil {
+			return err
+		}
+		q.Parameters = append(q.Parameters, bigquery.QueryParameter{Name: p.name, Value: val})
+	}
+	return nil
 }
 
 // QueryContext implements driver.QueryerContext. The query has a label instead
@@ -97,7 +128,10 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 		return nil, errz.Err(err)
 	}
 
-	q := c.newQuery(query, args)
+	q, err := c.newQuery(query, args)
+	if err != nil {
+		return nil, err
+	}
 	label, sentAt := uuid.NewString(), time.Now()
 	q.Labels = map[string]string{queryLabel: label}
 
@@ -114,7 +148,10 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 
 // ExecContext implements driver.ExecerContext.
 func (c *conn) ExecContext(ctx context.Context, query string, args []sqldriver.NamedValue) (sqldriver.Result, error) {
-	q := c.newQuery(query, args)
+	q, err := c.newQuery(query, args)
+	if err != nil {
+		return nil, newOutcomeError(driver.ExecErrLocal, err)
+	}
 	q.JobID = newJobID()
 	st, err := c.connector.waits.runJob(ctx, c.connector.client, q.JobID, q.Run)
 	if err != nil {
