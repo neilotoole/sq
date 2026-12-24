@@ -207,7 +207,12 @@ func (gs *Grips) IsSQLSource(src *source.Source) bool {
 // source.Source.Options, so without this they don't see an option that's set
 // only in base config. Grips.Open calls it. A caller that invokes a Driver
 // method such as Open or Ping directly must call it first.
+// If src is nil, it returns nil.
 func SourceWithBaseOptions(src *source.Source, base options.Options) *source.Source {
+	if src == nil {
+		return nil
+	}
+
 	src = src.Clone()
 	src.Options = options.Merge(base, src.Options)
 	return src

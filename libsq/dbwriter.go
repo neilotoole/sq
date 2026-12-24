@@ -74,42 +74,47 @@ type DBWriter struct {
 	mayHaveCreated bool
 }
 
-// DBWriterPreWriteHook is a function that is invoked before DBWriter
-// begins writing. Arg tx is the writer's tx or, for a destination without
-// real transactions (see dialect.Dialect.TxSupport), the connection that the
-// writer writes through.
-//
-// The hook returns created true if it ran a statement that created, or may
-// have created, the destination table, even if it then returns an error.
-// Without real transactions, nothing rolls back such a table, so DBWriter's
-// error for a failed write says that the table may have been created.
-type DBWriterPreWriteHook func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip,
-	tx sqlz.DB) (created bool, err error)
+// DBWriterPreWriteHook is invoked before DBWriter begins writing.
+type DBWriterPreWriteHook struct {
+	// Check, if non-nil, reports whether Write is needed. It runs on conn, the
+	// writer's own connection, before the writer begins its tx. It must not
+	// use the pool, whose only connection the writer may hold, as with
+	// conn.max-open=1. Nor could the check run in the tx: on SQLite, a tx that
+	// starts with a read and then writes fails at once if another process is
+	// writing, instead of waiting for the busy timeout.
+	Check func(ctx context.Context, destGrip driver.Grip, conn sqlz.DB) (needed bool, err error)
+
+	// Write does the hook's work. Arg tx is the writer's tx or, for a
+	// destination without real transactions (see dialect.Dialect.TxSupport), the
+	// connection that the writer writes through.
+	//
+	// Write returns created true if it ran a statement that created, or may
+	// have created, the destination table, even if it then returns an error.
+	// Without real transactions, nothing rolls back such a table, so DBWriter's
+	// error for a failed write says that the table may have been created.
+	Write func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip,
+		tx sqlz.DB) (created bool, err error)
+}
 
 // DBWriterCreateTableIfNotExistsHook returns a hook that
 // creates destTblName if it does not exist.
 func DBWriterCreateTableIfNotExistsHook(destTblName string) DBWriterPreWriteHook {
-	return func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
-		// The check runs on tx, as the create does. On the pool, it would wait
-		// forever if tx holds the only connection, as with conn.max-open=1.
-		tblExists, err := destGrip.SQLDriver().TableExists(ctx, tx, destTblName)
+	check := func(ctx context.Context, destGrip driver.Grip, conn sqlz.DB) (bool, error) {
+		exists, err := destGrip.SQLDriver().TableExists(ctx, conn, destTblName)
 		if err != nil {
 			return false, errz.Err(err)
 		}
+		return !exists, nil
+	}
 
-		if tblExists {
-			return false, nil
-		}
-
-		destColNames := recMeta.Names()
-		destColKinds := recMeta.Kinds()
-		destTblDef := schema.NewTable(destTblName, destColNames, destColKinds)
+	write := func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
+		destTblDef := schema.NewTable(destTblName, recMeta.Names(), recMeta.Kinds())
 
 		// A failed create may still have created the table, e.g. when the
 		// statement's status is lost. It didn't if the driver's classifier
 		// reports that the server rejected the statement, or that it failed
 		// before it was sent.
-		err = destGrip.SQLDriver().CreateTable(ctx, tx, destTblDef)
+		err := destGrip.SQLDriver().CreateTable(ctx, tx, destTblDef)
 		if err != nil {
 			class := driver.ExecErrClassifierFor(destGrip.SQLDriver())(err, true)
 			created := class != driver.ExecErrRejected && class != driver.ExecErrLocal
@@ -118,6 +123,27 @@ func DBWriterCreateTableIfNotExistsHook(destTblName string) DBWriterPreWriteHook
 
 		return true, nil
 	}
+
+	return DBWriterPreWriteHook{Check: check, Write: write}
+}
+
+// neededHooks returns the pre-write hooks whose Check reports that their Write
+// is needed. Arg conn is the writer's connection, with no tx begun.
+func (w *DBWriter) neededHooks(ctx context.Context, conn *sql.Conn) ([]DBWriterPreWriteHook, error) {
+	var hooks []DBWriterPreWriteHook
+	for _, hook := range w.preWriteHooks {
+		if hook.Check != nil {
+			needed, err := hook.Check(ctx, w.destGrip, conn)
+			if err != nil {
+				return nil, err
+			}
+			if !needed {
+				continue
+			}
+		}
+		hooks = append(hooks, hook)
+	}
+	return hooks, nil
 }
 
 // NewDBWriter returns a new writer than implements RecordWriter.
@@ -245,6 +271,12 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		}
 	}
 
+	hooks, err := w.neededHooks(ctx, conn)
+	if err != nil {
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
+		return nil, nil, err
+	}
+
 	// REVISIT: tx could potentially be passed to NewDBWriter?
 	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
@@ -252,8 +284,8 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		return nil, nil, errz.Wrapf(err, "failed to open tx for %s.%s", w.destGrip.Source().Handle, w.destTbl)
 	}
 
-	for _, hook := range w.preWriteHooks {
-		_, err = hook(ctx, recMeta, w.destGrip, tx)
+	for _, hook := range hooks {
+		_, err = hook.Write(ctx, recMeta, w.destGrip, tx)
 		if err != nil {
 			w.rollback(ctx, tx, err)
 			lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
@@ -383,8 +415,13 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 	chan<- record.Record, <-chan error, error,
 ) {
 	w.conn = conn
-	for _, hook := range w.preWriteHooks {
-		created, err := hook(ctx, recMeta, w.destGrip, conn)
+	hooks, err := w.neededHooks(ctx, conn)
+	if err != nil {
+		w.endFailure(ctx, err)
+		return nil, nil, errz.Combine(w.errs...)
+	}
+	for _, hook := range hooks {
+		created, err := hook.Write(ctx, recMeta, w.destGrip, conn)
 		w.mayHaveCreated = w.mayHaveCreated || created
 		if err != nil {
 			w.endFailure(ctx, err)

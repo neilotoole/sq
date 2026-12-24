@@ -2,14 +2,20 @@ package cli_test
 
 import (
 	"context"
+	"encoding/csv"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -33,52 +39,151 @@ func silentServerLoc(t *testing.T) string {
 	return "postgres://alice:pw@" + lis.Addr().String() + "/db?sslmode=disable"
 }
 
-// TestBaseOptions_ConnOpenTimeout verifies that conn.open-timeout in base
-// config applies in the commands that ping a source directly, rather than
-// opening it with Grips.Open. The option's default is much longer than this test's limit.
-// See #2245.
-func TestBaseOptions_ConnOpenTimeout(t *testing.T) {
+// newBaseOptsRun returns a new run whose base config has opts.
+func newBaseOptsRun(t *testing.T, opts options.Options, srcs ...source.Source) *testrun.TestRun {
+	t.Helper()
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.Run.Config.Options = opts
+	// Save the config, because Reset reloads it.
+	require.NoError(t, tr.Run.ConfigStore.Save(tr.Context, tr.Run.Config))
+	return tr.Add(srcs...).Reset()
+}
+
+// baseTimeoutLimit is longer than the conn.open-timeout that the tests set in
+// base config, and shorter than the option's default.
+const baseTimeoutLimit = 5 * time.Second
+
+// TestBaseOptions_Ping verifies that sq ping applies conn.open-timeout in base
+// config, and that when it ends the ping, sq ping reports the time that the
+// ping took, rather than the ping timeout. See #2245.
+func TestBaseOptions_Ping(t *testing.T) {
+	t.Parallel()
+	require.Greater(t, driver.OptConnOpenTimeout.Get(nil), baseTimeoutLimit)
+
+	tr := newBaseOptsRun(t, options.Options{driver.OptConnOpenTimeout.Key(): 200 * time.Millisecond},
+		source.Source{Handle: "@pg", Type: drivertype.Pg, Location: silentServerLoc(t)})
+	require.Error(t, tr.Exec("ping", "@pg", "--ping.timeout=1m", "--csv"))
+
+	recs, err := csv.NewReader(tr.Out).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, recs, 1)
+	require.Equal(t, "timeout exceeded", recs[0][2])
+	took, err := time.ParseDuration(recs[0][1])
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, took, 200*time.Millisecond)
+	require.Less(t, took, baseTimeoutLimit)
+}
+
+// TestPing_TimeoutDuration verifies that when the ping timeout ends a ping, sq
+// ping reports it as the ping's duration.
+func TestPing_TimeoutDuration(t *testing.T) {
 	t.Parallel()
 
-	const limit = 5 * time.Second
-	require.Greater(t, driver.OptConnOpenTimeout.Get(nil), limit)
+	tr := newBaseOptsRun(t, nil,
+		source.Source{Handle: "@pg", Type: drivertype.Pg, Location: silentServerLoc(t)})
+	require.Error(t, tr.Exec("ping", "@pg", "--ping.timeout=300ms", "--csv"))
+	recs, err := csv.NewReader(tr.Out).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, recs, 1)
+	require.Equal(t, "timeout exceeded", recs[0][2])
+	took, err := time.ParseDuration(recs[0][1])
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, took, 300*time.Millisecond)
+	require.Less(t, took, baseTimeoutLimit)
+}
 
-	testCases := []struct {
-		name string
-		args func(loc string) []string
-		// noSrc is true if the command adds the source itself.
-		noSrc bool
-	}{
-		{name: "ping", args: func(string) []string { return []string{"ping", "@pg", "--ping.timeout=1m"} }},
-		{
-			name:  "add",
-			noSrc: true,
-			args: func(loc string) []string {
-				return []string{"add", "--driver=postgres", "--handle=@pg", loc}
-			},
+// TestBaseOptions_Add verifies that sq add applies conn.open-timeout in base
+// config when it pings the new source. See #2245.
+func TestBaseOptions_Add(t *testing.T) {
+	t.Parallel()
+
+	tr := newBaseOptsRun(t, options.Options{driver.OptConnOpenTimeout.Key(): 200 * time.Millisecond})
+	start := time.Now()
+	err := tr.Exec("add", "--driver=postgres", "--handle=@pg", silentServerLoc(t))
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(start), baseTimeoutLimit)
+}
+
+// TestBaseOptions_Add_NotSaved verifies that sq add doesn't save the base
+// config options on the new source.
+func TestBaseOptions_Add_NotSaved(t *testing.T) {
+	t.Parallel()
+
+	tr := newBaseOptsRun(t, options.Options{driver.OptConnMaxOpen.Key(): 3})
+	require.NoError(t, tr.Exec("add", "--handle=@db", "sqlite3://"+filepath.Join(tu.TempDir(t), "a.db")))
+	tr.Reset() // Reload the config.
+	src, err := tr.Run.Config.Collection.Get("@db")
+	require.NoError(t, err)
+	require.Empty(t, src.Options)
+}
+
+// TestBaseOptions_Add_DetectConnParams verifies that sq add applies
+// conn.open-timeout in base config when it probes an rqlite server for
+// connection parameters, before it pings the source. See #2245.
+func TestBaseOptions_Add_DetectConnParams(t *testing.T) {
+	t.Parallel()
+
+	// The server never replies to the first request, which is the probe. It
+	// sends how long the client waited for the reply.
+	var reqs atomic.Int64
+	waited := make(chan time.Duration, 1)
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if reqs.Add(1) > 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		start := time.Now()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(baseTimeoutLimit):
+		}
+		waited <- time.Since(start)
+	}))
+	t.Cleanup(srvr.Close)
+
+	tr := newBaseOptsRun(t, options.Options{driver.OptConnOpenTimeout.Key(): 200 * time.Millisecond})
+	// The ping fails, as the server isn't rqlite.
+	require.Error(t, tr.Exec("add", "--driver=rqlite", "--handle=@rq",
+		"rqlite://"+strings.TrimPrefix(srvr.URL, "http://")))
+	require.Less(t, <-waited, baseTimeoutLimit)
+}
+
+// TestBaseOptions_ScratchSource verifies that the pool of a user's scratch
+// source gets conn.max-open from base config, and not from the document source
+// that's ingested into it. See #2245.
+func TestBaseOptions_ScratchSource(t *testing.T) {
+	t.Parallel()
+
+	dir := tu.TempDir(t)
+	fp := filepath.Join(dir, "a.csv")
+	require.NoError(t, os.WriteFile(fp, []byte("x\n1\n"), 0o600))
+
+	tr := newBaseOptsRun(t, options.Options{driver.OptConnMaxOpen.Key(): 2},
+		source.Source{
+			Handle:   "@scratch_db",
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.Join(dir, "scratch.db"),
 		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			th := testh.New(t)
-			loc := silentServerLoc(t)
-			tr := testrun.New(th.Context, t, nil).Hush()
-			// Set the options before Add, which saves the config: Reset reloads it.
-			tr.Run.Config.Options = options.Options{driver.OptConnOpenTimeout.Key(): 200 * time.Millisecond}
-			tr.Add(*th.Source(sakila.SL3))
-			if !tc.noSrc {
-				tr.Add(source.Source{Handle: "@pg", Type: drivertype.Pg, Location: loc})
-			}
-
-			start := time.Now()
-			err := tr.Reset().Exec(tc.args(loc)...)
-			require.Error(t, err)
-			require.Less(t, time.Since(start), limit, "base config conn.open-timeout was ignored")
+		source.Source{
+			Handle:   "@doc",
+			Type:     drivertype.CSV,
+			Location: fp,
+			Options:  options.Options{driver.OptConnMaxOpen.Key(): 3},
 		})
-	}
+	coll := tr.Run.Config.Collection
+	_, err := coll.SetScratch("@scratch_db")
+	require.NoError(t, err)
+	require.NoError(t, cli.FinishRunInit(tr.Context, tr.Run))
+	t.Cleanup(func() { require.NoError(t, tr.Run.Close()) })
+
+	doc, err := coll.Get("@doc")
+	require.NoError(t, err)
+	grip, err := tr.Run.Grips.Open(tr.Context, doc, driver.ModeReadOnly)
+	require.NoError(t, err)
+	db, err := grip.DB(tr.Context)
+	require.NoError(t, err)
+	require.Equal(t, 2, db.Stats().MaxOpenConnections)
+	require.Empty(t, coll.Scratch().Options, "the user's source must not change")
 }
 
 // TestBaseOptions_InsertDest verifies that conn.max-open in base config
@@ -107,15 +212,17 @@ func TestBaseOptions_InsertDest(t *testing.T) {
 					}
 				}
 
-				tr := testrun.New(ctx, t, nil).Hush()
-				// Set the options before Add, which saves the config: Reset reloads it.
-				tr.Run.Config.Options = options.Options{driver.OptConnMaxOpen.Key(): 1}
-				tr.Add(*origin, *dest)
-				require.NoError(t, tr.Reset().Exec(args...))
+				tr := newBaseOptsRun(t, options.Options{driver.OptConnMaxOpen.Key(): 1}, *origin, *dest)
+				tr.Context = ctx
+				require.NoError(t, tr.Exec(args...))
 
 				gotDest, err := tr.Run.Config.Collection.Get(dest.Handle)
 				require.NoError(t, err)
 				require.Equal(t, 1, driver.OptConnMaxOpen.Get(gotDest.Options))
+
+				require.NoError(t, tr.Reset().Exec("sql", "--src="+dest.Handle, "--csv", "--no-header",
+					"SELECT count(*) FROM "+destTbl))
+				require.Equal(t, "5", strings.TrimSpace(tr.Out.String()))
 			})
 		}
 	}

@@ -11,6 +11,10 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
+func TestSourceWithBaseOptions_nil(t *testing.T) {
+	require.Nil(t, driver.SourceWithBaseOptions(nil, options.Options{driver.OptConnMaxOpen.Key(): 1}))
+}
+
 // TestGrips_Open_BaseOptions verifies that Grips.Open gives the driver a
 // source whose options include the context's options, which hold the base
 // config. The source's own options take precedence, and the caller's source

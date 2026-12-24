@@ -277,7 +277,10 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 		scratchSrcFunc = sqlite3.NewScratchSource
 	} else {
 		scratchSrcFunc = func(_ context.Context, _ string) (src *source.Source, clnup func() error, err error) {
-			return scratchSrc, nil, nil
+			// Grips opens a scratch source directly, so merge the base config
+			// options here. This is a clone, so Grips can't change the user's
+			// source.
+			return driver.SourceWithBaseOptions(scratchSrc, ru.Config.Options), nil, nil
 		}
 	}
 

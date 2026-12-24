@@ -977,7 +977,7 @@ func TestDBWriter_NoTx_CreateHookFails(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	w := libsq.NewDBWriter("test", grip, noTxTbl, 16, hook)
+	w := libsq.NewDBWriter("test", grip, noTxTbl, 16, libsq.DBWriterPreWriteHook{Write: hook})
 	_, _, openErr := w.Open(ctx, cancel, noTxRecMeta())
 	require.Error(t, openErr)
 	require.ErrorIs(t, openErr, hookErr)

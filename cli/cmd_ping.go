@@ -183,12 +183,9 @@ func pingSources(ctx context.Context, dp driver.Provider, reg *secret.Registry, 
 			// then we'll bubble that up and ignore the remaining goroutines.
 			return context.Canceled
 
-		case errors.Is(result.err, context.DeadlineExceeded):
-			// If timeout occurred, set the duration to timeout.
-			result.duration = timeout
-			pingErrExists = true
-
 		case result.err != nil:
+			// The error can be the driver's own timeout, conn.open-timeout,
+			// which can be shorter than the ping timeout.
 			pingErrExists = true
 		}
 
@@ -258,7 +255,8 @@ func pingSource(ctx context.Context, dp driver.Provider, reg *secret.Registry, b
 
 	select {
 	case <-ctx.Done():
-		resultCh <- pingResult{src: src, err: ctx.Err()}
+		// If the ping timed out, its duration is the timeout.
+		resultCh <- pingResult{src: src, duration: timeout, err: ctx.Err()}
 	case result := <-doneCh:
 		resultCh <- result
 	}
