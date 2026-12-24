@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	betaLabel = "EARLY BETA"
 	minWidth  = 60
 	minHeight = 12
 )
@@ -130,8 +129,7 @@ func (m *Model) layout() browse.Layout {
 	pr := m.cfg.Pr
 	f := browse.Frame{
 		Pr: pr, Width: m.width, Height: m.height,
-		FooterLabel: betaLabel,
-		Title:       stringz.Printable(m.currentAddress()), Preview: m.detailView,
+		Title: stringz.Printable(m.currentAddress()), Preview: m.detailView,
 		PreviewFocused: m.focused == paneDetail, Keys: m.helpKeys(), ShortHelp: shortHelp,
 	}
 	var rows []string
@@ -293,7 +291,7 @@ func (m *Model) helpView() string {
 	for _, line := range bindings {
 		lines = append(lines, fmt.Sprintf("  %-16s", line[0])+pr.Muted.Sprint(line[1]))
 	}
-	lines = append(lines, "", " ?"+pr.Muted.Sprint(" back    "+betaLabel))
+	lines = append(lines, "", " ?"+pr.Muted.Sprint(" back"))
 	for i, l := range lines {
 		lines[i] = ansi.Truncate(l, m.width, "…")
 	}
