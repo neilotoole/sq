@@ -210,7 +210,8 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			require.NoError(t, tr.Exec("config", "set", "format", "json"))
 
 			tr.Reset().Add(*src)
-			require.NoError(t, tr.Exec("ping"), "source %s should be available", handle)
+			err := tr.Exec("ping")
+			require.NoError(t, err, "source %s should be available: %s", handle, tr.Out)
 
 			for _, tc := range testCases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -358,7 +359,8 @@ func TestCmdSQL_MultipleStatements(t *testing.T) {
 			tr := testrun.New(th.Context, t, nil).Hush()
 
 			tr.Add(*src)
-			require.NoError(t, tr.Exec("ping"), "source %s should be available", handle)
+			err := tr.Exec("ping")
+			require.NoError(t, err, "source %s should be available: %s", handle, tr.Out)
 
 			for _, tc := range testCases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -536,11 +538,12 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 			require.NoError(t, tr.Exec("config", "set", "format", "json"))
 
 			tr.Reset().Add(*src)
-			require.NoError(t, tr.Exec("ping"), "source %s should be available", handle)
+			err := tr.Exec("ping")
+			require.NoError(t, err, "source %s should be available: %s", handle, tr.Out)
 
 			// Setup: Create test table and insert initial data
 			tr.Reset()
-			err := tr.Exec("sql", cfg.createSQL)
+			err = tr.Exec("sql", cfg.createSQL)
 			require.NoError(t, err, "failed to create test table")
 
 			tr.Reset()
