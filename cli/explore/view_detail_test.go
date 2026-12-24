@@ -144,7 +144,7 @@ func TestPreviewLines(t *testing.T) {
 	m.preview = &previewBuffer{meta: meta, rows: rows}
 	lines := m.previewView(100, 12)
 	require.Len(t, lines, 4)
-	require.Contains(t, lines[1], "PENELOPE")
+	require.Contains(t, lines[1], "Mike")
 	require.Contains(t, lines[1], "NULL")
 	require.NotEqual(t, ansi.Strip(lines[1]), lines[1])
 	pr.EnableColor(false)

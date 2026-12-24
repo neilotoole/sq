@@ -277,25 +277,25 @@ func describeElement(el output.ThemeElement) string {
 }
 
 // SampleRecords returns a few records of sample query output, and their
-// metadata, for showing a theme applied to real output.
+// metadata, for showing a theme applied to real output. They're payments
+// from the Sakila sample database, joined with the staff who took them: a
+// row with a decimal, a string, a bool, a null and a datetime.
 func SampleRecords() (record.Meta, []record.Record) {
 	field := func(name string, k kind.Kind) *record.FieldMeta {
 		return record.NewFieldMeta(&record.ColumnTypeData{Name: name, Kind: k, Nullable: true}, "")
 	}
-	// Short names and a date keep the table under 50 columns, so it fits
-	// beside the theme browser's list in an 80-column terminal.
+	// The table is at most 56 columns wide, so it fits beside the theme
+	// browser's list in an 80-column terminal.
 	meta := record.Meta{
-		field("id", kind.Int),
-		field("name", kind.Text),
-		field("rating", kind.Decimal),
+		field("amount", kind.Decimal),
+		field("username", kind.Text),
 		field("active", kind.Bool),
-		field("updated", kind.Date),
-		field("notes", kind.Text),
+		field("picture", kind.Bytes),
+		field("payment_date", kind.Datetime),
 	}
-	day := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
 	recs := []record.Record{
-		{int64(1), "PENELOPE", decimal.RequireFromString("4.99"), true, day, nil},
-		{int64(2), "NICK", decimal.RequireFromString("2.99"), false, day, "Comedy"},
+		{decimal.RequireFromString("2.99"), "Mike", true, nil, time.Date(2005, 5, 25, 11, 30, 37, 0, time.UTC)},
+		{decimal.RequireFromString("0.99"), "Mike", true, nil, time.Date(2005, 5, 28, 10, 35, 23, 0, time.UTC)},
 	}
 	return meta, recs
 }

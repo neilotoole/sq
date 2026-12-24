@@ -200,11 +200,12 @@ func TestPreview(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("\n%s", got)
 	plain := ansi.Strip(got)
-	require.Contains(t, plain, cmdText+"\nid  name      rating  active  updated     notes")
-	require.Contains(t, plain, cmdJSON+"\n"+`{"id": 1, "name": "PENELOPE", "notes": null}`)
+	require.Contains(t, plain, cmdText+"\namount  username  active  picture  payment_date\n"+
+		"2.99    Mike      true    NULL     2005-05-25T11:30:37Z\n")
+	require.Contains(t, plain, cmdJSON+"\n"+`{"staff_id": 1, "username": "Mike", "picture": null}`)
 	require.Contains(t, plain, cmdSQL+"\n"+previewSQL)
 	require.Contains(t, plain, cmdDiff+"\n--- @prod.actor\n+++ @dev.actor\n@@ -1,2 +1,2 @@")
-	require.Contains(t, plain, "+2  NICK      2.99  false  2026-12-19  Drama")
+	require.Contains(t, plain, "+2  NICK      BERGMAN   2026-12-19T16:20:05Z")
 	require.Contains(t, got, "\x1b[", "the preview is colored")
 	for _, line := range strings.Split(plain, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), 56, line)
@@ -321,8 +322,17 @@ func TestCommandLine(t *testing.T) {
 	require.Contains(t, got, colorz.NewStyle(handleSpec).Sprint("@prod.actor"), "handles are faint")
 	strSpec := pr.String.Spec()
 	strSpec.Attrs = (strSpec.Attrs | colorz.AttrFaint) &^ colorz.AttrBold
-	require.Contains(t, commandLine(pr, cmdText), colorz.NewStyle(strSpec).Sprint("'.actor | .[0:2]'"),
-		"the query is faint")
+	require.Contains(t, commandLine(pr, cmdJSON),
+		colorz.NewStyle(strSpec).Sprint("'.staff | .staff_id, .username, .picture'"), "the query is faint")
+
+	// A query that spans lines: each line has its own styling.
+	got = commandLine(pr, cmdText)
+	require.Equal(t, cmdText, ansi.Strip(got))
+	_, query, _ := strings.Cut(cmdText, "sq ")
+	first, second, ok := strings.Cut(query, "\n")
+	require.True(t, ok)
+	require.True(t, strings.HasSuffix(got,
+		colorz.NewStyle(strSpec).Sprint(first)+"\n"+colorz.NewStyle(strSpec).Sprint(second)))
 
 	pr.EnableColor(false)
 	require.Equal(t, cmdDiff, commandLine(pr, cmdDiff))
