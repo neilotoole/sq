@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -58,7 +59,7 @@ func TestCheckEnv(t *testing.T) {
 }
 
 func TestUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"bogus"}, {"drop"}, {"drop", "a", "b"}, {"sweep", "x"}} {
+	for _, args := range [][]string{nil, {"bogus"}, {"drop"}, {"drop", "a", "b"}, {"sweep", "x"}, {"failures"}} {
 		code, stdout, stderr := runCmd(t, newFixture, args...)
 		require.Equal(t, 2, code, "%q", args)
 		require.Empty(t, stdout)
@@ -99,6 +100,11 @@ func TestSweepDrop(t *testing.T) {
 			name: "drop_fails", args: []string{"drop", name}, fx: fakeFixture{exists: true, err: errFake},
 			want: 1, wantErr: "bqfixture: fake failure\n",
 		},
+		{
+			name: "login_fails", args: []string{"sweep"},
+			fx:   fakeFixture{err: errors.New(`Get "https://h.example/x": status code 401: ` + tokensText)},
+			want: 1, wantErr: `bqfixture: Get "[url]": status code 401: ` + tokensRedacted + "\n",
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -114,6 +120,35 @@ func TestSweepDrop(t *testing.T) {
 			require.True(t, tc.fx.closed)
 		})
 	}
+}
+
+// tokensText has a token of each kind, and tokensRedacted is the same text
+// without them.
+const (
+	tokensText = `{"a": "Bearer abc.DEF-1", "b": "ya29.d.c0AY_x-1", "c": "eyJhbGci.eyJzdWIi.c2ln-_x"} ` +
+		`Bearer x\n sa@p.iam.gserviceaccount.com eyJust`
+	tokensRedacted = `{"a": "[token]", "b": "[token]", "c": "[token]"} [token]\n [email] eyJust`
+)
+
+func TestFailures(t *testing.T) {
+	// Package cilog tests the rest. The command needs no envar.
+	t.Setenv(bqfixture.EnvVar, "")
+	output, err := json.Marshal(tokensText)
+	require.NoError(t, err)
+	file := filepath.Join(tu.TempDir(t), "test.json")
+	in := `{"Action":"output","Package":"p","Test":"T","OutputType":"error","Output":` + string(output) + `}
+{"Action":"fail","Package":"p","Test":"T","Elapsed":1.5}
+`
+	require.NoError(t, os.WriteFile(file, []byte(in), 0o600))
+	code, stdout, stderr := runCmd(t, newFixture, "failures", file)
+	require.Equal(t, 0, code)
+	require.Equal(t, "FAIL p T (1.50s)\n  | "+tokensRedacted+"\n", stdout)
+	require.Empty(t, stderr)
+
+	code, stdout, stderr = runCmd(t, newFixture, "failures", file+"x")
+	require.Equal(t, 1, code)
+	require.Empty(t, stdout)
+	require.Contains(t, stderr, "test.jsonx")
 }
 
 // fakeFixture is a fixture whose methods return its fields.

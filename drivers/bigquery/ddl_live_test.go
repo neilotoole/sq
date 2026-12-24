@@ -278,7 +278,13 @@ func TestLive_Schema(t *testing.T) {
 	l := newLiveDB(t)
 	name := stringz.UniqTableName("sq_test_run_schema")
 	project, _ := l.th.BQDataset()
+	dropped := false
 	t.Cleanup(func() {
+		if dropped {
+			// An account that can delete only its own datasets, such as CI's,
+			// gets "access denied" for one that doesn't exist, despite IF EXISTS.
+			return
+		}
 		// Without the project, this would look in the billing project.
 		stmt := "DROP SCHEMA IF EXISTS `" + project + "`.`" + name + "` CASCADE"
 		_, err := l.db.ExecContext(context.WithoutCancel(l.ctx), stmt)
@@ -302,6 +308,7 @@ func TestLive_Schema(t *testing.T) {
 	exists, err = l.drvr.SchemaExists(l.ctx, l.db, name)
 	require.NoError(t, err)
 	require.False(t, exists)
+	dropped = true
 	require.True(t, l.exists(sakila.TblActor))
 }
 
