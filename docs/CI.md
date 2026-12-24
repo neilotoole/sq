@@ -356,6 +356,8 @@ flowchart LR
 - `port` is the host port the DSN uses. An image that listens on another port sets it as
   `container_port`: `mariadb` publishes its 3306 on 3307, so it can run alongside `mysql`
   locally.
+- `container_env` holds envars to start the container with. `cassandra` uses it to enable
+  materialized views, which are off by default: see [`SAKILA.md`](./SAKILA.md#the-engine-matrix).
 - The hermetic test `scripts/build-db-matrix_test.sh` fails if `tags` is not newest-first, if two
   engines share a port or an envar, or if an entry's driver directory doesn't exist.
 

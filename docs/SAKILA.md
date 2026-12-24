@@ -118,6 +118,11 @@ that year's next LTS ships, so the matrix lists releases rather than `:YY`.
 The Cassandra image has the 16 tables, and no views: a Cassandra view reads a single table. Its
 columns are in Cassandra's order, with the primary key first and then the rest by name.
 
+Cassandra has materialized views off by default. `container_env` in the manifest sets
+`JVM_EXTRA_OPTS` to turn them on, and CI and `sakila-start-local.sh` pass it to the container. On a
+server that you start without it, `TestMaterializedView` skips. The value replaces the image's own, so
+it repeats that too.
+
 ## Running external engines locally
 
 [`sakila-start-local.sh`](../sakila-start-local.sh) starts every engine from the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"net"
 	"slices"
 	"strings"
 
@@ -59,6 +60,9 @@ var (
 // driveri is the Cassandra implementation of driver.SQLDriver.
 type driveri struct {
 	log *slog.Logger
+
+	// resolver looks up hosts. If it's nil, that's as net.DefaultResolver does.
+	resolver *net.Resolver
 }
 
 // DriverMetadata implements driver.Driver.
@@ -164,7 +168,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		return nil, err
 	}
 	timeout := driver.OptConnOpenTimeout.Get(options.Merge(options.FromContext(ctx), src.Options))
-	if err = useOnlyHosts(ctx, cfg, timeout); err != nil {
+	if err = useOnlyHosts(ctx, d.resolver, cfg, timeout); err != nil {
 		return nil, err
 	}
 	db := sql.OpenDB(newConnector(cfg, d.log))

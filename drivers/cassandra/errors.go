@@ -23,8 +23,23 @@ func errw(err error) error {
 	if errors.Is(err, gocql.ErrUseStmt) {
 		return errz.New("cassandra: USE isn't supported")
 	}
+	if errors.Is(err, gocql.ErrTimeoutNoResponse) && !errz.Has[*timeoutError](err) {
+		return errz.Err(&timeoutError{err})
+	}
 	return errz.Err(err)
 }
+
+// timeoutError is a gocql.ErrTimeoutNoResponse that says which limit the
+// response exceeded.
+type timeoutError struct{ error }
+
+// Error implements error.
+func (e *timeoutError) Error() string {
+	return `no response from Cassandra within the "` + paramTimeout + `" of the source's location`
+}
+
+// Unwrap returns the wrapped error.
+func (e *timeoutError) Unwrap() error { return e.error }
 
 // missingTable returns the name of the table that err says doesn't exist.
 // Cassandra has no error code for that, only the message "table tbl does not

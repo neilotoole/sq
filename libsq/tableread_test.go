@@ -287,6 +287,29 @@ func TestTableReadPlanner(t *testing.T) {
 			wantReads: []string{`SELECT 1 FROM "actor"`},
 		},
 		{
+			// A limit of zero applies to the read, whatever is done with its rows.
+			name:      "no-rows-of-a-count",
+			in:        `.actor | count | .[0:0]`,
+			want:      `SELECT count(*) AS "count" FROM "actor" LIMIT 0 OFFSET 0`,
+			wantReads: []string{`SELECT 1 FROM "actor" LIMIT ? OFFSET ?`},
+			skipExec:  true, // There are no records to compare.
+		},
+		{
+			name: "no-rows-of-a-join",
+			in:   `.actor:a | join(.film_actor:fa, .actor_id) | .first_name | order_by(.first_name) | .[0:0]`,
+			wantReads: []string{
+				`SELECT "actor_id", "first_name" FROM "actor" LIMIT ? OFFSET ?`,
+				`SELECT "actor_id" FROM "film_actor" LIMIT ? OFFSET ?`,
+			},
+			skipExec: true,
+		},
+		{
+			// The count has a row, though the rows that it counts are none.
+			name:      "count-of-no-rows",
+			in:        `.actor | .[0:0] | count`,
+			wantReads: []string{`SELECT 1 FROM "actor" LIMIT ? OFFSET ?`},
+		},
+		{
 			// Only one of the tables has a film_id. Both have an actor_id.
 			name: "join-filters",
 			in: `.actor:a | join(.film_actor:fa, .actor_id) | where(.a.actor_id == 1 && .fa.film_id > 900 && .film_id < 980) ` +
