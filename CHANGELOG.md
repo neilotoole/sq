@@ -6,6 +6,132 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
+## Unreleased
+
+Highlights include a new [Cassandra driver](https://sq.io/docs/drivers/cassandra) (beta), inserts
+into [DuckDB](https://sq.io/docs/drivers/duckdb) that are about ten times faster, and
+[editor support](https://sq.io/docs/config#editor-support) for `sq`'s config files. There are also
+many fixes for SQLite, rqlite, and [`--insert`](https://sq.io/docs/output#insert).
+
+> [!IMPORTANT]
+> **Before upgrading**, review the breaking changes (☢️), particularly if a script runs
+> [`sq version`](https://sq.io/docs/cmd/version) or reads the output of
+> [`sq inspect`](https://sq.io/docs/inspect).
+>
+> If you're upgrading from `v0.57.0` or earlier, also review the breaking changes in
+> [`v0.58.1`](https://github.com/neilotoole/sq/releases/tag/v0.58.1).
+
+### Added
+
+- 🐥 **[Cassandra](https://sq.io/docs/drivers/cassandra) driver** ([#2204]). Query and inspect Apache
+  Cassandra, join its tables with other sources, and insert into existing tables. By default, `sq`
+  refuses a query, such as a plain `count`, that has to read a whole table but doesn't return every
+  row. To allow it, set
+  [`driver.cassandra.allow-full-scan`](https://sq.io/docs/drivers/cassandra#full-table-scans).
+  (🫡: [@jamesainslie](https://github.com/jamesainslie))
+- **[Editor support for config](https://sq.io/docs/config#editor-support)** ([#2241]). YAML editors
+  can now suggest options and flag mistakes in `sq.yml` and in files opened by
+  [`sq config edit`](https://sq.io/docs/cmd/config-edit). For offline use,
+  [`sq jsonschema config`](https://sq.io/docs/cmd/jsonschema-config) prints the schema.
+- **Upgrade hints** ([#2199]). When there's a newer release, `sq version -v` shows how to upgrade for
+  the way you installed `sq`. If you package `sq`, see how to
+  [turn update checks on or off](https://sq.io/docs/install/other#packaging) in your build.
+  (🫡: [@drluckyspin](https://github.com/drluckyspin))
+- 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore) (early beta)** ([#2216], [#2235], [#2237]).
+  Press `f` to list a table's foreign keys and `enter` to follow one. Large sets of numbered or
+  dated tables are now grouped, slow sources show progress, and view definitions appear in the
+  details pane. The terminal must be at least 60 columns by 12 rows.
+
+### Changed
+
+- ☢️ **[Update check](https://sq.io/docs/cmd/version#update-check)** ([#2198], [#2213]). `sq version`
+  no longer goes online when its output is piped, in CI, or with `--json` or `--yaml`. In JSON and
+  YAML, `latest_version` is now `null` unless you add the new `--check` flag, which fails if the
+  lookup fails.
+  - In a terminal, `sq version` checks at most once a day. To turn that off, set
+    `SQ_NO_UPDATE_CHECK=1` or run `sq config set update.check false`.
+  - 🫡: [@drluckyspin](https://github.com/drluckyspin)
+- ☢️ **Rosé Pine [themes](https://sq.io/docs/config/themes)** ([#2205]). `rose-pine-dawn` and
+  `rose-pine-dark`, added in `v0.58.2`, are now one theme, `rose-pine`, that adapts to light and dark
+  terminals. If you use either one, run `sq config set theme rose-pine`. Otherwise, `sq` uses the
+  `default` theme. In a custom theme, change `extends` to `rose-pine`.
+  (🫡: [@drluckyspin](https://github.com/drluckyspin))
+- ☢️ **[SQLite location parameters](https://sq.io/docs/drivers/sqlite#add-source)** ([#2210],
+  [#2214]). `mode`, `immutable` and `cache` now apply to every command. Some commands used to ignore
+  them, so a source that has one may behave differently:
+  - Writes to a `mode=ro` or `immutable=1` source now fail.
+  - With `mode=memory`, `sq` no longer reads or writes a file. If the source now looks empty, remove
+    the parameter.
+  - With `cache=shared`, an insert can fail with `database table is locked`. If so, remove the
+    parameter.
+- ☢️ **`sq inspect` output** ([#2182], [#2236], [#2237], [#1432]). The
+  [upgrade guide](https://sq.io/docs/inspect/changelog/#unreleased) has examples.
+  - rqlite sources now include incoming foreign keys, unique constraints and indexes, as SQLite
+    sources do.
+  - On Postgres, foreign keys now have the right tables and columns when several tables use the same
+    constraint name. Incoming keys are limited to the current schema.
+  - On SQLite and rqlite, `ref_table` now has the parent table's own name, even if the foreign key
+    declares it in a different case.
+  - `--dbprops` on a CSV, Excel or other document source no longer lists `query_only`.
+  - 🫡: [@yuga-hashimoto](https://github.com/yuga-hashimoto)
+- **DuckDB inserts** ([#2242], [#2233]). Inserting rows into DuckDB, for example with `--insert`, is
+  about ten times faster.
+
+### Fixed
+
+- 🔒 **Passwords that contain `#`** ([#2125]). If a password or token in a source location's
+  parameters contained a `#`, [`sq ls -v`](https://sq.io/docs/cmd/ls), logs, errors and shell
+  completion showed the part after it. They also showed credentials in parameters that followed a
+  `#`. (🫡: [@biisal](https://github.com/biisal))
+- **`--insert`** ([#2238], [#2243], [#2215], [#2272], [#2251], [#2271]):
+  - [`sq sql --insert`](https://sq.io/docs/cmd/sql) now refuses a statement such as
+    `DELETE FROM actor`. Previously it deleted the rows from the source, then crashed.
+  - A large insert into the SQLite database that the query reads no longer takes minutes.
+  - An insert into an existing SQLite table now waits for another process to finish writing, instead
+    of failing at once with `database is locked`.
+  - `sq` no longer hangs if [`conn.max-open`](https://sq.io/docs/config#connmax-open) is `1`.
+    Inserting into the source that the query reads needs two connections, so it now returns an
+    error.
+  - 🫡: [@Lumichandesu](https://github.com/Lumichandesu)
+- **Read-only SQLite** ([#2219], [#2067]). `sq sql --readonly` now blocks writes to a SQLite source,
+  including to temporary tables and attached files. Commands that only read a source no longer create
+  a missing database file in some cases. (🫡: [@stan270](https://github.com/stan270))
+- **Oracle dates** ([#2265]). When the Oracle server isn't on UTC, `DATE` and `TIMESTAMP` values no
+  longer get its UTC offset, which could shift them when they were copied to another database. They
+  now keep their clock time and are read as UTC. If yours are in another time zone,
+  [set `SERVER LOCATION`](https://sq.io/docs/drivers/oracle#dates-and-time-zones).
+- **[rqlite](https://sq.io/docs/drivers/rqlite)** ([#2266], [#2273]). `sq inspect` no longer crashes a
+  server that has about 200 tables or more.
+  [`conn.open-timeout`](https://sq.io/docs/config#connopen-timeout) and the location's
+  [`timeout`](https://sq.io/docs/drivers/rqlite#timeout) parameter now take effect.
+  - With `insecure=true`, `conn.open-timeout` used to limit queries too. Use `timeout` for that.
+- **Table names on SQLite and rqlite** ([#1432]). `--insert`,
+  [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
+  [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate) now ignore case in table names, as the
+  databases do. `sq tbl copy` also fixes several problems with copied triggers, and returns an error
+  if it can't copy one correctly.
+- **`sq inspect` on SQLite** ([#2255], [#2250]). Fixed a failure on foreign keys that don't name the
+  columns they refer to, such as `REFERENCES parent`. Databases with many triggers are faster to
+  inspect.
+- **Cached files** ([#2236], [#2207]). SQL run on a document source, such as CSV or Excel, can no
+  longer change its cached data, which made later queries return wrong results. On Windows, canceling
+  a JSON import no longer leaves a partial cache file behind.
+  (🫡: [@Ayham970](https://github.com/Ayham970))
+- **Joins** ([#2203]). Fixed joins between aliased tables that use the short form, such as
+  `.actor:a | join(.film_actor:f, .actor_id)`, when a schema or catalog is set for the source.
+  (🫡: [@arturbordignon](https://github.com/arturbordignon))
+- **Config options** ([#2173], [#2251], [#2258]). [`sq diff`](https://sq.io/docs/diff),
+  [`sq ping`](https://sq.io/docs/cmd/ping), [`sq add`](https://sq.io/docs/cmd/add) and the
+  destination of `sq sql --insert` now apply options that you set for all sources. `sq` rejects
+  negative byte sizes in `sq.yml`. (🫡: [@HY-Kai741](https://github.com/HY-Kai741))
+- **Running several `sq` commands at once** ([#2192], [#2208]). `sq add` and
+  [`sq mv`](https://sq.io/docs/cmd/mv) no longer block other commands while they wait for a password,
+  a secret or a connection. [`sq src`](https://sq.io/docs/cmd/src) and
+  [`sq group`](https://sq.io/docs/cmd/group) no longer overwrite another command's config change.
+  `sq mv @active GROUP` now works. (🫡: [@jamesainslie](https://github.com/jamesainslie))
+- **`sq diff --data`** ([#1866]). Redirected or piped output no longer has fragments of color codes,
+  such as `31m`, at the start of some lines. (🫡: [@lyn1dev](https://github.com/lyn1dev))
+
 ## [v0.58.2] - 2026-12-22
 
 This release has security fixes (🔒) and two new color themes.
@@ -2136,6 +2262,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1422]: https://github.com/neilotoole/sq/issues/1422
 [#1423]: https://github.com/neilotoole/sq/issues/1423
 [#1428]: https://github.com/neilotoole/sq/pull/1428
+[#1432]: https://github.com/neilotoole/sq/pull/1432
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
 [#1488]: https://github.com/neilotoole/sq/pull/1488
@@ -2163,6 +2290,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1830]: https://github.com/neilotoole/sq/pull/1830
 [#1839]: https://github.com/neilotoole/sq/pull/1839
 [#1847]: https://github.com/neilotoole/sq/pull/1847
+[#1866]: https://github.com/neilotoole/sq/pull/1866
 [#1883]: https://github.com/neilotoole/sq/pull/1883
 [#1884]: https://github.com/neilotoole/sq/pull/1884
 [#1888]: https://github.com/neilotoole/sq/pull/1888
@@ -2195,6 +2323,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2043]: https://github.com/neilotoole/sq/pull/2043
 [#2046]: https://github.com/neilotoole/sq/pull/2046
 [#2059]: https://github.com/neilotoole/sq/pull/2059
+[#2067]: https://github.com/neilotoole/sq/pull/2067
 [#2079]: https://github.com/neilotoole/sq/pull/2079
 [#2086]: https://github.com/neilotoole/sq/pull/2086
 [#2104]: https://github.com/neilotoole/sq/pull/2104
@@ -2202,6 +2331,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2117]: https://github.com/neilotoole/sq/pull/2117
 [#2120]: https://github.com/neilotoole/sq/pull/2120
 [#2121]: https://github.com/neilotoole/sq/pull/2121
+[#2125]: https://github.com/neilotoole/sq/pull/2125
 [#2129]: https://github.com/neilotoole/sq/pull/2129
 [#2137]: https://github.com/neilotoole/sq/pull/2137
 [#2141]: https://github.com/neilotoole/sq/pull/2141
@@ -2213,7 +2343,40 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2166]: https://github.com/neilotoole/sq/pull/2166
 [#2169]: https://github.com/neilotoole/sq/pull/2169
 [#2171]: https://github.com/neilotoole/sq/pull/2171
+[#2173]: https://github.com/neilotoole/sq/pull/2173
+[#2182]: https://github.com/neilotoole/sq/pull/2182
+[#2192]: https://github.com/neilotoole/sq/pull/2192
 [#2195]: https://github.com/neilotoole/sq/pull/2195
+[#2198]: https://github.com/neilotoole/sq/pull/2198
+[#2199]: https://github.com/neilotoole/sq/pull/2199
+[#2203]: https://github.com/neilotoole/sq/pull/2203
+[#2204]: https://github.com/neilotoole/sq/pull/2204
+[#2205]: https://github.com/neilotoole/sq/pull/2205
+[#2207]: https://github.com/neilotoole/sq/pull/2207
+[#2208]: https://github.com/neilotoole/sq/pull/2208
+[#2210]: https://github.com/neilotoole/sq/pull/2210
+[#2213]: https://github.com/neilotoole/sq/pull/2213
+[#2214]: https://github.com/neilotoole/sq/pull/2214
+[#2215]: https://github.com/neilotoole/sq/pull/2215
+[#2216]: https://github.com/neilotoole/sq/pull/2216
+[#2219]: https://github.com/neilotoole/sq/pull/2219
+[#2233]: https://github.com/neilotoole/sq/pull/2233
+[#2235]: https://github.com/neilotoole/sq/pull/2235
+[#2236]: https://github.com/neilotoole/sq/pull/2236
+[#2237]: https://github.com/neilotoole/sq/pull/2237
+[#2238]: https://github.com/neilotoole/sq/pull/2238
+[#2241]: https://github.com/neilotoole/sq/pull/2241
+[#2242]: https://github.com/neilotoole/sq/pull/2242
+[#2243]: https://github.com/neilotoole/sq/pull/2243
+[#2250]: https://github.com/neilotoole/sq/pull/2250
+[#2251]: https://github.com/neilotoole/sq/pull/2251
+[#2255]: https://github.com/neilotoole/sq/pull/2255
+[#2258]: https://github.com/neilotoole/sq/pull/2258
+[#2265]: https://github.com/neilotoole/sq/pull/2265
+[#2266]: https://github.com/neilotoole/sq/pull/2266
+[#2271]: https://github.com/neilotoole/sq/pull/2271
+[#2272]: https://github.com/neilotoole/sq/pull/2272
+[#2273]: https://github.com/neilotoole/sq/pull/2273
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
