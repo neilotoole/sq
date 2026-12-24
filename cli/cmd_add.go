@@ -443,6 +443,9 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		if err != nil {
 			return err
 		}
+		// The added source must not store the base config options, so they're
+		// merged only into the source that's pinged.
+		pingSrc = driver.SourceWithBaseOptions(pingSrc, ru.Config.Options)
 		// Ping read-write (not read-only like "sq ping"): "sq add" validates
 		// the source the way it will be used (writable by default), and for a
 		// not-yet-existing file source (DuckDB, SQLite) the read-write ping

@@ -160,6 +160,7 @@ func execSQL(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	applySourceConfigOptions(ru, destSrc)
 
 	return execSQLInsert(ctx, ru, activeSrc, destSrc, destTbl, readOnlySrc)
 }

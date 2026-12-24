@@ -90,18 +90,9 @@ type DBWriterPreWriteHook func(ctx context.Context, recMeta record.Meta, destGri
 // creates destTblName if it does not exist.
 func DBWriterCreateTableIfNotExistsHook(destTblName string) DBWriterPreWriteHook {
 	return func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
-		// With real transactions, the existence check runs on the pool.
-		// Without them, tx is the writer's connection, and the check runs on
-		// it, as the create does.
-		checkDB := tx
-		if destGrip.SQLDriver().Dialect().TxSupport == dialect.TxFull {
-			db, err := destGrip.DB(ctx)
-			if err != nil {
-				return false, err
-			}
-			checkDB = db
-		}
-		tblExists, err := destGrip.SQLDriver().TableExists(ctx, checkDB, destTblName)
+		// The check runs on tx, as the create does. On the pool, it would wait
+		// forever if tx holds the only connection, as with conn.max-open=1.
+		tblExists, err := destGrip.SQLDriver().TableExists(ctx, tx, destTblName)
 		if err != nil {
 			return false, errz.Err(err)
 		}
