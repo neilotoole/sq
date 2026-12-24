@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/config/config-theme-show.schema.json",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/config/config-theme-show.schema.json",
   "title": "sq config theme show --json",
   "description": "A color theme's details and resolved element styles.",
   "examples": [

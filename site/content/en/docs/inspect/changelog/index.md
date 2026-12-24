@@ -14,15 +14,15 @@ to. Each entry shows how values changed and how to adjust your filters. The
 
 <div class="inspect-changelog">
 
-## Unreleased {#unreleased}
+## v0.59.0 {#v0-59-0}
 
 Upgrading from `v0.58.2`
 · [Previous JSON Schemas (rev3)](https://sq.io/jsonschema/rev3/schemacatalog.json)
-· [Preview JSON Schemas (rev4)](https://sq.io/jsonschema/rev4/schemacatalog.json)
+· [Current JSON Schemas (rev4)](https://sq.io/jsonschema/rev4/schemacatalog.json)
 
-### JSON Schema comparison {#unreleased-schemas}
+### JSON Schema comparison {#v0-59-0-schemas}
 
-{{< readfile file="unreleased.diff.md" required="true" >}}
+{{< readfile file="v0.59.0.diff.md" required="true" >}}
 
 ### Postgres foreign keys
 
@@ -34,13 +34,13 @@ Earlier versions could report the wrong parent, repeat a column or list an unrel
 $ sq inspect @postgres.users --json | jq -c '[.fk.incoming[].table]'
 # v0.58.2
 ["invoices","orders"]
-# Unreleased
+# v0.59.0
 ["orders"]
 
 $ sq inspect @postgres.orders --json | jq -c '.fk.outgoing[0] | [.columns, .ref_table]'
 # v0.58.2
 [["owner_id","owner_id"],"orgs"]
-# Unreleased
+# v0.59.0
 [["owner_id"],"users"]
 ```
 
@@ -65,13 +65,13 @@ example, the SQL Server database has a `sales` schema with its own `actor` table
 $ sq inspect @ms --src.schema sales --json | jq -r '.name_fq'
 # v0.58.2
 sakila.dbo
-# Unreleased
+# v0.59.0
 sakila.sales
 
 $ sq inspect @ms.actor --src.schema sales --json | jq -c '[.name_fq, .row_count]'
 # v0.58.2
 ["sakila.dbo.actor",200]
-# Unreleased
+# v0.59.0
 ["sakila.sales.actor",2]
 ```
 
@@ -115,7 +115,7 @@ sq inspect @rq --json |
 { "fk": [], "indexes": [] }
 ```
 
-**After**
+**After** (`v0.59.0`)
 
 ```json
 {
@@ -157,7 +157,7 @@ sq inspect @fk --json |
 {"name":"parent","outgoing":[],"incoming":[]}
 ```
 
-**After**
+**After** (`v0.59.0`)
 
 ```json
 {"name":"child","outgoing":["parent"],"incoming":[]}
