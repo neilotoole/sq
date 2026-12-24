@@ -41,14 +41,7 @@ jobs:
           filter: blob:none
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/jsonschemer/go.mod
-            tools/jsonschemer/go.sum
+        uses: ./.github/actions/setup-go
 
       # sq.io/install.sh redirects to the install.sh attached to the latest
       # release (site/static/_redirects). If that asset is missing, publishing
