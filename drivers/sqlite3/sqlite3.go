@@ -1677,9 +1677,12 @@ func (d *driveri) CanReopenReadOnly(loc string) bool {
 	}
 	isURI := strings.HasPrefix(dsn, "file:")
 	if isURI {
-		dsn, _, _ = strings.Cut(dsn, "#") // Only a URI has a fragment.
+		dsn, _, _ = strings.Cut(dsn, "#")
 	}
 	path, query, _ := strings.Cut(dsn, "?")
+	// The driver opens a plain path as a URI too. It escapes a "#" in the path,
+	// but not in the query, where it starts a fragment.
+	query, _, _ = strings.Cut(query, "#")
 	params, err := url.ParseQuery(query)
 	if err != nil {
 		return false
