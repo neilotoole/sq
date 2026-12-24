@@ -101,8 +101,7 @@ func sourceMetadata(ctx context.Context, c *connector, src *source.Source, noSch
 }
 
 // tableMetadata returns the metadata of the table or view tbl in the source's
-// dataset. Incoming foreign keys from other tables aren't included, since finding
-// them would mean reading every table in the dataset.
+// dataset. Incoming foreign keys aren't included.
 //
 // If tbl doesn't exist, the NotExistError's Name is empty, because it could be
 // the dataset that's missing.
@@ -148,14 +147,9 @@ func tableMetadata(ctx context.Context, c *connector, tbl string) (*metadata.Tab
 				}
 			}
 		}
-		outgoing := foreignKeys(bqTbl, bqMD.TableConstraints.ForeignKeys)
-		var incoming []*metadata.ForeignKey
-		for _, fk := range outgoing {
-			if fk.RefCatalog == "" && fk.RefSchema == "" && fk.RefTable == tbl {
-				incoming = append(incoming, fk)
-			}
-		}
-		md.FK = metadata.NewFKGroup(outgoing, incoming)
+		// BigQuery doesn't allow a foreign key to its own table, so any incoming
+		// keys are in other tables, and finding them would mean reading them all.
+		md.FK = metadata.NewFKGroup(foreignKeys(bqTbl, bqMD.TableConstraints.ForeignKeys), nil)
 	}
 	return md, nil
 }

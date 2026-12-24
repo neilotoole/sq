@@ -372,36 +372,6 @@ func TestSourceMetadata_DatasetDeleted(t *testing.T) {
 	require.Len(t, f.requests(routeDatasetGet), n+1)
 }
 
-// TestTableMetadata_SelfReference checks that a foreign key that refers to its
-// own table is also an incoming one.
-func TestTableMetadata_SelfReference(t *testing.T) {
-	fk := func(name, project, dataset, table string) *bq.TableConstraintsForeignKeys {
-		return &bq.TableConstraintsForeignKeys{
-			Name: name,
-			ReferencedTable: &bq.TableConstraintsForeignKeysReferencedTable{
-				ProjectId: project, DatasetId: dataset, TableId: table,
-			},
-			ColumnReferences: []*bq.TableConstraintsForeignKeysColumnReferences{
-				{ReferencingColumn: "id", ReferencedColumn: "id"},
-			},
-		}
-	}
-	node := fakeTable("node", "TABLE")
-	node.TableConstraints = &bq.TableConstraints{ForeignKeys: []*bq.TableConstraintsForeignKeys{
-		fk("self", "proj", "ds", "node"),
-		fk("other", "proj", "ds", "x"),
-		// The same name, but not the same table.
-		fk("dataset", "proj", "ds2", "node"),
-		fk("project", "proj2", "ds", "node"),
-	}}
-	f := newFakeBQ(t)
-	f.handleTables(node)
-	got, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), "node")
-	require.NoError(t, err)
-	require.Len(t, got.FK.Outgoing, 4)
-	require.Equal(t, got.FK.Outgoing[:1], got.FK.Incoming)
-}
-
 // TestMetadata_MissingDataset checks a source whose dataset doesn't exist, which
 // opens without an error.
 func TestMetadata_MissingDataset(t *testing.T) {
