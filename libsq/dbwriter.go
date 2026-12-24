@@ -268,6 +268,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	w.bi, err = w.destGrip.SQLDriver().NewBatchInsert(
 		biCtx,
 		w.msg,
+		conn,
 		tx,
 		w.destGrip.Source(),
 		w.destTbl,
@@ -321,7 +322,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 					return
 				}
 
-				if err = w.doInsert(biCtx, tx, rec); err != nil {
+				if err = w.doInsert(biCtx, conn, tx, rec); err != nil {
 					w.fail(ctx, tx, err)
 					return
 				}
@@ -397,6 +398,7 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 		biCtx,
 		w.msg,
 		conn,
+		conn,
 		w.destGrip.Source(),
 		w.destTbl,
 		recMeta.Names(),
@@ -441,7 +443,7 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 					return
 				}
 
-				if err := w.doInsert(biCtx, conn, rec); err != nil {
+				if err := w.doInsert(biCtx, conn, conn, rec); err != nil {
 					w.failNoTx(ctx, err)
 					return
 				}
@@ -739,9 +741,9 @@ func (w *DBWriter) flushBatch() error {
 	return firstErr
 }
 
-func (w *DBWriter) doInsert(ctx context.Context, db sqlz.DB, rec record.Record) error {
+func (w *DBWriter) doInsert(ctx context.Context, conn *sql.Conn, db sqlz.DB, rec record.Record) error {
 	if w.ingest != nil {
-		if err := w.prepareIngest(ctx, db, rec); err != nil {
+		if err := w.prepareIngest(ctx, conn, db, rec); err != nil {
 			return err
 		}
 	}
