@@ -620,15 +620,13 @@ func TestUnavailable(t *testing.T) {
 	require.Empty(t, f.requests())
 }
 
-// TestDBProperties checks that the error says that it's BigQuery that has no
-// properties, rather than the driver.
+// TestDBProperties checks that there are no properties, which isn't an error:
+// "sq diff --all" compares them.
 func TestDBProperties(t *testing.T) {
 	f := newFakeBQ(t)
 	db, _ := openFake(t, f, testConfig())
 	got, err := newTestDriver(f).DBProperties(t.Context(), db)
-	require.Nil(t, got)
-	unavailable, ok := errz.As[*driver.FeatureUnavailableError](err)
-	require.True(t, ok, "%v", err)
-	require.Equal(t, driver.ReasonDBMS, unavailable.Reason)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{}, got)
 	require.Empty(t, f.requests())
 }

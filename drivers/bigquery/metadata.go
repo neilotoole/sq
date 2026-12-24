@@ -87,6 +87,13 @@ func sourceMetadata(ctx context.Context, c *connector, src *source.Source, noSch
 		return nil, err
 	}
 
+	if slices.Contains(tbls, nil) {
+		// If the dataset was deleted, so were its tables.
+		if _, err = c.dataset().Metadata(ctx); err != nil {
+			return nil, datasetErr(md.Schema, err)
+		}
+	}
+
 	md.Tables = slices.DeleteFunc(tbls, func(tbl *metadata.Table) bool { return tbl == nil })
 	md.RecomputeTableCounts()
 	metadata.LinkForeignKeys(lg.FromContext(ctx), md)
@@ -94,8 +101,8 @@ func sourceMetadata(ctx context.Context, c *connector, src *source.Source, noSch
 }
 
 // tableMetadata returns the metadata of the table or view tbl in the source's
-// dataset. Incoming foreign keys aren't included, since finding them would mean
-// reading every table in the dataset.
+// dataset. Incoming foreign keys from other tables aren't included, since finding
+// them would mean reading every table in the dataset.
 //
 // If tbl doesn't exist, the NotExistError's Name is empty, because it could be
 // the dataset that's missing.
@@ -141,7 +148,14 @@ func tableMetadata(ctx context.Context, c *connector, tbl string) (*metadata.Tab
 				}
 			}
 		}
-		md.FK = metadata.NewFKGroup(foreignKeys(bqTbl, bqMD.TableConstraints.ForeignKeys), nil)
+		outgoing := foreignKeys(bqTbl, bqMD.TableConstraints.ForeignKeys)
+		var incoming []*metadata.ForeignKey
+		for _, fk := range outgoing {
+			if fk.RefCatalog == "" && fk.RefSchema == "" && fk.RefTable == tbl {
+				incoming = append(incoming, fk)
+			}
+		}
+		md.FK = metadata.NewFKGroup(outgoing, incoming)
 	}
 	return md, nil
 }

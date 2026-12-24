@@ -272,55 +272,58 @@ func TestSourceMetadata_Empty(t *testing.T) {
 // TestSourceMetadata_Concurrency checks how many tables are read at once.
 func TestSourceMetadata_Concurrency(t *testing.T) {
 	for _, tc := range []struct {
+		name string
 		opts options.Options
 		want int
 	}{
-		{want: 16},
-		{opts: options.Options{tuning.OptErrgroupLimit.Key(): 3}, want: 3},
-		{opts: options.Options{tuning.OptErrgroupLimit.Key(): 0}, want: 1},
+		{name: "default", want: 16},
+		{name: "option", opts: options.Options{tuning.OptErrgroupLimit.Key(): 3}, want: 3},
+		{name: "zero", opts: options.Options{tuning.OptErrgroupLimit.Key(): 0}, want: 1},
 	} {
-		var tables []*bq.Table
-		for i := range 40 {
-			tables = append(tables, fakeTable("t"+strings.Repeat("x", i), "TABLE"))
-		}
-		f := newFakeBQ(t)
-		f.handleTables(tables...)
-		get := f.handlers[routeTableGet]
-
-		var (
-			mu        sync.Mutex
-			busy, top int
-			full      = make(chan struct{})
-		)
-		f.handle(routeTableGet, func(r *fakeReq) fakeResp {
-			mu.Lock()
-			busy++
-			top = max(top, busy)
-			if r.N == tc.want {
-				close(full)
+		t.Run(tc.name, func(t *testing.T) {
+			var tables []*bq.Table
+			for i := range 40 {
+				tables = append(tables, fakeTable("t"+strings.Repeat("x", i), "TABLE"))
 			}
-			mu.Unlock()
+			f := newFakeBQ(t)
+			f.handleTables(tables...)
+			get := f.handlers[routeTableGet]
 
-			// Wait until the limit is reached, and give a request over the limit
-			// the time to arrive. If the limit is too low, don't wait forever.
-			select {
-			case <-full:
-				time.Sleep(10 * time.Millisecond)
-			case <-time.After(time.Second):
-			}
+			var (
+				mu        sync.Mutex
+				busy, top int
+				full      = make(chan struct{})
+			)
+			f.handle(routeTableGet, func(r *fakeReq) fakeResp {
+				mu.Lock()
+				busy++
+				top = max(top, busy)
+				if r.N == tc.want {
+					close(full)
+				}
+				mu.Unlock()
 
-			mu.Lock()
-			busy--
-			mu.Unlock()
-			return get(r)
+				// Wait until the limit is reached, and give a request over the limit
+				// the time to arrive. If the limit is too low, don't wait forever.
+				select {
+				case <-full:
+					time.Sleep(10 * time.Millisecond)
+				case <-time.After(time.Second):
+				}
+
+				mu.Lock()
+				busy--
+				mu.Unlock()
+				return get(r)
+			})
+
+			src := testSource()
+			src.Options = tc.opts
+			got, err := openGrip(t, f, src).SourceMetadata(t.Context(), false)
+			require.NoError(t, err)
+			require.Len(t, got.Tables, len(tables))
+			require.Equal(t, tc.want, top)
 		})
-
-		src := testSource()
-		src.Options = tc.opts
-		got, err := openGrip(t, f, src).SourceMetadata(t.Context(), false)
-		require.NoError(t, err)
-		require.Len(t, got.Tables, len(tables))
-		require.Equal(t, tc.want, top)
 	}
 }
 
@@ -348,6 +351,55 @@ func TestSourceMetadata_TableDeleted(t *testing.T) {
 	})
 	_, err = grip.SourceMetadata(t.Context(), false)
 	require.ErrorContains(t, err, "Access Denied")
+}
+
+// TestSourceMetadata_DatasetDeleted checks a dataset that's deleted after its
+// tables are listed, which mustn't look like an empty one.
+func TestSourceMetadata_DatasetDeleted(t *testing.T) {
+	f := newFakeBQ(t)
+	f.handleTables(fakeSakila()...)
+	grip := openGrip(t, f, testSource())
+	notFound := func(*fakeReq) fakeResp {
+		return respErr(http.StatusNotFound, "notFound", "Not found: Dataset proj:ds")
+	}
+	f.handle(routeTableGet, notFound)
+	f.handle(routeDatasetGet, notFound)
+
+	n := len(f.requests(routeDatasetGet))
+	_, err := grip.SourceMetadata(t.Context(), false)
+	require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
+	require.EqualError(t, err, "schema {ds} doesn't exist or not referenceable")
+	require.Len(t, f.requests(routeDatasetGet), n+1)
+}
+
+// TestTableMetadata_SelfReference checks that a foreign key that refers to its
+// own table is also an incoming one.
+func TestTableMetadata_SelfReference(t *testing.T) {
+	fk := func(name, project, dataset, table string) *bq.TableConstraintsForeignKeys {
+		return &bq.TableConstraintsForeignKeys{
+			Name: name,
+			ReferencedTable: &bq.TableConstraintsForeignKeysReferencedTable{
+				ProjectId: project, DatasetId: dataset, TableId: table,
+			},
+			ColumnReferences: []*bq.TableConstraintsForeignKeysColumnReferences{
+				{ReferencingColumn: "id", ReferencedColumn: "id"},
+			},
+		}
+	}
+	node := fakeTable("node", "TABLE")
+	node.TableConstraints = &bq.TableConstraints{ForeignKeys: []*bq.TableConstraintsForeignKeys{
+		fk("self", "proj", "ds", "node"),
+		fk("other", "proj", "ds", "x"),
+		// The same name, but not the same table.
+		fk("dataset", "proj", "ds2", "node"),
+		fk("project", "proj2", "ds", "node"),
+	}}
+	f := newFakeBQ(t)
+	f.handleTables(node)
+	got, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), "node")
+	require.NoError(t, err)
+	require.Len(t, got.FK.Outgoing, 4)
+	require.Equal(t, got.FK.Outgoing[:1], got.FK.Incoming)
 }
 
 // TestMetadata_MissingDataset checks a source whose dataset doesn't exist, which

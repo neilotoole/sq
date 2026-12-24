@@ -488,10 +488,11 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 	return exists, err
 }
 
-// DBProperties implements driver.SQLDriver. It always returns an error, because
-// BigQuery has no server to have properties.
+// DBProperties implements driver.SQLDriver. It always returns an empty map,
+// without any request, because BigQuery has no server properties. That isn't an
+// error, since "sq diff --all" compares the properties of any two sources.
 func (d *driveri) DBProperties(context.Context, sqlz.DB) (map[string]any, error) {
-	return nil, unavailable("server properties", driver.ReasonDBMS)
+	return map[string]any{}, nil
 }
 
 // PrepareInsertStmt implements driver.SQLDriver.
