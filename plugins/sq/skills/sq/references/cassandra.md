@@ -27,6 +27,8 @@ none), `tls`, `tls_ca`, `tls_cert`, `tls_key`, `tls_skip_verify`. An unknown par
 A query that has to read a whole table, but doesn't return every row, fails with
 `scan of table "actor": disabled`. That includes `unique`, `group_by`, `max`, a join, and a `where`
 that has neither the whole partition key nor an indexed column, with or without a `count` after it.
+It also includes `order_by` with a row range, such as `order_by(.id) | .[0:10]`, even on the
+partition key: Cassandra sorts only the rows of a partition.
 
 1. Look at the key first: `sq inspect @cass.tbl -j`. In `layout`, `partitioning` is the partition
    key and `sort_order` the clustering columns.
