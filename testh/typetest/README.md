@@ -156,6 +156,9 @@ mismatches recorded before phase A from one added since, so a new
 - `VersionOverrides` overrides expectations on older servers. Each `Override`
   applies to servers older than its `Before` version, for example MySQL before
   8.0.19 reporting `int(11)` where newer servers report `int`.
+- A hosted database can have no version. Its handle is in `sakila.Versionless`,
+  and none of its cases can have a `MinVer` or `VersionOverrides`. Every other
+  handle must report a valid version.
 - `Config.CheckSettings` verifies the server settings the expectations assume
   (MySQL's `explicit_defaults_for_timestamp` and `sql_mode`, for example), so a
   differently configured server fails with a message naming the setting. If

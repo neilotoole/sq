@@ -28,6 +28,7 @@ import (
 const (
 	reasonNotFound     = "notFound"
 	reasonAccessDenied = "accessDenied"
+	reasonInvalid      = "invalid"
 	reasonBytesLimit   = "bytesBilledLimitExceeded"
 	reasonStopped      = "stopped"
 	reasonRateLimit    = "rateLimitExceeded"

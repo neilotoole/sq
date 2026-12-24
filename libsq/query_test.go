@@ -1,6 +1,7 @@
 package libsq_test
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -64,36 +65,36 @@ func TestOracleSQL(t *testing.T) {
 // wantSQL, not from MySQL's: where Databricks renders more than the quote
 // character differently, a test case has its own Databricks override.
 func databricksSQL(s string) string {
+	return requoteSQL(s, stringz.BacktickQuote, stringz.SingleQuote)
+}
+
+// requoteSQL returns s, SQL in the default dialect, with each double-quoted
+// identifier replaced by the result of ident, and each single-quoted string
+// literal by the result of literal. Both get the text without its quotes, and
+// with doubled quotes unescaped.
+func requoteSQL(s string, ident, literal func(string) string) string {
 	var sb strings.Builder
 	for i := 0; i < len(s); i++ {
-		switch c := s[i]; c {
-		case '\'':
-			// Copy the literal through its closing quote. A doubled quote
-			// is an escaped quote, so the scan simply continues past it.
-			j := i + 1
-			for j < len(s) && s[j] != '\'' {
-				j++
-			}
-			sb.WriteString(s[i:min(j+1, len(s))])
-			i = j
-		case '"':
-			var ident strings.Builder
-			j := i + 1
-			for ; j < len(s); j++ {
-				if s[j] == '"' {
-					if j+1 < len(s) && s[j+1] == '"' {
-						ident.WriteByte('"')
-						j++
-						continue
-					}
+		quote := s[i]
+		if quote != '\'' && quote != '"' {
+			sb.WriteByte(quote)
+			continue
+		}
+
+		var text strings.Builder
+		for i++; i < len(s); i++ {
+			if s[i] == quote {
+				if i+1 >= len(s) || s[i+1] != quote {
 					break
 				}
-				ident.WriteByte(s[j])
+				i++ // A doubled quote is an escaped quote.
 			}
-			sb.WriteString(stringz.BacktickQuote(ident.String()))
-			i = j
-		default:
-			sb.WriteByte(c)
+			text.WriteByte(s[i])
+		}
+		if quote == '"' {
+			sb.WriteString(ident(text.String()))
+		} else {
+			sb.WriteString(literal(text.String()))
 		}
 	}
 	return sb.String()
@@ -118,6 +119,59 @@ func TestDatabricksSQL(t *testing.T) {
 		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
 			t.Parallel()
 			require.Equal(t, tc.want, databricksSQL(tc.in))
+		})
+	}
+}
+
+// bigQueryIllegalRE matches a character that BigQuery rejects in an alias.
+var bigQueryIllegalRE = regexp.MustCompile(`[^\pL\pM\pN\p{Pd}\p{Pc} #%&'+/:<=>|]`)
+
+// bigQuerySQL returns s, an expected SQL string in the default dialect, as
+// drivers/bigquery renders it. Identifiers are in backticks. One with a
+// character that BigQuery rejects, such as the alias "sum(.amount)", is
+// encoded: it starts with "ǃǃ", and each byte of such a character becomes "ǃ"
+// and two hex digits. String literals have backslash escapes. Where BigQuery
+// renders more than that differently, a test case has its own override.
+func bigQuerySQL(s string) string {
+	ident := func(name string) string {
+		if bigQueryIllegalRE.MatchString(name) {
+			name = "ǃǃ" + bigQueryIllegalRE.ReplaceAllStringFunc(name, func(char string) string {
+				var sb strings.Builder
+				for _, b := range []byte(char) {
+					fmt.Fprintf(&sb, "ǃ%02x", b)
+				}
+				return sb.String()
+			})
+		}
+		return "`" + name + "`"
+	}
+	literal := func(text string) string {
+		return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`, "\n", `\n`).Replace(text) + "'"
+	}
+	return requoteSQL(s, ident, literal)
+}
+
+func TestBigQuerySQL(t *testing.T) {
+	t.Parallel()
+	testCases := []struct {
+		in, want string
+	}{
+		{in: ``, want: ``},
+		{
+			in:   `SELECT "actor_id" FROM "s"."actor" WHERE "first_name" = 'x'`,
+			want: "SELECT `actor_id` FROM `s`.`actor` WHERE `first_name` = 'x'",
+		},
+		{in: `SELECT "a b", "x+1"`, want: "SELECT `a b`, `x+1`"},
+		{in: `SELECT sum("x") AS "sum(.x)"`, want: "SELECT sum(`x`) AS `ǃǃsumǃ28ǃ2exǃ29`"},
+		{in: `SELECT 1 AS "a""€"`, want: "SELECT 1 AS `ǃǃaǃ22ǃe2ǃ82ǃac`"},
+		{in: `SELECT 'say "hi"' AS "x"`, want: "SELECT 'say \"hi\"' AS `x`"},
+		{in: `SELECT 'it''s "x"', ''`, want: `SELECT 'it\'s "x"', ''`},
+		{in: "SELECT 'C:\\a\nb'", want: `SELECT 'C:\\a\nb'`},
+	}
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, bigQuerySQL(tc.in))
 		})
 	}
 }
@@ -416,12 +470,14 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 			} else if want != "" && len(testh.ExtractHandlesFromQuery(t, tc.in, false)) <= 1 {
 				// Multi-source queries execute on the scratch database
 				// (SQLite by default), not the source's dialect, so the
-				// Oracle and Databricks transforms don't apply.
+				// Oracle, Databricks and BigQuery transforms don't apply.
 				switch src.Type { //nolint:exhaustive // only types with a transform
 				case drivertype.Oracle:
 					want = oracleSQL(want)
 				case drivertype.Databricks:
 					want = databricksSQL(want)
+				case drivertype.BigQuery:
+					want = bigQuerySQL(want)
 				}
 			}
 
@@ -542,6 +598,21 @@ func assertSinkColValue(coli int, val any) SinkTestFunc {
 		tb.Helper()
 		for rowi, rec := range sink.Recs {
 			assert.Equal(tb, val, rec[coli], "record[%d:%d] (%s)", rowi, coli, sink.RecMeta[coli].Name())
+		}
+	}
+}
+
+// assertSinkColFloat returns a SinkTestFunc that asserts that each value of the
+// column with index coli is the float64 want. The value must be exact, other
+// than for a driver listed in deltas, whose value can differ from want by that
+// much.
+func assertSinkColFloat(coli int, want float64, deltas map[drivertype.Type]float64) SinkTestFunc {
+	return func(tb testing.TB, sink *testh.RecordSink) {
+		tb.Helper()
+		for rowi, rec := range sink.Recs {
+			require.IsType(tb, want, rec[coli])
+			require.InDelta(tb, want, rec[coli], deltas[sink.SrcType], "record[%d:%d] (%s)",
+				rowi, coli, sink.RecMeta[coli].Name())
 		}
 	}
 }

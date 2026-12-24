@@ -75,6 +75,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 
 	p.rc.Fragments = frags
 	p.rc.OrderBy = qm.OrderBy
+	p.rc.RowNames = p.rowNames(qm)
 	rndr := p.rc.Renderer
 
 	p.skipRepeatedOrderTerms(qm)
@@ -133,6 +134,12 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		sc.PreferAliases = true
 	}
 
+	// The clauses below see the result columns, whose names take precedence
+	// over the tables' names.
+	p.rc.RowNames = slices.DeleteFunc(p.rc.RowNames, func(name string) bool {
+		return len(qm.Cols) == 0 || p.resolver(qm).takesName(name)
+	})
+
 	// A subquery's row order only matters when it has a row range: without
 	// one, the ORDER BY can't change the outer query's result. And SQL
 	// Server rejects an ORDER BY in a subquery that has no OFFSET.
@@ -181,6 +188,26 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	p.qc.PostExecStmts = append(p.qc.PostExecStmts, frags.PostExecStmts...)
 
 	return sql, nil
+}
+
+// rowNames returns the names of the tables that qm reads from, if its database
+// reads such a name as the table's row: see render.Renderer.TableNameIsRow. If
+// qm reads from a subquery, that's the subquery's alias.
+func (p *pipeline) rowNames(qm *queryModel) []string {
+	if !p.rc.Renderer.TableNameIsRow {
+		return nil
+	}
+	var names []string
+	switch {
+	case p.rc.SubqueryCols != nil:
+		names = append(names, p.rc.SubqueryCols.Alias)
+	case qm.Table != nil:
+		names = append(names, qm.Table.TblAliasOrName().Table)
+	}
+	for _, join := range qm.Joins {
+		names = append(names, join.Table().TblAliasOrName().Table)
+	}
+	return names
 }
 
 // renderHiddenOrderCols adds sort keys carried to the next SELECT. A SELECT
@@ -372,8 +399,8 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 // tables could have. The other clauses render its expression, which the
 // database evaluates again there: the window of rownum() doesn't sort on the
 // values of a column that isn't deterministic, such as "_random():k" (#1756).
-// A HAVING on MySQL or MariaDB names an expression's alias instead: see
-// render.Renderer.HavingAlias.
+// A HAVING on MySQL, MariaDB or BigQuery names an expression's alias instead:
+// see render.Renderer.HavingAlias.
 //
 // A result column that's a constant, such as "1:g", is never rendered as its
 // expression in ORDER BY or GROUP BY, where an integer is a result column's
@@ -447,7 +474,8 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 		}
 		if in, isInput := r.inputOfResult(ref.result); isInput {
 			if _, isBare := col.(*ast.ColSelectorNode); isBare && r.sc == nil && !r.shadows(in.name) {
-				return enquote(in.name), true, nil
+				expr, err := p.colExpr(col)
+				return expr, err == nil, err
 			}
 			return p.inputRef(in), true, nil
 		}

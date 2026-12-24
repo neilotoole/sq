@@ -1,6 +1,9 @@
 package typetest
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -8,7 +11,43 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/source/metadata"
+	"github.com/neilotoole/sq/testh/sakila"
 )
+
+// TestServerVersion verifies that only the handles in sakila.Versionless may
+// have no server version. For any other, no version is a failure.
+func TestServerVersion(t *testing.T) {
+	dbSemver := func(ver string, err error) func(context.Context) (string, error) {
+		return func(context.Context) (string, error) { return ver, err }
+	}
+
+	for _, handle := range sakila.AllHandles() {
+		t.Run(handle, func(t *testing.T) {
+			if slices.Contains(sakila.Versionless(), handle) {
+				ver, err := serverVersion(t.Context(), handle, func(context.Context) (string, error) {
+					t.Error("the version must not be read")
+					return "v1.0.0", nil
+				})
+				require.NoError(t, err)
+				require.Empty(t, ver)
+				return
+			}
+
+			ver, err := serverVersion(t.Context(), handle, dbSemver("v8.0.36", nil))
+			require.NoError(t, err)
+			require.Equal(t, "v8.0.36", ver)
+
+			errBoom := errors.New("boom")
+			_, err = serverVersion(t.Context(), handle, dbSemver("", errBoom))
+			require.ErrorIs(t, err, errBoom)
+
+			for _, invalid := range []string{"", "8.0", "nope"} {
+				_, err = serverVersion(t.Context(), handle, dbSemver(invalid, nil))
+				require.ErrorContains(t, err, "source "+handle+": invalid server version {"+invalid+"}")
+			}
+		})
+	}
+}
 
 func TestDiffValue(t *testing.T) {
 	m := NotNullOf[int64]()

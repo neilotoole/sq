@@ -27,6 +27,14 @@ func newRenderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
 	r.QuoteString = quoteString
 
+	// BigQuery rejects an expression in a HAVING that the query groups by,
+	// unless the HAVING names it by its alias.
+	r.HavingAlias = true
+
+	// A table's name on its own is the whole row, a STRUCT, even if the table
+	// has a column of that name.
+	r.TableNameIsRow = true
+
 	selectCols := r.SelectCols
 	r.SelectCols = func(rc *render.Context, cols []ast.ResultColumn) (string, error) {
 		if err := checkAliases(rc, cols); err != nil {

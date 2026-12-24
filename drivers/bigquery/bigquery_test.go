@@ -410,6 +410,12 @@ func TestExists(t *testing.T) {
 	}{
 		{name: "found", wantSchema: true, wantCatalog: true},
 		{name: "not_found", code: http.StatusNotFound, reason: "notFound"},
+		// Such as a name that's too short to be a project ID.
+		{name: "invalid", code: http.StatusBadRequest, reason: "invalid", schemaErr: true},
+		{
+			name: "bad_request", code: http.StatusBadRequest, reason: "badRequest",
+			schemaErr: true, catalogErr: true,
+		},
 		// A user can have access to a dataset, but not to its project's list.
 		{
 			name: "access_denied", code: http.StatusForbidden, reason: "accessDenied",
@@ -568,7 +574,7 @@ func TestTableColumnTypes(t *testing.T) {
 		got = append(got, req.Query)
 	}
 	require.Equal(t, []string{
-		"SELECT `a`, `b c` FROM `my tbl` WHERE FALSE",
+		"SELECT `my tbl`.`a`, `my tbl`.`b c` FROM `my tbl` WHERE FALSE",
 		"SELECT * FROM `my tbl` WHERE FALSE",
 	}, got)
 }

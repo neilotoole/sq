@@ -41,6 +41,11 @@ type Context struct {
 	// #839. It's nil unless at least one result column has a forced kind.
 	ResultColumnKinds map[int]kind.Kind
 
+	// RowNames holds the names that, on their own, refer to a whole row in the
+	// clause that's being rendered: see Renderer.TableNameIsRow. It's empty if
+	// that's false.
+	RowNames []string
+
 	// SubqueryCols, if non-nil, describes the columns of the subquery that
 	// the query reads from, so that the query's selectors refer to them.
 	SubqueryCols *SubqueryCols
@@ -545,11 +550,17 @@ type Renderer struct {
 
 	// HavingAlias is true if a HAVING names a result column that's an
 	// expression by its alias, where it would otherwise hold the expression.
-	// It's false by default. MySQL and MariaDB need it: a HAVING there reads
-	// the result columns, aggregate functions, and the columns that the
-	// GROUP BY names, so it rejects an expression that reads any other
-	// column, though the query groups by that very expression.
+	// It's false by default. MySQL, MariaDB and BigQuery need it: a HAVING
+	// there reads the result columns, aggregate functions, and the columns
+	// that the GROUP BY names, so it rejects an expression that reads any
+	// other column, though the query groups by that very expression.
 	HavingAlias bool
+
+	// TableNameIsRow is true if the name of a table in the FROM clause, or its
+	// alias, refers to the table's whole row, even if the table has a column of
+	// that name. A column selector of that name is then rendered with its
+	// table, as in `city`.`city`. It's false by default. BigQuery needs it.
+	TableNameIsRow bool
 
 	// DistinctOrderByPosition uses the select list position for a renamed
 	// sort key in SELECT DISTINCT. Databricks resolves the ORDER BY against
@@ -709,6 +720,15 @@ const (
 	sp          = ' '
 )
 
+// rowName returns the one of rc.RowNames that's name, in any case, or empty.
+func (rc *Context) rowName(name string) string {
+	i := slices.IndexFunc(rc.RowNames, func(s string) bool { return strings.EqualFold(s, name) })
+	if i < 0 {
+		return ""
+	}
+	return rc.RowNames[i]
+}
+
 // renderSelectorNode renders a selector such as ".actor.first_name"
 // or ".last_name".
 func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
@@ -733,7 +753,8 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 			// they aren't known, the only such selector names an alias of
 			// the query's projection, as the window of "rownum():rn" does
 			// for an order_by on rn.
-			if _, qualified := node.(*ast.TblColSelectorNode); qualified || sc.Qualify || (sc.Joined && sc.Cols != nil) {
+			_, qualified := node.(*ast.TblColSelectorNode)
+			if qualified || sc.Qualify || (sc.Joined && sc.Cols != nil) || rc.rowName(name) != "" {
 				return d.Enquote(sc.Alias) + "." + d.Enquote(name), nil
 			}
 			return d.Enquote(name), nil
@@ -748,6 +769,9 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 				// The outer query's result column, under the name it renders.
 				return d.Enquote(alias), nil
 			}
+		}
+		if tbl := rc.rowName(colName); tbl != "" {
+			return d.Enquote(tbl) + "." + d.Enquote(colName), nil
 		}
 		return d.Enquote(colName), nil
 	case *ast.TblSelectorNode:

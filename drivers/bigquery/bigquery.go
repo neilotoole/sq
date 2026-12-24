@@ -306,7 +306,11 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 ) ([]*sql.ColumnType, error) {
 	cols := "*"
 	if len(colNames) > 0 {
-		cols = strings.Join(langz.Apply(colNames, enquote), driver.Comma)
+		// Without the table, the name of a column that's also the table's name
+		// would be the whole row.
+		cols = strings.Join(langz.Apply(colNames, func(name string) string {
+			return enquote(tblName) + "." + enquote(name)
+		}), driver.Comma)
 	}
 	rows, err := db.QueryContext(ctx, "SELECT "+cols+" FROM "+enquote(tblName)+" WHERE FALSE")
 	if err != nil {
@@ -357,6 +361,9 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 		err := checkProject(ctx, c.client, catalog)
 		switch {
 		case httpCode(err) == http.StatusNotFound:
+			return nil
+		case httpCode(err) == http.StatusBadRequest && httpReason(err) == reasonInvalid:
+			// The catalog isn't a valid project ID, so there's no such project.
 			return nil
 		case httpCode(err) == http.StatusForbidden && httpReason(err) == reasonAccessDenied:
 			err = nil
