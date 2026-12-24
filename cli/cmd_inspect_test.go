@@ -1629,3 +1629,23 @@ func TestInspect_DuckDB_DoesNotModifyMtime(t *testing.T) {
 	require.Equal(t, statBefore.ModTime(), statAfter.ModTime(),
 		"DuckDB file mtime must not change after sq inspect")
 }
+
+// TestCmdInspect_DocumentSource_ReadOnlyCache verifies that sq inspect reads
+// a document source's metadata from its ingest cache, which is opened
+// read-only (gh2037), both when the source has just been ingested and when
+// it was cached.
+func TestCmdInspect_DocumentSource_ReadOnlyCache(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.CSVActor)
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	for range 2 {
+		require.NoError(t, tr.Exec("inspect", "--json", src.Handle))
+		md := &metadata.Source{}
+		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+		require.Equal(t, []string{source.MonotableName}, md.TableNames())
+		require.Equal(t, int64(sakila.TblActorCount), md.Tables[0].RowCount)
+		tr = tr.Reset()
+	}
+}

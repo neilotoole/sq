@@ -165,10 +165,12 @@ when deciding whether to reuse the previous revision.
 
 For each release that changes `sq inspect`, add an entry at the top of the
 [output changelog](../site/content/en/docs/inspect/changelog/index.md). Give it a permanent
-anchor such as `## v0.58.0 {#v0-58-0}`. Link both schema catalogs by revision. Explain how to
-update scripts, grouping driver examples by subject. Check changes that don't affect the
-schema, including SQL expressions, text headings and individual `--dbprops` keys and value
-types. Keep the field references focused on current behavior.
+anchor such as `## v0.58.0 {#v0-58-0}`. If PRs have already added changes under
+`## Unreleased {#unreleased}`, change that heading and anchor to the version's instead.
+Link both schema catalogs by revision. Explain how to update scripts, grouping driver examples
+by subject. Check changes that don't affect the schema, including SQL expressions, text headings
+and individual `--dbprops` keys and value types. Keep the field references focused on current
+behavior.
 
 1. Compare the **previous published binary** with a fresh candidate on the same fixtures.
    With the verified `v0.57.0` binary in `scratch/before/sq`, run these commands from the root.
