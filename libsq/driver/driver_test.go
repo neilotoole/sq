@@ -57,6 +57,11 @@ func TestDriver_DropTable(t *testing.T) {
 			require.NoError(t, drvr.DropTable(th.Context, db, tablefq.From(tblName), true))
 
 			// Copy the table again so we can drop it again
+			if handle == sakila.BQ {
+				// BigQuery allows only a few updates of a table every 10 seconds, and
+				// creating and dropping one of the same name both count.
+				tblName = stringz.UniqTableName(sakila.TblActor)
+			}
 			tblName = th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.From(tblName), false)
 
 			// test with ifExists = false
@@ -349,6 +354,12 @@ func TestDriver_QuotedIdentifier(t *testing.T) {
 			// write-path builders still route through enquoteOracle for hygiene.
 			tu.SkipIf(t, drvr.DriverMetadata().Type == drivertype.Oracle,
 				"Oracle: ORA-25716 forbids a double-quote char in identifiers")
+
+			// BigQuery accepts no backtick in the name of a table or a column, and
+			// has no escape for one. CreateTable replaces it in a column's name.
+			// See TestEnquote and TestDDL_InvalidName in drivers/bigquery.
+			tu.SkipIf(t, drvr.DriverMetadata().Type == drivertype.BigQuery,
+				"BigQuery: an identifier can't have a backtick")
 
 			// The "weird" char is the dialect's own identifier delimiter (the
 			// first rune Enquote emits): the exact char that must be doubled,
@@ -1077,6 +1088,11 @@ func TestSQLDriver_AlterTableRename(t *testing.T) {
 			// from the shared container.
 			newName := stringz.UniqSuffix("actor_copy_")
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(newName)) })
+			if handle == sakila.BQ {
+				// BigQuery can't rename a table that has a primary key: see
+				// TestLive_AlterAndDrop in drivers/bigquery.
+				th.ExecSQL(src, "ALTER TABLE "+tbl+" DROP PRIMARY KEY")
+			}
 			err := drvr.AlterTableRename(th.Context, db, tbl, newName)
 			require.NoError(t, err)
 

@@ -538,6 +538,51 @@ func TestLoad_ChunkRetried(t *testing.T) {
 	}
 }
 
+// TestLoad_ConnectionDropped checks what's reported if the connection drops once
+// the server has a chunk's bytes. The client doesn't send the chunk again. If
+// it's the last one, the server has started the job.
+func TestLoad_ConnectionDropped(t *testing.T) {
+	const rows = 40 // 16 MiB, 16 MiB and 8 MiB.
+	for _, tc := range []struct {
+		name        string
+		at          int // The number of the request whose connection drops.
+		wantErr     string
+		wantWritten int
+	}{
+		{"second_chunk", 3, "bigquery: request failed: ", 0},
+		{"last_chunk", 4, "", rows},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLoadFake(t, col("s", "STRING"))
+			started := false
+			accept := acceptUploads(f, func(_ *fakeReq, u *fakeUpload) fakeResp {
+				started = true
+				return respOK(loadJob(u.job.JobReference.JobId, "RUNNING"))
+			})
+			f.handle(routeUpload, func(r *fakeReq) fakeResp {
+				resp := accept(r)
+				resp.drop = r.N == tc.at
+				return resp
+			})
+			f.handle(routeGet, func(r *fakeReq) fakeResp { return respOK(loadJob(r.ID, "DONE")) })
+
+			bi, err := newInsert(t.Context(), t, f, "s")
+			require.NoError(t, err)
+			if err = sendRows(bi, rows, bigRow); err == nil {
+				close(bi.RecordCh)
+				err = waitInsert(t, bi)
+			}
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+			requireCounts(t, bi, tc.wantWritten, 0)
+			require.Equal(t, tc.wantWritten > 0, started, "the report must agree with the server")
+		})
+	}
+}
+
 // TestLoad_CancelAtEnd cancels right after the end of the records, when the
 // upload may or may not be complete. Whatever the timing, the report must agree
 // with what the server accepted.

@@ -275,7 +275,8 @@ func execSchemaDDL(ctx context.Context, db sqlz.DB, verb, dataset, suffix string
 	})
 }
 
-// AlterTableRename implements driver.SQLDriver.
+// AlterTableRename implements driver.SQLDriver. BigQuery refuses to rename a table
+// that has a primary key.
 func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName string) error {
 	if err := checkNewName(newName); err != nil {
 		return err

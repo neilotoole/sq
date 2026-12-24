@@ -262,6 +262,14 @@ func TestLive_AlterAndDrop(t *testing.T) {
 	require.NoError(t, l.drvr.DropTable(l.ctx, l.db, tablefq.From(renamed), true))
 	err := l.drvr.DropTable(l.ctx, l.db, tablefq.From(renamed), false)
 	require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
+
+	withPK := l.newTable("alter_pk")
+	def := schema.NewTable(withPK, []string{"id"}, []kind.Kind{kind.Int})
+	def.PKColName = "id"
+	require.NoError(t, l.drvr.CreateTable(l.ctx, l.db, def))
+	err = l.drvr.AlterTableRename(l.ctx, l.db, withPK, l.newTable("alter_pk_renamed"))
+	require.EqualError(t, err, "bigquery: Cannot rename a table with Primary Key constraints.")
+	require.True(t, l.exists(withPK))
 }
 
 // TestLive_Schema creates a dataset, and drops it although it has a table.
