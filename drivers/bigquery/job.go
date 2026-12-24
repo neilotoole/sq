@@ -57,13 +57,6 @@ func newJobID() string { return "sq_" + uuid.NewString() }
 //
 // If ctx is done, the job is canceled, but that may be too late. The job's
 // final state decides, so runJob can succeed even so.
-func runJob(ctx context.Context, c *bigquery.Client, jobID string,
-	start func(context.Context) (*bigquery.Job, error),
-) (*bigquery.JobStatus, error) {
-	return defaultWaits.runJob(ctx, c, jobID, start)
-}
-
-// runJob is the func runJob with the limits in w.
 func (w waits) runJob(ctx context.Context, c *bigquery.Client, jobID string,
 	start func(context.Context) (*bigquery.Job, error),
 ) (*bigquery.JobStatus, error) {

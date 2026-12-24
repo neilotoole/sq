@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"errors"
+	"net/http"
 	"slices"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
@@ -127,10 +130,10 @@ func (c *conn) addNamedParams(q *bigquery.Query) error {
 	return nil
 }
 
-// QueryContext implements driver.QueryerContext. The query has a label instead
-// of a job ID, since a job ID turns off the client's fast path for small
-// queries. If ctx is done before the rows have been read, the query's job is
-// canceled.
+// QueryContext implements driver.QueryerContext. The query has a label, by which
+// its job can be found. It has a job ID too only if it can't use the client's
+// fast path for small queries, which a job ID turns off. If ctx is done before
+// the rows have been read, the query's job is canceled.
 func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.NamedValue) (sqldriver.Rows, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, errz.Err(err)
@@ -147,15 +150,55 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 		q.JobID = newJobID()
 	}
 
-	it, err := q.Read(ctx)
+	it, err := c.readQuery(ctx, q)
 	if err != nil {
 		if ctx.Err() != nil {
 			c.connector.cancelQuery(ctx, label, sentAt)
 			return nil, errz.Err(ctx.Err())
 		}
+		if httpCode(err) == 0 && safeCause(err) != nil {
+			// The network failed.
+			warnMayBeRunning(ctx, q, err)
+		}
 		return nil, errw(err)
 	}
 	return newRows(ctx, c.connector, it)
+}
+
+// readQuery runs q, and waits for its result. If q has a job ID, the client can
+// submit it twice: when the response to the first attempt is lost, the second
+// one gets a 409, because the job exists. Then, readQuery reads that job. If it
+// can't find the job, it logs a warning, and returns the 409.
+func (c *conn) readQuery(ctx context.Context, q *bigquery.Query) (*bigquery.RowIterator, error) {
+	if q.JobID == "" {
+		return q.Read(ctx)
+	}
+
+	job, err := q.Run(ctx)
+	if httpCode(err) == http.StatusConflict {
+		found, findErr := c.connector.waits.findSubmitted(ctx, c.connector.client, q.JobID, false)
+		if findErr != nil {
+			if ctx.Err() == nil {
+				warnMayBeRunning(ctx, q, findErr)
+			}
+			return nil, err
+		}
+		job, err = found, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return job.Read(ctx)
+}
+
+// warnMayBeRunning logs a warning that, because of err, it isn't known what
+// became of q's job.
+func warnMayBeRunning(ctx context.Context, q *bigquery.Query, err error) {
+	log := lg.FromContext(ctx).With(queryLabel, q.Labels[queryLabel])
+	if q.JobID != "" {
+		log = log.With(logJobID, q.JobID)
+	}
+	log.Warn("Can't tell what became of BigQuery query, which may still be running", lga.Err, errw(err))
 }
 
 // ExecContext implements driver.ExecerContext.

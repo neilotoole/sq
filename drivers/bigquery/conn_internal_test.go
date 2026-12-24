@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -392,6 +393,137 @@ func TestQuery_CancelBeforeRows(t *testing.T) {
 			require.ErrorIs(t, err, context.Canceled)
 			require.Equal(t, []string{"mine"}, f.canceled())
 			require.Equal(t, "US", f.requests(routeCancel)[0].Query.Get("location"))
+		})
+	}
+}
+
+// TestQuery_StartRetried checks a query with a job ID whose first attempt starts
+// the job, but gets a 503. The client tries again, and gets a 409.
+func TestQuery_StartRetried(t *testing.T) {
+	schema := schemaOf(col("a", "INTEGER"))
+	startRetried := func(r *fakeReq) fakeResp {
+		if r.N == 1 {
+			return respErr(http.StatusServiceUnavailable, "backendError", "try again")
+		}
+		return respErr(http.StatusConflict, "duplicate", "Already Exists: Job")
+	}
+	// jobIDs returns the distinct IDs of the jobs that were sent.
+	jobIDs := func(t *testing.T, f *fakeBQ) []string {
+		t.Helper()
+		var ids []string
+		for _, r := range f.requests(routeInsert) {
+			ids = append(ids, insertedID(t, r))
+		}
+		require.Len(t, ids, 2)
+		return slices.Compact(ids)
+	}
+
+	t.Run("recovered", func(t *testing.T) {
+		f := newFakeBQ(t)
+		f.handle(routeInsert, startRetried)
+		f.handle(routeGet, func(r *fakeReq) fakeResp {
+			return respOK(withType(queryJob(r.ID, "RUNNING", 0, nil), "SELECT"))
+		})
+		f.handle(routeResults, func(r *fakeReq) fakeResp { return resultPage(r.ID, schema, "", rawRowOf("1")) })
+		db, _ := openFake(t, f, billedConfig())
+		ctx, log := logContext(t)
+
+		rows, err := db.QueryContext(ctx, "SELECT 1")
+		require.NoError(t, err)
+		require.Equal(t, [][]string{{"1"}}, scanAll(t, rows))
+		ids := jobIDs(t, f)
+		require.Len(t, ids, 1)
+		for _, r := range f.requests(routeGet, routeResults) {
+			require.Equal(t, ids[0], r.ID)
+		}
+		require.Empty(t, f.canceled())
+		require.Empty(t, log.String())
+	})
+
+	for _, route := range []string{routeGet, routeResults} {
+		t.Run("cancel_during_"+route, func(t *testing.T) {
+			f := newFakeBQ(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.handle(routeInsert, startRetried)
+			f.handle(routeGet, func(r *fakeReq) fakeResp { return respOK(queryJob(r.ID, "RUNNING", 0, nil)) })
+			f.handle(route, func(r *fakeReq) fakeResp {
+				cancel()
+				<-r.Ctx.Done()
+				return fakeResp{drop: true}
+			})
+			f.handle(routeList, func(*fakeReq) fakeResp {
+				return respOK(&bq.JobList{Jobs: []*bq.JobListJobs{
+					listed(jobIDs(t, f)[0], "RUNNING", queryLabelOf(t, f)),
+				}})
+			})
+			db, _ := openFake(t, f, billedConfig())
+
+			_, err := db.QueryContext(ctx, "SELECT 1") //nolint:rowserrcheck,sqlclosecheck // There are no rows.
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, jobIDs(t, f), f.canceled())
+		})
+	}
+
+	// If the source has no dataset, the client has no location, and finds only
+	// jobs in the US and EU.
+	t.Run("not_found", func(t *testing.T) {
+		f := newFakeBQ(t)
+		f.location = "asia-east1"
+		f.handle(routeDatasets, func(*fakeReq) fakeResp { return respOK(&bq.DatasetList{}) })
+		f.handle(routeInsert, startRetried)
+		// The fake server itself gives the 404, because of the location.
+		f.handle(routeGet, func(r *fakeReq) fakeResp { return respOK(queryJob(r.ID, "RUNNING", 0, nil)) })
+		cfg := billedConfig()
+		cfg.Dataset = ""
+		db, _ := openFake(t, f, cfg)
+		ctx, log := logContext(t)
+
+		_, err := db.QueryContext(ctx, "SELECT 1") //nolint:rowserrcheck,sqlclosecheck // There are no rows.
+		require.EqualError(t, err, "bigquery: Already Exists: Job")
+		require.NotEmpty(t, f.requests(routeGet))
+		require.Contains(t, log.String(), "level=WARN")
+		require.Contains(t, log.String(), "job_id="+jobIDs(t, f)[0])
+		require.Empty(t, f.canceled())
+	})
+}
+
+// TestQuery_NetworkError checks the warning about a query whose job may still
+// be running, because the network failed while sq waited for it.
+func TestQuery_NetworkError(t *testing.T) {
+	drop := func(*fakeReq) fakeResp { return fakeResp{drop: true} }
+
+	for _, tc := range []struct {
+		name      string
+		cfg       config
+		wantJobID bool
+	}{
+		{"label", testConfig(), false},
+		{"label_and_job_id", billedConfig(), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeBQ(t)
+			f.handle(routeQuery, func(*fakeReq) fakeResp {
+				return respOK(&bq.QueryResponse{JobReference: jobRef("job1")})
+			})
+			f.handle(routeInsert, func(r *fakeReq) fakeResp {
+				return respOK(queryJob(insertedID(t, r), "RUNNING", 0, nil))
+			})
+			f.handle(routeResults, drop)
+			db, _ := openFake(t, f, tc.cfg)
+			ctx, log := logContext(t)
+
+			_, err := db.QueryContext(ctx, "SELECT 1") //nolint:rowserrcheck,sqlclosecheck // There are no rows.
+			require.EqualError(t, err, "bigquery: request failed: EOF")
+			require.Contains(t, log.String(), "level=WARN")
+			require.Contains(t, log.String(), "may still be running")
+			require.Contains(t, log.String(), queryLabel+"="+queryLabelOf(t, f))
+			if tc.wantJobID {
+				require.Contains(t, log.String(), "job_id="+insertedID(t, f.requests(routeInsert)[0]))
+			} else {
+				require.NotContains(t, log.String(), "job_id")
+			}
+			require.Empty(t, f.canceled())
 		})
 	}
 }

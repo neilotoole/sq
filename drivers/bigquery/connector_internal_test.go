@@ -1101,7 +1101,7 @@ func TestRunJob_Start(t *testing.T) {
 	// Nothing is submitted if the context is already done.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = runJob(ctx, client, "job1", func(context.Context) (*bigquery.Job, error) {
+	_, err = defaultWaits.runJob(ctx, client, "job1", func(context.Context) (*bigquery.Job, error) {
 		require.Fail(t, "the job must not be started")
 		return nil, nil //nolint:nilnil
 	})
@@ -1110,7 +1110,9 @@ func TestRunJob_Start(t *testing.T) {
 
 	// If start knows the outcome, the job isn't looked up.
 	want := &outcomeError{error: io.ErrClosedPipe, Class: driver.ExecErrLocal}
-	_, err = runJob(t.Context(), client, "job1", func(context.Context) (*bigquery.Job, error) { return nil, want })
+	_, err = defaultWaits.runJob(t.Context(), client, "job1", func(context.Context) (*bigquery.Job, error) {
+		return nil, want
+	})
 	require.ErrorIs(t, err, want)
 	require.Len(t, f.requests(), 1, "expected only datasets.get")
 }
@@ -1140,7 +1142,7 @@ func TestRunJob_LoadError(t *testing.T) {
 	client, err := c.open(t.Context())
 	require.NoError(t, err)
 
-	st, err := runJob(t.Context(), client, "job1", func(ctx context.Context) (*bigquery.Job, error) {
+	st, err := defaultWaits.runJob(t.Context(), client, "job1", func(ctx context.Context) (*bigquery.Job, error) {
 		l := client.Dataset("ds").Table("t").LoaderFrom(bigquery.NewGCSReference("gs://b/o"))
 		l.JobID = "job1"
 		return l.Run(ctx)
