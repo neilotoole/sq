@@ -2,16 +2,19 @@ package sqlserver_test
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
 
+	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/sqlserver"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -144,34 +147,104 @@ func TestInspect_HiddenDefinitions_SQLServer(t *testing.T) {
 		md := srcMeta.Table(tblName)
 		require.NotNil(t, md)
 		requireNames(t, md)
+		require.NotEmpty(t, md.CheckConstraints[0].Clause)
+		require.NotEmpty(t, md.Triggers[0].Definition)
 	})
 
-	t.Run("select_only_user", func(t *testing.T) {
-		conn, err := db.Conn(th.Context)
-		require.NoError(t, err)
-		defer func() { assert.NoError(t, conn.Close()) }()
-
-		var catalog string
-		require.NoError(t, conn.QueryRowContext(th.Context, "SELECT DB_NAME()").Scan(&catalog))
-		_, err = conn.ExecContext(th.Context, "EXECUTE AS USER = '"+user+"'")
-		require.NoError(t, err)
-		defer func() {
-			_, err := conn.ExecContext(th.Context, "REVERT")
-			assert.NoError(t, err)
-		}()
-
-		md, err := sqlserver.GetTableMetadata(th.Context, conn, catalog, "dbo", tblName, "BASE TABLE", true)
-		require.NoError(t, err)
+	userDB := openAsUser(t, src, user)
+	requireHidden := func(t *testing.T, md *metadata.Table) {
+		t.Helper()
 		requireNames(t, md)
 		require.Empty(t, md.CheckConstraints[0].Clause)
 		require.Empty(t, md.Triggers[0].Definition)
+	}
+
+	t.Run("select_only_user_table", func(t *testing.T) {
+		var catalog string
+		require.NoError(t, userDB.QueryRowContext(th.Context, "SELECT DB_NAME()").Scan(&catalog))
+		md, err := sqlserver.GetTableMetadata(th.Context, userDB, catalog, "dbo", tblName, "BASE TABLE", true)
+		require.NoError(t, err)
+		requireHidden(t, md)
 	})
+
+	t.Run("select_only_user_source", func(t *testing.T) {
+		srcMeta, err := sqlserver.GetSourceMetadata(th.Context, src, userDB, false)
+		require.NoError(t, err)
+		md := srcMeta.Table(tblName)
+		require.NotNil(t, md)
+		requireHidden(t, md)
+	})
+}
+
+// openAsUser opens a DB whose connections impersonate the named database user.
+// It doesn't reuse connections, because SQL Server can't reset a session that
+// is impersonating a user.
+func openAsUser(t *testing.T, src *source.Source, user string) *sql.DB {
+	t.Helper()
+	connector, err := mssql.NewConnector(src.Location)
+	require.NoError(t, err)
+	connector.SessionInitSQL = "EXECUTE AS USER = '" + user + "'"
+	db := sql.OpenDB(connector)
+	db.SetMaxIdleConns(-1)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	var got string
+	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT USER_NAME()").Scan(&got))
+	require.Equal(t, user, got)
+	return db
+}
+
+// TestInspect_UnreadableView_SQLServer checks that inspect succeeds, and
+// reports an unknown row count, for a view that the user can see but isn't
+// allowed to count the rows of. See gh2286.
+func TestInspect_UnreadableView_SQLServer(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, src, _, _, db := testh.NewWith(t, sakila.MS)
+	tblName := stringz.UniqTableName("gh2286_vw")
+	partial, denied, user := tblName+"_partial", tblName+"_denied", tblName+"_user"
+
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			"DROP VIEW IF EXISTS " + partial + ", " + denied,
+			"DROP TABLE IF EXISTS " + tblName,
+			"DROP USER IF EXISTS " + user,
+		} {
+			_, err := db.ExecContext(th.Context, stmt)
+			assert.NoError(t, err)
+		}
+	})
+	for _, stmt := range []string{
+		"CREATE TABLE " + tblName + " (a INT, b INT)",
+		"CREATE VIEW " + partial + " AS SELECT a, b FROM " + tblName,
+		"CREATE VIEW " + denied + " AS SELECT a, b FROM " + tblName,
+		"CREATE USER " + user + " WITHOUT LOGIN",
+		"GRANT SELECT ON " + partial + " (a) TO " + user,     // Error 230.
+		"GRANT VIEW DEFINITION ON " + denied + " TO " + user, // Error 229.
+	} {
+		_, err := db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	userDB := openAsUser(t, src, user)
+	srcMeta, err := sqlserver.GetSourceMetadata(th.Context, src, userDB, false)
+	require.NoError(t, err)
+	for _, name := range []string{partial, denied} {
+		fromSrc := srcMeta.Table(name)
+		require.NotNil(t, fromSrc, name)
+		fromTbl, err := sqlserver.GetTableMetadata(th.Context, userDB, srcMeta.Catalog, "dbo", name, "VIEW", true)
+		require.NoError(t, err, name)
+		for _, md := range []*metadata.Table{fromSrc, fromTbl} {
+			require.Equal(t, int64(-1), md.RowCount, name)
+			require.NotEmpty(t, md.Columns, name)
+		}
+	}
 }
 
 // TestInspect_PartitionedIndexColumns_SQLServer checks that an index on a
 // partitioned table reports only its own key columns. SQL Server adds the
-// partitioning column to such an index if it isn't already in the key. See
-// gh2286.
+// partitioning column to an index that is partitioned the same way as its
+// table, if it isn't already in the key. See gh2286.
 func TestInspect_PartitionedIndexColumns_SQLServer(t *testing.T) {
 	tu.SkipShort(t, true)
 

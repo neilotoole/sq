@@ -796,7 +796,7 @@ type Trigger struct { //nolint:govet // field alignment
 	// or when the engine does not support disabling triggers.
 	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
 	// Definition is the original or reconstructed trigger definition in the
-	// database dialect.
+	// database dialect. Omitted when the database doesn't let the user see it.
 	Definition string `json:"definition,omitempty" yaml:"definition,omitempty"`
 }
 

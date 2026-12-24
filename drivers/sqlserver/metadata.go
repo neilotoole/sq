@@ -428,10 +428,17 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		case hasErrCode(err, errCodeViewBindingErr):
 			// Error 4413: the view exists but is unusable because an
 			// underlying object is gone (e.g. its base table was dropped).
-			// Keep the view visible with no row count rather than failing
-			// the scan or omitting the view from the results.
+			// Keep the view visible with an unknown row count rather than
+			// failing the scan or omitting the view from the results.
 			lg.FromContext(ctx).Warn("View has binding errors; row count unavailable",
 				lga.Table, tblName, lga.Err, err)
+			tblMeta.RowCount = -1
+		case isErrReadDenied(err):
+			// The catalog lists the object if the user has any permission on
+			// it, but counting its rows needs SELECT on every column.
+			lg.FromContext(ctx).Warn("Not allowed to read object; row count unavailable",
+				lga.Table, tblName, lga.Err, err)
+			tblMeta.RowCount = -1
 		default:
 			return nil, errw(err)
 		}
@@ -545,9 +552,9 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 // the given schema, and the UNIQUE constraints. If tblName is empty, those
 // for every table in the schema are returned. Heap (type=0) entries and
 // INCLUDE columns are excluded. So is the partitioning column that SQL Server
-// adds to an index on a partitioned table, if it isn't in the index's key. A
-// key ordinal of zero doesn't identify that column by itself, because the
-// columns of XML and spatial indexes also have it.
+// adds to an index that is partitioned the same way as its table, if it isn't
+// in the index's key. A key ordinal of zero doesn't identify that column by
+// itself, because the columns of XML and spatial indexes also have it.
 //
 // SQL Server backs each UNIQUE constraint with an index of the same name,
 // which has the same key columns, so one query returns both. That avoids the

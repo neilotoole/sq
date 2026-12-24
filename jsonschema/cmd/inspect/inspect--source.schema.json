@@ -825,7 +825,7 @@
       ],
       "properties": {
         "definition": {
-          "description": "definition is the original or reconstructed trigger definition in the database dialect.",
+          "description": "definition is the original or reconstructed trigger definition in the database dialect. Omitted when the database doesn't let the user see it.",
           "type": "string",
           "minLength": 1
         },

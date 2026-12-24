@@ -19,6 +19,9 @@ const (
 	errCodeBadObject      int32 = 208
 	errCodeViewBindingErr int32 = 4413
 	errCodeDeadlockVictim int32 = 1205
+	errCodeObjectDenied   int32 = 229
+	errCodeColumnDenied   int32 = 230
+	errCodeDatabaseDenied int32 = 916
 	errNoIdentityColumn   int32 = 7997
 )
 
@@ -53,6 +56,15 @@ func isObjectVanishedErr(err error) bool {
 		hasErrCode(err, errCodeBadObject) ||
 		hasErrCode(err, errCodeViewBindingErr) ||
 		errz.Has[*driver.NotExistError](err)
+}
+
+// isErrReadDenied reports whether err indicates that the user isn't allowed to
+// read an object (229), one of its columns (230), or a database that it reads
+// from (916).
+func isErrReadDenied(err error) bool {
+	return hasErrCode(err, errCodeObjectDenied) ||
+		hasErrCode(err, errCodeColumnDenied) ||
+		hasErrCode(err, errCodeDatabaseDenied)
 }
 
 // isErrDeadlockVictim reports whether err is mssql error 1205: the query was

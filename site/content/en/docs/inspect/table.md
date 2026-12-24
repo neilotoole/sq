@@ -221,8 +221,9 @@ jq: `.row_count` · integer
 The number of rows in the table or view. Always present.
 
 A count of `-1` means the number of rows is unknown, as for a
-[view on Databricks](/docs/drivers/databricks#row-counts) or any
-[Cassandra](/docs/drivers/cassandra#inspect) table. Leave those out when you add up counts:
+[view on Databricks](/docs/drivers/databricks#row-counts), any
+[Cassandra](/docs/drivers/cassandra#inspect) table, or a SQL Server view that the login can't read.
+Leave those out when you add up counts:
 
 ```shell
 $ sq inspect @sakila_pg --json | jq '[.tables[].row_count | select(. >= 0)] | add'
@@ -765,14 +766,14 @@ jq: `.triggers[]` · object
 
 Each entry in [`triggers`](#table-triggers) is one trigger on the table.
 
-| Field        | Type             | Description                                                                                                      |
-| ------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `name`       | string           | The trigger name. Always present.                                                                                |
-| `table`      | string           | The table the trigger is on. Always present.                                                                     |
-| `timing`     | string           | When the trigger fires relative to the event: `BEFORE`, `AFTER` or `INSTEAD OF`.                                 |
-| `events`     | array of strings | The events that fire the trigger: `INSERT`, `UPDATE` or `DELETE`. Some databases allow more than one.            |
-| `enabled`    | boolean          | Whether the trigger is enabled. Not present on databases that can't disable a trigger, such as MySQL and SQLite. |
-| `definition` | string           | The trigger's definition, as the database reports it. It's database-specific.                                    |
+| Field        | Type             | Description                                                                                                                            |
+| ------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`       | string           | The trigger name. Always present.                                                                                                      |
+| `table`      | string           | The table the trigger is on. Always present.                                                                                           |
+| `timing`     | string           | When the trigger fires relative to the event: `BEFORE`, `AFTER` or `INSTEAD OF`.                                                       |
+| `events`     | array of strings | The events that fire the trigger: `INSERT`, `UPDATE` or `DELETE`. Some databases allow more than one.                                  |
+| `enabled`    | boolean          | Whether the trigger is enabled. Not present on databases that can't disable a trigger, such as MySQL and SQLite.                       |
+| `definition` | string           | The trigger's definition, as the database reports it. It's database-specific. Not present if the database doesn't let the user see it. |
 
 For example, a Postgres trigger on `film`:
 
