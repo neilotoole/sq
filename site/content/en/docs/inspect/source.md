@@ -181,7 +181,8 @@ jq: `.db_driver` · string
 
 The driver type of the database that `sq` queries for this source. For a SQL source, it's the same
 as [`driver`](#source-driver). For a [document source](/docs/concepts#document-source), such as
-CSV or Excel, it's the database `sq` ingests the data into. Always present.
+CSV or Excel, it's the database `sq` ingests the data into. For
+[Parquet](/docs/drivers/parquet), it's `duckdb`, which reads the file directly. Always present.
 
 ```shell
 $ sq inspect @actor --yaml

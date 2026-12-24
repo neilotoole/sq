@@ -486,6 +486,9 @@ Before `sq` can query a document source, it _ingests_ the data into a local data
 DB". You don't need to manage this database. `sq` creates it, [caches](#cache) it, and uses it again
 the next time. If the document changes on disk, `sq` notices, and ingests it again.
 
+[Parquet](/docs/drivers/parquet) is the exception: `sq` doesn't ingest it, because
+[DuckDB](/docs/drivers/duckdb) can query the file directly.
+
 You can also pipe data into `sq`:
 
 ```shell

@@ -698,6 +698,8 @@ Non-SQL (document) drivers handle file-based data sources like CSV, JSON, and
 Excel files. These drivers implement only `driver.Driver`, not `driver.SQLDriver`: they have no
 `Dialect` and no Kind→DB-type mapping of their own, since the scratch database they ingest into
 supplies those. [`csv`](../drivers/csv) is the simplest complete example.
+[`parquet`](../drivers/parquet) is the exception to the ingest pattern below: it queries the file
+through an in-memory DuckDB database, with no ingest and no cache.
 
 Key considerations:
 

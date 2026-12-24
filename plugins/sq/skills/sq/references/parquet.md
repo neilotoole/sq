@@ -39,7 +39,8 @@ HTTP options (`http.request.timeout`, `http.response.timeout`, `https.insecure-s
 ## Limitations
 
 - Read-only.
-- Single file per source. Partitioned (directory-based) datasets are not yet supported.
+- Single file per source. Partitioned (directory-based) datasets are not yet supported, and `sq`
+  rejects a local directory.
 - DuckDB would treat some characters as wildcards, so `sq` rejects a location that contains
-  them: `*`, `?` or `[` in a local file path; `*` or `[` after the bucket in an object-store URL;
-  `*` anywhere in an HTTPS URL (encode it as `%2A`).
+  them: `*`, `?` or `[` in a local file path; `*`, `[` or `\` after the bucket in an
+  object-store URL; `*` anywhere in an HTTP or HTTPS URL (encode it as `%2A`).
