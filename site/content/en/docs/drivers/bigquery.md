@@ -111,7 +111,9 @@ sq: ping @work: open @work with credentials file {/etc/no-such-key.json}: no suc
   [placeholder](/docs/secrets), such as `${env:KEY_FILE}`.
 
 Without `credentials_file`, Google's client uses the file that the envar
-`GOOGLE_APPLICATION_CREDENTIALS` names, or else your application-default login.
+`GOOGLE_APPLICATION_CREDENTIALS` names, or else your application-default login. That's Google's
+standard behavior: see
+[How Application Default Credentials works](https://cloud.google.com/docs/authentication/application-default-credentials).
 
 ## Queries
 
