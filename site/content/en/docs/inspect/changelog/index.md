@@ -53,6 +53,35 @@ When you inspect one table, `.fk.incoming` now lists only keys declared in the c
 as it does when you inspect the whole source. To find a reference from another schema, inspect
 the declaring table there and check `.fk.outgoing[].ref_schema`.
 
+### Schema overrides on SQL Server, Oracle and ClickHouse
+
+`sq inspect` now describes the schema that queries use when you set one with `--src.schema`, or
+with the source's `schema` field. Before, inspecting a whole source described the login's default
+schema on SQL Server and Oracle, and the connection's database on ClickHouse. Inspecting one table
+on SQL Server or Oracle could describe a table of the same name in another schema. In this
+example, the SQL Server database has a `sales` schema with its own `actor` table:
+
+```shell
+$ sq inspect @ms --src.schema sales --json | jq -r '.name_fq'
+# v0.58.2
+sakila.dbo
+# Unreleased
+sakila.sales
+
+$ sq inspect @ms.actor --src.schema sales --json | jq -c '[.name_fq, .row_count]'
+# v0.58.2
+["sakila.dbo.actor",200]
+# Unreleased
+["sakila.sales.actor",2]
+```
+
+If a script sets a schema on one of these databases, check that it expects that schema's tables.
+To describe the default schema, remove the override. `--schemata` now marks the schema you set as
+`active` too.
+
+On Oracle, `size` is omitted if the schema doesn't belong to the connected user, because Oracle
+only reports the storage of the user's own objects.
+
 ### Database properties of document sources
 
 `sq` now opens the ingested data of a [document source](/docs/concepts#document-source), such as

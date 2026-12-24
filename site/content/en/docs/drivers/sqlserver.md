@@ -104,7 +104,7 @@ views and the `sp_spaceused` system procedure.
 | Field             | Source                                                                                                                               |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `name`, `catalog` | `DB_NAME()`                                                                                                                          |
-| `schema`          | `SCHEMA_NAME()` (default schema for the connected user)                                                                              |
+| `schema`          | Schema override or `SCHEMA_NAME()` (default schema for the connected user)                                                           |
 | `user`            | not populated                                                                                                                        |
 | `db_product`      | `@@VERSION` (full descriptive string)                                                                                                |
 | `db_version`      | `SERVERPROPERTY('ProductVersion')` (numeric, e.g. `15.0.4123.1`)                                                                     |

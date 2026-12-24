@@ -181,6 +181,32 @@ func TestSourceMetadata_ScopedToCurrentSchema(t *testing.T) {
 	}
 }
 
+// TestSourceMetadata_SchemaOverrideCase verifies that source metadata has the
+// schema's own spelling when the override differs from it in case. The sakila
+// database's collation ignores case, so a query accepts either spelling.
+func TestSourceMetadata_SchemaOverrideCase(t *testing.T) {
+	th := testh.New(t)
+	baseSrc := th.Source(sakila.MS) // Skips the test, so not in a subtest.
+	for _, tc := range []struct{ override, want string }{
+		{"DBO", "dbo"},
+		{"dbo", "dbo"},
+		{"Information_Schema", "INFORMATION_SCHEMA"},
+		{"no_such_schema", "no_such_schema"},
+	} {
+		t.Run(tc.override, func(t *testing.T) {
+			src := baseSrc.Clone()
+			src.Handle += "_" + stringz.Uniq8()
+			src.Schema = tc.override
+			th.Add(src)
+
+			md, err := th.Open(src).SourceMetadata(th.Context, true)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, md.Schema)
+			require.Equal(t, md.Catalog+"."+tc.want, md.FQName)
+		})
+	}
+}
+
 // TestNumericSchema tests that numeric and numeric-prefixed schema names
 // work correctly in SQL Server.
 // This tests the fix for issue #470.
