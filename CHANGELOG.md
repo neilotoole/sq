@@ -6,11 +6,12 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
-## Unreleased
+## [v0.59.0] - 2026-12-24
 
 Highlights include a new [Cassandra driver](https://sq.io/docs/drivers/cassandra) (beta), much
 faster inserts into [DuckDB](https://sq.io/docs/drivers/duckdb), and
-[editor support](https://sq.io/docs/config#editor-support) for `sq`'s config files.
+[editor support](https://sq.io/docs/config#editor-support) for `sq`'s config files. This release
+also stops some errors and logs from showing passwords (🔒).
 
 > [!IMPORTANT]
 > **Before upgrading**, review the breaking changes (☢️). They affect SQLite sources that have
@@ -22,10 +23,10 @@ faster inserts into [DuckDB](https://sq.io/docs/drivers/duckdb), and
 
 ### Added
 
-- 🐥 **[Cassandra](https://sq.io/docs/drivers/cassandra) driver** ([#2204]). Query and inspect
-  Apache Cassandra, join its tables with other sources, and insert into existing tables. By default,
-  `sq` refuses a query that reads a whole table without returning all of it, such as a plain
-  `count`. To allow that, set
+- 🐥 **[Cassandra](https://sq.io/docs/drivers/cassandra) driver** ([#2204], [#2284]). Query
+  and inspect Apache Cassandra, join its tables with other sources, and insert into existing tables.
+  By default, `sq` refuses a query that has to read a whole table, unless it returns every row or
+  only counts them. To allow other queries, set
   [`driver.cassandra.allow-full-scan`](https://sq.io/docs/drivers/cassandra#full-table-scans).
   (🫡: [@jamesainslie](https://github.com/jamesainslie))
 - **[Editor support for config](https://sq.io/docs/config#editor-support)** ([#2241]). YAML editors
@@ -46,7 +47,7 @@ faster inserts into [DuckDB](https://sq.io/docs/drivers/duckdb), and
 - ☢️ **`sq inspect` output** ([#2182], [#2236], [#2237], [#1432]). rqlite sources now list incoming
   foreign keys, unique constraints and indexes. Some foreign keys on Postgres, SQLite and rqlite were
   wrong or missing, and are now correct. The
-  [upgrade guide](https://sq.io/docs/inspect/changelog/#unreleased) shows each change.
+  [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-59-0) shows each change.
   (🫡: [@yuga-hashimoto](https://github.com/yuga-hashimoto))
 - ☢️ **[Update check](https://sq.io/docs/cmd/version#update-check)** ([#2198], [#2199], [#2213]).
   `sq version` no longer goes online in scripts. To get `latest_version` in JSON or YAML, add
@@ -58,14 +59,23 @@ faster inserts into [DuckDB](https://sq.io/docs/drivers/duckdb), and
   `sq config set theme rose-pine`. (🫡: [@drluckyspin](https://github.com/drluckyspin))
 - **DuckDB inserts** ([#2242], [#2233]). [`--insert`](https://sq.io/docs/output#insert) into DuckDB
   is about ten times faster.
+- **[`--render-sql`](https://sq.io/docs/cmd/sq#render-sql)** ([#2284]). If a query runs in `sq`'s own
+  join database, the text output now has a comment that names the SQL dialect, such as
+  `-- sqlite3:`. (🫡: [@jamesainslie](https://github.com/jamesainslie))
 - 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore)** ([#2216], [#2235], [#2237]). Miscellaneous
   tinkering with the early beta.
 
 ### Fixed
 
-- 🔒 **Passwords that contain `#`** ([#2125]). [`sq ls -v`](https://sq.io/docs/cmd/ls), logs, errors
-  and shell completion could show a password or token in a source location's parameters, in full or in
-  part, if it contained a `#` or came after one. (🫡: [@biisal](https://github.com/biisal))
+- 🔒 **Passwords in output**
+  ([GHSA-9hvg-86wc-xv3m](https://github.com/neilotoole/sq/security/advisories/GHSA-9hvg-86wc-xv3m),
+  [#2125]):
+  - If a source location isn't a valid URL, errors no longer show any part of its password.
+    Previously, MySQL and Oracle errors could show a password that's stored only in an envar or a
+    file.
+  - [`sq ls -v`](https://sq.io/docs/cmd/ls), logs, errors and shell completion no longer show a
+    password or token in a location's parameters if it contains a `#` or comes after one.
+  - 🫡: [@jamesainslie](https://github.com/jamesainslie), [@biisal](https://github.com/biisal)
 - **Inserts** ([#2238], [#2243], [#2215], [#2272], [#2251], [#2271]).
   [`sq sql --insert`](https://sq.io/docs/cmd/sql) now refuses a statement such as
   `DELETE FROM actor`. Previously it deleted the rows from the source, then crashed.
@@ -85,6 +95,9 @@ faster inserts into [DuckDB](https://sq.io/docs/drivers/duckdb), and
     [`timeout`](https://sq.io/docs/drivers/rqlite#timeout) now take effect. To limit queries, use
     `timeout`, even with `insecure=true`.
   - 🫡: [@stan270](https://github.com/stan270)
+- **[SQL Server](https://sq.io/docs/drivers/sqlserver)** ([#2283]). `sq inspect` no longer fails if
+  the database is 2 GB or larger, or if a view has more than about 2.1 billion rows. It's also much
+  less likely to stall or fail with a deadlock while other sessions create or drop tables.
 - **Document sources** ([#2236], [#2207]). SQL run on a CSV, Excel or other document source can no
   longer change its cached data, which made later queries return wrong results. Canceling a JSON
   import on Windows no longer leaves a partial cache file. (🫡:
@@ -2349,6 +2362,8 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2273]: https://github.com/neilotoole/sq/pull/2273
 [#2278]: https://github.com/neilotoole/sq/pull/2278
 [#2281]: https://github.com/neilotoole/sq/pull/2281
+[#2283]: https://github.com/neilotoole/sq/pull/2283
+[#2284]: https://github.com/neilotoole/sq/pull/2284
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
@@ -2427,5 +2442,6 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
 [v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
+[v0.59.0]: https://github.com/neilotoole/sq/compare/v0.58.2...v0.59.0
 [v0.58.2]: https://github.com/neilotoole/sq/compare/v0.58.1...v0.58.2
 [v0.58.1]: https://github.com/neilotoole/sq/compare/v0.57.0...v0.58.1
