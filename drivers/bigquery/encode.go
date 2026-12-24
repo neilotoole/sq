@@ -451,8 +451,10 @@ func encodeBytes(buf *bytes.Buffer, v any) error {
 }
 
 // encodeTime writes v to buf for f, a column of type DATE, TIME, DATETIME or
-// TIMESTAMP. A TIMESTAMP is in UTC. The others have no zone, and get v's own
-// wall clock. Digits finer than a microsecond are dropped.
+// TIMESTAMP. A DATETIME, which has no zone, gets v's time in UTC, as a TIMESTAMP
+// does. A DATE and a TIME get v's own date and clock time, because the date in
+// another zone can be a different day. Digits finer than a microsecond are
+// dropped.
 func encodeTime(buf *bytes.Buffer, f *bigquery.FieldSchema, v any) error {
 	switch v := v.(type) {
 	case string:
@@ -464,7 +466,7 @@ func encodeTime(buf *bytes.Buffer, f *bigquery.FieldSchema, v any) error {
 		if f.Type == bigquery.TimeFieldType {
 			return writeJSONScalar(buf, timeText(typeTime, v))
 		}
-		if f.Type == bigquery.TimestampFieldType {
+		if f.Type != bigquery.DateFieldType {
 			v = v.UTC()
 		}
 		if v.Year() < 1 || v.Year() > 9999 {

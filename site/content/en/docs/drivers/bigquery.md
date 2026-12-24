@@ -253,8 +253,8 @@ When `--insert` creates the destination table, it types each column by its
 - **Decimals:** a `BIGNUMERIC` holds up to 38 digits after the decimal point. A number with more is
   an error.
 - **Floats:** a `FLOAT64` column gets the nearest value that it can hold.
-- **Times:** digits finer than a microsecond are dropped. A `DATETIME` gets the value's own clock
-  time, without its offset. To keep the instant, create the table first, with a `TIMESTAMP` column.
+- **Times:** digits finer than a microsecond are dropped. A `DATETIME` gets the time in UTC, because
+  it has no time zone of its own.
 
 ### Column names
 

@@ -156,8 +156,8 @@ func argText(typ string, arg any) string {
 }
 
 // timeText returns the text of t as a parameter of type typ. The formats drop
-// digits finer than BigQuery's microseconds. A DATE, TIME or DATETIME has no
-// zone, and gets t's own wall clock.
+// digits finer than BigQuery's microseconds. A DATETIME or TIMESTAMP is in
+// UTC. A DATE or TIME gets t's own date or clock time.
 func timeText(typ string, t time.Time) string {
 	switch typ {
 	case typeDate:
@@ -165,7 +165,7 @@ func timeText(typ string, t time.Time) string {
 	case typeTime:
 		return t.Format("15:04:05.999999")
 	case typeDatetime:
-		return t.Format("2006-01-02 15:04:05.999999")
+		return t.UTC().Format("2006-01-02 15:04:05.999999")
 	case typeTimestamp:
 		return t.UTC().Format("2006-01-02 15:04:05.999999") + "+00:00"
 	default:

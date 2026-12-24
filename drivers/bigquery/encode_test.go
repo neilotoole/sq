@@ -201,6 +201,7 @@ func TestRowEncoder(t *testing.T) {
 	record := recordOf(named("x", sized(tNumeric, 5, 2)), named("y", arr(tFloat)), named("j", fld(tJSON)))
 
 	zone := time.FixedZone("", 5*60*60)
+	east, west := time.FixedZone("", 9*60*60), time.FixedZone("", -5*60*60)
 	midnight := time.Date(2024, 1, 1, 0, 0, 0, 0, zone)
 	fine := time.Date(2024, 1, 1, 12, 30, 0, 123456789, time.UTC)
 	nines, threes := strings.Repeat("9", 40), strings.Repeat("3", 40)
@@ -305,7 +306,14 @@ func TestRowEncoder(t *testing.T) {
 		{f: fld(tTime), v: fine, want: `"12:30:00.123456"`},
 		{f: fld(tTime), v: time.Date(0, 1, 1, 4, 5, 6, 0, time.UTC), want: `"04:05:06"`},
 		{f: fld(tTime), v: "12:30:60", wantErr: "value {12:30:60} has a leap second"},
-		{f: fld(tDatetime), v: midnight, want: `"2024-01-01 00:00:00"`}, // Its own wall clock.
+		{f: fld(tDate), v: time.Date(2024, 1, 2, 0, 0, 0, 0, east), want: `"2024-01-02"`}, // Its own date.
+		{f: fld(tTime), v: time.Date(2024, 1, 2, 8, 30, 0, 0, east), want: `"08:30:00"`},  // Its own clock.
+		// A DATETIME is in UTC, which can be another day.
+		{f: fld(tDatetime), v: time.Date(2024, 1, 2, 8, 30, 0, 0, east), want: `"2024-01-01 23:30:00"`},
+		{f: fld(tDatetime), v: time.Date(2024, 1, 1, 22, 30, 0, 0, west), want: `"2024-01-02 03:30:00"`},
+		{f: fld(tDatetime), v: time.Date(9999, 12, 31, 22, 0, 0, 0, west), wantErr: "is out of range"},
+		{f: fld(tDatetime), v: time.Date(1, 1, 1, 8, 0, 0, 0, east), wantErr: "is out of range"},
+		{f: fld(tDatetime), v: time.Date(0, 12, 31, 22, 0, 0, 0, west), want: `"0001-01-01 03:00:00"`},
 		{f: fld(tDatetime), v: fine, want: `"2024-01-01 12:30:00.123456"`},
 		{f: fld(tDatetime), v: time.Time{}.AddDate(-1, 0, 0), wantErr: "is out of range"},
 		{f: fld(tTimestmp), v: midnight, want: `"2023-12-31 19:00:00Z"`},

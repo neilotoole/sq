@@ -83,9 +83,8 @@ Any other parameter is an error. The location has no region.
   `DATETIME`; `date` `DATE`; `time` `TIME`; `bytes` `BYTES`.
 - **Column names:** in a table that it creates, `sq` replaces a character that BigQuery doesn't
   allow, such as `$` or `(`, with `_`. The column's description keeps the original name.
-- **Date-times:** a `DATETIME`, which `sq` creates for a `datetime` column, keeps the value's own
-  clock time without its offset. To keep the instant, create the table first, with a `TIMESTAMP`
-  column. Digits finer than a microsecond are dropped.
+- **Date-times:** a `DATETIME`, which `sq` creates for a `datetime` column, gets the time in UTC,
+  because it has no time zone of its own. Digits finer than a microsecond are dropped.
 - **Numbers** that an `INT64`, `NUMERIC` or `BIGNUMERIC` column can't hold exactly are refused, not
   rounded. A `FLOAT64` column gets the nearest value.
 - **`RANGE`:** `sq` can't insert into a table that has a `RANGE` column.

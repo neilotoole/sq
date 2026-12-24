@@ -147,6 +147,34 @@ func TestRoundTrip_Scalars(t *testing.T) {
 	requireSameRecs(t, wantRecs, recs)
 }
 
+// TestRoundTrip_DatetimeOffset checks that a time with an offset is the same
+// instant after a round trip through a DATETIME column, both in a table that sq
+// creates and in an existing one.
+func TestRoundTrip_DatetimeOffset(t *testing.T) {
+	t.Parallel()
+	l := newLiveDB(t)
+	sl := l.newSQLite("CREATE TABLE src (id INTEGER, v DATETIME)", "INSERT INTO src VALUES "+
+		"(1, '2024-01-02 08:30:00+09:00'), (2, '2024-01-01 22:30:00-05:00'), (3, '2024-01-01 12:00:00')")
+	want := []string{"2024-01-01T23:30:00", "2024-01-02T03:30:00", "2024-01-01T12:00:00"}
+
+	created, existing := l.newTable("offset"), l.newTable("offset_existing")
+	l.exec("CREATE TABLE " + existing + " (id INT64, v DATETIME)")
+	for _, tbl := range []string{created, existing} {
+		_, err := l.sq([]source.Source{*sl}, sl.Handle+".src", "--insert="+sakila.BQ+"."+tbl)
+		require.NoError(t, err)
+		require.Equal(t, "DATETIME", l.metadata(tbl).Columns[1].ColumnType)
+
+		srcRecs, _ := l.query(sl, "SELECT * FROM src ORDER BY id")
+		recs, _ := l.query(l.grip.Source(), "SELECT id, v, CAST(FORMAT_DATETIME('%FT%T', v) AS STRING) FROM "+
+			tbl+" ORDER BY id")
+		require.Len(t, recs, len(want))
+		for i, rec := range recs {
+			require.Equal(t, want[i], rec[2])
+			require.WithinDuration(t, srcRecs[i][1].(time.Time), rec[1].(time.Time), 0)
+		}
+	}
+}
+
 // requireSameRecs requires that got has the values of want. Decimals are equal
 // whatever their trailing zeros.
 func requireSameRecs(t *testing.T, want, got []record.Record) {
