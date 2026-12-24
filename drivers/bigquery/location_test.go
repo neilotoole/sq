@@ -42,8 +42,8 @@ func TestValidateLocation(t *testing.T) {
 	for _, loc := range []string{
 		"bigquery://p/d",
 		"bigquery://${env:PROJ}/${env:DS}?billing_project=${env:B}&credentials_file=${file:/a&b%zz}",
-		"bigquery://${env:BQ}",
-		"bigquery://${env:BQ}?billing_project=b",
+		"bigquery://${env:U}:my-proj/d",
+		"bigquery://${env:U}:my-proj/d?credentials_file=/a@b/k.json",
 	} {
 		require.NoError(t, validateLocation(loc), loc)
 	}
@@ -52,6 +52,10 @@ func TestValidateLocation(t *testing.T) {
 		"${env:BQ}",
 		"bigquery://p",
 		"bigquery://p-${env:BQ}",
+		"bigquery://${env:BQ}",
+		"bigquery://${env:BQ}?billing_project=b",
+		"bigquery://${env:BQ/d",
+		"bigquery://p/d?credentials_file=${env:BQ",
 		"bigquery://${env:BQ",
 		"bigquery://p/d?location=${env:LOC}",
 	} {
@@ -101,7 +105,8 @@ func TestCanonicalLocation(t *testing.T) {
 		base + "${env:DIR}/k.json",
 		"bigquery://${file:/a?b}/d",
 		"bigquery://p/d",
-		"bigquery://${env:BQ}",
+		"bigquery://${env:U}:my-proj/d",
+		"bigquery://p/d?credentials_file=${file:/a&b}",
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
 			got, err := canonicalLocation(loc, home, cwd)
@@ -115,6 +120,10 @@ func TestCanonicalLocation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "bigquery://${file:/a?b}/d?credentials_file="+
 		encodeParam(filepath.Join(cwd, "k.json"))+"&billing_project=b", got)
+
+	got, err = canonicalLocation("bigquery://${env:U}:my-proj/d?credentials_file=k.json", home, cwd)
+	require.NoError(t, err)
+	require.Equal(t, "bigquery://${env:U}:my-proj/d?credentials_file="+encodeParam(filepath.Join(cwd, "k.json")), got)
 
 	_, err = canonicalLocation("bigquery://p?credentials_file=k.json", home, cwd)
 	require.Error(t, err)

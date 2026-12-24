@@ -433,7 +433,7 @@ func fieldSpans(loc string, f dsnField, sentinels []string) [][2]int {
 	var spans [][2]int
 	switch {
 	case hasURLScheme(content):
-		if hasAmbiguousUserinfo(content) {
+		if hasAmbiguousUserinfo(content, sentinels) {
 			return [][2]int{{start, end}}
 		}
 		spans = append(redactRawUserinfoSpans(content), urlDisplaySpans(content, sentinels)...)

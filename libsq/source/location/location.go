@@ -158,29 +158,32 @@ var knownSchemes = append([]string{"sqlite", "http", "https"}, dbSchemes...)
 // user:password. An unescaped '/', '?' or '#' in the password can put the
 // rest of it in the name used for the handle, with the '@' somewhere after it.
 func HasAmbiguousUserinfo(loc string) bool {
+	// Before masking, which hides that a BigQuery project is a placeholder.
+	if isUnambiguousBigQuery(loc, nil) {
+		return false
+	}
 	// Ignore delimiters inside a password placeholder such as ${file:/dir/pw}.
 	if strings.Contains(loc, "${") {
 		if masked, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "x" }); err == nil {
 			loc = masked
 		}
 	}
-	return hasAmbiguousUserinfo(loc)
+	return hasAmbiguousUserinfo(loc, nil)
 }
 
-// hasAmbiguousUserinfo checks literal text or a template with its placeholders masked.
-func hasAmbiguousUserinfo(loc string) bool {
+// hasAmbiguousUserinfo checks literal text or a template with its placeholders
+// masked, or swapped for sentinels.
+func hasAmbiguousUserinfo(loc string, sentinels []string) bool {
 	scheme, rest, ok := strings.Cut(loc, "://")
 	if !ok || scheme == "sqlite3" || scheme == "duckdb" {
 		return false
 	}
 
 	// A BigQuery location has no userinfo. The colon of a domain-scoped
-	// project isn't a password separator, so an '@' in the query, as in a
-	// credentials_file path, is ordinary data.
-	if scheme == "bigquery" {
-		if _, _, _, err := SplitBigQuery(loc); err == nil {
-			return false
-		}
+	// project isn't a password separator, so an '@' in a param's value, as in
+	// a credentials_file path, is ordinary data.
+	if isUnambiguousBigQuery(loc, sentinels) {
+		return false
 	}
 
 	end := strings.IndexAny(rest, "/?#")
@@ -269,7 +272,7 @@ func ShortForDriver(loc string, typ drivertype.Type, literal bool) string {
 // holds them, so the best-effort fallback can keep a secret value made
 // up entirely of placeholders, as Redact does.
 func short(loc string, typ drivertype.Type, sentinels []string) string {
-	if hasAmbiguousUserinfo(loc) {
+	if hasAmbiguousUserinfo(loc, sentinels) {
 		return "xxxxx"
 	}
 	if !IsSQL(loc) {
@@ -334,9 +337,10 @@ func short(loc string, typ drivertype.Type, sentinels []string) string {
 		return sb.String()
 	}
 
-	// dburl doesn't know the bigquery scheme.
+	// dburl would take the colon of a domain-scoped BigQuery project to
+	// precede a port.
 	if strings.HasPrefix(loc, bigQueryPrefix) {
-		project, dataset, _, err := SplitBigQuery(loc)
+		project, dataset, _, err := splitBigQuery(loc, sentinels)
 		if err != nil {
 			return redactBestEffortDisplay(loc, sentinels)
 		}
@@ -518,7 +522,8 @@ func Parse(loc string) (*Fields, error) {
 		return parseDatabricks(loc, fields)
 	}
 
-	// Nor bigquery, whose domain-scoped projects net/url can't parse.
+	// dburl knows the bigquery scheme, but can't parse a domain-scoped
+	// project, whose colon isn't a port.
 	if strings.HasPrefix(loc, bigQueryPrefix) {
 		return parseBigQuery(loc, fields)
 	}
@@ -1164,14 +1169,14 @@ func redactRaw(loc string, sentinels []string) string {
 			return redacted
 		}
 	}
-	if hasAmbiguousUserinfo(loc) {
+	if hasAmbiguousUserinfo(loc, sentinels) {
 		return "xxxxx"
 	}
 
 	// url.Parse takes the colon of a domain-scoped BigQuery project to
 	// precede a port. A valid location has no userinfo to mask.
 	if strings.HasPrefix(loc, bigQueryPrefix) {
-		if _, _, _, err := SplitBigQuery(loc); err == nil {
+		if _, _, _, err := splitBigQuery(loc, sentinels); err == nil {
 			return maskSecretQueryParams(loc, sentinels)
 		}
 	}

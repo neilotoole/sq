@@ -40,6 +40,13 @@ func TestSplitBigQuery(t *testing.T) {
 		{in: "bigquery://user:pass/d", wantErr: true},
 		{in: "bigquery://example.com:/d", wantErr: true},
 		{in: "bigquery://example.com:a:pass/d", wantErr: true},
+		{in: "bigquery://example.com%3Apass/d", wantErr: true},
+		{in: "bigquery://p/d%2Fpass", wantErr: true},
+		{in: "bigquery://my pass/d", wantErr: true},
+		{in: "bigquery://p/pass\td", wantErr: true},
+		{
+			in: "bigquery://${file:/a %b}/${file:/c %d}", project: "${file:/a %b}", dataset: "${file:/c %d}",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -70,6 +77,14 @@ func TestBigQueryLocation(t *testing.T) {
 		{
 			loc:     "bigquery://${env:PROJ}/d?credentials_file=${env:CREDS}",
 			project: "${env:PROJ}", short: "${env:PROJ}/d",
+		},
+		{
+			loc:     "bigquery://${env:DOMAIN}:my-proj/d?credentials_file=/Users/a@b.com/k.json",
+			project: "${env:DOMAIN}:my-proj", short: "${env:DOMAIN}:my-proj/d",
+		},
+		{
+			loc:     "bigquery://example.com:my-proj/d?billing_project=b&credentials_file=/a%40b/k@.json",
+			project: "example.com:my-proj", short: "example.com:my-proj/d",
 		},
 	}
 
@@ -118,6 +133,34 @@ func TestBigQueryLocation_Invalid(t *testing.T) {
 			require.NotContains(t, location.Short(loc), secret)
 			if _, err := location.Parse(loc); err != nil {
 				require.NotContains(t, err.Error(), secret)
+			}
+		})
+	}
+}
+
+// TestBigQueryLocation_PasswordLikeProject verifies that a malformed
+// location whose "user:password" passes for a domain-scoped project is
+// still treated as ambiguous userinfo, since an '@' in the query isn't in
+// a param's value.
+func TestBigQueryLocation_PasswordLikeProject(t *testing.T) {
+	for _, loc := range []string{
+		"bigquery://neil.o:hun/ter2?x@p/d",
+		"bigquery://neil.o:hun/ter2?x%40p/d",
+		"bigquery://neil.o:hun/ter2?a=b&x@p/d",
+		"bigquery://neil.o:hun/ter2?@p/d",
+		"bigquery://neil.o:${env:PW}/ter2?x@p/d",
+		"bigquery://user:hun/ter2?x@p/d",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			require.True(t, location.HasAmbiguousUserinfo(loc))
+			require.Equal(t, "xxxxx", location.Redact(loc))
+			require.Equal(t, "xxxxx", location.RedactLiteral(loc))
+			require.Equal(t, "xxxxx", location.Short(loc))
+			require.Equal(t, "xxxxx", location.ShortLiteral(loc))
+
+			handle, err := source.SuggestHandle(&source.Collection{}, drivertype.None, loc)
+			if err == nil {
+				require.NotContains(t, handle, "ter2")
 			}
 		})
 	}

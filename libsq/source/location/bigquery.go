@@ -1,7 +1,9 @@
 package location
 
 import (
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -17,20 +19,25 @@ const bigQueryPrefix = "bigquery://"
 //
 // Each part is returned as it appears in loc, without URL decoding. loc can
 // contain ${scheme:path} placeholders: a '/' or '?' inside one doesn't
-// split the location. There's no userinfo, so an '@' is permitted only in
-// the query. The returned error never includes any part of loc.
+// split the location. Outside placeholders, the project and dataset have no
+// '%' or whitespace, and, as there's no userinfo, an '@' is permitted only
+// in the query. The returned error never includes any part of loc.
 func SplitBigQuery(loc string) (project, dataset, rawQuery string, err error) {
+	return splitBigQuery(loc, nil)
+}
+
+// splitBigQuery implements SplitBigQuery for a location whose placeholders
+// may have been swapped for sentinels (see withPlaceholdersPreserved).
+func splitBigQuery(loc string, sentinels []string) (project, dataset, rawQuery string, err error) {
 	rest, ok := strings.CutPrefix(loc, bigQueryPrefix)
 	if !ok {
 		return "", "", "", errz.Errorf("bigquery: location doesn't start with %q", bigQueryPrefix)
 	}
 
-	// masked has the same length as rest, so its offsets apply to rest.
-	// A malformed placeholder is literal text.
+	// The offsets in masked apply to rest. A malformed placeholder is
+	// literal text.
 	masked := rest
-	if s, err := secret.ReplaceRefs(rest, func(_ int, ref secret.Ref) string {
-		return strings.Repeat("x", len("${"+ref.Scheme+":"+ref.Path+"}"))
-	}); err == nil {
+	if s, err := MaskRefs(rest); err == nil {
 		masked = s
 	}
 
@@ -47,28 +54,70 @@ func SplitBigQuery(loc string) (project, dataset, rawQuery string, err error) {
 	}
 	project, dataset = rest[:slash], rest[slash+1:end]
 
+	// The colon of a project that has a placeholder can't be checked.
+	templated := project != masked[:slash] ||
+		slices.ContainsFunc(sentinels, func(s string) bool { return strings.Contains(project, s) })
+
 	switch {
 	case slash == 0:
 		return "", "", "", errz.New("bigquery: invalid location: missing project")
-	case strings.ContainsAny(masked[:slash], "@#"), !validBigQueryColon(project, masked[:slash]):
+	case hasInvalidBigQueryChar(masked[:slash], "@#%"), !templated && !validBigQueryColon(project):
 		return "", "", "", errz.New("bigquery: invalid location: invalid project")
-	case strings.ContainsAny(masked[slash+1:end], "/@#"):
+	case hasInvalidBigQueryChar(masked[slash+1:end], "/@#%"):
 		return "", "", "", errz.New("bigquery: invalid location: invalid dataset")
 	}
 
 	return project, dataset, rawQuery, nil
 }
 
+// MaskRefs returns s with each byte of each ${scheme:path} placeholder
+// replaced with 'x', so that offsets into the result apply to s. An error
+// is returned if a placeholder is malformed.
+func MaskRefs(s string) (string, error) {
+	spans, err := secret.RefSpans(s)
+	if err != nil {
+		return "", err
+	}
+
+	b := []byte(s)
+	for _, span := range spans {
+		for i := span[0]; i < span[1]; i++ {
+			b[i] = 'x'
+		}
+	}
+	return string(b), nil
+}
+
+// hasInvalidBigQueryChar reports whether s, a project or dataset, has
+// whitespace or any of chars.
+func hasInvalidBigQueryChar(s, chars string) bool {
+	return strings.ContainsAny(s, chars) || strings.ContainsFunc(s, unicode.IsSpace)
+}
+
 // validBigQueryColon reports whether any colon in project is that of a
 // domain-scoped project, "domain.tld:project". That excludes the likes of
-// "user:password". A project that has a placeholder, and so differs from
-// masked, can't be checked.
-func validBigQueryColon(project, masked string) bool {
+// "user:password".
+func validBigQueryColon(project string) bool {
 	domain, id, ok := strings.Cut(project, ":")
-	if !ok || project != masked {
-		return true
+	return !ok || (strings.Contains(domain, ".") && id != "" && !strings.Contains(id, ":"))
+}
+
+// isUnambiguousBigQuery reports whether loc is a BigQuery location that
+// can't be a mistyped "user:password@host". A "user.name:password" passes
+// for a domain-scoped project, so each '@', or "%40", in the query must be
+// in a param's value, as in a credentials_file path.
+func isUnambiguousBigQuery(loc string, sentinels []string) bool {
+	_, _, rawQuery, err := splitBigQuery(loc, sentinels)
+	if err != nil {
+		return false
 	}
-	return strings.Contains(domain, ".") && id != "" && !strings.Contains(id, ":")
+	for pair := range strings.SplitSeq(rawQuery, "&") {
+		name, _, hasValue := strings.Cut(pair, "=")
+		if (!hasValue || containsAtSign(name)) && containsAtSign(pair) {
+			return false
+		}
+	}
+	return true
 }
 
 // parseBigQuery parses a bigquery:// location into fields. The project is

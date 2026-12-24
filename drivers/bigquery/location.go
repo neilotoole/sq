@@ -43,13 +43,21 @@ func parseLocation(loc string) (locInfo, error) {
 		return locInfo{}, err
 	}
 
+	info := locInfo{Project: project, Dataset: dataset, BillingProject: project}
+	if err = info.applyParams(rawQuery); err != nil {
+		return locInfo{}, err
+	}
+	return info, nil
+}
+
+// applyParams sets the fields of info from the location's query.
+func (info *locInfo) applyParams(rawQuery string) error {
 	params, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		// The error quotes a part of the query.
-		return locInfo{}, errz.New("bigquery: invalid location: invalid query params")
+		return errz.New("bigquery: invalid location: invalid query params")
 	}
 
-	info := locInfo{Project: project, Dataset: dataset, BillingProject: project}
 	for name, vals := range params {
 		var field *string
 		switch name {
@@ -59,37 +67,40 @@ func parseLocation(loc string) (locInfo, error) {
 			field = &info.CredentialsFile
 		default:
 			// The name isn't shown, as it could be a mistyped secret.
-			return locInfo{}, errz.New("bigquery: invalid location: unknown param")
+			return errz.New("bigquery: invalid location: unknown param")
 		}
 
 		switch {
 		case len(vals) > 1:
-			return locInfo{}, errz.Errorf("bigquery: invalid location: repeated param {%s}", name)
+			return errz.Errorf("bigquery: invalid location: repeated param {%s}", name)
 		case vals[0] == "":
-			return locInfo{}, errz.Errorf("bigquery: invalid location: empty param {%s}", name)
+			return errz.Errorf("bigquery: invalid location: empty param {%s}", name)
 		}
 		*field = vals[0]
 	}
 
-	return info, nil
+	return nil
 }
 
 // validateLocation is like parseLocation, but loc can contain
 // ${scheme:path} placeholders, whose values aren't known yet.
 func validateLocation(loc string) error {
-	masked, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "x" })
+	errPlaceholder := errz.New("bigquery: invalid location: invalid placeholder")
+	if _, err := secret.ExtractRefs(loc); err != nil {
+		return errPlaceholder
+	}
+
+	_, _, rawQuery, err := location.SplitBigQuery(loc)
 	if err != nil {
-		return errz.New("bigquery: invalid location: invalid placeholder")
+		return err
 	}
 
-	// A single placeholder can supply both the project and the dataset.
-	before, _, _ := strings.Cut(masked, "?")
-	if before == "bigquery://x" && strings.HasPrefix(loc, "bigquery://${") {
-		masked = "bigquery://x/x" + strings.TrimPrefix(masked, before)
+	// A placeholder's text could contain '&' or '%'.
+	masked, err := location.MaskRefs(rawQuery)
+	if err != nil {
+		return errPlaceholder
 	}
-
-	_, err = parseLocation(masked)
-	return err
+	return (&locInfo{}).applyParams(masked)
 }
 
 // canonicalLocation returns loc in the form that sq stores: a relative
@@ -101,13 +112,26 @@ func canonicalLocation(loc, home, cwd string) (string, error) {
 		return "", err
 	}
 
-	start, err := queryStart(loc)
-	if err != nil || start < 0 {
-		return loc, err
+	_, _, rawQuery, err := location.SplitBigQuery(loc)
+	if err != nil {
+		return "", err
 	}
-	rawQuery := loc[start:]
+	if rawQuery == "" {
+		return loc, nil
+	}
+	// An '&' inside a placeholder doesn't separate params.
+	masked, err := location.MaskRefs(rawQuery)
+	if err != nil {
+		return "", errz.New("bigquery: invalid location: invalid placeholder")
+	}
 
-	pairs := strings.Split(rawQuery, "&")
+	var pairs []string
+	offset := 0
+	for maskedPair := range strings.SplitSeq(masked, "&") {
+		pairs = append(pairs, rawQuery[offset:offset+len(maskedPair)])
+		offset += len(maskedPair) + 1
+	}
+
 	for i, pair := range pairs {
 		name, val, _ := strings.Cut(pair, "=")
 		if decoded, err := url.QueryUnescape(name); err != nil || decoded != paramCredentialsFile {
@@ -134,28 +158,7 @@ func canonicalLocation(loc, home, cwd string) (string, error) {
 		pairs[i] = name + "=" + encodeParam(abs)
 	}
 
-	return loc[:start] + strings.Join(pairs, "&"), nil
-}
-
-// queryStart returns the offset of loc's query, after the first '?' that
-// isn't in a placeholder, or -1 if loc has no query.
-func queryStart(loc string) (int, error) {
-	spans, err := secret.RefSpans(loc)
-	if err != nil {
-		return 0, errz.New("bigquery: invalid location: invalid placeholder")
-	}
-
-	from := 0
-	for _, span := range spans {
-		if i := strings.IndexByte(loc[from:span[0]], '?'); i >= 0 {
-			return from + i + 1, nil
-		}
-		from = span[1]
-	}
-	if i := strings.IndexByte(loc[from:], '?'); i >= 0 {
-		return from + i + 1, nil
-	}
-	return -1, nil
+	return loc[:len(loc)-len(rawQuery)] + strings.Join(pairs, "&"), nil
 }
 
 // absPath returns the absolute form of path, resolving a leading "~"
