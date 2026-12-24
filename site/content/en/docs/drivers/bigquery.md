@@ -391,7 +391,6 @@ In BigQuery:
 ## Tested versions
 
 BigQuery is hosted, and has no version. CI tests the driver against datasets in the `US` region.
-Logging in with a service account key hasn't been tested.
 
 ## Related
 
