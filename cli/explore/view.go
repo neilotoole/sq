@@ -182,6 +182,7 @@ func (m *Model) layout() browse.Layout {
 
 var shortHelp = map[string]string{
 	"↑/↓": "", "←/→": "", "r": "rows", "y": "copy", "R": "reload", "?": "keys", "c": "copy",
+	"f": "FKs",
 }
 
 func (m *Model) helpKeys() []key.Binding {
@@ -191,6 +192,17 @@ func (m *Model) helpKeys() []key.Binding {
 		return []key.Binding{h("enter", "apply"), h("esc", "clear")}
 	}
 	keys := []key.Binding{h("↑/↓", "up/down")}
+	var links []key.Binding
+	if m.focused != paneSources && m.preview == nil {
+		if m.schema.onForeignKey() {
+			links = append(links, h("enter", "follow"))
+		} else if m.schema.hasForeignKeys() {
+			links = append(links, k.FK)
+		}
+		if len(m.schema.history) > 0 {
+			links = append(links, k.JumpBack)
+		}
+	}
 	switch m.focused {
 	case paneSources:
 		if m.sources.selectedSource() != nil {
@@ -209,6 +221,7 @@ func (m *Model) helpKeys() []key.Binding {
 			}
 			keys = append(keys, h("enter", action))
 		}
+		keys = append(keys, links...)
 		filter := k.Filter
 		if member && m.width <= 80 {
 			filter = h("/", "")
@@ -248,6 +261,7 @@ func (m *Model) helpKeys() []key.Binding {
 			}
 		}
 		keys = []key.Binding{h("↑/↓", "scroll"), h("←/→", "pan"), k.Back}
+		keys = append(keys, links...)
 	}
 	if m.focusedTbl != "" {
 		keys = append(keys, k.Preview)
@@ -270,6 +284,9 @@ func (m *Model) helpView() string {
 		{"←/→  h/l", "Sources, tables, details"},
 		{"tab  shift+tab", "Next or previous pane"},
 		{"enter  space", "Open a source or expand/collapse"},
+		{"f", "Show the table's foreign keys"},
+		{"enter", "Follow the selected foreign key"},
+		{"b", "Return to the previous foreign key"},
 		{"/", "Filter the list, then enter to keep"},
 		{"esc", "Clear filter, collapse group or go back"},
 		{"r", "Preview rows or run the query again"},

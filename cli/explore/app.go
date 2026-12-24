@@ -243,6 +243,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		if v.tableName == m.focusedTbl {
 			m.cancelTable()
 			m.tableErr = v.err
+			m.finishFollow()
 		}
 	case previewMetaLoadedMsg:
 		if m.preview != nil {
@@ -299,6 +300,15 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case key.Matches(msg, k.Copy):
 		m.copyCurrentAddress()
+		return nil
+	case m.focused != paneSources && m.preview == nil && key.Matches(msg, k.FK):
+		m.showForeignKeys()
+		return nil
+	}
+	// Once the user resumes navigating, a slow metadata reply must
+	// no longer move the cursor to the referenced column.
+	m.schema.pending = nil
+	switch {
 	case key.Matches(msg, k.Refresh):
 		if m.sources.selectedSource() == nil {
 			return nil
@@ -332,6 +342,10 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return m.focus((m.focused + numPanes - 1) % numPanes)
 	case m.preview != nil:
 		m.pressPreview(msg)
+	case m.focused != paneSources && key.Matches(msg, k.JumpBack):
+		m.jumpBack()
+	case m.focused != paneSources && key.Matches(msg, k.Enter) && m.schema.onForeignKey():
+		return m.followForeignKey()
 	case m.focused == paneDetail:
 		return m.scrollDetail(msg)
 	case key.Matches(msg, k.Right):

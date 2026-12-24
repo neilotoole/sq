@@ -56,7 +56,8 @@ type schemaNode struct {
 
 // schemaTree is the list of tables and their expandable groups.
 type schemaTree struct {
-	tables map[string]*schemaNode // Real tables and views, including hidden ones.
+	tables  map[string]*schemaNode // Real tables and views, including hidden ones.
+	pending *fkTarget
 
 	handle       string
 	restoreGroup string // Heading to restore, retained if it disappeared on reload.
@@ -67,6 +68,7 @@ type schemaTree struct {
 	ordered []*schemaNode // Unique tables in driver order, used for filtering.
 	entries []*schemaNode // Top-level tables and group headings.
 	visible []*schemaNode // Selectable rows after expansion and filtering.
+	history []fkVisit
 
 	// selected is the visible-row index, or -1 after a group disappears.
 	selected, offset int
@@ -82,7 +84,7 @@ func (tr *schemaTree) setFilter(f string) {
 	tr.filter = f
 	if f == "" {
 		if g := tr.enclosingGroup(current); g != nil {
-			g.expanded = true
+			tr.setExpanded(g, true)
 		}
 	}
 	tr.rebuild(current)
@@ -185,7 +187,7 @@ func buildTableChildren(md *metadata.Table, depth int) []*schemaNode {
 		g := &schemaNode{kind: nodeGroupFK, label: label, depth: depth, tableName: md.Name}
 		for _, fk := range md.FK.Outgoing {
 			g.children = append(g.children, &schemaNode{
-				kind: nodeFK, label: "↗ " + fk.RefTable, depth: depth + 1, tableName: md.Name,
+				kind: nodeFK, label: "↗ " + fkRefName(fk), depth: depth + 1, tableName: md.Name,
 			})
 		}
 		for _, fk := range md.FK.Incoming {
@@ -230,7 +232,7 @@ func (tr *schemaTree) selectTable(name string) bool {
 		return false
 	}
 	if n.group != nil {
-		n.group.expanded = true
+		tr.setExpanded(n.group, true)
 	}
 	tr.rebuild(n)
 	return true
@@ -338,11 +340,23 @@ func (tr *schemaTree) toggleExpand() {
 	if !n.expandable() {
 		return
 	}
-	n.expanded = !n.expanded
+	tr.setExpanded(n, !n.expanded)
+	tr.rebuild(n)
+}
+
+func (tr *schemaTree) setExpanded(n *schemaNode, expanded bool) {
+	if len(tr.history) > 0 {
+		// Record only the branches touched since the last jump. A newly
+		// built subtree can change filter matches even after it's collapsed.
+		prev := tr.history[len(tr.history)-1].branches
+		if _, ok := prev[n]; !ok {
+			prev[n] = branchState{expanded: n.expanded, children: n.children}
+		}
+	}
+	n.expanded = expanded
 	if n.expanded && n.kind == nodeTable && n.tableMeta != nil && len(n.children) == 0 {
 		n.children = buildTableChildren(n.tableMeta, 1)
 	}
-	tr.rebuild(n)
 }
 
 func (tr *schemaTree) rows(pr *output.Printing, limit int) []string {
