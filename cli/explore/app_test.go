@@ -194,7 +194,7 @@ func TestModel_InspectorFollowsCursor(t *testing.T) {
 	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: "actor", meta: &metadata.Table{
 		Name: "actor", Columns: []*metadata.Column{{Name: "actor_id", PrimaryKey: true, BaseType: "int"}},
 	}})
-	require.Equal(t, "film", m.schema.selectedTableName(), "expansion above cursor preserves selection")
+	require.Equal(t, "film", m.schema.selectedTable().tableName, "expansion above cursor preserves selection")
 	require.NotContains(t, m.content(), "actor_id")
 	press(m, "g")
 	require.Contains(t, m.content(), "actor_id")

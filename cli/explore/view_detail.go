@@ -281,6 +281,13 @@ func (m *Model) detailView(width, height int) []string {
 		if m.focused == paneSchema {
 			d.lines = append(d.lines, "", pr.Hint.Sprint("Press enter to "+n.expandAction()))
 		}
+	case m.schema.loaded && m.schema.restoreGroup != "" && m.schema.filter == "":
+		d.lines = []string{pr.Warning.Sprint("Group no longer exists.")}
+		if len(m.schema.visible) > 0 {
+			d.lines = append(d.lines, "", pr.Hint.Sprint("Select a table with ↑/↓."))
+		} else {
+			d.lines = append(d.lines, "", pr.Hint.Sprint("No tables or views."))
+		}
 	case m.schema.loaded && n == nil:
 		text := "No tables or views."
 		if m.schema.filter != "" {

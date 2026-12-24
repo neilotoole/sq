@@ -221,6 +221,11 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			return nil
 		}
 		m.schema.setTableNames(v.names)
+		if m.schema.restoreGroup != "" && m.focused != paneSources {
+			// The old heading disappeared. Let the user choose another row.
+			m.focused = paneSchema
+			m.reloaded = false
+		}
 		if m.focusedTbl != "" {
 			if !m.schema.selectTable(m.focusedTbl) {
 				m.notice = m.cfg.Pr.Warning.Sprint("! Table not found: " + stringz.Printable(m.focusedTbl))
@@ -444,17 +449,20 @@ func (m *Model) syncTable() tea.Cmd {
 	if !m.schema.loaded {
 		return nil
 	}
-	name := m.schema.selectedTableName()
+	n := m.schema.selectedTable()
+	if n == nil {
+		m.cancelTable()
+		m.focusedTbl = ""
+		m.tableErr = nil
+		return nil
+	}
+	name := n.tableName
 	if m.focusedTbl != name {
 		m.cancelTable()
 		m.tableErr = nil
 	}
 	m.focusedTbl = name
-	if name == "" {
-		return nil
-	}
-	n := m.schema.table(name)
-	if n == nil || n.tableMeta != nil || m.stopTable != nil || m.fetcher == nil {
+	if n.tableMeta != nil || m.stopTable != nil || m.fetcher == nil {
 		return nil
 	}
 	m.tableErr = nil
@@ -479,7 +487,10 @@ func (m *Model) currentAddress() string {
 	if m.sources.selectedSource() == nil {
 		return ""
 	}
-	if m.focused != paneSources && m.focusedTbl == "" && (m.schema.filter != "" || m.schema.groupLabel() != "") {
+	// An empty table name has no SLQ address. Don't substitute the source
+	// for it, a heading or a missing selection.
+	if m.focused != paneSources && m.focusedTbl == "" &&
+		(m.schema.filter != "" || m.schema.selectedNode() != nil || m.schema.restoreGroup != "") {
 		return ""
 	}
 	return Address(m.focusedSrc.Handle, m.focusedTbl)

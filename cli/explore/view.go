@@ -154,10 +154,14 @@ func (m *Model) layout() browse.Layout {
 		if m.namesErr != nil {
 			rows = []string{"  " + pr.Hint.Sprint("Unavailable")}
 		}
-		cursor, offset = m.schema.selected, &m.schema.offset
-		if n := m.schema.selectedNode(); n != nil && n.kind == nodeTableGroup {
-			f.Title = stringz.Printable(n.label)
-		} else if n != nil && n.kind == nodeColumn && m.preview == nil {
+		cursor, offset = max(0, m.schema.selected), &m.schema.offset
+		n := m.schema.selectedNode()
+		if label := m.schema.groupLabel(); label != "" {
+			f.Title = stringz.Printable(m.focusedSrc.Handle + " · " + label)
+		} else if n != nil && n.tableName == "" {
+			f.Title = stringz.Printable(m.focusedSrc.Handle) + `.""`
+		}
+		if n != nil && n.kind == nodeColumn && m.preview == nil {
 			f.Title += "." + stringz.Printable(n.label)
 		}
 		if m.preview != nil && m.preview.err == nil && len(m.preview.rows) > 0 {
@@ -195,12 +199,22 @@ func (m *Model) helpKeys() []key.Binding {
 		keys = append(keys, k.Filter)
 	case paneSchema:
 		n := m.schema.selectedNode()
+		member := m.schema.filter == "" && m.schema.enclosingGroup(n) != nil
 		keys = append(keys, h("←/→", "sources/details"))
+		// Leave room for preview and copy alongside the group shortcut.
 		if n.expandable() {
-			keys = append(keys, h("enter", n.expandAction()))
+			action := n.expandAction()
+			if member && m.width < 68 {
+				action = ""
+			}
+			keys = append(keys, h("enter", action))
 		}
-		keys = append(keys, k.Filter)
-		if m.schema.filter == "" && m.schema.enclosingGroup(n) != nil {
+		filter := k.Filter
+		if member && m.width <= 80 {
+			filter = h("/", "")
+		}
+		keys = append(keys, filter)
+		if member {
 			action := "collapse group"
 			if m.width < 80 {
 				action = "collapse"

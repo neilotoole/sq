@@ -49,7 +49,7 @@ func TestSchemaTree_TableGroups(t *testing.T) {
 	}, labels[:12])
 	require.Len(t, tr.tables, len(names))
 	require.True(t, tr.selectTable("events_2024_05"))
-	require.Equal(t, "events_2024_05", tr.selectedTableName())
+	require.Equal(t, "events_2024_05", tr.selectedTable().tableName)
 	require.Equal(t, 40, tr.visibleCount())
 	require.True(t, tr.collapseGroup())
 	require.Equal(t, "events_*", tr.selectedNode().label)
@@ -73,6 +73,7 @@ func TestModel_TableGroup(t *testing.T) {
 			resize(m, width, 12)
 			screen := ansi.Strip(m.content())
 			for _, want := range []string{
+				"@test · inventory_*",
 				"▸ inventory_* (2,400) ▸", "Tables:       2,400", "First:        inventory_00000",
 				"Last:         inventory_02399", "Press enter to expand",
 			} {
@@ -147,7 +148,7 @@ func TestModel_TableGroupAddress(t *testing.T) {
 	require.Contains(t, m.content(), "▸ inventory_* (2,400) ▸")
 	press(m, "right")
 	require.Equal(t, paneDetail, m.focused)
-	require.Contains(t, m.content(), "▸ inventory_*")
+	require.Contains(t, m.content(), "▸ @demo · inventory_*")
 	require.Empty(t, m.currentAddress())
 	press(m, "esc")
 	press(m, "enter", "j")
@@ -161,4 +162,109 @@ func TestModel_TableGroupAddress(t *testing.T) {
 	require.Equal(t, "@demo.inventory_00000", copied)
 	press(m, "q")
 	require.Equal(t, copied, m.finalHandle)
+}
+
+func TestSchemaTree_TableSuffixes(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, group string
+		first, last    int
+	}{
+		{"events_2025_%d", "events_*", 1, 12},
+		{"events-2026-1-%d", "events-*", 1, 31},
+		{"shard_1000_%d", "shard_1000_*", 95, 104},
+		{"tenant_1234_%d", "tenant_1234_*", 1, 20},
+		{"2025_%02d", "", 1, 12},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			var names []string
+			for i := tc.first; i <= tc.last; i++ {
+				names = append(names, fmt.Sprintf(tc.pattern, i))
+			}
+			tr := newSchemaTree("@s")
+			tr.setTableNames(names)
+			if tc.group == "" {
+				require.Len(t, tr.visible, len(names))
+				return
+			}
+			require.Len(t, tr.visible, 1)
+			require.Equal(t, tc.group, tr.groupLabel())
+			require.Len(t, tr.selectedNode().children, len(names))
+		})
+	}
+}
+
+func TestModel_TableGroupFilterOrder(t *testing.T) {
+	names := []string{"log_01", "log_01_02"}
+	for i := 2; i <= 10; i++ {
+		names = append(names, fmt.Sprintf("log_%02d", i))
+	}
+	m := newTestModel(t)
+	m.Update(tableNamesLoadedMsg{handle: "@test", names: names})
+	press(m, "enter", "/", "_", "0", "2", "enter")
+	require.Equal(t, "@test.log_01_02", m.currentAddress())
+	press(m, "j", "esc")
+	require.Equal(t, "@test.log_02", m.currentAddress())
+	require.Contains(t, m.content(), "▸   log_02")
+}
+
+func TestModel_TableGroupDisappears(t *testing.T) {
+	for _, detail := range []bool{false, true} {
+		m := newTestModel(t)
+		resize(m, 60, 12)
+		m.Update(tableNamesLoadedMsg{handle: "@test", names: inventoryTables(10)})
+		press(m, "enter", "j")
+		if detail {
+			press(m, "right")
+		}
+		m.fetcher = &fakeFetcher{}
+		m.copyFn = func(string) error { t.Fatal("copied an unrelated address"); return nil }
+		m.previewFn = func(context.Context, func(any), string, string, int) {}
+		for range 2 {
+			press(m, "R")
+			require.Empty(t, m.currentAddress())
+			_, load := m.Update(tableNamesLoadedMsg{handle: "@test", names: inventoryTables(9)})
+			require.Nil(t, load)
+			require.Equal(t, paneSchema, m.focused)
+			require.Nil(t, m.schema.selectedNode())
+			require.Contains(t, m.content(), "inventory_*")
+			require.Contains(t, m.content(), "Select a table")
+			require.NotContains(t, m.content(), "▸ fast")
+			press(m, "y", "r", "q")
+			require.Nil(t, m.preview)
+			require.Empty(t, m.finalHandle)
+		}
+		press(m, "j")
+		require.Equal(t, "@test.fast", m.currentAddress())
+		require.Contains(t, m.content(), "▸ fast")
+	}
+}
+
+func TestModel_TableGroupNarrow(t *testing.T) {
+	for _, prefix := range []string{"warehouse_inventory_", strings.Repeat("庫", 16) + "_"} {
+		var names []string
+		for i := range 10 {
+			names = append(names, fmt.Sprintf("%s%03d", prefix, i))
+		}
+		m := newTestModel(t)
+		m.Update(tableNamesLoadedMsg{handle: "@test", names: names})
+		press(m, "enter", "enter", "j")
+		for width := 60; width <= 81; width++ {
+			resize(m, width, 24)
+			for range 2 {
+				lines := strings.Split(m.content(), "\n")
+				for _, hint := range []string{"esc collapse", "r rows", "y copy"} {
+					require.Contains(t, lines[23], hint, width)
+				}
+				if width == 60 {
+					for i := range 10 {
+						require.Contains(t, lines[i+4], fmt.Sprintf("…%03d", i))
+					}
+				}
+				press(m, "enter")
+			}
+		}
+		resize(m, 60, 24)
+		press(m, "/", "0")
+		require.Contains(t, strings.Split(m.content(), "\n")[12], "009")
+	}
 }

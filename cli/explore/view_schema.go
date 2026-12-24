@@ -59,15 +59,16 @@ type schemaTree struct {
 	tables map[string]*schemaNode // Real tables and views, including hidden ones.
 
 	handle       string
-	restoreGroup string // Heading to restore when a reload finishes.
+	restoreGroup string // Heading to restore, retained if it disappeared on reload.
 
 	// filter is the active case-insensitive substring filter; "" = none.
 	filter string
 
+	ordered []*schemaNode // Unique tables in driver order, used for filtering.
 	entries []*schemaNode // Top-level tables and group headings.
 	visible []*schemaNode // Selectable rows after expansion and filtering.
 
-	// selected is the visible-row index of the cursor.
+	// selected is the visible-row index, or -1 after a group disappears.
 	selected, offset int
 
 	// loaded is true once setTableNames has been called.
@@ -94,22 +95,30 @@ func newSchemaTree(handle string) *schemaTree {
 // setTableNames replaces the list with unexpanded tables.
 func (tr *schemaTree) setTableNames(names []string) {
 	tr.tables = make(map[string]*schemaNode, len(names))
-	tables := make([]*schemaNode, len(names))
-	for i, name := range names {
-		tables[i] = &schemaNode{kind: nodeTable, label: name, tableName: name}
-		tr.tables[name] = tables[i]
+	tr.ordered = make([]*schemaNode, 0, len(names))
+	for _, name := range names {
+		// A temporary table can shadow a persistent one at the same address.
+		if tr.tables[name] != nil {
+			continue
+		}
+		n := &schemaNode{kind: nodeTable, label: name, tableName: name}
+		if name == "" {
+			n.label = `""`
+		}
+		tr.tables[name] = n
+		tr.ordered = append(tr.ordered, n)
 	}
-	tr.entries = groupTables(tables)
+	tr.entries = groupTables(tr.ordered)
 	tr.offset, tr.loaded = 0, true
 	var current *schemaNode
 	if tr.restoreGroup != "" {
 		for _, n := range tr.entries {
 			if n.kind == nodeTableGroup && n.label == tr.restoreGroup {
 				current = n
+				tr.restoreGroup = ""
 				break
 			}
 		}
-		tr.restoreGroup = ""
 	}
 	tr.rebuild(current)
 }
@@ -234,14 +243,6 @@ func (tr *schemaTree) rebuild(current *schemaNode) {
 	filter := strings.ToLower(tr.filter)
 	var visit func(*schemaNode, bool)
 	visit = func(n *schemaNode, matched bool) {
-		// Search real names even when their group is collapsed. Leave the
-		// heading out so the first match is immediately selectable.
-		if n.kind == nodeTableGroup && filter != "" {
-			for _, table := range n.children {
-				visit(table, false)
-			}
-			return
-		}
 		matched = matched || strings.Contains(strings.ToLower(n.label), filter)
 		if !matched && !matchesDescendant(n, filter) {
 			return
@@ -253,8 +254,21 @@ func (tr *schemaTree) rebuild(current *schemaNode) {
 			}
 		}
 	}
-	for _, n := range tr.entries {
+	// Groups can straddle unrelated names. Search the original list so the
+	// first match is independent of which groups happen to be expanded.
+	roots := tr.entries
+	if filter != "" {
+		roots = tr.ordered
+	}
+	for _, n := range roots {
 		visit(n, filter == "")
+	}
+	if tr.restoreGroup != "" {
+		if filter == "" || len(tr.visible) == 0 {
+			tr.selected = -1
+			return
+		}
+		tr.restoreGroup = ""
 	}
 	tr.selected = max(0, slices.Index(tr.visible, current))
 }
@@ -273,7 +287,7 @@ func (tr *schemaTree) visibleCount() int { return len(tr.visible) }
 // selectedNode returns the visible node at tr.selected.
 func (tr *schemaTree) selectedNode() *schemaNode {
 	vs := tr.visible
-	if len(vs) == 0 {
+	if len(vs) == 0 || tr.selected < 0 {
 		return nil
 	}
 	if tr.selected >= len(vs) {
@@ -282,13 +296,14 @@ func (tr *schemaTree) selectedNode() *schemaNode {
 	return vs[tr.selected]
 }
 
-// selectedTableName returns the nearest enclosing table's name, or "".
-func (tr *schemaTree) selectedTableName() string {
+// selectedTable returns the enclosing table, including tables with empty
+// names. Group headings and missing selections have no table.
+func (tr *schemaTree) selectedTable() *schemaNode {
 	n := tr.selectedNode()
-	if n == nil {
-		return ""
+	if n == nil || n.kind == nodeTableGroup {
+		return nil
 	}
-	return n.tableName
+	return tr.table(n.tableName)
 }
 
 // move adjusts the cursor by delta (positive = down). Clamps to range.
@@ -353,7 +368,14 @@ func (tr *schemaTree) rows(pr *output.Printing, limit int) []string {
 			depth++
 		}
 		indent := strings.Repeat("  ", depth)
-		label := ansi.Truncate(stringz.Printable(n.label), limit-len(indent), "…")
+		width := max(1, limit-len(indent))
+		tail := "…"
+		if n.group != nil {
+			// Keep the distinguishing number or date, even in a narrow list.
+			suffix := strings.TrimPrefix(n.label, strings.TrimSuffix(n.group.label, "*"))
+			tail += suffix[max(0, len(suffix)-width+1):]
+		}
+		label := ansi.Truncate(stringz.Printable(n.label), width, tail)
 		text := pr.Name.Sprint(label)
 		if n.depth == 1 {
 			text = pr.Muted.Sprint(label)
@@ -368,15 +390,11 @@ func (tr *schemaTree) rows(pr *output.Printing, limit int) []string {
 
 // selectedDetail returns the enclosing table and the selected column, if any.
 func (tr *schemaTree) selectedDetail() (*metadata.Table, *metadata.Column) {
-	n := tr.selectedNode()
-	if n == nil {
-		return nil, nil
-	}
-	table := tr.table(n.tableName)
+	table := tr.selectedTable()
 	if table == nil || table.tableMeta == nil {
 		return nil, nil
 	}
-	if n.kind == nodeColumn {
+	if n := tr.selectedNode(); n.kind == nodeColumn {
 		return table.tableMeta, table.tableMeta.Column(n.label)
 	}
 	return table.tableMeta, nil
@@ -394,5 +412,8 @@ func (tr *schemaTree) update(msg tea.KeyPressMsg, keys keyMap) {
 		tr.selected = max(0, tr.visibleCount()-1)
 	case key.Matches(msg, keys.Space, keys.Enter):
 		tr.toggleExpand()
+	}
+	if tr.selectedNode() != nil {
+		tr.restoreGroup = ""
 	}
 }

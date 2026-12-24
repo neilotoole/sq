@@ -3,6 +3,7 @@ package explore
 import (
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
@@ -14,9 +15,46 @@ import (
 
 const minTableGroup = 10
 
-// Keep the separator in the stem. Match a whole date before considering
-// its final number so events_2025_12 and events_2026_01 share a group.
-var tableSuffix = regexp.MustCompile(`[_-]([0-9]{4}[_-][0-9]{2}([_-][0-9]{2})?|[0-9]+)$`)
+var tableSuffix = regexp.MustCompile(`[_-]([0-9]{4}[_-][0-9]{1,2}([_-][0-9]{1,2})?|[0-9]+)$`)
+
+// tableStems keeps the separator in each prefix. Prefer a whole date so
+// events_2025_12 and events_2026_1 share a group. If any sibling has an
+// invalid date, keep the entire numbered series together instead.
+func tableStems(tables []*schemaNode) []string {
+	stems := make([]string, len(tables))
+	byNumber := make(map[string]string)
+	for i, table := range tables {
+		name := table.tableName
+		match := tableSuffix.FindStringIndex(name)
+		if match == nil {
+			continue
+		}
+		stem := name[:match[0]+1]
+		if strings.IndexFunc(stem, unicode.IsLetter) == -1 {
+			continue
+		}
+		numbered := name[:strings.LastIndexAny(name, "_-")+1]
+		stems[i] = numbered
+		if stem != numbered {
+			date := strings.ReplaceAll(name[len(stem):], "_", "-")
+			layout := "2006-1"
+			if strings.Count(date, "-") == 2 {
+				layout = "2006-1-2"
+			}
+			if _, err := time.Parse(layout, date); err != nil {
+				stem = numbered
+			}
+		}
+		if prev, ok := byNumber[numbered]; ok && prev != stem {
+			stem = numbered
+		}
+		byNumber[numbered] = stem
+	}
+	for i, numbered := range stems {
+		stems[i] = byNumber[numbered]
+	}
+	return stems
+}
 
 // groupTables puts a heading at the first member's position. Drivers use
 // different collations, so members need not be adjacent. Keep the driver's
@@ -26,15 +64,11 @@ func groupTables(tables []*schemaNode) []*schemaNode {
 		return tables
 	}
 	groups := make(map[string]*schemaNode)
-	for _, t := range tables {
-		match := tableSuffix.FindStringIndex(t.tableName)
-		if match == nil {
+	for i, stem := range tableStems(tables) {
+		if stem == "" {
 			continue
 		}
-		stem := t.tableName[:match[0]+1]
-		if strings.IndexFunc(stem, unicode.IsLetter) == -1 {
-			continue
-		}
+		t := tables[i]
 		g := groups[stem]
 		if g == nil {
 			g = &schemaNode{kind: nodeTableGroup, label: stem + "*"}

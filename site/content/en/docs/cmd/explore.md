@@ -45,18 +45,21 @@ explore '@sales."order details"'`.
 ## Browse table groups
 
 When 10 or more tables or views share a prefix followed by a number or date, `sq explore`
-groups them in the table list. The prefix ends with `_` or `-`. For example, `inventory_00000`
-through `inventory_02399` appear as `inventory_* (2,400)`. Monthly tables such as
-`events_2025_01` and daily tables such as `sales_20250101` also qualify.
+groups them in the table list. The prefix must contain at least one letter and end in `_` or
+`-`. For example, `inventory_00000` through `inventory_02399` appear as `inventory_* (2,400)`.
+Monthly tables such as `events_2025_1` and `events_2025_12` can share a group, as can daily
+tables such as `sales_20250101`. Names such as `2025_01` stay separate.
 
 Select a group to see its size and the first and last names. Press `enter` or `space` to
 expand or collapse it. From any member in the list, press `esc` to collapse the group and
 return to its heading. Select a table to preview rows, copy its address or return it with `-q`.
-Quitting on a group heading prints no address.
+Quitting on a group heading prints no address. If the selected group disappears when you
+refresh with `R`, use `↑` or `↓` to select a table. Until then, quitting prints no address.
 
-Press `/` to search individual tables, including those in collapsed groups. Press `esc` to
-clear the filter and show the selected table in its group. You can also go straight to a
-table with `sq explore @demo.inventory_02385`, which opens its group automatically.
+Press `/` to search individual tables, including those in collapsed groups. Matches appear
+in the original order from the source. Press `esc` to clear the filter and show the selected
+table in its group. You can also go straight to a table with `sq explore @demo.inventory_02385`,
+which opens its group automatically.
 
 ## Browse a table
 
