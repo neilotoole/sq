@@ -32,6 +32,12 @@ func TestDSNFromLocation(t *testing.T) {
 			loc:  "oracle://sakila:pw@host:1521/SAKILA?server+location=America/New_York",
 			want: "America/New_York",
 		},
+		{
+			// go-ora upper-cases the key, which maps the dotless i to I.
+			name: "user_zone_dotless_i_key",
+			loc:  "oracle://sakila:pw@host:1521/SAKILA?SERVER+LOCAT%C4%B1ON=America/New_York",
+			want: "America/New_York",
+		},
 		// go-ora treats an empty value as unset, and asks the server.
 		{name: "user_zone_empty", loc: "oracle://sakila:pw@host:1521/SAKILA?server+location=", want: "UTC"},
 	}

@@ -1,12 +1,16 @@
 package oracle_test
 
 import (
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -71,6 +75,64 @@ FROM DUAL`).Scan(&date, &ts, &tstz, &tsltz))
 FROM DUAL`, date, ts).Scan(&gotDate, &gotTS))
 			require.Equal(t, "2024-01-01 22:00:00", gotDate)
 			require.Equal(t, "2024-07-01 22:00:00.123456", gotTS)
+		})
+	}
+}
+
+// TestOpen_DoesNotQueryServerZone verifies that go-ora doesn't look up the
+// server's time zone when sq opens a source. If it did, it would apply that zone
+// to DATE and TIMESTAMP values. The test server runs on UTC, so the values can't
+// show the difference. Instead, the test reads go-ora's trace of its queries.
+// See: https://github.com/neilotoole/sq/issues/2253
+func TestOpen_DoesNotQueryServerZone(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	const zoneQuery = "SELECT SYSTIMESTAMP FROM DUAL"
+
+	testCases := []struct {
+		name      string
+		zone      string
+		wantQuery bool
+	}{
+		{name: "default"},
+		// go-ora can't load this zone, so it asks the server. This case verifies
+		// that the trace shows the query.
+		{name: "invalid_zone", zone: "-05:00", wantQuery: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.Ora).Clone()
+			src.Handle += "_" + tc.name
+			traceFile := filepath.Join(tu.TempDir(t), "trace.log")
+
+			u, err := url.Parse(src.Location)
+			require.NoError(t, err)
+			q := u.Query()
+			q.Set("TRACE FILE", traceFile)
+			if tc.zone != "" {
+				q.Set("SERVER LOCATION", tc.zone)
+			}
+			u.RawQuery = q.Encode()
+			src.Location = u.String()
+
+			grip, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
+			require.NoError(t, err)
+			db, err := grip.DB(th.Context)
+			if err == nil {
+				var got int
+				err = db.QueryRowContext(th.Context, "SELECT 2253 FROM DUAL").Scan(&got)
+			}
+			// Close before reading the trace, and before the temp dir is removed,
+			// which fails on Windows while the file is open.
+			require.NoError(t, grip.Close())
+			require.NoError(t, err)
+
+			trace, err := os.ReadFile(traceFile)
+			require.NoError(t, err)
+			require.Contains(t, string(trace), "SELECT 2253 FROM DUAL")
+			require.Equal(t, tc.wantQuery, strings.Contains(string(trace), zoneQuery))
 		})
 	}
 }

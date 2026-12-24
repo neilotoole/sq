@@ -64,6 +64,7 @@ func (d *driveri) ConnParams() map[string][]string {
 		"wallet":             nil,
 		"TRACE FILE":         nil,
 		"CONNECTION TIMEOUT": {"30"},
+		"SERVER LOCATION":    {"UTC"},
 	}
 }
 
@@ -280,9 +281,10 @@ func dsnFromLocation(loc string) string {
 
 	q := u.Query()
 	for key, vals := range q {
-		// As go-ora does, ignore the key's case, use only the first value, and
-		// treat an empty value as unset.
-		if !strings.EqualFold(key, param) {
+		// As go-ora does, compare the key in upper case, use only the first
+		// value, and treat an empty value as unset. This isn't
+		// strings.EqualFold, which differs from go-ora for some non-ASCII keys.
+		if strings.ToUpper(key) != param {
 			continue
 		}
 		if vals[0] != "" {

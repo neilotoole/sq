@@ -253,6 +253,13 @@ offset such as `-05:00`:
 sq add 'oracle://user:password@host:1521/service_name?SERVER%20LOCATION=America/New_York'
 ```
 
+Two things to know before you set `SERVER LOCATION`:
+
+- It applies only when reading. When writing to a `DATE` or `TIMESTAMP` column, `sq` stores the
+  value's clock time as is, without converting it to that zone.
+- The zone's daylight saving rules apply. A clock time that the zone skips, such as
+  `2024-03-10 02:30:00` in `America/New_York`, is read as a different clock time.
+
 ### Database-specific quirks
 
 - **Transactions**: Same defaults as other SQL drivers via `database/sql`; DDL
