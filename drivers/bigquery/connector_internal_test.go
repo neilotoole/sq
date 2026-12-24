@@ -1,6 +1,7 @@
 package bigquery
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -164,6 +166,11 @@ func TestOpen_CredentialsFile(t *testing.T) {
 			"external_impersonation_echo",
 			writeExternalAccount(t, accepting.URL, echo.URL, tokenFile), "login failed: HTTP 403",
 		},
+		{
+			"external_malformed_response",
+			writeExternalAccount(t, "http://"+serveRaw(t, subjectToken+"\r\n\r\n"), "", tokenFile),
+			"request failed: net/http: HTTP/1.x transport connection broken: malformed response",
+		},
 		{"external_no_source", writeExternalAccount(t, accepting.URL, "", nil), "login"},
 	}
 	for _, tc := range testCases {
@@ -198,6 +205,59 @@ func TestOpen_CredentialsFile(t *testing.T) {
 		})
 	}
 	require.Positive(t, rejecting.hits.Load())
+}
+
+func TestOpen_NetworkError(t *testing.T) {
+	t.Run("stream_reset", func(t *testing.T) {
+		f := newFakeBQ(t)
+		f.useHTTP2()
+		f.handle(routeDatasetGet, func(*fakeReq) fakeResp { return fakeResp{drop: true} })
+		_, err := newConnector(testConfig(), f.clientOpts()...).open(t.Context())
+		require.ErrorContains(t, err, "request failed: stream error: stream ID 1; INTERNAL_ERROR")
+		require.NotContains(t, err.Error(), "login")
+	})
+
+	// A proxy refuses to connect, and gives its own reason or the usual one.
+	for _, tc := range []struct{ name, status, want string }{
+		{"proxy_refuses", "407 Proxy Authentication Required", "bigquery: request failed: Proxy Authentication Required"},
+		{"proxy_refuses_oddly", "407 Not you s3cret", "bigquery: request failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy, err := url.Parse("http://" + serveRaw(t, "HTTP/1.1 "+tc.status+"\r\nContent-Length: 0\r\n\r\n"))
+			require.NoError(t, err)
+			tr := &http.Transport{Proxy: http.ProxyURL(proxy)}
+			defer tr.CloseIdleConnections()
+			// The proxy is on this machine, and never connects to the endpoint.
+			_, err = newConnector(testConfig(), option.WithEndpoint("https://bigquery.invalid"),
+				option.WithHTTPClient(&http.Client{Transport: tr})).open(t.Context())
+			require.Error(t, err)
+			require.True(t, strings.HasSuffix(err.Error(), tc.want), err.Error())
+			require.NotContains(t, err.Error(), "login failed")
+		})
+	}
+}
+
+// serveRaw starts a server that reads a request on each connection, writes
+// resp, and hangs up. It returns the server's address.
+func serveRaw(t *testing.T, resp string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return // The test has ended.
+			}
+			if req, err := http.ReadRequest(bufio.NewReader(conn)); err == nil {
+				_, _ = io.Copy(io.Discard, req.Body)
+				_, _ = io.WriteString(conn, resp)
+			}
+			_ = conn.Close()
+		}
+	}()
+	return ln.Addr().String()
 }
 
 func TestLoginError_AfterOpen(t *testing.T) {
@@ -461,7 +521,10 @@ func TestErrw(t *testing.T) {
 	t.Run("login_failed", func(t *testing.T) {
 		for _, tc := range []struct{ text, want string }{
 			{`credentials: unable to parse "response": {"id_token": "s3cret"`, "bigquery: login failed"},
-			{`something new: s3cret`, "bigquery: login failed"},
+			// It isn't clear that this is about the login.
+			{`something new: s3cret`, "bigquery: request failed"},
+			{`auth: s3cret`, "bigquery: login failed"},
+			{`externalaccount: s3cret`, "bigquery: login failed"},
 			{`credentials: unable to parse "response": status code 400: {"error": "s3cret"}`, "bigquery: login failed"},
 			{`credentials: status code 500: s3cret`, "bigquery: login failed: HTTP 500"},
 			{
@@ -497,6 +560,31 @@ func TestErrw(t *testing.T) {
 		got = errw(errors.Join(context.DeadlineExceeded, err))
 		require.ErrorIs(t, got, context.DeadlineExceeded)
 		require.EqualError(t, got, "bigquery: login failed")
+	})
+
+	t.Run("network", func(t *testing.T) {
+		for _, tc := range []struct{ text, want string }{
+			{"stream error: stream ID 1; INTERNAL_ERROR; received from peer", ""},
+			{"connection error: PROTOCOL_ERROR", ""},
+			{"http2: client connection lost", ""},
+			{"net/http: HTTP/1.x transport connection broken: x", ""},
+			{
+				`net/http: HTTP/1.x transport connection broken: malformed HTTP response "s3cret"`,
+				"net/http: HTTP/1.x transport connection broken: malformed response",
+			},
+			// A proxy's refusal is the text of its status.
+			{"Proxy Authentication Required", ""},
+			{"Bad Gateway", ""},
+		} {
+			if tc.want == "" {
+				tc.want = tc.text
+			}
+			err := &url.Error{Op: "Get", URL: "https://example.com", Err: errors.New(tc.text)}
+			require.EqualError(t, errw(err), "bigquery: request failed: "+tc.want)
+			// A login needs the network too.
+			err.Err = fmt.Errorf("credentials: can't log in: %w", &url.Error{Op: "Post", URL: "x", Err: err.Err})
+			require.EqualError(t, errw(err), "bigquery: request failed: "+tc.want)
+		}
 	})
 
 	t.Run("request_body", func(t *testing.T) {

@@ -51,9 +51,9 @@ func newJobID() string { return "sq_" + uuid.NewString() }
 // anything. The class is ExecErrRejected, meaning that nothing was written,
 // only if the job itself finished with an error, and was a load, a copy, a
 // single atomic statement or a query that never ran, or if the only attempt to
-// submit it was refused and the job doesn't exist. It's ExecErrLocal if nothing was submitted. If start
-// knows better, it can return an outcomeError of its own. The returned status
-// is nil if the job's final state isn't known.
+// submit it was refused and the job doesn't exist. It's ExecErrLocal if nothing
+// was submitted. If start knows better, it can return an outcomeError of its
+// own. The returned status is nil if the job's final state isn't known.
 //
 // If ctx is done, the job is canceled, but that may be too late. The job's
 // final state decides, so runJob can succeed even so.

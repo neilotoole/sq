@@ -125,8 +125,11 @@ func requestErr(err error, urlErr *url.Error) error {
 		return newAPIError(err, "", "request failed: "+cause.Error())
 	}
 
-	// What's left is a failed login of a kind that has no error type. Its text
-	// can include the token, so neither the text nor the error is kept.
+	// What's left is probably a failed login of a kind that has no error type.
+	// The text can include the token, so neither the text nor the error is kept.
+	if !loginErrRe.MatchString(urlErr.Err.Error()) {
+		return newAPIError(contextErr(err), "", "request failed")
+	}
 	var (
 		code int
 		body string
@@ -137,6 +140,12 @@ func requestErr(err error, urlErr *url.Error) error {
 	}
 	return newAPIError(contextErr(err), "", loginErrText(code, []byte(body)))
 }
+
+// loginErrRe matches the text of an error from Google's login library, which
+// starts with the name of one of its packages.
+var loginErrRe = regexp.MustCompile(
+	`^(?:auth|cert|credentials|downscope|externalaccount|httptransport|idtoken|impersonate|jwt|regionalaccessboundary): `,
+)
 
 // loginStatusRe matches the text of a login server's refusal, if its error has
 // no type.
@@ -196,13 +205,29 @@ func safeCause(err error) error {
 	case errors.Is(err, io.EOF):
 		return io.EOF
 	}
-	if err != nil && slices.ContainsFunc([]string{"http: ", "http2: ", "net/http: "}, func(prefix string) bool {
-		return strings.HasPrefix(err.Error(), prefix)
-	}) {
-		// These have no exported type. A login error has another prefix.
-		return err
+	if err == nil || !networkErrRe.MatchString(err.Error()) && !isStatusText(err.Error()) {
+		return nil
 	}
-	return nil
+	if before, _, ok := strings.Cut(err.Error(), "malformed"); ok {
+		// The rest quotes the response, which could be a login server's.
+		return errors.New(before + "malformed response")
+	}
+	return err
+}
+
+// networkErrRe matches the text of the errors of net/http and its HTTP/2
+// package that have no exported type. A login error starts with another word.
+var networkErrRe = regexp.MustCompile(`^(?:http|http2|net/http|stream error|connection error): `)
+
+// isStatusText returns true if s is the standard text of an HTTP error status.
+// That's the whole text of net/http's error if a proxy refuses to connect.
+func isStatusText(s string) bool {
+	for code := http.StatusBadRequest; code <= http.StatusNetworkAuthenticationRequired; code++ {
+		if s != "" && s == http.StatusText(code) {
+			return true
+		}
+	}
+	return false
 }
 
 // authErrText returns the text of err, a login server's refusal.

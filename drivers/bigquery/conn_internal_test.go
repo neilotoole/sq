@@ -485,16 +485,21 @@ func TestQuery_RawRead_Retry(t *testing.T) {
 		name  string
 		resp  fakeResp
 		retry bool
+		http2 bool
 	}{
-		{"503", respErr(http.StatusServiceUnavailable, "x", "server says no"), true},
-		{"rate_limit", respErr(http.StatusForbidden, "rateLimitExceeded", "server says no"), true},
-		{"backend_error", respErr(http.StatusBadRequest, "backendError", "server says no"), true},
-		{"dropped", fakeResp{drop: true}, true},
-		{"access_denied", respErr(http.StatusForbidden, "accessDenied", "server says no"), false},
+		{"503", respErr(http.StatusServiceUnavailable, "x", "server says no"), true, false},
+		{"rate_limit", respErr(http.StatusForbidden, "rateLimitExceeded", "server says no"), true, false},
+		{"backend_error", respErr(http.StatusBadRequest, "backendError", "server says no"), true, false},
+		{"dropped", fakeResp{drop: true}, true, false},
+		{"stream_reset", fakeResp{drop: true}, true, true},
+		{"access_denied", respErr(http.StatusForbidden, "accessDenied", "server says no"), false, false},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeBQ(t)
+			if tc.http2 {
+				f.useHTTP2()
+			}
 			f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("job1", schema, "", row) })
 			f.handle(routeResults, func(r *fakeReq) fakeResp {
 				if r.N <= 2 {

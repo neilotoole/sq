@@ -160,8 +160,22 @@ func (f *fakeBQ) canceled() []string {
 	return ids
 }
 
+// useHTTP2 replaces f's server with one that uses HTTP/2, as BigQuery does.
+// There, a dropped response is a stream reset.
+func (f *fakeBQ) useHTTP2() {
+	f.t.Helper()
+	f.srv = httptest.NewUnstartedServer(http.HandlerFunc(f.serve))
+	f.srv.EnableHTTP2 = true
+	f.srv.StartTLS()
+	f.t.Cleanup(f.srv.Close)
+}
+
 // clientOpts returns the options that point a client at f, without a login.
 func (f *fakeBQ) clientOpts() []option.ClientOption {
+	if f.srv.TLS != nil {
+		// The client must trust the server's certificate.
+		return []option.ClientOption{option.WithEndpoint(f.srv.URL), option.WithHTTPClient(f.srv.Client())}
+	}
 	return []option.ClientOption{option.WithEndpoint(f.srv.URL), option.WithoutAuthentication()}
 }
 
