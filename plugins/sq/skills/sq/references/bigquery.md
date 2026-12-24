@@ -24,14 +24,17 @@ its text to BigQuery as is, DDL and DML included.
   sq config set --src @bq driver.bigquery.max-bytes-billed 107374182400
   ```
 
-  `0` sends no limit.
-- `sq add`, `sq ping`, `sq inspect` and shell completion are free. So are `--insert` (apart from the
-  query that it gets its rows from) and `sq tbl copy` of a table, but not of a view.
+  With `0`, `sq` sends no limit, but the project's own default limit still applies, if it has one.
+- `sq add`, `sq ping`, `sq inspect` and shell completion are free. So is `--insert`, apart from the
+  query that it gets its rows from, and so is `sq tbl copy` of a regular table. Copying a view, an
+  external table or a snapshot runs a query.
+- A canceled query can still be billed.
 
 ## Add a source
 
 Log in with `gcloud auth application-default login`, then use [`sq add`](https://sq.io/docs/cmd/add)
-with a project and a dataset:
+with a project and a dataset. If the envar `GOOGLE_APPLICATION_CREDENTIALS` names a credentials
+file, `sq` uses that file instead of this login.
 
 ```shell
 sq add 'bigquery://my-project/sakila' --handle @bq
@@ -67,15 +70,19 @@ Any other parameter is an error. The location has no region.
 
 ## Writes
 
-- **`--insert`** is one load job, so BigQuery writes all of the rows or none. If the error says that
-  rows are unconfirmed, check the table before trying again. If the command created the table, the
-  table stays.
+- **`--insert`** is one load job, so BigQuery writes all of the rows or none. If the error says
+  `0 rows written` and doesn't mention an unconfirmed batch, nothing was written, and the command can
+  be run again. If it mentions an unconfirmed batch, check the table first, or the rows could be
+  inserted twice. If the command created the table, the table stays.
 - **Tables that `--insert` creates** are typed by kind: `text`, `uuid`, `null` and `unknown` as
   `STRING`; `int` `INT64`; `float` `FLOAT64`; `decimal` `BIGNUMERIC`; `bool` `BOOL`; `datetime`
   `DATETIME`; `date` `DATE`; `time` `TIME`; `bytes` `BYTES`.
 - **Column names:** in a table that it creates, `sq` replaces a character that BigQuery doesn't
   allow, such as `$` or `(`, with `_`. The column's description keeps the original name.
-- **Numbers** that a column can't hold exactly are refused, not rounded.
+- **Date-times:** a `DATETIME`, which `sq` creates for a `datetime` column, keeps the value's own
+  clock time without its offset. To keep the instant, create the table first, with a `TIMESTAMP`
+  column. Digits finer than a microsecond are dropped.
+- **Numbers** that an `INT64`, `NUMERIC` or `BIGNUMERIC` column can't hold exactly are refused, not
+  rounded. A `FLOAT64` column gets the nearest value.
 - **`RANGE`:** `sq` can't insert into a table that has a `RANGE` column.
-- BigQuery limits how often one table can change within a few seconds, can't rename a table that has
-  a primary key, and doesn't enforce keys.
+- BigQuery limits how often one table can change within a few seconds, and doesn't enforce keys.

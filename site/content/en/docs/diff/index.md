@@ -138,7 +138,7 @@ The output ends with a note to tell you that the rows were matched this way:
 … (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)
 ```
 
-#### ClickHouse and BigQuery tables
+#### ClickHouse and BigQuery tables {#clickhouse-tables}
 
 If both tables are in ClickHouse, or both are in BigQuery, and they have the same columns in the
 same order, `sq` sorts the rows by every column before comparing them. The same rows then line up,

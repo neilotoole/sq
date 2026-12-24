@@ -55,9 +55,12 @@ John    4834422
 Robert  4718787
 ```
 
-Your login needs permission to run jobs in the billing project, as the role BigQuery Job User gives,
-and to read the dataset, as BigQuery Data Viewer does. See
-[BigQuery roles](https://cloud.google.com/bigquery/docs/access-control).
+Your login needs these [roles](https://cloud.google.com/bigquery/docs/access-control), or others
+with the same permissions:
+
+- **To run queries:** BigQuery Job User on the billing project.
+- **To read:** BigQuery Data Viewer on the dataset.
+- **To write:** BigQuery Data Editor on the dataset.
 
 ### Connection string
 
@@ -96,7 +99,8 @@ sq: ping @work: open @work with credentials file {/etc/no-such-key.json}: no suc
   [placeholder](/docs/secrets), such as `${env:KEY_FILE}`.
 
 Without `credentials_file`, Google's client uses the file that the envar
-`GOOGLE_APPLICATION_CREDENTIALS` names, or else your `gcloud` login.
+`GOOGLE_APPLICATION_CREDENTIALS` names, or else your
+application-default login.
 
 ## Queries
 
@@ -143,9 +147,6 @@ $ sq '@usa_names.usa_1910_2013 | sum(.number)' --render-sql
 SELECT CAST(sum(`number`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2enumberǃ29` FROM `usa_1910_2013` AS `sq_tbl_usa_1910_2013`
 ```
 
-As that shows, `sum` converts its result to a decimal, as on other databases. `_sum` is BigQuery's
-own function, so the type of its result depends on the column: for an `INT64` column, it's an `int`.
-
 ## Cost
 
 With on-demand pricing, BigQuery
@@ -173,14 +174,13 @@ If the option is `0`, `sq` sends no limit, and the project's own default applies
 
 ### What's free
 
-`sq add`, `sq ping`, `sq inspect` and shell completion don't run queries, and cost nothing. Neither
-do `--insert`, apart from the query that it gets its rows from, and `sq tbl copy` of a table.
-Copying a view runs the view's query. BigQuery bills separately for storage.
+`sq add`, `sq ping`, `sq inspect` and shell completion don't run queries, and cost nothing.
+`--insert` is free too, apart from the query that it gets its rows from. So is `sq tbl copy` of a
+regular table, but copying a view, an external table or a snapshot runs a query. BigQuery bills
+separately for storage.
 
-`sq` sometimes sends a second query, which reads no data and is free, to check what a name in a
-`group_by` or `having` means.
-
-If you interrupt a query, `sq` asks BigQuery to cancel it.
+If you interrupt a query, `sq` asks BigQuery to cancel it. BigQuery can still bill for a canceled
+query.
 
 ## Writes
 
@@ -205,7 +205,8 @@ Dropped table @sakila.top_names_copy
 ### Failed inserts
 
 An `--insert` is a single load job, so BigQuery writes all of the rows or none of them. `sq` refuses
-a number that has more digits than the column can hold, which BigQuery would otherwise round:
+a number that has more digits than an `INT64`, `NUMERIC` or `BIGNUMERIC` column can hold, which
+BigQuery would otherwise round:
 
 ```shell
 $ sq sql --src @sakila 'CREATE TABLE amounts (id INT64, amount NUMERIC(5, 2))'
@@ -215,9 +216,10 @@ $ sq sql --src @sakila --insert @sakila.amounts 'SELECT 1 AS id, 1.234 AS amount
 sq: insert @sakila.amounts failed: insert into amounts: 0 rows written: row 1: bigquery: column {amount} of type NUMERIC(5,2): value {1.234} doesn't fit NUMERIC(5,2)
 ```
 
-- If the connection drops during an upload, nothing is written. Run the command again.
-- If `sq` can't find out whether BigQuery wrote the rows, the error says that they're unconfirmed.
-  Check the table before you try again.
+- If the error says `0 rows written`, and doesn't mention an unconfirmed batch, nothing was written.
+  You can run the command again.
+- If the error mentions an unconfirmed batch, `sq` couldn't find out whether BigQuery wrote the rows.
+  Check the table before you try again, or you could insert them twice.
 - If the command created the table, the table stays.
 
 ### Tables that `sq` creates
@@ -237,7 +239,11 @@ When `--insert` creates the destination table, it types each column by its
 | `time`                              | `TIME`        |
 | `bytes`                             | `BYTES`       |
 
-A `BIGNUMERIC` holds up to 38 digits after the decimal point. A number with more is an error.
+- **Decimals:** a `BIGNUMERIC` holds up to 38 digits after the decimal point. A number with more is
+  an error.
+- **Floats:** a `FLOAT64` column gets the nearest value that it can hold.
+- **Times:** digits finer than a microsecond are dropped. A `DATETIME` gets the value's own clock
+  time, without its offset. To keep the instant, create the table first, with a `TIMESTAMP` column.
 
 ### Column names
 
@@ -306,6 +312,9 @@ $ sq sql --src @sakila --json "SELECT [1, 2] AS arr, STRUCT(1 AS x, 'a' AS y) AS
 
 To insert into a column of one of these `text` types, other than `RANGE`, give the same text.
 
+`sum` converts its result to a decimal, as on other databases. `_sum` is BigQuery's own function, so
+the type of its result depends on the column: for an `INT64` column, it's an `int`.
+
 ## Inspect
 
 [`sq inspect`](/docs/inspect) works on a source or a table:
@@ -344,15 +353,15 @@ In `sq`:
 
 - `sq` can't insert into a table that has a `RANGE` column.
 - Large results are slower to read than with tools that use BigQuery's Storage Read API.
-- [`sq diff --data`](/docs/diff) matches rows by primary key. As BigQuery doesn't enforce keys, a
-  table with duplicate keys can show differences that aren't there. If a table has no key, `sq`
-  sorts it, which can fail if the table is very large.
+- `sq diff --data` [matches rows](/docs/diff#row-matching) by primary key only if every key column is
+  a non-null integer. As BigQuery doesn't enforce keys, a table with duplicate keys can show
+  differences that aren't there. If the rows of two BigQuery tables can't be matched by key, `sq`
+  sorts them, which can fail if the tables are very large.
 
 In BigQuery:
 
 - It [limits](https://cloud.google.com/bigquery/quotas) how often you can change one table within a
   few seconds.
-- It can't rename a table that has a primary key.
 - It can't [update or delete](https://cloud.google.com/bigquery/docs/data-manipulation-language)
   some rows that another tool streamed in recently.
 
