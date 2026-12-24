@@ -183,6 +183,8 @@ func TestConnDSN_ReadOnlyExplicit(t *testing.T) {
 		{"test.db?mode=rw", "file:test.db?mode=rw&mode=ro"},
 		{"test.db?mode=rwc&cache=shared#frag", "file:test.db?mode=rwc&cache=private&mode=ro#frag"},
 		{"test.db?mode=memory", "file:test.db?mode=memory"},
+		{"test.db?mode=memory&mode=rwc", "file:test.db?mode=memory&mode=rwc&mode=ro"},
+		{"test.db?_journal_mode=WAL&_loc=UTC&_journal=OFF", "file:test.db?_loc=UTC&mode=ro"},
 		{":memory:", ":memory:"},
 	} {
 		t.Run(tc.dsn, func(t *testing.T) {

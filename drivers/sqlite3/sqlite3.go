@@ -217,11 +217,10 @@ type connector struct {
 	driver *msqlite3.SQLiteDriver
 	dsn    string
 
-	// queryOnly makes each connection refuse all writes, including to temp
-	// tables and attached files. It backs up mode=ro, which protects only the
-	// source's own connection to its file: SQL could still attach a file,
-	// even the source's, and write to it (gh2037). SQL can turn query_only
-	// off, but not mode=ro.
+	// queryOnly makes each connection refuse writes, including to temp tables
+	// and attached files. It backs up mode=ro, which protects only the
+	// source's own connection to its file: SQL could still attach a file, even
+	// the source's, and write to it (gh2037). See setQueryOnly.
 	queryOnly bool
 }
 
@@ -238,17 +237,45 @@ func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 		return conn, nil
 	}
 
-	execer, ok := conn.(sqldriver.ExecerContext)
-	if !ok {
-		err = errz.Errorf("unexpected SQLite connection type %T", conn)
-	} else {
-		_, err = execer.ExecContext(ctx, "PRAGMA query_only = ON", nil)
-	}
-	if err != nil {
+	if err = setQueryOnly(ctx, conn); err != nil {
 		_ = conn.Close()
-		return nil, errw(err)
+		return nil, err
 	}
 	return conn, nil
+}
+
+// setQueryOnly sets query_only on conn, and then refuses SQL that would turn it
+// off, or that would change an attached file in spite of it. SQLite's
+// query_only doesn't block a change of journal mode or a WAL checkpoint.
+//
+// One change is still possible: when an attached WAL database is closed, SQLite
+// can move data that's already committed from the "-wal" file to the main file.
+func setQueryOnly(ctx context.Context, conn sqldriver.Conn) error {
+	sqliteConn, ok := conn.(*msqlite3.SQLiteConn)
+	if !ok {
+		return errz.Errorf("unexpected SQLite connection type %T", conn)
+	}
+	if _, err := sqliteConn.ExecContext(ctx, "PRAGMA query_only = ON", nil); err != nil {
+		return errw(err)
+	}
+
+	sqliteConn.RegisterAuthorizer(func(op int, name, arg, _ string) int {
+		if op != msqlite3.SQLITE_PRAGMA {
+			return msqlite3.SQLITE_OK
+		}
+		switch strings.ToLower(name) {
+		case "query_only", "wal_checkpoint":
+			// For query_only, an empty arg can mean either no argument or an
+			// empty string, which turns it off, so refuse to read it too.
+			return msqlite3.SQLITE_DENY
+		case "journal_mode":
+			if arg != "" {
+				return msqlite3.SQLITE_DENY
+			}
+		}
+		return msqlite3.SQLITE_OK
+	})
+	return nil
 }
 
 // Truncate implements driver.Driver.
@@ -1447,7 +1474,7 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 }
 
 // normalizeQuery checks every occurrence of mode and cache before
-// SQLite can echo a bad value. It returns the explicit mode, if any.
+// SQLite can echo a bad value. It returns the mode that SQLite uses, if any.
 //
 // It also replaces cache=shared with cache=private for a mode=ro or immutable
 // source, or if accessMode is driver.ModeReadOnlyExplicit. Connections that
@@ -1474,15 +1501,17 @@ func normalizeQuery(handle string, u *url.URL, accessMode driver.AccessMode) (st
 	if slices.Contains(params["vfs"], "") {
 		return "", errz.Errorf("%s: invalid SQLite vfs", handle)
 	}
-	if !params.Has("cache") {
-		return params.Get("mode"), nil
+	var mode string
+	if modes := params["mode"]; len(modes) > 0 {
+		mode = modes[len(modes)-1] // SQLite uses the last one.
 	}
 
 	// Older versions of sq suggested true, false and FAST for cache.
 	// Rewrite just those fields so all other query bytes keep their order
 	// and escaping. ParseQuery above already checked the escapes.
+	explicitRO := accessMode == driver.ModeReadOnlyExplicit
 	shared := "=shared"
-	if accessMode == driver.ModeReadOnlyExplicit || slices.Contains(params["mode"], "ro") || isImmutable(params) {
+	if explicitRO || slices.Contains(params["mode"], "ro") || isImmutable(params) {
 		shared = "=private"
 	}
 	fields := strings.Split(u.RawQuery, "&")
@@ -1490,6 +1519,10 @@ func normalizeQuery(handle string, u *url.URL, accessMode driver.AccessMode) (st
 	for _, field := range fields {
 		key, raw, _ := strings.Cut(field, "=")
 		name, _ := url.QueryUnescape(key)
+		if explicitRO && (name == "_journal_mode" || name == "_journal") {
+			// Changing the journal mode is a write, and would fail.
+			continue
+		}
 		if name == "cache" {
 			value, _ := url.QueryUnescape(raw)
 			switch value {
@@ -1508,7 +1541,7 @@ func normalizeQuery(handle string, u *url.URL, accessMode driver.AccessMode) (st
 		kept = append(kept, field)
 	}
 	u.RawQuery = strings.Join(kept, "&")
-	return params.Get("mode"), nil
+	return mode, nil
 }
 
 // isImmutable returns true if SQLite would treat the immutable param as true:
