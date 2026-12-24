@@ -12,7 +12,11 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
-const betaLabel = "EARLY BETA"
+const (
+	betaLabel = "EARLY BETA"
+	minWidth  = 60
+	minHeight = 12
+)
 
 func marker(selected bool) string {
 	if selected {
@@ -29,15 +33,106 @@ func (m *Model) View() tea.View {
 }
 
 func (m *Model) content() string {
+	if m.tooSmall() {
+		return m.resizeView()
+	}
 	if m.help {
 		return m.helpView()
 	}
+	layout := m.loads.layout
+	if layout == nil {
+		panes := m.layout()
+		layout = &panes
+		if m.loads.tick != nil {
+			m.loads.layout = layout
+		}
+	}
+	return layout.WithNotice(m.footerNotice())
+}
+
+func (m *Model) tooSmall() bool {
+	return m.width < minWidth || m.height < minHeight
+}
+
+func (m *Model) resizeView() string {
+	if m.width <= 0 || m.height <= 0 {
+		return ""
+	}
+
+	pr := m.cfg.Pr
+	quit := "q" + pr.Muted.Sprint(" quit")
+	if m.width >= 22 {
+		quit += "   ctrl+c" + pr.Muted.Sprint(" cancel")
+	}
+	prompt := []string{
+		pr.Header.Sprint("Terminal too small"),
+		"",
+		pr.Muted.Sprint("Current   ") + fmt.Sprintf("%d × %d", m.width, m.height),
+		pr.Muted.Sprint("Minimum   ") + fmt.Sprintf("%d × %d", minWidth, minHeight),
+		"",
+		"Resize to continue",
+		quit,
+	}
+	if m.height < len(prompt) || m.width < 18 {
+		size := fmt.Sprintf("%d×%d", minWidth, minHeight)
+		if m.width >= 15 {
+			size = "Resize to " + size
+		}
+		prompt = []string{size, quit}
+		if m.height == 1 {
+			prompt = []string{size + "   " + quit}
+		}
+	}
+
+	// Center the prompt as a block, keeping the two sizes aligned.
+	var width int
+	for _, line := range prompt {
+		width = max(width, ansi.StringWidth(line))
+	}
+	pad := strings.Repeat(" ", max(0, (m.width-width)/2))
+	lines := make([]string, m.height)
+	top := (m.height - len(prompt)) / 2
+	for i, line := range prompt {
+		if line != "" {
+			lines[top+i] = pad + ansi.Truncate(line, m.width, "")
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) footerNotice() string {
+	pr := m.cfg.Pr
+	switch {
+	case m.filtering:
+		return m.progressNotice("/" + pr.Name.Sprint(stringz.Printable(m.filter())) + "▏")
+	case m.notice != "":
+		return m.progressNotice(m.notice)
+	case m.preview != nil:
+		return m.progressNotice(m.preview.notice(m.width - 3))
+	}
+	// Table metadata can still be loading after the table names arrive.
+	// Give that work priority over the confirmation and any saved filter.
+	if status := m.progressNotice(""); status != "" {
+		return status
+	}
+	switch {
+	case m.reloading:
+		return pr.Hint.Sprint("Reloading " + stringz.Printable(m.focusedSrc.Handle) + "…")
+	case m.reloaded:
+		return pr.Success.Sprint("✓") + pr.Hint.Sprint(" Reloaded tables for "+stringz.Printable(m.focusedSrc.Handle))
+	case m.filter() != "":
+		return pr.Hint.Sprint("Filter  /"+stringz.Printable(m.filter())) + "   esc" + pr.Muted.Sprint(" clear")
+	}
+	return ""
+}
+
+func (m *Model) layout() browse.Layout {
 	pr := m.cfg.Pr
 	f := browse.Frame{
 		Pr: pr, Width: m.width, Height: m.height,
 		FooterLabel: betaLabel,
 		Title:       stringz.Printable(m.currentAddress()), Preview: m.detailView,
-		PreviewFocused: m.focused == paneDetail, Notice: m.notice, Keys: m.helpKeys(), ShortHelp: shortHelp,
+		PreviewFocused: m.focused == paneDetail, Keys: m.helpKeys(), ShortHelp: shortHelp,
 	}
 	var rows []string
 	var cursor int
@@ -78,15 +173,7 @@ func (m *Model) content() string {
 			f.Status = fmt.Sprintf("%d tables and views", len(m.schema.root.children))
 		}
 	}
-	switch {
-	case m.filtering:
-		f.Notice = "/" + pr.Name.Sprint(stringz.Printable(m.filter())) + "▏"
-	case m.preview != nil && f.Notice == "":
-		f.Notice = m.preview.notice(m.width - 3)
-	case m.filter() != "" && f.Notice == "":
-		f.Notice = pr.Hint.Sprint("Filter  /"+stringz.Printable(m.filter())) + "   esc" + pr.Muted.Sprint(" clear")
-	}
-	return f.Content(rows, nil, cursor, offset)
+	return f.Layout(rows, nil, cursor, offset)
 }
 
 var shortHelp = map[string]string{
@@ -117,18 +204,28 @@ func (m *Model) helpKeys() []key.Binding {
 		}
 		keys = append(keys, k.Filter)
 	case paneDetail:
-		if p := m.preview; p != nil && (p.mode != previewTable || p.err == nil && len(p.rows) > 0) {
+		if p := m.preview; p != nil {
+			back := k.Back
+			if p.query != "" {
+				back = h("esc", "clear")
+			} else if p.loading(m.cfg.PreviewRows) {
+				back = h("esc", "cancel")
+			}
 			switch {
 			case p.mode == previewFind:
 				return []key.Binding{h("enter", "keep"), h("esc", "clear")}
 			case p.mode == previewCopy:
 				return []key.Binding{h("esc", "cancel"), k.Quit}
+			case p.err != nil || p.done && len(p.rows) == 0:
+				return []key.Binding{k.Preview, back, k.Help, k.Quit}
+			case len(p.rows) == 0:
+				return []key.Binding{back, h("/", "find"), k.Help, k.Quit}
 			case p.inspecting:
 				return []key.Binding{h("↑/↓", "scroll"), k.CopyData, k.Back, k.Help, k.Quit}
 			default:
 				return []key.Binding{
 					h("↑↓←→", "move"), h("enter", "value"), h("/", "find"), k.CopyData,
-					k.Freeze, k.Back, k.Help, k.Quit,
+					k.Freeze, back, k.Help, k.Quit,
 				}
 			}
 		}

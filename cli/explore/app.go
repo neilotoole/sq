@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"charm.land/bubbles/v2/key"
@@ -28,6 +29,8 @@ type Config struct {
 	FocusedTable       string
 	Sources            []*source.Source
 	PreviewRows        int
+	ProgressDelay      time.Duration
+	Progress           bool
 	OpenTables         bool
 }
 
@@ -63,13 +66,15 @@ type Model struct {
 	focusedTbl                      string
 	finalHandle                     string
 	notice                          string
+	loads                           loadProgress
 	keys                            keyMap
 	cfg                             Config
 	jobs                            sync.RWMutex
 	width, height                   int
 	focused                         paneID
 	scroll, pan                     int
-	filtering, help, reloading      bool
+	filtering, help                 bool
+	reloading, reloaded             bool
 }
 
 // NewModel constructs the browser. A table argument opens the table list.
@@ -92,7 +97,7 @@ func NewModel(cfg Config) (*Model, error) {
 		ctx: context.Background(), sourceCtx: context.Background(),
 		tableSlot:  make(chan struct{}, 1),
 		focusedSrc: cfg.FocusedSrc,
-		focusedTbl: cfg.FocusedTable, copyFn: clipboard.WriteAll, width: 80, height: 24,
+		focusedTbl: cfg.FocusedTable, copyFn: clipboard.WriteAll,
 		sources: newSourcesPane(cfg.Sources, cfg.FocusedSrc, cfg.Active),
 		schema:  newSchemaTree(cfg.FocusedSrc.Handle),
 	}
@@ -102,8 +107,12 @@ func NewModel(cfg Config) (*Model, error) {
 	return m, nil
 }
 
-// Init implements tea.Model.
+// Init waits for the first usable window size before loading the source.
 func (m *Model) Init() tea.Cmd {
+	return nil
+}
+
+func (m *Model) loadSource() tea.Cmd {
 	if m.fetcher == nil {
 		return nil
 	}
@@ -112,6 +121,7 @@ func (m *Model) Init() tea.Cmd {
 		m.stopSource()
 	}
 	m.sourceCtx, m.stopSource = context.WithCancel(m.ctx)
+	m.loads.source = time.Now()
 	ctx, f, handle := m.sourceCtx, m.fetcher, m.focusedSrc.Handle
 	load := tea.Batch(
 		m.load(ctx, fetchSourceOverviewCmd(ctx, f, handle)),
@@ -157,25 +167,40 @@ func (m *Model) job(ctx context.Context, cmd tea.Cmd) tea.Cmd {
 
 // Update implements tea.Model.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if tick, ok := msg.(progressTick); ok {
+		if tick != m.loads.tick {
+			return m, nil
+		}
+		m.loads.tick = nil
+		return m, m.withProgress(nil)
+	}
+	m.loads.layout = nil
+	return m, m.withProgress(m.update(msg))
+}
+
+func (m *Model) update(msg tea.Msg) tea.Cmd {
 	switch v := msg.(type) {
 	case sourceReply:
 		if v.ctx.Err() != nil {
-			return m, nil
+			return nil
 		}
 		msg = v.msg
 	case previewReply:
 		if v.buf != m.preview {
-			return m, nil
+			return nil
 		}
 		msg = v.msg
 	}
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
+		if !m.tooSmall() && m.stopSource == nil {
+			return m.loadSource()
+		}
 	case tea.KeyPressMsg:
-		return m, m.press(v)
+		return m.press(v)
 	case tea.PasteMsg:
-		if p := m.preview; p != nil && p.mode == previewFind {
+		if p := m.preview; !m.tooSmall() && p != nil && p.mode == previewFind {
 			p.setQuery(m.cfg.Pr, p.query+v.Content)
 		}
 	case sourceOverviewLoadedMsg:
@@ -184,18 +209,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tableNamesLoadedMsg:
 		if v.handle != m.focusedSrc.Handle {
-			return m, nil
+			return nil
 		}
 		m.namesErr = v.err
 		if m.reloading {
 			m.reloading = false
+			m.reloaded = v.err == nil
 			m.notice = ""
-			if v.err == nil {
-				m.notice = m.cfg.Pr.Success.Sprint("✓") + m.cfg.Pr.Hint.Sprint(" Reloaded tables for "+v.handle)
-			}
 		}
 		if v.err != nil {
-			return m, nil
+			return nil
 		}
 		m.schema.setTableNames(v.names)
 		if m.focusedTbl != "" {
@@ -205,11 +228,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		if m.focused != paneSources {
-			return m, m.syncTable()
+			return m.syncTable()
 		}
 	case tableMetaLoadedMsg:
 		if v.handle != m.focusedSrc.Handle {
-			return m, nil
+			return nil
 		}
 		m.schema.setTableMeta(v.tableName, v.meta)
 		if v.tableName == m.focusedTbl {
@@ -234,27 +257,35 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
-	return m, nil
+	return nil
 }
 
 func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
+	k := m.keys
+	if msg.String() == "ctrl+c" {
+		m.finalHandle = ""
+		return tea.Quit
+	}
+	if m.tooSmall() {
+		// The resize prompt takes precedence over filter and search input.
+		if key.Matches(msg, k.Quit) {
+			return m.acceptSelection()
+		}
+		return nil
+	}
 	m.notice = ""
+	m.reloaded = false
 	if m.preview != nil {
 		m.preview.waiting = false
 	}
-	k := m.keys
 	switch {
-	case msg.String() == "ctrl+c":
-		m.finalHandle = ""
-		return tea.Quit
 	case m.filtering:
 		return m.editFilter(msg)
 	case m.preview != nil && m.preview.mode == previewFind:
 		m.preview.editFind(m.cfg.Pr, msg)
 		return nil
 	case key.Matches(msg, k.Quit):
-		m.finalHandle = m.currentAddress()
-		return tea.Quit
+		return m.acceptSelection()
 	case m.preview != nil && m.preview.mode == previewCopy:
 		m.copyPreview(msg)
 		return nil
@@ -267,7 +298,6 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		if m.sources.selectedSource() == nil {
 			return nil
 		}
-		m.notice = m.cfg.Pr.Hint.Sprint("Reloading " + stringz.Printable(m.focusedSrc.Handle) + "…")
 		m.reloading = true
 		return m.resetSource(m.focusedSrc)
 	case key.Matches(msg, k.Preview) && m.focused != paneSources:
@@ -314,6 +344,11 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return m.syncTable()
 	}
 	return nil
+}
+
+func (m *Model) acceptSelection() tea.Cmd {
+	m.finalHandle = m.currentAddress()
+	return tea.Quit
 }
 
 func (m *Model) focus(next paneID) tea.Cmd {
@@ -387,7 +422,7 @@ func (m *Model) resetSource(src *source.Source) tea.Cmd {
 	m.focusedSrc = src
 	m.overview, m.overviewErr, m.namesErr, m.tableErr = nil, nil, nil, nil
 	m.schema = newSchemaTree(src.Handle)
-	return m.Init()
+	return m.loadSource()
 }
 
 func (m *Model) cancelTable() {
@@ -415,6 +450,7 @@ func (m *Model) syncTable() tea.Cmd {
 	m.tableErr = nil
 	ctx, stop := context.WithCancel(m.sourceCtx)
 	m.stopTable = stop
+	m.loads.table = time.Now()
 	load := m.load(ctx, fetchTableMetaCmd(ctx, m.fetcher, m.focusedSrc.Handle, name))
 	// Some drivers finish a count even after cancellation. Bound active
 	// queries and let superseded requests leave the queue immediately.
@@ -470,6 +506,7 @@ func (m *Model) startPreview() tea.Cmd {
 	m.focused = paneDetail
 	ctx, stop := context.WithCancel(m.sourceCtx)
 	m.stopPreview = stop
+	m.loads.rows = time.Now()
 	buf := &previewBuffer{}
 	m.preview = buf
 	handle, table, n := m.focusedSrc.Handle, m.focusedTbl, m.cfg.PreviewRows
@@ -501,7 +538,7 @@ func Run(ctx context.Context, ru *run.Run, cfg Config, in io.Reader, out io.Writ
 		m.fetcher, m.previewFn = rf, rf.runPreview
 	}
 	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out),
-		tea.WithWindowSize(m.width, m.height), tea.WithColorProfile(colorprofile.TrueColor), tea.WithoutSignalHandler())
+		tea.WithWindowSize(80, 24), tea.WithColorProfile(colorprofile.TrueColor), tea.WithoutSignalHandler())
 	m.sendFn = p.Send
 	_, err = p.Run()
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
