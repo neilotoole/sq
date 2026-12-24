@@ -109,10 +109,9 @@ func TestPreview_Limit(t *testing.T) {
 func TestPreview_NarrowStatusAndCopy(t *testing.T) {
 	m := widePreview(t)
 	m.cfg.PreviewRows = 24
-	m.height = 18
 	press(m, "2", "right")
-	for _, width := range []int{26, 40, 80} {
-		m.width = width
+	for _, width := range []int{60, 80} {
+		resize(m, width, 18)
 		screen := m.content()
 		require.Contains(t, screen, "limit reached")
 		require.Regexp(t, "R(ows )?1-10/24", screen)
@@ -127,4 +126,16 @@ func TestPreview_NarrowStatusAndCopy(t *testing.T) {
 		}
 		press(m, "esc")
 	}
+}
+
+func TestPreview_CompactStatusAndCopy(t *testing.T) {
+	m := widePreview(t)
+	press(m, "2", "right")
+	lines := m.previewView(26, 12)
+	require.Contains(t, lines[11], "R1-10/24")
+	require.Contains(t, lines[11], "C4/7")
+	press(m, "c")
+	require.Equal(t, "v cell  r row  c col", m.preview.notice(23))
+	press(m, "v")
+	require.Equal(t, "enter text c CSV t TSV", m.preview.notice(23))
 }

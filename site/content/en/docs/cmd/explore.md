@@ -22,6 +22,11 @@ flags and behavior may change between releases.
 Move the cursor to see details on the right. The `*` marks the active source. Browsing leaves that
 setting unchanged.
 
+The browser needs at least **60 columns and 12 rows**. We recommend 80 columns or more so you
+can see more of each row. If the terminal gets too small, resize it to resume browsing with
+your selection, filters and row preview intact. You can still press `q` to quit or `ctrl+c`
+to cancel.
+
 ```shell
 # Start on the active source
 $ sq explore

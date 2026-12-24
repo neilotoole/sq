@@ -97,7 +97,7 @@ func NewModel(cfg Config) (*Model, error) {
 		ctx: context.Background(), sourceCtx: context.Background(),
 		tableSlot:  make(chan struct{}, 1),
 		focusedSrc: cfg.FocusedSrc,
-		focusedTbl: cfg.FocusedTable, copyFn: clipboard.WriteAll, width: 80, height: 24,
+		focusedTbl: cfg.FocusedTable, copyFn: clipboard.WriteAll,
 		sources: newSourcesPane(cfg.Sources, cfg.FocusedSrc, cfg.Active),
 		schema:  newSchemaTree(cfg.FocusedSrc.Handle),
 	}
@@ -107,9 +107,9 @@ func NewModel(cfg Config) (*Model, error) {
 	return m, nil
 }
 
-// Init implements tea.Model.
+// Init waits for the first usable window size before loading the source.
 func (m *Model) Init() tea.Cmd {
-	return m.withProgress(m.loadSource())
+	return nil
 }
 
 func (m *Model) loadSource() tea.Cmd {
@@ -194,10 +194,13 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
+		if !m.tooSmall() && m.stopSource == nil {
+			return m.loadSource()
+		}
 	case tea.KeyPressMsg:
 		return m.press(v)
 	case tea.PasteMsg:
-		if p := m.preview; p != nil && p.mode == previewFind {
+		if p := m.preview; !m.tooSmall() && p != nil && p.mode == previewFind {
 			p.setQuery(m.cfg.Pr, p.query+v.Content)
 		}
 	case sourceOverviewLoadedMsg:
@@ -258,24 +261,31 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 }
 
 func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
+	k := m.keys
+	if msg.String() == "ctrl+c" {
+		m.finalHandle = ""
+		return tea.Quit
+	}
+	if m.tooSmall() {
+		// The resize prompt takes precedence over filter and search input.
+		if key.Matches(msg, k.Quit) {
+			return m.acceptSelection()
+		}
+		return nil
+	}
 	m.notice = ""
 	m.reloaded = false
 	if m.preview != nil {
 		m.preview.waiting = false
 	}
-	k := m.keys
 	switch {
-	case msg.String() == "ctrl+c":
-		m.finalHandle = ""
-		return tea.Quit
 	case m.filtering:
 		return m.editFilter(msg)
 	case m.preview != nil && m.preview.mode == previewFind:
 		m.preview.editFind(m.cfg.Pr, msg)
 		return nil
 	case key.Matches(msg, k.Quit):
-		m.finalHandle = m.currentAddress()
-		return tea.Quit
+		return m.acceptSelection()
 	case m.preview != nil && m.preview.mode == previewCopy:
 		m.copyPreview(msg)
 		return nil
@@ -334,6 +344,11 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return m.syncTable()
 	}
 	return nil
+}
+
+func (m *Model) acceptSelection() tea.Cmd {
+	m.finalHandle = m.currentAddress()
+	return tea.Quit
 }
 
 func (m *Model) focus(next paneID) tea.Cmd {
@@ -523,7 +538,7 @@ func Run(ctx context.Context, ru *run.Run, cfg Config, in io.Reader, out io.Writ
 		m.fetcher, m.previewFn = rf, rf.runPreview
 	}
 	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out),
-		tea.WithWindowSize(m.width, m.height), tea.WithColorProfile(colorprofile.TrueColor), tea.WithoutSignalHandler())
+		tea.WithWindowSize(80, 24), tea.WithColorProfile(colorprofile.TrueColor), tea.WithoutSignalHandler())
 	m.sendFn = p.Send
 	_, err = p.Run()
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {

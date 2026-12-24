@@ -12,7 +12,11 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
-const betaLabel = "EARLY BETA"
+const (
+	betaLabel = "EARLY BETA"
+	minWidth  = 60
+	minHeight = 12
+)
 
 func marker(selected bool) string {
 	if selected {
@@ -29,6 +33,9 @@ func (m *Model) View() tea.View {
 }
 
 func (m *Model) content() string {
+	if m.tooSmall() {
+		return m.resizeView()
+	}
 	if m.help {
 		return m.helpView()
 	}
@@ -41,6 +48,56 @@ func (m *Model) content() string {
 		}
 	}
 	return layout.WithNotice(m.footerNotice())
+}
+
+func (m *Model) tooSmall() bool {
+	return m.width < minWidth || m.height < minHeight
+}
+
+func (m *Model) resizeView() string {
+	if m.width <= 0 || m.height <= 0 {
+		return ""
+	}
+
+	pr := m.cfg.Pr
+	quit := "q" + pr.Muted.Sprint(" quit")
+	if m.width >= 22 {
+		quit += "   ctrl+c" + pr.Muted.Sprint(" cancel")
+	}
+	prompt := []string{
+		pr.Header.Sprint("Terminal too small"),
+		"",
+		pr.Muted.Sprint("Current   ") + fmt.Sprintf("%d × %d", m.width, m.height),
+		pr.Muted.Sprint("Minimum   ") + fmt.Sprintf("%d × %d", minWidth, minHeight),
+		"",
+		"Resize to continue",
+		quit,
+	}
+	if m.height < len(prompt) || m.width < 18 {
+		size := fmt.Sprintf("%d×%d", minWidth, minHeight)
+		if m.width >= 15 {
+			size = "Resize to " + size
+		}
+		prompt = []string{size, quit}
+		if m.height == 1 {
+			prompt = []string{size + "   " + quit}
+		}
+	}
+
+	// Center the prompt as a block, keeping the two sizes aligned.
+	var width int
+	for _, line := range prompt {
+		width = max(width, ansi.StringWidth(line))
+	}
+	pad := strings.Repeat(" ", max(0, (m.width-width)/2))
+	lines := make([]string, m.height)
+	top := (m.height - len(prompt)) / 2
+	for i, line := range prompt {
+		if line != "" {
+			lines[top+i] = pad + ansi.Truncate(line, m.width, "")
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m *Model) footerNotice() string {

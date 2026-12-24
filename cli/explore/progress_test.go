@@ -31,7 +31,7 @@ func progressModel(t *testing.T) *Model {
 func TestProgress_Disabled(t *testing.T) {
 	m := progressModel(t)
 	m.cfg.Progress = false
-	m.Init()
+	resize(m, 80, 24)
 	require.Nil(t, m.loads.tick)
 	require.Contains(t, m.content(), "Loading tables")
 	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"film"}})
@@ -47,8 +47,7 @@ func TestProgress_FilteredReload(t *testing.T) {
 			m := progressModel(t)
 			m.cfg.Progress = enabled
 			m.cfg.ProgressDelay = time.Second
-			m.Init()
-			m.Update(tea.WindowSizeMsg{Width: 22, Height: 12})
+			resize(m, 60, 12)
 			m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"film"}})
 			press(m, "/", "t", "e", "s", "t", "enter", "R")
 			require.Contains(t, m.content(), "Reloading @test")
@@ -69,8 +68,7 @@ func TestProgress_ReloadThenMetadata(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := progressModel(t)
 		m.cfg.ProgressDelay = time.Second
-		m.Init()
-		m.Update(tea.WindowSizeMsg{Width: 32, Height: 12})
+		resize(m, 60, 12)
 		names := tableNamesLoadedMsg{handle: "@test", names: []string{"film"}}
 		m.Update(names)
 		press(m, "enter", "R")
@@ -91,7 +89,7 @@ func TestProgress_Delay(t *testing.T) {
 		m := progressModel(t)
 		m.cfg.ProgressDelay = 2 * time.Second
 		start := time.Now()
-		cmds := m.Init()().(tea.BatchMsg)
+		cmds := resize(m, 80, 24)().(tea.BatchMsg)
 		require.NotContains(t, m.content(), "Listing tables")
 		tick := cmds[1]()
 		require.Equal(t, 2*time.Second, time.Since(start))
@@ -127,7 +125,7 @@ func TestProgress_SwitchAndReload(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := progressModel(t)
 		m.cfg.ProgressDelay = time.Second
-		m.Init()
+		resize(m, 80, 24)
 		first := m.loads.tick
 		time.Sleep(time.Second)
 		press(m, "j")
@@ -204,8 +202,42 @@ func TestProgress_Preview(t *testing.T) {
 	})
 }
 
+func TestProgress_ResizePreview(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := progressModel(t)
+		resize(m, 80, 24)
+		m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"film"}})
+		press(m, "enter", "r", "/", "f")
+		buf, tick := m.preview, m.loads.tick
+		require.NotNil(t, tick)
+		resize(m, 42, 24)
+		require.Nil(t, m.loads.tick)
+		press(m, "i", "enter", "esc", "R")
+		m.Update(tea.PasteMsg{Content: "ignored"})
+		m.Update(previewMetaLoadedMsg{recMeta: record.Meta{record.NewFieldMeta(&record.ColumnTypeData{Name: "title"}, "")}})
+		m.Update(previewRowsAppendedMsg{rows: []record.Record{{"film"}}})
+		require.Contains(t, m.content(), "Terminal too small")
+		require.Nil(t, m.loads.tick)
+
+		time.Sleep(3 * time.Second)
+		resize(m, 60, 12)
+		require.Same(t, buf, m.preview)
+		require.Contains(t, m.content(), "film")
+		require.Contains(t, m.content(), "/f▏")
+		require.Contains(t, m.content(), "Fetching rows  3s")
+		m.Update(tick)
+		require.NotNil(t, m.loads.tick)
+		resize(m, 80, 11)
+		m.Update(previewRowsAppendedMsg{done: true})
+		require.Nil(t, resize(m, 80, 24))
+		require.Contains(t, m.content(), "1 row")
+		require.Nil(t, m.loads.tick)
+	})
+}
+
 func TestProgress_LargeSchema(t *testing.T) {
 	m := progressModel(t)
+	resize(m, 80, 24)
 	m.cfg.Pr.EnableColor(true)
 	names := make([]string, 5000)
 	for i := range names {
@@ -222,7 +254,7 @@ func TestProgress_LargeSchema(t *testing.T) {
 	press(m, "G")
 	require.Contains(t, ansi.Strip(m.content()), "@test.table_4999")
 	require.NotSame(t, panes, m.loads.layout)
-	for _, width := range []int{1, 14, 26, 80} {
+	for _, width := range []int{1, 14, 26, 60, 80} {
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
 		lines := strings.Split(m.content(), "\n")
 		require.Len(t, lines, 12)

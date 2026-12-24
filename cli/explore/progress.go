@@ -25,7 +25,7 @@ type loadProgress struct {
 type progressTick chan struct{}
 
 func (m *Model) loading() (time.Time, string) {
-	if m.help || m.sources.selectedSource() == nil || m.namesErr != nil {
+	if m.tooSmall() || m.help || m.sources.selectedSource() == nil || m.namesErr != nil {
 		return time.Time{}, ""
 	}
 	if p := m.preview; p != nil {
