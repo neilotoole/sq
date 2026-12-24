@@ -50,9 +50,9 @@ test code. It defines:
 
 - **Handle constants** are the `@sakila_*` source handles: `@sakila_sl3`, `@sakila_duck`,
   `@sakila_pg`, `@sakila_my`, `@sakila_maria`, `@sakila_ms`, `@sakila_ch`, `@sakila_or`,
-  `@sakila_rq`, `@sakila_dbx`, `@sakila_cass`, plus the document handles `@sakila_xlsx`,
-  `@sakila_csv_actor`, `@sakila_tsv_actor`, and their variants. The engine **version** is a property
-  of the image the source points at, not of the handle
+  `@sakila_rq`, `@sakila_dbx`, `@sakila_cass`, `@sakila_bq`, plus the document handles
+  `@sakila_xlsx`, `@sakila_csv_actor`, `@sakila_tsv_actor`, and their variants. The engine
+  **version** is a property of the image the source points at, not of the handle
   ([#958](https://github.com/neilotoole/sq/issues/958)). MySQL and MariaDB are separate engines with
   separate handles, though both are served by the `mysql` driver: a test that should run on both
   runs a subtest for each of `sakila.My` and `sakila.Maria`, and `testh.Helper.Open` fails the test
@@ -76,8 +76,8 @@ handle to a location:
 - **Embedded** handles resolve to a fixture path under the repo (e.g.
   `sqlite3://.../drivers/sqlite3/testdata/sakila.db`).
 - **External** handles resolve to an envar that carries the DSN: `SQ_TEST_SRC__SAKILA_PG`, `_MY`,
-  `_MARIA`, `_MS`, `_CH`, `_OR`, `_RQ`, `_DBX`, `_CASS`. When the envar is unset, that source is
-  simply unavailable and its tests skip.
+  `_MARIA`, `_MS`, `_CH`, `_OR`, `_RQ`, `_DBX`, `_CASS`, `_BQ`. When the envar is unset, that source
+  is simply unavailable and its tests skip.
 
 ## The engine matrix
 
@@ -105,8 +105,8 @@ When you change the tags, update the supported-versions table on the sq.io
 [drivers page](../site/content/en/docs/drivers/_index.md) to match. That table gives the database
 version behind each tag (for example, `postgres:9` is 9.6 and `mysql:8` is 8.4), not the tag.
 
-Databricks (`SQ_TEST_SRC__SAKILA_DBX`) is not in the manifest: it is hosted, not a container. See
-[Databricks](#databricks).
+Databricks (`SQ_TEST_SRC__SAKILA_DBX`) and BigQuery (`SQ_TEST_SRC__SAKILA_BQ`) are not in the
+manifest: they are hosted, not containers. See [Databricks](#databricks) and [BigQuery](#bigquery).
 
 The `mariadb` image listens on 3306 like `mysql`'s, and is published on host port 3307
 (`container_port` in the manifest), so both can run at once.
@@ -212,6 +212,37 @@ uses sq's own Databricks driver, so a driver bug cannot corrupt the fixture it i
 - **Parity:** `drivers/databricks/dbxfixture/parity_test.go` compares the fixture with MySQL,
   column by column, row by row and view by view. It needs both envars, so it runs locally, not
   in CI. The generator and the parity tests reject a MySQL location with a query string.
+
+## BigQuery
+
+BigQuery is hosted only too. [`drivers/bigquery/bqfixture`](../drivers/bigquery/bqfixture) builds
+Sakila in a dataset of a Google Cloud project, with Google's client rather than `sq`'s driver.
+[CI.md](./CI.md#bigquery) covers the workflow.
+
+- **Opt-in:** `SQ_TEST_SRC__SAKILA_BQ` holds `sq`'s BigQuery location, whose dataset is optional:
+  `bigquery://<project>`. Unset or blank, the BigQuery tests skip; set but malformed, they fail. Run
+  with `-count=1`: a cached result never contacts BigQuery.
+- **Login:** the fixture never uses the machine's default Google login, which could be for any
+  account. Name a credentials file in the envar `GOOGLE_APPLICATION_CREDENTIALS`, or with
+  `credentials_file=` in the location. Without one, the tests fail. The login needs the role
+  BigQuery User on the project.
+- **Run datasets:** if the location has no dataset, the first test process of a `go test` invocation
+  builds `sq_test_run_<host>_<runid>`, in under 10 seconds, and the invocation's other processes
+  reuse it. The tests don't drop it. Its tables expire after 24 hours, and a later build sweeps the
+  empty dataset. CI names its own, `sq_test_run_gh<run_id>_<run_attempt>`.
+- **Pinned datasets, for local work:** use `bigquery://<project>/sq_test_dev_<name>` to build a copy
+  once and reuse it. A pinned dataset is never rebuilt or swept, and its tables don't expire. Tests
+  that write (they call `th.BQWritable`) skip with one.
+- **Dropping a dataset:** run `go run ./drivers/bigquery/bqfixture/cmd/bqfixture drop <dataset>`,
+  with the envar set. This is also the fix if a build fails, or if the Sakila files change: the
+  tests then fail until the dataset is dropped.
+- **Ownership:** the fixture deletes a dataset only if its name starts with `sq_test_` and it has
+  the label `sq_test_fixture`, whose value is the state of the build.
+- **Reference:** `go run ./drivers/bigquery/bqfixture/sakila/gen` generates the schema and data
+  files from those of the Databricks fixture, so they also follow `sq`'s MySQL Sakila. Run it again
+  after a change to the Databricks files.
+- **Cost:** BigQuery bills for queries, at least 10 MiB for each table that a query reads. A run of
+  every suite bills about 8 GiB, so run only the tests you need.
 
 ## Regenerating embedded fixtures
 

@@ -1431,6 +1431,7 @@ The mechanism and any fidelity caveat vary by driver:
 | [`oracle`](/docs/drivers/oracle)         | cast result to `BINARY_DOUBLE`                | cast result to `NUMBER(38, 6)`            | Rounds to 6 fractional places; overflows beyond 32 integer digits. `count`, `count_unique`, and `rownum` are pinned to `int`.                |
 | [`duckdb`](/docs/drivers/duckdb)         | native (float)                                | kind pinned, no SQL cast                  | Native sum over integer (HUGEINT) and decimal columns is lossless; a `DOUBLE` column's sum is computed in float, so small drift is possible. |
 | [`databricks`](/docs/drivers/databricks) | widen projected `DECIMAL` results to `DOUBLE` | cast result to `DECIMAL(38, 6)`           | The sum rounds to 6 fractional places and overflows beyond 32 integer digits.                                                                |
+| [`bigquery`](/docs/drivers/bigquery)     | cast result to `FLOAT64`                      | cast result to `BIGNUMERIC`               | Sum is exact for integer and decimal columns.                                                                                                |
 | [`cassandra`](/docs/drivers/cassandra)   | native (float)                                | kind pinned, no SQL cast                  | As `sqlite3`, which computes it.                                                                                                             |
 
 {{< alert icon="⚠️" >}}
@@ -1565,12 +1566,12 @@ decimal is a quoted string, so `sum(.actor_id)` is `"20100"` rather than a bare 
 
 How exact the sum is depends on the database:
 
-| Database                       | Sum of an integer or decimal column                                                                      |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| Postgres, MySQL, DuckDB        | Exact.                                                                                                   |
-| SQLite, rqlite, Cassandra      | Integers are exact, except above 2^53 on rqlite. Decimals can be slightly off, e.g. `67416.51000000001`. |
-| Oracle, ClickHouse, Databricks | Rounded to 6 decimal places. Fails if the sum has more than 32 digits before the decimal point.          |
-| SQL Server                     | The same, except that each value is rounded before it's added.                                           |
+| Database                          | Sum of an integer or decimal column                                                                      |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Postgres, MySQL, DuckDB, BigQuery | Exact.                                                                                                   |
+| SQLite, rqlite, Cassandra         | Integers are exact, except above 2^53 on rqlite. Decimals can be slightly off, e.g. `67416.51000000001`. |
+| Oracle, ClickHouse, Databricks    | Rounded to 6 decimal places. Fails if the sum has more than 32 digits before the decimal point.          |
+| SQL Server                        | The same, except that each value is rounded before it's added.                                           |
 
 A sum of a floating-point column can be slightly off on any database. For how `sq` converts the
 result on each database, see [Aggregate functions](#aggregate-functions).

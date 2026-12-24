@@ -225,7 +225,8 @@ The database's product string, as the database reports it, such as
 jq: `.db_version` · string
 {.field-meta}
 
-The database's version, as the database reports it, such as `18.7`. Always present.
+The database's version, as the database reports it, such as `18.7`. Always present, but empty on
+[BigQuery](/docs/drivers/bigquery#inspect), which has no version.
 
 ### `db_semver` {#source-db_semver}
 

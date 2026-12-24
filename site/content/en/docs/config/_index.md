@@ -674,6 +674,12 @@ different options, and you can use both:
 
 {{< readfile file="../cmd/options/driver.csv.text-columns.help.txt" code="true" lang="text" >}}
 
+### `driver.bigquery.max-bytes-billed`
+
+{{< readfile file="../cmd/options/driver.bigquery.max-bytes-billed.help.txt" code="true" lang="text" >}}
+
+See [Cost](/docs/drivers/bigquery#cost).
+
 ### `driver.cassandra.allow-full-scan`
 
 {{< readfile file="../cmd/options/driver.cassandra.allow-full-scan.help.txt" code="true" lang="text" >}}

@@ -375,8 +375,8 @@ not tables.
 ## Foreign-key relationships
 
 `sq inspect` reports foreign-key constraints for any SQL source that supports them (SQLite,
-Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks). They're in each table's `fk` object. The
-same foreign key appears twice, once from each side:
+Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks, BigQuery). They're in each table's `fk`
+object. The same foreign key appears twice, once from each side:
 
 - `tables[].fk.outgoing`: constraints declared on this table. They tell you what its rows depend on.
 - `tables[].fk.incoming`: constraints on other tables that reference this one. They tell you what
@@ -393,6 +393,8 @@ same-schema.
 
 rqlite is more limited. It reports only a table's own foreign keys, in `fk.outgoing`, and only when
 you inspect that table by name. See [rqlite limitations](/docs/drivers/rqlite#limitations).
+
+BigQuery reports `fk.incoming` only when you inspect the source, not a single table.
 
 The `on_delete` and `on_update` referential actions are surfaced
 where the driver reports them (Oracle exposes `on_delete` only;
