@@ -611,129 +611,112 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	}
 	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
-	tblMeta.UniqueConstraints, tblMeta.Indexes, err = getTableIndexes(ctx, db, tblName)
+	idxs, err := getIndexes(ctx, db, tblName)
 	if err != nil {
 		return nil, errz.Wrapf(err, "rqlite: failed to read indexes for {%s}", tblName)
 	}
+	tblMeta.UniqueConstraints, tblMeta.Indexes = idxs[tblName].uniques, idxs[tblName].indexes
 
 	return tblMeta, nil
 }
 
-// getTableIndexes returns the unique constraints and the physical
-// indexes declared on tblName, using SQLite's pragma_index_list and
-// pragma_index_info. Unique constraints are derived from index_list
-// rows whose origin is 'u' (CREATE TABLE ... UNIQUE / ALTER TABLE ADD
-// CONSTRAINT ... UNIQUE); PK-backing indexes have origin 'pk'; manual
-// CREATE INDEX statements have origin 'c'.
-//
-// Returns (uniqueConstraints, indexes, error). Both slices may be nil
-// for tables without any constraints/indexes.
-func getTableIndexes(ctx context.Context, db sqlz.DB, tblName string) (
-	[]*metadata.UniqueConstraint, []*metadata.Index, error,
-) {
-	log := lg.FromContext(ctx)
+// keyTablesCond limits a query of sqlite_master, aliased as m, to the tables
+// that can have foreign keys and indexes. It leaves out views, virtual tables
+// and SQLite's internal "sqlite_" tables. The "_" is escaped because in LIKE it
+// matches any character.
+const keyTablesCond = `m.type = 'table'
+  AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
+  AND substr(COALESCE(m.sql, ''), 1, 20) != 'CREATE VIRTUAL TABLE'`
 
-	// pragma_index_list returns: seq, name, unique, origin, partial.
-	const qList = `SELECT name, "unique", origin
-FROM pragma_index_list(?)
-ORDER BY seq`
-
-	rows, err := db.QueryContext(ctx, qList, tblName)
-	if err != nil {
-		return nil, nil, errw(err)
-	}
-
-	type indexInfo struct {
-		name, origin string
-		unique       bool
-	}
-	var infos []indexInfo
-	for rows.Next() {
-		var (
-			name, origin string
-			uniqueFlag   int64
-		)
-		if err = rows.Scan(&name, &uniqueFlag, &origin); err != nil {
-			sqlz.CloseRows(log, rows)
-			return nil, nil, errw(err)
-		}
-		infos = append(infos, indexInfo{name: name, origin: origin, unique: uniqueFlag != 0})
-	}
-	if err = rows.Err(); err != nil {
-		sqlz.CloseRows(log, rows)
-		return nil, nil, errw(err)
-	}
-	sqlz.CloseRows(log, rows)
-
-	var (
-		uniques []*metadata.UniqueConstraint
-		indexes []*metadata.Index
-	)
-	for _, info := range infos {
-		cols, err := getIndexColumns(ctx, db, info.name)
-		if err != nil {
-			return nil, nil, err
-		}
-		// A concurrent DROP INDEX between the two pragmas leaves no rows
-		// in pragma_index_info. Skip the vanished index.
-		if len(cols) == 0 {
-			continue
-		}
-		if metadata.AllExpressionKeys(cols) {
-			log.Debug("rqlite: dropping index with only expression keys",
-				"table", tblName, "index", info.name)
-			continue
-		}
-
-		idx := &metadata.Index{
-			Name:    info.name,
-			Table:   tblName,
-			Columns: cols,
-			Unique:  info.unique,
-			Primary: info.origin == "pk",
-		}
-		indexes = append(indexes, idx)
-
-		// origin='u' marks an index that backs a UNIQUE constraint
-		// declared in CREATE TABLE / ALTER TABLE. The PK is reported
-		// separately on Column.PrimaryKey, so we don't repeat it here.
-		if info.origin == "u" {
-			uniques = append(uniques, &metadata.UniqueConstraint{
-				Name:    info.name,
-				Table:   tblName,
-				Columns: cols,
-			})
-		}
-	}
-	return uniques, indexes, nil
+// tableIndexes holds the unique constraints and indexes of a table. Either
+// slice may be nil.
+type tableIndexes struct {
+	uniques []*metadata.UniqueConstraint
+	indexes []*metadata.Index
 }
 
-// getIndexColumns returns the columns of an index in key order, using
-// SQLite's pragma_index_info. Expression-based index entries (with a NULL
-// column name) are recorded as the empty-string sentinel; see
-// metadata.Index.Columns.
-func getIndexColumns(ctx context.Context, db sqlz.DB, idxName string) ([]string, error) {
+// getIndexes returns the unique constraints and indexes of table tblName, or
+// of every table if tblName is empty, by table name. A table without any may
+// be absent from the map. It makes a single query, because each query is an
+// HTTP request (gh2262).
+//
+// Unique constraints are derived from the pragma_index_list rows whose origin
+// is 'u' (CREATE TABLE ... UNIQUE). An index that backs a primary key has
+// origin 'pk', and one from CREATE INDEX has origin 'c'.
+func getIndexes(ctx context.Context, db sqlz.DB, tblName string) (map[string]tableIndexes, error) {
 	log := lg.FromContext(ctx)
-	const q = `SELECT name FROM pragma_index_info(?) ORDER BY seqno`
-	rows, err := db.QueryContext(ctx, q, idxName)
+
+	q := `SELECT m.name, il.name, il."unique", il.origin, ii.name
+FROM sqlite_master AS m
+JOIN pragma_index_list(m.name) AS il
+JOIN pragma_index_info(il.name) AS ii
+WHERE ` + keyTablesCond
+	var args []any
+	if tblName != "" {
+		q += "\n  AND m.name = ?"
+		args = append(args, tblName)
+	}
+	q += "\nORDER BY m.name, il.seq, ii.seqno"
+
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, errw(err)
 	}
 	defer sqlz.CloseRows(log, rows)
 
-	var cols []string
+	// There's a row for each key column. The rows of an index are adjacent.
+	var (
+		all     []*metadata.Index
+		origins []string
+		cur     *metadata.Index
+	)
 	for rows.Next() {
-		var name sql.NullString
-		if err = rows.Scan(&name); err != nil {
+		var (
+			tbl, name, origin string
+			uniqueFlag        int64
+			col               sql.NullString
+		)
+		if err = rows.Scan(&tbl, &name, &uniqueFlag, &origin, &col); err != nil {
 			return nil, errw(err)
+		}
+		// Index names are unique within a schema.
+		if cur == nil || cur.Name != name {
+			cur = &metadata.Index{Name: name, Table: tbl, Unique: uniqueFlag != 0, Primary: origin == "pk"}
+			all = append(all, cur)
+			origins = append(origins, origin)
 		}
 		// A NULL name marks an expression key position; record the
 		// empty-string sentinel so Columns preserves the index's key
 		// arity and the position of the expression. See
 		// metadata.Index.Columns.
-		cols = append(cols, name.String)
+		cur.Columns = append(cur.Columns, col.String)
 	}
-	return cols, errw(rows.Err())
+	if err = rows.Err(); err != nil {
+		return nil, errw(err)
+	}
+
+	byTable := map[string]tableIndexes{}
+	for i, idx := range all {
+		if metadata.AllExpressionKeys(idx.Columns) {
+			log.Debug("rqlite: dropping index with only expression keys",
+				"table", idx.Table, "index", idx.Name)
+			continue
+		}
+
+		ti := byTable[idx.Table]
+		ti.indexes = append(ti.indexes, idx)
+		// The PK is reported separately on Column.PrimaryKey, so it isn't
+		// repeated as a unique constraint.
+		if origins[i] == "u" {
+			ti.uniques = append(ti.uniques, &metadata.UniqueConstraint{
+				Name:    idx.Name,
+				Table:   idx.Table,
+				Columns: idx.Columns,
+			})
+		}
+		byTable[idx.Table] = ti
+	}
+	return byTable, nil
 }
 
 // fkTargetColExpr is the target column of a pragma_foreign_key_list row aliased
@@ -746,114 +729,83 @@ const fkTargetColExpr = `COALESCE(fkl."to",
   (SELECT ti.name FROM pragma_table_info(fkl."table") AS ti WHERE ti.pk = fkl.seq + 1),
   '')`
 
-// getTableIncomingFKs returns the foreign-key constraints declared on
-// other tables in this database whose referenced side is tblName. The
-// query joins sqlite_master to pragma_foreign_key_list so the entire
-// schema is swept in a single round-trip rather than via Go-side
-// iteration.
+// getTableIncomingFKs returns the foreign keys that reference tblName.
 func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
-	log := lg.FromContext(ctx)
+	return queryForeignKeys(ctx, db, `fkl."table" = ?`, tblName)
+}
 
-	// Filter virtual tables and internal "sqlite_" tables out of m.type='table'.
-	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", ` + fkTargetColExpr + `,
+// getTableForeignKeys returns the foreign keys declared on tblName.
+func getTableForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
+	return queryForeignKeys(ctx, db, `m.name = ?`, tblName)
+}
+
+// getAllForeignKeys returns the foreign keys declared on every table, by the
+// name of the declaring table.
+func getAllForeignKeys(ctx context.Context, db sqlz.DB) (map[string][]*metadata.ForeignKey, error) {
+	fks, err := queryForeignKeys(ctx, db, "")
+	if err != nil {
+		return nil, err
+	}
+	byTable := map[string][]*metadata.ForeignKey{}
+	for _, fk := range fks {
+		byTable[fk.Table] = append(byTable[fk.Table], fk)
+	}
+	return byTable, nil
+}
+
+// queryForeignKeys returns the foreign keys that match the SQL condition cond,
+// or every foreign key if cond is empty, ordered by declaring table. In cond, m
+// is the declaring table's sqlite_master row, and fkl is the foreign key's
+// pragma_foreign_key_list row. It makes a single query, because each query is
+// an HTTP request (gh2262).
+func queryForeignKeys(ctx context.Context, db sqlz.DB, cond string, args ...any) ([]*metadata.ForeignKey, error) {
+	// pragma_foreign_key_list returns columns:
+	//   id, seq, table, from, to, on_update, on_delete, match
+	// One row per (constraint, column-pair). id groups composite FKs, and is
+	// unique within the declaring table.
+	q := `SELECT m.name, fkl.id, fkl."table", fkl."from", ` + fkTargetColExpr + `,
   fkl.on_update, fkl.on_delete
 FROM sqlite_master AS m
 JOIN pragma_foreign_key_list(m.name) AS fkl
-WHERE m.type = 'table'
-  AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
-  AND substr(COALESCE(m.sql, ''), 1, 20) != 'CREATE VIRTUAL TABLE'
-  AND fkl."table" = ?
-ORDER BY m.name, fkl.id, fkl.seq`
+WHERE ` + keyTablesCond
+	if cond != "" {
+		q += "\n  AND " + cond
+	}
+	q += "\nORDER BY m.name, fkl.id, fkl.seq"
 
-	rows, err := db.QueryContext(ctx, q, tblName)
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(log, rows)
-
-	type fkKey struct {
-		table string
-		id    int64
-	}
-	byKey := map[fkKey]*metadata.ForeignKey{}
-	var fks []*metadata.ForeignKey
-	for rows.Next() {
-		var (
-			fkTable            string
-			id, seq            int64
-			fromCol, toCol     string
-			onUpdate, onDelete sql.NullString
-		)
-		if err = rows.Scan(&fkTable, &id, &seq, &fromCol, &toCol, &onUpdate, &onDelete); err != nil {
-			return nil, errw(err)
-		}
-
-		k := fkKey{table: fkTable, id: id}
-		fk, ok := byKey[k]
-		if !ok {
-			fk = &metadata.ForeignKey{
-				Table:    fkTable,
-				RefTable: tblName,
-				OnDelete: onDelete.String,
-				OnUpdate: onUpdate.String,
-			}
-			byKey[k] = fk
-			fks = append(fks, fk)
-		}
-		fk.Columns = append(fk.Columns, fromCol)
-		fk.RefColumns = append(fk.RefColumns, toCol)
-	}
-	return fks, errw(rows.Err())
-}
-
-// getTableForeignKeys returns the outgoing foreign-key constraints
-// declared on tblName, using SQLite's pragma_foreign_key_list. Returns
-// nil if the table has no foreign keys. Composite foreign keys are
-// returned as a single ForeignKey whose Columns/RefColumns slices are
-// populated in the order returned by pragma_foreign_key_list (ORDER BY id, seq).
-func getTableForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
-	log := lg.FromContext(ctx)
-	// pragma_foreign_key_list returns columns:
-	//   id, seq, table, from, to, on_update, on_delete, match
-	// One row per (constraint, column-pair). id groups composite FKs.
-	const q = `SELECT fkl.id, fkl.seq, fkl."table", fkl."from", ` + fkTargetColExpr + `,
-  fkl.on_update, fkl.on_delete
-FROM pragma_foreign_key_list(?) AS fkl
-ORDER BY fkl.id, fkl.seq`
-
-	rows, err := db.QueryContext(ctx, q, tblName)
-	if err != nil {
-		return nil, errw(err)
-	}
-	defer sqlz.CloseRows(log, rows)
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
 	var (
 		fks   []*metadata.ForeignKey
-		curID int64 = -1
-		curFK *metadata.ForeignKey
+		cur   *metadata.ForeignKey
+		curID int64
 	)
 	for rows.Next() {
 		var (
-			id, seq                  int64
-			refTable, fromCol, toCol string
-			onUpdate, onDelete       sql.NullString
+			id                            int64
+			tbl, refTable, fromCol, toCol string
+			onUpdate, onDelete            sql.NullString
 		)
-		if err = rows.Scan(&id, &seq, &refTable, &fromCol, &toCol, &onUpdate, &onDelete); err != nil {
+		if err = rows.Scan(&tbl, &id, &refTable, &fromCol, &toCol, &onUpdate, &onDelete); err != nil {
 			return nil, errw(err)
 		}
 
-		if curFK == nil || id != curID {
+		if cur == nil || cur.Table != tbl || curID != id {
 			curID = id
-			curFK = &metadata.ForeignKey{
-				Table:    tblName,
+			cur = &metadata.ForeignKey{
+				Table:    tbl,
 				RefTable: refTable,
 				OnDelete: onDelete.String,
 				OnUpdate: onUpdate.String,
 			}
-			fks = append(fks, curFK)
+			fks = append(fks, cur)
 		}
-		curFK.Columns = append(curFK.Columns, fromCol)
-		curFK.RefColumns = append(curFK.RefColumns, toCol)
+		cur.Columns = append(cur.Columns, fromCol)
+		cur.RefColumns = append(cur.RefColumns, toCol)
 	}
 	if err = rows.Err(); err != nil {
 		return nil, errw(err)
@@ -988,11 +940,19 @@ ORDER BY m.name, p.cid
 	}
 	tblMetas = kept
 
-	// Batch-fetch all triggers in a single round-trip (replaces N per-table
-	// getTableTriggers calls).
+	// Fetch the triggers, foreign keys and indexes of all tables in one
+	// round-trip each, rather than per table.
 	allTriggers, err := getAllTableTriggers(ctx, db)
 	if err != nil {
 		return nil, err
+	}
+	allFKs, err := getAllForeignKeys(ctx, db)
+	if err != nil {
+		return nil, errz.Wrap(err, "rqlite: failed to read foreign keys")
+	}
+	allIndexes, err := getIndexes(ctx, db, "")
+	if err != nil {
+		return nil, errz.Wrap(err, "rqlite: failed to read indexes")
 	}
 
 	// Enrich each table/view with the DDL-derived metadata SQLite exposes
@@ -1017,16 +977,9 @@ ORDER BY m.name, p.cid
 
 		applyTableDDLMetadata(ctx, ddl, tblMeta)
 
-		outgoing, err := getTableForeignKeys(ctx, db, tblMeta.Name)
-		if err != nil {
-			return nil, errz.Wrapf(err, "rqlite: failed to read foreign keys for {%s}", tblMeta.Name)
-		}
-		tblMeta.FK = metadata.NewFKGroup(outgoing, nil)
-
-		tblMeta.UniqueConstraints, tblMeta.Indexes, err = getTableIndexes(ctx, db, tblMeta.Name)
-		if err != nil {
-			return nil, errz.Wrapf(err, "rqlite: failed to read indexes for {%s}", tblMeta.Name)
-		}
+		tblMeta.FK = metadata.NewFKGroup(allFKs[tblMeta.Name], nil)
+		idxs := allIndexes[tblMeta.Name]
+		tblMeta.UniqueConstraints, tblMeta.Indexes = idxs.uniques, idxs.indexes
 	}
 
 	return tblMetas, nil
