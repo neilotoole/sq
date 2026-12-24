@@ -156,9 +156,9 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
-// Open implements driver.Driver. A read-only mode doesn't make the
-// connection read-only, but it does refuse a database file that doesn't
-// exist, instead of creating it. See doOpen.
+// Open implements driver.Driver. Only driver.ModeReadOnlyExplicit makes the
+// connection read-only, but either read-only mode refuses a database file that
+// doesn't exist, instead of creating it. See doOpen.
 func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	// OpeningPing also logs the source on failure. A resolved secret can
 	// occur anywhere in the location, including the file path.
@@ -202,7 +202,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		return nil, err
 	}
 
-	db := sql.OpenDB(&connector{driver: NewDBDriver(), dsn: dsn})
+	db := sql.OpenDB(&connector{
+		driver:    NewDBDriver(),
+		dsn:       dsn,
+		queryOnly: mode == driver.ModeReadOnlyExplicit,
+	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
@@ -212,18 +216,66 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 type connector struct {
 	driver *msqlite3.SQLiteDriver
 	dsn    string
+
+	// queryOnly makes each connection refuse writes, including to temp tables
+	// and attached files. It backs up mode=ro, which protects only the
+	// source's own connection to its file: SQL could still attach a file, even
+	// the source's, and write to it (gh2037). See setQueryOnly.
+	queryOnly bool
 }
 
 func (c *connector) Driver() sqldriver.Driver { return c.driver }
 
-func (c *connector) Connect(_ context.Context) (sqldriver.Conn, error) {
+func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 	conn, err := c.driver.Open(c.dsn)
 	if err != nil {
 		// Only the driver sees the DSN. Scrub its error before errz records
 		// the message for stack output, leaving context errors untouched.
 		return nil, errz.Err(scrubQueryError(c.dsn, err))
 	}
+	if !c.queryOnly {
+		return conn, nil
+	}
+
+	if err = setQueryOnly(ctx, conn); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
 	return conn, nil
+}
+
+// setQueryOnly sets query_only on conn, and then refuses SQL that would turn it
+// off, or that would change an attached file in spite of it. SQLite's
+// query_only doesn't block a change of journal mode or a WAL checkpoint.
+//
+// One change is still possible: when an attached WAL database is closed, SQLite
+// can move data that's already committed from the "-wal" file to the main file.
+func setQueryOnly(ctx context.Context, conn sqldriver.Conn) error {
+	sqliteConn, ok := conn.(*msqlite3.SQLiteConn)
+	if !ok {
+		return errz.Errorf("unexpected SQLite connection type %T", conn)
+	}
+	if _, err := sqliteConn.ExecContext(ctx, "PRAGMA query_only = ON", nil); err != nil {
+		return errw(err)
+	}
+
+	sqliteConn.RegisterAuthorizer(func(op int, name, arg, _ string) int {
+		if op != msqlite3.SQLITE_PRAGMA {
+			return msqlite3.SQLITE_OK
+		}
+		switch strings.ToLower(name) {
+		case "query_only", "wal_checkpoint":
+			// For query_only, an empty arg can mean either no argument or an
+			// empty string, which turns it off, so refuse to read it too.
+			return msqlite3.SQLITE_DENY
+		case "journal_mode":
+			if arg != "" {
+				return msqlite3.SQLITE_DENY
+			}
+		}
+		return msqlite3.SQLITE_OK
+	})
+	return nil
 }
 
 // Truncate implements driver.Driver.
@@ -1084,6 +1136,57 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
 }
 
+var _ driver.InsertConnPreparer = (*driveri)(nil)
+
+// PrepareInsertConn implements driver.InsertConnPreparer. If the query reads
+// the file that conn inserts into, it stops SQLite from writing changed pages
+// to the file before the commit.
+//
+// SQLite does that when its page cache is full. Outside WAL mode, it needs an
+// exclusive lock, which it can't get while the query is being read. Each
+// attempt waits for the whole busy timeout, and then SQLite keeps the pages in
+// memory anyway (gh2212).
+//
+// Writing pages early limits how much memory a large insert uses, so other
+// inserts still do it. The check is only for the same file, not for whether the
+// query locks it: a query that reads no table gets the setting too, and its
+// insert uses more memory than it needs to. A query that reads the file only
+// through ATTACH isn't detected. The setting lasts as long as conn's underlying
+// connection.
+func (d *driveri) PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error {
+	if !isSameFile(destSrc, querySrc) {
+		return nil
+	}
+
+	var journalMode string
+	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journalMode); err != nil {
+		return errw(err)
+	}
+	if journalMode == "wal" {
+		return nil
+	}
+
+	// SQLite ignores this inside a transaction.
+	_, err := conn.ExecContext(ctx, "PRAGMA cache_spill = OFF")
+	return errw(err)
+}
+
+// isSameFile returns true if a and b are SQLite sources for the same file.
+func isSameFile(a, b *source.Source) bool {
+	if a.Type != drivertype.SQLite || b.Type != drivertype.SQLite {
+		return false
+	}
+	if a.Location == b.Location {
+		return true
+	}
+	aInfo, err := os.Stat(filePathFromLocation(a.Location))
+	if err != nil {
+		return false
+	}
+	bInfo, err := os.Stat(filePathFromLocation(b.Location))
+	return err == nil && os.SameFile(aInfo, bInfo)
+}
+
 // PrepareUpdateStmt implements driver.SQLDriver.
 func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl string,
 	destColNames []string, where string,
@@ -1293,9 +1396,11 @@ func PathFromLocation(src *source.Source) (string, error) {
 // either accessMode is read-only or the params don't allow SQLite to create
 // it: mode is "ro" or "rw", or immutable is true.
 //
-// If accessMode is read-only and dsn doesn't set mode, connDSN sets mode=rw,
-// so that every connection in the pool can open an existing database for
-// writing but can't create a missing file (gh1623).
+// If accessMode is driver.ModeReadOnly and dsn doesn't set mode, connDSN sets
+// mode=rw, so that every connection in the pool can open an existing database
+// for writing but can't create a missing file (gh1623). For
+// driver.ModeReadOnlyExplicit, it sets mode=ro, overriding any mode in dsn
+// except "memory" (gh2037).
 func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	uri := dsn
 	if !strings.HasPrefix(dsn, "file:") {
@@ -1314,7 +1419,7 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	if err != nil || u.User != nil || (u.Host != "" && u.Host != "localhost") {
 		return "", errz.Errorf("%s: invalid SQLite file URI", handle)
 	}
-	mode, err := normalizeQuery(handle, u)
+	mode, err := normalizeQuery(handle, u, accessMode)
 	if err != nil {
 		return "", err
 	}
@@ -1349,7 +1454,14 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 			return "", err
 		}
 	}
-	if mode != "" || !accessMode.IsReadOnly() {
+
+	var addMode string
+	switch {
+	case accessMode == driver.ModeReadOnlyExplicit && mode != "ro":
+		addMode = "mode=ro" // SQLite uses the last mode.
+	case accessMode == driver.ModeReadOnly && mode == "":
+		addMode = "mode=rw"
+	default:
 		return u.String(), nil
 	}
 
@@ -1357,18 +1469,19 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	if u.RawQuery != "" {
 		u.RawQuery += "&"
 	}
-	u.RawQuery += "mode=rw"
+	u.RawQuery += addMode
 	return u.String(), nil
 }
 
 // normalizeQuery checks every occurrence of mode and cache before
-// SQLite can echo a bad value. It returns the explicit mode, if any.
+// SQLite can echo a bad value. It returns the mode that SQLite uses, if any.
 //
 // It also replaces cache=shared with cache=private for a mode=ro or immutable
-// source. Connections that share a cache share its access mode too, so if
-// another source for the same file were writable, whichever was opened first
-// would decide whether both could write.
-func normalizeQuery(handle string, u *url.URL) (string, error) {
+// source, or if accessMode is driver.ModeReadOnlyExplicit. Connections that
+// share a cache share its access mode too, so if another source for the same
+// file were writable, whichever was opened first would decide whether both
+// could write.
+func normalizeQuery(handle string, u *url.URL, accessMode driver.AccessMode) (string, error) {
 	params, err := url.ParseQuery(u.RawQuery)
 	// SQLite truncates names and values at NUL. Check the fragment too.
 	// go-sqlite3 parses it as part of the query and passes vfs as a C string.
@@ -1388,15 +1501,17 @@ func normalizeQuery(handle string, u *url.URL) (string, error) {
 	if slices.Contains(params["vfs"], "") {
 		return "", errz.Errorf("%s: invalid SQLite vfs", handle)
 	}
-	if !params.Has("cache") {
-		return params.Get("mode"), nil
+	var mode string
+	if modes := params["mode"]; len(modes) > 0 {
+		mode = modes[len(modes)-1] // SQLite uses the last one.
 	}
 
 	// Older versions of sq suggested true, false and FAST for cache.
 	// Rewrite just those fields so all other query bytes keep their order
 	// and escaping. ParseQuery above already checked the escapes.
+	explicitRO := accessMode == driver.ModeReadOnlyExplicit
 	shared := "=shared"
-	if slices.Contains(params["mode"], "ro") || isImmutable(params) {
+	if explicitRO || slices.Contains(params["mode"], "ro") || isImmutable(params) {
 		shared = "=private"
 	}
 	fields := strings.Split(u.RawQuery, "&")
@@ -1404,6 +1519,10 @@ func normalizeQuery(handle string, u *url.URL) (string, error) {
 	for _, field := range fields {
 		key, raw, _ := strings.Cut(field, "=")
 		name, _ := url.QueryUnescape(key)
+		if explicitRO && (name == "_journal_mode" || name == "_journal") {
+			// Changing the journal mode is a write, and would fail.
+			continue
+		}
 		if name == "cache" {
 			value, _ := url.QueryUnescape(raw)
 			switch value {
@@ -1422,7 +1541,7 @@ func normalizeQuery(handle string, u *url.URL) (string, error) {
 		kept = append(kept, field)
 	}
 	u.RawQuery = strings.Join(kept, "&")
-	return params.Get("mode"), nil
+	return mode, nil
 }
 
 // isImmutable returns true if SQLite would treat the immutable param as true:

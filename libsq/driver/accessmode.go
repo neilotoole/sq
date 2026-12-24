@@ -28,7 +28,7 @@ const (
 	// ModeReadOnlyExplicit is explicit user intent (sq sql --readonly).
 	// Drivers may treat it more forcefully than ModeReadOnly, e.g.
 	// DuckDB overrides access_mode=AUTOMATIC on a file location only for
-	// an explicit hint.
+	// an explicit hint, and SQLite's connection is read-only only for one.
 	ModeReadOnlyExplicit
 )
 

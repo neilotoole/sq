@@ -135,7 +135,7 @@ const (
 
 	// SQLReadOnly is the canonical name for `sq sql --readonly`, which
 	// asks the driver to open the source in read-only mode (currently
-	// honored by DuckDB; other drivers ignore it).
+	// honored by DuckDB and SQLite; other drivers ignore it).
 	SQLReadOnly      = "readonly"
 	SQLReadOnlyUsage = "Open sources read-only, if the driver supports it"
 
