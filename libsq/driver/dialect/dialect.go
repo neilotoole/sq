@@ -336,6 +336,12 @@ func DefaultExecModeFor(sqlStr string) (ExecMode, error) {
 	// Returns (stmtType, isQuery) where isQuery=true means use Query().
 	_, isQuery := udrivers.QueryExecType(prefix, sqlStr)
 
+	// QueryExecType treats every statement that starts with WITH as a query,
+	// including "WITH ... INSERT". See withStmtIsExec.
+	if isQuery && withStmtIsExec(sqlStr) {
+		return ExecModeExec, nil
+	}
+
 	if isQuery {
 		return ExecModeQuery, nil
 	}
