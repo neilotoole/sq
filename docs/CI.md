@@ -10,7 +10,8 @@ The local development loop is in [`DEVELOPER.md`](./DEVELOPER.md); the release p
 - A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, a
   Windows smoke suite, a formatting check, a dependency review and CodeQL for Go and the site's
   JavaScript. Four to five minutes. One job, `ci-ok`, sums up lint and the Go test jobs, and it's
-  the only required check.
+  the only required check. On a PR from a fork, it also requires that
+  [maintainer edits](./PULL_REQUESTS.md#maintainer-edits) are allowed.
 - Every merge to master also runs the suite under the race detector, which is too slow for the
   PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
@@ -70,7 +71,7 @@ required check is Main Pipeline's `ci-ok`; every other workflow is advisory (see
 
 ```mermaid
 flowchart TD
-  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix: Linux, macOS ×2 (-short) · test-windows-smoke → ci-ok"]
+  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix: Linux, macOS ×2 (-short) · test-windows-smoke · maintainer-edits (forks) → ci-ok"]
   PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete*, main.yml or go-test-shard.sh (Markdown counts only under testdata/)"| twf["Main Pipeline<br/>test-windows-full ×3 (by package)"]
   PR -->|code changes| schemas["Main Pipeline<br/>jsonschema-diff (advisory)"]
   PR --> dep[Dependency Review]
@@ -87,7 +88,7 @@ flowchart TD
 
 On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the release updates) or
 `site/**`, Main Pipeline's `changes` job skips lint, the Go tests and `jsonschema-diff`. The
-`ci-ok` check still passes. Exceptions are files that tests or lint read: files under `jsonschema/` or a `testdata/` directory, including the
+`ci-ok` check still passes, unless `maintainer-edits` fails. Exceptions are files that tests or lint read: files under `jsonschema/` or a `testdata/` directory, including the
 published fixture copies in `site/static/testdata/`, and the shell scripts under `site/`, some of
 which `lint` checks with ShellCheck. Docs-only PRs still get both CodeQL workflows, which run on
 every PR, and Format, which runs on every Markdown, Go, JSON, YAML, TOML, SCSS, CSS and JS change.
@@ -249,7 +250,12 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
   It runs as three jobs, `test-windows-full (1)` to `(3)`; see
   [Sharded test jobs](#sharded-test-jobs).
-- `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`,
+- `maintainer-edits`: PRs from forks only. Fails if the author hasn't
+  [allowed maintainer edits](./PULL_REQUESTS.md#maintainer-edits), whatever files the PR changes.
+  It reads the setting from the GitHub API, so a re-run picks up a change. Changing the setting
+  doesn't start a run: the author pushes a commit, or a maintainer re-runs the job. If the API
+  doesn't return the setting after three attempts, the job fails and says so.
+- `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`, `maintainer-edits`,
   `release-scripts`, `test-nix`, `test-windows-smoke` and `test-windows-full`, and fails if any of
   them failed or was cancelled. A skipped job counts as passing. If the run is cancelled, `ci-ok` comes out cancelled, or reports
   nothing if the run was still queued. Either way the required check isn't met, and a commit whose
