@@ -55,6 +55,7 @@ func TestJSONSchemaFlag(t *testing.T) {
 		{"config/config-theme-ls", "config theme ls --jsonschema"},
 		{"config/config-theme-show", "config theme show --jsonschema missing --mode light"},
 		{"version/version", "version --jsonschema"},
+		{"config", "jsonschema config -M"},
 		{"error", "jsonschema error -M"},
 		{"theme", "jsonschema theme -M"},
 		{"help/help", "help --jsonschema"},
@@ -102,6 +103,7 @@ func TestJSONSchemaFlagCompact(t *testing.T) {
 		color bool
 	}{
 		{"jsonschema error -Mc", "error", "1", false},
+		{"jsonschema config -Mc", "config", "1", false},
 		{"jsonschema theme -Mc", "theme", "1", false},
 		{"config theme ls --jsonschema -Mc", "config/config-theme-ls", "1", false},
 		{"config theme show --jsonschema -Mc", "config/config-theme-show", "1", false},
@@ -204,6 +206,7 @@ func TestJSONSchemaGlobal(t *testing.T) {
 		require.Empty(t, stderr.String())
 	}
 	for _, args := range []string{
+		"jsonschema config extra", "jsonschema config --jsonschema",
 		"jsonschema theme extra", "jsonschema theme --jsonschema", "jsonschema unknown",
 		"jsonschema error extra", "jsonschema error --jsonschema",
 	} {

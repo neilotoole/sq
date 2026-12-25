@@ -113,8 +113,13 @@ past drivers shipped without some of them. Work through the list.
      `Redact` and `RedactLiteral` handle the new driver's location syntax.
    - Add any new secret-bearing query parameter to `IsSecretQueryParam`, which drives masking,
      redaction and completion's secret stripping.
-   - Every path that returns a parse error must redact credentials from the location it reports
-     ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's paths leaking them).
+   - A parse error must not show any part of the location that could hold a password, and neither
+     must the error it wraps ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's
+     paths leaking them). `net/url` errors quote the whole URL, and their cause can quote part of a
+     password as a port. Wrap `httpz.URLErrorReason(err)` instead of the `net/url` or dburl error.
+     If the driver's library parses the location itself, call `url.Parse` first, and if the driver
+     changes the location before passing it on, such as its scheme, mask the library's parse error
+     too.
 5. **Shell completion**: implement `ConnParams` and `LocationShape`, which `driver.SQLDriver`
    declares; add a `TestDriverShape_{Driver}` to
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
@@ -146,6 +151,10 @@ past drivers shipped without some of them. Work through the list.
    - A hosted engine gets its own fixture and workflow instead. See
      [Hosted engines](#hosted-engines).
 8. **Call sites outside the driver** that switch on the driver type and fall through silently:
+   - If the driver supports `driver.*` source options, add it to the matching group in
+     [`configSourceSchema`](../cli/cmd_jsonschema_config.go) or create a group for its options.
+     Run `make jsonschema` and `make jsonschema-test` to regenerate the schema and check it
+     against the registered options.
    - `foldsTableNameCase` in [`cli/diff/exec_table.go`](../cli/diff/exec_table.go): include the
      engine if it resolves a table name ignoring case, even a quoted one, as SQLite, rqlite,
      DuckDB and Databricks do. The switch is marked `//nolint:exhaustive`, so nothing flags a
@@ -242,7 +251,7 @@ Most also have:
 - **`{driver}_test.go`**: Integration tests using the external test package.
 
 Other files appear where a driver needs them: the write path (`write.go`, `ddl.go`, `insert.go`),
-its own batch inserter (`batch.go`, ClickHouse), statement classification for `sq sql` (`exec.go`,
+its own batch inserter (`batch.go`, ClickHouse and DuckDB), statement classification for `sq sql` (`exec.go`,
 Databricks and Cassandra), and table layout metadata (`layout.go`, ClickHouse). A driver can also
 wrap its Go client's `database/sql` driver to fix what the client reports: rqlite's `sqldriver.go`
 supplies column type names the client doesn't, and converts its date and boolean values.
@@ -432,6 +441,10 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   mode, classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE`
   by its literal statement. Cassandra's sends a conditional write, such as
   `INSERT ... IF NOT EXISTS`, to query mode, because it returns a row.
+- **RowKeywords**: `sq sql --insert` refuses input before running it if every statement is one such
+  as `DELETE` or `CREATE`, and none has one of these keywords outside parentheses. Leave it empty
+  for the default, `RETURNING`. SQL Server uses `OUTPUT`, and also `SELECT`, `EXEC` and
+  `EXECUTE`, because T-SQL doesn't require a semicolon before the next statement.
 - **ClassifyFunc** tells the planner which proprietary functions aggregate rows or read a window.
   The driver gets the lower-case name without the leading underscore and the argument count.
   For example, SQLite's `_max(x)` aggregates rows and `_max(x, y)` compares values in one row.
@@ -453,7 +466,8 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   See [#1840](https://github.com/neilotoole/sq/issues/1840).
 - **MaxBatchValues**: The most placeholders in one batch insert statement, counted as rows ×
   columns: `DefaultNewBatchInsert` divides it by the column count to get the rows per batch.
-  ClickHouse's own batch inserter reads it as rows per batch instead.
+  ClickHouse's own batch inserter reads it as rows per batch instead. DuckDB's uses the Appender
+  API, and `MaxBatchValues` applies only when it falls back to `INSERT`.
 - **IntBool**: Whether the database uses integers (0/1) for boolean values.
   Set by MySQL (`TINYINT(1)`) and Oracle (`NUMBER(1,0)`).
 - **SingleWriter**: Set when the engine permits only one write transaction at a
@@ -709,7 +723,11 @@ Key considerations:
   table, as CSV does and an XLSX workbook doesn't.
 - **Ingest pattern**: `Open` doesn't connect. It hands an ingest func to `Ingester.OpenIngest`,
   which manages the scratch database (SQLite by default) and the ingest cache, and returns
-  a `Grip` on the scratch database. See `Open` in [`csv.go`](../drivers/csv/csv.go) and
+  a `Grip` on the scratch database. Pass it the access mode that `Open` was given. After the
+  ingest, the scratch database can be closed and reopened read-only, if its driver implements
+  `driver.ReadOnlyReopener`, so that a query can't change the ingested data. An ingest func must
+  not keep using the `Grip` that it's given after it returns.
+  See `Open` in [`csv.go`](../drivers/csv/csv.go) and
   [`csv/ingest.go`](../drivers/csv/ingest.go).
 - **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It
   returns a type plus a confidence score, so that competing detectors can be ranked. A format
@@ -763,9 +781,10 @@ Key considerations:
   `driver.DefaultInsertMungeFunc` for kinds stored as text.
   JSON and JSONL handle schema changes in [`json/ingest.go`](../drivers/json/ingest.go)
   because a row can also add columns. When the full schema is known before insertion
-  and the scratch database lacks real transactions, write a full record per object with
-  `NewIngestWriter`. This lets ClickHouse send the native batch explicitly. Its prepared
-  inserts buffer rows until commit, which a nontransactional writer never calls.
+  (that is, `CanWidenIngest` is false), write a full record per object with
+  `NewIngestWriter`, which uses the driver's batch inserter. DuckDB is slow without it, and
+  ClickHouse's prepared inserts buffer rows until commit, which a nontransactional writer
+  never calls.
   Do not reread the source to convert earlier rows. In an int column that widens to text,
   `"0001"` inserted before the change becomes `"1"`, while `"0002"` inserted after it keeps
   its leading zeros.

@@ -1,6 +1,7 @@
 package cassandra
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -35,6 +36,14 @@ func execModeFor(cql string) (dialect.ExecMode, error) {
 func isRead(cql string) bool {
 	words := keywords(cql)
 	return len(words) > 0 && words[0] == "SELECT"
+}
+
+// countsTable returns true if cql is a SELECT that counts rows, and may have to
+// read a whole table to do so: it has no WHERE, or it says ALLOW FILTERING.
+func countsTable(cql string) bool {
+	words := keywords(cql)
+	return isRead(cql) && slices.Contains(words, "COUNT") &&
+		(!slices.Contains(words, "WHERE") || slices.Contains(words, "FILTERING"))
 }
 
 // keywords returns the unquoted words of cql, in upper case. It skips comments,

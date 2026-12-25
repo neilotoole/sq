@@ -17,6 +17,8 @@ type keyMap struct {
 	ShiftTab key.Binding
 	Filter   key.Binding
 	Back     key.Binding
+	FK       key.Binding
+	JumpBack key.Binding
 	Preview  key.Binding
 	Freeze   key.Binding
 	Types    key.Binding
@@ -46,6 +48,8 @@ func defaultKeys() keyMap {
 		ShiftTab: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "prev pane")),
 		Filter:   key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
 		Back:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "back")),
+		FK:       key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "foreign keys")),
+		JumpBack: key.NewBinding(key.WithKeys("b"), key.WithHelp("b", "back")),
 		Preview:  key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "preview rows")),
 		Freeze: key.NewBinding(
 			key.WithKeys("0", "1", "2", "3", "4", "5", "6", "7", "8", "9"), key.WithHelp("0-9", "freeze"),

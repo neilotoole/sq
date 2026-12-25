@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/config/config-ls.schema.json",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/config/config-ls.schema.json",
   "title": "sq config ls --json",
   "description": "Configured values, or details including defaults and unset options in verbose output.",
   "examples": [

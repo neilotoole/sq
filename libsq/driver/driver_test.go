@@ -1704,10 +1704,8 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 		require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 	})
 
-	// The metadata lookups on DuckDB and ClickHouse apply the source's schema
-	// override, and those on Oracle and SQL Server don't. Either way, a
-	// not-found lookup is confirmed by querying the table as a query against
-	// the source does, with the overrides. So with each override below, a
+	// A not-found lookup is confirmed by querying the table as a query
+	// against the source does, with the overrides. With each override below, a
 	// missing table is a NotExistError: one that names the current schema, in
 	// any case, or a schema that doesn't exist, or a catalog override alone.
 	// On DuckDB, an override that makes the table's two-part name ambiguous is
@@ -1763,6 +1761,27 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 			th.Add(src2)
 			_, err = open(src2).TableMetadata(th.Context, tbl)
 			require.True(t, errz.Has[*driver.NotExistError](err), "catalog %q: %v", catalog, err)
+		})
+	}
+}
+
+// A table in the login's schema must not hide a miss in the selected schema.
+func TestSQLDriver_TableMetadata_SchemaOverrideMissing(t *testing.T) {
+	for _, tc := range []struct{ handle, schema string }{
+		{sakila.Ora, "SYSTEM"},
+		{sakila.MS, "sys"},
+	} {
+		t.Run(tc.handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(tc.handle).Clone()
+			src.Handle += "_other"
+			src.Schema = tc.schema
+			th.Add(src)
+
+			_, err := th.QuerySLQ(src.Handle+".actor", nil)
+			require.True(t, errz.Has[*driver.NotExistError](err), "query: %v", err)
+			_, err = th.Open(src).TableMetadata(th.Context, sakila.TblActor)
+			require.True(t, errz.Has[*driver.NotExistError](err), "metadata: %v", err)
 		})
 	}
 }
@@ -1844,6 +1863,31 @@ func TestSQLDriver_TableMetadata_SchemaOverrideFound(t *testing.T) {
 	md, err := th.Open(src).TableMetadata(th.Context, "one")
 	require.NoError(t, err)
 	require.Equal(t, "system.one", md.FQName)
+}
+
+// Unqualified DUAL resolves through a public synonym. The table itself
+// belongs to SYS, which the schema override selects.
+func TestSQLDriver_TableMetadata_OracleOwner(t *testing.T) {
+	for _, tc := range []struct{ schema, table, column string }{
+		{"sys", "dual", "DUMMY"},
+		{"", "actor", "ACTOR_ID"},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.Ora).Clone()
+			src.Handle += "_owner"
+			src.Schema = tc.schema
+			src.Catalog = "SYSTEM" // SLQ ignores catalogs on Oracle (#1770).
+			th.Add(src)
+
+			md, err := th.Open(src).TableMetadata(th.Context, tc.table)
+			require.NoError(t, err)
+			require.NotNil(t, md.Column(tc.column))
+			sink, err := th.QuerySLQ(src.Handle+"."+tc.table+" | count", nil)
+			require.NoError(t, err)
+			require.EqualValues(t, md.RowCount, sink.Recs[0][0])
+		})
+	}
 }
 
 // TestConfirmNotExist_catalogUnsupported verifies that ConfirmNotExist

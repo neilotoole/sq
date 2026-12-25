@@ -59,6 +59,11 @@ type Dialect struct {
 	// keywords that return rows).
 	ExecModeFor func(sql string) (ExecMode, error)
 
+	// RowKeywords are the upper-case keywords that mean that input which
+	// starts with a statement such as DELETE or CREATE may return rows. If
+	// empty, RETURNING is used. See [Dialect.NeverReturnsRows].
+	RowKeywords []string
+
 	// ClassifyFunc identifies proprietary calls before query planning.
 	// The name is lower-case without the leading underscore. The argument
 	// count distinguishes overloads such as SQLite's max(x) and max(x,y).
@@ -330,6 +335,12 @@ func DefaultExecModeFor(sqlStr string) (ExecMode, error) {
 	// Use usql's QueryExecType to determine if this is a query or statement.
 	// Returns (stmtType, isQuery) where isQuery=true means use Query().
 	_, isQuery := udrivers.QueryExecType(prefix, sqlStr)
+
+	// QueryExecType treats every statement that starts with WITH as a query,
+	// including "WITH ... INSERT". See withStmtIsExec.
+	if isQuery && withStmtIsExec(sqlStr) {
+		return ExecModeExec, nil
+	}
 
 	if isQuery {
 		return ExecModeQuery, nil

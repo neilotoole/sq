@@ -158,7 +158,7 @@ func TestPreviewLines(t *testing.T) {
 	require.NotContains(t, strings.Join(lines, ""), "\x1b")
 	require.True(t, utf8.ValidString(lines[1]))
 	require.Contains(t, lines[1], "…")
-	require.True(t, strings.HasPrefix(lines[1], "▸"))
-	require.LessOrEqual(t, ansi.StringWidth(strings.TrimPrefix(lines[1], "▸")), 40)
+	require.True(t, strings.HasPrefix(lines[1], "▸ "))
+	require.LessOrEqual(t, ansi.StringWidth(strings.TrimPrefix(lines[1], "▸ ")), 40)
 	require.Equal(t, text, m.preview.rows[0][0])
 }

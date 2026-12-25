@@ -185,8 +185,11 @@ only through a proxy. For a multi-node cluster, leave it off.
 
 ### `timeout`
 
-Timeout in seconds for each HTTP request to the node. Defaults to `10`. Increase it for slow links
-or large writes.
+Timeout in seconds for each HTTP request to the node, including one that runs a query. Defaults to
+`10`. Increase it for slow links, slow queries or large writes.
+
+[`conn.open-timeout`](/docs/config#connopen-timeout) also limits the time taken to connect, but not
+the time that a query takes.
 
 ### `tls`
 
@@ -235,42 +238,16 @@ trigger names to be unique, so `sq` adds the new table's name to each one. For e
 
 If a table has a foreign key to itself, the copy's foreign key points to the copy.
 
+A trigger that refers to the original table refers to the copy instead. The copy fails, and creates
+nothing, if `sq` can't copy a trigger faithfully. For example, that happens if the trigger has a CTE
+or alias with the same name as the new table.
+
 ## UUID columns
 
 UUID columns work [as they do in SQLite](/docs/drivers/sqlite#uuid), with one exception: `sq` shows
 a UUID stored as a 16-byte `BLOB` as base64 text.
 
 ## Limitations
-
-### Foreign keys and indexes
-
-[`sq inspect`](/docs/inspect) doesn't report every table detail for rqlite yet. It reports more when
-you inspect a table by name, as in `sq inspect @rq.film_actor`:
-
-| Detail                         | Inspect the source | Inspect one table |
-| ------------------------------ | ------------------ | ----------------- |
-| The table's own foreign keys   | No                 | Yes               |
-| Foreign keys from other tables | No                 | No                |
-| Indexes and unique constraints | No                 | No                |
-
-As a result, an [entity-relationship diagram](/docs/inspect#mermaid-erd) of an rqlite source shows
-the tables without their relationships. Follow
-[#2181](https://github.com/neilotoole/sq/issues/2181) for progress.
-
-Until then, you can get the same details with SQL:
-
-```shell
-# List the indexes on a table
-$ sq sql --src @rq "
-  SELECT name, sql FROM sqlite_master
-  WHERE type = 'index' AND tbl_name = 'film_actor'"
-
-# List every foreign key in the database
-$ sq sql --src @rq "
-  SELECT m.name AS tbl, f.\"from\" AS col, f.\"table\" AS ref_tbl, f.\"to\" AS ref_col
-  FROM sqlite_master AS m, pragma_foreign_key_list(m.name) AS f
-  WHERE m.type = 'table'"
-```
 
 ### Schemas and catalogs
 

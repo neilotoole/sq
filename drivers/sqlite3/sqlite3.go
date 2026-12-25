@@ -24,7 +24,7 @@ import (
 	msqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/shopspring/decimal"
 
-	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
+	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -208,6 +208,14 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		queryOnly: mode == driver.ModeReadOnlyExplicit,
 	})
 	driver.ConfigureDB(ctx, db, src.Options)
+	if !d.CanReopenReadOnly(src.Location) {
+		// SQLite deletes an in-memory or temporary database when its
+		// connection closes. So, whatever the pool options, the pool must keep
+		// one connection open, or the data is lost between queries.
+		db.SetMaxIdleConns(max(1, driver.OptConnMaxIdle.Get(src.Options)))
+		db.SetConnMaxIdleTime(0)
+		db.SetConnMaxLifetime(0)
+	}
 	return db, nil
 }
 
@@ -309,7 +317,10 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		}
 
 		if count > 0 {
-			_, err = tx.ExecContext(ctx, "UPDATE sqlite_sequence SET seq = 0 WHERE name = ?", tbl)
+			// sqlite_sequence holds the table's stored name, which may differ
+			// in case from tbl (gh1311).
+			_, err = tx.ExecContext(ctx,
+				"UPDATE sqlite_sequence SET seq = 0 WHERE name = ? COLLATE NOCASE", tbl)
 			if err != nil {
 				return 0, errz.Append(err, errw(tx.Rollback()))
 			}
@@ -417,22 +428,12 @@ func (d *driveri) Renderer() *render.Renderer {
 
 // CopyTable implements driver.SQLDriver.
 //
-// The implementation reads the source table's CREATE statement from
-// sqlite_master, extracts the table identifier (with byte offsets) via
-// the shared sqlparser package, and substitutes the destination name in
-// place. Self-referential foreign keys (REFERENCES <src>(...) inside
-// the same CREATE TABLE) are also rewritten to point at the destination
-// so the destination's FKs resolve against itself rather than the
-// source. Cross-table FKs (REFERENCES other(...) where other != src)
-// are left untouched.
-//
-// The source table's companion objects (indexes and triggers, which
-// live as separate sqlite_master rows) are also copied (gh758), with
-// each companion renamed to "<orig-name>_<dest-table>" because index
-// and trigger names are schema-global in SQLite. Companions are created
-// after the data copy so that copied triggers don't fire on (or mutate)
-// the rows being copied. See copyTableCompanionDDL for the rewrite
-// details and limitations.
+// The destination is created from the source table's own CREATE TABLE
+// statement, with the source's indexes and triggers (gh758) renamed to
+// "<orig-name>_<dest-table>". The companions are created after the data
+// copy so that copied triggers don't fire on (or mutate) the rows being
+// copied. All the DDL is built before the first write, so a failure to
+// build it leaves nothing behind. See sl3shared.BuildCopyTableDDL.
 func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 	fromTbl, toTbl tablefq.T, copyData bool,
 ) (int64, error) {
@@ -441,76 +442,12 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 	//  CREATE TABLE copied AS SELECT * FROM mytable WHERE 0
 	// However, this does not keep the type information as desired. Thus
 	// we need to do something more complicated.
-
-	// First we get the original CREATE TABLE statement.
-	masterTbl := tablefq.T{Schema: fromTbl.Schema, Table: "sqlite_master"}
-	q := fmt.Sprintf("SELECT sql FROM %s WHERE type='table' AND name=%s",
-		masterTbl.Render(stringz.DoubleQuote),
-		stringz.SingleQuote(fromTbl.Table))
-	var ogTblCreateStmt string
-	err := db.QueryRowContext(ctx, q).Scan(&ogTblCreateStmt)
+	ddl, err := sl3shared.BuildCopyTableDDL(ctx, db, fromTbl, toTbl)
 	if err != nil {
-		return 0, errw(err)
+		return 0, errz.Wrap(errw(err), "sqlite3: copy table")
 	}
 
-	// Extract the table identifier (with byte offsets) from the
-	// CREATE TABLE statement. Offsets let us splice the new identifier
-	// without strings.Replace, which is fragile when the identifier
-	// recurs elsewhere in the DDL (CHECK exprs, default literals, etc.).
-	ogIdent, err := sqlparser.ExtractTableIdentFromCreateTableStmt(ogTblCreateStmt)
-	if err != nil {
-		return 0, errz.Wrap(err, "sqlite3: copy table")
-	}
-
-	identStart := ogIdent.TableOffset
-	if ogIdent.SchemaOffset >= 0 {
-		identStart = ogIdent.SchemaOffset
-	}
-	identEnd := ogIdent.TableOffset + len(ogIdent.RawTable)
-	destQuoted := toTbl.Render(stringz.DoubleQuote)
-
-	edits := []sqlparser.Edit{{
-		Start:       identStart,
-		End:         identEnd,
-		Replacement: destQuoted,
-	}}
-
-	// Rewrite self-FKs so the destination's REFERENCES point at itself
-	// rather than the source (gh759). Cross-table FKs are left alone.
-	// SQLite's foreign_table grammar rule is a single any_name (no
-	// schema qualification permitted), so the replacement here is the
-	// destination's bare table token even when destQuoted carries a
-	// "schema"."table" prefix for the CREATE TABLE identifier edit.
-	destTableQuoted := stringz.DoubleQuote(toTbl.Table)
-	fkRefs, err := sqlparser.ExtractForeignTableRefsFromCreateTableStmt(ogTblCreateStmt)
-	if err != nil {
-		return 0, errz.Wrap(err, "sqlite3: copy table")
-	}
-	for _, r := range fkRefs {
-		if !strings.EqualFold(r.Table, ogIdent.Table) {
-			continue
-		}
-		edits = append(edits, sqlparser.Edit{
-			Start:       r.TableOffset,
-			End:         r.TableOffset + len(r.RawTable),
-			Replacement: destTableQuoted,
-		})
-	}
-
-	destTblCreateStmt, err := sqlparser.ApplyEdits(ogTblCreateStmt, edits)
-	if err != nil {
-		return 0, errz.Wrap(err, "sqlite3: copy table: failed to apply DDL rewrites")
-	}
-
-	// Read and rewrite the companion (index and trigger) DDL up front,
-	// before any writes, so a rewrite failure aborts the copy cleanly.
-	companionStmts, err := copyTableCompanionDDL(ctx, db, fromTbl, toTbl)
-	if err != nil {
-		return 0, err
-	}
-
-	_, err = db.ExecContext(ctx, destTblCreateStmt)
-	if err != nil {
+	if _, err = db.ExecContext(ctx, ddl.CreateTable); err != nil {
 		return 0, errw(err)
 	}
 
@@ -524,72 +461,13 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 
 	// Companions are created after the data copy: a copied trigger must
 	// not fire on the rows being copied.
-	for _, stmt := range companionStmts {
+	for _, stmt := range ddl.Companions {
 		if _, err = db.ExecContext(ctx, stmt); err != nil {
 			return 0, errw(err)
 		}
 	}
 
 	return affected, nil
-}
-
-// copyTableCompanionDDL reads the DDL of fromTbl's companion objects
-// (indexes and triggers) from sqlite_master and returns each statement
-// rewritten to apply to toTbl. Rows with NULL sql are automatic indexes
-// (e.g. backing a UNIQUE constraint or PRIMARY KEY) that the rewritten
-// CREATE TABLE already recreates, so the query excludes them.
-//
-// Index and trigger names are schema-global in SQLite, so each
-// companion is renamed by appending the destination table name:
-// "<orig-name>_<dest-table>". A trigger's ON <table> target, and any
-// table references in its body that name the source table, are
-// rewritten to the destination; references to other tables are left
-// untouched. See sqlparser.RewriteCreateIndexStmt and
-// sqlparser.RewriteCreateTriggerStmt.
-func copyTableCompanionDDL(ctx context.Context, db sqlz.DB,
-	fromTbl, toTbl tablefq.T,
-) ([]string, error) {
-	masterTbl := tablefq.T{Schema: fromTbl.Schema, Table: "sqlite_master"}
-	q := fmt.Sprintf("SELECT name, type, sql FROM %s WHERE tbl_name = ? "+
-		"AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name",
-		masterTbl.Render(stringz.DoubleQuote))
-	rows, err := db.QueryContext(ctx, q, fromTbl.Table)
-	if err != nil {
-		return nil, errw(err)
-	}
-	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
-
-	destTblIdent := stringz.DoubleQuote(toTbl.Table)
-	var stmts []string
-	for rows.Next() {
-		var name, typ, ddl string
-		if err = rows.Scan(&name, &typ, &ddl); err != nil {
-			return nil, errw(err)
-		}
-
-		// The companion lives in the destination table's schema.
-		newIdent := tablefq.T{Schema: toTbl.Schema, Table: name + "_" + toTbl.Table}.
-			Render(stringz.DoubleQuote)
-
-		var rewritten string
-		switch typ {
-		case "index":
-			rewritten, err = sqlparser.RewriteCreateIndexStmt(ddl, newIdent, destTblIdent)
-		case "trigger":
-			rewritten, err = sqlparser.RewriteCreateTriggerStmt(ddl, newIdent, destTblIdent)
-		default:
-			// Unreachable given the query predicate.
-			continue
-		}
-		if err != nil {
-			return nil, errz.Wrapf(err, "sqlite3: copy table: rewrite %s {%s}", typ, name)
-		}
-		stmts = append(stmts, rewritten)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
-	return stmts, nil
 }
 
 // RecordMeta implements driver.SQLDriver.
@@ -1096,9 +974,10 @@ func (d *driveri) ListCatalogs(_ context.Context, _ sqlz.DB) ([]string, error) {
 	return nil, errz.New("sqlite3: catalog mechanism not supported")
 }
 
-// TableExists implements driver.SQLDriver.
+// TableExists implements driver.SQLDriver. The name is matched
+// case-insensitively, as SQLite resolves identifiers (gh1311).
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT COUNT(*) FROM sqlite_master WHERE name = ? AND type='table'`
+	const query = `SELECT COUNT(*) FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type='table'`
 
 	var count int64
 	err := db.QueryRowContext(ctx, query, tbl).Scan(&count)
@@ -1130,7 +1009,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 }
 
 // NewBatchInsert implements driver.SQLDriver.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
@@ -1462,15 +1341,31 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	case accessMode == driver.ModeReadOnly && mode == "":
 		addMode = "mode=rw"
 	default:
-		return u.String(), nil
 	}
 
-	// Put mode before any URI fragment.
-	if u.RawQuery != "" {
-		u.RawQuery += "&"
+	addParam(u, addMode)
+	if accessMode == driver.ModeReadWrite && u.Query().Get("_txlock") == "" {
+		// A transaction that sq begins on a read-write source is there to
+		// write. With SQLite's default, "BEGIN DEFERRED", a transaction that
+		// reads before it writes, such as an insert that first reads the
+		// table's columns, fails at once with "database is locked" if another
+		// connection is writing. SQLite waits for up to the busy timeout only
+		// if the transaction takes the write lock first (gh2259).
+		addParam(u, "_txlock=immediate")
 	}
-	u.RawQuery += addMode
 	return u.String(), nil
+}
+
+// addParam appends param, such as "mode=ro", to u's query. It does nothing if
+// param is empty.
+func addParam(u *url.URL, param string) {
+	switch {
+	case param == "":
+	case u.RawQuery == "":
+		u.RawQuery = param
+	default:
+		u.RawQuery += "&" + param
+	}
 }
 
 // normalizeQuery checks every occurrence of mode and cache before
@@ -1519,9 +1414,12 @@ func normalizeQuery(handle string, u *url.URL, accessMode driver.AccessMode) (st
 	for _, field := range fields {
 		key, raw, _ := strings.Cut(field, "=")
 		name, _ := url.QueryUnescape(key)
-		if explicitRO && (name == "_journal_mode" || name == "_journal") {
-			// Changing the journal mode is a write, and would fail.
-			continue
+		if explicitRO {
+			switch name {
+			case "_journal_mode", "_journal", "_auto_vacuum", "_vacuum":
+				// Changing either setting is a write, and would fail.
+				continue
+			}
 		}
 		if name == "cache" {
 			value, _ := url.QueryUnescape(raw)
@@ -1659,6 +1557,42 @@ func dsnFromLocation(loc string) (string, error) {
 		return "", errz.Errorf("invalid sqlite3 location: missing %q prefix", Prefix)
 	}
 	return loc[len(Prefix):], nil
+}
+
+// Compile-time check: driveri implements driver.ReadOnlyReopener.
+var _ driver.ReadOnlyReopener = (*driveri)(nil)
+
+// CanReopenReadOnly implements driver.ReadOnlyReopener. It returns false for
+// an in-memory database, and for an empty path, which is a temporary database
+// that SQLite deletes when it's closed.
+func (d *driveri) CanReopenReadOnly(loc string) bool {
+	dsn, err := dsnFromLocation(loc)
+	if err != nil {
+		return false
+	}
+	isURI := strings.HasPrefix(dsn, "file:")
+	if isURI {
+		dsn, _, _ = strings.Cut(dsn, "#")
+	}
+	path, query, _ := strings.Cut(dsn, "?")
+	// The driver opens a plain path as a URI too. It escapes a "#" in the path,
+	// but not in the query, where it starts a fragment.
+	query, _, _ = strings.Cut(query, "#")
+	params, err := url.ParseQuery(query)
+	if err != nil {
+		return false
+	}
+	if isURI {
+		uriPath := strings.TrimPrefix(path, "file:")
+		if path, err = url.PathUnescape(strings.TrimPrefix(uriPath, "//")); err != nil {
+			return false
+		}
+	}
+	if path == "" || path == ":memory:" || slices.Contains(params["vfs"], "memdb") {
+		return false
+	}
+	modes := params["mode"]
+	return len(modes) == 0 || modes[len(modes)-1] != "memory" // SQLite uses the last one.
 }
 
 // filePathFromLocation returns the on-disk file path for a sqlite3

@@ -19,8 +19,8 @@ The Cassandra driver is in beta. If you find a bug, please open an
 {{< /alert >}}
 
 {{< alert icon="👉" >}}
-By default, `sq` refuses a query that has to read a whole table but doesn't return every row. See
-[Full table scans](#full-table-scans).
+By default, `sq` refuses a query that has to read a whole table, unless it returns every row or only
+counts them. See [Full table scans](#full-table-scans).
 {{< /alert >}}
 
 ## Add source
@@ -94,8 +94,12 @@ Here, Cassandra finds the customer's payments, and the scratch database sorts th
 ```shell
 $ sq --render-sql '@sakila_cass.payment | where(.customer_id == 1) | order_by(.amount-) | .[0:3]'
 -- @sakila_cass: SELECT * FROM "payment" WHERE "customer_id" = 1
+-- sqlite3:
 SELECT * FROM "payment" ORDER BY "amount" DESC LIMIT 3 OFFSET 0
 ```
+
+The line that starts with `-- @sakila_cass:` is the CQL. The SQL under `-- sqlite3:` runs in the
+scratch database.
 
 `sq` sends Cassandra the filters that it can use: comparisons (`==`, `<`, `<=`, `>`, `>=`) with a
 value, combined with `&&`, or with `||` for several values of one column.
@@ -107,7 +111,7 @@ Column names are case-sensitive.
 Unless a query has an `==` filter on every column of the partition key, or a filter on an indexed
 column, Cassandra has to read the whole table, on every node. `cqlsh` refuses such a query unless it
 says `ALLOW FILTERING`. `sq` applies one rule to every query: by default, it refuses one that has to
-read a whole table but doesn't return every row.
+read a whole table but doesn't return every row. The one exception is a plain `count` of a table.
 
 In these examples, `actor_id` is the partition key of `actor`:
 
@@ -118,7 +122,8 @@ In these examples, `actor_id` is the partition key of `actor`:
 | `.actor \| .[0:10]`                                                                           | Runs, and reads only 10 rows.           |
 | `.actor \| where(.actor_id == 1)`                                                             | Runs. Cassandra looks up the key.       |
 | `.actor \| where(.first_name == "TOM")`                                                       | Refused, unless `first_name` is indexed |
-| `.actor \| count`                                                                             | Refused                                 |
+| `.actor \| count`                                                                             | Runs. Cassandra counts the rows.        |
+| `.actor \| where(.first_name == "TOM") \| count`                                              | Refused, unless `first_name` is indexed |
 | `.actor \| .last_name \| unique`                                                              | Refused                                 |
 | `.actor \| join(.film_actor, .actor_id)`                                                      | Refused                                 |
 | `.actor:a \| join(.film_actor:fa, .actor_id) \| where(.a.actor_id == 1 && .fa.actor_id == 1)` | Runs. It has a key for each table.      |
@@ -130,6 +135,10 @@ $ sq '@sakila_cass.actor | where(.first_name == "TOM")'
 sq: @sakila_cass: scan of table "actor": disabled by option driver.cassandra.allow-full-scan
 The query has to read every row of actor, but doesn't return every row. It has no usable filter on the partition key (actor_id) or an indexed column.
 ```
+
+A `count` still makes Cassandra read the whole table, so it can be slow. Cassandra sends one response
+when it has finished, and `sq` waits for it for as long as the source's [`timeout`](#connection-string),
+which is one minute by default. To count a very large table, raise that.
 
 If the table is small, or you accept the cost, allow scans for one query:
 

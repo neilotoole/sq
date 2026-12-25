@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/add/add.schema.json",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/add/add.schema.json",
   "title": "sq add ./sakila.db --json",
   "description": "The newly configured source.",
   "examples": [

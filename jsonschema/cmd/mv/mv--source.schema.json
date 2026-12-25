@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/mv/mv--source.schema.json",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/mv/mv--source.schema.json",
   "title": "sq mv @pg @sakila/pg --json",
   "description": "The source with its new handle after a rename or move.",
   "examples": [

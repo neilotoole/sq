@@ -88,6 +88,50 @@ func TestTextWriter_Reads(t *testing.T) {
 	require.Equal(t, "-- @cass: SELECT a\n-- FROM t\n-- @cass: SELECT b FROM u\nSELECT 1\n", buf.String())
 }
 
+// TestTextWriter_Dialect checks that the SQL is labeled with its dialect only if
+// the scratch database executes it, rather than one of the input sources.
+func TestTextWriter_Dialect(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		sources output.SQLSources
+		reads   []output.SQLRead
+		want    string
+	}{
+		{
+			name:    "single_source",
+			sources: output.SQLSources{Target: "@pg", Inputs: []string{"@pg"}},
+			want:    "SELECT 1\n",
+		},
+		{
+			name:    "cross_source",
+			sources: output.SQLSources{Target: "@join_a", Inputs: []string{"@pg", "@my"}},
+			want:    "-- sqlite3:\nSELECT 1\n",
+		},
+		{
+			name:    "reads",
+			sources: output.SQLSources{Target: "@join_a", Inputs: []string{"@cass"}},
+			reads:   []output.SQLRead{{Source: "@cass", SQL: "SELECT a FROM t"}},
+			want:    "-- @cass: SELECT a FROM t\n-- sqlite3:\nSELECT 1\n",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			p := output.SQLPayload{SQL: "SELECT 1", Dialect: "sqlite3", Sources: tc.sources, Reads: tc.reads}
+			buf := &bytes.Buffer{}
+			require.NoError(t, sqlw.NewTextWriter(buf, newMonochromePrinting()).Render(p))
+			require.Equal(t, tc.want, buf.String())
+
+			buf.Reset()
+			require.NoError(t, sqlw.NewTextWriter(buf, newColorPrinting()).Render(p))
+			require.Equal(t, tc.want, stripANSI(buf.String()))
+		})
+	}
+}
+
 // TestTextWriter_Color_StringQuoteSlot verifies the quote-vs-content
 // slot routing for chroma's LiteralString family: the content of a string
 // literal is styled with pr.String, the content of a double-quoted

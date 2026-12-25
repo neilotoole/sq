@@ -12,6 +12,7 @@ import (
 	gocql "github.com/apache/cassandra-gocql-driver/v2"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 )
 
 // This file implements a database/sql driver on top of gocql, since
@@ -240,18 +241,15 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 		case currentKeyspace:
 			return &valueRows{val: c.keyspace}, nil
 		case describeOnly:
-			md, err := c.session.StatementMetadata(ctx, query, "")
-			if err != nil {
-				return nil, errz.Err(err)
-			}
-			return &rows{cols: md.ResultColumns, cancel: func() {}}, nil
+			return c.describe(ctx, query)
 		}
 	}
 
 	// gocql fetches the next page while the caller reads this one, and
 	// Iter.Close doesn't stop that.
 	ctx, cancel := context.WithCancel(ctx)
-	iter := c.session.Query(query, vals...).Idempotent(isRead(query)).IterContext(ctx)
+	iter := c.session.Query(query, vals...).Idempotent(isRead(query)).
+		RetryPolicy(retryPolicy{isTableCount: countsTable(query)}).IterContext(ctx)
 	r := &rows{iter: iter, cols: iter.Columns(), cancel: cancel}
 	if len(r.cols) == 0 {
 		// The statement failed, or returns nothing.
@@ -267,6 +265,39 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 		}
 	}
 	return r, nil
+}
+
+// describe returns the columns of the result of query, and no rows.
+func (c *conn) describe(ctx context.Context, query string) (driver.Rows, error) {
+	var version gocql.UUID
+	if err := c.session.Query(schemaVersionQuery).Idempotent(true).ScanContext(ctx, &version); err != nil {
+		return nil, errz.Err(err)
+	}
+	md, err := c.session.StatementMetadata(ctx, query+schemaComment(version.String()), "")
+	if err != nil {
+		return nil, errz.Err(err)
+	}
+	return &rows{cols: md.ResultColumns, cancel: func() {}}, nil
+}
+
+// schemaVersionQuery returns the version of the schema, a UUID that changes
+// with every change to it.
+const schemaVersionQuery = "SELECT schema_version FROM system.local"
+
+// schemaComment returns a comment to append to a statement that's prepared to
+// learn something from the server, and not to be executed.
+//
+// gocql keeps what it learned when it first prepared a statement, by its text,
+// until the server rejects an execution of it. For a statement that's never
+// executed, that would hide a later change to the table. The version of the
+// schema makes the text new after a change.
+func schemaComment(version string) string { return " /* schema " + version + " */" }
+
+// schemaTag returns the schemaComment for the current schema of db.
+func schemaTag(ctx context.Context, db sqlz.DB) (string, error) {
+	var version string
+	err := db.QueryRowContext(ctx, schemaVersionQuery).Scan(&version)
+	return schemaComment(version), errw(err)
 }
 
 // splitArgs returns the values and the options of args.

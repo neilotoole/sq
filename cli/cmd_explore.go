@@ -40,8 +40,9 @@ preview data, use 80 columns or more.
 
 Move with the arrow keys or h/j/k/l. Press enter to browse a source or
 expand a table or group, / to filter, and r to preview rows. Press esc
-inside a table group to collapse it. Press ? for all keys or q to quit.
-Browsing leaves the active source unchanged.
+inside a table group to collapse it. Press f to list foreign keys,
+enter to follow one, and b to return. Press ? for all keys or q to
+quit. Browsing leaves the active source unchanged.
 
 With --emit-handle (-q), q prints the selected address to stdout. When
 stdout is redirected, the browser uses the terminal on stderr. Use
