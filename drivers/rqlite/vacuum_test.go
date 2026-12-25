@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -45,7 +44,7 @@ func TestVacuumTransactionWrapper(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			host = server.Listener.Addr().String()
-			db := sql.OpenDB(&insecureConnector{dsn: server.URL, client: newInsecureHTTPClient(5 * time.Second)})
+			db := sql.OpenDB(newTestConnector(server.URL, newTransport(true)))
 			t.Cleanup(func() { _ = db.Close() })
 			db.SetMaxOpenConns(1)
 
