@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
+	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -421,7 +422,7 @@ func TestCmdConfigThemeBrowse_choose(t *testing.T) {
 			require.True(t, strings.HasSuffix(dir, string(filepath.Separator)+"themes"+string(filepath.Separator)), dir)
 			require.Contains(t, body, "Press c to create personal.yml in the theme dir:")
 			// The example extends the theme in use, here from --theme.
-			require.Contains(t, body, "\n  extends: default\n")
+			require.Regexp(t, `\n +extends: default *\n`, body)
 		})
 	}
 }
@@ -443,7 +444,7 @@ func TestCmdConfigThemeBrowse_exampleExtends(t *testing.T) {
 
 	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
-	require.Contains(t, body, "\n  extends: default\n")
+	require.Regexp(t, `\n +extends: default *\n`, body)
 
 	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "set", "gruvbox"))
@@ -451,7 +452,66 @@ func TestCmdConfigThemeBrowse_exampleExtends(t *testing.T) {
 	// so the default is shown: the example still extends gruvbox.
 	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
-	require.Contains(t, body, "\n  extends: gruvbox\n")
+	require.Regexp(t, `\n +extends: gruvbox *\n`, body)
+}
+
+// TestCmdConfigThemeBrowse_shade checks the background of the example theme in
+// the browser's pane for no user themes. It's based on the terminal's own
+// background color, if the terminal reports it, or else on whether the terminal
+// is dark or light, but not on the theme in use, which can have colors for the
+// other mode only. A 16-color terminal has none.
+func TestCmdConfigThemeBrowse_shade(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm")
+	t.Setenv("WT_SESSION", "")
+	ctx := context.Background()
+	var (
+		tr     *testrun.TestRun
+		answer *termz.Background
+		body   string
+	)
+	isTerminal := func(io.Writer) bool {
+		// go test has no terminal for sq to ask. This check is just before the
+		// browser uses the answer.
+		if answer != nil {
+			tr.Run.ThemeBackground = answer
+		}
+		return true
+	}
+	restore := cli.SetThemeBrowserForTest(isTerminal,
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			body = cfg.NoUserThemesBody(80)
+			return "", nil
+		})
+	defer restore()
+
+	for _, tc := range []struct{ colorterm, colorfgbg, reported, theme, want string }{
+		{"truecolor", "15;0", "#282c34", "default", "48;2;53;57;64"},
+		{"truecolor", "0;15", "#ffffff", "default", "48;2;240;240;240"},
+		{"truecolor", "0;15", "#ffffff", "nord", "48;2;240;240;240"}, // Nord has dark mode colors only.
+		{"", "15;0", "#282c34", "default", ""},
+		{"truecolor", "15;0", "", "default", "48;2;59;66;82"},
+		{"truecolor", "0;15", "", "default", "48;2;230;236;244"},
+		{"truecolor", "0;15", "", "nord", "48;2;230;236;244"},
+		{"", "15;0", "", "default", ""},
+	} {
+		t.Setenv("COLORTERM", tc.colorterm)
+		t.Setenv("COLORFGBG", tc.colorfgbg)
+		answer = nil
+		if c, ok := colorz.ParseHex(tc.reported); ok {
+			answer = &termz.Background{Method: "osc11", Color: c, Light: tc.colorfgbg == "0;15"}
+		}
+		tr = testrun.New(ctx, t, nil).Hush().UseColorEnv()
+		require.NoError(t, tr.Exec("config", "theme", "browse", "--theme", tc.theme))
+		got := regexp.MustCompile(`48;[0-9;]*[0-9]`).FindAllString(body, -1)
+		slices.Sort(got)
+		if got = slices.Compact(got); tc.want == "" {
+			require.Empty(t, got, "%+v", tc)
+			continue
+		}
+		require.Equal(t, []string{tc.want}, got, "%+v", tc)
+	}
 }
 
 // TestCmdConfigThemeBrowse_needs checks the browser's preconditions: a

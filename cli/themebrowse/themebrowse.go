@@ -632,7 +632,8 @@ func (m *model) content() string {
 		// The question's keys are short already, and its y isn't copy.
 		frame.ShortHelp = nil
 	}
-	// Allow two spaces and the 60-column schema comment in the example.
+	// Allow the 60-column schema comment in the example, and a column of
+	// padding on each side of it.
 	// If both panes won't fit, give the example the full width while
 	// "none yet" is selected. Moving back to a theme restores the list.
 	if m.cfg.Items[len(m.cfg.Items)-1].placeholder {
