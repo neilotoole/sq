@@ -352,11 +352,18 @@ func TestOptRequestTimeout_lateSuccessReportedAsTimeout(t *testing.T) {
 	require.NoError(t, err)
 
 	// The round-tripper returns a "successful" response, but only after the
-	// header timeout has elapsed (so the timer fires first and cancels the
-	// context). A real transport would return a context error here; this stub
-	// returns success anyway to exercise the timer-won path deterministically.
-	rt := roundTripperFunc(func(_ *http.Request) (*http.Response, error) {
-		time.Sleep(timeout * 3)
+	// header timer has canceled its context. A real transport would return a
+	// context error here; this stub returns success anyway to exercise the
+	// timer-won path. Waiting on the context, rather than sleeping past the
+	// timeout, guarantees the timer callback has claimed the race before the
+	// stub returns. A sleep doesn't: if the process is descheduled until both
+	// are due, the stub can return first and the timer is stopped before it
+	// fires (#2118). The fallback keeps a broken timer from hanging the test.
+	rt := roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(time.Minute):
+		}
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Body:       io.NopCloser(strings.NewReader("too late")),

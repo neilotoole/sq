@@ -1,8 +1,6 @@
 package sqlparser
 
 import (
-	"strings"
-
 	antlr "github.com/antlr4-go/antlr/v4"
 
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser/sqlite"
@@ -15,7 +13,9 @@ import (
 // sqlite_master rows. When a table is copied, its companion DDL must be
 // re-targeted at the copy: the companion's own name must change (index
 // and trigger names are schema-global in SQLite) and its table
-// references must point at the destination table.
+// references must point at the destination table. A trigger body's
+// table references are retargeted by SQLite itself, not here: see
+// sl3shared.BuildCopyTableDDL.
 
 func parseCreateIndexStmt(input string) (*sqlite.Create_index_stmtContext, error) {
 	tree, err := parseRule(input, func(p *sqlite.SQLiteParser) antlr.ParserRuleContext {
@@ -27,15 +27,10 @@ func parseCreateIndexStmt(input string) (*sqlite.Create_index_stmtContext, error
 	return tree.(*sqlite.Create_index_stmtContext), nil
 }
 
-// parseCreateTriggerStmt parses only in LL mode, not two-stage: trigger
-// bodies commonly fail the SLL stage, e.g. on a function call such as
-// DATETIME('NOW'), and then the SLL attempt is wasted work. Every Sakila
-// trigger takes the LL retry, and two-stage parsing made them slower. See
-// #1520.
 func parseCreateTriggerStmt(input string) (*sqlite.Create_trigger_stmtContext, error) {
 	tree, err := parseRule(input, func(p *sqlite.SQLiteParser) antlr.ParserRuleContext {
 		return p.Create_trigger_stmt()
-	}, false)
+	}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -90,24 +85,24 @@ func RewriteCreateIndexStmt(stmt, newIndexIdent, newTableIdent string) (string, 
 	return ApplyEdits(stmt, edits)
 }
 
-// RewriteCreateTriggerStmt rewrites a CREATE TRIGGER statement (as read
-// from sqlite_master) so that it applies to a different table. The
-// trigger's own identifier, including any schema qualifier, is replaced
-// with newTriggerIdent. The ON <table> target, and every table-name
-// position in the trigger body that names the same table
-// (case-insensitively), are replaced with newTableIdent; body references
-// to other tables are left untouched. This mirrors the self-FK rewrite
-// semantics of CopyTable: the copied trigger operates on the copied
-// table, while cross-table references (e.g. inserts into an audit table)
-// continue to point at their original targets.
+// RewriteCreateTriggerStmt renames a CREATE TRIGGER statement (as read from
+// sqlite_master) and the indexes named by the INDEXED BY clauses in its
+// body. The trigger's own identifier, including any schema qualifier, is
+// replaced with newTriggerIdent. Each INDEXED BY index name that matches a
+// key of indexIdents, compared as SQLite compares identifiers, is replaced
+// with that key's value.
 //
-// Both replacement arguments must be pre-rendered SQL identifier text
-// (i.e. already quoted as needed). newTriggerIdent may carry a schema
-// qualifier (`"sch"."trg_copy"`); newTableIdent must be a bare table
-// identifier because SQLite's CREATE TRIGGER ... ON clause does not
-// accept a schema qualifier (the table is resolved in the trigger's own
-// schema).
-func RewriteCreateTriggerStmt(stmt, newTriggerIdent, newTableIdent string) (string, error) {
+// Trigger and index names are global within a schema rather than scoped,
+// so replacing their tokens is correct. RewriteCreateTriggerStmt doesn't
+// retarget table references in the body, which needs SQLite's own name
+// resolution: sl3shared.BuildCopyTableDDL gets those from ALTER TABLE ...
+// RENAME, then calls RewriteCreateTriggerStmt for the rest.
+//
+// The replacement values must be pre-rendered SQL identifier text (i.e.
+// already quoted as needed). newTriggerIdent may carry a schema qualifier
+// (`"sch"."trg_copy"`). The indexIdents values must be bare identifiers,
+// because an INDEXED BY clause doesn't accept a schema qualifier.
+func RewriteCreateTriggerStmt(stmt, newTriggerIdent string, indexIdents map[string]string) (string, error) {
 	stmtCtx, err := parseCreateTriggerStmt(stmt)
 	if err != nil {
 		return "", err
@@ -126,46 +121,40 @@ func RewriteCreateTriggerStmt(stmt, newTriggerIdent, newTableIdent string) (stri
 		nameStart, _ = tokx.Offset(sn)
 	}
 
-	// The grammar's create_trigger_stmt rule has exactly one direct
-	// table_name child: the ON <table> target. Body table references are
-	// nested inside the body's update/insert/delete/select statements.
-	onTblCtx, ok := stmtCtx.Table_name().(*sqlite.Table_nameContext)
-	if !ok || !anyNameIsExtractable(onTblCtx.Any_name()) {
-		return "", errz.Errorf("failed to extract table name from CREATE TRIGGER statement")
-	}
-	srcTable := trimIdentQuotes(tokx.Extract(onTblCtx))
-
 	edits := []Edit{{Start: nameStart, End: nameEnd, Replacement: newTriggerIdent}}
 
-	// Walk the whole statement (the ON target included) and rewrite every
-	// table-name position matching the trigger's own table.
-	collectMatchingTableNameEdits(stmtCtx, tokx, srcTable, newTableIdent, &edits)
+	if len(indexIdents) > 0 {
+		// A trigger body can't contain CREATE INDEX, so every index_name in
+		// the statement is the target of an INDEXED BY clause.
+		for _, idx := range indexNames(stmtCtx) {
+			name := trimIdentQuotes(tokx.Extract(idx))
+			for old, replacement := range indexIdents {
+				if !EqualIdent(name, old) {
+					continue
+				}
+				offset, _ := tokx.Offset(idx)
+				edits = append(edits, Edit{
+					Start:       offset,
+					End:         offset + len(tokx.Extract(idx)),
+					Replacement: replacement,
+				})
+				break
+			}
+		}
+	}
 
 	return ApplyEdits(stmt, edits)
 }
 
-// collectMatchingTableNameEdits descends node depth-first, appending one
-// Edit per Table_nameContext whose unquoted text equals match
-// (case-insensitively, consistent with SQLite's identifier resolution).
-// The walk does not descend into a matched Table_nameContext: its only
-// child is the name's any_name, and re-entering would risk a
-// double-record.
-func collectMatchingTableNameEdits(node antlr.Tree, tokx *antlrz.TokenExtractor,
-	match, replacement string, edits *[]Edit,
-) {
-	if tn, ok := node.(*sqlite.Table_nameContext); ok {
-		raw := tokx.Extract(tn)
-		if strings.EqualFold(trimIdentQuotes(raw), match) {
-			offset, _ := tokx.Offset(tn)
-			*edits = append(*edits, Edit{
-				Start:       offset,
-				End:         offset + len(raw),
-				Replacement: replacement,
-			})
-		}
-		return
+// indexNames returns every index_name node in the parse tree rooted at
+// node, in order.
+func indexNames(node antlr.Tree) []*sqlite.Index_nameContext {
+	var names []*sqlite.Index_nameContext
+	if n, ok := node.(*sqlite.Index_nameContext); ok {
+		names = append(names, n)
 	}
 	for _, child := range node.GetChildren() {
-		collectMatchingTableNameEdits(child, tokx, match, replacement, edits)
+		names = append(names, indexNames(child)...)
 	}
+	return names
 }

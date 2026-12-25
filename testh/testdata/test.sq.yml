@@ -34,6 +34,11 @@ collection:
     - handle: '@sakila_rq'
       driver: rqlite
       location: ${env:SQ_TEST_SRC__SAKILA_RQ}
+    - handle: '@sakila_cass'
+      driver: cassandra
+      location: ${env:SQ_TEST_SRC__SAKILA_CASS}
+      options:
+        driver.cassandra.allow-full-scan: true
     - handle: '@sakila_dbx'
       driver: databricks
       location: ${env:SQ_TEST_SRC__SAKILA_DBX}

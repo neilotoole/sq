@@ -233,6 +233,13 @@ var parseTestCases = []struct {
 		},
 	},
 	{
+		loc: "cassandra://sakila:p_ssW0rd@h1,h2:9042/sakila?consistency=ONE",
+		want: Fields{
+			DriverType: drivertype.Cassandra, Scheme: "cassandra", User: dbuser, Pass: dbpass, Hostname: "h1,h2",
+			Port: 9042, Name: "sakila", DSN: "h1,h2:9042?consistency=ONE&keyspace=sakila&password=p_ssW0rd&username=sakila",
+		},
+	},
+	{
 		// rqlite: full userinfo, port, and path.
 		loc: "rqlite://sakila:p_ssW0rd@server:4001/sakila",
 		want: Fields{
@@ -329,13 +336,13 @@ func TestReplaceSecretQueryValues_UnescapeFallback(t *testing.T) {
 	// "%zz" is not a valid percent-escape, so QueryUnescape fails and
 	// the raw key is used for the secret check. The raw key still ends
 	// in "password", so the value is masked.
-	got := replaceSecretQueryValues("my%zzpassword=hunter2", "xxxxx", nil)
+	got := replaceSecretQueryValues("my%zzpassword=hunter2", "xxxxx", nil, false)
 	require.NotContains(t, got, "hunter2")
 	require.Contains(t, got, "xxxxx")
 
 	// A non-secret key with an invalid escape: unescape fails, raw key
 	// used, no match, value left intact.
-	got = replaceSecretQueryValues("my%zzkey=plainval", "xxxxx", nil)
+	got = replaceSecretQueryValues("my%zzkey=plainval", "xxxxx", nil, false)
 	require.Equal(t, "my%zzkey=plainval", got)
 }
 
@@ -649,8 +656,8 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 			want: "postgres://u:${env:P}@h/db?" + decodedTailPairs,
 		},
 		{
-			// Escaping ")" as "%29" supplies the digits that complete the
-			// sentinel.
+			// The userinfo is kept as typed, so ")" isn't escaped as "%29",
+			// which would supply the digits that complete the sentinel.
 			name: "classify_databricks_escaped_byte_before_digits",
 			got: func(t *testing.T) string {
 				t.Helper()
@@ -660,7 +667,7 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 				require.NoError(t, err)
 				return loc
 			},
-			want: "databricks://token:p%29999" + digits[4:] + "${env:P}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+			want: "databricks://token:p)999" + digits[4:] + "${env:P}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc",
 		},
 	}
 
@@ -671,42 +678,344 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 	}
 }
 
-// TestSwapSentinels checks that swapSentinels moves past a salt whose
-// sentinels' tails occur more than once in the swapped location, or whose
-// whole sentinels occur more than once decoded, and that the sentinels it
-// returns meet both rules.
-func TestSwapSentinels(t *testing.T) {
-	for _, loc := range []string{
-		"postgres://u:${env:P}@h/db",
-		"postgres://u:${env:P}@h/99990000000000${env:DB}",
-		"postgres://u:${env:P}@h/%39%39%39%390000000000${env:DB}",
-		"postgres://u:${env:P}@h/99990000000000${env:DB}?n=99990010000000${env:X}",
-		"postgres://u:${env:P}@h/db?application_name=%2${env:HEX}",
-		"postgres://u:${env:P}@h/é9990000000000${env:DB}",
-	} {
-		t.Run(loc, func(t *testing.T) {
-			refs, err := secret.ExtractRefs(loc)
-			require.NoError(t, err)
+// TestPlaceholders_PartialEscape checks that a placeholder after a partial
+// percent-escape, which the placeholder's value completes, keeps its text,
+// and that a secret holding a partial escape is masked or dropped like a
+// mixed literal and placeholder secret (gh2095).
+func TestPlaceholders_PartialEscape(t *testing.T) {
+	const ws = "ws.cloud.databricks.com"
 
-			swapped, sentinels, placeholders, ok := swapSentinels(loc, refs)
+	classify := func(loc string) func(t *testing.T) string {
+		return func(t *testing.T) string {
+			t.Helper()
+			got, ok, err := ClassifyDatabricks(loc, true)
+			require.NoError(t, err)
 			require.True(t, ok)
-			require.Len(t, sentinels, len(refs))
-			require.Len(t, placeholders, len(refs))
-			decoded := decodeEscapes(swapped)
-			for i, sen := range sentinels {
-				require.True(t, occursOnce(swapped, sen[2:]), sen)
-				require.True(t, occursAtMostOnce(decoded, sen), sen)
-				require.Equal(t, "${"+refs[i].Scheme+":"+refs[i].Path+"}", placeholders[i])
-			}
+			return got
+		}
+	}
+	of := func(fn func(string) string, loc string) func(*testing.T) string {
+		return func(*testing.T) string { return fn(loc) }
+	}
+
+	testCases := []struct {
+		name string
+		got  func(t *testing.T) string
+		want string
+	}{
+		{
+			name: "short_path",
+			got:  of(Short, "postgres://u:${env:P}@h/db%2${env:X}"),
+			want: "u@h/db%2${env:X}",
+		},
+		{
+			name: "redact_path",
+			got:  of(Redact, "postgres://u:${env:P}@h/db%2${env:X}"),
+			want: "postgres://u:xxxxx@h/db%2${env:X}",
+		},
+		{
+			name: "strip_path",
+			got:  of(StripSecrets, "postgres://u:${env:P}@h/db%2${env:X}"),
+			want: "postgres://u:${env:P}@h/db%2${env:X}",
+		},
+		{
+			name: "short_query",
+			got:  of(Short, "sqlserver://u:${env:P}@h?database=db%4${env:X}"),
+			want: "u@h/db%4${env:X}",
+		},
+		{
+			name: "redact_query",
+			got:  of(Redact, "postgres://u:${env:P}@h/db?application_name=%${env:X}"),
+			want: "postgres://u:xxxxx@h/db?application_name=%${env:X}",
+		},
+		{
+			name: "redact_secret_query",
+			got:  of(Redact, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
+			want: "postgres://u:xxxxx@h/db?password=xxxxx",
+		},
+		{
+			name: "strip_secret_query",
+			got:  of(StripSecrets, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
+			want: "postgres://u:${env:P}@h/db?password=",
+		},
+		{
+			name: "redact_userinfo",
+			got:  of(Redact, "postgres://u:%4${env:P}@h/db"),
+			want: "postgres://u:xxxxx@h/db",
+		},
+		{
+			name: "strip_userinfo",
+			got:  of(StripSecrets, "postgres://u:%4${env:P}@h/db"),
+			want: "postgres://u@h/db",
+		},
+		{
+			name: "classify_databricks_userinfo",
+			got:  classify("databricks://token:%4${env:X}@" + ws + "/sql/1.0/warehouses/abc"),
+			want: "databricks://token:%4${env:X}@" + ws + ":443/sql/1.0/warehouses/abc",
+		},
+		{
+			name: "classify_databricks_userinfo_bare_percent",
+			got:  classify("databricks://token:%${env:X}@" + ws + "/sql/1.0/warehouses/abc"),
+			want: "databricks://token:%${env:X}@" + ws + ":443/sql/1.0/warehouses/abc",
+		},
+		{
+			name: "classify_databricks_path",
+			got:  classify("databricks://token:${env:PAT}@" + ws + "/sql/1.0/warehouses/abc%${env:X}"),
+			want: "databricks://token:${env:PAT}@" + ws + ":443/sql/1.0/warehouses/abc%${env:X}",
+		},
+		{
+			name: "classify_databricks_query",
+			got:  classify("databricks://token:${env:PAT}@" + ws + "/sql/1.0/warehouses/abc?catalog=c%2${env:X}"),
+			want: "databricks://token:${env:PAT}@" + ws + ":443/sql/1.0/warehouses/abc?catalog=c%2${env:X}",
+		},
+		{
+			// In a JDBC URL, "%" is literal, so it's escaped.
+			name: "classify_databricks_jdbc_pwd",
+			got: classify("jdbc:databricks://" + ws + ":443/default;httpPath=sql/1.0/warehouses/abc;" +
+				"AuthMech=3;UID=token;PWD=%4${env:PAT}"),
+			want: "databricks://token:%254${env:PAT}@" + ws + ":443/sql/1.0/warehouses/abc?schema=default",
+		},
+		{
+			name: "classify_databricks_jdbc_pwd_bare_percent",
+			got: classify("jdbc:databricks://" + ws + ":443/default;httpPath=sql/1.0/warehouses/abc;" +
+				"AuthMech=3;UID=token;PWD=50%${env:PAT}"),
+			want: "databricks://token:50%25${env:PAT}@" + ws + ":443/sql/1.0/warehouses/abc?schema=default",
+		},
+		{
+			// The userinfo is kept as typed, so ")" isn't escaped as "%29",
+			// which would form a sentinel's tail.
+			name: "classify_databricks_escaped_byte_forms_tail",
+			got:  classify("databricks://token:p)900000000009999@" + ws + "/sql/1.0/warehouses/${env:WH}"),
+			want: "databricks://token:p)900000000009999@" + ws + ":443/sql/1.0/warehouses/${env:WH}",
+		},
+		{
+			name: "redact_escaped_byte_forms_tail",
+			got:  of(Redact, "postgres://u:demo@h/é900000000009999?password=${env:P}"),
+			want: "postgres://u:xxxxx@h/%C3%A9900000000009999?password=${env:P}",
+		},
+		{
+			// Decoding the catalog and escaping "é" again forms a false copy
+			// of the warehouse sentinel, which ends with the start of the
+			// catalog sentinel. Short then falls back to formatting the
+			// location as typed.
+			name: "short_false_sentinel_falls_back",
+			got: of(Short, "databricks://token:demo@h/sql/1.0/warehouses/${env:WH}"+
+				"?catalog=%C3%A9%39%39%390000000000%4${env:CAT}"),
+			want: "h",
+		},
+		{
+			name: "short_databricks_query",
+			got:  of(Short, "databricks://token:${env:PAT}@"+ws+"/sql/1.0/warehouses/abc?catalog=c%2${env:X}"),
+			want: "ws/c%2${env:X}",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, tc.got(t))
 		})
 	}
+
+	// The workspace ID's value isn't known.
+	_, _, err := ClassifyDatabricks("databricks://token:${env:PAT}@"+ws+"/sql/1.0/warehouses/abc?o=%${env:W}", false)
+	require.EqualError(t, err, "databricks: invalid workspace ID")
+
+	// A JDBC URL's host and port are decoded, unlike its properties, so a
+	// partial escape there would take the sentinel's first digits. See #2140.
+	// Go's url.Parse accepts each of these hosts, so only the new check
+	// rejects them.
+	const props = ";httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=p"
+	for _, in := range []string{
+		"jdbc:databricks://h%C${env:X}.cloud.databricks.com:443" + props,
+		"jdbc:databricks://ws%c${env:X}.cloud.databricks.com:443" + props,
+		"JDBC:Databricks://ws%c${env:X}.cloud.databricks.com:443" + props,
+		"jdbc:spark://%${env:H}:443" + props,
+		"jdbc:databricks://h%8${env:X}:443" + props,
+		"jdbc:databricks://h%C3%A${env:X}:443" + props,
+		"jdbc:databricks://h%25%C${env:X}:443" + props,
+		"jdbc:databricks://${env:A}%${env:B}:443" + props,
+		"jdbc:databricks://[fe80::1%25en%4${env:X}]:443" + props,
+	} {
+		_, _, err = ClassifyDatabricks(in, false)
+		require.EqualError(t, err, "databricks: invalid location", in)
+	}
+
+	// url.Parse rejects these hosts and ports on its own.
+	for _, in := range []string{
+		"jdbc:spark://h%%4${env:X}:443" + props,
+		"jdbc:databricks://h%4${env:X}:443" + props,
+		"jdbc:databricks://" + ws + ":%${env:P}" + props,
+		"jdbc:databricks://" + ws + ":%${env:P}/default" + props,
+	} {
+		_, _, err = ClassifyDatabricks(in, false)
+		require.EqualError(t, err, "databricks: invalid location", in)
+	}
+
+	// A complete escape before a placeholder in the host is kept as typed,
+	// with the host and port placeholders intact, and a partial escape in the
+	// schema is literal.
+	for in, want := range map[string]string{
+		"jdbc:databricks://h%C3%A9${env:X}:${env:P}" + props: "databricks://token:p@h%C3%A9${env:X}:${env:P}" +
+			"/sql/1.0/warehouses/abc",
+		"jdbc:spark://" + ws + ":443/a%${env:S}" + props: "databricks://token:p@" + ws +
+			":443/sql/1.0/warehouses/abc?schema=a%25${env:S}",
+	} {
+		got, ok, err := ClassifyDatabricks(in, false)
+		require.NoError(t, err, in)
+		require.True(t, ok, in)
+		require.Equal(t, want, got, in)
+	}
+}
+
+// TestSentinelSwap_Restore checks that restoring swaps each sentinel back
+// for its text, leaves a dropped sentinel dropped, and fails if a sentinel
+// occurs more than once or two sentinels' matches overlap, in which case
+// withPlaceholdersPreserved formats the location as typed, without
+// placeholder preservation.
+func TestSentinelSwap_Restore(t *testing.T) {
+	const loc = "postgres://u:${env:P}@h/db${env:X}"
+	sw, ok := swapSentinels(loc, true)
+	require.True(t, ok)
+	s0, s1 := sw.sentinels[0], sw.sentinels[1]
+
+	restored, ok := sw.restore(sw.swapped)
+	require.True(t, ok)
+	require.Equal(t, loc, restored)
+
+	restored, ok = sw.restore(strings.Replace(sw.swapped, s0, "", 1))
+	require.True(t, ok, "a dropped sentinel")
+	require.Equal(t, "postgres://u:@h/db${env:X}", restored)
+
+	_, ok = sw.restore(sw.swapped + "/" + s1)
+	require.False(t, ok, "a sentinel twice")
+
+	// A false copy of s0 that ends with the start of s1.
+	_, ok = sw.restore("h/" + s0[:len(s0)-4] + s1)
+	require.False(t, ok, "overlapping matches")
+
+	// On the fallback call, sentinels is nil.
+	got := withPlaceholdersPreserved(loc, func(s string, sentinels []string) string {
+		return s + "/" + strings.Join(sentinels[min(1, len(sentinels)):], "")
+	})
+	require.Equal(t, loc+"/", got, "fallback formats loc as typed")
+}
+
+// TestSwapSentinels checks that swapSentinels moves past a salt whose
+// sentinels' tails occur more than once in the swapped location, or whose
+// whole sentinels don't occur exactly once decoded, that the sentinels it
+// returns meet both rules, and that each sentinel replaces its placeholder
+// along with any partial percent-escape before it.
+func TestSwapSentinels(t *testing.T) {
+	testCases := []struct {
+		loc   string
+		texts []string
+		pure  []bool
+	}{
+		{loc: "postgres://u:${env:P}@h/db", texts: []string{"${env:P}"}, pure: []bool{true}},
+		{
+			loc:   "postgres://u:${env:P}@h/99990000000000${env:DB}",
+			texts: []string{"${env:P}", "${env:DB}"},
+			pure:  []bool{true, true},
+		},
+		{
+			loc:   "postgres://u:${env:P}@h/%39%39%39%390000000000${env:DB}",
+			texts: []string{"${env:P}", "${env:DB}"},
+			pure:  []bool{true, true},
+		},
+		{
+			loc:   "postgres://u:${env:P}@h/99990000000000${env:DB}?n=99990010000000${env:X}",
+			texts: []string{"${env:P}", "${env:DB}", "${env:X}"},
+			pure:  []bool{true, true, true},
+		},
+		{
+			loc:   "postgres://u:${env:P}@h/é9990000000000${env:DB}",
+			texts: []string{"${env:P}", "${env:DB}"},
+			pure:  []bool{true, true},
+		},
+		{
+			loc:   "postgres://u:${env:P}@h/db?application_name=%2${env:HEX}",
+			texts: []string{"${env:P}", "%2${env:HEX}"},
+			pure:  []bool{true, false},
+		},
+		{
+			loc:   "postgres://u:%${env:P}@h/db%41%a${env:X}%%4${env:Y}",
+			texts: []string{"%${env:P}", "%a${env:X}", "%%4${env:Y}"},
+			pure:  []bool{false, false, false},
+		},
+		{
+			// A placeholder after another one, or after a complete escape,
+			// doesn't take a partial escape.
+			loc:   "postgres://u:${env:P}@h/db%${env:A}${env:B}%414${env:C}",
+			texts: []string{"${env:P}", "%${env:A}", "${env:B}", "${env:C}"},
+			pure:  []bool{true, false, true, true},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.loc, func(t *testing.T) {
+			sw, ok := swapSentinels(tc.loc, true)
+			require.True(t, ok)
+			require.Equal(t, tc.texts, sw.texts)
+			require.Len(t, sw.sentinels, len(tc.texts))
+			decoded := decodeEscapes(sw.swapped)
+			var wantPure []string
+			for i, sen := range sw.sentinels {
+				require.True(t, occursOnce(sw.swapped, sen[2:]), sen)
+				require.True(t, occursOnce(decoded, sen), sen)
+				if tc.pure[i] {
+					wantPure = append(wantPure, sen)
+				}
+			}
+			require.Equal(t, wantPure, sw.pure)
+
+			restored, ok := sw.restore(sw.swapped)
+			require.True(t, ok)
+			require.Equal(t, tc.loc, restored)
+		})
+	}
+
+	_, ok := swapSentinels("postgres://u:pw@h/db", true)
+	require.False(t, ok, "no placeholders")
+
+	// With a literal "%", a placeholder doesn't take the "%" before it.
+	sw, ok := swapSentinels("jdbc:databricks://h;PWD=%4${env:X}", false)
+	require.True(t, ok)
+	require.Equal(t, []string{"${env:X}"}, sw.texts)
+	require.Equal(t, sw.sentinels, sw.pure)
+	require.Equal(t, "jdbc:databricks://h;PWD=%4"+sw.sentinels[0], sw.swapped)
 
 	require.True(t, occursOnce("a99b", "99"))
 	require.False(t, occursOnce("999", "99"), "overlapping matches count")
 	require.False(t, occursOnce("ab", "99"))
-	require.True(t, occursAtMostOnce("ab", "99"))
-	require.True(t, occursAtMostOnce("a99b", "99"))
-	require.False(t, occursAtMostOnce("999", "99"))
+}
+
+// TestPartialEscapeStart checks the start of the run of partial
+// percent-escapes that ends a string.
+func TestPartialEscapeStart(t *testing.T) {
+	testCases := []struct {
+		s    string
+		want int
+	}{
+		{s: "", want: 0},
+		{s: "db", want: 2},
+		{s: "db%", want: 2},
+		{s: "db%4", want: 2},
+		{s: "db%a", want: 2},
+		{s: "db%g", want: 4},
+		{s: "db%41", want: 5},
+		{s: "db%414", want: 6},
+		{s: "%%4", want: 0},
+		{s: "%4%", want: 0},
+		{s: "%4%4", want: 0},
+		{s: "a%%%%", want: 1},
+		{s: "%%41", want: 4},
+		{s: "%41%", want: 3},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.s, func(t *testing.T) {
+			require.Equal(t, tc.want, partialEscapeStart(tc.s))
+		})
+	}
 }
 
 // TestRedact_SentinelCollisionDoesNotMangleQueryParam verifies that
@@ -800,7 +1109,13 @@ func FuzzParse(f *testing.F) {
 		"postgres://alice:s3cretpw@host:5432/db?sslpassword=pa55word",
 		"postgres://alice:${keyring:pw}@host/db",
 		"postgres://alice@host:99999999999999999999/db?sslpassword=pa55word",
+		"postgres://alice@db.example.com/sales?password=ab#cd1234",
+		"postgres://alice@db.example.com/sales?sslmode=require#x&password=s3cretpw",
 		"https://host/data.csv?api_key=k3yk3yk3y&x=1",
+		"postgres://alice:s3cretpw/pa55word@host/db",
+		"rqlite://alice:s3cretpw?pa55word@host/db",
+		"mysql://alice:s3cretpw#pa55word@host/db",
+		"sqlserver://alice:s3cretpw",
 	} {
 		f.Add(loc)
 	}
@@ -817,6 +1132,14 @@ func FuzzParse(f *testing.F) {
 				return err.Error()
 			}
 			return ""
+		}
+		// Parse's error must show nothing after the scheme, because a
+		// malformed location can have its password anywhere.
+		if _, rest, ok := strings.Cut(loc, "://"); ok {
+			parts := strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune(":/?#@&=", r) })
+			for _, part := range distinctive(loc, parts) {
+				require.False(t, leaksPassword(parseErrText, loc, part), "Parse error shows part of the location")
+			}
 		}
 		for _, secret := range distinctiveSecrets(loc) {
 			require.False(t, leaksPassword(parseErrText, loc, secret), "Parse error leaks a secret")
@@ -874,10 +1197,7 @@ func leaksPassword(fn func(string) string, loc, pw string) bool {
 // its first '=', and a pair containing ';' is dropped. So in
 // "?x=a?token=b" the only key is "x".
 //
-// To keep FuzzParse free of false positives, a secret is returned only
-// if it is unlikely to appear in output for any other reason: it must
-// be at least six bytes, contain both a letter and a digit, contain no
-// percent-encoding, and occur exactly once in loc.
+// Only the secrets that distinctive accepts are returned.
 func distinctiveSecrets(loc string) []string {
 	if !hasURLScheme(loc) {
 		return nil
@@ -908,7 +1228,15 @@ func distinctiveSecrets(loc string) []string {
 		}
 	}
 
-	var secrets []string
+	return distinctive(loc, candidates)
+}
+
+// distinctive returns the candidates that are unlikely to appear in output
+// for any reason other than a leak from loc, to keep FuzzParse free of false
+// positives. Each must be at least six bytes, contain both a letter and a
+// digit, contain no percent-encoding, and occur exactly once in loc.
+func distinctive(loc string, candidates []string) []string {
+	var found []string
 	for _, c := range candidates {
 		if len(c) < 6 || strings.Count(loc, c) != 1 || strings.ContainsAny(c, "%+") {
 			continue
@@ -916,7 +1244,7 @@ func distinctiveSecrets(loc string) []string {
 		if !strings.ContainsFunc(c, unicode.IsLetter) || !strings.ContainsFunc(c, unicode.IsDigit) {
 			continue
 		}
-		secrets = append(secrets, c)
+		found = append(found, c)
 	}
-	return secrets
+	return found
 }

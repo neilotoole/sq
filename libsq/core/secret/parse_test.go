@@ -290,3 +290,25 @@ func FuzzExpand(f *testing.F) {
 		}
 	})
 }
+
+func TestPlaceholderErrorsOmitSourceText(t *testing.T) {
+	for _, tc := range []struct {
+		input, reason string
+	}{
+		{"${refcanary}", "missing ':' separator"},
+		{"${Refcanary:path}", "invalid scheme"},
+		{"${refcanary!:path}", "invalid scheme"},
+		{"${:refcanary}", "empty scheme"},
+		{"${refcanary:}", "empty path"},
+		{"${env:refcanary}tail}", "unbalanced '}'"},
+		{"${env:refcanary", "unclosed"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := ExtractRefs(tc.input)
+			require.ErrorContains(t, err, tc.reason)
+			require.ErrorContains(t, err, "offset")
+			require.NotContains(t, strings.ToLower(err.Error()), "refcanary")
+			require.NotContains(t, strings.ToLower(fmt.Sprintf("%+v", err)), "refcanary")
+		})
+	}
+}

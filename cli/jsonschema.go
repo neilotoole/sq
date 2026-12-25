@@ -17,8 +17,9 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/output/jsonw"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/internal/outputschema"
+	"github.com/neilotoole/sq/cli/schemagen"
 	"github.com/neilotoole/sq/jsonschema"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -27,7 +28,7 @@ import (
 )
 
 // Resolve names after Cobra has attached the command to its parents.
-func (s commandRegistry) contracts(cmd *cobra.Command) ([]outputschema.Contract, error) {
+func (s commandRegistry) contracts(cmd *cobra.Command) ([]schemagen.Contract, error) {
 	reg, ok := s[cmd]
 	if !ok || reg.contracts == nil {
 		return nil, errz.Errorf("no JSON Schema registered for %s", cmd.CommandPath())
@@ -63,9 +64,9 @@ func (s commandRegistry) contracts(cmd *cobra.Command) ([]outputschema.Contract,
 
 // OutputContracts returns command and global schemas in catalog path order.
 // Discovery builds the command tree without running commands or loading config.
-func OutputContracts() ([]outputschema.Contract, error) {
+func OutputContracts() ([]schemagen.Contract, error) {
 	_, schemas := newCommandTree(&run.Run{Out: io.Discard, ErrOut: io.Discard})
-	var all []outputschema.Contract
+	var all []schemagen.Contract
 	for cmd, meta := range schemas {
 		if meta.contracts == nil {
 			continue
@@ -76,30 +77,30 @@ func OutputContracts() ([]outputschema.Contract, error) {
 		}
 		all = append(all, entries...)
 	}
-	slices.SortFunc(all, func(a, b outputschema.Contract) int {
+	slices.SortFunc(all, func(a, b schemagen.Contract) int {
 		return strings.Compare(a.Path(), b.Path())
 	})
 	return all, nil
 }
 
-func (s commandRegistry) lookup(cmd *cobra.Command, args []string) (outputschema.Contract, error) {
+func (s commandRegistry) lookup(cmd *cobra.Command, args []string) (schemagen.Contract, error) {
 	var mode string
 	if selectMode := s[cmd].selectMode; selectMode != nil {
 		var err error
 		if mode, err = selectMode(cmd, args); err != nil {
-			return outputschema.Contract{}, err
+			return schemagen.Contract{}, err
 		}
 	}
 	entries, err := s.contracts(cmd)
 	if err != nil {
-		return outputschema.Contract{}, err
+		return schemagen.Contract{}, err
 	}
 	for _, entry := range entries {
 		if entry.Mode == mode {
 			return entry, nil
 		}
 	}
-	return outputschema.Contract{}, errz.Errorf("no JSON Schema for %s (mode %q)", cmd.CommandPath(), mode)
+	return schemagen.Contract{}, errz.Errorf("no JSON Schema for %s (mode %q)", cmd.CommandPath(), mode)
 }
 
 const schemaPositionHint = "place --jsonschema after the full command path of a supported command"
@@ -121,12 +122,15 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 
 	ru := &run.Run{Stdout: stdout, ErrOut: stderr}
 	root, schemas := newCommandTree(ru)
+	help := captureHelp(root)
 	var cmd *cobra.Command
 	defer func() {
 		if !handled {
 			return
 		}
-		// Cobra can return success even when writing text help failed.
+		if err == nil {
+			err = help.write(cmd, ru)
+		}
 		if outErr := outWriteErr(ru, root); outErr != nil && err == nil {
 			err = errz.Wrap(outErr, "write output")
 		}
@@ -264,7 +268,10 @@ func (s commandRegistry) write(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	out, pr := schemaOutput(cmd, cmd.OutOrStdout())
+	out, pr, err := schemaOutput(cmd, cmd.OutOrStdout())
+	if err != nil {
+		return err
+	}
 	if pr.Compact || !pr.IsMonochrome() {
 		err = writeDiscoveryJSON(out, pr, json.RawMessage(data))
 	} else {
@@ -284,9 +291,11 @@ func writeDiscoveryJSON(out io.Writer, pr *output.Printing, v any) error {
 	return errz.Err(err)
 }
 
-// schemaOutput honors explicit formatting flags without loading configuration
-// or starting the progress display.
-func schemaOutput(cmd *cobra.Command, out io.Writer) (io.Writer, *output.Printing) {
+// schemaOutput honors explicit formatting flags, and --theme, without
+// loading configuration or starting the progress display. It returns an
+// error if --theme names a theme that can't be loaded; the writer and
+// Printing are usable regardless, with the default theme.
+func schemaOutput(cmd *cobra.Command, out io.Writer) (io.Writer, *output.Printing, error) {
 	pr := output.NewPrinting()
 	pr.Compact = cmdFlagIsSetTrue(cmd, OptCompact.Flag().Name)
 	// Terminal detection and Windows color support require the original file.
@@ -294,11 +303,16 @@ func schemaOutput(cmd *cobra.Command, out io.Writer) (io.Writer, *output.Printin
 	if rec, ok := out.(*errRecorder); ok {
 		terminal = rec.w
 	}
-	if !cmdFlagIsSetTrue(cmd, OptMonochrome.Flag().Name) && termz.IsColorTerminal(terminal) {
-		return colorableWriter(terminal), pr
+	color := !cmdFlagIsSetTrue(cmd, OptMonochrome.Flag().Name) && termz.IsColorTerminal(terminal)
+	palette, err := discoveryTheme(cmd, terminal, color)
+	if !color {
+		pr.EnableColor(false)
+		return out, pr.Scoped(theme.ScopeJSON), err
 	}
-	pr.EnableColor(false)
-	return out, pr
+	if palette != nil {
+		pr.SetTheme(palette)
+	}
+	return colorableWriter(terminal), pr.Scoped(theme.ScopeJSON), err
 }
 
 // schemaConflicts enumerates unconditional conflicts for validation and help.
@@ -367,7 +381,9 @@ func printSchemaError(cmd *cobra.Command, out io.Writer, err error) {
 		tablew.NewErrorWriter(out, pr, stack, false).Error(err, humanizeError(err))
 		return
 	}
-	out, pr := schemaOutput(cmd, out)
+	// A --theme that can't be loaded is the error being printed, or will be
+	// reported by the command; print this one with the default theme.
+	out, pr, _ := schemaOutput(cmd, out)
 	pr.Verbose = cmdFlagIsSetTrue(cmd, OptVerbose.Flag().Name)
 	jsonw.NewErrorWriter(lg.Discard(), out, pr).Error(err, humanizeError(err))
 }

@@ -739,13 +739,18 @@ func populateTableExtras(ctx context.Context, db sqlz.DB, tblMeta *metadata.Tabl
 		return nil
 	}
 
-	outgoing, err := getPgForeignKeys(ctx, db, tblMeta.Name)
+	keys, err := getPgForeignKeys(ctx, db, tblMeta.Name)
 	if err != nil {
 		return err
 	}
-	incoming, err := getPgIncomingFKs(ctx, db, tblMeta.Name)
-	if err != nil {
-		return err
+	var outgoing, incoming []*metadata.ForeignKey
+	for _, fk := range keys {
+		if fk.Table == tblMeta.Name {
+			outgoing = append(outgoing, fk)
+		}
+		if fk.RefSchema == "" && fk.RefTable == tblMeta.Name {
+			incoming = append(incoming, fk)
+		}
 	}
 	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
@@ -941,7 +946,10 @@ func getPgConstraints(ctx context.Context, db sqlz.DB, tblName string) ([]*pgCon
     )  AS constraint_fkey_table_name
 FROM information_schema.key_column_usage AS kcu
     LEFT JOIN information_schema.table_constraints AS tc
-    ON tc.constraint_name = kcu.constraint_name
+    ON  tc.table_catalog = kcu.table_catalog
+    AND tc.table_schema = kcu.table_schema
+    AND tc.table_name = kcu.table_name
+    AND tc.constraint_name = kcu.constraint_name
 WHERE kcu.table_catalog = current_catalog AND kcu.table_schema = current_schema()
 `
 
@@ -1048,6 +1056,7 @@ JOIN information_schema.key_column_usage  AS kcu
   ON  kcu.constraint_catalog = tc.constraint_catalog
   AND kcu.constraint_schema  = tc.constraint_schema
   AND kcu.constraint_name    = tc.constraint_name
+  AND kcu.table_name         = tc.table_name
 WHERE tc.constraint_type = 'UNIQUE'
   AND tc.table_catalog = current_catalog
   AND tc.table_schema  = current_schema()
@@ -1422,59 +1431,46 @@ WHERE ns.nspname = current_schema()
 	return kept, nil
 }
 
-// getPgForeignKeys returns the outgoing foreign-key constraints in the
-// current catalog and schema. If tblName is empty, FKs for every table
-// in the current schema are returned; otherwise only FKs declared on
-// tblName are returned.
-//
-// Composite foreign keys are returned as a single ForeignKey whose
-// Columns / RefColumns slices are ordered by the FK's column position.
-//
-// Cross-table linking (Table.FK.Incoming) is not done here; callers
-// must invoke [metadata.LinkForeignKeys] on the owning
-// [metadata.Source] after assigning FKs to tables.
+// getPgForeignKeys returns keys declared in the current schema. With
+// tblName set, it returns just the keys declared on or pointing to that
+// table. A self-reference is a single constraint in either query.
 func getPgForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
 	log := lg.FromContext(ctx)
 
-	// referential_constraints joined twice to key_column_usage: once
-	// for the referencing (FK) side and once for the referenced (PK)
-	// side. ccu.ordinal_position is matched to kcu.position_in_unique_constraint
-	// so composite keys line up positionally.
-	// NULLIF clears RefCatalog / RefSchema when the reference is in the
-	// current catalog / schema. This way the per-table inspect path
-	// produces the same normalized shape that source-level inspect
-	// gets from [metadata.LinkForeignKeys], without needing a Go-side
-	// post-processing pass.
+	// Constraint names can repeat across tables. Join each end by relation
+	// OID and pair the column numbers at the same position in the two arrays.
+	// Keep the visibility checks of information_schema.referential_constraints
+	// and key_column_usage for the declaring table and both columns.
 	query := `SELECT
-  rc.constraint_name,
-  kcu.table_name                                       AS fk_table,
-  kcu.column_name                                      AS fk_column,
-  kcu.ordinal_position,
-  NULLIF(ccu.table_catalog, current_catalog)           AS ref_catalog,
-  NULLIF(ccu.table_schema, current_schema())           AS ref_schema,
-  ccu.table_name                                       AS ref_table,
-  ccu.column_name                                      AS ref_column,
-  rc.delete_rule,
-  rc.update_rule
-FROM information_schema.referential_constraints AS rc
-JOIN information_schema.key_column_usage         AS kcu
-  ON  kcu.constraint_catalog = rc.constraint_catalog
-  AND kcu.constraint_schema  = rc.constraint_schema
-  AND kcu.constraint_name    = rc.constraint_name
-JOIN information_schema.key_column_usage         AS ccu
-  ON  ccu.constraint_catalog = rc.unique_constraint_catalog
-  AND ccu.constraint_schema  = rc.unique_constraint_schema
-  AND ccu.constraint_name    = rc.unique_constraint_name
-  AND ccu.ordinal_position   = kcu.position_in_unique_constraint
-WHERE kcu.table_catalog = current_catalog
-  AND kcu.table_schema  = current_schema()
+  con.oid, con.conname, child.relname, src.attname,
+  NULLIF(parent_ns.nspname, current_schema()), parent.relname, dst.attname,
+  con.confdeltype::text, con.confupdtype::text
+FROM pg_catalog.pg_constraint con
+JOIN pg_catalog.pg_class child ON child.oid = con.conrelid
+JOIN pg_catalog.pg_namespace child_ns ON child_ns.oid = child.relnamespace
+JOIN pg_catalog.pg_class parent ON parent.oid = con.confrelid
+JOIN pg_catalog.pg_namespace parent_ns ON parent_ns.oid = parent.relnamespace
+CROSS JOIN LATERAL generate_subscripts(con.conkey, 1) AS pos(i)
+JOIN pg_catalog.pg_attribute src ON src.attrelid = child.oid AND src.attnum = con.conkey[pos.i]
+JOIN pg_catalog.pg_attribute dst ON dst.attrelid = parent.oid AND dst.attnum = con.confkey[pos.i]
+WHERE con.contype = 'f'
+  AND child_ns.nspname = current_schema()
+  AND NOT pg_is_other_temp_schema(parent_ns.oid)
+  AND NOT src.attisdropped AND NOT dst.attisdropped
+  AND (pg_has_role(child.relowner, 'USAGE')
+    OR has_table_privilege(child.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+    OR has_any_column_privilege(child.oid, 'INSERT, UPDATE, REFERENCES'))
+  AND (pg_has_role(child.relowner, 'USAGE')
+    OR has_column_privilege(child.oid, src.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'))
+  AND (pg_has_role(parent.relowner, 'USAGE')
+    OR has_column_privilege(parent.oid, dst.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'))
 `
 	var args []any
 	if tblName != "" {
-		query += ` AND kcu.table_name = $1`
+		query += ` AND (child.relname = $1 OR (parent.relnamespace = child.relnamespace AND parent.relname = $1))`
 		args = append(args, tblName)
 	}
-	query += ` ORDER BY kcu.table_name, rc.constraint_name, kcu.ordinal_position`
+	query += ` ORDER BY child.relname, con.conname, con.oid, pos.i`
 
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -1482,44 +1478,35 @@ WHERE kcu.table_catalog = current_catalog
 	}
 	defer sqlz.CloseRows(log, rows)
 
-	type fkKey struct {
-		table, name string
-	}
-	byKey := map[fkKey]*metadata.ForeignKey{}
-	var fks []*metadata.ForeignKey
+	var (
+		fks     []*metadata.ForeignKey
+		fk      *metadata.ForeignKey
+		lastOID int64
+	)
 	for rows.Next() {
 		progress.Incr(ctx, 1)
 		debugz.DebugSleep(ctx)
 
 		var (
-			constraintName, fkTable, fkColumn string
-			refTable, refCol                  string
-			refCatalog, refSchema             sql.NullString
-			deleteRule, updateRule            sql.NullString
-			ordinalPosition                   int64
+			oid                                      int64
+			name, table, column, refTable, refColumn string
+			refSchema                                sql.NullString
+			onDelete, onUpdate                       string
 		)
-		if err = rows.Scan(&constraintName, &fkTable, &fkColumn, &ordinalPosition,
-			&refCatalog, &refSchema, &refTable, &refCol, &deleteRule, &updateRule); err != nil {
+		if err = rows.Scan(&oid, &name, &table, &column, &refSchema, &refTable, &refColumn,
+			&onDelete, &onUpdate); err != nil {
 			return nil, errw(err)
 		}
-
-		k := fkKey{table: fkTable, name: constraintName}
-		fk, ok := byKey[k]
-		if !ok {
+		if fk == nil || oid != lastOID {
 			fk = &metadata.ForeignKey{
-				Name:       constraintName,
-				Table:      fkTable,
-				RefCatalog: refCatalog.String,
-				RefSchema:  refSchema.String,
-				RefTable:   refTable,
-				OnDelete:   deleteRule.String,
-				OnUpdate:   updateRule.String,
+				Name: name, Table: table, RefSchema: refSchema.String, RefTable: refTable,
+				OnDelete: pgFKAction(onDelete), OnUpdate: pgFKAction(onUpdate),
 			}
-			byKey[k] = fk
 			fks = append(fks, fk)
+			lastOID = oid
 		}
-		fk.Columns = append(fk.Columns, fkColumn)
-		fk.RefColumns = append(fk.RefColumns, refCol)
+		fk.Columns = append(fk.Columns, column)
+		fk.RefColumns = append(fk.RefColumns, refColumn)
 	}
 	if err = closeRows(rows); err != nil {
 		return nil, err
@@ -1527,90 +1514,22 @@ WHERE kcu.table_catalog = current_catalog
 	return fks, nil
 }
 
-// getPgIncomingFKs returns the foreign-key constraints declared on
-// other tables in the current schema whose referenced side is tblName.
-// The same query shape as getPgForeignKeys, but filtered on the
-// referenced (ccu) side rather than the referencing (kcu) side. Used
-// by the single-table inspect path to populate [Table.FK].Incoming
-// without walking every other table.
-func getPgIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
-	log := lg.FromContext(ctx)
-
-	const query = `SELECT
-  rc.constraint_name,
-  kcu.table_name              AS fk_table,
-  kcu.column_name             AS fk_column,
-  kcu.ordinal_position,
-  ccu.table_name              AS ref_table,
-  ccu.column_name             AS ref_column,
-  rc.delete_rule,
-  rc.update_rule
-FROM information_schema.referential_constraints AS rc
-JOIN information_schema.key_column_usage         AS kcu
-  ON  kcu.constraint_catalog = rc.constraint_catalog
-  AND kcu.constraint_schema  = rc.constraint_schema
-  AND kcu.constraint_name    = rc.constraint_name
-JOIN information_schema.key_column_usage         AS ccu
-  ON  ccu.constraint_catalog = rc.unique_constraint_catalog
-  AND ccu.constraint_schema  = rc.unique_constraint_schema
-  AND ccu.constraint_name    = rc.unique_constraint_name
-  AND ccu.ordinal_position   = kcu.position_in_unique_constraint
-WHERE ccu.table_catalog = current_catalog
-  AND ccu.table_schema  = current_schema()
-  AND ccu.table_name    = $1
-ORDER BY kcu.table_name, rc.constraint_name, kcu.ordinal_position`
-
-	rows, err := db.QueryContext(ctx, query, tblName)
-	if err != nil {
-		return nil, errw(err)
+// pgFKAction translates pg_constraint's confdeltype and confupdtype codes.
+func pgFKAction(code string) string {
+	switch code {
+	case "a":
+		return "NO ACTION"
+	case "r":
+		return "RESTRICT"
+	case "c":
+		return "CASCADE"
+	case "n":
+		return "SET NULL"
+	case "d":
+		return "SET DEFAULT"
+	default:
+		return ""
 	}
-	defer sqlz.CloseRows(log, rows)
-
-	type fkKey struct {
-		table, name string
-	}
-	byKey := map[fkKey]*metadata.ForeignKey{}
-	var fks []*metadata.ForeignKey
-	for rows.Next() {
-		progress.Incr(ctx, 1)
-		debugz.DebugSleep(ctx)
-
-		var (
-			constraintName, fkTable, fkColumn string
-			refTable, refCol                  string
-			deleteRule, updateRule            sql.NullString
-			ordinalPosition                   int64
-		)
-		if err = rows.Scan(&constraintName, &fkTable, &fkColumn, &ordinalPosition,
-			&refTable, &refCol, &deleteRule, &updateRule); err != nil {
-			return nil, errw(err)
-		}
-
-		k := fkKey{table: fkTable, name: constraintName}
-		fk, ok := byKey[k]
-		if !ok {
-			fk = &metadata.ForeignKey{
-				Name:     constraintName,
-				Table:    fkTable,
-				RefTable: refTable,
-				OnDelete: deleteRule.String,
-				OnUpdate: updateRule.String,
-			}
-			// RefCatalog/RefSchema are left empty: the referenced
-			// table is the current one we're inspecting, which by
-			// construction lives in current_catalog / current_schema,
-			// so omitting matches the in-source convention used by
-			// [metadata.LinkForeignKeys].
-			byKey[k] = fk
-			fks = append(fks, fk)
-		}
-		fk.Columns = append(fk.Columns, fkColumn)
-		fk.RefColumns = append(fk.RefColumns, refCol)
-	}
-	if err = closeRows(rows); err != nil {
-		return nil, err
-	}
-	return fks, nil
 }
 
 // closeRows invokes rows.Err and rows.Close, returning

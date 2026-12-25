@@ -1,5 +1,15 @@
 Show version info.
-The output notes if a new version of sq is available.
+In a terminal, the output notes if a new version of sq is available. To find
+out, sq looks up the latest release at most once a day. It makes no request
+when the output is piped, in CI, or with --json or --yaml. Some builds and
+installs never check: use --verbose to see whether yours does.
+
+Use --check to look up the latest release now. If the lookup fails, the command
+fails. In JSON and YAML output, "latest_version" is null unless --check is set.
+
+To turn off update checks, set SQ_NO_UPDATE_CHECK=1, or run:
+
+  $ sq config set update.check false
 
 Use --verbose, or --json or --yaml for more detail.
 
@@ -19,14 +29,16 @@ Examples:
   Version:               v0.57.0
   Commit:                #4e176716
   Timestamp:             2023-06-21T11:39:39Z
-  Latest version:        v0.58.0
+  Latest version:        v0.58.0 available
+  Upgrade:               brew upgrade sq
+  Update check:          on
   JSON Schema revision:  rev1
   JSON Schema catalog:   https://sq.io/jsonschema/rev1/schemacatalog.json
   Host:                  darwin arm64 | Darwin 22.5.0 | macOS 13.4
   [...]
 
-  # JSON output
-  $ sq version -j
+  # JSON output, including the latest version
+  $ sq version --check -j
   {
     "version": "v0.57.0",
     "commit": "4e176716",
@@ -53,28 +65,43 @@ Examples:
   $ sq version -j | jq -r .version
   v0.57.0
 
-Flags:
-  -t, --text[=true|false]         Output text
-  -h, --header[=true|false]       Print header row (default true)
-  -H, --no-header[=true|false]    Don't print header row
-  -j, --json[=true|false]         Output JSON
-  -c, --compact[=true|false]      Compact instead of pretty-printed output
-  -y, --yaml[=true|false]         Output YAML
-      --jsonschema[=true|false]   Print the JSON Schema to stdout without running the command
-      --help[=true|false]         help for version
+  # Look up the latest release now, even when piped
+  $ sq version --check -j | jq -r .latest_version
+  v0.58.0
 
-Global Flags:
-      --config string              Load config from here
-      --debug.pprof string         pprof profiling mode (default "off")
-      --error.format string        Error output format (default "text")
-  -E, --error.stack[=true|false]   Print error stack trace to stderr
-      --expand[=true|false]        Resolve ${scheme:path} placeholders to their underlying values
-      --log[=true|false]           Enable logging
-      --log.file string            Log file path (default "$HOME/Library/Logs/sq/sq.log")
-      --log.format string          Log output format (text or json) (default "text")
-      --log.level string           Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
-  -M, --monochrome[=true|false]    Don't print color output
-      --no-progress[=true|false]   Don't show progress bar
-      --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
-      --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
-  -v, --verbose[=true|false]       Print verbose output
+Command flags:
+      --check  Look up the latest sq release now
+
+Output flags:
+  -t, --text        Output text
+  -h, --header      Print header row (default true)
+  -H, --no-header   Don't print header row
+  -j, --json        Output JSON
+  -c, --compact     Compact instead of pretty-printed output
+  -y, --yaml        Output YAML
+      --jsonschema  Show the JSON Schema without running the command
+
+Global flags:
+      --help                 Show help
+      --config PATH          Load config from here
+      --debug.pprof MODE     pprof profiling mode (default "off")
+      --error.format FORMAT  Error output format (default "text")
+  -E, --error.stack          Print error stack trace to stderr
+      --expand               Resolve ${scheme:path} placeholders to their
+                             underlying values
+      --log                  Enable logging
+      --log.file FILE        Log file path
+                             (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format FORMAT    Log output format (text or json) (default "text")
+      --log.level LEVEL      Log level, one of: DEBUG, INFO, WARN, ERROR
+                             (default "DEBUG")
+  -M, --monochrome           Don't print color output
+      --no-progress          Don't show progress bar
+      --no-redact            Don't redact passwords in output (deprecated, use
+                             --reveal)
+      --reveal               Show secret values in output (don't redact
+                             passwords; print keyring values)
+      --theme NAME           Color theme (default "default")
+  -v, --verbose              Print verbose output
+
+Boolean flags accept =true or =false. For example, --verbose=false.

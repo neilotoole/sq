@@ -2,12 +2,14 @@
 package render
 
 import (
+	"context"
 	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
@@ -20,6 +22,10 @@ type Context struct {
 	// The args map contains predefined variables that are
 	// substituted into the query. It may be empty or nil.
 	Args map[string]string
+
+	// Operands, if non-nil, maps a literal, or an argument, that's an operand of
+	// an expression to the SQL that it's rendered as in place of its own.
+	Operands map[ast.Node]string
 
 	// Fragments is the set of fragments that are rendered into
 	// a SQL query. It may not be initialized until late in
@@ -524,6 +530,11 @@ type Renderer struct {
 	// QueryError can add context to a database error starting the rendered
 	// SLQ query. It must preserve the original error and keep SQL private.
 	QueryError func(rc *Context, handle, sql string, err error) error
+
+	// RowNumGroupKeyIsAlias is set on databases where GROUP BY can name a
+	// rownum() alias. If ORDER BY needs the same key, it reports whether
+	// the name binds to the alias or to a column of the FROM clause.
+	RowNumGroupKeyIsAlias func(ctx context.Context, db sqlz.Preparer, from, name string) (bool, error)
 
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.

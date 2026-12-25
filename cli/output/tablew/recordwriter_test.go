@@ -3,6 +3,7 @@ package tablew_test
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,7 +93,9 @@ func TestRecordWriter_TrailingANSI(t *testing.T) {
 	want := pr.String.Sprint("a") + "   " + pr.String.Sprint(red+"warning\n"+reset) + "\n" +
 		pr.String.Sprint("bb") + "  " + pr.String.Sprint("start\n"+reset+red+"\n    end") + "\n" +
 		pr.String.Sprint("c") + "   " + pr.String.Sprint("value\n") + "\n" +
-		pr.String.Sprint("d") + pr.String.Sprint("") + "\n"
+		// The all-space cell keeps its (now empty) styled span; the
+		// trailing spaces are trimmed.
+		pr.String.Sprint("d") + strings.ReplaceAll(pr.String.Sprint("  "), " ", "") + "\n"
 
 	require.Equal(t, want, renderRecords(t, pr, meta, recs))
 }

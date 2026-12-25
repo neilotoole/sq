@@ -1,15 +1,14 @@
 package jsonw
 
 import (
-	"bytes"
 	"testing"
 
-	"github.com/fatih/color"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/jsoncolor"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
 // TestNewJSONColorPalette_NilOrMono returns nil for nil/monochrome
@@ -24,10 +23,9 @@ func TestNewJSONColorPalette_NilOrMono(t *testing.T) {
 }
 
 // TestNewJSONColorPalette_HasPrefixes verifies the adapter extracts the
-// ANSI prefix bytes from each fatih/color field of Printing. We do not
-// compare against hardcoded escape sequences — we compare against what
-// fatih/color itself produces, so the test is robust to color changes
-// in output.NewPrinting().
+// ANSI prefix bytes from each style of Printing. We do not compare against
+// hardcoded escape sequences, but against the styles' own prefixes, so the
+// test is robust to changes in the default theme.
 func TestNewJSONColorPalette_HasPrefixes(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(true)
@@ -36,11 +34,10 @@ func TestNewJSONColorPalette_HasPrefixes(t *testing.T) {
 	pal := newJSONColorPalette(pr)
 	require.NotNil(t, pal)
 
-	// Each field's Color (a []byte) should equal the prefix bytes that
-	// fatih/color emits before " " when we round-trip a space through it.
+	// Each field's Color (a []byte) should equal the style's prefix bytes.
 	cases := []struct {
 		name string
-		fc   *color.Color
+		fc   *colorz.Style
 		got  jsoncolor.Color
 	}{
 		{"Null", pr.Null, pal.Null},
@@ -54,12 +51,8 @@ func TestNewJSONColorPalette_HasPrefixes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c2 := *tc.fc
-			c2.EnableColor()
-			rendered := []byte(c2.Sprint(" "))
-			idx := bytes.IndexByte(rendered, ' ')
-			require.Positive(t, idx, "fatih/color produced no prefix for %s", tc.name)
-			wantPrefix := rendered[:idx]
+			wantPrefix := tc.fc.RawSeqs().Prefix
+			require.NotEmpty(t, wantPrefix, "no prefix for %s", tc.name)
 			require.Equal(t, string(wantPrefix), string(tc.got))
 		})
 	}

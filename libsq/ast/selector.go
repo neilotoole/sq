@@ -158,12 +158,13 @@ func (n *TblSelectorNode) SyncTblNameAlias() {
 }
 
 // TblAliasOrName returns the table alias if set; if not, it
-// returns the table name.
+// returns the table name. An alias is returned without the table's
+// catalog and schema, because SQL doesn't allow an alias to be qualified:
+// given "sales"."actor" AS "a", the table is referred to as "a", and
+// "sales"."a" is an error.
 func (n *TblSelectorNode) TblAliasOrName() tablefq.T {
 	if n.alias != "" {
-		t := n.tbl
-		t.Table = n.alias
-		return t
+		return tablefq.New(n.alias)
 	}
 
 	return n.tbl

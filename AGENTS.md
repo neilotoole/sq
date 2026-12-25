@@ -17,8 +17,8 @@ Subdirectories add their own conventions on top of these rules:
 ## About `sq`
 
 `sq` is a command-line data wrangler providing jq-style access to structured
-data sources (nine SQL databases: SQLite, rqlite, DuckDB, Postgres, SQL
-Server, MySQL, ClickHouse, Oracle and Databricks; and document formats like
+data sources (ten SQL databases: SQLite, rqlite, DuckDB, Postgres, SQL
+Server, MySQL, ClickHouse, Oracle, Databricks and Cassandra; and document formats like
 CSV, JSON and Excel). User
 docs live at
 [sq.io](https://sq.io).
@@ -41,6 +41,8 @@ task:
   structure, type mapping, the driver ship checklist).
 - [`docs/GRAMMAR.md`](./docs/GRAMMAR.md): SLQ query language grammar guide
   (companion to [`grammar/SLQ.g4`](./grammar/SLQ.g4)).
+- [`docs/THEMES.md`](./docs/THEMES.md): color themes (the element reference, and adding a
+  built-in theme or a themeable element).
 - [`docs/DEVELOPER.md`](./docs/DEVELOPER.md) covers prerequisites, development tools,
   Makefile targets, Git hooks and the dev container.
 - [`docs/CI.md`](./docs/CI.md): how CI works (what runs on a PR, nightly, and
@@ -86,8 +88,8 @@ repo's git hooks (`.githooks`), including a `pre-commit` hook that runs
 of failing the `Format` CI job. Bypass the hook for one commit with
 `git commit --no-verify`.
 
-Driver integration tests for the seven client/server engines (Postgres, MySQL,
-MariaDB, SQL Server, ClickHouse, Oracle and rqlite) require the `sakiladb/*` Docker
+Driver integration tests for the eight client/server engines (Postgres, MySQL,
+MariaDB, SQL Server, ClickHouse, Oracle, rqlite and Cassandra) require the `sakiladb/*` Docker
 images to be reachable. Databricks is hosted, not a container: its tests need a
 workspace, named by the `SQ_TEST_SRC__SAKILA_DBX` envar, and skip without it (see
 [`docs/SAKILA.md`](./docs/SAKILA.md#databricks)). Use `make test-short` or
@@ -314,7 +316,14 @@ that affects it.
 | A command's flags, usage or help text (`cli/cmd_*.go`, `cli/flag/`)                                                                                                                  | `bun run gen:cmd-help` in `site/`                                                                           |
 | What `sq inspect` outputs (`libsq/source/metadata/`, `libsq/core/sqlz/typeparams.go`, a driver's metadata code such as `drivers/*/metadata.go`, or `cli/output/*/metadatawriter.go`) | `bun run gen:inspect-examples` in `site/`, then update any `/docs/inspect/*` snippet that no longer matches |
 
-Both are run again before each release; see [`docs/RELEASING.md`](./docs/RELEASING.md#release-procedure).
+For changes to `sq inspect`, also update the
+[output changelog](site/content/en/docs/inspect/changelog/index.md) with migration advice
+and examples, including changes to values that leave the schema unchanged. Follow the
+[release guide](docs/RELEASING.md#updating-the-inspect-output-changelog) to capture both
+versions and update the new release's comparison. Preserve published entries.
+
+Both generators run again before each release. See
+[`docs/RELEASING.md`](./docs/RELEASING.md#release-procedure).
 
 ### Commits and pull requests
 
@@ -441,6 +450,11 @@ npx skills add . --skill sq-dependabot -y
 
 The `-l` / `--list` flag prints discoverable skills and descriptions without
 installing. Use `-y` to skip prompts in CI or scripts.
+
+The maintainer skills set `internal: "true"` in their `metadata`, so `npx skills` leaves them
+out of its listings, its install picker and its "new skills available" tip. Users who install
+the `sq` skill aren't prompted to add them. Naming a skill with `--skill` still installs it. Add
+`--include-internal` to `-l` to list them. Set the same field on any new maintainer skill.
 
 Optional: set `DISABLE_TELEMETRY=1` to opt out of anonymous Skills CLI
 telemetry ([docs](https://skills.sh/docs/cli)).

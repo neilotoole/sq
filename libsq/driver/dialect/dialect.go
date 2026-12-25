@@ -10,6 +10,7 @@ import (
 	udrivers "github.com/xo/usql/drivers"
 	ustmt "github.com/xo/usql/stmt"
 
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -58,6 +59,16 @@ type Dialect struct {
 	// keywords that return rows).
 	ExecModeFor func(sql string) (ExecMode, error)
 
+	// RowKeywords are the upper-case keywords that mean that input which
+	// starts with a statement such as DELETE or CREATE may return rows. If
+	// empty, RETURNING is used. See [Dialect.NeverReturnsRows].
+	RowKeywords []string
+
+	// ClassifyFunc identifies proprietary calls before query planning.
+	// The name is lower-case without the leading underscore. The argument
+	// count distinguishes overloads such as SQLite's max(x) and max(x,y).
+	ClassifyFunc func(name string, argc int) ast.FuncClass
+
 	// Ops is a map of SLQ operator (e.g. "==" or "!=") to its SQL rendering.
 	// The default implementation is DefaultOps, which handles standard SQL
 	// operators. Drivers can override specific operators if a dialect has
@@ -81,8 +92,17 @@ type Dialect struct {
 	// is read as is, with a plain read. See [StableRead].
 	StableRead StableRead
 
+	// IngestDecimal is the exact range of the Decimal type created for
+	// document ingest. Leave it zero to require a float64 round trip.
+	IngestDecimal kind.DecimalRange `json:"-"`
+
 	// MaxBatchValues is the maximum number of values in a batch insert.
 	MaxBatchValues int
+
+	// CanWidenIngest is true when the driver can change column kinds
+	// without rounding or reformatting earlier values. Other drivers
+	// need the final kinds before creating the scratch table.
+	CanWidenIngest bool `json:"-"`
 
 	// SingleWriter indicates that a database of this dialect permits only one
 	// write transaction at a time, so writers must be serialized. It governs
@@ -132,9 +152,9 @@ type Dialect struct {
 	// The zero value, TxFull, is real database/sql transactions, as for
 	// Postgres, MySQL, SQL Server, Oracle, SQLite and DuckDB. TxNoOp means
 	// that the client fakes them, so writes aren't atomic (ClickHouse,
-	// rqlite). TxNone means that BeginTx fails (Databricks). For TxNoOp and
-	// TxNone, sq writes records without a transaction, so a failed write can
-	// leave rows already written.
+	// rqlite). TxNone means that BeginTx fails (Databricks, Cassandra). For
+	// TxNoOp and TxNone, sq writes records without a transaction, so a failed
+	// write can leave rows already written.
 	TxSupport TxSupport
 }
 
@@ -315,6 +335,12 @@ func DefaultExecModeFor(sqlStr string) (ExecMode, error) {
 	// Use usql's QueryExecType to determine if this is a query or statement.
 	// Returns (stmtType, isQuery) where isQuery=true means use Query().
 	_, isQuery := udrivers.QueryExecType(prefix, sqlStr)
+
+	// QueryExecType treats every statement that starts with WITH as a query,
+	// including "WITH ... INSERT". See withStmtIsExec.
+	if isQuery && withStmtIsExec(sqlStr) {
+		return ExecModeExec, nil
+	}
 
 	if isQuery {
 		return ExecModeQuery, nil

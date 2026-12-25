@@ -113,4 +113,18 @@ expect_failure 'missing sq-jsonschema.tar or checksums.txt' bash verify-schema-a
 printf '{"revisions":{}}\n' > "$fixtures/manifest.json"
 expect_failure 'invalid manifest archive entry' bash verify-schema-asset.sh "$version"
 
+# Local verification and the tag job must forward the same version and build tags.
+cat > "$fixtures/go" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ $PWD == */tools/jsonschemer && $1 == run && $2 == -tags && $3 == "$BUILD_TAGS" ]]
+shift 3
+printf '%s\n' "$*"
+STUB
+chmod +x "$fixtures/go"
+export BUILD_TAGS="sqlite_vtable sqlite_stat4"
+expect_failure 'set VERSION' bash release-verify.sh
+[[ $(bash release-verify.sh "$version") == ". release verify $version" ]]
+[[ $(bash release-verify.sh "$version" --markdown) == ". release verify $version --markdown" ]]
+
 printf 'Release script tests passed\n'

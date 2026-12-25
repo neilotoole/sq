@@ -7,6 +7,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/diff"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
@@ -17,25 +18,29 @@ import (
 
 // NewDiffWriter returns a diff.RecordHunkWriter for format "text".
 func NewDiffWriter(pr *output.Printing) diff.RecordHunkWriter {
+	pr = pr.Scoped(theme.ScopeTable)
+
+	// Get the sequences before color is disabled on the clone below. Style.Seqs
+	// returns none if color is off, so monochrome output has no sequences for a
+	// strip writer to remove. That writer handles each Write call on its own, so
+	// a sequence split across writes would leak its tail as text (issue #1780).
+	contextSeqs, insertSeqs, deleteSeqs := pr.Diff.Context.Seqs(), pr.Diff.Insertion.Seqs(), pr.Diff.Deletion.Seqs()
+	sectionSeqs := pr.Diff.Section.Seqs()
+
 	pr = pr.Clone()
 	pr.EnableColor(false)
 	pr.ShowHeader = false
 
-	dw := &diffWriter{
-		pr: pr,
+	return &diffWriter{
+		pr:            pr,
+		sectionSeqs:   sectionSeqs,
+		contextPrefix: slices.Clip(append(contextSeqs.Prefix, ' ')),
+		contextSuffix: slices.Clip(append(contextSeqs.Suffix, '\n')),
+		insertPrefix:  slices.Clip(append(insertSeqs.Prefix, '+')),
+		insertSuffix:  slices.Clip(append(insertSeqs.Suffix, '\n')),
+		deletePrefix:  slices.Clip(append(deleteSeqs.Prefix, '-')),
+		deleteSuffix:  slices.Clip(append(deleteSeqs.Suffix, '\n')),
 	}
-
-	seq := colorz.ExtractSeqs(pr.Diff.Context)
-	dw.contextPrefix = slices.Clip(append(seq.Prefix, ' '))
-	dw.contextSuffix = slices.Clip(append(seq.Suffix, '\n'))
-	seq = colorz.ExtractSeqs(pr.Diff.Insertion)
-	dw.insertPrefix = slices.Clip(append(seq.Prefix, '+'))
-	dw.insertSuffix = slices.Clip(append(seq.Suffix, '\n'))
-	seq = colorz.ExtractSeqs(pr.Diff.Deletion)
-	dw.deletePrefix = slices.Clip(append(seq.Prefix, '-'))
-	dw.deleteSuffix = slices.Clip(append(seq.Suffix, '\n'))
-
-	return dw
 }
 
 // diffWriter is an implementation of diff.RecordHunkWriter for the "text"
@@ -45,6 +50,7 @@ func NewDiffWriter(pr *output.Printing) diff.RecordHunkWriter {
 // needs to be rewritten.
 type diffWriter struct {
 	pr            *output.Printing
+	sectionSeqs   colorz.Seqs
 	contextPrefix []byte
 	contextSuffix []byte
 	insertPrefix  []byte
@@ -213,8 +219,7 @@ func (dw *diffWriter) writeDifferent(ctx context.Context, dest *diffdoc.Hunk,
 	offset := dest.Offset() + 1
 	headerText := "@@ -" + diffdoc.HunkRange(offset, leftCount) + " +" + diffdoc.HunkRange(offset, rightCount) + " @@"
 
-	seq := colorz.ExtractSeqs(dw.pr.Diff.Section)
-	hunkHeader = seq.Appendln(hunkHeader, []byte(headerText))
+	hunkHeader = dw.sectionSeqs.Appendln(hunkHeader, []byte(headerText))
 }
 
 // writeEqualish writes a hunk for records that are equal(ish). That is to say,
@@ -381,6 +386,5 @@ func (dw *diffWriter) writeEqualish(ctx context.Context, dest *diffdoc.Hunk,
 	offset := dest.Offset() + 1
 	headerText := "@@ -" + diffdoc.HunkRange(offset, leftCount) + " +" + diffdoc.HunkRange(offset, rightCount) + " @@"
 
-	seq := colorz.ExtractSeqs(dw.pr.Diff.Section)
-	hunkHeader = seq.Appendln(hunkHeader, []byte(headerText))
+	hunkHeader = dw.sectionSeqs.Appendln(hunkHeader, []byte(headerText))
 }

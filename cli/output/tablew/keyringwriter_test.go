@@ -106,8 +106,8 @@ func TestKeyringWriter_Migrate_Colorized(t *testing.T) {
 
 	require.Contains(t, out, pr.Success.Sprint("migrate"), "migrate status must be green")
 	require.Contains(t, out, pr.Error.Sprint("failed"), "failed status must be red")
-	require.Contains(t, out, pr.Faint.Sprint("skip"), "skip status must be muted")
-	require.Contains(t, out, pr.Faint.Sprint("@csv"), "skip row's handle must be muted too")
+	require.Contains(t, out, pr.Muted.Sprint("skip"), "skip status must be muted")
+	require.Contains(t, out, pr.Muted.Sprint("@csv"), "skip row's handle must be muted too")
 }
 
 // TestKeyringWriter_Prune_RowFormatting pins the text-mode output shape

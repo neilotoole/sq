@@ -9,6 +9,34 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 )
 
+func TestFuncNode_Class(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		expr string
+		want FuncClass
+	}{
+		{"count", FuncAggregate},
+		{"count_unique(.first_name)", FuncAggregate},
+		{"sum(.actor_id)", FuncAggregate},
+		{"avg(.actor_id)", FuncAggregate},
+		{"min(.actor_id)", FuncAggregate},
+		{"max(.actor_id)", FuncAggregate},
+		{"rownum()", FuncWindow},
+		{"schema()", FuncScalar},
+		{"catalog()", FuncScalar},
+		{`contains(.first_name, "A")`, FuncScalar},
+		{"_unknown(.actor_id)", FuncScalar},
+	} {
+		a, err := Parse(lg.Discard(), ".actor | "+tc.expr)
+		require.NoError(t, err, tc.expr)
+		fns := FindNodes[*FuncNode](a)
+		require.Len(t, fns, 1, tc.expr)
+		require.Equal(t, tc.want, fns[0].Class(), tc.expr)
+		require.Equal(t, tc.want == FuncAggregate, fns[0].IsAggregate(), tc.expr)
+	}
+}
+
 func TestFuncNode_IsDirectProjection(t *testing.T) {
 	t.Parallel()
 
