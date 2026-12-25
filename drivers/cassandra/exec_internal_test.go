@@ -43,3 +43,25 @@ func TestExecModeFor(t *testing.T) {
 	_, err := execModeFor(" -- nothing here")
 	require.Error(t, err)
 }
+
+func TestCountsTable(t *testing.T) {
+	testCases := []struct {
+		cql  string
+		want bool
+	}{
+		{cql: "SELECT count(*) FROM t", want: true},
+		{cql: `select Count(1) AS "n" from "t"`, want: true},
+		{cql: "SELECT count(*) FROM t WHERE a = 1 ALLOW FILTERING", want: true},
+		{cql: "SELECT count(*) FROM t WHERE id = 1"},
+		{cql: "SELECT * FROM t"},
+		{cql: "SELECT * FROM t WHERE a = 1 ALLOW FILTERING"},
+		{cql: `SELECT id AS "count" FROM t -- count`},
+		{cql: "INSERT INTO t (id, count) VALUES (1, 2)"},
+		{cql: ""},
+	}
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.cql), func(t *testing.T) {
+			require.Equal(t, tc.want, countsTable(tc.cql))
+		})
+	}
+}

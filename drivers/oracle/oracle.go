@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -251,6 +252,12 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
+	// go-ora doesn't parse the location until it connects, and its error for an
+	// invalid URL quotes all of it, including the password.
+	if _, err := url.Parse(src.Location); err != nil {
+		return nil, errz.Wrapf(httpz.URLErrorReason(err), "invalid source location for %s", src.Handle)
+	}
+
 	dsn, err := dsnFromLocation(src.Location)
 	if err != nil {
 		return nil, err
@@ -283,7 +290,7 @@ func dsnFromLocation(loc string) (string, error) {
 
 	u, err := url.Parse(loc)
 	if err != nil {
-		// go-ora parses the location the same way, and reports the error.
+		// doOpen has already rejected a location that isn't a valid URL.
 		return loc, nil //nolint:nilerr
 	}
 

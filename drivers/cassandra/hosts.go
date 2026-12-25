@@ -18,16 +18,17 @@ import (
 )
 
 // useOnlyHosts makes a session of cfg connect only to the hosts that cfg names,
-// as cqlsh does, within timeout.
+// as cqlsh does, within timeout. It looks them up with resolver.
 //
 // By default, gocql connects to every node of the cluster. That suits a server
 // that keeps its connections, but sq sends a few statements and exits. And the
 // other nodes may not be reachable, as through a tunnel, or may be in another
 // data center, where a LOCAL_ consistency wouldn't mean what the user expects.
-func useOnlyHosts(ctx context.Context, cfg *gocql.ClusterConfig, timeout time.Duration) error {
+func useOnlyHosts(ctx context.Context, resolver *net.Resolver, cfg *gocql.ClusterConfig, timeout time.Duration,
+) error {
 	resolveCtx, cancelFn := context.WithTimeout(ctx, timeout)
 	defer cancelFn()
-	names, err := resolveHosts(resolveCtx, cfg.Hosts)
+	names, err := resolveHosts(resolveCtx, resolver, cfg.Hosts)
 	if err != nil {
 		return err
 	}
@@ -75,7 +76,7 @@ func hostTimeouts(timeout time.Duration, n int) (dial, startup time.Duration) {
 // resolveHosts returns the "ip:port" of each address of hosts, each of the form
 // "host:port", with the name of its host. It leaves out a name that can't be
 // resolved, unless that's all of them.
-func resolveHosts(ctx context.Context, hosts []string) (map[string]string, error) {
+func resolveHosts(ctx context.Context, resolver *net.Resolver, hosts []string) (map[string]string, error) {
 	names := map[string]string{}
 	var firstErr error
 	for _, hostport := range hosts {
@@ -83,7 +84,7 @@ func resolveHosts(ctx context.Context, hosts []string) (map[string]string, error
 		if err != nil {
 			return nil, errz.Err(err)
 		}
-		ips, err := net.DefaultResolver.LookupHost(ctx, host)
+		ips, err := resolver.LookupHost(ctx, host)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
