@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -73,50 +72,6 @@ type startQueryGrip struct {
 
 func (startQueryGrip) Source() *source.Source {
 	return &source.Source{Handle: "@test"}
-}
-
-type backingGripStub struct {
-	driver.Grip
-	src  *source.Source
-	back driver.Grip
-}
-
-func (g *backingGripStub) Source() *source.Source   { return g.src }
-func (g *backingGripStub) BackingGrip() driver.Grip { return g.back }
-
-func TestQueryDBSource(t *testing.T) {
-	scratchSrc := &source.Source{Handle: "@scratch", Location: "sqlite3:///tmp/scr.db"}
-	csvSrc := &source.Source{Handle: "@big", Location: "/tmp/big.csv"}
-	nestedSrc := &source.Source{Handle: "@nested", Location: "/tmp/nested.csv"}
-
-	plain := &backingGripStub{src: scratchSrc}
-	csvGrip := &backingGripStub{src: csvSrc, back: plain}
-	nested := &backingGripStub{src: nestedSrc, back: csvGrip}
-
-	require.Same(t, scratchSrc, queryDBSource(plain))
-	require.Same(t, scratchSrc, queryDBSource(csvGrip))
-	require.Same(t, scratchSrc, queryDBSource(nested))
-
-	// A backing grip with nil inner stops safely.
-	require.Same(t, csvSrc, queryDBSource(&backingGripStub{src: csvSrc}))
-
-	// Cycles terminate cleanly instead of looping forever.
-	cycle := &backingGripStub{src: csvSrc}
-	cycle.back = cycle
-	require.Same(t, csvSrc, queryDBSource(cycle))
-
-	cycleA := &backingGripStub{src: csvSrc}
-	cycleB := &backingGripStub{src: nestedSrc, back: cycleA}
-	cycleA.back = cycleB
-	require.Same(t, csvSrc, queryDBSource(cycleA))
-
-	// setQuery preserves src.Handle in errors while storing dbSrc for PrepareInsertConn.
-	w := &DBWriter{}
-	err := w.setQuery(csvSrc, scratchSrc, nil)
-	require.EqualError(t, err, "query against @big returned no columns")
-	meta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{Name: "id"}, "")}
-	require.NoError(t, w.setQuery(csvSrc, scratchSrc, meta))
-	require.Same(t, scratchSrc, w.querySrc)
 }
 
 func TestStopQuery(t *testing.T) {

@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
@@ -1838,71 +1837,6 @@ func TestPrepareInsertConn(t *testing.T) {
 			require.Equal(t, tc.wantSpill, spill != 0)
 		})
 	}
-}
-
-// TestPrepareInsertConn_SharedCache verifies gh2228: with cache=shared,
-// opening another connection to the shared cache does not re-enable
-// cache_spill and stall a large insert from the same file.
-func TestPrepareInsertConn_SharedCache(t *testing.T) {
-	path := newTestDBFile(t)
-	th := testh.New(t)
-	ctx, cancel := context.WithTimeout(th.Context, 60*time.Second)
-	defer cancel()
-
-	loc := testSQLiteLocation(path, false)
-	readDB := openTestDB(t, th, loc, driver.ModeReadOnly)
-	_, err := readDB.ExecContext(ctx, "CREATE TABLE u(id INT)")
-	require.NoError(t, err)
-
-	dest := &source.Source{
-		Handle:   "@shared",
-		Type:     drivertype.SQLite,
-		Location: loc + "?cache=shared&_busy_timeout=2000",
-	}
-	querySrc := &source.Source{Handle: "@read", Type: drivertype.SQLite, Location: loc}
-	writeDB := openTestDB(t, th, dest.Location, driver.ModeReadWrite)
-	wconn, err := writeDB.Conn(ctx)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, wconn.Close()) }()
-
-	p, ok := th.DriverFor(dest).(driver.InsertConnPreparer)
-	require.True(t, ok)
-	require.NoError(t, p.PrepareInsertConn(ctx, wconn, dest, querySrc))
-
-	const q = `WITH RECURSIVE c(x) AS (
-		SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<300000
-	) SELECT x AS id FROM c, (SELECT count(*) FROM t)`
-	rows, err := readDB.QueryContext(ctx, q)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, rows.Close()) }()
-	require.True(t, rows.Next())
-
-	// Opening a second connection to the same shared cache used to turn
-	// cache_spill back on for wconn.
-	extraDB := openTestDB(t, th, dest.Location, driver.ModeReadWrite)
-	econn, err := extraDB.Conn(ctx)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, econn.Close()) }()
-
-	var spill int
-	require.NoError(t, wconn.QueryRowContext(ctx, "PRAGMA cache_spill").Scan(&spill))
-	require.Equal(t, 0, spill, "opening another cache=shared connection must keep cache_spill OFF")
-
-	tx, err := wconn.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	stmt, err := tx.PrepareContext(ctx, "INSERT INTO u(id) VALUES (?)")
-	require.NoError(t, err)
-	for {
-		var id int
-		require.NoError(t, rows.Scan(&id))
-		_, err = stmt.ExecContext(ctx, id)
-		require.NoError(t, err)
-		if !rows.Next() {
-			break
-		}
-	}
-	require.NoError(t, stmt.Close())
-	require.NoError(t, tx.Commit())
 }
 
 // TestSourceMetadata_Memory verifies that an in-memory database, which has no

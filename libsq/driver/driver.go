@@ -345,15 +345,22 @@ func ExecErrClassifierFor(drvr SQLDriver) ExecErrClassifier {
 type InsertConnPreparer interface {
 	// PrepareInsertConn is called before the insert's transaction begins on
 	// conn, a connection to destSrc. The query, against querySrc, is still
-	// being read, and may be using the same database as destSrc.
+	// being read, and may be using the same database as destSrc. If querySrc
+	// is a document source, PrepareInsertConn gets the source of the database
+	// that it was ingested into (see BackingGripper).
+	//
+	// Until the insert finishes, the caller must not open another connection
+	// to destSrc: for a SQLite source with cache=shared, that can undo the
+	// configuration.
 	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
 }
 
-// BackingGripper is an optional interface implemented by a Grip that executes
-// queries against another Grip, such as a document source backed by the
-// scratch database.
+// BackingGripper is an optional interface implemented by the Grip of a document
+// source, such as CSV. The document is ingested into a database, which has a
+// Grip of its own.
 type BackingGripper interface {
-	// BackingGrip returns the Grip whose database queries run against.
+	// BackingGrip returns the Grip of the database that the document was
+	// ingested into, which is the one that queries run against.
 	BackingGrip() Grip
 }
 

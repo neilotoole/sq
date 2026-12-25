@@ -420,20 +420,12 @@ func queryDB(ctx context.Context, grip driver.Grip, db sqlz.DB, recw RecordWrite
 	return grip.DB(ctx)
 }
 
-// queryDBSource returns the source of the database that grip executes queries
-// against, unwrapping document grips backed by the scratch database so
-// PrepareInsertConn can detect inserts into the queried file (gh2228).
+// queryDBSource returns the source of the database that grip's queries run
+// against. For a document source, that's the database that the document was
+// ingested into, and not grip.Source, which is the document.
 func queryDBSource(grip driver.Grip) *source.Source {
-	for range 8 {
-		bg, ok := grip.(driver.BackingGripper)
-		if !ok {
-			break
-		}
-		inner := bg.BackingGrip()
-		if inner == nil || inner == grip {
-			break
-		}
-		grip = inner
+	if bg, ok := grip.(driver.BackingGripper); ok {
+		return bg.BackingGrip().Source()
 	}
 	return grip.Source()
 }

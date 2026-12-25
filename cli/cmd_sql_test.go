@@ -1698,6 +1698,10 @@ func TestCmdInsert_SQLiteSameFile(t *testing.T) {
 		{"slq_new_table", []string{"@a.t", "--insert=@a.t2"}},
 		{"slq_other_handle", []string{"@a.t", "--insert=@b.t2"}},
 		{"slq_active_source", []string{".t", "--insert=@a.t2"}},
+		// With cache=shared, another connection to the destination, opened
+		// during the insert, would undo the fix (#2228).
+		{"sql_shared_cache", []string{"sql", "--src=@a", "--insert=@shared.t2", "SELECT * FROM t"}},
+		{"slq_shared_cache", []string{"@a.t", "--insert=@shared.t2"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			th := testh.New(t)
@@ -1709,10 +1713,13 @@ func TestCmdInsert_SQLiteSameFile(t *testing.T) {
 			}
 			b := a
 			b.Handle = "@b"
+			shared := a
+			shared.Handle = "@shared"
+			shared.Location += "&cache=shared"
 
 			ctx, cancel := context.WithTimeout(th.Context, 60*time.Second)
 			defer cancel()
-			tr := testrun.New(ctx, t, nil).Add(a, b).Hush()
+			tr := testrun.New(ctx, t, nil).Add(a, b, shared).Hush()
 			require.NoError(t, tr.Exec("src", "@a"))
 			require.NoError(t, tr.Reset().Exec("sql", "--src=@a", `CREATE TABLE t AS
 WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM n WHERE id < 5000)
@@ -1731,6 +1738,64 @@ SELECT id, printf('%0100d', id) AS s FROM n`))
 				"SELECT count(*), count(DISTINCT id) FROM "+tbl))
 			require.Equal(t, fmt.Sprintf("%d,%d\n", want, wantRows), tr.Out.String())
 		})
+	}
+}
+
+// TestCmdInsert_SQLiteScratchSource is like TestCmdInsert_SQLiteSameFile, but
+// the query is of a document source, and the destination is the scratch source
+// that the document is ingested into. So the query reads the destination's file,
+// although its own source is the document (#2228).
+func TestCmdInsert_SQLiteScratchSource(t *testing.T) {
+	const wantRows = 5000
+	th := testh.New(t)
+	dir := tu.TempDir(t)
+
+	// Generate the documents.
+	gen := testrun.New(th.Context, t, nil).Hush().Add(source.Source{
+		Handle:   "@gen",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(dir, "gen.db")),
+	})
+	const genQuery = `WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM n WHERE id < 5000)
+SELECT id, printf('row%0100d', id) AS s FROM n`
+	for _, format := range []string{"csv", "json", "xlsx"} {
+		require.NoError(t, gen.Reset().Exec("sql", "--src=@gen", "--"+format,
+			"--output="+filepath.Join(dir, "doc."+format), genQuery))
+	}
+
+	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.JSON, drivertype.XLSX} {
+		for name, args := range map[string][]string{
+			"sql": {"sql", "--src=@doc", "--insert=@scratch.t2", "SELECT * FROM " + source.MonotableName},
+			"slq": {"@doc." + source.MonotableName, "--insert=@scratch.t2"},
+		} {
+			t.Run(typ.String()+"/"+name, func(t *testing.T) {
+				th := testh.New(t)
+				ctx, cancel := context.WithTimeout(th.Context, 20*time.Second)
+				defer cancel()
+
+				doc := source.Source{
+					Handle:   "@doc",
+					Type:     typ,
+					Location: filepath.Join(dir, "doc."+typ.String()),
+				}
+				scratch := source.Source{
+					Handle: "@scratch",
+					Type:   drivertype.SQLite,
+					Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.db")) +
+						"?_cache_size=10&_busy_timeout=10000",
+				}
+				tr := testrun.New(ctx, t, nil).Add(doc, scratch).Hush()
+				require.NoError(t, tr.Exec("scratch", "@scratch"))
+
+				start := time.Now()
+				require.NoError(t, tr.Reset().Exec(args...))
+				require.Less(t, time.Since(start), 10*time.Second, "insert waited for the busy timeout")
+
+				require.NoError(t, tr.Reset().Exec("sql", "--src=@scratch", "--csv", "--no-header",
+					"SELECT count(*), count(DISTINCT id) FROM t2"))
+				require.Equal(t, fmt.Sprintf("%d,%d\n", wantRows, wantRows), tr.Out.String())
+			})
+		}
 	}
 }
 

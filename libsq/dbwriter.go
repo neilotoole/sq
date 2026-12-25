@@ -47,8 +47,9 @@ type DBWriter struct {
 	ingest   *ingestState
 	errCh    chan error
 
-	// querySrc is the source of the query whose records are written, or nil
-	// if not known. QuerySQL sets it, via setQuery, before it calls Open.
+	// querySrc is the source of the database that the query whose records are
+	// written runs against, or nil if not known. QuerySQL sets it, via
+	// setQuery, before it calls Open.
 	querySrc *source.Source
 
 	// conn is the destination connection that the writer writes through
@@ -222,10 +223,10 @@ func checkConnLimit(ctx context.Context, queryGrip driver.Grip, recw RecordWrite
 		src.Handle, driver.OptConnMaxOpen.Key())
 }
 
-// setQuery sets the source of the database that the query runs against, used by
-// PrepareInsertConn. Error messages still report src.Handle so a document
-// source backed by the scratch database isn't misnamed. It returns an error if
-// the query returned no columns, as input such as "SELECT 1; DELETE FROM t" can:
+// setQuery sets the source of the query whose records are written. For a query
+// of a document source, src is the document, and dbSrc is the database that it
+// was ingested into. Otherwise, they're the same. It returns an error if the
+// query returned no columns, as input such as "SELECT 1; DELETE FROM t" can:
 // there's no table to create, and nothing to insert.
 func (w *DBWriter) setQuery(src, dbSrc *source.Source, recMeta record.Meta) error {
 	if len(recMeta) == 0 {
@@ -290,6 +291,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		return w.openNoTx(ctx, conn, recMeta)
 	}
 
+	// From here on, use only conn, and not db: see InsertConnPreparer.
 	if p, ok := w.destGrip.SQLDriver().(driver.InsertConnPreparer); ok && w.querySrc != nil {
 		if err = p.PrepareInsertConn(ctx, conn, w.destGrip.Source(), w.querySrc); err != nil {
 			lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
