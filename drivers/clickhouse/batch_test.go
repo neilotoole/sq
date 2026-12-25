@@ -41,6 +41,7 @@ func TestBatchInsert_MultiBatch(t *testing.T) {
 		th.Context,
 		"Insert payment records",
 		conn,
+		conn,
 		src,
 		tblName,
 		recMeta.Names(),
@@ -103,6 +104,7 @@ func TestBatchInsert_ContextCancel(t *testing.T) {
 		ctx,
 		"Insert actor records",
 		conn,
+		conn,
 		src,
 		tblName,
 		recMeta.Names(),
@@ -153,6 +155,7 @@ func TestBatchInsert_Empty(t *testing.T) {
 	bi, err := drvr.NewBatchInsert(
 		th.Context,
 		"Insert zero records",
+		conn,
 		conn,
 		src,
 		tblName,

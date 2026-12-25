@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/output/yamlw"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -12,6 +13,7 @@ import (
 // NewYAMLWriter returns an output.SQLWriter that emits an SQLPayload as
 // YAML. Output is colorized via yamlw to match sq's other YAML output.
 func NewYAMLWriter(out io.Writer, pr *output.Printing) *YAMLWriter {
+	pr = pr.Scoped(theme.ScopeYAML)
 	return &YAMLWriter{out: out, pr: pr}
 }
 

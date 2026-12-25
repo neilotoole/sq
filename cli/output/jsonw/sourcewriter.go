@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -18,6 +19,7 @@ type sourceWriter struct {
 // NewSourceWriter returns a source writer that outputs source
 // details in text table format.
 func NewSourceWriter(out io.Writer, pr *output.Printing) output.SourceWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &sourceWriter{out: out, pr: pr}
 }
 

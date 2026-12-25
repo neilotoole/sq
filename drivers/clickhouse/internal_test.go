@@ -980,3 +980,19 @@ func TestStoredOrder(t *testing.T) {
 	require.NotNil(t, sr.StoredOrder)
 	require.Equal(t, want, sr.StoredOrder("MergeTree"))
 }
+
+func TestValidateSource_MalformedPlaceholder(t *testing.T) {
+	var buf bytes.Buffer
+	d := &driveri{log: slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	src := &source.Source{
+		Handle:   "@ch",
+		Type:     Type,
+		Location: "clickhouse://alice:${ChCanary:path}@localhost/sakila",
+	}
+	_, err := d.ValidateSource(src)
+	require.ErrorContains(t, err, "invalid scheme")
+	require.ErrorContains(t, err, "offset 19")
+	require.NotContains(t, err.Error(), "ChCanary")
+	require.NotContains(t, fmt.Sprintf("%+v", err), "ChCanary")
+	require.NotContains(t, buf.String(), "ChCanary")
+}

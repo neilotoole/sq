@@ -272,7 +272,7 @@ func TestDriver_Truncate_NoIdentity_MSSQL(t *testing.T) {
 
 // TestDriver_QuotedView_RowCount_MSSQL exercises the view row-count fallback in
 // getTableMetadata (issue #1027 P1): sp_spaceused returns a NULL row count for a
-// VIEW, so the code falls back to SELECT COUNT(*) FROM <view>. That site
+// VIEW, so the code falls back to SELECT COUNT_BIG(*) FROM <view>. That site
 // previously interpolated the name with %q (Go backslash-quoting, not SQL
 // identifier doubling), so a view whose name contains a double-quote built
 // malformed SQL. Here the view name contains a double-quote, so metadata must
@@ -301,14 +301,14 @@ func TestDriver_QuotedView_RowCount_MSSQL(t *testing.T) {
 	md, err := grip.TableMetadata(th.Context, viewName)
 	require.NoError(t, err, "view metadata must load for a quoted view name")
 	require.Equal(t, viewName, md.Name)
-	require.Equal(t, int64(2), md.RowCount, "row count must load via the COUNT(*) fallback")
+	require.Equal(t, int64(2), md.RowCount, "row count must load via the COUNT_BIG(*) fallback")
 }
 
 // TestSourceMetadata_BrokenView_MSSQL pins that a metadata scan tolerates a
 // view whose underlying object has vanished. A base table dropped mid-scan by
 // concurrent DDL leaves its dependent views broken: sp_spaceused still
 // succeeds (a view has no storage, so it reports a NULL row count), and then
-// the SELECT COUNT(*) row-count fallback raises error 4413 ("binding
+// the SELECT COUNT_BIG(*) row-count fallback raises error 4413 ("binding
 // errors"); a view that itself vanishes raises 208 from the same site.
 // Previously only error 15009 was tolerated, so either failed the whole scan;
 // this was the cause of TestDBSemver flakes under parallel test load (issue
@@ -337,7 +337,7 @@ func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
 	})
 
 	// Drop the base table out from under the view: the view remains
-	// enumerable, but its COUNT(*) now raises error 4413 (binding errors).
+	// enumerable, but its COUNT_BIG(*) now raises error 4413 (binding errors).
 	require.NoError(t, drvr.DropTable(th.Context, db, tablefq.From(baseTbl), false))
 
 	// Source-wide path: the scan succeeds, and the broken view stays visible

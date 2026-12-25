@@ -11,7 +11,9 @@ Go 1.24+ `tool` directive in isolated `go.mod` files.
 
 [Vacuum](vacuum/go.mod) checks the schemas with the
 [JSON Schema ruleset](vacuum/jsonschema.yaml). The second linter, Sourcemeta, is
-pinned in the root `package.json`. See [schema checks](../docs/JSONSCHEMA.md#checking-schemas).
+pinned in the root `package.json`. [`vacuum.sh`](vacuum/vacuum.sh) downloads the prebuilt
+release for the version in `go.mod`, because building Vacuum from source is slow. See
+[schema checks](../docs/JSONSCHEMA.md#checking-schemas).
 
 ## Why separate modules?
 

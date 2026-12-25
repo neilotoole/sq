@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -36,21 +38,62 @@ var OptEmptyAsNull = options.NewBool(
 the zero value for that type is used, e.g. empty string or 0.`,
 	options.TagSource,
 	options.TagIngestMutate,
-	"csv",
+	string(drivertype.CSV),
+	string(drivertype.TSV),
 )
 
-// OptDelim specifies the CSV delimiter to use.
-var OptDelim = options.NewString(
-	"driver.csv.delim",
+// OptDelim specifies the CSV delimiter to use. It applies to TSV sources too;
+// see OptDelimTSV.
+var OptDelim = newOptDelim(delimCommaKey)
+
+// OptDelimTSV is OptDelim as it applies to a TSV source: it has the same key,
+// but its default is "tab". It isn't registered; code that lists the options
+// of a TSV source uses it in place of OptDelim, so that the default it shows
+// is the delimiter the TSV driver actually uses.
+var OptDelimTSV = newOptDelim(delimTabKey)
+
+func newOptDelim(defaultDelim string) options.String {
+	return options.NewString(
+		"driver.csv.delim",
+		nil,
+		defaultDelim,
+		nil,
+		"Delimiter for ingest CSV data",
+		`Delimiter to use for CSV and TSV files. Default is "comma" for CSV and
+"tab" for TSV. The value is one of comma, space, pipe, tab, colon, semi or
+period, or a single ASCII character such as "|", other than a double quote,
+CR or LF.`,
+		options.TagSource,
+		options.TagIngestMutate,
+		string(drivertype.CSV),
+		string(drivertype.TSV),
+	)
+}
+
+// OptTextColumns names the CSV columns whose values are ingested as text,
+// without detecting their kind.
+var OptTextColumns = options.NewString(
+	"driver.csv.text-columns",
 	nil,
-	delimCommaKey,
+	"",
 	nil,
-	"Delimiter for ingest CSV data",
-	`Delimiter to use for CSV files. Default is "comma".
-Possible values are: comma, space, pipe, tab, colon, semi, period.`,
+	"Ingest these CSV columns as text",
+	`Comma-separated names of CSV columns whose values are ingested as text,
+instead of detecting each column's kind. Use it for identifiers such as 001 or
+9876543210987654, which look like numbers but whose leading zeros or digits
+matter. The kinds of the other columns are still detected. An empty field in
+a named column is ingested per driver.csv.empty-as-null.
+
+A name is matched against the column names after ingest.column.rename is
+applied: the columns of data without a header row are named A, B, C, etc.
+Spaces around a name are ignored. A name that isn't a column is an error.
+
+  $ sq --driver.csv.text-columns=ExternalID '.data' < inventory.csv
+  $ sq config set --src @inventory driver.csv.text-columns ExternalID,Zip`,
 	options.TagSource,
 	options.TagIngestMutate,
-	"csv",
+	string(drivertype.CSV),
+	string(drivertype.TSV),
 )
 
 // ingestCSV loads the src CSV data into destGrip.
@@ -58,7 +101,19 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 	log := lg.FromContext(ctx)
 	startUTC := time.Now().UTC()
 
-	rc, err := d.files.NewReader(ctx, src, true)
+	dialect := destGrip.SQLDriver().Dialect()
+	open := func(ctx context.Context) (io.ReadCloser, error) {
+		return d.files.NewReader(ctx, src, true)
+	}
+	if !dialect.CanWidenIngest {
+		twoPass, cleanup, err := d.files.TwoPassReader(ctx, src)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		open = twoPass
+	}
+	rc, err := open(ctx)
 	if err != nil {
 		return err
 	}
@@ -129,8 +184,43 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 			kinds[i] = kind.Text
 		}
 		mungers = make([]kind.MungeFunc, len(header))
-	} else if kinds, mungers, detectors, err = detectColKinds(recs); err != nil {
+	} else {
+		var rest *csv.Reader
+		if !dialect.CanWidenIngest {
+			rest = cr
+		}
+		kinds, mungers, detectors, err = detectColKinds(ctx, recs, rest, dialect.IngestDecimal)
+		if err != nil {
+			return err
+		}
+	}
+
+	if !dialect.CanWidenIngest {
+		replay, openErr := open(ctx)
+		if openErr != nil {
+			return openErr
+		}
+		defer replay.Close()
+		cr = newCSVReader(replay, delim)
+		if headerPresent {
+			if _, err = cr.Read(); err != nil {
+				return errz.Err(err)
+			}
+		}
+		recs = nil
+	}
+
+	textCols, err := textColumns(header, OptTextColumns.Get(src.Options))
+	if err != nil {
 		return err
+	}
+	for _, i := range textCols {
+		// The column's values are inserted as they are, and it never widens.
+		kinds[i] = kind.Text
+		mungers[i] = nil
+		if detectors != nil {
+			detectors[i] = nil
+		}
 	}
 
 	// And now we need to create the dest table in scratchDB
@@ -164,6 +254,27 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		lga.Target, source.Target(destGrip.Source(), tblDef.Name),
 	)
 	return nil
+}
+
+// textColumns returns the index in header of each column named by names, a
+// comma-separated list, per OptTextColumns. It returns an error if a name
+// isn't in header.
+func textColumns(header []string, names string) ([]int, error) {
+	var cols []int
+	for name := range strings.SplitSeq(names, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+
+		i := slices.Index(header, name)
+		if i < 0 {
+			return nil, errz.Errorf("csv: {%s}: no column {%s}: columns are: %s",
+				OptTextColumns.Key(), name, strings.Join(header, ", "))
+		}
+		cols = append(cols, i)
+	}
+	return cols, nil
 }
 
 const (
@@ -208,53 +319,27 @@ var namedDelimiters = map[string]rune{
 	delimPeriodKey: delimPeriod,
 }
 
-// getDelimiter returns the delimiter for src. An explicit
-// delimiter value may be set in src.Options; otherwise
-// the default for the source is returned.
+// getDelimiter returns the delimiter for src: the value of driver.csv.delim in
+// src.Options, or the default for the source's driver type ("tab" for TSV,
+// "comma" otherwise) if the option is absent or null.
 func getDelimiter(src *source.Source) (rune, error) {
-	delim, ok, err := getDelimFromOptions(src.Options)
-	if err != nil {
-		return 0, err
-	}
-
-	if ok {
-		return delim, nil
-	}
-
+	opt := OptDelim
 	if src.Type == drivertype.TSV {
-		return '\t', nil
+		opt = OptDelimTSV
 	}
 
-	// default is comma
-	return ',', nil
-}
-
-// getDelimFromOptions returns ok as true and the delimiter rune if a
-// valid value is provided in src.Options, returns ok as false if
-// no valid value provided, and an error if the provided value is invalid.
-func getDelimFromOptions(opts options.Options) (r rune, ok bool, err error) {
-	if len(opts) == 0 {
-		return 0, false, nil
-	}
-
-	if !OptDelim.IsSet(opts) {
-		return 0, false, nil
-	}
-
-	val := OptDelim.Get(opts)
+	val := opt.Get(src.Options)
 	if len(val) == 1 {
-		r, _ = utf8.DecodeRuneInString(val)
-		return r, true, nil
+		r, _ := utf8.DecodeRuneInString(val)
+		return r, nil
 	}
 
-	r, ok = namedDelimiters[val]
-
+	r, ok := namedDelimiters[val]
 	if !ok {
-		err = errz.Errorf("unknown delimiter constant {%s}", val)
-		return 0, false, err
+		return 0, errz.Errorf("unknown delimiter constant {%s}", val)
 	}
 
-	return r, true, nil
+	return r, nil
 }
 
 func newCSVReader(r io.Reader, delim rune) *csv.Reader {

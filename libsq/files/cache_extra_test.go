@@ -52,7 +52,7 @@ func TestDefaultCacheDirAndTempDir(t *testing.T) {
 	require.NotEmpty(t, files.DefaultCacheDir())
 	tmp := files.DefaultTempDir()
 	require.NotEmpty(t, tmp)
-	require.True(t, strings.HasSuffix(tmp, "sq"), "got %s", tmp)
+	require.True(t, strings.HasPrefix(filepath.Base(tmp), "sq"), "got %s", tmp)
 }
 
 func TestFiles_CacheDirFor(t *testing.T) {
@@ -162,7 +162,7 @@ func TestFiles_CacheClearAll_TempDirUnusable(t *testing.T) {
 	// Populate the cache dir so that the clear has something to delete.
 	require.NoError(t, os.WriteFile(filepath.Join(cacheDir, "stale"), []byte("x"), 0o600))
 
-	// Point TMPDIR at a regular file so DefaultTempDir() (os.TempDir()/sq)
+	// Point TMPDIR at a regular file so DefaultTempDir() (in os.TempDir())
 	// cannot be created. A no-op config lock keeps the cache sweep on Close
 	// from depending on TMPDIR too.
 	bogusTmp := filepath.Join(work, "tmpfile")

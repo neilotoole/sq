@@ -6,6 +6,7 @@ import (
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/hostinfo"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 )
 
 var _ output.VersionWriter = (*versionWriter)(nil)
@@ -19,6 +20,7 @@ type versionWriter struct {
 // NewVersionWriter returns a new output.VersionWriter instance
 // that outputs version info in JSON.
 func NewVersionWriter(out io.Writer, pr *output.Printing) output.VersionWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &versionWriter{out: out, pr: pr}
 }
 
@@ -30,8 +32,8 @@ type VersionInfo struct {
 	Commit string `json:"commit,omitempty"`
 	// Timestamp is the formatted build time, when known.
 	Timestamp string `json:"timestamp,omitempty"`
-	// LatestVersion is the latest known release or an empty string.
-	LatestVersion string `json:"latest_version"`
+	// LatestVersion is the latest release if --check is set. Otherwise, it's null.
+	LatestVersion *string `json:"latest_version"`
 	// JSONSchema identifies this build's output schemas.
 	JSONSchema buildinfo.JSONSchema `json:"jsonschema"`
 	// Host describes the operating system and architecture.
@@ -39,13 +41,16 @@ type VersionInfo struct {
 }
 
 // Version implements output.VersionWriter.
-func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi hostinfo.Info) error {
+func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi hostinfo.Info) error {
 	cbi := VersionInfo{
-		Version:       bi.Version,
-		Commit:        bi.Commit,
-		LatestVersion: latestVersion,
-		JSONSchema:    bi.JSONSchema,
-		Host:          hi,
+		Version:    bi.Version,
+		Commit:     bi.Commit,
+		JSONSchema: bi.JSONSchema,
+		Host:       hi,
+	}
+
+	if ui.Latest != "" {
+		cbi.LatestVersion = &ui.Latest
 	}
 
 	if !bi.Timestamp.IsZero() {

@@ -39,7 +39,7 @@ Sakila reaches `sq`'s tests two ways:
   - CSV / TSV: [`drivers/csv/testdata/sakila-csv/`](../drivers/csv/testdata)
     (and `sakila-tsv/`, plus `*-noheader/` variants)
 - **External engines**: Postgres, MySQL, MariaDB, SQL Server, ClickHouse,
-  Oracle, and rqlite, each requiring a running `sakiladb/*` container. Tests that touch
+  Oracle, rqlite, and Cassandra, each requiring a running `sakiladb/*` container. Tests that touch
   these skip automatically under `-short`: the test harness (`th.Source`) skips them.
 
 ## Test handles (`testh/sakila`)
@@ -50,12 +50,13 @@ test code. It defines:
 
 - **Handle constants** are the `@sakila_*` source handles: `@sakila_sl3`, `@sakila_duck`,
   `@sakila_pg`, `@sakila_my`, `@sakila_maria`, `@sakila_ms`, `@sakila_ch`, `@sakila_or`,
-  `@sakila_rq`, `@sakila_dbx`, plus the document handles `@sakila_xlsx`, `@sakila_csv_actor`,
-  `@sakila_tsv_actor`, and their variants. The engine **version** is a property of the image the
-  source points at, not of the handle ([#958](https://github.com/neilotoole/sq/issues/958)). MySQL
-  and MariaDB are separate engines with separate handles, though both are served by the `mysql`
-  driver: a test that should run on both runs a subtest for each of `sakila.My` and `sakila.Maria`,
-  and `testh.Helper.Open` fails the test if either handle points at the other engine.
+  `@sakila_rq`, `@sakila_dbx`, `@sakila_cass`, plus the document handles `@sakila_xlsx`,
+  `@sakila_csv_actor`, `@sakila_tsv_actor`, and their variants. The engine **version** is a property
+  of the image the source points at, not of the handle
+  ([#958](https://github.com/neilotoole/sq/issues/958)). MySQL and MariaDB are separate engines with
+  separate handles, though both are served by the `mysql` driver: a test that should run on both
+  runs a subtest for each of `sakila.My` and `sakila.Maria`, and `testh.Helper.Open` fails the test
+  if either handle points at the other engine.
 - **Handle sets** are helpers that select the right group for a test:
   `SQLEmbedded()` (SQLite, DuckDB), `SQLAllExternal()`, `SQLAll()` (one
   handle per SQL engine, the standard test matrix), `AllHandles()`, and
@@ -74,9 +75,9 @@ handle to a location:
 
 - **Embedded** handles resolve to a fixture path under the repo (e.g.
   `sqlite3://.../drivers/sqlite3/testdata/sakila.db`).
-- **External** handles resolve to an envar that carries the DSN:
-  `SQ_TEST_SRC__SAKILA_PG`, `_MY`, `_MARIA`, `_MS`, `_CH`, `_OR`, `_RQ`, `_DBX`. When the envar
-  is unset, that source is simply unavailable and its tests skip.
+- **External** handles resolve to an envar that carries the DSN: `SQ_TEST_SRC__SAKILA_PG`, `_MY`,
+  `_MARIA`, `_MS`, `_CH`, `_OR`, `_RQ`, `_DBX`, `_CASS`. When the envar is unset, that source is
+  simply unavailable and its tests skip.
 
 ## The engine matrix
 
@@ -98,6 +99,7 @@ jq -r 'to_entries[] | "\(.key): \(.value.tags | join(", "))"' .github/sakila-db.
 | clickhouse | `SQ_TEST_SRC__SAKILA_CH`    | 9000 |
 | oracle     | `SQ_TEST_SRC__SAKILA_OR`    | 1521 |
 | rqlite     | `SQ_TEST_SRC__SAKILA_RQ`    | 4001 |
+| cassandra  | `SQ_TEST_SRC__SAKILA_CASS`  | 9042 |
 
 When you change the tags, update the supported-versions table on the sq.io
 [drivers page](../site/content/en/docs/drivers/_index.md) to match. That table gives the database
@@ -112,6 +114,14 @@ The `mariadb` image listens on 3306 like `mysql`'s, and is published on host por
 The ClickHouse tags are exact ClickHouse releases (`YY.M`), which don't change once published.
 `sakiladb/clickhouse` also publishes `:YY` for each year's newest LTS release, which moves when
 that year's next LTS ships, so the matrix lists releases rather than `:YY`.
+
+The Cassandra image has the 16 tables, and no views: a Cassandra view reads a single table. Its
+columns are in Cassandra's order, with the primary key first and then the rest by name.
+
+Cassandra has materialized views off by default. `container_env` in the manifest sets
+`JVM_EXTRA_OPTS` to turn them on, and CI and `sakila-start-local.sh` pass it to the container. On a
+server that you start without it, `TestMaterializedView` skips. The value replaces the image's own, so
+it repeats that too.
 
 ## Running external engines locally
 
@@ -130,7 +140,7 @@ make test                           # external-engine tests now run
 
 Both scripts take engine names (the keys of
 [`sakila-db.json`](../.github/sakila-db.json)) to work on a subset, which helps on a machine
-that can't run all seven at once:
+that can't run all eight at once:
 
 ```bash
 source <(./sakila-start-local.sh postgres mysql)   # just these two
@@ -154,9 +164,9 @@ start fresh for each run don't need it.
 > that shape. The only other check is that the schema holds the sakila `actor`, `film_actor` and
 > `payment` tables, which a copy of sakila with your own tables added also passes.
 
-The sweep works on MySQL, SQL Server and ClickHouse. Postgres and rqlite don't record when a table
-was created, and Oracle's case and session rules make it hard to be sure the dropped table is the
-one selected, so those three are skipped.
+The sweep works on MySQL, SQL Server and ClickHouse. Postgres, rqlite and Cassandra don't record
+when a table was created, and Oracle's case and session rules make it hard to be sure the dropped
+table is the one selected, so those four are skipped.
 
 ## CI
 

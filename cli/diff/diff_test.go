@@ -766,9 +766,9 @@ func runSQLiteDiffOpts(t *testing.T, opts map[string]any,
 	th.ExecSQL(&srcRight, insertRight)
 
 	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
-	// The tests match lines by prefix, which color codes would break, such as
-	// when FORCE_COLOR is set.
-	tr.Run.Config.Options["monochrome"] = true
+	if _, ok := opts["monochrome"]; ok {
+		tr.UseColorEnv()
+	}
 	for k, v := range opts {
 		tr.Run.Config.Options[k] = v
 	}
@@ -778,6 +778,57 @@ func runSQLiteDiffOpts(t *testing.T, opts map[string]any,
 	got := tr.Out.String()
 	t.Log("diff output:\n" + got)
 	return got, err
+}
+
+// TestDiff_Data_NoColorFragments verifies that a data diff larger than
+// 32 KiB leaves no fragments of color sequences at the start of lines when
+// the output is not a color terminal (issue #1780). The text, csv and tsv
+// diff writers used to emit color sequences even with color off; the strip
+// writer removed them per Write call, so a sequence split across the
+// 32 KiB io.Copy chunks in the differ leaked its tail as text. Every output
+// line must start with a space, +, - or @, and no line may contain ESC.
+func TestDiff_Data_NoColorFragments(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER, v TEXT)`
+	gen := func(side string) string {
+		return `WITH RECURSIVE s(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM s WHERE i < 15999) ` +
+			`INSERT INTO t(id, n, v) SELECT i, i % 200, '` + side + `' || i FROM s`
+	}
+
+	for _, format := range []string{"text", "csv", "tsv"} {
+		t.Run(format, func(t *testing.T) {
+			th := testh.New(t)
+			srcLeft := source.Source{
+				Handle:   "@test_left",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+			}
+			srcRight := source.Source{
+				Handle:   "@test_right",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+			}
+			th.ExecSQL(&srcLeft, ddl)
+			th.ExecSQL(&srcRight, ddl)
+			th.ExecSQL(&srcLeft, gen("left"))
+			th.ExecSQL(&srcRight, gen("right"))
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+			err := tr.Exec("diff", "--data", "--stop", "0", "--format", format,
+				srcLeft.Handle+".t", srcRight.Handle+".t")
+			require.Error(t, err, "diff must report differences")
+			require.Equal(t, 1, errz.ExitCode(err))
+
+			got := tr.Out.String()
+			require.NotContains(t, got, "\x1b", "format %s output must contain no escape sequences", format)
+			for i, line := range strings.Split(got, "\n") {
+				if line == "" {
+					continue
+				}
+				require.Contains(t, " +-@", line[:1],
+					"format %s line %d starts with a color fragment: %q", format, i+1, line)
+			}
+		})
+	}
 }
 
 // diffDataLines returns the "+" and "-" data lines of a diff, excluding the
@@ -1127,6 +1178,33 @@ func TestDiff_Data_ColoredLongLines(t *testing.T) {
 	}
 }
 
+// TestDiff_Data_ColoredRows verifies that the text, csv and tsv formats color
+// each hunk header and data line when color is on. TestDiff_Data_NoColorFragments
+// covers the same formats with color off.
+func TestDiff_Data_ColoredRows(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "1")
+
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`
+	const insertLeft = `INSERT INTO t VALUES (1, 'same'), (2, 'before')`
+	const insertRight = `INSERT INTO t VALUES (1, 'same'), (2, 'after')`
+	opts := map[string]any{"monochrome": false}
+
+	for _, format := range []string{"text", "csv", "tsv"} {
+		t.Run(format, func(t *testing.T) {
+			got, err := runSQLiteDiffOpts(t, opts, ddl, ddl, insertLeft, insertRight,
+				"--stop", "0", "--format", format)
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+
+			const seq = `\x1b\[[0-9;]+m`
+			for _, content := range []string{`@@ .+ @@`, ` 1.+same`, `-2.+before`, `\+2.+after`} {
+				require.Regexp(t, `(?m)^`+seq+content+` *`+seq+`$`, got)
+			}
+		})
+	}
+}
+
 // TestDiff_Data_RemovedAndAddedRenderAlike verifies that a removed record
 // and an added record that render the same are still reported. The tables
 // have their columns in a different order, so the jsona format, which doesn't
@@ -1211,6 +1289,44 @@ func TestDiff_Data_ColumnKindsDiffer(t *testing.T) {
 					}
 				})
 			}
+		})
+	}
+}
+
+// TestDiff_Data_MarkdownLineEndings verifies that the markdown format shows a
+// value with a lone carriage return as differing from the same value with a
+// newline (see #1751). A "\r\n" and a "\n" both render as "<br/>", so the
+// diff still reports that change, but as the hunk of a change that renders the
+// same: the table, header included, removed and added, identical.
+func TestDiff_Data_MarkdownLineEndings(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`
+	insert := func(sep string) string {
+		return `INSERT INTO t VALUES (1, 'a' || ` + sep + ` || 'b')`
+	}
+
+	testCases := []struct {
+		name        string
+		left, right string
+		want        []string
+	}{
+		{"cr_vs_lf", "char(13)", "char(10)", []string{"-| 1 | a&#13;b |", "+| 1 | a<br/>b |"}},
+		{
+			"crlf_vs_lf", "char(13, 10)", "char(10)",
+			[]string{
+				"-| id | v |", "-| --- | --- |", "-| 1 | a<br/>b |",
+				"+| id | v |", "+| --- | --- |", "+| 1 | a<br/>b |",
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiff(t, ddl, ddl, insert(tc.left), insert(tc.right),
+				"--unified", "0", "--format", "markdown",
+			)
+			require.Error(t, err, "the diff must report the change in v")
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+			require.Equal(t, tc.want, diffDataLines(got))
 		})
 	}
 }
