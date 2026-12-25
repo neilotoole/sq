@@ -83,6 +83,20 @@ test results and a suggested CHANGELOG entry.
 - If you're adding a driver, complete the
   [driver ship checklist](./DRIVERS.md#driver-ship-checklist) in the same PR.
 
+### Maintainer edits
+
+PRs from forks must allow maintainers to push to the PR branch. We use this to merge in `master`,
+resolve conflicts and make small fixes, so that your PR isn't held up.
+
+- **Keep "Allow edits and access to secrets by maintainers" selected.** It's in the sidebar of
+  your PR. `gh pr create` allows edits unless you pass `--no-maintainer-edit`.
+- **Submit from a fork in your personal account.** GitHub doesn't offer this setting for forks
+  owned by an organization.
+
+We don't merge PRs that don't allow maintainer edits. If yours doesn't, we'll ask you to change
+it, and close the PR if it hasn't changed after 7 days. You're welcome to reopen it once edits
+are allowed.
+
 ### PR title
 
 Follow the same conventions as for [commit subjects](#commit-messages).

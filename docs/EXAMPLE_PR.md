@@ -98,5 +98,6 @@ scratch database.
 - [x] I read the [pull request guidelines].
 - [x] I checked open and recently merged PRs for similar work and explained any overlap above.
 - [x] I reviewed the whole diff and can explain the change and respond to feedback.
+- [x] I allowed edits by maintainers (required for PRs from forks).
 
 [pull request guidelines]: https://github.com/neilotoole/sq/blob/master/docs/PULL_REQUESTS.md
