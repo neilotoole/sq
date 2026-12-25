@@ -503,8 +503,7 @@ func createOwnTheme(dir, example string) (string, error) {
 		}
 		return "", errz.Err(err)
 	}
-	const directive = config.SchemaDirectivePrefix + "https://sq.io/jsonschema/latest/theme.schema.json\n"
-	_, err = f.WriteString(directive + example)
+	_, err = f.WriteString(example)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -550,6 +549,7 @@ func ownThemeExample(extends string, modes []theme.Background) string {
 		description = "Bold underlined headers."
 	}
 	var sb strings.Builder
+	sb.WriteString(config.SchemaDirectivePrefix + "https://sq.io/jsonschema/latest/theme.schema.json\n")
 	sb.WriteString("title: Personal\ndescription: " + description + "\nextends: " + extends + "\n")
 	for _, mode := range modes {
 		if mode == theme.Light {
@@ -950,10 +950,7 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 	if dir != "" {
 		lines = append(lines, detailPath(key, "Theme dir", dir, quiet(pr.Location), "", nil, width)...)
 	}
-	lines = append(lines,
-		"",
-		"",
-	)
+	lines = append(lines, "")
 	// The c key saves the example. The theme dir is above, so the file
 	// name is enough. The key is bold, as in the help line, and the file is
 	// styled like the dir, as a path.
@@ -975,8 +972,35 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 		}
 		lines = append(lines, lead+key(before)+quiet(pr.Location)(file)+key(after))
 	}
-	lines = append(lines, "")
-	colored := string(yamlw.Colorize(pr, []byte(example)))
+	// An editor directive has to fit on one line. In a narrower terminal
+	// show the URL as an ordinary comment so the example is still YAML.
+	directive, body, _ := strings.Cut(example, "\n")
+	if ansi.StringWidth(directive)+2 <= width {
+		lines = append(lines, "", "  "+pr.Muted.Sprint(directive))
+	} else {
+		url := strings.TrimPrefix(directive, config.SchemaDirectivePrefix)
+		for _, part := range browse.WrapPath(url, width-4) {
+			lines = append(lines, "  "+pr.Muted.Sprint("# "+part))
+		}
+	}
+	// Fold only at spaces to keep names such as rose-pine intact.
+	// Indent each continuation before measuring it for the next break.
+	var rows []string
+	for _, line := range strings.Split(body, "\n") {
+		indent := len(line) - len(strings.TrimLeft(line, " ")) + 2
+		for ansi.StringWidth(line)+2 > width {
+			// Allow two columns for the margin. The separating space
+			// can be one column beyond the last visible character.
+			cut := strings.LastIndexByte(ansi.Truncate(line, width-1, ""), ' ')
+			if cut < indent {
+				break
+			}
+			rows = append(rows, line[:cut])
+			line = strings.Repeat(" ", indent) + line[cut+1:]
+		}
+		rows = append(rows, line)
+	}
+	colored := string(yamlw.Colorize(pr, []byte(strings.Join(rows, "\n"))))
 	for _, l := range strings.Split(strings.TrimRight(colored, "\n"), "\n") {
 		lines = append(lines, "  "+l)
 	}
