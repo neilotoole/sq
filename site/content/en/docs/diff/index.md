@@ -50,7 +50,9 @@ $ sq diff @sakila/staging @sakila/prod -OBS
 ## Default behavior
 
 For table diff, the default behavior is to diff table schema and row counts.
-Table row data is not compared.
+Table row data is not compared. If either row count is unknown, as it always is on
+[Cassandra](/docs/drivers/cassandra#inspect), the diff leaves out both: use `--data` to compare the
+rows.
 
 ```shell
 # Diff the "address" table in staging vs prod.

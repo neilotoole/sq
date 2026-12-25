@@ -100,101 +100,136 @@ func TestRewriteCreateTriggerStmt(t *testing.T) {
 		name    string
 		in      string
 		newTrg  string
-		newTbl  string
+		indexes map[string]string
 		want    string
 		wantErr bool
 	}{
 		{
-			name: "before_insert_cross_table_body",
-			in: `CREATE TRIGGER trg_bi BEFORE INSERT ON actor BEGIN ` +
+			name: "trigger_name_only",
+			in: `CREATE TRIGGER trg_bi BEFORE INSERT ON "actor2" BEGIN ` +
 				`INSERT INTO actor_log (msg) VALUES (NEW.first_name); END`,
 			newTrg: `"trg_bi_actor2"`,
-			newTbl: `"actor2"`,
-			// The body's actor_log reference is a different table: untouched.
 			want: `CREATE TRIGGER "trg_bi_actor2" BEFORE INSERT ON "actor2" BEGIN ` +
 				`INSERT INTO actor_log (msg) VALUES (NEW.first_name); END`,
 		},
 		{
-			name: "body_self_reference_rewritten",
-			in: `CREATE TRIGGER trg_ai AFTER INSERT ON actor BEGIN ` +
-				`UPDATE actor SET first_name = upper(NEW.first_name) WHERE id = NEW.id; END`,
-			newTrg: `"trg_ai_actor2"`,
-			newTbl: `"actor2"`,
-			want: `CREATE TRIGGER "trg_ai_actor2" AFTER INSERT ON "actor2" BEGIN ` +
-				`UPDATE "actor2" SET first_name = upper(NEW.first_name) WHERE id = NEW.id; END`,
-		},
-		{
-			name: "body_self_reference_case_insensitive",
-			in: `CREATE TRIGGER trg AFTER DELETE ON "Actor" BEGIN ` +
-				`DELETE FROM ACTOR WHERE id = OLD.id; END`,
-			newTrg: `"trg2"`,
-			newTbl: `"actor2"`,
-			want: `CREATE TRIGGER "trg2" AFTER DELETE ON "actor2" BEGIN ` +
-				`DELETE FROM "actor2" WHERE id = OLD.id; END`,
-		},
-		{
-			name: "qualified_column_ref_in_body_rewritten",
+			// Table references are left alone: SQLite's own rename retargets
+			// them before this rewrite runs.
+			name: "table_refs_untouched",
 			in: `CREATE TRIGGER trg AFTER INSERT ON actor BEGIN ` +
-				`INSERT INTO log (n) SELECT count(*) FROM actor WHERE actor.id > 0; END`,
+				`UPDATE actor SET n = 1 WHERE actor.id = NEW.id; END`,
 			newTrg: `"trg2"`,
-			newTbl: `"actor2"`,
-			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "actor2" BEGIN ` +
-				`INSERT INTO log (n) SELECT count(*) FROM "actor2" WHERE "actor2".id > 0; END`,
-		},
-		{
-			name: "update_of_columns",
-			in: `CREATE TRIGGER trg AFTER UPDATE OF first_name, last_name ON actor BEGIN ` +
-				`INSERT INTO log (msg) VALUES ('x'); END`,
-			newTrg: `"trg2"`,
-			newTbl: `"actor2"`,
-			want: `CREATE TRIGGER "trg2" AFTER UPDATE OF first_name, last_name ON "actor2" BEGIN ` +
-				`INSERT INTO log (msg) VALUES ('x'); END`,
-		},
-		{
-			name: "when_clause_and_for_each_row",
-			in: `CREATE TRIGGER trg BEFORE INSERT ON actor FOR EACH ROW WHEN NEW.id > 0 BEGIN ` +
-				`SELECT RAISE(ABORT, 'no'); END`,
-			newTrg: `"trg2"`,
-			newTbl: `"actor2"`,
-			want: `CREATE TRIGGER "trg2" BEFORE INSERT ON "actor2" FOR EACH ROW WHEN NEW.id > 0 BEGIN ` +
-				`SELECT RAISE(ABORT, 'no'); END`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON actor BEGIN ` +
+				`UPDATE actor SET n = 1 WHERE actor.id = NEW.id; END`,
 		},
 		{
 			name: "schema_qualified_trigger_name",
 			in: `CREATE TRIGGER main.trg BEFORE INSERT ON actor BEGIN ` +
 				`INSERT INTO log (msg) VALUES ('x'); END`,
-			newTrg: `"trg2"`,
-			newTbl: `"actor2"`,
-			want: `CREATE TRIGGER "trg2" BEFORE INSERT ON "actor2" BEGIN ` +
+			newTrg: `"main"."trg2"`,
+			want: `CREATE TRIGGER "main"."trg2" BEFORE INSERT ON actor BEGIN ` +
 				`INSERT INTO log (msg) VALUES ('x'); END`,
 		},
 		{
-			name: "trigger_name_same_as_table_untouched",
+			name: "trigger_name_same_as_table",
 			in: `CREATE TRIGGER actor BEFORE INSERT ON actor BEGIN ` +
 				`INSERT INTO log (msg) VALUES ('x'); END`,
 			newTrg: `"actor_trg2"`,
-			newTbl: `"actor2"`,
-			want: `CREATE TRIGGER "actor_trg2" BEFORE INSERT ON "actor2" BEGIN ` +
+			want: `CREATE TRIGGER "actor_trg2" BEFORE INSERT ON actor BEGIN ` +
 				`INSERT INTO log (msg) VALUES ('x'); END`,
+		},
+		{
+			name: "indexed_by_renamed",
+			in: `CREATE TRIGGER trg AFTER INSERT ON "w2" BEGIN ` +
+				`INSERT INTO audit SELECT id FROM "w2" INDEXED BY w_ix; END`,
+			newTrg:  `"trg2"`,
+			indexes: map[string]string{"w_ix": `"w_ix_w2"`},
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "w2" BEGIN ` +
+				`INSERT INTO audit SELECT id FROM "w2" INDEXED BY "w_ix_w2"; END`,
+		},
+		{
+			// Index names compare as SQLite compares identifiers: ASCII
+			// case-insensitively, through quotes.
+			name: "indexed_by_quoted_and_case_insensitive",
+			in: `CREATE TRIGGER trg AFTER DELETE ON "w2" BEGIN ` +
+				`DELETE FROM "w2" INDEXED BY "W_IX" WHERE id = OLD.id; ` +
+				`UPDATE "w2" INDEXED BY [w_ix] SET n = 0; END`,
+			newTrg:  `"trg2"`,
+			indexes: map[string]string{"w_ix": `"w_ix_w2"`},
+			want: `CREATE TRIGGER "trg2" AFTER DELETE ON "w2" BEGIN ` +
+				`DELETE FROM "w2" INDEXED BY "w_ix_w2" WHERE id = OLD.id; ` +
+				`UPDATE "w2" INDEXED BY "w_ix_w2" SET n = 0; END`,
+		},
+		{
+			name: "indexed_by_other_index_untouched",
+			in: `CREATE TRIGGER trg AFTER INSERT ON "w2" BEGIN ` +
+				`INSERT INTO audit SELECT o.id FROM other AS o INDEXED BY other_ix; END`,
+			newTrg:  `"trg2"`,
+			indexes: map[string]string{"w_ix": `"w_ix_w2"`},
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "w2" BEGIN ` +
+				`INSERT INTO audit SELECT o.id FROM other AS o INDEXED BY other_ix; END`,
+		},
+		{
+			// SQLite folds only ASCII letters: "w_K" (with a Kelvin sign) isn't "w_k".
+			name: "indexed_by_non_ascii_fold_untouched",
+			in: "CREATE TRIGGER trg AFTER INSERT ON \"w2\" BEGIN " +
+				"INSERT INTO audit SELECT id FROM \"w2\" INDEXED BY \"w_\u212a\"; END",
+			newTrg:  `"trg2"`,
+			indexes: map[string]string{"w_k": `"w_k_w2"`},
+			want: "CREATE TRIGGER \"trg2\" AFTER INSERT ON \"w2\" BEGIN " +
+				"INSERT INTO audit SELECT id FROM \"w2\" INDEXED BY \"w_\u212a\"; END",
+		},
+		{
+			name: "join_keyword_after_indexed_by",
+			in: `CREATE TRIGGER trg AFTER INSERT ON "w2" BEGIN ` +
+				`INSERT INTO audit SELECT 1 FROM "w2" INDEXED BY w_ix LEFT JOIN other ON 1; END`,
+			newTrg:  `"trg2"`,
+			indexes: map[string]string{"w_ix": `"w_ix_w2"`},
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "w2" BEGIN ` +
+				`INSERT INTO audit SELECT 1 FROM "w2" INDEXED BY "w_ix_w2" LEFT JOIN other ON 1; END`,
 		},
 		{
 			name:    "not_a_trigger_stmt",
 			in:      `CREATE INDEX idx ON actor (first_name)`,
 			newTrg:  `"x"`,
-			newTbl:  `"y"`,
 			wantErr: true,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := sqlparser.RewriteCreateTriggerStmt(tc.in, tc.newTrg, tc.newTbl)
+			got, err := sqlparser.RewriteCreateTriggerStmt(tc.in, tc.newTrg, tc.indexes)
 			if tc.wantErr {
 				require.Error(t, err)
 				return
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestEqualIdent(t *testing.T) {
+	testCases := []struct {
+		a, b string
+		want bool
+	}{
+		{a: "actor", b: "actor", want: true},
+		{a: "actor", b: "ACTOR", want: true},
+		{a: "Actor", b: "aCTOR", want: true},
+		{a: "actor", b: "actors", want: false},
+		{a: "", b: "", want: true},
+		// SQLite folds only ASCII case: a Kelvin sign (U+212A) is not k,
+		// and É is not é (gh1311).
+		{a: "widget_k", b: "widget_K", want: false},
+		{a: "École", b: "école", want: false},
+		{a: "école", b: "éCOLE", want: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.a+"_"+tc.b, func(t *testing.T) {
+			require.Equal(t, tc.want, sqlparser.EqualIdent(tc.a, tc.b))
+			require.Equal(t, tc.want, sqlparser.EqualIdent(tc.b, tc.a))
 		})
 	}
 }

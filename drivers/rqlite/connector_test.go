@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -51,15 +53,20 @@ func newRqliteMockHandler(hostPtr *string) http.Handler {
 	})
 }
 
-func TestInsecureConnector_DriverReturnsSqDriver(t *testing.T) {
-	c := &insecureConnector{dsn: "https://example.invalid", client: &http.Client{}}
+// newTestConnector returns a connector for dsn with 5s timeouts.
+func newTestConnector(dsn string, transport http.RoundTripper) *connector {
+	return &connector{dsn: dsn, transport: transport, openTimeout: 5 * time.Second, reqTimeout: 5 * time.Second}
+}
+
+func TestConnector_DriverReturnsSqDriver(t *testing.T) {
+	c := newTestConnector("https://example.invalid", newTransport(false))
 	drvr := c.Driver()
 	require.NotNil(t, drvr)
 	_, ok := drvr.(*sqDriver)
 	require.True(t, ok, "Driver() must return *sqDriver")
 }
 
-func TestInsecureConnector_SkipsVerifyOnSelfSignedCert(t *testing.T) {
+func TestConnector_SkipsVerifyOnSelfSignedCert(t *testing.T) {
 	var host string
 	server := httptest.NewTLSServer(newRqliteMockHandler(&host))
 	t.Cleanup(server.Close)
@@ -68,8 +75,7 @@ func TestInsecureConnector_SkipsVerifyOnSelfSignedCert(t *testing.T) {
 	// Pass the full https:// URL; gorqlite's OpenWithClient accepts it directly.
 	dsn := server.URL
 
-	client := newInsecureHTTPClient(5 * time.Second)
-	db := sql.OpenDB(&insecureConnector{dsn: dsn, client: client})
+	db := sql.OpenDB(newTestConnector(dsn, newTransport(true)))
 	t.Cleanup(func() { _ = db.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -79,23 +85,20 @@ func TestInsecureConnector_SkipsVerifyOnSelfSignedCert(t *testing.T) {
 	require.NoError(t, db.PingContext(ctx))
 }
 
-func TestInsecureConnector_VerifyingClientFailsOnSelfSignedCert(t *testing.T) {
+func TestConnector_VerifyingClientFailsOnSelfSignedCert(t *testing.T) {
 	var host string
 	server := httptest.NewTLSServer(newRqliteMockHandler(&host))
 	t.Cleanup(server.Close)
 	host = server.Listener.Addr().String()
 
-	// A client WITHOUT InsecureSkipVerify must reject the test
+	// A transport WITHOUT InsecureSkipVerify must reject the test
 	// server's self-signed cert. We check the error message for
 	// "x509:" rather than type-asserting an exact x509 type because
 	// the actual surfaced type depends on gorqlite's wrapping.
-	verifyingClient := &http.Client{
-		Timeout: 5 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{}, // default verification
-		},
+	verifying := &http.Transport{
+		TLSClientConfig: &tls.Config{}, // default verification
 	}
-	db := sql.OpenDB(&insecureConnector{dsn: server.URL, client: verifyingClient})
+	db := sql.OpenDB(newTestConnector(server.URL, verifying))
 	t.Cleanup(func() { _ = db.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -106,12 +109,12 @@ func TestInsecureConnector_VerifyingClientFailsOnSelfSignedCert(t *testing.T) {
 		"expected an x509 verification error, got: %v", err)
 }
 
-// TestDoOpen_InsecureSelectsInsecureConnector pins doOpen's dispatch:
-// with ?tls=true&insecure=true the insecure connector (skip-verify)
-// must be selected, so PingContext succeeds against a self-signed
-// TLS server. Without insecure=true, the default sql.Open path runs
-// cert verification and must fail.
-func TestDoOpen_InsecureSelectsInsecureConnector(t *testing.T) {
+// TestDoOpen_Insecure verifies that doOpen applies ?insecure=true:
+// with ?tls=true&insecure=true the transport must skip verification,
+// so PingContext succeeds against a self-signed
+// TLS server. Without insecure=true, the default transport verifies
+// the cert, and the ping must fail.
+func TestDoOpen_Insecure(t *testing.T) {
 	var host string
 	server := httptest.NewTLSServer(newRqliteMockHandler(&host))
 	t.Cleanup(server.Close)
@@ -140,7 +143,7 @@ func TestDoOpen_InsecureSelectsInsecureConnector(t *testing.T) {
 			Location: "rqlite://" + host + "?tls=true",
 		}
 		db, err := d.doOpen(ctx, src)
-		require.NoError(t, err) // sql.Open is lazy.
+		require.NoError(t, err) // The DB connects lazily.
 		t.Cleanup(func() { _ = db.Close() })
 		err = db.PingContext(ctx)
 		require.Error(t, err)
@@ -148,14 +151,13 @@ func TestDoOpen_InsecureSelectsInsecureConnector(t *testing.T) {
 	})
 }
 
-func TestInsecureConnector_ColumnTypeDatabaseTypeName(t *testing.T) {
+func TestConnector_ColumnTypeDatabaseTypeName(t *testing.T) {
 	var host string
 	server := httptest.NewTLSServer(newRqliteMockHandler(&host))
 	t.Cleanup(server.Close)
 	host = server.Listener.Addr().String()
 
-	client := newInsecureHTTPClient(5 * time.Second)
-	db := sql.OpenDB(&insecureConnector{dsn: server.URL, client: client})
+	db := sql.OpenDB(newTestConnector(server.URL, newTransport(true)))
 	t.Cleanup(func() { _ = db.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -170,5 +172,94 @@ func TestInsecureConnector_ColumnTypeDatabaseTypeName(t *testing.T) {
 	require.Len(t, cts, 1, "expected one column from SELECT 1")
 	require.Equal(t, "integer", cts[0].DatabaseTypeName(),
 		"DatabaseTypeName must be propagated through sqConn->sqStmt->sqRows; "+
-			"an empty string means the insecure connector bypassed sqDriver")
+			"an empty string means the connector bypassed sqDriver")
+}
+
+// TestDoOpen_Timeouts verifies that conn.open-timeout limits only the time
+// taken to connect, and that the location's timeout param limits each request,
+// with and without TLS. See #2260.
+func TestDoOpen_Timeouts(t *testing.T) {
+	t.Parallel()
+
+	const slow = 1500 * time.Millisecond
+
+	for _, insecure := range []bool{false, true} {
+		for _, tc := range []struct {
+			name string
+			// slowPath is the path of the request that takes slow to answer.
+			slowPath    string
+			params      string
+			openTimeout time.Duration
+			ctxTimeout  time.Duration
+			wantErr     bool
+		}{
+			{name: "open_timeout_connect", slowPath: "/status", openTimeout: 200 * time.Millisecond, wantErr: true},
+			{name: "open_timeout_connect_nodes", slowPath: "/nodes", openTimeout: 200 * time.Millisecond, wantErr: true},
+			{name: "open_timeout_not_query", slowPath: "/db/query", openTimeout: 200 * time.Millisecond},
+			{name: "ctx_connect", slowPath: "/status", ctxTimeout: 200 * time.Millisecond, wantErr: true},
+			{name: "param_connect", slowPath: "/status", params: "timeout=1", wantErr: true},
+			{name: "param_query", slowPath: "/db/query", params: "timeout=1", wantErr: true},
+			{name: "param_long_query", slowPath: "/db/query", params: "timeout=5", openTimeout: 200 * time.Millisecond},
+			{name: "defaults", slowPath: "/status"},
+		} {
+			t.Run(fmt.Sprintf("%s/insecure_%v", tc.name, insecure), func(t *testing.T) {
+				t.Parallel()
+
+				var host string
+				mock := newRqliteMockHandler(&host)
+				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == tc.slowPath {
+						select {
+						case <-time.After(slow):
+						case <-r.Context().Done():
+							return
+						}
+					}
+					mock.ServeHTTP(w, r)
+				})
+
+				newServer, params := httptest.NewServer, tc.params
+				if insecure {
+					newServer, params = httptest.NewTLSServer, "tls=true&insecure=true&"+tc.params
+				}
+				server := newServer(handler)
+				t.Cleanup(server.Close)
+				host = server.Listener.Addr().String()
+
+				src := &source.Source{
+					Handle:   "@rq",
+					Type:     drivertype.Rqlite,
+					Location: "rqlite://" + host + "?" + params,
+					Options:  options.Options{},
+				}
+				if tc.openTimeout != 0 {
+					src.Options[driver.OptConnOpenTimeout.Key()] = tc.openTimeout
+				}
+
+				ctx := context.Background()
+				if tc.ctxTimeout != 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.ctxTimeout)
+					t.Cleanup(cancel)
+				}
+
+				db, err := (&driveri{}).doOpen(ctx, src)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = db.Close() })
+
+				start := time.Now()
+				var got int
+				err = db.QueryRowContext(ctx, "SELECT 1").Scan(&got)
+				elapsed := time.Since(start)
+				if tc.wantErr {
+					require.Error(t, err)
+					require.Less(t, elapsed, slow)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, 1, got)
+				require.GreaterOrEqual(t, elapsed, slow)
+			})
+		}
+	}
 }

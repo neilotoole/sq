@@ -1,6 +1,7 @@
 package explore
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/core/colorz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
@@ -84,15 +86,24 @@ func (d *details) source(m *Model) {
 		d.lines = append(d.lines, "", d.pr.Hint.Sprint("Loading tables…"))
 		return
 	}
-	tables := m.schema.root.children
-	if len(tables) == 0 {
+	if len(m.schema.tables) == 0 {
 		d.lines = append(d.lines, "", d.pr.Hint.Sprint("No tables or views."))
 		return
 	}
-	d.section(fmt.Sprintf("TABLES AND VIEWS (%d)", len(tables)))
-	for _, n := range tables {
-		d.lines = append(d.lines, d.pr.Name.Sprint(stringz.Printable(n.label)))
+	d.section(fmt.Sprintf("TABLES AND VIEWS (%d)", len(m.schema.tables)))
+	for _, n := range m.schema.entries {
+		line := d.pr.Name.Sprint(stringz.Printable(n.label))
+		if n.kind == nodeTableGroup {
+			line += d.pr.Muted.Sprint(" (" + n.groupCount() + ")")
+		}
+		d.lines = append(d.lines, line)
 	}
+}
+
+func (d *details) tableGroup(g *schemaNode) {
+	d.field("Tables", g.groupCount(), d.pr.Number)
+	d.field("First", g.children[0].tableName, d.pr.Name)
+	d.field("Last", g.children[len(g.children)-1].tableName, d.pr.Name)
 }
 
 func (d *details) column(c *metadata.Column) {
@@ -126,12 +137,18 @@ func (d *details) tableFacts(t *metadata.Table) {
 func (d *details) columns(columns []*metadata.Column) {
 	pr := d.pr
 	d.section(fmt.Sprintf("COLUMNS (%d)", len(columns)))
-	var names, types int
-	for _, c := range columns {
+	types := make([]string, len(columns))
+	var names, typeWidth int
+	for i, c := range columns {
 		names = max(names, ansi.StringWidth(stringz.Printable(c.Name)))
-		types = max(types, ansi.StringWidth(columnType(c)))
+		if typ := cmp.Or(c.ColumnType, c.BaseType); typ != "" {
+			types[i] = pr.String.Sprint(stringz.Printable(typ))
+		} else if c.Kind != kind.Unknown {
+			types[i] = pr.String.Sprint(c.Kind.String()) + pr.Muted.Sprint(" (inferred)")
+		}
+		typeWidth = max(typeWidth, ansi.StringWidth(types[i]))
 	}
-	for _, c := range columns {
+	for i, c := range columns {
 		var tags []string
 		if c.PrimaryKey {
 			tags = append(tags, pr.Tag.Sprint("PK"))
@@ -141,10 +158,10 @@ func (d *details) columns(columns []*metadata.Column) {
 		}
 		// Give the type only as much padding as will fit beside its tags.
 		flags := strings.Join(tags, "  ")
-		typ := pr.String.Sprint(columnType(c))
+		typ := types[i]
 		if flags != "" {
 			space := max(0, d.width-names-4-ansi.StringWidth(flags))
-			typ = pad(typ, min(types, space)) + "  " + flags
+			typ = pad(typ, min(typeWidth, space)) + "  " + flags
 		}
 		d.lines = append(d.lines, pad(pr.Name.Sprint(stringz.Printable(c.Name)), names)+"  "+typ)
 	}
@@ -160,6 +177,14 @@ func (d *details) table(t *metadata.Table, node *schemaNode) {
 	}
 	if len(t.Columns) > 0 && (all || node.kind == nodeGroupColumns) {
 		d.columns(t.Columns)
+	}
+	if all && strings.TrimSpace(t.ViewDefinition) != "" {
+		d.section("VIEW DEFINITION")
+		// Preserve SQL line breaks and indentation before escaping terminal controls.
+		for line := range strings.SplitSeq(strings.Trim(t.ViewDefinition, "\r\n"), "\n") {
+			line = strings.ReplaceAll(strings.TrimSuffix(line, "\r"), "\t", "    ")
+			d.lines = append(d.lines, strings.Split(ansi.Wrap(stringz.Printable(line), d.width, ""), "\n")...)
+		}
 	}
 	if len(t.Indexes) > 0 && (all || node.kind == nodeGroupIndexes || node.kind == nodeIndex) {
 		d.section("INDEXES")
@@ -183,7 +208,7 @@ func (d *details) table(t *metadata.Table, node *schemaNode) {
 			if node.kind == nodeFK && i != node.member {
 				continue
 			}
-			d.lines = append(d.lines, cols(fk.Columns)+" → "+name(fk.RefTable)+"."+cols(fk.RefColumns))
+			d.lines = append(d.lines, cols(fk.Columns)+" → "+name(fkRefName(fk))+"."+cols(fk.RefColumns))
 		}
 		for i, fk := range t.FK.Incoming {
 			if node.kind == nodeFK && len(t.FK.Outgoing)+i != node.member {
@@ -205,13 +230,6 @@ func (d *details) table(t *metadata.Table, node *schemaNode) {
 
 func pad(s string, width int) string {
 	return s + strings.Repeat(" ", max(0, width-ansi.StringWidth(s)))
-}
-
-func columnType(c *metadata.Column) string {
-	if c.ColumnType != "" {
-		return stringz.Printable(c.ColumnType)
-	}
-	return stringz.Printable(c.BaseType)
 }
 
 func (m *Model) scrollDetail(msg tea.KeyPressMsg) tea.Cmd {
@@ -246,6 +264,7 @@ func (m *Model) scrollDetail(msg tea.KeyPressMsg) tea.Cmd {
 func (m *Model) detailView(width, height int) []string {
 	pr := m.cfg.Pr
 	d := details{pr: pr, width: width}
+	n := m.schema.selectedNode()
 	switch {
 	case m.sources.selectedSource() == nil:
 		d.lines = []string{pr.Hint.Sprint("No matching sources. Press esc to clear.")}
@@ -257,7 +276,19 @@ func (m *Model) detailView(width, height int) []string {
 		d.problem(m.namesErr)
 	case m.tableErr != nil:
 		d.problem(m.tableErr)
-	case m.schema.loaded && m.schema.selectedNode() == nil:
+	case n != nil && n.kind == nodeTableGroup:
+		d.tableGroup(n)
+		if m.focused == paneSchema {
+			d.lines = append(d.lines, "", pr.Hint.Sprint("Press enter to "+n.expandAction()))
+		}
+	case m.schema.loaded && m.schema.restoreGroup != "" && m.schema.filter == "":
+		d.lines = []string{pr.Warning.Sprint("Group no longer exists.")}
+		if len(m.schema.visible) > 0 {
+			d.lines = append(d.lines, "", pr.Hint.Sprint("Select a table with ↑/↓."))
+		} else {
+			d.lines = append(d.lines, "", pr.Hint.Sprint("No tables or views."))
+		}
+	case m.schema.loaded && n == nil:
 		text := "No tables or views."
 		if m.schema.filter != "" {
 			text = "No matches. Press esc to clear."
@@ -269,7 +300,7 @@ func (m *Model) detailView(width, height int) []string {
 		case col != nil:
 			d.column(col)
 		case tbl != nil:
-			d.table(tbl, m.schema.selectedNode())
+			d.table(tbl, n)
 		default:
 			d.lines = []string{pr.Hint.Sprint("Loading…")}
 		}

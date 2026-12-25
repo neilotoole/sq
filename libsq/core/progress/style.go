@@ -128,10 +128,17 @@ func colorize(decorator decor.Decorator, c *colorz.Style) decor.Decorator {
 	})
 }
 
+var spinnerFrames = []string{"∙∙∙", "●∙∙", "●∙∙", "∙●∙", "∙●∙", "∙∙●", "∙∙●", "∙∙∙"}
+
+// SpinnerFrame returns the unstyled frame at elapsed time for callers
+// that own the terminal and draw their own progress indicators.
+func SpinnerFrame(elapsed time.Duration) string {
+	i := int64(max(0, elapsed) / RedrawInterval)
+	return spinnerFrames[i%int64(len(spinnerFrames))]
+}
+
 func spinnerStyle(c *colorz.Style) mpb.SpinnerStyleComposer {
-	// REVISIT: maybe use ascii chars only, in case it's a weird terminal?
-	frames := []string{"∙∙∙", "●∙∙", "●∙∙", "∙●∙", "∙●∙", "∙∙●", "∙∙●", "∙∙∙"}
-	style := mpb.SpinnerStyle(frames...)
+	style := mpb.SpinnerStyle(spinnerFrames...)
 	if c != nil {
 		style = style.Meta(func(s string) string {
 			return c.Sprint(s)

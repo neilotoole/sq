@@ -34,6 +34,7 @@ func TestIsSQL(t *testing.T) {
 		{loc: "postgres://sq:p_ssW0rd@localhost/sqtest?sslmode=disable", want: true},
 		{loc: "mysql://sq:p_ssW0rd@tcp(localhost:3306)/sqtest", want: true},
 		{loc: "clickhouse://sakila:p_ssW0rd@localhost:9000/sakila", want: true},
+		{loc: "cassandra://sakila:p_ssW0rd@h1,h2:9042/sakila", want: true},
 	}
 
 	for _, tc := range testCases {
@@ -320,6 +321,9 @@ func TestShort(t *testing.T) {
 		{loc: "https://acme.com/", want: "acme.com"},
 		// SQL DSN with the database in query params (clickhouse), not the path.
 		{loc: "clickhouse://sakila:p_ssW0rd@localhost:9000?database=mydb", want: "sakila@localhost:9000/mydb"},
+		// Cassandra can have several hosts.
+		{loc: "cassandra://sakila:p_ssW0rd@h1,h2:9042/ks?consistency=ONE", want: "sakila@h1,h2:9042/ks"},
+		{loc: "cassandra://localhost/ks", want: "localhost/ks"},
 		// MSSQL without a "?database=" part: just user@host.
 		{loc: "sqlserver://sq:p_ssW0rd@localhost", want: "sq@localhost"},
 		// Placeholder-prefixed location is returned verbatim.
@@ -854,7 +858,7 @@ func TestParseUnknownSchemeRedaction(t *testing.T) {
 			require.NotContains(t, err.Error(), tc.password,
 				"Parse must not echo inline passwords on unknown schemes")
 			require.Contains(t, err.Error(), "xxxxx",
-				"redactBestEffort should mask the password")
+				"Parse should mask the location")
 		})
 	}
 }
@@ -914,6 +918,87 @@ func TestParseErrorRedaction(t *testing.T) {
 	}
 }
 
+// TestParse_ErrorOmitsLocation verifies that a Parse error shows no part of
+// the location other than its scheme. A password with an unescaped '/', '?'
+// or '#' in it, or with no '@' after it, can end up in the host, port, path,
+// query or fragment, so masking only the userinfo isn't enough.
+func TestParse_ErrorOmitsLocation(t *testing.T) {
+	schemes := []string{
+		"postgres", "postgresql", "mysql", "sqlserver", "clickhouse", "oracle",
+		"rqlite", "databricks", "cassandra", "cockroachdb", "https", "unknown",
+	}
+	rests := []string{
+		"alice:s3cret/pa55@db/sakila",
+		"alice:s3cret?pa55@db/sakila",
+		"alice:s3cret#pa55@db/sakila",
+		"alice:s3cret/x:pa55@db/sakila",
+		"alice:99999999999999999999/pa55@db/sakila",
+		"alice:s3cret",
+		"alice:s3cret/sakila",
+		"alice:s3cret:db/sakila",
+		"alice:s3cret%40db/sakila",
+		"alice:%zzs3cret@db/sakila",
+		"alice:s3cret@db:pa55/sakila",
+	}
+	for _, scheme := range schemes {
+		for _, rest := range rests {
+			loc := scheme + "://" + rest
+			t.Run(tu.Name(loc), func(t *testing.T) {
+				_, err := location.Parse(loc)
+				require.Error(t, err)
+				for _, s := range []string{"s3cret", "pa55", "%zz", "9999", "alice", "sakila"} {
+					require.NotContains(t, err.Error(), s)
+				}
+			})
+		}
+	}
+
+	for _, loc := range []string{
+		"postgres:/alice:s3cret/pa55@db/sakila",
+		"alice:/s3cret@tcp(db)/sakila",
+		"alice:s3cret/pa55:/x@tcp(db)/sakila",
+		"sqlserver://alice@db?database=sakila&x=%zzs3cret",
+		"sqlserver://alice:1234#s3cret@db/sakila",
+		"rqlite://alice:1234#s3cret@db/sakila",
+		"file://alice/s3cret@db/sakila",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			_, err := location.Parse(loc)
+			require.Error(t, err)
+			for _, s := range []string{"s3cret", "pa55", "%zz", "sakila"} {
+				require.NotContains(t, err.Error(), s)
+			}
+		})
+	}
+}
+
+// TestParse_ErrorReason verifies that a Parse error, which doesn't show the
+// location, still says what's wrong with it.
+func TestParse_ErrorReason(t *testing.T) {
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{"postgres://alice:s3cret@db:x/sakila", `parse location: postgres://xxxxx: invalid port "xxxxx" after host`},
+		{"rqlite://alice:s3cret@db:x/sakila", `parse location: rqlite://xxxxx: invalid port "xxxxx" after host`},
+		{
+			"postgres://alice:s3cret@db:99999999999999999999/sakila",
+			"parse location: postgres://xxxxx: invalid port: value out of range",
+		},
+		{"postgres://alice:s3cret@[::1", "parse location: postgres://xxxxx: missing ']' in host"},
+		{"postgress://alice:s3cret@db/sakila", "parse location: xxxxx: unknown database scheme"},
+		{"cockroachdb://alice:s3cret@db/sakila", "parse location: invalid scheme: cockroachdb"},
+		{"odbc+s3cret://alice@db/sakila", "parse location: invalid scheme: odbc"},
+		{"sqlite3:/path/to/sakila.db", `parse location: invalid scheme: missing "://"`},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			_, err := location.Parse(tc.loc)
+			require.EqualError(t, err, tc.want)
+		})
+	}
+}
+
 func TestMergeQuery(t *testing.T) {
 	testCases := []struct {
 		name    string
@@ -955,6 +1040,12 @@ func TestMergeQuery(t *testing.T) {
 		{
 			name:    "unparseable loc errors without echoing it",
 			loc:     "rqlite://alice:secret@[::1",
+			params:  url.Values{"tls": {"true"}},
+			wantErr: true,
+		},
+		{
+			name:    "password with unescaped slash not echoed",
+			loc:     "rqlite://alice:secret/x@host:4001",
 			params:  url.Values{"tls": {"true"}},
 			wantErr: true,
 		},

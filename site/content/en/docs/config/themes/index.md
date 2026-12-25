@@ -21,18 +21,17 @@ marked with `*`.
 
 ```shell
 $ sq config theme ls
-NAME            SOURCE    DARK/LIGHT
-default*        built-in  same
-catppuccin      built-in  separate
-contrast        built-in  separate
-darcula         built-in  separate
-github          built-in  separate
-gruvbox         built-in  separate
-nord            built-in  dark only
-rose-pine-dark  built-in  dark only
-rose-pine-dawn  built-in  light only
-solarized       built-in  separate
-tokyonight      built-in  separate
+NAME        SOURCE    DARK/LIGHT
+default*    built-in  same
+catppuccin  built-in  separate
+contrast    built-in  separate
+darcula     built-in  separate
+github      built-in  separate
+gruvbox     built-in  separate
+nord        built-in  dark only
+rose-pine   built-in  separate
+solarized   built-in  separate
+tokyonight  built-in  separate
 ```
 
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
@@ -57,19 +56,18 @@ element's style and, when the theme doesn't set the element itself, where the st
 parent theme, another element, or both. In a color terminal it also prints sample output with the
 theme applied.
 
-| Theme                         | What it looks like                                                                           |
-| ----------------------------- | -------------------------------------------------------------------------------------------- |
-| `default`                     | `sq`'s standard colors, in your terminal's own palette, on any background                    |
-| `contrast`                    | High contrast: no faint text, bright colors on dark backgrounds, strong colors on light ones |
-| [`solarized`][solarized]      | Solarized Dark, and Solarized Light on light backgrounds                                     |
-| [`gruvbox`][gruvbox]          | gruvbox dark and light                                                                       |
-| [`catppuccin`][catppuccin]    | Catppuccin Mocha, and Latte on light backgrounds                                             |
-| [`tokyonight`][tokyonight]    | Tokyo Night, and Tokyo Night Day on light backgrounds                                        |
-| [`github`][github]            | GitHub's dark and light syntax colors                                                        |
-| [`darcula`][darcula]          | JetBrains Darcula, and IntelliJ Light on light backgrounds                                   |
-| [`nord`][nord]                | Nord. Designed for dark backgrounds only                                                     |
-| [`rose-pine-dark`][rose-pine] | Rosé Pine Moon's colors, for dark backgrounds only                                           |
-| [`rose-pine-dawn`][rose-pine] | Rosé Pine Dawn, for light backgrounds only                                                   |
+| Theme                      | What it looks like                                                                           |
+| -------------------------- | -------------------------------------------------------------------------------------------- |
+| `default`                  | `sq`'s standard colors, in your terminal's own palette, on any background                    |
+| `contrast`                 | High contrast: no faint text, bright colors on dark backgrounds, strong colors on light ones |
+| [`solarized`][solarized]   | Solarized Dark, and Solarized Light on light backgrounds                                     |
+| [`gruvbox`][gruvbox]       | gruvbox dark and light                                                                       |
+| [`catppuccin`][catppuccin] | Catppuccin Mocha, and Latte on light backgrounds                                             |
+| [`tokyonight`][tokyonight] | Tokyo Night, and Tokyo Night Day on light backgrounds                                        |
+| [`github`][github]         | GitHub's dark and light syntax colors                                                        |
+| [`darcula`][darcula]       | JetBrains Darcula, and IntelliJ Light on light backgrounds                                   |
+| [`nord`][nord]             | Nord. Designed for dark backgrounds only                                                     |
+| [`rose-pine`][rose-pine]   | Rosé Pine Moon's colors on dark backgrounds, and Rosé Pine Dawn on light ones                |
 
 [solarized]: https://ethanschoonover.com/solarized/
 [gruvbox]: https://github.com/morhetz/gruvbox
@@ -139,7 +137,7 @@ theme is a YAML file, `<name>.yml` (or `.yaml`), in the `themes` directory of yo
 `solarized` and makes table headers yellow:
 
 ```yaml
-# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json
+# $schema: https://sq.io/jsonschema/latest/theme.schema.json
 title: Personal
 description: Yellow headers.
 extends: solarized
@@ -170,10 +168,17 @@ Keep `sq config theme browse` open to preview your theme while you edit it:
 ### Suggestions in your editor
 
 The first line of the [example](#customizing-a-theme) tells your editor which elements, colors and
-attributes it can suggest. It works in editors that use the YAML language server, such as VS Code
-with the YAML extension.
+attributes it can suggest. The theme browser adds this line to new themes.
 
-The theme browser adds this line to new themes. For an existing theme, add it yourself.
+The YAML language server recognizes `# $schema:` comments from [version 1.22.0][yaml-ls]
+onward. With an older version, use the longer form below. If your theme already uses it,
+you can keep it.
+
+```yaml
+# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json
+```
+
+[yaml-ls]: https://github.com/redhat-developer/yaml-language-server/blob/main/CHANGELOG.md#1220
 
 The URL always points to the latest release. To work offline, or to match the version you have
 installed, [save a local copy of the JSON Schema for themes](/docs/cmd/jsonschema-theme).
