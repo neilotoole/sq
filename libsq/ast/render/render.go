@@ -70,8 +70,8 @@ type Context struct {
 	// a table that names a column that the query reads, or an empty string if it
 	// renders as any other selector does. Such a selector is one in a function's
 	// arguments, or in a result column's expression, which is rendered while
-	// ColRefs is nil. ArgRef is set for a query's HAVING, if the renderer's
-	// ResultColsFirst is true.
+	// ColRefs is nil. It is used when a dialect can bind the name to a
+	// result alias instead of the input column.
 	ArgRef func(sel *ast.ColSelectorNode) (string, error)
 
 	// OrderBy is this SELECT's order_by, if any. Looking it up from the
@@ -592,6 +592,14 @@ type Renderer struct {
 	// doesn't show whether there is such a column, InputHasCol tells. It's false
 	// by default. BigQuery needs it.
 	ResultColsFirst bool
+
+	// SelectAliasesFirst means a SELECT alias can shadow an input column
+	// anywhere in the select list, as on ClickHouse.
+	SelectAliasesFirst bool
+
+	// HavingArgsPreferResult means a HAVING function argument can bind to
+	// a result alias before an input column of the same name, as on DuckDB.
+	HavingArgsPreferResult bool
 
 	// DistinctOrderByPosition uses the select list position for a renamed
 	// sort key in SELECT DISTINCT. Databricks resolves the ORDER BY against

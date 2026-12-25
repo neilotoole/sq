@@ -537,6 +537,7 @@ func placeholders(numCols, numRows int) string {
 // is required.
 func (d *driveri) Renderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
+	r.SelectAliasesFirst = true
 	r.QuoteString = quoteString
 	r.FunctionNames[ast.FuncNameSchema] = "currentDatabase"
 	r.FunctionNames[ast.FuncNameCatalog] = "currentDatabase"

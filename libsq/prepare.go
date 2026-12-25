@@ -98,7 +98,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		// name, so the names must be distinct.
 		p.rc.ColAliases = qm.renamedResultCols()
 	}
-	frags.Columns, err = rndr.SelectCols(p.rc, qm.Cols)
+	frags.Columns, err = p.selectCols(qm)
 	p.rc.ColAliases, p.rc.RowNumRefs = nil, nil
 	if err != nil {
 		return "", err
@@ -495,6 +495,24 @@ func isConstant(col ast.ResultColumn) bool {
 	return constant
 }
 
+// selectCols qualifies input references that a SELECT alias would shadow.
+func (p *pipeline) selectCols(qm *queryModel) (string, error) {
+	if p.rc.Renderer.SelectAliasesFirst {
+		r := p.resolver(qm)
+		prev := p.rc.ArgRef
+		p.rc.ArgRef = func(sel *ast.ColSelectorNode) (string, error) {
+			if r.shadows(sel.ColName()) {
+				if input, ok := r.inputColOf(sel); ok {
+					return p.inputRef(input), nil
+				}
+			}
+			return "", nil
+		}
+		defer func() { p.rc.ArgRef = prev }()
+	}
+	return p.rc.Renderer.SelectCols(p.rc, qm.Cols)
+}
+
 // inputRef renders a reference to col, a column that the query reads: a
 // column of the subquery is qualified with the subquery's alias, and a
 // table's column with its table.
@@ -663,7 +681,7 @@ func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
 // column that the query reads. See render.Renderer.ResultColsFirst for the
 // databases that would read it as a result column.
 func (p *pipeline) renderHaving(qm *queryModel, isInner bool) (string, error) {
-	if p.rc.Renderer.ResultColsFirst {
+	if p.rc.Renderer.ResultColsFirst || p.rc.Renderer.HavingArgsPreferResult {
 		r := p.resolver(qm)
 		p.rc.ArgRef = func(sel *ast.ColSelectorNode) (string, error) {
 			input, taken, err := r.takenInput(sel)

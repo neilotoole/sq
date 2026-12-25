@@ -1,6 +1,7 @@
 package duckdb
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -70,6 +72,8 @@ func placeholders(numCols, numRows int) string {
 // Renderer implements driver.SQLDriver.
 func (d *driveri) Renderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
+	r.HavingArgsPreferResult = true
+	r.InputHasCol = inputHasCol
 	// DuckDB uses the same schema/catalog function names as Postgres.
 	r.FunctionNames[ast.FuncNameSchema] = "current_schema"
 	r.FunctionNames[ast.FuncNameCatalog] = "current_database"
@@ -86,4 +90,26 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.FunctionResultKinds[ast.FuncNameSum] = kind.Decimal
 	render.RegisterILikeFamily(r)
 	return r
+}
+
+// inputHasCol checks the input's column names without reading its rows.
+func inputHasCol(ctx context.Context, db sqlz.DB, from, name string) (bool, error) {
+	rows, err := db.QueryContext(ctx, "SELECT * "+from+" WHERE FALSE")
+	if err != nil {
+		return false, errw(err)
+	}
+	cols, err := rows.Columns()
+	if err != nil {
+		rows.Close()
+		return false, errw(err)
+	}
+	if err = rows.Close(); err != nil {
+		return false, errw(err)
+	}
+	for _, col := range cols {
+		if strings.EqualFold(col, name) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
