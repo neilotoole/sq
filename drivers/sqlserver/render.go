@@ -13,6 +13,19 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
+// T-SQL has no scalar predicates. Cast to bit so the driver reports a bool.
+func renderPredicateValue(expr *ast.ExprNode, sql string, nullTest bool) string {
+	// Unlike its two result arguments, IIF's first argument is a predicate.
+	if fn, ok := expr.Parent().(*ast.FuncNode); ok && strings.EqualFold(fn.FuncName(), "iif") && fn.Children()[0] == expr {
+		return sql
+	}
+	if nullTest {
+		return "CAST(CASE WHEN " + sql + " THEN 1 ELSE 0 END AS bit)"
+	}
+	// If neither the predicate nor its negation is true, CASE returns NULL.
+	return "CAST(CASE WHEN " + sql + " THEN 1 WHEN NOT (" + sql + ") THEN 0 END AS bit)"
+}
+
 func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 	if rr == nil {
 		return "", nil

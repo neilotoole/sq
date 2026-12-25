@@ -510,6 +510,10 @@ type Renderer struct {
 	// Expr renders an expression fragment.
 	Expr func(rc *Context, expr *ast.ExprNode) (string, error)
 
+	// PredicateValue optionally converts a comparison or logical expression
+	// to a scalar in a value position. nullTest identifies IS [NOT] NULL.
+	PredicateValue func(expr *ast.ExprNode, sql string, nullTest bool) string
+
 	// Operator renders an operator fragment.
 	Operator func(rc *Context, op *ast.OperatorNode) (string, error)
 

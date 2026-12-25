@@ -93,7 +93,35 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		sb.WriteRune(')')
 	}
 
+	if r.PredicateValue != nil && (isComparisonOperator(op) || op == "&&" || op == "||") {
+		if value := predicateValueExpr(expr); value != nil {
+			nullTest := (op == "==" || op == "!=") && isNullLiteral(children[2])
+			return r.PredicateValue(value, sb.String(), nullTest), nil
+		}
+	}
 	return sb.String(), nil
+}
+
+// predicateValueExpr looks through parentheses to find where the predicate
+// is used. WHERE, HAVING, JOIN ON and logical operators take predicates as-is.
+func predicateValueExpr(expr *ast.ExprNode) *ast.ExprNode {
+	for {
+		switch parent := expr.Parent().(type) {
+		case *ast.ExprElementNode, *ast.FuncNode:
+			return expr
+		case *ast.ExprNode:
+			if len(parent.Children()) == 1 {
+				expr = parent
+				continue
+			}
+			if op := binaryOperator(parent.Children()); op == "&&" || op == "||" {
+				return nil
+			}
+			return expr
+		default:
+			return nil
+		}
+	}
 }
 
 // swapNullFirstComparison returns children with the operands swapped if
