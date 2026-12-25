@@ -206,7 +206,9 @@ A pull request runs the fast loop: `lint`, `test-nix` with `-short` on Linux and
 `test-windows-smoke`, `format`, dependency review and CodeQL, plus the touched driver's bookend
 legs. On a PR that touches only Markdown, `sq.json` or `site/` (apart from anything under
 `testdata/` and the site's shell scripts), `main.yml`'s `changes` job skips `lint` and the Go jobs,
-and `ci-ok` is green with no Go job run. These do **not** run on most PRs:
+and `ci-ok` is green with no Go job run. On a PR from a fork, `maintainer-edits` also runs. It fails
+when the author hasn't allowed maintainer edits, which no code change fixes. These do **not** run on
+most PRs:
 
 - `test-windows-full`, the full Windows suite, which is where most of this repo's flakes appear. It
   runs on a PR only when the PR touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`,
