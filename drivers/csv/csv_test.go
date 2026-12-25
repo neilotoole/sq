@@ -1660,3 +1660,32 @@ func TestGenerateTimestampVals(t *testing.T) {
 
 	t.Logf("\n\n")
 }
+
+// TestTableMetadata_NoTable verifies that getting the metadata of a table is an
+// error, and not a panic, if the ingest cache has no table (gh2296).
+func TestTableMetadata_NoTable(t *testing.T) {
+	const handle = "@no_table"
+
+	ctx := context.Background()
+	fp := filepath.Join(tu.TempDir(t), "data.csv")
+	require.NoError(t, os.WriteFile(fp, []byte("a,b\n1,2\n"), 0o600))
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", fp, "--handle", handle))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("inspect", handle+".data"))
+
+	src, err := tr.Run.Config.Collection.Get(handle)
+	require.NoError(t, err)
+	_, cacheDB, _, err := tr.Run.Files.CachePaths(src)
+	require.NoError(t, err)
+	db, err := sql.Open("sqlite3", cacheDB)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `DROP TABLE "data"`)
+	require.NoError(t, errz.Append(err, db.Close()))
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	err = tr.Exec("inspect", handle+".data")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+}
