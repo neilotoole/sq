@@ -21,7 +21,6 @@ import (
 	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
-	"github.com/neilotoole/sq/cli/output/yamlw"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/themebrowse"
 	"github.com/neilotoole/sq/libsq/core/colorz"
@@ -45,7 +44,9 @@ func newConfigThemeBrowseCmd() *cobra.Command {
 with the arrow keys (or j and k; g and G for the first and last theme).
 Press enter to use the highlighted theme, the same as "sq config theme set",
 or q to quit without choosing one. If you have no themes of your own, press
-c on "none yet" to create one, personal.yml, from the example shown.
+c on "none yet" to create one, personal.yml, from the example shown. Or
+press y to copy the example to the clipboard, in a terminal that supports
+OSC 52.
 
 On a theme of your own, press e to open its file in your editor, from
 $SQ_EDITOR or $EDITOR. Without either envar set, there's no e key. The
@@ -224,6 +225,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			}
 			return noUserThemesBody(pr, shown, ownExample, dir != "", width)
 		},
+		Example: func() string { return ownExample },
 	}
 	if dir != "" {
 		cfg.State, cfg.LoadedState = func() string { return themeFilesState(dir) }, loadedState
@@ -503,8 +505,7 @@ func createOwnTheme(dir, example string) (string, error) {
 		}
 		return "", errz.Err(err)
 	}
-	const directive = config.SchemaDirectivePrefix + "https://sq.io/jsonschema/latest/theme.schema.json\n"
-	_, err = f.WriteString(directive + example)
+	_, err = f.WriteString(example)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -531,6 +532,10 @@ func ownThemeBase(loader *theme.Loader, inUse string) (string, []theme.Backgroun
 	return name, []theme.Background{theme.Dark, theme.Light}
 }
 
+// ownThemeSchemaURL is the JSON Schema named in the first line of the example
+// theme of your own, for the user's editor.
+const ownThemeSchemaURL = "https://sq.io/jsonschema/latest/theme.schema.json"
+
 // ownThemeExample returns the example theme of your own: sq.io's example,
 // but extending theme extends, the theme in use, since a first theme of
 // your own most likely changes that one. It changes the header in a section
@@ -543,17 +548,19 @@ func ownThemeBase(loader *theme.Loader, inUse string) (string, []theme.Backgroun
 // built-in theme's header is blue, so the header is a change whichever
 // theme it extends: yellow in dark mode, and in light mode, where yellow
 // reads poorly, the terminal's own text color, underlined. Both are
-// terminal colors, as on the rest of the page.
+// terminal colors, as on the rest of the page. Its lines, other than the
+// first, fit in the example's box in the theme browser at 80 columns.
 func ownThemeExample(extends string, modes []theme.Background) string {
-	description := "Yellow headers; underlined in light mode."
+	description := "Yellow or underlined headers."
 	if len(modes) == 1 && modes[0] == theme.Light {
 		description = "Bold underlined headers."
 	}
 	var sb strings.Builder
+	sb.WriteString(config.SchemaDirectivePrefix + ownThemeSchemaURL + "\n")
 	sb.WriteString("title: Personal\ndescription: " + description + "\nextends: " + extends + "\n")
 	for _, mode := range modes {
 		if mode == theme.Light {
-			sb.WriteString("light:\n  styles:\n    header: { fg: default, attrs: [bold, underline] }\n")
+			sb.WriteString("light:\n  styles:\n    header: { attrs: [bold, underline] }\n")
 			continue
 		}
 		sb.WriteString("dark:\n  styles:\n    header: { fg: yellow, attrs: [bold] }\n")
@@ -565,9 +572,8 @@ func ownThemeExample(extends string, modes []theme.Background) string {
 // user themes. Its pane's body, noUserThemesBody, says how to create one.
 func noUserThemes() themebrowse.Item {
 	return themebrowse.Item{
-		Name:        "none yet",
-		Title:       "Your own themes",
-		Description: "Create your own themes by adding YAML files to sq's themes directory.",
+		Name:  "none yet",
+		Title: "Your own themes",
 	}
 }
 
@@ -925,7 +931,8 @@ func boldKey(pr *output.Printing, key string) string {
 // noUserThemesBody returns the preview pane's body for noUserThemes, for a
 // pane width columns wide: a link to how to write a theme, where theme
 // files go, dir (if it's known), shown with a trailing separator so that it
-// reads as a dir, and example, the theme the c key creates if canCreate.
+// reads as a dir, and example, the theme the c key creates if canCreate. It's
+// kept short, so that the whole example shows in an 80x24 window.
 func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, width int) string {
 	key := browse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
 	quiet := func(st *colorz.Style) func(string) string { return browse.Quiet(pr, st) }
@@ -950,10 +957,7 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 	if dir != "" {
 		lines = append(lines, detailPath(key, "Theme dir", dir, quiet(pr.Location), "", nil, width)...)
 	}
-	lines = append(lines,
-		"",
-		"",
-	)
+	lines = append(lines, "")
 	// The c key saves the example. The theme dir is above, so the file
 	// name is enough. The key is bold, as in the help line, and the file is
 	// styled like the dir, as a path.
@@ -975,12 +979,40 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 		}
 		lines = append(lines, lead+key(before)+quiet(pr.Location)(file)+key(after))
 	}
-	lines = append(lines, "")
-	colored := string(yamlw.Colorize(pr, []byte(example)))
-	for _, l := range strings.Split(strings.TrimRight(colored, "\n"), "\n") {
-		lines = append(lines, "  "+l)
-	}
+	lines = append(lines, exampleBox(pr, example, width)...)
 	return strings.Join(lines, "\n")
+}
+
+// exampleBox returns the lines of example, a theme file, in a box at most
+// width columns wide. The box and its text are muted, with no syntax colors,
+// so that the example isn't mistaken for the browser's own text. If the first
+// line, the schema directive, is too wide, its URL goes on a line of its own.
+// Other lines that are too wide are cut.
+func exampleBox(pr *output.Printing, example string, width int) []string {
+	const frame = 4 // A border and a space on each side.
+	inner := max(width-frame, 1)
+	var text []string
+	textWidth := 0
+	for _, l := range strings.Split(strings.TrimRight(example, "\n"), "\n") {
+		parts := []string{l}
+		if url, ok := strings.CutPrefix(l, config.SchemaDirectivePrefix); ok && ansi.StringWidth(l) > inner {
+			parts = []string{strings.TrimRight(config.SchemaDirectivePrefix, " "), "  " + url}
+		}
+		for _, part := range parts {
+			part = ansi.Truncate(part, inner, "…")
+			text = append(text, part)
+			textWidth = max(textWidth, ansi.StringWidth(part))
+		}
+	}
+
+	muted := pr.Muted.Sprint
+	rule := strings.Repeat("─", textWidth+2)
+	lines := []string{muted("╭" + rule + "╮")}
+	for _, l := range text {
+		pad := strings.Repeat(" ", textWidth-ansi.StringWidth(l))
+		lines = append(lines, muted("│ "+l+pad+" │"))
+	}
+	return append(lines, muted("╰"+rule+"╯"))
 }
 
 // tildePath returns path for display: with home, if it's a prefix,

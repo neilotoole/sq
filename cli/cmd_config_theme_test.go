@@ -421,7 +421,7 @@ func TestCmdConfigThemeBrowse_choose(t *testing.T) {
 			require.True(t, strings.HasSuffix(dir, string(filepath.Separator)+"themes"+string(filepath.Separator)), dir)
 			require.Contains(t, body, "Press c to create personal.yml in the theme dir:")
 			// The example extends the theme in use, here from --theme.
-			require.Contains(t, body, "\n  extends: default\n")
+			require.Contains(t, body, "\n│ extends: default ")
 		})
 	}
 }
@@ -443,7 +443,7 @@ func TestCmdConfigThemeBrowse_exampleExtends(t *testing.T) {
 
 	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
-	require.Contains(t, body, "\n  extends: default\n")
+	require.Contains(t, body, "\n│ extends: default ")
 
 	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "set", "gruvbox"))
@@ -451,7 +451,7 @@ func TestCmdConfigThemeBrowse_exampleExtends(t *testing.T) {
 	// so the default is shown: the example still extends gruvbox.
 	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
-	require.Contains(t, body, "\n  extends: gruvbox\n")
+	require.Contains(t, body, "\n│ extends: gruvbox ")
 }
 
 // TestCmdConfigThemeBrowse_needs checks the browser's preconditions: a
@@ -697,9 +697,11 @@ func TestCmdConfigThemeBrowse_create(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
 	ctx := context.Background()
+	var example string
 	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
 		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
 			require.NotNil(t, cfg.Create)
+			example = cfg.Example()
 			name, path, err := cfg.Create()
 			require.NoError(t, err)
 			require.Equal(t, "personal", name)
@@ -724,6 +726,7 @@ func TestCmdConfigThemeBrowse_create(t *testing.T) {
 	first, _, _ := strings.Cut(string(data), "\n")
 	require.Equal(t, "# $schema: https://sq.io/jsonschema/latest/theme.schema.json", first)
 	require.Contains(t, string(data), "extends: default\n")
+	require.Equal(t, example, string(data), "y copies what c creates")
 }
 
 // TestCmdConfigThemeBrowse_edit checks what the browser's e key opens: a

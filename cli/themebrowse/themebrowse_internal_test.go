@@ -1005,6 +1005,51 @@ func TestModel_create(t *testing.T) {
 	require.Equal(t, " ✓ Reloaded: no themes of your own yet.", noticeLine(m.content()))
 }
 
+// TestModel_copy checks the y key: on the placeholder for no user themes, it
+// copies the example to the clipboard and says so; elsewhere it does
+// nothing, and it's in the help line only on the placeholder.
+func TestModel_copy(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Items = cfg.Items[:3]
+	cfg.NoUserThemes = Item{Name: "none yet"}
+	cfg.NoUserThemesBody = func(int) string { return "" }
+	cfg.Example = func() string { return "title: Personal\n" }
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+
+	require.NotContains(t, lastLine(m.content()), "copy")
+	_, cmd := m.Update(keyMsg("y"))
+	require.Nil(t, cmd)
+	require.Empty(t, m.notice)
+
+	send(m, "G")
+	require.Contains(t, lastLine(m.content()), "y copy example")
+	_, cmd = m.Update(keyMsg("y"))
+	require.NotNil(t, cmd)
+	require.Equal(t, tea.SetClipboard("title: Personal\n")(), cmd())
+	require.Equal(t, " ✓ Copied the example, if your terminal allows it.", noticeLine(m.content()))
+
+	// Without an example, there's no y key.
+	m.cfg.Example = nil
+	require.NotContains(t, lastLine(m.content()), "copy")
+	_, cmd = m.Update(keyMsg("y"))
+	require.Nil(t, cmd)
+}
+
+// TestModel_deleteHelpNarrow checks that while the d key's question is open,
+// the help line says that y deletes, not that it copies, even in a window
+// so narrow that the help line uses short descriptions.
+func TestModel_deleteHelpNarrow(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+	m.deleting = &cfg.Items[3]
+	for _, width := range []int{80, 30, 20} {
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 20})
+		require.Contains(t, lastLine(m.content()), "y delete", width)
+		require.NotContains(t, lastLine(m.content()), "copy", width)
+	}
+}
+
 // TestModel_edit checks the e key: on an item with an EditPath, it runs the
 // editor and, when the editor exits, reloads the themes and stays on the
 // theme; on others it does nothing, and it's in the help line only where
