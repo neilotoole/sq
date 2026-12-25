@@ -1148,6 +1148,92 @@ func TestSQL_ReadOnly_SelfInsert(t *testing.T) {
 	}
 }
 
+// TestSQL_ReadOnly_DuckDBAttach verifies that --readonly refuses SQL that
+// attaches a DuckDB file for writing or imports a database, before it runs, and
+// that a document source whose data is in DuckDB refuses it too (gh2322).
+func TestSQL_ReadOnly_DuckDBAttach(t *testing.T) {
+	t.Parallel()
+
+	const (
+		errAttach = " is opened read-only, but the SQL attaches a database for writing"
+		errImport = " is opened read-only, but the SQL imports a database"
+	)
+	testCases := []struct {
+		name string
+		args []string
+		// sql is the input. FILE is the path of the file of @other.
+		sql     string
+		wantErr string
+		// want is the number of rows in @other.t afterward.
+		want string
+	}{
+		{
+			name: "statement", args: []string{"--src=@db", "--readonly"},
+			sql:     "ATTACH 'FILE' AS q (READ_WRITE); INSERT INTO q.t VALUES (2)",
+			wantErr: "sql: @db" + errAttach, want: "1",
+		},
+		{
+			name: "query", args: []string{"--src=@db", "--ro"},
+			sql:     "SELECT 1; ATTACH 'FILE' AS q (READ_WRITE); INSERT INTO q.t VALUES (2)",
+			wantErr: "sql: @db" + errAttach, want: "1",
+		},
+		{
+			name: "insert", args: []string{"--src=@db", "--readonly", "--insert=@dest.t"},
+			sql:     "ATTACH 'FILE' AS q (READ_WRITE); INSERT INTO q.t VALUES (2) RETURNING id",
+			wantErr: "sql: @db" + errAttach, want: "1",
+		},
+		{
+			name: "import", args: []string{"--src=@db", "--readonly"},
+			sql: "IMPORT DATABASE 'x'", wantErr: "sql: @db" + errImport, want: "1",
+		},
+		{
+			name: "document", args: []string{"--src=@csv"},
+			sql:     "SELECT 1; ATTACH 'FILE' AS q (READ_WRITE); INSERT INTO q.t VALUES (2)",
+			wantErr: "sql: @csv" + errAttach, want: "1",
+		},
+		{
+			name: "read_only_attach", args: []string{"--src=@db", "--readonly"},
+			sql: "ATTACH 'FILE' AS q; SELECT * FROM q.t", want: "1",
+		},
+		{
+			name: "no_flag", args: []string{"--src=@db"},
+			sql: "ATTACH 'FILE' AS q; INSERT INTO q.t VALUES (2)", want: "2",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := tu.TempDir(t)
+			fp := func(name string) string { return filepath.ToSlash(filepath.Join(dir, name)) }
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "a.csv"), []byte("id\n1\n"), 0o600))
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil).Hush().Add(
+				source.Source{Handle: "@db", Type: drivertype.DuckDB, Location: "duckdb://" + fp("db.duckdb")},
+				source.Source{Handle: "@other", Type: drivertype.DuckDB, Location: "duckdb://" + fp("other.duckdb")},
+				source.Source{Handle: "@scratch", Type: drivertype.DuckDB, Location: "duckdb://" + fp("scratch.duckdb")},
+				source.Source{Handle: "@dest", Type: drivertype.SQLite, Location: "sqlite3://" + fp("dest.db")},
+				source.Source{Handle: "@csv", Type: drivertype.CSV, Location: filepath.Join(dir, "a.csv")},
+			)
+			require.NoError(t, tr.Exec("scratch", "@scratch"))
+			for _, src := range []string{"@db", "@other"} {
+				require.NoError(t, tr.Reset().Exec("sql", "--src="+src, "CREATE TABLE t AS SELECT 1 AS id"))
+			}
+
+			err := tr.Reset().Exec(append(append([]string{"sql"}, tc.args...),
+				strings.ReplaceAll(tc.sql, "FILE", fp("other.duckdb")))...)
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+				require.NoFileExists(t, fp("dest.db"))
+			} else {
+				require.NoError(t, err)
+			}
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@other", "--csv", "--no-header", "SELECT count(*) FROM t"))
+			require.Equal(t, tc.want, strings.TrimSpace(tr.Out.String()))
+		})
+	}
+}
+
 // TestSQL_ReadOnly_RejectsWrites verifies a write statement under --readonly
 // surfaces DuckDB's native read-only error cleanly. Uses a temp copy of the
 // shared fixture so the write attempt can't accidentally mutate it.

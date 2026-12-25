@@ -144,6 +144,17 @@ because the two contradict each other. It also returns an error if you
 [`--insert`](/docs/output#insert) into the source that you're reading, because DuckDB can't open one
 file both read-only and for writing.
 
+With `--readonly`, SQL can still read other files, and attach another database to read from it. But
+`sq` returns an error if the SQL:
+
+- Attaches a database for writing, as `ATTACH 'other.duckdb' (READ_WRITE)` does. If the source is an
+  in-memory database, a plain `ATTACH` is refused too, because DuckDB would open the file for writing.
+  Use `ATTACH 'other.duckdb' (READ_ONLY)` instead. You can still attach a new `:memory:` database.
+- Uses `IMPORT DATABASE`, because that runs SQL from other files.
+
+`--readonly` doesn't prevent `COPY ... TO` or `EXPORT DATABASE` from writing files. They replace a
+file that already exists.
+
 If a location sets `access_mode=READ_ONLY`, and also sets `access_mode` to another value, `sq` returns
 an error. It also returns an error if the location sets `access_mode=READ_ONLY` where DuckDB ignores
 it, as in `access_mode=READ_ONLY;threads=2` (with `;` instead of `&`).
