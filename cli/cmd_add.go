@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/bigquery"
 	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
@@ -116,6 +117,7 @@ minimum, the following drivers are bundled:
   clickhouse ClickHouse
   oracle     Oracle Database (experimental)
   databricks Databricks (beta)
+  bigquery   Google BigQuery (beta)
   cassandra  Apache Cassandra (beta)
   csv        Comma-Separated Values
   tsv        Tab-Separated Values
@@ -135,6 +137,14 @@ The databricks driver also accepts a Databricks Go driver DSN, with or
 without "https://", and a JDBC URL ("jdbc:databricks://" or "jdbc:spark://")
 with AuthMech=3 or no AuthMech. sq add stores each in "databricks://" form.
 With flag -p, sq prompts for the personal access token.
+
+A bigquery location is a project and a dataset. BigQuery has no user or
+password. Instead, sq logs in with Google's application-default credentials,
+which "gcloud auth application-default login" sets up, or with the credentials
+file, such as a service account key, that parameter "credentials_file" names.
+Queries are billed to the location's project, unless parameter
+"billing_project" names another. By default, BigQuery refuses a query that
+would bill more than 10 GiB: see --driver.bigquery.max-bytes-billed.
 
 If there isn't already an active source, the newly added source becomes the
 active source (but the active group does not change). Otherwise you can
@@ -166,6 +176,15 @@ More examples:
 
   # Add a SQL warehouse on Databricks (beta), prompting for the token
   $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main' -p
+
+  # Add a BigQuery dataset (beta), using your gcloud login
+  $ sq add 'bigquery://my-project/sakila'
+
+  # Add a public BigQuery dataset, billing queries to your own project
+  $ sq add 'bigquery://bigquery-public-data/usa_names?billing_project=my-project'
+
+  # Add a BigQuery dataset, using a service account key
+  $ sq add 'bigquery://my-project/sakila?credentials_file=~/key.json'
 
   # Add a Cassandra source, with two hosts and the keyspace "sakila"
   $ sq add 'cassandra://user@node1,node2:9042/sakila' -p
@@ -221,6 +240,7 @@ func newSrcAddCmd(registry commandRegistry) *cobra.Command {
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Flag().Name, completeStrings(csv.NamedDelims()...)))
 	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
+	addOptionFlag(cmd.Flags(), bigquery.OptMaxBytesBilled)
 	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
 
 	registry.add(cmd, addContracts, func(cmd *cobra.Command, args []string) (string, error) {

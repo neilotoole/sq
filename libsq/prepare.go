@@ -247,7 +247,7 @@ func (p *pipeline) noMergeHint(qm *queryModel, isInner bool, frags *render.Fragm
 		if in, ok := r.inputOfResult(i); ok && in.tbl == "" && strings.EqualFold(in.name, name) {
 			continue
 		}
-		if strings.Contains(clauses, strings.ToLower(enquote(sc.Alias)+"."+enquote(name))) {
+		if strings.Contains(clauses, strings.ToLower(p.rc.FromName(sc.Alias)+"."+enquote(name))) {
 			return rndr.NoMergeHint(p.rc, sc.Alias)
 		}
 	}
@@ -338,6 +338,11 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 			ref = r.orderRef(sel, qm.orderBeforeProj())
 		case clauseGroupBy:
 			ref = r.groupRef(sel, qm.groupBeforeProj, false)
+			// If the columns that the query reads are known, and none has the
+			// name, it's the result column's.
+			if _, asked := r.askedCol(name); !asked && !r.inputsKnown() && r.isLeftToDatabase(name, qm.groupBeforeProj, ref) {
+				return nil, errz.Errorf("invalid query: can't tell whether {.%s} is a column or a result column", name)
+			}
 		case clauseHaving:
 			ref = r.groupRef(sel, qm.havingBeforeProj, true)
 		}
@@ -372,8 +377,8 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 // tables could have. The other clauses render its expression, which the
 // database evaluates again there: the window of rownum() doesn't sort on the
 // values of a column that isn't deterministic, such as "_random():k" (#1756).
-// A HAVING on MySQL or MariaDB names an expression's alias instead: see
-// render.Renderer.HavingAlias.
+// A HAVING on MySQL, MariaDB or BigQuery names an expression's alias instead:
+// see render.Renderer.HavingAlias.
 //
 // A result column that's a constant, such as "1:g", is never rendered as its
 // expression in ORDER BY or GROUP BY, where an integer is a result column's
@@ -390,7 +395,7 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 	enquote := p.rc.Dialect.Enquote
 	switch ref.kind {
 	case refInput:
-		if ref.rowNumAlias && p.rc.Renderer.RowNumGroupKeyIsAlias != nil {
+		if ref.rowNumAlias && p.rc.Renderer.RowNumGroupKey {
 			return enquote(name), true, nil
 		}
 		if r.sc == nil && len(r.qm.Joins) == 0 && !r.shadows(name) {
@@ -454,6 +459,12 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 		if clause == clauseHaving && p.rc.Renderer.HavingAlias && r.havingByAlias(ref.result, isInner) {
 			return enquote(alias), true, nil
 		}
+		if name := selectorColName(col); name != "" && p.rc.Renderer.ResultColsFirst && r.resultTakes(name) &&
+			(clause == clauseGroupBy || clause == clauseHaving) {
+			// The table of the selector's column isn't known, and another
+			// result column takes the column's name.
+			return enquote(alias), true, nil
+		}
 		expr, err := p.colExpr(col)
 		if err != nil || selectorColName(col) != "" {
 			// A selector of a column that isn't known, as it's written.
@@ -492,7 +503,7 @@ func (p *pipeline) inputRef(col inputCol) string {
 	if tbl == "" {
 		tbl = p.rc.SubqueryCols.Alias
 	}
-	return p.rc.Dialect.Enquote(tbl) + "." + p.rc.Dialect.Enquote(col.name)
+	return p.rc.FromName(tbl) + "." + p.rc.Dialect.Enquote(col.name)
 }
 
 // colExpr returns the rendered expression of the result column col, without
@@ -647,7 +658,23 @@ func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
 
 // renderHaving renders qm's HAVING. Its names are resolved as those of the
 // GROUP BY are: see renderGroupBy.
+//
+// A name in a function's arguments, or in a result column's expression, is a
+// column that the query reads. See render.Renderer.ResultColsFirst for the
+// databases that would read it as a result column.
 func (p *pipeline) renderHaving(qm *queryModel, isInner bool) (string, error) {
+	if p.rc.Renderer.ResultColsFirst {
+		r := p.resolver(qm)
+		p.rc.ArgRef = func(sel *ast.ColSelectorNode) (string, error) {
+			input, taken, err := r.takenInput(sel)
+			if err != nil || !taken {
+				return "", err
+			}
+			return p.inputRef(input), nil
+		}
+		defer func() { p.rc.ArgRef = nil }()
+	}
+
 	refs, err := p.clauseRefs(qm, isInner, clauseHaving)
 	if err != nil {
 		return "", err

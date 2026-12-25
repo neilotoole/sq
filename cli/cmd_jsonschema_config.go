@@ -127,6 +127,7 @@ func configSourceSchema(defs jsonschema.Definitions, opts []options.Opt) *jsonsc
 		name    string
 		drivers []drivertype.Type
 	}{
+		{"BigQueryOptions", []drivertype.Type{drivertype.BigQuery}},
 		{"CSVOptions", []drivertype.Type{drivertype.CSV, drivertype.TSV}},
 		{"CassandraOptions", []drivertype.Type{drivertype.Cassandra}},
 		{"DatabricksOptions", []drivertype.Type{drivertype.Databricks}},
