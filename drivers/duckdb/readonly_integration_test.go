@@ -218,6 +218,54 @@ func TestReadOnly_LocationForms(t *testing.T) {
 			mode: driver.ModeReadOnlyExplicit, wantOpenErr: errContradictory,
 		},
 		{name: "same_value_twice", params: "?access_mode=READ_ONLY&ACCESS_MODE=read_only", mode: driver.ModeReadWrite},
+		{
+			name: "contradictory_same_key", params: "?access_mode=READ_WRITE&access_mode=READ_ONLY",
+			mode: driver.ModeReadWrite, wantOpenErr: errContradictory + "READ_WRITE and READ_ONLY",
+		},
+		{
+			name: "contradictory_same_key_read_only_first", params: "?access_mode=READ_ONLY&access_mode=READ_WRITE",
+			mode: driver.ModeReadWrite, wantOpenErr: errContradictory + "READ_WRITE and READ_ONLY",
+		},
+		{
+			name:   "contradictory_three_values",
+			params: "?access_mode=AUTOMATIC&ACCESS_MODE=UNDEFINED&access_mode=READ_ONLY",
+			mode:   driver.ModeReadOnlyExplicit, wantOpenErr: errContradictory,
+		},
+		{
+			name: "same_key_read_only_twice", params: "?access_mode=READ_ONLY&access_mode=read_only",
+			mode: driver.ModeReadWrite,
+		},
+
+		// Nothing asks for READ_ONLY, so it doesn't matter which value DuckDB uses.
+		{
+			name: "writable_values", params: "?access_mode=UNDEFINED&ACCESS_MODE=AUTOMATIC",
+			mode: driver.ModeReadWrite, wantWritable: true,
+		},
+		{
+			name: "writable_values_explicit", params: "?access_mode=UNDEFINED&ACCESS_MODE=AUTOMATIC",
+			mode: driver.ModeReadOnlyExplicit,
+		},
+		{
+			name: "writable_values_read_write", params: "?access_mode=READ_WRITE&ACCESS_MODE=AUTOMATIC",
+			mode: driver.ModeReadWrite, wantWritable: true,
+		},
+		{
+			name: "ignored_read_write", params: "?access_mode=READ_WRITE;threads=2",
+			mode: driver.ModeReadWrite, wantWritable: true,
+		},
+		{
+			name: "ignored_read_write_explicit", params: "?access_mode=READ_WRITE;threads=2",
+			mode: driver.ModeReadOnlyExplicit,
+		},
+		{
+			name: "ignored_automatic_fragment", params: "?threads=2#access_mode=automatic",
+			mode: driver.ModeReadWrite, wantWritable: true,
+		},
+		// DuckDB would refuse this value if it saw it.
+		{
+			name: "ignored_unknown_value", params: "?access_mode=READONLY;threads=2",
+			mode: driver.ModeReadWrite, wantOpenErr: errIgnored,
+		},
 
 		// duckdb-go would skip access_mode.
 		{
@@ -301,4 +349,64 @@ func TestReadOnly_LocationForms(t *testing.T) {
 			require.ErrorContains(t, err, "read-only")
 		})
 	}
+}
+
+// TestReadOnly_InMemory verifies that sq opens an in-memory database whatever
+// its location says about access_mode, if DuckDB does. There's no file to
+// protect, and the database can't be read-only.
+func TestReadOnly_InMemory(t *testing.T) {
+	t.Parallel()
+
+	for _, loc := range []string{
+		"duckdb://",
+		"duckdb://:memory:",
+		"duckdb://:memory:?threads=2",
+		"duckdb://?threads=2#access_mode=READ_ONLY",
+		"duckdb://:memory:?access_mode=READ_ONLY;threads=2",
+	} {
+		for _, mode := range []driver.AccessMode{
+			driver.ModeReadWrite, driver.ModeReadOnly, driver.ModeReadOnlyExplicit,
+		} {
+			t.Run(loc+"/"+mode.String(), func(t *testing.T) {
+				t.Parallel()
+				drvr, err := (&duckdb.Provider{Log: lgt.New(t)}).DriverFor(testh.DuckDBType())
+				require.NoError(t, err)
+				src := testh.MakeDuckDBSource("@mem", "")
+				src.Location = loc
+				grip, err := drvr.Open(context.Background(), src, mode)
+				require.NoError(t, err)
+				require.NoError(t, grip.Close())
+			})
+		}
+	}
+}
+
+// TestReadOnly_CheckedAfterOpen verifies that a location that sets
+// access_mode=READ_ONLY never leaves the file writable, without --readonly,
+// even if sq's own checks of the location miss a contradiction. DuckDB cuts the
+// second key at the NUL, and then uses either value, at random.
+func TestReadOnly_CheckedAfterOpen(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := copyToTempDuckDB(t)
+	drvr, err := (&duckdb.Provider{Log: lgt.New(t)}).DriverFor(testh.DuckDBType())
+	require.NoError(t, err)
+	src := testh.MakeDuckDBSource("@src", path)
+	src.Location += "?access_mode=READ_ONLY&access_mode%00=AUTOMATIC"
+
+	var refused int
+	for range 40 {
+		grip, err := drvr.Open(ctx, src, driver.ModeReadWrite)
+		if err != nil {
+			require.ErrorContains(t, err, "cannot open @src read-only: DuckDB opened it for writing")
+			refused++
+			continue
+		}
+		db, err := grip.DB(ctx)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, "CREATE TABLE probe (id INTEGER)")
+		require.ErrorContains(t, err, "read-only")
+		require.NoError(t, grip.Close())
+	}
+	require.NotZero(t, refused, "DuckDB never opened the file for writing, so this tested nothing")
 }

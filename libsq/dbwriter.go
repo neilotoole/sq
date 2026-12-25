@@ -198,9 +198,9 @@ func NewLazyDBWriter(msg string, destSrc *source.Source, destDrvr driver.Driver,
 // query must not have started: it could change data, as "DELETE ... RETURNING"
 // does.
 //
-// The query and the writer share a pool only if they use the same source. See
-// driver.Grips.Open, which returns one grip for a given handle, catalog and
-// schema. A query that joins sources runs against the join DB instead.
+// The query and the writer can share a pool only if they use the same source. See
+// driver.Grips.Open, which returns one grip for a given handle, catalog, schema
+// and access mode. A query that joins sources runs against the join DB instead.
 func checkConnLimit(ctx context.Context, queryGrip driver.Grip, recw RecordWriter) error {
 	w, ok := recw.(*DBWriter)
 	if !ok {
@@ -217,6 +217,25 @@ func checkConnLimit(ctx context.Context, queryGrip driver.Grip, recw RecordWrite
 		return err
 	}
 	if db.Stats().MaxOpenConnections != 1 {
+		return nil
+	}
+
+	// The access modes can still differ, as with "sq sql --readonly". Compare the
+	// pools. The writer normally opens the destination only once the query has
+	// returned a row, so that a failed query doesn't create a SQLite file. That
+	// can't happen here, because the query's grip has the same source open.
+	destGrip, err := w.openDest(ctx)
+	if err != nil {
+		return err
+	}
+	if destGrip == nil {
+		return nil // Open returns an error for this.
+	}
+	destDB, err := destGrip.DB(ctx)
+	if err != nil {
+		return err
+	}
+	if destDB != db {
 		return nil
 	}
 	return errz.Errorf("inserting into %s from a query of the same source needs two connections, but its %s is 1",

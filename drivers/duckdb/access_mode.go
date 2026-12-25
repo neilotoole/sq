@@ -3,7 +3,9 @@ package duckdb
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -59,34 +61,67 @@ func parseLocation(loc string) (parts locationParts, ok bool) {
 	return parts, true
 }
 
-// checkAccessMode returns an error if it's not clear how src's location wants
-// the file to be opened: it has an access_mode that duckdb-go ignores, such as
-// "access_mode=READ_ONLY;threads=2", or it has two that differ, of which DuckDB
-// uses either one. Otherwise, a location that sets access_mode=READ_ONLY could
-// be opened for writing.
+// checkAccessMode returns an error if src's location sets access_mode=READ_ONLY,
+// but DuckDB could open the file for writing anyway. That's so if duckdb-go
+// ignores the param, as for "access_mode=READ_ONLY;threads=2", or if the location
+// also sets access_mode to another value, because DuckDB uses only one of them.
+//
+// It doesn't matter if every value allows writing, or if the database is in
+// memory, because then there's nothing to protect. An unknown value, such as
+// READONLY, counts as READ_ONLY: DuckDB refuses it if it isn't ignored.
 func checkAccessMode(src *source.Source) error {
+	if filePathFromLocation(src.Location) == "" {
+		return nil
+	}
+
 	parts, _ := parseLocation(src.Location)
 	for _, param := range strings.FieldsFunc(parts.ignored, func(r rune) bool {
 		return strings.ContainsRune("&;#?", r)
 	}) {
-		key, _, _ := strings.Cut(param, "=")
-		if unescaped, err := url.QueryUnescape(key); err == nil {
-			key = unescaped
-		}
-		if strings.EqualFold(key, accessModeKey) {
+		key, mode, _ := strings.Cut(param, "=")
+		if strings.EqualFold(unescapeParam(key), accessModeKey) && !allowsWriting(unescapeParam(mode)) {
 			return errz.Errorf("duckdb: cannot open %s: its location sets access_mode where DuckDB ignores it",
 				src.Handle)
 		}
 	}
 
-	_, mode, _ := accessModeParam(parts.params)
-	for key, vals := range parts.params {
-		if strings.EqualFold(key, accessModeKey) && !strings.EqualFold(vals[0], mode) {
+	var modes []string
+	for _, key := range slices.Sorted(maps.Keys(parts.params)) {
+		if strings.EqualFold(key, accessModeKey) {
+			modes = append(modes, parts.params[key]...)
+		}
+	}
+	i := slices.IndexFunc(modes, func(mode string) bool { return !allowsWriting(mode) })
+	if i < 0 {
+		return nil
+	}
+	for _, mode := range modes {
+		if !strings.EqualFold(mode, modes[i]) {
 			return errz.Errorf("duckdb: cannot open %s: its location sets access_mode to both %s and %s",
-				src.Handle, mode, vals[0])
+				src.Handle, mode, modes[i])
 		}
 	}
 	return nil
+}
+
+// allowsWriting returns true if DuckDB opens a file for writing if access_mode
+// is mode. It treats AUTOMATIC and UNDEFINED as READ_WRITE.
+func allowsWriting(mode string) bool {
+	switch strings.ToUpper(mode) {
+	case "READ_WRITE", "AUTOMATIC", "UNDEFINED":
+		return true
+	default:
+		return false
+	}
+}
+
+// unescapeParam returns s, a key or value in a query string, unescaped. If it's
+// malformed, it's returned unchanged.
+func unescapeParam(s string) string {
+	if unescaped, err := url.QueryUnescape(s); err == nil {
+		return unescaped
+	}
+	return s
 }
 
 // accessModeParam returns the access_mode param in params, with its key and

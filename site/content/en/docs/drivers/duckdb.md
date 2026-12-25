@@ -144,9 +144,9 @@ because the two contradict each other. It also returns an error if you
 [`--insert`](/docs/output#insert) into the source that you're reading, because DuckDB can't open one
 file both read-only and for writing.
 
-If a location sets `access_mode` twice, with different values, or in a way that DuckDB ignores, such
-as `access_mode=READ_ONLY;threads=2` (with `;` instead of `&`), `sq` returns an error instead of
-opening the file.
+If a location sets `access_mode=READ_ONLY`, but DuckDB could still open the file for writing, `sq`
+returns an error. That's so if the location also sets `access_mode` to another value, or if DuckDB
+ignores the parameter, as it does in `access_mode=READ_ONLY;threads=2` (with `;` instead of `&`).
 
 {{< alert icon="👉" >}}
 If the path of a DuckDB file contains `#`, the parameters in its location have no effect, so `sq`
