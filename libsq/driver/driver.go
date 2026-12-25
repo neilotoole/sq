@@ -349,6 +349,14 @@ type InsertConnPreparer interface {
 	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
 }
 
+// BackingGripper is an optional interface implemented by a Grip that executes
+// queries against another Grip, such as a document source backed by the
+// scratch database.
+type BackingGripper interface {
+	// BackingGrip returns the Grip whose database queries run against.
+	BackingGrip() Grip
+}
+
 // ReadOnlyConflictDetector is an optional interface implemented by
 // drivers whose location syntax can explicitly demand write access,
 // contradicting a read-only request. The canonical example is DuckDB's

@@ -420,6 +420,24 @@ func queryDB(ctx context.Context, grip driver.Grip, db sqlz.DB, recw RecordWrite
 	return grip.DB(ctx)
 }
 
+// queryDBSource returns the source of the database that grip executes queries
+// against, unwrapping document grips backed by the scratch database so
+// PrepareInsertConn can detect inserts into the queried file (gh2228).
+func queryDBSource(grip driver.Grip) *source.Source {
+	for range 8 {
+		bg, ok := grip.(driver.BackingGripper)
+		if !ok {
+			break
+		}
+		inner := bg.BackingGrip()
+		if inner == nil || inner == grip {
+			break
+		}
+		grip = inner
+	}
+	return grip.Source()
+}
+
 func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	recw RecordWriter, hints map[int]kind.Kind, query sqlQuery,
 ) error {
@@ -610,7 +628,7 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	if w, ok := recw.(*DBWriter); ok {
-		if err = w.setQuery(grip.Source(), recMeta); err != nil {
+		if err = w.setQuery(grip.Source(), queryDBSource(grip), recMeta); err != nil {
 			return err
 		}
 	}
