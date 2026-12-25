@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -509,6 +510,38 @@ func Test_grip_MetadataEnrichment(t *testing.T) {
 	_, err = g.TableMetadata(context.Background(), "actor")
 	require.True(t, errors.As(err, &discErr),
 		"TableMetadata must route errors through enrichConnError, got: %v", err)
+}
+
+// TestGetTblRowCounts_Batches verifies that each count is matched to its table
+// across several batches.
+func TestGetTblRowCounts_Batches(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+
+	names := make([]string, 1100)
+	want := make([]int64, len(names))
+	for i := range names {
+		names[i] = fmt.Sprintf(`t "%d"`, i)
+		want[i] = int64(i % 7)
+		_, err = db.ExecContext(ctx, fmt.Sprintf(
+			`CREATE TABLE %[1]s AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 10)
+SELECT x FROM c WHERE x <= %[2]d`, stringz.DoubleQuote(names[i]), want[i],
+		))
+		require.NoError(t, err)
+	}
+
+	got, err := getTblRowCounts(ctx, db, names)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	got, err = getTblRowCounts(ctx, db, nil)
+	require.NoError(t, err)
+	require.Empty(t, got)
 }
 
 // Test_enrichingSQLDriver_ErrWrapFunc verifies the grip-level wiring:
@@ -1186,4 +1219,46 @@ func TestMetadata_BulkMatchesSingleTable(t *testing.T) {
 		gotIndexes[idx.Name] = idx.Columns
 	}
 	require.Equal(t, map[string][]string{"b_xy": {"y", "x"}, "b_mixed": {"", "x"}}, gotIndexes)
+}
+
+// TestMetadataForeignKeys_CaseInsensitive tests a REFERENCES clause that spells
+// the parent table's name in a different case, for a table that's also
+// inspected under a different case (gh1311).
+func TestMetadataForeignKeys_CaseInsensitive(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+
+	for _, stmt := range []string{
+		`CREATE TABLE parent (id INTEGER PRIMARY KEY, code TEXT UNIQUE)`,
+		`CREATE TABLE child (parent_id INTEGER REFERENCES PARENT)`,
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	allTables, err := getAllTableMetadata(ctx, db, "main")
+	require.NoError(t, err)
+	srcMeta := &metadata.Source{Tables: allTables}
+	metadata.LinkForeignKeys(lg.FromContext(ctx), srcMeta)
+	single, err := getTableMetadata(ctx, db, "Parent")
+	require.NoError(t, err)
+
+	for _, parent := range []*metadata.Table{single, srcMeta.Table("parent")} {
+		require.NotNil(t, parent)
+		require.Equal(t, "parent", parent.Name)
+		require.NotNil(t, parent.FK)
+		require.Len(t, parent.FK.Incoming, 1)
+		require.Equal(t, "child", parent.FK.Incoming[0].Table)
+		require.Equal(t, "parent", parent.FK.Incoming[0].RefTable)
+		require.Equal(t, []string{"id"}, parent.FK.Incoming[0].RefColumns)
+		require.Len(t, parent.Indexes, 1)
+		require.Equal(t, "parent", parent.Indexes[0].Table)
+		require.Len(t, parent.UniqueConstraints, 1)
+		require.Equal(t, "parent", parent.UniqueConstraints[0].Table)
+	}
 }

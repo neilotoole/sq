@@ -47,6 +47,9 @@
     "port": 9042,
     "env": "SQ_TEST_SRC__SAKILA_CASS",
     "dsn": "cassandra://sakila:p_ssW0rd@localhost:9042/sakila",
+    "container_env": {
+      "JVM_EXTRA_OPTS": "-Dcassandra.skip_wait_for_gossip_to_settle=0 -Dcassandra.config.allow_system_properties=true -Dcassandra.settings.materialized_views_enabled=true"
+    },
     "tags": ["5", "4"]
   }
 }

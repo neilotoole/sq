@@ -155,15 +155,18 @@ func TestConnDSN_ReadOnly(t *testing.T) {
 }
 
 // A read-write DSN is also a file: URI, but gets no mode of its own, so that
-// SQLite can create a missing file.
+// SQLite can create a missing file. Its transactions take the write lock when
+// they begin, unless the location has its own _txlock (gh2259).
 func TestConnDSN_ReadWrite(t *testing.T) {
 	t.Chdir(tu.TempDir(t))
 	for _, tc := range []struct{ dsn, want string }{
-		{"new #1.db", "file:new%20%231.db"},
-		{"new.db?_loc=UTC", "file:new.db?_loc=UTC"},
-		{"new.db?mode=rwc", "file:new.db?mode=rwc"},
-		{"new.db?immutable=0&cache=true", "file:new.db?immutable=0&cache=shared"},
-		{"file:new.db", "file:new.db"},
+		{"new #1.db", "file:new%20%231.db?_txlock=immediate"},
+		{"new.db?_loc=UTC", "file:new.db?_loc=UTC&_txlock=immediate"},
+		{"new.db?mode=rwc", "file:new.db?mode=rwc&_txlock=immediate"},
+		{"new.db?immutable=0&cache=true", "file:new.db?immutable=0&cache=shared&_txlock=immediate"},
+		{"file:new.db", "file:new.db?_txlock=immediate"},
+		{"new.db?_txlock=deferred", "file:new.db?_txlock=deferred"},
+		{"new.db?_loc=UTC#frag", "file:new.db?_loc=UTC&_txlock=immediate#frag"},
 		{":memory:", ":memory:"},
 	} {
 		t.Run(tc.dsn, func(t *testing.T) {

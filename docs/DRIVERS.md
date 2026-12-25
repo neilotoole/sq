@@ -113,8 +113,13 @@ past drivers shipped without some of them. Work through the list.
      `Redact` and `RedactLiteral` handle the new driver's location syntax.
    - Add any new secret-bearing query parameter to `IsSecretQueryParam`, which drives masking,
      redaction and completion's secret stripping.
-   - Every path that returns a parse error must redact credentials from the location it reports
-     ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's paths leaking them).
+   - A parse error must not show any part of the location that could hold a password, and neither
+     must the error it wraps ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's
+     paths leaking them). `net/url` errors quote the whole URL, and their cause can quote part of a
+     password as a port. Wrap `httpz.URLErrorReason(err)` instead of the `net/url` or dburl error.
+     If the driver's library parses the location itself, call `url.Parse` first, and if the driver
+     changes the location before passing it on, such as its scheme, mask the library's parse error
+     too.
 5. **Shell completion**: implement `ConnParams` and `LocationShape`, which `driver.SQLDriver`
    declares; add a `TestDriverShape_{Driver}` to
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)

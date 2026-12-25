@@ -134,7 +134,7 @@ jobs:
     needs: setup
     if: ${{ fromJSON(needs.setup.outputs.matrix).include[0] != null }}
     # Concise name; without this the matrix auto-appends every include field
-    # (image, port, container_port, env) to the job title.
+    # (image, port, container_port, env, container_env) to the job title.
     name: test ${{ matrix.engine }}:${{ matrix.tag }}
     runs-on: ubuntu-24.04
     strategy:
@@ -154,8 +154,14 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
           PORTS: ${{ matrix.port }}:${{ matrix.container_port }}
+          CONTAINER_ENV: ${{ toJSON(matrix.container_env) }}
         run: |
           set -euo pipefail
+          vars=$(jq -r 'to_entries[] | "\(.key)=\(.value)"' <<<"$CONTAINER_ENV")
+          env_args=()
+          while IFS= read -r var; do
+            if [ -n "$var" ]; then env_args+=(--env "$var"); fi
+          done <<<"$vars"
           (
             set +e
             rc=1
@@ -168,7 +174,7 @@ jobs:
             done
             if [ "$rc" = 0 ]; then
               echo "pull done $(date -u +%T)"
-              docker run --detach --name sakila-db --publish "$PORTS" "$IMAGE"
+              docker run --detach --name sakila-db --publish "$PORTS" "${env_args[@]}" "$IMAGE"
               rc=$?
             fi
             echo "$rc" > "$RUNNER_TEMP/db-start.rc"

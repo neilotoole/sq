@@ -14,15 +14,15 @@ to. Each entry shows how values changed and how to adjust your filters. The
 
 <div class="inspect-changelog">
 
-## Unreleased {#unreleased}
+## v0.59.0 {#v0-59-0}
 
 Upgrading from `v0.58.2`
 · [Previous JSON Schemas (rev3)](https://sq.io/jsonschema/rev3/schemacatalog.json)
-· [Preview JSON Schemas (rev4)](https://sq.io/jsonschema/rev4/schemacatalog.json)
+· [Current JSON Schemas (rev4)](https://sq.io/jsonschema/rev4/schemacatalog.json)
 
-### JSON Schema comparison {#unreleased-schemas}
+### JSON Schema comparison {#v0-59-0-schemas}
 
-{{< readfile file="unreleased.diff.md" required="true" >}}
+{{< readfile file="v0.59.0.diff.md" required="true" >}}
 
 ### Postgres foreign keys
 
@@ -34,13 +34,13 @@ Earlier versions could report the wrong parent, repeat a column or list an unrel
 $ sq inspect @postgres.users --json | jq -c '[.fk.incoming[].table]'
 # v0.58.2
 ["invoices","orders"]
-# Unreleased
+# v0.59.0
 ["orders"]
 
 $ sq inspect @postgres.orders --json | jq -c '.fk.outgoing[0] | [.columns, .ref_table]'
 # v0.58.2
 [["owner_id","owner_id"],"orgs"]
-# Unreleased
+# v0.59.0
 [["owner_id"],"users"]
 ```
 
@@ -52,6 +52,35 @@ another table to that constraint.
 When you inspect one table, `.fk.incoming` now lists only keys declared in the current schema,
 as it does when you inspect the whole source. To find a reference from another schema, inspect
 the declaring table there and check `.fk.outgoing[].ref_schema`.
+
+### Schema overrides on SQL Server, Oracle and ClickHouse
+
+`sq inspect` now describes the schema that queries use when you set one with `--src.schema`, or
+with the source's `schema` field. Before, inspecting a whole source described the login's default
+schema on SQL Server and Oracle, and the connection's database on ClickHouse. Inspecting one table
+on SQL Server or Oracle could describe a table of the same name in another schema. In this
+example, the SQL Server database has a `sales` schema with its own `actor` table:
+
+```shell
+$ sq inspect @ms --src.schema sales --json | jq -r '.name_fq'
+# v0.58.2
+sakila.dbo
+# v0.59.0
+sakila.sales
+
+$ sq inspect @ms.actor --src.schema sales --json | jq -c '[.name_fq, .row_count]'
+# v0.58.2
+["sakila.dbo.actor",200]
+# v0.59.0
+["sakila.sales.actor",2]
+```
+
+If a script sets a schema on one of these databases, check that it expects that schema's tables.
+To describe the default schema, remove the override. `--schemata` now marks the schema you set as
+`active` too.
+
+On Oracle, `size` is omitted if the schema doesn't belong to the connected user, because Oracle
+only reports the storage of the user's own objects.
 
 ### Database properties of document sources
 
@@ -86,7 +115,7 @@ sq inspect @rq --json |
 { "fk": [], "indexes": [] }
 ```
 
-**After**
+**After** (`v0.59.0`)
 
 ```json
 {
@@ -102,6 +131,41 @@ too.
 On SQLite and rqlite, a foreign key can leave out the columns it refers to, as in
 `REFERENCES parent`. `sq inspect` used to fail on these. Now `ref_columns` lists the parent table's
 primary key. If the parent table doesn't exist, the entry in `ref_columns` is an empty string.
+
+### Table names on SQLite and rqlite
+
+SQLite and rqlite ignore case in table names. `sq inspect` now does the same in two more places.
+
+- **Foreign keys.** `ref_table` is now the parent table's own name, even if the foreign key spells
+  it differently. The parent table now lists that foreign key in `fk.incoming` too.
+- **rqlite tables.** You can now inspect a table using any case, as in `sq inspect @rq.ACTOR`.
+  The output shows the table's own name, `actor`. Before, this failed. Triggers declared with a
+  different case are also listed now.
+
+For example, suppose a SQLite table named `parent` has a child table declared with
+`REFERENCES PARENT (id)`. This lists each table's foreign keys:
+
+```sh
+sq inspect @fk --json |
+  jq -c '.tables[] | {name, outgoing: [.fk.outgoing[]?.ref_table], incoming: [.fk.incoming[]?.table]}'
+```
+
+**Before** (`v0.58.2`)
+
+```json
+{"name":"child","outgoing":["PARENT"],"incoming":[]}
+{"name":"parent","outgoing":[],"incoming":[]}
+```
+
+**After** (`v0.59.0`)
+
+```json
+{"name":"child","outgoing":["parent"],"incoming":[]}
+{"name":"parent","outgoing":[],"incoming":["child"]}
+```
+
+If a script matches `ref_table` against the spelling in the `CREATE TABLE` statement, match the
+parent table's own name instead.
 
 ## v0.58.1 {#v0-58-1}
 

@@ -6,15 +6,18 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	_ "github.com/sijms/go-ora/v2" // Registers database/sql driver name "oracle".
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -63,6 +66,7 @@ func (d *driveri) ConnParams() map[string][]string {
 		"wallet":             nil,
 		"TRACE FILE":         nil,
 		"CONNECTION TIMEOUT": {"30"},
+		"SERVER LOCATION":    {"UTC"},
 	}
 }
 
@@ -248,15 +252,72 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
-	// go-ora expects a URL such as:
-	// oracle://user:password@host:1521/service_name
-	db, err := sql.Open("oracle", src.Location)
+	// go-ora doesn't parse the location until it connects, and its error for an
+	// invalid URL quotes all of it, including the password.
+	if _, err := url.Parse(src.Location); err != nil {
+		return nil, errz.Wrapf(httpz.URLErrorReason(err), "invalid source location for %s", src.Handle)
+	}
+
+	dsn, err := dsnFromLocation(src.Location)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("oracle", dsn)
 	if err != nil {
 		return nil, errw(err)
 	}
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
+}
+
+// dsnFromLocation returns the go-ora DSN for a source location. Each is a URL
+// such as:
+//
+//	oracle://user:password@host:1521/service_name
+//
+// The DSN sets go-ora's SERVER LOCATION option to UTC, unless loc already sets
+// that option. DATE and TIMESTAMP values have no time zone, and go-ora returns
+// them in the SERVER LOCATION zone, keeping the clock time. Without the option,
+// go-ora uses the server's current UTC offset, so converting a value to UTC
+// would shift its clock time. TIMESTAMP WITH TIME ZONE and TIMESTAMP WITH LOCAL
+// TIME ZONE values aren't affected by the option.
+//
+// It returns an error if loc sets the option to something that isn't a time zone
+// name. go-ora ignores such a value, and uses the server's offset.
+func dsnFromLocation(loc string) (string, error) {
+	const param = "SERVER LOCATION"
+
+	u, err := url.Parse(loc)
+	if err != nil {
+		// doOpen has already rejected a location that isn't a valid URL.
+		return loc, nil //nolint:nilerr
+	}
+
+	q, isSet := u.Query(), false
+	for key, vals := range q {
+		// As go-ora does, compare the key in upper case, use only the first
+		// value, and treat an empty value as unset. This isn't
+		// strings.EqualFold, which differs from go-ora for some non-ASCII keys.
+		if strings.ToUpper(key) != param {
+			continue
+		}
+		if vals[0] == "" {
+			delete(q, key)
+			continue
+		}
+		if _, err = time.LoadLocation(vals[0]); err != nil {
+			return "", errz.Wrapf(err, "oracle: invalid location param {%s}", param)
+		}
+		isSet = true
+	}
+	if isSet {
+		return loc, nil
+	}
+
+	q.Set(param, "UTC")
+	u.RawQuery = q.Encode()
+	return u.String(), nil
 }
 
 // ValidateSource implements driver.Driver.
@@ -397,6 +458,20 @@ WHERE object_name = :1
 	return count > 0, nil
 }
 
+// A materialized view's container also appears in ALL_TABLES. Exclude
+// the container so both listings and source metadata report the view once.
+const (
+	queryTables = `SELECT t.table_name FROM all_tables t
+WHERE t.owner = :1 AND t.temporary = 'N'
+  AND NOT EXISTS (
+    SELECT 1 FROM all_mviews m
+    WHERE m.owner = t.owner AND m.mview_name = t.table_name
+  )
+ORDER BY t.table_name`
+	queryMViews = `SELECT mview_name FROM all_mviews WHERE owner = :1 ORDER BY mview_name`
+	queryViews  = `SELECT view_name FROM all_views WHERE owner = :1 ORDER BY view_name`
+)
+
 // ListTableNames implements driver.SQLDriver.
 func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, tables, views bool) ([]string, error) {
 	names := []string{}
@@ -404,88 +479,28 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 		return names, nil
 	}
 
-	if schma == "" {
+	owner := strings.ToUpper(schma)
+	if owner == "" {
 		var err error
-		schma, err = d.CurrentSchema(ctx, db)
+		owner, err = d.CurrentSchema(ctx, db)
 		if err != nil {
 			return nil, err
 		}
 	}
-	owner := strings.ToUpper(schma)
 
+	var queries []string
 	if tables {
-		// A materialized view's container table appears in ALL_TABLES under
-		// the same name as the MV in ALL_MVIEWS. Exclude those container
-		// tables so the MV name isn't returned twice (once here, once from
-		// the ALL_MVIEWS query below).
-		const queryTables = `SELECT t.table_name FROM all_tables t
-WHERE t.owner = :1 AND t.temporary = 'N'
-  AND NOT EXISTS (
-    SELECT 1 FROM all_mviews m
-    WHERE m.owner = t.owner AND m.mview_name = t.table_name
-  )
-ORDER BY t.table_name`
-		rows, err := db.QueryContext(ctx, queryTables, owner)
-		if err != nil {
-			return nil, errw(err)
-		}
-		defer rows.Close()
-
-		for rows.Next() {
-			var name string
-			if err = rows.Scan(&name); err != nil {
-				return nil, errw(err)
-			}
-			names = append(names, name)
-		}
-
-		if err = rows.Err(); err != nil {
-			return nil, errw(err)
-		}
-
-		const queryMV = `SELECT mview_name FROM all_mviews
-WHERE owner = :1
-ORDER BY mview_name`
-		rowsMV, err := db.QueryContext(ctx, queryMV, owner)
-		if err != nil {
-			return nil, errw(err)
-		}
-		defer rowsMV.Close()
-
-		for rowsMV.Next() {
-			var name string
-			if err = rowsMV.Scan(&name); err != nil {
-				return nil, errw(err)
-			}
-			names = append(names, name)
-		}
-
-		if err = rowsMV.Err(); err != nil {
-			return nil, errw(err)
-		}
+		queries = append(queries, queryTables, queryMViews)
 	}
-
 	if views {
-		const queryViews = `SELECT view_name FROM all_views
-WHERE owner = :1
-ORDER BY view_name`
-		rows, err := db.QueryContext(ctx, queryViews, owner)
+		queries = append(queries, queryViews)
+	}
+	for _, query := range queries {
+		objects, err := queryOracleObjectNames(ctx, db, owner, query)
 		if err != nil {
-			return nil, errw(err)
+			return nil, err
 		}
-		defer rows.Close()
-
-		for rows.Next() {
-			var name string
-			if err = rows.Scan(&name); err != nil {
-				return nil, errw(err)
-			}
-			names = append(names, name)
-		}
-
-		if err = rows.Err(); err != nil {
-			return nil, errw(err)
-		}
+		names = append(names, objects...)
 	}
 
 	sort.Strings(names)

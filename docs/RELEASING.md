@@ -494,13 +494,21 @@ fix too (step 1), and say so in the PR or advisory. For v0.56.1 this was
 failed at `Generate SBOM` as it did for v0.56.0. Test flakes fixed only on `master` can also
 recur, so expect to rerun a failed job.
 
+Before tagging, compare the live redirects with `site/static/_redirects` on the patch branch.
+If the JSON Schema redirect is live but the branch predates it, carry the rule into the patch
+along with its cache policy in `site/netlify.toml` if needed. The tag's `jsonschemer` may
+also predate the redirect check, so a successful deployment can still remove the redirect.
+
 ### After the release
 
 - **sq.io**: Site Publish (release)
   ([`site-publish-release.yml`](../.github/workflows/site-publish-release.yml)) deploys the site
   from the patch tag, which rolls back any site changes published from `master` since the last
-  release. If `master`'s site had moved on, rerun Site Publish (dispatch)
-  ([`site-publish-dispatch.yml`](../.github/workflows/site-publish-dispatch.yml)) from `master`.
+  release. If the JSON Schema redirect was live, verify that `/jsonschema` and `/jsonschema/`
+  still return HTTP 302 to `/docs/jsonschema/` and that `/jsonschema/latest/schemacatalog.json`
+  still serves JSON directly. To restore site changes, rerun
+  [Site Publish (dispatch)](../.github/workflows/site-publish-dispatch.yml) from `master`
+  only when its entire site is ready to publish.
 - **`install.sh`**: the patch release attaches the tag's `install.sh`, and `sq.io/install.sh`
   serves the latest release's copy. If `install.sh` has fixes on `master` that should stay live,
   replace the asset as described in [`install.sh`](#installsh).

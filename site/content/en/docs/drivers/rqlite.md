@@ -185,8 +185,11 @@ only through a proxy. For a multi-node cluster, leave it off.
 
 ### `timeout`
 
-Timeout in seconds for each HTTP request to the node. Defaults to `10`. Increase it for slow links
-or large writes.
+Timeout in seconds for each HTTP request to the node, including one that runs a query. Defaults to
+`10`. Increase it for slow links, slow queries or large writes.
+
+[`conn.open-timeout`](/docs/config#connopen-timeout) also limits the time taken to connect, but not
+the time that a query takes.
 
 ### `tls`
 
@@ -234,6 +237,10 @@ trigger names to be unique, so `sq` adds the new table's name to each one. For e
 `idx_fk_film_actor_film_film_actor_bak`.
 
 If a table has a foreign key to itself, the copy's foreign key points to the copy.
+
+A trigger that refers to the original table refers to the copy instead. The copy fails, and creates
+nothing, if `sq` can't copy a trigger faithfully. For example, that happens if the trigger has a CTE
+or alias with the same name as the new table.
 
 ## UUID columns
 

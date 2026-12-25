@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/cli/diff"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -28,6 +29,68 @@ import (
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
+
+// DuckDB doesn't name the missing table in its not-found errors. A table
+// diff needs the same listing as a source diff to tell an absent table
+// from a view whose underlying table is gone.
+func TestDiff_SchemaOverride(t *testing.T) {
+	th := testh.New(t)
+	path := filepath.Join(tu.TempDir(t), "listing.duckdb")
+	db, err := sql.Open("duckdb", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	for _, stmt := range []string{
+		"CREATE TABLE only_main (v INTEGER)",
+		"CREATE SCHEMA sales",
+		"CREATE TABLE sales.orders AS SELECT 123 AS v",
+		"CREATE SCHEMA archive",
+		"CREATE TABLE archive.blank (v INTEGER)",
+		"CREATE SCHEMA reports",
+		"CREATE TABLE reports.gone (v INTEGER)",
+		"CREATE VIEW reports.broken AS SELECT * FROM reports.gone",
+		"DROP TABLE reports.gone",
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Close())
+
+	src := func(schema string) source.Source {
+		return source.Source{
+			Handle:   "@" + schema,
+			Type:     drivertype.DuckDB,
+			Location: "duckdb://" + path,
+			Schema:   schema,
+		}
+	}
+	newRun := func(t *testing.T) *testrun.TestRun {
+		t.Helper()
+		return testrun.New(th.Context, t, nil).Hush().Add(src("sales"), src("archive"), src("reports"))
+	}
+	for _, mode := range []string{"--data", "--schema"} {
+		t.Run("source"+mode, func(t *testing.T) {
+			tr := newRun(t)
+			err := tr.Exec("diff", mode, "@sales", "@archive")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "%v", err)
+			require.Contains(t, tr.OutString(), "orders")
+			require.NotContains(t, tr.OutString(), "only_main")
+			if mode == "--data" {
+				require.Contains(t, tr.OutString(), "123")
+			}
+		})
+	}
+
+	t.Run("default_schema_only", func(t *testing.T) {
+		// only_main is absent from sales. Against an empty table it has no differences.
+		require.NoError(t, newRun(t).Exec("diff", "--data", "@sales.only_main", "@archive.blank"))
+	})
+	t.Run("broken_view", func(t *testing.T) {
+		err := newRun(t).Exec("diff", "--data", "@reports.broken", "@archive.blank")
+		require.ErrorContains(t, err, "@reports.broken matches a table in source metadata")
+		require.Equal(t, 2, errz.ExitCode(err))
+	})
+}
 
 // TestExecTableDiff_OneSideListingFails verifies a table diff when fetching one
 // source's table names fails, and the other's succeeds. The failure on one side

@@ -387,8 +387,13 @@ func (p *pipeline) stagedTableRead(qm *queryModel, tbl *ast.TblSelectorNode) (*d
 			}
 		}
 	}
-	if rr := qm.Range; rr != nil && rr.Limit >= 0 && all && qm.Table == tbl && len(qm.Joins) == 0 &&
-		qm.OrderBy == nil && qm.Distinct == nil && !qm.aggregates() {
+	switch rr := qm.Range; {
+	case rr == nil:
+	case rr.Limit == 0:
+		// Whatever qm does with the rows, it returns none.
+		read.Limit = 0
+	case rr.Limit > 0 && all && qm.Table == tbl && len(qm.Joins) == 0 &&
+		qm.OrderBy == nil && qm.Distinct == nil && !qm.aggregates():
 		read.Limit = max(rr.Offset, 0) + rr.Limit
 	}
 	return read, terms
@@ -410,8 +415,13 @@ func (p *pipeline) planStagedRead(ctx context.Context, qm *queryModel, tbl *ast.
 	if p.appliedTerms == nil {
 		p.appliedTerms = map[ast.Node]bool{}
 	}
-	for _, i := range plan.Applied {
-		p.appliedTerms[terms[i]] = true
+	for i, term := range terms {
+		// If qm returns no rows, no filter makes a difference. The plan may have
+		// ignored them, and the scratch database can't evaluate every filter: see
+		// checkScratch.
+		if read.Limit == 0 || slices.Contains(plan.Applied, i) {
+			p.appliedTerms[term] = true
+		}
 	}
 	return plan, nil
 }

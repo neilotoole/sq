@@ -956,8 +956,8 @@ func driverTypeFromResolved(
 // A preview can check for a password flag without reading the password.
 func validateKeyringLocation(loc string, hasPassword bool) error {
 	if !isURLLocation(loc) {
-		return errz.Errorf("--%s %s requires a URL location (got %q)",
-			flag.AddStore, flag.AddStoreKeyring, location.RedactForDiagnostics(loc, false))
+		// Don't show loc: its password can't be masked reliably.
+		return errz.Errorf("--%s %s requires a URL location", flag.AddStore, flag.AddStoreKeyring)
 	}
 	if !hasPassword && !urlHasPassword(loc) {
 		return errz.Errorf(
@@ -995,8 +995,8 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 	newLoc, mintedID string, err error,
 ) {
 	if !isURLLocation(loc) {
-		return loc, "", errz.Errorf("--%s %s requires a URL location (got %q)",
-			flag.AddStore, flag.AddStoreKeyring, location.RedactForDiagnostics(loc, false))
+		// Don't show loc: its password can't be masked reliably.
+		return loc, "", errz.Errorf("--%s %s requires a URL location", flag.AddStore, flag.AddStoreKeyring)
 	}
 	if len(passwd) == 0 && !urlHasPassword(loc) {
 		return loc, "", errz.Errorf(
