@@ -133,9 +133,6 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 		if scanErr != nil {
 			return scanErr
 		}
-		if obj == nil && count == 0 {
-			return errz.Errorf("empty %s input", format)
-		}
 
 		// Flush a complete sample before processing the next object.
 		if modified && (obj == nil || count >= job.sampleSize) {
@@ -144,6 +141,10 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 			}
 		}
 		if obj == nil {
+			if proc.curSchema == nil {
+				// There were no objects, or none had a field to store.
+				return errz.Errorf("empty %s input", format)
+			}
 			break
 		}
 		bar.Incr(1)
@@ -181,15 +182,17 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 func (jb *ingestJob) insertObjectsBatch(ctx context.Context, proc *processor, db sqlz.DB,
 	next nextObject, format string, bar progress.Bar,
 ) error {
-	if len(proc.colNamesOrdered) == 0 {
-		return errz.Errorf("empty %s input", format)
-	}
 	sch, err := proc.buildSchemaFlat()
 	if err != nil {
 		return err
 	}
-	proc.curSchema = sch
 	tbl := sch.tblDefs[0]
+	if len(tbl.Cols) == 0 {
+		// Don't check proc.colNamesOrdered instead: it can hold the name of an
+		// array field, which has no column.
+		return errz.Errorf("empty %s input", format)
+	}
+	proc.curSchema = sch
 	if err = jb.destGrip.SQLDriver().CreateTable(ctx, db, tbl); err != nil {
 		return err
 	}
@@ -693,6 +696,11 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 		for name := range colVals {
 			colNames = append(colNames, name)
 		}
+		if len(colNames) == 0 {
+			// The object has no fields to store, but it's still a row. An INSERT
+			// needs a column, so explicitly set one to null.
+			colNames = append(colNames, tblDef.Cols[0].Name)
+		}
 		sort.Strings(colNames)
 		vals := make([]any, len(colNames))
 		for i, colName := range colNames {
@@ -711,13 +719,19 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 }
 
 // flushSchemaFlat builds the schema from the objects proc has processed,
-// applies any change to the DB, and inserts the objects not yet written.
+// applies any change to the DB, and inserts the objects not yet written. If no
+// object has had a field to store, there's no table to create yet: the objects
+// stay pending, and proc.curSchema stays nil.
 func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	proc *processor,
 ) error {
 	newSchema, err := proc.buildSchemaFlat()
 	if err != nil {
 		return err
+	}
+	if len(newSchema.tblDefs[0].Cols) == 0 {
+		proc.markSchemaClean()
+		return nil
 	}
 
 	// execSchemaDelta drops the cached insert statements of each altered

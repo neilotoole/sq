@@ -134,7 +134,11 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 		return nil, err
 	}
 
-	// There will only ever be one table for CSV.
+	if len(srcMeta.Tables) == 0 {
+		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found in %s", tblName, g.src.Handle), tblName)
+	}
+
+	// There will only ever be one table.
 	return srcMeta.Tables[0], nil
 }
 

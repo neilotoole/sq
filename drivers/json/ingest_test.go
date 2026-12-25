@@ -21,6 +21,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/json"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
@@ -2012,22 +2013,181 @@ func TestIngest_DuckDBBatch(t *testing.T) {
 	}
 }
 
-// TestIngest_DuckDBNoFields verifies that input whose objects have no fields to
-// store is an error that says so, and not one about a missing table.
-func TestIngest_DuckDBNoFields(t *testing.T) {
+// emptyObjectFormats are the JSON formats that hold objects.
+var emptyObjectFormats = []struct {
+	name     string
+	ingestFn func(context.Context, *json.IngestJob) error
+	input    func(objs []string) string
+	emptyErr string
+}{
+	{
+		name:     "json",
+		ingestFn: json.IngestJSON,
+		input:    func(objs []string) string { return "[" + strings.Join(objs, ",") + "]" },
+		emptyErr: "empty JSON input",
+	},
+	{
+		name:     "jsonl",
+		ingestFn: json.IngestJSONL,
+		input:    func(objs []string) string { return strings.Join(objs, "\n") },
+		emptyErr: "empty JSONL input",
+	},
+}
+
+// emptyObjectSampleSizes are sample sizes that end the sample before, during
+// and after the objects of the empty object tests.
+var emptyObjectSampleSizes = []int{0, 1, 2, 100}
+
+// newScratchSource returns a source for an empty database of type typ, which
+// must be drivertype.SQLite or drivertype.DuckDB.
+func newScratchSource(t *testing.T, th *testh.Helper, typ drivertype.Type) *source.Source {
+	t.Helper()
+	fp := filepath.Join(tu.TempDir(t), "scratch.db")
+	if typ == drivertype.SQLite {
+		// Unlike DuckDB, sq won't create a missing SQLite file.
+		require.NoError(t, os.WriteFile(fp, nil, 0o600))
+	}
+	return th.Add(&source.Source{
+		Handle:   "@scratch",
+		Type:     typ,
+		Location: typ.String() + "://" + filepath.ToSlash(fp),
+	})
+}
+
+// TestIngest_EmptyObjects verifies that an object with no fields to store is
+// kept, in order, as a row of nulls, if another object has a field (gh2296).
+func TestIngest_EmptyObjects(t *testing.T) {
 	t.Parallel()
 
-	for i, input := range []string{"{}\n{}", `{"a": [1]}`} {
-		th := testh.New(t)
-		src := th.Add(&source.Source{
-			Handle:   "@duck_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
-			Location: "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb")),
-		})
-		newRdrFn := func(context.Context) (io.ReadCloser, error) {
-			return io.NopCloser(strings.NewReader(input)), nil
-		}
-		job := json.NewIngestJob(src, newRdrFn, th.Open(src), 0, true)
-		require.ErrorContains(t, json.IngestJSONL(th.Context, job), "empty JSONL input")
+	testCases := []struct {
+		name string
+		objs []string
+		cols string
+		want [][]any
+	}{
+		{
+			name: "middle",
+			objs: []string{`{"a": 1, "b": "x"}`, `{}`, `{"a": 2, "b": "y"}`},
+			cols: "a, b",
+			want: [][]any{{int64(1), "x"}, {nil, nil}, {int64(2), "y"}},
+		},
+		{
+			name: "first",
+			objs: []string{`{}`, `{}`, `{"a": 1}`},
+			cols: "a",
+			want: [][]any{{nil}, {nil}, {int64(1)}},
+		},
+		{
+			name: "last",
+			objs: []string{`{"a": 1}`, `{}`, `{}`},
+			cols: "a",
+			want: [][]any{{int64(1)}, {nil}, {nil}},
+		},
+		{
+			name: "nested",
+			objs: []string{`{"n": {}}`, `{"arr": []}`, `{"a": 1}`, `{"n": {}}`, `{"m": {}}`, `{"arr": [1]}`},
+			cols: "a",
+			want: [][]any{{nil}, {nil}, {int64(1)}, {nil}, {nil}, {nil}},
+		},
+		{
+			name: "nested_gains_field",
+			objs: []string{`{"n": {}}`, `{"n": {"x": 1}}`, `{}`, `{"b": "z"}`},
+			cols: "n_x, b",
+			want: [][]any{{nil, nil}, {int64(1), nil}, {nil, nil}, {nil, "z"}},
+		},
 	}
+
+	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
+		for _, format := range emptyObjectFormats {
+			for _, tc := range testCases {
+				for _, sampleSize := range emptyObjectSampleSizes {
+					t.Run(tu.Name(typ, format.name, tc.name, sampleSize), func(t *testing.T) {
+						t.Parallel()
+
+						newRdrFn := func(context.Context) (io.ReadCloser, error) {
+							return io.NopCloser(strings.NewReader(format.input(tc.objs))), nil
+						}
+						th := testh.New(t)
+						src := newScratchSource(t, th, typ)
+						job := json.NewIngestJob(src, newRdrFn, th.Open(src), sampleSize, true)
+						require.NoError(t, format.ingestFn(th.Context, job))
+
+						sink, err := th.QuerySQL(src, nil, "SELECT "+tc.cols+" FROM data ORDER BY rowid")
+						require.NoError(t, err)
+						require.Len(t, sink.Recs, len(tc.want))
+						for i, rec := range sink.Recs {
+							require.Equal(t, tc.want[i], []any(rec), "row %d", i)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// TestIngest_NoFields verifies that input whose objects have no fields to
+// store is an error that says so, and not a panic or an error about a missing
+// table (gh2296).
+func TestIngest_NoFields(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name string
+		objs []string
+	}{
+		{name: "empty", objs: []string{`{}`, `{}`}},
+		{name: "array", objs: []string{`{"a": [1]}`}},
+		{name: "object", objs: []string{`{"a": {}}`, `{}`}},
+		{name: "array_and_object", objs: []string{`{"a": [1], "b": {}}`}},
+	}
+
+	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
+		for _, format := range emptyObjectFormats {
+			for _, tc := range testCases {
+				for _, sampleSize := range emptyObjectSampleSizes {
+					t.Run(tu.Name(typ, format.name, tc.name, sampleSize), func(t *testing.T) {
+						t.Parallel()
+
+						newRdrFn := func(context.Context) (io.ReadCloser, error) {
+							return io.NopCloser(strings.NewReader(format.input(tc.objs))), nil
+						}
+						th := testh.New(t)
+						src := newScratchSource(t, th, typ)
+						job := json.NewIngestJob(src, newRdrFn, th.Open(src), sampleSize, true)
+						require.ErrorContains(t, format.ingestFn(th.Context, job), format.emptyErr)
+					})
+				}
+			}
+		}
+	}
+}
+
+// TestTableMetadata_NoTable verifies that getting the metadata of a table is an
+// error, and not a panic, if the ingest cache has no table. Until gh2296, sq
+// wrote such a cache for a JSON file holding only empty objects.
+func TestTableMetadata_NoTable(t *testing.T) {
+	const handle = "@no_table"
+
+	ctx := context.Background()
+	fp := filepath.Join(tu.TempDir(t), "data.jsonl")
+	require.NoError(t, os.WriteFile(fp, []byte(`{"a": 1}`), 0o600))
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", fp, "--handle", handle))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("inspect", handle+".data"))
+
+	src, err := tr.Run.Config.Collection.Get(handle)
+	require.NoError(t, err)
+	_, cacheDB, _, err := tr.Run.Files.CachePaths(src)
+	require.NoError(t, err)
+	db, err := sql.Open("sqlite3", cacheDB)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `DROP TABLE "data"`)
+	require.NoError(t, errors.Join(err, db.Close()))
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	err = tr.Exec("inspect", handle+".data")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 }
