@@ -446,12 +446,11 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     driver.csv.delim reads as tab, not comma), which merged before v3
 //     was released.
 //   - v4 stores numbers that would lose digits as text (#1517).
-//   - v5 fixes the ingest of JSON and JSONL objects (#2296): text such as
-//     "0001" is kept in a column that widens to text after the sample, null
-//     isn't replaced with a generated number in a column named "", values no
-//     longer go to the wrong columns when field names join to the same text
-//     (such as "ab" and "c", or "a" and "bc"), and there's no cached database
-//     without a table for a file of empty objects.
+//   - v5 fixes the ingest of JSON and JSONL objects (#2296): values no longer
+//     go to the wrong columns when field names join to the same text (such as
+//     "ab" and "c", or "a" and "bc"), null isn't replaced with a generated
+//     number in a column named "", and there's no cached database without a
+//     table for a file of empty objects.
 const (
 	cacheDBName        = "cache.v5.sqlite.db"
 	cacheChecksumsName = "checksums.v5.txt"

@@ -11,7 +11,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -415,8 +414,8 @@ func TestIngest_IntOverflow(t *testing.T) {
 
 // TestIngest_LateValue verifies, for each of JSON, JSONL and JSONA, that a
 // value after the sample that doesn't fit its column's detected kind gives the
-// same kind as when every row is sampled, and the same data, unless the format
-// is JSONA and the case sets lossy for the sample size.
+// same kind as when every row is sampled, and the same data, unless the case
+// sets lossy for the sample size.
 func TestIngest_LateValue(t *testing.T) {
 	t.Parallel()
 
@@ -426,10 +425,9 @@ func TestIngest_LateValue(t *testing.T) {
 		wantKind kind.Kind
 		wantVals []any // If set, check the fully sampled values too.
 		// lossy holds, by sample size, the values ingested where they differ
-		// from those ingested with every row sampled. JSONA input isn't
-		// ingested again if a column widens to text, so values inserted before
-		// then keep their conversion to the sampled kind. JSON and JSONL input
-		// is, so nothing is lost (gh2296).
+		// from those ingested with every row sampled. The input is read
+		// once, so values inserted before the column widened keep their
+		// conversion to the sampled kind.
 		lossy map[int][]any
 	}{
 		{
@@ -614,7 +612,7 @@ func TestIngest_LateValue(t *testing.T) {
 
 				for _, sampleSize := range []int{1, 2} {
 					gotKind, gotVals := ingestSingleCol(t, format, tc.vals, sampleSize)
-					if lossyVals, ok := tc.lossy[sampleSize]; ok && format.name == "jsona" {
+					if lossyVals, ok := tc.lossy[sampleSize]; ok {
 						require.NotEqual(t, wantVals, lossyVals)
 						require.Equal(t, lossyVals, gotVals, "sample size %d", sampleSize)
 						continue
@@ -899,11 +897,11 @@ func TestColumnOrderFlat(t *testing.T) {
 		{in: `{"a":1, "b": {"c":2}, "d":3}`, want: []string{"a", "b_c", "d"}},
 		{in: `{"a":1, "b": {"c":2, "d":3}}`, want: []string{"a", "b_c", "b_d"}},
 		{in: `{"a":1, "b": {"c":2}, "d":3, "e":4}`, want: []string{"a", "b_c", "d", "e"}},
-		{in: `{"a":1, "b": {"c":2}, "d": [3,4], "e":5}`, want: []string{"a", "b_c", "e"}},
-		{in: `{"d": [3,4], "e":5}`, want: []string{"e"}},
-		{in: `{"d": [3], "e":5}`, want: []string{"e"}},
-		{in: `{"d": [3,[4,5]], "e":6}`, want: []string{"e"}},
-		{in: `{"d": [3,[4,5,[6,7,8]]], "e":9, "fname":[10,11,[12,13]]}`, want: []string{"e"}},
+		{in: `{"a":1, "b": {"c":2}, "d": [3,4], "e":5}`, want: []string{"a", "b_c", "d", "e"}},
+		{in: `{"d": [3,4], "e":5}`, want: []string{"d", "e"}},
+		{in: `{"d": [3], "e":5}`, want: []string{"d", "e"}},
+		{in: `{"d": [3,[4,5]], "e":6}`, want: []string{"d", "e"}},
+		{in: `{"d": [3,[4,5,[6,7,8]]], "e":9, "fname":[10,11,[12,13]]}`, want: []string{"d", "e", "fname"}},
 		{in: `{"a":1, "b": {"c":2}, "d": 3, "e":4}`, want: []string{"a", "b_c", "d", "e"}},
 		{in: `{"b":1,"a":2}`, want: []string{"b", "a"}},
 		{
@@ -1414,19 +1412,6 @@ func TestIngest_MixedDateLayouts(t *testing.T) {
 	}
 }
 
-// wantWidenedVals returns the values wanted after a column widens to text in
-// row 2. Those for JSONA are jsonaVals. For JSON and JSONL, the first is
-// instead the string in vals[0], a JSON value, as it was given.
-func wantWidenedVals(t *testing.T, format singleColFormat, vals []string, jsonaVals []any) []any {
-	t.Helper()
-	if format.name == "jsona" {
-		return jsonaVals
-	}
-	want := slices.Clone(jsonaVals)
-	require.NoError(t, stdj.Unmarshal([]byte(vals[0]), &want[0]))
-	return want
-}
-
 // TestIngest_MungeFuncs verifies that JSON, JSONL and JSONA ingest apply the
 // kind.Detector munge funcs for Date, Time, Datetime, Bool, and UUID columns,
 // including when layouts narrow across rows, when a bool column transitions
@@ -1571,13 +1556,11 @@ func TestIngest_MungeFuncs(t *testing.T) {
 
 		// With sampleSize 1, row 1 establishes the typed column and is munged.
 		// Row 2 doesn't fit, so the column widens to text and its munge func
-		// is cleared. Row 3 must then be inserted unmunged as plain text. JSONA
-		// keeps the munged value of row 1, while JSON and JSONL are ingested
-		// again, so that row 1 is also unmunged.
+		// is cleared. Row 3 must then be inserted unmunged as plain text.
 		testCases := []struct {
 			name     string
 			vals     []string
-			wantVals []any // For JSONA.
+			wantVals []any
 		}{
 			{
 				name:     "date_then_text_then_date",
@@ -1618,7 +1601,7 @@ func TestIngest_MungeFuncs(t *testing.T) {
 
 					gotKind, gotVals := ingestSingleCol(t, format, tc.vals, 1)
 					require.Equal(t, kind.Text, gotKind)
-					require.Equal(t, wantWidenedVals(t, format, tc.vals, tc.wantVals), gotVals)
+					require.Equal(t, tc.wantVals, gotVals)
 				})
 			}
 		}
@@ -2145,6 +2128,13 @@ func TestIngest_EmptyObjects(t *testing.T) {
 			cols: []string{"b", "a"},
 			want: [][]any{{int64(1), nil}, {nil, int64(7)}},
 		},
+		{
+			// Nor does a value that a duplicate field replaces.
+			name: "duplicate_field",
+			objs: []string{`{"a": 1, "b": 2, "a": []}`, `{"a": 7}`},
+			cols: []string{"b", "a"},
+			want: [][]any{{int64(2), nil}, {nil, int64(7)}},
+		},
 	}
 
 	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
@@ -2315,28 +2305,6 @@ func TestIngest_EmptyFieldName(t *testing.T) {
 	}
 }
 
-// TestIngest_WidenToText_Stdin verifies that JSONL from stdin, which can only
-// be read once, is ingested again without loss if a column widens to text
-// after the sample (gh2296).
-func TestIngest_WidenToText_Stdin(t *testing.T) {
-	ctx := context.Background()
-	fp := filepath.Join(tu.TempDir(t), "stdin.jsonl")
-	input := strings.Repeat("{\"a\": \"0001\"}\n", 20000) + "{\"a\": \"foo\"}\n"
-	require.NoError(t, os.WriteFile(fp, []byte(input), 0o600))
-	f, err := os.Open(fp)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = f.Close() }) // sq also closes it.
-
-	tr := testrun.New(ctx, t, nil).Hush()
-	tr.Run.Stdin = f
-	require.NoError(t, tr.Exec("--csv", "--no-header", "--ingest.driver", "jsonl", ".data"))
-	got := tr.BindCSV()
-	require.Len(t, got, 20001)
-	require.Equal(t, []string{"0001"}, got[0])
-	require.Equal(t, []string{"0001"}, got[19999])
-	require.Equal(t, []string{"foo"}, got[20000])
-}
-
 // TestIngest_AmbiguousFieldNames verifies that objects whose field names join
 // to the same text don't share an insert statement, which would put values in
 // the wrong columns (gh2296).
@@ -2361,5 +2329,60 @@ func TestIngest_AmbiguousFieldNames(t *testing.T) {
 		require.Equal(t, []any{int64(1), int64(2), nil, nil, nil}, []any(sink.Recs[0]))
 		require.Equal(t, []any{nil, nil, int64(3), int64(4), nil}, []any(sink.Recs[1]))
 		require.Equal(t, []any{nil, nil, int64(6), int64(7), int64(5)}, []any(sink.Recs[2]))
+	}
+}
+
+// TestIngest_DuckDBCancelNoFields verifies that canceling an ingest that has no
+// fields to store is reported as such, and not as empty input.
+func TestIngest_DuckDBCancelNoFields(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := newScratchSource(t, th, drivertype.DuckDB)
+	ctx, cancel := context.WithCancel(th.Context)
+	t.Cleanup(cancel)
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(&cancelAtEOFReader{r: strings.NewReader("{}\n{}\n"), cancel: cancel}), nil
+	}
+	job := json.NewIngestJob(src, newRdrFn, th.Open(src), 1, true)
+	require.ErrorIs(t, json.IngestJSONL(ctx, job), context.Canceled)
+}
+
+// dataErrReader returns err along with the last bytes of data, and io.EOF after
+// that.
+type dataErrReader struct {
+	err  error
+	data []byte
+}
+
+func (r *dataErrReader) Read(p []byte) (int, error) {
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	if len(r.data) > 0 {
+		return n, nil
+	}
+	err := r.err
+	r.err = io.EOF
+	return n, err
+}
+
+// TestScanObjectsInArray_ReadError verifies that a read error isn't lost if it
+// arrives with the end of the array.
+func TestScanObjectsInArray_ReadError(t *testing.T) {
+	t.Parallel()
+
+	wantErr := errors.New("read failed")
+	for _, input := range []string{`[]`, `[{"a":1}]`, `[{"a":1} ]`, `[{"a":1}`, `[{"a":1},`} {
+		// The bracket is in the same read as the object, or in its own.
+		for _, r := range []io.Reader{
+			&dataErrReader{data: []byte(input), err: wantErr},
+			io.MultiReader(
+				strings.NewReader(input[:len(input)-1]),
+				&dataErrReader{data: []byte(input[len(input)-1:]), err: wantErr},
+			),
+		} {
+			_, _, err := json.ScanObjectsInArray(slog.New(slog.DiscardHandler), r)
+			require.ErrorIs(t, err, wantErr, input)
+		}
 	}
 }

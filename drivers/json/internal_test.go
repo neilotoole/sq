@@ -207,3 +207,15 @@ func TestProcessor_LeadingEmpties(t *testing.T) {
 	require.Equal(t, 20, proc.leadingEmpties)
 	require.Len(t, proc.unwrittenObjVals, 2)
 }
+
+// TestObjectsInArrayScanner_LastObject verifies that the scanner checks what
+// follows the array before it returns the last object, because type detection
+// can stop there.
+func TestObjectsInArrayScanner_LastObject(t *testing.T) {
+	for _, input := range []string{`[{"a":1}]x`, `[{"a":1}] [{"a":2}]`} {
+		sc := newObjectInArrayScanner(slog.New(slog.DiscardHandler), strings.NewReader(input))
+		obj, _, err := sc.next()
+		require.Error(t, err, input)
+		require.Nil(t, obj, input)
+	}
+}

@@ -267,13 +267,8 @@ A column containing `0.1234567890123456789` and `1.5` uses text on both SQLite a
 Sorting and comparisons on that column use text order, so `10` sorts before `2`.
 
 With a SQLite scratch database, `sq` starts inserting rows after the
-[sample](/docs/config#ingestsample-size). If a later value requires text, what happens to earlier
-rows depends on the format:
-
-- For JSON and JSONL, `sq` reads the input again, and stores the same values as if the sample had
-  held every row. For example, the string `"0001"` keeps its leading zeros.
-- For other formats, earlier rows keep any formatting changes from the initial conversion, such as
-  `1.50` becoming `1.5`.
+[sample](/docs/config#ingestsample-size). If a later value requires text, earlier rows keep any
+formatting changes from the initial conversion, such as `1.50` becoming `1.5`.
 
 With other scratch databases, `sq` checks all rows before the first insert, to avoid rounding values
 when changing column types. This takes an extra pass over the input, and large streams can use

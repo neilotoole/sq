@@ -201,7 +201,7 @@ func newObjectInArrayScanner(log *slog.Logger, r io.Reader) *objectsInArrayScann
 	buf := &buffer{b: []byte{}}
 	// Everything that dec reads from r is written
 	// to buf via the TeeReader.
-	dec := stdj.NewDecoder(io.TeeReader(r, buf))
+	dec := stdj.NewDecoder(io.TeeReader(&stickyErrReader{r: r}, buf))
 	dec.UseNumber()
 
 	return &objectsInArrayScanner{log: log, buf: buf, dec: dec}
@@ -247,8 +247,8 @@ func (s *objectsInArrayScanner) next() (obj map[string]any, chunk []byte, err er
 
 	s.curDecPos = int(s.dec.InputOffset())
 
-	// If this is the last object, check the end of the input now, so that the
-	// caller never gets the last object of invalid input. Leave it to the
+	// If the array ends here, check the rest of the input now and not in the
+	// next call, because type detection can stop at this object. Leave it to the
 	// decoder to find the next token: it reads more input as needed, whereas
 	// its buffer can end anywhere, such as before a comma or bracket.
 	if !s.dec.More() {
@@ -312,6 +312,26 @@ func (s *objectsInArrayScanner) finish() error {
 	default:
 		return errz.Err(err)
 	}
+}
+
+// stickyErrReader returns any error from r, other than io.EOF, for each later
+// read too. The JSON decoder drops an error that arrives with the bytes that
+// complete a token, and r may not return it again.
+type stickyErrReader struct {
+	r   io.Reader
+	err error
+}
+
+// Read implements io.Reader.
+func (r *stickyErrReader) Read(p []byte) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+	n, err := r.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.err = err
+	}
+	return n, err //nolint:wrapcheck // The scanner wraps it.
 }
 
 // buffer is a basic implementation of io.Writer.
