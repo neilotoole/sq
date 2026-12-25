@@ -9,6 +9,7 @@ import (
 
 	_ "github.com/databricks/databricks-sql-go/v2" // Databricks driver
 
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
@@ -107,9 +108,22 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "array_agg", "collect_list", "collect_set", "string_agg", "listagg", "any_value",
+		"first", "last", "first_value", "last_value", "approx_count_distinct", "bool_and", "bool_or",
+		"count_if", "median", "mode", "stddev", "stddev_pop", "stddev_samp", "variance", "var_pop", "var_samp":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:  kind.DecimalRange{IntegerDigits: 29, FractionalDigits: 9},
+		ClassifyFunc:   classifyFunc,
 		Type:           Type,
 		Placeholders:   placeholders,
 		Enquote:        stringz.BacktickQuote,
@@ -513,8 +527,8 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 }
 
 // NewBatchInsert implements driver.SQLDriver.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB, _ *source.Source, destTbl string,
-	destColNames []string,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
+	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, &batchDriver{driveri: d}, db, destTbl, destColNames)
 }

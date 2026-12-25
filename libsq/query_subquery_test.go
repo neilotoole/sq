@@ -281,6 +281,63 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(1)), assertSinkCellValue(0, 1, int64(32))},
 		},
 		{
+			// The aggregate reads the three selected rows (#1614).
+			name:         "range-proprietary-aggregate",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name)`,
+			wantSQL:      `SELECT group_concat("first_name") AS "group_concat(.first_name)" FROM (SELECT * FROM "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 0) "actor"`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "PENELOPE,NICK,ED")},
+		},
+		{
+			// A scalar wrapper must not hide an aggregate. Check the length
+			// because the aggregate's input order can vary across engines.
+			name:         "range-proprietary-aggregate-nested",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _length(_GROUP_CONCAT(.first_name)):n`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite, drivertype.MySQL, drivertype.DuckDB},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "16")},
+		},
+		{
+			// Without OVER these calls are aggregates on both engines.
+			name:         "range-proprietary-first-last",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[1:2] | _first_value(.actor_id):a, _last_value(.actor_id):b`,
+			onlyFor:      []drivertype.Type{drivertype.ClickHouse, drivertype.Databricks},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "2")},
+		},
+		{
+			name:         "range-proprietary-aggregate-offset",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[1:3] | _length(_string_agg(.first_name, ",")):n`,
+			onlyFor:      []drivertype.Type{drivertype.Pg, drivertype.DuckDB},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "7")},
+		},
+		{
+			// A scalar projection after the range can stay in the same SELECT.
+			name:         "range-proprietary-scalars",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[1:3] | _lower(.first_name):s, _strftime("%Y", .last_update):y`,
+			wantSQL:      `SELECT lower("first_name") AS "s", strftime('%Y', "last_update") AS "y" FROM "actor" ORDER BY "actor_id" LIMIT 2 OFFSET 1`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "nick"), assertSinkCellString(1, 0, "ed")},
+		},
+		{
+			name:         "range-proprietary-max-scalar",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _max(.actor_id, 2):v`,
+			wantSQL:      `SELECT max("actor_id", 2) AS "v" FROM "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 0`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(2, 0, "3")},
+		},
+		{
+			name:         "range-proprietary-max-aggregate",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _max(.actor_id):v`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "3")},
+		},
+		{
 			// A proprietary function is a scalar here: no subquery, and the
 			// ordering applies.
 			name:         "order-by-proprietary-range-no-subquery",
@@ -2699,14 +2756,16 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			// The having names k, the alias of an expression that the query
 			// groups by. The HAVING holds the expression, which reads the
-			// subquery's column. MySQL and MariaDB don't let a HAVING read a
-			// column that isn't a GROUP BY column, so there it names the alias.
+			// subquery's column. MySQL, MariaDB and BigQuery don't let a HAVING
+			// read a column that isn't a GROUP BY column, so there it names the
+			// alias.
 			name:    "unique-group-by-expr-alias-having",
 			in:      `@sakila | .payment | .payment_id, .staff_id | unique | .staff_id+10:k, count:n | group_by(.k) | having(.k*2 > 22) | order_by(.k)`,
 			wantSQL: `SELECT "staff_id"+10 AS "k", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id" FROM "payment") "payment" GROUP BY ("payment"."staff_id"+10) HAVING ("payment"."staff_id"+10)*2 > 22 ORDER BY "k"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT `staff_id`+10 AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY (`payment`.`staff_id`+10) HAVING `k`*2 > 22 ORDER BY `k`",
 				drivertype.ClickHouse: "SELECT `staff_id`+10 AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY (`payment`.`staff_id`+10) HAVING (`payment`.`staff_id`+10)*2 > 22 ORDER BY `k`",
+				drivertype.BigQuery:   "SELECT `staff_id`+10 AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY (`sq_tbl_payment`.`staff_id`+10) HAVING `k`*2 > 22 ORDER BY `k`",
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
@@ -2725,6 +2784,7 @@ func TestQuery_subquery(t *testing.T) {
 				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` GROUP BY (1000-`payment`.`customer_id`) HAVING (1000-`payment`.`customer_id`) > 700 ORDER BY `customer_id` DESC LIMIT 4 OFFSET 0",
 				drivertype.MSSQL:      `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" GROUP BY (1000-"payment"."customer_id") HAVING (1000-"payment"."customer_id") > 700 ORDER BY "customer_id" DESC OFFSET 0 ROWS FETCH NEXT 4 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT 1000-"CUSTOMER_ID" AS "CUSTOMER_ID", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" GROUP BY (1000-"PAYMENT"."CUSTOMER_ID") HAVING (1000-"PAYMENT"."CUSTOMER_ID") > 700 ORDER BY "CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 4 ROWS ONLY`,
+				drivertype.BigQuery:   "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY (1000-`sq_tbl_payment`.`customer_id`) HAVING `customer_id` > 700 ORDER BY `customer_id` DESC LIMIT 4 OFFSET 0",
 			},
 			wantRecCount: 4,
 			sinkFns: []SinkTestFunc{
@@ -4039,6 +4099,7 @@ func TestQuery_subquery(t *testing.T) {
 				drivertype.ClickHouse: "SELECT * FROM (SELECT `staff_id`+10 AS `k`, `staff_id`+20 AS `K_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment`) `payment` GROUP BY (`payment`.`staff_id`+10), (`payment`.`staff_id`+20) HAVING (`payment`.`staff_id`+20) > 21 ORDER BY `k` LIMIT 2 OFFSET 0) `payment` WHERE `payment`.`n` > 0 ORDER BY `payment`.`k`",
 				drivertype.MSSQL:      `SELECT * FROM (SELECT "staff_id"+10 AS "k", "staff_id"+20 AS "K_1", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id", "customer_id" FROM "payment") "payment" GROUP BY ("payment"."staff_id"+10), ("payment"."staff_id"+20) HAVING ("payment"."staff_id"+20) > 21 ORDER BY "k" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "payment" WHERE "payment"."n" > 0 ORDER BY "payment"."k"`,
 				drivertype.Oracle:     `SELECT * FROM (SELECT "STAFF_ID"+10 AS "K", "STAFF_ID"+20 AS "K_1", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "STAFF_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" GROUP BY ("PAYMENT"."STAFF_ID"+10), ("PAYMENT"."STAFF_ID"+20) HAVING ("PAYMENT"."STAFF_ID"+20) > 21 ORDER BY "K" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "PAYMENT" WHERE "PAYMENT"."N" > 0 ORDER BY "PAYMENT"."K"`,
+				drivertype.BigQuery:   "SELECT * FROM (SELECT `staff_id`+10 AS `k`, `staff_id`+20 AS `K_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY (`sq_tbl_payment`.`staff_id`+10), (`sq_tbl_payment`.`staff_id`+20) HAVING `K_1` > 21 ORDER BY `k` LIMIT 2 OFFSET 0) `sq_tbl_payment` WHERE `sq_tbl_payment`.`n` > 0 ORDER BY `sq_tbl_payment`.`k`",
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
@@ -4058,6 +4119,7 @@ func TestQuery_subquery(t *testing.T) {
 				drivertype.ClickHouse: "SELECT * FROM (SELECT `customer_id`, `staff_id`+10 AS `CUSTOMER_ID_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment`) `payment` GROUP BY `payment`.`customer_id`, (`payment`.`staff_id`+10) HAVING (`payment`.`staff_id`+10) > 11 ORDER BY `customer_id` LIMIT 3 OFFSET 0) `payment` WHERE `payment`.`n` > 0 ORDER BY `payment`.`customer_id`",
 				drivertype.MSSQL:      `SELECT * FROM (SELECT "customer_id", "staff_id"+10 AS "CUSTOMER_ID_1", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id", "customer_id" FROM "payment") "payment" GROUP BY "payment"."customer_id", ("payment"."staff_id"+10) HAVING ("payment"."staff_id"+10) > 11 ORDER BY "customer_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "payment" WHERE "payment"."n" > 0 ORDER BY "payment"."customer_id"`,
 				drivertype.Oracle:     `SELECT * FROM (SELECT "CUSTOMER_ID", "STAFF_ID"+10 AS "CUSTOMER_ID_1", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "STAFF_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID", ("PAYMENT"."STAFF_ID"+10) HAVING ("PAYMENT"."STAFF_ID"+10) > 11 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" WHERE "PAYMENT"."N" > 0 ORDER BY "PAYMENT"."CUSTOMER_ID"`,
+				drivertype.BigQuery:   "SELECT * FROM (SELECT `customer_id`, `staff_id`+10 AS `CUSTOMER_ID_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY `sq_tbl_payment`.`customer_id`, (`sq_tbl_payment`.`staff_id`+10) HAVING `CUSTOMER_ID_1` > 11 ORDER BY `customer_id` LIMIT 3 OFFSET 0) `sq_tbl_payment` WHERE `sq_tbl_payment`.`n` > 0 ORDER BY `sq_tbl_payment`.`customer_id`",
 			},
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{

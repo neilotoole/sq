@@ -24,6 +24,8 @@ import (
 )
 
 var locSchemes = []string{
+	"bigquery://",
+	"cassandra://",
 	"clickhouse://",
 	"databricks://",
 	"duckdb://",
@@ -842,6 +844,7 @@ func TestCompleteAddLocation_SQLite3(t *testing.T) {
 				"sqlite3://my.db?_synchronous=",
 				"sqlite3://my.db?_txlock=",
 				"sqlite3://my.db?cache=",
+				"sqlite3://my.db?immutable=",
 				"sqlite3://my.db?mode=",
 			},
 			wantResult: stdDirective,
@@ -882,9 +885,8 @@ func TestCompleteAddLocation_SQLite3(t *testing.T) {
 		{
 			args: []string{"sqlite3://my.db?_locking_mode=NORMAL&cache="},
 			want: []string{
-				"sqlite3://my.db?_locking_mode=NORMAL&cache=true",
-				"sqlite3://my.db?_locking_mode=NORMAL&cache=false",
-				"sqlite3://my.db?_locking_mode=NORMAL&cache=FAST",
+				"sqlite3://my.db?_locking_mode=NORMAL&cache=shared",
+				"sqlite3://my.db?_locking_mode=NORMAL&cache=private",
 			},
 			wantResult: stdDirective,
 		},
@@ -1004,7 +1006,7 @@ func TestCompleteAddLocation_ClickHouse(t *testing.T) {
 	}{
 		{
 			args:       []string{"c"},
-			want:       []string{"clickhouse://"},
+			want:       []string{"cassandra://", "clickhouse://"},
 			wantResult: stdDirective,
 		},
 		{
@@ -1261,6 +1263,7 @@ func TestCompleteAddLocation_Oracle(t *testing.T) {
 			args: []string{"oracle://localhost:1521?"},
 			want: []string{
 				"oracle://localhost:1521?CONNECTION+TIMEOUT=",
+				"oracle://localhost:1521?SERVER+LOCATION=",
 				"oracle://localhost:1521?SSL=",
 				"oracle://localhost:1521?TRACE+FILE=",
 				"oracle://localhost:1521?ssl=",
@@ -1272,6 +1275,7 @@ func TestCompleteAddLocation_Oracle(t *testing.T) {
 			args: []string{"oracle://alice@localhost:1521/orcl?"},
 			want: []string{
 				"oracle://alice@localhost:1521/orcl?CONNECTION+TIMEOUT=",
+				"oracle://alice@localhost:1521/orcl?SERVER+LOCATION=",
 				"oracle://alice@localhost:1521/orcl?SSL=",
 				"oracle://alice@localhost:1521/orcl?TRACE+FILE=",
 				"oracle://alice@localhost:1521/orcl?ssl=",
@@ -1762,6 +1766,7 @@ func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
 				src3Loc + "&_secure_delete=",
 				src3Loc + "&_synchronous=",
 				src3Loc + "&_txlock=",
+				src3Loc + "&immutable=",
 				src3Loc + "&mode=",
 			},
 			wantResult: stdDirective,

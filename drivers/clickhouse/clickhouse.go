@@ -219,6 +219,17 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "any", "anylast", "first_value", "last_value", "uniq", "uniqexact", "uniqcombined", "grouparray",
+		"groupuniqarray", "groupconcat", "argmin", "argmax", "median", "quantile",
+		"quantiles", "stddevpop", "stddevsamp", "varpop", "varsamp":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.SQLDriver. It returns the SQL dialect configuration
 // for ClickHouse, which defines how SQL is generated for this database.
 //
@@ -229,6 +240,8 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 //   - Joins: Supports all standard join types
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:             kind.DecimalRange{IntegerDigits: 14, FractionalDigits: 4},
+		ClassifyFunc:              classifyFunc,
 		Type:                      Type,
 		Placeholders:              placeholders,
 		Enquote:                   enquoteClickHouse,

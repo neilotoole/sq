@@ -10,6 +10,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/colorz"
@@ -35,9 +36,6 @@ The active theme is set by the "theme" option, or for one command by the
 --theme flag. Whether a theme's dark or light mode colors are used depends
 on the terminal's background, which sq detects unless the "theme.mode"
 option is "dark" or "light".`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
 		Example: `  # List themes
   $ sq config theme ls
 
@@ -56,10 +54,11 @@ option is "dark" or "light".`,
   # Use a theme for one command
   $ sq --theme contrast inspect @sakila`,
 	}
+	markCommandGroup(cmd)
 	return cmd
 }
 
-func newConfigThemeLsCmd() *cobra.Command {
+func newConfigThemeLsCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "ls",
 		Aliases: []string{"list"},
@@ -81,6 +80,8 @@ decided, and the terminal's color depth are also printed.`,
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
+	addOptionFlag(cmd.Flags(), OptCompact)
+	schemas.add(cmd, configThemeListContracts, nil)
 	return cmd
 }
 
@@ -112,7 +113,7 @@ warnings, and the theme is set.`,
 	return cmd
 }
 
-func newConfigThemeShowCmd() *cobra.Command {
+func newConfigThemeShowCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "show [THEME]",
 		Args:              cobra.MaximumNArgs(1),
@@ -146,8 +147,10 @@ The command fails if the theme can't be used.`,
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
+	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().String(flag.ThemeMode, "", flag.ThemeModeUsage)
 	setFlagSupportedValues(cmd, flag.ThemeMode, themeModeDark, themeModeLight)
+	schemas.add(cmd, configThemeShowContracts, configThemeShowSchemaMode)
 	return cmd
 }
 
@@ -329,27 +332,19 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	info, th, _ := themeInfo(loader, entry, OptTheme.Get(o))
-	if th == nil {
-		if err = ru.Writers.Theme.Show(info, nil, output.ThemeTerminal{}, nil); err != nil {
-			return err
+	info, th, err := themeInfo(loader, entry, OptTheme.Get(o))
+	if err != nil {
+		if fm := getFormat(cmd, o); fm != format.JSON && fm != format.YAML {
+			if writeErr := ru.Writers.Theme.Show(info, nil, output.ThemeTerminal{}, nil); writeErr != nil {
+				return writeErr
+			}
 		}
-		return errz.New(info.Broken)
+		return err
 	}
 
-	var override *theme.Background
-	if cmdFlagChanged(cmd, flag.ThemeMode) {
-		v, _ := cmd.Flags().GetString(flag.ThemeMode)
-		var bg theme.Background
-		switch v {
-		case themeModeDark:
-			bg = theme.Dark
-		case themeModeLight:
-			bg = theme.Light
-		default:
-			return errz.Errorf("--%s must be %s or %s", flag.ThemeMode, themeModeDark, themeModeLight)
-		}
-		override = &bg
+	override, err := configThemeShowBackground(cmd)
+	if err != nil {
+		return err
 	}
 	term, bg, depth := themeTerminal(ru, o, th, override)
 	shownMin, shownFull := theme.RequirementsFor(th, bg)
@@ -384,14 +379,14 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 	for _, k := range keys {
 		spec, origin := th.Resolve(k, bg)
 		el := output.ThemeElement{
-			Key:   k.String(),
+			Key:   output.ThemeElementKey(k.String()),
 			Fg:    spec.Fg.String(),
 			Bg:    spec.Bg.String(),
 			Attrs: spec.Attrs.Names(),
 		}
 		if origin.Found {
 			el.Origin = &output.ThemeElementOrigin{
-				Theme: origin.Theme, Key: origin.Key.String(), Path: origin.Path,
+				Theme: origin.Theme, Key: output.ThemeElementKey(origin.Key.String()), Path: origin.Path,
 			}
 		}
 		if colored {
@@ -406,6 +401,21 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 		sample.SetTheme(palette)
 	}
 	return ru.Writers.Theme.Show(info, elements, term, sample)
+}
+
+func configThemeShowBackground(cmd *cobra.Command) (*theme.Background, error) {
+	if !cmdFlagChanged(cmd, flag.ThemeMode) {
+		return nil, nil //nolint:nilnil // No background override.
+	}
+	v, _ := cmd.Flags().GetString(flag.ThemeMode)
+	switch v {
+	case themeModeDark:
+		return new(theme.Dark), nil
+	case themeModeLight:
+		return new(theme.Light), nil
+	default:
+		return nil, errz.Errorf("--%s must be %s or %s", flag.ThemeMode, themeModeDark, themeModeLight)
+	}
 }
 
 // themeNames returns the names of the available themes, for completion.

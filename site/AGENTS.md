@@ -44,11 +44,12 @@ bun run preview
 
 ### Linting and Testing
 
-The site's own test/lint suite is **link-checking only** (lychee):
+Site CI runs the Bun tests under `scripts/` and checks internal links with lychee.
 
 ```bash
-make site-test        # internal link check (bun run test:ci); matches Site CI
+make site-test        # script tests and internal links (bun run test:ci)
 make site-test-full   # + external link crawl (bun run test:full)
+bun run test:scripts  # script tests only, including Hugo link rendering
 bun run lint:links:internal   # the internal check directly
 ```
 
@@ -83,6 +84,11 @@ trimmed from, in [`examples/inspect/`](examples/inspect/). Regenerate those file
 any change to what `sq inspect` outputs, then update any page snippet whose values changed. dprint
 skips `examples/`, so the files stay byte-for-byte `sq` output.
 
+Keep historical excerpts and generated comparisons in
+[`inspect/changelog/`](content/en/docs/inspect/changelog/index.md) separate from the current
+examples. Follow the [release guide](../docs/RELEASING.md#updating-the-inspect-output-changelog)
+when adding a release.
+
 ## Architecture
 
 ### Content Organization
@@ -96,7 +102,7 @@ skips `examples/`, so the files stay byte-for-byte `sq` output.
   - `jsonschema/` - JSON Schema guide and catalog
   - `inspect/` - Inspect command docs
   - `config/` - Configuration docs
-  - `overview.md`, `install.md` - Key landing pages
+  - `_index.md` (the Overview page, at `/docs`), `install.md` - Key landing pages
 
 **Hugo modules:**
 
@@ -108,7 +114,7 @@ skips `examples/`, so the files stay byte-for-byte `sq` output.
 The `content/en/docs/cmd/` directory contains auto-generated help text for sq commands:
 
 1. **Generation script:** `content/en/docs/cmd/generate-cmd-help.sh`
-   - Runs `sq <command> --help` for each command
+   - Runs `sq help <command> --all` for each reference and `sq --help` for the overview
    - Outputs to `.help.txt` files (e.g., `add.help.txt`, `driver-ls.help.txt`)
    - Also generates config option help in `./options/*.help.txt`
 

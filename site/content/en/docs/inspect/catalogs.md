@@ -5,7 +5,7 @@ description: The fields of sq inspect --catalogs output
 lead: ""
 draft: false
 images: []
-weight: 1041
+weight: 1224
 toc: true
 url: /docs/inspect/catalogs
 ---
@@ -49,7 +49,8 @@ jq: `.[].catalog` · string
 {.field-meta}
 
 The catalog's name, such as `sakila`. Always present. On MySQL, the only catalog is `def`. On
-Oracle, the only catalog is the database name, such as `SAKILA`.
+Oracle, the only catalog is the database name, such as `SAKILA`. On BigQuery, a catalog is a
+project, and only the current one is listed.
 
 ### `active` {#catalog-active}
 

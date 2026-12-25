@@ -1,6 +1,7 @@
 package libsq_test
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -64,36 +65,36 @@ func TestOracleSQL(t *testing.T) {
 // wantSQL, not from MySQL's: where Databricks renders more than the quote
 // character differently, a test case has its own Databricks override.
 func databricksSQL(s string) string {
+	return requoteSQL(s, stringz.BacktickQuote, stringz.SingleQuote)
+}
+
+// requoteSQL returns s, SQL in the default dialect, with each double-quoted
+// identifier replaced by the result of ident, and each single-quoted string
+// literal by the result of literal. Both get the text without its quotes, and
+// with doubled quotes unescaped.
+func requoteSQL(s string, ident, literal func(string) string) string {
 	var sb strings.Builder
 	for i := 0; i < len(s); i++ {
-		switch c := s[i]; c {
-		case '\'':
-			// Copy the literal through its closing quote. A doubled quote
-			// is an escaped quote, so the scan simply continues past it.
-			j := i + 1
-			for j < len(s) && s[j] != '\'' {
-				j++
-			}
-			sb.WriteString(s[i:min(j+1, len(s))])
-			i = j
-		case '"':
-			var ident strings.Builder
-			j := i + 1
-			for ; j < len(s); j++ {
-				if s[j] == '"' {
-					if j+1 < len(s) && s[j+1] == '"' {
-						ident.WriteByte('"')
-						j++
-						continue
-					}
+		quote := s[i]
+		if quote != '\'' && quote != '"' {
+			sb.WriteByte(quote)
+			continue
+		}
+
+		var text strings.Builder
+		for i++; i < len(s); i++ {
+			if s[i] == quote {
+				if i+1 >= len(s) || s[i+1] != quote {
 					break
 				}
-				ident.WriteByte(s[j])
+				i++ // A doubled quote is an escaped quote.
 			}
-			sb.WriteString(stringz.BacktickQuote(ident.String()))
-			i = j
-		default:
-			sb.WriteByte(c)
+			text.WriteByte(s[i])
+		}
+		if quote == '"' {
+			sb.WriteString(ident(text.String()))
+		} else {
+			sb.WriteString(literal(text.String()))
 		}
 	}
 	return sb.String()
@@ -118,6 +119,94 @@ func TestDatabricksSQL(t *testing.T) {
 		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
 			t.Parallel()
 			require.Equal(t, tc.want, databricksSQL(tc.in))
+		})
+	}
+}
+
+// bigQueryIllegalRE matches a character that BigQuery rejects in an alias.
+var bigQueryIllegalRE = regexp.MustCompile(`[^\pL\pM\pN\p{Pd}\p{Pc} #%&'+/:<=>|]`)
+
+// bigQueryTableRE matches the parts of a SQL string in the default dialect that
+// name a table or a subquery: a FROM or JOIN of a table, with any alias; the
+// alias of a subquery; and the table of a qualified column.
+var bigQueryTableRE = regexp.MustCompile(
+	`((?:FROM|JOIN) (?:"[^"]+"\.)*)"([^"]+)"(?: AS "([^"]+)")?|\) "([^"]+)"|"([^"]+)"\.`,
+)
+
+// bigQueryAliases returns s, a SQL string in the default dialect, with the alias
+// that drivers/bigquery gives every table and subquery.
+func bigQueryAliases(s string) string {
+	return bigQueryTableRE.ReplaceAllStringFunc(s, func(match string) string {
+		m := bigQueryTableRE.FindStringSubmatch(match)
+		from, tbl, alias, subquery, qualifier := m[1], m[2], m[3], m[4], m[5]
+		switch {
+		case subquery != "":
+			return `) "sq_tbl_` + subquery + `"`
+		case qualifier != "":
+			return `"sq_tbl_` + qualifier + `".`
+		case alias == "":
+			alias = tbl
+		}
+		return from + `"` + tbl + `" AS "sq_tbl_` + alias + `"`
+	})
+}
+
+// bigQuerySQL returns s, an expected SQL string in the default dialect, as
+// drivers/bigquery renders it. Every table and subquery has an alias that starts
+// with "sq_tbl_": see bigQueryAliases. Identifiers are in backticks. One with a
+// character that BigQuery rejects, such as the alias "sum(.amount)", is
+// encoded: it starts with "ǃǃ", and each byte of such a character becomes "ǃ"
+// and two hex digits. String literals have backslash escapes. Where BigQuery
+// renders more than that differently, a test case has its own override.
+func bigQuerySQL(s string) string {
+	ident := func(name string) string {
+		if bigQueryIllegalRE.MatchString(name) {
+			name = "ǃǃ" + bigQueryIllegalRE.ReplaceAllStringFunc(name, func(char string) string {
+				var sb strings.Builder
+				for _, b := range []byte(char) {
+					fmt.Fprintf(&sb, "ǃ%02x", b)
+				}
+				return sb.String()
+			})
+		}
+		return "`" + name + "`"
+	}
+	literal := func(text string) string {
+		return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`, "\n", `\n`).Replace(text) + "'"
+	}
+	return requoteSQL(bigQueryAliases(s), ident, literal)
+}
+
+func TestBigQuerySQL(t *testing.T) {
+	t.Parallel()
+	testCases := []struct {
+		in, want string
+	}{
+		{in: ``, want: ``},
+		{
+			in:   `SELECT "actor_id" FROM "s"."actor" WHERE "first_name" = 'x'`,
+			want: "SELECT `actor_id` FROM `s`.`actor` AS `sq_tbl_actor` WHERE `first_name` = 'x'",
+		},
+		{
+			in: `SELECT "a"."x", "b".* FROM "t" AS "a" INNER JOIN "b" ON "a"."id" = "b"."id"`,
+			want: "SELECT `sq_tbl_a`.`x`, `sq_tbl_b`.* FROM `t` AS `sq_tbl_a` INNER JOIN `b` AS `sq_tbl_b` " +
+				"ON `sq_tbl_a`.`id` = `sq_tbl_b`.`id`",
+		},
+		{
+			in:   `SELECT * FROM (SELECT * FROM "t") "t" ORDER BY "t"."x"`,
+			want: "SELECT * FROM (SELECT * FROM `t` AS `sq_tbl_t`) `sq_tbl_t` ORDER BY `sq_tbl_t`.`x`",
+		},
+		{in: `SELECT "a b", "x+1"`, want: "SELECT `a b`, `x+1`"},
+		{in: `SELECT sum("x") AS "sum(.x)"`, want: "SELECT sum(`x`) AS `ǃǃsumǃ28ǃ2exǃ29`"},
+		{in: `SELECT 1 AS "a""€"`, want: "SELECT 1 AS `ǃǃaǃ22ǃe2ǃ82ǃac`"},
+		{in: `SELECT 'say "hi"' AS "x"`, want: "SELECT 'say \"hi\"' AS `x`"},
+		{in: `SELECT 'it''s "x"', ''`, want: `SELECT 'it\'s "x"', ''`},
+		{in: "SELECT 'C:\\a\nb'", want: `SELECT 'C:\\a\nb'`},
+	}
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, bigQuerySQL(tc.in))
 		})
 	}
 }
@@ -182,6 +271,9 @@ func TestRunsFor(t *testing.T) {
 // isn't inherited: see runsFor.
 var inheritedDriverType = map[drivertype.Type]drivertype.Type{ //nolint:exhaustive // only types that inherit
 	drivertype.Rqlite: drivertype.SQLite,
+
+	// The scratch database, which is SQLite, executes what CQL can't.
+	drivertype.Cassandra: drivertype.SQLite,
 }
 
 // runsFor reports whether a test case whose onlyFor field is onlyFor runs on
@@ -394,6 +486,9 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 		t.Run(string(src.Type), func(t *testing.T) {
 			t.Helper()
+			if src.Type == drivertype.Cassandra {
+				skipCassandraCase(t, tc)
+			}
 
 			in := strings.Replace(tc.in, "@sakila", src.Handle, 1)
 			for _, handle := range testh.ExtractHandlesFromQuery(t, tc.in, false) {
@@ -410,12 +505,14 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 			} else if want != "" && len(testh.ExtractHandlesFromQuery(t, tc.in, false)) <= 1 {
 				// Multi-source queries execute on the scratch database
 				// (SQLite by default), not the source's dialect, so the
-				// Oracle and Databricks transforms don't apply.
+				// Oracle, Databricks and BigQuery transforms don't apply.
 				switch src.Type { //nolint:exhaustive // only types with a transform
 				case drivertype.Oracle:
 					want = oracleSQL(want)
 				case drivertype.Databricks:
 					want = databricksSQL(want)
+				case drivertype.BigQuery:
+					want = bigQuerySQL(want)
 				}
 			}
 
@@ -454,7 +551,10 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 			require.NoError(t, gotErr)
 			t.Logf("SQL:\n\n%s\n\n", gotRes.SQL)
 
-			if want != "" {
+			// A query on Cassandra renders as CQL, or as the scratch database's SQL
+			// for the part that CQL can't do: see TestTableReadPlanner, and
+			// TestPlan in drivers/cassandra.
+			if want != "" && src.Type != drivertype.Cassandra {
 				require.Equal(t, want, gotRes.SQL)
 			}
 
@@ -464,6 +564,17 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 			checkQueryResult(t, th, qc, tc, src, in)
 		})
+	}
+}
+
+// skipCassandraCase skips a test case that can't run on Cassandra. Planning a
+// query there looks up its tables and columns, so the case fails if they don't
+// exist, though it only checks the SQL. And the dataset has no views.
+func skipCassandraCase(t *testing.T, tc queryTestCase) {
+	t.Helper()
+	tu.SkipIf(t, tc.skipExec, "Cassandra: the query's tables or columns may not exist")
+	for _, view := range sakila.AllViews() {
+		tu.SkipIf(t, strings.Contains(tc.in, "."+view), "Cassandra: no view %s", view)
 	}
 }
 
@@ -522,6 +633,21 @@ func assertSinkColValue(coli int, val any) SinkTestFunc {
 		tb.Helper()
 		for rowi, rec := range sink.Recs {
 			assert.Equal(tb, val, rec[coli], "record[%d:%d] (%s)", rowi, coli, sink.RecMeta[coli].Name())
+		}
+	}
+}
+
+// assertSinkColFloat returns a SinkTestFunc that asserts that each value of the
+// column with index coli is the float64 want. The value must be exact, other
+// than for a driver listed in deltas, whose value can differ from want by that
+// much.
+func assertSinkColFloat(coli int, want float64, deltas map[drivertype.Type]float64) SinkTestFunc {
+	return func(tb testing.TB, sink *testh.RecordSink) {
+		tb.Helper()
+		for rowi, rec := range sink.Recs {
+			require.IsType(tb, want, rec[coli])
+			require.InDelta(tb, want, rec[coli], deltas[sink.SrcType], "record[%d:%d] (%s)",
+				rowi, coli, sink.RecMeta[coli].Name())
 		}
 	}
 }
@@ -617,6 +743,12 @@ func assertSinkColMungedNames(names ...string) SinkTestFunc {
 			if match {
 				return
 			}
+		}
+		if sink.SrcType == drivertype.Cassandra {
+			// SELECT * returns the columns that aren't in the primary key in
+			// alphabetical order.
+			assert.ElementsMatch(tb, names, gotNames)
+			return
 		}
 		assert.Equal(tb, names, gotNames)
 	}

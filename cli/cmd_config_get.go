@@ -8,7 +8,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
-func newConfigGetCmd() *cobra.Command {
+func newConfigGetCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get OPTION",
 		Short: "Show config option",
@@ -36,6 +36,7 @@ Use -v to see where the value comes from (source, base or default).`,
 
 	cmd.Flags().String(flag.ConfigSrc, "", flag.ConfigSrcUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.ConfigSrc, completeHandleFlag(true)))
+	schemas.add(cmd, configGetContracts, configGetSchemaMode)
 
 	return cmd
 }

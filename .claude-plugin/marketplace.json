@@ -1,5 +1,5 @@
 {
-  "name": "sq-io",
+  "name": "sq",
   "owner": {
     "name": "Neil O'Toole",
     "email": "neilotoole@apache.org"
@@ -12,7 +12,7 @@
       "name": "sq",
       "source": "./plugins/sq",
       "description": "Agent skill for the sq CLI: SLQ and native SQL, sources and handles, output formats, JSON Schemas, inspect/diff/tbl, and per-driver notes for databases and file formats.",
-      "version": "1.2.11",
+      "version": "1.2.20",
       "author": {
         "name": "Neil O'Toole",
         "email": "neilotoole@apache.org",

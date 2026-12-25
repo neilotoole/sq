@@ -1,7 +1,7 @@
 # Maintaining JSON Schemas
 
 Run `go run . generate` or `go run . check` here. The tool imports the
-[command contracts](../../cli/jsonschema.go) and [renderer](../../internal/outputschema)
+[command contracts](../../cli/jsonschema.go) and [renderer](../../cli/schemagen)
 from this checkout via a local module replacement. Building it requires the same CGO
 toolchain as `sq`. Run `make jsonschemer` at the repository root to reuse the SQLite
 build tags from `make build`. Rebuild after editing contracts, examples or field comments.
@@ -46,7 +46,9 @@ the committed files byte for byte.
 The report groups changes by command and mode. By default it prints aligned text columns.
 Use `--markdown` for Markdown tables and `--command "jsonschema error"` for the shared
 error document. Paths use `[]` for array items and `[*]` for dictionary
-values. A key such as `options["driver.mysql.tinyint1-as"]` contains literal dots.
+values. `[propertyNames]` marks a rule for the keys themselves. For example, adding a
+theme element changes `styles[propertyNames]` and the corresponding rules under
+`dark.styles` and `light.styles`. A key such as `options["driver.mysql.tinyint1-as"]` contains literal dots.
 
 In Markdown, the report header links to each catalog. The **Before** and **After** headings
 link to the schema on each side of the comparison. Offline comparisons link all Git inputs
@@ -63,6 +65,12 @@ value schema, it also compares nested fields. A driver can change how it spells 
 value without changing its type. Review those changes separately. A difference exits
 successfully. A malformed collection or unknown command fails.
 
+Conditional edits use `[if]`, `[then]` and `[else]` to identify the predicate and
+branches. For example, `$[else][then].options` is an options rule in the second
+case of a chain. The comparison follows local references in each branch and
+preserves the order of nested conditions. It summarizes an entire added or
+removed conditional in one row.
+
 The tool combines independent constraints alongside a local `$ref` with the referenced
 definition. It takes the union of both `required` lists. Other conflicting constraints
 on the same keyword or separate scopes for `properties` and `additionalProperties`
@@ -71,9 +79,9 @@ stop the comparison.
 The tool also stops when it cannot tell which rules repeat during recursion. For
 example, a `minProperties` bound on the root group can differ from a bound on every
 subgroup. This ambiguity can arise when a recursive `$ref` has sibling constraints
-or when recursion targets one branch of `allOf`, `anyOf` or `oneOf` at the same
-output path. Other unsupported constructs include `dependencies`, `$recursiveRef`,
-conditionals, `patternProperties` and tuple validation.
+or when recursion targets a conditional or a branch of `allOf`, `anyOf` or `oneOf`
+at the same output path. Other unsupported constructs include `dependencies`,
+`$recursiveRef`, `patternProperties` and tuple validation.
 
 ## Preparing a release
 
@@ -111,8 +119,13 @@ headers and content mismatches get no retries.
   Hugo output directory. Assembly checks the live inventory on sq.io before returning.
 - `site verify` checks the inventory, catalogs and every schema at their canonical paths
   and aliases. It checks response bytes, content type, CORS and cache directives.
-  To check an isolated draft, give its origin with `--url`. Use `--nightly` for scheduled
-  verification, where the development snapshot can lag behind `master`.
+  It also checks that `/jsonschema` and `/jsonschema/` return HTTP 302 to `/docs/jsonschema/`
+  on the same site. The redirects and JSON files must all send
+  `Cache-Control: public, max-age=0, must-revalidate`.
+  To check an isolated draft, give its origin with `--url`.
+  Use `--nightly` for scheduled verification, where the development snapshot can lag behind
+  `master`. Both modes check the two root redirects and reject redirects on JSON files,
+  including aliases.
 
 On a release checkout, pass `--release vX.Y.Z` and `--dev-ref COMMIT` to both commands.
 Use the SHA of the freshly fetched `origin/master` for the development collection.

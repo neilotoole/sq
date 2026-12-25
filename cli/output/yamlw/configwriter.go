@@ -66,7 +66,7 @@ func (w *configWriter) CacheStat(loc string, enabled bool, size int64) error {
 
 // Opt implements output.ConfigWriter.
 func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
-	if o.Values == nil || opt == nil {
+	if opt == nil {
 		return nil
 	}
 
@@ -80,11 +80,10 @@ func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
 
 // Options implements output.ConfigWriter.
 func (w *configWriter) Options(reg *options.Registry, o output.ConfigOptions) error {
-	if len(o.Values) == 0 && !w.pr.Verbose {
-		return nil
-	}
-
 	if !w.pr.Verbose {
+		if o.Values == nil {
+			o.Values = options.Options{}
+		}
 		return writeYAML(w.out, w.p, o.Values)
 	}
 

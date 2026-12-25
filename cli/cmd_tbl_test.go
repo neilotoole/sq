@@ -27,8 +27,12 @@ func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
 			srcTblHandle := src.Handle + "." + sakila.TblActor
 			destTbl1 := stringz.UniqTableName(sakila.TblActor)
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The commands below write to the source.
+			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The commands below write to the source.
 			}
 
 			// Register the drop before executing the copy: if the command or
@@ -62,8 +66,12 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			th := testh.New(t)
 			src := th.Source(handle)
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The commands below write to the source.
+			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The commands below write to the source.
 			}
 
 			// dropAfter=true registers an ifExists drop at creation time, so
@@ -124,7 +132,7 @@ func TestCmdTblTruncate_Placeholder(t *testing.T) {
 func TestCmdTblTruncate(t *testing.T) {
 	t.Parallel()
 
-	testCases := []string{sakila.MS, sakila.My, sakila.Maria, sakila.Pg, sakila.DBX}
+	testCases := []string{sakila.MS, sakila.My, sakila.Maria, sakila.Pg, sakila.DBX, sakila.BQ}
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
@@ -132,8 +140,12 @@ func TestCmdTblTruncate(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(handle)
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The commands below write to the source.
+			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The commands below write to the source.
 			}
 
 			destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)

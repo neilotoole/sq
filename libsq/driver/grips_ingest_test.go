@@ -39,7 +39,7 @@ func TestGrips_OpenIngest_stdinCacheDir(t *testing.T) {
 	src := &source.Source{Handle: source.StdinHandle, Type: drivertype.CSV, Location: source.StdinHandle}
 	for i := range 2 {
 		var g driver.Grip
-		g, err = gs.OpenIngest(ctx, src, false, func(context.Context, driver.Grip) error {
+		g, err = gs.OpenIngest(ctx, src, driver.ModeReadOnly, false, func(context.Context, driver.Grip) error {
 			require.Len(t, dbPaths, i+1)
 			lockPath := filepath.Join(filepath.Dir(dbPaths[i]), "pid.lock")
 			require.True(t, lockfiletest.Held(t, lockPath),

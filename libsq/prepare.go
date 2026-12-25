@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
@@ -24,9 +25,17 @@ const subqueryAlias = "sq_subquery"
 // against targetGrip before targetSQL is executed (the pipeline.execute
 // method does this work).
 func (p *pipeline) prepare(ctx context.Context, qm *queryModel) error {
-	var err error
-	p.targetSQL, err = p.renderModel(ctx, qm, false)
-	return err
+	err := p.loadReads(ctx)
+	if err != nil {
+		return err
+	}
+	if done, readErr := p.prepareTableRead(ctx, qm); done || readErr != nil {
+		return readErr
+	}
+	if p.targetSQL, err = p.renderModel(ctx, qm, false); err != nil {
+		return err
+	}
+	return p.checkScratch()
 }
 
 // renderModel renders qm into a SQL query. If qm reads from a subquery
@@ -51,8 +60,11 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 			return "", err
 		}
 	case len(qm.Joins) > 0:
-		jc := &joinClause{leftTbl: qm.Table, joins: qm.Joins}
-		if frags.From, p.targetGrip, err = p.prepareFromJoin(ctx, jc); err != nil {
+		if frags.From, p.targetGrip, err = p.prepareFromJoin(ctx, qm); err != nil {
+			return "", err
+		}
+	case p.reads[qm.Table] != nil:
+		if frags.From, p.targetGrip, err = p.stageFrom(ctx, qm); err != nil {
 			return "", err
 		}
 	default:
@@ -92,6 +104,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		return "", err
 	}
 	frags.Columns = p.renderHiddenOrderCols(qm, frags.Columns)
+	p.setAggregateKinds(qm)
 
 	if inner != nil {
 		inner.applyKinds(p.rc, qm.Cols)
@@ -111,7 +124,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	}
 
 	if qm.Where != nil {
-		if frags.Where, err = rndr.Where(p.rc, qm.Where); err != nil {
+		if frags.Where, err = p.renderWhere(qm); err != nil {
 			return "", err
 		}
 	}
@@ -234,7 +247,7 @@ func (p *pipeline) noMergeHint(qm *queryModel, isInner bool, frags *render.Fragm
 		if in, ok := r.inputOfResult(i); ok && in.tbl == "" && strings.EqualFold(in.name, name) {
 			continue
 		}
-		if strings.Contains(clauses, strings.ToLower(enquote(sc.Alias)+"."+enquote(name))) {
+		if strings.Contains(clauses, strings.ToLower(p.rc.FromName(sc.Alias)+"."+enquote(name))) {
 			return rndr.NoMergeHint(p.rc, sc.Alias)
 		}
 	}
@@ -325,6 +338,11 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 			ref = r.orderRef(sel, qm.orderBeforeProj())
 		case clauseGroupBy:
 			ref = r.groupRef(sel, qm.groupBeforeProj, false)
+			// If the columns that the query reads are known, and none has the
+			// name, it's the result column's.
+			if _, asked := r.askedCol(name); !asked && !r.inputsKnown() && r.isLeftToDatabase(name, qm.groupBeforeProj, ref) {
+				return nil, errz.Errorf("invalid query: can't tell whether {.%s} is a column or a result column", name)
+			}
 		case clauseHaving:
 			ref = r.groupRef(sel, qm.havingBeforeProj, true)
 		}
@@ -359,8 +377,8 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 // tables could have. The other clauses render its expression, which the
 // database evaluates again there: the window of rownum() doesn't sort on the
 // values of a column that isn't deterministic, such as "_random():k" (#1756).
-// A HAVING on MySQL or MariaDB names an expression's alias instead: see
-// render.Renderer.HavingAlias.
+// A HAVING on MySQL, MariaDB or BigQuery names an expression's alias instead:
+// see render.Renderer.HavingAlias.
 //
 // A result column that's a constant, such as "1:g", is never rendered as its
 // expression in ORDER BY or GROUP BY, where an integer is a result column's
@@ -377,6 +395,9 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 	enquote := p.rc.Dialect.Enquote
 	switch ref.kind {
 	case refInput:
+		if ref.rowNumAlias && p.rc.Renderer.RowNumGroupKey {
+			return enquote(name), true, nil
+		}
 		if r.sc == nil && len(r.qm.Joins) == 0 && !r.shadows(name) {
 			return "", false, nil
 		}
@@ -425,8 +446,8 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 			}
 		}
 
-		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.FuncName() == ast.FuncNameRowNum }) {
-			// The rows can't be numbered in the order of their numbers.
+		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.Class() == ast.FuncWindow }) {
+			// A window can't order its input by another window expression.
 			return "", false, nil
 		}
 		if in, isInput := r.inputOfResult(ref.result); isInput {
@@ -436,6 +457,12 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 			return p.inputRef(in), true, nil
 		}
 		if clause == clauseHaving && p.rc.Renderer.HavingAlias && r.havingByAlias(ref.result, isInner) {
+			return enquote(alias), true, nil
+		}
+		if name := selectorColName(col); name != "" && p.rc.Renderer.ResultColsFirst && r.resultTakes(name) &&
+			(clause == clauseGroupBy || clause == clauseHaving) {
+			// The table of the selector's column isn't known, and another
+			// result column takes the column's name.
 			return enquote(alias), true, nil
 		}
 		expr, err := p.colExpr(col)
@@ -476,7 +503,7 @@ func (p *pipeline) inputRef(col inputCol) string {
 	if tbl == "" {
 		tbl = p.rc.SubqueryCols.Alias
 	}
-	return p.rc.Dialect.Enquote(tbl) + "." + p.rc.Dialect.Enquote(col.name)
+	return p.rc.FromName(tbl) + "." + p.rc.Dialect.Enquote(col.name)
 }
 
 // colExpr returns the rendered expression of the result column col, without
@@ -631,7 +658,23 @@ func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
 
 // renderHaving renders qm's HAVING. Its names are resolved as those of the
 // GROUP BY are: see renderGroupBy.
+//
+// A name in a function's arguments, or in a result column's expression, is a
+// column that the query reads. See render.Renderer.ResultColsFirst for the
+// databases that would read it as a result column.
 func (p *pipeline) renderHaving(qm *queryModel, isInner bool) (string, error) {
+	if p.rc.Renderer.ResultColsFirst {
+		r := p.resolver(qm)
+		p.rc.ArgRef = func(sel *ast.ColSelectorNode) (string, error) {
+			input, taken, err := r.takenInput(sel)
+			if err != nil || !taken {
+				return "", err
+			}
+			return p.inputRef(input), nil
+		}
+		defer func() { p.rc.ArgRef = nil }()
+	}
+
 	refs, err := p.clauseRefs(qm, isInner, clauseHaving)
 	if err != nil {
 		return "", err
@@ -774,7 +817,12 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 			if err, ok := checked[col]; ok {
 				return err
 			}
-			err := p.checkTableColumn(ctx, handle, table, col)
+			var err error
+			if rt := p.reads[left]; rt == nil {
+				err = p.checkTableColumn(ctx, handle, table, col)
+			} else if rt.col(col) == nil {
+				err = errz.Errorf("column {%s} not found in {%s.%s}", col, handle, table.Table)
+			}
 			checked[col] = err
 			return err
 		}
@@ -818,6 +866,12 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 		}
 	}
 
+	if p.reads[leftTbl] != nil {
+		if err = p.stageTables(ctx, qm); err != nil {
+			return "", nil, err
+		}
+	}
+
 	from, err := p.rc.Renderer.Join(p.rc, leftTbl, qm.Joins)
 	return from, inner, err
 }
@@ -834,12 +888,15 @@ func (p *pipeline) checkTableColumn(ctx context.Context, handle string, tbl tabl
 	if err != nil {
 		return err
 	}
-	db, err := grip.DB(ctx)
-	if err != nil {
+	// A group key check may have reserved the only connection. The
+	// qualified column must be checked against the same temporary tables.
+	var db sqlz.Queryer
+	if p.session != nil && p.session.conn != nil {
+		db = p.session.conn
+	} else if db, err = grip.DB(ctx); err != nil {
 		return err
 	}
 	enquote := grip.SQLDriver().Dialect().Enquote
-	//nolint:gosec // The driver quotes the column and each part of the table name.
 	query := "SELECT sq_left." + enquote(col) + " FROM (SELECT * FROM " + tbl.Render(enquote) + ") sq_left WHERE 1 = 0"
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {

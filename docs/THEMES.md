@@ -23,6 +23,7 @@ A theme without `extends` builds on `default`, so it only needs the elements it 
 on another theme, name it. This theme, `~/.config/sq/themes/personal.yml`, builds on `nord`:
 
 ```yaml
+# $schema: https://sq.io/jsonschema/latest/theme.schema.json
 description: Bold underlined headers, italic nulls.
 extends: nord
 
@@ -88,11 +89,17 @@ element as a whole: `header: { bg: blue }` drops the parent's foreground color a
 Write the `null` element as `"null"`, quoted, because a bare `null` is YAML's null value. `sq`
 accepts either.
 
-`sq` ships a JSON Schema for theme files. To have your editor check a theme, add this line at the
-top, pointing to a copy of [`theme.schema.json`](../themes/theme.schema.json):
+The first line in the example tells the YAML language server where to find the schema.
+The theme browser adds it when you create `personal.yml`. Add it yourself to existing
+themes to get completions and diagnostics. The URL follows the latest release.
+The short `# $schema:` comment requires YAML language server 1.22.0 or later.
+Existing `# yaml-language-server: $schema=` comments still work.
+
+For offline editing, run `sq jsonschema theme -M > theme.schema.json` in the configuration
+directory, one level above `themes/`. Use this first line in your theme to select the local copy.
 
 ```yaml
-# yaml-language-server: $schema=./theme.schema.json
+# $schema: ../theme.schema.json
 ```
 
 ### Problems in a theme
@@ -138,8 +145,8 @@ The base elements apply to all output:
 | `update-available`, `enabled`, `disabled`               | Status                                                        |
 
 In `sq help` and `--help` output, `header` styles section headings and `name` styles command
-and flag names. `muted` styles example comments, shell prompts and flag types, including
-`[=true|false]`. `hint` styles flag defaults.
+and flag names. `muted` styles example comments, shell prompts and flag value placeholders
+such as `FILE`. In the full reference, `hint` styles flag defaults.
 
 ### Data kinds
 
@@ -270,7 +277,7 @@ the mode they show.
 
 - [`themes/`](../themes): the built-in themes, one YAML file each, embedded in the binary by
   `themes.go`.
-- [`themes/theme.schema.json`](../themes/theme.schema.json): the JSON Schema for theme files,
+- [`jsonschema/theme.schema.json`](../jsonschema/theme.schema.json): the JSON Schema for theme files,
   generated from the element registry.
 - [`cli/output/theme/`](../cli/output/theme): the registry of elements and scopes, parsing and
   checking theme files, resolving styles, and fitting colors to the terminal's color depth.
@@ -287,7 +294,7 @@ the mode they show.
    with the schema line, then a comment naming where the palette comes from and its license:
 
    ```yaml
-   # yaml-language-server: $schema=./theme.schema.json
+   # $schema: ../jsonschema/theme.schema.json
    # Nord colors, from nordtheme/nord. Apache License 2.0.
    title: Nord
    description: "Cool, muted arctic blues. By Arctic Ice Studio."
@@ -331,7 +338,8 @@ comes from `default`, through `extends`.
 5. Regenerate the JSON Schema:
 
    ```shell
-   go test ./cli/output/theme/ -run TestSchema -update
+   make jsonschema
+   make jsonschema-test
    ```
 
 6. Document it in the [element reference](#element-reference) above, and on

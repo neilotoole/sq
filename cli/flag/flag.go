@@ -41,7 +41,8 @@ const (
 	ListGroupShort = "g"
 	ListGroupUsage = "List groups instead of sources"
 
-	Help = "help"
+	Help    = "help"
+	HelpAll = "all"
 
 	SkillAgent  = "agent"
 	SkillGlobal = "global"
@@ -134,7 +135,7 @@ const (
 
 	// SQLReadOnly is the canonical name for `sq sql --readonly`, which
 	// asks the driver to open the source in read-only mode (currently
-	// honored by DuckDB; other drivers ignore it).
+	// honored by DuckDB and SQLite; other drivers ignore it).
 	SQLReadOnly      = "readonly"
 	SQLReadOnlyUsage = "Open sources read-only, if the driver supports it"
 
@@ -157,6 +158,9 @@ const (
 
 	Version      = "version"
 	VersionUsage = "Print version info"
+
+	VersionCheck      = "check"
+	VersionCheckUsage = "Look up the latest sq release now"
 
 	XLSX      = "xlsx"
 	XLSXShort = "x"
@@ -260,3 +264,16 @@ var OutputFormatFlags = []string{
 	XML,
 	YAML,
 }
+
+// Flags for `sq explore`.
+const (
+	ExploreEmitHandle      = "emit-handle"
+	ExploreEmitHandleShort = "q"
+	ExploreEmitHandleUsage = "Print only the selected address (e.g. @src.table) on quit"
+
+	ExploreNoTUI      = "no-tui"
+	ExploreNoTUIUsage = "Print the source overview without opening the browser"
+
+	ExplorePreviewRows      = "preview-rows"
+	ExplorePreviewRowsUsage = "Max rows fetched for the preview pane"
+)

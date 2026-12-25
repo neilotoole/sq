@@ -14,6 +14,8 @@ import (
 	"github.com/neilotoole/sq/cli/output/xlsxw"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/bigquery"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/mysql"
@@ -117,13 +119,23 @@ func getOptionsFromFlags(flags *pflag.FlagSet, reg *options.Registry) (options.O
 	return o, nil
 }
 
-// getSrcOptionsFromFlags returns the options.Options applicable to
-// the driver type.
+// getSrcOptionsFromFlags returns the options.Options applicable to a source
+// of driver type typ, with the given handle. A changed flag for an option of
+// another driver is an error (see isOtherDriverOpt).
 //
 // See also: getOptionsFromFlags, getOptionsFromCmd, applySourceOptions, applyCollectionOptions.
 func getSrcOptionsFromFlags(flags *pflag.FlagSet, reg *options.Registry,
-	typ drivertype.Type,
+	typ drivertype.Type, handle string,
 ) (options.Options, error) {
+	for _, opt := range reg.Opts() {
+		if !opt.HasTag(options.TagSource) || !isOtherDriverOpt(typ, opt) {
+			continue
+		}
+		if f := flags.Lookup(opt.Flag().Name); f != nil && f.Changed {
+			return nil, errOtherDriverOpt(opt, typ, handle)
+		}
+	}
+
 	srcOpts := filterOptionsForSrc(typ, reg.Opts()...)
 	srcReg := &options.Registry{}
 	srcReg.Add(srcOpts...)
@@ -258,10 +270,13 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		OptProgressMaxBars,
 		OptCompact,
 		OptHTMLEmbedAssets,
+		OptHTMLNull,
+		OptMarkdownNull,
 		OptPingCmdTimeout,
 		OptShellCompletionTimeout,
 		OptShellCompletionLog,
 		OptShellCompletionGroupFilter,
+		OptUpdateCheck,
 		config.OptConfigLockTimeout,
 		OptLogEnabled,
 		OptLogFile,
@@ -295,7 +310,10 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		driver.OptIngestSampleSize,
 		csv.OptDelim,
 		csv.OptEmptyAsNull,
+		csv.OptTextColumns,
 		databricks.OptAnsiMode,
+		cassandra.OptAllowFullScan,
+		bigquery.OptMaxBytesBilled,
 		mysql.OptTinyint1As,
 		OptDebugTrackMemory,
 		pprofile.OptMode,
@@ -320,15 +338,34 @@ func filterOptionsForSrc(typ drivertype.Type, opts ...options.Opt) []options.Opt
 			return true
 		}
 
-		// A driver option, such as "driver.csv.delim", applies only to the
-		// driver types it's tagged with. The CSV options are tagged with
-		// both "csv" and "tsv", because the TSV driver honors them too.
-		return strings.HasPrefix(opt.Key(), "driver.") && !opt.HasTag(string(typ))
+		return isOtherDriverOpt(typ, opt)
 	})
 
 	return lo.Map(opts, func(opt options.Opt, _ int) options.Opt {
 		return optForSrcType(typ, opt)
 	})
+}
+
+// isOtherDriverOpt returns true if opt is a driver option, such as
+// "driver.mysql.tinyint1-as", that doesn't apply to a source of driver type
+// typ. A driver option applies only to the driver types it's tagged with. The
+// CSV options are tagged with both "csv" and "tsv", because the TSV driver
+// honors them too.
+func isOtherDriverOpt(typ drivertype.Type, opt options.Opt) bool {
+	return strings.HasPrefix(opt.Key(), "driver.") && !opt.HasTag(string(typ))
+}
+
+// errBaseOnlyOpt returns the error for setting opt, a base-only option (one
+// without options.TagSource), on a source.
+func errBaseOnlyOpt(opt options.Opt) error {
+	return errz.Errorf("config option {%s} does not apply to source config", opt.Key())
+}
+
+// errOtherDriverOpt returns the error for setting opt, an option of another
+// driver (see isOtherDriverOpt), on the source with the given handle and
+// driver type.
+func errOtherDriverOpt(opt options.Opt, typ drivertype.Type, handle string) error {
+	return errz.Errorf("option {%s} does not apply to %s source %s", opt.Key(), typ, handle)
 }
 
 // optForSrcType returns the variant of opt that applies to a source of driver

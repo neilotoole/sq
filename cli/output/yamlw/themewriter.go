@@ -28,10 +28,7 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 	if themes == nil {
 		themes = []output.ThemeInfo{}
 	}
-	return writeYAML(w.out, w.p, struct {
-		Themes   []output.ThemeInfo   `json:"themes" yaml:"themes"`
-		Terminal output.ThemeTerminal `json:"terminal" yaml:"terminal"`
-	}{Themes: themes, Terminal: term})
+	return writeYAML(w.out, w.p, output.ThemeList{Themes: themes, Terminal: term})
 }
 
 // Show implements output.ThemeWriter.
@@ -41,9 +38,5 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 	if elements == nil {
 		elements = []output.ThemeElement{}
 	}
-	return writeYAML(w.out, w.p, struct { //nolint:govet // declaration order is the YAML output order
-		output.ThemeInfo `yaml:",inline"`
-		Terminal         output.ThemeTerminal  `json:"terminal" yaml:"terminal"`
-		Elements         []output.ThemeElement `json:"elements" yaml:"elements"`
-	}{ThemeInfo: info, Terminal: term, Elements: elements})
+	return writeYAML(w.out, w.p, output.ThemeShow{ThemeInfo: info, Terminal: term, Elements: elements})
 }

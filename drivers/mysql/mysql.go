@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
@@ -33,6 +35,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -122,9 +125,21 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "group_concat", "json_arrayagg", "json_objectagg", "bit_and", "bit_or", "bit_xor",
+		"std", "stddev", "stddev_pop", "stddev_samp", "variance", "var_pop", "var_samp":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.Driver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:  kind.DecimalRange{IntegerDigits: 10},
+		ClassifyFunc:   classifyFunc,
 		Type:           drivertype.MySQL,
 		Placeholders:   placeholders,
 		Enquote:        stringz.BacktickQuote,
@@ -165,6 +180,8 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.FunctionOverrides[ast.FuncNameSum] = render.FuncOverrideCastResult("DECIMAL(65, 30)")
 	r.FunctionOverrides[ast.FuncNameCatalog] = doRenderFuncCatalog
 	r.FunctionOverrides[ast.FuncNameRowNum] = renderFuncRowNum
+	r.RowNumGroupKey = true
+	r.InputHasCol = d.inputHasCol
 	r.FunctionOverrides[ast.FuncNameContains] = renderFuncContainsBinary
 	r.FunctionOverrides[ast.FuncNameStartsWith] = renderFuncStartsWithBinary
 	r.FunctionOverrides[ast.FuncNameEndsWith] = renderFuncEndsWithBinary
@@ -227,14 +244,16 @@ func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col 
 	return nil
 }
 
-// CurrentSchema implements driver.SQLDriver.
+// CurrentSchema implements driver.SQLDriver. It returns the empty string when
+// no database is selected, as for a location that names none, such as
+// mysql://user@localhost:3306/: DATABASE() is then NULL.
 func (d *driveri) CurrentSchema(ctx context.Context, db sqlz.DB) (string, error) {
-	var name string
+	var name sql.NullString
 	if err := db.QueryRowContext(ctx, `SELECT DATABASE()`).Scan(&name); err != nil {
 		return "", errw(err)
 	}
 
-	return name, nil
+	return name.String, nil
 }
 
 // ListSchemas implements driver.SQLDriver.
@@ -317,11 +336,16 @@ ORDER BY SCHEMA_NAME`
 
 // CurrentCatalog implements driver.SQLDriver. Although MySQL doesn't really
 // support catalogs, we return the value found in INFORMATION_SCHEMA.SCHEMATA,
-// i.e. "def".
+// i.e. "def". When no database is selected, as for a location that names
+// none, the lookup by the current database finds no row, and "def", the only
+// catalog name MySQL and MariaDB use, is returned.
 func (d *driveri) CurrentCatalog(ctx context.Context, db sqlz.DB) (string, error) {
 	var catalog string
-
-	if err := db.QueryRowContext(ctx, selectCatalog).Scan(&catalog); err != nil {
+	err := db.QueryRowContext(ctx, selectCatalog).Scan(&catalog)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return catalogDef, nil
+	case err != nil:
 		return "", errw(err)
 	}
 	return catalog, nil
@@ -379,7 +403,7 @@ func (d *driveri) ListCatalogs(ctx context.Context, db sqlz.DB) ([]string, error
 // CatalogExists implements driver.SQLDriver. It returns true if catalog is "def",
 // and false otherwise, nothing that MySQL doesn't really support catalogs.
 func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, catalog string) (bool, error) {
-	return catalog == "def", nil
+	return catalog == catalogDef, nil
 }
 
 // AlterTableRename implements driver.SQLDriver.
@@ -449,7 +473,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 }
 
 // NewBatchInsert implements driver.SQLDriver.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
@@ -538,6 +562,22 @@ func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifEx
 
 	_, err := db.ExecContext(ctx, stmt)
 	return errw(err)
+}
+
+// inputHasCol implements render.Renderer.InputHasCol. Preparing the SELECT
+// lets the server resolve the name without executing the query, including when
+// from is a subquery. Only a missing column lets GROUP BY fall back to the
+// rownum() alias.
+func (d *driveri) inputHasCol(ctx context.Context, db sqlz.DB, from, name string) (bool, error) {
+	query := "SELECT " + d.Dialect().Enquote(name) + " " + from
+	stmt, err := db.PrepareContext(ctx, query)
+	if hasErrCode(err, errNumUnknownColumn) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errw(err)
+	}
+	return true, errw(stmt.Close())
 }
 
 // TableColumnTypes implements driver.SQLDriver.
@@ -741,12 +781,12 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 // is because of: https://stackoverflow.com/questions/29341590/how-to-parse-time-from-database/29343013#29343013
 func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 	if !strings.HasPrefix(src.Location, "mysql://") || len(src.Location) < 10 {
-		return "", errz.Errorf("invalid source location %s", src.RedactedLocation())
+		return "", errz.Errorf("invalid source location for %s", src.Handle)
 	}
 
 	u, err := dburl.Parse(src.Location)
 	if err != nil {
-		return "", errz.Wrapf(errw(err), "invalid source location %s", src.RedactedLocation())
+		return "", errz.Wrapf(errw(httpz.URLErrorReason(err)), "invalid source location for %s", src.Handle)
 	}
 
 	// Convert the location to the desired driver DSN.
@@ -756,7 +796,13 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 
 	myCfg, err := mysql.ParseDSN(driverDSN) // verify
 	if err != nil {
-		// The driver DSN, like the location, holds the password.
+		if location.HasAmbiguousUserinfo(src.Location) {
+			// The error could quote part of a password with an unescaped '/',
+			// '?' or '#' in it.
+			return "", errz.Errorf("invalid source location for %s", src.Handle)
+		}
+		// The location is a valid URL, so its password can be masked, and the
+		// rest of it shows which parameter has an invalid value.
 		return "", errz.Wrapf(errw(err), "invalid source location %s", src.RedactedLocation())
 	}
 
@@ -796,6 +842,10 @@ func doRetry(ctx context.Context, fn func() error) error {
 func tblfmt[T string | tablefq.T](tbl T) string {
 	return tablefq.Format(tbl, stringz.BacktickQuote)
 }
+
+// catalogDef is the only catalog name that MySQL and MariaDB use: the value
+// of INFORMATION_SCHEMA.SCHEMATA.CATALOG_NAME for every schema.
+const catalogDef = "def"
 
 const selectCatalog = `SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1`
 

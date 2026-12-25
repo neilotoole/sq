@@ -31,7 +31,7 @@ on its two built-in examples without reading or changing your configuration.
 sq src --jsonschema -M | jq -r '.examples[] | .handle // "No active source"'
 ```
 
-The schema assumes valid source options. If you edit `sq.yml` by hand, `sq src` can
+The JSON Schema assumes valid source options. If you edit `sq.yml` by hand, `sq src` can
 show a null or invalid option value so you can correct it. In that case, the output
 can fail validation even when the command succeeds.
 

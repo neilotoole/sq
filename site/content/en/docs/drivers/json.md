@@ -99,10 +99,11 @@ $ sq add ./actor.json
 You can also pass an absolute filepath (and, in fact, any relative path is expanded to
 an absolute path when saved to `sq`'s config).
 
-When adding a JSON source, `sq` will usually figure out if a file is `json`, `jsona`, or `jsonl`.
-If the file contains a single array of objects, `sq` selects `json` and treats each object as a
-row. Use `--driver jsona` to read a single line of objects as one row with an object in each
-column. You can specify any of the three variants explicitly.
+When you add a JSON source, `sq` usually works out whether the file is `json`, `jsona` or `jsonl`.
+If the file contains a single array of objects, `sq` selects `json` and treats each object as a row.
+
+To choose the variant yourself, use `--driver`. For example, `--driver jsona` reads a single line of
+objects as one row, with an object in each column.
 
 ```shell
 $ sq add --driver json ./actor.json

@@ -2,12 +2,14 @@
 package render
 
 import (
+	"context"
 	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
@@ -20,6 +22,10 @@ type Context struct {
 	// The args map contains predefined variables that are
 	// substituted into the query. It may be empty or nil.
 	Args map[string]string
+
+	// Operands, if non-nil, maps a literal, or an argument, that's an operand of
+	// an expression to the SQL that it's rendered as in place of its own.
+	Operands map[ast.Node]string
 
 	// Fragments is the set of fragments that are rendered into
 	// a SQL query. It may not be initialized until late in
@@ -59,6 +65,14 @@ type Context struct {
 	// split them into groups, and which can't be rendered there, where an
 	// integer is a result column's position.
 	ColRefs map[string]string
+
+	// ArgRef, if non-nil, returns the rendered reference of a selector without
+	// a table that names a column that the query reads, or an empty string if it
+	// renders as any other selector does. Such a selector is one in a function's
+	// arguments, or in a result column's expression, which is rendered while
+	// ColRefs is nil. ArgRef is set for a query's HAVING, if the renderer's
+	// ResultColsFirst is true.
+	ArgRef func(sel *ast.ColSelectorNode) (string, error)
 
 	// OrderBy is this SELECT's order_by, if any. Looking it up from the
 	// root of the AST can give rownum() an outer SELECT's order_by.
@@ -433,7 +447,14 @@ const fromSubqueryPrefix = "FROM ("
 // as alias. The alias is rendered without AS: Oracle rejects AS before a
 // table alias.
 func FromSubquery(rc *Context, alias string) string {
-	return fromSubqueryPrefix + rc.Subquery + ") " + rc.Dialect.Enquote(alias)
+	return fromSubqueryPrefix + rc.Subquery + ") " + rc.FromName(alias)
+}
+
+// FromName returns the quoted name by which a query refers to a table or a
+// subquery in its FROM clause. The name arg is what SLQ calls it: the table's
+// alias, or its name if it has none. See Renderer.FromAliasPrefix.
+func (rc *Context) FromName(name string) string {
+	return rc.Dialect.Enquote(rc.Renderer.FromAliasPrefix + name)
 }
 
 // Renderer is a set of functions for rendering ast elements into SQL.
@@ -525,6 +546,25 @@ type Renderer struct {
 	// SLQ query. It must preserve the original error and keep SQL private.
 	QueryError func(rc *Context, handle, sql string, err error) error
 
+	// InputHasCol, if non-nil, asks the database whether the input of a query
+	// has a column of the name, which it matches as the database does. The from
+	// arg is the FROM clause. It's nil by default. A database needs it if
+	// RowNumGroupKey or ResultColsFirst is true: a name in a GROUP BY can then
+	// be a result column's, and the query doesn't always show if it's the
+	// input's too.
+	InputHasCol func(ctx context.Context, db sqlz.DB, from, name string) (bool, error)
+
+	// FromAliasPrefix, if non-empty, gives every table and subquery in a FROM
+	// or JOIN an alias: the prefix, and then its name in SLQ. Qualified columns
+	// use that alias, as in
+	//
+	//	SELECT `city` FROM `city` AS `sq_tbl_city` ORDER BY `sq_tbl_city`.`city_id`
+	//
+	// It's empty by default. BigQuery needs it: the name of a table in the FROM
+	// clause is the table's whole row there, even if the table has a column of
+	// that name.
+	FromAliasPrefix string
+
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.
 	PreRender []func(rc *Context, f *Fragments) error
@@ -534,11 +574,24 @@ type Renderer struct {
 
 	// HavingAlias is true if a HAVING names a result column that's an
 	// expression by its alias, where it would otherwise hold the expression.
-	// It's false by default. MySQL and MariaDB need it: a HAVING there reads
-	// the result columns, aggregate functions, and the columns that the
-	// GROUP BY names, so it rejects an expression that reads any other
-	// column, though the query groups by that very expression.
+	// It's false by default. MySQL, MariaDB and BigQuery need it: a HAVING
+	// there reads the result columns, aggregate functions, and the columns
+	// that the GROUP BY names, so it rejects an expression that reads any
+	// other column, though the query groups by that very expression.
 	HavingAlias bool
+
+	// RowNumGroupKey is true on databases where GROUP BY can name a rownum()
+	// alias. If ORDER BY needs the same key, InputHasCol tells whether the name
+	// binds to the alias or to a column of the FROM clause.
+	RowNumGroupKey bool
+
+	// ResultColsFirst is true if a name that both a result column and a column
+	// that the query reads have is the result column in a HAVING, even in a
+	// function's arguments, and as a key of a GROUP BY. Where SLQ means the
+	// column that the query reads, it's then named with its table. If the query
+	// doesn't show whether there is such a column, InputHasCol tells. It's false
+	// by default. BigQuery needs it.
+	ResultColsFirst bool
 
 	// DistinctOrderByPosition uses the select list position for a renamed
 	// sort key in SELECT DISTINCT. Databricks resolves the ORDER BY against
@@ -702,6 +755,11 @@ const (
 // or ".last_name".
 func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 	d := rc.Dialect
+	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ArgRef != nil && (rc.ColRefs == nil || inFuncArgs(node)) {
+		if ref, err := rc.ArgRef(col); err != nil || ref != "" {
+			return ref, err
+		}
+	}
 	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ColRefs != nil && !inFuncArgs(node) {
 		if ref, ok := rc.ColRefs[col.ColName()]; ok && ref != "" {
 			return ref, nil
@@ -723,13 +781,13 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 			// the query's projection, as the window of "rownum():rn" does
 			// for an order_by on rn.
 			if _, qualified := node.(*ast.TblColSelectorNode); qualified || sc.Qualify || (sc.Joined && sc.Cols != nil) {
-				return d.Enquote(sc.Alias) + "." + d.Enquote(name), nil
+				return rc.FromName(sc.Alias) + "." + d.Enquote(name), nil
 			}
 			return d.Enquote(name), nil
 		}
 
 		if node, ok := node.(*ast.TblColSelectorNode); ok {
-			return d.Enquote(node.TblName()) + "." + d.Enquote(node.ColName()), nil
+			return rc.FromName(node.TblName()) + "." + d.Enquote(node.ColName()), nil
 		}
 		colName := node.(*ast.ColSelectorNode).ColName()
 		if sc := rc.SubqueryCols; sc != nil && sc.PreferAliases && !inFuncArgs(node) {

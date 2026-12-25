@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/bigquery/bqfixture"
 	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
 	"github.com/neilotoole/sq/drivers/postgres"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -253,6 +254,20 @@ func requireHelpersSkip(t *testing.T, helpers map[string]func(h *Helper, src *so
 	}
 }
 
+// enableExternalSource sets a source's envar to location, and turns -short off,
+// so that Helper.Source doesn't skip the test. It also turns off DiffDB and the
+// sweep, which would connect to the source.
+func enableExternalSource(t *testing.T, envar, location string) {
+	t.Helper()
+	t.Setenv(envar, location)
+	t.Setenv(proj.EnvTestConfigFile, "")
+	t.Setenv(envDiffDB, "false")
+	t.Setenv(envScratchSweep, "false")
+	wasShort := testing.Short()
+	require.NoError(t, flag.Set("test.short", "false"))
+	t.Cleanup(func() { require.NoError(t, flag.Set("test.short", strconv.FormatBool(wasShort))) })
+}
+
 // TestHelper_WritesNeedRunCatalog verifies that each of Helper's write
 // helpers, and ExecSQL, skips the test, before it calls the driver, unless
 // sakila.DBX connects to the run catalog that the fixture built: not when
@@ -267,14 +282,7 @@ func TestHelper_WritesNeedRunCatalog(t *testing.T) {
 	require.True(t, dbxfixture.IsRunCatalog(run))
 	require.True(t, dbxfixture.IsRunCatalog(otherRun))
 
-	// Helper.Source skips sakila.DBX under -short, or without its envar.
-	t.Setenv("SQ_TEST_SRC__SAKILA_DBX", location)
-	t.Setenv(proj.EnvTestConfigFile, "")
-	t.Setenv(envDiffDB, "false")
-	t.Setenv(envScratchSweep, "false")
-	wasShort := testing.Short()
-	require.NoError(t, flag.Set("test.short", "false"))
-	t.Cleanup(func() { require.NoError(t, flag.Set("test.short", strconv.FormatBool(wasShort))) })
+	enableExternalSource(t, "SQ_TEST_SRC__SAKILA_DBX", location)
 
 	helpers := writeHelpers()
 	helpers["ExecSQL"] = func(h *Helper, src *source.Source) { h.ExecSQL(src, "DELETE FROM t") }
@@ -325,6 +333,54 @@ func TestHelper_WritesNeedRunCatalog(t *testing.T) {
 			}
 
 			requireHelpersSkip(t, helpers, fakeDBX, tc.wantMsg)
+		})
+	}
+}
+
+// TestHelper_WritesNeedRunDataset verifies that each of Helper's write helpers,
+// and ExecSQL, skips the test, before it calls the driver, unless sakila.BQ
+// connects to the run dataset that the fixture built. The test never connects
+// to BigQuery: it fakes the loaded sakila.BQ source.
+func TestHelper_WritesNeedRunDataset(t *testing.T) {
+	const pinned, run = "bigquery://p/sq_test_dev_a", "bigquery://p/sq_test_run_a"
+	enableExternalSource(t, bqfixture.EnvVar, pinned)
+
+	helpers := writeHelpers()
+	helpers["ExecSQL"] = func(h *Helper, src *source.Source) { h.ExecSQL(src, "DELETE FROM t WHERE TRUE") }
+
+	testCases := []struct {
+		name string
+
+		// ensured is the location that the fixture returned, and schema the
+		// source's own Schema field.
+		ensured, schema string
+		wantMsg         string
+	}{
+		{name: "pinned", ensured: pinned, wantMsg: "{p.sq_test_dev_a}, which isn't a run dataset"},
+		{
+			name: "source_schema_pinned", ensured: run, schema: "sq_test_dev_a",
+			wantMsg: "{p.sq_test_dev_a}, which isn't a run dataset",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// fakeBQ makes h hold sakila.BQ as already loaded, so that h.Source
+			// doesn't call bqfixture.Ensure.
+			fakeBQ := func(h *Helper) *source.Source {
+				h.mu.Lock()
+				h.init()
+				h.coll = mustLoadCollection(h.Context, h.T)
+				h.srcCache = map[string]*source.Source{
+					sakila.BQ: {
+						Handle: sakila.BQ, Type: drivertype.BigQuery, Location: tc.ensured, Schema: tc.schema,
+					},
+				}
+				h.bqLocation = tc.ensured
+				h.mu.Unlock()
+				return h.Source(sakila.BQ)
+			}
+			requireHelpersSkip(t, helpers, fakeBQ, tc.wantMsg)
 		})
 	}
 }
@@ -383,6 +439,53 @@ func TestDBXNotWritable(t *testing.T) {
 			}
 			require.Contains(t, got, tc.wantMsg)
 			require.NotContains(t, got, "fake", "the message must not echo the location")
+		})
+	}
+}
+
+// TestBQNotWritable verifies the check behind Helper.BQWritable: a write may go
+// ahead only when sakila.BQ connects to the run dataset that the fixture built,
+// whether the location or the source's own catalog and schema name it.
+func TestBQNotWritable(t *testing.T) {
+	const pinned, run, otherRun = "sq_test_dev_a", "sq_test_run_5515c87b_445019570", "sq_test_run_b"
+	const ensured = "bigquery://p/" + run
+
+	testCases := []struct {
+		name            string
+		location        string
+		catalog, schema string
+		wantMsg         string // Empty if the write may go ahead.
+	}{
+		{name: "location_run", location: ensured},
+		{name: "params", location: ensured + "?credentials_file=/s3cret"},
+		{name: "source_run", location: "bigquery://p/" + pinned, schema: run},
+		{name: "source_catalog_run", location: "bigquery://other/" + pinned, catalog: "p", schema: run},
+		{
+			name: "location_pinned", location: "bigquery://p/" + pinned,
+			wantMsg: "{p." + pinned + "}, which isn't a run dataset",
+		},
+		{name: "source_pinned", location: ensured, schema: pinned, wantMsg: "{p." + pinned + "}, which isn't a run dataset"},
+		{name: "source_other_run", location: ensured, schema: otherRun, wantMsg: "not the run dataset {p." + run + "}"},
+		{
+			name: "other_project", location: ensured, catalog: "other", schema: run,
+			wantMsg: "not the run dataset {p." + run + "}",
+		},
+		{name: "catalog_only", location: ensured, catalog: "p", wantMsg: "{p.}, which isn't a run dataset"},
+		{name: "invalid", location: "s3cret", wantMsg: "invalid location"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &source.Source{
+				Handle: sakila.BQ, Type: drivertype.BigQuery, Location: tc.location, Catalog: tc.catalog, Schema: tc.schema,
+			}
+			got := bqNotWritable(src, ensured)
+			if tc.wantMsg == "" {
+				require.Empty(t, got)
+				return
+			}
+			require.Contains(t, got, tc.wantMsg)
+			require.NotContains(t, got, "s3cret", "the message must not echo the location")
 		})
 	}
 }

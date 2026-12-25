@@ -123,6 +123,8 @@ func TestJSONSchema(t *testing.T) {
 			v.validate(t, "driver/driver-ls", tr.Out.Bytes())
 		}
 	})
+	t.Run("config-options", func(t *testing.T) { testConfigOptionSchemas(t, v) })
+	t.Run("config-theme", func(t *testing.T) { testConfigThemeOutputSchemas(t, v) })
 	for _, h := range append(sakila.AllHandles(), sakila.CSVActor, sakila.TSVActor) {
 		t.Run(h, func(t *testing.T) {
 			th := testh.New(t)
@@ -303,10 +305,20 @@ type outputValidator struct {
 
 func (v outputValidator) validate(t *testing.T, name string, data []byte) {
 	t.Helper()
+	v.checkOutput(t, name, data, true)
+}
+
+func (v outputValidator) checkOutput(t *testing.T, name string, data []byte, valid bool) {
+	t.Helper()
 	path := schemaTestPath(name)
 	cmd := exec.CommandContext(t.Context(), v.bin, "validate", path)
 	cmd.Stdin = bytes.NewReader(data)
 	out, err := cmd.CombinedOutput()
-	v.check(t, path, data, true)
-	require.NoError(t, err, "%s: %s", name, out)
+	v.check(t, path, data, valid)
+	if valid {
+		require.NoError(t, err, "%s: %s", name, out)
+	} else {
+		require.Error(t, err, "accepted by %s: %s", name, data)
+		require.Contains(t, string(out), "validation failed")
+	}
 }

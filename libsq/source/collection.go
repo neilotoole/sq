@@ -1115,9 +1115,10 @@ func VerifyIntegrity(coll *Collection) (repaired bool, err error) {
 			activeSrc := coll.data.ActiveSrc
 			coll.data.ActiveSrc = ""
 			repaired = true
-			// Note that the caller will still need to save the collection
-			// to the config file for the repair to take effect.
-			return repaired, errz.Errorf("active source {%s} does not exist in collection: config has been repaired: please try again", activeSrc) //nolint:lll
+			// The error doesn't say that config has been repaired, because
+			// the caller still needs to save the collection to the config
+			// file for the repair to take effect.
+			return repaired, errz.Errorf("active source {%s} does not exist in collection", activeSrc)
 		}
 	}
 

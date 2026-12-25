@@ -14,9 +14,23 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "array_agg", "list", "string_agg", "group_concat", "listagg", "first", "last",
+		"any_value", "arg_min", "arg_max", "bool_and", "bool_or", "bit_and", "bit_or",
+		"bit_xor", "median", "mode", "product", "stddev", "stddev_pop", "stddev_samp",
+		"variance", "var_pop", "var_samp":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:  kind.DecimalRange{IntegerDigits: 29, FractionalDigits: 9},
+		ClassifyFunc:   classifyFunc,
 		Type:           drivertype.DuckDB,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,

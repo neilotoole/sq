@@ -20,7 +20,7 @@ import (
 
 func newDBExecCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "exec [@src] [--f SCRIPT.sql] [-c 'SQL'] [--print]",
+		Use:   "exec [@src] [-f SCRIPT.sql] [-c 'SQL'] [--print]",
 		Short: "Execute SQL script or command",
 		Long: `Execute SQL script or command using the db-native tool.
 
@@ -51,7 +51,7 @@ credentials.`,
   psql -d 'postgres://alice:abc123@db.acme.com:5432/sales' -f query.sql
 
   # Execute against an alternative catalog or schema
-  $ sq db exec @sakila_pg --schema inventory.public -f query.sql`,
+  $ sq db exec @sakila_pg --src.schema inventory.public -f query.sql`,
 	}
 
 	cmdMarkPlainStdout(cmd)
@@ -137,6 +137,8 @@ func execDBExec(cmd *cobra.Command, args []string) error {
 	execCmd.Stdin = ru.Stdin
 	execCmd.Stdout = ru.Stdout
 	execCmd.Stderr = ru.ErrOut
+	// psql can quote SQL in diagnostics. Keep them available to the user.
+	execCmd.SensitiveStderr = true
 	execCmd.ErrPrefix = errPrefix
 
 	if cmdFlagBool(cmd, flag.DBPrintToolCmd) || cmdFlagBool(cmd, flag.DBPrintLongToolCmd) {

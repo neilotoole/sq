@@ -184,8 +184,8 @@ func tableNameListed(typ drivertype.Type, names []string, table string) bool {
 // lower case, and resolves a quoted name ignoring case, so "ACTOR" names the
 // listed table "actor".
 //
-// Other engines resolve a quoted name exactly (Postgres, Oracle, ClickHouse),
-// or depend on server configuration (MySQL, SQL Server), so the name must
+// Other engines resolve a quoted name exactly (Postgres, Oracle, ClickHouse,
+// BigQuery), or depend on server configuration (MySQL, SQL Server), so the name must
 // match a listed name exactly. Otherwise, on Postgres, "ACTOR" would match a
 // listed "actor", although no table "ACTOR" exists, and diffing it would be
 // reported as an error rather than as a missing table. On Oracle, the name

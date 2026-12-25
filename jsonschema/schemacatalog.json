@@ -18,9 +18,29 @@
       "url": "https://sq.io/jsonschema/dev/cmd/cache/cache-stat.schema.json"
     },
     {
+      "name": "sq config get conn.max-open --json",
+      "description": "One configuration value, or its details in verbose output.",
+      "url": "https://sq.io/jsonschema/dev/cmd/config/config-get.schema.json"
+    },
+    {
       "name": "sq config location --json",
       "description": "Location and origin of the configuration directory.",
       "url": "https://sq.io/jsonschema/dev/cmd/config/config-location.schema.json"
+    },
+    {
+      "name": "sq config ls --json",
+      "description": "Configured values, or details including defaults and unset options in verbose output.",
+      "url": "https://sq.io/jsonschema/dev/cmd/config/config-ls.schema.json"
+    },
+    {
+      "name": "sq config theme ls --json",
+      "description": "Built-in and user color themes, with the active theme and problems marked inline.",
+      "url": "https://sq.io/jsonschema/dev/cmd/config/config-theme-ls.schema.json"
+    },
+    {
+      "name": "sq config theme show --json",
+      "description": "A color theme's details and resolved element styles.",
+      "url": "https://sq.io/jsonschema/dev/cmd/config/config-theme-show.schema.json"
     },
     {
       "name": "sq driver ls --json",
@@ -103,9 +123,19 @@
       "url": "https://sq.io/jsonschema/dev/cmd/version/version.schema.json"
     },
     {
+      "name": "sq jsonschema config",
+      "description": "The sq.yml configuration file, including base options and data sources.",
+      "url": "https://sq.io/jsonschema/dev/config.schema.json"
+    },
+    {
       "name": "sq jsonschema error",
       "description": "A structured error written to stderr by sq when JSON error output is enabled.",
       "url": "https://sq.io/jsonschema/dev/error.schema.json"
+    },
+    {
+      "name": "sq jsonschema theme",
+      "description": "A YAML color theme for sq. Use the element names under styles to customize terminal output.",
+      "url": "https://sq.io/jsonschema/dev/theme.schema.json"
     }
   ]
 }

@@ -1,15 +1,18 @@
 package libsq_test
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/oracle/orshared"
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -198,6 +201,192 @@ func TestOracleGroupAliasCharset(t *testing.T) {
 	require.NotErrorAs(t, err, &fe)
 }
 
+// TestRowNumGroupOrder checks which column ORDER BY uses when a group key
+// could be either an input column or a rownum() alias (#1922).
+func TestRowNumGroupOrder(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		t.Run(handle, func(t *testing.T) {
+			for _, tc := range []struct {
+				query string
+				order string
+				rows  int
+			}{
+				{".actor | group_by(.rn) | order_by(.rn) | rownum():rn", "`rn`", sakila.TblActorCount},
+				// A native projection needs classification. The final model
+				// still checks whether rn names a column of actor.
+				{".actor | group_by(.rn) | order_by(.rn) | rownum():rn, _abs(1):x", "`rn`", sakila.TblActorCount},
+				{".actor | .[1:6] | rownum():RN | group_by(.rn) | order_by(.rn-)", "`RN` DESC", 5},
+				// The outer SELECT must retain the group's descending order.
+				{
+					".actor | .[0:5] | group_by(.rn) | order_by(.rn-) | rownum():rn, count:n | .rn",
+					"`actor`.`rn` DESC", 5,
+				},
+				// Sorting before the projection uses the real customer_id.
+				{
+					".payment:p | group_by(.customer_id) | order_by(.customer_id-) | rownum():customer_id, count:n",
+					"`p`.`customer_id` DESC", 599,
+				},
+				// Sorting after the projection uses the alias.
+				{
+					".payment:p | group_by(.customer_id) | rownum():customer_id, count:n | order_by(.customer_id-)",
+					"`customer_id` DESC", 599,
+				},
+			} {
+				th := testh.New(t, testh.OptReadOnly())
+				query := handle + tc.query
+				qc := &libsq.QueryContext{Collection: th.NewCollection(handle), Grips: th.Grips()}
+				res, err := libsq.SLQ2SQL(th.Context, qc, query)
+				require.NoError(t, err, query)
+				require.True(t, strings.HasSuffix(res.SQL, "ORDER BY "+tc.order), "%s: %s", query, res.SQL)
+				sink, err := th.QuerySLQ(query, nil)
+				require.NoError(t, err, query)
+				require.Len(t, sink.Recs, tc.rows, query)
+				if tc.order == "`actor`.`rn` DESC" {
+					// Check the order independently of the step between
+					// successive row numbers on MariaDB (#1631).
+					for i := 1; i < len(sink.Recs); i++ {
+						require.Greater(t, sink.Recs[i-1][0], sink.Recs[i][0], query)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRowNumGroupOrderJoin(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			db := th.OpenDB(th.Source(handle))
+			db.SetMaxOpenConns(1)
+			qc := &libsq.QueryContext{
+				Collection:   th.NewCollection(handle),
+				Grips:        th.Grips(),
+				PreExecStmts: []string{"SELECT 1"},
+			}
+			// Checking actor.actor_id needs the connection already reserved
+			// for the film_id probe. Bound the wait if it requests another.
+			ctx, cancel := context.WithTimeout(th.Context, 5*time.Second)
+			defer cancel()
+			th.Context = ctx
+			query := handle + ".actor | join(.film_text:f, .actor.actor_id == .f.film_id) | .[0:5]" +
+				" | group_by(.film_id, .actor.actor_id) | order_by(.film_id)" +
+				" | rownum():film_id, .actor.actor_id:k, count:n"
+			sink, err := th.QuerySLQWithContext(query, qc)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 5)
+			require.Zero(t, db.Stats().InUse)
+		})
+	}
+}
+
+func TestRowNumGroupOrderRenderMissingTable(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			qc := &libsq.QueryContext{Collection: th.NewCollection(handle), Grips: th.Grips()}
+			query := handle + ".future_table | group_by(.id) | order_by(.id) | rownum():id, count:n"
+			res, err := libsq.SLQ2SQL(th.Context, qc, query)
+			require.NoError(t, err)
+			require.Contains(t, res.SQL, "ORDER BY `future_table`.`id`")
+			_, err = th.QuerySLQWithContext(query, qc)
+			require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
+		})
+	}
+}
+
+func TestRowNumGroupOrderRange(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		for _, query := range []string{
+			".actor | .[0:5] | group_by(.rn) | order_by(.RN-) | rownum():rn, count:n",
+			".actor | group_by(.rn) | .[0:5] | order_by(.rn-) | rownum():rn, count:n",
+		} {
+			t.Run(handle+"/"+query, func(t *testing.T) {
+				th := testh.New(t)
+				sink, err := th.QuerySLQ(handle+query, nil)
+				require.NoError(t, err)
+				require.Len(t, sink.Recs, 5)
+				for i := 1; i < len(sink.Recs); i++ {
+					require.Greater(t, sink.Recs[i-1][0], sink.Recs[i][0])
+				}
+			})
+		}
+	}
+}
+
+func TestRowNumGroupOrderReuse(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		for _, mode := range []string{"plain", "connection", "transaction"} {
+			t.Run(handle+"/"+mode, func(t *testing.T) {
+				th := testh.New(t)
+				qc := &libsq.QueryContext{Collection: th.NewCollection(handle), Grips: th.Grips()}
+				switch mode {
+				case "connection":
+					qc.PreExecStmts = []string{"SELECT 1"}
+				case "transaction":
+					qc.TxStmts = []string{"SELECT 1"}
+				}
+				query := handle + ".actor | group_by(.rn) | order_by(.rn) | rownum():rn | .[0:3]"
+				for range 2 {
+					res, err := libsq.SLQ2SQL(th.Context, qc, query)
+					require.NoError(t, err)
+					require.Contains(t, res.SQL, "ORDER BY `rn` LIMIT")
+					sink, err := th.QuerySLQWithContext(query, qc)
+					require.NoError(t, err)
+					require.Len(t, sink.Recs, 3)
+					for i, rec := range sink.Recs {
+						require.Equal(t, int64(i+1), rec[0])
+					}
+				}
+			})
+		}
+	}
+}
+
+// A caller can create the table on the execution connection. Check the
+// columns of that table even when it shadows a table in the database.
+func TestRowNumGroupOrderSessionSetup(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		for _, mode := range []string{"connection", "transaction"} {
+			for _, tc := range []struct {
+				table string
+				col   string
+			}{
+				{"sq_group_key", "rn"},
+				{"sq_group_key", "id"},
+				{"actor", "rn"},
+			} {
+				t.Run(handle+"/"+mode+"/"+tc.table+"/"+tc.col, func(t *testing.T) {
+					th := testh.New(t)
+					qc := &libsq.QueryContext{Collection: th.NewCollection(handle), Grips: th.Grips()}
+					setup := "CREATE TEMPORARY TABLE " + tc.table + " AS SELECT 1 AS " + tc.col +
+						" UNION ALL SELECT 2 UNION ALL SELECT 2"
+					if mode == "connection" {
+						qc.PreExecStmts = []string{setup}
+					} else {
+						qc.TxStmts = []string{setup}
+					}
+					query := handle + "." + tc.table + " | group_by(.rn) | order_by(.rn-) | rownum():rn"
+					_, err := libsq.SLQ2SQL(th.Context, qc, query)
+					require.NoError(t, err)
+					sink, err := th.QuerySLQWithContext(query, qc)
+					require.NoError(t, err)
+					// A temporary table survives ROLLBACK on both engines.
+					// It must be gone before the next query uses the grip.
+					_, err = th.QuerySLQWithContext(query, qc)
+					require.NoError(t, err)
+					if tc.col == "rn" {
+						require.Len(t, sink.Recs, 2)
+					} else {
+						require.Len(t, sink.Recs, 3)
+						require.Greater(t, sink.Recs[0][0], sink.Recs[1][0])
+					}
+				})
+			}
+		}
+	}
+}
+
 //nolint:exhaustive,lll
 func TestQuery_groupby(t *testing.T) {
 	t.Parallel()
@@ -212,6 +401,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id"`,
 				drivertype.ClickHouse: "SELECT `customer_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
 				drivertype.Databricks: "SELECT `customer_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
+				drivertype.BigQuery:   "SELECT `customer_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id`",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID"`,
 			},
 			wantRecCount: 599,
@@ -226,6 +416,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id"`,
 				drivertype.ClickHouse: "SELECT `customer_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
 				drivertype.Databricks: "SELECT `customer_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
+				drivertype.BigQuery:   "SELECT `customer_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id`",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID"`,
 			},
 			wantRecCount: 599,
@@ -240,6 +431,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", "staff_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id", "staff_id"`,
 				drivertype.ClickHouse: "SELECT `customer_id`, `staff_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`, `staff_id`",
 				drivertype.Databricks: "SELECT `customer_id`, `staff_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`, `staff_id`",
+				drivertype.BigQuery:   "SELECT `customer_id`, `staff_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id`, `staff_id`",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", "STAFF_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID", "STAFF_ID"`,
 			},
 			wantRecCount: 1198,
@@ -261,6 +453,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id" HAVING sum(CAST("amount" AS DECIMAL(38, 6))) > 100`,
 				drivertype.ClickHouse: "SELECT `customer_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id` HAVING CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) > 100",
 				drivertype.Databricks: "SELECT `customer_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id` HAVING CAST(sum(`amount`) AS DECIMAL(38, 6)) > 100",
+				drivertype.BigQuery:   "SELECT `customer_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id` HAVING CAST(sum(`amount`) AS BIGNUMERIC) > 100",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING CAST(sum("AMOUNT") AS NUMBER(38, 6)) > 100`,
 			},
 			wantRecCount: 395,
@@ -316,9 +509,32 @@ func TestQuery_groupby(t *testing.T) {
 			wantRecCount: 2,
 		},
 		{
-			// A query can't group by rownum() either, which numbers the
-			// groups: customer_id is the table's column, though rownum()
-			// takes its name.
+			// MySQL and MariaDB implement rownum() with a session variable.
+			// GROUP BY can name its alias (#1922).
+			name:         "group_by/rownum-alias",
+			in:           `@sakila | .actor | rownum():rn | group_by(.rn) | .[0:3]`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellInt(0, 0, 1), assertSinkCellInt(1, 0, 2), assertSinkCellInt(2, 0, 3),
+			},
+		},
+		{
+			name:         "group_by/rownum-alias-and-column",
+			in:           `@sakila | .actor | rownum():rn, .first_name | group_by(.rn, .first_name) | .[0:3]`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 3,
+		},
+		{
+			// MySQL and MariaDB match aliases case-insensitively, including
+			// when the projection reads all columns of a subquery.
+			name:         "group_by/rownum-alias-after-range",
+			in:           `@sakila | .actor | .[1:6] | rownum():RN | group_by(.rn)`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 5,
+		},
+		{
+			// customer_id is the table's column, though rownum() takes its name.
 			name:         "group_by/name-of-rownum-alias",
 			in:           `@sakila | .payment | rownum():customer_id, count:n | group_by(.customer_id) | order_by(.n-) | .[0:2]`,
 			wantRecCount: 2,

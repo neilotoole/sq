@@ -38,6 +38,12 @@ type table struct {
 	header  bool
 }
 
+// RenderCell formats a single query result for callers that lay out the
+// cells themselves. The caller chooses the printing scope.
+func RenderCell(pr *output.Printing, knd kind.Kind, val any) string {
+	return (&table{pr: pr}).renderResultCell(knd, val)
+}
+
 // renderResultCell renders a record value to a string.
 // Arg val is guaranteed to be one of the types
 // constrained by record.Valid.

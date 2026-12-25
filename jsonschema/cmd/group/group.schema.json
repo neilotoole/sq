@@ -134,6 +134,14 @@
           "description": "Continue with stale download if refresh fails",
           "type": "boolean"
         },
+        "driver.bigquery.max-bytes-billed": {
+          "description": "Max bytes that BigQuery can bill for a query",
+          "type": "integer"
+        },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
+          "type": "boolean"
+        },
         "driver.csv.delim": {
           "description": "Delimiter for ingest CSV data",
           "type": "string"
@@ -141,6 +149,10 @@
         "driver.csv.empty-as-null": {
           "description": "Treat ingest empty CSV fields as NULL",
           "type": "boolean"
+        },
+        "driver.csv.text-columns": {
+          "description": "Ingest these CSV columns as text",
+          "type": "string"
         },
         "driver.databricks.ansi-mode": {
           "description": "Set the Databricks ansi_mode session setting",
@@ -175,7 +187,7 @@
           "type": "boolean"
         },
         "ingest.sample-size": {
-          "description": "Ingest data sample size for type detection",
+          "description": "Initial sample size for document ingest",
           "type": "integer"
         },
         "retry.max-interval": {

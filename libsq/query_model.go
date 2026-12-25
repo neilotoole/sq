@@ -1,6 +1,7 @@
 package libsq
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"slices"
@@ -33,6 +34,16 @@ type queryModel struct {
 
 	// projSeg is the segment of the query's projection, Cols, or nil.
 	projSeg *ast.SegmentNode
+
+	// rowNumOrderAliases maps an ambiguous group key to the result column
+	// that supplies its ordering, if the input has no column of that name.
+	rowNumOrderAliases map[string]int
+
+	// askedCols holds what the database answered about a name in the group_by
+	// or having that a result column has too: the column of that name that the
+	// query reads, or nil if there's none. The key is the name in lower case.
+	// See resolveTakenNames.
+	askedCols map[string]*inputCol
 
 	// orderCols holds the columns of the subquery that the query sorts on,
 	// if orderFromInner or orderOutOfInner is true.
@@ -81,6 +92,11 @@ type queryModel struct {
 	// havingBeforeProj is true if the having precedes the projection in the
 	// pipeline: as for groupBeforeProj.
 	havingBeforeProj bool
+
+	// resultColsFirst is true if the database that executes the query binds a
+	// name in a GROUP BY or HAVING to a result column first: see
+	// render.Renderer.ResultColsFirst.
+	resultColsFirst bool
 }
 
 type hiddenOrderCol struct {
@@ -188,7 +204,7 @@ func (qm *queryModel) aggregates() bool {
 // numbersRows returns true if qm's projection holds rownum().
 func (qm *queryModel) numbersRows() bool {
 	for _, col := range qm.Cols {
-		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.FuncName() == ast.FuncNameRowNum }) {
+		if ast.HasFunc(col, (*ast.FuncNode).IsRowNum) {
 			return true
 		}
 	}
@@ -555,7 +571,10 @@ func sameSelector(a, b ast.Node) bool {
 // that names a group key sorts on the result column that selects the key,
 // n, though another result column has the key's name. It's an error if no
 // result column selects the key. Any other name is a result column's.
-func (qm *queryModel) resolveMovedOrder() error {
+func (qm *queryModel) resolveMovedOrder(ctx context.Context, p *pipeline) error {
+	if qm.OrderBy == nil || qm.Inner == nil || qm.orderAfterProj {
+		return nil
+	}
 	proj := qm.Inner.projection()
 	if proj == nil || proj.projSeg == nil {
 		return nil
@@ -572,6 +591,11 @@ func (qm *queryModel) resolveMovedOrder() error {
 		return nil
 	}
 
+	// Resolve the group key against the original input before mapping
+	// the sort to a result column of the subquery.
+	if err := proj.resolveRowNumGroupOrder(ctx, p, qm.OrderBy, true); err != nil {
+		return err
+	}
 	r := proj.resolver()
 	sc := subqueryScope(qm)
 	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
@@ -876,7 +900,7 @@ func (qm *queryModel) isCrossSource() bool {
 // buildQueryModel creates a queryModel instance from the AST. If the query
 // needs subqueries, the returned model reads from a chain of one or more
 // inner models: see planQuery.
-func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
+func (p *pipeline) buildQueryModel(ctx context.Context, a *ast.AST) (*queryModel, error) {
 	if len(a.Segments()) == 0 {
 		return nil, errz.Errorf("invalid query: no segments")
 	}
@@ -895,9 +919,20 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		lostOrder *ast.OrderByNode
 	)
 	for _, chunk := range chunks {
-		outer, err := buildSingleQueryModel(qc, chunk, qm)
+		outer, err := buildSingleQueryModel(p.qc, chunk, qm)
 		if err != nil {
 			return nil, err
+		}
+		if err = outer.resolveTakenNames(ctx, p); err != nil {
+			return nil, err
+		}
+		if err = outer.resolveMovedOrder(ctx, p); err != nil {
+			return nil, err
+		}
+		if !outer.sortsOnInnerCols() {
+			if err = outer.resolveRowNumGroupOrder(ctx, p, outer.OrderBy, outer.orderBeforeProj()); err != nil {
+				return nil, err
+			}
 		}
 
 		if inner := outer.Inner; inner != nil && inner.OrderBy != nil {
@@ -945,6 +980,231 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 
 	qm.discardUnusedOrderCols()
 	return qm, nil
+}
+
+// resolveRowNumGroupOrder decides whether an ORDER BY on a group key names
+// a rownum() alias. MySQL and MariaDB prefer an input column in GROUP BY
+// but a result alias in ORDER BY. Resolve the name before the next SELECT
+// decides which result columns carry the ordering (#1922).
+func (qm *queryModel) resolveRowNumGroupOrder(ctx context.Context, p *pipeline,
+	order *ast.OrderByNode, beforeProj bool,
+) error {
+	if order == nil || qm.GroupBy == nil || !qm.numbersRows() {
+		return nil
+	}
+	r := qm.resolver()
+	seen := map[string]bool{}
+	for _, term := range order.Terms() {
+		sel, ok := term.Selector().(*ast.ColSelectorNode)
+		if !ok || seen[sel.ColName()] {
+			continue
+		}
+		name := sel.ColName()
+		seen[name] = true
+		if !beforeProj && r.resultNamed(name) >= 0 {
+			// The sort names the result column directly.
+			continue
+		}
+		key := r.groupKeySelector(name, true)
+		if key == nil || !r.groupRef(key, qm.groupBeforeProj, false).rowNumAlias {
+			continue
+		}
+		alias, err := qm.rowNumGroupKeyIsAlias(ctx, p, name)
+		if err != nil {
+			return err
+		}
+		if alias {
+			if qm.rowNumOrderAliases == nil {
+				qm.rowNumOrderAliases = map[string]int{}
+			}
+			qm.rowNumOrderAliases[name] = r.aggregateNamedFold(name)
+		}
+	}
+	return nil
+}
+
+// rowNumGroupKeyIsAlias checks a name only when the input columns are
+// unknown. The input is a table or a SELECT * over a table or join.
+func (qm *queryModel) rowNumGroupKeyIsAlias(ctx context.Context, p *pipeline, name string) (bool, error) {
+	from, grip, err := qm.openInput(ctx, p)
+	if err != nil || grip == nil || !p.rc.Renderer.RowNumGroupKey {
+		return false, err
+	}
+	has, err := qm.inputHasCol(ctx, p, grip, from, name)
+	return err == nil && !has, err
+}
+
+// openInput opens the source of the table that qm reads from, directly or
+// through its subqueries, to ask it about the table's columns. It returns the
+// table's FROM clause, and sets p.rc. The returned grip is nil if qm isn't
+// executed on that source, or has none.
+func (qm *queryModel) openInput(ctx context.Context, p *pipeline) (from string, grip driver.Grip, err error) {
+	tbl := qm.sourceTable()
+	if tbl == nil || qm.isCrossSource() {
+		return "", nil, nil
+	}
+	if p.checkOnly {
+		return "", nil, errNeedsMetadata
+	}
+	if p.isStaged(tbl.Handle()) {
+		return "", nil, nil
+	}
+	return p.prepareFromTable(ctx, tbl)
+}
+
+// inputHasCol asks the database whether qm's input has a column of the name:
+// see render.Renderer.InputHasCol. The from and grip args are those that
+// openInput returned. If qm reads from a subquery, the subquery must select all
+// the columns of its input. If the table doesn't exist, and can still be created
+// before the query is executed, the input is assumed to have the column.
+func (qm *queryModel) inputHasCol(ctx context.Context, p *pipeline, grip driver.Grip, from, name string,
+) (has bool, err error) {
+	hasCol := p.rc.Renderer.InputHasCol
+	if qm.Inner != nil {
+		if joins := qm.Inner.colsLevel().Joins; len(joins) > 0 {
+			if from, err = p.rc.Renderer.Join(p.rc, qm.sourceTable(), joins); err != nil {
+				return false, err
+			}
+		}
+		// SELECT * omits invisible columns that the table itself exposes.
+		defer func(subquery string) { p.rc.Subquery = subquery }(p.rc.Subquery)
+		p.rc.Subquery = "SELECT * " + from
+		from = render.FromSubquery(p.rc, subqueryAlias)
+	}
+	hasSetup := len(p.qc.PreExecStmts) > 0 || len(p.qc.TxStmts) > 0
+	if hasSetup && p.session != nil {
+		// A temporary table can even shadow a permanent table. Check the
+		// columns on the connection that will execute the query.
+		if err = p.session.setup(ctx, grip, p.qc, true); err != nil {
+			return false, err
+		}
+		return hasCol(ctx, p.session.conn, from, name)
+	}
+	db, err := grip.DB(ctx)
+	if err != nil {
+		return false, err
+	}
+	has, err = hasCol(ctx, db, from, name)
+	if p.session == nil && errz.Has[*driver.NotExistError](err) {
+		// SLQ2SQL never runs setup. If the table doesn't exist yet,
+		// retain the input binding until ExecSLQ can resolve it.
+		return true, nil
+	}
+	return has, err
+}
+
+// resolveTakenNames finds out what the names in qm's group_by and having mean
+// that a result column has too, if the query doesn't show it: see
+// resolver.unknownNames. It asks the database, and records the answers in
+// qm.askedCols. Only a database whose GROUP BY and HAVING bind such a name to
+// the result column needs that: see render.Renderer.ResultColsFirst. It's an
+// error if more than one of the tables that qm joins has a column of the name.
+func (qm *queryModel) resolveTakenNames(ctx context.Context, p *pipeline) error {
+	if qm.GroupBy == nil && qm.Having == nil {
+		return nil
+	}
+	qm.resultColsFirst = p.resultColsFirst(qm)
+	if !qm.resultColsFirst {
+		return nil
+	}
+	if err := qm.askTakenNames(ctx, p); err != nil {
+		return err
+	}
+	if name, tbls := qm.resolver().ambiguousKeys(); name != "" {
+		return errAmbiguousName(name, tbls[0], tbls[1])
+	}
+	return nil
+}
+
+// errAmbiguousName returns the error for a name in a group_by or having that a
+// result column has, and that a column of each of the two tables has too.
+func errAmbiguousName(name, tbl1, tbl2 string) error {
+	return errz.Errorf("invalid query: column {.%s} is ambiguous: a result column has that name, "+
+		"and so does a column of both {%s} and {%s}", name, tbl1, tbl2)
+}
+
+// askTakenNames implements resolveTakenNames: it sets qm.askedCols.
+func (qm *queryModel) askTakenNames(ctx context.Context, p *pipeline) error {
+	r := qm.resolver()
+	names := r.unknownNames()
+	if len(names) == 0 {
+		return nil
+	}
+	qm.askedCols = map[string]*inputCol{}
+	if r.inputsKnown() {
+		// The query shows the names of the subquery's columns. Such a name is
+		// one of them if it differs only in case.
+		for _, name := range names {
+			for _, col := range r.sc.Cols {
+				if strings.EqualFold(col, name) {
+					qm.askedCols[strings.ToLower(name)] = &inputCol{name: col}
+				}
+			}
+		}
+		return nil
+	}
+
+	from, grip, err := qm.openInput(ctx, p)
+	if err != nil || grip == nil {
+		return err
+	}
+	for _, name := range names {
+		// The query reads from one table, or from a subquery.
+		inputs := []inputCol{{name: name}}
+		froms := []string{from}
+		if qm.Inner == nil {
+			inputs[0].tbl = qm.Table.TblAliasOrName().Table
+		}
+		for _, join := range qm.Joins {
+			tbl := join.Table()
+			joinFrom, err := p.rc.Renderer.FromTable(p.rc, tbl)
+			if err != nil {
+				return err
+			}
+			inputs = append(inputs, inputCol{tbl: tbl.TblAliasOrName().Table, name: name})
+			froms = append(froms, joinFrom)
+		}
+
+		var found *inputCol
+		for i := range inputs {
+			has, err := qm.inputHasCol(ctx, p, grip, froms[i], name)
+			switch {
+			case err != nil:
+				return err
+			case !has:
+			case found != nil:
+				return errAmbiguousName(name, found.tbl, inputs[i].tbl)
+			default:
+				found = &inputs[i]
+			}
+		}
+		qm.askedCols[strings.ToLower(name)] = found
+	}
+	return nil
+}
+
+// resultColsFirst returns true if the driver of the source that qm reads from
+// renders with render.Renderer.ResultColsFirst. It doesn't open the source. It
+// returns false if the source isn't a SQL database, or doesn't execute qm.
+func (p *pipeline) resultColsFirst(qm *queryModel) bool {
+	tbl := qm.sourceTable()
+	if tbl == nil || p.qc.Grips == nil || qm.isCrossSource() || p.isStaged(tbl.Handle()) {
+		return false
+	}
+	handle := tbl.Handle()
+	if handle == "" {
+		handle = p.qc.Collection.ActiveHandle()
+	}
+	src, err := p.qc.Collection.Get(handle)
+	if err != nil {
+		return false
+	}
+	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(handle))
+	if err != nil {
+		return false
+	}
+	sqlDrvr, ok := drvr.(driver.SQLDriver)
+	return ok && sqlDrvr.Renderer().ResultColsFirst
 }
 
 // discardUnusedOrderCols removes keys that were carried toward an outer query
@@ -999,7 +1259,7 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 		return nil, err
 	}
 	if len(qm.Joins) > 0 && qm.Table == nil && qm.Inner == nil {
-		return nil, errz.Errorf("invalid query: join doesn't have a preceding table selector")
+		return nil, errz.New(msgJoinWithoutTable)
 	}
 
 	// A query that reads from a subquery has no table of its own: its leftmost
@@ -1073,12 +1333,6 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 			// The plan moved the order_by after the projection (see
 			// alignGroupBy): in the query as written, it precedes it.
 			qm.orderMoved = qm.orderAfterProj && !after(orig.Segments())
-		}
-	}
-
-	if qm.OrderBy != nil && inner != nil && (seg == nil || !qm.orderAfterProj) {
-		if err = qm.resolveMovedOrder(); err != nil {
-			return nil, err
 		}
 	}
 
