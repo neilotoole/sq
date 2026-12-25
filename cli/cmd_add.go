@@ -1211,8 +1211,8 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 		return nil, errz.Err(err)
 	}
 	if stat.Mode()&os.ModeCharDevice == 0 {
-		b, err := awaitInput(ctx, func() ([]byte, error) { return io.ReadAll(stdin) })
-		if err != nil {
+		var b []byte
+		if b, err = awaitInput(ctx, func() ([]byte, error) { return io.ReadAll(stdin) }); err != nil {
 			return nil, err
 		}
 		return bytes.TrimSuffix(b, []byte("\n")), nil
