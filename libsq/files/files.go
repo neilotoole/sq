@@ -436,6 +436,11 @@ var downloadStatHook func()
 // AddStdin copies f to fs's cache: the stdin data in f
 // is later accessible via Files.NewReader(src) where src.Handle
 // is source.StdinHandle; f's type can be detected via DetectStdinType.
+//
+// If ctx is canceled, f is closed, so that a read waiting for input returns
+// the cancellation error. Thus ctx must last as long as stdin is needed.
+// Where closing f can't interrupt a read, such as for a named FIFO on macOS
+// (see prepareStdin), the read still waits for input or EOF.
 func (fs *Files) AddStdin(ctx context.Context, f *os.File) error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
@@ -448,11 +453,18 @@ func (fs *Files) AddStdin(ctx context.Context, f *os.File) error {
 	if err != nil {
 		return err
 	}
-	// Both the stream and a canceled ingest can close the pipe.
-	r := &stdinReader{Reader: in, close: sync.OnceValue(closeIn)}
+	// The stream, a failed ingest and a canceled ctx can each close the pipe.
+	r := &stdinReader{Reader: &cancelErrReader{ctx: ctx, Reader: in}, close: sync.OnceValue(closeIn)}
 	fs.streams[source.StdinHandle] = streamcache.New(r)
 	log := lg.FromContext(ctx).With(lga.Handle, source.StdinHandle, lga.File, f.Name())
-	fs.interruptRead[source.StdinHandle] = func() { lg.WarnIfCloseError(log, lgm.CloseFileReader, r) }
+	interrupt := func() { lg.WarnIfCloseError(log, lgm.CloseFileReader, r) }
+	fs.interruptRead[source.StdinHandle] = interrupt
+	// The stream checks for cancellation only before it reads from the pipe.
+	// A read that is already waiting for input returns only if the pipe is
+	// closed. Do that here, rather than in each ingest, so that it also covers
+	// type detection and the rows read before an ingest's writer starts.
+	stop := context.AfterFunc(ctx, interrupt)
+	fs.clnup.Add(func() { stop() })
 	log.Debug("Added stdin to reader cache")
 	return nil
 }
@@ -819,14 +831,14 @@ func (fs *Files) CreateTemp(pattern string, clean bool) (*os.File, error) {
 // is responsible for closing the returned io.ReadCloser.
 type NewReaderFunc func(ctx context.Context) (io.ReadCloser, error)
 
-// detectionReader reports the cancellation that interrupted the read
+// cancelErrReader reports the cancellation that interrupted the read
 // instead of the error from closing the underlying pipe or download.
-type detectionReader struct {
+type cancelErrReader struct {
 	ctx context.Context
 	io.Reader
 }
 
-func (r *detectionReader) Read(p []byte) (int, error) {
+func (r *cancelErrReader) Read(p []byte) (int, error) {
 	n, err := r.Reader.Read(p)
 	if err != nil && r.ctx.Err() != nil {
 		return n, errz.Err(context.Cause(r.ctx))
@@ -870,7 +882,7 @@ func (fs *Files) TwoPassReader(ctx context.Context, src *source.Source) (NewRead
 		closeReader()
 		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseFileReader, buf)
 	})
-	next := io.TeeReader(&detectionReader{ctx: ctx, Reader: r}, buf)
+	next := io.TeeReader(&cancelErrReader{ctx: ctx, Reader: r}, buf)
 	return func(context.Context) (io.ReadCloser, error) {
 		cur := next
 		next = buf

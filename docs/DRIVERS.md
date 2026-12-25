@@ -772,6 +772,9 @@ Key considerations:
   [`libsq.NewIngestWriter`](../libsq/ingest.go) and send the raw rows, including the
   sample, with `libsq.WriteIngestRecords`. If reading can block, pass the interrupt
   function from `files.IngestReaderCleanup` and defer the returned close function.
+  This interrupts the read if the writer fails. A driver needs nothing more for
+  cancellation, such as Ctrl-C: `files.Files` then closes stdin or cancels the
+  download itself, so it also covers type detection and reads outside the writer.
   The writer uses a [`kind.Widener`](../libsq/core/kind/widen.go) to check each value.
   When a row changes one or more column kinds, the writer flushes the preceding rows,
   alters the table and starts a new batch insert in the same transaction. On a database without
