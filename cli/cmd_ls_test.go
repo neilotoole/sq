@@ -587,3 +587,26 @@ func TestExpandCentral_GroupCmd(t *testing.T) {
 		})
 	}
 }
+
+func TestCmdLs_SignedHTTPQuery(t *testing.T) {
+	const canary = "SignedQueryCanary"
+	t.Setenv("SQ_TEST_SIGNED_QUERY", canary)
+	for _, format := range []string{"-v", "--json", "--yaml"} {
+		t.Run(format, func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil)
+			tr.Add(source.Source{
+				Handle:   "@report",
+				Type:     drivertype.CSV,
+				Location: "https://example.test/data.csv?part=1&sig=${env:SQ_TEST_SIGNED_QUERY}&key=" + canary,
+			})
+			require.NoError(t, tr.Exec("ls", format, "--expand"))
+			require.Contains(t, tr.OutString(), "part=1")
+			require.Contains(t, tr.OutString(), "sig=xxxxx")
+			require.Contains(t, tr.OutString(), "key=xxxxx")
+			require.NotContains(t, tr.OutString(), canary)
+			require.NoError(t, tr.Reset().Exec("ls", format, "--expand", "--reveal"))
+			require.Contains(t, tr.OutString(), "sig="+canary)
+			require.Contains(t, tr.OutString(), "key="+canary)
+		})
+	}
+}

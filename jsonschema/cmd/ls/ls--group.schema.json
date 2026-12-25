@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/ls/ls--group.schema.json",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/ls/ls--group.schema.json",
   "title": "sq ls --group --json",
   "description": "The selected group, its sources and its subgroups. With no group argument, sq starts at the root.",
   "examples": [
@@ -134,6 +134,10 @@
           "description": "Continue with stale download if refresh fails",
           "type": "boolean"
         },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
+          "type": "boolean"
+        },
         "driver.csv.delim": {
           "description": "Delimiter for ingest CSV data",
           "type": "string"
@@ -141,6 +145,10 @@
         "driver.csv.empty-as-null": {
           "description": "Treat ingest empty CSV fields as NULL",
           "type": "boolean"
+        },
+        "driver.csv.text-columns": {
+          "description": "Ingest these CSV columns as text",
+          "type": "string"
         },
         "driver.databricks.ansi-mode": {
           "description": "Set the Databricks ansi_mode session setting",

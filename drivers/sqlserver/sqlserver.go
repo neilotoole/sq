@@ -118,16 +118,30 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "count_big", "string_agg", "checksum_agg", "stdev", "stdevp", "var", "varp",
+		"grouping", "grouping_id":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
 		IngestDecimal:  kind.DecimalRange{IntegerDigits: 18},
+		ClassifyFunc:   classifyFunc,
 		Type:           drivertype.MSSQL,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,
 		MaxBatchValues: 1000,
 		Ops:            dialect.DefaultOps(),
 		ExecModeFor:    dialect.DefaultExecModeFor,
+		// T-SQL doesn't require a semicolon between statements, so a SELECT or
+		// EXEC can be the start of another statement in the batch.
+		RowKeywords:    []string{"OUTPUT", "SELECT", "EXEC", "EXECUTE"},
 		Joins:          jointype.All(),
 		Catalog:        true,
 		CatalogConnect: true,
@@ -786,7 +800,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 }
 
 // NewBatchInsert implements driver.SQLDriver.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)

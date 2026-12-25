@@ -30,17 +30,18 @@ const (
 )
 
 // Frame draws a list and the selected item's preview, with a footer
-// for the keys, an optional status, a label and a one-line notice.
+// for the keys, an optional status and a one-line notice.
 type Frame struct {
-	Pr             *output.Printing
-	Preview        func(width, height int) []string
-	ShortHelp      map[string]string
-	Header, Title  string
-	Notice, Status string
-	FooterLabel    string
-	Keys           []key.Binding
-	Width, Height  int
-	PreviewFocused bool
+	Pr              *output.Printing
+	Preview         func(width, height int) []string
+	ShortHelp       map[string]string
+	Header, Title   string
+	TitleSuffix     string // Keep this visible when truncating a long title.
+	Notice, Status  string
+	Keys            []key.Binding
+	Width, Height   int
+	MinPreviewWidth int // Hide the list below this width when the preview has focus.
+	PreviewFocused  bool
 }
 
 // NameLimit leaves at least half the available columns for the preview.
@@ -48,12 +49,38 @@ func (m Frame) NameLimit() int {
 	return max((m.Width-minGap-rightMargin)/2-4, 8)
 }
 
+func (m Frame) title(width int) string {
+	if m.TitleSuffix == "" {
+		return m.Pr.Header.Sprint(ansi.Truncate(m.Title, width, "…"))
+	}
+
+	const sep = " · "
+	space := width - ansi.StringWidth(m.TitleSuffix) - ansi.StringWidth(sep)
+	if space < 4 {
+		return m.Pr.Header.Sprint(ansi.Truncate(m.TitleSuffix, width, "…"))
+	}
+	return m.Pr.Header.Sprint(ansi.Truncate(m.Title, space, "…") + sep + m.TitleSuffix)
+}
+
 // Content returns the screen content. isItem, if supplied, distinguishes
 // selectable items from group headings when counting the rows out of view.
 // offset remembers the first visible row between frames.
 func (m Frame) Content(all []string, isItem []bool, cursorRow int, offset *int) string {
+	return m.Layout(all, isItem, cursorRow, offset).WithNotice(m.Notice)
+}
+
+// Layout holds the rendered panes so a changing notice doesn't require
+// measuring and styling every row in the list again.
+type Layout struct {
+	body    string
+	frame   Frame
+	helpPad int
+}
+
+// Layout renders the list and preview, leaving the footer for WithNotice.
+func (m Frame) Layout(all []string, isItem []bool, cursorRow int, offset *int) Layout {
 	if m.Width <= 0 || m.Height <= 0 {
-		return ""
+		return Layout{}
 	}
 	pr := m.Pr
 	listHeader := m.Header
@@ -88,28 +115,13 @@ func (m Frame) Content(all []string, isItem []bool, cursorRow int, offset *int) 
 	pad := func(s string) string {
 		return s + strings.Repeat(" ", max(listWidth-ansi.StringWidth(s), 0))
 	}
-	// A notice goes above the help line so the keys stay visible.
-	// In a window too short for that row, the help line shows it instead.
-	helpRows := make([]string, helpPad)
-	noticeAbove := helpPad > 0 && m.Notice != ""
-	if noticeAbove {
-		helpRows[helpPad-1] = " " + ansi.Truncate(m.Notice, max(m.Width-rightMargin-1, 1), "…")
-	}
-	// Use spare room above the keys. A notice always takes priority.
-	if helpPad > 0 && m.FooterLabel != "" {
-		line := helpRows[helpPad-1]
-		space := m.Width - rightMargin - ansi.StringWidth(line) - ansi.StringWidth(m.FooterLabel)
-		if space >= minNoticeGap {
-			helpRows[helpPad-1] = line + strings.Repeat(" ", space) + pr.Muted.Sprint(m.FooterLabel)
-		}
-	}
 	rows := make([]string, 0, m.Height)
 	rows = append(rows, make([]string, topPad)...)
 
 	switch {
-	case avail < 10 && m.PreviewFocused:
+	case avail < max(10, m.MinPreviewWidth) && m.PreviewFocused:
 		avail = max(m.Width-rightMargin, 1)
-		rows = append(rows, pr.Header.Sprint(ansi.Truncate(m.Title, avail, "…")))
+		rows = append(rows, m.title(avail))
 		rows = append(rows, make([]string, headPad)...)
 		preview := m.Preview(avail, bodyHeight)
 		rows = append(rows, preview...)
@@ -125,7 +137,7 @@ func (m Frame) Content(all []string, isItem []bool, cursorRow int, offset *int) 
 		left := (gap - 1) / 2
 		rule := strings.Repeat(" ", left) + pr.Muted.Sprint("│") + strings.Repeat(" ", gap-1-left)
 		noRule := strings.Repeat(" ", gap)
-		title := pr.Header.Sprint(ansi.Truncate(m.Title, avail, "…"))
+		title := m.title(avail)
 
 		// The rule runs from the header row to the end of the longer pane.
 		rows = append(rows, pad("  "+pr.Header.Sprint(listHeader))+rule+title)
@@ -148,16 +160,34 @@ func (m Frame) Content(all []string, isItem []bool, cursorRow int, offset *int) 
 			rows = append(rows, pad(l)+sep+p)
 		}
 	}
-	rows = append(rows, helpRows...)
-	rows = append(rows, m.helpLine(noticeAbove))
-
 	for i, row := range rows {
 		rows[i] = ansi.Truncate(strings.TrimRight(row, " "), m.Width, "…")
 	}
-	if m.Height > 0 && len(rows) > m.Height {
-		rows = rows[:m.Height]
+	if len(rows) >= m.Height {
+		return Layout{body: strings.Join(rows[:m.Height], "\n")}
 	}
-	return strings.Join(rows, "\n")
+	return Layout{frame: m, body: strings.Join(rows, "\n"), helpPad: helpPad}
+}
+
+// WithNotice returns the whole screen with the given notice in the footer.
+func (l Layout) WithNotice(notice string) string {
+	m, helpPad := l.frame, l.helpPad
+	if m.Height == 0 {
+		return l.body
+	}
+	m.Notice = notice
+	// A notice goes above the help line so the keys stay visible.
+	// In a window too short for that row, the help line shows it instead.
+	helpRows := make([]string, helpPad+1)
+	noticeAbove := helpPad > 0 && m.Notice != ""
+	if noticeAbove {
+		helpRows[helpPad-1] = " " + ansi.Truncate(m.Notice, max(m.Width-rightMargin-1, 1), "…")
+	}
+	helpRows[helpPad] = m.helpLine(noticeAbove)
+	for i, row := range helpRows {
+		helpRows[i] = ansi.Truncate(strings.TrimRight(row, " "), m.Width, "…")
+	}
+	return l.body + "\n" + strings.Join(helpRows, "\n")
 }
 
 // scroll returns at most height rows of rows to show, scrolled so that the
@@ -170,10 +200,6 @@ func (m Frame) scroll(rows []string, isItem []bool, cursorRow, height int, offse
 		return rows
 	}
 
-	// Don't leave empty rows at the end, as after the screen grows: the last
-	// screen of the list shows its final height-1 rows, under "↑ N more".
-	*offset = min(*offset, len(rows)-max(height-1, 1))
-
 	// Rows for the list itself: height, less a row for each indicator
 	// shown. The indicators depend on the offset, and the offset on the
 	// rows available, so settle them together. The cursor's row always
@@ -181,6 +207,9 @@ func (m Frame) scroll(rows []string, isItem []bool, cursorRow, height int, offse
 	var top, bottom bool
 	var inner int
 	for range 4 {
+		// A jump to the end frees the row used by the bottom indicator.
+		// Fill that row now so the next frame keeps the same offset.
+		*offset = min(*offset, len(rows)-max(height-1, 1))
 		top = *offset > 0 && height >= 2
 		inner = height
 		if top {

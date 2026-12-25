@@ -34,7 +34,7 @@ func newSiteReader(base string, stderr io.Writer) *siteReader {
 		base: base,
 		client: &http.Client{
 			Timeout: 25 * time.Second,
-			// Aliases must resolve without a redirect.
+			// Inspect the root redirect and reject redirects on JSON resources.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		log: log.New(stderr, "", 0),
@@ -42,9 +42,14 @@ func newSiteReader(base string, stderr io.Writer) *siteReader {
 }
 
 func (s *siteReader) get(ctx context.Context, name string, allowMissing bool) ([]byte, error) {
+	return s.getPath(ctx, publicSchema+name, allowMissing)
+}
+
+// Both forms of the schema root return a redirect. All other paths must serve JSON.
+func (s *siteReader) getPath(ctx context.Context, path string, allowMissing bool) ([]byte, error) {
 	delays := [...]time.Duration{time.Second, 3 * time.Second}
 	for attempt := 0; ; attempt++ {
-		data, retry, err := s.readOnce(ctx, name, allowMissing)
+		data, retry, err := s.readOnce(ctx, path, allowMissing)
 		if !retry || attempt == len(delays) || ctx.Err() != nil {
 			return data, err
 		}
@@ -71,36 +76,45 @@ func transientNetworkError(err error) bool {
 
 // Close the response before sleeping. Only transport failures and selected
 // server errors are retryable. A wrong header or body is a verification failure.
-func (s *siteReader) readOnce(ctx context.Context, name string, allowMissing bool) ([]byte, bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+publicSchema+name, nil)
+func (s *siteReader) readOnce(ctx context.Context, path string, allowMissing bool) ([]byte, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+path, nil)
 	if err != nil {
 		return nil, false, errz.Err(err)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, transientNetworkError(err), errz.Wrap(err, name)
+		return nil, transientNetworkError(err), errz.Wrap(err, req.URL.Path)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
-	case http.StatusOK:
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return nil, true, errz.Errorf("%s: %s", name, resp.Status)
-	default:
+		return nil, true, errz.Errorf("%s: %s", req.URL.Path, resp.Status)
+	}
+	if path == schemaRoot || path == publicSchema {
+		want := s.base + "/docs/jsonschema/"
+		dest, locErr := resp.Location()
+		if resp.StatusCode != http.StatusFound || locErr != nil || dest.String() != want {
+			return nil, false, errz.Errorf("%s: expected 302 to %s, got %s with Location %q",
+				path, want, resp.Status, resp.Header.Get("Location"))
+		}
+		return nil, false, checkCacheControl(path, resp.Header)
+	}
+	if resp.StatusCode != http.StatusOK {
 		if allowMissing && resp.StatusCode == http.StatusNotFound {
 			return nil, false, nil
 		}
-		return nil, false, errz.Errorf("%s: %s", name, resp.Status)
+		return nil, false, errz.Errorf("%s: %s", path, resp.Status)
 	}
-	if err = checkResponse(name, resp.Header); err != nil {
+	if err = checkResponse(path, resp.Header); err != nil {
 		return nil, false, err
 	}
 	const limit = 16 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, transientNetworkError(err), errz.Wrap(err, name)
+		return nil, transientNetworkError(err), errz.Wrap(err, path)
 	}
 	if len(data) == 0 || len(data) > limit {
-		return nil, false, errz.Errorf("invalid size for %s", name)
+		return nil, false, errz.Errorf("invalid size for %s", path)
 	}
 	return data, false, nil
 }
@@ -117,8 +131,15 @@ func checkResponse(name string, h http.Header) error {
 	if h.Get("Access-Control-Allow-Origin") != "*" {
 		return errz.Errorf("%s: missing public CORS header", name)
 	}
+	return checkCacheControl(name, h)
+}
+
+func checkCacheControl(name string, h http.Header) error {
 	var public, zero, revalidate bool
 	cc := strings.Join(h.Values("Cache-Control"), ",")
+	if cc == "" {
+		return errz.Errorf("%s: missing Cache-Control", name)
+	}
 	for _, directive := range strings.Split(strings.ToLower(cc), ",") {
 		switch strings.TrimSpace(directive) {
 		case "public":
@@ -212,7 +233,20 @@ func (p *sitePlan) verify(ctx context.Context, site *siteReader, nightly bool) e
 	if err = g.Wait(); err != nil {
 		return errz.Err(err)
 	}
-	return errz.Err(parent.Err())
+	if err = parent.Err(); err != nil {
+		return errz.Err(err)
+	}
+	// Nightly runs from master before the first deployment of the redirect.
+	// Enable this check there once the redirect is live (#2083).
+	if nightly {
+		return nil
+	}
+	for _, path := range []string{schemaRoot, publicSchema} {
+		if _, err = site.getPath(parent, path, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Between deployments master may move. Validate the served snapshot against

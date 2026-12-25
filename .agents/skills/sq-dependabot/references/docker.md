@@ -39,7 +39,7 @@ The contributor dev container. Two `FROM` lines move:
 - `oven/bun:<version>`, the Bun stage. The Dockerfile says to keep it in step
   with `bun-version` in the site and format workflows. A new tag here is a Bun
   upgrade for the repo: either move every pin together in its own PR
-  (`BUN_VERSION` in `site/netlify.toml`, `bun-version` in `format.yml`,
+  (`BUN_VERSION` in `site/netlify.toml`, `bun-version` in `format.yml`, `main.yml`,
   `site-ci.yml`, `site-links-nightly.yml`, `site-data-nightly.yml` and
   `site-publish-netlify.yml`, and the `oven/bun` tag and digest in
   `site/Dockerfile`), or hold it. Do not roll it up alone; that leaves the dev

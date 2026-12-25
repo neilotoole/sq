@@ -193,7 +193,7 @@ func (qm *queryModel) aggregates() bool {
 // numbersRows returns true if qm's projection holds rownum().
 func (qm *queryModel) numbersRows() bool {
 	for _, col := range qm.Cols {
-		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.FuncName() == ast.FuncNameRowNum }) {
+		if ast.HasFunc(col, (*ast.FuncNode).IsRowNum) {
 			return true
 		}
 	}
@@ -1016,6 +1016,12 @@ func (qm *queryModel) rowNumGroupKeyIsAlias(ctx context.Context, p *pipeline, na
 	if tbl == nil || qm.isCrossSource() {
 		return false, nil
 	}
+	if p.checkOnly {
+		return false, errNeedsMetadata
+	}
+	if p.isStaged(tbl.Handle()) {
+		return false, nil
+	}
 	from, grip, err := p.prepareFromTable(ctx, tbl)
 	if err != nil {
 		return false, err
@@ -1108,7 +1114,7 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 		return nil, err
 	}
 	if len(qm.Joins) > 0 && qm.Table == nil && qm.Inner == nil {
-		return nil, errz.Errorf("invalid query: join doesn't have a preceding table selector")
+		return nil, errz.New(msgJoinWithoutTable)
 	}
 
 	// A query that reads from a subquery has no table of its own: its leftmost

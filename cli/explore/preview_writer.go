@@ -68,7 +68,7 @@ func (pw *previewWriter) Open(
 	meta := make(record.Meta, len(recMeta))
 	for i, f := range recMeta {
 		meta[i] = record.NewFieldMeta(&record.ColumnTypeData{
-			Name: stringz.Printable(f.MungedName()), Kind: f.Kind(),
+			Name: stringz.Printable(f.MungedName()), Kind: f.Kind(), DatabaseTypeName: f.DatabaseTypeName(),
 		}, "")
 	}
 	pw.dispatch(previewMetaLoadedMsg{
@@ -87,15 +87,14 @@ func (pw *previewWriter) run(ctx context.Context) {
 	defer close(pw.errCh)
 
 	batch := make([]record.Record, 0, 16)
-	flush := func(done bool) {
-		if len(batch) == 0 && !done {
+	flush := func() {
+		if len(batch) == 0 {
 			return
 		}
 		pw.dispatch(previewRowsAppendedMsg{
 			handle:    pw.handle,
 			tableName: pw.table,
 			rows:      append([]record.Record(nil), batch...),
-			done:      done,
 		})
 		batch = batch[:0]
 	}
@@ -103,7 +102,7 @@ func (pw *previewWriter) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			flush(true)
+			flush()
 			// Per the RecordWriter contract, record the cancellation for
 			// Wait and surface it on errCh so the pipeline stops promptly.
 			pw.waitErr = ctx.Err()
@@ -111,14 +110,13 @@ func (pw *previewWriter) run(ctx context.Context) {
 			return
 		case rec, ok := <-pw.recCh:
 			if !ok {
-				// Upstream closed normally; no more records.
-				flush(true)
+				flush()
 				return
 			}
 			pw.written++
 			batch = append(batch, rec)
 			if pw.written >= pw.capRows {
-				flush(true)
+				flush()
 				// Stop the upstream pipeline. Use the preview's stop func
 				// (cancel with cause errz.ErrStop) rather than the Open
 				// cancelFn, which the RecordWriter contract reserves for Wait.
@@ -137,7 +135,7 @@ func (pw *previewWriter) run(ctx context.Context) {
 			}
 			// Flush incremental batches every 16 rows.
 			if len(batch) >= 16 {
-				flush(false)
+				flush()
 			}
 		}
 	}

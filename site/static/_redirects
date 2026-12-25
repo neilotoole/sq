@@ -2,6 +2,9 @@
 
 /version /version.json 200!
 
+# Only the root leads to the guide. Schema files and catalogs return JSON.
+/jsonschema/ /docs/jsonschema/ 302
+
 # install.sh is served from the latest release, where GoReleaser attaches it
 # (.goreleaser.yml), so install.sh changes ship with a release. 302, since the
 # target moves with each release.
@@ -9,6 +12,10 @@
 /changelog https://github.com/neilotoole/sq/blob/master/CHANGELOG.md 301
 /releases https://github.com/neilotoole/sq/releases 301
 /docs/drivers/excel* /docs/drivers/xlsx:splat 301
+
+# The Overview page is now /docs itself. This is a server redirect, not a Hugo alias, so that a
+# link to a section, such as /docs/overview#issues, keeps its fragment.
+/docs/overview /docs/ 301
 
 # The former "Develop" docs moved into the repo (contributor docs live in the
 # repo, not on sq.io). Redirect the old URLs to the relevant repo pages.

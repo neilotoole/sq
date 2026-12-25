@@ -84,6 +84,7 @@ minimum, the following drivers are bundled:
   clickhouse ClickHouse
   oracle     Oracle Database (experimental)
   databricks Databricks (beta)
+  cassandra  Apache Cassandra (beta)
   csv        Comma-Separated Values
   tsv        Tab-Separated Values
   json       JSON
@@ -134,6 +135,9 @@ More examples:
   # Add a SQL warehouse on Databricks (beta), prompting for the token
   $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main' -p
 
+  # Add a Cassandra source, with two hosts and the keyspace "sakila"
+  $ sq add 'cassandra://user@node1,node2:9042/sakila' -p
+
   # Add a SQLite DB, and immediately make it the active source
   $ sq add ./testdata/sqlite1.db --active
 
@@ -173,12 +177,15 @@ Input flags:
       --ingest.header  Ingest data has a header row
 
 Driver flags:
-      --driver.csv.empty-as-null     Treat ingest empty CSV fields as NULL
-                                     (default true)
-      --driver.csv.delim DELIM       Delimiter for ingest CSV data
-                                     (default "comma")
-      --driver.databricks.ansi-mode  Set the Databricks ansi_mode session
-                                     setting (default true)
+      --driver.csv.empty-as-null          Treat ingest empty CSV fields as NULL
+                                          (default true)
+      --driver.csv.text-columns COLUMNS   Ingest these CSV columns as text
+      --driver.csv.delim DELIM            Delimiter for ingest CSV data
+                                          (default "comma")
+      --driver.databricks.ansi-mode       Set the Databricks ansi_mode session
+                                          setting (default true)
+      --driver.cassandra.allow-full-scan  Allow queries that read a whole
+                                          Cassandra table
 
 Global flags:
       --help                 Show help

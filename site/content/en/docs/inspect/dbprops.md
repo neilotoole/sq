@@ -5,7 +5,7 @@ description: The fields of sq inspect --dbprops output
 lead: ""
 draft: false
 images: []
-weight: 1040
+weight: 1223
 toc: true
 url: /docs/inspect/dbprops
 ---
@@ -98,7 +98,7 @@ Full output: [`dbprops-sakila_ms.yaml`](https://github.com/neilotoole/sq/blob/ma
 
 The output is a single map of property names to values, not a list. There are no fixed fields:
 which properties appear, and what they're called, depends on the driver. Values are strings,
-numbers, booleans, lists or null.
+numbers, booleans, lists, maps or null.
 
 The same map appears as the [`db_properties`](/docs/inspect/source#source-db_properties) field of
 `sq inspect @source --verbose`.

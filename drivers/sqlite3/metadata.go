@@ -606,6 +606,16 @@ func getIndexColumns(ctx context.Context, db sqlz.DB, idxName string) ([]string,
 	return cols, errw(rows.Err())
 }
 
+// fkTargetColExpr is the target column of a pragma_foreign_key_list row aliased
+// as fkl. A foreign key declared without target columns, such as "REFERENCES
+// parent", targets the parent's primary key, and SQLite reports "to" as NULL.
+// The expression then looks up the primary key column at the same key position:
+// fkl.seq counts from 0, and pk from 1. It yields an empty string if there's no
+// such column, for example because the parent table doesn't exist.
+const fkTargetColExpr = `COALESCE(fkl."to",
+  (SELECT ti.name FROM pragma_table_info(fkl."table") AS ti WHERE ti.pk = fkl.seq + 1),
+  '')`
+
 // getTableForeignKeys returns the outgoing foreign-key constraints
 // declared on tblName, using SQLite's pragma_foreign_key_list. Returns
 // nil if the table has no foreign keys. Composite foreign keys are
@@ -616,9 +626,15 @@ func getTableForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	// pragma_foreign_key_list returns columns:
 	//   id, seq, table, from, to, on_update, on_delete, match
 	// One row per (constraint, column-pair). id groups composite FKs.
-	const q = `SELECT id, seq, "table", "from", "to", on_update, on_delete
-FROM pragma_foreign_key_list(?)
-ORDER BY id, seq`
+	// Its "table" column holds the parent table as spelled in the
+	// REFERENCES clause, which may differ in case from the parent's own
+	// name (gh1311). The join back to sqlite_master resolves it to the
+	// stored spelling, so RefTable matches the parent's table metadata.
+	const q = `SELECT fkl.id, fkl.seq, COALESCE(m.name, fkl."table"), fkl."from", ` + fkTargetColExpr + `,
+  fkl.on_update, fkl.on_delete
+FROM pragma_foreign_key_list(?) AS fkl
+LEFT JOIN sqlite_master AS m ON m.name = fkl."table" COLLATE NOCASE AND m.type = 'table'
+ORDER BY fkl.id, fkl.seq`
 
 	rows, err := db.QueryContext(ctx, q, tblName)
 	if err != nil {
@@ -669,7 +685,9 @@ ORDER BY id, seq`
 // schema is swept in a single round-trip rather than via Go-side
 // iteration. SQLite's pragma_foreign_key_list is per-referencing-table,
 // so unlike the other drivers there's no native "what points at me?"
-// view to filter on directly.
+// view to filter on directly. The match on the referenced table is
+// case-insensitive because pragma_foreign_key_list reports it as spelled
+// in the REFERENCES clause (gh1311).
 func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
 	log := lg.FromContext(ctx)
 
@@ -678,13 +696,14 @@ func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	// can't carry FK constraints anyway. Internal "sqlite_" tables are
 	// filtered too; "_" is escaped, because in LIKE it matches any
 	// character, which would also drop user tables such as "sqlite1data".
-	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", fkl."to", fkl.on_update, fkl.on_delete
+	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", ` + fkTargetColExpr + `,
+  fkl.on_update, fkl.on_delete
 FROM sqlite_master AS m
 JOIN pragma_foreign_key_list(m.name) AS fkl
 WHERE m.type = 'table'
   AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
   AND substr(COALESCE(m.sql, ''), 1, 20) != 'CREATE VIRTUAL TABLE'
-  AND fkl."table" = ?
+  AND fkl."table" = ? COLLATE NOCASE
 ORDER BY m.name, fkl.id, fkl.seq`
 
 	rows, err := db.QueryContext(ctx, q, tblName)

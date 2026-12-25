@@ -23,6 +23,10 @@ type Context struct {
 	// substituted into the query. It may be empty or nil.
 	Args map[string]string
 
+	// Operands, if non-nil, maps a literal, or an argument, that's an operand of
+	// an expression to the SQL that it's rendered as in place of its own.
+	Operands map[ast.Node]string
+
 	// Fragments is the set of fragments that are rendered into
 	// a SQL query. It may not be initialized until late in
 	// the day.

@@ -61,8 +61,8 @@ func (w *shapeWalker) walkRef(s *validator.Schema, path string, referrer *shapeV
 	defer delete(w.active, s)
 
 	if s.DraftVersion != 2020 || s.DynamicRef != nil || s.RecursiveRef != nil ||
-		s.Not != nil || s.If != nil || s.Then != nil || s.Else != nil ||
-		s.PropertyNames != nil || len(s.PatternProperties) != 0 ||
+		s.Not != nil ||
+		len(s.PatternProperties) != 0 ||
 		len(s.Dependencies) != 0 || len(s.DependentRequired) != 0 || len(s.DependentSchemas) != 0 ||
 		s.UnevaluatedProperties != nil || s.UnevaluatedItems != nil ||
 		s.Contains != nil || len(s.PrefixItems) != 0 {
@@ -103,6 +103,18 @@ func (w *shapeWalker) walkRef(s *validator.Schema, path string, referrer *shapeV
 			node["additionalProperties"] = value
 		}
 	}
+	if s.PropertyNames != nil {
+		names, err := w.walk(s.PropertyNames, path+propertyNamesPath)
+		if err != nil {
+			return nil, err
+		}
+		if len(names) > 0 {
+			node["propertyNames"] = names
+		}
+	}
+	if err := w.walkConditional(s, visit, node); err != nil {
+		return nil, err
+	}
 
 	for _, group := range []struct {
 		key          string
@@ -140,6 +152,40 @@ func (w *shapeWalker) walkRef(s *validator.Schema, path string, referrer *shapeV
 		return nil, errz.Errorf("unsupported $ref comparison at %s: recursive target with sibling constraints", path)
 	}
 	return mergeReference(path, node, target)
+}
+
+const conditionalKey = "conditional"
+
+// Keep the keywords together so merging $ref siblings cannot pair a
+// predicate from one schema with a branch from a different schema.
+func (w *shapeWalker) walkConditional(s *validator.Schema, visit *shapeVisit, node shape) error {
+	if s.If == nil || (s.Then == nil && s.Else == nil) {
+		return nil
+	}
+	conditional := shape{}
+	for _, part := range []struct {
+		schema *validator.Schema
+		key    string
+	}{{s.If, "if"}, {s.Then, "then"}, {s.Else, "else"}} {
+		if part.schema == nil {
+			continue
+		}
+		path := branchPath(visit.path, part.key)
+		branch, err := w.walkRef(part.schema, path, visit)
+		if err != nil {
+			return err
+		}
+		if visit.recursiveTarget {
+			return errz.Errorf("unsupported comparison at %s: recursive target inside %s", visit.path, part.key)
+		}
+		if part.key == "if" || len(branch) > 0 {
+			conditional[part.key] = branch
+		}
+	}
+	if conditional["then"] != nil || conditional["else"] != nil {
+		node[conditionalKey] = conditional
+	}
+	return nil
 }
 
 func mergeReference(path string, node, target shape) (shape, error) {

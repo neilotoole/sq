@@ -233,6 +233,13 @@ var parseTestCases = []struct {
 		},
 	},
 	{
+		loc: "cassandra://sakila:p_ssW0rd@h1,h2:9042/sakila?consistency=ONE",
+		want: Fields{
+			DriverType: drivertype.Cassandra, Scheme: "cassandra", User: dbuser, Pass: dbpass, Hostname: "h1,h2",
+			Port: 9042, Name: "sakila", DSN: "h1,h2:9042?consistency=ONE&keyspace=sakila&password=p_ssW0rd&username=sakila",
+		},
+	},
+	{
 		// rqlite: full userinfo, port, and path.
 		loc: "rqlite://sakila:p_ssW0rd@server:4001/sakila",
 		want: Fields{
@@ -329,13 +336,13 @@ func TestReplaceSecretQueryValues_UnescapeFallback(t *testing.T) {
 	// "%zz" is not a valid percent-escape, so QueryUnescape fails and
 	// the raw key is used for the secret check. The raw key still ends
 	// in "password", so the value is masked.
-	got := replaceSecretQueryValues("my%zzpassword=hunter2", "xxxxx", nil)
+	got := replaceSecretQueryValues("my%zzpassword=hunter2", "xxxxx", nil, false)
 	require.NotContains(t, got, "hunter2")
 	require.Contains(t, got, "xxxxx")
 
 	// A non-secret key with an invalid escape: unescape fails, raw key
 	// used, no match, value left intact.
-	got = replaceSecretQueryValues("my%zzkey=plainval", "xxxxx", nil)
+	got = replaceSecretQueryValues("my%zzkey=plainval", "xxxxx", nil, false)
 	require.Equal(t, "my%zzkey=plainval", got)
 }
 
@@ -649,8 +656,8 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 			want: "postgres://u:${env:P}@h/db?" + decodedTailPairs,
 		},
 		{
-			// Escaping ")" as "%29" supplies the digits that complete the
-			// sentinel.
+			// The userinfo is kept as typed, so ")" isn't escaped as "%29",
+			// which would supply the digits that complete the sentinel.
 			name: "classify_databricks_escaped_byte_before_digits",
 			got: func(t *testing.T) string {
 				t.Helper()
@@ -660,7 +667,7 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 				require.NoError(t, err)
 				return loc
 			},
-			want: "databricks://token:p%29999" + digits[4:] + "${env:P}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+			want: "databricks://token:p)999" + digits[4:] + "${env:P}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc",
 		},
 	}
 
@@ -775,11 +782,11 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 			want: "databricks://token:50%25${env:PAT}@" + ws + ":443/sql/1.0/warehouses/abc?schema=default",
 		},
 		{
-			// Escaping ")" as "%29" forms a sentinel's tail, but not a whole
-			// sentinel, so restoring succeeds.
+			// The userinfo is kept as typed, so ")" isn't escaped as "%29",
+			// which would form a sentinel's tail.
 			name: "classify_databricks_escaped_byte_forms_tail",
 			got:  classify("databricks://token:p)900000000009999@" + ws + "/sql/1.0/warehouses/${env:WH}"),
-			want: "databricks://token:p%29900000000009999@" + ws + ":443/sql/1.0/warehouses/${env:WH}",
+			want: "databricks://token:p)900000000009999@" + ws + ":443/sql/1.0/warehouses/${env:WH}",
 		},
 		{
 			name: "redact_escaped_byte_forms_tail",
@@ -844,10 +851,11 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		require.EqualError(t, err, "databricks: invalid location", in)
 	}
 
-	// A complete escape before a placeholder in the host leaves the host and
-	// port placeholders intact, and a partial escape in the schema is literal.
+	// A complete escape before a placeholder in the host is kept as typed,
+	// with the host and port placeholders intact, and a partial escape in the
+	// schema is literal.
 	for in, want := range map[string]string{
-		"jdbc:databricks://h%C3%A9${env:X}:${env:P}" + props: "databricks://token:p@h\u00e9${env:X}:${env:P}" +
+		"jdbc:databricks://h%C3%A9${env:X}:${env:P}" + props: "databricks://token:p@h%C3%A9${env:X}:${env:P}" +
 			"/sql/1.0/warehouses/abc",
 		"jdbc:spark://" + ws + ":443/a%${env:S}" + props: "databricks://token:p@" + ws +
 			":443/sql/1.0/warehouses/abc?schema=a%25${env:S}",
@@ -1101,7 +1109,13 @@ func FuzzParse(f *testing.F) {
 		"postgres://alice:s3cretpw@host:5432/db?sslpassword=pa55word",
 		"postgres://alice:${keyring:pw}@host/db",
 		"postgres://alice@host:99999999999999999999/db?sslpassword=pa55word",
+		"postgres://alice@db.example.com/sales?password=ab#cd1234",
+		"postgres://alice@db.example.com/sales?sslmode=require#x&password=s3cretpw",
 		"https://host/data.csv?api_key=k3yk3yk3y&x=1",
+		"postgres://alice:s3cretpw/pa55word@host/db",
+		"rqlite://alice:s3cretpw?pa55word@host/db",
+		"mysql://alice:s3cretpw#pa55word@host/db",
+		"sqlserver://alice:s3cretpw",
 	} {
 		f.Add(loc)
 	}
@@ -1118,6 +1132,14 @@ func FuzzParse(f *testing.F) {
 				return err.Error()
 			}
 			return ""
+		}
+		// Parse's error must show nothing after the scheme, because a
+		// malformed location can have its password anywhere.
+		if _, rest, ok := strings.Cut(loc, "://"); ok {
+			parts := strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune(":/?#@&=", r) })
+			for _, part := range distinctive(loc, parts) {
+				require.False(t, leaksPassword(parseErrText, loc, part), "Parse error shows part of the location")
+			}
 		}
 		for _, secret := range distinctiveSecrets(loc) {
 			require.False(t, leaksPassword(parseErrText, loc, secret), "Parse error leaks a secret")
@@ -1175,10 +1197,7 @@ func leaksPassword(fn func(string) string, loc, pw string) bool {
 // its first '=', and a pair containing ';' is dropped. So in
 // "?x=a?token=b" the only key is "x".
 //
-// To keep FuzzParse free of false positives, a secret is returned only
-// if it is unlikely to appear in output for any other reason: it must
-// be at least six bytes, contain both a letter and a digit, contain no
-// percent-encoding, and occur exactly once in loc.
+// Only the secrets that distinctive accepts are returned.
 func distinctiveSecrets(loc string) []string {
 	if !hasURLScheme(loc) {
 		return nil
@@ -1209,7 +1228,15 @@ func distinctiveSecrets(loc string) []string {
 		}
 	}
 
-	var secrets []string
+	return distinctive(loc, candidates)
+}
+
+// distinctive returns the candidates that are unlikely to appear in output
+// for any reason other than a leak from loc, to keep FuzzParse free of false
+// positives. Each must be at least six bytes, contain both a letter and a
+// digit, contain no percent-encoding, and occur exactly once in loc.
+func distinctive(loc string, candidates []string) []string {
+	var found []string
 	for _, c := range candidates {
 		if len(c) < 6 || strings.Count(loc, c) != 1 || strings.ContainsAny(c, "%+") {
 			continue
@@ -1217,7 +1244,7 @@ func distinctiveSecrets(loc string) []string {
 		if !strings.ContainsFunc(c, unicode.IsLetter) || !strings.ContainsFunc(c, unicode.IsDigit) {
 			continue
 		}
-		secrets = append(secrets, c)
+		found = append(found, c)
 	}
-	return secrets
+	return found
 }
