@@ -446,7 +446,11 @@ func cmdRequiresConfigLock(cmd *cobra.Command) bool {
 // However, in practice, most commands will invoke cmdMarkRequiresConfigLock
 // instead of explicitly invoking lockReloadConfig.
 func lockReloadConfig(cmd *cobra.Command) (unlock func(), err error) {
-	ctx := cmd.Context()
+	return lockReloadConfigContext(cmd.Context())
+}
+
+// lockReloadConfigContext is lockReloadConfig for the run in ctx.
+func lockReloadConfigContext(ctx context.Context) (unlock func(), err error) {
 	ru := run.FromContext(ctx)
 	if ru.ConfigStore == nil {
 		return nil, errz.New("config store is nil")

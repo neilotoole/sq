@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
@@ -25,7 +27,10 @@ import (
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/termz"
 )
@@ -39,13 +44,16 @@ func newConfigThemeBrowseCmd() *cobra.Command {
 		Long: `Browse the color themes, with a preview of sq's output in each one. Move
 with the arrow keys (or j and k; g and G for the first and last theme).
 Press enter to use the highlighted theme, the same as "sq config theme set",
-or q to quit without changing anything. Press r to read the themes again,
-for example after editing a theme file. If you have no themes of your own,
-press c on "none yet" to create one, personal.yml, from the example shown.
+or q to quit without choosing one. If you have no themes of your own, press
+c on "none yet" to create one, personal.yml, from the example shown.
 
 On a theme of your own, press e to open its file in your editor, from
-$SQ_EDITOR or $EDITOR; the themes are read again when the editor exits.
-Without either envar set, there's no e key.
+$SQ_EDITOR or $EDITOR. Without either envar set, there's no e key. The
+preview updates when the editor exits. You can also edit the file in another
+window: the preview updates each time you save it.
+
+Press d to delete a theme of your own; you're asked to confirm. If the
+theme is in use, sq goes back to the default theme.
 
 The preview uses the terminal's mode (dark or light) and color depth. To
 see a theme's colors for the other mode, use "sq config theme show THEME
@@ -73,13 +81,8 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	switch {
-	case !browseIsTerminal(ru.Stdout):
-		return errz.New("theme browser: stdout isn't a terminal")
-	case ru.Stdin == nil || !browseIsTerminal(ru.Stdin):
-		return errz.New("theme browser: stdin isn't a terminal")
-	case ru.Writers.PrOut.IsMonochrome():
-		return errz.New("theme browser: color output is off")
+	if err = checkBrowseTerminal(ru); err != nil {
+		return err
 	}
 
 	detectBackgroundNow(ru, o)
@@ -104,16 +107,16 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	// the theme it extends must still load.
 	var ownExample string
 	// load reads the themes and builds the browser's items and their
-	// previews: at the start, and again when the user presses r.
+	// previews: at the start, and again when a theme file changes.
 	load := func() ([]themebrowse.Item, func(int, int) string, error) {
 		loader := newThemeLoader(ru)
+		active := activeTheme(cmd, loader)
 		ownExample = ownThemeExample(ownThemeBase(loader, inUse))
 		entries, lerr := loader.List()
 		if lerr != nil {
 			return nil, nil, lerr
 		}
 
-		active := OptTheme.Get(o)
 		type entry struct {
 			th   *theme.Theme
 			err  error
@@ -132,7 +135,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 				Active: info.Active, User: !info.Builtin,
 			}
 			if !info.Builtin {
-				it.EditPath = info.Path
+				it.EditPath, it.DeletePath = info.Path, info.Path
 			}
 			if th == nil {
 				// The header row names the theme, so the problem needn't.
@@ -146,9 +149,12 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		}
 		slices.SortStableFunc(list, func(a, b entry) int { return compareThemes(a.info, b.info) })
 		items := make([]themebrowse.Item, len(list))
+		loaded := make([]*theme.Theme, len(list))
 		for i := range list {
 			items[i] = list[i].item
+			loaded[i] = list[i].th
 		}
+		setDeleteNotes(items, loaded, OptTheme.Get(ru.Config.Options))
 
 		details := func(i, width int) ([]string, *theme.Palette) {
 			env := browseEnv{ru: ru, o: o, pr: pr, home: home, termBg: termBg}
@@ -198,13 +204,18 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 
 		return items, preview, nil
 	}
+	dir := themesDir(ru)
+	loadedState := themeFilesState(dir)
 	items, preview, err := load()
 	if err != nil {
 		return err
 	}
-	dir := themesDir(ru)
+	reload := func() ([]themebrowse.Item, func(int, int) string, error) {
+		rereadConfig(cmd.Context())
+		return load()
+	}
 	cfg := themebrowse.Config{
-		Items: items, Preview: preview, Reload: load, Pr: pr, Status: status, Editor: editor,
+		Items: items, Preview: preview, Reload: reload, Pr: pr, Status: status, Editor: editor,
 		NoUserThemes: noUserThemes(),
 		NoUserThemesBody: func(width int) string {
 			var shown string
@@ -215,6 +226,10 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		},
 	}
 	if dir != "" {
+		cfg.State, cfg.LoadedState = func() string { return themeFilesState(dir) }, loadedState
+		cfg.Delete = func(it themebrowse.Item) (string, error) {
+			return deleteTheme(cmd.Context(), it.Name, it.DeletePath)
+		}
 		cfg.Create = func() (name, path string, err error) {
 			path, err = createOwnTheme(dir, ownExample)
 			if err != nil {
@@ -229,6 +244,20 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	return setTheme(cmd, chosen)
+}
+
+// checkBrowseTerminal returns an error if the theme browser can't run: it
+// needs a terminal, and color output.
+func checkBrowseTerminal(ru *run.Run) error {
+	switch {
+	case !browseIsTerminal(ru.Stdout):
+		return errz.New("theme browser: stdout isn't a terminal")
+	case ru.Stdin == nil || !browseIsTerminal(ru.Stdin):
+		return errz.New("theme browser: stdin isn't a terminal")
+	case ru.Writers.PrOut.IsMonochrome():
+		return errz.New("theme browser: color output is off")
+	}
+	return nil
 }
 
 // detectBackgroundNow asks the terminal for its background, if startup
@@ -268,6 +297,184 @@ func themeEditor() func(path string) error {
 	ed := shelleditor.NewDefaultEditor(editorEnvs...)
 	return func(path string) error {
 		return errz.Err(ed.Launch(path))
+	}
+}
+
+// themeFilesState returns a string that changes when the theme files in dir,
+// the user themes dir, do. It has each file's name, size and time modified;
+// a symlink's are its target's. Hidden files, such as an editor's swap
+// files, and files without a theme file extension don't count. If dir
+// doesn't exist, it returns the empty string.
+func themeFilesState(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return ""
+		}
+		return err.Error()
+	}
+	var sb strings.Builder
+	for _, e := range ents {
+		name := e.Name()
+		if ext := filepath.Ext(name); strings.HasPrefix(name, ".") || (ext != theme.Ext && ext != theme.AltExt) {
+			continue
+		}
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			fmt.Fprintf(&sb, "%q %v\n", name, err)
+			continue
+		}
+		fmt.Fprintf(&sb, "%q %d %d %s\n", name, fi.Size(), fi.ModTime().UnixNano(), fi.Mode())
+	}
+	return sb.String()
+}
+
+// setDeleteNotes sets DeleteNote for each of items that can be deleted.
+// loaded is the items' themes, nil for a broken one, and inUse is the theme
+// that the config names.
+func setDeleteNotes(items []themebrowse.Item, loaded []*theme.Theme, inUse string) {
+	for i := range items {
+		path := items[i].DeletePath
+		if path == "" {
+			continue
+		}
+		var extendedBy []string
+		for j, th := range loaded {
+			if j != i && th != nil &&
+				slices.ContainsFunc(th.Chain(), func(f *theme.File) bool { return f.Path == path }) {
+				extendedBy = append(extendedBy, items[j].Name)
+			}
+		}
+		name := items[i].Name
+		items[i].DeleteNote = deleteThemeNote(themeReplacement(name, path), name == inUse, extendedBy)
+	}
+}
+
+// themeReplacement returns what takes the place of user theme name if its
+// file, at path, is deleted: a .yaml file of the same name, or a built-in
+// theme. It returns the empty string if nothing does.
+func themeReplacement(name, path string) string {
+	if base, ok := strings.CutSuffix(path, theme.Ext); ok {
+		if fi, err := os.Stat(base + theme.AltExt); err == nil && fi.Mode().IsRegular() {
+			return filepath.Base(base) + theme.AltExt
+		}
+	}
+	if slices.Contains(theme.NewLoader("").Names(), name) {
+		return "the built-in " + name
+	}
+	return ""
+}
+
+// deleteThemeNote returns what the theme browser says when it asks whether
+// to delete a theme, or the empty string if deleting it affects nothing
+// else. replacement is from themeReplacement: with one, the theme's name
+// still works. inUse is true if the config names the theme, and extendedBy
+// is the themes that extend it. The note is short because the question is
+// one row, which is cut if it doesn't fit.
+func deleteThemeNote(replacement string, inUse bool, extendedBy []string) string {
+	if replacement != "" {
+		return "It will be replaced by " + replacement + "."
+	}
+	var notes []string
+	if inUse {
+		notes = append(notes, "In use (switches to "+theme.DefaultName+").")
+	}
+	switch len(extendedBy) {
+	case 0:
+	case 1:
+		notes = append(notes, "Breaks "+extendedBy[0]+".")
+	default:
+		notes = append(notes, fmt.Sprintf("Breaks %d themes.", len(extendedBy)))
+	}
+	return strings.Join(notes, " ")
+}
+
+// activeTheme returns the theme to mark as active in the theme browser: the
+// one named by --theme if it still exists, or else by the config.
+func activeTheme(cmd *cobra.Command, loader *theme.Loader) string {
+	if name := OptTheme.Flag().Name; cmdFlagChanged(cmd, name) {
+		if v := cmd.Flag(name).Value.String(); slices.Contains(loader.Names(), v) {
+			return v
+		}
+	}
+	return OptTheme.Get(run.FromContext(cmd.Context()).Config.Options)
+}
+
+// rereadConfig updates the run's config from disk, because other commands can
+// change it while the theme browser is open. If it can't be read, the run
+// keeps the config it has.
+func rereadConfig(ctx context.Context) {
+	ru := run.FromContext(ctx)
+	if !ru.ConfigStore.Exists() {
+		return
+	}
+	cfg, err := ru.ConfigStore.Load(ctx)
+	if err != nil {
+		lg.FromContext(ctx).Warn("Theme browser: failed to read config again", lga.Err, err)
+		return
+	}
+	ru.Config = cfg
+}
+
+// deleteThemeLockTimeout is the longest that deleteTheme waits for the
+// config lock. The theme browser doesn't respond to keys meanwhile.
+const deleteThemeLockTimeout = time.Second
+
+// deleteTheme deletes user theme name, the file at path. If the config names
+// the theme, and nothing takes its place, the theme option is reset to the
+// default. It returns what else changed, for the theme browser's notice, or
+// the empty string. If path is a symlink, only the link is deleted.
+func deleteTheme(ctx context.Context, name, path string) (result string, err error) {
+	ru := run.FromContext(ctx)
+
+	// The browser has the terminal, so there's no progress bar for the lock.
+	timeout := min(config.OptConfigLockTimeout.Get(options.FromContext(ctx)), deleteThemeLockTimeout)
+	lockCtx := progress.NewContext(ctx, nil)
+	lockCtx = options.NewContext(lockCtx, options.Merge(options.FromContext(ctx),
+		options.Options{config.OptConfigLockTimeout.Key(): timeout}))
+	unlock, err := lockReloadConfigContext(lockCtx)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+
+	log := lg.FromContext(ctx)
+	replacement := themeReplacement(name, path)
+	reset := replacement == "" && OptTheme.Get(ru.Config.Options) == name
+
+	// Save the config first: that can be undone, but deleting the file can't.
+	// A failed save can clear the config's options, so keep a copy.
+	oldOptions := ru.Config.Options.Clone()
+	if reset {
+		delete(ru.Config.Options, OptTheme.Key())
+		if err = ru.ConfigStore.Save(ctx, ru.Config); err != nil {
+			ru.Config.Options = oldOptions
+			return "", errz.Wrap(err, "reset theme option")
+		}
+		log.Info("Reset base config value", lga.Key, OptTheme.Key())
+	}
+	if err = os.Remove(path); err != nil {
+		err = errz.Err(err)
+		if reset {
+			ru.Config.Options = oldOptions
+			if saveErr := ru.ConfigStore.Save(ctx, ru.Config); saveErr != nil {
+				err = errz.Combine(err, errz.Wrap(saveErr, "restore theme option"))
+			}
+		}
+		return "", err
+	}
+	log.Info("Deleted theme", "theme", name, lga.Path, path)
+
+	switch {
+	case replacement != "":
+		return "replaced by " + replacement, nil
+	case reset:
+		return "sq now uses " + theme.DefaultName, nil
+	default:
+		return "", nil
 	}
 }
 
@@ -615,7 +822,7 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home
 		lines = append(lines, errorContext(pr, data, problem.Line, problem.Column, width)...)
 	}
 	lines = append(lines, "", "")
-	lines = append(lines, strings.Split(ansi.Wrap(fix+", then press "+boldKey(pr, "r")+" to reload the themes.",
+	lines = append(lines, strings.Split(ansi.Wrap(fix+". The preview updates when you save it.",
 		width, ""), "\n")...)
 	if canEdit {
 		lines = append(lines, strings.Split(ansi.Wrap("Press "+boldKey(pr, "e")+" to open the file in your editor.",
@@ -706,7 +913,7 @@ func errorContext(pr *output.Printing, data []byte, line, col, width int) []stri
 	return out
 }
 
-// boldKey returns key, such as "r", in bold, as the theme browser shows keys
+// boldKey returns key, such as "e", in bold, as the theme browser shows keys
 // in its text.
 func boldKey(pr *output.Printing, key string) string {
 	if pr.IsMonochrome() {
