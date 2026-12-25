@@ -151,7 +151,7 @@ func TestInspect_HiddenDefinitions_SQLServer(t *testing.T) {
 		require.NotEmpty(t, md.Triggers[0].Definition)
 	})
 
-	userDB := openAsUser(t, src, user)
+	userDB := openAs(t, src, "USER", user)
 	requireHidden := func(t *testing.T, md *metadata.Table) {
 		t.Helper()
 		requireNames(t, md)
@@ -176,21 +176,21 @@ func TestInspect_HiddenDefinitions_SQLServer(t *testing.T) {
 	})
 }
 
-// openAsUser opens a DB whose connections impersonate the named database user.
-// It doesn't reuse connections, because SQL Server can't reset a session that
-// is impersonating a user.
-func openAsUser(t *testing.T, src *source.Source, user string) *sql.DB {
+// openAs opens a DB whose connections impersonate the named principal, whose
+// type is "LOGIN" or "USER". It doesn't reuse connections, because SQL Server
+// can't reset a session that is impersonating.
+func openAs(t *testing.T, src *source.Source, principalType, name string) *sql.DB {
 	t.Helper()
 	connector, err := mssql.NewConnector(src.Location)
 	require.NoError(t, err)
-	connector.SessionInitSQL = "EXECUTE AS USER = '" + user + "'"
+	connector.SessionInitSQL = "EXECUTE AS " + principalType + " = '" + name + "'"
 	db := sql.OpenDB(connector)
 	db.SetMaxIdleConns(-1)
 	t.Cleanup(func() { assert.NoError(t, db.Close()) })
 
 	var got string
 	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT USER_NAME()").Scan(&got))
-	require.Equal(t, user, got)
+	require.Equal(t, name, got)
 	return db
 }
 
@@ -203,12 +203,15 @@ func TestInspect_UnreadableView_SQLServer(t *testing.T) {
 	th, src, _, _, db := testh.NewWith(t, sakila.MS)
 	tblName := stringz.UniqTableName("gh2286_vw")
 	partial, denied, user := tblName+"_partial", tblName+"_denied", tblName+"_user"
+	otherDB, dmv := tblName+"_otherdb", tblName+"_dmv"
+	views := []string{partial, denied, otherDB, dmv}
 
 	t.Cleanup(func() {
 		for _, stmt := range []string{
-			"DROP VIEW IF EXISTS " + partial + ", " + denied,
+			"DROP VIEW IF EXISTS " + strings.Join(views, ", "),
 			"DROP TABLE IF EXISTS " + tblName,
 			"DROP USER IF EXISTS " + user,
+			"IF SUSER_ID('" + user + "') IS NOT NULL DROP LOGIN " + user,
 		} {
 			_, err := db.ExecContext(th.Context, stmt)
 			assert.NoError(t, err)
@@ -218,18 +221,25 @@ func TestInspect_UnreadableView_SQLServer(t *testing.T) {
 		"CREATE TABLE " + tblName + " (a INT, b INT)",
 		"CREATE VIEW " + partial + " AS SELECT a, b FROM " + tblName,
 		"CREATE VIEW " + denied + " AS SELECT a, b FROM " + tblName,
-		"CREATE USER " + user + " WITHOUT LOGIN",
+		"CREATE VIEW " + otherDB + " AS SELECT name FROM model.sys.objects",
+		"CREATE VIEW " + dmv + " AS SELECT session_id FROM sys.dm_exec_connections",
+		"CREATE LOGIN " + user + " WITH PASSWORD = '" + stringz.UniqSuffix("Aa1_") + "', CHECK_POLICY = OFF",
+		"CREATE USER " + user + " FOR LOGIN " + user,
 		"GRANT SELECT ON " + partial + " (a) TO " + user,     // Error 230.
 		"GRANT VIEW DEFINITION ON " + denied + " TO " + user, // Error 229.
+		"GRANT SELECT ON " + otherDB + " TO " + user,         // Error 916.
+		"GRANT SELECT ON " + dmv + " TO " + user,             // Error 297.
 	} {
 		_, err := db.ExecContext(th.Context, stmt)
 		require.NoError(t, err)
 	}
 
-	userDB := openAsUser(t, src, user)
+	// Impersonate the login, not the user: SQL Server confines an impersonated
+	// user to the database, so reading outside it fails with a different error.
+	userDB := openAs(t, src, "LOGIN", user)
 	srcMeta, err := sqlserver.GetSourceMetadata(th.Context, src, userDB, false)
 	require.NoError(t, err)
-	for _, name := range []string{partial, denied} {
+	for _, name := range views {
 		fromSrc := srcMeta.Table(name)
 		require.NotNil(t, fromSrc, name)
 		fromTbl, err := sqlserver.GetTableMetadata(th.Context, userDB, srcMeta.Catalog, "dbo", name, "VIEW", true)

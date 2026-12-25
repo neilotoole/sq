@@ -25,9 +25,10 @@ an empty string, and the trigger has no `definition`. If a script uses either fi
 cases.
 
 It also no longer fails if the login can see a view but isn't allowed to read all of it. The view's
-`row_count` is now `-1`, which means unknown. A view that refers to a table that no longer exists
-also has a `row_count` of `-1`. Before, that was `0`. If a script adds up row counts, leave out
-negative values.
+`row_count` is now `-1`, which means unknown. Indexed views aren't affected, because SQL Server
+reports their row count even if the login can't read them. A view that refers to a table that no
+longer exists also has a `row_count` of `-1`. Before, that was `0`. If a script adds up row counts,
+leave out negative values.
 
 An index on a partitioned table now lists only its own key columns. If the index is partitioned the
 same way as the table, SQL Server adds the partitioning column to it, and `sq` used to list that

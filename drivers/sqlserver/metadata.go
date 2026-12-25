@@ -419,7 +419,8 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 			return nil, errw(err)
 		}
 	} else {
-		// sp_spaceused doesn't report a row count for a view.
+		// sp_spaceused doesn't report a row count for a view, unless it's an
+		// indexed view.
 		err = db.QueryRowContext(ctx, `SELECT COUNT_BIG(*) FROM `+qualified).Scan(&tblMeta.RowCount)
 		switch {
 		case err == nil:
@@ -435,7 +436,8 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 			tblMeta.RowCount = -1
 		case isErrReadDenied(err):
 			// The catalog lists the object if the user has any permission on
-			// it, but counting its rows needs SELECT on every column.
+			// it, but counting its rows needs SELECT on every column, and
+			// access to whatever a view reads.
 			lg.FromContext(ctx).Warn("Not allowed to read object; row count unavailable",
 				lga.Table, tblName, lga.Err, err)
 			tblMeta.RowCount = -1

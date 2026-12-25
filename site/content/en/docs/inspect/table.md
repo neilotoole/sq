@@ -222,8 +222,8 @@ The number of rows in the table or view. Always present.
 
 A count of `-1` means the number of rows is unknown, as for a
 [view on Databricks](/docs/drivers/databricks#row-counts), any
-[Cassandra](/docs/drivers/cassandra#inspect) table, or a SQL Server view that the login can't read.
-Leave those out when you add up counts:
+[Cassandra](/docs/drivers/cassandra#inspect) table, or most SQL Server views that the login can't
+read. Leave those out when you add up counts:
 
 ```shell
 $ sq inspect @sakila_pg --json | jq '[.tables[].row_count | select(. >= 0)] | add'

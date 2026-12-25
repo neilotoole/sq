@@ -112,8 +112,8 @@ views and the `sp_spaceused` system procedure.
 
 #### Per-table fields
 
-| Field                | Source                                                                                                            |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `row_count` (tables) | `sp_spaceused 'tbl'`                                                                                              |
-| `row_count` (views)  | live `SELECT COUNT_BIG(*)` (`sp_spaceused` does not return a row count for views); `-1` if the view can't be read |
-| `size`               | `sp_spaceused 'tbl'` (reserved / data / index breakdown)                                                          |
+| Field                | Source                                                                                                                                 |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `row_count` (tables) | `sp_spaceused 'tbl'`                                                                                                                   |
+| `row_count` (views)  | live `SELECT COUNT_BIG(*)`, or `sp_spaceused` for an indexed view; `-1` if the login can't read the view, or an object it uses is gone |
+| `size`               | `sp_spaceused 'tbl'` (reserved / data / index breakdown)                                                                               |
