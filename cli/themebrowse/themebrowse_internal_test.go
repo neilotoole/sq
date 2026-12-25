@@ -734,11 +734,9 @@ func TestModel_userGroupStyles(t *testing.T) {
 	require.Contains(t, v, cfg.Pr.Hint.Sprint("none yet"))
 }
 
-// TestModel_paneFitsAt80 checks that at 80 columns, with the built-in
-// theme names in the list, a 56-column line in the "none yet" pane shows in
-// full. The cli package's TestNoUserThemes keeps that pane's lines within 56
-// columns.
-func TestModel_paneFitsAt80(t *testing.T) {
+// TestModel_starterPreview checks that the starter gets enough room for
+// its schema comment, without hiding the list when browsing other themes.
+func TestModel_starterPreview(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 	var items []Item
@@ -746,18 +744,38 @@ func TestModel_paneFitsAt80(t *testing.T) {
 		"default", "catppuccin", "contrast", "darcula", "github",
 		"gruvbox", "nord", "rose-pine", "solarized", "tokyonight",
 	} {
-		items = append(items, Item{Name: name})
+		items = append(items, Item{Name: name, Active: name == "tokyonight"})
 	}
-	line := strings.Repeat("x", 55) + "y"
+	const line = "  # $schema: https://sq.io/jsonschema/latest/theme.schema.json"
 	cfg := Config{
 		Items: items, Pr: pr, Preview: func(int, int) string { return "preview" },
-		NoUserThemes:     Item{Name: "none yet", Title: "Your own themes"},
-		NoUserThemesBody: func(int) string { return line },
+		NoUserThemes: Item{Name: "none yet", Title: "Your own themes", Description: "Add one."},
+		NoUserThemesBody: func(width int) string {
+			if width < 62 {
+				// A wrapped starter needs all 18 available rows.
+				return strings.Repeat("wrapped\n", 17) + "last line"
+			}
+			return line
+		},
 	}
 	m := newModel(cfg)
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 38})
 	send(m, "G")
-	require.Contains(t, m.content(), line)
+	for _, cols := range []int{80, 79, 74, 68, 67, 66, 64, 48, 80} {
+		m.Update(tea.WindowSizeMsg{Width: cols, Height: 24})
+		view := m.content()
+		if cols >= 64 {
+			require.Contains(t, view, line, "width %d", cols)
+		} else {
+			require.Contains(t, view, "last line")
+			require.NotContains(t, view, "↓ more")
+		}
+		if cols >= 80 {
+			require.Contains(t, leftRows(view), "▸ none yet")
+		}
+		send(m, "k")
+		require.Contains(t, m.content(), "▸ tokyonight*", "width %d", cols)
+		send(m, "G")
+	}
 }
 
 // TestModel_reloadErrorShown checks that a failed reload is reported at 80

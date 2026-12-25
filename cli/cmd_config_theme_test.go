@@ -421,7 +421,7 @@ func TestCmdConfigThemeBrowse_choose(t *testing.T) {
 			require.True(t, strings.HasSuffix(dir, string(filepath.Separator)+"themes"+string(filepath.Separator)), dir)
 			require.Contains(t, body, "Press c to create personal.yml in the theme dir:")
 			// The example extends the theme in use, here from --theme.
-			require.Contains(t, body, "\n│ extends: default ")
+			require.Contains(t, body, "\n  extends: default\n")
 		})
 	}
 }
@@ -443,7 +443,7 @@ func TestCmdConfigThemeBrowse_exampleExtends(t *testing.T) {
 
 	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
-	require.Contains(t, body, "\n│ extends: default ")
+	require.Contains(t, body, "\n  extends: default\n")
 
 	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "set", "gruvbox"))
@@ -451,7 +451,7 @@ func TestCmdConfigThemeBrowse_exampleExtends(t *testing.T) {
 	// so the default is shown: the example still extends gruvbox.
 	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
-	require.Contains(t, body, "\n│ extends: gruvbox ")
+	require.Contains(t, body, "\n  extends: gruvbox\n")
 }
 
 // TestCmdConfigThemeBrowse_needs checks the browser's preconditions: a

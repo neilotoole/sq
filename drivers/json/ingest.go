@@ -11,11 +11,11 @@ import (
 	"io"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -133,9 +133,6 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 		if scanErr != nil {
 			return scanErr
 		}
-		if obj == nil && count == 0 {
-			return errz.Errorf("empty %s input", format)
-		}
 
 		// Flush a complete sample before processing the next object.
 		if modified && (obj == nil || count >= job.sampleSize) {
@@ -144,6 +141,13 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 			}
 		}
 		if obj == nil {
+			if proc.curSchema == nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return errz.Err(ctxErr)
+				}
+				// There were no objects, or none had a field to store.
+				return errz.Errorf("empty %s input", format)
+			}
 			break
 		}
 		bar.Incr(1)
@@ -181,15 +185,18 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 func (jb *ingestJob) insertObjectsBatch(ctx context.Context, proc *processor, db sqlz.DB,
 	next nextObject, format string, bar progress.Bar,
 ) error {
-	if len(proc.colNamesOrdered) == 0 {
-		return errz.Errorf("empty %s input", format)
-	}
 	sch, err := proc.buildSchemaFlat()
 	if err != nil {
 		return err
 	}
-	proc.curSchema = sch
 	tbl := sch.tblDefs[0]
+	if len(tbl.Cols) == 0 {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errz.Err(ctxErr)
+		}
+		return errz.Errorf("empty %s input", format)
+	}
+	proc.curSchema = sch
 	if err = jb.destGrip.SQLDriver().CreateTable(ctx, db, tbl); err != nil {
 		return err
 	}
@@ -242,7 +249,7 @@ type ingestJob struct {
 	newRdrFn files.NewReaderFunc
 
 	// stmtCache holds the prepared insert statements, keyed by table name
-	// and then by insertion.stmtHash. A statement carries the column kinds
+	// and then by insertion.stmtKey. A statement carries the column kinds
 	// of its table at the time it was prepared, so the statements for a
 	// table are dropped when the table's schema changes.
 	stmtCache map[string]map[string]*driver.StmtExecer
@@ -298,7 +305,7 @@ func (jb *ingestJob) execInsertions(ctx context.Context, drvr driver.SQLDriver,
 	)
 
 	for _, insert := range insertions {
-		if execer, ok = jb.stmtCache[insert.tbl][insert.stmtHash]; !ok {
+		if execer, ok = jb.stmtCache[insert.tbl][insert.stmtKey]; !ok {
 			if execer, err = drvr.PrepareInsertStmt(ctx, db, insert.tbl, insert.cols, 1); err != nil {
 				return err
 			}
@@ -309,7 +316,7 @@ func (jb *ingestJob) execInsertions(ctx context.Context, drvr driver.SQLDriver,
 			if jb.stmtCache[insert.tbl] == nil {
 				jb.stmtCache[insert.tbl] = map[string]*driver.StmtExecer{}
 			}
-			jb.stmtCache[insert.tbl][insert.stmtHash] = execer
+			jb.stmtCache[insert.tbl][insert.stmtKey] = execer
 		}
 
 		if err = execer.Munge(insert.vals); err != nil {
@@ -363,7 +370,14 @@ type processor struct {
 	colNamesOrdered []string
 
 	unwrittenObjVals []objectValueSet
-	decimals         kind.DecimalRange
+
+	// leadingEmpties is the count of unwritten objects, before those in
+	// unwrittenObjVals, that have no fields to store. They can't be written
+	// until another object has a field, and thus there's a table. There's no
+	// limit on how many there are, so they're counted instead of held.
+	leadingEmpties int
+
+	decimals kind.DecimalRange
 	// if flattened is true, the JSON object will be flattened into a single table.
 	flatten bool
 }
@@ -473,7 +487,11 @@ func (p *processor) buildSchemaFlat() (*ingestSchema, error) {
 // processObject queues a row for insertion after any schema changes.
 func (p *processor) processObject(m map[string]any, chunk []byte) (dirtySchema bool, err error) {
 	vals, err := p.sampleObject(m, chunk)
-	if err == nil {
+	switch {
+	case err != nil:
+	case p.curSchema == nil && len(p.unwrittenObjVals) == 0 && len(vals) == 0:
+		p.leadingEmpties++
+	default:
 		p.unwrittenObjVals = append(p.unwrittenObjVals, vals)
 	}
 	return len(p.schemaDirtyEntities) > 0, err
@@ -491,21 +509,25 @@ func (p *processor) sampleObject(m map[string]any, chunk []byte) (objectValueSet
 		return nil, err
 	}
 	if len(p.schemaDirtyEntities) > 0 {
-		if err = p.updateColNames(chunk); err != nil {
+		if err = p.updateColNames(vals, chunk); err != nil {
 			return nil, err
 		}
 	}
 	return vals, nil
 }
 
-func (p *processor) updateColNames(chunk []byte) error {
+// updateColNames adds the names of new columns to p.colNamesOrdered, in the
+// order they appear in chunk, the object's JSON. It leaves out a name for which
+// vals has no value: that's an array, or a duplicate field whose last value
+// isn't stored.
+func (p *processor) updateColNames(vals objectValueSet, chunk []byte) error {
 	colNames, err := columnOrderFlat(chunk)
 	if err != nil {
 		return err
 	}
 
 	for _, colName := range colNames {
-		if !stringz.InSlice(p.colNamesOrdered, colName) {
+		if vals.has(colName) && !stringz.InSlice(p.colNamesOrdered, colName) {
 			p.colNamesOrdered = append(p.colNamesOrdered, colName)
 		}
 	}
@@ -513,10 +535,34 @@ func (p *processor) updateColNames(chunk []byte) error {
 	return nil
 }
 
+// hasNoFields returns true if val is an empty array, or an object that holds
+// nothing but such values.
+func hasNoFields(val any) bool {
+	switch val := val.(type) {
+	case []any:
+		return len(val) == 0
+	case map[string]any:
+		for _, v := range val {
+			if !hasNoFields(v) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 	var err error
 
 	for fieldName, val := range m {
+		if hasNoFields(val) {
+			// There's nothing to store. Don't record the field as nested, because
+			// it can still have a regular value in a later object.
+			continue
+		}
+
 		switch val := val.(type) {
 		case map[string]any:
 			// time to recurse
@@ -658,6 +704,16 @@ func (p *processor) getColDef(ent *entity, colName string) *schema.Column {
 	return colDef
 }
 
+// has returns true if there's a value, which may be nil, for column colName.
+func (v objectValueSet) has(colName string) bool {
+	for _, fields := range v {
+		if _, ok := fields[colName]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // flatten collects the namespaced values of one object into a single row.
 func (v objectValueSet) flatten() (map[string]any, error) {
 	vals := map[string]any{}
@@ -693,6 +749,10 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 		for name := range colVals {
 			colNames = append(colNames, name)
 		}
+		if len(colNames) == 0 {
+			insertions = append(insertions, newEmptyInsertion(tblDef))
+			continue
+		}
 		sort.Strings(colNames)
 		vals := make([]any, len(colNames))
 		for i, colName := range colNames {
@@ -710,14 +770,27 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 	return insertions, nil
 }
 
+// newEmptyInsertion returns an insertion for an object that has no fields to
+// store, but is still a row. An INSERT needs a column, so it explicitly sets
+// the first one to null.
+func newEmptyInsertion(tblDef *schema.Table) *insertion {
+	return newInsertion(tblDef.Name, []string{tblDef.Cols[0].Name}, []any{nil})
+}
+
 // flushSchemaFlat builds the schema from the objects proc has processed,
-// applies any change to the DB, and inserts the objects not yet written.
+// applies any change to the DB, and inserts the objects not yet written. If no
+// object has had a field to store, there's no table to create yet: the objects
+// stay pending, and proc.curSchema stays nil.
 func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	proc *processor,
 ) error {
 	newSchema, err := proc.buildSchemaFlat()
 	if err != nil {
 		return err
+	}
+	if len(newSchema.tblDefs[0].Cols) == 0 {
+		proc.markSchemaClean()
+		return nil
 	}
 
 	// execSchemaDelta drops the cached insert statements of each altered
@@ -742,6 +815,15 @@ func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver,
 func (jb *ingestJob) insertPendingFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	proc *processor,
 ) error {
+	if proc.leadingEmpties > 0 {
+		empty := []*insertion{newEmptyInsertion(proc.curSchema.tblDefs[0])}
+		for ; proc.leadingEmpties > 0; proc.leadingEmpties-- {
+			if err := jb.execInsertions(ctx, drvr, db, empty); err != nil {
+				return err
+			}
+		}
+	}
+
 	insertions, err := proc.buildInsertionsFlat(proc.curSchema)
 	if err != nil {
 		return err
@@ -995,7 +1077,7 @@ func columnOrderFlat(chunk []byte) ([]string, error) {
 	)
 
 	// Get the opening left-brace
-	_, err = requireDelimToken(dec, leftBrace)
+	err = requireDelimToken(dec, leftBrace)
 	if err != nil {
 		return nil, err
 	}
@@ -1110,23 +1192,28 @@ func decoderFindArrayClose(dec *stdj.Decoder) error {
 }
 
 type insertion struct {
-	// stmtHash is a concatenation of tbl and cols that can
-	// uniquely identify a db insert statement.
-	stmtHash string
+	// stmtKey identifies the insert statement for cols in ingestJob.stmtCache.
+	// It's different for any two lists of columns, such as ["ab", "c"] and
+	// ["a", "bc"]: sharing a statement would put values in the wrong columns.
+	stmtKey string
 
 	tbl  string
 	cols []string
 	vals []any
 }
 
-// newInsert should always be used to create an insertion, because
-// it initializes insertion.stmtHash.
+// newInsertion should always be used to create an insertion, because
+// it initializes insertion.stmtKey.
 func newInsertion(tbl string, cols []string, vals []any) *insertion {
+	var key []byte
+	for _, col := range cols {
+		key = strconv.AppendQuote(key, col)
+	}
 	return &insertion{
-		stmtHash: checksum.SumAll(tbl, cols...),
-		tbl:      tbl,
-		cols:     cols,
-		vals:     vals,
+		stmtKey: string(key),
+		tbl:     tbl,
+		cols:    cols,
+		vals:    vals,
 	}
 }
 

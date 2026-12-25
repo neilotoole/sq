@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,47 +53,47 @@ func TestDetectBackgroundNow(t *testing.T) {
 
 // TestNoUserThemes checks the browser's pane for when there are no user
 // themes: the c key is bold, the guide's link text is a URL, and the
-// example is in a box, muted, with its schema's URL in full.
+// example is muted, between two rules.
 func TestNoUserThemes(t *testing.T) {
 	t.Parallel()
 
 	for _, color := range []bool{true, false} {
 		pr := output.NewPrinting()
 		pr.EnableColor(color)
-		// The pane is 56 columns wide in an 80-column terminal.
+		item := noUserThemes()
+		// At 80 columns the pane has room for the full schema comment.
+		const width = 62
 		example := ownThemeExample("gruvbox", []theme.Background{theme.Dark, theme.Light})
-		body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, 56)
+		body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, width)
 
 		plain := ansi.Strip(body)
 		sep := string(filepath.Separator)
 		require.Contains(t, plain, "Guide:       "+ownThemeText+"\nTheme dir:   ~/.config/sq/themes"+sep+"\n",
 			"the guide is above the theme dir")
 		require.Contains(t, plain, "\nPress c to create personal.yml in the theme dir:\n")
-		// The whole example is shown, in a box, extending the theme in use.
-		// The schema's URL doesn't fit beside its key, so it's on its own line.
-		require.Contains(t, plain, "\n│ extends: gruvbox  ")
-		first, rest, ok := strings.Cut(strings.TrimRight(example, "\n"), "\n")
-		require.True(t, ok)
-		require.Equal(t, "# $schema: "+ownThemeSchemaURL, first)
-		require.Contains(t, plain, "\n│ # $schema:  ")
-		require.Contains(t, plain, "\n│   "+ownThemeSchemaURL+" │\n")
-		for _, line := range strings.Split(rest, "\n") {
-			require.Contains(t, plain, "\n│ "+line+" ", "example line %q", line)
-		}
-		require.NotContains(t, plain, "…")
-		// An 80x24 window has 18 rows for the pane.
-		require.LessOrEqual(t, strings.Count(plain, "\n")+1, 18)
+		// The example includes the editor directive exactly as saved, with a
+		// rule above and below it.
+		require.Contains(t, plain, "\n  # $schema: https://sq.io/jsonschema/latest/theme.schema.json\n  title: Personal\n")
+		require.Contains(t, plain, "\n  extends: gruvbox\n")
+		indented := strings.ReplaceAll(strings.TrimSuffix(example, "\n"), "\n", "\n  ")
+		rule := strings.Repeat("─", 60)
+		require.Contains(t, plain, "\n  "+rule+"\n  "+indented+"\n  "+rule)
+		// An 80x24 terminal has 18 rows for the pane. Leave one for a theme
+		// dir that wraps.
+		require.LessOrEqual(t, strings.Count(plain, "\n")+1, 17)
 		// No line is wider than the theme browser shows in full at 80
-		// columns (TestModel_paneFitsAt80 in package themebrowse).
+		// columns (TestModel_starterPreview in package themebrowse).
 		for _, line := range strings.Split(plain, "\n") {
-			require.LessOrEqual(t, ansi.StringWidth(line), 56, "line %q", line)
+			require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 		}
+		require.Equal(t, "Create your own themes by adding YAML files to sq's themes directory.", item.Description)
 
 		if color {
 			require.Contains(t, body, colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint("c"),
 				"the c key is bold, as in the help line")
 			require.NotContains(t, body, pr.Key.Sprint("title"), "the example has no syntax colors")
-			require.Contains(t, body, pr.Muted.Sprint("╭"+strings.Repeat("─", 53)+"╮"), "the box is muted")
+			require.Contains(t, body, pr.Muted.Sprint("title: Personal"), "the example is muted")
+			require.Contains(t, body, pr.Muted.Sprint(rule), "the rules are muted")
 			require.Contains(t, body, browse.Quiet(pr, pr.Location)("personal.yml"),
 				"the file name is styled like the theme dir")
 			require.Contains(t, body, "\x1b]8;;"+ownThemeURL, "the link text links to the docs")
@@ -108,40 +109,55 @@ func TestNoUserThemes_narrow(t *testing.T) {
 	t.Parallel()
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
-	const width = 42 // The pane at 60 columns.
+	const width = 42
 	example := ownThemeExample("default", []theme.Background{theme.Dark, theme.Light})
 	body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, width)
 	require.Contains(t, body, "Guide:\n  "+ownThemeText+"\n")
 	require.Contains(t, body, "\nPress c to create personal.yml in the\ntheme dir:\n")
-	// The example is YAML, so it isn't wrapped: its long lines are cut to
-	// fit the box, which stays whole.
-	for _, line := range strings.Split(body, "\n") {
+	before, _, ok := strings.Cut(body, "\n  title:")
+	require.True(t, ok)
+	require.NotContains(t, before, "$schema:", "a partial directive would mislead editors")
+	require.Contains(t, strings.ReplaceAll(before, "\n  # ", ""), "https://sq.io/jsonschema/latest/theme.schema.json")
+	for _, line := range strings.Split(before, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 	}
-	require.Contains(t, body, "… │\n")
 	require.Contains(t, noUserThemesBody(pr, "~/.config/sq/themes", example, true, 56),
 		"Guide:       "+ownThemeText+"\n")
 }
 
-// TestExampleBox checks that the example's box is as wide as its longest
-// line, with the schema directive on one line if it fits, and that every
-// line of the box is the same width, however narrow the pane.
-func TestExampleBox(t *testing.T) {
+// TestNoUserThemes_copy checks that the starter fits the preview width
+// and can be copied as valid YAML with the same settings as the file.
+func TestNoUserThemes_copy(t *testing.T) {
 	t.Parallel()
-	pr := output.NewPrinting()
-	pr.EnableColor(false)
-	example := ownThemeExample("default", []theme.Background{theme.Dark, theme.Light})
-	directive, _, _ := strings.Cut(example, "\n")
-	require.Equal(t, "│ "+directive+" │", exampleBox(pr, example, 100)[1])
-	require.Equal(t, "│ "+directive+" │", exampleBox(pr, example, 64)[1])
-	require.Contains(t, exampleBox(pr, example, 63)[1], "│ # $schema:  ")
+	// A break at the hyphen would change the name to "rose- pine".
+	example := ownThemeExample("rose-pine", []theme.Background{theme.Dark, theme.Light})
+	for width := 18; width <= 72; width++ {
+		t.Run(strconv.Itoa(width), func(t *testing.T) {
+			t.Parallel()
+			pr := output.NewPrinting()
+			pr.EnableColor(true)
+			body := ansi.Strip(noUserThemesBody(pr, "~/.config/sq/themes", example, true, width))
+			// A 48x24 terminal leaves 46 columns and 18 rows for the
+			// starter. Narrower terminals can need more rows.
+			if width >= 46 {
+				require.LessOrEqual(t, strings.Count(body, "\n")+1, 18)
+			}
+			start := strings.Index(body, "  # ")
+			require.NotEqual(t, -1, start)
+			// The rule below the example, if there's room for it, isn't part
+			// of what's copied.
+			copied, _, ruled := strings.Cut(body[start:], "\n  ─")
+			require.Equal(t, width >= 62, ruled)
+			for _, line := range strings.Split(copied, "\n") {
+				require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
+			}
 
-	for width := 5; width <= 100; width++ {
-		lines := exampleBox(pr, example, width)
-		for _, line := range lines {
-			require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
-			require.Equal(t, ansi.StringWidth(lines[0]), ansi.StringWidth(line), "line %q", line)
-		}
+			require.Empty(t, theme.ParseFile("personal", []byte(copied)).Problems)
+			require.YAMLEq(t, example, copied)
+			if width >= 62 {
+				require.Contains(t, copied, "# $schema: https://sq.io/jsonschema/latest/theme.schema.json\n")
+			}
+		})
 	}
 }
 
@@ -549,7 +565,8 @@ func TestCreateOwnTheme(t *testing.T) {
 	require.Equal(t, filepath.Join(dir, "personal.yml"), path)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.Equal(t, example, string(data), "the file is the example, as shown and copied")
+	require.Equal(t, example, string(data))
+	require.Equal(t, 1, strings.Count(example, "# $schema:"))
 
 	// The theme it writes loads, extending the theme in use.
 	th, err := theme.NewLoader(dir).Load("personal")
@@ -636,6 +653,7 @@ func TestNoUserThemes_noCreate(t *testing.T) {
 	require.NotContains(t, body, "Theme dir")
 	require.NotContains(t, body, "Press c")
 	require.Contains(t, body, "For example, personal.yml:")
+	require.Contains(t, body, "https://sq.io/jsonschema/latest/theme.schema.json")
 }
 
 // TestThemeEditor checks the editor for the browser's e key: none if

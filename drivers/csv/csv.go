@@ -122,6 +122,13 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+var _ driver.BackingGripper = (*grip)(nil)
+
+// BackingGrip implements driver.BackingGripper.
+func (g *grip) BackingGrip() driver.Grip {
+	return g.impl
+}
+
 // TableMetadata implements driver.Grip.
 func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
 	if tblName != source.MonotableName {
@@ -134,7 +141,11 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 		return nil, err
 	}
 
-	// There will only ever be one table for CSV.
+	if len(srcMeta.Tables) == 0 {
+		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found in %s", tblName, g.src.Handle), tblName)
+	}
+
+	// There will only ever be one table.
 	return srcMeta.Tables[0], nil
 }
 

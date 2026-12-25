@@ -40,6 +40,11 @@ func TestDetectNestedArraysAndObjects(t *testing.T) {
 		// A single array of objects still belongs to the JSON driver.
 		{"objects", `[{"a":1},{"a":2}]`, drivertype.JSON},
 		{"wide_objects", wide, drivertype.JSON},
+		// A null isn't an object, so the JSON driver rejects these (gh2296). On
+		// one line, the array is a valid JSONA row.
+		{"null_element", `[{"a":1},null,{"a":2}]`, drivertype.JSONA},
+		{"null_element_first", `[null,{"a":1}]`, drivertype.JSONA},
+		{"null_element_multiline", "[\n{\"a\":1},\nnull,\n{\"a\":2}\n]", drivertype.None},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
