@@ -55,16 +55,25 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	const query = `SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_TYPE
+	query := `SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_TYPE
 FROM INFORMATION_SCHEMA.TABLES
-WHERE TABLE_NAME = @p1`
+WHERE TABLE_NAME = @p1 AND TABLE_SCHEMA = `
+	args := []any{tblName}
+	if g.src.Schema != "" {
+		query += "@p2"
+		args = append(args, g.src.Schema)
+	} else {
+		// Let SQL Server resolve an unqualified name in the user's default
+		// schema, then dbo. QUOTENAME keeps a dot inside the table name.
+		query += "OBJECT_SCHEMA_NAME(OBJECT_ID(QUOTENAME(@p1)))"
+	}
 
 	// The lookup and the per-table catalog queries can lose a lock race
 	// against concurrent DDL and be chosen as a deadlock victim (error 1205);
 	// retry them together. A table that isn't found isn't retried.
 	md, err := loadWithRetry(ctx, func() (*metadata.Table, error) {
 		var catalog, schema, tblType string
-		err := g.db.QueryRowContext(ctx, query, tblName).Scan(&catalog, &schema, &tblType)
+		err := g.db.QueryRowContext(ctx, query, args...).Scan(&catalog, &schema, &tblType)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, errz.Err(errTableLookupNoRows)
@@ -75,9 +84,7 @@ WHERE TABLE_NAME = @p1`
 		return getTableMetadata(ctx, g.db, catalog, schema, tblName, tblType, true)
 	})
 	if errors.Is(err, errTableLookupNoRows) {
-		// INFORMATION_SCHEMA.TABLES matches the name in every schema, using
-		// the database's collation, as SQL Server resolves it. But it doesn't
-		// list synonyms, which a query finds.
+		// INFORMATION_SCHEMA.TABLES omits synonyms, which a query finds.
 		err = driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
 		return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
 	}

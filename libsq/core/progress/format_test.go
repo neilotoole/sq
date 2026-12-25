@@ -11,6 +11,14 @@ import (
 	"github.com/neilotoole/sq/libsq/core/progress"
 )
 
+func TestSpinnerFrame(t *testing.T) {
+	t.Parallel()
+
+	for i, want := range []string{"∙∙∙", "●∙∙", "●∙∙", "∙●∙", "∙●∙", "∙∙●", "∙∙●", "∙∙∙", "∙∙∙", "●∙∙"} {
+		require.Equal(t, want, progress.SpinnerFrame(time.Duration(i)*progress.RedrawInterval))
+	}
+}
+
 func TestGroupBarCounterText(t *testing.T) {
 	t.Parallel()
 

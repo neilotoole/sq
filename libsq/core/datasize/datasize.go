@@ -101,9 +101,9 @@ func (op Opt) convert(v any) (ByteSize, error) {
 	case uint64:
 		return ByteSize(v), nil
 	case int:
-		return ByteSize(v), nil //nolint:gosec // ignore overflow concern
+		return op.convertInt(int64(v))
 	case int64:
-		return ByteSize(v), nil //nolint:gosec // ignore overflow concern
+		return op.convertInt(v)
 	case string:
 		var f ByteSize
 		if err := f.UnmarshalText([]byte(v)); err != nil {
@@ -114,6 +114,15 @@ func (op Opt) convert(v any) (ByteSize, error) {
 		return 0, errz.Errorf("option {%s} should be a string, an integer, or {%T} but got {%T}: %v",
 			key, ByteSize(0), v, v)
 	}
+}
+
+// convertInt returns v as a ByteSize, or an error if v is negative: a direct
+// conversion would wrap it to a huge unsigned value. See #2249.
+func (op Opt) convertInt(v int64) (ByteSize, error) {
+	if v < 0 {
+		return 0, errz.Errorf("invalid size for {%s}: %d: must not be negative", op.Key(), v)
+	}
+	return ByteSize(v), nil
 }
 
 // GetAny implements options.Opt.

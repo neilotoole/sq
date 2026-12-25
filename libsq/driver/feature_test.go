@@ -65,6 +65,14 @@ func TestFeatureUnavailableError_cause(t *testing.T) {
 	require.Equal(t, want+"\nsafe details", errz.HumanMessage(err))
 }
 
+func TestFeatureUnavailableError_option(t *testing.T) {
+	t.Parallel()
+	require.EqualError(t, &driver.FeatureUnavailableError{
+		Driver: drivertype.MySQL, Handle: "@prod", Feature: "Example", DBMS: "MariaDB", DBSemver: "v10.6.1",
+		Reason: driver.ReasonDisabled, Option: "driver.example.allow",
+	}, "@prod: Example: disabled by option driver.example.allow")
+}
+
 func TestFeatureUnavailableError_versionBounds(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

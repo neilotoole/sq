@@ -151,12 +151,25 @@ type PingWriter interface {
 	Close() error
 }
 
+// UpdateInfo is what "sq version" reports about newer sq releases.
+type UpdateInfo struct {
+	// Latest is the latest known sq release, or empty if unknown.
+	Latest string
+
+	// Off is the reason that automatic update checks are off, or empty if
+	// they're on. It doesn't depend on whether --check is set, or on the output
+	// format.
+	Off string
+
+	// Hint is how to upgrade sq for the way it was installed, or empty.
+	Hint string
+}
+
 // VersionWriter prints the CLI version.
 type VersionWriter interface {
-	// Version prints version info. Arg latestVersion is the latest
-	// version available from the homebrew repository. The value
-	// may be empty.
-	Version(bi buildinfo.Info, latestVersion string, si hostinfo.Info) error
+	// Version prints version info. Arg ui reports the latest known
+	// release, which may be empty, and how to upgrade.
+	Version(bi buildinfo.Info, ui UpdateInfo, si hostinfo.Info) error
 }
 
 // ConfigOptions holds the configured values for config get and ls.

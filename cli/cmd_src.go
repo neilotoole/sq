@@ -3,6 +3,7 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/source"
@@ -41,24 +42,21 @@ func validateSourceArg(_ *cobra.Command, args []string) error {
 }
 
 func execSrc(cmd *cobra.Command, args []string) error {
-	ctx := cmd.Context()
-	ru := run.FromContext(ctx)
-	cfg := ru.Config
+	ru := run.FromContext(cmd.Context())
 
 	if len(args) == 0 {
 		// Get the active data source.
-		src := cfg.Collection.Active()
-		return ru.Writers.Source.Source(cfg.Collection, src)
+		src := ru.Config.Collection.Active()
+		return ru.Writers.Source.Source(ru.Config.Collection, src)
 	}
 
-	src, err := cfg.Collection.SetActive(args[0], false)
+	err := lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		_, err := cfg.Collection.SetActive(args[0], false)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 
-	if err = ru.ConfigStore.Save(ctx, cfg); err != nil {
-		return err
-	}
-
-	return ru.Writers.Source.Source(cfg.Collection, src)
+	return ru.Writers.Source.Source(ru.Config.Collection, ru.Config.Collection.Active())
 }

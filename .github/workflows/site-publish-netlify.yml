@@ -41,14 +41,7 @@ jobs:
           filter: blob:none
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/jsonschemer/go.mod
-            tools/jsonschemer/go.sum
+        uses: ./.github/actions/setup-go
 
       # sq.io/install.sh redirects to the install.sh attached to the latest
       # release (site/static/_redirects). If that asset is missing, publishing
@@ -67,7 +60,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           # Pin to site/netlify.toml BUN_VERSION so production matches deploy previews.
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       # Cache only Bun's download cache, not site/node_modules: restore-keys can
       # restore node_modules from an older bun.lock, and installing over that can

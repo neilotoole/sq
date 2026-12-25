@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -64,7 +65,7 @@ the confirmation prompt.`,
 	addKeyringFormatFlags(cmd)
 	// migrate rewrites sq.yml (unlike the other keyring subcommands, which
 	// touch only the keyring), so it takes the config lock and runs against
-	// a freshly-reloaded config, like add/rm/mv and the other config writers.
+	// a freshly-reloaded config, like rm and the other config writers.
 	cmdMarkRequiresConfigLock(cmd)
 	return cmd
 }
@@ -320,14 +321,9 @@ func migrateSkipReason(loc string) string {
 	if err != nil {
 		// A genuinely malformed DSN should not be silently treated as a
 		// credential-less source. Surface the parse error's reason so the
-		// user sees why the source was skipped. Use only url.Error's Err
-		// field, not the loc string, which could contain inline credentials.
-		msg := "parse failed"
-		var ue *url.Error
-		if errors.As(err, &ue) && ue.Err != nil {
-			msg = ue.Err.Error()
-		}
-		return "malformed location: " + msg
+		// user sees why the source was skipped. The error itself can quote
+		// any part of loc, including its password.
+		return "malformed location: " + httpz.URLErrorReason(err).Error()
 	}
 	if u.Scheme == "" {
 		// Not a connection URL (a file path, document source, and so on):

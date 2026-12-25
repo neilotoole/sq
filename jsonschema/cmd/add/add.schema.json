@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev3/cmd/add/add.schema.json",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/add/add.schema.json",
   "title": "sq add ./sakila.db --json",
   "description": "The newly configured source.",
   "examples": [
@@ -77,6 +77,10 @@
         },
         "download.refresh.ok-on-err": {
           "description": "Continue with stale download if refresh fails",
+          "type": "boolean"
+        },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
           "type": "boolean"
         },
         "driver.csv.delim": {

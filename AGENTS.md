@@ -17,8 +17,8 @@ Subdirectories add their own conventions on top of these rules:
 ## About `sq`
 
 `sq` is a command-line data wrangler providing jq-style access to structured
-data sources (nine SQL databases: SQLite, rqlite, DuckDB, Postgres, SQL
-Server, MySQL, ClickHouse, Oracle and Databricks; and document formats like
+data sources (ten SQL databases: SQLite, rqlite, DuckDB, Postgres, SQL
+Server, MySQL, ClickHouse, Oracle, Databricks and Cassandra; and document formats like
 CSV, JSON and Excel). User
 docs live at
 [sq.io](https://sq.io).
@@ -88,8 +88,8 @@ repo's git hooks (`.githooks`), including a `pre-commit` hook that runs
 of failing the `Format` CI job. Bypass the hook for one commit with
 `git commit --no-verify`.
 
-Driver integration tests for the seven client/server engines (Postgres, MySQL,
-MariaDB, SQL Server, ClickHouse, Oracle and rqlite) require the `sakiladb/*` Docker
+Driver integration tests for the eight client/server engines (Postgres, MySQL,
+MariaDB, SQL Server, ClickHouse, Oracle, rqlite and Cassandra) require the `sakiladb/*` Docker
 images to be reachable. Databricks is hosted, not a container: its tests need a
 workspace, named by the `SQ_TEST_SRC__SAKILA_DBX` envar, and skip without it (see
 [`docs/SAKILA.md`](./docs/SAKILA.md#databricks)). Use `make test-short` or

@@ -120,6 +120,33 @@ sources:
 `sources.target` is the synthesized SQLite join DB into which both
 inputs are staged before the rendered SQL runs against it.
 
+A [Cassandra](/docs/drivers/cassandra#queries) source can't run most SQL, so `sq` often stages its
+tables too. The CQL that reads each table is in `reads`:
+
+```yaml
+# $ sq --render-sql --yaml '@cass.payment | where(.customer_id == 1) | order_by(.amount-) | .[0:3]'
+slq: "@cass.payment | where(.customer_id == 1) | order_by(.amount-) | .[0:3]"
+sql: SELECT * FROM "payment" ORDER BY "amount" DESC LIMIT 3 OFFSET 0
+dialect: sqlite3
+sources:
+  target: "@join_sy9xj4br"
+  inputs:
+    - "@cass"
+reads:
+  - source: "@cass"
+    sql: SELECT * FROM "payment" WHERE "customer_id" = 1
+```
+
+Without `--json` or `--yaml`, `sq` prints each read as a comment before the SQL. If the join database
+runs the SQL, another comment names its dialect:
+
+```sql
+-- $ sq --render-sql '@cass.payment | where(.customer_id == 1) | order_by(.amount-) | .[0:3]'
+-- @cass: SELECT * FROM "payment" WHERE "customer_id" = 1
+-- sqlite3:
+SELECT * FROM "payment" ORDER BY "amount" DESC LIMIT 3 OFFSET 0
+```
+
 ## Override active source
 
 As explained in the [sources](/docs/source#active-source) section,
