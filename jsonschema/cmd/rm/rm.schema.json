@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev4/cmd/rm/rm.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/cmd/rm/rm.schema.json",
   "title": "sq rm @sakila/pg --json",
   "description": "The removed sources, including sources in removed groups. An empty result is an empty array.",
   "examples": [
@@ -92,6 +92,10 @@
         "download.refresh.ok-on-err": {
           "description": "Continue with stale download if refresh fails",
           "type": "boolean"
+        },
+        "driver.bigquery.max-bytes-billed": {
+          "description": "Max bytes that BigQuery can bill for a query",
+          "type": "integer"
         },
         "driver.cassandra.allow-full-scan": {
           "description": "Allow queries that read a whole Cassandra table",

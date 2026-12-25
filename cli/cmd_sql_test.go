@@ -94,6 +94,12 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			wantDMLRowsAffected: dialect.RowsAffectedUnsupported,
 			wantDDLRowsAffected: dialect.RowsAffectedUnsupported,
 		},
+		sakila.BQ: {
+			// BigQuery has no VARCHAR type.
+			createSQL:           "CREATE TABLE test_exec_type (id INT64, name STRING)",
+			wantDMLRowsAffected: 1,
+			wantDDLRowsAffected: 0,
+		},
 	}
 
 	testCases := []struct {
@@ -176,6 +182,9 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The statements below write with raw SQL.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The statements below write with raw SQL.
+			}
 
 			// The server-backed sources are shared by every test run on the
 			// machine, so the table gets a unique name: otherwise two runs at
@@ -202,7 +211,8 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			require.NoError(t, tr.Exec("config", "set", "format", "json"))
 
 			tr.Reset().Add(*src)
-			require.NoError(t, tr.Exec("ping"), "source %s should be available", handle)
+			err := tr.Exec("ping")
+			require.NoError(t, err, "source %s should be available: %s", handle, tr.Out)
 
 			for _, tc := range testCases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -410,10 +420,16 @@ func TestCmdSQL_MultipleStatements(t *testing.T) {
 				// them.
 				th.DBXWritable()
 			}
+			if handle == sakila.BQ {
+				// The statements below write to actor, if the engine runs
+				// them.
+				th.BQWritable()
+			}
 			tr := testrun.New(th.Context, t, nil).Hush()
 
 			tr.Add(*src)
-			require.NoError(t, tr.Exec("ping"), "source %s should be available", handle)
+			err := tr.Exec("ping")
+			require.NoError(t, err, "source %s should be available: %s", handle, tr.Out)
 
 			for _, tc := range testCases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -476,6 +492,11 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 			// ClickHouse does not report rows affected for DML. The CLI
 			// intercepts the raw 0 from the protocol and converts it to -1.
 			wantDMLRowsAffected: dialect.RowsAffectedUnsupported,
+		},
+		sakila.BQ: {
+			// BigQuery has no VARCHAR type.
+			createSQL:           "CREATE TABLE test_edge_cases (id INT64, name STRING)",
+			wantDMLRowsAffected: 1,
 		},
 	}
 
@@ -566,6 +587,9 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The statements below write with raw SQL.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The statements below write with raw SQL.
+			}
 
 			// Register cleanup before any DDL runs, so the table is dropped
 			// even if an early require.NoError aborts the test. DropTable
@@ -583,11 +607,12 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 			require.NoError(t, tr.Exec("config", "set", "format", "json"))
 
 			tr.Reset().Add(*src)
-			require.NoError(t, tr.Exec("ping"), "source %s should be available", handle)
+			err := tr.Exec("ping")
+			require.NoError(t, err, "source %s should be available: %s", handle, tr.Out)
 
 			// Setup: Create test table and insert initial data
 			tr.Reset()
-			err := tr.Exec("sql", cfg.createSQL)
+			err = tr.Exec("sql", cfg.createSQL)
 			require.NoError(t, err, "failed to create test table")
 
 			tr.Reset()

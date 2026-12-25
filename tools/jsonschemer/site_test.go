@@ -257,19 +257,44 @@ func TestSiteResponses(t *testing.T) {
 	require.NoError(t, p.withDevelopment(h["v0.58.0"].files))
 	files, err := p.resources()
 	require.NoError(t, err)
-	for _, fault := range []string{
-		"", "redirect", "stale", "wrong type", "cache", "missing", "cors", "drift",
-		"missing /jsonschema", "missing /jsonschema/",
+	for _, tc := range []struct {
+		fault   string
+		root    string
+		wantErr string
+	}{
+		{},
+		{fault: "redirect"},
+		{fault: "stale"},
+		{fault: "wrong type"},
+		{fault: "cache"},
+		{fault: "missing"},
+		{fault: "cors"},
+		{fault: "drift"},
+		{"missing root", "/jsonschema", "expected 302"},
+		{"missing root", "/jsonschema/", "expected 302"},
+		{"wrong target", "/jsonschema", "expected 302"},
+		{"wrong target", "/jsonschema/", "expected 302"},
+		{"missing cache policy", "/jsonschema", "missing Cache-Control"},
+		{"missing cache policy", "/jsonschema/", "missing Cache-Control"},
 	} {
-		t.Run(fault, func(t *testing.T) {
+		t.Run(tc.fault+tc.root, func(t *testing.T) {
+			fault := tc.fault
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
 				if r.URL.Path == "/jsonschema" || r.URL.Path == "/jsonschema/" {
-					if fault == "missing "+r.URL.Path {
-						http.NotFound(w, r)
-					} else {
-						http.Redirect(w, r, "/docs/jsonschema/", http.StatusFound)
+					target := "/docs/jsonschema/"
+					if r.URL.Path == tc.root {
+						switch fault {
+						case "missing root":
+							http.NotFound(w, r)
+							return
+						case "wrong target":
+							target = "/docs/"
+						case "missing cache policy":
+							w.Header().Del("Cache-Control")
+						}
 					}
+					http.Redirect(w, r, target, http.StatusFound)
 					return
 				}
 				name := strings.TrimPrefix(r.URL.Path, publicSchema)
@@ -306,16 +331,20 @@ func TestSiteResponses(t *testing.T) {
 			var log bytes.Buffer
 			site := newSiteReader(srv.URL, &log)
 			verifyErr := p.verify(t.Context(), site, fault == "drift")
+			if tc.root != "" {
+				want := tc.root + ": " + tc.wantErr
+				require.ErrorContains(t, verifyErr, want)
+				require.ErrorContains(t, p.verify(t.Context(), site, true), want)
+				return
+			}
 			switch fault {
 			case "":
 				require.NoError(t, verifyErr)
+				require.NoError(t, p.verify(t.Context(), site, true))
 				require.NoError(t, p.preserve(t.Context(), site))
 				older, planErr := history{first: h[first]}.publishedSite(h[first].inventory, first)
 				require.NoError(t, planErr)
 				require.ErrorContains(t, older.preserve(t.Context(), site), "drop or change")
-			case "missing /jsonschema", "missing /jsonschema/":
-				require.ErrorContains(t, verifyErr, strings.TrimPrefix(fault, "missing ")+": expected 302")
-				require.NoError(t, p.verify(t.Context(), site, true))
 			case "redirect":
 				require.ErrorContains(t, verifyErr, "latest/error.schema.json: 302")
 				require.ErrorContains(t, p.verify(t.Context(), site, true), "latest/error.schema.json: 302")
