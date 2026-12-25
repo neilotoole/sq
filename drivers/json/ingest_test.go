@@ -795,6 +795,10 @@ func TestScanObjectsInArray(t *testing.T) {
 		{in: `[{"a":1},{"a":2}]`, wantObjs: m2, wantChunks: []string{`{"a":1}`, `{"a":2}`}},
 		{in: `[,{"a":1},{"a":2}]`, wantErr: true},
 		{in: `[{"a":1},,{"a":2}]`, wantErr: true},
+		{in: `[null]`, wantErr: true},
+		{in: `[null,{"a":1}]`, wantErr: true},
+		{in: `[{"a":1},null]`, wantErr: true},
+		{in: `[{"a":1},null,{"a":2}]`, wantErr: true},
 		{in: `  [{"a":1},{"a":2}]`, wantObjs: m2, wantChunks: []string{`{"a":1}`, `{"a":2}`}},
 		{in: `[{"a":1}, {"a":2}]`, wantObjs: m2, wantChunks: []string{`{"a":1}`, `{"a":2}`}},
 		{in: `[{"a":1} ,{"a":2}]`, wantObjs: m2, wantChunks: []string{`{"a":1}`, `{"a":2}`}},
@@ -2190,4 +2194,23 @@ func TestTableMetadata_NoTable(t *testing.T) {
 	err = tr.Exec("inspect", handle+".data")
 	require.Error(t, err)
 	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+}
+
+// TestIngest_NullElement verifies that a null in a JSON array of objects is an
+// error, and neither a panic nor the end of the input.
+func TestIngest_NullElement(t *testing.T) {
+	t.Parallel()
+
+	for _, input := range []string{`[null]`, `[null,{"a":1}]`, `[{"a":1},null]`, `[{"a":1},null,{"a":2}]`} {
+		t.Run(tu.Name(input), func(t *testing.T) {
+			t.Parallel()
+
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(input)), nil
+			}
+			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+			job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+			require.ErrorContains(t, json.IngestJSON(th.Context, job), "expected object in array but got: null")
+		})
+	}
 }

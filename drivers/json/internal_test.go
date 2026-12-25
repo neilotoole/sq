@@ -182,3 +182,28 @@ func TestMaybeFloatToInt(t *testing.T) {
 		require.True(t, math.IsNaN(got))
 	})
 }
+
+// TestProcessor_LeadingEmpties verifies that objects with no fields to store,
+// before the first that has one, are counted and not held in memory. After
+// that, an empty object is held, to keep its place among the others.
+func TestProcessor_LeadingEmpties(t *testing.T) {
+	proc := newProcessor(true, kind.DecimalRange{})
+	process := func(chunk string) {
+		obj, err := decodeJSONLLine([]byte(chunk))
+		require.NoError(t, err)
+		_, err = proc.processObject(obj, []byte(chunk))
+		require.NoError(t, err)
+	}
+
+	for range 10 {
+		process(`{}`)
+		process(`{"n": {}}`)
+	}
+	require.Equal(t, 20, proc.leadingEmpties)
+	require.Empty(t, proc.unwrittenObjVals)
+
+	process(`{"a": 1}`)
+	process(`{}`)
+	require.Equal(t, 20, proc.leadingEmpties)
+	require.Len(t, proc.unwrittenObjVals, 2)
+}

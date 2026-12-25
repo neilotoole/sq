@@ -366,7 +366,14 @@ type processor struct {
 	colNamesOrdered []string
 
 	unwrittenObjVals []objectValueSet
-	decimals         kind.DecimalRange
+
+	// leadingEmpties is the count of unwritten objects, before those in
+	// unwrittenObjVals, that have no fields to store. They can't be written
+	// until another object has a field, and thus there's a table. There's no
+	// limit on how many there are, so they're counted instead of held.
+	leadingEmpties int
+
+	decimals kind.DecimalRange
 	// if flattened is true, the JSON object will be flattened into a single table.
 	flatten bool
 }
@@ -476,7 +483,11 @@ func (p *processor) buildSchemaFlat() (*ingestSchema, error) {
 // processObject queues a row for insertion after any schema changes.
 func (p *processor) processObject(m map[string]any, chunk []byte) (dirtySchema bool, err error) {
 	vals, err := p.sampleObject(m, chunk)
-	if err == nil {
+	switch {
+	case err != nil:
+	case p.curSchema == nil && len(p.unwrittenObjVals) == 0 && len(vals) == 0:
+		p.leadingEmpties++
+	default:
 		p.unwrittenObjVals = append(p.unwrittenObjVals, vals)
 	}
 	return len(p.schemaDirtyEntities) > 0, err
@@ -697,9 +708,8 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 			colNames = append(colNames, name)
 		}
 		if len(colNames) == 0 {
-			// The object has no fields to store, but it's still a row. An INSERT
-			// needs a column, so explicitly set one to null.
-			colNames = append(colNames, tblDef.Cols[0].Name)
+			insertions = append(insertions, newEmptyInsertion(tblDef))
+			continue
 		}
 		sort.Strings(colNames)
 		vals := make([]any, len(colNames))
@@ -716,6 +726,13 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 	p.unwrittenObjVals = p.unwrittenObjVals[:0]
 
 	return insertions, nil
+}
+
+// newEmptyInsertion returns an insertion for an object that has no fields to
+// store, but is still a row. An INSERT needs a column, so it explicitly sets
+// the first one to null.
+func newEmptyInsertion(tblDef *schema.Table) *insertion {
+	return newInsertion(tblDef.Name, []string{tblDef.Cols[0].Name}, []any{nil})
 }
 
 // flushSchemaFlat builds the schema from the objects proc has processed,
@@ -756,6 +773,15 @@ func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver,
 func (jb *ingestJob) insertPendingFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	proc *processor,
 ) error {
+	if proc.leadingEmpties > 0 {
+		empty := []*insertion{newEmptyInsertion(proc.curSchema.tblDefs[0])}
+		for ; proc.leadingEmpties > 0; proc.leadingEmpties-- {
+			if err := jb.execInsertions(ctx, drvr, db, empty); err != nil {
+				return err
+			}
+		}
+	}
+
 	insertions, err := proc.buildInsertionsFlat(proc.curSchema)
 	if err != nil {
 		return err

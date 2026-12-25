@@ -255,6 +255,10 @@ func (s *objectsInArrayScanner) next() (obj map[string]any, chunk []byte, err er
 	if err != nil {
 		return nil, nil, errz.Err(err)
 	}
+	if obj == nil {
+		// Decode accepts a null, but a nil obj means end of input to the caller.
+		return nil, nil, errz.New("invalid JSON: expected object in array but got: null")
+	}
 	if err = normalizeObject(obj); err != nil {
 		return nil, nil, err
 	}
