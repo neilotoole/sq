@@ -1211,31 +1211,45 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 		return nil, errz.Err(err)
 	}
 	if stat.Mode()&os.ModeCharDevice == 0 {
-		b, err := io.ReadAll(stdin)
+		b, err := awaitInput(ctx, func() ([]byte, error) { return io.ReadAll(stdin) })
 		if err != nil {
-			return nil, errz.Err(err)
+			return nil, err
 		}
 		return bytes.TrimSuffix(b, []byte("\n")), nil
 	}
 
 	fmt.Fprintf(ru.ErrOut, "Password: %s ", ru.Writers.PrErr.Hint.Sprint("[ENTER]"))
 	defer fmt.Fprintln(ru.ErrOut)
+	return awaitInput(ctx, func() ([]byte, error) { return term.ReadPassword(int(stdin.Fd())) })
+}
 
-	// Allow cancellation while waiting for terminal input. The buffered
-	// channel lets the reader exit even if the caller has already returned.
+// awaitInput returns the result of read, which reads user input from stdin.
+// If ctx is canceled, it returns the cancellation error at once, even if read
+// is still waiting for input. In that case read is left running, so use
+// awaitInput only where cancellation ends the command.
+func awaitInput[T any](ctx context.Context, read func() (T, error)) (T, error) {
 	type result struct {
-		err      error
-		password []byte
+		val T
+		err error
 	}
+	// The channel is buffered so that the goroutine can exit even if
+	// awaitInput has already returned.
 	done := make(chan result, 1)
 	go func() {
-		b, readErr := term.ReadPassword(int(stdin.Fd()))
-		done <- result{err: readErr, password: b}
+		val, err := read()
+		done <- result{val: val, err: err}
 	}()
+
+	var zero T
 	select {
 	case <-ctx.Done():
-		return nil, errz.Err(ctx.Err())
+		return zero, errz.Err(context.Cause(ctx))
 	case r := <-done:
-		return r.password, errz.Err(r.err)
+		// If both are ready, select picks one at random. Don't act on
+		// input after a cancellation.
+		if ctx.Err() != nil {
+			return zero, errz.Err(context.Cause(ctx))
+		}
+		return r.val, errz.Err(r.err)
 	}
 }

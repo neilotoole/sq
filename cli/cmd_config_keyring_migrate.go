@@ -126,7 +126,7 @@ func execConfigKeyringMigrate(cmd *cobra.Command, args []string) error {
 	}
 
 	if !cmdFlagIsSetTrue(cmd, flagMigrateYes) {
-		ok, err := promptYesNo(ru.Stdin, ru.Out, "Proceed with migration?")
+		ok, err := promptYesNo(ctx, ru.Stdin, ru.Out, "Proceed with migration?")
 		if err != nil {
 			return err
 		}
@@ -346,10 +346,10 @@ func migrateSkipReason(loc string) string {
 // default, returns false. Matching is case-insensitive and trims surrounding
 // whitespace. Any other input is an error (it does not retry), as is EOF with
 // no answer given, so the caller exits non-zero rather than treating it as a
-// silent "no".
-func promptYesNo(in io.Reader, out io.Writer, prompt string) (bool, error) {
+// silent "no". If ctx is canceled, it returns the cancellation error.
+func promptYesNo(ctx context.Context, in io.Reader, out io.Writer, prompt string) (bool, error) {
 	fmt.Fprintf(out, "%s [y/N] ", prompt)
-	line, err := bufio.NewReader(in).ReadString('\n')
+	line, err := awaitInput(ctx, func() (string, error) { return bufio.NewReader(in).ReadString('\n') })
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, errz.Err(err)
 	}

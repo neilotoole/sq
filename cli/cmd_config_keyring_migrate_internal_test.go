@@ -2,8 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -43,7 +46,7 @@ func TestPromptYesNo(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
-			got, err := promptYesNo(strings.NewReader(tc.input), &out, "Proceed?")
+			got, err := promptYesNo(t.Context(), strings.NewReader(tc.input), &out, "Proceed?")
 			if tc.wantErr {
 				require.Error(t, err)
 				return
@@ -59,7 +62,31 @@ func TestPromptYesNo(t *testing.T) {
 func TestPromptYesNo_DoesNotRetry(t *testing.T) {
 	var out bytes.Buffer
 	// A valid "y" follows the garbage, but it must never be read.
-	_, err := promptYesNo(strings.NewReader("maybe\ny\n"), &out, "Proceed?")
+	_, err := promptYesNo(t.Context(), strings.NewReader("maybe\ny\n"), &out, "Proceed?")
 	require.Error(t, err)
 	require.Equal(t, 1, strings.Count(out.String(), "Proceed?"), "prompt must be issued once")
+}
+
+// TestPromptYesNo_Canceled verifies that a cancellation ends the prompt while
+// it waits for an answer, and that an answer isn't acted on afterwards.
+func TestPromptYesNo_Canceled(t *testing.T) {
+	t.Run("waiting", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		in, w := io.Pipe() // Never written to.
+		timer := time.AfterFunc(5*time.Second, func() { _ = w.Close() })
+		time.AfterFunc(20*time.Millisecond, cancel)
+		ok, err := promptYesNo(ctx, in, io.Discard, "Proceed?")
+		require.True(t, timer.Stop(), "prompt waited for EOF")
+		require.NoError(t, w.Close())
+		require.ErrorIs(t, err, context.Canceled)
+		require.False(t, ok)
+	})
+
+	t.Run("answered", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		ok, err := promptYesNo(ctx, strings.NewReader("y\n"), io.Discard, "Proceed?")
+		require.ErrorIs(t, err, context.Canceled)
+		require.False(t, ok)
+	})
 }
