@@ -10,6 +10,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/testh"
@@ -126,6 +127,58 @@ func TestExecuteCopyTasksFanIn_sameSourceNoDeadlock(t *testing.T) {
 		require.Greater(t, destN, int64(1024),
 			"table %s must exceed the record buffer to exercise backpressure", tbl)
 	}
+}
+
+// TestWriteCopyTable_preservesKindsAtOpen verifies that the join destination
+// table is created from the source column kinds as they were when the reader
+// opened the writer, before row conversion sets unknown kinds. Otherwise an
+// untyped column holding '001' after a first row holding 1 is created as an
+// integer column and the text is stored as 1 (sq#1629).
+func TestWriteCopyTable_preservesKindsAtOpen(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
+	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	require.NoError(t, err)
+
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "id", Kind: kind.Int}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "x", Kind: kind.Unknown}, ""),
+	}
+	buf := libsq.NewCopyBuffer(8)
+	recCh, _, err := buf.Open(ctx, func() {}, recMeta)
+	require.NoError(t, err)
+
+	// QuerySQL converts the first row after Open, setting the unknown kind to
+	// the kind of that row's value.
+	record.SetKindIfUnknown(recMeta, 1, kind.Int)
+
+	recCh <- record.Record{int64(1), int64(1)}
+	recCh <- record.Record{int64(2), "001"}
+	close(recCh)
+	buf.FinishRead(nil)
+
+	task := libsq.NewJoinCopyTask(srcGrip, tablefq.New("lhs"), destGrip, tablefq.New("copy_target"))
+	require.NoError(t, libsq.WriteCopyTable(ctx, task, buf))
+
+	db, err := destGrip.DB(ctx)
+	require.NoError(t, err)
+	rows, err := db.QueryContext(ctx, `SELECT id, x FROM copy_target ORDER BY id`)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rows.Close() })
+	var gotIDs []int64
+	var gotVals []string
+	for rows.Next() {
+		var id int64
+		var x string
+		require.NoError(t, rows.Scan(&id, &x))
+		gotIDs = append(gotIDs, id)
+		gotVals = append(gotVals, x)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []int64{1, 2}, gotIDs)
+	require.Equal(t, []string{"1", "001"}, gotVals)
 }
 
 // TestWriteCopyTable_writerErrorReported verifies that when the DBWriter fails
