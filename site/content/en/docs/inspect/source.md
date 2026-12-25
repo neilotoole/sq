@@ -57,7 +57,7 @@ db_semver: v18.7.0
 # The database user sq connects as.
 user: sakila
 # Size on disk, in bytes.
-size: 17127103
+size: 16897727
 # Number of tables, not counting views.
 table_count: 16
 # Number of views.
@@ -225,7 +225,8 @@ The database's product string, as the database reports it, such as
 jq: `.db_version` · string
 {.field-meta}
 
-The database's version, as the database reports it, such as `18.7`. Always present.
+The database's version, as the database reports it, such as `18.7`. Always present, but empty on
+[BigQuery](/docs/drivers/bigquery#inspect), which has no version.
 
 ### `db_semver` {#source-db_semver}
 
@@ -290,7 +291,7 @@ $ sq inspect @sakila_pg --yaml --overview --verbose
 <!-- dprint-ignore -->
 ```yaml
 # ...
-size: 17127103
+size: 16897727
 db_properties:
   DateStyle: ISO, MDY
   IntervalStyle: postgres
@@ -328,7 +329,7 @@ db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpi
 db_version: "18.7"
 db_semver: v18.7.0
 user: sakila
-size: 17127103
+size: 16897727
 ```
 
 Full output: [`source-sakila_pg-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview.yaml)

@@ -320,7 +320,7 @@ func TestNewBatchInsert_RoundTrip(t *testing.T) {
 	const numRows = 250
 	colNames := []string{"id", "name"}
 
-	bi, err := drvr.NewBatchInsert(ctx, "test batch insert", conn, src, tblName, colNames)
+	bi, err := drvr.NewBatchInsert(ctx, "test batch insert", conn, conn, src, tblName, colNames)
 	require.NoError(t, err)
 
 	for i := range numRows {

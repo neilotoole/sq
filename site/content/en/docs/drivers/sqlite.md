@@ -57,6 +57,11 @@ With `cache=shared`, connections in the same `sq` process share a
 from a source and inserts into the same table, or into a new table in that source, can fail with
 `database table is locked`. A `mode=ro` or `immutable=1` source always uses a private cache.
 
+If another process is writing to the database, an insert waits for it to finish, for up to
+`_busy_timeout` milliseconds (`5000` by default). To do that, `sq` begins the insert's transaction
+with `BEGIN IMMEDIATE`. If you set `_txlock=deferred`, an insert into an existing table fails at once
+with `database is locked` instead.
+
 {{< alert icon="👉" >}}
 SQLite doesn't check an `immutable` file for changes. If another process writes to the file
 while `sq` is reading it, the results can be wrong. Changes that are still in the database's
@@ -71,8 +76,8 @@ $ sq sql --src @sakila --readonly 'DELETE FROM actor'
 sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a readonly database
 ```
 
-`--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode`. It also
-refuses:
+`--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode` and
+`_auto_vacuum`. It also refuses:
 
 - Writes to temporary tables, and to files that the SQL attaches.
 - `VACUUM INTO`, which writes a copy of the database.

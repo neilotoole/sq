@@ -718,7 +718,7 @@ func TestCmdConfigThemeBrowse_create(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(store.Path), "themes", "personal.yml"))
 	require.NoError(t, err)
 	first, _, _ := strings.Cut(string(data), "\n")
-	require.Equal(t, "# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json", first)
+	require.Equal(t, "# $schema: https://sq.io/jsonschema/latest/theme.schema.json", first)
 	require.Contains(t, string(data), "extends: default\n")
 }
 

@@ -139,6 +139,9 @@ func (d *driveri) Dialect() dialect.Dialect {
 		MaxBatchValues: 1000,
 		Ops:            dialect.DefaultOps(),
 		ExecModeFor:    dialect.DefaultExecModeFor,
+		// T-SQL doesn't require a semicolon between statements, so a SELECT or
+		// EXEC can be the start of another statement in the batch.
+		RowKeywords:    []string{"OUTPUT", "SELECT", "EXEC", "EXECUTE"},
 		Joins:          jointype.All(),
 		Catalog:        true,
 		CatalogConnect: true,
@@ -797,7 +800,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 }
 
 // NewBatchInsert implements driver.SQLDriver.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)

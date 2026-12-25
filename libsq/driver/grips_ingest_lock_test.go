@@ -64,7 +64,7 @@ func ingestHelper() int {
 		return fail(err)
 	}
 	src := remoteSource(os.Getenv(envIngestURL))
-	g, err := gs.OpenIngest(ctx, src, true, readingIngestFn(fs, src))
+	g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readingIngestFn(fs, src))
 	if err != nil {
 		return fail(err)
 	}
@@ -181,7 +181,7 @@ func newIngestTester(t *testing.T) *ingestTester {
 
 // open opens an ingest grip on src, counting the ingests.
 func (it *ingestTester) open(src *source.Source, allowCache bool) (driver.Grip, error) {
-	return it.gs.OpenIngest(it.ctx, src, allowCache, func(context.Context, driver.Grip) error {
+	return it.gs.OpenIngest(it.ctx, src, driver.ModeReadOnly, allowCache, func(context.Context, driver.Grip) error {
 		it.ingests++
 		return nil
 	})
@@ -237,7 +237,7 @@ func TestGrips_OpenIngest_exclusiveWhileIngesting(t *testing.T) {
 	lockPath := it.leafLock(t)
 
 	var heldExcl bool
-	g, err := it.gs.OpenIngest(it.ctx, it.src, true, func(context.Context, driver.Grip) error {
+	g, err := it.gs.OpenIngest(it.ctx, it.src, driver.ModeReadOnly, true, func(context.Context, driver.Grip) error {
 		heldExcl = lockfiletest.HeldExclusive(t, lockPath)
 		return nil
 	})
@@ -399,7 +399,7 @@ func TestGrips_OpenIngest_remoteTwoProcesses(t *testing.T) {
 		require.NoError(t, fs.Close())
 	})
 	src := remoteSource(srvr.URL)
-	g, err := gs.OpenIngest(ctx, src, true, readingIngestFn(fs, src))
+	g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readingIngestFn(fs, src))
 	require.NoError(t, err)
 
 	select {
@@ -445,12 +445,12 @@ func TestGrips_OpenIngest_remoteTwiceInProcess(t *testing.T) {
 				return ingest(ctx, dest)
 			}
 
-			g1, err := it.gs.OpenIngest(it.ctx, src, true, countingIngest)
+			g1, err := it.gs.OpenIngest(it.ctx, src, driver.ModeReadOnly, true, countingIngest)
 			require.NoError(t, err)
 			if closeFirst {
 				require.NoError(t, g1.Close())
 			}
-			g2, err := it.gs.OpenIngest(it.ctx, src, true, countingIngest)
+			g2, err := it.gs.OpenIngest(it.ctx, src, driver.ModeReadOnly, true, countingIngest)
 			require.NoError(t, err)
 			require.Equal(t, 1, ingests)
 			require.Equal(t, int32(1), requests.Load(), "the fresh download isn't requested again")
@@ -498,7 +498,7 @@ func TestGrips_OpenIngest_noCacheRemoteHoldsSourceLocks(t *testing.T) {
 
 		var leafHeld, leafHeldExcl bool
 		ingest := readingIngestFn(fs, src)
-		g, err := gs.OpenIngest(ctx, src, false, func(ctx context.Context, dest driver.Grip) error {
+		g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, false, func(ctx context.Context, dest driver.Grip) error {
 			if err := ingest(ctx, dest); err != nil {
 				return err
 			}
@@ -585,9 +585,10 @@ func TestGrips_OpenIngest_failedIngestReleasesLock(t *testing.T) {
 	for _, allowCache := range []bool{true, false} {
 		t.Run("allowCache="+map[bool]string{true: "true", false: "false"}[allowCache], func(t *testing.T) {
 			it := newIngestTester(t)
-			_, err := it.gs.OpenIngest(it.ctx, it.src, allowCache, func(context.Context, driver.Grip) error {
-				return os.ErrInvalid
-			})
+			_, err := it.gs.OpenIngest(it.ctx, it.src, driver.ModeReadOnly, allowCache,
+				func(context.Context, driver.Grip) error {
+					return os.ErrInvalid
+				})
 			require.ErrorIs(t, err, os.ErrInvalid)
 			require.Len(t, it.dbPaths, 1)
 			require.False(t, ioz.FileAccessible(it.dbPaths[0]))
@@ -627,7 +628,7 @@ func TestGrips_OpenIngest_downloadCacheOff(t *testing.T) {
 	ingest := func(dlCache bool) (data, dbPath string) {
 		t.Helper()
 		ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, dlCache, func(name string) { dbPath = name })
-		g, err := gs.OpenIngest(ctx, src, true, func(ctx context.Context, _ driver.Grip) error {
+		g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, func(ctx context.Context, _ driver.Grip) error {
 			r, errReader := fs.NewReader(ctx, src, true)
 			if errReader != nil {
 				return errReader
@@ -752,7 +753,7 @@ func TestGrips_OpenIngest_downloadCacheSourceOption(t *testing.T) {
 			src := remoteSource(srvr.URL)
 			src.Options = options.Options{files.OptDownloadCache.Key(): tc.srcOn}
 
-			g, err := gs.OpenIngest(ctx, src, true, readingIngestFn(fs, src))
+			g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readingIngestFn(fs, src))
 			require.NoError(t, err)
 			require.NoError(t, g.Close())
 

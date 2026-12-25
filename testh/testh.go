@@ -27,6 +27,8 @@ import (
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/bigquery"
+	"github.com/neilotoole/sq/drivers/bigquery/bqfixture"
 	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
@@ -67,6 +69,7 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/diffdb"
@@ -133,6 +136,10 @@ type Helper struct {
 	// dbxCatalog is the catalog that dbxfixture.Ensure returned for
 	// sakila.DBX. loadSource sets it. Guarded by mu.
 	dbxCatalog string
+
+	// bqLocation is the location that bqfixture.Ensure returned for sakila.BQ.
+	// loadSource sets it. Guarded by mu.
+	bqLocation string
 
 	initOnce sync.Once
 
@@ -237,6 +244,7 @@ func (h *Helper) init() {
 		h.registry.AddProvider(drivertype.Oracle, &oracle.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Databricks, &databricks.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: h.Log()})
+		h.registry.AddProvider(drivertype.BigQuery, &bigquery.Provider{Log: h.Log()})
 
 		csvp := &csv.Provider{Log: h.Log(), Ingester: h.grips, Files: h.files}
 		h.registry.AddProvider(drivertype.CSV, csvp)
@@ -436,6 +444,9 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	if handle == sakila.DBX {
 		h.loadDBXFixture(src, collSrc)
 	}
+	if handle == sakila.BQ {
+		h.loadBQFixture(src, collSrc)
+	}
 
 	if src.Type == drivertype.SQLite {
 		// This could be easily generalized for CSV/XLSX etc.
@@ -575,9 +586,88 @@ func dbxNotWritable(src *source.Source, ensured string) string {
 	}
 }
 
+// loadBQFixture points src, the source sakila.BQ, at the Sakila dataset that
+// bqfixture.Ensure returned, which it builds if needed. As for the fixture
+// copies in loadSource, it writes the location back to collSrc, the
+// collection's own entry. The caller holds h.mu.
+func (h *Helper) loadBQFixture(src, collSrc *source.Source) {
+	_, skip, err := bqfixture.LoadConfig()
+	require.NoError(h.T, err)
+	if skip != "" {
+		h.T.Skip(skip)
+	}
+
+	loc, err := bqfixture.Ensure(h.Context)
+	require.NoError(h.T, err)
+
+	src.Location = loc
+	collSrc.Location = src.Location
+	collSrc.SecretsResolved = src.SecretsResolved
+	h.bqLocation = loc
+}
+
+// BQDataset returns the project and dataset that bqfixture.Ensure returned for
+// sakila.BQ. It loads sakila.BQ if needed, so, like Helper.Source, it skips the
+// test if the source isn't available.
+func (h *Helper) BQDataset() (project, dataset string) {
+	h.T.Helper()
+	_ = h.Source(sakila.BQ)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	project, dataset, _, err := location.SplitBigQuery(h.bqLocation)
+	require.NoError(h.T, err)
+	return project, dataset
+}
+
+// BQWritable skips the test unless sakila.BQ connects to a dataset that this
+// test run owns: the run dataset that bqfixture.Ensure returned (see
+// bqfixture.IsRunDataset), and not a pinned one. A test that writes to sakila.BQ
+// calls it first. The harness's write helpers, and ExecSQL, call it themselves.
+func (h *Helper) BQWritable() {
+	h.T.Helper()
+	src := h.Source(sakila.BQ)
+	h.mu.Lock()
+	ensured := h.bqLocation
+	h.mu.Unlock()
+	if reason := bqNotWritable(src, ensured); reason != "" {
+		h.T.Skipf("%s", reason)
+	}
+}
+
+// bqNotWritable returns why a test mustn't write to src, the loaded sakila.BQ
+// source, or empty if it may. The dataset that src connects to must be a run
+// dataset, and the one at ensured, the location that bqfixture.Ensure returned.
+func bqNotWritable(src *source.Source, ensured string) string {
+	project, dataset, _, err := location.SplitBigQuery(src.Location)
+	ensuredProject, ensuredDataset, _, ensuredErr := location.SplitBigQuery(ensured)
+	if err != nil || ensuredErr != nil {
+		return fmt.Sprintf("source %s: invalid location", sakila.BQ)
+	}
+	// As at connect, src's own catalog and schema override the location's. A
+	// catalog alone leaves no default dataset.
+	if src.Catalog != "" {
+		project, dataset = src.Catalog, ""
+	}
+	if src.Schema != "" {
+		dataset = src.Schema
+	}
+
+	switch {
+	case !bqfixture.IsRunDataset(dataset):
+		return fmt.Sprintf("source %s connects to dataset {%s.%s}, which isn't a run dataset",
+			sakila.BQ, project, dataset)
+	case project != ensuredProject || dataset != ensuredDataset:
+		return fmt.Sprintf("source %s connects to dataset {%s.%s}, not the run dataset {%s.%s}",
+			sakila.BQ, project, dataset, ensuredProject, ensuredDataset)
+	default:
+		return ""
+	}
+}
+
 // externalHandles returns the handles of the external test sources: the
 // sakila SQL sources plus ClickHouse. All are container-backed except
-// sakila.DBX, whose catalog dbxfixture builds in a Databricks workspace.
+// sakila.DBX, whose catalog dbxfixture builds in a Databricks workspace, and
+// sakila.BQ, whose dataset bqfixture builds in a Google Cloud project.
 func externalHandles() []string {
 	return append(sakila.SQLAllExternal(), "@clickhouse_test")
 }
@@ -833,6 +923,7 @@ func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records .
 		h.Context,
 		libsq.MsgIngestRecords,
 		conn,
+		conn,
 		src,
 		tbl,
 		cols,
@@ -1049,11 +1140,15 @@ func (h *Helper) QuerySLQWithContext(query string, qc *libsq.QueryContext) (*Rec
 
 // ExecSQL is a convenience wrapper for sql.DB.Exec that returns the
 // rows affected, failing on any error. Note that ExecSQL uses the
-// same Grip instance as returned by h.Open. For sakila.DBX, it first calls
-// h.DBXWritable, so the statement never runs on a pinned catalog.
+// same Grip instance as returned by h.Open. For sakila.DBX and sakila.BQ, it
+// first calls h.DBXWritable or h.BQWritable, so the statement never runs on a
+// pinned catalog or dataset.
 func (h *Helper) ExecSQL(src *source.Source, query string, args ...any) (affected int64) {
-	if src.Handle == sakila.DBX {
+	switch src.Handle {
+	case sakila.DBX:
 		h.DBXWritable()
+	case sakila.BQ:
+		h.BQWritable()
 	}
 	db := h.OpenDB(src)
 
@@ -1115,18 +1210,20 @@ func (h *Helper) SkipNoTableDDL(src *source.Source) {
 }
 
 // skipUnlessWritable skips the test unless the harness may write to src. A
-// write helper calls it before it writes. For sakila.DBX, it calls
-// h.DBXWritable, so that no helper writes to a pinned catalog. For any
-// source, it calls skipIfReadOnly.
+// write helper calls it before it writes. For sakila.DBX and sakila.BQ, it
+// calls h.DBXWritable or h.BQWritable, so that no helper writes to a pinned
+// catalog or dataset. For any source, it calls skipIfReadOnly.
 //
-// The Databricks gate keys on the handle, sakila.DBX, not on the driver
-// type: a source under another handle that points at a pinned catalog
-// isn't gated.
+// Those gates key on the handle, not on the driver type: a source under
+// another handle that points at a pinned catalog or dataset isn't gated.
 func (h *Helper) skipUnlessWritable(src *source.Source) {
 	h.T.Helper()
 	h.SkipNoTableDDL(src)
-	if src.Handle == sakila.DBX {
+	switch src.Handle {
+	case sakila.DBX:
 		h.DBXWritable()
+	case sakila.BQ:
+		h.BQWritable()
 	}
 	h.skipIfReadOnly(src)
 }
@@ -1469,6 +1566,7 @@ type sweepState struct {
 //     schema), so making the selected table provably the dropped one takes
 //     several session-dependent safeguards. Leftover Oracle scratch tables
 //     on a long-lived container aren't reaped.
+//   - BigQuery. Tests write only to a run dataset, whose tables expire.
 func staleScratchTableQuery(typ drivertype.Type) string {
 	switch typ { //nolint:exhaustive
 	case drivertype.MySQL:

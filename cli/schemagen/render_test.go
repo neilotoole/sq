@@ -152,3 +152,44 @@ func TestGeneratedContract(t *testing.T) {
 	_, err = c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, "reflected root")
 }
+
+func TestGeneratedContractPreservesSchema(t *testing.T) {
+	original := jsonschema.Schema{
+		Version:     "https://json-schema.org/draft-07/schema#",
+		ID:          "https://example.org/original.schema.json",
+		Title:       "Original",
+		Description: "The generator's description.",
+		Type:        "string",
+	}
+	shared := original
+	c := Contract{
+		Global: "custom", Title: "Custom", Description: "The contract's description.",
+		Generate: func() (*jsonschema.Schema, error) { return &shared, nil },
+	}
+	for _, revision := range []string{"dev", "rev1"} {
+		data, err := c.Schema(revision, io.Discard)
+		require.NoError(t, err)
+		var got jsonschema.Schema
+		require.NoError(t, json.Unmarshal(data, &got))
+		require.Equal(t, jsonschema.Version, got.Version)
+		require.Equal(t, jsonschema.ID(c.URL(revision)), got.ID)
+		require.Equal(t, c.Title, got.Title)
+		require.Equal(t, c.Description, got.Description)
+		require.Equal(t, original, shared)
+	}
+}
+
+func TestGeneratedContractErrors(t *testing.T) {
+	c := Contract{
+		Global:   "custom",
+		Generate: func() (*jsonschema.Schema, error) { return nil, io.ErrUnexpectedEOF },
+	}
+	_, err := c.Schema("dev", io.Discard)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+
+	c.Generate = func() (*jsonschema.Schema, error) {
+		return nil, nil //nolint:nilnil // Simulate a generator that forgot to return a schema.
+	}
+	_, err = c.Schema("dev", io.Discard)
+	require.ErrorContains(t, err, "missing generated schema for custom.schema.json")
+}

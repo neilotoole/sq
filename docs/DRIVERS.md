@@ -28,8 +28,8 @@ The SQL drivers divide again, by how the engine is reached:
 - **Client/server**: the engine is a separate process reached over the network,
   with a docker image for tests. `sq` has seven: `postgres`, `mysql`, `sqlserver`,
   `clickhouse`, `oracle`, `rqlite` and `cassandra`.
-- **Hosted**: the engine is a cloud service with no docker image. `sq` has one,
-  [`databricks`](../drivers/databricks).
+- **Hosted**: the engine is a cloud service with no docker image. `sq` has two,
+  [`databricks`](../drivers/databricks) and [`bigquery`](../drivers/bigquery).
 
 > [!NOTE]
 > [`rqlite`](../drivers/rqlite) sits on the line but lands on the server side.
@@ -49,10 +49,8 @@ engines, versions and DSNs are declared in
 [SAKILA.md](./SAKILA.md) and [CI.md](./CI.md).
 
 A hosted engine, which has no docker image, gets a fixture that builds Sakila in the hosted
-service instead. Databricks is the first: see
-[`drivers/databricks/dbxfixture`](../drivers/databricks/dbxfixture),
-[SAKILA.md](./SAKILA.md#databricks), [CI.md](./CI.md#databricks) and
-[Hosted engines](#hosted-engines) below.
+service instead: see [`dbxfixture`](../drivers/databricks/dbxfixture),
+[`bqfixture`](../drivers/bigquery/bqfixture) and [Hosted engines](#hosted-engines) below.
 
 **Getting started:** Examine an existing driver implementation as a reference.
 
@@ -60,7 +58,8 @@ For a client/server SQL driver, [`postgres`](../drivers/postgres) is the most co
 and [`oracle`](../drivers/oracle) is the best place to see how a driver works around engine
 quirks. For an embedded SQL driver, see
 [`duckdb`](../drivers/duckdb), which also shows how `driver.AccessMode` is used to open a file
-read-only versus read-write. For a hosted engine, see [`databricks`](../drivers/databricks).
+read-only versus read-write. For a hosted engine, see [`databricks`](../drivers/databricks),
+or [`bigquery`](../drivers/bigquery) if its Go client has no `database/sql` driver.
 
 If the new engine runs another engine's SQL, share code with that engine's driver rather than
 copying it. `rqlite` runs SQLite SQL, and reuses the SQLite grammar in
@@ -107,14 +106,20 @@ past drivers shipped without some of them. Work through the list.
    - For a scheme that dburl doesn't know (as with `rqlite` and `databricks`), dburl can't parse
      or format the location, so add a bypass in each place it's used: in `Parse`, in `short`
      (which `Short` calls), and in `parseSourceLoc` in
-     [`cli/complete_location_suggestions.go`](../cli/complete_location_suggestions.go).
+     [`cli/complete_location_suggestions.go`](../cli/complete_location_suggestions.go). `bigquery`
+     has them too: dburl knows the scheme, but can't parse a project such as `example.com:my-proj`.
    - `redactRaw` handles file DB paths separately and uses `net/url` for network URLs,
      including SQL schemes in `dbSchemes` and registered dburl aliases. Check that
      `Redact` and `RedactLiteral` handle the new driver's location syntax.
    - Add any new secret-bearing query parameter to `IsSecretQueryParam`, which drives masking,
      redaction and completion's secret stripping.
-   - Every path that returns a parse error must redact credentials from the location it reports
-     ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's paths leaking them).
+   - A parse error must not show any part of the location that could hold a password, and neither
+     must the error it wraps ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's
+     paths leaking them). `net/url` errors quote the whole URL, and their cause can quote part of a
+     password as a port. Wrap `httpz.URLErrorReason(err)` instead of the `net/url` or dburl error.
+     If the driver's library parses the location itself, call `url.Parse` first, and if the driver
+     changes the location before passing it on, such as its scheme, mask the library's parse error
+     too.
 5. **Shell completion**: implement `ConnParams` and `LocationShape`, which `driver.SQLDriver`
    declares; add a `TestDriverShape_{Driver}` to
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
@@ -146,6 +151,10 @@ past drivers shipped without some of them. Work through the list.
    - A hosted engine gets its own fixture and workflow instead. See
      [Hosted engines](#hosted-engines).
 8. **Call sites outside the driver** that switch on the driver type and fall through silently:
+   - If the driver supports `driver.*` source options, add it to the matching group in
+     [`configSourceSchema`](../cli/cmd_jsonschema_config.go) or create a group for its options.
+     Run `make jsonschema` and `make jsonschema-test` to regenerate the schema and check it
+     against the registered options.
    - `foldsTableNameCase` in [`cli/diff/exec_table.go`](../cli/diff/exec_table.go): include the
      engine if it resolves a table name ignoring case, even a quoted one, as SQLite, rqlite,
      DuckDB and Databricks do. The switch is marked `//nolint:exhaustive`, so nothing flags a
@@ -232,8 +241,9 @@ Every SQL driver package has these files:
 - **`coltype_test.go`** and **`testdata/coltypes.ddl`**: the
   [column-type tests](#column-type-tests) and their generated DDL.
 
-Cassandra is the exception: it has no `render.go`, `internal_test.go` or `coltypes.ddl`, and its
-type mapping is in `decode.go`.
+There are two exceptions. Cassandra has no `render.go`, `internal_test.go` or `coltypes.ddl`, and
+its type mapping is in `decode.go`. BigQuery has `export_test.go` in place of `internal_test.go`,
+and its type mapping is in `values.go` and `ddl.go`.
 
 Most also have:
 
@@ -242,10 +252,12 @@ Most also have:
 - **`{driver}_test.go`**: Integration tests using the external test package.
 
 Other files appear where a driver needs them: the write path (`write.go`, `ddl.go`, `insert.go`),
-its own batch inserter (`batch.go`, ClickHouse), statement classification for `sq sql` (`exec.go`,
-Databricks and Cassandra), and table layout metadata (`layout.go`, ClickHouse). A driver can also
-wrap its Go client's `database/sql` driver to fix what the client reports: rqlite's `sqldriver.go`
-supplies column type names the client doesn't, and converts its date and boolean values.
+its own batch inserter (`batch.go`, ClickHouse and DuckDB; `load.go`, BigQuery), statement
+classification for `sq sql` (`exec.go`, Databricks, Cassandra and BigQuery), and table layout
+metadata (`layout.go`, ClickHouse). A driver can also wrap its Go client's `database/sql` driver to
+fix what the client reports: rqlite's `sqldriver.go` supplies column type names the client doesn't,
+and converts its date and boolean values. Google's BigQuery client has no `database/sql` driver, so
+`connector.go`, `conn.go` and `rows.go` implement one.
 
 #### Test file organization
 
@@ -290,8 +302,8 @@ func TestTableTypeFromEngine(t *testing.T) {
 }
 ```
 
-Oracle and SQL Server put these exports in `export_test.go` instead. A test that doesn't need
-`testh`, only [`testh/tu`](../testh/tu) or nothing, can live in the driver's own package, in a
+Oracle, SQL Server and BigQuery put these exports in `export_test.go` instead. A test that doesn't
+need `testh`, only [`testh/tu`](../testh/tu) or nothing, can live in the driver's own package, in a
 `*_internal_test.go` file.
 
 #### Test handles
@@ -388,7 +400,7 @@ type system. Key considerations:
   `VARCHAR(100)` must be matched by their base name. ClickHouse parses its native
   type expression to find that name and report any supported parameters.
 - **Unrecognized types**: return `kind.Unknown` and log a warning naming the
-  type and column. Eight of the ten SQL drivers return `kind.Unknown` (DuckDB
+  type and column. Nine of the eleven SQL drivers return `kind.Unknown` (DuckDB
   without the warning). ClickHouse falls back to `kind.Text`, because its
   unrecognized types are usually composites it serializes as text anyway.
   Cassandra does so for a user-defined type, which it serializes as JSON.
@@ -422,9 +434,11 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   backtick-quotes, but reads backslash escapes inside a quoted identifier, so
   its `enquoteClickHouse` doubles backslashes as well as backticks. Oracle
   double-quotes and uppercases, because it folds unquoted identifiers to
-  uppercase but stores quoted ones as written.
-- **Placeholders**: `?` positional (SQLite, rqlite, MySQL, ClickHouse, Databricks, Cassandra),
-  `$1` numbered (DuckDB, Postgres), `@p1` (SQL Server), or `:1` (Oracle).
+  uppercase but stores quoted ones as written. BigQuery has no escape for a character that it
+  doesn't allow in a name, so its `enquote` encodes such a character, and the driver decodes the
+  names of the result columns.
+- **Placeholders**: `?` positional (SQLite, rqlite, MySQL, ClickHouse, Databricks, Cassandra,
+  BigQuery), `$1` numbered (DuckDB, Postgres), `@p1` (SQL Server), or `:1` (Oracle).
 - **ExecModeFor**: Decides whether `sq sql` runs a statement as a query or as an exec. It must be
   set: `sq sql` calls it with no nil check. Most drivers use `dialect.DefaultExecModeFor`.
   Databricks has its own (`execModeFor` in `drivers/databricks/exec.go`), which sends statements
@@ -432,6 +446,11 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   mode, classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE`
   by its literal statement. Cassandra's sends a conditional write, such as
   `INSERT ... IF NOT EXISTS`, to query mode, because it returns a row.
+  BigQuery's sends several statements to query mode, because the last one may return rows.
+- **RowKeywords**: `sq sql --insert` refuses input before running it if every statement is one such
+  as `DELETE` or `CREATE`, and none has one of these keywords outside parentheses. Leave it empty
+  for the default, `RETURNING`. SQL Server uses `OUTPUT`, and also `SELECT`, `EXEC` and
+  `EXECUTE`, because T-SQL doesn't require a semicolon before the next statement.
 - **ClassifyFunc** tells the planner which proprietary functions aggregate rows or read a window.
   The driver gets the lower-case name without the leading underscore and the argument count.
   For example, SQLite's `_max(x)` aggregates rows and `_max(x, y)` compares values in one row.
@@ -441,19 +460,21 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
 - **Ops**: The rendering of SLQ operators. Every driver uses `dialect.DefaultOps()`.
 - **Joins**: The join types the engine supports. Every driver uses `jointype.All()` except MySQL,
   which has no full outer join.
-- **Catalog**: Whether the database has catalogs as well as schemas. Postgres, SQL Server, DuckDB
-  and Databricks set it.
-- **CatalogConnect**: Postgres, SQL Server and Databricks connect to the catalog selected in
-  the source configuration or by `--src.schema`. Without a schema override, the table stays
+- **Catalog**: Whether the database has catalogs as well as schemas. Postgres, SQL Server, DuckDB,
+  Databricks and BigQuery (whose catalogs are projects) set it.
+- **CatalogConnect**: Postgres, SQL Server, Databricks and BigQuery connect to the catalog selected
+  in the source configuration or by `--src.schema`. Without a schema override, the table stays
   unqualified so the connection uses the target catalog's default schema lookup. For a catalog-only
-  override, Postgres ignores `search_path` in the location, including assignments in `options`,
-  even when the catalog is unchanged. An explicit schema comes first in the existing search path.
-  These drivers interpret `catalog.table` as `schema.table`. DuckDB stays connected to the
-  source database, so it still needs the catalog in the table name.
-  See [#1840](https://github.com/neilotoole/sq/issues/1840).
+  override, Postgres ignores `search_path` in the location, including assignments in `options`, even
+  when the catalog is unchanged. An explicit schema comes first in the existing search path. These
+  drivers interpret `catalog.table` as `schema.table`. DuckDB stays connected to the source
+  database, so it still needs the catalog in the table name. See
+  [#1840](https://github.com/neilotoole/sq/issues/1840).
 - **MaxBatchValues**: The most placeholders in one batch insert statement, counted as rows ×
   columns: `DefaultNewBatchInsert` divides it by the column count to get the rows per batch.
-  ClickHouse's own batch inserter reads it as rows per batch instead.
+  ClickHouse's own batch inserter reads it as rows per batch instead. DuckDB's uses the Appender
+  API, and `MaxBatchValues` applies only when it falls back to `INSERT`. BigQuery's ignores it, and
+  writes all the rows in one load job.
 - **IntBool**: Whether the database uses integers (0/1) for boolean values.
   Set by MySQL (`TINYINT(1)`) and Oracle (`NUMBER(1,0)`).
 - **SingleWriter**: Set when the engine permits only one write transaction at a
@@ -468,13 +489,13 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   PostgreSQL sets `TxStmts`, which turn off `synchronize_seqscans` and parallel
   scans for the read's transaction (this covers a sequential scan of a table, but not every
   view), and ClickHouse, which reads a table's parts in parallel, sets `OrderByColumns`,
-  `Unsortable`, `SortType` and `StoredOrder`. See
+  `Unsortable`, `SortType` and `StoredOrder`. BigQuery sets the first three. See
   [#1598](https://github.com/neilotoole/sq/issues/1598) and the
   [`sq diff` internals](../cli/diff/README.md#stable-reads).
 
 See the
 [dialect comparison table](./ARCHITECTURE.md#dialect-comparison-table) in
-ARCHITECTURE.md for all ten drivers side by side.
+ARCHITECTURE.md for all eleven drivers side by side.
 
 #### Transactions and writes
 
@@ -485,7 +506,7 @@ cross-source copies. How it writes depends on `Dialect.TxSupport`:
 | --------------- | ------------------------------------------- | --------------------------------------------------- |
 | `TxFull` (zero) | Real `database/sql` transactions            | Postgres, MySQL, SQL Server, Oracle, SQLite, DuckDB |
 | `TxNoOp`        | The client fakes them: writes aren't atomic | ClickHouse, rqlite                                  |
-| `TxNone`        | `BeginTx` fails                             | Databricks, Cassandra                               |
+| `TxNone`        | `BeginTx` fails                             | Databricks, Cassandra, BigQuery                     |
 
 With `TxFull`, `DBWriter` writes in a transaction, and rolls it back on failure. Otherwise it
 writes through one pinned connection, never claims a rollback, and a failure returns a
@@ -508,7 +529,7 @@ rejected only for a Delta table. Without a classifier, `DefaultExecErrClassifier
 failure after submission as unconfirmed. The create-table hook also uses the classifier, to say
 whether a failed `CREATE TABLE` may still have created the table (`driver.ExecErrClassifierFor`).
 A driver with its own batch inserter reports an unconfirmed batch through
-`BatchInsert.WithUnconfirmed`, as ClickHouse does.
+`BatchInsert.WithUnconfirmed`, as ClickHouse and BigQuery do.
 
 A server that caps the combined size of a statement's parameters, whatever their count, needs
 `driver.BatchByteLimiter`: `MaxBatchParamBytes` gives the budget and `ParamSize` each value's
@@ -536,7 +557,7 @@ fails before it's sent. `MaxBatchValues` alone counts values, not bytes.
 - **NULLs**: `driver.DefaultInsertMungeFunc` replaces a nil value with the column type's zero
   value when the column is NOT NULL, and also when its nullability is unknown, since it reads
   only the nullable flag. A driver whose client never reports nullability needs its own munge
-  func, as Databricks has, or NULLs become zeros.
+  func, as Databricks and BigQuery have, or NULLs become zeros.
 - **Scan types**: `sq` allocates each scan destination from the column's `ScanType`
   (`record.Meta.NewScanRow`). If the client reports a non-null type, such as `string`, for a
   nullable column, scanning a NULL fails, so report nullable scan types where nullability is
@@ -574,7 +595,7 @@ references, such as `${env:PGPASS}`, or that is one whole reference, such as `${
 from `sq add --store keyring`. Find references with `secret.ExtractRefs` rather than looking for
 `${`, since `$${` is an escape. Then either skip the checks that need the resolved text, as
 ClickHouse and rqlite do, or validate the template with each reference replaced by a stand-in, as
-Databricks does, deferring a whole-location reference to connect time. Otherwise
+Databricks and BigQuery do, deferring a whole-location reference to connect time. Otherwise
 `sq add --store keyring` breaks ([#766](https://github.com/neilotoole/sq/issues/766)). `sq`
 resolves references when it opens the source (`driver.ResolveSourceSecrets`), so a driver
 needn't.
@@ -605,11 +626,18 @@ These are optional, and only some drivers need them:
   ([#844](https://github.com/neilotoole/sq/issues/844),
   [#848](https://github.com/neilotoole/sq/issues/848)). SQLite, rqlite, DuckDB and Oracle use
   them.
-- **`Renderer.QuoteString`**: renders an SLQ string literal, an `--arg` value or a LIKE pattern.
-  The default doubles single quotes. ClickHouse and Databricks escape backslashes. MySQL and
+- **`Renderer.QuoteString`**: renders an SLQ string literal, an `--arg` value or a LIKE pattern. The
+  default doubles single quotes. ClickHouse, Databricks and BigQuery escape backslashes. MySQL and
   MariaDB join quoted pieces with a backslash supplied by `QUOTE()` to preserve the connection
-  collation in both backslash modes. MySQL native functions with literal-only arguments, such as
-  the path in `JSON_VALUE()`, reject the resulting expression when the value contains a backslash.
+  collation in both backslash modes. MySQL native functions with literal-only arguments, such as the
+  path in `JSON_VALUE()`, reject the resulting expression when the value contains a backslash.
+- **Name resolution** in the `Renderer`, for an engine that gives a name another meaning than the
+  default SQL expects. `HavingAlias` (MySQL, MariaDB and BigQuery) names a result column in a
+  `HAVING` by its alias. `ResultColsFirst` (BigQuery) is for an engine where a result column hides a
+  column of the same name in a `GROUP BY` or `HAVING`. `FromAliasPrefix` (BigQuery) gives each table
+  an alias, for an engine where a table's name hides its column of the same name. `InputHasCol`
+  (MySQL, MariaDB and BigQuery) asks the database whether a column exists, when the query doesn't
+  show it.
 
 #### SLQ rendering
 
@@ -681,16 +709,24 @@ database features. For example, ClickHouse's MergeTree engine doesn't allow a nu
 
 #### Hosted engines
 
-A hosted engine, such as Databricks, has no docker image, so its tests need a different setup:
+A hosted engine, such as Databricks or BigQuery, has no docker image, so its tests need a different
+setup:
 
-- **A fixture**: [`dbxfixture`](../drivers/databricks/dbxfixture) builds Sakila in the service,
-  in a throwaway catalog for each test run, and the test handle resolves its location at run time.
-  Local runs can pin a catalog instead. See [SAKILA.md](./SAKILA.md#databricks).
-- **Its own workflow**: [`db-databricks.yml`](../.github/workflows/db-databricks.yml) runs the
-  shared suites weekly, as a release gate, and on PRs that change the driver. `db-pr.yml` leaves
-  it out of its matrix selection. A hosted engine costs money to test, so the workflow also has a
-  monthly spending limit. See [CI.md](./CI.md#databricks).
+- **A fixture**: [`dbxfixture`](../drivers/databricks/dbxfixture) and
+  [`bqfixture`](../drivers/bigquery/bqfixture) build Sakila in the service, in a throwaway catalog
+  or dataset for each test run, and the test handle resolves its location at run time. Local runs
+  can pin one instead. See SAKILA.md: [Databricks](./SAKILA.md#databricks),
+  [BigQuery](./SAKILA.md#bigquery).
+- **Its own workflow**: [`db-databricks.yml`](../.github/workflows/db-databricks.yml) and
+  [`db-bigquery.yml`](../.github/workflows/db-bigquery.yml) run the shared suites weekly, as a
+  release gate, and on PRs that change the driver. `db-pr.yml` leaves them out of its matrix
+  selection. A hosted engine costs money to test, so limit the cost: Databricks' workflow has a
+  monthly spending limit, and BigQuery's project has a daily quota. See CI.md:
+  [Databricks](./CI.md#databricks), [BigQuery](./CI.md#bigquery).
 - **Latency**: each statement takes 0.2 to 2 seconds, so test counts and batch sizes matter.
+- **Failures**: test output can hold secrets, so the workflow prints only each failed test's name,
+  time and redacted error text, with the fixture's `failures` command. Both fixtures use
+  [`testh/cilog`](../testh/cilog).
 
 ### Non-SQL drivers
 
@@ -707,7 +743,11 @@ Key considerations:
   table, as CSV does and an XLSX workbook doesn't.
 - **Ingest pattern**: `Open` doesn't connect. It hands an ingest func to `Ingester.OpenIngest`,
   which manages the scratch database (SQLite by default) and the ingest cache, and returns
-  a `Grip` on the scratch database. See `Open` in [`csv.go`](../drivers/csv/csv.go) and
+  a `Grip` on the scratch database. Pass it the access mode that `Open` was given. After the
+  ingest, the scratch database can be closed and reopened read-only, if its driver implements
+  `driver.ReadOnlyReopener`, so that a query can't change the ingested data. An ingest func must
+  not keep using the `Grip` that it's given after it returns.
+  See `Open` in [`csv.go`](../drivers/csv/csv.go) and
   [`csv/ingest.go`](../drivers/csv/ingest.go).
 - **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It
   returns a type plus a confidence score, so that competing detectors can be ranked. A format
@@ -761,9 +801,10 @@ Key considerations:
   `driver.DefaultInsertMungeFunc` for kinds stored as text.
   JSON and JSONL handle schema changes in [`json/ingest.go`](../drivers/json/ingest.go)
   because a row can also add columns. When the full schema is known before insertion
-  and the scratch database lacks real transactions, write a full record per object with
-  `NewIngestWriter`. This lets ClickHouse send the native batch explicitly. Its prepared
-  inserts buffer rows until commit, which a nontransactional writer never calls.
+  (that is, `CanWidenIngest` is false), write a full record per object with
+  `NewIngestWriter`, which uses the driver's batch inserter. DuckDB is slow without it, and
+  ClickHouse's prepared inserts buffer rows until commit, which a nontransactional writer
+  never calls.
   Do not reread the source to convert earlier rows. In an int column that widens to text,
   `"0001"` inserted before the change becomes `"1"`, while `"0002"` inserted after it keeps
   its leading zeros.

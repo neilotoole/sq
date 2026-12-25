@@ -1,0 +1,172 @@
+name: DB integration (BigQuery)
+
+# Runs the BigQuery tests against a live Google Cloud project (gh #85).
+# BigQuery has no Docker image, so this is not part of the sakiladb container
+# matrix (db-integration.yml). Instead, the bqfixture package builds a private
+# Sakila copy per run, in a dataset named sq_test_run_gh<run_id>_<run_attempt>,
+# and the final step drops it. See docs/CI.md, "BigQuery".
+#
+# There is no stored key. Google accepts the ID token that GitHub gives this
+# repo's workflows (workload identity federation), and lets them act as a
+# service account that can run queries and create datasets in project
+# sq-ci-bigquery, and nothing else. Two repository variables, neither of them
+# secret, name the parts:
+#
+#   SQ_BIGQUERY_CI_PROVIDER         The workload identity provider.
+#   SQ_BIGQUERY_CI_SERVICE_ACCOUNT  The service account.
+#
+# Fork PRs and Dependabot PRs can't get such a token, so the job is skipped
+# for them.
+#
+# BigQuery bills for usage, so this runs less often than the other engines'
+# tests: weekly (db-scheduled.yml calls it on Monday), as a release gate
+# (main.yml's db-release-bigquery calls it), and on PRs that change the
+# BigQuery driver or this workflow. A run bills about 8 GiB of queries, and the
+# project has a quota of 1 TiB a day.
+
+on:
+  workflow_dispatch:
+  # The caller's job must grant id-token: write, or GitHub refuses to start.
+  workflow_call:
+  pull_request:
+    paths:
+      - "drivers/bigquery/**"
+      - ".github/workflows/db-bigquery.yml"
+
+permissions:
+  contents: read
+
+# One run per ref at a time. A newer push to a PR cancels the running PR
+# run; its teardown step (if: always()) still runs on cancel, so the run's
+# dataset is dropped. Other events wait their turn instead. The group name
+# differs from every caller's group, so a called run never waits on the
+# group of the run that called it.
+concurrency:
+  group: db-bigquery-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # This run's own dataset, which the tests build and the last step drops.
+  DATASET: sq_test_run_gh${{ github.run_id }}_${{ github.run_attempt }}
+
+jobs:
+  test:
+    name: BigQuery
+    # Skip fork PRs, and Dependabot PRs (keyed on the PR's author, so a
+    # maintainer re-running one still skips). Schedule and dispatch events
+    # have no pull_request, so the event-name test keeps them running.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # For the ID token that Google accepts.
+    # Larger than the sum of the step timeouts, so that a slow step cannot
+    # pre-empt the teardown step.
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 2
+
+      - uses: ./.github/actions/setup-go
+        timeout-minutes: 5
+
+      - name: Build bqfixture
+        timeout-minutes: 5
+        run: go build -o "$RUNNER_TEMP/bqfixture" ./drivers/bigquery/bqfixture/cmd/bqfixture
+
+      - name: Sign in to Google
+        id: auth
+        timeout-minutes: 2
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.SQ_BIGQUERY_CI_PROVIDER }}
+          service_account: ${{ vars.SQ_BIGQUERY_CI_SERVICE_ACCOUNT }}
+          # Only the steps that name the credentials file use the login.
+          export_environment_variables: false
+
+      - name: Move the credentials file out of the checkout
+        timeout-minutes: 1
+        env:
+          CREDENTIALS_FILE: ${{ steps.auth.outputs.credentials_file_path }}
+        run: |
+          # The file lets its holder get this job's ID token. The runner
+          # empties RUNNER_TEMP when the job ends. The action's own cleanup
+          # needs the envars that it was told not to set.
+          mv "$CREDENTIALS_FILE" "$RUNNER_TEMP/google.json"
+
+      - name: Check the setup
+        id: check
+        timeout-minutes: 1
+        env:
+          SQ_TEST_SRC__SAKILA_BQ: bigquery://sq-ci-bigquery/${{ env.DATASET }}
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/google.json
+        run: |
+          "$RUNNER_TEMP/bqfixture" check-env
+
+      - name: Sweep old run datasets
+        timeout-minutes: 3
+        env:
+          SQ_TEST_SRC__SAKILA_BQ: bigquery://sq-ci-bigquery/${{ env.DATASET }}
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/google.json
+        run: |
+          # A failure here does not block the tests. CI's account can delete
+          # only the datasets that it created, so an old one from a
+          # developer's own run fails here until that developer deletes it.
+          if ! "$RUNNER_TEMP/bqfixture" sweep; then
+            echo "::warning::Could not sweep every old run dataset; the next run retries."
+          fi
+
+      - name: Test
+        timeout-minutes: 25
+        env:
+          SQ_TEST_SRC__SAKILA_BQ: bigquery://sq-ci-bigquery/${{ env.DATASET }}
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/google.json
+          BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
+        run: |
+          # The shared suites run against BigQuery too. There is no -run
+          # filter, because some BigQuery cases don't have the handle in their
+          # name. test.json holds test output, so it is never printed or
+          # uploaded as is: bqfixture prints each failed test's name, time and
+          # error text, redacted, and no other output.
+          # The -timeout applies to each package's tests, the slowest of which
+          # take under 3 minutes on a laptop. The step timeout is longer, to
+          # also cover the compile and to leave time to print the failures if a
+          # package times out.
+          set +e
+          go test -json -count=1 -timeout 15m -tags "$BUILD_TAGS" \
+            ./drivers/bigquery/... ./libsq/... ./cli/... > test.json
+          rc=$?
+          set -e
+          "$RUNNER_TEMP/bqfixture" failures test.json || true
+          # A parent passes when all its children skip, so also require
+          # named leaves to have passed.
+          arc=0
+          scripts/assert-go-test-leaves.sh test.json \
+            drivers/bigquery:TestBQSakila \
+            drivers/bigquery:TestRoundTrip_Scalars \
+            'libsq:TestQuerySQL_Count/@sakila_bq' \
+            'libsq/driver:TestGrip_SourceMetadata/@sakila_bq' \
+            'cli:TestCmdSLQ_Join_cross_source/origin_@sakila_bq/dest_@sakila_bq' \
+            'cli:TestCmdTblCopy/@sakila_bq' \
+            'cli:TestCmdSLQ_Insert/origin_@sakila_bq/dest_@sakila_bq' || arc=$?
+          if [ "$rc" -ne 0 ]; then echo "::error::go test exited $rc"; fi
+          if [ "$arc" -ne 0 ]; then echo "::error::a named leaf test did not pass"; fi
+          [ "$rc" -eq 0 ] && [ "$arc" -eq 0 ]
+
+      - name: Drop this run's dataset
+        # Always, once the setup is valid.
+        if: always() && steps.check.outcome == 'success'
+        timeout-minutes: 3
+        env:
+          SQ_TEST_SRC__SAKILA_BQ: bigquery://sq-ci-bigquery/${{ env.DATASET }}
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/google.json
+        run: |
+          # A failure here does not fail the job: the next run's sweep
+          # removes the dataset once it is old enough, and its tables expire
+          # after 24 hours.
+          if ! "$RUNNER_TEMP/bqfixture" drop "$DATASET"; then
+            echo "::warning::Could not drop dataset $DATASET; a later sweep removes it."
+          fi

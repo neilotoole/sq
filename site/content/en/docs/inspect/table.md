@@ -220,9 +220,9 @@ jq: `.row_count` · integer
 
 The number of rows in the table or view. Always present.
 
-A count of `-1` means the number of rows is unknown, as for a
-[view on Databricks](/docs/drivers/databricks#row-counts) or any
-[Cassandra](/docs/drivers/cassandra#inspect) table. Leave those out when you add up counts:
+A count of `-1` means the number of rows is unknown, as for a view on
+[Databricks](/docs/drivers/databricks#row-counts) or [BigQuery](/docs/drivers/bigquery#inspect), or
+any [Cassandra](/docs/drivers/cassandra#inspect) table. Leave those out when you add up counts:
 
 ```shell
 $ sq inspect @sakila_pg --json | jq '[.tables[].row_count | select(. >= 0)] | add'
@@ -631,10 +631,15 @@ The [`fk`](#table-fk) field has two lists:
 - `outgoing`: the foreign keys declared on this table, which reference other tables.
 - `incoming`: the foreign keys declared on other tables, which reference this table.
 
-So each foreign key in a source appears twice: in `outgoing` of the table that declares it, and in
+Each foreign key within a schema appears twice, in `outgoing` of the table that declares it and in
 `incoming` of the table it references. In the [example](#example), `film_actor_film_id_fkey`
 appears in `film`'s `incoming` list, and also in `film_actor`'s `outgoing` list. `fk` is not present
 when the table has no foreign keys in either direction.
+
+On Postgres, different tables can use the same constraint name. Within a schema, use
+the pair `table` and `name` to identify a foreign key. For
+[cross-schema references](/docs/inspect#foreign-key-relationships), inspect the declaring
+table's `outgoing` list.
 
 Each entry has the same fields, whichever list it's in:
 

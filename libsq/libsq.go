@@ -407,17 +407,28 @@ func (q *sqlQuery) checkRecord(recMeta record.Meta, rec record.Record) error {
 	return q.check(recMeta, rec)
 }
 
+// queryDB returns the DB that querySQL runs its query against: db, or grip's DB
+// if db is nil. It returns an error if the query would hold the only connection
+// that recw can use. See checkConnLimit.
+func queryDB(ctx context.Context, grip driver.Grip, db sqlz.DB, recw RecordWriter) (sqlz.DB, error) {
+	if err := checkConnLimit(ctx, grip, recw); err != nil {
+		return nil, err
+	}
+	if db != nil {
+		return db, nil
+	}
+	return grip.DB(ctx)
+}
+
 func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	recw RecordWriter, hints map[int]kind.Kind, query sqlQuery,
 ) error {
 	log := lg.FromContext(ctx)
 	errw := grip.SQLDriver().ErrWrapFunc()
 
-	if db == nil {
-		var err error
-		if db, err = grip.DB(ctx); err != nil {
-			return err
-		}
+	db, err := queryDB(ctx, grip, db, recw)
+	if err != nil {
+		return err
 	}
 
 	// The query runs with ctx, whose cancelFn is passed to recw.Open: if recw
@@ -599,7 +610,9 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	if w, ok := recw.(*DBWriter); ok {
-		w.querySrc = grip.Source()
+		if err = w.setQuery(grip.Source(), recMeta); err != nil {
+			return err
+		}
 	}
 
 	// We use cancelFn to stop recw if a problem happens in this function.

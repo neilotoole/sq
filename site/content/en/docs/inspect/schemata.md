@@ -71,6 +71,7 @@ Databases differ in what they call a catalog and a schema:
 - **MySQL**: a database is a schema, and the catalog is always `def`.
 - **ClickHouse**: each database is both a schema and a catalog, so the two names are the same.
 - **Oracle**: the catalog is the database name, such as `SAKILA`, for every schema.
+- **BigQuery**: a dataset is a schema, and the catalog is the project.
 - **Cassandra**: a keyspace is a schema, and the catalog is the name of the cluster.
 
 ### `owner` {#schema-owner}

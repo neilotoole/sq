@@ -375,24 +375,23 @@ not tables.
 ## Foreign-key relationships
 
 `sq inspect` reports foreign-key constraints for any SQL source that supports them (SQLite,
-Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks). They're in each table's `fk` object. The
-same foreign key appears twice, once from each side:
+rqlite, Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks, BigQuery). They're in each table's
+`fk` object. The same foreign key appears twice, once from each side:
 
 - `tables[].fk.outgoing`: constraints declared on this table. They tell you what its rows depend on.
 - `tables[].fk.incoming`: constraints on other tables that reference this one. They tell you what
   depends on its rows, and so what else would break if you deleted one.
 
-Composite foreign keys are supported by every driver. Cross-schema
-and cross-catalog references are reported by Postgres, MySQL, and
-SQL Server. Oracle reports cross-schema references via `ref_schema`
-for _outgoing_ FKs only — `fk.incoming` is scoped to the current
-user's schema, so FKs from tables in other schemas are not surfaced.
+Composite foreign keys are supported by every driver. MySQL and SQL Server report references
+across schemas or catalogs. On Postgres and Oracle, an outgoing key that points to another
+schema includes `ref_schema`. The incoming list only includes keys declared in the selected
+schema, even when you inspect a single table. That's the source's schema override, or the
+session's current schema if there isn't one.
 DuckDB's `duckdb_constraints()` view does not expose the referenced
 table's schema, so a DuckDB FK that crosses schemas is reported as
 same-schema.
 
-rqlite is more limited. It reports only a table's own foreign keys, in `fk.outgoing`, and only when
-you inspect that table by name. See [rqlite limitations](/docs/drivers/rqlite#limitations).
+BigQuery reports `fk.incoming` only when you inspect the source, not a single table.
 
 The `on_delete` and `on_update` referential actions are surfaced
 where the driver reports them (Oracle exposes `on_delete` only;

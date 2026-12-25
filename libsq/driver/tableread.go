@@ -78,7 +78,11 @@ type TableRead struct {
 	Offset int
 
 	// Limit is the maximum number of rows to return, after Offset, or -1. The
-	// plan can use it only if it applies every filter, and OrderBy.
+	// plan can use it only if it applies every filter, and OrderBy. The
+	// exception is zero: the query needs the read's columns, but none of its
+	// rows, so the plan can ignore the filters, OrderBy and Distinct. The scratch
+	// database doesn't evaluate the filters either, whatever is in
+	// TableReadPlan.Applied.
 	Limit int
 
 	// Distinct means that duplicate rows are dropped. It's set only if Whole is

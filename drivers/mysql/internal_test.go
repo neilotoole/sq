@@ -128,6 +128,35 @@ func TestDSNFromLocation(t *testing.T) {
 	}
 }
 
+// TestDSNFromLocation_ErrorOmitsSecrets verifies that the error for a location
+// that isn't a valid URL shows none of its password. The location in the test
+// is already resolved, so its password could be from a ${env:NAME} placeholder.
+func TestDSNFromLocation_ErrorOmitsSecrets(t *testing.T) {
+	testCases := []struct {
+		loc        string
+		wantReason string
+	}{
+		{"mysql://alice:s3cret@db:x/sakila", "invalid port"},
+		{"mysql://alice:s3cret@db:3306/sakila\n", "invalid control character"},
+		{"mysql://alice:s3cret/pa55@db/sakila", "invalid port"},
+		{"mysql://alice:s3cret", "invalid port"},
+		{"mysql://alice:%zzs3cret@db/sakila", "invalid URL escape"},
+		{"mysql://alice:s3cret@db/sakila?parseTime=maybe", "invalid bool value: maybe"},
+		{"mysql://alice:1234/x@s3cret/z@db", "invalid source location"},
+		{"mysqlx://alice:s3cret", "invalid source location"},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			src := &source.Source{Handle: "@h", Type: drivertype.MySQL, Location: tc.loc}
+			_, err := dsnFromLocation(src, true)
+			require.ErrorContains(t, err, tc.wantReason)
+			for _, s := range []string{"s3cret", "pa55", "%zz"} {
+				require.NotContains(t, err.Error(), s)
+			}
+		})
+	}
+}
+
 func TestParseServerVersion(t *testing.T) {
 	testCases := []struct {
 		raw         string

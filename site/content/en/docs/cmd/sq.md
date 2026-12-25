@@ -137,7 +137,15 @@ reads:
     sql: SELECT * FROM "payment" WHERE "customer_id" = 1
 ```
 
-Without `--json` or `--yaml`, `sq` prints each read as a comment before the SQL.
+Without `--json` or `--yaml`, `sq` prints each read as a comment before the SQL. If the join database
+runs the SQL, another comment names its dialect:
+
+```sql
+-- $ sq --render-sql '@cass.payment | where(.customer_id == 1) | order_by(.amount-) | .[0:3]'
+-- @cass: SELECT * FROM "payment" WHERE "customer_id" = 1
+-- sqlite3:
+SELECT * FROM "payment" ORDER BY "amount" DESC LIMIT 3 OFFSET 0
+```
 
 ## Override active source
 

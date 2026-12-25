@@ -26,7 +26,7 @@ type grip struct {
 	src      *source.Source
 	drvr     *driveri
 
-	// readCols memoizes tableCols.
+	// readCols holds the columns that tableCols last loaded.
 	readCols map[tablefq.T][]*columnRow
 
 	// semver memoizes DBSemver.
@@ -35,12 +35,14 @@ type grip struct {
 	readColsMu sync.Mutex
 }
 
-// tableCols returns the columns of tbl. It loads them only once, since planning
-// a query asks for them several times.
-func (g *grip) tableCols(ctx context.Context, tbl tablefq.T) ([]*columnRow, error) {
+// tableCols returns the columns of tbl. Planning a query asks for them several
+// times, so it loads them only if reload is true, or if it hasn't yet. Each
+// query should reload them once, because the table can change while g is open.
+func (g *grip) tableCols(ctx context.Context, tbl tablefq.T, reload bool) ([]*columnRow, error) {
 	g.readColsMu.Lock()
-	defer g.readColsMu.Unlock()
-	if cols, ok := g.readCols[tbl]; ok {
+	cols, ok := g.readCols[tbl]
+	g.readColsMu.Unlock()
+	if ok && !reload {
 		return cols, nil
 	}
 	keyspace, err := keyspaceOr(ctx, g.db, tbl.Schema)
@@ -51,10 +53,13 @@ func (g *grip) tableCols(ctx context.Context, tbl tablefq.T) ([]*columnRow, erro
 	if err != nil {
 		return nil, err
 	}
-	cols := tbls[tbl.Table]
+	cols = tbls[tbl.Table]
 	if len(cols) == 0 {
 		return nil, driver.NewNotExistError(errz.Errorf("table {%s} does not exist", tbl.Table), tbl.Table)
 	}
+
+	g.readColsMu.Lock()
+	defer g.readColsMu.Unlock()
 	if g.readCols == nil {
 		g.readCols = map[tablefq.T][]*columnRow{}
 	}
@@ -62,13 +67,14 @@ func (g *grip) tableCols(ctx context.Context, tbl tablefq.T) ([]*columnRow, erro
 	return cols, nil
 }
 
-// tableColsOf returns the columns of tbl, a table of grp's source.
-func tableColsOf(ctx context.Context, grp driver.Grip, tbl tablefq.T) ([]*columnRow, error) {
+// tableColsOf returns the columns of tbl, a table of grp's source: see
+// grip.tableCols.
+func tableColsOf(ctx context.Context, grp driver.Grip, tbl tablefq.T, reload bool) ([]*columnRow, error) {
 	g, ok := grp.(*grip)
 	if !ok {
 		return nil, errz.Errorf("cassandra: unexpected grip type {%T}", grp)
 	}
-	return g.tableCols(ctx, tbl)
+	return g.tableCols(ctx, tbl, reload)
 }
 
 // DB implements driver.Grip.

@@ -112,8 +112,8 @@ func (dt *destTable) isIdempotent() bool {
 // Rows can have the same primary key, and then the last one should win, however
 // the server orders the writes. So each row has a later write timestamp than
 // the row before it.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB, _ *source.Source, destTbl string,
-	destColNames []string,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
+	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	if err := sqlz.RequireSingleConn(db); err != nil {
 		return nil, err
