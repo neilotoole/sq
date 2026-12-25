@@ -203,9 +203,10 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 	}
 
 	db := sql.OpenDB(&connector{
-		driver:    NewDBDriver(),
-		dsn:       dsn,
-		queryOnly: mode == driver.ModeReadOnlyExplicit,
+		driver:      NewDBDriver(),
+		dsn:         dsn,
+		queryOnly:   mode == driver.ModeReadOnlyExplicit,
+		sharedCache: usesSharedCache(dsn),
 	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	if !d.CanReopenReadOnly(src.Location) {
@@ -230,6 +231,12 @@ type connector struct {
 	// source's own connection to its file: SQL could still attach a file, even
 	// the source's, and write to it (gh2037). See setQueryOnly.
 	queryOnly bool
+
+	// sharedCache is true when the normalized DSN uses cache=shared. SQLite
+	// shares cache_spill across connections to a shared cache, so opening
+	// another connection can turn it back on and stall a large self-insert
+	// (gh2228).
+	sharedCache bool
 }
 
 func (c *connector) Driver() sqldriver.Driver { return c.driver }
@@ -242,6 +249,17 @@ func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 		return nil, errz.Err(scrubQueryError(c.dsn, err))
 	}
 	if !c.queryOnly {
+		if c.sharedCache {
+			sqliteConn, ok := conn.(*msqlite3.SQLiteConn)
+			if !ok {
+				_ = conn.Close()
+				return nil, errz.Errorf("unexpected SQLite connection type %T", conn)
+			}
+			if _, err = sqliteConn.ExecContext(ctx, "PRAGMA cache_spill = OFF", nil); err != nil {
+				_ = conn.Close()
+				return nil, errw(err)
+			}
+		}
 		return conn, nil
 	}
 
@@ -1048,6 +1066,16 @@ func (d *driveri) PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc
 	// SQLite ignores this inside a transaction.
 	_, err := conn.ExecContext(ctx, "PRAGMA cache_spill = OFF")
 	return errw(err)
+}
+
+// usesSharedCache reports whether the normalized DSN enables cache=shared.
+func usesSharedCache(dsn string) bool {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return false
+	}
+	caches := u.Query()["cache"]
+	return len(caches) > 0 && caches[len(caches)-1] == "shared"
 }
 
 // isSameFile returns true if a and b are SQLite sources for the same file.

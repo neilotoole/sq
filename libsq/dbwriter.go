@@ -222,15 +222,16 @@ func checkConnLimit(ctx context.Context, queryGrip driver.Grip, recw RecordWrite
 		src.Handle, driver.OptConnMaxOpen.Key())
 }
 
-// setQuery sets the source of the query whose records are written. It returns
-// an error if the query returned no columns, as input such as
-// "SELECT 1; DELETE FROM t" can: there's no table to create, and nothing to
-// insert.
-func (w *DBWriter) setQuery(src *source.Source, recMeta record.Meta) error {
+// setQuery sets the source of the database that the query runs against, used by
+// PrepareInsertConn. Error messages still report src.Handle so a document
+// source backed by the scratch database isn't misnamed. It returns an error if
+// the query returned no columns, as input such as "SELECT 1; DELETE FROM t" can:
+// there's no table to create, and nothing to insert.
+func (w *DBWriter) setQuery(src, dbSrc *source.Source, recMeta record.Meta) error {
 	if len(recMeta) == 0 {
 		return errz.Errorf("query against %s returned no columns", src.Handle)
 	}
-	w.querySrc = src
+	w.querySrc = dbSrc
 	return nil
 }
 
