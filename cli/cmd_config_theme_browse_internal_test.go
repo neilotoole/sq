@@ -119,18 +119,23 @@ func TestNoUserThemes_narrow(t *testing.T) {
 		"Guide:       "+ownThemeText+"\n")
 }
 
-// TestNoUserThemes_copy checks that copying the starter out of a 24-row
-// terminal produces a valid theme with the same settings as the file.
+// TestNoUserThemes_copy checks that the starter fits the preview width
+// and can be copied as valid YAML with the same settings as the file.
 func TestNoUserThemes_copy(t *testing.T) {
 	t.Parallel()
-	example := ownThemeExample("default", []theme.Background{theme.Dark, theme.Light})
-	for _, width := range []int{46, 48, 53, 54, 55, 56, 58, 61, 62, 64, 65, 66, 72} {
+	// A break at the hyphen would change the name to "rose- pine".
+	example := ownThemeExample("rose-pine", []theme.Background{theme.Dark, theme.Light})
+	for width := 18; width <= 72; width++ {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
 			t.Parallel()
 			pr := output.NewPrinting()
 			pr.EnableColor(true)
 			body := ansi.Strip(noUserThemesBody(pr, "~/.config/sq/themes", example, true, width))
-			require.LessOrEqual(t, strings.Count(body, "\n")+1, 18)
+			// A 48x24 terminal leaves 46 columns and 18 rows for the
+			// starter. Narrower terminals can need more rows.
+			if width >= 46 {
+				require.LessOrEqual(t, strings.Count(body, "\n")+1, 18)
+			}
 			start := strings.Index(body, "  # ")
 			require.NotEqual(t, -1, start)
 			copied := body[start:]

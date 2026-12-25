@@ -776,15 +776,22 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 			lines = append(lines, "  "+pr.Muted.Sprint("# "+part))
 		}
 	}
-	// Fold the starter's long description and inline styles before
-	// coloring them. Indent continuation lines past the key.
-	rows := strings.Split(body, "\n")
-	for i, line := range rows {
-		if ansi.StringWidth(line)+2 > width {
-			indent := len(line) - len(strings.TrimLeft(line, " ")) + 2
-			wrapped := ansi.Wordwrap(line, width-2, "")
-			rows[i] = strings.ReplaceAll(wrapped, "\n", "\n"+strings.Repeat(" ", indent))
+	// Fold only at spaces to keep names such as rose-pine intact.
+	// Indent each continuation before measuring it for the next break.
+	var rows []string
+	for _, line := range strings.Split(body, "\n") {
+		indent := len(line) - len(strings.TrimLeft(line, " ")) + 2
+		for ansi.StringWidth(line)+2 > width {
+			// Allow two columns for the margin. The separating space
+			// can be one column beyond the last visible character.
+			cut := strings.LastIndexByte(ansi.Truncate(line, width-1, ""), ' ')
+			if cut < indent {
+				break
+			}
+			rows = append(rows, line[:cut])
+			line = strings.Repeat(" ", indent) + line[cut+1:]
 		}
+		rows = append(rows, line)
 	}
 	colored := string(yamlw.Colorize(pr, []byte(strings.Join(rows, "\n"))))
 	for _, l := range strings.Split(strings.TrimRight(colored, "\n"), "\n") {
