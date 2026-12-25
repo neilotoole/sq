@@ -275,65 +275,109 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 func TestCmdSQL_ExecMode_WithDML(t *testing.T) {
 	t.Parallel()
 
-	// Handles whose databases accept WITH before INSERT, UPDATE and DELETE.
-	handles := []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.MS, sakila.RQ}
-
 	testCases := []struct {
-		name         string
-		sql          string
+		name string
+		sql  string
+		// handles are the sources whose databases accept sql.
+		handles []string
+		// wantAffected is the expected rows_affected, except for ClickHouse,
+		// which doesn't report it.
 		wantAffected int64
+		// wantIDs are the ids in the table afterwards. It has 1, 2 and 3 to
+		// start with.
+		wantIDs []int
 	}{
 		{
-			name: "with_insert",
-			sql: "WITH v(n) AS (SELECT 8 UNION ALL SELECT 9) " +
+			name: "insert",
+			sql: "WITH v AS (SELECT 8 AS n UNION ALL SELECT 9 AS n) " +
 				"INSERT INTO test_exec_type (id, name) SELECT n, 'x' FROM v",
+			handles:      []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.MS, sakila.CH, sakila.RQ},
 			wantAffected: 2,
+			wantIDs:      []int{1, 2, 3, 8, 9},
 		},
 		{
-			name:         "with_update",
-			sql:          "WITH v(n) AS (SELECT 8) UPDATE test_exec_type SET name = 'y' WHERE id IN (SELECT n FROM v)",
+			name:         "update",
+			sql:          "WITH v AS (SELECT 2 AS n) UPDATE test_exec_type SET id = 7 WHERE id IN (SELECT n FROM v)",
+			handles:      []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.My, sakila.Maria, sakila.MS, sakila.RQ},
 			wantAffected: 1,
+			wantIDs:      []int{1, 3, 7},
 		},
 		{
-			name: "with_delete",
-			sql: "WITH v(n) AS (SELECT 8 UNION ALL SELECT 9) " +
+			name: "delete",
+			sql: "WITH v AS (SELECT 1 AS n UNION ALL SELECT 2 AS n) " +
 				"DELETE FROM test_exec_type WHERE id IN (SELECT n FROM v)",
+			handles:      []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.My, sakila.Maria, sakila.MS, sakila.RQ},
 			wantAffected: 2,
+			wantIDs:      []int{3},
+		},
+		{
+			name:         "replace",
+			sql:          "WITH v AS (SELECT 8 AS n) REPLACE INTO test_exec_type (id, name) SELECT n, 'x' FROM v",
+			handles:      []string{sakila.SL3, sakila.RQ},
+			wantAffected: 1,
+			wantIDs:      []int{1, 2, 3, 8},
+		},
+		{
+			// The leading semicolon and brackets are common in T-SQL.
+			name:         "leading_semicolon_and_brackets",
+			sql:          ";WITH [v] AS (SELECT 1 AS [n]) DELETE FROM [test_exec_type] WHERE [id] IN (SELECT [n] FROM [v])",
+			handles:      []string{sakila.SL3, sakila.MS, sakila.RQ},
+			wantAffected: 1,
+			wantIDs:      []int{2, 3},
 		},
 	}
 
-	for _, handle := range handles {
-		t.Run(handle, func(t *testing.T) {
-			t.Parallel()
+	// minSemver has the first server version that accepts WITH before UPDATE and
+	// DELETE, for the databases whose older versions are tested.
+	minSemver := map[string]string{sakila.My: "v8.0.0", sakila.Maria: "v12.3.0"}
 
-			th := testh.New(t)
-			src := th.Source(handle) // Will skip test if source not available
-			tbl := stringz.UniqTableName("test_exec_type")
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	for _, tc := range testCases {
+		for _, handle := range tc.handles {
+			t.Run(tc.name+"/"+handle, func(t *testing.T) {
+				t.Parallel()
 
-			tr := testrun.New(th.Context, t, nil)
-			require.NoError(t, tr.Exec("config", "set", "format", "json"))
-			tr.Reset().Add(*src)
-			require.NoError(t, tr.Exec("sql", "CREATE TABLE "+tbl+" (id INTEGER, name VARCHAR(100))"))
+				th := testh.New(t)
+				src := th.Source(handle) // Will skip test if source not available
+				if minVer, ok := minSemver[handle]; ok {
+					tu.SkipIf(t, !th.DBSemverAtLeast(handle, minVer), "%s: needs server version %s", handle, minVer)
+				}
 
-			for _, tc := range testCases {
-				tr.Reset()
-				sql := strings.ReplaceAll(tc.sql, "test_exec_type", tbl)
-				require.NoError(t, tr.Exec("sql", sql), "failed to execute: %s", sql)
+				createSQL, wantAffected := "CREATE TABLE test_exec_type (id INTEGER, name VARCHAR(100))", tc.wantAffected
+				if handle == sakila.CH {
+					createSQL = "CREATE TABLE test_exec_type (id Int32, name String) ENGINE = MergeTree() ORDER BY id"
+					wantAffected = dialect.RowsAffectedUnsupported
+				}
 
-				result := tr.BindMap()
-				gotAffected, ok := result["rows_affected"].(float64)
-				require.True(t, ok, "%s: expected 'rows_affected' in output, got: %s", tc.name, tr.Out.String())
-				require.Equal(t, tc.wantAffected, int64(gotAffected), tc.name)
-			}
+				tbl := stringz.UniqTableName("test_exec_type")
+				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				tr := testrun.New(th.Context, t, nil).Add(*src)
+				execSQL := func(sql string) {
+					t.Helper()
+					tr.Reset()
+					sql = strings.ReplaceAll(sql, "test_exec_type", tbl)
+					require.NoError(t, tr.Exec("sql", "--json", sql), "failed to execute: %s", sql)
+				}
 
-			tr.Reset()
-			require.NoError(t, tr.Exec("sql", "SELECT COUNT(*) AS n FROM "+tbl))
-			var results []map[string]any
-			tr.Bind(&results)
-			require.Len(t, results, 1)
-			require.EqualValues(t, 0, results[0]["n"])
-		})
+				execSQL(createSQL)
+				execSQL("INSERT INTO test_exec_type (id, name) VALUES (1, 'a'), (2, 'b'), (3, 'c')")
+
+				execSQL(tc.sql)
+				gotAffected, ok := tr.BindMap()["rows_affected"].(float64)
+				require.True(t, ok, "expected 'rows_affected' in output, got: %s", tr.Out.String())
+				require.Equal(t, wantAffected, int64(gotAffected))
+
+				execSQL("SELECT id FROM test_exec_type ORDER BY id")
+				var rows []struct {
+					ID int `json:"id"`
+				}
+				tr.Bind(&rows)
+				gotIDs := make([]int, len(rows))
+				for i := range rows {
+					gotIDs[i] = rows[i].ID
+				}
+				require.Equal(t, tc.wantIDs, gotIDs)
+			})
+		}
 	}
 }
 
@@ -1312,6 +1356,24 @@ func TestCmdSQL_Insert_NotQuery(t *testing.T) {
 		{
 			name:         "two_deletes",
 			query:        "DELETE FROM data WHERE id = 1; DELETE FROM data",
+			wantErr:      "--insert requires a query",
+			wantSrcCount: 3,
+		},
+		{
+			name:         "with_delete",
+			query:        "WITH v AS (SELECT 1 AS n) DELETE FROM data WHERE id IN (SELECT n FROM v)",
+			wantErr:      "--insert requires a query",
+			wantSrcCount: 3,
+		},
+		{
+			name:         "with_replace",
+			query:        "WITH v AS (SELECT 4 AS n) REPLACE INTO data SELECT n FROM v",
+			wantErr:      "--insert requires a query",
+			wantSrcCount: 3,
+		},
+		{
+			name:         "leading_semicolon_delete",
+			query:        "; DELETE FROM data",
 			wantErr:      "--insert requires a query",
 			wantSrcCount: 3,
 		},

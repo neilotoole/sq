@@ -323,6 +323,9 @@ func DefaultExecModeFor(sqlStr string) (ExecMode, error) {
 		return "", errz.New("empty SQL string")
 	}
 
+	// FindPrefix returns "" for input that starts with a semicolon.
+	sqlStr = trimEmptyStmts(sqlStr)
+
 	// Use usql's FindPrefix to extract the statement prefix (first 6 words).
 	// Parameters: (sql, allowCComments, allowHashComments, allowMultilineComments)
 	// Standard SQL uses -- and /* */ comments, not C-style //; however, hash (#)

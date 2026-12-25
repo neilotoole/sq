@@ -440,17 +440,19 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
 - **Placeholders**: `?` positional (SQLite, rqlite, MySQL, ClickHouse, Databricks, Cassandra,
   BigQuery), `$1` numbered (DuckDB, Postgres), `@p1` (SQL Server), or `:1` (Oracle).
 - **ExecModeFor**: Decides whether `sq sql` runs a statement as a query or as an exec. It must be
-  set: `sq sql` calls it with no nil check. Most drivers use `dialect.DefaultExecModeFor`.
-  Databricks has its own (`execModeFor` in `drivers/databricks/exec.go`), which sends statements
-  that return rows on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query
-  mode, classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE`
-  by its literal statement. Cassandra's sends a conditional write, such as
-  `INSERT ... IF NOT EXISTS`, to query mode, because it returns a row.
-  BigQuery's sends several statements to query mode, because the last one may return rows.
+  set: `sq sql` calls it with no nil check. Most drivers use `dialect.DefaultExecModeFor`, which
+  classifies a statement such as `WITH ... DELETE` by what follows the `WITH` clause. Databricks
+  has its own (`execModeFor` in `drivers/databricks/exec.go`), which sends statements that return
+  rows on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query mode,
+  classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE` by its
+  literal statement. Cassandra's sends a conditional write, such as `INSERT ... IF NOT EXISTS`, to
+  query mode, because it returns a row. BigQuery's sends several statements to query mode, because
+  the last one may return rows.
 - **RowKeywords**: `sq sql --insert` refuses input before running it if every statement is one such
-  as `DELETE` or `CREATE`, and none has one of these keywords outside parentheses. Leave it empty
-  for the default, `RETURNING`. SQL Server uses `OUTPUT`, and also `SELECT`, `EXEC` and
-  `EXECUTE`, because T-SQL doesn't require a semicolon before the next statement.
+  as `DELETE`, `CREATE` or `WITH ... DELETE`, and none has one of these keywords outside
+  parentheses. Leave it empty for the default, `RETURNING`. SQL Server uses `OUTPUT`, and also
+  `SELECT`, `EXEC` and `EXECUTE`, because T-SQL doesn't require a semicolon before the next
+  statement.
 - **ClassifyFunc** tells the planner which proprietary functions aggregate rows or read a window.
   The driver gets the lower-case name without the leading underscore and the argument count.
   For example, SQLite's `_max(x)` aggregates rows and `_max(x, y)` compares values in one row.
