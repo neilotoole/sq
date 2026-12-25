@@ -2,16 +2,19 @@ package sqlserver_test
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
 
+	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/sqlserver"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -87,6 +90,214 @@ END`)
 	require.NotNil(t, tr.Enabled, "SQL Server triggers have an enabled/disabled state")
 	require.True(t, *tr.Enabled, "newly-created trigger must be enabled")
 	require.NotEmpty(t, tr.Definition)
+}
+
+// TestInspect_HiddenDefinitions_SQLServer checks that inspect succeeds, and
+// still reports the check constraint or trigger, when SQL Server returns NULL
+// for its definition. That happens for a trigger created WITH ENCRYPTION, and
+// for a user without permission to view definitions. See gh2286.
+func TestInspect_HiddenDefinitions_SQLServer(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, src, _, _, db := testh.NewWith(t, sakila.MS)
+	tblName := stringz.UniqTableName("gh2286_def")
+	plain, encrypted, user := tblName+"_a_plain", tblName+"_b_enc", tblName+"_user"
+
+	t.Cleanup(func() {
+		for _, stmt := range []string{"DROP TABLE IF EXISTS " + tblName, "DROP USER IF EXISTS " + user} {
+			_, err := db.ExecContext(th.Context, stmt)
+			assert.NoError(t, err)
+		}
+	})
+	for _, stmt := range []string{
+		"CREATE TABLE " + tblName + " (a INT PRIMARY KEY DEFAULT (7), b AS (a + 1), CONSTRAINT " +
+			tblName + "_ck CHECK (a > 0))",
+		"CREATE TRIGGER " + plain + " ON " + tblName + " AFTER INSERT AS SELECT 1",
+		"CREATE TRIGGER " + encrypted + " ON " + tblName + " WITH ENCRYPTION AFTER UPDATE AS SELECT 1",
+		"CREATE USER " + user + " WITHOUT LOGIN",
+		"GRANT SELECT ON " + tblName + " TO " + user,
+	} {
+		_, err := db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	requireNames := func(t *testing.T, md *metadata.Table) {
+		t.Helper()
+		require.Len(t, md.CheckConstraints, 1)
+		require.Equal(t, tblName+"_ck", md.CheckConstraints[0].Name)
+		require.Len(t, md.Triggers, 2)
+		require.Equal(t, plain, md.Triggers[0].Name)
+		require.Equal(t, []string{"INSERT"}, md.Triggers[0].Events)
+		require.Equal(t, encrypted, md.Triggers[1].Name)
+		require.Equal(t, []string{"UPDATE"}, md.Triggers[1].Events)
+		require.Empty(t, md.Triggers[1].Definition)
+	}
+
+	t.Run("table", func(t *testing.T) {
+		md, err := th.Open(src).TableMetadata(th.Context, tblName)
+		require.NoError(t, err)
+		requireNames(t, md)
+		require.NotEmpty(t, md.CheckConstraints[0].Clause)
+		require.NotEmpty(t, md.Triggers[0].Definition)
+	})
+
+	t.Run("source", func(t *testing.T) {
+		srcMeta, err := th.Open(src).SourceMetadata(th.Context, false)
+		require.NoError(t, err)
+		md := srcMeta.Table(tblName)
+		require.NotNil(t, md)
+		requireNames(t, md)
+		require.NotEmpty(t, md.CheckConstraints[0].Clause)
+		require.NotEmpty(t, md.Triggers[0].Definition)
+	})
+
+	userDB := openAs(t, src, "USER", user)
+	requireHidden := func(t *testing.T, md *metadata.Table) {
+		t.Helper()
+		requireNames(t, md)
+		require.Empty(t, md.CheckConstraints[0].Clause)
+		require.Empty(t, md.Triggers[0].Definition)
+	}
+
+	t.Run("select_only_user_table", func(t *testing.T) {
+		var catalog string
+		require.NoError(t, userDB.QueryRowContext(th.Context, "SELECT DB_NAME()").Scan(&catalog))
+		md, err := sqlserver.GetTableMetadata(th.Context, userDB, catalog, "dbo", tblName, "BASE TABLE", true)
+		require.NoError(t, err)
+		requireHidden(t, md)
+	})
+
+	t.Run("select_only_user_source", func(t *testing.T) {
+		srcMeta, err := sqlserver.GetSourceMetadata(th.Context, src, userDB, false)
+		require.NoError(t, err)
+		md := srcMeta.Table(tblName)
+		require.NotNil(t, md)
+		requireHidden(t, md)
+	})
+}
+
+// openAs opens a DB whose connections impersonate the named principal, whose
+// type is "LOGIN" or "USER". It doesn't reuse connections, because SQL Server
+// can't reset a session that is impersonating.
+func openAs(t *testing.T, src *source.Source, principalType, name string) *sql.DB {
+	t.Helper()
+	connector, err := mssql.NewConnector(src.Location)
+	require.NoError(t, err)
+	connector.SessionInitSQL = "EXECUTE AS " + principalType + " = '" + name + "'"
+	db := sql.OpenDB(connector)
+	db.SetMaxIdleConns(-1)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	var got string
+	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT USER_NAME()").Scan(&got))
+	require.Equal(t, name, got)
+	return db
+}
+
+// TestInspect_UnreadableView_SQLServer checks that inspect succeeds, and
+// reports an unknown row count, for a view that the user can see but isn't
+// allowed to count the rows of. See gh2286.
+func TestInspect_UnreadableView_SQLServer(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, src, _, _, db := testh.NewWith(t, sakila.MS)
+	tblName := stringz.UniqTableName("gh2286_vw")
+	partial, denied, user := tblName+"_partial", tblName+"_denied", tblName+"_user"
+	otherDB, dmv := tblName+"_otherdb", tblName+"_dmv"
+	views := []string{partial, denied, otherDB, dmv}
+
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			"DROP VIEW IF EXISTS " + strings.Join(views, ", "),
+			"DROP TABLE IF EXISTS " + tblName,
+			"DROP USER IF EXISTS " + user,
+			"IF SUSER_ID('" + user + "') IS NOT NULL DROP LOGIN " + user,
+		} {
+			_, err := db.ExecContext(th.Context, stmt)
+			assert.NoError(t, err)
+		}
+	})
+	for _, stmt := range []string{
+		"CREATE TABLE " + tblName + " (a INT, b INT)",
+		"CREATE VIEW " + partial + " AS SELECT a, b FROM " + tblName,
+		"CREATE VIEW " + denied + " AS SELECT a, b FROM " + tblName,
+		"CREATE VIEW " + otherDB + " AS SELECT name FROM model.sys.objects",
+		"CREATE VIEW " + dmv + " AS SELECT session_id FROM sys.dm_exec_connections",
+		"CREATE LOGIN " + user + " WITH PASSWORD = '" + stringz.UniqSuffix("Aa1_") + "', CHECK_POLICY = OFF",
+		"CREATE USER " + user + " FOR LOGIN " + user,
+		"GRANT SELECT ON " + partial + " (a) TO " + user,     // Error 230.
+		"GRANT VIEW DEFINITION ON " + denied + " TO " + user, // Error 229.
+		"GRANT SELECT ON " + otherDB + " TO " + user,         // Error 916.
+		"GRANT SELECT ON " + dmv + " TO " + user,             // Error 297.
+	} {
+		_, err := db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	// Impersonate the login, not the user: SQL Server confines an impersonated
+	// user to the database, so reading outside it fails with a different error.
+	userDB := openAs(t, src, "LOGIN", user)
+	srcMeta, err := sqlserver.GetSourceMetadata(th.Context, src, userDB, false)
+	require.NoError(t, err)
+	for _, name := range views {
+		fromSrc := srcMeta.Table(name)
+		require.NotNil(t, fromSrc, name)
+		fromTbl, err := sqlserver.GetTableMetadata(th.Context, userDB, srcMeta.Catalog, "dbo", name, "VIEW", true)
+		require.NoError(t, err, name)
+		for _, md := range []*metadata.Table{fromSrc, fromTbl} {
+			require.Equal(t, int64(-1), md.RowCount, name)
+			require.NotEmpty(t, md.Columns, name)
+		}
+	}
+}
+
+// TestInspect_PartitionedIndexColumns_SQLServer checks that an index on a
+// partitioned table reports only its own key columns. SQL Server adds the
+// partitioning column to an index that is partitioned the same way as its
+// table, if it isn't already in the key. See gh2286.
+func TestInspect_PartitionedIndexColumns_SQLServer(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, src, _, _, db := testh.NewWith(t, sakila.MS)
+	tblName := stringz.UniqTableName("gh2286_part")
+	pf, ps := tblName+"_pf", tblName+"_ps"
+
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			"DROP TABLE IF EXISTS " + tblName,
+			"IF EXISTS (SELECT 1 FROM sys.partition_schemes WHERE name = '" + ps + "') DROP PARTITION SCHEME " + ps,
+			"IF EXISTS (SELECT 1 FROM sys.partition_functions WHERE name = '" + pf + "') DROP PARTITION FUNCTION " + pf,
+		} {
+			_, err := db.ExecContext(th.Context, stmt)
+			assert.NoError(t, err)
+		}
+	})
+	on := " ON " + ps + " (a)"
+	for _, stmt := range []string{
+		"CREATE PARTITION FUNCTION " + pf + " (INT) AS RANGE LEFT FOR VALUES (10)",
+		"CREATE PARTITION SCHEME " + ps + " AS PARTITION " + pf + " ALL TO ([PRIMARY])",
+		"CREATE TABLE " + tblName + " (a INT NOT NULL, b INT NOT NULL, c INT, x XML, CONSTRAINT " +
+			tblName + "_pk PRIMARY KEY CLUSTERED (b, a)" + on + ")" + on,
+		"CREATE INDEX ix_c ON " + tblName + " (c) INCLUDE (b)" + on,
+		"CREATE INDEX ix_ca ON " + tblName + " (c, a)" + on,
+		"CREATE PRIMARY XML INDEX ix_x ON " + tblName + " (x)",
+	} {
+		_, err := db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	md, err := th.Open(src).TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	got := map[string][]string{}
+	for _, idx := range md.Indexes {
+		got[idx.Name] = idx.Columns
+	}
+	require.Equal(t, map[string][]string{
+		tblName + "_pk": {"b", "a"},
+		"ix_c":          {"c"},
+		"ix_ca":         {"c", "a"},
+		"ix_x":          {"x"},
+	}, got)
 }
 
 // TestInspect_ViewInsteadOfTrigger_SQLServer verifies that an INSTEAD OF
