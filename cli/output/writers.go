@@ -232,6 +232,40 @@ type ConfigWriter interface {
 	CacheStat(loc string, enabled bool, size int64) error
 }
 
+// TblCopyResult describes the result of "sq tbl copy".
+type TblCopyResult struct {
+	// From is the source table in "@handle.table" form.
+	From string
+	// To is the destination table in "@handle.table" form.
+	To string
+	// Data indicates whether table data was copied.
+	Data bool
+	// RowsCopied is the number of rows copied, or nil when data was not
+	// copied or the driver cannot report a row count.
+	RowsCopied *int64
+}
+
+// TblTruncateResult describes the result of truncating one table in
+// "sq tbl truncate".
+type TblTruncateResult struct {
+	// Target is the source handle.
+	Target string
+	// Table is the table name.
+	Table string
+	// RowsAffected is the number of rows removed, or nil when the driver
+	// cannot report a row count.
+	RowsAffected *int64
+}
+
+// TblWriter outputs the results of "sq tbl copy" and "sq tbl truncate".
+type TblWriter interface {
+	// Copied outputs the result of "sq tbl copy".
+	Copied(result TblCopyResult) error
+	// Truncated outputs the results of "sq tbl truncate". A single call
+	// may include multiple tables so that JSON output is one document.
+	Truncated(results []TblTruncateResult) error
+}
+
 // Writers is a container for the various output Writers.
 type Writers struct {
 	// PrOut is the printing config for stdout.
@@ -252,6 +286,7 @@ type Writers struct {
 	SQL          SQLWriter
 	Keyring      KeyringWriter
 	Theme        ThemeWriter
+	Tbl          TblWriter
 }
 
 // KeyringRef is one row of "sq config keyring ls" output. Each row

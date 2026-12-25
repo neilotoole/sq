@@ -50,8 +50,46 @@ func TestCmdTblTruncate_ResolvesSecrets(t *testing.T) {
 	require.Equal(t, "${env:"+envar+"}", src.Location, "the stored source is unchanged")
 }
 
-func TestTruncatedMsg(t *testing.T) {
-	require.Equal(t, "Truncated 1 row from @s.actor", truncatedMsg("@s", "actor", 1))
-	require.Equal(t, "Truncated 7 rows from @s.actor", truncatedMsg("@s", "actor", 7))
-	require.Equal(t, "Truncated @s.actor", truncatedMsg("@s", "actor", dialect.RowsAffectedUnsupported))
+func TestNewTblCopyResult(t *testing.T) {
+	t.Run("with data", func(t *testing.T) {
+		got := newTblCopyResult("@s.t", "@s.t2", true, 2)
+		require.Equal(t, "@s.t", got.From)
+		require.Equal(t, "@s.t2", got.To)
+		require.True(t, got.Data)
+		require.NotNil(t, got.RowsCopied)
+		require.Equal(t, int64(2), *got.RowsCopied)
+	})
+
+	t.Run("without data", func(t *testing.T) {
+		got := newTblCopyResult("@s.t", "@s.t2", false, 0)
+		require.False(t, got.Data)
+		require.Nil(t, got.RowsCopied)
+	})
+
+	t.Run("unsupported row count", func(t *testing.T) {
+		got := newTblCopyResult("@s.t", "@s.t2", true, dialect.RowsAffectedUnsupported)
+		require.True(t, got.Data)
+		require.Nil(t, got.RowsCopied)
+	})
+}
+
+func TestNewTblTruncateResult(t *testing.T) {
+	t.Run("with count", func(t *testing.T) {
+		got := newTblTruncateResult("@s", "actor", 7)
+		require.Equal(t, "@s", got.Target)
+		require.Equal(t, "actor", got.Table)
+		require.NotNil(t, got.RowsAffected)
+		require.Equal(t, int64(7), *got.RowsAffected)
+	})
+
+	t.Run("zero count", func(t *testing.T) {
+		got := newTblTruncateResult("@s", "actor", 0)
+		require.NotNil(t, got.RowsAffected)
+		require.Equal(t, int64(0), *got.RowsAffected)
+	})
+
+	t.Run("unsupported row count", func(t *testing.T) {
+		got := newTblTruncateResult("@s", "actor", dialect.RowsAffectedUnsupported)
+		require.Nil(t, got.RowsAffected)
+	})
 }
