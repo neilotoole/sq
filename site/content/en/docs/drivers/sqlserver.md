@@ -64,6 +64,10 @@ SELECT * FROM "actor"
 SELECT * FROM "dbo"."actor"
 ```
 
+When inspecting a single table, `sq inspect` looks in the selected schema. Without an override,
+SQL Server resolves the name in the user's default schema first, then in `dbo`. This determines
+which table `sq` describes when two schemas contain a table with the same name.
+
 #### `schema()` builtin caveat
 
 For databases such as [Postgres](/docs/drivers/postgres), `sq` implements `--src.schema` by setting
@@ -97,19 +101,19 @@ views and the `sp_spaceused` system procedure.
 
 #### Source-level fields
 
-| Field             | Source                                                                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`, `catalog` | `DB_NAME()`                                                                                                                          |
-| `schema`          | `SCHEMA_NAME()` (default schema for the connected user)                                                                              |
-| `user`            | not populated                                                                                                                        |
-| `db_product`      | `@@VERSION` (full descriptive string)                                                                                                |
-| `db_version`      | `SERVERPROPERTY('ProductVersion')` (numeric, e.g. `15.0.4123.1`)                                                                     |
-| `size`            | `SUM(size) * 8192` over `sys.master_files WHERE database_id = DB_ID()` — total bytes across all data files (`size` is in 8 KB pages) |
+| Field             | Source                                                                                                                                                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`, `catalog` | `DB_NAME()`                                                                                                                                                                              |
+| `schema`          | Schema override or `SCHEMA_NAME()` (default schema for the connected user)                                                                                                               |
+| `user`            | not populated                                                                                                                                                                            |
+| `db_product`      | `@@VERSION` (full descriptive string)                                                                                                                                                    |
+| `db_version`      | `SERVERPROPERTY('ProductVersion')` (numeric, e.g. `15.0.4123.1`)                                                                                                                         |
+| `size`            | `SUM(CAST(size AS BIGINT)) * 8192` over `sys.master_files WHERE database_id = DB_ID()`: total bytes of the data and log files (`size` is in 8 KB pages), excluding memory-optimized data |
 
 #### Per-table fields
 
-| Field                | Source                                                                        |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `row_count` (tables) | `sp_spaceused 'tbl'`                                                          |
-| `row_count` (views)  | live `SELECT COUNT(*)` (`sp_spaceused` does not return a row count for views) |
-| `size`               | `sp_spaceused 'tbl'` (reserved / data / index breakdown)                      |
+| Field                | Source                                                                            |
+| -------------------- | --------------------------------------------------------------------------------- |
+| `row_count` (tables) | `sp_spaceused 'tbl'`                                                              |
+| `row_count` (views)  | live `SELECT COUNT_BIG(*)` (`sp_spaceused` does not return a row count for views) |
+| `size`               | `sp_spaceused 'tbl'` (reserved / data / index breakdown)                          |

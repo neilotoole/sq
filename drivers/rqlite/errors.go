@@ -15,6 +15,7 @@ import (
 
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
@@ -67,11 +68,19 @@ func noSuchTable(err error) (name string, ok bool) {
 // carry inline credentials, is dropped and only the underlying cause is
 // kept. Non-*url.Error values pass through unchanged. Used wherever a
 // net/url-produced error could otherwise echo a source DSN's userinfo.
+//
+// The cause of a parse error can quote part of a password, so it's masked.
+// The cause of a failed request is returned as is, so that its type can still
+// be checked, as isCertVerificationError does.
 func stripURLError(err error) error {
-	if uerr, ok := errors.AsType[*url.Error](err); ok {
-		return uerr.Err
+	uerr, ok := errors.AsType[*url.Error](err)
+	if !ok {
+		return err
 	}
-	return err
+	if uerr.Op == "parse" {
+		return httpz.URLErrorReason(uerr)
+	}
+	return uerr.Err
 }
 
 // isLoopbackHost reports whether host is a literal loopback reference.

@@ -370,7 +370,8 @@ func TestGrips_ScratchSourceSecretsResolved(t *testing.T) {
 	csvPath := filepath.Join(tu.TempDir(t, "csv"), "data.csv")
 	csvSrc := &source.Source{Handle: "@csv", Type: drivertype.CSV, Location: csvPath}
 	require.NoError(t, os.WriteFile(csvSrc.Location, []byte("a\n1\n"), 0o600))
-	ingestGrip, err := gs.OpenIngest(ctx, csvSrc, false, func(context.Context, driver.Grip) error { return nil })
+	ingestGrip, err := gs.OpenIngest(ctx, csvSrc, driver.ModeReadOnly, false,
+		func(context.Context, driver.Grip) error { return nil })
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ingestGrip.Close()) })
 

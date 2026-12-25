@@ -55,7 +55,7 @@ func TestDBWriter_ReadOnlyDest(t *testing.T) {
 	}
 
 	grip := roGrip{t: t, src: &source.Source{Handle: "@ro", Type: testh.ReadOnlyType}}
-	w := libsq.NewDBWriter("msg", grip, "tbl", 1, hook)
+	w := libsq.NewDBWriter("msg", grip, "tbl", 1, libsq.DBWriterPreWriteHook{Write: hook})
 
 	ctx, cancelFn := context.WithCancel(context.Background())
 	defer cancelFn()

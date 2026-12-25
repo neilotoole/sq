@@ -1,15 +1,21 @@
 package cli
 
 import (
-	"time"
+	"context"
+	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/hostinfo"
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/termz"
 )
 
 func newVersionCmd(schemas commandRegistry) *cobra.Command {
@@ -17,7 +23,17 @@ func newVersionCmd(schemas commandRegistry) *cobra.Command {
 		Use:   "version",
 		Short: "Show version info",
 		Long: `Show version info.
-The output notes if a new version of sq is available.
+In a terminal, the output notes if a new version of sq is available. To find
+out, sq looks up the latest release at most once a day. It makes no request
+when the output is piped, in CI, or with --json or --yaml. Some builds and
+installs never check: use --verbose to see whether yours does.
+
+Use --check to look up the latest release now. If the lookup fails, the command
+fails. In JSON and YAML output, "latest_version" is null unless --check is set.
+
+To turn off update checks, set SQ_NO_UPDATE_CHECK=1, or run:
+
+  $ sq config set update.check false
 
 Use --verbose, or --json or --yaml for more detail.
 
@@ -34,14 +50,16 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
   Version:               v0.57.0
   Commit:                #4e176716
   Timestamp:             2023-06-21T11:39:39Z
-  Latest version:        v0.58.0
+  Latest version:        v0.58.0 available
+  Upgrade:               brew upgrade sq
+  Update check:          on
   JSON Schema revision:  rev1
   JSON Schema catalog:   https://sq.io/jsonschema/rev1/schemacatalog.json
   Host:                  darwin arm64 | Darwin 22.5.0 | macOS 13.4
   [...]
 
-  # JSON output
-  $ sq version -j
+  # JSON output, including the latest version
+  $ sq version --check -j
   {
     "version": "v0.57.0",
     "commit": "4e176716",
@@ -66,9 +84,14 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
 
   # Extract just the semver string
   $ sq version -j | jq -r .version
-  v0.57.0`,
+  v0.57.0
+
+  # Look up the latest release now, even when piped
+  $ sq version --check -j | jq -r .latest_version
+  v0.58.0`,
 	}
 
+	cmd.Flags().Bool(flag.VersionCheck, false, flag.VersionCheckUsage)
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
@@ -78,15 +101,112 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
 	return cmd
 }
 
+// OptUpdateCheck turns automatic update checks on or off.
+var OptUpdateCheck = options.NewBool(
+	"update.check",
+	nil,
+	true,
+	"Check for new sq releases",
+	`Check for new sq releases. When true, "sq version" in a terminal looks up
+the latest release at most once a day. It makes no request when the output is
+piped, in CI, or with --json or --yaml. This option can't turn checks on for
+builds and installs that never check, such as in Docker.
+Setting envar SQ_NO_UPDATE_CHECK to any non-empty value also turns checks off.
+"sq version --check" looks up the latest release regardless of this option.`,
+)
+
+// versionIsTerminal is a seam for testing.
+var versionIsTerminal = termz.IsTerminal
+
+// versionChannel returns the way sq was installed, and whether it's running in
+// a container. It's a seam for testing.
+var versionChannel = func() (ch updatecheck.Channel, inContainer bool) {
+	p := updatecheck.HostProbe()
+	return updatecheck.DetectChannel(p), updatecheck.InContainer(p)
+}
+
 func execVersion(cmd *cobra.Command, _ []string) error {
 	ru := run.FromContext(cmd.Context())
+	bi := buildinfo.Get()
 
-	// We'd like to display that there's an update available, but we don't
-	// want to wait around long for that. The timeout is short so that
-	// "sq version" returns quickly even with low/slow/no-connectivity.
-	//
-	// See also: https://github.com/neilotoole/sq/issues/531
-	latestVersion := updatecheck.FetchLatestWithWait(cmd.Context(), ru.Files.CacheDir(), 500*time.Millisecond)
+	o, err := getOptionsFromCmd(cmd)
+	if err != nil {
+		return err
+	}
 
-	return ru.Writers.Version.Version(buildinfo.Get(), latestVersion, hostinfo.Get())
+	check, _ := cmd.Flags().GetBool(flag.VersionCheck)
+	ui, err := versionUpdateInfo(cmd.Context(), ru, bi.Version, versionLookup{
+		check:   check,
+		text:    !isFormat(getFormat(cmd, o), format.JSON, format.YAML),
+		verbose: OptVerbose.Get(o),
+		optOn:   OptUpdateCheck.Get(o),
+	})
+	if err != nil {
+		return err
+	}
+
+	return ru.Writers.Version.Version(bi, ui, hostinfo.Get())
+}
+
+// versionLookup holds the inputs to versionUpdateInfo.
+type versionLookup struct {
+	// check is true for "sq version --check".
+	check bool
+	// text is true for text output, as opposed to JSON or YAML.
+	text bool
+	// verbose is true for verbose output.
+	verbose bool
+	// optOn is the value of OptUpdateCheck.
+	optOn bool
+}
+
+// versionUpdateInfo looks up the latest release for "sq version", making a
+// request only when a person is likely to read the result. A version piped
+// to a script, as in "sq version | awk '{print $2}'", stays "sq vX.Y.Z". JSON
+// and YAML have a latest version only with --check, so that a script's result
+// doesn't depend on whether there was an earlier lookup. An error is returned
+// only if --check fails.
+func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in versionLookup,
+) (ui output.UpdateInfo, err error) {
+	ch, inContainer := versionChannel()
+	ui.Hint = updatecheck.UpgradeHint(ch)
+
+	// Off is set even with --check, because it describes automatic checks.
+	ui.Off = versionOffReason(version, ch, inContainer, in.optOn)
+	allowed := ui.Off == ""
+	if allowed {
+		switch {
+		case updatecheck.IsCI(os.Getenv):
+			ui.Off = "CI"
+		case !versionIsTerminal(ru.Stdout):
+			ui.Off = "output is not a terminal"
+		}
+	}
+
+	switch {
+	case in.check:
+		ui.Latest, err = ru.UpdateChecker.Latest(ctx, updatecheck.ModeFetch, version, updatecheck.ExplicitTimeout)
+	case !allowed, !in.text:
+	case ui.Off == "":
+		ui.Latest, err = ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOrFetch, version, updatecheck.VersionTimeout)
+	case in.verbose:
+		ui.Latest, err = ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOnly, version, 0)
+	}
+	return ui, err
+}
+
+// versionOffReason returns why automatic update checks are off, or empty if
+// they're on. The build decides first, then the user.
+func versionOffReason(version string, ch updatecheck.Channel, inContainer, optOn bool) string {
+	if ok, reason := updatecheck.BuildAllows(buildinfo.UpdateCheck, version, ch, inContainer); !ok {
+		return reason
+	}
+	if ok, reason := updatecheck.UserAllows(os.Getenv, optOn); !ok {
+		return reason
+	}
+	return ""
+}
+
+func isFormat(fm format.Format, fms ...format.Format) bool {
+	return slices.Contains(fms, fm)
 }

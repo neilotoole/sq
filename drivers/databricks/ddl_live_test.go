@@ -302,7 +302,8 @@ func TestLive_BatchSize(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 
 	const numRows = 25001
-	bi, err := drvr.NewBatchInsert(th.Context, "batch size", conn, grip.Source(), "bs", []string{"id", "a", "b", "c"})
+	bi, err := drvr.NewBatchInsert(th.Context, "batch size", conn, conn, grip.Source(), "bs",
+		[]string{"id", "a", "b", "c"})
 	require.NoError(t, dbxfixture.Redact(err))
 	for i := range numRows {
 		rec := []any{int64(i), "row", "1.50", i%2 == 0}
@@ -330,7 +331,7 @@ func TestLive_BatchParamBytes(t *testing.T) {
 
 	const numRows = 10000
 	val := strings.Repeat("x", 1024)
-	bi, err := drvr.NewBatchInsert(th.Context, "param bytes", conn, grip.Source(), "pb", []string{"s"})
+	bi, err := drvr.NewBatchInsert(th.Context, "param bytes", conn, conn, grip.Source(), "pb", []string{"s"})
 	require.NoError(t, dbxfixture.Redact(err))
 	for range numRows {
 		rec := []any{val}
@@ -358,7 +359,7 @@ func TestLive_BatchParamBytesOversizeRow(t *testing.T) {
 
 	const marker = "OVERSIZE_MARKER"
 	val := marker + strings.Repeat("x", 2<<20)
-	bi, err := drvr.NewBatchInsert(th.Context, "oversize", conn, grip.Source(), "pbo", []string{"s"})
+	bi, err := drvr.NewBatchInsert(th.Context, "oversize", conn, conn, grip.Source(), "pbo", []string{"s"})
 	require.NoError(t, dbxfixture.Redact(err))
 	rec := []any{val}
 	require.NoError(t, bi.Munge(rec))

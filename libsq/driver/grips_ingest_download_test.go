@@ -55,7 +55,7 @@ func newSwitchingServer(t *testing.T, body, cacheControl *atomic.Value) *httptes
 func ingestRemote(t *testing.T, cacheDir string, src *source.Source, during func()) (data string) {
 	t.Helper()
 	ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, true, nil)
-	g, err := gs.OpenIngest(ctx, src, true, func(ctx context.Context, _ driver.Grip) error {
+	g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, func(ctx context.Context, _ driver.Grip) error {
 		r, err := fs.NewReader(ctx, src, true)
 		if err != nil {
 			return err
@@ -350,7 +350,7 @@ func TestGrips_OpenIngest_remoteIngestTwiceInProcess(t *testing.T) {
 								t.Fatalf("ingest panicked: %v", r)
 							}
 						}()
-						g, err := gs.OpenIngest(ctx, src, true, readIngestWith(fs, src, ingesting, &got, nil))
+						g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readIngestWith(fs, src, ingesting, &got, nil))
 						require.NoError(t, err)
 						require.NoError(t, g.Close())
 					}()
@@ -391,10 +391,10 @@ func TestGrips_OpenIngest_remoteStaleReads(t *testing.T) {
 			var got string
 			errIngest := errors.New("ingest failed")
 			if failFirst {
-				_, err = gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, errIngest))
+				_, err = gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readIngest(fs, src, &got, errIngest))
 				require.ErrorIs(t, err, errIngest)
 			} else {
-				g, err := gs.OpenIngest(ctx, src, false, readIngest(fs, src, &got, nil))
+				g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, false, readIngest(fs, src, &got, nil))
 				require.NoError(t, err)
 				require.NoError(t, g.Close())
 			}
@@ -408,7 +408,7 @@ func TestGrips_OpenIngest_remoteStaleReads(t *testing.T) {
 			want, err := checksum.ForFile(dlFile)
 			require.NoError(t, err)
 
-			g, err := gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, nil))
+			g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readIngest(fs, src, &got, nil))
 			require.NoError(t, err)
 			require.NoError(t, g.Close())
 			require.Equal(t, dlBody2, got)
@@ -441,7 +441,7 @@ func TestGrips_OpenIngest_remoteIngestTwiceNoStoreOlderDownload(t *testing.T) {
 			for _, want := range []string{dlBody2, "a,b\n5,6\n7,8\n9,10\n"} {
 				body.Store(want)
 				var got string
-				g, err := gs.OpenIngest(ctx, src, allowCache, readIngest(fs, src, &got, nil))
+				g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, allowCache, readIngest(fs, src, &got, nil))
 				require.NoError(t, err)
 				require.NoError(t, g.Close())
 				require.Equal(t, want, got)
@@ -463,7 +463,7 @@ func TestGrips_OpenIngest_remoteIngestTwiceDownloadCleared(t *testing.T) {
 	ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, true, nil)
 
 	var got string
-	g, err := gs.OpenIngest(ctx, src, false, readIngest(fs, src, &got, nil))
+	g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, false, readIngest(fs, src, &got, nil))
 	require.NoError(t, err)
 	require.NoError(t, g.Close())
 	require.Equal(t, dlBody1, got)
@@ -473,7 +473,7 @@ func TestGrips_OpenIngest_remoteIngestTwiceDownloadCleared(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Dir(filepath.Dir(dlFile))))
 
 	body.Store(dlBody2)
-	g, err = gs.OpenIngest(ctx, src, false, readIngest(fs, src, &got, nil))
+	g, err = gs.OpenIngest(ctx, src, driver.ModeReadOnly, false, readIngest(fs, src, &got, nil))
 	require.NoError(t, err)
 	require.NoError(t, g.Close())
 	require.Equal(t, dlBody2, got)
@@ -501,13 +501,13 @@ func TestGrips_OpenIngest_remoteFilesizeAfterFailedRetry(t *testing.T) {
 	ctx, fs, gs := newDownloadCacheIngester(t, tu.TempDir(t, "cache"), true, nil)
 
 	var got string
-	g, err := gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, nil))
+	g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readIngest(fs, src, &got, nil))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, g.Close()) })
 	require.Equal(t, dlBody1, got)
 
 	failing.Store(true)
-	_, err = gs.OpenIngest(ctx, src, false, readIngest(fs, src, &got, nil))
+	_, err = gs.OpenIngest(ctx, src, driver.ModeReadOnly, false, readIngest(fs, src, &got, nil))
 	require.Error(t, err)
 
 	size, err := fs.Filesize(ctx, src)
@@ -534,7 +534,7 @@ func TestGrips_OpenIngest_remoteIngestTwiceRevalidates(t *testing.T) {
 			for _, want := range []string{dlBody1, dlBody2} {
 				body.Store(want)
 				var got string
-				g, err := gs.OpenIngest(ctx, src, false, readIngestWith(fs, src, ingesting, &got, nil))
+				g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, false, readIngestWith(fs, src, ingesting, &got, nil))
 				require.NoError(t, err)
 				require.NoError(t, g.Close())
 				require.Equal(t, want, got)
@@ -566,13 +566,13 @@ func TestGrips_OpenIngest_remoteAfterDetection(t *testing.T) {
 	// The first ingest reads the detection's download stream, which isn't
 	// in src's download dir, so the ingest isn't cached.
 	var got string
-	g, err := gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, nil))
+	g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readIngest(fs, src, &got, nil))
 	require.NoError(t, err)
 	require.NoError(t, g.Close())
 	require.Equal(t, dlBody1, got)
 
 	body.Store(dlBody2)
-	g, err = gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, nil))
+	g, err = gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readIngest(fs, src, &got, nil))
 	require.NoError(t, err)
 	require.NoError(t, g.Close())
 	require.Equal(t, dlBody2, got)

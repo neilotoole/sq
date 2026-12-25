@@ -339,13 +339,13 @@ func nodesWithType(nodes []Node, typ reflect.Type) []Node {
 	return s
 }
 
-// FindNodes returns the nodes of type T in ast.
-func FindNodes[T Node](ast *AST) []T {
+// FindNodes returns the nodes of type T in root, including root itself.
+func FindNodes[T Node](root Node) []T {
 	var nodes []T
-	if ast == nil {
+	if ast, ok := root.(*AST); root == nil || (ok && ast == nil) {
 		return nodes
 	}
-	w := NewWalker(ast)
+	w := NewWalker(root)
 	w.AddVisitor(reflect.TypeFor[T](), func(_ *Walker, node Node) error {
 		nodes = append(nodes, node.(T))
 		return nil

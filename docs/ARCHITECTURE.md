@@ -4,9 +4,9 @@ How `sq` is put together, with particular attention to SQL dialects and the type
 primary extension points for adding database support. How to write a driver is in
 [DRIVERS.md](./DRIVERS.md); how SLQ is parsed is in [GRAMMAR.md](./GRAMMAR.md).
 
-`sq` supports nine SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
-`clickhouse`, `oracle`, `databricks`) and six document types (`csv`, `tsv`, `json`, `jsona`,
-`jsonl`, `xlsx`). The full set is enumerated in
+`sq` supports ten SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
+`clickhouse`, `oracle`, `databricks`, `cassandra`) and six document types (`csv`, `tsv`, `json`,
+`jsona`, `jsonl`, `xlsx`). The full set is enumerated in
 [`libsq/source/drivertype`](../libsq/source/drivertype/drivertype.go).
 
 Code is referenced by file and symbol rather than copied here, so read the source for signatures.
@@ -242,7 +242,7 @@ classDiagram
     %% Notes (must be outside namespace blocks)
     note for `run.Run` "CLI execution context with
      all injectable resources"
-    note for `postgres.driveri` "One of nine SQL drivers.
+    note for `postgres.driveri` "One of ten SQL drivers.
      Document drivers (csv, json, xlsx)
      implement Driver only"
     note for `tablew.recordWriter` "One of the output formats:
@@ -333,8 +333,9 @@ sq/
 
 SQLite and DuckDB are the two embedded SQL drivers: they read a local file and need no server.
 rqlite executes SQLite SQL but is a network service, so it is a client/server driver. Databricks
-is hosted: there is no container to test it against, and it has no transactions. See
-[DRIVERS.md](./DRIVERS.md).
+is hosted: there is no container to test it against, and it has no transactions. Cassandra's query
+language, CQL, isn't SQL: see [Engines that can't execute SQL](#engines-that-cant-execute-sql). For
+more, see [DRIVERS.md](./DRIVERS.md).
 
 ## SQL Dialects
 
@@ -357,6 +358,7 @@ from the common value, is in [DRIVERS.md](./DRIVERS.md#dialect-configuration).
 | ClickHouse | `drivers/clickhouse/` | `drivertype.ClickHouse` | `?`           | `` ` `` | 10000     | No      | No      | Yes             | `TxNoOp`  |
 | Oracle     | `drivers/oracle/`     | `drivertype.Oracle`     | `:1, :2...`   | `"`     | 1000      | Yes     | No      | Yes             | `TxFull`  |
 | Databricks | `drivers/databricks/` | `drivertype.Databricks` | `?`           | `` ` `` | 10000     | No      | Yes     | Yes             | `TxNone`  |
+| Cassandra  | `drivers/cassandra/`  | `drivertype.Cassandra`  | `?`           | `"`     | 1         | No      | No      | Yes             | `TxNone`  |
 
 ## Data Type System
 
@@ -383,7 +385,7 @@ Databricks uses `dbTypeForKind`. The
 drivers keep a `createTblKindDefaults` map supplying the `DEFAULT` clause per `Kind`, because the
 sensible default is dialect-specific (Postgres uses `DEFAULT 'epoch'::date` for `kind.Date`;
 Oracle cannot use `EMPTY_BLOB()` as a default at all). ClickHouse and Databricks have no such
-map.
+map. Cassandra doesn't map a kind to a type, since its driver doesn't create tables.
 
 #### Kind → native type, all drivers
 
@@ -435,9 +437,10 @@ The gaps that table papers over:
    the `MarshalText` and `parse` switches (`String` and `UnmarshalText` delegate to them).
 2. **Every SQL driver's type mapping**, in both directions (see the
    [file reference](#per-driver-dialect-and-type-mapping)): `sqlite3`, `rqlite`, `duckdb`,
-   `postgres`, `sqlserver`, `mysql`, `clickhouse`, `oracle` and `databricks`. A new `Kind` is
-   only as good as its least-complete driver, so an engine with no native equivalent still needs
-   a deliberate substitution rather than being skipped.
+   `postgres`, `sqlserver`, `mysql`, `clickhouse`, `oracle` and `databricks`. For `cassandra`,
+   that's `kindFromType` and `scanType` in `decode.go`, and `convertValue` in `encode.go`. A new
+   `Kind` is only as good as its least-complete driver, so an engine with no native equivalent still
+   needs a deliberate substitution rather than being skipped.
 3. **Value scanning**, if the type needs a special scan destination: the driver's `RecordMeta`.
 4. **Ingest detection and widening** use `kind.Detector` in `libsq/core/kind/detect.go`
    and `kind.Widener` in `libsq/core/kind/widen.go`. If ingested values need normalization,
@@ -550,6 +553,28 @@ For examples, see the [Query Guide](https://sq.io/docs/query/#segment-order). Th
 [reference SQL tests](../libsq/query_pipeline_order_test.go) and
 [grouped join tests](../libsq/query_group_join_test.go) check the resulting rows and errors.
 
+### Engines that can't execute SQL
+
+A driver whose engine can't execute the SQL that sq renders implements
+[`driver.TableReadPlanner`](../libsq/driver/tableread.go), as Cassandra's does. The pipeline then
+asks the driver how to read each table. [Planning](../libsq/tableread.go) ·
+[Column names](../libsq/tableread_resolve.go)
+
+- **Direct.** If the query reads one table, and a `driver.TableRead` can describe all of it, the
+  driver plans all of it: the columns, filters, order, row range, `unique` or `count`. If that plan
+  is complete, the source executes it.
+- **Staged.** Otherwise, the driver plans a read of each table, with the columns and filters that
+  the query needs. The pipeline copies the rows to the scratch database, which executes the SQL, as
+  for a cross-source join.
+
+A term of the `where` is a filter only if every row of the result has to meet it. So it's a term of
+the top-level `&&`, and its table isn't one that an outer join pads with `NULL`s. The scratch
+database evaluates the filters that a plan doesn't apply. A driver can refuse a read that costs too
+much, by returning an error.
+
+The pipeline also checks each column name against the tables' columns, because SQLite reads a
+double-quoted name that it doesn't know as a string.
+
 ## File Reference
 
 ### Core framework
@@ -582,3 +607,4 @@ are relative to the driver's package directory.
 | ClickHouse | `drivers/clickhouse/clickhouse.go` | `typefields.go`, `clickHouseType.kind` | `render.go`, `dbTypeNameFromKind` |
 | Oracle     | `drivers/oracle/oracle.go`         | `render.go`, `kindFromDBTypeName`      | `render.go`, `dbTypeNameFromKind` |
 | Databricks | `drivers/databricks/databricks.go` | `metadata.go`, `kindFromDBTypeName`    | `ddl.go`, `dbTypeForKind`         |
+| Cassandra  | `drivers/cassandra/cassandra.go`   | `decode.go`, `kindFromType`            | None                              |

@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../jsonschema/theme.schema.json
+# $schema: ../jsonschema/theme.schema.json
 # Solarized colors, Copyright (c) 2011 Ethan Schoonover. MIT License.
 title: Solarized
 description: "Precise, low-contrast colors with a fixed set of accents. By Ethan Schoonover."

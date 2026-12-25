@@ -167,7 +167,7 @@ and the `system.tables` catalog.
 
 | Field                       | Source                                                          |
 | --------------------------- | --------------------------------------------------------------- |
-| `name`, `schema`, `catalog` | `currentDatabase()`                                             |
+| `name`, `schema`, `catalog` | Schema override or `currentDatabase()`                          |
 | `user`                      | `currentUser()`                                                 |
 | `db_product`                | `"ClickHouse " + version()`                                     |
 | `db_version`                | `version()`                                                     |
