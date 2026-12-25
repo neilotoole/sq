@@ -38,7 +38,8 @@ type DBWriter struct {
 	destDrvr driver.Driver
 
 	// openDest returns the destination grip. Open calls it, and sets
-	// destGrip from it.
+	// destGrip from it. It may be called more than once, because
+	// checkConnLimit can call it too, and must return the same grip each time.
 	openDest func(ctx context.Context) (driver.Grip, error)
 	destGrip driver.Grip
 	destTbl  string
@@ -164,6 +165,10 @@ func NewDBWriter(msg string, destGrip driver.Grip, destTbl string, recChSize int
 // leaving an empty database file behind (gh1599). A query that fails on a
 // later row fails after Open, so the file is still created then (gh1607).
 //
+// QuerySQL also calls openDest before the query runs, if the query is against
+// destSrc too, and its pool is limited to one connection (see checkConnLimit).
+// So openDest must return the same grip each time.
+//
 // destSrc is the destination source, and destDrvr its driver. If destDrvr
 // is read-only (driver.Metadata.ReadOnly), Open refuses the destination
 // before it calls openDest, so nothing connects to the destination.
@@ -198,9 +203,9 @@ func NewLazyDBWriter(msg string, destSrc *source.Source, destDrvr driver.Driver,
 // query must not have started: it could change data, as "DELETE ... RETURNING"
 // does.
 //
-// The query and the writer share a pool only if they use the same source. See
-// driver.Grips.Open, which returns one grip for a given handle, catalog and
-// schema. A query that joins sources runs against the join DB instead.
+// The query and the writer can share a pool only if they use the same source. See
+// driver.Grips.Open, which returns one grip for a given handle, catalog, schema
+// and access mode. A query that joins sources runs against the join DB instead.
 func checkConnLimit(ctx context.Context, queryGrip driver.Grip, recw RecordWriter) error {
 	w, ok := recw.(*DBWriter)
 	if !ok {
@@ -217,6 +222,27 @@ func checkConnLimit(ctx context.Context, queryGrip driver.Grip, recw RecordWrite
 		return err
 	}
 	if db.Stats().MaxOpenConnections != 1 {
+		return nil
+	}
+
+	// The access modes can still differ, as with "sq sql --readonly". Compare the
+	// pools. The writer normally opens the destination only once the query has
+	// returned a row, so that a failed query doesn't create a SQLite file. That
+	// can't happen here, because the query's grip has the same source open. But
+	// params in the destination's location, such as SQLite's _journal_mode, take
+	// effect even if the query then fails.
+	destGrip, err := w.openDest(ctx)
+	if err != nil {
+		return err
+	}
+	if destGrip == nil {
+		return nil // Open returns an error for this.
+	}
+	destDB, err := destGrip.DB(ctx)
+	if err != nil {
+		return err
+	}
+	if destDB != db {
 		return nil
 	}
 	return errz.Errorf("inserting into %s from a query of the same source needs two connections, but its %s is 1",
