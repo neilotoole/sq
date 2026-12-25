@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/bigquery"
 	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
@@ -520,6 +521,7 @@ func addQueryCmdFlags(cmd *cobra.Command) {
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
 	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
+	addOptionFlag(cmd.Flags(), bigquery.OptMaxBytesBilled)
 }
 
 // addResultFormatFlags adds the individual flags that control result

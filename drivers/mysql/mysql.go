@@ -180,7 +180,8 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.FunctionOverrides[ast.FuncNameSum] = render.FuncOverrideCastResult("DECIMAL(65, 30)")
 	r.FunctionOverrides[ast.FuncNameCatalog] = doRenderFuncCatalog
 	r.FunctionOverrides[ast.FuncNameRowNum] = renderFuncRowNum
-	r.RowNumGroupKeyIsAlias = d.rowNumGroupKeyIsAlias
+	r.RowNumGroupKey = true
+	r.InputHasCol = d.inputHasCol
 	r.FunctionOverrides[ast.FuncNameContains] = renderFuncContainsBinary
 	r.FunctionOverrides[ast.FuncNameStartsWith] = renderFuncStartsWithBinary
 	r.FunctionOverrides[ast.FuncNameEndsWith] = renderFuncEndsWithBinary
@@ -566,20 +567,20 @@ func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifEx
 	return errw(err)
 }
 
-// rowNumGroupKeyIsAlias checks whether the input has a column named name.
-// Preparing the SELECT lets the server resolve the name without executing
-// the query, including when from is a subquery. Only a missing column lets
-// GROUP BY fall back to the rownum() alias.
-func (d *driveri) rowNumGroupKeyIsAlias(ctx context.Context, db sqlz.Preparer, from, name string) (bool, error) {
+// inputHasCol implements render.Renderer.InputHasCol. Preparing the SELECT
+// lets the server resolve the name without executing the query, including when
+// from is a subquery. Only a missing column lets GROUP BY fall back to the
+// rownum() alias.
+func (d *driveri) inputHasCol(ctx context.Context, db sqlz.DB, from, name string) (bool, error) {
 	query := "SELECT " + d.Dialect().Enquote(name) + " " + from
 	stmt, err := db.PrepareContext(ctx, query)
 	if hasErrCode(err, errNumUnknownColumn) {
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
 		return false, errw(err)
 	}
-	return false, errw(stmt.Close())
+	return true, errw(stmt.Close())
 }
 
 // TableColumnTypes implements driver.SQLDriver.

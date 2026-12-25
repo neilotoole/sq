@@ -4,9 +4,9 @@ How `sq` is put together, with particular attention to SQL dialects and the type
 primary extension points for adding database support. How to write a driver is in
 [DRIVERS.md](./DRIVERS.md); how SLQ is parsed is in [GRAMMAR.md](./GRAMMAR.md).
 
-`sq` supports ten SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
-`clickhouse`, `oracle`, `databricks`, `cassandra`) and six document types (`csv`, `tsv`, `json`,
-`jsona`, `jsonl`, `xlsx`). The full set is enumerated in
+`sq` supports eleven SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
+`clickhouse`, `oracle`, `databricks`, `cassandra`, `bigquery`) and six document types (`csv`, `tsv`,
+`json`, `jsona`, `jsonl`, `xlsx`). The full set is enumerated in
 [`libsq/source/drivertype`](../libsq/source/drivertype/drivertype.go).
 
 Code is referenced by file and symbol rather than copied here, so read the source for signatures.
@@ -242,7 +242,7 @@ classDiagram
     %% Notes (must be outside namespace blocks)
     note for `run.Run` "CLI execution context with
      all injectable resources"
-    note for `postgres.driveri` "One of ten SQL drivers.
+    note for `postgres.driveri` "One of eleven SQL drivers.
      Document drivers (csv, json, xlsx)
      implement Driver only"
     note for `tablew.recordWriter` "One of the output formats:
@@ -332,10 +332,11 @@ sq/
 ```
 
 SQLite and DuckDB are the two embedded SQL drivers: they read a local file and need no server.
-rqlite executes SQLite SQL but is a network service, so it is a client/server driver. Databricks
-is hosted: there is no container to test it against, and it has no transactions. Cassandra's query
-language, CQL, isn't SQL: see [Engines that can't execute SQL](#engines-that-cant-execute-sql). For
-more, see [DRIVERS.md](./DRIVERS.md).
+rqlite executes SQLite SQL but is a network service, so it is a client/server driver. Databricks and
+BigQuery are hosted: there is no container to test them against, and `sq` has no transactions on
+them. Cassandra's query language, CQL, isn't SQL: see
+[Engines that can't execute SQL](#engines-that-cant-execute-sql). For more, see
+[DRIVERS.md](./DRIVERS.md).
 
 ## SQL Dialects
 
@@ -359,6 +360,7 @@ from the common value, is in [DRIVERS.md](./DRIVERS.md#dialect-configuration).
 | Oracle     | `drivers/oracle/`     | `drivertype.Oracle`     | `:1, :2...`   | `"`     | 1000      | Yes     | No      | Yes             | `TxFull`  |
 | Databricks | `drivers/databricks/` | `drivertype.Databricks` | `?`           | `` ` `` | 10000     | No      | Yes     | Yes             | `TxNone`  |
 | Cassandra  | `drivers/cassandra/`  | `drivertype.Cassandra`  | `?`           | `"`     | 1         | No      | No      | Yes             | `TxNone`  |
+| BigQuery   | `drivers/bigquery/`   | `drivertype.BigQuery`   | `?`           | `` ` `` | 10000     | No      | Yes     | Yes             | `TxNone`  |
 
 ## Data Type System
 
@@ -380,27 +382,27 @@ Each SQL driver maps types in both directions:
 
 ClickHouse parses the native type and uses `clickHouseType.kind` for inspect and query results.
 SQLite and rqlite export `DBTypeForKind` (the sqlite3 one is called by other packages), and
-Databricks uses `dbTypeForKind`. The
-[file reference](#file-reference) says where each lives. Alongside the reverse mapping, most
-drivers keep a `createTblKindDefaults` map supplying the `DEFAULT` clause per `Kind`, because the
-sensible default is dialect-specific (Postgres uses `DEFAULT 'epoch'::date` for `kind.Date`;
-Oracle cannot use `EMPTY_BLOB()` as a default at all). ClickHouse and Databricks have no such
-map. Cassandra doesn't map a kind to a type, since its driver doesn't create tables.
+Databricks uses `dbTypeForKind`. BigQuery uses `kindFromTypeName` and `typeForKind`. The
+[file reference](#file-reference) says where each lives. Alongside the reverse mapping, most drivers
+keep a `createTblKindDefaults` map supplying the `DEFAULT` clause per `Kind`, because the sensible
+default is dialect-specific (Postgres uses `DEFAULT 'epoch'::date` for `kind.Date`; Oracle cannot
+use `EMPTY_BLOB()` as a default at all). ClickHouse, Databricks and BigQuery have no such map.
+Cassandra doesn't map a kind to a type, since its driver doesn't create tables.
 
 #### Kind → native type, all drivers
 
-| Kind       | SQLite          | rqlite          | DuckDB          | PostgreSQL         | SQL Server         | MySQL        | ClickHouse      | Oracle           | Databricks      |
-| ---------- | --------------- | --------------- | --------------- | ------------------ | ------------------ | ------------ | --------------- | ---------------- | --------------- |
-| `Text`     | `TEXT`          | `TEXT`          | `VARCHAR`       | `TEXT`             | `NVARCHAR(MAX)`    | `TEXT`       | `String`        | `VARCHAR2(4000)` | `STRING`        |
-| `Int`      | `INTEGER`       | `INTEGER`       | `BIGINT`        | `BIGINT`           | `BIGINT`           | `INT`        | `Int64`         | `NUMBER(19,0)`   | `BIGINT`        |
-| `Float`    | `REAL`          | `REAL`          | `DOUBLE`        | `DOUBLE PRECISION` | `FLOAT`            | `DOUBLE`     | `Float64`       | `BINARY_DOUBLE`  | `DOUBLE`        |
-| `Decimal`  | `NUMERIC`       | `NUMERIC`       | `DECIMAL(38,9)` | `DECIMAL`          | `DECIMAL`          | `DECIMAL`    | `Decimal(18,4)` | `NUMBER`         | `DECIMAL(38,9)` |
-| `Bool`     | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`          | `BIT`              | `TINYINT(1)` | `Bool`          | `NUMBER(1,0)`    | `BOOLEAN`       |
-| `Bytes`    | `BLOB`          | `BLOB`          | `BLOB`          | `BYTEA`            | `VARBINARY(MAX)`   | `BLOB`       | `String`        | `BLOB`           | `BINARY`        |
-| `Datetime` | `DATETIME`      | `DATETIME`      | `TIMESTAMP`     | `TIMESTAMP`        | `DATETIME`         | `DATETIME`   | `DateTime`      | `TIMESTAMP`      | `TIMESTAMP_NTZ` |
-| `Date`     | `DATE`          | `DATE`          | `DATE`          | `DATE`             | `DATE`             | `DATE`       | `Date`          | `DATE`           | `DATE`          |
-| `Time`     | `TIME`          | `TIME`          | `TIME`          | `TIME`             | `TIME`             | `TIME`       | `DateTime`      | `TIMESTAMP`      | `TIME`          |
-| `UUID`     | `UUID TEXT`[^1] | `UUID TEXT`[^1] | `UUID`          | `UUID`             | `UNIQUEIDENTIFIER` | `CHAR(36)`   | `UUID`          | `VARCHAR2(36)`   | `STRING`        |
+| Kind       | SQLite          | rqlite          | DuckDB          | PostgreSQL         | SQL Server         | MySQL        | ClickHouse      | Oracle           | Databricks      | BigQuery     |
+| ---------- | --------------- | --------------- | --------------- | ------------------ | ------------------ | ------------ | --------------- | ---------------- | --------------- | ------------ |
+| `Text`     | `TEXT`          | `TEXT`          | `VARCHAR`       | `TEXT`             | `NVARCHAR(MAX)`    | `TEXT`       | `String`        | `VARCHAR2(4000)` | `STRING`        | `STRING`     |
+| `Int`      | `INTEGER`       | `INTEGER`       | `BIGINT`        | `BIGINT`           | `BIGINT`           | `INT`        | `Int64`         | `NUMBER(19,0)`   | `BIGINT`        | `INT64`      |
+| `Float`    | `REAL`          | `REAL`          | `DOUBLE`        | `DOUBLE PRECISION` | `FLOAT`            | `DOUBLE`     | `Float64`       | `BINARY_DOUBLE`  | `DOUBLE`        | `FLOAT64`    |
+| `Decimal`  | `NUMERIC`       | `NUMERIC`       | `DECIMAL(38,9)` | `DECIMAL`          | `DECIMAL`          | `DECIMAL`    | `Decimal(18,4)` | `NUMBER`         | `DECIMAL(38,9)` | `BIGNUMERIC` |
+| `Bool`     | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`          | `BIT`              | `TINYINT(1)` | `Bool`          | `NUMBER(1,0)`    | `BOOLEAN`       | `BOOL`       |
+| `Bytes`    | `BLOB`          | `BLOB`          | `BLOB`          | `BYTEA`            | `VARBINARY(MAX)`   | `BLOB`       | `String`        | `BLOB`           | `BINARY`        | `BYTES`      |
+| `Datetime` | `DATETIME`      | `DATETIME`      | `TIMESTAMP`     | `TIMESTAMP`        | `DATETIME`         | `DATETIME`   | `DateTime`      | `TIMESTAMP`      | `TIMESTAMP_NTZ` | `DATETIME`   |
+| `Date`     | `DATE`          | `DATE`          | `DATE`          | `DATE`             | `DATE`             | `DATE`       | `Date`          | `DATE`           | `DATE`          | `DATE`       |
+| `Time`     | `TIME`          | `TIME`          | `TIME`          | `TIME`             | `TIME`             | `TIME`       | `DateTime`      | `TIMESTAMP`      | `TIME`          | `TIME`       |
+| `UUID`     | `UUID TEXT`[^1] | `UUID TEXT`[^1] | `UUID`          | `UUID`             | `UNIQUEIDENTIFIER` | `CHAR(36)`   | `UUID`          | `VARCHAR2(36)`   | `STRING`        | `STRING`     |
 
 [^1]: The CREATE TABLE builders, `AlterTableAddColumn` and the `AlterTableColumnKinds` rebuild
     of SQLite and rqlite append `COLLATE NOCASE`, so the column is declared
@@ -418,12 +420,12 @@ The gaps that table papers over:
   the test fixtures use it to choose column names (`fixt.ColNamePerKind`).
 - **No native `Bytes`.** ClickHouse stores binary data as `String`.
 - **No native `UUID`.** SQLite and rqlite declare `UUID TEXT`, MySQL `CHAR(36)`, Oracle
-  `VARCHAR2(36)`, Databricks `STRING`. MariaDB has a native `UUID`, but sq creates `CHAR(36)`,
-  as for MySQL.
-- **`Unknown` and `Null`** are handled inconsistently by design. SQLite, rqlite, DuckDB,
-  ClickHouse, Oracle and Databricks fall back to their text type; PostgreSQL and SQL Server map
-  `Unknown` to text but panic on `Null`; MySQL panics on both. A driver only meets either here
-  if an earlier stage failed to resolve a column's kind, so the panic is a deliberate assertion.
+  `VARCHAR2(36)`, Databricks and BigQuery `STRING`. MariaDB has a native `UUID`, but sq creates
+  `CHAR(36)`, as for MySQL.
+- **`Unknown` and `Null`** are handled inconsistently by design. SQLite, rqlite, DuckDB, ClickHouse,
+  Oracle, Databricks and BigQuery fall back to their text type; PostgreSQL and SQL Server map
+  `Unknown` to text but panic on `Null`; MySQL panics on both. A driver only meets either here if an
+  earlier stage failed to resolve a column's kind, so the panic is a deliberate assertion.
 - **Oracle `NUMBER`** is ambiguous on the wire: a computed `NUMBER` carries no precision or
   scale, so `kindFromDBTypeName` cannot tell an integer from a fractional value and returns
   `kind.Decimal`. See `refineBareNumberKind` in `drivers/oracle/render.go` and
@@ -437,10 +439,10 @@ The gaps that table papers over:
    the `MarshalText` and `parse` switches (`String` and `UnmarshalText` delegate to them).
 2. **Every SQL driver's type mapping**, in both directions (see the
    [file reference](#per-driver-dialect-and-type-mapping)): `sqlite3`, `rqlite`, `duckdb`,
-   `postgres`, `sqlserver`, `mysql`, `clickhouse`, `oracle` and `databricks`. For `cassandra`,
-   that's `kindFromType` and `scanType` in `decode.go`, and `convertValue` in `encode.go`. A new
-   `Kind` is only as good as its least-complete driver, so an engine with no native equivalent still
-   needs a deliberate substitution rather than being skipped.
+   `postgres`, `sqlserver`, `mysql`, `clickhouse`, `oracle`, `databricks` and `bigquery`. For
+   `cassandra`, that's `kindFromType` and `scanType` in `decode.go`, and `convertValue` in
+   `encode.go`. A new `Kind` is only as good as its least-complete driver, so an engine with no
+   native equivalent still needs a deliberate substitution rather than being skipped.
 3. **Value scanning**, if the type needs a special scan destination: the driver's `RecordMeta`.
 4. **Ingest detection and widening** use `kind.Detector` in `libsq/core/kind/detect.go`
    and `kind.Widener` in `libsq/core/kind/widen.go`. If ingested values need normalization,
@@ -457,7 +459,8 @@ The gaps that table papers over:
    `libsq/driver/record.go`, and the MySQL driver's own copies, `newInsertMungeFunc` and
    `mungeSetZeroValue` in `drivers/mysql/metadata.go`. The Databricks driver's `mungeFunc` never
    substitutes zero values, and its bind plan (`bindFor`, in `drivers/databricks/write.go`) keys
-   on the destination column's native type, not its kind.
+   on the destination column's native type, not its kind. The same is true of the BigQuery
+   driver's `mungeFunc` (`load.go`) and `rowEncoder` (`encode.go`).
 8. **Column defaults**: the `createTblKindDefaults` map of each driver that has one.
 9. **SQLite and rqlite table rebuild**: `AlterTableColumnKinds` in `drivers/sqlite3/alter.go` and
    `drivers/rqlite/rqlite.go`, if the kind's column declaration carries more than a type name.
@@ -535,15 +538,16 @@ FROM (SELECT DISTINCT "first_name" FROM "actor") "actor"
 - **Column scope.** Each outer query reads the columns its subquery exposes.
   `render.SubqueryCols` tracks qualified selectors through aliases. In a join after a
   subquery, qualify columns from the joined table. [Subquery column mapping](../libsq/ast/render/render.go)
-- **Aliases and grouping.** The resolver uses the clause and its position in the pipeline
-  to choose between input columns and result aliases. The planner pairs `group_by` and
-  `having` with their aggregate projection. On MySQL and MariaDB, a group key can name
-  either an input column or a `rownum()` alias. If a sort needs that key and the input
-  columns are unknown, the driver prepares a `SELECT` without executing it to check whether
-  the input has that column. If the caller supplies session or transaction setup statements,
-  `ExecSLQ` checks the column after setup on the query's connection, so it sees temporary
-  tables. `SLQ2SQL` skips setup and checks the current schema. If the table doesn't exist yet,
-  it keeps the input binding. [Name resolver](../libsq/query_resolve.go)
+- **Aliases and grouping.** The resolver uses the clause and its position in the pipeline to choose
+  between input columns and result aliases. The planner pairs `group_by` and `having` with their
+  aggregate projection. On MySQL and MariaDB, a group key can name either an input column or a
+  `rownum()` alias. If a sort needs that key and the input columns are unknown, the driver prepares
+  a `SELECT` without executing it to check whether the input has that column. If the caller supplies
+  session or transaction setup statements, `ExecSLQ` checks the column after setup on the query's
+  connection, so it sees temporary tables. `SLQ2SQL` skips setup and checks the current schema. If
+  the table doesn't exist yet, it keeps the input binding. BigQuery does the same check, with a
+  query that returns no rows, for any name in a `GROUP BY` or `HAVING` that could be either.
+  [Name resolver](../libsq/query_resolve.go)
 - **Ordering.** An outer query can reuse a subquery's sort keys. Plain projections can carry
   them as hidden columns. If a required sort key is lost, a later row range or `rownum()`
   reports an error. On Databricks, `SELECT DISTINCT` sorts a renamed key by its position in
@@ -608,3 +612,4 @@ are relative to the driver's package directory.
 | Oracle     | `drivers/oracle/oracle.go`         | `render.go`, `kindFromDBTypeName`      | `render.go`, `dbTypeNameFromKind` |
 | Databricks | `drivers/databricks/databricks.go` | `metadata.go`, `kindFromDBTypeName`    | `ddl.go`, `dbTypeForKind`         |
 | Cassandra  | `drivers/cassandra/cassandra.go`   | `decode.go`, `kindFromType`            | None                              |
+| BigQuery   | `drivers/bigquery/bigquery.go`     | `values.go`, `kindFromTypeName`        | `ddl.go`, `typeForKind`           |

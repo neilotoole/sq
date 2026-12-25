@@ -44,6 +44,15 @@ func TestSQLPartition(t *testing.T) {
 		"SQLEmbedded() + SQLAllExternal() must partition SQLAll()")
 }
 
+// TestVersionless pins the handles whose engine has no server version. The
+// shared tests require a valid version for every other handle, so adding one
+// here turns those checks off for it.
+func TestVersionless(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, []string{sakila.BQ}, sakila.Versionless())
+}
+
 // TestCrossSourceDests asserts the cross-source pairing invariants that keep
 // the test matrix at {embedded}x{target} + self-inserts (see gh #964).
 func TestCrossSourceDests(t *testing.T) {
@@ -107,6 +116,7 @@ func TestSakila_SQL(t *testing.T) { //nolint:tparallel
 	require.Equal(t, "@sakila_ch", sakila.CH)
 	require.Equal(t, "@sakila_or", sakila.Ora)
 	require.Equal(t, "@sakila_rq", sakila.RQ)
+	require.Equal(t, "@sakila_bq", sakila.BQ)
 
 	handles := sakila.SQLAll()
 	for _, handle := range handles {
