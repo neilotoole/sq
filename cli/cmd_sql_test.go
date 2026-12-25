@@ -1095,6 +1095,59 @@ func TestSQL_ReadOnlyWithInsert_DestStaysRW(t *testing.T) {
 		"--readonly should apply to the source only; INSERT into dest must succeed")
 }
 
+// TestSQL_ReadOnly_SelfInsert verifies that --readonly still protects the
+// source if --insert is into the same source. The SQL can write, although it
+// returns rows to insert.
+func TestSQL_ReadOnly_SelfInsert(t *testing.T) {
+	t.Parallel()
+
+	const (
+		errSQLite = "attempt to write a readonly database"
+		errDuckDB = "sql: --readonly can't be used with --insert into the same DuckDB source: @db"
+	)
+	testCases := []struct {
+		name, params string
+		typ          drivertype.Type
+		wantWriteErr string
+		wantReadErr  string
+	}{
+		{name: "sqlite", typ: drivertype.SQLite, wantWriteErr: errSQLite},
+		{name: "sqlite_wal", typ: drivertype.SQLite, params: "?_journal_mode=WAL", wantWriteErr: errSQLite},
+		{name: "sqlite_shared_cache", typ: drivertype.SQLite, params: "?cache=shared", wantWriteErr: errSQLite},
+		{name: "duckdb", typ: drivertype.DuckDB, wantWriteErr: errDuckDB, wantReadErr: errDuckDB},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil).Hush().Add(source.Source{
+				Handle:   "@db",
+				Type:     tc.typ,
+				Location: tc.typ.String() + "://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "test.db")) + tc.params,
+			})
+			require.NoError(t, tr.Exec("sql", "--src=@db", "CREATE TABLE t AS SELECT 1 AS id"))
+
+			for _, flg := range []string{"--readonly", "--ro"} {
+				err := tr.Reset().Exec("sql", "--src=@db", flg, "--insert=@db.out",
+					"INSERT INTO t VALUES (2) RETURNING id")
+				require.ErrorContains(t, err, tc.wantWriteErr)
+			}
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@db", "--csv", "--no-header", "SELECT id FROM t"))
+			require.Equal(t, "1\n", tr.Out.String(), "the source must not change")
+
+			// The insert itself works, if the driver supports it.
+			err := tr.Reset().Exec("sql", "--src=@db", "--readonly", "--insert=@db.out", "SELECT id FROM t")
+			if tc.wantReadErr != "" {
+				require.EqualError(t, err, tc.wantReadErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@db", "--csv", "--no-header", "SELECT id FROM out"))
+			require.Equal(t, "1\n", tr.Out.String())
+		})
+	}
+}
+
 // TestSQL_ReadOnly_RejectsWrites verifies a write statement under --readonly
 // surfaces DuckDB's native read-only error cleanly. Uses a temp copy of the
 // shared fixture so the write attempt can't accidentally mutate it.

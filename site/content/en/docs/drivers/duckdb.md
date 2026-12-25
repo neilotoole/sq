@@ -140,13 +140,19 @@ For `sq inspect`, `sq slq`, `sq diff` and `sq ping`, an `access_mode` in the loc
 overrides the default.
 
 `sq sql --readonly` (or `--ro`) returns an error if the location sets `access_mode=READ_WRITE`,
-because the two contradict each other.
+because the two contradict each other. It also returns an error if you
+[`--insert`](/docs/output#insert) into the source that you're reading, because DuckDB can't open one
+file both read-only and for writing.
+
+If a location sets `access_mode` twice, with different values, or in a way that DuckDB ignores, such
+as `access_mode=READ_ONLY;threads=2` (with `;` instead of `&`), `sq` returns an error instead of
+opening the file.
 
 {{< alert icon="👉" >}}
 If the path of a DuckDB file contains `#`, the parameters in its location have no effect, so `sq`
-can't open the file read-only. `sq sql --readonly` returns an error, and so does any command if the
-location sets `access_mode=READ_ONLY`. Otherwise, commands such as `sq inspect` open the file
-`READ_WRITE`. To avoid this, rename the file or directory.
+can't open the file read-only. `sq sql --readonly` returns an error. So does any command that opens
+the file, if its location sets `access_mode=READ_ONLY`. Otherwise, commands such as `sq inspect` open
+the file `READ_WRITE`. To avoid this, rename the file or directory.
 {{< /alert >}}
 
 ## Type mapping

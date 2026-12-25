@@ -163,7 +163,11 @@ func TestReadOnly_Explicit_ConflictWithURL(t *testing.T) {
 func TestReadOnly_LocationForms(t *testing.T) {
 	t.Parallel()
 
-	const errHash = "cannot open @src read-only: its file path contains '#'"
+	const (
+		errHash          = "cannot open @src read-only: its file path contains '#'"
+		errIgnored       = "cannot open @src: its location sets access_mode where DuckDB ignores it"
+		errContradictory = "cannot open @src: its location sets access_mode to both "
+	)
 	testCases := []struct {
 		name   string
 		file   string
@@ -191,9 +195,58 @@ func TestReadOnly_LocationForms(t *testing.T) {
 			name: "uppercase_read_write", params: "?ACCESS_MODE=READ_WRITE", mode: driver.ModeReadOnlyExplicit,
 			wantOpenErr: "its location sets ACCESS_MODE=READ_WRITE",
 		},
+		{name: "undefined", params: "?access_mode=UNDEFINED", mode: driver.ModeReadOnlyExplicit},
+		{name: "read_only_lowercase", params: "?Access_Mode=read_only", mode: driver.ModeReadWrite},
+
+		// DuckDB cuts the value at the NUL. Only the check after opening finds it.
 		{
-			name: "two_keys", params: "?access_mode=READ_ONLY&ACCESS_MODE=AUTOMATIC",
-			mode: driver.ModeReadOnlyExplicit,
+			name: "nul", params: "?access_mode=READ_WRITE%00", mode: driver.ModeReadOnlyExplicit,
+			wantOpenErr: "cannot open @src read-only: DuckDB opened it for writing",
+		},
+
+		// DuckDB would use either value.
+		{
+			name: "contradictory", params: "?access_mode=READ_ONLY&ACCESS_MODE=AUTOMATIC",
+			mode: driver.ModeReadWrite, wantOpenErr: errContradictory,
+		},
+		{
+			name: "contradictory_implicit", params: "?access_mode=READ_ONLY&ACCESS_MODE=AUTOMATIC",
+			mode: driver.ModeReadOnly, wantOpenErr: errContradictory,
+		},
+		{
+			name: "contradictory_explicit", params: "?access_mode=READ_ONLY&ACCESS_MODE=AUTOMATIC",
+			mode: driver.ModeReadOnlyExplicit, wantOpenErr: errContradictory,
+		},
+		{name: "same_value_twice", params: "?access_mode=READ_ONLY&ACCESS_MODE=read_only", mode: driver.ModeReadWrite},
+
+		// duckdb-go would skip access_mode.
+		{
+			name: "ignored_semicolon", params: "?access_mode=READ_ONLY;threads=2",
+			mode: driver.ModeReadWrite, wantOpenErr: errIgnored,
+		},
+		{
+			name: "ignored_semicolon_last", params: "?threads=2;access_mode=READ_ONLY",
+			mode: driver.ModeReadWrite, wantOpenErr: errIgnored,
+		},
+		{
+			name: "ignored_escape", params: "?access_mode=READ_ONLY%",
+			mode: driver.ModeReadWrite, wantOpenErr: errIgnored,
+		},
+		{
+			name: "ignored_fragment", params: "?threads=2#x&access_mode=READ_ONLY",
+			mode: driver.ModeReadWrite, wantOpenErr: errIgnored,
+		},
+		{
+			name: "ignored_fragment_start", params: "?threads=2#ACCESS%5FMODE=READ_ONLY",
+			mode: driver.ModeReadWrite, wantOpenErr: errIgnored,
+		},
+		{
+			name: "ignored_hash_in_path", file: "a#b.duckdb", params: "?access_mode=READ_ONLY;threads=2",
+			mode: driver.ModeReadWrite, wantOpenErr: errIgnored,
+		},
+		{
+			name: "hash_in_path_access_mode_read_write", file: "a#b.duckdb", params: "?access_mode=READ_WRITE",
+			mode: driver.ModeReadWrite, wantWritable: true,
 		},
 		{name: "hash_in_path", file: "a#b.duckdb", mode: driver.ModeReadOnlyExplicit, wantOpenErr: errHash},
 		{
@@ -232,6 +285,7 @@ func TestReadOnly_LocationForms(t *testing.T) {
 			grip, err := drvr.Open(ctx, src, tc.mode)
 			if tc.wantOpenErr != "" {
 				require.ErrorContains(t, err, tc.wantOpenErr)
+				require.ErrorContains(t, drvr.Ping(ctx, src, tc.mode), tc.wantOpenErr)
 				return
 			}
 			require.NoError(t, err)

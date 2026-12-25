@@ -169,6 +169,20 @@ func TestApplyReadOnlyToLocation(t *testing.T) {
 			wantChanged: true,
 		},
 		{
+			// DuckDB opens the file READ_WRITE.
+			name:        "undefined_explicit_overridden",
+			in:          "duckdb:///path/to/f.duckdb?access_mode=undefined&threads=4",
+			explicit:    true,
+			wantOut:     "duckdb:///path/to/f.duckdb?access_mode=READ_ONLY&threads=4",
+			wantChanged: true,
+		},
+		{
+			name:        "undefined_implicit_unchanged",
+			in:          "duckdb:///path/to/f.duckdb?access_mode=UNDEFINED",
+			wantOut:     "duckdb:///path/to/f.duckdb?access_mode=UNDEFINED",
+			wantChanged: false,
+		},
+		{
 			name:        "read_write_uppercase_key_wins_implicit",
 			in:          "duckdb:///path/to/f.duckdb?ACCESS_MODE=READ_WRITE",
 			wantOut:     "duckdb:///path/to/f.duckdb?ACCESS_MODE=READ_WRITE",
@@ -373,7 +387,8 @@ func TestCanReopenReadOnly(t *testing.T) {
 		{loc: "duckdb:///d/x.db?ACCESS_MODE=READ_WRITE", want: false},
 		{loc: "duckdb:///d/x.db?access_mode=READ_WRITE#f", want: false},
 		{loc: "duckdb:///d/x.db?threads=2#f", want: true},
-		{loc: "duckdb:///d/x.db?access_mode=%zz", want: true},
+		{loc: "duckdb:///d/x.db?access_mode=%zz", want: false},
+		{loc: "duckdb:///d/x.db?threads=%zz", want: true},
 		{loc: "duckdb:///d/a#b.db", want: false},
 		{loc: "duckdb:///d/a#b.db?threads=2", want: false},
 		{loc: "duckdb://", want: false},

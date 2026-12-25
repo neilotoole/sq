@@ -1,6 +1,8 @@
 package duckdb
 
 import (
+	"context"
+	"database/sql"
 	"net/url"
 	"strings"
 
@@ -20,6 +22,10 @@ type locationParts struct {
 
 	path  string
 	query string
+
+	// ignored is the text after path that duckdb-go ignores: the malformed
+	// params, and the fragment.
+	ignored string
 
 	// hashInPath is true if path contains "#". Then duckdb-go ignores the
 	// location's params.
@@ -43,9 +49,44 @@ func parseLocation(loc string) (parts locationParts, ok bool) {
 	}
 	parts.path, parts.query, _ = strings.Cut(bare, "?")
 	parts.hashInPath = strings.Contains(parts.path, "#")
-	parts.query, _, _ = strings.Cut(parts.query, "#")
+	parts.query, parts.ignored, _ = strings.Cut(parts.query, "#")
 	parts.params, _ = url.ParseQuery(parts.query)
+	for param := range strings.SplitSeq(parts.query, "&") {
+		if _, err := url.ParseQuery(param); err != nil {
+			parts.ignored += "&" + param
+		}
+	}
 	return parts, true
+}
+
+// checkAccessMode returns an error if it's not clear how src's location wants
+// the file to be opened: it has an access_mode that duckdb-go ignores, such as
+// "access_mode=READ_ONLY;threads=2", or it has two that differ, of which DuckDB
+// uses either one. Otherwise, a location that sets access_mode=READ_ONLY could
+// be opened for writing.
+func checkAccessMode(src *source.Source) error {
+	parts, _ := parseLocation(src.Location)
+	for _, param := range strings.FieldsFunc(parts.ignored, func(r rune) bool {
+		return strings.ContainsRune("&;#?", r)
+	}) {
+		key, _, _ := strings.Cut(param, "=")
+		if unescaped, err := url.QueryUnescape(key); err == nil {
+			key = unescaped
+		}
+		if strings.EqualFold(key, accessModeKey) {
+			return errz.Errorf("duckdb: cannot open %s: its location sets access_mode where DuckDB ignores it",
+				src.Handle)
+		}
+	}
+
+	_, mode, _ := accessModeParam(parts.params)
+	for key, vals := range parts.params {
+		if strings.EqualFold(key, accessModeKey) && !strings.EqualFold(vals[0], mode) {
+			return errz.Errorf("duckdb: cannot open %s: its location sets access_mode to both %s and %s",
+				src.Handle, mode, vals[0])
+		}
+	}
+	return nil
 }
 
 // accessModeParam returns the access_mode param in params, with its key and
@@ -75,9 +116,9 @@ func accessModeParam(params url.Values) (key, mode string, ok bool) {
 //
 // The access_mode policy matrix (values compared case-insensitively):
 //   - no access_mode in loc: READ_ONLY appended (implicit and explicit).
-//   - access_mode=AUTOMATIC: overridden to READ_ONLY when explicit
-//     (AUTOMATIC expresses no strong preference, while --readonly does);
-//     unchanged when implicit.
+//   - access_mode=AUTOMATIC, or UNDEFINED, which DuckDB treats in the same way:
+//     overridden to READ_ONLY when explicit (they express no strong
+//     preference, while --readonly does); unchanged when implicit.
 //   - access_mode=READ_ONLY: unchanged (already read-only).
 //   - access_mode=READ_WRITE: unchanged. The user's explicit choice wins;
 //     for the explicit --readonly flag, the CLI surfaces the conflict as
@@ -104,8 +145,8 @@ func ApplyReadOnlyToLocation(loc string, explicit bool) (out string, changed boo
 	}
 
 	if _, mode, has := accessModeParam(parts.params); has {
-		if explicit && strings.EqualFold(mode, "AUTOMATIC") {
-			// AUTOMATIC defaults to READ_WRITE for a local file, which
+		if explicit && (strings.EqualFold(mode, "AUTOMATIC") || strings.EqualFold(mode, "UNDEFINED")) {
+			// These default to READ_WRITE for a local file, which
 			// would silently defeat --readonly: override it. Re-encoding
 			// may reorder params, but only on this rare override path.
 			for k := range parts.params {
@@ -146,6 +187,30 @@ func checkReadOnlyPath(src *source.Source, mode driver.AccessMode) error {
 	return errz.Errorf("duckdb: cannot open %s read-only: its file path contains '#'", src.Handle)
 }
 
+// checkOpenedReadOnly returns an error if db, opened for src, must be read-only
+// but isn't. The other checks predict how duckdb-go and DuckDB read src's
+// location. This one asks DuckDB, in case that's wrong. It does nothing for an
+// in-memory database, which can't be read-only.
+func checkOpenedReadOnly(ctx context.Context, src *source.Source, db *sql.DB, mode driver.AccessMode) error {
+	if filePathFromLocation(src.Location) == "" {
+		return nil
+	}
+	accessMode, _ := ExplicitAccessMode(src.Location)
+	if mode != driver.ModeReadOnlyExplicit && !strings.EqualFold(accessMode, "READ_ONLY") {
+		return nil
+	}
+
+	var readOnly bool
+	const q = "SELECT readonly FROM duckdb_databases() WHERE database_name = current_database()"
+	if err := db.QueryRowContext(ctx, q).Scan(&readOnly); err != nil {
+		return errz.Wrapf(errw(err), "duckdb: check that %s is read-only", src.Handle)
+	}
+	if !readOnly {
+		return errz.Errorf("duckdb: cannot open %s read-only: DuckDB opened it for writing", src.Handle)
+	}
+	return nil
+}
+
 // Compile-time check: driveri implements driver.ReadOnlyConflictDetector.
 var _ driver.ReadOnlyConflictDetector = (*driveri)(nil)
 
@@ -169,12 +234,16 @@ var _ driver.ReadOnlyReopener = (*driveri)(nil)
 
 // CanReopenReadOnly implements driver.ReadOnlyReopener. It returns false for
 // an in-memory database, for a location that sets access_mode=READ_WRITE, and
-// for a file path that contains "#" (see checkReadOnlyPath).
+// for a file path that contains "#" (see checkReadOnlyPath). It also returns
+// false if checkAccessMode refuses loc.
 func (d *driveri) CanReopenReadOnly(loc string) bool {
 	if filePathFromLocation(loc) == "" {
 		return false
 	}
 	if parts, _ := parseLocation(loc); parts.hashInPath {
+		return false
+	}
+	if checkAccessMode(&source.Source{Location: loc}) != nil {
 		return false
 	}
 	_, conflict := d.DetectReadOnlyConflict(loc)
