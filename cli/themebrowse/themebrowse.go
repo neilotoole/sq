@@ -478,6 +478,11 @@ func (m *model) content() string {
 		Notice: m.notice, Status: m.cfg.Status, Preview: m.previewView,
 		Keys: m.helpKeys(), ShortHelp: shortHelp,
 	}
+	// Allow two spaces and the 60-column schema comment in the example.
+	// Keep the divider steady as the cursor moves to and from "none yet".
+	if m.cfg.Items[len(m.cfg.Items)-1].placeholder {
+		frame.MinPreviewWidth = 62
+	}
 	rows, items, cursor := m.listRows(frame.NameLimit())
 	return frame.Content(rows, items, cursor, &m.offset)
 }

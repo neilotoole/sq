@@ -16,7 +16,7 @@ const (
 	// maxGap and minGap bound the number of columns between the list and the
 	// preview, with the rule in the middle (or a column left of it, for an
 	// even gap). The gap shrinks from maxGap to leave the preview at least
-	// minPreview columns.
+	// minPreview columns, or more if requested by MinPreviewWidth.
 	maxGap, minGap = 8, 3
 	minPreview     = 56
 
@@ -40,7 +40,7 @@ type Frame struct {
 	Notice, Status  string
 	Keys            []key.Binding
 	Width, Height   int
-	MinPreviewWidth int // Hide the list below this width when the preview has focus.
+	MinPreviewWidth int // Preferred width. Hide the list below it when the preview has focus.
 	PreviewFocused  bool
 }
 
@@ -107,7 +107,8 @@ func (m Frame) Layout(all []string, isItem []bool, cursorRow int, offset *int) L
 	list := m.scroll(all, isItem, cursorRow, bodyHeight, offset)
 
 	gap := maxGap
-	for gap > minGap && m.Width-listWidth-gap-rightMargin < minPreview {
+	preferred := max(minPreview, m.MinPreviewWidth)
+	for gap > minGap && m.Width-listWidth-gap-rightMargin < preferred {
 		gap--
 	}
 	avail := m.Width - listWidth - gap - rightMargin

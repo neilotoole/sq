@@ -296,8 +296,7 @@ func createOwnTheme(dir, example string) (string, error) {
 		}
 		return "", errz.Err(err)
 	}
-	const directive = config.SchemaDirectivePrefix + "https://sq.io/jsonschema/latest/theme.schema.json\n"
-	_, err = f.WriteString(directive + example)
+	_, err = f.WriteString(example)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -343,6 +342,7 @@ func ownThemeExample(extends string, modes []theme.Background) string {
 		description = "Bold underlined headers."
 	}
 	var sb strings.Builder
+	sb.WriteString(config.SchemaDirectivePrefix + "https://sq.io/jsonschema/latest/theme.schema.json\n")
 	sb.WriteString("title: Personal\ndescription: " + description + "\nextends: " + extends + "\n")
 	for _, mode := range modes {
 		if mode == theme.Light {
@@ -743,10 +743,7 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 	if dir != "" {
 		lines = append(lines, detailPath(key, "Theme dir", dir, quiet(pr.Location), "", nil, width)...)
 	}
-	lines = append(lines,
-		"",
-		"",
-	)
+	lines = append(lines, "")
 	// The c key saves the example. The theme dir is above, so the file
 	// name is enough. The key is bold, as in the help line, and the file is
 	// styled like the dir, as a path.
@@ -768,8 +765,16 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 		}
 		lines = append(lines, lead+key(before)+quiet(pr.Location)(file)+key(after))
 	}
-	lines = append(lines, "")
-	colored := string(yamlw.Colorize(pr, []byte(example)))
+	// Wrap the schema comment only for display. Use the blank row above
+	// the example for the URL if it won't fit beside the label.
+	directive, body, _ := strings.Cut(example, "\n")
+	if ansi.StringWidth(directive)+2 <= width {
+		lines = append(lines, "")
+	}
+	for _, line := range strings.Split(ansi.Wrap(directive, width-2, ""), "\n") {
+		lines = append(lines, "  "+pr.Muted.Sprint(line))
+	}
+	colored := string(yamlw.Colorize(pr, []byte(body)))
 	for _, l := range strings.Split(strings.TrimRight(colored, "\n"), "\n") {
 		lines = append(lines, "  "+l)
 	}

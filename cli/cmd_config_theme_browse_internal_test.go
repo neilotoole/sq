@@ -59,24 +59,27 @@ func TestNoUserThemes(t *testing.T) {
 		pr := output.NewPrinting()
 		pr.EnableColor(color)
 		item := noUserThemes()
-		// The pane is 56 columns wide in an 80-column terminal.
+		// At 80 columns the pane has room for the full schema comment.
+		const width = 62
 		example := ownThemeExample("gruvbox", []theme.Background{theme.Dark, theme.Light})
-		body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, 56)
+		body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, width)
 
 		plain := ansi.Strip(body)
 		sep := string(filepath.Separator)
 		require.Contains(t, plain, "Guide:       "+ownThemeText+"\nTheme dir:   ~/.config/sq/themes"+sep+"\n",
 			"the guide is above the theme dir")
 		require.Contains(t, plain, "\nPress c to create personal.yml in the theme dir:\n")
-		// The whole example is shown, indented, extending the theme in use.
+		// The example includes the editor directive exactly as saved.
+		require.Contains(t, plain, "\n  # $schema: https://sq.io/jsonschema/latest/theme.schema.json\n  title: Personal\n")
 		require.Contains(t, plain, "\n  extends: gruvbox\n")
-		for _, line := range strings.Split(strings.TrimRight(example, "\n"), "\n") {
-			require.Contains(t, plain, "\n  "+line, "example line %q", line)
-		}
+		indented := strings.ReplaceAll(strings.TrimSuffix(example, "\n"), "\n", "\n  ")
+		require.Contains(t, plain, "\n  "+indented)
+		// Leave room for the description and its blank row in an 80x24 terminal.
+		require.LessOrEqual(t, strings.Count(plain, "\n")+1, 15)
 		// No line is wider than the theme browser shows in full at 80
 		// columns (TestModel_paneFitsAt80 in package themebrowse).
 		for _, line := range strings.Split(plain, "\n") {
-			require.LessOrEqual(t, ansi.StringWidth(line), 56, "line %q", line)
+			require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 		}
 		require.Equal(t, "Create your own themes by adding YAML files to sq's themes directory.", item.Description)
 
@@ -104,10 +107,12 @@ func TestNoUserThemes_narrow(t *testing.T) {
 	body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, width)
 	require.Contains(t, body, "Guide:\n  "+ownThemeText+"\n")
 	require.Contains(t, body, "\nPress c to create personal.yml in the\ntheme dir:\n")
-	// Every line but the example's fits; the example is YAML, so it isn't
-	// wrapped, and its section's lines are cut to the pane by the browser.
-	before, _, ok := strings.Cut(body, "\n\n  title:")
+	// The schema comment wraps for display. The YAML keys keep their indentation.
+	before, _, ok := strings.Cut(body, "\n  title:")
 	require.True(t, ok)
+	_, comment, ok := strings.Cut(before, "\n  # $schema:")
+	require.True(t, ok)
+	require.Equal(t, "https://sq.io/jsonschema/latest/theme.schema.json", strings.Join(strings.Fields(comment), ""))
 	for _, line := range strings.Split(before, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 	}
@@ -519,8 +524,8 @@ func TestCreateOwnTheme(t *testing.T) {
 	require.Equal(t, filepath.Join(dir, "personal.yml"), path)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	const directive = "# $schema: https://sq.io/jsonschema/latest/theme.schema.json\n"
-	require.Equal(t, directive+example, string(data))
+	require.Equal(t, example, string(data))
+	require.Equal(t, 1, strings.Count(example, "# $schema:"))
 
 	// The theme it writes loads, extending the theme in use.
 	th, err := theme.NewLoader(dir).Load("personal")
@@ -604,6 +609,7 @@ func TestNoUserThemes_noCreate(t *testing.T) {
 	require.NotContains(t, body, "Theme dir")
 	require.NotContains(t, body, "Press c")
 	require.Contains(t, body, "For example, personal.yml:")
+	require.Contains(t, body, "https://sq.io/jsonschema/latest/theme.schema.json")
 }
 
 // TestThemeEditor checks the editor for the browser's e key: none if

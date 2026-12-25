@@ -725,9 +725,8 @@ func TestModel_userGroupStyles(t *testing.T) {
 }
 
 // TestModel_paneFitsAt80 checks that at 80 columns, with the built-in
-// theme names in the list, a 56-column line in the "none yet" pane shows in
-// full. The cli package's TestNoUserThemes keeps that pane's lines within 56
-// columns.
+// theme names in the list, the "none yet" pane shows the complete
+// schema comment. The cli package's TestNoUserThemes checks the example.
 func TestModel_paneFitsAt80(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
@@ -738,14 +737,14 @@ func TestModel_paneFitsAt80(t *testing.T) {
 	} {
 		items = append(items, Item{Name: name})
 	}
-	line := strings.Repeat("x", 55) + "y"
+	const line = "  # $schema: https://sq.io/jsonschema/latest/theme.schema.json"
 	cfg := Config{
 		Items: items, Pr: pr, Preview: func(int, int) string { return "preview" },
 		NoUserThemes:     Item{Name: "none yet", Title: "Your own themes"},
 		NoUserThemesBody: func(int) string { return line },
 	}
 	m := newModel(cfg)
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 38})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	send(m, "G")
 	require.Contains(t, m.content(), line)
 }
