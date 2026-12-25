@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -77,7 +78,7 @@ func TestNoUserThemes(t *testing.T) {
 		// Leave room for the description and its blank row in an 80x24 terminal.
 		require.LessOrEqual(t, strings.Count(plain, "\n")+1, 15)
 		// No line is wider than the theme browser shows in full at 80
-		// columns (TestModel_paneFitsAt80 in package themebrowse).
+		// columns (TestModel_starterPreview in package themebrowse).
 		for _, line := range strings.Split(plain, "\n") {
 			require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 		}
@@ -102,22 +103,48 @@ func TestNoUserThemes_narrow(t *testing.T) {
 	t.Parallel()
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
-	const width = 42 // The pane at 60 columns.
+	const width = 42
 	example := ownThemeExample("default", []theme.Background{theme.Dark, theme.Light})
 	body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, width)
 	require.Contains(t, body, "Guide:\n  "+ownThemeText+"\n")
 	require.Contains(t, body, "\nPress c to create personal.yml in the\ntheme dir:\n")
-	// The schema comment wraps for display. The YAML keys keep their indentation.
 	before, _, ok := strings.Cut(body, "\n  title:")
 	require.True(t, ok)
-	_, comment, ok := strings.Cut(before, "\n  # $schema:")
-	require.True(t, ok)
-	require.Equal(t, "https://sq.io/jsonschema/latest/theme.schema.json", strings.Join(strings.Fields(comment), ""))
+	require.NotContains(t, before, "$schema:", "a partial directive would mislead editors")
+	require.Contains(t, strings.ReplaceAll(before, "\n  # ", ""), "https://sq.io/jsonschema/latest/theme.schema.json")
 	for _, line := range strings.Split(before, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 	}
 	require.Contains(t, noUserThemesBody(pr, "~/.config/sq/themes", example, true, 56),
 		"Guide:       "+ownThemeText+"\n")
+}
+
+// TestNoUserThemes_copy checks that copying the starter out of a 24-row
+// terminal produces a valid theme with the same settings as the file.
+func TestNoUserThemes_copy(t *testing.T) {
+	t.Parallel()
+	example := ownThemeExample("default", []theme.Background{theme.Dark, theme.Light})
+	for _, width := range []int{46, 48, 53, 54, 55, 56, 58, 61, 62, 64, 65, 66, 72} {
+		t.Run(strconv.Itoa(width), func(t *testing.T) {
+			t.Parallel()
+			pr := output.NewPrinting()
+			pr.EnableColor(true)
+			body := ansi.Strip(noUserThemesBody(pr, "~/.config/sq/themes", example, true, width))
+			require.LessOrEqual(t, strings.Count(body, "\n")+1, 18)
+			start := strings.Index(body, "  # ")
+			require.NotEqual(t, -1, start)
+			copied := body[start:]
+			for _, line := range strings.Split(copied, "\n") {
+				require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
+			}
+
+			require.Empty(t, theme.ParseFile("personal", []byte(copied)).Problems)
+			require.YAMLEq(t, example, copied)
+			if width >= 62 {
+				require.Contains(t, copied, "# $schema: https://sq.io/jsonschema/latest/theme.schema.json\n")
+			}
+		})
+	}
 }
 
 // TestTildePath checks that a path is shortened with "~" and shown only as

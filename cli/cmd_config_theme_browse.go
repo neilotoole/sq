@@ -765,16 +765,28 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 		}
 		lines = append(lines, lead+key(before)+quiet(pr.Location)(file)+key(after))
 	}
-	// Wrap the schema comment only for display. Use the blank row above
-	// the example for the URL if it won't fit beside the label.
+	// An editor directive has to fit on one line. In a narrower terminal
+	// show the URL as an ordinary comment so the example is still YAML.
 	directive, body, _ := strings.Cut(example, "\n")
 	if ansi.StringWidth(directive)+2 <= width {
-		lines = append(lines, "")
+		lines = append(lines, "", "  "+pr.Muted.Sprint(directive))
+	} else {
+		url := strings.TrimPrefix(directive, config.SchemaDirectivePrefix)
+		for _, part := range browse.WrapPath(url, width-4) {
+			lines = append(lines, "  "+pr.Muted.Sprint("# "+part))
+		}
 	}
-	for _, line := range strings.Split(ansi.Wrap(directive, width-2, ""), "\n") {
-		lines = append(lines, "  "+pr.Muted.Sprint(line))
+	// Fold the starter's long description and inline styles before
+	// coloring them. Indent continuation lines past the key.
+	rows := strings.Split(body, "\n")
+	for i, line := range rows {
+		if ansi.StringWidth(line)+2 > width {
+			indent := len(line) - len(strings.TrimLeft(line, " ")) + 2
+			wrapped := ansi.Wordwrap(line, width-2, "")
+			rows[i] = strings.ReplaceAll(wrapped, "\n", "\n"+strings.Repeat(" ", indent))
+		}
 	}
-	colored := string(yamlw.Colorize(pr, []byte(body)))
+	colored := string(yamlw.Colorize(pr, []byte(strings.Join(rows, "\n"))))
 	for _, l := range strings.Split(strings.TrimRight(colored, "\n"), "\n") {
 		lines = append(lines, "  "+l)
 	}

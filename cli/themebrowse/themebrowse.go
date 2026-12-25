@@ -479,9 +479,11 @@ func (m *model) content() string {
 		Keys: m.helpKeys(), ShortHelp: shortHelp,
 	}
 	// Allow two spaces and the 60-column schema comment in the example.
-	// Keep the divider steady as the cursor moves to and from "none yet".
+	// If both panes won't fit, give the example the full width while
+	// "none yet" is selected. Moving back to a theme restores the list.
 	if m.cfg.Items[len(m.cfg.Items)-1].placeholder {
 		frame.MinPreviewWidth = 62
+		frame.PreviewFocused = m.cfg.Items[m.cursor].placeholder
 	}
 	rows, items, cursor := m.listRows(frame.NameLimit())
 	return frame.Content(rows, items, cursor, &m.offset)
@@ -600,8 +602,10 @@ func (m *model) previewView(width, height int) []string {
 		}
 		top = strings.Join(styled, "\n")
 	case it.placeholder:
-		if top != "" {
-			top = ansi.Wrap(top, width, "")
+		// Drop the introduction before cutting off the example.
+		top = ansi.Wrap(top, width, "")
+		if strings.Count(top, "\n")+2+len(lines) > height {
+			top = ""
 		}
 	default:
 		// A usable built-in theme's description is padded to the tallest
