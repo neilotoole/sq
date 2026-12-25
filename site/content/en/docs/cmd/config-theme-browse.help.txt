@@ -1,13 +1,16 @@
 Browse the color themes, with a preview of sq's output in each one. Move
 with the arrow keys (or j and k; g and G for the first and last theme).
 Press enter to use the highlighted theme, the same as "sq config theme set",
-or q to quit without changing anything. Press r to read the themes again,
-for example after editing a theme file. If you have no themes of your own,
-press c on "none yet" to create one, personal.yml, from the example shown.
+or q to quit without choosing one. If you have no themes of your own, press
+c on "none yet" to create one, personal.yml, from the example shown.
 
 On a theme of your own, press e to open its file in your editor, from
-$SQ_EDITOR or $EDITOR; the themes are read again when the editor exits.
-Without either envar set, there's no e key.
+$SQ_EDITOR or $EDITOR. Without either envar set, there's no e key. The
+preview updates whenever a theme file changes, so you can also edit the file
+in another window.
+
+Press d to delete a theme of your own; you're asked to confirm. If the
+theme is in use, sq goes back to the default theme.
 
 The preview uses the terminal's mode (dark or light) and color depth. To
 see a theme's colors for the other mode, use "sq config theme show THEME

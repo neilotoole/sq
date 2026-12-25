@@ -23,6 +23,10 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/cli/themebrowse"
 	"github.com/neilotoole/sq/libsq/core/colorz"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 // writeUserTheme writes a user theme file into tr's config dir.
@@ -764,4 +768,144 @@ func TestCmdConfigThemeBrowse_edit(t *testing.T) {
 	require.Equal(t, filepath.Join(dir, "personal.yml"), paths["personal"])
 	require.Equal(t, filepath.Join(dir, "parent.yml"), paths["parent"])
 	require.Equal(t, filepath.Join(dir, "parent.yml"), paths["child"], "the file with the problem")
+}
+
+// TestCmdConfigThemeBrowse_delete checks the browser's d key end to end: it
+// deletes the theme's own file, even if a theme it extends is the broken
+// one, and resets the theme option only if the theme was in use and nothing
+// takes its place.
+func TestCmdConfigThemeBrowse_delete(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+
+	testCases := []struct {
+		name       string
+		files      map[string]string
+		inUse      string
+		del        string
+		wantNote   string
+		wantResult string
+		wantTheme  string
+	}{
+		{
+			name: "not_in_use", files: map[string]string{"mine.yml": "extends: nord\n"},
+			inUse: "nord", del: "mine", wantTheme: "nord",
+		},
+		{
+			name: "in_use", files: map[string]string{"mine.yml": "extends: nord\n"},
+			inUse: "mine", del: "mine", wantTheme: "default",
+			wantNote:   "It's in use: sq will switch to default.",
+			wantResult: "sq now uses default",
+		},
+		{
+			name: "extended", files: map[string]string{"mine.yml": "extends: nord\n", "child.yml": "extends: mine\n"},
+			inUse: "nord", del: "mine", wantTheme: "nord",
+			wantNote: "It will break child, which extends it.",
+		},
+		{
+			name: "replaces_builtin", files: map[string]string{"nord.yml": "extends: gruvbox\n"},
+			inUse: "nord", del: "nord", wantTheme: "nord",
+			wantNote:   "It will be replaced by the built-in nord.",
+			wantResult: "replaced by the built-in nord",
+		},
+		{
+			name:  "yaml_too",
+			files: map[string]string{"mine.yml": "extends: gruvbox\n", "mine.yaml": "extends: nord\n"},
+			inUse: "mine", del: "mine", wantTheme: "mine",
+			wantNote:   "It will be replaced by mine.yaml.",
+			wantResult: "replaced by mine.yaml",
+		},
+		{
+			name: "parent_broken", files: map[string]string{"child.yml": "extends: mine\n", "mine.yml": "styles: [\n"},
+			inUse: "nord", del: "child", wantTheme: "nord",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := noLockWaitContext(t)
+			tr := testrun.New(ctx, t, nil).Hush()
+			store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
+			require.True(t, ok)
+			dir := filepath.Join(filepath.Dir(store.Path), "themes")
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			for name, data := range tc.files {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600))
+			}
+			require.NoError(t, tr.Exec("config", "theme", "set", tc.inUse))
+
+			restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+				func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+					i := slices.IndexFunc(cfg.Items, func(it themebrowse.Item) bool { return it.Name == tc.del })
+					require.GreaterOrEqual(t, i, 0)
+					require.Equal(t, tc.wantNote, cfg.Items[i].DeleteNote)
+					for _, it := range cfg.Items {
+						require.Equal(t, it.User, it.DeletePath != "", it.Name)
+					}
+
+					// Another command changes the config while the browser is open.
+					src := source.Source{Handle: "@new", Type: drivertype.Pg, Location: "postgres://localhost/new"}
+					testrun.New(ctx, t, tr).Add(src)
+
+					require.Equal(t, cfg.LoadedState, cfg.State())
+					// If another command has the config lock, nothing is deleted.
+					lock, err := tr.Run.ConfigStore.Lockfile()
+					require.NoError(t, err)
+					release := lockfiletest.Hold(t, lock.String())
+					_, err = cfg.Delete(cfg.Items[i])
+					require.ErrorIs(t, err, lockfile.ErrBusy)
+					require.FileExists(t, cfg.Items[i].DeletePath)
+					release()
+
+					result, err := cfg.Delete(cfg.Items[i])
+					require.NoError(t, err)
+					require.Equal(t, tc.wantResult, result)
+					require.NotEqual(t, cfg.LoadedState, cfg.State())
+
+					items, _, err := cfg.Reload()
+					require.NoError(t, err)
+					for _, it := range items {
+						require.Equal(t, it.Name == tc.wantTheme, it.Active, it.Name)
+					}
+					return "", nil
+				})
+			defer restore()
+			tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
+			require.NoError(t, tr.Exec("config", "theme", "browse"))
+
+			require.NoFileExists(t, filepath.Join(dir, tc.del+".yml"))
+			ents, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, ents, len(tc.files)-1, "only one file is deleted")
+			tr = testrun.New(ctx, t, tr)
+			require.Equal(t, tc.wantTheme, cli.OptTheme.Get(tr.Run.Config.Options))
+			_, err = tr.Run.Config.Collection.Get("@new")
+			require.NoError(t, err, "the other command's change is kept")
+		})
+	}
+}
+
+// TestCmdConfigThemeBrowse_chooseKeepsConfig checks that choosing a theme
+// keeps changes made to the config by other commands while the browser was
+// open.
+func TestCmdConfigThemeBrowse_chooseKeepsConfig(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := noLockWaitContext(t)
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "set", "nord"))
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(context.Context, io.Reader, io.Writer, themebrowse.Config) (string, error) {
+			testrun.New(ctx, t, tr).Add(
+				source.Source{Handle: "@new", Type: drivertype.Pg, Location: "postgres://localhost/new"},
+			)
+			return "contrast", nil
+		})
+	defer restore()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+
+	tr = testrun.New(ctx, t, tr)
+	require.Equal(t, "contrast", cli.OptTheme.Get(tr.Run.Config.Options))
+	_, err := tr.Run.Config.Collection.Get("@new")
+	require.NoError(t, err, "the source added meanwhile is kept")
 }

@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -318,7 +319,7 @@ func TestBrokenThemePane(t *testing.T) {
 		"      │   ^",
 		"",
 		"",
-		"Fix the file, then press r to reload the themes.",
+		"Fix the file. The preview updates when you save it.",
 	}, "\n"), got)
 }
 
@@ -333,7 +334,7 @@ func TestBrokenThemePane_noPosition(t *testing.T) {
 	got := brokenThemePane(pr, info, err, "", false, 70)
 	require.Contains(t, got, "This theme can't be used: the theme it extends doesn't exist.")
 	require.NotContains(t, got, "│")
-	require.Contains(t, got, "Fix its extends line, then press r to reload the themes.")
+	require.Contains(t, got, "Fix its extends line. The preview updates when you save it.")
 }
 
 // TestErrorContext checks the lines shown around an error: a tab is shown
@@ -644,5 +645,77 @@ func TestBrokenThemePane_edit(t *testing.T) {
 	info, err := brokenThemeErr(t, "cobalt", "styles: [\n")
 	require.NotContains(t, brokenThemePane(pr, info, err, "", false, 70), "Press e")
 	require.True(t, strings.HasSuffix(brokenThemePane(pr, info, err, "", true, 70),
-		"Fix the file, then press r to reload the themes.\nPress e to open the file in your editor."))
+		"Fix the file. The preview updates when you save it.\nPress e to open the file in your editor."))
+}
+
+// TestThemeFilesState checks that the state changes when a theme file is
+// added, changed or removed, including through a symlink, and not for a
+// hidden file or one that isn't a theme file.
+func TestThemeFilesState(t *testing.T) {
+	dir := filepath.Join(tu.TempDir(t), "themes")
+	require.Empty(t, themeFilesState(""))
+	last := themeFilesState(dir)
+	require.Empty(t, last, "the dir doesn't exist")
+
+	write := func(path, data string) {
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+	}
+	requireChange := func(want bool, msg string) {
+		t.Helper()
+		got := themeFilesState(dir)
+		require.Equal(t, got, themeFilesState(dir), "it's stable")
+		require.Equal(t, want, got != last, msg)
+		last = got
+	}
+
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	mine := filepath.Join(dir, "mine.yml")
+	write(mine, "extends: nord\n")
+	requireChange(true, "added")
+	write(filepath.Join(dir, ".mine.yml.swp"), "x")
+	write(filepath.Join(dir, ".hidden.yml"), "x")
+	write(filepath.Join(dir, "README.md"), "x")
+	requireChange(false, "not theme files")
+
+	// The same size, but a different time.
+	later := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(mine, later, later))
+	requireChange(true, "modified")
+	require.NoError(t, os.Remove(mine))
+	requireChange(true, "removed")
+
+	if runtime.GOOS == "windows" {
+		return // Symlinks can need extra permission.
+	}
+	target := filepath.Join(tu.TempDir(t), "dotfiles.yml")
+	write(target, "extends: nord\n")
+	require.NoError(t, os.Symlink(target, mine))
+	requireChange(true, "symlink added")
+	write(target, "extends: gruvbox\n")
+	requireChange(true, "the symlink's target changed")
+}
+
+// TestDeleteThemeNote checks what the d key's question says about a theme.
+func TestDeleteThemeNote(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		replacement string
+		want        string
+		extendedBy  []string
+		inUse       bool
+	}{
+		{},
+		{inUse: true, want: "It's in use: sq will switch to default."},
+		{extendedBy: []string{"a"}, want: "It will break a, which extends it."},
+		{
+			inUse: true, extendedBy: []string{"a", "b"},
+			want: "It's in use: sq will switch to default. It will break 2 themes that extend it.",
+		},
+		{
+			replacement: "the built-in nord", inUse: true, extendedBy: []string{"a"},
+			want: "It will be replaced by the built-in nord.",
+		},
+	} {
+		require.Equal(t, tc.want, deleteThemeNote(tc.replacement, tc.inUse, tc.extendedBy))
+	}
 }
