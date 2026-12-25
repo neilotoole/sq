@@ -925,6 +925,7 @@ func TestCmdConfigThemeBrowse_deleteFails(t *testing.T) {
 		{
 			name: "save",
 			prepare: func(t *testing.T, cfgPath, _ string) {
+				t.Helper()
 				// Loading the config tolerates this value, but saving doesn't.
 				data, err := os.ReadFile(cfgPath)
 				require.NoError(t, err)
@@ -937,6 +938,7 @@ func TestCmdConfigThemeBrowse_deleteFails(t *testing.T) {
 		{
 			name: "remove",
 			prepare: func(t *testing.T, _, themePath string) {
+				t.Helper()
 				// A dir with a file in it can't be removed.
 				require.NoError(t, os.Remove(themePath))
 				require.NoError(t, os.Mkdir(themePath, 0o700))
