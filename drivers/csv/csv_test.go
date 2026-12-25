@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -1663,8 +1662,7 @@ func TestGenerateTimestampVals(t *testing.T) {
 }
 
 // TestTableMetadata_NoTable verifies that getting the metadata of a table is an
-// error, and not a panic, if the ingest cache has no table. Until gh2296, sq
-// wrote such a cache for a JSON file holding only empty objects.
+// error, and not a panic, if the ingest cache has no table (gh2296).
 func TestTableMetadata_NoTable(t *testing.T) {
 	const handle = "@no_table"
 
@@ -1684,7 +1682,7 @@ func TestTableMetadata_NoTable(t *testing.T) {
 	db, err := sql.Open("sqlite3", cacheDB)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `DROP TABLE "data"`)
-	require.NoError(t, errors.Join(err, db.Close()))
+	require.NoError(t, errz.Append(err, db.Close()))
 
 	tr = testrun.New(ctx, t, tr).Hush()
 	err = tr.Exec("inspect", handle+".data")

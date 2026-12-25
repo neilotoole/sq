@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	stdj "encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -174,10 +175,6 @@ type objectsInArrayScanner struct {
 	// dec is the stdlib json decoder.
 	dec *stdj.Decoder
 
-	// decBuf holds the value of dec.Buffered, which allows us
-	// to look ahead at the upcoming decoder values.
-	decBuf []byte
-
 	// bufOffset is the offset of buf's byte slice relative to the
 	// entire input stream. This is necessary given that we trim
 	// buf to prevent unbounded growth.
@@ -193,6 +190,9 @@ type objectsInArrayScanner struct {
 
 	// objCount is the count of objects processed by method next.
 	objCount int
+
+	// finished is true once the end of the input has been checked.
+	finished bool
 }
 
 // newObjectInArrayScanner returns a new instance that
@@ -211,13 +211,11 @@ func newObjectInArrayScanner(log *slog.Logger, r io.Reader) *objectsInArrayScann
 // the raw JSON that the obj was decoded from. When no more objects,
 // obj and chunk are nil.
 func (s *objectsInArrayScanner) next() (obj map[string]any, chunk []byte, err error) {
-	var tok stdj.Token
-
 	if s.bufOffset == 0 {
 		// This is only invoked on the first call to next().
 
 		// The first token must be left-bracket '['
-		tok, err = requireDelimToken(s.dec, leftBracket)
+		err = requireDelimToken(s.dec, leftBracket)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -229,28 +227,12 @@ func (s *objectsInArrayScanner) next() (obj map[string]any, chunk []byte, err er
 		s.bufOffset = s.prevDecPos
 	}
 
-	more := s.dec.More()
-	if !more {
-		// We've reached the end of the stream.
-
-		// Make sure there's no trailing invalid stuff
-		s.decBuf, err = io.ReadAll(s.dec.Buffered())
-		if err != nil {
-			return nil, nil, errz.Err(err)
-		}
-
-		trimmed := bytes.TrimSpace(s.decBuf)
-		switch {
-		case len(trimmed) == 0:
-		case len(trimmed) == 1 && trimmed[0] == ']':
-		default:
-			return nil, nil, errz.Errorf("invalid JSON: non-whitespace trailing input: %s", string(s.decBuf))
-		}
-
-		return nil, nil, nil
+	if !s.dec.More() {
+		return nil, nil, s.finish()
 	}
 
-	// Decode the next json into obj.
+	// Decode the next json into obj. It returns an error if there's no comma
+	// between this element and the previous one.
 	err = s.dec.Decode(&obj)
 	if err != nil {
 		return nil, nil, errz.Err(err)
@@ -264,82 +246,26 @@ func (s *objectsInArrayScanner) next() (obj map[string]any, chunk []byte, err er
 	}
 
 	s.curDecPos = int(s.dec.InputOffset())
-	s.decBuf, err = io.ReadAll(s.dec.Buffered())
-	if err != nil {
-		return nil, nil, errz.Err(err)
-	}
 
-	var delimIndex int
-	var delim byte
-
-	if len(s.decBuf) == 0 {
-		// We've landed right on the edge of the chunk, there'll be no delim (or any
-		// other char), so we skip over delim searching.
-		goto BOTTOM
-	}
-
-	more = s.dec.More() // REVISIT: Should we not be testing this value?
-
-	// Peek ahead in the decoder buffer
-	delimIndex, delim = nextDelim(s.decBuf, 0, true)
-	if delimIndex == -1 {
-		return nil, nil, errz.New("invalid JSON: additional input expected")
-	}
-
-	// If end of input, delim should be right-bracket.
-	// If there's another object to come, delim should be comma.
-	// If delim not found, or some other delim, it's an error.
-	switch delim {
-	default:
-		// bad input
-		return nil, nil, errz.Errorf("invalid JSON: expected comma or right-bracket ']' token but got: %s",
-			formatToken(tok))
-
-	case ']':
-		// should be end of input
-		_, err = requireDelimToken(s.dec, rightBracket)
-		if err != nil {
-			return nil, nil, errz.Err(err)
-		}
-
-		if more {
-			return nil, nil, errz.New("unexpected additional JSON input after closing ']'")
-		}
-
-		// Make sure there's no invalid trailing stuff
-		s.decBuf, err = io.ReadAll(s.dec.Buffered())
-		if err != nil {
-			return nil, nil, errz.Err(err)
-		}
-
-		if len(bytes.TrimSpace(s.decBuf)) != 0 {
-			return nil, nil, errz.Errorf("invalid JSON: non-whitespace trailing input: %s", string(s.decBuf))
-		}
-
-	case ',':
-		// Expect more objects to come
-		if !more {
-			return nil, nil, errz.New("invalid JSON: expected additional tokens input after comma")
+	// If this is the last object, check the end of the input now, so that the
+	// caller never gets the last object of invalid input. Leave it to the
+	// decoder to find the next token: it reads more input as needed, whereas
+	// its buffer can end anywhere, such as before a comma or bracket.
+	if !s.dec.More() {
+		if err = s.finish(); err != nil {
+			return nil, nil, err
 		}
 	}
 
-BOTTOM:
-	// Note that we re-use the vars delimIndex and delim here.
-	// Above us, these vars referred to s.decBuf, not s.buf as here.
-	delimIndex, delim = nextDelim(s.buf.b, s.prevDecPos-s.bufOffset, false)
-	if delimIndex == -1 {
-		return nil, nil, errz.Errorf("invalid JSON: expected delimiter token")
+	// Only whitespace and a comma can precede the object.
+	start := bytes.IndexByte(s.buf.b[s.prevDecPos-s.bufOffset:], '{')
+	if start == -1 {
+		// Should never happen.
+		return nil, nil, errz.New("invalid JSON: expected left-brace '{'")
 	}
 
-	switch delim {
-	default:
-		return nil, nil,
-			errz.Errorf("invalid JSON: expected comma or left-brace '{' but got: %s", string(delim))
-	case '{':
-	}
-
-	chunk = make([]byte, s.curDecPos-s.prevDecPos-delimIndex)
-	copy(chunk, s.buf.b[s.prevDecPos-s.bufOffset+delimIndex:s.curDecPos-s.bufOffset])
+	chunk = make([]byte, s.curDecPos-s.prevDecPos-start)
+	copy(chunk, s.buf.b[s.prevDecPos-s.bufOffset+start:s.curDecPos-s.bufOffset])
 
 	if !stdj.Valid(chunk) {
 		// Should never happen; should be able to delete this check
@@ -357,6 +283,37 @@ BOTTOM:
 	return obj, chunk, nil
 }
 
+// finish consumes the array's closing bracket, and returns an error if it's
+// missing, or if anything but whitespace follows it. It has no effect if it
+// has already succeeded.
+func (s *objectsInArrayScanner) finish() error {
+	if s.finished {
+		return nil
+	}
+
+	err := requireDelimToken(s.dec, rightBracket)
+	switch {
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return errz.New("invalid JSON: additional input expected")
+	case err != nil:
+		return errz.Err(err)
+	}
+
+	tok, err := s.dec.Token()
+	var syntaxErr *stdj.SyntaxError
+	switch {
+	case errors.Is(err, io.EOF):
+		s.finished = true
+		return nil
+	case err == nil:
+		return errz.Errorf("invalid JSON: unexpected input after closing ']': %s", formatToken(tok))
+	case errors.As(err, &syntaxErr):
+		return errz.Wrap(err, "invalid JSON: unexpected input after closing ']'")
+	default:
+		return errz.Err(err)
+	}
+}
+
 // buffer is a basic implementation of io.Writer.
 type buffer struct {
 	b []byte
@@ -370,17 +327,17 @@ func (b *buffer) Write(p []byte) (n int, err error) {
 
 // requireDelimToken invokes dec.Token, returning an error if the
 // token is not delim.
-func requireDelimToken(dec *stdj.Decoder, delim stdj.Delim) (stdj.Token, error) {
+func requireDelimToken(dec *stdj.Decoder, delim stdj.Delim) error {
 	tok, err := dec.Token()
 	if err != nil {
-		return tok, err
+		return err
 	}
 
 	if tok != delim {
-		return tok, errz.Errorf("expected next token to be delimiter {%s} but got: %s", string(delim), formatToken(tok))
+		return errz.Errorf("expected next token to be delimiter {%s} but got: %s", string(delim), formatToken(tok))
 	}
 
-	return tok, nil
+	return nil
 }
 
 // formatToken returns a string representation of tok.
@@ -393,24 +350,4 @@ func formatToken(tok stdj.Token) string {
 	default:
 		return fmt.Sprintf("%v", v)
 	}
-}
-
-// nextDelim returns the index in b of the first JSON
-// delimiter (left or right bracket, left or right brace)
-// occurring from index start onwards. If arg comma is true,
-// comma is also considered a delimiter. If no delimiter
-// found, (-1, 0) is returned.
-func nextDelim(b []byte, start int, comma bool) (i int, delim byte) {
-	for i = start; i < len(b); i++ {
-		switch b[i] {
-		case '{', '}', '[', ']':
-			return i, b[i]
-		case ',':
-			if comma {
-				return i, b[i]
-			}
-		}
-	}
-
-	return -1, 0
 }

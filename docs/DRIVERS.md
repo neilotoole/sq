@@ -755,6 +755,10 @@ Key considerations:
   and subsequent rows use the new kinds and munge funcs. Integers outside the range
   from -2^53 to 2^53 rule out `Float`, since even a float that represents the integer
   exactly can lose digits when SQLite converts it to text.
+  JSON and JSONL ingest has its own SQLite path, because objects can add columns. If a
+  column widens to text after rows are inserted, it rolls back, then samples all of the
+  input and ingests it again with the final column kinds. This keeps earlier text values
+  such as `"0001"`.
   Pass `Dialect.IngestDecimal` to `kind.NewDetectorWithDecimal` so the detector can
   check the scratch database's decimal range separately from the float64 round-trip
   check. With the default SQLite scratch database, both `Decimal` and `Float` can

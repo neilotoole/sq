@@ -8,14 +8,15 @@ import (
 	"context"
 	"database/sql"
 	stdj "encoding/json"
+	"errors"
 	"io"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -62,18 +63,20 @@ func (jb *ingestJob) detectObjects(ctx context.Context, proc *processor, scanner
 func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner func(io.Reader) nextObject) error {
 	log := lg.FromContext(ctx)
 	defer lg.WarnIfCloseError(log, "Close JSON ingest job", job)
-	bar := progress.FromContext(ctx).NewUnitCounter("Ingest "+format, "object")
-	defer bar.Stop()
 
-	drvr := job.destGrip.SQLDriver()
-	dl := drvr.Dialect()
-	proc := newProcessor(job.flatten, dl.IngestDecimal)
-	if !dl.CanWidenIngest {
-		if err := job.detectObjects(ctx, proc, scanner); err != nil {
+	dl := job.destGrip.SQLDriver().Dialect()
+	if dl.CanWidenIngest {
+		err := job.ingestObjectsOnePass(ctx, format, scanner)
+		if !errors.Is(err, errNeedTwoPass) {
 			return err
 		}
+		log.Debug("Column widened to text after the sample: ingesting again with the final column kinds")
 	}
 
+	proc := newProcessor(job.flatten, dl.IngestDecimal)
+	if err := job.detectObjects(ctx, proc, scanner); err != nil {
+		return err
+	}
 	r, err := job.newRdrFn(ctx)
 	if err != nil {
 		return err
@@ -83,12 +86,40 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 	if err != nil {
 		return err
 	}
-	if !dl.CanWidenIngest {
-		return job.insertObjectsBatch(ctx, proc, pool, scanner(r), format, bar)
-	}
+	bar := progress.FromContext(ctx).NewUnitCounter("Ingest "+format, "object")
+	defer bar.Stop()
+	return job.insertObjectsBatch(ctx, proc, pool, scanner(r), format, bar)
+}
 
-	// The rest is for a database, such as SQLite, whose table can change as
-	// objects are read. It inserts one object at a time.
+// errNeedTwoPass is returned by ingestJob.ingestObjectsOnePass when a column
+// must widen to text after objects have been inserted. Those objects' values
+// were converted for the column's old kind, so that "0001" may have become 1,
+// and widening the column can't restore them.
+var errNeedTwoPass = errors.New("json ingest: column widened to text after the sample")
+
+// ingestObjectsOnePass is for a database, such as SQLite, whose table can
+// change as objects are read. It inserts one object at a time. If it returns
+// errNeedTwoPass, its writes have been rolled back, and the input must be
+// ingested again after all of it has been sampled.
+func (jb *ingestJob) ingestObjectsOnePass(ctx context.Context, format string,
+	scanner func(io.Reader) nextObject,
+) error {
+	log := lg.FromContext(ctx)
+	bar := progress.FromContext(ctx).NewUnitCounter("Ingest "+format, "object")
+	defer bar.Stop()
+
+	drvr := jb.destGrip.SQLDriver()
+	dl := drvr.Dialect()
+	proc := newProcessor(jb.flatten, dl.IngestDecimal)
+	r, err := jb.newRdrFn(ctx)
+	if err != nil {
+		return err
+	}
+	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r)
+	pool, err := jb.destGrip.DB(ctx)
+	if err != nil {
+		return err
+	}
 	conn, err := pool.Conn(ctx)
 	if err != nil {
 		return errz.Err(err)
@@ -135,13 +166,17 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 		}
 
 		// Flush a complete sample before processing the next object.
-		if modified && (obj == nil || count >= job.sampleSize) {
-			if err = job.flushSchemaFlat(ctx, drvr, db, proc); err != nil {
+		if modified && (obj == nil || count >= jb.sampleSize) {
+			// Without a tx, there's no way to undo the inserts.
+			if err = jb.flushSchemaFlat(ctx, drvr, db, proc, tx != nil); err != nil {
 				return err
 			}
 		}
 		if obj == nil {
 			if proc.curSchema == nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return errz.Err(ctxErr)
+				}
 				// There were no objects, or none had a field to store.
 				return errz.Errorf("empty %s input", format)
 			}
@@ -153,7 +188,7 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 			return err
 		}
 		if proc.curSchema != nil && !modified {
-			if err = job.insertPendingFlat(ctx, drvr, db, proc); err != nil {
+			if err = jb.insertPendingFlat(ctx, drvr, db, proc); err != nil {
 				return err
 			}
 		}
@@ -188,8 +223,6 @@ func (jb *ingestJob) insertObjectsBatch(ctx context.Context, proc *processor, db
 	}
 	tbl := sch.tblDefs[0]
 	if len(tbl.Cols) == 0 {
-		// Don't check proc.colNamesOrdered instead: it can hold the name of an
-		// array field, which has no column.
 		return errz.Errorf("empty %s input", format)
 	}
 	proc.curSchema = sch
@@ -245,7 +278,7 @@ type ingestJob struct {
 	newRdrFn files.NewReaderFunc
 
 	// stmtCache holds the prepared insert statements, keyed by table name
-	// and then by insertion.stmtHash. A statement carries the column kinds
+	// and then by insertion.stmtKey. A statement carries the column kinds
 	// of its table at the time it was prepared, so the statements for a
 	// table are dropped when the table's schema changes.
 	stmtCache map[string]map[string]*driver.StmtExecer
@@ -301,7 +334,7 @@ func (jb *ingestJob) execInsertions(ctx context.Context, drvr driver.SQLDriver,
 	)
 
 	for _, insert := range insertions {
-		if execer, ok = jb.stmtCache[insert.tbl][insert.stmtHash]; !ok {
+		if execer, ok = jb.stmtCache[insert.tbl][insert.stmtKey]; !ok {
 			if execer, err = drvr.PrepareInsertStmt(ctx, db, insert.tbl, insert.cols, 1); err != nil {
 				return err
 			}
@@ -312,7 +345,7 @@ func (jb *ingestJob) execInsertions(ctx context.Context, drvr driver.SQLDriver,
 			if jb.stmtCache[insert.tbl] == nil {
 				jb.stmtCache[insert.tbl] = map[string]*driver.StmtExecer{}
 			}
-			jb.stmtCache[insert.tbl][insert.stmtHash] = execer
+			jb.stmtCache[insert.tbl][insert.stmtKey] = execer
 		}
 
 		if err = execer.Munge(insert.vals); err != nil {
@@ -527,10 +560,34 @@ func (p *processor) updateColNames(chunk []byte) error {
 	return nil
 }
 
+// hasNoFields returns true if val is an empty array, or an object that holds
+// nothing but such values.
+func hasNoFields(val any) bool {
+	switch val := val.(type) {
+	case []any:
+		return len(val) == 0
+	case map[string]any:
+		for _, v := range val {
+			if !hasNoFields(v) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 	var err error
 
 	for fieldName, val := range m {
+		if hasNoFields(val) {
+			// There's nothing to store. Don't record the field as nested, because
+			// it can still have a regular value in a later object.
+			continue
+		}
+
 		switch val := val.(type) {
 		case map[string]any:
 			// time to recurse
@@ -738,9 +795,10 @@ func newEmptyInsertion(tblDef *schema.Table) *insertion {
 // flushSchemaFlat builds the schema from the objects proc has processed,
 // applies any change to the DB, and inserts the objects not yet written. If no
 // object has had a field to store, there's no table to create yet: the objects
-// stay pending, and proc.curSchema stays nil.
+// stay pending, and proc.curSchema stays nil. If canRestart is true, and a
+// column of the existing table must widen to text, it returns errNeedTwoPass.
 func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
-	proc *processor,
+	proc *processor, canRestart bool,
 ) error {
 	newSchema, err := proc.buildSchemaFlat()
 	if err != nil {
@@ -749,6 +807,9 @@ func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver,
 	if len(newSchema.tblDefs[0].Cols) == 0 {
 		proc.markSchemaClean()
 		return nil
+	}
+	if canRestart && widensToText(proc.curSchema, newSchema) {
+		return errz.Err(errNeedTwoPass)
 	}
 
 	// execSchemaDelta drops the cached insert statements of each altered
@@ -766,6 +827,21 @@ func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver,
 	proc.curSchema = newSchema
 
 	return jb.insertPendingFlat(ctx, drvr, db, proc)
+}
+
+// widensToText returns true if a column of curSchema, which may be nil, has
+// kind.Text in newSchema but not in curSchema.
+func widensToText(curSchema, newSchema *ingestSchema) bool {
+	if curSchema == nil {
+		return false
+	}
+	for _, oldCol := range curSchema.tblDefs[0].Cols {
+		newCol, err := newSchema.tblDefs[0].FindCol(oldCol.Name)
+		if err == nil && newCol.Kind == kind.Text && oldCol.Kind != kind.Text {
+			return true
+		}
+	}
+	return false
 }
 
 // insertPendingFlat inserts the objects proc has processed but not yet
@@ -1020,7 +1096,8 @@ func execMaybeAlterTable(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 }
 
 // columnOrderFlat parses the json chunk and returns a slice
-// containing column names, in the order they appear in chunk.
+// containing column names, in the order they appear in chunk. An array field
+// has no column, so it's left out.
 // Nested fields are flattened, e.g:
 //
 //	{"a":1, "b": {"c":2, "d":3}}  -->  ["a", "b_c", "b_d"]
@@ -1035,7 +1112,7 @@ func columnOrderFlat(chunk []byte) ([]string, error) {
 	)
 
 	// Get the opening left-brace
-	_, err = requireDelimToken(dec, leftBrace)
+	err = requireDelimToken(dec, leftBrace)
 	if err != nil {
 		return nil, err
 	}
@@ -1103,7 +1180,6 @@ loop:
 				// It's the start of an array.
 				// Note that we don't descend into arrays.
 
-				cols = append(cols, strings.Join(stack, colScopeSep))
 				stack = stack[0 : len(stack)-1]
 
 				err = decoderFindArrayClose(dec)
@@ -1150,9 +1226,10 @@ func decoderFindArrayClose(dec *stdj.Decoder) error {
 }
 
 type insertion struct {
-	// stmtHash is a concatenation of tbl and cols that can
-	// uniquely identify a db insert statement.
-	stmtHash string
+	// stmtKey identifies the insert statement for cols in ingestJob.stmtCache.
+	// It's different for any two lists of columns, such as ["ab", "c"] and
+	// ["a", "bc"]: sharing a statement would put values in the wrong columns.
+	stmtKey string
 
 	tbl  string
 	cols []string
@@ -1160,13 +1237,17 @@ type insertion struct {
 }
 
 // newInsert should always be used to create an insertion, because
-// it initializes insertion.stmtHash.
+// it initializes insertion.stmtKey.
 func newInsertion(tbl string, cols []string, vals []any) *insertion {
+	var key []byte
+	for _, col := range cols {
+		key = strconv.AppendQuote(key, col)
+	}
 	return &insertion{
-		stmtHash: checksum.SumAll(tbl, cols...),
-		tbl:      tbl,
-		cols:     cols,
-		vals:     vals,
+		stmtKey: string(key),
+		tbl:     tbl,
+		cols:    cols,
+		vals:    vals,
 	}
 }
 

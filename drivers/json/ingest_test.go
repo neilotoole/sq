@@ -11,9 +11,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -413,8 +415,8 @@ func TestIngest_IntOverflow(t *testing.T) {
 
 // TestIngest_LateValue verifies, for each of JSON, JSONL and JSONA, that a
 // value after the sample that doesn't fit its column's detected kind gives the
-// same kind as when every row is sampled, and the same data, unless the case
-// sets lossy for the sample size.
+// same kind as when every row is sampled, and the same data, unless the format
+// is JSONA and the case sets lossy for the sample size.
 func TestIngest_LateValue(t *testing.T) {
 	t.Parallel()
 
@@ -424,9 +426,10 @@ func TestIngest_LateValue(t *testing.T) {
 		wantKind kind.Kind
 		wantVals []any // If set, check the fully sampled values too.
 		// lossy holds, by sample size, the values ingested where they differ
-		// from those ingested with every row sampled. The input is read
-		// once, so values inserted before the column widened keep their
-		// conversion to the sampled kind.
+		// from those ingested with every row sampled. JSONA input isn't
+		// ingested again if a column widens to text, so values inserted before
+		// then keep their conversion to the sampled kind. JSON and JSONL input
+		// is, so nothing is lost (gh2296).
 		lossy map[int][]any
 	}{
 		{
@@ -611,7 +614,7 @@ func TestIngest_LateValue(t *testing.T) {
 
 				for _, sampleSize := range []int{1, 2} {
 					gotKind, gotVals := ingestSingleCol(t, format, tc.vals, sampleSize)
-					if lossyVals, ok := tc.lossy[sampleSize]; ok {
+					if lossyVals, ok := tc.lossy[sampleSize]; ok && format.name == "jsona" {
 						require.NotEqual(t, wantVals, lossyVals)
 						require.Equal(t, lossyVals, gotVals, "sample size %d", sampleSize)
 						continue
@@ -795,6 +798,13 @@ func TestScanObjectsInArray(t *testing.T) {
 		{in: `[{"a":1},{"a":2}]`, wantObjs: m2, wantChunks: []string{`{"a":1}`, `{"a":2}`}},
 		{in: `[,{"a":1},{"a":2}]`, wantErr: true},
 		{in: `[{"a":1},,{"a":2}]`, wantErr: true},
+		{in: `[`, wantErr: true},
+		{in: `[{"a":1}`, wantErr: true},
+		{in: `[{"a":1},`, wantErr: true},
+		{in: `[{"a":1} {"a":2}]`, wantErr: true},
+		{in: `[{"a":1}}`, wantErr: true},
+		{in: `[{"a":1}],`, wantErr: true},
+		{in: `[{"a":1}] [{"a":2}]`, wantErr: true},
 		{in: `[null]`, wantErr: true},
 		{in: `[null,{"a":1}]`, wantErr: true},
 		{in: `[{"a":1},null]`, wantErr: true},
@@ -889,11 +899,11 @@ func TestColumnOrderFlat(t *testing.T) {
 		{in: `{"a":1, "b": {"c":2}, "d":3}`, want: []string{"a", "b_c", "d"}},
 		{in: `{"a":1, "b": {"c":2, "d":3}}`, want: []string{"a", "b_c", "b_d"}},
 		{in: `{"a":1, "b": {"c":2}, "d":3, "e":4}`, want: []string{"a", "b_c", "d", "e"}},
-		{in: `{"a":1, "b": {"c":2}, "d": [3,4], "e":5}`, want: []string{"a", "b_c", "d", "e"}},
-		{in: `{"d": [3,4], "e":5}`, want: []string{"d", "e"}},
-		{in: `{"d": [3], "e":5}`, want: []string{"d", "e"}},
-		{in: `{"d": [3,[4,5]], "e":6}`, want: []string{"d", "e"}},
-		{in: `{"d": [3,[4,5,[6,7,8]]], "e":9, "fname":[10,11,[12,13]]}`, want: []string{"d", "e", "fname"}},
+		{in: `{"a":1, "b": {"c":2}, "d": [3,4], "e":5}`, want: []string{"a", "b_c", "e"}},
+		{in: `{"d": [3,4], "e":5}`, want: []string{"e"}},
+		{in: `{"d": [3], "e":5}`, want: []string{"e"}},
+		{in: `{"d": [3,[4,5]], "e":6}`, want: []string{"e"}},
+		{in: `{"d": [3,[4,5,[6,7,8]]], "e":9, "fname":[10,11,[12,13]]}`, want: []string{"e"}},
 		{in: `{"a":1, "b": {"c":2}, "d": 3, "e":4}`, want: []string{"a", "b_c", "d", "e"}},
 		{in: `{"b":1,"a":2}`, want: []string{"b", "a"}},
 		{
@@ -1404,6 +1414,19 @@ func TestIngest_MixedDateLayouts(t *testing.T) {
 	}
 }
 
+// wantWidenedVals returns the values wanted after a column widens to text in
+// row 2. Those for JSONA are jsonaVals. For JSON and JSONL, the first is
+// instead the string in vals[0], a JSON value, as it was given.
+func wantWidenedVals(t *testing.T, format singleColFormat, vals []string, jsonaVals []any) []any {
+	t.Helper()
+	if format.name == "jsona" {
+		return jsonaVals
+	}
+	want := slices.Clone(jsonaVals)
+	require.NoError(t, stdj.Unmarshal([]byte(vals[0]), &want[0]))
+	return want
+}
+
 // TestIngest_MungeFuncs verifies that JSON, JSONL and JSONA ingest apply the
 // kind.Detector munge funcs for Date, Time, Datetime, Bool, and UUID columns,
 // including when layouts narrow across rows, when a bool column transitions
@@ -1548,11 +1571,13 @@ func TestIngest_MungeFuncs(t *testing.T) {
 
 		// With sampleSize 1, row 1 establishes the typed column and is munged.
 		// Row 2 doesn't fit, so the column widens to text and its munge func
-		// is cleared. Row 3 must then be inserted unmunged as plain text.
+		// is cleared. Row 3 must then be inserted unmunged as plain text. JSONA
+		// keeps the munged value of row 1, while JSON and JSONL are ingested
+		// again, so that row 1 is also unmunged.
 		testCases := []struct {
 			name     string
 			vals     []string
-			wantVals []any
+			wantVals []any // For JSONA.
 		}{
 			{
 				name:     "date_then_text_then_date",
@@ -1593,7 +1618,7 @@ func TestIngest_MungeFuncs(t *testing.T) {
 
 					gotKind, gotVals := ingestSingleCol(t, format, tc.vals, 1)
 					require.Equal(t, kind.Text, gotKind)
-					require.Equal(t, tc.wantVals, gotVals)
+					require.Equal(t, wantWidenedVals(t, format, tc.vals, tc.wantVals), gotVals)
 				})
 			}
 		}
@@ -1886,6 +1911,12 @@ func TestIngest_cancelBeforeCommitRollsBack(t *testing.T) {
 			ingestFn: json.IngestJSONL,
 			input:    "{\"a\": 1}\n{\"a\": 2}\n{\"a\": 3}\n{\"a\": 4}\n{\"a\": 5}\n",
 		},
+		{
+			// This must not be reported as empty input.
+			name:     "jsonl_no_fields",
+			ingestFn: json.IngestJSONL,
+			input:    "{}\n{}\n",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -2066,38 +2097,53 @@ func TestIngest_EmptyObjects(t *testing.T) {
 	testCases := []struct {
 		name string
 		objs []string
-		cols string
+		cols []string
 		want [][]any
 	}{
 		{
 			name: "middle",
 			objs: []string{`{"a": 1, "b": "x"}`, `{}`, `{"a": 2, "b": "y"}`},
-			cols: "a, b",
+			cols: []string{"a", "b"},
 			want: [][]any{{int64(1), "x"}, {nil, nil}, {int64(2), "y"}},
 		},
 		{
 			name: "first",
 			objs: []string{`{}`, `{}`, `{"a": 1}`},
-			cols: "a",
+			cols: []string{"a"},
 			want: [][]any{{nil}, {nil}, {int64(1)}},
 		},
 		{
 			name: "last",
 			objs: []string{`{"a": 1}`, `{}`, `{}`},
-			cols: "a",
+			cols: []string{"a"},
 			want: [][]any{{int64(1)}, {nil}, {nil}},
 		},
 		{
 			name: "nested",
 			objs: []string{`{"n": {}}`, `{"arr": []}`, `{"a": 1}`, `{"n": {}}`, `{"m": {}}`, `{"arr": [1]}`},
-			cols: "a",
+			cols: []string{"a"},
 			want: [][]any{{nil}, {nil}, {int64(1)}, {nil}, {nil}, {nil}},
 		},
 		{
 			name: "nested_gains_field",
 			objs: []string{`{"n": {}}`, `{"n": {"x": 1}}`, `{}`, `{"b": "z"}`},
-			cols: "n_x, b",
+			cols: []string{"n_x", "b"},
 			want: [][]any{{nil, nil}, {int64(1), nil}, {nil, nil}, {nil, "z"}},
+		},
+		{
+			// A field that's first an empty object or array can still have a
+			// regular value, or be an object that has fields.
+			name: "field_gains_value",
+			objs: []string{`{"a": {}}`, `{"a": {"x": [], "y": {}}}`, `{"b": []}`, `{"a": 7}`, `{"b": "z"}`, `{"a": {}}`},
+			cols: []string{"a", "b"},
+			want: [][]any{{nil, nil}, {nil, nil}, {nil, nil}, {int64(7), nil}, {nil, "z"}, {nil, nil}},
+		},
+		{
+			// The empty array doesn't determine the position of column "a".
+			name: "array_gains_value",
+			objs: []string{`{"a": [], "b": 1}`, `{"a": 7}`},
+			cols: []string{"b", "a"},
+			want: [][]any{{int64(1), nil}, {nil, int64(7)}},
 		},
 	}
 
@@ -2116,8 +2162,9 @@ func TestIngest_EmptyObjects(t *testing.T) {
 						job := json.NewIngestJob(src, newRdrFn, th.Open(src), sampleSize, true)
 						require.NoError(t, format.ingestFn(th.Context, job))
 
-						sink, err := th.QuerySQL(src, nil, "SELECT "+tc.cols+" FROM data ORDER BY rowid")
+						sink, err := th.QuerySQL(src, nil, "SELECT * FROM data ORDER BY rowid")
 						require.NoError(t, err)
+						require.Equal(t, tc.cols, sink.RecMeta.MungedNames())
 						require.Len(t, sink.Recs, len(tc.want))
 						for i, rec := range sink.Recs {
 							require.Equal(t, tc.want[i], []any(rec), "row %d", i)
@@ -2167,8 +2214,7 @@ func TestIngest_NoFields(t *testing.T) {
 }
 
 // TestTableMetadata_NoTable verifies that getting the metadata of a table is an
-// error, and not a panic, if the ingest cache has no table. Until gh2296, sq
-// wrote such a cache for a JSON file holding only empty objects.
+// error, and not a panic, if the ingest cache has no table (gh2296).
 func TestTableMetadata_NoTable(t *testing.T) {
 	const handle = "@no_table"
 
@@ -2188,7 +2234,7 @@ func TestTableMetadata_NoTable(t *testing.T) {
 	db, err := sql.Open("sqlite3", cacheDB)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `DROP TABLE "data"`)
-	require.NoError(t, errors.Join(err, db.Close()))
+	require.NoError(t, errz.Append(err, db.Close()))
 
 	tr = testrun.New(ctx, t, tr).Hush()
 	err = tr.Exec("inspect", handle+".data")
@@ -2212,5 +2258,108 @@ func TestIngest_NullElement(t *testing.T) {
 			job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
 			require.ErrorContains(t, json.IngestJSON(th.Context, job), "expected object in array but got: null")
 		})
+	}
+}
+
+// TestScanObjectsInArray_ReadBoundary verifies that an array is scanned the
+// same wherever a read of the input ends, and whatever its size. The end of
+// the decoder's buffer can fall between an object and the comma or bracket
+// that follows it (gh2296).
+func TestScanObjectsInArray_ReadBoundary(t *testing.T) {
+	t.Parallel()
+
+	log := slog.New(slog.DiscardHandler)
+	want := []map[string]any{{"a": int64(1)}, {"a": int64(2)}}
+	for pad := range 1100 {
+		space := strings.Repeat(" ", pad)
+		for _, input := range []string{
+			"[\n" + space + "{\"a\":1}\n,\n{\"a\":2}\n]\n",
+			"[{\"a\":1}" + space + "\n,{\"a\":2}" + space + "\n]\n" + space,
+		} {
+			for name, r := range map[string]io.Reader{
+				"whole":    strings.NewReader(input),
+				"one_byte": iotest.OneByteReader(strings.NewReader(input)),
+			} {
+				objs, chunks, err := json.ScanObjectsInArray(log, r)
+				require.NoError(t, err, "pad %d, %s", pad, name)
+				require.Equal(t, want, objs)
+				require.Equal(t, `{"a":1}`, string(chunks[0]))
+				require.Equal(t, `{"a":2}`, string(chunks[1]))
+			}
+
+			_, _, err := json.ScanObjectsInArray(log, strings.NewReader(input+"x"))
+			require.Error(t, err, "pad %d: trailing input", pad)
+		}
+	}
+}
+
+// TestIngest_EmptyFieldName verifies that a field named "" isn't made the
+// primary key, which would replace its nulls with generated numbers, and
+// reject a repeated value (gh2296).
+func TestIngest_EmptyFieldName(t *testing.T) {
+	t.Parallel()
+
+	const input = `[{}, {"": null}, {"": 1}, {"": 1}]`
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	}
+	th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+	job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+	require.NoError(t, json.IngestJSON(th.Context, job))
+
+	sink, err := th.QuerySQL(src, nil, "SELECT * FROM data ORDER BY rowid")
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 4)
+	for i, want := range []any{nil, nil, int64(1), int64(1)} {
+		require.Equal(t, want, sink.Recs[i][0], "row %d", i)
+	}
+}
+
+// TestIngest_WidenToText_Stdin verifies that JSONL from stdin, which can only
+// be read once, is ingested again without loss if a column widens to text
+// after the sample (gh2296).
+func TestIngest_WidenToText_Stdin(t *testing.T) {
+	ctx := context.Background()
+	fp := filepath.Join(tu.TempDir(t), "stdin.jsonl")
+	input := strings.Repeat("{\"a\": \"0001\"}\n", 20000) + "{\"a\": \"foo\"}\n"
+	require.NoError(t, os.WriteFile(fp, []byte(input), 0o600))
+	f, err := os.Open(fp)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() }) // sq also closes it.
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	tr.Run.Stdin = f
+	require.NoError(t, tr.Exec("--csv", "--no-header", "--ingest.driver", "jsonl", ".data"))
+	got := tr.BindCSV()
+	require.Len(t, got, 20001)
+	require.Equal(t, []string{"0001"}, got[0])
+	require.Equal(t, []string{"0001"}, got[19999])
+	require.Equal(t, []string{"foo"}, got[20000])
+}
+
+// TestIngest_AmbiguousFieldNames verifies that objects whose field names join
+// to the same text don't share an insert statement, which would put values in
+// the wrong columns (gh2296).
+func TestIngest_AmbiguousFieldNames(t *testing.T) {
+	t.Parallel()
+
+	const input = `{"ab": 1, "c": 2}
+{"a": 3, "bc": 4}
+{"": 5, "a": 6, "bc": 7}`
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	}
+	for _, sampleSize := range []int{1, 100} {
+		th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+		job := json.NewIngestJob(src, newRdrFn, grip, sampleSize, true)
+		require.NoError(t, json.IngestJSONL(th.Context, job))
+
+		sink, err := th.QuerySQL(src, nil, "SELECT * FROM data ORDER BY rowid")
+		require.NoError(t, err)
+		require.Equal(t, []string{"ab", "c", "a", "bc", ""}, sink.RecMeta.MungedNames())
+		require.Len(t, sink.Recs, 3)
+		require.Equal(t, []any{int64(1), int64(2), nil, nil, nil}, []any(sink.Recs[0]))
+		require.Equal(t, []any{nil, nil, int64(3), int64(4), nil}, []any(sink.Recs[1]))
+		require.Equal(t, []any{nil, nil, int64(6), int64(7), int64(5)}, []any(sink.Recs[2]))
 	}
 }
