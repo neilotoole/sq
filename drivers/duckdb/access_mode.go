@@ -61,10 +61,12 @@ func parseLocation(loc string) (parts locationParts, ok bool) {
 	return parts, true
 }
 
-// checkAccessMode returns an error if src's location sets access_mode=READ_ONLY,
-// but DuckDB could open the file for writing anyway. That's so if duckdb-go
-// ignores the param, as for "access_mode=READ_ONLY;threads=2", or if the location
-// also sets access_mode to another value, because DuckDB uses only one of them.
+// checkAccessMode returns an error if src's location sets access_mode=READ_ONLY
+// where duckdb-go ignores it, as in "access_mode=READ_ONLY;threads=2", or if it
+// also sets access_mode to another value. DuckDB uses only one of the values, and
+// so it could open the file for writing. checkAccessMode doesn't work out which
+// value that is: if one key is repeated, it's the first, but if the keys differ in
+// case, it's random.
 //
 // It doesn't matter if every value allows writing, or if the database is in
 // memory, because then there's nothing to protect. An unknown value, such as
