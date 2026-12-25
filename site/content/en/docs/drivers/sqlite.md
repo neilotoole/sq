@@ -37,10 +37,10 @@ Use the connection string form with prefix `sqlite3://` to specify
 connection [parameters](https://github.com/mattn/go-sqlite3#connection-string):
 
 ```shell
-# Read/write with a shared cache.
-$ sq add 'sqlite3://sakila.db?cache=shared&mode=rw'
+# Read/write, but don't create the file if it's missing.
+$ sq add 'sqlite3://sakila.db?mode=rw'
 
-# Read-only: any write fails at the SQLite layer.
+# Read-only: any write fails.
 $ sq add 'sqlite3://sakila.db?mode=ro'
 
 # Treat the file as immutable so SQLite skips locking. Useful for
@@ -48,6 +48,49 @@ $ sq add 'sqlite3://sakila.db?mode=ro'
 # for example, a Firefox cookies DB while the browser is running.
 $ sq add 'sqlite3://cookies.sqlite?immutable=1' --handle @cookies
 ```
+
+With `mode=ro`, `mode=rw` or `immutable=1`, the file must already exist. Otherwise, `sq add` creates
+a missing file.
+
+With `cache=shared`, connections in the same `sq` process share a
+[cache](https://www.sqlite.org/sharedcache.html) and lock each other's tables. A command that reads
+from a source and inserts into the same table, or into a new table in that source, can fail with
+`database table is locked`. A `mode=ro` or `immutable=1` source always uses a private cache.
+
+If another process is writing to the database, an insert waits for it to finish, for up to
+`_busy_timeout` milliseconds (`5000` by default). To do that, `sq` begins the insert's transaction
+with `BEGIN IMMEDIATE`. If you set `_txlock=deferred`, an insert into an existing table fails at once
+with `database is locked` instead.
+
+{{< alert icon="👉" >}}
+SQLite doesn't check an `immutable` file for changes. If another process writes to the file
+while `sq` is reading it, the results can be wrong. Changes that are still in the database's
+write-ahead log aren't visible.
+{{< /alert >}}
+
+To make a single [`sq sql`](/docs/cmd/sql) command read-only, use `--readonly` (or `--ro`) instead of
+changing the source:
+
+```shell
+$ sq sql --src @sakila --readonly 'DELETE FROM actor'
+sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a readonly database
+```
+
+`--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode` and
+`_auto_vacuum`. It also refuses:
+
+- Writes to temporary tables, and to files that the SQL attaches.
+- `VACUUM INTO`, which writes a copy of the database.
+- SQL that sets the `query_only` or `journal_mode` pragma, or runs `wal_checkpoint`.
+
+With `--insert`, it applies only to the source that's queried. If that's also the destination, it has
+no effect.
+
+If the database is in [WAL mode](https://www.sqlite.org/wal.html), a `--readonly` command can leave
+`-wal` and `-shm` files next to it, because a read-only connection can't remove them. Don't delete a
+`-wal` file: it can hold committed data. If a program crashed in the middle of a write to a database
+that isn't in WAL mode, `--readonly` can't open it, because SQLite has to undo the write first. In both
+cases, opening the database once without `--readonly` cleans up.
 
 The full set of supported parameters can be found in the `mattn/sqlite3`
 [docs](https://github.com/mattn/go-sqlite3#connection-string).

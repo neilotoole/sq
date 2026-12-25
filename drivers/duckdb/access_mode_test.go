@@ -280,3 +280,36 @@ func TestDetectReadOnlyConflict(t *testing.T) {
 		})
 	}
 }
+
+// TestCanReopenReadOnly verifies the driver.ReadOnlyReopener implementation:
+// closing an in-memory database discards its data, and a location that sets
+// access_mode=READ_WRITE can't be opened read-only.
+func TestCanReopenReadOnly(t *testing.T) {
+	drvr, err := (&duckdb.Provider{Log: lgt.New(t)}).DriverFor(drivertype.DuckDB)
+	require.NoError(t, err)
+	reopener, ok := drvr.(driver.ReadOnlyReopener)
+	require.True(t, ok)
+
+	testCases := []struct {
+		loc  string
+		want bool
+	}{
+		{loc: "duckdb:///d/x.db", want: true},
+		{loc: "duckdb:///d/x.db?threads=2", want: true},
+		{loc: "duckdb:///d/x.db?access_mode=AUTOMATIC", want: true},
+		{loc: "duckdb:///d/x.db?access_mode=READ_ONLY", want: true},
+		{loc: "duckdb:///d/x.db?access_mode=READ_WRITE", want: false},
+		{loc: "duckdb:///d/x.db?access_mode=read_write", want: false},
+		{loc: "duckdb:///d/x.db?access_mode=%zz", want: false},
+		{loc: "duckdb://", want: false},
+		{loc: "duckdb://?threads=2", want: false},
+		{loc: "duckdb://:memory:", want: false},
+		{loc: "duckdb://:memory:?threads=2", want: false},
+		{loc: "/d/x.db", want: false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.loc, func(t *testing.T) {
+			require.Equal(t, tc.want, reopener.CanReopenReadOnly(tc.loc))
+		})
+	}
+}

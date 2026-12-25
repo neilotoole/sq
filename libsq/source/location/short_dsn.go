@@ -29,7 +29,7 @@ func shortDSN(loc string, typ drivertype.Type, sentinels []string) (string, bool
 	case drivertype.MSSQL:
 		return shortSQLServer(loc, sentinels), true
 	case drivertype.MySQL, drivertype.None, drivertype.Rqlite, drivertype.ClickHouse,
-		drivertype.Oracle, drivertype.Databricks:
+		drivertype.Oracle, drivertype.Databricks, drivertype.Cassandra:
 		// Check for native MySQL DSNs and unrecognized keyword strings below.
 	}
 

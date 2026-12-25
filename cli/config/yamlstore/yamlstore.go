@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/config"
@@ -95,7 +96,10 @@ func (fs *Store) Load(ctx context.Context) (*config.Config, error) {
 			// where another process might upgrade the config file before we
 			// get a chance to do so. So, we acquire the config lock, and
 			// then check again if it still needs upgrade.
-			unlock, err := fs.acquireLock(ctx)
+			//
+			// Config isn't loaded yet, so we don't know what the lock timeout
+			// is set to: use the default.
+			unlock, err := fs.acquireLock(ctx, config.OptConfigLockTimeout.Default())
 			if err != nil {
 				return nil, err
 			}
@@ -156,23 +160,56 @@ func (fs *Store) applyVersionCheck(ctx context.Context, foundVers string, checkE
 	}
 }
 
+// doLoad reads config from disk. If the config's integrity can be repaired
+// (see source.VerifyIntegrity), doLoad saves the repaired config and returns
+// an error that reports the repair.
+//
+// The repair is made under the config lock, on config as reread once the lock
+// is held, so that it can't overwrite a change saved by another process. It's
+// fine for the caller to already hold the lock, as the lock is re-entrant.
 func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
+	cfg, repaired, err := fs.read(ctx)
+	if !repaired {
+		return cfg, err
+	}
+
+	unlock, lockErr := fs.acquireLock(ctx, config.OptConfigLockTimeout.Get(cfg.Options))
+	if lockErr != nil {
+		return nil, errz.Combine(err, errz.Wrap(lockErr, "failed to repair config"))
+	}
+	defer unlock()
+
+	// Another process may have repaired or changed config in the meantime.
+	if cfg, repaired, err = fs.read(ctx); !repaired {
+		return cfg, err
+	}
+
+	if saveErr := fs.Save(ctx, cfg); saveErr != nil {
+		return nil, errz.Combine(err, errz.Wrap(saveErr, "failed to repair config"))
+	}
+	return nil, errz.Combine(err, errz.New("config has been repaired: please try again"))
+}
+
+// read reads config from disk, without saving anything. If repaired is true,
+// cfg has been repaired and should be saved, and err is non-nil and says
+// what was wrong. Otherwise, cfg is nil if err is non-nil.
+func (fs *Store) read(ctx context.Context) (cfg *config.Config, repaired bool, err error) {
 	data, err := os.ReadFile(fs.Path)
 	if err != nil {
-		return nil, errz.Wrapf(err, "config: failed to load file: %s", fs.Path)
+		return nil, false, errz.Wrapf(err, "config: failed to load file: %s", fs.Path)
 	}
 
 	loadHookFn := fs.HookLoad
 	if loadHookFn != nil {
 		data, err = loadHookFn(data)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 
-	cfg := config.New()
+	cfg = config.New()
 	if err = ioz.UnmarshallYAML(data, cfg); err != nil {
-		return nil, errz.Wrapf(err, "config: %s: failed to unmarshal config YAML", fs.Path)
+		return nil, false, errz.Wrapf(err, "config: %s: failed to unmarshal config YAML", fs.Path)
 	}
 
 	if cfg.Version == "" {
@@ -201,20 +238,19 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 		return nil
 	})
 
-	repaired, err := source.VerifyIntegrity(cfg.Collection)
-	if err != nil {
+	if repaired, err = source.VerifyIntegrity(cfg.Collection); err != nil {
+		err = errz.Wrapf(err, "config: %s", fs.Path)
 		if repaired {
-			// The config was repaired. Save the changes.
-			err = errz.Combine(err, fs.Save(ctx, cfg))
+			return cfg, true, err
 		}
-		return nil, errz.Wrapf(err, "config: %s", fs.Path)
+		return nil, false, err
 	}
 
 	if err = fs.loadExt(cfg); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	return cfg, nil
+	return cfg, false, nil
 }
 
 // processOptionsLenient returns a copy of o in which each registered option's
@@ -301,6 +337,8 @@ func (fs *Store) save(ctx context.Context, cfg *config.Config, strictOpts bool) 
 	if err != nil {
 		return err
 	}
+	// Include the editor directive on ordinary saves and after a migration.
+	data = append([]byte(config.SchemaDirectivePrefix+buildinfo.ConfigSchemaURL()+"\n"), data...)
 
 	return fs.write(ctx, data)
 }
@@ -444,17 +482,15 @@ func (fs *Store) Exists() bool {
 	return err == nil
 }
 
-// acquireLock acquires the config lock, and returns an unlock func.
-func (fs *Store) acquireLock(ctx context.Context) (unlock func(), err error) {
+// acquireLock acquires the config lock, waiting up to timeout, and returns an
+// unlock func.
+func (fs *Store) acquireLock(ctx context.Context, timeout time.Duration) (unlock func(), err error) {
 	lock, err := fs.Lockfile()
 	if err != nil {
 		return nil, errz.Wrap(err, "failed to get config lock")
 	}
 
-	// We use the default timeout because config isn't loaded yet,
-	// so we don't know what the value is.
-	lockTimeout := config.OptConfigLockTimeout.Default()
-	if err = lock.Lock(ctx, lockTimeout); err != nil {
+	if err = lock.Lock(ctx, timeout); err != nil {
 		return nil, errz.Wrap(err, "acquire config lock")
 	}
 

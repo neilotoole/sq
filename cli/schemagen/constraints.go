@@ -27,6 +27,7 @@ type Constraint struct {
 	uniqueItems   bool
 	required      bool
 	omitted       bool
+	nullable      bool
 }
 
 // WithConstraints sets the model's explicit validation rules.
@@ -63,6 +64,11 @@ func Required(property string) Constraint {
 // Omitted removes a string property that this response never emits.
 func Omitted(property string) Constraint {
 	return Constraint{property: property, omitted: true}
+}
+
+// OrNull allows null as well as the property's own type.
+func OrNull(property string) Constraint {
+	return Constraint{property: property, nullable: true}
 }
 
 // StringEnum restricts a property to the JSON strings emitted by values.
@@ -138,6 +144,10 @@ func (m Model) constrain(s *jsonschema.Schema) error {
 		case rule.omitted && rule.property != "" && p.Ref == "" && p.Type == "string":
 			s.Properties.Delete(rule.property)
 			s.Required = slices.DeleteFunc(s.Required, func(key string) bool { return key == rule.property })
+		case rule.nullable && rule.property != "" && p.Ref == "" && p.Type != "":
+			// Schema.Type holds a single type.
+			p.Extras = map[string]any{"type": []string{p.Type, "null"}}
+			p.Type = ""
 		case rule.minimum != "" && (p.Type == "integer" || p.Type == "number"):
 			p.Minimum = rule.minimum
 		case rule.minItems != nil && p.Type == "array":

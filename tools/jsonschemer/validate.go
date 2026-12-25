@@ -56,7 +56,7 @@ func validateExamples(root *validator.Schema) error {
 			}
 		}
 		for _, children := range [][]*validator.Schema{
-			{s.Items2020, s.PropertyNames, s.Ref}, s.AnyOf, s.OneOf, s.AllOf,
+			{s.Items2020, s.PropertyNames, s.Ref, s.If, s.Then, s.Else}, s.AnyOf, s.OneOf, s.AllOf,
 		} {
 			for _, child := range children {
 				if err := visit(child); err != nil {

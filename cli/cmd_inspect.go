@@ -330,7 +330,18 @@ func execInspect(cmd *cobra.Command, args []string) error {
 		}
 
 		var currentSchema string
-		if currentSchema, err = grip.SQLDriver().CurrentSchema(ctx, db); err != nil {
+		if src.Schema == "" {
+			currentSchema, err = grip.SQLDriver().CurrentSchema(ctx, db)
+		} else {
+			// Some drivers don't apply the override to the connection, so
+			// CurrentSchema can return another schema. Use the schema that
+			// source inspect reports, which has the catalog's spelling.
+			var srcMeta *metadata.Source
+			if srcMeta, err = grip.SourceMetadata(ctx, true); err == nil {
+				currentSchema = srcMeta.Schema
+			}
+		}
+		if err != nil {
 			return err
 		}
 

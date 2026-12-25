@@ -1131,6 +1131,40 @@ func TestCmdInspect_stdin_otherSource(t *testing.T) {
 	}
 }
 
+// TestCmdInspect_mode_schemata_override verifies that, with a schema override,
+// the active schema of --schemata is the one that source inspect reports. On
+// SQL Server, Oracle and ClickHouse, the override doesn't change the
+// connection's current schema.
+func TestCmdInspect_mode_schemata_override(t *testing.T) {
+	for _, tc := range []struct{ handle, override, want string }{
+		{sakila.Pg, "information_schema", "information_schema"},
+		{sakila.My, "information_schema", "information_schema"},
+		{sakila.MS, "Information_Schema", "INFORMATION_SCHEMA"},
+		{sakila.Ora, "audsys", "AUDSYS"},
+		{sakila.CH, "information_schema", "information_schema"},
+	} {
+		t.Run(tc.handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(tc.handle).Clone()
+			src.Schema = tc.override
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			require.NoError(t, tr.Exec("inspect", "--schemata", "--json"))
+			var active []string
+			for _, schma := range tr.BindSliceMap() {
+				if isActive, _ := schma["active"].(bool); isActive {
+					active = append(active, schma["schema"].(string))
+				}
+			}
+			require.Equal(t, []string{tc.want}, active)
+
+			tr = testrun.New(th.Context, t, nil).Hush().Add(*src)
+			require.NoError(t, tr.Exec("inspect", "--overview", "--json"))
+			require.Equal(t, tc.want, tr.BindMap()["schema"])
+		})
+	}
+}
+
 func TestCmdInspect_mode_schemata(t *testing.T) {
 	active := new(true)
 
@@ -1693,4 +1727,24 @@ func TestInspect_DuckDB_DoesNotModifyMtime(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, statBefore.ModTime(), statAfter.ModTime(),
 		"DuckDB file mtime must not change after sq inspect")
+}
+
+// TestCmdInspect_DocumentSource_ReadOnlyCache verifies that sq inspect reads
+// a document source's metadata from its ingest cache, which is opened
+// read-only (gh2037), both when the source has just been ingested and when
+// it was cached.
+func TestCmdInspect_DocumentSource_ReadOnlyCache(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.CSVActor)
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	for range 2 {
+		require.NoError(t, tr.Exec("inspect", "--json", src.Handle))
+		md := &metadata.Source{}
+		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+		require.Equal(t, []string{source.MonotableName}, md.TableNames())
+		require.Equal(t, int64(sakila.TblActorCount), md.Tables[0].RowCount)
+		tr = tr.Reset()
+	}
 }

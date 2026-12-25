@@ -20,7 +20,8 @@ type candidate struct {
 }
 
 // plan computes the exact expected checkout in memory, shared by prepare and verify.
-// Generate with the baseline identity to compare all bytes except the revision label.
+// Generate with the baseline revision so that revision labels and URLs do not
+// affect the decision to reuse a collection.
 func (h history) plan(root, version, supersede string, current manifest) (candidate, error) {
 	var result candidate
 	if !versionOK(version) || semver.Compare(version, predecessor) <= 0 {
@@ -54,8 +55,6 @@ func (h history) plan(root, version, supersede string, current manifest) (candid
 		}
 		if files.equal(prior.files) {
 			inputs = h[prior.inventory.Revisions[prior.revision].Introduced].snapshot
-		} else if semver.MajorMinor(baseline) == semver.MajorMinor(version) {
-			return result, errz.Errorf("patch %s must reuse %s", version, prior.revision)
 		}
 	}
 	inventory, err := h.reconcile(current, version, highest, supersede, rev, inputs.files != nil)

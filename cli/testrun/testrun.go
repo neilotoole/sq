@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/cli/updatecheck"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -161,6 +162,15 @@ func newRun(ctx context.Context, tb testing.TB,
 			tb.Logf("close files: %v", err)
 		}
 	})
+
+	// A test that exercises an update check replaces Fetch.
+	ru.UpdateChecker = &updatecheck.Checker{
+		CacheDir: cacheDir,
+		Fetch: func(context.Context) (string, error) {
+			tb.Errorf("unexpected update check request")
+			return "", errz.New("unexpected update check request")
+		},
+	}
 
 	require.NoError(tb, cli.FinishRunInit(ctx, ru))
 	return ru, out, errOut

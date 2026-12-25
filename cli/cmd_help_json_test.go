@@ -67,7 +67,7 @@ func TestJSONSchemaHelp(t *testing.T) {
 	}
 	all := read("--json")
 	require.False(t, all["jsonschema"].Runnable)
-	require.Equal(t, []string{"jsonschema error", "jsonschema theme"}, all["jsonschema"].Subcommands)
+	require.Equal(t, []string{"jsonschema config", "jsonschema error", "jsonschema theme"}, all["jsonschema"].Subcommands)
 	for _, hidden := range []string{"x", "x progress", "scratch", "slq", "man"} {
 		require.NotContains(t, all, hidden)
 	}
@@ -238,6 +238,7 @@ func TestCmdHelp_Completion(t *testing.T) {
 	c := testComplete(t, nil, "help", "driver", "")
 	require.Contains(t, c.stdout, "ls")
 	globals := testComplete(t, nil, "jsonschema", "").stdout
+	require.Contains(t, globals, "config")
 	require.Contains(t, globals, "error")
 	require.Contains(t, globals, "theme")
 }

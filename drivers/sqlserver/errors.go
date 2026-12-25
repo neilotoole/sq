@@ -40,7 +40,7 @@ func hasErrCode(err error, code int32) bool {
 // mid-scan because of concurrent DDL. This surfaces as error 15009 ("object
 // does not exist", from sp_spaceused) when the object itself is gone, as
 // error 208 ("invalid object name", e.g. from the view row-count fallback's
-// SELECT COUNT(*)) when it vanishes after resolution, or as error 4413
+// SELECT COUNT_BIG(*)) when it vanishes after resolution, or as error 4413
 // ("could not use view or function because of binding errors") when a view's
 // underlying object is what vanished. Code matching holds whether or not err
 // has been wrapped (errw maps 208 to driver.NotExistError, which unwraps to

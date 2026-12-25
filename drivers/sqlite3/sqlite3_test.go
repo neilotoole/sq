@@ -1,9 +1,12 @@
 package sqlite3_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,12 +14,15 @@ import (
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/mod/semver"
 
 	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/env"
@@ -381,40 +387,48 @@ func TestPlaceholderLocation_Connect(t *testing.T) {
 // and doesn't create the file. A read-write open or ping creates the file,
 // which is how "sq add" of a new file works (gh1599).
 func TestReadOnlyOpen_MissingFile(t *testing.T) {
-	// Each of Open and Ping is tested on its own file, so that one creating
-	// the file can't hide whether the other does.
-	ops := map[string]func(ctx context.Context, drvr driver.Driver, src *source.Source,
-		mode driver.AccessMode) error{
-		"open": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
-			grip, err := drvr.Open(ctx, src, mode)
-			if err != nil {
-				return err
-			}
-			return grip.Close()
-		},
-		"ping": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
-			return drvr.Ping(ctx, src, mode)
-		},
-	}
+	testReadOnlyOpenMissingFile(t, false)
+}
 
+func TestReadOnlyOpen_MissingFileURI(t *testing.T) {
+	testReadOnlyOpenMissingFile(t, true)
+}
+
+var sqliteOpenOps = map[string]func(context.Context, driver.Driver, *source.Source, driver.AccessMode) error{
+	"open": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
+		grip, err := drvr.Open(ctx, src, mode)
+		if err != nil {
+			return err
+		}
+		return grip.Close()
+	},
+	"ping": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
+		return drvr.Ping(ctx, src, mode)
+	},
+}
+
+func testReadOnlyOpenMissingFile(t *testing.T, asURI bool) {
+	t.Helper()
+
+	// Use separate files so that one operation creating a file can't hide
+	// whether the other does.
 	modes := []driver.AccessMode{driver.ModeReadOnly, driver.ModeReadOnlyExplicit, driver.ModeReadWrite}
-	for opName, op := range ops {
+	for opName, op := range sqliteOpenOps {
 		for _, mode := range modes {
 			t.Run(opName+"/"+mode.String(), func(t *testing.T) {
 				th := testh.New(t)
 				ctx := th.Context
-				path := filepath.Join(tu.TempDir(t), "missing.db")
+				path := filepath.Join(tu.TempDir(t, "db %2F #1"), "missing.db")
 				src := &source.Source{
 					Handle:   "@missing_" + stringz.Uniq8(),
 					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.ToSlash(path),
+					Location: testSQLiteLocation(path, asURI),
 				}
 				drvr := th.DriverFor(src)
 
 				err := op(ctx, drvr, src, mode)
 				if mode.IsReadOnly() {
-					require.Error(t, err)
-					require.Contains(t, err.Error(), src.Handle+": database file does not exist")
+					assert.EqualError(t, err, src.Handle+": database file does not exist")
 					require.NoFileExists(t, path)
 					return
 				}
@@ -426,6 +440,441 @@ func TestReadOnlyOpen_MissingFile(t *testing.T) {
 				grip, err := drvr.Open(ctx, src, driver.ModeReadOnly)
 				require.NoError(t, err)
 				require.NoError(t, grip.Close())
+			})
+		}
+	}
+}
+
+func testSQLiteLocation(path string, asURI bool) string {
+	p := filepath.ToSlash(path)
+	if asURI {
+		u := url.URL{Scheme: "file", Path: p, OmitHost: true}
+		return sqlite3.Prefix + u.String()
+	}
+	return sqlite3.Prefix + p
+}
+
+// A connection opened after the initial file check must not recreate a
+// database that was removed while the pool was open (gh1623).
+func TestReadOnlyOpen_NewConnection(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		suffix string
+		uri    bool
+	}{
+		{name: "path"},
+		{name: "file_uri", uri: true},
+		{name: "explicit_mode", suffix: "?cache=private&mode=ro"},
+		{name: "fragment", suffix: "?tag=one#fragment"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			path := filepath.Join(tu.TempDir(t, "db %2F #1"), "test.db")
+
+			// Verify that escaping the path opens this exact database.
+			seed, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			_, err = seed.ExecContext(th.Context, "PRAGMA user_version = 42")
+			require.NoError(t, seed.Close())
+			require.NoError(t, err)
+
+			loc := testSQLiteLocation(path, tc.uri) + tc.suffix
+			src := &source.Source{Handle: "@db", Type: drivertype.SQLite, Location: loc}
+			drvr := th.DriverFor(src)
+			grip, err := drvr.Open(th.Context, src, driver.ModeReadOnly)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, grip.Close()) })
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			var version int
+			require.NoError(t, db.QueryRowContext(th.Context, "PRAGMA user_version").Scan(&version))
+			require.Equal(t, 42, version)
+
+			// Close the idle connection from Open so PingContext needs a new one.
+			db.SetMaxIdleConns(0)
+			require.NoError(t, os.Remove(path))
+			assert.Error(t, db.PingContext(th.Context))
+			require.NoFileExists(t, path)
+		})
+	}
+}
+
+func TestOpen_Memory(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	for _, dsn := range []string{
+		":memory:", "file::memory:?cache=shared", "file:?mode=memory&cache=shared",
+		"file:memdb?mode=memory", "memdb?mode=memory",
+	} {
+		for _, mode := range allAccessModes {
+			t.Run(dsn+"/"+mode.String(), func(t *testing.T) {
+				th := testh.New(t)
+				db := openTestDB(t, th, sqlite3.Prefix+dsn, mode)
+				var path string
+				const q = "SELECT file FROM pragma_database_list WHERE name = 'main'"
+				require.NoError(t, db.QueryRowContext(th.Context, q).Scan(&path))
+				require.Empty(t, path)
+			})
+		}
+	}
+}
+
+func TestReadOnlyOpen_Errors(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	require.NoError(t, os.WriteFile("private.db", nil, 0o600))
+	require.NoError(t, os.Mkdir("private-dir", 0o700))
+
+	for _, tc := range []struct{ name, dsn, want string }{
+		{"bad_path", "file:private%zz.db", "@db: invalid SQLite file URI"},
+		{"bad_query", "file:private.db?_auth_pass=%zz", "@db: invalid SQLite query parameters"},
+		{"memory_query", ":memory:?_auth_pass=%zz", "@db: invalid SQLite query parameters"},
+		{"missing_query", "missing.db?tag=file&_auth_pass=private", "@db: database file does not exist"},
+		{"query_only", "?tag=private", "@db: missing SQLite database path"},
+		{"empty_path", "file://?_auth_pass=private", "@db: missing SQLite database path"},
+		{"localhost", "file://localhost?_auth_pass=private", "@db: missing SQLite database path"},
+		{"stat", "file:private%00.db", "@db: stat database file"},
+		{"directory", "private-dir", "ping @db"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			loc := sqlite3.Prefix + tc.dsn
+			src := &source.Source{Handle: "@db", Type: drivertype.SQLite, Location: loc}
+			err := th.DriverFor(src).Ping(th.Context, src, driver.ModeReadOnly)
+			if strings.HasPrefix(tc.dsn, "?") {
+				assert.NoFileExists(t, tc.dsn)
+			}
+			require.ErrorContains(t, err, tc.want)
+			require.NotContains(t, err.Error(), "private")
+			require.NotContains(t, err.Error(), "%zz")
+		})
+	}
+}
+
+// A resolved secret can be in the path even when there's no query.
+func TestReadOnlyOpen_RedactsPathInLogs(t *testing.T) {
+	const marker = "private_path_marker"
+	th := testh.New(t)
+	path := tu.TempFile(t, marker+".db")
+	src := &source.Source{
+		Handle:          "@probe",
+		Type:            drivertype.SQLite,
+		Location:        testSQLiteLocation(path, false),
+		SecretsResolved: true,
+	}
+	drvr := th.DriverFor(src)
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx := lg.NewContext(th.Context, log)
+
+	t.Run("missing_file", func(t *testing.T) {
+		_, err := drvr.Open(ctx, src, driver.ModeReadOnly)
+		require.EqualError(t, err, "@probe: database file does not exist")
+		require.Contains(t, logs.String(), "level=DEBUG")
+		require.NotContains(t, logs.String(), marker)
+	})
+
+	t.Run("opening_ping", func(t *testing.T) {
+		// A directory passes the file check but fails the opening ping.
+		require.NoError(t, os.Mkdir(path, 0o700))
+		logs.Reset()
+		_, err := drvr.Open(ctx, src, driver.ModeReadOnlyExplicit)
+		require.ErrorContains(t, err, "open ping @probe")
+		require.Contains(t, logs.String(), "level=ERROR")
+		require.NotContains(t, logs.String(), marker)
+	})
+	require.Equal(t, testSQLiteLocation(path, false), src.Location)
+}
+
+func TestReadOnlyOpen_ContextErrors(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3).Clone()
+	src.Location += "?_foreign_keys=on"
+	drvr := th.DriverFor(src)
+
+	for name, op := range sqliteOpenOps {
+		t.Run(name+"/canceled", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(th.Context)
+			cancel()
+			err := op(ctx, drvr, src, driver.ModeReadOnly)
+			require.ErrorIs(t, err, context.Canceled)
+			require.ErrorContains(t, err, "context canceled")
+		})
+		t.Run(name+"/deadline", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(th.Context, 0)
+			defer cancel()
+			err := op(ctx, drvr, src, driver.ModeReadOnly)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.ErrorContains(t, err, "context deadline exceeded")
+		})
+	}
+}
+
+// Both SQLite and go-sqlite3 can include a resolved query value in an
+// error, even when the value belongs to an unexpected parameter.
+func TestReadOnlyOpen_RedactsQueryValues(t *testing.T) {
+	const (
+		marker = "review_marker"
+		ref    = "${env:SQ_TEST_SQLITE_VALUE}"
+	)
+	t.Setenv("SQ_TEST_SQLITE_VALUE", marker)
+	reg := secret.NewRegistry()
+	reg.Register("env", env.NewResolver())
+	path := filepath.Join(tu.TempDir(t), "probe.db")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+	for _, tc := range []struct{ name, query, want string }{
+		{"mode", "mode=ro?_auth_pass=" + ref, "invalid SQLite mode"},
+		{"cache", "cache=shared?_auth_pass=" + ref, "invalid SQLite cache"},
+		{"second_mode", "mode=rw&%6dode=" + ref, "invalid SQLite mode"},
+		{"second_cache", "cache=private&cache=" + ref, "invalid SQLite cache"},
+		{"vfs", "vfs=bad+%2F" + ref, "no such vfs: " + stringz.Redacted},
+		{"vfs_fragment", "mode=ro&vfs=" + ref + "#frag", "no such vfs: " + stringz.Redacted},
+		{"vfs_overlap", "tag=+bad&vfs=bad" + ref, "no such vfs:" + stringz.Redacted},
+		{"nul", "vfs=" + ref + "%00suffix", "invalid SQLite query parameters"},
+		{"fragment_nul", "mode=ro#tail&vfs=bad+%2F" + ref + "%00suffix", "invalid SQLite query parameters"},
+		{"driver", "_busy_timeout=bad+%22" + ref, "Invalid _busy_timeout: " + stringz.Redacted},
+		{"quoted_overlap", "tag=%22bad&_busy_timeout=bad" + ref, "Invalid _busy_timeout: " + stringz.Redacted},
+	} {
+		for opName, op := range sqliteOpenOps {
+			t.Run(tc.name+"/"+opName, func(t *testing.T) {
+				th := testh.New(t)
+				src := &source.Source{
+					Handle:   "@probe",
+					Type:     drivertype.SQLite,
+					Location: sqlite3.Prefix + filepath.ToSlash(path) + "?" + tc.query,
+				}
+				resolved, err := driver.ResolveSourceSecrets(th.Context, reg, src)
+				require.NoError(t, err)
+				require.Contains(t, resolved.Location, marker)
+
+				var logs bytes.Buffer
+				log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+				ctx := lg.NewContext(th.Context, log)
+				err = op(ctx, th.DriverFor(resolved), resolved, driver.ModeReadOnly)
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), marker)
+				require.NotContains(t, fmt.Sprintf("%+v", err), marker)
+				for _, stack := range errz.Stacks(err) {
+					require.NotContains(t, stack.Error.Error(), marker)
+				}
+				require.NotContains(t, logs.String(), marker)
+				require.ErrorContains(t, err, src.Handle)
+				require.ErrorContains(t, err, tc.want)
+			})
+		}
+	}
+}
+
+func TestReadOnlyOpen_LegacyCache(t *testing.T) {
+	th := testh.New(t)
+	base := th.Source(sakila.SL3)
+	for _, cache := range []string{"true", "false", "FAST"} {
+		for opName, op := range sqliteOpenOps {
+			t.Run(cache+"/"+opName, func(t *testing.T) {
+				src := base.Clone()
+				src.Location += "?cache=" + cache
+				require.NoError(t, op(th.Context, th.DriverFor(src), src, driver.ModeReadOnly))
+			})
+		}
+	}
+}
+
+// openTestDB opens a grip on loc in mode, and returns its DB.
+func openTestDB(t *testing.T, th *testh.Helper, loc string, mode driver.AccessMode) *sql.DB {
+	t.Helper()
+	src := &source.Source{Handle: "@db", Type: drivertype.SQLite, Location: loc}
+	grip, err := th.DriverFor(src).Open(th.Context, src, mode)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, grip.Close()) })
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	return db
+}
+
+// newTestDBFile creates a database file with a one-row table t, and returns
+// the file's path.
+func newTestDBFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(tu.TempDir(t, "db %2F #1"), "test.db")
+	db, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), "CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1)")
+	require.NoError(t, db.Close())
+	require.NoError(t, err)
+	return path
+}
+
+var allAccessModes = []driver.AccessMode{
+	driver.ModeReadWrite, driver.ModeReadOnly, driver.ModeReadOnlyExplicit,
+}
+
+// The location's mode param applies whichever way sq opens the source: a
+// read-write open of a mode=ro source can read but not write (gh2209).
+func TestOpen_ModeParam(t *testing.T) {
+	for _, tc := range []struct {
+		query    string
+		writable bool
+	}{
+		{"", true},
+		{"?mode=rw", true},
+		{"?mode=rwc", true},
+		{"?mode=ro", false},
+		{"?immutable=1", false},
+	} {
+		for _, asURI := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/uri_%v", tc.query, asURI), func(t *testing.T) {
+				th := testh.New(t)
+				loc := testSQLiteLocation(newTestDBFile(t), asURI) + tc.query
+				db := openTestDB(t, th, loc, driver.ModeReadWrite)
+
+				_, err := db.ExecContext(th.Context, "INSERT INTO t VALUES (2)")
+				want := 2
+				if !tc.writable {
+					require.ErrorContains(t, err, "attempt to write a readonly database")
+					want = 1
+				} else {
+					require.NoError(t, err)
+				}
+
+				var got int
+				require.NoError(t, db.QueryRowContext(th.Context, "SELECT count(*) FROM t").Scan(&got))
+				require.Equal(t, want, got)
+			})
+		}
+	}
+}
+
+// An immutable source can be read while another connection has the file
+// exclusively locked (gh2209).
+func TestOpen_ImmutableIgnoresLock(t *testing.T) {
+	for _, mode := range allAccessModes {
+		t.Run(mode.String(), func(t *testing.T) {
+			th := testh.New(t)
+			path := newTestDBFile(t)
+
+			locker, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, locker.Close()) })
+			conn, err := locker.Conn(th.Context)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			_, err = conn.ExecContext(th.Context, "BEGIN EXCLUSIVE")
+			require.NoError(t, err)
+
+			// Without immutable, the lock blocks the open.
+			src := &source.Source{
+				Handle:   "@db",
+				Type:     drivertype.SQLite,
+				Location: testSQLiteLocation(path, false) + "?_busy_timeout=1",
+			}
+			_, err = th.DriverFor(src).Open(th.Context, src, mode)
+			require.ErrorContains(t, err, "database is locked")
+
+			db := openTestDB(t, th, src.Location+"&immutable=1", mode)
+			var got int
+			require.NoError(t, db.QueryRowContext(th.Context, "SELECT count(*) FROM t").Scan(&got))
+			require.Equal(t, 1, got)
+		})
+	}
+}
+
+// Only connections that share a cache can read each other's uncommitted rows.
+func TestOpen_CacheParam(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"", 1},
+		{"?cache=private", 1},
+		{"?cache=false", 1},
+		{"?cache=FAST", 1},
+		{"?cache=shared", 2},
+		{"?cache=true", 2},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			th := testh.New(t)
+			db := openTestDB(t, th, testSQLiteLocation(newTestDBFile(t), false)+tc.query, driver.ModeReadWrite)
+
+			writer, err := db.Conn(th.Context)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, writer.Close()) }()
+			reader, err := db.Conn(th.Context)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, reader.Close()) }()
+
+			_, err = writer.ExecContext(th.Context, "BEGIN; INSERT INTO t VALUES (2)")
+			require.NoError(t, err)
+			_, err = reader.ExecContext(th.Context, "PRAGMA read_uncommitted = 1")
+			require.NoError(t, err)
+			var got int
+			require.NoError(t, reader.QueryRowContext(th.Context, "SELECT count(*) FROM t").Scan(&got))
+			require.Equal(t, tc.want, got)
+			_, err = writer.ExecContext(th.Context, "ROLLBACK")
+			require.NoError(t, err)
+		})
+	}
+}
+
+// Connections that share a cache also share its access mode. A read-only
+// source must not share one with a writable source for the same file, or
+// whichever is opened first decides whether both can write (gh2209).
+func TestOpen_CacheSharedReadOnly(t *testing.T) {
+	for _, param := range []string{"mode=ro", "immutable=1"} {
+		for _, roFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/ro_first_%v", param, roFirst), func(t *testing.T) {
+				th := testh.New(t)
+				rwLoc := testSQLiteLocation(newTestDBFile(t), false) + "?cache=shared"
+				roLoc := rwLoc + "&" + param
+
+				var rw, ro *sql.DB
+				if roFirst {
+					ro = openTestDB(t, th, roLoc, driver.ModeReadWrite)
+					rw = openTestDB(t, th, rwLoc, driver.ModeReadWrite)
+				} else {
+					rw = openTestDB(t, th, rwLoc, driver.ModeReadWrite)
+					ro = openTestDB(t, th, roLoc, driver.ModeReadWrite)
+				}
+
+				_, err := ro.ExecContext(th.Context, "INSERT INTO t VALUES (2)")
+				require.ErrorContains(t, err, "attempt to write a readonly database")
+				_, err = rw.ExecContext(th.Context, "INSERT INTO t VALUES (3)")
+				require.NoError(t, err)
+			})
+		}
+	}
+}
+
+// A read-write open creates a missing file only if the location's mode
+// allows it (gh2209).
+func TestReadWriteOpen_MissingFile(t *testing.T) {
+	for _, tc := range []struct {
+		query  string
+		create bool
+	}{
+		{"", true},
+		{"?mode=rwc", true},
+		{"?mode=rw", false},
+		{"?mode=ro", false},
+		{"?immutable=0", true},
+		{"?immutable=1", false},
+		{"?mode=rwc&immutable=yes", false},
+	} {
+		for opName, op := range sqliteOpenOps {
+			t.Run(tc.query+"/"+opName, func(t *testing.T) {
+				th := testh.New(t)
+				path := filepath.Join(tu.TempDir(t, "db %2F #1"), "missing.db")
+				src := &source.Source{
+					Handle:   "@db",
+					Type:     drivertype.SQLite,
+					Location: testSQLiteLocation(path, false) + tc.query,
+				}
+				err := op(th.Context, th.DriverFor(src), src, driver.ModeReadWrite)
+				if tc.create {
+					require.NoError(t, err)
+					require.FileExists(t, path)
+					return
+				}
+				require.EqualError(t, err, "@db: database file does not exist")
+				require.NoFileExists(t, path)
 			})
 		}
 	}
@@ -1343,6 +1792,98 @@ func TestBusyTimeoutDefault(t *testing.T) {
 	}
 }
 
+// PrepareInsertConn turns off cache spilling only for an insert into the file
+// that the query reads, and not in WAL mode, where spilling isn't blocked
+// (gh2212).
+func TestPrepareInsertConn(t *testing.T) {
+	path, otherPath := newTestDBFile(t), newTestDBFile(t)
+	link := filepath.Join(tu.TempDir(t), "link.db")
+	hasLink := os.Symlink(path, link) == nil // Can need a privilege on Windows.
+
+	loc := testSQLiteLocation(path, false)
+	newSrc := func(typ drivertype.Type, loc string) *source.Source {
+		return &source.Source{Handle: "@query", Type: typ, Location: loc}
+	}
+	for _, tc := range []struct {
+		name      string
+		destQuery string
+		querySrc  *source.Source
+		wantSpill bool
+	}{
+		{"same_location", "", newSrc(drivertype.SQLite, loc), false},
+		{"same_file_other_params", "", newSrc(drivertype.SQLite, loc+"?mode=ro"), false},
+		{"symlink", "", newSrc(drivertype.SQLite, testSQLiteLocation(link, false)), false},
+		{"other_file", "", newSrc(drivertype.SQLite, testSQLiteLocation(otherPath, false)), true},
+		{"other_driver", "", newSrc(drivertype.CSV, path), true},
+		{"wal", "?_journal_mode=WAL", newSrc(drivertype.SQLite, loc), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "symlink" && !hasLink {
+				t.Skip("can't create a symlink")
+			}
+			th := testh.New(t)
+			dest := newSrc(drivertype.SQLite, loc+tc.destQuery)
+			db := openTestDB(t, th, dest.Location, driver.ModeReadWrite)
+			conn, err := db.Conn(th.Context)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, conn.Close()) }()
+
+			p, ok := th.DriverFor(dest).(driver.InsertConnPreparer)
+			require.True(t, ok)
+			require.NoError(t, p.PrepareInsertConn(th.Context, conn, dest, tc.querySrc))
+
+			var spill int
+			require.NoError(t, conn.QueryRowContext(th.Context, "PRAGMA cache_spill").Scan(&spill))
+			require.Equal(t, tc.wantSpill, spill != 0)
+		})
+	}
+}
+
+// TestSourceMetadata_Memory verifies that an in-memory database, which has no
+// file to measure, has metadata with no size.
+func TestSourceMetadata_Memory(t *testing.T) {
+	for _, noSchema := range []bool{true, false} {
+		t.Run(fmt.Sprintf("no_schema_%v", noSchema), func(t *testing.T) {
+			th := testh.New(t)
+			path := filepath.Join(tu.TempDir(t), "mem.db")
+			src := &source.Source{
+				Handle:   "@mem",
+				Type:     drivertype.SQLite,
+				Location: testSQLiteLocation(path, false) + "?mode=memory",
+			}
+			grip, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, grip.Close()) })
+
+			md, err := grip.SourceMetadata(th.Context, noSchema)
+			require.NoError(t, err)
+			require.Nil(t, md.Size)
+			require.Equal(t, "mem.db", md.Name)
+			require.Equal(t, "mem.db.main", md.FQName)
+			require.Empty(t, md.Tables)
+			require.NoFileExists(t, path)
+		})
+	}
+}
+
+// TestSourceMetadata_FileRemoved verifies that metadata for a file-backed
+// database still returns an error if the file is gone.
+func TestSourceMetadata_FileRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can't remove an open file")
+	}
+	th := testh.New(t)
+	path := newTestDBFile(t)
+	src := &source.Source{Handle: "@db", Type: drivertype.SQLite, Location: testSQLiteLocation(path, false)}
+	grip, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, grip.Close()) })
+	require.NoError(t, os.Remove(path))
+
+	_, err = grip.SourceMetadata(th.Context, true)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 // TestSourceMetadata_LocationWithConnParams reproduces gh720: a
 // source-level metadata read must succeed when the source location
 // carries a connection-string suffix (e.g. ?mode=ro). The previous
@@ -1661,6 +2202,304 @@ func TestDBSemver(t *testing.T) {
 	md, err := th.SourceMetadata(src)
 	require.NoError(t, err)
 	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
+}
+
+// TestDriveri_TableExists_CaseInsensitive verifies that TableExists matches
+// the table name case-insensitively, as SQLite resolves identifiers. When it
+// didn't, inserting into "@src.ACTOR" for an existing table "actor" failed:
+// the insert path saw no such table, and its CREATE TABLE then collided with
+// the existing one (gh1311).
+func TestDriveri_TableExists_CaseInsensitive(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@tblexists_case",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "tblexists_case.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	_, err = db.ExecContext(th.Context, `CREATE TABLE actor (id INTEGER)`)
+	require.NoError(t, err)
+
+	for _, name := range []string{"actor", "ACTOR", "Actor"} {
+		exists, err := drvr.TableExists(th.Context, db, name)
+		require.NoError(t, err)
+		require.True(t, exists, name)
+	}
+
+	exists, err := drvr.TableExists(th.Context, db, "actor2")
+	require.NoError(t, err)
+	require.False(t, exists)
+}
+
+// TestDriveri_AlterTruncate_CaseInsensitiveName verifies that AlterTableColumnKinds and
+// Truncate find a table, and its AUTOINCREMENT counter, when it's named in a
+// different case. Truncate deleted the rows but silently kept the counter
+// (gh1311).
+func TestDriveri_AlterTruncate_CaseInsensitiveName(t *testing.T) {
+	t.Parallel()
+
+	const tblName, upperName = "widget", "WIDGET"
+	th := testh.New(t)
+	ctx := th.Context
+	src := &source.Source{
+		Handle:   "@alter_truncate_case",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "alter_truncate_case.db"),
+	}
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	insert := fmt.Sprintf(`INSERT INTO %q (n) VALUES (1), (2), (3)`, tblName)
+	getSeq := func() int64 {
+		var seq int64
+		require.NoError(t, db.QueryRowContext(ctx,
+			`SELECT seq FROM sqlite_sequence WHERE name = ?`, tblName).Scan(&seq))
+		return seq
+	}
+	_, err = db.ExecContext(ctx, fmt.Sprintf(
+		`CREATE TABLE %q (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER)`, tblName,
+	))
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, insert)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %q WHERE id = 3`, tblName))
+	require.NoError(t, err)
+
+	// The table keeps its stored name, and its AUTOINCREMENT counter.
+	err = drvr.AlterTableColumnKinds(ctx, db, upperName, []string{"n"}, []kind.Kind{kind.Text})
+	require.NoError(t, err)
+	md, err := grip.TableMetadata(ctx, upperName)
+	require.NoError(t, err)
+	require.Equal(t, tblName, md.Name)
+	require.Equal(t, kind.Text, md.Column("n").Kind)
+	require.Equal(t, int64(3), getSeq())
+
+	affected, err := drvr.Truncate(ctx, src, upperName, true)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), affected)
+	require.Equal(t, int64(0), getSeq())
+}
+
+// TestDriveri_CopyTable_CaseInsensitiveName verifies that CopyTable
+// resolves the source table name case-insensitively, as SQLite resolves
+// identifiers, and that it copies companions whose DDL names the table in
+// a different case. A source named in a different case failed to read its
+// DDL, and a trigger declared "ON WIDGET" for table "widget" was silently
+// left out of the copy, because its tbl_name holds the ON clause's spelling
+// (gh1311).
+func TestDriveri_CopyTable_CaseInsensitiveName(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@copy_case",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "copy_case.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	for _, stmt := range []string{
+		`CREATE TABLE widget (id INTEGER)`,
+		`CREATE INDEX widget_ix ON Widget (id)`,
+		`CREATE TRIGGER widget_ai AFTER INSERT ON WIDGET BEGIN SELECT 1; END`,
+		`INSERT INTO widget VALUES (1)`,
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	testCases := []struct {
+		from string
+		to   string
+	}{
+		{from: "widget", to: "dst_exact"},
+		{from: "WIDGET", to: "dst_upper"},
+	}
+
+	for _, tc := range testCases {
+		copied, err := drvr.CopyTable(th.Context, db,
+			tablefq.From(tc.from), tablefq.From(tc.to), true)
+		require.NoError(t, err, tc.from)
+		require.Equal(t, int64(1), copied, tc.from)
+
+		var idxCount, trgCount int64
+		require.NoError(t, db.QueryRowContext(th.Context,
+			`SELECT count(*) FROM sqlite_master WHERE type='index' AND tbl_name=?
+				AND name=?`, tc.to, "widget_ix_"+tc.to).Scan(&idxCount))
+		require.Equal(t, int64(1), idxCount, "index not copied from %s", tc.from)
+		require.NoError(t, db.QueryRowContext(th.Context,
+			`SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name=?
+				AND name=?`, tc.to, "widget_ai_"+tc.to).Scan(&trgCount))
+		require.Equal(t, int64(1), trgCount, "trigger not copied from %s", tc.from)
+	}
+}
+
+// TestDriveri_CopyTable_TriggerAliasNamedLikeTable verifies that copying a
+// table leaves alone a trigger body's alias that shares the table's name.
+// The alias names another table, so retargeting it, or a column qualifier
+// bound to it, at the copy breaks the copied trigger (gh1311).
+func TestDriveri_CopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@copy_trg_alias",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "copy_trg_alias.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	for _, stmt := range []string{
+		`CREATE TABLE widget (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE other (id INTEGER PRIMARY KEY)`,
+		`INSERT INTO other VALUES (500)`,
+		`CREATE TABLE audit (id INTEGER)`,
+		`CREATE TRIGGER widget_ai AFTER INSERT ON widget BEGIN
+			INSERT INTO audit SELECT widget.id FROM other AS widget;
+			INSERT INTO audit SELECT widget.id + 1000 FROM widget WHERE widget.id = NEW.id;
+			INSERT INTO audit SELECT widget.id + 2000 FROM widget LEFT JOIN other ON 1 WHERE widget.id = NEW.id;
+		END`,
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget"), tablefq.From("dst"), true)
+	require.NoError(t, err)
+
+	// The first statement reads other through its alias. The others read
+	// the trigger's own table, which in the copy is dst.
+	_, err = db.ExecContext(th.Context, `INSERT INTO dst (id) VALUES (1)`)
+	require.NoError(t, err)
+
+	rows, err := db.QueryContext(th.Context, `SELECT id FROM audit ORDER BY id`)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rows.Close() })
+	var got []int64
+	for rows.Next() {
+		var id int64
+		require.NoError(t, rows.Scan(&id))
+		got = append(got, id)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []int64{500, 1001, 2001}, got)
+}
+
+// TestDriveri_CopyTable_TriggerDestNameCaptured verifies that CopyTable
+// fails, rather than silently changing what a copied trigger reads, when a
+// CTE in the trigger body is named like the destination table: the
+// retargeted reference would read the CTE instead of the copy (gh1311).
+func TestDriveri_CopyTable_TriggerDestNameCaptured(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@copy_trg_capture",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "copy_trg_capture.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	for _, stmt := range []string{
+		`CREATE TABLE widget (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE audit (id INTEGER)`,
+		`CREATE TRIGGER widget_ai AFTER INSERT ON widget BEGIN
+			INSERT INTO audit SELECT id FROM (WITH dst AS (SELECT 99 AS id) SELECT id FROM widget);
+		END`,
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget"), tablefq.From("dst"), true)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "a CTE or alias named {dst} would hide the copied table")
+
+	// The DDL is built before the first write, so the failed copy leaves no
+	// destination table.
+	var n int64
+	require.NoError(t, db.QueryRowContext(th.Context,
+		`SELECT count(*) FROM sqlite_master WHERE name = 'dst'`).Scan(&n))
+	require.Zero(t, n)
+}
+
+// TestDriveri_CopyTable_NonASCIIFoldNotSelfRef verifies that CopyTable
+// compares table names the way SQLite does, folding only ASCII case. A
+// Kelvin sign (U+212A) folds to "k" under Unicode rules but not in SQLite,
+// so "widget_K" (Kelvin) is a different table from widget_k. With Unicode
+// folding, a reference to it in a copied trigger body or FOREIGN KEY was
+// mistaken for a self-reference and retargeted at the copy, so the copied
+// trigger updated the copy instead of the other table (gh1311).
+func TestDriveri_CopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
+	t.Parallel()
+
+	const kelvinTbl = "widget_K"
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@copy_kelvin",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "copy_kelvin.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	for _, stmt := range []string{
+		fmt.Sprintf(`CREATE TABLE %s (id INTEGER PRIMARY KEY)`, stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`INSERT INTO %s VALUES (100)`, stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`CREATE TABLE widget_k (id INTEGER PRIMARY KEY, kid INTEGER REFERENCES %s (id))`,
+			stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`CREATE TRIGGER widget_k_ai AFTER INSERT ON widget_k BEGIN
+			UPDATE %s SET id = id + 1; END`, stringz.DoubleQuote(kelvinTbl)),
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget_k"), tablefq.From("dst"), true)
+	require.NoError(t, err)
+
+	// The copy's FK still references the Kelvin table, not the copy itself.
+	md, err := grip.TableMetadata(th.Context, "dst")
+	require.NoError(t, err)
+	require.NotNil(t, md.FK)
+	require.Len(t, md.FK.Outgoing, 1)
+	require.Equal(t, kelvinTbl, md.FK.Outgoing[0].RefTable)
+
+	// Firing the copied trigger updates the Kelvin table, not the copy.
+	_, err = db.ExecContext(th.Context, `INSERT INTO dst (id) VALUES (1)`)
+	require.NoError(t, err)
+
+	var dstID, kelvinID int64
+	require.NoError(t, db.QueryRowContext(th.Context, `SELECT id FROM dst`).Scan(&dstID))
+	require.Equal(t, int64(1), dstID, "copied trigger must not update the copy")
+	require.NoError(t, db.QueryRowContext(th.Context,
+		"SELECT id FROM "+stringz.DoubleQuote(kelvinTbl)).Scan(&kelvinID))
+	require.Equal(t, int64(101), kelvinID, "copied trigger must update the Kelvin table")
 }
 
 // TestUUIDColumn checks how a UUID column reads back, for a column declared

@@ -148,9 +148,10 @@ Missing history blocks preparation. These commands leave tagging and publication
    Git and the release assets.
 3. Check the generated schemas, catalog and `jsonschema/revisions.json`. Review the archive
    at `dist-jsonschema/sq-jsonschema.tar`. Prepare releases in increasing version order.
-   Once a series has shipped schemas, its patches reuse the same revision and archive.
-   A new series can introduce a new revision. Each tagged revision stays reserved even
-   if publication fails.
+   A release, including a patch, introduces a new revision when the generated schema or
+   catalog bytes change. If they match the previous published release, reuse its revision
+   and archive. Published revisions are immutable. Each tagged revision stays reserved
+   even if publication fails.
 4. Commit the prepared files and run `make release-verify VERSION=vX.Y.Z` on the exact
    commit to tag. Check the release notes separately.
    A stale candidate requires another preparation. A tagged release is read-only.
@@ -165,10 +166,12 @@ when deciding whether to reuse the previous revision.
 
 For each release that changes `sq inspect`, add an entry at the top of the
 [output changelog](../site/content/en/docs/inspect/changelog/index.md). Give it a permanent
-anchor such as `## v0.58.0 {#v0-58-0}`. Link both schema catalogs by revision. Explain how to
-update scripts, grouping driver examples by subject. Check changes that don't affect the
-schema, including SQL expressions, text headings and individual `--dbprops` keys and value
-types. Keep the field references focused on current behavior.
+anchor such as `## v0.58.0 {#v0-58-0}`. If PRs have already added changes under
+`## Unreleased {#unreleased}`, change that heading and anchor to the version's instead.
+Link both schema catalogs by revision. Explain how to update scripts, grouping driver examples
+by subject. Check changes that don't affect the schema, including SQL expressions, text headings
+and individual `--dbprops` keys and value types. Keep the field references focused on current
+behavior.
 
 1. Compare the **previous published binary** with a fresh candidate on the same fixtures.
    With the verified `v0.57.0` binary in `scratch/before/sq`, run these commands from the root.
@@ -420,6 +423,9 @@ entry, and nothing else, unless something else is needed to build or release it 
 release: older release lines are not maintained (see
 [`SECURITY.md`](../SECURITY.md#supported-versions)).
 
+For patches that ship schemas, follow [Preparing the JSON Schemas](#preparing-the-json-schemas)
+before tagging.
+
 ### Procedure
 
 The example is v0.56.1, which was cut from v0.56.0 to fix
@@ -487,13 +493,21 @@ fix too (step 1), and say so in the PR or advisory. For v0.56.1 this was
 failed at `Generate SBOM` as it did for v0.56.0. Test flakes fixed only on `master` can also
 recur, so expect to rerun a failed job.
 
+Before tagging, compare the live redirects with `site/static/_redirects` on the patch branch.
+If the JSON Schema redirect is live but the branch predates it, carry the rule into the patch
+along with its cache policy in `site/netlify.toml` if needed. The tag's `jsonschemer` may
+also predate the redirect check, so a successful deployment can still remove the redirect.
+
 ### After the release
 
 - **sq.io**: Site Publish (release)
   ([`site-publish-release.yml`](../.github/workflows/site-publish-release.yml)) deploys the site
   from the patch tag, which rolls back any site changes published from `master` since the last
-  release. If `master`'s site had moved on, rerun Site Publish (dispatch)
-  ([`site-publish-dispatch.yml`](../.github/workflows/site-publish-dispatch.yml)) from `master`.
+  release. If the JSON Schema redirect was live, verify that `/jsonschema` and `/jsonschema/`
+  still return HTTP 302 to `/docs/jsonschema/` and that `/jsonschema/latest/schemacatalog.json`
+  still serves JSON directly. To restore site changes, rerun
+  [Site Publish (dispatch)](../.github/workflows/site-publish-dispatch.yml) from `master`
+  only when its entire site is ready to publish.
 - **`install.sh`**: the patch release attaches the tag's `install.sh`, and `sq.io/install.sh`
   serves the latest release's copy. If `install.sh` has fixes on `master` that should stay live,
   replace the asset as described in [`install.sh`](#installsh).

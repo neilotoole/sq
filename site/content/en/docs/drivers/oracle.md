@@ -105,14 +105,15 @@ destination's stored case (typically lowercase) transparently.
 
 ### Metadata visibility
 
-`sq inspect` loads **base tables**, **views**, and **materialized views** from
-`USER_*` dictionary views for the connected schema. View rows use
-`TableType` `view`; materialized views use `TableType` `table` with
-`DBTableType` `MATERIALIZED VIEW` (so they contribute to `TableCount`).
+For `sq inspect`, the source's `schema` field or `--src.schema` selects the owner. If neither
+is set, `sq` uses the session's current schema. The connected user must have access to the
+objects in that schema. A `catalog` field in the source configuration has no effect on Oracle
+table names.
 
-`ListTableNames(schema=...)` reads `ALL_TABLES`, `ALL_MVIEWS`, and `ALL_VIEWS`
-filtered by owner. `TableExists` checks `USER_OBJECTS` for `TABLE`, `VIEW`, or
-`MATERIALIZED VIEW`.
+`sq inspect` and `sq diff` list tables and views using `ALL_TABLES`, `ALL_MVIEWS`, and
+`ALL_VIEWS`, filtered by owner. A materialized view counts as one view, even though its
+container table also appears in `ALL_TABLES`. When inspecting a single table or view,
+`sq` looks up its type in `ALL_OBJECTS` for the same owner.
 
 **Synonyms** (resolving through `ALL_SYNONYMS` to base objects, including DB
 links) are not implemented yet.
@@ -124,28 +125,27 @@ links) are not implemented yet.
 ### Inspect field provenance
 
 `sq inspect` populates the fields below from the Oracle data dictionary.
-Every column listed is readable by an ordinary user — no DBA privileges
-required.
+These fields are available to ordinary users.
 
 #### Source-level fields
 
-| Field            | Source                                                                                                                                                                                        |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`, `schema` | `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`                                                                                                                                                    |
-| `catalog`        | `SYS_CONTEXT('USERENV', 'DB_NAME')` (PDB name in multitenant; database name otherwise)                                                                                                        |
-| `user`           | `SYS_CONTEXT('USERENV', 'SESSION_USER')`                                                                                                                                                      |
-| `db_product`     | `BANNER` from `V$VERSION` (the full descriptive string, e.g. `Oracle Database 23ai Free Release …`)                                                                                           |
-| `db_version`     | `VERSION_FULL` from `PRODUCT_COMPONENT_VERSION` (e.g. `23.26.1.0.0`); falls back to `V$INSTANCE.VERSION` (DBA-only) and finally to the banner                                                 |
-| `size`           | `SUM(bytes)` over `USER_SEGMENTS` — bytes occupied by segments owned by the connected user. The PDB- or database-wide equivalents (`DBA_DATA_FILES`) require DBA privileges and are not used. |
+| Field            | Source                                                                                              |
+| ---------------- | --------------------------------------------------------------------------------------------------- |
+| `name`, `schema` | Schema override or `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`                                       |
+| `catalog`        | `SYS_CONTEXT('USERENV', 'DB_NAME')` (PDB name in a multitenant database)                            |
+| `user`           | `SYS_CONTEXT('USERENV', 'SESSION_USER')`                                                            |
+| `db_product`     | `BANNER` from `V$VERSION`                                                                           |
+| `db_version`     | `VERSION_FULL` from `PRODUCT_COMPONENT_VERSION`, falling back to `V$INSTANCE.VERSION` or the banner |
+| `size`           | `SUM(bytes)` over `USER_SEGMENTS`, omitted when the selected owner differs from the connected user  |
 
 #### Per-table fields
 
-| Field                                    | Source                                                                                                                                                                         |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `row_count` (tables, materialized views) | `NUM_ROWS` from `USER_TABLES` / `USER_MVIEWS`, with a live `SELECT COUNT(*)` fallback when the dictionary value is NULL (it stays NULL until `DBMS_STATS` / `ANALYZE` has run) |
-| `row_count` (views)                      | always live `SELECT COUNT(*)` — `USER_VIEWS` carries no row count                                                                                                              |
-| `size` (tables, materialized views)      | `SUM(bytes)` from `USER_SEGMENTS` for the matching segment name                                                                                                                |
-| `size` (views)                           | not reported — views have no underlying segment                                                                                                                                |
+| Field                                    | Source                                                                                                               |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `row_count` (tables, materialized views) | `ALL_TABLES.NUM_ROWS` for the table or materialized view container, with a live `COUNT(*)` if statistics are missing |
+| `row_count` (views)                      | Live `COUNT(*)` on the view                                                                                          |
+| `size` (tables, materialized views)      | `SUM(bytes)` from `USER_SEGMENTS` for the matching segment, available only for the connected user's objects          |
+| `size` (views)                           | Omitted because views have no underlying segment                                                                     |
 
 #### Per-column fields
 
@@ -164,7 +164,7 @@ also appear as fields in `type_params`.
   `with_time_zone`. For `WITH LOCAL TIME ZONE`, it is `with_local_time_zone`.
 - Types whose `DATA_LENGTH` is only a storage size, such as `DATE` and the LOB types, are
   reported without a length.
-- `VECTOR` columns use the form in `USER_TAB_COLS.VECTOR_INFO`, which includes the storage
+- `VECTOR` columns use the form in `ALL_TAB_COLS.VECTOR_INFO`, which includes the storage
   format.
 
 | Declared type                  | `base_type`              | `column_type`                  | `sq` kind  |
@@ -188,7 +188,7 @@ also appear as fields in `type_params`.
 The `VARCHAR2(45)` row assumes the default `NLS_LENGTH_SEMANTICS` of `BYTE`. On a database whose
 default is `CHAR`, the same declaration is reported as `VARCHAR2(45 CHAR)`.
 
-`default_value` is the SQL expression from `USER_TAB_COLS.DATA_DEFAULT`. sq trims trailing
+`default_value` is the SQL expression from `ALL_TAB_COLS.DATA_DEFAULT`. `sq` trims trailing
 whitespace and keeps the line ending that terminates a trailing SQL line comment. It includes
 explicit `DEFAULT NULL` when Oracle records it. For `DEFAULT ON NULL`, it reports the expression
 alone. Reconstructing the `ON NULL` clause is tracked in [#745](https://github.com/neilotoole/sq/issues/745).
@@ -237,6 +237,28 @@ Common Oracle types map to `sq` kinds as follows:
 When `sq` creates Oracle tables, it uses Oracle-native equivalents such as
 `NUMBER(19,0)` for `int`, `NUMBER(1,0)` for `bool`, `TIMESTAMP` for
 `datetime`, `BLOB` for `bytes`, and `VARCHAR2(36)` for `uuid`.
+
+### Dates and time zones
+
+Oracle's `DATE` and `TIMESTAMP` types have no time zone. `sq` reads their values as UTC, whatever
+time zone the Oracle server is in, so the clock time that you see is the one in the table.
+`TIMESTAMP WITH TIME ZONE` and `TIMESTAMP WITH LOCAL TIME ZONE` values represent an instant, and
+`sq` preserves it.
+
+If a source's `DATE` and `TIMESTAMP` values are in another time zone, name that zone with the
+`SERVER LOCATION` parameter. Use an [IANA time zone](https://www.iana.org/time-zones) name. `sq`
+returns an error for anything else, such as a misspelled name or an offset like `-05:00`:
+
+```shell
+sq add 'oracle://user:password@host:1521/service_name?SERVER%20LOCATION=America/New_York'
+```
+
+Two things to know before you set `SERVER LOCATION`:
+
+- It applies only when reading. When writing to a `DATE` or `TIMESTAMP` column, `sq` stores the
+  value's clock time as is, without converting it to that zone.
+- The zone's daylight saving rules apply. A clock time that the zone skips, such as
+  `2024-03-10 02:30:00` in `America/New_York`, is read as a different clock time.
 
 ### Database-specific quirks
 
