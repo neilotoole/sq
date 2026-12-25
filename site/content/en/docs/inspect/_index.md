@@ -375,24 +375,21 @@ not tables.
 ## Foreign-key relationships
 
 `sq inspect` reports foreign-key constraints for any SQL source that supports them (SQLite,
-Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks). They're in each table's `fk` object. The
-same foreign key appears twice, once from each side:
+rqlite, Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks). They're in each table's `fk`
+object. The same foreign key appears twice, once from each side:
 
 - `tables[].fk.outgoing`: constraints declared on this table. They tell you what its rows depend on.
 - `tables[].fk.incoming`: constraints on other tables that reference this one. They tell you what
   depends on its rows, and so what else would break if you deleted one.
 
-Composite foreign keys are supported by every driver. Cross-schema
-and cross-catalog references are reported by Postgres, MySQL, and
-SQL Server. Oracle reports cross-schema references via `ref_schema`
-for _outgoing_ FKs only — `fk.incoming` is scoped to the current
-user's schema, so FKs from tables in other schemas are not surfaced.
+Composite foreign keys are supported by every driver. MySQL and SQL Server report references
+across schemas or catalogs. On Postgres and Oracle, an outgoing key that points to another
+schema includes `ref_schema`. The incoming list only includes keys declared in the selected
+schema, even when you inspect a single table. That's the source's schema override, or the
+session's current schema if there isn't one.
 DuckDB's `duckdb_constraints()` view does not expose the referenced
 table's schema, so a DuckDB FK that crosses schemas is reported as
 same-schema.
-
-rqlite is more limited. It reports only a table's own foreign keys, in `fk.outgoing`, and only when
-you inspect that table by name. See [rqlite limitations](/docs/drivers/rqlite#limitations).
 
 The `on_delete` and `on_update` referential actions are surfaced
 where the driver reports them (Oracle exposes `on_delete` only;
@@ -435,7 +432,7 @@ The `--verbose` text output also gains an `FK` column listing the
 referenced table and columns for each FK column.
 
 {{< alert icon="👉" >}}
-ClickHouse has no foreign-key concept and so reports no FK metadata.
+ClickHouse and Cassandra have no foreign keys, and so report no FK metadata.
 {{< /alert >}}
 
 ## Unique constraints and indexes
@@ -507,9 +504,11 @@ Each key position has either `column`, for a plain column, or `expr`, for an exp
 database reports it. A table with neither a sort order nor partitioning has no `layout`. The field
 appears in the JSON and YAML output only.
 
-Only ClickHouse reports `layout` so far. A MergeTree table's sorting key (its `ORDER BY`) gives
-`sort_order`, and its partition key gives `partitioning`, with the method `value`: ClickHouse
-creates one partition per distinct value of the key.
+Only ClickHouse and Cassandra report `layout` so far. A MergeTree table's sorting key (its
+`ORDER BY`) gives `sort_order`, and its partition key gives `partitioning`, with the method `value`:
+ClickHouse creates one partition per distinct value of the key. A Cassandra table's partition key
+gives `partitioning`, also with the method `value`. Its clustering columns give `sort_order`, the
+order of the rows within each partition.
 
 If `sq` can't read the directions of a table's sorting key, which is rare, it leaves `sort_order`
 out rather than guess. So a table without `sort_order` can still have a sorting key.

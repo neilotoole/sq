@@ -1,9 +1,11 @@
 Show version info.
 In a terminal, the output notes if a new version of sq is available. To find
-out, sq looks up the latest release at most once a day. When the output is
-piped, in CI, or with --json or --yaml, sq doesn't make a request: it reports
-the latest release from an earlier lookup, if any. Use --check to look up the
-latest release now.
+out, sq looks up the latest release at most once a day. It makes no request
+when the output is piped, in CI, or with --json or --yaml. Some builds and
+installs never check: use --verbose to see whether yours does.
+
+Use --check to look up the latest release now. If the lookup fails, the command
+fails. In JSON and YAML output, "latest_version" is null unless --check is set.
 
 To turn off update checks, set SQ_NO_UPDATE_CHECK=1, or run:
 
@@ -27,14 +29,16 @@ Examples:
   Version:               v0.57.0
   Commit:                #4e176716
   Timestamp:             2023-06-21T11:39:39Z
-  Latest version:        v0.58.0
+  Latest version:        v0.58.0 available
+  Upgrade:               brew upgrade sq
+  Update check:          on
   JSON Schema revision:  rev1
   JSON Schema catalog:   https://sq.io/jsonschema/rev1/schemacatalog.json
   Host:                  darwin arm64 | Darwin 22.5.0 | macOS 13.4
   [...]
 
-  # JSON output
-  $ sq version -j
+  # JSON output, including the latest version
+  $ sq version --check -j
   {
     "version": "v0.57.0",
     "commit": "4e176716",

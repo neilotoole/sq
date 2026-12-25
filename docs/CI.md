@@ -212,9 +212,7 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
     `TestDownloader_liveNetwork`, skips via `tu.SkipNoNetwork` unless it's set. It's narrower
     than `FULL_RUN` so that a flaky external fetch can't block a release.
 - `release-scripts`: runs the shell completion and man page scripts that `publish` runs from
-  `.goreleaser.yml`, so a broken script fails a PR and not a release. It doesn't use the Go cache:
-  the first job to finish saves the cache for its key, and this job's would lack the test builds
-  that `test-nix` needs.
+  `.goreleaser.yml`, so a broken script fails a PR and not a release.
 - `test-race`: the suite under `go test -race`, on `ubuntu-24.04`, on master merges, the
   nightly, tags and dispatch, with the same `FULL_RUN` rule. A racy test usually passes, so
   without this job races went unreported until someone ran `-race` by hand. It skips PRs because
@@ -241,8 +239,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that
   touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`, the shell completion code
-  (`cli/complete*`), `main.yml` or `scripts/go-test-shard.sh`, Markdown aside (except under
-  `testdata/`). File handling is where Windows-only bugs have slipped past the smoke suite
+  (`cli/complete*`), `main.yml`, `.github/actions/` or `scripts/go-test-shard.sh`, Markdown aside
+  (except under `testdata/`). File handling is where Windows-only bugs have slipped past the smoke suite
   ([#1434](https://github.com/neilotoole/sq/issues/1434)), which doesn't run the file-locking tests,
   and path completion depends on the path separator
   ([#372](https://github.com/neilotoole/sq/issues/372)). It runs without `-short`, which on Windows
@@ -274,6 +272,28 @@ Pinned tool versions live in the `env:` block at the top of `main.yml`. It sets 
 also define `BUILD_TAGS`. Keep the SQLite tags in all five workflows, the `Makefile`, and the four
 per-platform GoReleaser configs in sync. The source installation instructions use `make install`,
 which takes its tags from the `Makefile`.
+
+### Go cache
+
+Jobs set up Go with the [`setup-go`](../.github/actions/setup-go/action.yml) composite action, which
+restores one shared cache of modules and build output. There is one entry per OS and set of
+dependencies, and only one job per OS saves it, always on master:
+
+| OS      | Saved by                                            |
+| ------- | --------------------------------------------------- |
+| Linux   | `test-nix`, on every merge                          |
+| macOS   | first `test-nix` shard, on every merge              |
+| Windows | first `test-windows-full` shard, on the nightly run |
+
+A PR only reads the cache. If it changes `go.mod`, it starts from the newest entry on master and
+fetches and builds the difference on each run. An entry isn't updated after it's saved, so a new one
+is saved only when the dependencies change. After a dependency change, Windows jobs use the old
+entry until the nightly run. To save one sooner, dispatch Main Pipeline on master.
+
+`actions/setup-go`'s own cache is turned off. The first job to finish would save it, often without
+the test builds, and each PR that changes `go.mod` would save its own copy for every OS. The repo's
+caches share a 10 GB limit, past which GitHub evicts entries. `db-databricks.yml` still uses the built-in
+cache.
 
 ### Sharded test jobs
 
@@ -336,6 +356,8 @@ flowchart LR
 - `port` is the host port the DSN uses. An image that listens on another port sets it as
   `container_port`: `mariadb` publishes its 3306 on 3307, so it can run alongside `mysql`
   locally.
+- `container_env` holds envars to start the container with. `cassandra` uses it to enable
+  materialized views, which are off by default: see [`SAKILA.md`](./SAKILA.md#the-engine-matrix).
 - The hermetic test `scripts/build-db-matrix_test.sh` fails if `tags` is not newest-first, if two
   engines share a port or an envar, or if an entry's driver directory doesn't exist.
 

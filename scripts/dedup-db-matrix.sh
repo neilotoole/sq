@@ -4,7 +4,8 @@
 # published image) runs it only once instead of twice.
 #
 # Usage: build-db-matrix.sh <selection> | dedup-db-matrix.sh
-#   stdin:  a JSON array of {engine,tag,image,port,container_port,env} (build-db-matrix.sh).
+#   stdin:  a JSON array of {engine,tag,image,port,container_port,env,
+#           container_env} (build-db-matrix.sh).
 #   stdout: the same array with duplicates removed.
 #
 # Dedup happens in two passes:

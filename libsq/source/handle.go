@@ -207,11 +207,7 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 			return "", errz.New("parse location: invalid placeholder")
 		}
 		if _, err = location.Parse(masked); err != nil {
-			if location.TypeOf(loc) == location.TypeHTTP {
-				return "", err
-			}
-			// A driver parse error can include the ambiguous location.
-			return "", errz.New("parse location: invalid URL")
+			return "", err
 		}
 		return finalizeSuggestedHandle(coll, "source"), nil
 	}

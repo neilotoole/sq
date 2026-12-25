@@ -24,6 +24,7 @@ import (
 )
 
 var locSchemes = []string{
+	"cassandra://",
 	"clickhouse://",
 	"databricks://",
 	"duckdb://",
@@ -1004,7 +1005,7 @@ func TestCompleteAddLocation_ClickHouse(t *testing.T) {
 	}{
 		{
 			args:       []string{"c"},
-			want:       []string{"clickhouse://"},
+			want:       []string{"cassandra://", "clickhouse://"},
 			wantResult: stdDirective,
 		},
 		{
@@ -1261,6 +1262,7 @@ func TestCompleteAddLocation_Oracle(t *testing.T) {
 			args: []string{"oracle://localhost:1521?"},
 			want: []string{
 				"oracle://localhost:1521?CONNECTION+TIMEOUT=",
+				"oracle://localhost:1521?SERVER+LOCATION=",
 				"oracle://localhost:1521?SSL=",
 				"oracle://localhost:1521?TRACE+FILE=",
 				"oracle://localhost:1521?ssl=",
@@ -1272,6 +1274,7 @@ func TestCompleteAddLocation_Oracle(t *testing.T) {
 			args: []string{"oracle://alice@localhost:1521/orcl?"},
 			want: []string{
 				"oracle://alice@localhost:1521/orcl?CONNECTION+TIMEOUT=",
+				"oracle://alice@localhost:1521/orcl?SERVER+LOCATION=",
 				"oracle://alice@localhost:1521/orcl?SSL=",
 				"oracle://alice@localhost:1521/orcl?TRACE+FILE=",
 				"oracle://alice@localhost:1521/orcl?ssl=",

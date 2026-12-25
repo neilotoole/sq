@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	v0_34_0 "github.com/neilotoole/sq/cli/config/yamlstore/upgrades/v0.34.0" //nolint:revive
@@ -109,7 +110,8 @@ func TestUpgrade(t *testing.T) {
 
 	t.Logf("Output written to: %s", filepath.Join(cfgDir, "sq.yml"))
 
-	wantLines := strings.Split(strings.TrimSpace(string(wantCfgRaw)), "\n")
+	want := "# $schema: " + buildinfo.ConfigSchemaURL() + "\n" + strings.TrimSpace(string(wantCfgRaw))
+	wantLines := strings.Split(want, "\n")
 	gotLines := strings.Split(strings.TrimSpace(string(gotCfgRaw)), "\n")
 	require.Equal(t, wantLines, gotLines)
 }

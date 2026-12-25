@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/ls/ls.schema.json",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/ls/ls.schema.json",
   "title": "sq ls --json",
   "description": "Sources in the selected group and its descendants. With no group argument, sq uses the active group.",
   "examples": [
@@ -120,6 +120,10 @@
         },
         "download.refresh.ok-on-err": {
           "description": "Continue with stale download if refresh fails",
+          "type": "boolean"
+        },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
           "type": "boolean"
         },
         "driver.csv.delim": {

@@ -13,8 +13,10 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/tu"
@@ -153,19 +155,46 @@ func TestConnDSN_ReadOnly(t *testing.T) {
 }
 
 // A read-write DSN is also a file: URI, but gets no mode of its own, so that
-// SQLite can create a missing file.
+// SQLite can create a missing file. Its transactions take the write lock when
+// they begin, unless the location has its own _txlock (gh2259).
 func TestConnDSN_ReadWrite(t *testing.T) {
 	t.Chdir(tu.TempDir(t))
 	for _, tc := range []struct{ dsn, want string }{
-		{"new #1.db", "file:new%20%231.db"},
-		{"new.db?_loc=UTC", "file:new.db?_loc=UTC"},
-		{"new.db?mode=rwc", "file:new.db?mode=rwc"},
-		{"new.db?immutable=0&cache=true", "file:new.db?immutable=0&cache=shared"},
-		{"file:new.db", "file:new.db"},
+		{"new #1.db", "file:new%20%231.db?_txlock=immediate"},
+		{"new.db?_loc=UTC", "file:new.db?_loc=UTC&_txlock=immediate"},
+		{"new.db?mode=rwc", "file:new.db?mode=rwc&_txlock=immediate"},
+		{"new.db?immutable=0&cache=true", "file:new.db?immutable=0&cache=shared&_txlock=immediate"},
+		{"file:new.db", "file:new.db?_txlock=immediate"},
+		{"new.db?_txlock=deferred", "file:new.db?_txlock=deferred"},
+		{"new.db?_loc=UTC#frag", "file:new.db?_loc=UTC&_txlock=immediate#frag"},
 		{":memory:", ":memory:"},
 	} {
 		t.Run(tc.dsn, func(t *testing.T) {
 			got, err := connDSN("@db", tc.dsn, driver.ModeReadWrite)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// An explicit read-only open ends with mode=ro, which overrides an earlier
+// mode, and never uses a shared cache (gh2037).
+func TestConnDSN_ReadOnlyExplicit(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	require.NoError(t, os.WriteFile("test.db", nil, 0o600))
+	for _, tc := range []struct{ dsn, want string }{
+		{"test.db", "file:test.db?mode=ro"},
+		{"test.db?mode=ro", "file:test.db?mode=ro"},
+		{"test.db?mode=rw", "file:test.db?mode=rw&mode=ro"},
+		{"test.db?mode=rwc&cache=shared#frag", "file:test.db?mode=rwc&cache=private&mode=ro#frag"},
+		{"test.db?mode=memory", "file:test.db?mode=memory"},
+		{"test.db?mode=memory&mode=rwc", "file:test.db?mode=memory&mode=rwc&mode=ro"},
+		{"test.db?_journal_mode=WAL&_loc=UTC&_journal=OFF", "file:test.db?_loc=UTC&mode=ro"},
+		{"test.db?_auto_vacuum=full&_loc=UTC&_vacuum=2", "file:test.db?_loc=UTC&mode=ro"},
+		{":memory:", ":memory:"},
+	} {
+		t.Run(tc.dsn, func(t *testing.T) {
+			got, err := connDSN("@db", tc.dsn, driver.ModeReadOnlyExplicit)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})
@@ -504,5 +533,150 @@ CREATE VIEW "" AS SELECT x + 0 AS z FROM base;`
 			require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
 			require.False(t, isNotExistFor(err, viewName), "%v", err)
 		})
+	}
+}
+
+// TestGetDBProperties_ExplicitReadOnly verifies that getDBProperties leaves
+// out the query_only pragma, which an explicit read-only connection isn't
+// allowed to read, rather than failing (gh2037). Other connections still
+// report it.
+func TestGetDBProperties_ExplicitReadOnly(t *testing.T) {
+	ctx := context.Background()
+	src := &source.Source{
+		Handle:   "@props",
+		Type:     drivertype.SQLite,
+		Location: Prefix + filepath.ToSlash(filepath.Join(tu.TempDir(t), "props.db")),
+	}
+	drvr := &driveri{log: lgt.New(t)}
+
+	for _, mode := range []driver.AccessMode{
+		driver.ModeReadWrite, driver.ModeReadOnly, driver.ModeReadOnlyExplicit,
+	} {
+		t.Run(mode.String(), func(t *testing.T) {
+			grip, err := drvr.Open(ctx, src, mode)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, grip.Close()) }()
+			db, err := grip.DB(ctx)
+			require.NoError(t, err)
+			_, err = db.ExecContext(ctx, "SELECT 1")
+			require.NoError(t, err)
+
+			props, err := getDBProperties(ctx, db)
+			require.NoError(t, err)
+			require.Contains(t, props, "page_size")
+			if mode == driver.ModeReadOnlyExplicit {
+				require.NotContains(t, props, "query_only")
+			} else {
+				require.Contains(t, props, "query_only")
+			}
+		})
+	}
+}
+
+// TestCanReopenReadOnly verifies the driver.ReadOnlyReopener implementation:
+// an in-memory or temporary database can't be reopened, because closing it
+// discards its data.
+func TestCanReopenReadOnly(t *testing.T) {
+	testCases := []struct {
+		loc  string
+		want bool
+	}{
+		{loc: "sqlite3:///d/x.db", want: true},
+		{loc: "sqlite3:///d/x.db" + scratchConnParams, want: true},
+		{loc: "sqlite3:///d/x.db?mode=rwc", want: true},
+		{loc: "sqlite3:///d/x.db?mode=memory&mode=rwc", want: true},
+		{loc: "sqlite3:///d/100%/x#1.db", want: true},
+		{loc: "sqlite3://file:/d/x.db?cache=shared", want: true},
+		{loc: "sqlite3://", want: false},
+		{loc: "sqlite3://?_synchronous=OFF", want: false},
+		{loc: "sqlite3://:memory:", want: false},
+		{loc: "sqlite3://:memory:?cache=shared", want: false},
+		{loc: "sqlite3://x.db?mode=memory", want: false},
+		{loc: "sqlite3://x.db?mode=rwc&mode=memory", want: false},
+		{loc: "sqlite3://file::memory:?cache=shared", want: false},
+		{loc: "sqlite3://file:%3Amemory%3A", want: false},
+		{loc: "sqlite3://file:?mode=rwc", want: false},
+		{loc: "sqlite3://file:x?mode=memory&cache=shared", want: false},
+		{loc: "sqlite3:///d/x.db?vfs=memdb", want: false},
+		{loc: "sqlite3://file:x?mode=memory#frag", want: false},
+		{loc: "sqlite3://file:x?vfs=memdb#frag", want: false},
+		{loc: "sqlite3://file:/d/x.db?mode=rwc#frag", want: true},
+		{loc: "sqlite3:///d/x.db?mode=memory#frag", want: false},
+		{loc: "sqlite3:///d/x.db?vfs=memdb#frag", want: false},
+		{loc: "sqlite3:///d/x.db?mode=rwc#frag", want: true},
+		{loc: "sqlite3:///d/x#1.db?mode=memory", want: false},
+		{loc: "sqlite3://x.db?mode=%zz", want: false},
+		{loc: "/d/x.db", want: false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.loc, func(t *testing.T) {
+			require.Equal(t, tc.want, (&driveri{}).CanReopenReadOnly(tc.loc))
+		})
+	}
+}
+
+// TestMetadataForeignKeys_ImplicitTarget tests foreign keys declared without
+// target columns, such as "REFERENCES parent". They target the parent's primary
+// key, and SQLite reports each target column as NULL.
+func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+
+	for _, stmt := range []string{
+		`CREATE TABLE parent (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE child (parent_id INTEGER REFERENCES parent)`,
+		// The primary key order differs from the column order.
+		`CREATE TABLE parent2 (a INTEGER, b INTEGER, PRIMARY KEY (b, a))`,
+		`CREATE TABLE child2 (x INTEGER, y INTEGER, FOREIGN KEY (x, y) REFERENCES parent2)`,
+		// SQLite allows a foreign key to a table that doesn't exist.
+		`CREATE TABLE orphan (missing_id INTEGER REFERENCES missing)`,
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	allTables, err := getAllTableMetadata(ctx, db, "main")
+	require.NoError(t, err)
+	metadata.LinkForeignKeys(lgt.New(t), &metadata.Source{Tables: allTables})
+	bulk := map[string]*metadata.Table{}
+	for _, tbl := range allTables {
+		bulk[tbl.Name] = tbl
+	}
+
+	testCases := []struct {
+		child, parent    string
+		columns, refCols []string
+	}{
+		{"child", "parent", []string{"parent_id"}, []string{"id"}},
+		{"child2", "parent2", []string{"x", "y"}, []string{"b", "a"}},
+		{"orphan", "", []string{"missing_id"}, []string{""}},
+	}
+	for _, tc := range testCases {
+		single, err := getTableMetadata(ctx, db, tc.child)
+		require.NoError(t, err)
+		for _, tbl := range []*metadata.Table{single, bulk[tc.child]} {
+			require.NotNil(t, tbl.FK)
+			require.Len(t, tbl.FK.Outgoing, 1)
+			require.Equal(t, tc.columns, tbl.FK.Outgoing[0].Columns)
+			require.Equal(t, tc.refCols, tbl.FK.Outgoing[0].RefColumns)
+		}
+
+		if tc.parent == "" {
+			continue
+		}
+		single, err = getTableMetadata(ctx, db, tc.parent)
+		require.NoError(t, err)
+		for _, tbl := range []*metadata.Table{single, bulk[tc.parent]} {
+			require.NotNil(t, tbl.FK)
+			require.Len(t, tbl.FK.Incoming, 1)
+			require.Equal(t, tc.child, tbl.FK.Incoming[0].Table)
+			require.Equal(t, tc.columns, tbl.FK.Incoming[0].Columns)
+			require.Equal(t, tc.refCols, tbl.FK.Incoming[0].RefColumns)
+		}
 	}
 }
