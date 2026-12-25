@@ -2,9 +2,11 @@ package files_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -512,32 +514,52 @@ func TestFiles_TwoPassReaderCancel(t *testing.T) {
 	}
 }
 
-// TestFiles_StdinCancel leaves the producer open and idle. Cancellation must
-// interrupt a read of stdin that is waiting for input (gh2310).
+// TestFiles_StdinCancel leaves the producer open and idle. Canceling the
+// context passed to AddStdin must interrupt a read that is waiting for input,
+// even if the reader has a different context (gh2310).
 func TestFiles_StdinCancel(t *testing.T) {
-	const head = "a,b\n"
 	src := &source.Source{Handle: source.StdinHandle, Location: source.StdinHandle}
 
-	readAll := func(ctx context.Context, fs *files.Files, ingesting bool) error {
-		r, err := fs.NewReader(ctx, src, ingesting)
-		if err != nil {
-			return err
-		}
-		defer r.Close()
-		_, err = io.ReadAll(r)
-		return err
-	}
+	for _, ingesting := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ingesting_%v", ingesting), func(t *testing.T) {
+			parent, fs := newTestFiles(t)
+			ctx, cancel := context.WithCancel(parent)
+			defer cancel()
+			in, out, err := os.Pipe()
+			require.NoError(t, err)
+			defer out.Close()
+			require.NoError(t, fs.AddStdin(ctx, in))
 
+			// The reader's own context stays live, so that the read can end
+			// only because stdin was closed.
+			r, err := fs.NewReader(parent, src, ingesting)
+			require.NoError(t, err)
+
+			// Release a stuck reader on failure so the test can clean up.
+			timer := time.AfterFunc(5*time.Second, func() { _ = out.Close() })
+			time.AfterFunc(20*time.Millisecond, cancel)
+			_, err = readAllAndClose(t, r)
+			require.True(t, timer.Stop(), "read waited for EOF")
+			require.ErrorIs(t, err, context.Canceled)
+			require.NoError(t, fs.Close())
+		})
+	}
+}
+
+// TestFiles_DetectStdinTypeCancel cancels type detection once it's waiting
+// for more input than the pipe has. The error must be the cancellation, even
+// if the detectors still running ignore it (gh2310).
+func TestFiles_DetectStdinTypeCancel(t *testing.T) {
 	testCases := []struct {
-		name string
-		read func(ctx context.Context, fs *files.Files) error
+		name  string
+		input string
 	}{
-		{"shared", func(ctx context.Context, fs *files.Files) error { return readAll(ctx, fs, false) }},
-		{"sealed", func(ctx context.Context, fs *files.Files) error { return readAll(ctx, fs, true) }},
-		{"detect", func(ctx context.Context, fs *files.Files) error {
-			_, err := fs.DetectStdinType(ctx)
-			return err
-		}},
+		{"magic_number", "a,b\n"},
+		// A pipe holds at most 64 KiB, so by the time this has been written,
+		// more than 64 KiB has been read. Only the CSV and JSON detectors
+		// read that far. The CSV detector wants 100 rows; this has 70.
+		{"csv", "a,b\n" + strings.Repeat("1,"+strings.Repeat("x", 2000)+"\n", 70)},
+		{"json", "{\n\"a\": \"" + strings.Repeat("x", 140_000)},
 	}
 
 	for _, tc := range testCases {
@@ -546,19 +568,18 @@ func TestFiles_StdinCancel(t *testing.T) {
 			fs.AddDriverDetectors(testh.DriverDetectors()...)
 			ctx, cancel := context.WithCancel(parent)
 			defer cancel()
-
 			in, out, err := os.Pipe()
 			require.NoError(t, err)
 			defer out.Close()
 			require.NoError(t, fs.AddStdin(ctx, in))
-			_, err = io.WriteString(out, head)
-			require.NoError(t, err)
 
-			// Release a stuck reader on failure so the test can clean up.
-			timer := time.AfterFunc(5*time.Second, func() { _ = out.Close() })
-			time.AfterFunc(20*time.Millisecond, cancel)
-			err = tc.read(ctx, fs)
-			require.True(t, timer.Stop(), "read waited for EOF")
+			timer := time.AfterFunc(10*time.Second, func() { _ = out.Close() })
+			go func() {
+				_, _ = io.WriteString(out, tc.input)
+				time.AfterFunc(20*time.Millisecond, cancel)
+			}()
+			_, err = fs.DetectStdinType(ctx)
+			require.True(t, timer.Stop(), "detection waited for EOF")
 			require.ErrorIs(t, err, context.Canceled)
 			require.NoError(t, fs.Close())
 		})

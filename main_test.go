@@ -182,6 +182,8 @@ func TestInterruptIdleStdin(t *testing.T) {
 		{"csv", "a,b\n1,2\n", []string{"--ingest.driver=csv"}},
 		{"xlsx", "PK\x03\x04", []string{"--ingest.driver=xlsx"}},
 		{"detect_type", "a,b\n1,2\n", nil},
+		// Enough input that only the CSV detector is still reading.
+		{"detect_type_csv", "a,b\n" + strings.Repeat("1,"+strings.Repeat("x", 2000)+"\n", 70), nil},
 	}
 
 	for _, tc := range testCases {
