@@ -105,15 +105,16 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 	defer fs.mu.Unlock()
 
 	log := lg.FromContext(ctx)
-	ingestFilePath, err := fs.filepath(src)
-	if err != nil {
-		return err
-	}
 
+	var ingestFilePath string
 	var sum checksum.Checksum
 	if location.TypeOf(src.Location) == location.TypeHTTP {
+		var dlDir string
+		if dlDir, ingestFilePath, err = fs.downloadPaths(src); err != nil {
+			return err
+		}
 		var ok bool
-		if sum, ok, err = fs.ingestedDownloadChecksum(src, ingestFilePath); err != nil {
+		if sum, ok, err = fs.ingestedDownloadChecksum(dlDir, ingestFilePath); err != nil {
 			return err
 		}
 		if !ok {
@@ -121,10 +122,15 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 				lga.Src, src, lga.Dest, backingSrc)
 			return nil
 		}
-	} else if sum, err = checksum.ForFile(ingestFilePath); err != nil {
-		log.Warn("Failed to compute checksum for source file; caching not in effect",
-			lga.Src, src, lga.Dest, backingSrc, lga.Path, ingestFilePath, lga.Err, err)
-		return err
+	} else {
+		if ingestFilePath, err = fs.filepath(src); err != nil {
+			return err
+		}
+		if sum, err = checksum.ForFile(ingestFilePath); err != nil {
+			log.Warn("Failed to compute checksum for source file; caching not in effect",
+				lga.Src, src, lga.Dest, backingSrc, lga.Path, ingestFilePath, lga.Err, err)
+			return err
+		}
 	}
 
 	var srcCacheDir, checksumsPath string
@@ -146,25 +152,24 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 	return err
 }
 
-// ingestedDownloadChecksum returns the checksum of the download of src, a
-// remote source, that its readers read (see Files.downloadReads), and consumes
-// the record of the downloads read. A download error that a reader of any
-// stream read has already received is returned first, whatever else was read.
-// It returns false if no download was read; or if more than one was; or if
-// the download read isn't on disk as dlFile, src's download file.
+// ingestedDownloadChecksum returns the checksum of the download in dlDir that
+// its readers read (see Files.downloadReads), and consumes the record of the
+// downloads read. A download error that a reader of any stream read has already
+// received is returned first, whatever else was read. It returns false if no
+// download was read; or if more than one was; or if the download read isn't on
+// disk as dlFile.
 //
 // It doesn't wait for a download stream. The ingest is over, and a stream
 // that it read to the end has put its download in place: the stream does
 // that before its readers receive io.EOF (see downloader.CacheChecksumOf).
 // A stream that hasn't is one that doesn't write its download to the cache,
 // as for a response that wasn't stored; or one that the ingest read only
-// partway, which may never end. Neither download is on disk. A download of
-// src's location for format detection is in another file.
-func (fs *Files) ingestedDownloadChecksum(src *source.Source, dlFile string) (
+// partway, which may never end. Neither download is on disk.
+func (fs *Files) ingestedDownloadChecksum(dlDir, dlFile string) (
 	sum checksum.Checksum, ok bool, err error,
 ) {
-	reads := fs.downloadReads[src.Handle]
-	delete(fs.downloadReads, src.Handle)
+	reads := fs.downloadReads[dlDir]
+	delete(fs.downloadReads, dlDir)
 
 	// A download error that a reader has already received fails the ingest,
 	// whatever else the record holds.
@@ -251,15 +256,15 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 		if !OptDownloadCache.Get(options.Merge(options.FromContext(ctx), src.Options)) {
 			return nil, false, nil
 		}
-		if _, ok = fs.refetch[src.Handle]; ok {
+		dlDir, dlFile, err := fs.downloadPaths(src)
+		if err != nil {
+			return nil, false, err
+		}
+		if _, ok = fs.refetch[dlDir]; ok {
 			// This process retired a download of src that may not be the
 			// one on disk, and hasn't downloaded src since: see
 			// retireSealedStream.
 			return nil, false, nil
-		}
-		_, dlFile, err := fs.downloadPaths(src)
-		if err != nil {
-			return nil, false, err
 		}
 		if !ioz.FileAccessible(dlFile) {
 			return nil, false, nil
@@ -288,11 +293,7 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 // It's false for a nil stream; for a download in progress, or failed; and
 // for a download that isn't written to disk, such as that of a response with
 // "Cache-Control: no-store": then a download on disk is an earlier one. It's
-// also false for a download written to another file. Streams are registered
-// by source handle, but a source's download file also depends on the rest of
-// the source (see Files.sourceHash): a source with the same handle and
-// location but no type, as format detection uses, has another download
-// file.
+// also false for a download written to another file.
 func streamOnDisk(stream *streamcache.Stream, dlFile string) bool {
 	if stream == nil {
 		return false
@@ -321,22 +322,27 @@ var onDiskCheckHook func()
 // cachedBackingSourceForFile returns the underlying cached backing
 // source for src, if it exists.
 func (fs *Files) cachedBackingSourceForFile(ctx context.Context, src *source.Source) (*source.Source, bool, error) {
-	srcFilepath, err := fs.filepath(src)
-	if err != nil {
-		return nil, false, err
-	}
-
-	if _, dlFileExists := fs.downloadedFiles[src.Handle]; !dlFileExists {
-		// It's NOT the case that the file has just been downloaded.
-		// So, we check if there's an active download happening. A
-		// download's stream stays registered after the download completes,
-		// until it's retired (see retireSealedStream); once it has
-		// completed, and the download is on disk, as src's download file,
-		// it's checked below like any other.
-		if dlStream, ok := fs.streams[src.Handle]; ok && !streamOnDisk(dlStream, srcFilepath) {
-			lg.FromContext(ctx).Debug("Source has download stream, so backing cache DB not valid", lga.Src, src)
-			return nil, false, nil
+	var srcFilepath string
+	var err error
+	if location.TypeOf(src.Location) == location.TypeHTTP {
+		var dlDir string
+		if dlDir, srcFilepath, err = fs.downloadPaths(src); err != nil {
+			return nil, false, err
 		}
+		if _, dlFileExists := fs.downloadedFiles[dlDir]; !dlFileExists {
+			// It's NOT the case that the file has just been downloaded.
+			// So, we check if there's an active download happening. A
+			// download's stream stays registered after the download completes,
+			// until it's retired (see retireSealedStream); once it has
+			// completed, and the download is on disk, as src's download file,
+			// it's checked below like any other.
+			if dlStream, ok := fs.streams[dlDir]; ok && !streamOnDisk(dlStream, srcFilepath) {
+				lg.FromContext(ctx).Debug("Source has download stream, so backing cache DB not valid", lga.Src, src)
+				return nil, false, nil
+			}
+		}
+	} else if srcFilepath, err = fs.filepath(src); err != nil {
+		return nil, false, err
 	}
 
 	_, cacheDBPath, checksumsPath, err := fs.CachePaths(src)

@@ -30,6 +30,7 @@ import (
 	"github.com/neilotoole/sq/libsq/files/internal/downloader"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // onDiskBody is the content of the download that the tests in this file put
@@ -179,12 +180,14 @@ func TestFilesize_downloadStatFails(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 
 	// A path with a NUL in it is invalid on every platform.
-	fs.downloadedFiles[src.Handle] = "invalid\x00path"
+	dlDir, _, err := fs.downloadPaths(src)
+	require.NoError(t, err)
+	fs.downloadedFiles[dlDir] = "invalid\x00path"
 
 	downloadLockHook = func() { t.Error("Filesize took the download lock") }
 	t.Cleanup(func() { downloadLockHook = nil })
 
-	_, err := fs.Filesize(ctx, src)
+	_, err = fs.Filesize(ctx, src)
 	require.ErrorIs(t, err, syscall.EINVAL)
 }
 
@@ -194,7 +197,9 @@ func TestFilesize_downloadStatFails(t *testing.T) {
 func TestFilesize_downloadStream(t *testing.T) {
 	fs, src, _ := newOnDiskCache(t)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	fs.streams[src.Handle] = newFilledStream(t, streamBody)
+	dlDir, _, err := fs.downloadPaths(src)
+	require.NoError(t, err)
+	fs.streams[dlDir] = newFilledStream(t, streamBody)
 
 	downloadLockHook = func() { t.Error("Filesize took the download lock") }
 	t.Cleanup(func() { downloadLockHook = nil })
@@ -274,7 +279,13 @@ func TestFilesize_streamFails(t *testing.T) {
 			src := &source.Source{Handle: tc.handle, Type: drivertype.CSV, Location: tc.loc}
 
 			// The stream is never read, so its total never arrives.
-			fs.streams[src.Handle] = streamcache.New(strings.NewReader(streamBody))
+			key := source.StdinHandle
+			if location.TypeOf(tc.loc) == location.TypeHTTP {
+				var err error
+				key, _, err = fs.downloadPaths(src)
+				require.NoError(t, err)
+			}
+			fs.streams[key] = streamcache.New(strings.NewReader(streamBody))
 
 			_, err := fs.Filesize(ctx, src)
 			require.ErrorIs(t, err, context.Canceled)
@@ -369,7 +380,7 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 			require.NoError(t, err)
 			require.NoFileExists(t, dlFile)
 			if tc.remembered {
-				fs.downloadedFiles[src.Handle] = dlFile
+				fs.downloadedFiles[dlDir] = dlFile
 			}
 
 			// Another process holds the download lock, or the lock can't
@@ -725,14 +736,16 @@ func TestWriteIngestChecksum_downloadReads(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, os.Remove(checksums))
 
-			fs.downloadReads[src.Handle] = tc.reads(t, dlFile)
+			dlDir, _, err := fs.downloadPaths(src)
+			require.NoError(t, err)
+			fs.downloadReads[dlDir] = tc.reads(t, dlFile)
 			err = fs.WriteIngestChecksum(ctx, src, nil)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 			} else {
 				require.NoError(t, err)
 			}
-			require.Empty(t, fs.downloadReads[src.Handle], "the record is consumed")
+			require.Empty(t, fs.downloadReads[dlDir], "the record is consumed")
 
 			if tc.want == "" {
 				require.NoFileExists(t, checksums)
@@ -794,7 +807,9 @@ func TestWriteIngestChecksum_uncachedStream(t *testing.T) {
 			_, _, checksums, err := fs.CachePaths(src)
 			require.NoError(t, err)
 			require.NoError(t, os.Remove(checksums))
-			fs.downloadReads[src.Handle] = []downloadRead{{stream: tc.stream(t)}}
+			dlDir, _, err := fs.downloadPaths(src)
+			require.NoError(t, err)
+			fs.downloadReads[dlDir] = []downloadRead{{stream: tc.stream(t)}}
 
 			ctx, cancel := context.WithCancel(lg.NewContext(context.Background(), lgt.New(t)))
 			cancel()
@@ -832,7 +847,9 @@ func TestWriteIngestChecksum_replacedAfterOpen(t *testing.T) {
 	}
 	t.Cleanup(func() { openDownloadHook = nil })
 
-	fs.downloadedFiles[src.Handle] = dlFile
+	dlDir, _, err := fs.downloadPaths(src)
+	require.NoError(t, err)
+	fs.downloadedFiles[dlDir] = dlFile
 	r, err := fs.NewReader(ctx, src, true)
 	require.NoError(t, err)
 	b, err := io.ReadAll(r)
@@ -918,8 +935,10 @@ func TestWriteIngestChecksum_cachedStreamReadPartway(t *testing.T) {
 	_, err = io.ReadFull(r, make([]byte, 4))
 	require.NoError(t, err)
 	require.NoError(t, r.Close())
-	require.Len(t, fs.downloadReads[src.Handle], 1)
-	stream := fs.downloadReads[src.Handle][0].stream
+	dlDir, _, err := fs.downloadPaths(src)
+	require.NoError(t, err)
+	require.Len(t, fs.downloadReads[dlDir], 1)
+	stream := fs.downloadReads[dlDir][0].stream
 	_, ok := downloader.CacheFileOf(stream)
 	require.True(t, ok, "the stream writes its download to the cache")
 
@@ -988,14 +1007,14 @@ func TestRetireSealedStream(t *testing.T) {
 
 	// requireRetired requires that fs has retired src's stream, and whether
 	// the next download checks freshness, and the download's kept size.
-	requireRetired := func(t *testing.T, fs *Files, src *source.Source, refetch bool, size int64) {
+	requireRetired := func(t *testing.T, fs *Files, dlDir string, refetch bool, size int64) {
 		t.Helper()
-		require.NotContains(t, fs.streams, src.Handle)
+		require.NotContains(t, fs.streams, dlDir)
 		require.Empty(t, fs.sealedStreams)
-		require.NotContains(t, fs.interruptRead, src.Handle)
-		require.NotContains(t, fs.downloadedFiles, src.Handle)
-		require.Equal(t, refetch, func() bool { _, ok := fs.refetch[src.Handle]; return ok }())
-		gotSize, ok := fs.retiredSizes[src.Handle]
+		require.NotContains(t, fs.interruptRead, dlDir)
+		require.NotContains(t, fs.downloadedFiles, dlDir)
+		require.Equal(t, refetch, func() bool { _, ok := fs.refetch[dlDir]; return ok }())
+		gotSize, ok := fs.retiredSizes[dlDir]
 		require.Equal(t, size >= 0, ok)
 		if ok {
 			require.Equal(t, size, gotSize)
@@ -1111,19 +1130,21 @@ func TestRetireSealedStream(t *testing.T) {
 				t.Cleanup(func() { require.NoError(t, c.Close()) })
 			}
 
+			dlDir, _, err := fs.downloadPaths(src)
+			require.NoError(t, err)
 			fs.mu.Lock()
 			defer fs.mu.Unlock()
-			err := fs.retireSealedStream(src.Handle)
+			err = fs.retireSealedStream(dlDir, src.Handle)
 			if tc.wantErr {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
 			}
 			if !tc.wantRetired {
-				require.Contains(t, fs.streams, src.Handle)
+				require.Contains(t, fs.streams, dlDir)
 				return
 			}
-			requireRetired(t, fs, src, tc.wantRefetch, tc.wantSize)
+			requireRetired(t, fs, dlDir, tc.wantRefetch, tc.wantSize)
 		})
 	}
 }
@@ -1165,7 +1186,7 @@ func TestRetireSealedStream_closingReader(t *testing.T) {
 	go func() {
 		fs.mu.Lock()
 		defer fs.mu.Unlock()
-		got <- fs.retireSealedStream("@remote")
+		got <- fs.retireSealedStream("@remote", "@remote")
 	}()
 	select {
 	case err = <-got:
@@ -1192,8 +1213,10 @@ func TestCachedBackingSourceOnDisk_refetchPending(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 
+	dlDir, _, err := fs.downloadPaths(src)
+	require.NoError(t, err)
 	fs.mu.Lock()
-	fs.refetch[src.Handle] = struct{}{}
+	fs.refetch[dlDir] = struct{}{}
 	fs.mu.Unlock()
 	_, ok, err = fs.CachedBackingSourceOnDisk(ctx, src)
 	require.NoError(t, err)
@@ -1210,8 +1233,10 @@ func TestFilesize_retiredSize(t *testing.T) {
 
 	t.Run("pending", func(t *testing.T) {
 		fs, src, _ := newOnDiskCache(t)
+		dlDir, _, err := fs.downloadPaths(src)
+		require.NoError(t, err)
 		fs.mu.Lock()
-		fs.retiredSizes[src.Handle] = retiredSize
+		fs.retiredSizes[dlDir] = retiredSize
 		fs.mu.Unlock()
 
 		size, err := fs.Filesize(ctx, src)
@@ -1219,7 +1244,7 @@ func TestFilesize_retiredSize(t *testing.T) {
 		require.Equal(t, int64(len(onDiskBody)), size, "no download is pending")
 
 		fs.mu.Lock()
-		fs.refetch[src.Handle] = struct{}{}
+		fs.refetch[dlDir] = struct{}{}
 		fs.mu.Unlock()
 		size, err = fs.Filesize(ctx, src)
 		require.NoError(t, err)
@@ -1234,9 +1259,11 @@ func TestFilesize_retiredSize(t *testing.T) {
 		t.Cleanup(srvr.Close)
 		fs := newInternalFiles(t)
 		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+		dlDir, _, err := fs.downloadPaths(src)
+		require.NoError(t, err)
 		fs.mu.Lock()
-		fs.refetch[src.Handle] = struct{}{}
-		fs.retiredSizes[src.Handle] = retiredSize
+		fs.refetch[dlDir] = struct{}{}
+		fs.retiredSizes[dlDir] = retiredSize
 		fs.mu.Unlock()
 
 		r, err := fs.NewReader(ctx, src, false)
@@ -1246,8 +1273,8 @@ func TestFilesize_retiredSize(t *testing.T) {
 		require.NoError(t, r.Close())
 
 		fs.mu.Lock()
-		_, refetch := fs.refetch[src.Handle]
-		_, retired := fs.retiredSizes[src.Handle]
+		_, refetch := fs.refetch[dlDir]
+		_, retired := fs.retiredSizes[dlDir]
 		fs.mu.Unlock()
 		require.False(t, refetch)
 		require.False(t, retired)
