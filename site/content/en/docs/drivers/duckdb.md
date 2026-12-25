@@ -142,6 +142,13 @@ overrides the default.
 `sq sql --readonly` (or `--ro`) returns an error if the location sets `access_mode=READ_WRITE`,
 because the two contradict each other.
 
+{{< alert icon="👉" >}}
+If the path of a DuckDB file contains `#`, the parameters in its location have no effect, so `sq`
+can't open the file read-only. `sq sql --readonly` returns an error, and so does any command if the
+location sets `access_mode=READ_ONLY`. Otherwise, commands such as `sq inspect` open the file
+`READ_WRITE`. To avoid this, rename the file or directory.
+{{< /alert >}}
+
 ## Type mapping
 
 | DuckDB type                                               | `sq` kind  | Notes                                                                                                    |

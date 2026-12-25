@@ -120,6 +120,9 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 
 func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
 	loc := src.Location
+	if err := checkReadOnlyPath(src, mode); err != nil {
+		return nil, err
+	}
 	if mode.IsReadOnly() {
 		// Defense-in-depth: an explicit read-only request against a
 		// location that explicitly demands write access (access_mode=

@@ -4,11 +4,68 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
 // accessModeKey is the DuckDB DSN query-string key controlling open mode.
 const accessModeKey = "access_mode"
+
+// locationParts is a DuckDB location, split up as duckdb-go reads it. See
+// parseLocation.
+type locationParts struct {
+	// params holds the params in query. DuckDB ignores the case of their keys.
+	params url.Values
+
+	path  string
+	query string
+
+	// hashInPath is true if path contains "#". Then duckdb-go ignores the
+	// location's params.
+	hashInPath bool
+}
+
+// parseLocation splits loc in the way that duckdb-go does. If sq reads a
+// location differently, it can fail to open it read-only (gh2239):
+//
+//   - duckdb-go gets the params from url.Parse, which ends the query at the first
+//     "#", so query leaves out what follows. If the first "#" is in the path,
+//     duckdb-go sees no params at all. But it takes the path from the raw
+//     location, so it still opens the right file.
+//   - duckdb-go skips a malformed param, but uses the others.
+//
+// It returns false if loc isn't a DuckDB location.
+func parseLocation(loc string) (parts locationParts, ok bool) {
+	bare, ok := strings.CutPrefix(loc, Prefix)
+	if !ok {
+		return parts, false
+	}
+	parts.path, parts.query, _ = strings.Cut(bare, "?")
+	parts.hashInPath = strings.Contains(parts.path, "#")
+	parts.query, _, _ = strings.Cut(parts.query, "#")
+	parts.params, _ = url.ParseQuery(parts.query)
+	return parts, true
+}
+
+// accessModeParam returns the access_mode param in params, with its key and
+// value as the user typed them. DuckDB ignores the case of the key, so params
+// can have more than one. DuckDB then uses any one of them, so the least
+// restrictive is returned: READ_WRITE if it's there, and READ_ONLY only if there's
+// nothing else.
+func accessModeParam(params url.Values) (key, mode string, ok bool) {
+	for k, vals := range params {
+		if !strings.EqualFold(k, accessModeKey) || len(vals) == 0 {
+			continue
+		}
+		// If a key is repeated, duckdb-go uses the first value.
+		if !ok || strings.EqualFold(vals[0], "READ_WRITE") ||
+			(strings.EqualFold(mode, "READ_ONLY") && !strings.EqualFold(vals[0], "READ_ONLY")) {
+			key, mode, ok = k, vals[0], true
+		}
+	}
+	return key, mode, ok
+}
 
 // ApplyReadOnlyToLocation returns loc rewritten so that DuckDB opens it
 // READ_ONLY, plus a flag reporting whether the rewrite happened. The
@@ -34,39 +91,59 @@ const accessModeKey = "access_mode"
 //     empty: go-duckdb treats both as in-memory (see dsnFromLocation),
 //     and an empty in-memory DB can't usefully be opened READ_ONLY.
 //   - loc is empty.
+//   - loc's file path contains "#": duckdb-go would ignore the param. The
+//     caller must refuse such a location if it has to be read-only. See
+//     checkReadOnlyPath.
 //
-// The helper is intentionally tolerant: if anything is malformed it returns
-// the input unchanged. The driver's existing dsnFromLocation will surface
-// the real parsing error downstream.
+// If loc has a fragment after its params, the rewritten location leaves it out,
+// because duckdb-go would ignore a param after it.
 func ApplyReadOnlyToLocation(loc string, explicit bool) (out string, changed bool) {
-	if !strings.HasPrefix(loc, Prefix) {
+	parts, ok := parseLocation(loc)
+	if !ok || parts.hashInPath || parts.path == ":memory:" || parts.path == "" {
 		return loc, false
 	}
-	bare := loc[len(Prefix):]
-	pathPart, queryPart, hasQuery := strings.Cut(bare, "?")
-	if pathPart == ":memory:" || pathPart == "" {
-		return loc, false
-	}
-	if hasQuery {
-		vals, err := url.ParseQuery(queryPart)
-		if err != nil {
-			return loc, false
-		}
-		if vals.Has(accessModeKey) {
-			if explicit && strings.EqualFold(vals.Get(accessModeKey), "AUTOMATIC") {
-				// AUTOMATIC defaults to READ_WRITE for a local file, which
-				// would silently defeat --readonly: override it. Re-encoding
-				// may reorder params, but only on this rare override path.
-				vals.Set(accessModeKey, "READ_ONLY")
-				return Prefix + pathPart + "?" + vals.Encode(), true
+
+	if _, mode, has := accessModeParam(parts.params); has {
+		if explicit && strings.EqualFold(mode, "AUTOMATIC") {
+			// AUTOMATIC defaults to READ_WRITE for a local file, which
+			// would silently defeat --readonly: override it. Re-encoding
+			// may reorder params, but only on this rare override path.
+			for k := range parts.params {
+				if strings.EqualFold(k, accessModeKey) {
+					parts.params.Del(k)
+				}
 			}
-			return loc, false
+			parts.params.Set(accessModeKey, "READ_ONLY")
+			return Prefix + parts.path + "?" + parts.params.Encode(), true
 		}
-		// Append; preserve existing query string verbatim to avoid
-		// reordering or re-escaping the user's params.
-		return loc + "&" + accessModeKey + "=READ_ONLY", true
+		return loc, false
 	}
-	return loc + "?" + accessModeKey + "=READ_ONLY", true
+
+	// Append; preserve existing query string verbatim to avoid
+	// reordering or re-escaping the user's params.
+	query := parts.query
+	if query != "" {
+		query += "&"
+	}
+	return Prefix + parts.path + "?" + query + accessModeKey + "=READ_ONLY", true
+}
+
+// checkReadOnlyPath returns an error if src must be opened read-only but can't
+// be, because its file path contains "#", and so duckdb-go ignores its params
+// (see parseLocation). Escaping the "#" doesn't help: duckdb-go doesn't
+// unescape the path. It must be read-only if mode is ModeReadOnlyExplicit, or if
+// the location sets access_mode=READ_ONLY. For ModeReadOnly, which is only a
+// preference, checkReadOnlyPath returns nil, and the file is opened for writing.
+func checkReadOnlyPath(src *source.Source, mode driver.AccessMode) error {
+	parts, _ := parseLocation(src.Location)
+	if !parts.hashInPath {
+		return nil
+	}
+	_, accessMode, _ := accessModeParam(parts.params)
+	if mode != driver.ModeReadOnlyExplicit && !strings.EqualFold(accessMode, "READ_ONLY") {
+		return nil
+	}
+	return errz.Errorf("duckdb: cannot open %s read-only: its file path contains '#'", src.Handle)
 }
 
 // Compile-time check: driveri implements driver.ReadOnlyConflictDetector.
@@ -79,24 +156,25 @@ var _ driver.ReadOnlyConflictDetector = (*driveri)(nil)
 // ApplyReadOnlyToLocation), and READ_ONLY already agrees. The returned
 // descriptor echoes the access_mode value as the user typed it.
 func (d *driveri) DetectReadOnlyConflict(loc string) (conflict string, ok bool) {
-	mode, has := ExplicitAccessMode(loc)
+	parts, _ := parseLocation(loc)
+	key, mode, has := accessModeParam(parts.params)
 	if !has || !strings.EqualFold(mode, "READ_WRITE") {
 		return "", false
 	}
-	return accessModeKey + "=" + mode, true
+	return key + "=" + mode, true
 }
 
 // Compile-time check: driveri implements driver.ReadOnlyReopener.
 var _ driver.ReadOnlyReopener = (*driveri)(nil)
 
 // CanReopenReadOnly implements driver.ReadOnlyReopener. It returns false for
-// an in-memory database, and for a location that sets access_mode=READ_WRITE.
+// an in-memory database, for a location that sets access_mode=READ_WRITE, and
+// for a file path that contains "#" (see checkReadOnlyPath).
 func (d *driveri) CanReopenReadOnly(loc string) bool {
 	if filePathFromLocation(loc) == "" {
 		return false
 	}
-	_, query, _ := strings.Cut(loc, "?")
-	if _, err := url.ParseQuery(query); err != nil {
+	if parts, _ := parseLocation(loc); parts.hashInPath {
 		return false
 	}
 	_, conflict := d.DetectReadOnlyConflict(loc)
@@ -104,24 +182,12 @@ func (d *driveri) CanReopenReadOnly(loc string) bool {
 }
 
 // ExplicitAccessMode returns the access_mode value the user set in loc's
-// query string, if any. Used by DetectReadOnlyConflict to detect
-// --readonly vs URL conflicts. Value is returned as-is (no case
-// normalization) so callers can echo what the user typed in error
-// messages.
+// query string, if any. Value is returned as-is (no case normalization) so
+// callers can echo what the user typed in error messages. If loc's file path
+// contains "#", duckdb-go ignores the value, but it's still returned, because it
+// says what the user wants.
 func ExplicitAccessMode(loc string) (mode string, ok bool) {
-	if !strings.HasPrefix(loc, Prefix) {
-		return "", false
-	}
-	_, queryPart, hasQuery := strings.Cut(loc[len(Prefix):], "?")
-	if !hasQuery {
-		return "", false
-	}
-	vals, err := url.ParseQuery(queryPart)
-	if err != nil {
-		return "", false
-	}
-	if !vals.Has(accessModeKey) {
-		return "", false
-	}
-	return vals.Get(accessModeKey), true
+	parts, _ := parseLocation(loc)
+	_, mode, ok = accessModeParam(parts.params)
+	return mode, ok
 }

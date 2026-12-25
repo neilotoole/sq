@@ -141,6 +141,48 @@ func TestApplyReadOnlyToLocation(t *testing.T) {
 			wantChanged: false,
 		},
 		{
+			// duckdb-go ignores the fragment, and anything appended to it.
+			name:        "fragment_dropped",
+			in:          "duckdb:///path/to/f.duckdb?threads=4#frag",
+			wantOut:     "duckdb:///path/to/f.duckdb?threads=4&access_mode=READ_ONLY",
+			wantChanged: true,
+		},
+		{
+			name:        "automatic_fragment_explicit_overridden",
+			in:          "duckdb:///path/to/f.duckdb?access_mode=AUTOMATIC#frag",
+			explicit:    true,
+			wantOut:     "duckdb:///path/to/f.duckdb?access_mode=READ_ONLY",
+			wantChanged: true,
+		},
+		{
+			// duckdb-go skips a malformed param, but uses the others.
+			name:        "malformed_param",
+			in:          "duckdb:///path/to/f.duckdb?bad=%zz&threads=4",
+			wantOut:     "duckdb:///path/to/f.duckdb?bad=%zz&threads=4&access_mode=READ_ONLY",
+			wantChanged: true,
+		},
+		{
+			name:        "automatic_uppercase_key_explicit_overridden",
+			in:          "duckdb:///path/to/f.duckdb?ACCESS_MODE=AUTOMATIC",
+			explicit:    true,
+			wantOut:     "duckdb:///path/to/f.duckdb?access_mode=READ_ONLY",
+			wantChanged: true,
+		},
+		{
+			name:        "read_write_uppercase_key_wins_implicit",
+			in:          "duckdb:///path/to/f.duckdb?ACCESS_MODE=READ_WRITE",
+			wantOut:     "duckdb:///path/to/f.duckdb?ACCESS_MODE=READ_WRITE",
+			wantChanged: false,
+		},
+		{
+			// duckdb-go would ignore the param.
+			name:        "hash_in_path_unchanged",
+			in:          "duckdb:///path/a#b/f.duckdb",
+			explicit:    true,
+			wantOut:     "duckdb:///path/a#b/f.duckdb",
+			wantChanged: false,
+		},
+		{
 			name:        "non_duckdb_scheme_passthrough",
 			in:          "sqlite3:///foo.db",
 			wantOut:     "sqlite3:///foo.db",
@@ -175,6 +217,22 @@ func TestExplicitAccessMode(t *testing.T) {
 		{name: "read_only", in: "duckdb:///f.duckdb?access_mode=READ_ONLY", wantMode: "READ_ONLY", wantOK: true},
 		{name: "read_write", in: "duckdb:///f.duckdb?access_mode=READ_WRITE", wantMode: "READ_WRITE", wantOK: true},
 		{name: "mixed_case", in: "duckdb:///f.duckdb?access_mode=read_write", wantMode: "read_write", wantOK: true},
+		{name: "uppercase_key", in: "duckdb:///f.duckdb?ACCESS_MODE=READ_ONLY", wantMode: "READ_ONLY", wantOK: true},
+		{name: "fragment", in: "duckdb:///f.duckdb?access_mode=READ_ONLY#x", wantMode: "READ_ONLY", wantOK: true},
+		{name: "in_fragment", in: "duckdb:///f.duckdb?threads=4#x&access_mode=READ_ONLY", wantOK: false},
+		{
+			name: "malformed_param", in: "duckdb:///f.duckdb?bad=%zz&access_mode=READ_ONLY",
+			wantMode: "READ_ONLY", wantOK: true,
+		},
+		{
+			// DuckDB could apply either.
+			name: "two_keys", in: "duckdb:///f.duckdb?access_mode=READ_ONLY&Access_Mode=READ_WRITE",
+			wantMode: "READ_WRITE", wantOK: true,
+		},
+		{
+			name: "two_keys_automatic", in: "duckdb:///f.duckdb?access_mode=READ_ONLY&Access_Mode=AUTOMATIC",
+			wantMode: "AUTOMATIC", wantOK: true,
+		},
 		{name: "empty", in: "", wantOK: false},
 		{name: "non_duckdb", in: "sqlite3:///f.db?access_mode=READ_ONLY", wantOK: false},
 	}
@@ -268,6 +326,18 @@ func TestDetectReadOnlyConflict(t *testing.T) {
 			wantConflict: "access_mode=read_write",
 			wantOK:       true,
 		},
+		{
+			name:         "read_write_uppercase_key",
+			in:           "duckdb:///f.duckdb?ACCESS_MODE=READ_WRITE",
+			wantConflict: "ACCESS_MODE=READ_WRITE",
+			wantOK:       true,
+		},
+		{
+			name:         "read_write_fragment",
+			in:           "duckdb:///f.duckdb?access_mode=READ_WRITE#x",
+			wantConflict: "access_mode=READ_WRITE",
+			wantOK:       true,
+		},
 		{name: "empty", in: "", wantOK: false},
 		{name: "non_duckdb", in: "sqlite3:///f.db?access_mode=READ_WRITE", wantOK: false},
 	}
@@ -300,7 +370,12 @@ func TestCanReopenReadOnly(t *testing.T) {
 		{loc: "duckdb:///d/x.db?access_mode=READ_ONLY", want: true},
 		{loc: "duckdb:///d/x.db?access_mode=READ_WRITE", want: false},
 		{loc: "duckdb:///d/x.db?access_mode=read_write", want: false},
-		{loc: "duckdb:///d/x.db?access_mode=%zz", want: false},
+		{loc: "duckdb:///d/x.db?ACCESS_MODE=READ_WRITE", want: false},
+		{loc: "duckdb:///d/x.db?access_mode=READ_WRITE#f", want: false},
+		{loc: "duckdb:///d/x.db?threads=2#f", want: true},
+		{loc: "duckdb:///d/x.db?access_mode=%zz", want: true},
+		{loc: "duckdb:///d/a#b.db", want: false},
+		{loc: "duckdb:///d/a#b.db?threads=2", want: false},
 		{loc: "duckdb://", want: false},
 		{loc: "duckdb://?threads=2", want: false},
 		{loc: "duckdb://:memory:", want: false},

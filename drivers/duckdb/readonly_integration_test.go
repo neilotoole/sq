@@ -156,3 +156,95 @@ func TestReadOnly_Explicit_ConflictWithURL(t *testing.T) {
 		"explicit read-only must be refused when the location demands READ_WRITE")
 	require.Contains(t, err.Error(), "access_mode=READ_WRITE")
 }
+
+// TestReadOnly_LocationForms verifies that a read-only open never leaves the
+// database writable, however its location is written. duckdb-go and sq must
+// read the location's params in the same way (gh2239).
+func TestReadOnly_LocationForms(t *testing.T) {
+	t.Parallel()
+
+	const errHash = "cannot open @src read-only: its file path contains '#'"
+	testCases := []struct {
+		name   string
+		file   string
+		params string
+		mode   driver.AccessMode
+		// wantOpenErr is the error from Open. If empty, Open must succeed.
+		wantOpenErr string
+		// wantWritable is true if a write is expected to succeed.
+		wantWritable bool
+	}{
+		{name: "plain", mode: driver.ModeReadOnlyExplicit},
+		{name: "fragment", params: "?threads=2#f", mode: driver.ModeReadOnlyExplicit},
+		{name: "fragment_implicit", params: "?threads=2#f", mode: driver.ModeReadOnly},
+		{name: "fragment_only", params: "?#f", mode: driver.ModeReadOnlyExplicit},
+		{name: "fragment_automatic", params: "?access_mode=AUTOMATIC#f", mode: driver.ModeReadOnlyExplicit},
+		{
+			name: "fragment_read_write", params: "?access_mode=READ_WRITE#f", mode: driver.ModeReadOnlyExplicit,
+			wantOpenErr: "its location sets access_mode=READ_WRITE",
+		},
+		{name: "malformed_escape", params: "?bad=%zz", mode: driver.ModeReadOnlyExplicit},
+		{name: "malformed_escape_implicit", params: "?bad=%zz", mode: driver.ModeReadOnly},
+		{name: "malformed_semicolon", params: "?threads=2;x=1", mode: driver.ModeReadOnlyExplicit},
+		{name: "uppercase_automatic", params: "?ACCESS_MODE=AUTOMATIC", mode: driver.ModeReadOnlyExplicit},
+		{
+			name: "uppercase_read_write", params: "?ACCESS_MODE=READ_WRITE", mode: driver.ModeReadOnlyExplicit,
+			wantOpenErr: "its location sets ACCESS_MODE=READ_WRITE",
+		},
+		{
+			name: "two_keys", params: "?access_mode=READ_ONLY&ACCESS_MODE=AUTOMATIC",
+			mode: driver.ModeReadOnlyExplicit,
+		},
+		{name: "hash_in_path", file: "a#b.duckdb", mode: driver.ModeReadOnlyExplicit, wantOpenErr: errHash},
+		{
+			name: "hash_in_path_params", file: "a#b.duckdb", params: "?threads=2",
+			mode: driver.ModeReadOnlyExplicit, wantOpenErr: errHash,
+		},
+		{
+			name: "hash_in_path_read_only", file: "a#b.duckdb", params: "?access_mode=READ_ONLY",
+			mode: driver.ModeReadWrite, wantOpenErr: errHash,
+		},
+		{
+			name: "hash_in_path_read_only_implicit", file: "a#b.duckdb", params: "?access_mode=read_only",
+			mode: driver.ModeReadOnly, wantOpenErr: errHash,
+		},
+		// Read-only is only sq's preference here, and nothing asked for it.
+		{name: "hash_in_path_implicit", file: "a#b.duckdb", mode: driver.ModeReadOnly, wantWritable: true},
+		{name: "hash_in_path_read_write", file: "a#b.duckdb", mode: driver.ModeReadWrite, wantWritable: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := copyToTempDuckDB(t)
+			if tc.file != "" {
+				newPath := filepath.Join(filepath.Dir(path), tc.file)
+				require.NoError(t, os.Rename(path, newPath))
+				path = newPath
+			}
+
+			drvr, err := (&duckdb.Provider{Log: lgt.New(t)}).DriverFor(testh.DuckDBType())
+			require.NoError(t, err)
+			src := testh.MakeDuckDBSource("@src", path)
+			src.Location += tc.params
+
+			ctx := context.Background()
+			grip, err := drvr.Open(ctx, src, tc.mode)
+			if tc.wantOpenErr != "" {
+				require.ErrorContains(t, err, tc.wantOpenErr)
+				return
+			}
+			require.NoError(t, err)
+			defer func() { require.NoError(t, grip.Close()) }()
+			db, err := grip.DB(ctx)
+			require.NoError(t, err)
+
+			_, err = db.ExecContext(ctx, "CREATE TABLE probe (id INTEGER)")
+			if tc.wantWritable {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "read-only")
+		})
+	}
+}
