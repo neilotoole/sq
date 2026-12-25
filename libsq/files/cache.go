@@ -451,9 +451,11 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     "ab" and "c", or "a" and "bc"), null isn't replaced with a generated
 //     number in a column named "", and there's no cached database without a
 //     table for a file of empty objects.
+//   - v6 reads the value of an XLSX number or date cell, not the text that
+//     Excel displays for it.
 const (
-	cacheDBName        = "cache.v5.sqlite.db"
-	cacheChecksumsName = "checksums.v5.txt"
+	cacheDBName        = "cache.v6.sqlite.db"
+	cacheChecksumsName = "checksums.v6.txt"
 )
 
 // CacheDBPath returns the path of the cache DB in cacheDir, a dir returned

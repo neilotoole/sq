@@ -48,6 +48,10 @@ type xSheet struct {
 	file       *excelize.File
 	name       string
 	sampleRows [][]string
+	// headerText is the first non-empty row, as Excel displays it. A header
+	// cell can be a number or date, and the user knows the column by the text
+	// that they see, such as "Jan-24".
+	headerText []string
 	// sampleRowsMaxWidth is the width of the widest row in sampleRows.
 	sampleRowsMaxWidth int
 }
@@ -94,6 +98,13 @@ func ingestXLSX(ctx context.Context, src *source.Source, destGrip driver.Grip, x
 	sheets = make([]*xSheet, len(sheetNames))
 	for i := range sheetNames {
 		sheets[i] = &xSheet{file: xfile, name: sheetNames[i]}
+		if err := sheets[i].loadHeaderText(); err != nil {
+			return err
+		}
+	}
+
+	if err := useCellValues(xfile); err != nil {
+		return err
 	}
 
 	srcIngestHeader := getSrcIngestHeader(src.Options)
@@ -350,6 +361,11 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet,
 	if hasHeader {
 		firstDataRow = 1
 		copy(colNames, sheet.sampleRows[0])
+		for i, text := range sheet.headerText {
+			if text != "" && i < maxCols {
+				colNames[i] = text
+			}
+		}
 	} else {
 		for i := range maxCols {
 			colNames[i] = stringz.GenerateAlphaColName(i, false)

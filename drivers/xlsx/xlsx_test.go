@@ -628,7 +628,7 @@ func TestDatetime(t *testing.T) {
 			wantVals: lo.ToAnySlice([]time.Time{
 				wantSecUTC,   // ANSIC
 				wantMinUTC,   // DateHourMinute
-				wantMinUTC,   // DateHourMinuteSecond
+				wantSecUTC,   // DateHourMinuteSecond
 				wantMilliUTC, // ISO8601
 				wantMilliUTC, // ISO8601Z
 				wantSecUTC,   // RFC1123
@@ -641,10 +641,10 @@ func TestDatetime(t *testing.T) {
 				wantMinUTC,   // RFC8222Z
 				wantSecUTC,   // RFC850
 				wantSecUTC,   // RubyDate
-				wantMinUTC,   // Stamp
-				wantMinUTC,   // StampMicro
-				wantMinUTC,   // StampMilli
-				wantMinUTC,   // StampNano
+				wantSecUTC,   // Stamp
+				wantSecUTC,   // StampMicro
+				wantSecUTC,   // StampMilli
+				wantSecUTC,   // StampNano
 				wantSecUTC,   // UnixDate
 			}),
 		},
@@ -991,6 +991,127 @@ func TestIngestLeadingBlankRows(t *testing.T) {
 			require.Equal(t, [][]string{{"name", "age"}, {"alice", "30"}, {"bob", "40"}}, tr.BindCSV())
 		})
 	}
+}
+
+// TestIngestCellValues verifies that ingest reads the value of a number or date
+// cell, and not the text that Excel displays for the cell's number format.
+func TestIngestCellValues(t *testing.T) {
+	const sheet = "Sheet1"
+	birthday := time.Date(1950, time.April, 3, 0, 0, 0, 0, time.UTC)
+	moment := time.Date(2024, time.April, 3, 14, 30, 15, 0, time.UTC)
+	const clock = 0.6043402777777778 // 14:30:15
+
+	testCases := []struct {
+		value any
+		want  string
+		name  string
+		// numFmt is a built-in number format ID. It is used if custom is empty.
+		numFmt int
+		custom string
+		kind   kind.Kind
+	}{
+		{name: "general", value: 3.14159, want: "3.14159", kind: kind.Decimal},
+		{name: "two_places", numFmt: 2, value: 3.14159, want: "3.14159", kind: kind.Decimal},
+		{name: "thousands", numFmt: 3, value: 1234567.891, want: "1234567.891", kind: kind.Decimal},
+		{name: "percent", numFmt: 9, value: 0.125, want: "0.125", kind: kind.Decimal},
+		{name: "scientific", numFmt: 11, value: 123456789, want: "123456789", kind: kind.Int},
+		{name: "fraction", numFmt: 12, value: 0.3, want: "0.3", kind: kind.Decimal},
+		{name: "accounting", numFmt: 44, value: -1234.5, want: "-1234.5", kind: kind.Decimal},
+		{
+			name: "custom_currency", custom: `[$€-407]#,##0.00;[Red]-[$€-407]#,##0.00`,
+			value: 1234.567, want: "1234.567", kind: kind.Decimal,
+		},
+		{name: "custom_unit", custom: `0.0" days"`, value: 2.25, want: "2.25", kind: kind.Decimal},
+
+		{name: "short_date", numFmt: 14, value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "day_month", numFmt: 16, value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "month_year", numFmt: 17, value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "day_first", custom: "dd-mm-yyyy", value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "day_first_slash", custom: `dd\/mm\/yyyy;@`, value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "long_date", custom: `[$-F800]dddd\,\ mmmm\ dd\,\ yyyy`, value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "minutes", numFmt: 20, value: clock, want: "14:30:15", kind: kind.Time},
+		{name: "am_pm", custom: "h:mm AM/PM", value: clock, want: "14:30:15", kind: kind.Time},
+		{name: "datetime", numFmt: 22, value: moment, want: "2024-04-03T14:30:15Z", kind: kind.Datetime},
+		{
+			name: "day_first_datetime", custom: "dd/mm/yyyy hh:mm",
+			value: moment, want: "2024-04-03T14:30:15Z", kind: kind.Datetime,
+		},
+
+		// An elapsed time isn't a time of day, so its text is unchanged.
+		{name: "elapsed", custom: "[h]:mm", value: 1.5, want: "36:00", kind: kind.Text},
+		{name: "text", numFmt: 2, value: "a 1.234", want: "a 1.234", kind: kind.Text},
+	}
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	for i, tc := range testCases {
+		header, err := excelize.CoordinatesToCellName(i+1, 1)
+		require.NoError(t, err)
+		require.NoError(t, xf.SetCellValue(sheet, header, tc.name))
+
+		style := &excelize.Style{NumFmt: tc.numFmt}
+		if tc.custom != "" {
+			style.CustomNumFmt = &tc.custom
+		}
+		styleID, err := xf.NewStyle(style)
+		require.NoError(t, err)
+		cell, err := excelize.CoordinatesToCellName(i+1, 2)
+		require.NoError(t, err)
+		require.NoError(t, xf.SetCellValue(sheet, cell, tc.value))
+		require.NoError(t, xf.SetCellStyle(sheet, cell, cell, styleID))
+	}
+	fp := filepath.Join(tu.TempDir(t), "cell_values.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", "@vals", "--ingest.header=true", fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", "@vals."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", "@vals."+sheet))
+	recs := tr.BindCSV()
+	require.Len(t, recs, 2)
+
+	for i, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.name, recs[0][i])
+			assert.Equal(t, tc.want, recs[1][i])
+			assert.Equal(t, tc.kind, tblMeta.Column(tc.name).Kind)
+		})
+	}
+}
+
+// TestIngestHeaderText verifies that a column whose header cell is a date or a
+// number is named by the text that Excel displays.
+func TestIngestHeaderText(t *testing.T) {
+	const sheet = "Sheet1"
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+
+	require.NoError(t, xf.SetSheetRow(sheet, "A2", &[]any{
+		"name", time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC), 0.5,
+	}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{"alice", 10, 20}))
+	month, err := xf.NewStyle(&excelize.Style{NumFmt: 17})
+	require.NoError(t, err)
+	require.NoError(t, xf.SetCellStyle(sheet, "B2", "B2", month))
+	percent, err := xf.NewStyle(&excelize.Style{NumFmt: 9})
+	require.NoError(t, err)
+	require.NoError(t, xf.SetCellStyle(sheet, "C2", "C2", percent))
+	fp := filepath.Join(tu.TempDir(t), "header_text.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", "@hdr", fp))
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", "@hdr."+sheet))
+	require.Equal(t, [][]string{{"name", "Jan-24", "50%"}, {"alice", "10", "20"}}, tr.BindCSV())
 }
 
 // TestIngestKindUUID verifies that an XLSX column of UUIDs is detected as
