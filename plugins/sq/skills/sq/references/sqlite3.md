@@ -30,6 +30,8 @@ sq add 'sqlite3://cookies.sqlite?immutable=1' --handle @cookies
 
 With `mode=ro`, `mode=rw` or `immutable=1`, the file must already exist.
 
+`sq sql` opens the file read-write unless you pass `--readonly` (`--ro`), which refuses all writes.
+
 ## Create a new empty database
 
 ```shell

@@ -30,11 +30,12 @@ usually a local file.
 | [ClickHouse](/docs/drivers/clickhouse) | `26.11`, `26.8`, `26.3`, `25.8` |
 | [Oracle](/docs/drivers/oracle)         | `26ai` (formerly `23ai`), `21c` |
 | [Databricks](/docs/drivers/databricks) | `2026.48` (hosted)              |
+| [Cassandra](/docs/drivers/cassandra)   | `5.0`, `4.1`                    |
 | [rqlite](/docs/drivers/rqlite)         | `10`                            |
 | [SQLite](/docs/drivers/sqlite)         | `3.54.1` (embedded)             |
 | [DuckDB](/docs/drivers/duckdb)         | `2.0.1` (embedded)              |
 
-The ClickHouse and Databricks drivers are in beta, and the Oracle driver is experimental.
+The ClickHouse, Databricks and Cassandra drivers are in beta, and the Oracle driver is experimental.
 
 For a database server, the versions are the ones that CI tests the driver against, using the
 [`sakiladb`](https://github.com/sakiladb) images. Other versions may work, but aren't tested. For a
@@ -75,6 +76,7 @@ See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In th
 | [Postgres](/docs/drivers/postgres)                                                | `public`                                                                        | Database                                                                                                                      | Yes             |
 | [SQL Server](/docs/drivers/sqlserver)                                             | `dbo`                                                                           | Database                                                                                                                      | Yes             |
 | [Databricks](/docs/drivers/databricks)                                            | `default`                                                                       | [Unity Catalog](https://docs.databricks.com/aws/en/data-governance/unity-catalog/) catalog                                    | Yes             |
+| [Cassandra](/docs/drivers/cassandra)                                              | The keyspace named in the location                                              | Cluster                                                                                                                       | No              |
 | [DuckDB](/docs/drivers/duckdb)                                                    | `main`                                                                          | Database (the file, or `memory`)                                                                                              | No              |
 | [Oracle](/docs/drivers/oracle)                                                    | Connected user                                                                  | Pluggable database ([details](/docs/drivers/oracle#schema-and-catalog))                                                       | No              |
 | [ClickHouse](/docs/drivers/clickhouse)                                            | The database named in the location, else the user's default (usually `default`) | Same as schema: a database                                                                                                    | N/A             |

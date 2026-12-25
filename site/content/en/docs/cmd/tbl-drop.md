@@ -11,8 +11,9 @@ toc: true
 url: /docs/cmd/tbl-drop
 ---
 
-`sq tbl drop` drops one or more tables. It applies only to SQL sources. The
-[tutorial](/docs/tutorial#insert--modify) shows it in use.
+`sq tbl drop` drops one or more tables. It applies only to SQL sources, other than
+[Cassandra](/docs/drivers/cassandra#writes). The [tutorial](/docs/tutorial#insert--modify) shows it
+in use.
 
 ## Reference
 

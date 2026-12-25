@@ -30,6 +30,11 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		var val string
 		var err error
 
+		if operand, ok := rc.Operands[child]; ok {
+			writeExprFragment(&sb, operand)
+			continue
+		}
+
 		switch child := child.(type) {
 		case *ast.TblColSelectorNode, *ast.ColSelectorNode:
 			val, err = renderSelectorNode(rc, child)

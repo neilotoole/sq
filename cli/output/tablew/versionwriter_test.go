@@ -13,7 +13,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/tablew"
 )
 
-func TestVersionWriter_verbose_newerAvailable(t *testing.T) {
+func TestVersionWriter_verbose_latestVersion(t *testing.T) {
 	t.Parallel()
 
 	bi := buildinfo.Info{
@@ -29,24 +29,90 @@ func TestVersionWriter_verbose_newerAvailable(t *testing.T) {
 		Variant:        "macOS",
 		VariantVersion: "26.5.1",
 	}
+	const hint = "brew upgrade sq"
 
-	t.Run("monochrome", func(t *testing.T) {
-		t.Parallel()
+	testCases := []struct {
+		name    string
+		ui      output.UpdateInfo
+		want    []string
+		notWant []string
+	}{
+		{
+			name: "newer",
+			ui:   output.UpdateInfo{Latest: "v0.54.0", Hint: hint},
+			want: []string{
+				"Latest version:        v0.54.0 available\n",
+				"Upgrade:               brew upgrade sq\n",
+				"Update check:          on\n",
+			},
+		},
+		{
+			name:    "newer_no_hint",
+			ui:      output.UpdateInfo{Latest: "v0.54.0"},
+			want:    []string{"Latest version:        v0.54.0 available\n"},
+			notWant: []string{"Upgrade:"},
+		},
+		{
+			name:    "same",
+			ui:      output.UpdateInfo{Latest: "v0.53.0", Hint: hint},
+			want:    []string{"Latest version:        v0.53.0\n"},
+			notWant: []string{"Upgrade:"},
+		},
+		{
+			name:    "older",
+			ui:      output.UpdateInfo{Latest: "v0.52.0", Hint: hint},
+			want:    []string{"Latest version:        v0.52.0\n"},
+			notWant: []string{"Upgrade:"},
+		},
+		{
+			name: "unknown",
+			ui:   output.UpdateInfo{Hint: hint},
+			want: []string{"Latest version:        unknown\n", "Update check:          on\n"},
+		},
+		{
+			name: "off",
+			ui:   output.UpdateInfo{Off: "SQ_NO_UPDATE_CHECK", Hint: hint},
+			want: []string{
+				"Latest version:        unknown\n",
+				"Update check:          off (SQ_NO_UPDATE_CHECK)\n",
+			},
+			notWant: []string{"Upgrade:"},
+		},
+		{
+			name: "off_with_check",
+			ui:   output.UpdateInfo{Latest: "v0.54.0", Off: "development build", Hint: hint},
+			want: []string{
+				"Latest version:        v0.54.0 available\n",
+				"Upgrade:               brew upgrade sq\n",
+				"Update check:          off (development build)\n",
+			},
+		},
+	}
 
-		buf := &bytes.Buffer{}
-		pr := output.NewPrinting()
-		pr.Verbose = true
-		pr.EnableColor(false)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-		err := tablew.NewVersionWriter(buf, pr).Version(bi, output.UpdateInfo{Latest: "v0.54.0"}, hi)
-		require.NoError(t, err)
+			buf := &bytes.Buffer{}
+			pr := output.NewPrinting()
+			pr.Verbose = true
+			pr.EnableColor(false)
 
-		got := buf.String()
-		require.Contains(t, got, "Latest version:        v0.54.0\n")
-		require.NotContains(t, got, "\x1b[")
-	})
+			err := tablew.NewVersionWriter(buf, pr).Version(bi, tc.ui, hi)
+			require.NoError(t, err)
 
-	t.Run("color", func(t *testing.T) {
+			got := buf.String()
+			for _, want := range tc.want {
+				require.Contains(t, got, want)
+			}
+			for _, notWant := range tc.notWant {
+				require.NotContains(t, got, notWant)
+			}
+			require.NotContains(t, got, "\x1b[")
+		})
+	}
+
+	t.Run("newer_color", func(t *testing.T) {
 		t.Parallel()
 
 		buf := &bytes.Buffer{}
@@ -56,23 +122,6 @@ func TestVersionWriter_verbose_newerAvailable(t *testing.T) {
 
 		err := tablew.NewVersionWriter(buf, pr).Version(bi, output.UpdateInfo{Latest: "v0.54.0"}, hi)
 		require.NoError(t, err)
-
-		got := buf.String()
-		require.Contains(t, got, "Latest version:        ")
-		require.Contains(t, got, pr.UpdateAvailable.Sprint("v0.54.0"))
+		require.Contains(t, buf.String(), pr.UpdateAvailable.Sprint("v0.54.0 available"))
 	})
-}
-
-func TestVersionWriter_verbose_updateCheckOff(t *testing.T) {
-	t.Parallel()
-
-	bi := buildinfo.Info{Version: "v0.53.0"}
-	buf := &bytes.Buffer{}
-	pr := output.NewPrinting()
-	pr.Verbose = true
-	pr.EnableColor(false)
-
-	err := tablew.NewVersionWriter(buf, pr).Version(bi, output.UpdateInfo{Off: "SQ_NO_UPDATE_CHECK"}, hostinfo.Info{})
-	require.NoError(t, err)
-	require.Contains(t, buf.String(), "Latest version:        (update check off: SQ_NO_UPDATE_CHECK)\n")
 }

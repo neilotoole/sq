@@ -89,21 +89,36 @@ $ sq version
 sq v0.57.0    Update available: v0.58.1
 ```
 
-It checks at most once a day, and never when its output is piped. Use `sq version --check` to
-look up the latest release now. See [update check](/docs/cmd/version#update-check) to turn it
-off.
+It checks at most once a day, and never when its output is piped. Some installs, such as Docker
+and Nix, never check. Use `sq version --check` to look up the latest release now. See
+[update check](/docs/cmd/version#update-check) to turn it off.
 
 Before you upgrade, check the [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md)
 for breaking changes, which are marked with ☢️. Then use the command for your platform:
 
-| Platform            | Command                                                 |
-| ------------------- | ------------------------------------------------------- |
-| macOS               | `brew upgrade sq`                                       |
-| Ubuntu, Debian      | `sudo apt update && sudo apt install --only-upgrade sq` |
-| Fedora, Rocky Linux | `sudo dnf upgrade sq`                                   |
-| Arch Linux          | Run the install command again                           |
-| Windows             | `scoop update sq`                                       |
-| Docker              | `docker pull ghcr.io/neilotoole/sq`                     |
+| Platform            | Command                                                                          |
+| ------------------- | -------------------------------------------------------------------------------- |
+| macOS               | `brew upgrade sq`                                                                |
+| Ubuntu, Debian      | `sudo apt update && sudo apt install --only-upgrade sq`                          |
+| Fedora, Rocky Linux | `sudo dnf upgrade sq`                                                            |
+| Alpine, Arch Linux  | Run the install command again                                                    |
+| Windows             | `scoop update sq`, or as administrator, `scoop update sq --global`               |
+| Docker              | `docker pull ghcr.io/neilotoole/sq`, or `docker pull ghcr.io/neilotoole/sq:full` |
+
+The Linux commands are for `sq` installed with the install command. Otherwise:
+
+- If you downloaded a binary, `.deb`, `.rpm` or `.apk` yourself, download the
+  [latest release](https://github.com/neilotoole/sq/releases/latest).
+- If you installed `sq` from [another package source](/docs/install/other#other-packages), such as
+  Alpine's, Void's or MacPorts', upgrade it with that package manager. It can lag behind the latest
+  release.
+
+On Ubuntu and Debian, run the install command again, instead of the `apt` command, in these cases:
+
+- You last ran the install command before `sq` v0.58.0. Its older `apt` setup can let `apt` replace
+  `sq` with [a different `sq`](/docs/install/other#sequoia).
+- The `apt` repository from the install command is missing or disabled, for example after you upgrade
+  Ubuntu to a new release.
 
 <a id="binaries"></a>
 <a id="nix"></a>

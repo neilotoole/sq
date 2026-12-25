@@ -250,6 +250,7 @@ func TestKindUUID_Insert(t *testing.T) {
 
 			th := testh.New(t)
 			originSrc, destSrc := th.Source(lg.origin), th.Source(lg.dest)
+			th.SkipNoTableDDL(destSrc)
 			if lg.dest == sakila.DBX {
 				th.DBXWritable() // The --insert below writes to the dest.
 			}
@@ -318,6 +319,7 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 
 			th := testh.New(t)
 			destSrc := th.Source(handle)
+			th.SkipNoTableDDL(destSrc)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The --insert below writes to the dest.
 			}

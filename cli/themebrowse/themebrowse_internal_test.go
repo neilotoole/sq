@@ -734,7 +734,7 @@ func TestModel_paneFitsAt80(t *testing.T) {
 	var items []Item
 	for _, name := range []string{
 		"default", "catppuccin", "contrast", "darcula", "github",
-		"gruvbox", "nord", "rose-pine-dark", "rose-pine-dawn", "solarized", "tokyonight",
+		"gruvbox", "nord", "rose-pine", "solarized", "tokyonight",
 	} {
 		items = append(items, Item{Name: name})
 	}

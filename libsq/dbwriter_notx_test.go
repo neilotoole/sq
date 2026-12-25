@@ -151,7 +151,7 @@ func (d *fakeSQLDriver) Dialect() dialect.Dialect {
 	return dl
 }
 
-func (d *fakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *fakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	bi, err := driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
@@ -836,7 +836,7 @@ func TestBatchInsert_SuccessNoCount(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = conn.Close() })
 
-			bi, err := drvr.NewBatchInsert(ctx, "test", conn, nil, noTxTbl, noTxRecMeta().Names())
+			bi, err := drvr.NewBatchInsert(ctx, "test", conn, conn, nil, noTxTbl, noTxRecMeta().Names())
 			require.NoError(t, err)
 			for i := range numRecs {
 				bi.RecordCh <- noTxRecord(i)
@@ -869,7 +869,7 @@ func TestBatchInsert_CancelInFlight(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 
-	bi, err := drvr.NewBatchInsert(ctx, "test", conn, nil, noTxTbl, noTxRecMeta().Names())
+	bi, err := drvr.NewBatchInsert(ctx, "test", conn, conn, nil, noTxTbl, noTxRecMeta().Names())
 	require.NoError(t, err)
 	require.False(t, bi.InFlight())
 	for i := range 10 {
@@ -948,6 +948,32 @@ func TestDBWriter_NoTx_CreatedTableNamed(t *testing.T) {
 	}
 }
 
+// TestDBWriter_NoTx_HookSeesEarlierWrite verifies that without real
+// transactions, a hook's check sees what an earlier hook wrote: the second hook
+// finds the table that the first one created.
+func TestDBWriter_NoTx_HookSeesEarlierWrite(t *testing.T) {
+	grip, _, _ := newNoTxGrip(t, 200)
+	hook := libsq.DBWriterCreateTableIfNotExistsHook(noTxTbl)
+	written, err := writeNoTx(t, grip, 3, hook, hook)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), written)
+}
+
+// TestDBWriter_NoTx_CheckOnlyHook verifies that a hook can have no Write.
+func TestDBWriter_NoTx_CheckOnlyHook(t *testing.T) {
+	grip, _, _ := newNoTxGrip(t, 200)
+	createNoTxTable(t, grip.db)
+	var checked bool
+	hook := libsq.DBWriterPreWriteHook{Check: func(context.Context, driver.Grip, sqlz.DB) (bool, error) {
+		checked = true
+		return true, nil
+	}}
+	written, err := writeNoTx(t, grip, 3, hook)
+	require.NoError(t, err)
+	require.True(t, checked)
+	require.Equal(t, int64(3), written)
+}
+
 // TestDBWriter_NoTx_RowCountsSingular verifies that a count of 1 in the
 // partial-write error is singular: one row written, and a one-row batch
 // unconfirmed.
@@ -977,7 +1003,7 @@ func TestDBWriter_NoTx_CreateHookFails(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	w := libsq.NewDBWriter("test", grip, noTxTbl, 16, hook)
+	w := libsq.NewDBWriter("test", grip, noTxTbl, 16, libsq.DBWriterPreWriteHook{Write: hook})
 	_, _, openErr := w.Open(ctx, cancel, noTxRecMeta())
 	require.Error(t, openErr)
 	require.ErrorIs(t, openErr, hookErr)
@@ -1009,7 +1035,7 @@ func (d *limitedFakeSQLDriver) ParamSize(_ int, v any) int64 {
 	return 1
 }
 
-func (d *limitedFakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *limitedFakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	bi, err := driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)

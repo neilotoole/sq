@@ -2,7 +2,7 @@
 
 A shared harness for testing how a SQL driver handles each of its database's
 column types. Every SQL driver has a `TestColumnTypes` in `coltype_test.go`
-built on it; see
+built on it, other than Cassandra: CQL has no `NOT NULL` or `DEFAULT`. See
 [`drivers/mysql/coltype_test.go`](../../drivers/mysql/coltype_test.go) for a
 complete example, and [#1368](https://github.com/neilotoole/sq/issues/1368) for
 the background.

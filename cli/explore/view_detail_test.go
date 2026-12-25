@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
@@ -51,8 +52,60 @@ func TestDetails_Table(t *testing.T) {
 	}
 	require.NotContains(t, v, "INDEXES")
 	require.NotContains(t, v, "FOREIGN KEYS")
+	require.NotContains(t, v, "VIEW DEFINITION")
 	tmd.RowCount = -1
 	require.NotContains(t, m.content(), "Rows:")
+}
+
+func TestDetails_View(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"slow"}})
+	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: "slow", meta: &metadata.Table{
+		Name: "slow", TableType: "view", RowCount: 1,
+		Columns:        []*metadata.Column{{Name: "total", Kind: kind.Int, Nullable: true}},
+		ViewDefinition: "CREATE VIEW slow AS\r\n  SELECT sum(i) AS total FROM seq",
+	}})
+	press(m, "enter")
+	detail := strings.Join(m.detailView(48, 20), "\n")
+	require.Contains(t, detail, "COLUMNS (1)\n\ntotal  int (inferred)\n\n"+
+		"VIEW DEFINITION\n\nCREATE VIEW slow AS\n  SELECT sum(i) AS total FROM seq")
+
+	press(m, "enter", "j")
+	require.Contains(t, m.content(), "total  int (inferred)")
+	require.NotContains(t, m.content(), "VIEW DEFINITION")
+	press(m, "enter", "j")
+	require.Contains(t, m.content(), "Kind:")
+	require.NotContains(t, m.content(), "CREATE VIEW")
+}
+
+func TestDetails_ColumnTypes(t *testing.T) {
+	m := newTestModel(t)
+	m.cfg.Pr.EnableColor(true)
+	d := details{pr: m.cfg.Pr, width: 50}
+	d.columns([]*metadata.Column{
+		{Name: "price", ColumnType: "DECIMAL(5,2)", BaseType: "DECIMAL", Kind: kind.Decimal},
+		{Name: "label", BaseType: "TEXT", Kind: kind.Text, Nullable: true},
+		{Name: "total", Kind: kind.Int},
+		{Name: "other", Kind: kind.Unknown, Nullable: true},
+	})
+	lines := ansi.Strip(strings.Join(d.lines, "\n"))
+	require.Contains(t, lines, "price  DECIMAL(5,2)    NOT NULL")
+	require.Contains(t, lines, "label  TEXT\n")
+	require.Contains(t, lines, "total  int (inferred)  NOT NULL")
+	require.Equal(t, 1, strings.Count(lines, "(inferred)"))
+}
+
+func TestDetails_ViewDefinition(t *testing.T) {
+	m := newTestModel(t)
+	d := details{pr: m.cfg.Pr, width: 16}
+	tbl := &metadata.Table{
+		TableType: "materialized view", RowCount: -1,
+		ViewDefinition: "SELECT id, name FROM film\n\n\tWHERE id > 0\n-- \x1b[2J\n",
+	}
+	d.table(tbl, &schemaNode{kind: nodeTable})
+	_, def, ok := strings.Cut(strings.Join(d.lines, "\n"), "VIEW DEFINITION\n\n")
+	require.True(t, ok)
+	require.Equal(t, "SELECT id, name\nFROM film\n\n    WHERE id > 0\n-- ·[2J", def)
 }
 
 func TestDetails_ForeignKeys(t *testing.T) {
@@ -105,7 +158,7 @@ func TestPreviewLines(t *testing.T) {
 	require.NotContains(t, strings.Join(lines, ""), "\x1b")
 	require.True(t, utf8.ValidString(lines[1]))
 	require.Contains(t, lines[1], "…")
-	require.True(t, strings.HasPrefix(lines[1], "▸"))
-	require.LessOrEqual(t, ansi.StringWidth(strings.TrimPrefix(lines[1], "▸")), 40)
+	require.True(t, strings.HasPrefix(lines[1], "▸ "))
+	require.LessOrEqual(t, ansi.StringWidth(strings.TrimPrefix(lines[1], "▸ ")), 40)
 	require.Equal(t, text, m.preview.rows[0][0])
 }

@@ -48,6 +48,11 @@ on:
       }
       oracle: { description: "oracle selectors (comma-sep; blank=skip)", type: string, default: "" }
       rqlite: { description: "rqlite selectors (comma-sep; blank=skip)", type: string, default: "" }
+      cassandra: {
+        description: "cassandra selectors (comma-sep; blank=skip)",
+        type: string,
+        default: "",
+      }
 
 env:
   BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
@@ -81,6 +86,7 @@ jobs:
           INPUT_CLICKHOUSE: ${{ inputs.clickhouse || github.event.inputs.clickhouse }}
           INPUT_ORACLE: ${{ inputs.oracle     || github.event.inputs.oracle }}
           INPUT_RQLITE: ${{ inputs.rqlite     || github.event.inputs.rqlite }}
+          INPUT_CASSANDRA: ${{ inputs.cassandra  || github.event.inputs.cassandra }}
           INPUT_SELECTION: ${{ inputs.selection }}
         run: |
           set -euo pipefail
@@ -98,9 +104,10 @@ jobs:
               --arg sqlserver  "$INPUT_SQLSERVER" \
               --arg clickhouse "$INPUT_CLICKHOUSE" \
               --arg oracle     "$INPUT_ORACLE" \
-              --arg rqlite     "$INPUT_RQLITE" '
+              --arg rqlite     "$INPUT_RQLITE" \
+              --arg cassandra  "$INPUT_CASSANDRA" '
               {postgres:$postgres, mysql:$mysql, mariadb:$mariadb, sqlserver:$sqlserver,
-               clickhouse:$clickhouse, oracle:$oracle, rqlite:$rqlite}
+               clickhouse:$clickhouse, oracle:$oracle, rqlite:$rqlite, cassandra:$cassandra}
               | to_entries | map(select(.value != ""))
               | map({key:.key, value:(.value | split(",")
                   | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")))})
@@ -127,7 +134,7 @@ jobs:
     needs: setup
     if: ${{ fromJSON(needs.setup.outputs.matrix).include[0] != null }}
     # Concise name; without this the matrix auto-appends every include field
-    # (image, port, container_port, env) to the job title.
+    # (image, port, container_port, env, container_env) to the job title.
     name: test ${{ matrix.engine }}:${{ matrix.tag }}
     runs-on: ubuntu-24.04
     strategy:
@@ -147,8 +154,14 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
           PORTS: ${{ matrix.port }}:${{ matrix.container_port }}
+          CONTAINER_ENV: ${{ toJSON(matrix.container_env) }}
         run: |
           set -euo pipefail
+          vars=$(jq -r 'to_entries[] | "\(.key)=\(.value)"' <<<"$CONTAINER_ENV")
+          env_args=()
+          while IFS= read -r var; do
+            if [ -n "$var" ]; then env_args+=(--env "$var"); fi
+          done <<<"$vars"
           (
             set +e
             rc=1
@@ -161,7 +174,7 @@ jobs:
             done
             if [ "$rc" = 0 ]; then
               echo "pull done $(date -u +%T)"
-              docker run --detach --name sakila-db --publish "$PORTS" "$IMAGE"
+              docker run --detach --name sakila-db --publish "$PORTS" "${env_args[@]}" "$IMAGE"
               rc=$?
             fi
             echo "$rc" > "$RUNNER_TEMP/db-start.rc"

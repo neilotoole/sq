@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
@@ -34,6 +35,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -470,7 +472,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 }
 
 // NewBatchInsert implements driver.SQLDriver.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
@@ -778,12 +780,12 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 // is because of: https://stackoverflow.com/questions/29341590/how-to-parse-time-from-database/29343013#29343013
 func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 	if !strings.HasPrefix(src.Location, "mysql://") || len(src.Location) < 10 {
-		return "", errz.Errorf("invalid source location %s", src.RedactedLocation())
+		return "", errz.Errorf("invalid source location for %s", src.Handle)
 	}
 
 	u, err := dburl.Parse(src.Location)
 	if err != nil {
-		return "", errz.Wrapf(errw(err), "invalid source location %s", src.RedactedLocation())
+		return "", errz.Wrapf(errw(httpz.URLErrorReason(err)), "invalid source location for %s", src.Handle)
 	}
 
 	// Convert the location to the desired driver DSN.
@@ -793,7 +795,13 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 
 	myCfg, err := mysql.ParseDSN(driverDSN) // verify
 	if err != nil {
-		// The driver DSN, like the location, holds the password.
+		if location.HasAmbiguousUserinfo(src.Location) {
+			// The error could quote part of a password with an unescaped '/',
+			// '?' or '#' in it.
+			return "", errz.Errorf("invalid source location for %s", src.Handle)
+		}
+		// The location is a valid URL, so its password can be masked, and the
+		// rest of it shows which parameter has an invalid value.
 		return "", errz.Wrapf(errw(err), "invalid source location %s", src.RedactedLocation())
 	}
 

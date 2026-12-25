@@ -17,7 +17,8 @@ url: /docs/cmd/version
 ## Update check
 
 In a terminal, `sq version` looks up the latest release at most once a day, and reports the
-result from that lookup until the next one. The lookup is a single request for the
+result from that lookup until the next one. A failed lookup counts towards the limit, and an
+upgrade allows one more. The lookup is a single request for the
 [`sq` formula in homebrew-core](https://github.com/Homebrew/homebrew-core/blob/main/Formula/s/sq.rb)
 on `raw.githubusercontent.com`. The request carries no identifiers, but GitHub sees your IP
 address. Homebrew users don't hear about a release before `brew upgrade` can install it.
@@ -26,27 +27,56 @@ address. Homebrew users don't hear about a release before `brew upgrade` can ins
 
 - its output is piped or redirected, as in `sq version | awk '{print $2}'`;
 - it runs in CI;
-- you use `--json` or `--yaml`, in which case `latest_version` comes from an earlier lookup, or
-  is empty;
-- the update check is off, or `sq` is a development build.
+- you use `--json` or `--yaml`, in which case `latest_version` is `null`;
+- the update check is off.
 
-No other command checks for updates.
+The update check is always off in development builds, Nix installs, Linux containers run by Docker
+or Podman, and builds from source that don't turn it on, such as Void Linux's package. It's on by
+default in Homebrew installs and the `sq` release builds, which include the project's apt and yum
+repositories. See [packaging `sq`](/docs/install/other#packaging).
 
-To look up the latest release now, use `--check`. It works even when the update check is off:
+`sq --version` works the same way. No other command checks for updates.
+
+To look up the latest release now, use `--check`. It works even when the update check is off.
+If the lookup fails, the command fails:
 
 ```shell
 $ sq version --check --json | jq -r .latest_version
 v0.58.2
 ```
 
-To turn off the update check, set the `SQ_NO_UPDATE_CHECK` envar to any value, or set the
+In a script, check that `sq` succeeded before you use the result. The exit status of a pipeline is
+usually that of its last command, here `jq`:
+
+```shell
+if info=$(sq version --check --json); then
+  echo "Latest: $(echo "$info" | jq -r .latest_version)"
+else
+  echo "Update check failed" >&2
+fi
+```
+
+To turn off the update check, set the `SQ_NO_UPDATE_CHECK` envar to any non-empty value, or set the
 [`update.check`](/docs/config#updatecheck) option:
 
 ```shell
 $ sq config set update.check false
 ```
 
-`sq version -v` shows why there's no latest version when the check is off.
+`sq version -v` shows whether the update check is on, and why not if it's off. When a new release
+is available, it also shows how to upgrade for the way you installed `sq`:
+
+```shell
+$ sq version -v
+sq v0.57.0
+[...]
+Latest version:        v0.58.2 available
+Upgrade:               brew upgrade sq
+Update check:          on
+[...]
+```
+
+If you upgrade before the formula does, `sq` reports the version you're running as the latest.
 
 ## JSON Schema revision
 
@@ -63,8 +93,8 @@ sq version --json | jq '.jsonschema'
 ```
 
 The `revision` and `catalog` fields identify the collection. The `global` object
-contains URLs for [JSON errors](/docs/cmd/jsonschema-error) and
-[YAML theme files](/docs/cmd/jsonschema-theme).
+contains URLs for [`sq.yml`](/docs/cmd/jsonschema-config),
+[JSON errors](/docs/cmd/jsonschema-error) and [YAML theme files](/docs/cmd/jsonschema-theme).
 Use [`sq help --json`](/docs/cmd/help#finding-an-output-schema) to find a particular
 command's JSON Schema, or `sq version --jsonschema` to print the
 {{< jsonschema "version/version" >}} for `sq version --json` itself.
