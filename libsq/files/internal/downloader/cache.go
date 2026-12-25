@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
@@ -537,6 +538,11 @@ type responseCacher struct {
 	// Set to nil after the file is closed (on EOF or error).
 	f *os.File
 
+	// promotedSum is the checksum of the body file, which cachePromote
+	// computes before it puts the file in place. It's nil until then. It's
+	// not guarded by mu: Read holds mu while it waits on the response body.
+	promotedSum atomic.Pointer[checksum.Checksum]
+
 	// mainDir is the path to the main cache directory that will receive
 	// the promoted staging data on successful completion.
 	mainDir string
@@ -545,7 +551,7 @@ type responseCacher struct {
 	// during the download. Atomically renamed to mainDir on success.
 	stagingDir string
 
-	// mu protects all fields for concurrent access.
+	// mu protects all fields for concurrent access, except promotedSum.
 	mu sync.Mutex
 }
 
@@ -693,6 +699,12 @@ func (r *responseCacher) cachePromote() error {
 		return errz.Wrap(err, "failed to write download cache")
 	}
 	r.stagingDir = ""
+
+	// The rename keeps the file's name, size, mode and modification time,
+	// so sum is also the checksum of the file now in place. It was computed
+	// before the file was put in place, so it's that of this download, even
+	// if another download has since replaced it.
+	r.promotedSum.Store(&sum)
 
 	r.log.Info("Promoted download staging cache to main", lga.Size, fi.Size(), lga.Dir, r.mainDir)
 	return nil

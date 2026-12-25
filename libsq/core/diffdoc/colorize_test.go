@@ -7,7 +7,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/fatih/color"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/colorz"
@@ -20,7 +19,7 @@ import (
 // former bug where the single-char branch was unreachable (gated on the
 // impossible length == 0) and miscolored "+" as a deletion.
 func TestColorizer_singleCharLines(t *testing.T) {
-	seqs := func(c *color.Color) (prefix, suffix string) {
+	seqs := func(c *colorz.Style) (prefix, suffix string) {
 		s := colorz.ExtractSeqs(c)
 		return string(s.Prefix), string(s.Suffix)
 	}
@@ -82,8 +81,8 @@ func TestNewColorizer(t *testing.T) {
 }
 
 // TestColors_Clone verifies that Colors.Clone handles a nil receiver, handles
-// nil color fields, produces independent *color.Color instances when cap > len,
-// and keeps EnableColor independent.
+// nil style fields, produces independent style instances, and keeps
+// EnableColor independent.
 func TestColors_Clone(t *testing.T) {
 	t.Parallel()
 
@@ -97,44 +96,28 @@ func TestColors_Clone(t *testing.T) {
 	require.Nil(t, sparseClone.Header)
 
 	c := diffdoc.NewColors()
-	// Grow Header and Insertion via Add so cap > len.
-	c.Header.Add(color.FgCyan)
-	c.Header.Add(color.Underline)
-	c.Insertion.Add(color.Bold)
-	c.Insertion.Add(color.Underline)
-
 	origHeaderOut := c.Header.Sprint("hdr")
-	origInsOut := c.Insertion.Sprint("ins")
 
 	cl := c.Clone()
 	require.NotSame(t, c, cl)
 
-	origFields := []*color.Color{
+	origFields := []*colorz.Style{
 		c.CmdTitle, c.Header, c.Section, c.SectionComment,
 		c.Insertion, c.Deletion, c.Context,
 	}
-	clonedFields := []*color.Color{
+	clonedFields := []*colorz.Style{
 		cl.CmdTitle, cl.Header, cl.Section, cl.SectionComment,
 		cl.Insertion, cl.Deletion, cl.Context,
 	}
 	for i := range origFields {
 		require.NotSame(t, origFields[i], clonedFields[i])
-		require.True(t, origFields[i].Equals(clonedFields[i]))
+		require.True(t, origFields[i].Equal(clonedFields[i]))
 	}
 
-	// Mutating clone or original with Add must not affect the other.
-	cl.Header.Add(color.Faint)
-	require.Equal(t, origHeaderOut, c.Header.Sprint("hdr"))
-	require.NotEqual(t, origHeaderOut, cl.Header.Sprint("hdr"))
-
-	c.Insertion.Add(color.Faint)
-	require.Equal(t, origInsOut, cl.Insertion.Sprint("ins"))
-
 	// Disabling color on a clone must not affect c.
-	cl2 := c.Clone()
-	cl2.EnableColor(false)
-	require.True(t, cl2.IsMonochrome())
+	cl.EnableColor(false)
+	require.True(t, cl.IsMonochrome())
 	require.False(t, c.IsMonochrome())
 	require.Equal(t, origHeaderOut, c.Header.Sprint("hdr"))
-	require.Equal(t, "hdr", cl2.Header.Sprint("hdr"))
+	require.Equal(t, "hdr", cl.Header.Sprint("hdr"))
 }

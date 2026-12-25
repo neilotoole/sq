@@ -2,6 +2,7 @@ package clickhouse
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
@@ -36,7 +37,7 @@ import (
 // consistency to maintain between this connection and the caller's sql.DB.
 // Each batch Send is atomic at the batch level—either all rows in a batch are
 // inserted or none are.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	src *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	// MaxBatchValues is used here as a rows-per-batch limit (not a placeholder

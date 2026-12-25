@@ -57,7 +57,7 @@ The exit code is 1 if ping fails for any of the sources.`,
   $ sq ping prod staging
 
   # Ping @my1 with 2s timeout.
-  $ sq ping @my1 --timeout 2s
+  $ sq ping @my1 --ping.timeout 2s
 
   # Output in TSV format.
   $ sq ping --tsv @my1`,
@@ -131,7 +131,8 @@ func execPing(cmd *cobra.Command, args []string) error {
 	// already-expanded clone a second time would unescape '$$' again,
 	// corrupting literal locations (e.g. those escaped by the v0.54.0
 	// config upgrade, or a resolved secret value containing '$$').
-	err = pingSources(cmd.Context(), ru.DriverRegistry, ru.SecretRegistry, srcs, ru.Writers.Ping, timeout)
+	err = pingSources(cmd.Context(), ru.DriverRegistry, ru.SecretRegistry, ru.Config.Options, srcs, ru.Writers.Ping,
+		timeout)
 	if errors.Is(err, context.Canceled) {
 		// It's common to cancel "sq ping". We don't want to print the cancel message.
 		return errz.ErrNoMsg
@@ -141,14 +142,16 @@ func execPing(cmd *cobra.Command, args []string) error {
 }
 
 // pingSources pings each of the sources in srcs, and prints results
-// to w. If any error occurs pinging any of srcs, that error is printed
-// inline as part of the ping results, and an ErrNoMsg is returned.
+// to w. Arg baseOpts is the base config options, which apply to each source
+// under the source's own options. If any error occurs pinging any of srcs,
+// that error is printed inline as part of the ping results, and an ErrNoMsg
+// is returned.
 //
 // NOTE: This ping code has an ancient lineage, in that it was
 // originally laid down before context.Context was a thing. Thus,
 // the entire thing could probably be rewritten for simplicity.
-func pingSources(ctx context.Context, dp driver.Provider, reg *secret.Registry, srcs []*source.Source,
-	w output.PingWriter, timeout time.Duration,
+func pingSources(ctx context.Context, dp driver.Provider, reg *secret.Registry, baseOpts options.Options,
+	srcs []*source.Source, w output.PingWriter, timeout time.Duration,
 ) error {
 	if err := w.Open(srcs); err != nil {
 		return err
@@ -165,7 +168,7 @@ func pingSources(ctx context.Context, dp driver.Provider, reg *secret.Registry, 
 	var pingErrExists bool
 
 	for _, src := range srcs {
-		go pingSource(ctx, dp, reg, src, timeout, resultCh)
+		go pingSource(ctx, dp, reg, baseOpts, src, timeout, resultCh)
 	}
 
 	// This func doesn't check for context.Canceled itself; instead
@@ -180,12 +183,9 @@ func pingSources(ctx context.Context, dp driver.Provider, reg *secret.Registry, 
 			// then we'll bubble that up and ignore the remaining goroutines.
 			return context.Canceled
 
-		case errors.Is(result.err, context.DeadlineExceeded):
-			// If timeout occurred, set the duration to timeout.
-			result.duration = timeout
-			pingErrExists = true
-
 		case result.err != nil:
+			// The error can be the driver's own timeout, conn.open-timeout,
+			// which can be shorter than the ping timeout.
 			pingErrExists = true
 		}
 
@@ -210,7 +210,7 @@ func pingSources(ctx context.Context, dp driver.Provider, reg *secret.Registry, 
 // resolution below), and what pingResult carries to the output
 // writers; the writer layer's expand decorator handles the --expand
 // display view.
-func pingSource(ctx context.Context, dp driver.Provider, reg *secret.Registry,
+func pingSource(ctx context.Context, dp driver.Provider, reg *secret.Registry, baseOpts options.Options,
 	src *source.Source, timeout time.Duration, resultCh chan<- pingResult,
 ) {
 	drvr, err := dp.DriverFor(src.Type)
@@ -231,34 +231,50 @@ func pingSource(ctx context.Context, dp driver.Provider, reg *secret.Registry,
 		resultCh <- pingResult{src: src, err: err}
 		return
 	}
+	resolved = driver.SourceWithBaseOptions(resolved, baseOpts)
 
+	start := time.Now()
 	if timeout > 0 {
 		var cancelFn context.CancelFunc
-		ctx, cancelFn = context.WithTimeout(ctx, timeout)
+		ctx, cancelFn = context.WithTimeoutCause(ctx, timeout, errPingTimeout)
 		defer cancelFn()
+	}
+
+	// newResult returns the result of a ping that ended with err. If the ping
+	// timeout ended it, its duration is the timeout. Otherwise, it's the time
+	// taken, including when a shorter timeout ended it, such as the driver's
+	// conn.open-timeout.
+	newResult := func(err error) pingResult {
+		result := pingResult{src: src, duration: time.Since(start), err: err}
+		if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(ctx), errPingTimeout) {
+			result.duration = timeout
+		}
+		return result
 	}
 
 	// Buffered (size 1) so the goroutine's send always completes even when
 	// the select below returns on ctx.Done() first; an unbuffered channel
 	// would leak the goroutine (blocked on send) on the timeout/cancel path.
 	doneCh := make(chan pingResult, 1)
-	start := time.Now()
 
 	go func() {
 		// Ping is read-only by definition: connectivity check, no writes.
 		// It calls drvr.Ping directly (bypassing Grips), passing the mode
 		// as an explicit argument.
-		pingErr := drvr.Ping(ctx, resolved, driver.ModeReadOnly)
-		doneCh <- pingResult{src: src, duration: time.Since(start), err: pingErr}
+		doneCh <- newResult(drvr.Ping(ctx, resolved, driver.ModeReadOnly))
 	}()
 
 	select {
 	case <-ctx.Done():
-		resultCh <- pingResult{src: src, err: ctx.Err()}
+		resultCh <- newResult(ctx.Err())
 	case result := <-doneCh:
 		resultCh <- result
 	}
 }
+
+// errPingTimeout is the cause of a ping's ctx being done if the ping timeout
+// ended it, rather than a deadline of the parent ctx.
+var errPingTimeout = errors.New("ping timeout")
 
 type pingResult struct {
 	err      error

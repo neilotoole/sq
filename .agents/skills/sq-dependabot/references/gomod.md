@@ -70,6 +70,7 @@ in `go.mod`).
 | `goimports-reviser` | `make fmt`, then `git status`. If it reorders imports across the tree, hold it for its own PR.                                                                                                                                                                                                       |
 | `tparse`            | `cd tools/tparse && go tool tparse -v` prints the new version.                                                                                                                                                                                                                                       |
 | `betteralign`       | `make gen` (it runs betteralign on the generated parser), then `git status` shows no change.                                                                                                                                                                                                         |
+| `vacuum`            | Update the digests in [`tools/vacuum/vacuum.sh`](../../../../tools/vacuum/vacuum.sh) from the release's `checksums.txt`, then `make jsonschema-lint` passes.                                                                                                                                         |
 
 ## Validate
 

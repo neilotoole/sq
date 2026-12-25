@@ -1,9 +1,13 @@
 package location
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -37,11 +41,6 @@ var (
 	// dbxWorkspaceIDRe matches a workspace ID, the value of the ?o= routing
 	// key.
 	dbxWorkspaceIDRe = regexp.MustCompile(`^[0-9]+$`)
-
-	// dbxDecodedOSuffixRe matches the "?o=<workspace-id>" routing suffix at
-	// the end of a decoded path segment. The key is only a lowercase "o",
-	// the only form the driver reads as the workspace ID.
-	dbxDecodedOSuffixRe = regexp.MustCompile(`\?o=[0-9]+$`)
 )
 
 // errDBXOnlyPAT is the message of the error for a JDBC URL with an AuthMech
@@ -97,25 +96,21 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	// Swap each placeholder for a digit-only sentinel, which is valid in
 	// every URL position, and swap them back afterwards. If that fails,
 	// which is astronomically unlikely, the placeholders stay as they are,
-	// and an input with one is likely to be invalid.
-	s, sentinels, placeholders := input, []string(nil), []string(nil)
+	// and an input with one is likely to be invalid. In a JDBC URL's
+	// properties and schema, a "%" is literal, not the start of an escape,
+	// except in the httpPath workspace ID. In its host and port, "%" starts
+	// an escape, and classifyJDBC rejects a partial escape before a
+	// placeholder there.
+	sw := sentinelSwap{swapped: input}
 	if refsErr == nil && len(refs) > 0 {
-		if picked, pickOK := pickSentinels(input, len(refs)); pickOK {
-			swapped, swapErr := secret.ReplaceRefs(input, func(i int, _ secret.Ref) string {
-				return picked[i]
-			})
-			if swapErr == nil {
-				s, sentinels = swapped, picked
-				placeholders = make([]string, len(refs))
-				for i, ref := range refs {
-					placeholders[i] = "${" + ref.Scheme + ":" + ref.Path + "}"
-				}
-			}
+		jdbc := hasPrefixFold(input, "jdbc:databricks://") || hasPrefixFold(input, "jdbc:spark://")
+		if got, swapOK := swapSentinels(input, !jdbc); swapOK {
+			sw = got
 		}
 	}
 
-	c := dbxClassifier{sentinels: sentinels}
-	loc, ok, err = c.classify(s)
+	c := dbxClassifier{sentinels: sw.sentinels, pure: sw.pure}
+	loc, ok, err = c.classify(sw.swapped)
 	switch {
 	case err != nil:
 		return "", false, err
@@ -125,8 +120,8 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 		return "", false, nil
 	}
 
-	for i := range sentinels {
-		loc = strings.Replace(loc, sentinels[i], placeholders[i], 1)
+	if loc, ok = sw.restore(loc); !ok {
+		return "", false, errz.New("databricks: invalid location")
 	}
 	return loc, true, nil
 }
@@ -154,6 +149,10 @@ func DatabricksWithTokenUser(loc string) string {
 type dbxClassifier struct {
 	// sentinels are the placeholder sentinels in the input, or nil.
 	sentinels []string
+
+	// pure are the sentinels that stand for a placeholder alone, and not
+	// also a partial percent-escape before it. See sentinelSwap.
+	pure []string
 }
 
 // classify implements ClassifyDatabricks, without the placeholder handling.
@@ -192,6 +191,9 @@ func (c dbxClassifier) classifyURL(rest string, canonical bool) (loc string, ok 
 	if u.Hostname() == "" {
 		return "", false, errz.New("databricks: location has no host")
 	}
+	if hasEscapedBracket(u) {
+		return "", false, errz.New("databricks: invalid location")
+	}
 	if u.User != nil && u.User.Username() != dbxPATUser {
 		return "", false, errz.Errorf("databricks: userinfo user must be %q", dbxPATUser)
 	}
@@ -201,7 +203,7 @@ func (c dbxClassifier) classifyURL(rest string, canonical bool) (loc string, ok 
 		return "", false, errz.New("databricks: location path isn't a Databricks HTTP path")
 	}
 
-	query, wsid, err := extractDBXWorkspaceID(u.RawQuery)
+	query, wsid, err := c.extractDBXWorkspaceID(u.RawQuery)
 	if err != nil {
 		return "", false, err
 	}
@@ -209,11 +211,12 @@ func (c dbxClassifier) classifyURL(rest string, canonical bool) (loc string, ok 
 		return "", false, err
 	}
 
-	var userinfo string
-	if u.User != nil {
-		userinfo = u.User.String() + "@"
-	}
-	return c.build(userinfo, u.Host, u.Port(), path, query), true, nil
+	// The userinfo and host are kept as typed. url.Parse decodes them, and
+	// writing them back from u wouldn't escape every decoded character: a
+	// "$" decoded from "%24" would join a placeholder's "$" to form "$$",
+	// the escape for a literal "$".
+	userinfo, host := dbxAuthority(rest)
+	return c.build(userinfo, host, u.Port(), path, query), true, nil
 }
 
 // classifyJDBC classifies rest, the part of a Databricks JDBC URL after
@@ -242,7 +245,7 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 		return "", false, errz.New("databricks: invalid location")
 	}
 	hostPort, schema, _ := strings.Cut(head, "/")
-	if strings.Contains(schema, "/") {
+	if strings.Contains(schema, "/") || c.hasPartialEscapeBefore(hostPort) {
 		return "", false, errz.New("databricks: invalid location")
 	}
 	u, err := url.Parse(dbxPrefix + hostPort)
@@ -252,6 +255,9 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 	}
 	if u.Hostname() == "" {
 		return "", false, errz.New("databricks: location has no host")
+	}
+	if hasEscapedBracket(u) {
+		return "", false, errz.New("databricks: invalid location")
 	}
 
 	// With no AuthMech, the URL is a token login, as with AuthMech=3.
@@ -277,7 +283,7 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 	if !dbxHTTPPathRe.MatchString(path) {
 		return "", false, errz.New("databricks: location path isn't a Databricks HTTP path")
 	}
-	pathQuery, wsid, err := extractDBXWorkspaceID(pathQuery)
+	pathQuery, wsid, err := c.extractDBXWorkspaceID(pathQuery)
 	if err != nil {
 		return "", false, err
 	}
@@ -303,13 +309,16 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 	if pwd != "" {
 		userinfo = url.UserPassword(dbxPATUser, pwd).String() + "@"
 	}
-	return c.build(userinfo, u.Host, u.Port(), path, q.Encode()), true, nil
+	// The host is kept as typed, as in classifyURL.
+	return c.build(userinfo, hostPort, u.Port(), path, q.Encode()), true, nil
 }
 
 // build returns the canonical location from its parts: userinfo is empty or
-// ends with "@", and path and query are escaped. If port is empty, port 443
-// is added, unless host contains a placeholder sentinel, since the
-// placeholder may carry the port.
+// ends with "@", host includes any port, and every part is escaped. The
+// callers pass the host, and in URL forms the userinfo, as typed, so that
+// classifying the canonical location yields the same location. If port is
+// empty, port 443 is added, unless host contains a placeholder sentinel, since
+// the placeholder may carry the port.
 func (c dbxClassifier) build(userinfo, host, port, path, query string) string {
 	host = strings.TrimSuffix(host, ":")
 	if port == "" && !c.hasSentinel(host) {
@@ -330,6 +339,55 @@ func (c dbxClassifier) hasSentinel(s string) bool {
 		}
 	}
 	return false
+}
+
+// hasPartialEscape reports whether s contains a sentinel that stands for a
+// partial percent-escape as well as a placeholder.
+func (c dbxClassifier) hasPartialEscape(s string) bool {
+	for _, sentinel := range c.sentinels {
+		if !slices.Contains(c.pure, sentinel) && strings.Contains(s, sentinel) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasPartialEscapeBefore reports whether s contains a sentinel right after a
+// partial percent-escape, as in "h%C" plus a sentinel. ClassifyDatabricks
+// swaps a JDBC URL's placeholders without their partial escapes, since "%"
+// is literal in its properties. In the host and port, though, "%" starts an
+// escape, which the placeholder's value would complete. That value isn't
+// known until the placeholder is resolved, so the host can't be checked.
+func (c dbxClassifier) hasPartialEscapeBefore(s string) bool {
+	for _, sentinel := range c.sentinels {
+		if i := strings.Index(s, sentinel); i >= 0 && partialEscapeStart(s[:i]) < i {
+			return true
+		}
+	}
+	return false
+}
+
+// dbxAuthority returns the userinfo and host (with any port) of rest, a
+// URL-shaped input without its scheme, as typed: userinfo is empty, or ends
+// with "@". It splits rest as url.Parse does, so it must only be called on
+// input that url.Parse accepts, and that has no fragment.
+func dbxAuthority(rest string) (userinfo, host string) {
+	host = rest
+	if i := strings.IndexAny(rest, "/?"); i >= 0 {
+		host = rest[:i]
+	}
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		userinfo, host = host[:i+1], host[i+1:]
+	}
+	return userinfo, host
+}
+
+// hasEscapedBracket reports whether u's host has a "[" or "]" other than the
+// brackets of an IPv6 address, as an IPv6 zone can hold when escaped. The
+// canonical location keeps the escape, but the driver writes the host back
+// decoded, which it can't then parse.
+func hasEscapedBracket(u *url.URL) bool {
+	return strings.Count(u.Host, "[") > 1 || strings.Count(u.Host, "]") > 1
 }
 
 // isDBXCandidate reports whether rest, a URL-shaped input without its
@@ -366,8 +424,9 @@ func isDBXCandidate(rest string) bool {
 // extractDBXWorkspaceID removes the "o" routing key from rawQuery, and
 // returns the remaining query and the key's value, the workspace ID, which
 // is empty if there is no "o" key. The other parameters are kept as they
-// are, in order.
-func extractDBXWorkspaceID(rawQuery string) (query, wsid string, err error) {
+// are, in order. A workspace ID holding a sentinel that stands for a partial
+// percent-escape is invalid, since the escape's value isn't known.
+func (c dbxClassifier) extractDBXWorkspaceID(rawQuery string) (query, wsid string, err error) {
 	if rawQuery == "" {
 		return "", "", nil
 	}
@@ -384,7 +443,8 @@ func extractDBXWorkspaceID(rawQuery string) (query, wsid string, err error) {
 			return "", "", errz.New("databricks: workspace ID is duplicated")
 		}
 		found = true
-		if wsid, err = url.QueryUnescape(v); err != nil || !dbxWorkspaceIDRe.MatchString(wsid) {
+		if wsid, err = url.QueryUnescape(v); err != nil || !dbxWorkspaceIDRe.MatchString(wsid) ||
+			c.hasPartialEscape(wsid) {
 			return "", "", errz.New("databricks: invalid workspace ID")
 		}
 	}
@@ -413,66 +473,118 @@ func hasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
-// shortDatabricks returns the short form of a parsed databricks:// location:
-// the host, with the port unless it's the default 443; the compute ID, which is
-// the last non-empty segment of the HTTP path (the warehouse ID, or the cluster
-// ID); then the catalog and schema parameters, whichever are set, as a query
-// string. The user is shown only if it isn't the PAT user "token". Other query
-// parameters aren't shown, and neither is the workspace ID (a "?o=<id>" suffix
-// or cluster path segment), which is routing detail. The compute ID is
-// path-escaped and the values are query-escaped, so a "/", "?" or control
-// character in the compute ID, or a reserved or control character in a value,
-// can't move a boundary or split the line.
+// dbxCloudDomains are the domains of Databricks workspace hosts on AWS, GCP
+// and Azure. shortDatabricks drops them, leaving the workspace name, such as
+// "dbc-1a2b3c4d-5e6f" or "adb-1234567890123456.7".
+var dbxCloudDomains = []string{
+	".cloud.databricks.com",
+	".gcp.databricks.com",
+	".azuredatabricks.net",
+}
+
+// shortDatabricks returns the short form of a parsed databricks:// location,
+// "[user@]workspace[:port][/catalog[.schema]]":
+//
+//   - The user is shown only if it isn't the PAT user "token".
+//   - The workspace is the host, less a trailing "." and a known cloud domain
+//     (dbxCloudDomains). Any other host keeps its domain.
+//   - The port is shown only if it isn't the default 443. An empty port, as
+//     in "host:", is ignored.
+//   - The catalog and schema follow a "/", joined by ".". A schema with no
+//     catalog is shown as "/?schema=<schema>".
+//
+// The HTTP path (the warehouse or cluster ID and the workspace ID) and other
+// query parameters aren't shown: they say how sq connects, not which data the
+// source holds. "sq ls -v" shows the full location. The user is query-escaped,
+// the catalog and schema are escaped by dbxEscapeName, and a non-printing
+// character in the host is percent-encoded, so no part can move a boundary or
+// split the line.
 func shortDatabricks(u *url.URL) string {
 	sb := strings.Builder{}
 	if u.User != nil {
 		if name := u.User.Username(); name != "" && name != dbxPATUser {
-			sb.WriteString(name)
+			sb.WriteString(url.QueryEscape(name))
 			sb.WriteString("@")
 		}
 	}
 
-	if u.Port() == dbxDefaultPort {
-		// Trim the port from u.Host rather than use u.Hostname, which
-		// drops the brackets of an IPv6 address.
-		sb.WriteString(strings.TrimSuffix(u.Host, ":"+dbxDefaultPort))
-	} else {
-		sb.WriteString(u.Host)
+	// Trim the port from u.Host rather than use u.Hostname, which drops the
+	// brackets of an IPv6 address.
+	host, port := u.Host, u.Port()
+	switch {
+	case port != "":
+		host = strings.TrimSuffix(host, ":"+port)
+	case strings.HasSuffix(host, "]:") || strings.Count(host, ":") == 1:
+		// An empty port. Leave the colons of an unbracketed IPv6 address.
+		host = strings.TrimSuffix(host, ":")
 	}
-
-	// Split the escaped path, so that an encoded "/" inside a segment doesn't
-	// move a segment boundary, then decode each segment. Strip the
-	// workspace-ID suffix from the last segment before dropping empty ones:
-	// sq stores ".../<id>/?o=<wsid>" as ".../<id>/%3Fo%3D<wsid>", and the
-	// driver decodes any other encoding of "?o=" to the same routing suffix.
-	segs := strings.Split(u.EscapedPath(), "/")
-	for i, seg := range segs {
-		if dec, err := url.PathUnescape(seg); err == nil {
-			segs[i] = dec
+	if len(host) > 1 && !strings.HasSuffix(host, "]") {
+		// A trailing "." marks a fully qualified domain name.
+		host = strings.TrimSuffix(host, ".")
+	}
+	for _, domain := range dbxCloudDomains {
+		if len(host) > len(domain) && hasSuffixFold(host, domain) {
+			host = host[:len(host)-len(domain)]
+			break
 		}
 	}
-	segs[len(segs)-1] = dbxDecodedOSuffixRe.ReplaceAllString(segs[len(segs)-1], "")
-	for len(segs) > 0 && segs[len(segs)-1] == "" {
-		segs = segs[:len(segs)-1]
-	}
-	if len(segs) > 0 {
-		sb.WriteString("/")
-		sb.WriteString(url.PathEscape(segs[len(segs)-1]))
+	sb.WriteString(dbxEscapeHost(host))
+	if port != "" && port != dbxDefaultPort {
+		sb.WriteString(":")
+		sb.WriteString(port)
 	}
 
-	sep := "?"
 	q := dbxQuery(u.RawQuery)
-	for _, key := range []string{"catalog", "schema"} {
-		if v := q[key]; v != "" {
-			sb.WriteString(sep)
-			sb.WriteString(key)
-			sb.WriteString("=")
-			sb.WriteString(url.QueryEscape(v))
-			sep = "&"
+	catalog, schema := q["catalog"], q["schema"]
+	switch {
+	case catalog != "":
+		sb.WriteString("/")
+		sb.WriteString(dbxEscapeName(catalog))
+		if schema != "" {
+			sb.WriteString(".")
+			sb.WriteString(dbxEscapeName(schema))
 		}
+	case schema != "":
+		sb.WriteString("/?schema=")
+		sb.WriteString(dbxEscapeName(schema))
 	}
 
 	return sb.String()
+}
+
+// dbxEscapeName escapes a catalog or schema name for shortDatabricks: every
+// byte other than a letter, digit, "-", "_" or "~" is percent-encoded. A "."
+// is encoded too, so it can't be mistaken for the catalog.schema separator.
+func dbxEscapeName(name string) string {
+	s := url.QueryEscape(name)
+	s = strings.ReplaceAll(s, "+", "%20")
+	return strings.ReplaceAll(s, ".", "%2E")
+}
+
+// dbxEscapeHost percent-encodes the UTF-8 bytes of each rune in host that
+// isn't a printable, non-space character, such as a control character, a line
+// separator or a bidi control, and each byte that isn't valid UTF-8. A "%" is
+// encoded too, so it can't be mistaken for the start of an escape. Other
+// characters are kept, so the host stays readable.
+func dbxEscapeHost(host string) string {
+	var sb strings.Builder
+	for i := 0; i < len(host); {
+		r, size := utf8.DecodeRuneInString(host[i:])
+		if (r == utf8.RuneError && size == 1) || r == ' ' || r == '%' || !unicode.IsPrint(r) {
+			for _, b := range []byte(host[i : i+size]) {
+				fmt.Fprintf(&sb, "%%%02X", b)
+			}
+		} else {
+			sb.WriteString(host[i : i+size])
+		}
+		i += size
+	}
+	return sb.String()
+}
+
+// hasSuffixFold is strings.HasSuffix, ignoring case.
+func hasSuffixFold(s, suffix string) bool {
+	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
 // dbxQuery returns the first value of each key in rawQuery. Like the

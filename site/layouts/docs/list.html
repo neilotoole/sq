@@ -16,7 +16,7 @@
   <main class="docs-content col-lg-11 col-xl-9 mx-xl-auto">
   {{ end -}}
       {{ partial "main/docs-breadcrumb.html" . -}}
-      <h1>{{ if eq .CurrentSection .FirstSection }}{{ .Section | humanize }}{{ else }}{{ .Title }}{{ end }}</h1>
+      <h1>{{ .Title }}</h1>
       {{ if .Params.toc -}}
       <nav class="d-xl-none" aria-label="Quaternary navigation">
         {{ partial "sidebar/section-nav.html" (dict "page" . "variant" "mobile") }}

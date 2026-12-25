@@ -34,16 +34,19 @@ func TestJSONSchemaHelp(t *testing.T) {
 		Conflicts   []string `json:"conflicts_with"`
 		Values      []string `json:"supported_values"`
 	}
+	type form struct{ Syntax string }
 	type argument struct {
 		Name     string
 		Required bool
+		Forms    []form
 	}
 	type command struct {
-		Runnable    bool
-		Subcommands []string
-		Flags       map[string]flagInfo
-		Arguments   []argument
-		Modes       map[string]struct {
+		Runnable      bool
+		Documentation string
+		Subcommands   []string
+		Flags         map[string]flagInfo
+		Arguments     []argument
+		Modes         map[string]struct {
 			URL      string `json:"jsonschema"`
 			Argument string
 		}
@@ -64,7 +67,7 @@ func TestJSONSchemaHelp(t *testing.T) {
 	}
 	all := read("--json")
 	require.False(t, all["jsonschema"].Runnable)
-	require.Equal(t, []string{"jsonschema error"}, all["jsonschema"].Subcommands)
+	require.Equal(t, []string{"jsonschema config", "jsonschema error", "jsonschema theme"}, all["jsonschema"].Subcommands)
 	for _, hidden := range []string{"x", "x progress", "scratch", "slq", "man"} {
 		require.NotContains(t, all, hidden)
 	}
@@ -74,15 +77,26 @@ func TestJSONSchemaHelp(t *testing.T) {
 	driver := read("driver", "-jMc")
 	require.Len(t, driver, 2)
 	require.Equal(t, all["driver ls"], driver["driver ls"])
-	alias := read("config", "keyring", "list", "-f", "json")
+	alias := read("skills", "ls", "-f", "json")
 	require.Len(t, alias, 1)
-	require.Equal(t, all["config keyring ls"], alias["config keyring ls"])
+	require.Equal(t, all["skill ls"], alias["skill ls"])
 	require.False(t, all["driver"].Runnable)
+	require.False(t, all["config theme"].Runnable)
+	require.Equal(t, "https://sq.io/docs/cmd/config-theme", all["config theme"].Documentation)
+	require.Contains(t, all["diff"].Flags["format"].Values, "json")
+	require.NotContains(t, all["diff"].Flags["format"].Values, "xlsx")
 	require.True(t, all["driver ls"].Runnable)
 	require.True(t, all["sq"].Runnable)
 	require.Len(t, all["sq"].Arguments, 1)
 	require.Equal(t, "query", all["sq"].Arguments[0].Name)
 	require.True(t, all["sq"].Arguments[0].Required)
+	require.Equal(t, []argument{{Name: "theme", Required: true}}, all["config theme set"].Arguments)
+	require.Equal(t, []argument{{Name: "theme"}}, all["config theme show"].Arguments)
+	args := read("explore", "--json")["explore"].Arguments
+	require.Len(t, args, 1)
+	require.Equal(t, "target", args[0].Name)
+	require.False(t, args[0].Required)
+	require.Equal(t, []form{{"@HANDLE"}, {"@HANDLE.TABLE"}, {".TABLE"}}, args[0].Forms)
 	require.Equal(t, []string{"driver ls"}, all["driver"].Subcommands)
 	flags := all["inspect"].Flags
 	require.NotContains(t, flags, "input")
@@ -134,6 +148,8 @@ func TestJSONSchemaHelp(t *testing.T) {
 	for _, args := range [][]string{
 		{"help", "driver", "missing", "--json"},
 		{"help", "driver", "ls", "extra", "-j"},
+		{"help", "config", "keyring", "list", "-j"},
+		{"help", "skill", "list", "-j"},
 		{"help", "-f", "csv"},
 		{"help", "-j", "-f", "text"},
 	} {
@@ -221,5 +237,8 @@ func TestCmdHelp_Hidden(t *testing.T) {
 func TestCmdHelp_Completion(t *testing.T) {
 	c := testComplete(t, nil, "help", "driver", "")
 	require.Contains(t, c.stdout, "ls")
-	require.Contains(t, testComplete(t, nil, "jsonschema", "").stdout, "error")
+	globals := testComplete(t, nil, "jsonschema", "").stdout
+	require.Contains(t, globals, "config")
+	require.Contains(t, globals, "error")
+	require.Contains(t, globals, "theme")
 }

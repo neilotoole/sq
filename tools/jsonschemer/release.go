@@ -16,7 +16,7 @@ import (
 func releaseCommand() *cobra.Command {
 	release := &cobra.Command{Use: "release", Short: "Prepare and verify a release"}
 	prepare := &cobra.Command{
-		Use: "prepare VERSION", Short: "Prepare the collection",
+		Use: "prepare VERSION", Short: "Prepare the collection, archive and comparison reports",
 		Args: cobra.ExactArgs(1), RunE: runRelease,
 	}
 	prepare.Flags().String("supersede", "", "permanently failed tag to supersede")
@@ -26,10 +26,12 @@ func releaseCommand() *cobra.Command {
 	}
 	archive.Flags().String("output", "", "archive destination")
 	archive.Flags().String("root", "", "sq checkout to archive")
-	release.AddCommand(prepare, archive, &cobra.Command{
+	verify := &cobra.Command{
 		Use: "verify VERSION", Short: "Verify the checkout",
 		Args: cobra.ExactArgs(1), RunE: runRelease,
-	})
+	}
+	verify.Flags().Bool("markdown", false, "print the verified release comparison as Markdown")
+	release.AddCommand(prepare, archive, verify)
 	return release
 }
 
@@ -69,18 +71,45 @@ func runRelease(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	return h.finishRelease(cmd, root, version, plan)
+}
+
+func (h history) finishRelease(cmd *cobra.Command, root, version string, plan candidate) error {
 	_, frozen := h[version]
-	verify := cmd.Name() == "verify" || frozen
-	if err = plan.apply(filepath.Join(root, "jsonschema"), verify); err != nil {
-		return err
-	}
-	if !verify {
-		if err = writeArchive(root, "", plan.archive); err != nil {
+	prepare := cmd.Name() == "prepare" && !frozen
+	markdown, _ := cmd.Flags().GetBool("markdown")
+	dir := filepath.Join(root, "jsonschema")
+	if !prepare {
+		if err := plan.apply(dir, true); err != nil {
 			return err
 		}
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "%s %s", version, plan.files[revisionFile])
-	return nil
+	// Check the same comparison locally and on tags, regardless of output format.
+	// During preparation, finish the comparison before changing the checkout.
+	reports, err := h.reports(version, plan.files)
+	if err != nil {
+		return err
+	}
+	if prepare {
+		if err = plan.apply(dir, false); err != nil {
+			return err
+		}
+		if err = writeArchive(root, "", plan.archive); err != nil {
+			return err
+		}
+		if err = reports.write(root); err != nil {
+			return err
+		}
+	}
+	switch {
+	case markdown:
+		_, err = fmt.Fprint(cmd.OutOrStdout(), reports.markdown)
+	case prepare:
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s%s", version, plan.files[revisionFile], reports.text)
+	default:
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s", version, plan.files[revisionFile])
+	}
+	return errz.Err(err)
 }
 
 func runArchive(cmd *cobra.Command, _ []string) error {

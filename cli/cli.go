@@ -108,11 +108,12 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	routingArgs := args
 	var argErr error
 	var bootstrapArgs []string
+	var bootstrapCmd *cobra.Command
 	if completion {
 		if len(args) > 1 {
 			routingArgs = slices.Concat(args[:1], normalizeLeadingShortFlags(rootCmd, args[1:len(args)-1]), args[len(args)-1:])
 		}
-		args = completionArgs(rootCmd, routingArgs)
+		args, bootstrapCmd = completionArgs(rootCmd, routingArgs)
 		bootstrapArgs = args[1:]
 		rootCmd.PersistentPreRun = guardCompletionDiagnostics
 	} else {
@@ -121,10 +122,11 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		// interpret VALUE as a flag such as --config.
 		args, invokedCmd, argErr = prepareArgs(rootCmd, routingArgs)
 		bootstrapArgs = args
+		bootstrapCmd = invokedCmd
 	}
 	log := lg.FromContext(ctx)
 	if bootstrap {
-		log, err = initRun(ctx, ru, bootstrapArgs)
+		log, err = initRun(ctx, ru, bootstrapArgs, bootstrapCmd)
 		if err != nil {
 			if closeErr := ru.Close(); closeErr != nil && log != nil {
 				log.Error("Failed to close run", lga.Err, closeErr)
@@ -181,9 +183,13 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 
 	rootCmd.SetArgs(args)
 	rootCmd.SetContext(ctx)
+	help := captureHelp(rootCmd)
 	// Execute rootCmd; cobra will find the appropriate
 	// sub-command, and ultimately execute that command.
 	cmd, err := rootCmd.ExecuteContextC(ctx)
+	if err == nil {
+		err = help.write(cmd, ru)
+	}
 	if err != nil && ru.Cmd == nil {
 		// Cobra validates arguments before PreRunE. Keep the parsed flags
 		// for PrintError even when the command never reached that hook.
@@ -241,9 +247,8 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	rootCmd.DisableAutoGenTag = true
 	out := ru.Out
 	if out == nil && ru.Stdout != nil {
-		// ru.Out is set later, by preRun, but cobra writes help and completion
-		// output without running preRun. Record its write errors too, for
-		// outWriteErr.
+		// ru.Out is set later, by preRun, but Cobra writes completion
+		// output without running preRun. Record its write errors too.
 		out = newErrRecorder(ru.Stdout)
 	}
 	rootCmd.SetOut(out)
@@ -280,6 +285,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	addCmd(ru, rootCmd, newRemoveCmd(registry))
 
 	addCmd(ru, rootCmd, newInspectCmd(registry))
+	addCmd(ru, rootCmd, newExploreCmd(registry))
 	addCmd(ru, rootCmd, newPingCmd())
 	addCmd(ru, rootCmd, newSQLCmd())
 	addCmd(ru, rootCmd, newScratchCmd())
@@ -304,12 +310,17 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	addCmd(ru, driverCmd, newDriverListCmd(registry))
 
 	configCmd := addCmd(ru, rootCmd, newConfigCmd())
-	addCmd(ru, configCmd, newConfigListCmd())
-	addCmd(ru, configCmd, newConfigGetCmd())
+	addCmd(ru, configCmd, newConfigListCmd(registry))
+	addCmd(ru, configCmd, newConfigGetCmd(registry))
 	addCmd(ru, configCmd, newConfigSetCmd())
 	addCmd(ru, configCmd, newConfigLocationCmd(registry))
 	addCmd(ru, configCmd, newConfigEditCmd())
 	addCmd(ru, configCmd, newConfigExportCmd())
+	configThemeCmd := addCmd(ru, configCmd, newConfigThemeCmd())
+	addCmd(ru, configThemeCmd, newConfigThemeLsCmd(registry))
+	addCmd(ru, configThemeCmd, newConfigThemeSetCmd())
+	addCmd(ru, configThemeCmd, newConfigThemeShowCmd(registry))
+	addCmd(ru, configThemeCmd, newConfigThemeBrowseCmd())
 	configKeyringCmd := addCmd(ru, configCmd, newConfigKeyringCmd())
 	addCmd(ru, configKeyringCmd, newConfigKeyringLsCmd())
 	addCmd(ru, configKeyringCmd, newConfigKeyringPruneCmd())
@@ -328,7 +339,14 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	addCmd(ru, cacheCmd, newCacheTreeCmd())
 
 	schemaCmd := addCmd(ru, rootCmd, newJSONSchemaCmd())
+	addCmd(ru, schemaCmd, newJSONSchemaConfigCmd(registry))
 	addCmd(ru, schemaCmd, newJSONSchemaErrorCmd(registry))
+	addCmd(ru, schemaCmd, newJSONSchemaThemeCmd(registry))
+
+	skillCmd := addCmd(ru, rootCmd, newSkillCmd())
+	addCmd(ru, skillCmd, newSkillLsCmd())
+	addCmd(ru, skillCmd, newSkillInstallCmd())
+	addCmd(ru, skillCmd, newSkillStatusCmd())
 
 	// addCmd(ru, rootCmd, newCompletionCmd())
 	addCmd(ru, rootCmd, newVersionCmd(registry))
@@ -349,16 +367,16 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 }
 
 // completionArgs routes a completion request and clears SLQ binding values.
-// The first arg is cobra's completion command.
-func completionArgs(root *cobra.Command, args []string) []string {
+// Return the command being completed so bootstrap can use its config rules.
+func completionArgs(root *cobra.Command, args []string) ([]string, *cobra.Command) {
 	if len(args) == 1 {
-		return append(args[:1:1], "slq")
+		return append(args[:1:1], "slq"), root
 	}
 
 	finalArgs, word := args[1:len(args)-1], args[len(args)-1]
 	cmd, err := findCommand(root, finalArgs)
 	if err == nil && cmd == root && onlyGlobalFlags(root, finalArgs) && hasMatchingChildCommand(root, word) {
-		return args
+		return args, root
 	}
 
 	commandArgs := args[1:]
@@ -367,7 +385,7 @@ func completionArgs(root *cobra.Command, args []string) []string {
 		commandArgs = append([]string{"slq"}, commandArgs...)
 	}
 	commandArgs, _ = preprocessFlagArgVars(cmd, commandArgs, true)
-	return append(args[:1:1], commandArgs...)
+	return append(args[:1:1], commandArgs...), cmd
 }
 
 // onlyGlobalFlags reports whether args consists only of root's persistent

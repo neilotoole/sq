@@ -11,19 +11,37 @@ import (
 	"github.com/rqlite/gorqlite/stdlib"
 )
 
-// insecureConnector is a database/sql connector that opens gorqlite
-// connections with a custom http.Client. It exists to support
-// ?insecure=true (TLS cert verification skipped), which the
-// stdlib package's default sql.Open("rqlite", dsn) path cannot
-// express because that path constructs gorqlite's default client.
-type insecureConnector struct {
-	client *http.Client
-	dsn    string
+// connector is a database/sql connector that opens gorqlite connections with
+// an http.Client that sq builds. gorqlite's own Open always uses its default
+// client, whose timeout is fixed at 10 seconds, whatever the DSN's timeout
+// param says. Nor can that client skip verification of TLS certificates, for
+// ?insecure=true.
+type connector struct {
+	// transport is used for every request.
+	transport http.RoundTripper
+	dsn       string
+
+	// openTimeout limits the time that Connect takes.
+	openTimeout time.Duration
+
+	// reqTimeout limits the time that each HTTP request takes, including those
+	// that Connect makes.
+	reqTimeout time.Duration
 }
 
-// Connect implements driver.Connector.
-func (c *insecureConnector) Connect(_ context.Context) (driver.Conn, error) {
-	conn, err := gorqlite.OpenWithClient(c.dsn, c.client)
+// Connect implements driver.Connector. Unless cluster discovery is disabled,
+// gorqlite makes requests to the node here, but without a context. So, until
+// it returns, the client's requests are canceled when ctx is done, or when
+// c.openTimeout expires.
+func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.openTimeout)
+	defer cancel()
+
+	client := &http.Client{
+		Timeout:   c.reqTimeout,
+		Transport: &ctxTransport{ctx: ctx, inner: c.transport},
+	}
+	conn, err := gorqlite.OpenWithClient(c.dsn, client)
 	if err != nil {
 		// Strip any *url.Error wrapper first: c.dsn carries inline
 		// userinfo, and gorqlite returns a bare net/url parse error for a
@@ -31,28 +49,53 @@ func (c *insecureConnector) Connect(_ context.Context) (driver.Conn, error) {
 		// Mirrors dsnFromLocation's redaction guarantee.
 		return nil, errw(stripURLError(err))
 	}
+
+	// The conn is open, and nothing else uses client yet. From here on, each
+	// request has the context of its query.
+	client.Transport = c.transport
+
 	// Wrap with sqConn (matching sqDriver.Open) so the
 	// ColumnTypeDatabaseTypeName enrichment from sqRows is in
-	// effect on the insecure path too. Without this wrap, every
-	// column kind resolves to kind.Unknown.
+	// effect. Without this wrap, every column kind resolves to
+	// kind.Unknown.
 	return &sqConn{Conn: &stdlib.Conn{Connection: conn}}, nil
 }
 
 // Driver implements driver.Connector. Returns sqDriver (the same
-// driver registered as sqDBDrvrName) so sql.DB.Driver() introspection
-// is consistent between the default and insecure code paths.
-func (c *insecureConnector) Driver() driver.Driver {
+// driver registered as sqDBDrvrName) for sql.DB.Driver() introspection.
+func (c *connector) Driver() driver.Driver {
 	return &sqDriver{inner: &stdlib.Driver{}}
 }
 
-// newInsecureHTTPClient returns an *http.Client whose TLS config
-// has InsecureSkipVerify set, with the given timeout. Intended only
-// for the ?insecure=true code path.
+// ctxTransport is an http.RoundTripper that also ends each request when ctx is
+// done.
+type ctxTransport struct {
+	ctx   context.Context //nolint:containedctx // Lives only as long as Connect.
+	inner http.RoundTripper
+}
+
+// RoundTrip implements http.RoundTripper.
+func (t *ctxTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// The response body is read after RoundTrip returns, so reqCtx must
+	// outlive it. It ends with t.ctx, or with the request's own context, which
+	// has the client's timeout.
+	reqCtx, cancel := context.WithCancel(t.ctx)
+	context.AfterFunc(req.Context(), cancel)
+	return t.inner.RoundTrip(req.WithContext(reqCtx))
+}
+
+// newTransport returns a transport for requests to an rqlite node. If insecure
+// is true, it doesn't verify the server's TLS certificate: that's only for
+// ?insecure=true.
 //
-// http.DefaultTransport is cloned so that ProxyFromEnvironment, HTTP/2
-// support, keepalive tuning, and dial timeouts are preserved. Only the
+// For insecure, http.DefaultTransport is cloned so that ProxyFromEnvironment,
+// HTTP/2 support, keepalive tuning, and dial timeouts are preserved. Only the
 // TLSClientConfig is overridden.
-func newInsecureHTTPClient(timeout time.Duration) *http.Client {
+func newTransport(insecure bool) http.RoundTripper {
+	if !insecure {
+		return http.DefaultTransport
+	}
+
 	// http.DefaultTransport is documented as *http.Transport, but
 	// test harnesses sometimes replace it. Fall back to a fresh
 	// *http.Transport on the (unreachable in production) path.
@@ -69,8 +112,5 @@ func newInsecureHTTPClient(timeout time.Duration) *http.Client {
 		// modern floor even when certificate verification is skipped.
 		MinVersion: tls.VersionTLS12,
 	}
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: transport,
-	}
+	return transport
 }

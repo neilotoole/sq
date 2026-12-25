@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/libsq"
@@ -42,7 +43,10 @@ func newSLQCmd() *cobra.Command {
 	// --render-sql is registered here on slq (the active command); the
 	// same flag is mirrored on the root cmd so it shows up in
 	// `sq --help` (see cmd_root.go). Keep the two registrations in sync.
+	// The same goes for cassandra.OptAllowFullScan. sq sql doesn't take it:
+	// it runs the statement as given, with no full-scan check.
 	cmd.Flags().Bool(flag.RenderSQL, false, flag.RenderSQLUsage)
+	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
 
 	cmd.Flags().StringArray(flag.Arg, nil, flag.ArgUsage)
 	// The --arg value is a free-form variable name (and then a literal value),
@@ -397,6 +401,10 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 		return errz.Wrap(err, "render SQL")
 	}
 
+	reads := make([]output.SQLRead, len(res.Reads))
+	for i, read := range res.Reads {
+		reads[i] = output.SQLRead(read)
+	}
 	return ru.Writers.SQL.Render(output.SQLPayload{
 		SLQ:     slq,
 		SQL:     res.SQL,
@@ -405,7 +413,8 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 			Target: res.Target,
 			Inputs: res.Inputs,
 		},
-		Args: mArgs,
+		Reads: reads,
+		Args:  mArgs,
 	})
 }
 
@@ -502,13 +511,14 @@ func addQueryCmdFlags(cmd *cobra.Command) {
 
 	// The driver flag can be used if data is piped to sq over stdin
 	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)
-	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeDriverType))
+	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeIngestDriverType))
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestHeader)
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Key(), completeStrings(csv.NamedDelims()...)))
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
+	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
 }
 
@@ -536,6 +546,9 @@ func addResultFormatFlags(cmd *cobra.Command) {
 	// available. It currently only affects sq inspect's HTML output (the
 	// Mermaid ERD); for query --html (a plain data table) it's a no-op.
 	addOptionFlag(cmd.Flags(), OptHTMLEmbedAssets)
+	// The NULL text options only apply to record output.
+	addOptionFlag(cmd.Flags(), OptHTMLNull)
+	addOptionFlag(cmd.Flags(), OptMarkdownNull)
 }
 
 // extractFlagArgsValues returns a map {key:value} of predefined variables

@@ -55,16 +55,15 @@ The driver statically links the `json`, `parquet`, `icu`, `autocomplete`,
 `tpch` and `tpcds` extensions (plus DuckDB's core functions). These work
 offline with no setup.
 
-The `httpfs`, `excel`, `fts` and `inet` extensions, and the
-other extensions in DuckDB's autoload list, are installed and loaded
-automatically the first time a query uses them. The first use downloads the
-extension into DuckDB's extension directory (`~/.duckdb` by default), so it
-needs network access once per DuckDB version; after that it is cached.
-Extensions outside that list (for example `spatial`, and community
-extensions) need an explicit `INSTALL` and `LOAD`, which is not supported
-through `sq sql` (it is designed for a single statement). A `LOAD` followed
-by another statement in the same call can run. The rows of a query after the
-`LOAD` aren't printed, though `--insert` does write them.
+DuckDB installs and loads the other extensions in its autoload list, including `httpfs`, `excel`,
+`fts` and `inet`, the first time a query uses them. The first use downloads the extension to
+DuckDB's extension directory (`~/.duckdb` by default), so it needs network access once per DuckDB
+version.
+
+Extensions outside that list, such as `spatial` and community extensions, need an explicit `INSTALL`
+and `LOAD`. `sq sql` doesn't support this, because it's designed for a single statement. A `LOAD`
+followed by another statement in the same call can run, but `sq` doesn't print the rows of a query
+after the `LOAD`. `--insert` does write them.
 
 ```sql
 -- Query a Parquet file directly (statically linked)
@@ -137,11 +136,11 @@ location:
 $ sq add 'duckdb:///data/inventory.duckdb?access_mode=READ_WRITE' --handle @inv
 ```
 
-An explicit URL `access_mode` always wins over the implicit defaults for `sq inspect`,
-`sq slq`, `sq diff`, and `sq ping`. For `sq sql --readonly` (or `--ro`), the explicit
-flag and an explicit URL `access_mode=READ_WRITE` are treated as a contradiction and
-`sq` returns a conflict error: the flag says "do not write", the URL says "open for
-writes", and the user has to resolve the ambiguity before any open happens.
+For `sq inspect`, `sq slq`, `sq diff` and `sq ping`, an `access_mode` in the location always
+overrides the default.
+
+`sq sql --readonly` (or `--ro`) returns an error if the location sets `access_mode=READ_WRITE`,
+because the two contradict each other.
 
 ## Type mapping
 
@@ -172,8 +171,7 @@ DuckDB's `to_json(col)` is planned as a follow-up — see [#609](https://github.
 
 ## Limitations
 
-- **DuckDB enforces a single writer per database file.** If two `sq` processes open the same
-  `.duckdb` file simultaneously, the second will receive a lock error. For `sq`'s typical
-  single-shot CLI usage this is rarely a problem, but scripts that parallelize `sq` against the
-  same file should serialize writes. Read-only access (`access_mode=READ_ONLY`) from multiple
-  processes is safe.
+- **DuckDB allows only one writer per database file.** If two `sq` processes open the same file at
+  the same time, the second gets a lock error. If a script runs `sq` in parallel against one file,
+  make it write one at a time. Read-only access (`access_mode=READ_ONLY`) from several processes is
+  safe.
