@@ -93,10 +93,10 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		sb.WriteRune(')')
 	}
 
-	if r.PredicateValue != nil && (isComparisonOperator(op) || op == "&&" || op == "||") {
+	if r.PredicateValue != nil && isPredicateOperator(op) {
 		if value := predicateValueExpr(expr); value != nil {
 			nullTest := (op == "==" || op == "!=") && isNullLiteral(children[2])
-			return r.PredicateValue(value, sb.String(), nullTest), nil
+			return r.PredicateValue(value, sb.String(), nullTest, predicateValueDepth(expr))
 		}
 	}
 	return sb.String(), nil
@@ -122,6 +122,25 @@ func predicateValueExpr(expr *ast.ExprNode) *ast.ExprNode {
 			return nil
 		}
 	}
+}
+
+// predicateValueDepth returns 1 plus the number of predicates enclosing expr
+// that are themselves used as values.
+func predicateValueDepth(expr *ast.ExprNode) int {
+	depth := 1
+	for node := expr.Parent(); node != nil; node = node.Parent() {
+		if e, ok := node.(*ast.ExprNode); ok &&
+			isPredicateOperator(binaryOperator(e.Children())) && predicateValueExpr(e) != nil {
+			depth++
+		}
+	}
+	return depth
+}
+
+// isPredicateOperator returns true if op is a binary operator whose result
+// is a predicate.
+func isPredicateOperator(op string) bool {
+	return isComparisonOperator(op) || op == "&&" || op == "||"
 }
 
 // swapNullFirstComparison returns children with the operands swapped if
