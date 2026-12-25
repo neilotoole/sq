@@ -544,16 +544,19 @@ const ownThemeSchemaURL = "https://sq.io/jsonschema/latest/theme.schema.json"
 // theme keeps it. (A section for one mode only, extending default, would
 // pin the new theme to that mode, since default's styles don't count toward
 // a theme's modes. Extending a theme with both modes, the new theme would
-// keep both, but a section for each is still the clearer example.) Every
-// built-in theme's header is blue, so the header is a change whichever
-// theme it extends: yellow in dark mode, and in light mode, where yellow
+// keep both, but a section for each is still the clearer example.) No
+// built-in theme's header looks like either, so the header is a change
+// whichever theme it extends: yellow in dark mode, and in light mode, where yellow
 // reads poorly, the terminal's own text color, underlined. Both are
 // terminal colors, as on the rest of the page. Its lines, other than the
 // first, fit in the example's box in the theme browser at 80 columns.
 func ownThemeExample(extends string, modes []theme.Background) string {
 	description := "Yellow or underlined headers."
-	if len(modes) == 1 && modes[0] == theme.Light {
-		description = "Bold underlined headers."
+	if len(modes) == 1 {
+		description = "Yellow headers."
+		if modes[0] == theme.Light {
+			description = "Bold underlined headers."
+		}
 	}
 	var sb strings.Builder
 	sb.WriteString(config.SchemaDirectivePrefix + ownThemeSchemaURL + "\n")

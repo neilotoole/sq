@@ -621,6 +621,9 @@ func TestOwnThemeBase(t *testing.T) {
 	require.Contains(t, light, "description: Bold underlined headers.\n")
 	require.Contains(t, light, "light:\n  styles:\n")
 	require.NotContains(t, light, "dark:")
+	dark := ownThemeExample("nord", []theme.Background{theme.Dark})
+	require.Contains(t, dark, "description: Yellow headers.\n")
+	require.NotContains(t, dark, "light:")
 }
 
 // TestNoUserThemes_noCreate checks the pane when there's no themes dir to

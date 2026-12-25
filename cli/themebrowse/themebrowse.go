@@ -222,6 +222,8 @@ type model struct {
 	height int
 	// previewWidth is the pane width that previews were built for.
 	previewWidth int
+	// answeredYes is true if the last key was the y that confirmed a delete.
+	answeredYes bool
 	// descHeight is the most rows any built-in theme's description wraps to
 	// at previewWidth. Shorter built-in descriptions are padded to it, so
 	// that a theme's details don't move up and down as the cursor moves
@@ -298,6 +300,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.checked(string(msg))
 		return m, m.watch()
 	case tea.KeyPressMsg:
+		again := m.answeredYes && msg.String() == "y"
+		m.answeredYes = false
+		if again {
+			// Most likely a double press of the y that confirmed a delete. If
+			// that was the last user theme, the cursor is now on the
+			// placeholder, where y would replace what's on the clipboard.
+			return m, nil
+		}
 		m.notice = ""
 		if m.deleting != nil && msg.String() != "ctrl+c" {
 			m.answerDelete(msg.String() == "y")
@@ -491,6 +501,7 @@ func (m *model) answerDelete(yes bool) {
 	if !yes {
 		return
 	}
+	m.answeredYes = true
 	result, err := m.cfg.Delete(it)
 	// Reload even after an error: the file can be gone all the same.
 	reloaded := m.reload("")

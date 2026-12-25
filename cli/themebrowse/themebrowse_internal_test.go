@@ -1036,6 +1036,40 @@ func TestModel_copy(t *testing.T) {
 	require.Nil(t, cmd)
 }
 
+// TestModel_deleteThenCopy checks that after the last user theme is deleted,
+// which puts the cursor on the placeholder, a second press of the y that
+// confirmed it doesn't replace the clipboard or the notice. A later y copies.
+func TestModel_deleteThenCopy(t *testing.T) {
+	cfg, _ := testConfig(t)
+	builtins, mine := cfg.Items[:3], cfg.Items[3]
+	mine.DeletePath = "/x/mine.yml"
+	cfg.Items = append(slices.Clone(builtins), mine)
+	cfg.NoUserThemes = Item{Name: "none yet"}
+	cfg.Example = func() string { return "title: Personal\n" }
+	deleted := false
+	cfg.Delete = func(Item) (string, error) {
+		deleted = true
+		return "", nil
+	}
+	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+		if deleted {
+			return builtins, cfg.Preview, nil
+		}
+		return cfg.Items, cfg.Preview, nil
+	}
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	send(m, "G", "d", "y")
+	require.True(t, deleted)
+	require.True(t, m.canCopy(), "the cursor is on the placeholder")
+
+	_, cmd := m.Update(keyMsg("y"))
+	require.Nil(t, cmd)
+	require.Equal(t, " ✓ Deleted mine.yml.", noticeLine(m.content()))
+	_, cmd = m.Update(keyMsg("y"))
+	require.NotNil(t, cmd)
+}
+
 // TestModel_deleteHelpNarrow checks that while the d key's question is open,
 // the help line says that y deletes, not that it copies, even in a window
 // so narrow that the help line uses short descriptions.
