@@ -901,8 +901,10 @@ lets the workflow open the PR and lets the usual PR checks start automatically.
 
 Changes under `jsonschema/` also trigger Site CI. A preview stages the checkout's
 collection. Production assembles published revisions from the release tags and reads
-development schemas from `origin/master`. Site Links (nightly) checks the live
-schemas, aliases and revision inventory with `jsonschemer site verify --nightly`.
+development schemas from `origin/master`. Site Links (nightly) runs
+`jsonschemer site verify --nightly` to check the live schemas, aliases and revision inventory.
+It also checks that both `/jsonschema` and `/jsonschema/` redirect to `/docs/jsonschema/`
+with HTTP 302.
 
 Site CI runs the Bun script tests, checks internal links and builds the Hugo site.
 It also runs `make lint-shell-site` to check the site's shell scripts. It never deploys.
