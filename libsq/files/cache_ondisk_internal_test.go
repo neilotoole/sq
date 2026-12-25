@@ -2,15 +2,18 @@ package files
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -24,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/files/internal/downloader"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -646,4 +650,684 @@ func TestFilesize_downloadNotCached(t *testing.T) {
 	require.Equal(t, 2, *consults)
 	require.Equal(t, 2, *stats)
 	require.NoFileExists(t, dlFile)
+}
+
+// TestWriteIngestChecksum_downloadReads verifies that the ingest cache
+// checksum of a remote source is that of the download its readers read, and
+// that it isn't written unless they read a single download, in src's
+// download file (#1774).
+func TestWriteIngestChecksum_downloadReads(t *testing.T) {
+	errDownload := errors.New("download failed")
+	testCases := []struct {
+		name string
+		// reads returns the downloads read, given src's download file.
+		reads   func(t *testing.T, dlFile string) []downloadRead
+		want    checksum.Checksum
+		wantErr error
+	}{
+		{
+			name:  "none",
+			reads: func(*testing.T, string) []downloadRead { return nil },
+		},
+		{
+			name: "one",
+			reads: func(_ *testing.T, dlFile string) []downloadRead {
+				return []downloadRead{{path: dlFile, sum: "aaaa"}}
+			},
+			want: "aaaa",
+		},
+		{
+			name: "same_twice",
+			reads: func(_ *testing.T, dlFile string) []downloadRead {
+				return []downloadRead{{path: dlFile, sum: "aaaa"}, {path: dlFile, sum: "aaaa"}}
+			},
+			want: "aaaa",
+		},
+		{
+			name: "two_different",
+			reads: func(_ *testing.T, dlFile string) []downloadRead {
+				return []downloadRead{{path: dlFile, sum: "aaaa"}, {path: dlFile, sum: "bbbb"}}
+			},
+		},
+		{
+			name: "other_file",
+			reads: func(_ *testing.T, dlFile string) []downloadRead {
+				return []downloadRead{{path: dlFile + ".other", sum: "aaaa"}}
+			},
+		},
+		{
+			name: "uncached_stream",
+			reads: func(t *testing.T, _ string) []downloadRead {
+				t.Helper()
+				return []downloadRead{{stream: newFilledStream(t, streamBody)}}
+			},
+		},
+		{
+			name: "other_file_then_failed_stream",
+			reads: func(t *testing.T, dlFile string) []downloadRead {
+				t.Helper()
+				stream := streamcache.New(iotest.ErrReader(errDownload))
+				r := stream.NewReader(context.Background())
+				_, err := io.ReadAll(r)
+				require.ErrorIs(t, err, errDownload)
+				require.NoError(t, r.Close())
+				return []downloadRead{{path: dlFile + ".other", sum: "aaaa"}, {stream: stream}}
+			},
+			wantErr: errDownload,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs, src, dlFile := newOnDiskCache(t)
+			ctx := lg.NewContext(context.Background(), lgt.New(t))
+			_, _, checksums, err := fs.CachePaths(src)
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(checksums))
+
+			fs.downloadReads[src.Handle] = tc.reads(t, dlFile)
+			err = fs.WriteIngestChecksum(ctx, src, nil)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Empty(t, fs.downloadReads[src.Handle], "the record is consumed")
+
+			if tc.want == "" {
+				require.NoFileExists(t, checksums)
+				return
+			}
+			sums, err := checksum.ReadFile(checksums)
+			require.NoError(t, err)
+			require.Equal(t, map[string]checksum.Checksum{dlFile: tc.want}, sums)
+		})
+	}
+}
+
+// TestWriteIngestChecksum_uncachedStream verifies that the ingest cache
+// checksum isn't written for a download stream that doesn't write its
+// download to the cache, and that WriteIngestChecksum doesn't wait for such
+// a stream: an ingest may read it only partway, and leave it unsealed, so
+// that it never ends. The context is already canceled, so a wait would end
+// in an error at once. A download error that a reader has already received
+// still fails WriteIngestChecksum (#1774).
+func TestWriteIngestChecksum_uncachedStream(t *testing.T) {
+	errDownload := errors.New("download failed")
+	testCases := []struct {
+		name    string
+		stream  func(t *testing.T) *streamcache.Stream
+		wantErr error
+	}{
+		{
+			name: "read_partway",
+			stream: func(t *testing.T) *streamcache.Stream {
+				t.Helper()
+				pr, pw := io.Pipe()
+				t.Cleanup(func() { _ = pw.Close() })
+				stream := streamcache.New(io.MultiReader(strings.NewReader("a,b\n"), pr))
+				r := stream.NewReader(context.Background())
+				_, err := io.ReadFull(r, make([]byte, 4))
+				require.NoError(t, err)
+				require.NoError(t, r.Close())
+				return stream
+			},
+		},
+		{
+			name: "failed",
+			stream: func(t *testing.T) *streamcache.Stream {
+				t.Helper()
+				stream := streamcache.New(iotest.ErrReader(errDownload))
+				r := stream.NewReader(context.Background())
+				_, err := io.ReadAll(r)
+				require.ErrorIs(t, err, errDownload)
+				require.NoError(t, r.Close())
+				return stream
+			},
+			wantErr: errDownload,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs, src, _ := newOnDiskCache(t)
+			_, _, checksums, err := fs.CachePaths(src)
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(checksums))
+			fs.downloadReads[src.Handle] = []downloadRead{{stream: tc.stream(t)}}
+
+			ctx, cancel := context.WithCancel(lg.NewContext(context.Background(), lgt.New(t)))
+			cancel()
+			err = fs.WriteIngestChecksum(ctx, src, nil)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.NoFileExists(t, checksums)
+		})
+	}
+}
+
+// TestWriteIngestChecksum_replacedAfterOpen verifies that the ingest cache
+// checksum of a remote source's download on disk is that of the file a
+// reader opened, although another download replaces the file just after
+// it's opened, before its checksum is computed (#1774).
+func TestWriteIngestChecksum_replacedAfterOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows doesn't allow a file to be renamed over while it's open")
+	}
+	fs, src, dlFile := newOnDiskCache(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	want, err := checksum.ForFile(dlFile)
+	require.NoError(t, err)
+	_, _, checksums, err := fs.CachePaths(src)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(checksums))
+
+	openDownloadHook = func(path string) {
+		tmp := path + ".new"
+		require.NoError(t, os.WriteFile(tmp, []byte(streamBody), 0o600))
+		require.NoError(t, os.Rename(tmp, path))
+	}
+	t.Cleanup(func() { openDownloadHook = nil })
+
+	fs.downloadedFiles[src.Handle] = dlFile
+	r, err := fs.NewReader(ctx, src, true)
+	require.NoError(t, err)
+	b, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	require.Equal(t, onDiskBody, string(b), "the reader reads the file it opened")
+
+	require.NoError(t, fs.WriteIngestChecksum(ctx, src, nil))
+	sums, err := checksum.ReadFile(checksums)
+	require.NoError(t, err)
+	require.Equal(t, map[string]checksum.Checksum{dlFile: want}, sums)
+	gotNow, err := checksum.ForFile(dlFile)
+	require.NoError(t, err)
+	require.NotEqual(t, want, gotNow, "the file at the path is the replacement")
+}
+
+// gatedCloser is a source whose Close waits until release is closed. It
+// signals closing as Close starts.
+type gatedCloser struct {
+	io.Reader
+	closing, release chan struct{}
+}
+
+func (g *gatedCloser) Close() error {
+	close(g.closing)
+	<-g.release
+	return nil
+}
+
+// TestDownloadStreamErr_closingReader verifies that downloadStreamErr
+// returns the error of a download that has ended, without waiting for the
+// stream's last reader, which closes the source, such as the response body,
+// while it holds the stream's lock.
+func TestDownloadStreamErr_closingReader(t *testing.T) {
+	errDownload := errors.New("download failed")
+	src := &gatedCloser{
+		Reader:  iotest.ErrReader(errDownload),
+		closing: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	stream := streamcache.New(src)
+	r := stream.NewReader(context.Background())
+	stream.Seal()
+	_, err := io.ReadAll(r)
+	require.ErrorIs(t, err, errDownload)
+
+	closed := make(chan error, 1)
+	go func() { closed <- r.Close() }()
+	<-src.closing
+	t.Cleanup(func() {
+		close(src.release)
+		require.NoError(t, <-closed)
+	})
+
+	got := make(chan error, 1)
+	go func() { got <- downloadStreamErr(stream) }()
+	select {
+	case err = <-got:
+		require.ErrorIs(t, err, errDownload)
+	case <-time.After(5 * time.Second):
+		t.Fatal("downloadStreamErr waited for the closing reader")
+	}
+}
+
+// TestWriteIngestChecksum_cachedStreamReadPartway verifies that
+// WriteIngestChecksum doesn't wait for a download stream that writes its
+// download to the cache, but that the ingest read only partway, through a
+// reader that doesn't seal the stream: such a stream never ends. No checksum
+// is written (#2080).
+func TestWriteIngestChecksum_cachedStreamReadPartway(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(streamBody))
+	}))
+	t.Cleanup(srvr.Close)
+
+	fs := newInternalFiles(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+
+	r, err := fs.NewReader(ctx, src, false)
+	require.NoError(t, err)
+	_, err = io.ReadFull(r, make([]byte, 4))
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	require.Len(t, fs.downloadReads[src.Handle], 1)
+	stream := fs.downloadReads[src.Handle][0].stream
+	_, ok := downloader.CacheFileOf(stream)
+	require.True(t, ok, "the stream writes its download to the cache")
+
+	// If WriteIngestChecksum waits, the context ends the wait, so that the
+	// test fails rather than hangs: WriteIngestChecksum holds fs.mu, which
+	// fs.Close needs.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- fs.WriteIngestChecksum(ctx, src, nil) }()
+	select {
+	case err = <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		cancel()
+		select {
+		case err = <-done:
+			t.Fatalf("WriteIngestChecksum waited for the stream, until canceled: %v", err)
+		case <-time.After(5 * time.Second):
+		}
+		// WriteIngestChecksum ignores cancellation, and holds fs.mu, which
+		// fs.Close needs: read the stream to its end, so that it returns.
+		r = stream.NewReader(context.Background())
+		_, _ = io.ReadAll(r)
+		_ = r.Close()
+		t.Fatalf("WriteIngestChecksum waited for the stream, and ignored cancellation: %v", <-done)
+	}
+
+	_, _, checksums, err := fs.CachePaths(src)
+	require.NoError(t, err)
+	require.NoFileExists(t, checksums)
+}
+
+// TestRetireSealedStream verifies that a sealed download stream that has
+// ended is retired, so that the next read gets the download afresh from the
+// downloader, whose next download checks freshness with the server; that if
+// its download wasn't put on disk, the download's size is kept; that a
+// stream that isn't sealed stays registered; and that a sealed stream that's
+// still being read is reported, rather than reused (#2080).
+func TestRetireSealedStream(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(streamBody))
+	}))
+	t.Cleanup(srvr.Close)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	newSrc := func(dlCache bool) *source.Source {
+		return &source.Source{
+			Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL,
+			Options: options.Options{OptDownloadCache.Key(): dlCache},
+		}
+	}
+
+	// read reads r, to the end if all is true, else partway.
+	read := func(t *testing.T, r io.Reader, all bool) {
+		t.Helper()
+		if all {
+			b, err := io.ReadAll(r)
+			require.NoError(t, err)
+			require.Equal(t, streamBody, string(b))
+			return
+		}
+		_, err := io.ReadFull(r, make([]byte, 4))
+		require.NoError(t, err)
+	}
+
+	// requireRetired requires that fs has retired src's stream, and whether
+	// the next download checks freshness, and the download's kept size.
+	requireRetired := func(t *testing.T, fs *Files, src *source.Source, refetch bool, size int64) {
+		t.Helper()
+		require.NotContains(t, fs.streams, src.Handle)
+		require.Empty(t, fs.sealedStreams)
+		require.NotContains(t, fs.interruptRead, src.Handle)
+		require.NotContains(t, fs.downloadedFiles, src.Handle)
+		require.Equal(t, refetch, func() bool { _, ok := fs.refetch[src.Handle]; return ok }())
+		gotSize, ok := fs.retiredSizes[src.Handle]
+		require.Equal(t, size >= 0, ok)
+		if ok {
+			require.Equal(t, size, gotSize)
+		}
+	}
+
+	testCases := []struct {
+		name    string
+		dlCache bool
+		// open opens and reads readers of src in fs, and returns those
+		// still open.
+		open        func(t *testing.T, fs *Files, src *source.Source) []io.Closer
+		wantErr     bool
+		wantRetired bool
+		wantRefetch bool
+		// wantSize is the kept size, or -1 for none.
+		wantSize int64
+	}{
+		{
+			name:    "on_disk",
+			dlCache: true,
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r, err := fs.NewReader(ctx, src, true)
+				require.NoError(t, err)
+				read(t, r, true)
+				require.NoError(t, r.Close())
+				return nil
+			},
+			wantRetired: true,
+			wantRefetch: true,
+			wantSize:    -1,
+		},
+		{
+			name: "not_on_disk",
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r, err := fs.NewReader(ctx, src, true)
+				require.NoError(t, err)
+				read(t, r, true)
+				require.NoError(t, r.Close())
+				return nil
+			},
+			wantRetired: true,
+			wantRefetch: true,
+			wantSize:    int64(len(streamBody)),
+		},
+		{
+			// Done, but not Filled.
+			name:    "closed_early",
+			dlCache: true,
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r, err := fs.NewReader(ctx, src, true)
+				require.NoError(t, err)
+				read(t, r, false)
+				require.NoError(t, r.Close())
+				return nil
+			},
+			wantRetired: true,
+			wantRefetch: true,
+			wantSize:    -1,
+		},
+		{
+			// Filled, but the final reader is still open.
+			name:    "filled_reader_open",
+			dlCache: true,
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r1, err := fs.NewReader(ctx, src, false)
+				require.NoError(t, err)
+				read(t, r1, true)
+				require.NoError(t, r1.Close())
+				r2, err := fs.NewReader(ctx, src, true)
+				require.NoError(t, err)
+				return []io.Closer{r2}
+			},
+			wantRetired: true,
+			wantRefetch: true,
+			wantSize:    -1,
+		},
+		{
+			name:    "not_sealed",
+			dlCache: true,
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r, err := fs.NewReader(ctx, src, false)
+				require.NoError(t, err)
+				read(t, r, true)
+				require.NoError(t, r.Close())
+				return nil
+			},
+		},
+		{
+			name:    "being_read",
+			dlCache: true,
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r, err := fs.NewReader(ctx, src, true)
+				require.NoError(t, err)
+				read(t, r, false)
+				return []io.Closer{r}
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := newInternalFiles(t)
+			src := newSrc(tc.dlCache)
+			for _, c := range tc.open(t, fs, src) {
+				t.Cleanup(func() { require.NoError(t, c.Close()) })
+			}
+
+			fs.mu.Lock()
+			defer fs.mu.Unlock()
+			err := fs.retireSealedStream(src.Handle)
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			if !tc.wantRetired {
+				require.Contains(t, fs.streams, src.Handle)
+				return
+			}
+			requireRetired(t, fs, src, tc.wantRefetch, tc.wantSize)
+		})
+	}
+}
+
+// TestRetireSealedStream_closingReader verifies that retireSealedStream
+// doesn't wait for a stream's last reader, which closes the stream's source,
+// such as the response body, while it holds the stream's lock (#2080).
+func TestRetireSealedStream_closingReader(t *testing.T) {
+	fs := newInternalFiles(t)
+	src := &gatedCloser{
+		Reader:  strings.NewReader(streamBody),
+		closing: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	stream := streamcache.New(src)
+	r := stream.NewReader(context.Background())
+	stream.Seal()
+	fs.mu.Lock()
+	fs.streams["@remote"] = stream
+	fs.sealedStreams[stream] = struct{}{}
+	fs.mu.Unlock()
+	_, err := io.ReadAll(r)
+	require.NoError(t, err)
+
+	closed := make(chan error, 1)
+	go func() { closed <- r.Close() }()
+	<-src.closing
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(src.release)
+			require.NoError(t, <-closed)
+		}
+	}
+	t.Cleanup(release)
+
+	got := make(chan error, 1)
+	go func() {
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		got <- fs.retireSealedStream("@remote")
+	}()
+	select {
+	case err = <-got:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		release()
+		t.Fatalf("retireSealedStream waited for the closing reader: %v", <-got)
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	require.NotContains(t, fs.streams, "@remote")
+}
+
+// TestCachedBackingSourceOnDisk_refetchPending verifies that a remote
+// source's cache isn't valid against the download on disk while the next
+// download of the source must check freshness with the server: the last
+// download that this process retired wasn't put on disk, so the download on
+// disk is an earlier one (#2080).
+func TestCachedBackingSourceOnDisk_refetchPending(t *testing.T) {
+	fs, src, _ := newOnDiskCache(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+
+	_, ok, err := fs.CachedBackingSourceOnDisk(ctx, src)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	fs.mu.Lock()
+	fs.refetch[src.Handle] = struct{}{}
+	fs.mu.Unlock()
+	_, ok, err = fs.CachedBackingSourceOnDisk(ctx, src)
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
+// TestFilesize_retiredSize verifies that Filesize reports the size of a
+// retired download that wasn't put on disk while the next download of the
+// source is pending, rather than the size of an earlier download on disk;
+// and that a successful download clears it (#2080).
+func TestFilesize_retiredSize(t *testing.T) {
+	const retiredSize = 99
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+
+	t.Run("pending", func(t *testing.T) {
+		fs, src, _ := newOnDiskCache(t)
+		fs.mu.Lock()
+		fs.retiredSizes[src.Handle] = retiredSize
+		fs.mu.Unlock()
+
+		size, err := fs.Filesize(ctx, src)
+		require.NoError(t, err)
+		require.Equal(t, int64(len(onDiskBody)), size, "no download is pending")
+
+		fs.mu.Lock()
+		fs.refetch[src.Handle] = struct{}{}
+		fs.mu.Unlock()
+		size, err = fs.Filesize(ctx, src)
+		require.NoError(t, err)
+		require.Equal(t, int64(retiredSize), size)
+	})
+
+	t.Run("cleared", func(t *testing.T) {
+		srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/csv")
+			_, _ = w.Write([]byte(streamBody))
+		}))
+		t.Cleanup(srvr.Close)
+		fs := newInternalFiles(t)
+		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+		fs.mu.Lock()
+		fs.refetch[src.Handle] = struct{}{}
+		fs.retiredSizes[src.Handle] = retiredSize
+		fs.mu.Unlock()
+
+		r, err := fs.NewReader(ctx, src, false)
+		require.NoError(t, err)
+		_, err = io.ReadAll(r)
+		require.NoError(t, err)
+		require.NoError(t, r.Close())
+
+		fs.mu.Lock()
+		_, refetch := fs.refetch[src.Handle]
+		_, retired := fs.retiredSizes[src.Handle]
+		fs.mu.Unlock()
+		require.False(t, refetch)
+		require.False(t, retired)
+		size, err := fs.Filesize(ctx, src)
+		require.NoError(t, err)
+		require.Equal(t, int64(len(streamBody)), size)
+	})
+}
+
+// TestEndIngest_closesPartlyReadDownload verifies that EndIngest closes the
+// source of a download stream that an ingest read only partway, through a
+// reader that didn't seal the stream: sealing a stream with no readers open
+// doesn't close its source, so the download's response body and staging
+// file would stay open, and its staging dir on disk (#2080).
+func TestEndIngest_closesPartlyReadDownload(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(streamBody))
+	}))
+	t.Cleanup(srvr.Close)
+	fs := newInternalFiles(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+
+	r, err := fs.NewReader(ctx, src, false)
+	require.NoError(t, err)
+	_, err = io.ReadFull(r, make([]byte, 4))
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+
+	dlDir, _, err := fs.downloadPaths(src)
+	require.NoError(t, err)
+	stagingDir := filepath.Join(dlDir, "staging")
+	require.DirExists(t, stagingDir, "the partly read download is being written")
+
+	fs.EndIngest(ctx, src)
+	_, err = os.Lstat(stagingDir)
+	require.ErrorIs(t, err, os.ErrNotExist, "the staging dir is removed")
+}
+
+// TestUnlockWhenFilled_closesSourceFirst verifies that, for a stream that's
+// done, unlockWhenFilled releases the download lock only once the stream's
+// source is closed, so that a partly read download's staging dir is removed
+// before another process can take the lock and write its own download there.
+// The stream is sealed with no readers open, as by Files.EndIngest, so no
+// reader closes its source (#2080).
+func TestUnlockWhenFilled_closesSourceFirst(t *testing.T) {
+	fs := newInternalFiles(t)
+	src := &gatedCloser{
+		Reader:  strings.NewReader(streamBody),
+		closing: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	release := sync.OnceFunc(func() { close(src.release) })
+	t.Cleanup(release)
+	stream := streamcache.New(src)
+	stream.Seal()
+
+	unlocked := make(chan struct{})
+	fs.mu.Lock()
+	fs.unlockWhenFilled(stream, func() { close(unlocked) })
+	fs.mu.Unlock()
+
+	select {
+	case <-src.closing:
+	case <-unlocked:
+		t.Fatal("unlocked without closing the source")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the source wasn't closed")
+	}
+	select {
+	case <-unlocked:
+		t.Fatal("unlocked while the source was still closing")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	release()
+	select {
+	case <-unlocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not unlocked once the source was closed")
+	}
 }

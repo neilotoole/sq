@@ -793,6 +793,70 @@ func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
 	}
 }
 
+// TestQuery_join_unary_predicate_alias_schema verifies that the unary form of a
+// join predicate refers to an aliased table by its bare alias when the table
+// has a schema or catalog override. Only the SQL is rendered, so the schema
+// doesn't need to exist.
+func TestQuery_join_unary_predicate_alias_schema(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		catalog string
+		query   string
+		want    string
+	}{
+		{
+			name:  "both_aliased",
+			query: `.actor:a | join(.film_actor:f, .actor_id)`,
+			want: `FROM "chosen"."actor" AS "a" INNER JOIN "chosen"."film_actor" AS "f" ` +
+				`ON "a"."actor_id" = "f"."actor_id"`,
+		},
+		{
+			name:  "left_aliased",
+			query: `.actor:a | join(.film_actor, .actor_id)`,
+			want: `FROM "chosen"."actor" AS "a" INNER JOIN "chosen"."film_actor" ` +
+				`ON "a"."actor_id" = "chosen"."film_actor"."actor_id"`,
+		},
+		{
+			name:  "right_aliased",
+			query: `.actor | join(.film_actor:f, .actor_id)`,
+			want: `FROM "chosen"."actor" INNER JOIN "chosen"."film_actor" AS "f" ` +
+				`ON "chosen"."actor"."actor_id" = "f"."actor_id"`,
+		},
+		{
+			name:  "second_join",
+			query: `.actor:a | join(.film_actor:f, .actor_id) | join(.film:m, .film_id)`,
+			want:  `INNER JOIN "chosen"."film" AS "m" ON "f"."film_id" = "m"."film_id"`,
+		},
+		{
+			name:    "catalog",
+			catalog: "cat",
+			query:   `.actor:a | join(.film_actor:f, .actor_id)`,
+			want: `FROM "cat"."chosen"."actor" AS "a" INNER JOIN "cat"."chosen"."film_actor" AS "f" ` +
+				`ON "a"."actor_id" = "f"."actor_id"`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			coll := th.NewCollection(sakila.Duck)
+			src, err := coll.Get(sakila.Duck)
+			require.NoError(t, err)
+			src.Schema = "chosen"
+			src.Catalog = tc.catalog
+
+			qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+			res, err := libsq.SLQ2SQL(th.Context, qc, sakila.Duck+tc.query)
+			require.NoError(t, err)
+			require.Contains(t, res.SQL, tc.want)
+		})
+	}
+}
+
 // TestQuery_join_unqualified_inherits_leftmost_schema verifies that a join
 // table without a handle gets the schema override of the leftmost table's
 // source, not that of the active source. Only the SQL is rendered, so the

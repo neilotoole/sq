@@ -4,16 +4,16 @@ description: Output
 lead: ""
 draft: false
 images: []
-weight: 1046
+weight: 1230
 toc: true
 url: /docs/output
 ---
 
-`sq` can output in many formats, e.g. `text` or `json`. It can also write
-results to a database, using [`--insert`](#insert). The output format
-can be specified using command-line flags (e.g. `--text`, `--json` etc.), or
-it can be set using config. The default is `text`. As an alternative to the
-shorthand forms, you can also use `--format text` etc.
+`sq` can output in many formats, such as `text`, `json` and `csv`. The default is `text`. For a
+single command, use a flag such as `--json`, or the longer form, `--format json`. To change the
+default, set the `format` config option.
+
+`sq` can also write results to a database, using [`--insert`](#insert).
 
 ```shell
 # Execute a query, and output in CSV
@@ -38,11 +38,9 @@ Available formats:
   markdown, html, xlsx, xml, yaml, raw
 ```
 
-The output format applies to queries (e.g. `sq .actor --json`), and also to
-other `sq` commands, e.g. `sq inspect @sakila --yaml`. Not every
-command implements each format. For example, there's no `markdown` output format
-for `sq version`. But every command (except for `help`) supports at least `text`
-and `json` output.
+Output formats apply to queries (e.g. `sq .actor --json`) and to other commands
+(e.g. `sq inspect @sakila --yaml`). The available formats depend on the command.
+Use `sq help COMMAND flags` to see all supported formats, for example `sq help sql flags`.
 
 ## Modifiers
 
@@ -79,6 +77,8 @@ followed by the same query in pretty JSON.
 Use `--monochrome` (`-M`) flag to output without color. Or set via [config](/docs/config#monochrome).
 
 ![sq query -M](sq_query_monochrome.png)
+
+To change the colors themselves, choose a [theme](/docs/config/themes).
 
 ### NO_COLOR and FORCE_COLOR
 
@@ -140,11 +140,11 @@ Use `--format.decimal=number` to render decimals as bare numbers instead, e.g.
 `100.5`. That is convenient for jq-style consumers, but lossy on read for very
 large values. The default is `string`.
 
-This modifier affects only JSON and YAML. The [`xlsx`](#xlsx) format is unaffected:
-it writes each decimal as a native Excel number when the value fits without precision
-loss, and as a string cell otherwise. All-text formats such as [`csv`](#csv-tsv)
-carry no number-vs-string distinction. See the full list of output options in the
-[config guide](/docs/config/#output).
+This option affects only JSON and YAML. The [`xlsx`](#xlsx) format writes each decimal as a native
+Excel number if the value fits without losing precision, and as a string cell otherwise. All-text
+formats such as [`csv`](#csv-tsv) don't distinguish numbers from strings.
+
+For the full list of output options, see the [config guide](/docs/config/#output).
 
 ## Formats
 
@@ -156,10 +156,30 @@ carry no number-vs-string distinction. See the full list of output options in th
 
 ### json
 
-`json` (`-j`) outputs an array of JSON objects. Use `-c` (`--compact`) to output
-compact instead of pretty-printed JSON.
+Use `--json` (`-j`) for machine-readable [JSON](https://www.json.org/) output.
+Use [`--compact`](#compact) (`-c`) to omit indentation and extra whitespace.
+
+For query results, `sq` prints an array of JSON objects, one per row.
 
 ![sq query --json](sq_query_json.png)
+
+Other commands can return different structures depending on their arguments and flags.
+For example, [`sq inspect`](/docs/cmd/inspect#json-output) returns an object for a
+table and an array for a list of catalogs.
+
+#### JSON Schema
+
+On supported commands, replace `--json` with `--jsonschema` to see which fields
+the result contains and which are required. This works offline without running
+the command.
+
+```sh
+sq inspect @sales.orders --jsonschema
+sq inspect @sales --catalogs --jsonschema
+```
+
+See the [JSON Schema guide](/docs/jsonschema) to try a filter on sample output,
+validate a result or browse the [catalog](/docs/jsonschema#schema-catalog).
 
 ### jsona
 
@@ -172,6 +192,11 @@ compact instead of pretty-printed JSON.
 `jsonl` (`-J`) outputs JSON Lines. This is LF-delimited JSON objects.
 
 ![sq query --jsonl](sq_query_jsonl.png)
+
+JSON has no literal for `NaN` or infinity, so `json`, `jsona` and `jsonl` write a
+floating-point `NaN`, `+Inf` or `-Inf` value as `null`, as JavaScript's `JSON.stringify`
+does. The output always parses as strict JSON. A text value such as `"NaN"` is written
+unchanged.
 
 <a id="tsv" />
 
@@ -256,12 +281,17 @@ $ sq '.images | .data | .[0]' --raw | open -f -a Preview.app
 
 Use the `--insert @SOURCE.TABLE` flag to write records to a table. This
 powerful mechanism can be used to move data from one source to another.
-If the named table does not exist, it is created.
+If the named table does not exist, it is created, except on
+[Cassandra](/docs/drivers/cassandra#writes), where you have to create it first.
 
 ```shell
 $ sq '.actor | .[0:2]' --insert @sakila/pg12.actor_import
 2 rows inserted into @sakila/pg12.actor_import
 ```
+
+Option flags, such as `--ingest.header` or `--driver.databricks.ansi-mode`, apply only to the
+sources that the query reads, not to the destination, unless the query reads the destination too.
+To set an option for the destination, use [`sq config set --src`](/docs/config#set).
 
 ### Insert from stdin
 

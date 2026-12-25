@@ -45,6 +45,18 @@ func ValidHandle(handle string) error {
 	return diagnoseInvalidRef(handle, true /* wantAt */)
 }
 
+// ValidNewHandle checks whether a user can assign handle to a source.
+// Reserved handles are valid references, but cannot be assigned by users.
+func ValidNewHandle(handle string) error {
+	if err := ValidHandle(handle); err != nil {
+		return err
+	}
+	if IsReservedHandle(handle) {
+		return errz.Errorf("handle reserved for system use: %s", handle)
+	}
+	return nil
+}
+
 // IsValidHandle returns false if handle is not a valid handle.
 //
 // See also: ValidHandle.
@@ -195,11 +207,7 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 			return "", errz.New("parse location: invalid placeholder")
 		}
 		if _, err = location.Parse(masked); err != nil {
-			if location.TypeOf(loc) == location.TypeHTTP {
-				return "", err
-			}
-			// A driver parse error can include the ambiguous location.
-			return "", errz.New("parse location: invalid URL")
+			return "", err
 		}
 		return finalizeSuggestedHandle(coll, "source"), nil
 	}

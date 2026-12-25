@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -927,6 +928,49 @@ func TestCmdAdd_Placeholder_StoreRejected(t *testing.T) {
 	}
 }
 
+func TestPasswordPromptStderr(t *testing.T) {
+	gokeyring.MockInit()
+	require.NoError(t, gokeyring.Set("sq", "existing", "test"))
+	for _, args := range [][]string{
+		{"add", "postgres://alice@localhost/db", "--skip-verify", "-j"},
+		{"config", "keyring", "create", "new"},
+		{"config", "keyring", "update", "existing"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			// The null device is a character device, so it exercises the
+			// prompt but fails the terminal read without blocking.
+			in, err := os.Open(os.DevNull)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, in.Close()) })
+			tr.Run.Stdin = in
+			require.Error(t, tr.Exec(append(args, "-p", "-M")...))
+			require.Empty(t, tr.Out.String())
+			require.True(t, strings.HasPrefix(tr.ErrOut.String(), "Password: [ENTER] \n"), tr.ErrOut.String())
+		})
+	}
+}
+
+// TestCmdAdd_OtherDriverOptBeforePassword verifies that sq add rejects an
+// option of another driver before it handles the password: it doesn't prompt
+// for one, or store one in the keyring, only to fail. See #2103.
+func TestCmdAdd_OtherDriverOptBeforePassword(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	// The null device fails the terminal read without blocking, so a prompt
+	// would end in a different error.
+	in, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, in.Close()) })
+	tr.Run.Stdin = in
+
+	err = tr.Exec("add", "postgres://alice@localhost/db", "--handle", "@pg",
+		"--skip-verify", "--store", "keyring", "-p", "-M", "--driver.csv.delim=pipe")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "option {driver.csv.delim} does not apply to postgres source @pg")
+	require.NotContains(t, tr.ErrOut.String(), "Password:")
+}
+
 // TestCmdAdd_StoreKeyring_PromptsWhenNoPassword verifies that when
 // --store=keyring is set with --password, sq reads the password from
 // stdin and splices it into the URL before storing the full DSN in
@@ -942,8 +986,10 @@ func TestCmdAdd_StoreKeyring_PromptsWhenNoPassword(t *testing.T) {
 	err := tr.Exec("add",
 		"postgres://alice@localhost:5432/sakila", // no inline password
 		"--handle", handle, "--store", "keyring", "--password",
-		"--driver", "postgres", "--skip-verify")
+		"--driver", "postgres", "--skip-verify", "-jM")
 	require.NoError(t, err)
+	require.True(t, json.Valid(tr.Out.Bytes()))
+	require.Empty(t, tr.ErrOut.String())
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
@@ -1182,6 +1228,76 @@ func TestCmdAdd_AmbiguousURLExplicitHandle(t *testing.T) {
 	require.Contains(t, tr.Out.String(), "@reports")
 	require.Contains(t, tr.Out.String(), "xxxxx")
 	require.NotContains(t, tr.Out.String(), "report@home.csv")
+}
+
+// TestCmdAdd_MalformedURLOmitsPassword verifies that sq add doesn't show the
+// password of a database URL that doesn't parse, with or without --handle.
+func TestCmdAdd_MalformedURLOmitsPassword(t *testing.T) {
+	const canary = "SqAddCanary1561"
+	for _, loc := range []string{
+		"postgres://alice:" + canary + "/x@127.0.0.1/sakila",
+		"postgres://alice:x/" + canary + "@127.0.0.1/sakila",
+		"mysql://alice:" + canary + "#x@127.0.0.1/sakila",
+		"postgres://alice:" + canary,
+	} {
+		for _, args := range [][]string{nil, {"--handle", "@h"}} {
+			t.Run(tu.Name(loc, len(args)), func(t *testing.T) {
+				var log bytes.Buffer
+				ctx := lg.NewContext(context.Background(),
+					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				tr := testrun.New(ctx, t, nil).Hush()
+				err := tr.Exec(append([]string{"add", loc}, args...)...)
+				require.ErrorContains(t, err, "parse location")
+				require.NotContains(t, err.Error(), canary)
+				require.NotContains(t, tr.Out.String(), canary)
+				require.NotContains(t, tr.ErrOut.String(), canary)
+				require.NotContains(t, log.String(), canary)
+				require.Empty(t, tr.Run.Config.Collection.Handles())
+			})
+		}
+	}
+}
+
+// TestCmdAdd_StoreKeyringMalformedURLOmitsPassword verifies that sq add
+// --store keyring doesn't show the location that it rejects.
+func TestCmdAdd_StoreKeyringMalformedURLOmitsPassword(t *testing.T) {
+	const canary = "SqAddCanary1561"
+	tr := testrun.New(context.Background(), t, nil).Hush()
+	err := tr.Exec("add", "postgres://alice:"+canary, "--handle", "@h", "--driver", "postgres", "--store", "keyring")
+	require.ErrorContains(t, err, "--store keyring requires a URL location")
+	require.NotContains(t, err.Error(), canary)
+}
+
+// TestCmdInspect_MalformedURLOmitsPlaceholderSecret verifies that inspecting or
+// pinging a source whose location isn't a valid URL doesn't show the password,
+// which is only in the location once its placeholder is resolved.
+func TestCmdInspect_MalformedURLOmitsPlaceholderSecret(t *testing.T) {
+	const canary = "SqInspectCanary1561"
+	t.Setenv("SQ_TEST_CANARY_PW", canary)
+	for _, typ := range []drivertype.Type{
+		drivertype.MySQL, drivertype.Oracle, drivertype.Pg, drivertype.MSSQL,
+		drivertype.ClickHouse, drivertype.Rqlite, drivertype.Cassandra,
+	} {
+		t.Run(typ.String(), func(t *testing.T) {
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			src := source.Source{
+				Handle:   "@h",
+				Type:     typ,
+				Location: typ.String() + "://alice:${env:SQ_TEST_CANARY_PW}@127.0.0.1:x/sakila",
+			}
+			for _, cmd := range []string{"inspect", "ping"} {
+				tr := testrun.New(ctx, t, nil).Hush().Add(src)
+				err := tr.Exec(cmd, "@h")
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), canary)
+				require.NotContains(t, tr.Out.String(), canary)
+				require.NotContains(t, tr.ErrOut.String(), canary)
+				require.NotContains(t, log.String(), canary)
+			}
+		})
+	}
 }
 
 func TestCmdAdd_AmbiguousURLVerify(t *testing.T) {
@@ -1578,4 +1694,122 @@ func TestCmdAdd_CwdDollarDir_FileDB(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestCmdAdd_DriverOptions verifies which driver option flags sq add saves to
+// the new source, and that querying the source honors them. A TSV source keeps
+// the CSV driver options, which the TSV driver honors (#2100). An option of
+// another driver is an error, and no source is added (#2103).
+func TestCmdAdd_DriverOptions(t *testing.T) {
+	const pipeData = "a|b\n1|2\n"
+
+	testCases := []struct {
+		name     string
+		driver   string
+		data     string // file contents; pipeData if empty
+		args     []string
+		wantOpts options.Options
+		// wantRow, when non-nil, is the single row that querying .data on
+		// the new source returns.
+		wantRow map[string]any
+		// wantErr, when non-empty, is a substring of the error that sq add
+		// returns.
+		wantErr string
+	}{
+		{
+			name:     "csv_delim",
+			driver:   "csv",
+			args:     []string{"--driver.csv.delim=pipe"},
+			wantOpts: options.Options{"driver.csv.delim": "pipe"},
+			wantRow:  map[string]any{"a": float64(1), "b": float64(2)},
+		},
+		{
+			name:     "tsv_delim",
+			driver:   "tsv",
+			args:     []string{"--driver.csv.delim=pipe"},
+			wantOpts: options.Options{"driver.csv.delim": "pipe"},
+			wantRow:  map[string]any{"a": float64(1), "b": float64(2)},
+		},
+		{
+			name:     "tsv_empty_as_null_default",
+			driver:   "tsv",
+			data:     "a\tb\n1\t\n",
+			wantOpts: options.Options{},
+			wantRow:  map[string]any{"a": float64(1), "b": nil},
+		},
+		{
+			name:     "tsv_empty_as_null_false",
+			driver:   "tsv",
+			data:     "a\tb\n1\t\n",
+			args:     []string{"--driver.csv.empty-as-null=false"},
+			wantOpts: options.Options{"driver.csv.empty-as-null": false},
+			wantRow:  map[string]any{"a": float64(1), "b": ""},
+		},
+		{
+			name:    "tsv_other_driver_opt",
+			driver:  "tsv",
+			args:    []string{"--driver.databricks.ansi-mode=false"},
+			wantErr: "option {driver.databricks.ansi-mode} does not apply to tsv source @data",
+		},
+		{
+			name:    "csv_other_driver_opt",
+			driver:  "csv",
+			args:    []string{"--driver.databricks.ansi-mode=false"},
+			wantErr: "option {driver.databricks.ansi-mode} does not apply to csv source @data",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := tc.data
+			if data == "" {
+				data = pipeData
+			}
+			fp := filepath.Join(tu.TempDir(t), "data.txt")
+			require.NoError(t, os.WriteFile(fp, []byte(data), 0o600))
+
+			tr := testrun.New(context.Background(), t, nil)
+			args := append([]string{"add", fp, "--handle=@data", "--driver=" + tc.driver}, tc.args...)
+			err := tr.Exec(args...)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.wantErr)
+				_, err = tr.Run.Config.Collection.Get("@data")
+				require.Error(t, err, "no source is added")
+				return
+			}
+			require.NoError(t, err)
+
+			gotSrc, err := tr.Run.Config.Collection.Get("@data")
+			require.NoError(t, err)
+			gotOpts := gotSrc.Options
+			if gotOpts == nil {
+				gotOpts = options.Options{}
+			}
+			require.Equal(t, tc.wantOpts, gotOpts)
+
+			if tc.wantRow == nil {
+				return
+			}
+
+			require.NoError(t, tr.Reset().Exec("@data.data", "--json"))
+			var results []map[string]any
+			tr.Bind(&results)
+			require.Equal(t, []map[string]any{tc.wantRow}, results)
+		})
+	}
+}
+
+func TestCmdAdd_MalformedPlaceholder(t *testing.T) {
+	const canary = "SqPlaceholderCanary"
+	var log bytes.Buffer
+	ctx := lg.NewContext(t.Context(),
+		slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	tr := testrun.New(ctx, t, nil)
+	err := tr.Exec("add", "postgres://alice:${"+canary+"}@db.example.test/sakila")
+	require.ErrorContains(t, err, "missing ':' separator")
+	require.Contains(t, tr.ErrOut.String(), "offset 17")
+	require.Contains(t, log.String(), "EXECUTION FAILED")
+	require.NotContains(t, tr.ErrOut.String(), canary)
+	require.NotContains(t, log.String(), canary)
 }

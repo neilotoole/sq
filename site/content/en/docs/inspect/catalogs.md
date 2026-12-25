@@ -5,7 +5,7 @@ description: The fields of sq inspect --catalogs output
 lead: ""
 draft: false
 images: []
-weight: 1041
+weight: 1224
 toc: true
 url: /docs/inspect/catalogs
 ---

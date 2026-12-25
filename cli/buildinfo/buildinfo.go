@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
 	"golang.org/x/mod/semver"
 
+	"github.com/neilotoole/sq/jsonschema"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/timez"
 )
@@ -31,12 +33,68 @@ var (
 
 	// Timestamp is the timestamp of when the cli was built.
 	Timestamp string
+
+	// UpdateCheck turns automatic update checks on or off for this build.
+	// Set it via ldflags to UpdateCheckEnabled or UpdateCheckDisabled:
+	//
+	//	-X github.com/neilotoole/sq/cli/buildinfo.UpdateCheck=enabled
+	//
+	// The sq release builds set it to UpdateCheckEnabled. A build that
+	// leaves it empty doesn't check automatically, unless sq detects at
+	// runtime that it was installed by Homebrew. The user can still turn
+	// checks off, and "sq version --check" works in every build.
+	UpdateCheck string
 )
 
-// Info encapsulates Version, Commit and Timestamp.
+const (
+	// UpdateCheckEnabled is the UpdateCheck value that turns automatic
+	// update checks on.
+	UpdateCheckEnabled = "enabled"
+
+	// UpdateCheckDisabled is the UpdateCheck value that turns automatic
+	// update checks off.
+	UpdateCheckDisabled = "disabled"
+)
+
+// JSONSchema identifies the schema collection shipped with this build.
+type JSONSchema struct { //nolint:govet // Keep revision and catalog first in JSON and YAML.
+	// Revision identifies the collection. Several releases can share a revision.
+	Revision string `json:"revision" yaml:"revision"`
+	// Catalog is the URL of the schema catalog for this revision.
+	Catalog string `json:"catalog" yaml:"catalog"`
+	// Global maps each global schema name to its URL. Run sq jsonschema NAME to retrieve it offline.
+	Global map[string]string `json:"global" yaml:"global"`
+}
+
+// JSONSchemaFor returns the same discovery metadata for version and help.
+func JSONSchemaFor(revision string) JSONSchema {
+	base := "https://sq.io/jsonschema/" + revision + "/"
+	globals := map[string]string{"error": base + "error.schema.json"}
+	// The help and version examples describe rev1, which predates theme schemas.
+	if revision != "rev1" {
+		globals["theme"] = base + "theme.schema.json"
+	}
+	// The first three revisions predate the configuration file schema.
+	if revision != "rev1" && revision != "rev2" && revision != "rev3" {
+		globals["config"] = base + "config.schema.json"
+	}
+	return JSONSchema{
+		Revision: revision,
+		Catalog:  base + "schemacatalog.json",
+		Global:   globals,
+	}
+}
+
+// ConfigSchemaURL pins editor directives to the schema shipped with this build.
+func ConfigSchemaURL() string {
+	return JSONSchemaFor(jsonschema.Revision()).Global["config"]
+}
+
+// Info captures the build and its command output schema revision.
 type Info struct { //nolint:govet // field alignment
-	Version string `json:"version" yaml:"version"`
-	Commit  string `json:"commit,omitempty" yaml:"commit,omitempty"`
+	JSONSchema JSONSchema `json:"jsonschema" yaml:"jsonschema"`
+	Version    string     `json:"version" yaml:"version"`
+	Commit     string     `json:"commit,omitempty" yaml:"commit,omitempty"`
 	//nolint:revive // revive doesn't recognize yaml omitzero yet
 	Timestamp time.Time `json:"timestamp,omitzero" yaml:"timestamp,omitzero"`
 }
@@ -98,9 +156,10 @@ func Get() Info {
 	}
 
 	return Info{
-		Version:   Version,
-		Commit:    Commit,
-		Timestamp: t,
+		JSONSchema: JSONSchemaFor(jsonschema.Revision()),
+		Version:    Version,
+		Commit:     Commit,
+		Timestamp:  t,
 	}
 }
 
@@ -139,4 +198,14 @@ const EnvOverrideVersion = `SQ_BUILD_VERSION`
 // IsDefaultVersion returns true if Version is empty or DefaultVersion.
 func IsDefaultVersion() bool {
 	return Version == "" || Version == DefaultVersion
+}
+
+// describeSuffix matches what "git describe --dirty" adds to the release tag.
+var describeSuffix = regexp.MustCompile(`(-[0-9]+-g[0-9a-f]+)?(-dirty)?$`)
+
+// OlderThan returns true if bi's version is older than release. A "git
+// describe" version such as "v0.58.2-7-gabc1234" is ahead of v0.58.2, although
+// semver sorts it before v0.58.2.
+func (bi Info) OlderThan(release string) bool {
+	return semver.Compare(describeSuffix.ReplaceAllString(bi.Version, ""), release) < 0
 }

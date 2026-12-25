@@ -9,6 +9,8 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/neilotoole/shelleditor"
+
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -48,8 +50,13 @@ func main() {
 	// Listen for interrupt (Ctrl-C) or SIGTERM (kill, timeout, docker stop)
 	// and call cancelFn. Notify is called here, not in the goroutine, so that
 	// the handler is in place before sq does anything that needs cleanup.
+	//
+	// shelleditor.Notify is signal.Notify, except that a Ctrl-C while sq
+	// runs the user's editor is the editor's, as with git: the editor gets
+	// it too, and decides what to do. That holds even when the Ctrl-C quits
+	// the editor, as it does "code --wait". SIGTERM always stops sq.
 	stopCh := make(chan os.Signal, 1)
-	signal.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
+	shelleditor.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
 		<-stopCh

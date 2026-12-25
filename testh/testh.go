@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
@@ -141,6 +142,9 @@ type Helper struct {
 
 	// createdTblsMu guards createdTbls.
 	createdTblsMu sync.Mutex
+
+	// readOnly is set by OptReadOnly.
+	readOnly bool
 }
 
 // New returns a new Helper. The helper's Close func will be
@@ -232,6 +236,7 @@ func (h *Helper) init() {
 		h.registry.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Oracle, &oracle.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Databricks, &databricks.Provider{Log: h.Log()})
+		h.registry.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: h.Log()})
 
 		csvp := &csv.Provider{Log: h.Log(), Ingester: h.grips, Files: h.files}
 		h.registry.AddProvider(drivertype.CSV, csvp)
@@ -437,9 +442,14 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		srcPath, err := sqlite3.PathFromLocation(src)
 		require.NoError(t, err)
 
-		dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
-		require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-		src.Location = sqlite3.Prefix + dstPath
+		if h.readOnly {
+			// One read-only copy per process; see OptReadOnly.
+			src.Location = sqlite3.Prefix + sharedFixtureCopy(t, srcPath) + "?_query_only=true"
+		} else {
+			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
+			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
+			src.Location = sqlite3.Prefix + dstPath
+		}
 
 		// Write the copy's location back to the Helper's own collection
 		// entry. The collection is loaded per Helper, so this stays
@@ -459,19 +469,25 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	}
 
 	if src.Type == drivertype.DuckDB {
-		// DuckDB takes a process-exclusive lock on the file. Multiple parallel
-		// tests opening the same fixture cause "file in use" errors on Windows
-		// (POSIX is more forgiving). Copy the fixture per test, mirroring the
-		// SQLite pattern above.
+		// DuckDB takes a process-exclusive lock on a file opened read-write.
+		// Multiple parallel tests opening the same fixture cause "file in use"
+		// errors on Windows (POSIX is more forgiving). Copy the fixture per
+		// test, mirroring the SQLite pattern above, or, under OptReadOnly,
+		// share one copy per process, opened read-only.
 		//
 		// Skip when there is no on-disk file (e.g. duckdb://:memory: sources
 		// registered in test.sq.yml): in-memory DBs are inherently per-
 		// connection so each test already gets its own.
 		srcPath, err := duckdb.PathFromLocation(src)
 		if err == nil {
-			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
-			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-			src.Location = duckdb.Prefix + dstPath
+			if h.readOnly {
+				// One read-only copy per process; see OptReadOnly.
+				src.Location = duckdb.Prefix + sharedFixtureCopy(t, srcPath) + "?access_mode=READ_ONLY"
+			} else {
+				dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
+				require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
+				src.Location = duckdb.Prefix + dstPath
+			}
 
 			// Write back to the collection entry, as in the SQLite branch
 			// above.
@@ -596,7 +612,7 @@ const envDiffDB = "SQ_TEST_DIFFDB"
 // shared container-backed test sources. Other sources, such as the per-test
 // copies of SQLite and DuckDB fixtures, are discarded after the test, so
 // tables a test leaves in them don't outlive it. Call Helper.DiffDB directly
-// to check one of those.
+// to check one of those. The copies that OptReadOnly shares are read-only.
 func (h *Helper) maybeDiffDB(src *source.Source) {
 	if !proj.BoolEnvar(envDiffDB) || !stringz.InSlice(externalHandles(), src.Handle) {
 		return
@@ -816,6 +832,7 @@ func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records .
 	bi, err := drvr.NewBatchInsert(
 		h.Context,
 		libsq.MsgIngestRecords,
+		conn,
 		conn,
 		src,
 		tbl,
@@ -1091,6 +1108,13 @@ func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) 
 	return affected
 }
 
+// SkipNoTableDDL skips the test if sq can't create, copy, truncate or drop
+// tables in src. That's so for Cassandra: see drivers/cassandra.
+func (h *Helper) SkipNoTableDDL(src *source.Source) {
+	h.T.Helper()
+	tu.SkipIf(h.T, src.Type == drivertype.Cassandra, "Cassandra: sq can't create, copy, truncate or drop tables")
+}
+
 // skipUnlessWritable skips the test unless the harness may write to src. A
 // write helper calls it before it writes. For sakila.DBX, it calls
 // h.DBXWritable, so that no helper writes to a pinned catalog. For any
@@ -1101,6 +1125,7 @@ func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) 
 // isn't gated.
 func (h *Helper) skipUnlessWritable(src *source.Source) {
 	h.T.Helper()
+	h.SkipNoTableDDL(src)
 	if src.Handle == sakila.DBX {
 		h.DBXWritable()
 	}
@@ -1438,7 +1463,8 @@ type sweepState struct {
 //
 // Not swept:
 //
-//   - Postgres, SQLite and rqlite, which don't expose table creation time.
+//   - Postgres, SQLite, rqlite and Cassandra, which don't expose table creation
+//     time.
 //   - Oracle. Its DropTable upper-cases the name, and its catalog
 //     comparisons follow session settings (NLS_COMP, NLS_SORT, the current
 //     schema), so making the selected table provably the dropped one takes

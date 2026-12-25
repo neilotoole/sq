@@ -151,12 +151,59 @@ type PingWriter interface {
 	Close() error
 }
 
+// UpdateInfo is what "sq version" reports about newer sq releases.
+type UpdateInfo struct {
+	// Latest is the latest known sq release, or empty if unknown.
+	Latest string
+
+	// Off is the reason that automatic update checks are off, or empty if
+	// they're on. It doesn't depend on whether --check is set, or on the output
+	// format.
+	Off string
+
+	// Hint is how to upgrade sq for the way it was installed, or empty.
+	Hint string
+}
+
 // VersionWriter prints the CLI version.
 type VersionWriter interface {
-	// Version prints version info. Arg latestVersion is the latest
-	// version available from the homebrew repository. The value
-	// may be empty.
-	Version(bi buildinfo.Info, latestVersion string, si hostinfo.Info) error
+	// Version prints version info. Arg ui reports the latest known
+	// release, which may be empty, and how to upgrade.
+	Version(bi buildinfo.Info, ui UpdateInfo, si hostinfo.Info) error
+}
+
+// ConfigOptions holds the configured values for config get and ls.
+type ConfigOptions struct {
+	// Values includes any settings inherited from the base config.
+	Values options.Options
+	// Source holds only the source's own settings. It is nil for base config.
+	Source options.Options
+}
+
+// Value returns the value to display for opt. Source listings preserve
+// invalid settings for repair. GetAny would silently replace them with
+// the default and attribute that default to the source or base config.
+func (o ConfigOptions) Value(opt options.Opt) any {
+	if v, ok := o.Values[opt.Key()]; o.Source != nil && ok {
+		return v
+	}
+	return opt.GetAny(o.Values)
+}
+
+// Origin reports where a source option gets its value.
+// Base config listings omit the origin.
+func (o ConfigOptions) Origin(key string) string {
+	if o.Source == nil {
+		return ""
+	}
+	// Even a null setting on the source masks the base value.
+	if _, ok := o.Source[key]; ok {
+		return "source"
+	}
+	if _, ok := o.Values[key]; ok {
+		return "base"
+	}
+	return "default"
 }
 
 // ConfigWriter prints config.
@@ -166,10 +213,10 @@ type ConfigWriter interface {
 	Location(loc string, origin config.Origin) error
 
 	// Opt prints a single options.Opt.
-	Opt(o options.Options, opt options.Opt) error
+	Opt(o ConfigOptions, opt options.Opt) error
 
 	// Options prints config options.
-	Options(reg *options.Registry, o options.Options) error
+	Options(reg *options.Registry, o ConfigOptions) error
 
 	// SetOption is called when an option is set.
 	SetOption(o options.Options, opt options.Opt) error
@@ -204,6 +251,7 @@ type Writers struct {
 	Config       ConfigWriter
 	SQL          SQLWriter
 	Keyring      KeyringWriter
+	Theme        ThemeWriter
 }
 
 // KeyringRef is one row of "sq config keyring ls" output. Each row

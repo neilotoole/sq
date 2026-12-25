@@ -22,11 +22,9 @@ func newDBDumpCmd() *cobra.Command {
 		Use:   "dump",
 		Short: "Dump db catalog or cluster",
 		Long:  `Execute or print db-native dump command for db catalog or cluster.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
 	}
 
+	markCommandGroup(cmd)
 	return cmd
 }
 
@@ -169,7 +167,7 @@ func newDBDumpClusterCmd() *cobra.Command {
 		Args:              cobra.MaximumNArgs(1),
 		RunE:              execDBDumpCluster,
 		Example: `  # Dump all catalogs in @sakila_pg's cluster using pg_dumpall
-  $ sq db dump cluster @sakila_pg -f all.dump
+  $ sq db dump cluster @sakila_pg -o all.dump
 
   # Same as above, but verbose mode and using stdout
   $ sq db dump cluster @sakila_pg -v > all.dump
@@ -178,7 +176,7 @@ func newDBDumpClusterCmd() *cobra.Command {
   $ sq db dump cluster @sakila_pg --no-owner > all.dump
 
   # Print the dump command, but don't execute it
-  $ sq db dump cluster @sakila_pg -f all.dump --print`,
+  $ sq db dump cluster @sakila_pg -o all.dump --print`,
 	}
 
 	// Calling cmdMarkPlainStdout means that ru.Stdout will be

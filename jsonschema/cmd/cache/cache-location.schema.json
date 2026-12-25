@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/cache/cache-location.schema.json",
+  "title": "sq cache location --json",
+  "description": "Location of the cache directory.",
+  "examples": [
+    {
+      "location": "/home/alex/.cache/sq/f36ac695"
+    }
+  ],
+  "type": "object",
+  "required": [
+    "location"
+  ],
+  "properties": {
+    "location": {
+      "description": "location is the path to the cache directory.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

@@ -234,6 +234,13 @@ func TestErrw_NotExist(t *testing.T) {
 	require.NotContains(t, err.Error(), "dapi")
 	require.NotContains(t, fmt.Sprintf("%+v", err), "dapi")
 
+	// SQLSTATE 42704 doesn't map: AMBIGUOUS_REFERENCE and other classes that
+	// aren't a missing object share it with SCHEMA_NOT_FOUND.
+	ambiguous := &fakeExecError{msg: "[AMBIGUOUS_REFERENCE] boom", sqlState: "42704"}
+	err = errw(scrub(ambiguous, secrets))
+	require.Error(t, err)
+	require.False(t, errz.Has[*driver.NotExistError](err))
+
 	// The error class in the text, with another SQLSTATE, doesn't map.
 	other := &fakeExecError{msg: "[TABLE_OR_VIEW_NOT_FOUND] 42P01", sqlState: "42601"}
 	err = errw(scrub(other, secrets))

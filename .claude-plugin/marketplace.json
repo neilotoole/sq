@@ -1,21 +1,22 @@
 {
-  "name": "sq-io",
+  "name": "sq",
   "owner": {
     "name": "Neil O'Toole",
     "email": "neilotoole@apache.org"
   },
   "metadata": {
-    "description": "Claude Code marketplace for sq (data wrangler): CLI skills and references."
+    "description": "Plugin marketplace for sq (data wrangler), for Claude Code and Codex: the sq agent skill."
   },
   "plugins": [
     {
       "name": "sq",
-      "source": "./",
-      "description": "Agent skill for using the sq CLI after install; progressive driver references and links to sq.io docs.",
-      "version": "1.2.3",
+      "source": "./plugins/sq",
+      "description": "Agent skill for the sq CLI: SLQ and native SQL, sources and handles, output formats, JSON Schemas, inspect/diff/tbl, and per-driver notes for databases and file formats.",
+      "version": "1.2.19",
       "author": {
-        "name": "Todd Papaioannou",
-        "email": "drluckyspin@gmail.com"
+        "name": "Neil O'Toole",
+        "email": "neilotoole@apache.org",
+        "url": "https://github.com/neilotoole"
       },
       "homepage": "https://sq.io",
       "repository": "https://github.com/neilotoole/sq",

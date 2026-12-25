@@ -440,6 +440,9 @@ func verifySourceCatalogSchema(ctx context.Context, ru *run.Run, src *source.Sou
 		return err
 	}
 
+	// Likewise for the base config options, which Grips.Open merges.
+	openSrc = driver.SourceWithBaseOptions(openSrc, ru.Config.Options)
+
 	grip, err := d.Open(ctx, openSrc, mode)
 	if err != nil {
 		return err
@@ -519,6 +522,22 @@ func getCmdSource(cmd *cobra.Command, args []string, mode driver.AccessMode) (*s
 	return src, nil
 }
 
+func parseActiveSchemaFlag(cmd *cobra.Command) (catalog, schema string, err error) {
+	val, _ := cmd.Flags().GetString(flag.ActiveSchema)
+	if val = strings.TrimSpace(val); val == "" {
+		return "", "", errz.Errorf("active catalog/schema specified via --%s, but schema is empty",
+			flag.ActiveSchema)
+	}
+
+	catalog, schema, err = ast.ParseCatalogSchema(val)
+	if err != nil {
+		return "", "", errz.Wrapf(err, "invalid active schema specified via --%s",
+			flag.ActiveSchema)
+	}
+
+	return catalog, schema, nil
+}
+
 // processFlagActiveSchema processes the --src.schema flag, setting appropriate
 // [source.Source.Catalog] and [source.Source.Schema] values on src, the source
 // the flag applies to. If src is modified by this function, modified returns
@@ -550,16 +569,9 @@ func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified b
 			src.Handle, src.Type, flag.ActiveSchema)
 	}
 
-	val, _ := cmd.Flags().GetString(flag.ActiveSchema)
-	if val = strings.TrimSpace(val); val == "" {
-		return false, errz.Errorf("active catalog/schema specified via --%s, but schema is empty",
-			flag.ActiveSchema)
-	}
-
-	catalog, schema, err := ast.ParseCatalogSchema(val)
+	catalog, schema, err := parseActiveSchemaFlag(cmd)
 	if err != nil {
-		return false, errz.Wrapf(err, "invalid active schema specified via --%s",
-			flag.ActiveSchema)
+		return false, err
 	}
 
 	if catalog != src.Catalog || schema != src.Schema {
@@ -579,6 +591,23 @@ func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified b
 	}
 
 	return modified, nil
+}
+
+// readsStdin reports whether the driver of type typ can read piped input:
+// a document driver, which ingests it, or SQLite or DuckDB, whose database
+// file checkStdinSource copies to a temp file. A client/server driver reads
+// from a server, not from stdin: with --ingest.driver postgres, piped input
+// failed with an unrelated driver error, such as "invalid PostgreSQL
+// connection string" (#1709).
+func readsStdin(reg *driver.Registry, typ drivertype.Type) bool {
+	if typ == drivertype.SQLite || typ == drivertype.DuckDB {
+		return true
+	}
+	drvr, err := reg.DriverFor(typ)
+	if err != nil {
+		return false
+	}
+	return !drvr.DriverMetadata().IsSQL
 }
 
 // checkStdinSource checks if there's stdin data (on pipe/redirect). If there
@@ -617,6 +646,9 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 		typ = drivertype.Type(val)
 		if ru.DriverRegistry.ProviderFor(typ) == nil {
 			return nil, errz.Errorf("unknown driver type: %s", typ)
+		}
+		if !readsStdin(ru.DriverRegistry, typ) {
+			return nil, errz.Errorf("--%s: driver {%s} can't read piped input", flag.IngestDriver, typ)
 		}
 	}
 

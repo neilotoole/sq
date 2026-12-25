@@ -120,13 +120,13 @@ func TestFiles_CachePaths_Versioned(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, wantDir, srcCacheDir)
 
-	require.Equal(t, filepath.Join(srcCacheDir, "cache.v2.sqlite.db"), cacheDB)
-	require.Equal(t, filepath.Join(srcCacheDir, "checksums.v2.txt"), checksums)
+	require.Equal(t, filepath.Join(srcCacheDir, "cache.v4.sqlite.db"), cacheDB)
+	require.Equal(t, filepath.Join(srcCacheDir, "checksums.v4.txt"), checksums)
 }
 
 // TestFiles_CachedBackingSourceFor_IgnoresOldCache verifies that an ingest
-// cache written by an older sq, under the unversioned file names, isn't
-// used, even though its checksum matches the unchanged source file.
+// cache written by an older sq isn't used, even though its checksum
+// matches the unchanged source file.
 func TestFiles_CachedBackingSourceFor_IgnoresOldCache(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	fs := newInternalFiles(t)
@@ -143,10 +143,14 @@ func TestFiles_CachedBackingSourceFor_IgnoresOldCache(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, checksum.WriteFile(filepath.Join(srcCacheDir, "checksums.txt"), sum, fp))
 	require.NoError(t, os.WriteFile(filepath.Join(srcCacheDir, "cache.sqlite.db"), []byte("old"), 0o600))
+	require.NoError(t, checksum.WriteFile(filepath.Join(srcCacheDir, "checksums.v2.txt"), sum, fp))
+	require.NoError(t, os.WriteFile(filepath.Join(srcCacheDir, "cache.v2.sqlite.db"), []byte("old"), 0o600))
+	require.NoError(t, checksum.WriteFile(filepath.Join(srcCacheDir, "checksums.v3.txt"), sum, fp))
+	require.NoError(t, os.WriteFile(filepath.Join(srcCacheDir, "cache.v3.sqlite.db"), []byte("old"), 0o600))
 
 	_, ok, err := fs.CachedBackingSourceFor(ctx, src)
 	require.NoError(t, err)
-	require.False(t, ok, "old unversioned cache must not be used")
+	require.False(t, ok, "old caches must not be used")
 
 	// The same files under the current names are used.
 	_, cacheDB, checksums, err := fs.CachePaths(src)

@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/libsq"
@@ -42,7 +43,10 @@ func newSLQCmd() *cobra.Command {
 	// --render-sql is registered here on slq (the active command); the
 	// same flag is mirrored on the root cmd so it shows up in
 	// `sq --help` (see cmd_root.go). Keep the two registrations in sync.
+	// The same goes for cassandra.OptAllowFullScan. sq sql doesn't take it:
+	// it runs the statement as given, with no full-scan check.
 	cmd.Flags().Bool(flag.RenderSQL, false, flag.RenderSQLUsage)
+	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
 
 	cmd.Flags().StringArray(flag.Arg, nil, flag.ArgUsage)
 	// The --arg value is a free-form variable name (and then a literal value),
@@ -110,7 +114,10 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err = applyCollectionOptions(cmd, coll); err != nil {
+	// Option flags apply to the sources the query reads, but not to an
+	// --insert destination that the query doesn't read (gh1811).
+	destHandle, inputHandles := insertDestAndInputHandles(ru)
+	if err = applyQueryCollectionOptions(cmd, coll, destHandle, inputHandles); err != nil {
 		return err
 	}
 
@@ -150,6 +157,52 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 	}
 
 	return execSLQInsert(ctx, ru, mArgs, destSrc, destTbl)
+}
+
+// insertDestAndInputHandles returns the handle of the --insert destination
+// of ru.Cmd, and the handles of the sources that the query in ru.Args reads
+// (see newQuerySources), with the @active alias resolved to the active
+// source's handle. If --insert isn't set, or its value or the query doesn't
+// parse, it returns an empty destHandle: the caller reports those errors
+// later.
+func insertDestAndInputHandles(ru *run.Run) (destHandle string, inputHandles []string) {
+	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
+		return "", nil
+	}
+	insertTo, _ := ru.Cmd.Flags().GetString(flag.Insert)
+	h, _, err := source.ParseTableHandle(insertTo)
+	if err != nil || h == "" {
+		return "", nil
+	}
+
+	query, err := buildSLQ(ru.Args)
+	if err != nil {
+		return "", nil
+	}
+	qs, err := newQuerySources(query)
+	if err != nil {
+		return "", nil
+	}
+
+	// Resolve each handle through the collection, so that the @active alias
+	// matches the source it names. In qs.reads, "" is the active source.
+	coll := ru.Config.Collection
+	resolve := func(handle string) string {
+		if handle == "" {
+			return coll.ActiveHandle()
+		}
+		if src, err := coll.Get(handle); err == nil {
+			return src.Handle
+		}
+		return handle
+	}
+
+	for _, read := range qs.reads {
+		if read = resolve(read); read != "" {
+			inputHandles = append(inputHandles, read)
+		}
+	}
+	return resolve(h), inputHandles
 }
 
 // execSQLInsert executes the SLQ and inserts resulting records
@@ -348,6 +401,10 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 		return errz.Wrap(err, "render SQL")
 	}
 
+	reads := make([]output.SQLRead, len(res.Reads))
+	for i, read := range res.Reads {
+		reads[i] = output.SQLRead(read)
+	}
 	return ru.Writers.SQL.Render(output.SQLPayload{
 		SLQ:     slq,
 		SQL:     res.SQL,
@@ -356,7 +413,8 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 			Target: res.Target,
 			Inputs: res.Inputs,
 		},
-		Args: mArgs,
+		Reads: reads,
+		Args:  mArgs,
 	})
 }
 
@@ -425,14 +483,8 @@ func addTextFormatFlags(cmd *cobra.Command) {
 func addQueryCmdFlags(cmd *cobra.Command) {
 	addOptionFlag(cmd.Flags(), OptFormat)
 	addOptionFlag(cmd.Flags(), OptFormatDecimal)
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptFormat.Flag().Name,
-		completeStrings(stringz.Strings(format.All())...),
-	))
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptFormatDecimal.Flag().Name,
-		completeStrings("string", "number"),
-	))
+	setFlagSupportedValues(cmd, OptFormat.Flag().Name, stringz.Strings(format.All())...)
+	setFlagSupportedValues(cmd, OptFormatDecimal.Flag().Name, "string", "number")
 	addResultFormatFlags(cmd)
 	cmd.MarkFlagsMutuallyExclusive(append(
 		[]string{OptFormat.Flag().Name},
@@ -459,13 +511,14 @@ func addQueryCmdFlags(cmd *cobra.Command) {
 
 	// The driver flag can be used if data is piped to sq over stdin
 	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)
-	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeDriverType))
+	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeIngestDriverType))
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestHeader)
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Key(), completeStrings(csv.NamedDelims()...)))
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
+	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
 }
 
@@ -493,6 +546,9 @@ func addResultFormatFlags(cmd *cobra.Command) {
 	// available. It currently only affects sq inspect's HTML output (the
 	// Mermaid ERD); for query --html (a plain data table) it's a no-op.
 	addOptionFlag(cmd.Flags(), OptHTMLEmbedAssets)
+	// The NULL text options only apply to record output.
+	addOptionFlag(cmd.Flags(), OptHTMLNull)
+	addOptionFlag(cmd.Flags(), OptMarkdownNull)
 }
 
 // extractFlagArgsValues returns a map {key:value} of predefined variables

@@ -8,7 +8,33 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/driver"
 )
+
+type versionProbeGrip struct {
+	driver.Grip
+	calls int
+}
+
+func (g *versionProbeGrip) DBSemver(context.Context) (string, error) {
+	g.calls++
+	return "", errz.New("version unavailable")
+}
+
+func TestPipeline_tableDBSemver(t *testing.T) {
+	grip := &versionProbeGrip{}
+	p := &pipeline{}
+	// Planning and rendering must share the failed lookup. The next
+	// query can retry it before reserving a connection.
+	require.Empty(t, p.tableDBSemver(t.Context(), grip))
+	require.Empty(t, p.tableDBSemver(t.Context(), grip))
+	require.Equal(t, 1, grip.calls)
+	next := &pipeline{}
+	require.Empty(t, next.tableDBSemver(t.Context(), grip))
+	require.Equal(t, 2, grip.calls)
+}
 
 // taskerFunc adapts a plain func to the tasker interface.
 type taskerFunc func(context.Context) error

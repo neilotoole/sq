@@ -113,6 +113,7 @@ func TestCmdConfigKeyringCreate_PromptedFromStdin(t *testing.T) {
 
 	err := tr.Exec("config", "keyring", "create", "my_db_pw", "-p")
 	require.NoError(t, err)
+	require.Empty(t, tr.ErrOut.String())
 
 	got, err := gokeyring.Get("sq", "my_db_pw")
 	require.NoError(t, err)
@@ -398,6 +399,12 @@ func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 			name:           "escaped placeholder makes a malformed URL",
 			inLocation:     "postgres://alice:$${env:HOME}@db/sakila",
 			wantSkipReason: "malformed location",
+		},
+		{
+			// url.Parse reads the start of the password as a port.
+			name:           "password with unescaped slash not shown",
+			inLocation:     "postgres://alice:s3cret/x@db/sakila",
+			wantSkipReason: `malformed location: invalid port "xxxxx" after host`,
 		},
 	}
 	for _, tc := range tests {

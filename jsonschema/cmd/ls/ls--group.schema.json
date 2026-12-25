@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/ls/ls--group.schema.json",
+  "title": "sq ls --group --json",
+  "description": "The selected group, its sources and its subgroups. With no group argument, sq starts at the root.",
+  "examples": [
+    {
+      "name": "/",
+      "active": true,
+      "groups": [
+        {
+          "name": "sakila",
+          "active": false,
+          "sources": [
+            {
+              "handle": "@sakila/pg",
+              "driver": "postgres",
+              "location": "postgres://sakila@localhost/sakila",
+              "options": {
+                "conn.max-open": 10,
+                "conn.open-timeout": "30s"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "$ref": "#/$defs/Group",
+  "$defs": {
+    "Group": {
+      "description": "A group with its direct sources and child groups.",
+      "type": "object",
+      "required": [
+        "active",
+        "name"
+      ],
+      "properties": {
+        "active": {
+          "description": "active is true if this is the active group in the set.",
+          "type": "boolean"
+        },
+        "groups": {
+          "description": "groups lists the immediate subgroups, each with its own sources and subgroups.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Group"
+          }
+        },
+        "name": {
+          "description": "name is the full group path, such as \"prod/eu\". The root group is \"/\".",
+          "type": "string"
+        },
+        "sources": {
+          "description": "sources are the direct members of the group.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Source"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Source": {
+      "description": "A configured data source.",
+      "type": "object",
+      "required": [
+        "driver",
+        "handle",
+        "location"
+      ],
+      "properties": {
+        "catalog": {
+          "description": "catalog overrides the database name used in table references.",
+          "type": "string",
+          "minLength": 1
+        },
+        "driver": {
+          "description": "driver identifies the configured driver, for example \"postgres\" or \"csv\".",
+          "type": "string"
+        },
+        "handle": {
+          "description": "handle identifies the source in sq commands, for example \"@sakila\".",
+          "type": "string"
+        },
+        "location": {
+          "description": "location is a connection URI or file path and may contain secret placeholders.",
+          "type": "string"
+        },
+        "options": {
+          "description": "options contains settings specific to this source. Omitted when empty.",
+          "$ref": "#/$defs/SourceOptions"
+        },
+        "schema": {
+          "description": "schema overrides the schema name used in table references.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "SourceOptions": {
+      "description": "Settings specific to this source. Durations use strings such as 30s.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "conn.max-idle": {
+          "description": "Max connections in idle connection pool",
+          "type": "integer"
+        },
+        "conn.max-idle-time": {
+          "description": "Max connection idle time",
+          "type": "string"
+        },
+        "conn.max-lifetime": {
+          "description": "Max connection lifetime",
+          "type": "string"
+        },
+        "conn.max-open": {
+          "description": "Max open connections to DB",
+          "type": "integer"
+        },
+        "conn.open-timeout": {
+          "description": "Connection open timeout",
+          "type": "string"
+        },
+        "download.cache": {
+          "description": "Cache downloads",
+          "type": "boolean"
+        },
+        "download.refresh.ok-on-err": {
+          "description": "Continue with stale download if refresh fails",
+          "type": "boolean"
+        },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
+          "type": "boolean"
+        },
+        "driver.csv.delim": {
+          "description": "Delimiter for ingest CSV data",
+          "type": "string"
+        },
+        "driver.csv.empty-as-null": {
+          "description": "Treat ingest empty CSV fields as NULL",
+          "type": "boolean"
+        },
+        "driver.csv.text-columns": {
+          "description": "Ingest these CSV columns as text",
+          "type": "string"
+        },
+        "driver.databricks.ansi-mode": {
+          "description": "Set the Databricks ansi_mode session setting",
+          "type": "boolean"
+        },
+        "driver.mysql.tinyint1-as": {
+          "description": "How a signed TINYINT(1) column is read (bool or int)",
+          "type": "string"
+        },
+        "http.request.timeout": {
+          "description": "HTTP/S request initial response timeout duration",
+          "type": "string"
+        },
+        "http.response.timeout": {
+          "description": "HTTP/S request completion timeout duration",
+          "type": "string"
+        },
+        "https.insecure-skip-verify": {
+          "description": "Skip HTTPS TLS verification",
+          "type": "boolean"
+        },
+        "ingest.cache": {
+          "description": "Cache ingest data",
+          "type": "boolean"
+        },
+        "ingest.column.rename": {
+          "description": "Template to rename ingest columns",
+          "type": "string"
+        },
+        "ingest.header": {
+          "description": "Ingest data has a header row",
+          "type": "boolean"
+        },
+        "ingest.sample-size": {
+          "description": "Initial sample size for document ingest",
+          "type": "integer"
+        },
+        "retry.max-interval": {
+          "description": "Max interval between retries",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

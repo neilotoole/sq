@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -63,6 +64,93 @@ func TestCmdSLQ_Insert_Create(t *testing.T) {
 	sink, err := th.QuerySQL(destSrc, nil, "select * from "+destTbl)
 	require.NoError(t, err)
 	require.Equal(t, sakila.TblActorCount, len(sink.Recs))
+}
+
+// TestCmdSLQ_Insert_FlagsNotAppliedToDest verifies that the query command
+// applies option flags to the sources that the query reads, but not to the
+// --insert destination, unless the query reads it too: the self-insert, and
+// a query with no handle when the destination is the active source
+// (gh1811). sq sql likewise applies flags only to the source it queries.
+func TestCmdSLQ_Insert_FlagsNotAppliedToDest(t *testing.T) {
+	ansiMode := databricks.OptAnsiMode
+	flagArg := "--" + ansiMode.Flag().Name + "=false"
+	active := source.ActiveHandle
+
+	testCases := []struct {
+		name string
+		// query returns the query, and insertHandle the handle given to
+		// --insert, given the origin and dest handles.
+		query        func(origin, dest string) string
+		insertHandle func(dest string) string
+		activeDest   bool
+		wantDest     bool
+	}{
+		{
+			name:  "other_dest",
+			query: func(origin, _ string) string { return origin + ".actor | .[0:1]" },
+		},
+		{
+			name:         "other_dest_insert_active_alias",
+			query:        func(origin, _ string) string { return origin + ".actor | .[0:1]" },
+			insertHandle: func(string) string { return active },
+			activeDest:   true,
+		},
+		{
+			name:     "self_insert",
+			query:    func(_, dest string) string { return dest + ".actor | .[0:1]" },
+			wantDest: true,
+		},
+		{
+			name:       "self_insert_query_active_alias",
+			query:      func(_, _ string) string { return active + ".actor | .[0:1]" },
+			activeDest: true,
+			wantDest:   true,
+		},
+		{
+			name:       "active_dest",
+			query:      func(_, _ string) string { return ".actor | .[0:1]" },
+			activeDest: true,
+			wantDest:   true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			origin, dest := th.Source(sakila.SL3), th.Source(sakila.Duck)
+			destTbl := stringz.UniqSuffix("copy")
+			insertHandle := dest.Handle
+			if tc.insertHandle != nil {
+				insertHandle = tc.insertHandle(dest.Handle)
+			}
+
+			tr := testrun.New(th.Context, t, nil).Add(*origin, *dest).Hush()
+			activeHandle := origin.Handle
+			if tc.activeDest {
+				activeHandle = dest.Handle
+			}
+			_, err := tr.Run.Config.Collection.SetActive(activeHandle, false)
+			require.NoError(t, err)
+
+			require.NoError(t, tr.Exec("slq", flagArg, "--insert="+insertHandle+"."+destTbl,
+				tc.query(origin.Handle, dest.Handle)))
+
+			sink, err := th.QuerySQL(dest, nil, "select * from "+destTbl)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+
+			gotDest, err := tr.Run.Config.Collection.Get(dest.Handle)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantDest, ansiMode.IsSet(gotDest.Options), "dest has the flag")
+
+			if !tc.wantDest {
+				// The query reads the origin.
+				gotOrigin, err := tr.Run.Config.Collection.Get(origin.Handle)
+				require.NoError(t, err)
+				require.True(t, ansiMode.IsSet(gotOrigin.Options), "origin has the flag")
+			}
+		})
+	}
 }
 
 // TestCmdSLQ_Insert_MultipleSchemas is an end-to-end regression test for
@@ -1227,6 +1315,34 @@ func TestCmdSLQ_RenderSQL_CrossSource(t *testing.T) {
 		"join DB dialect should be the scratch sqlite3")
 }
 
+// TestCmdSLQ_RenderSQL_Text_dialect verifies that the text output names the SQL's
+// dialect only for a query that the join DB executes.
+func TestCmdSLQ_RenderSQL_Text_dialect(t *testing.T) {
+	th := testh.New(t)
+	sl3 := th.Source(sakila.SL3)
+	csvSrc := th.Source(sakila.CSVActor)
+
+	const label = "-- sqlite3:\n"
+	testCases := []struct {
+		query string
+		want  bool
+	}{
+		{query: "@sakila_sl3.actor | join(@sakila_csv_actor.data, .actor_id)", want: true},
+		{query: "@sakila_sl3.actor | join(.film_actor, .actor_id)"},
+		{query: "@sakila_csv_actor.data"},
+		{query: "1+2"}, // On the active source.
+	}
+	for _, tc := range testCases {
+		t.Run(tc.query, func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Add(*sl3, *csvSrc).Hush()
+			require.NoError(t, tr.Exec("slq", "--render-sql", "--monochrome", tc.query))
+			sql, labeled := strings.CutPrefix(tr.Out.String(), label)
+			require.Equal(t, tc.want, labeled, tr.Out.String())
+			require.True(t, strings.HasPrefix(sql, "SELECT "), tr.Out.String())
+		})
+	}
+}
+
 // TestCmdSLQ_RenderSQL_InvalidSLQ verifies that an unparseable SLQ
 // surfaces an error and does not print partial SQL to stdout.
 func TestCmdSLQ_RenderSQL_InvalidSLQ(t *testing.T) {
@@ -1982,6 +2098,47 @@ func TestCmdSLQ_Insert_Self(t *testing.T) {
 			sink, err := th.QuerySQL(src, nil, "select * from "+destTbl)
 			require.NoError(t, err)
 			require.Len(t, sink.Recs, 1)
+		})
+	}
+}
+
+// TestCmdSQL_NullText verifies that --format.markdown.null and
+// --format.html.null set the text printed for a NULL cell, and that the
+// default output doesn't distinguish NULL from an empty string.
+func TestCmdSQL_NullText(t *testing.T) {
+	t.Parallel()
+
+	const query = `SELECT 1 AS id, '' AS name UNION ALL SELECT 2, NULL`
+
+	testCases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"markdown_default", []string{"--markdown"}, "| 2 |  |\n"},
+		{"markdown_null", []string{"--markdown", "--format.markdown.null=(null)"}, "| 2 | (null) |\n"},
+		{"markdown_null_escaped", []string{"--markdown", "--format.markdown.null=a|b"}, "| 2 | a&vert;b |\n"},
+		{"html_default", []string{"--html"}, "      <td>2</td>\n      <td></td>\n"},
+		{"html_null", []string{"--html", "--format.html.null=<null>"}, "      <td>2</td>\n      <td>&lt;null&gt;</td>\n"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.SL3)
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			require.NoError(t, tr.Exec(append([]string{"sql"}, append(tc.args, query)...)...))
+
+			out := tr.OutString() + "\n" // OutString is trimmed.
+			require.Contains(t, out, tc.want)
+			if strings.HasPrefix(tc.name, "markdown") {
+				// The empty-string row never changes.
+				require.Contains(t, out, "| 1 |  |\n")
+			} else {
+				require.Contains(t, out, "      <td>1</td>\n      <td></td>\n")
+			}
 		})
 	}
 }

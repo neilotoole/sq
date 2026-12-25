@@ -19,7 +19,7 @@ import (
 // driveri.doOpen (duckdb.go). If this set changes after a duckdb-go
 // upgrade, update the other copies of the list to match: the doOpen comment
 // in duckdb.go, site/content/en/docs/drivers/duckdb.md, and
-// skills/sq/references/duckdb.md.
+// plugins/sq/skills/sq/references/duckdb.md.
 func TestSmokeStaticBundle(t *testing.T) {
 	db, err := sql.Open("duckdb", "")
 	require.NoError(t, err)

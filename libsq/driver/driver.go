@@ -158,15 +158,21 @@ type SQLDriver interface {
 
 	// NewBatchInsert returns a BatchInsert for inserting records
 	// into destTbl. The db arg must guarantee a single connection
-	// (i.e., it must be a sql.Conn or sql.Tx). Most implementations
-	// delegate to DefaultNewBatchInsert, which uses the standard
-	// multi-row INSERT approach. Drivers requiring custom insertion
-	// logic (e.g. ClickHouse's native Batch API) implement their own
-	// method using the lower-level NewBatchInsert constructor. The src
+	// (i.e., it must be a sql.Conn or sql.Tx). The conn arg is that
+	// connection: either db itself, or the sql.Conn that the sql.Tx was
+	// begun on. It's for a driver that needs the raw connection of its
+	// client, as DuckDB's does, because a sql.Tx doesn't expose it. Any
+	// SQL should be executed via db.
+	//
+	// Most implementations delegate to DefaultNewBatchInsert, which uses
+	// the standard multi-row INSERT approach. Drivers requiring custom
+	// insertion logic (e.g. ClickHouse's native Batch API, or DuckDB's
+	// Appender) implement their own method using the lower-level
+	// NewBatchInsert constructor. The src
 	// arg provides access to the source DSN, which some drivers need
 	// to open native connections. Batch size is computed internally
 	// by each driver.
-	NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+	NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn, db sqlz.DB,
 		src *source.Source, destTbl string, destColNames []string,
 	) (*BatchInsert, error)
 
@@ -333,6 +339,16 @@ func ExecErrClassifierFor(drvr SQLDriver) ExecErrClassifier {
 	return DefaultExecErrClassifier
 }
 
+// InsertConnPreparer is an optional interface implemented by a SQLDriver that
+// needs to configure a connection before the results of a query are inserted
+// through it.
+type InsertConnPreparer interface {
+	// PrepareInsertConn is called before the insert's transaction begins on
+	// conn, a connection to destSrc. The query, against querySrc, is still
+	// being read, and may be using the same database as destSrc.
+	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
+}
+
 // ReadOnlyConflictDetector is an optional interface implemented by
 // drivers whose location syntax can explicitly demand write access,
 // contradicting a read-only request. The canonical example is DuckDB's
@@ -359,36 +375,51 @@ type ReadOnlyConflictDetector interface {
 	DetectReadOnlyConflict(loc string) (conflict string, ok bool)
 }
 
+// ReadOnlyReopener is an optional interface implemented by a driver whose
+// databases can hold the data ingested from a document source. After the
+// ingest, [Grips.OpenIngest] can then close the database and reopen it with
+// ModeReadOnlyExplicit, so that a query of the document source can't change
+// the ingested data. If the driver doesn't implement ReadOnlyReopener, the
+// database stays open for writing.
+type ReadOnlyReopener interface {
+	// CanReopenReadOnly returns true if the database at loc can be closed
+	// and then opened with ModeReadOnlyExplicit, with its data intact. It
+	// returns false for an in-memory database, whose data is discarded when
+	// it's closed, for a location that demands write access, and for an
+	// invalid location. Implementations must not perform I/O: this is a pure
+	// inspection of the location string.
+	CanReopenReadOnly(loc string) bool
+}
+
 // Metadata holds driver metadata.
 //
 // TODO: Can driver.Metadata and dialect.Dialect be merged?
 type Metadata struct {
-	// Type is the driver type, e.g. "mysql" or "csv", etc.
+	// Type identifies the driver, for example "mysql" or "csv".
 	Type drivertype.Type `json:"type" yaml:"type"`
 
-	// Description is typically the long name of the driver, e.g.
-	// "MySQL" or "Microsoft Excel XLSX".
+	// Description gives the display name, such as "MySQL" or "Microsoft Excel XLSX".
 	Description string `json:"description" yaml:"description"`
 
-	// Doc is optional documentation, typically a URL.
+	// Doc points to driver documentation, usually a URL.
 	Doc string `json:"doc,omitempty" yaml:"doc,omitempty"`
 
-	// UserDefined is true if this driver is the product of a
-	// user driver definition, and false if built-in.
+	// UserDefined indicates whether a user supplied the driver definition.
 	UserDefined bool `json:"user_defined" yaml:"user_defined"`
 
-	// IsSQL is true if this driver is a SQL driver.
+	// IsSQL indicates whether the driver connects directly to a SQL database.
 	IsSQL bool `json:"is_sql" yaml:"is_sql"`
 
-	// Monotable is true if this is a non-SQL document type that
-	// effectively has a single table, such as CSV.
+	// Monotable indicates whether a document is treated as a single table, as with CSV.
 	Monotable bool `json:"monotable" yaml:"monotable"`
 
-	// IsEmbeddedSQL is true if this is an embedded (in-process, no separate
-	// server or network endpoint) SQL driver, such as SQLite or DuckDB. It is
-	// false for external SQL engines that connect over the network, including
+	// IsEmbeddedSQL identifies in-process SQL engines such as SQLite and DuckDB.
+	//
+	// It is false for external SQL engines that connect over the network, including
 	// rqlite (which is SQLite-backed but reached over HTTP), and for all non-SQL
-	// drivers. An embedded SQL driver is exactly an [IsSQL] driver with no
+	// drivers.
+	//
+	// An embedded SQL driver is exactly an [IsSQL] driver with no
 	// network endpoint.
 	IsEmbeddedSQL bool `json:"is_embedded_sql" yaml:"is_embedded_sql"`
 
@@ -400,8 +431,8 @@ type Metadata struct {
 	// isn't shown in "sq driver ls" output.
 	ReadOnly bool `json:"-" yaml:"-"`
 
-	// DefaultPort is the default port that a driver connects on. A
-	// value <= 0 indicates not applicable.
+	// DefaultPort is the network port used when none is specified.
+	// Zero or a negative value means the driver has no default port.
 	DefaultPort int `json:"default_port" yaml:"default_port"`
 }
 
