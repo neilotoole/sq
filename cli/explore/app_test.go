@@ -26,7 +26,13 @@ func newTestModel(t *testing.T) *Model {
 	m, err := NewModel(Config{FocusedSrc: srcs[0], Active: srcs[0], Sources: srcs})
 	require.NoError(t, err)
 	m.sendFn = func(msg tea.Msg) { m.Update(msg) }
+	resize(m, 80, 24)
 	return m
+}
+
+func resize(m *Model, width, height int) tea.Cmd {
+	_, cmd := m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	return cmd
 }
 
 func press(m *Model, keys ...string) tea.Cmd {
@@ -110,8 +116,18 @@ func TestModel_LaunchOnTable(t *testing.T) {
 	m, err := NewModel(Config{FocusedSrc: srcs[0], Sources: srcs, FocusedTable: "film"})
 	require.NoError(t, err)
 	m.fetcher = &fakeFetcher{tableNames: map[string][]string{"@x": {"actor", "film"}}}
+	require.Nil(t, m.Init())
+	require.Empty(t, m.content(), "wait for the initial window size")
+	require.Nil(t, resize(m, 59, 24), "wait to load the source until the browser fits")
+	require.Contains(t, m.content(), "Terminal too small")
+	require.Contains(t, m.content(), "59 × 24")
+	require.Contains(t, m.content(), "60 × 12")
+	require.Contains(t, m.content(), "Resize to continue")
+	require.Contains(t, m.content(), "q quit")
+	require.Nil(t, resize(m, 80, 11))
+	require.Contains(t, m.content(), "80 × 11")
 	var load tea.Cmd
-	for _, cmd := range m.Init()().(tea.BatchMsg) {
+	for _, cmd := range resize(m, 60, 12)().(tea.BatchMsg) {
 		if _, next := m.Update(cmd()); next != nil {
 			load = next
 		}
@@ -128,6 +144,43 @@ func TestModel_LaunchOnTable(t *testing.T) {
 	require.Equal(t, "@x.film", m.finalHandle)
 }
 
+func TestModel_ResizeFilterAndHelp(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"actor", "film"}})
+	press(m, "enter", "/", "f")
+	require.Equal(t, "@test.film", m.currentAddress())
+	resize(m, 59, 12)
+	press(m, "esc", "g", "R", "enter", "?")
+	require.NotContains(t, m.content(), "film")
+	resize(m, 60, 12)
+	require.Contains(t, m.content(), "▸ film")
+	require.Contains(t, m.content(), "/f▏")
+
+	press(m, "enter", "?")
+	require.Contains(t, m.content(), "KEYS")
+	resize(m, 60, 11)
+	require.Contains(t, m.content(), "Terminal too small")
+	press(m, "?")
+	resize(m, 80, 24)
+	require.Contains(t, m.content(), "KEYS")
+}
+
+func TestModel_ResizeQuit(t *testing.T) {
+	for _, key := range []string{"q", "ctrl+c"} {
+		m := widePreview(t)
+		press(m, "/", "t")
+		resize(m, 1, 1)
+		cmd := press(m, key)
+		require.NotNil(t, cmd)
+		require.IsType(t, tea.QuitMsg{}, cmd())
+		if key == "q" {
+			require.Equal(t, "@test.film", m.finalHandle)
+		} else {
+			require.Empty(t, m.finalHandle)
+		}
+	}
+}
+
 func TestModel_InspectorFollowsCursor(t *testing.T) {
 	m := newTestModel(t)
 	m.fetcher = &fakeFetcher{}
@@ -141,7 +194,7 @@ func TestModel_InspectorFollowsCursor(t *testing.T) {
 	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: "actor", meta: &metadata.Table{
 		Name: "actor", Columns: []*metadata.Column{{Name: "actor_id", PrimaryKey: true, BaseType: "int"}},
 	}})
-	require.Equal(t, "film", m.schema.selectedTableName(), "expansion above cursor preserves selection")
+	require.Equal(t, "film", m.schema.selectedTable().tableName, "expansion above cursor preserves selection")
 	require.NotContains(t, m.content(), "actor_id")
 	press(m, "g")
 	require.Contains(t, m.content(), "actor_id")
@@ -312,23 +365,32 @@ func TestModel_Copy(t *testing.T) {
 	require.NotContains(t, m.content(), "no clipboard")
 }
 
-func TestModel_BetaFooter(t *testing.T) {
+func TestModel_FooterNotices(t *testing.T) {
 	m := newTestModel(t)
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"actor"}})
-	for _, keys := range [][]string{nil, {"enter"}, {"/", "a"}} {
-		press(m, keys...)
+	checkFooter := func(notice string) {
+		t.Helper()
 		lines := strings.Split(m.content(), "\n")
-		require.Contains(t, lines[22], "EARLY BETA")
-		require.Equal(t, 78, ansi.StringWidth(lines[22]))
+		require.Equal(t, notice, lines[22])
 		require.NotContains(t, lines[23], "…")
 	}
-	require.Contains(t, m.content(), "/a▏")
+	checkFooter("")
+	press(m, "enter")
+	checkFooter("")
+	press(m, "/", "a")
+	checkFooter(" /a▏")
 	require.Contains(t, m.content(), "enter apply")
 	press(m, "esc")
 	m.notice = strings.Repeat("x", 75)
-	require.Contains(t, m.content(), m.notice)
-	require.NotContains(t, m.content(), "EARLY BETA")
+	checkFooter(" " + m.notice)
+}
+
+func TestModel_HelpFooter(t *testing.T) {
+	for _, m := range []*Model{newTestModel(t), widePreview(t)} {
+		press(m, "?")
+		lines := strings.Split(m.content(), "\n")
+		require.Equal(t, " ? back", lines[len(lines)-1])
+	}
 }
 
 func TestModel_Layout(t *testing.T) {

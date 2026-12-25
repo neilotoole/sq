@@ -15,6 +15,8 @@ import (
 	v0_54_0 "github.com/neilotoole/sq/cli/config/yamlstore/upgrades/v0.54.0" //nolint:revive
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
@@ -275,7 +277,10 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 		scratchSrcFunc = sqlite3.NewScratchSource
 	} else {
 		scratchSrcFunc = func(_ context.Context, _ string) (src *source.Source, clnup func() error, err error) {
-			return scratchSrc, nil, nil
+			// Grips opens a scratch source directly, so merge the base config
+			// options here. This is a clone, so Grips can't change the user's
+			// source.
+			return driver.SourceWithBaseOptions(scratchSrc, ru.Config.Options), nil, nil
 		}
 	}
 
@@ -322,6 +327,10 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	// files (such as a sqlite db file).
 	ru.Cleanup.AddE(ru.Files.Close)
 
+	if ru.UpdateChecker == nil {
+		ru.UpdateChecker = &updatecheck.Checker{CacheDir: ru.Files.CacheDir()}
+	}
+
 	ru.DriverRegistry = driver.NewRegistry(log)
 	dr := ru.DriverRegistry
 
@@ -339,6 +348,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log})
 	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log})
 	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
+	dr.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: log})
 	csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.CSV, csvp)
 	dr.AddProvider(drivertype.TSV, csvp)

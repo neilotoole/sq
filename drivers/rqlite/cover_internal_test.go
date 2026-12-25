@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -564,16 +565,40 @@ func TestStripURLError(t *testing.T) {
 
 	plain := errors.New("boom")
 	require.Equal(t, plain, stripURLError(plain))
+
+	// The cause of a parse error can quote part of the password.
+	_, err := url.Parse("http://alice:s3cret:12/x@host") //nolint:staticcheck // Invalid on purpose.
+	require.ErrorContains(t, err, "s3cret")
+	require.EqualError(t, stripURLError(err), `invalid port "xxxxx" after host`)
+
+	// The cause of a request error is kept as is, quotes included, because
+	// callers check its type.
+	cause := errors.New(`unknown authority "x"`)
+	require.Equal(t, cause, stripURLError(&url.Error{Op: "Get", URL: "https://host", Err: cause}))
 }
 
-// TestInsecureConnector_ConnectRedactsCreds verifies the insecure path's
+// TestPing_RewrittenURLErrorOmitsPassword verifies that pinging a source
+// doesn't show its password if its location is a valid rqlite:// URL, but not
+// a valid URL once its scheme is changed to http. net/url allows more than one
+// colon in the host only for some schemes.
+func TestPing_RewrittenURLErrorOmitsPassword(t *testing.T) {
+	d := &driveri{log: lgt.New(t)}
+	for _, loc := range []string{
+		"rqlite://alice:s3cret:12/x@127.0.0.1:1",
+		"rqlite://alice:s3cret:4001",
+	} {
+		src := &source.Source{Handle: "@rq", Type: drivertype.Rqlite, Location: loc}
+		err := d.Ping(context.Background(), src, driver.ModeReadWrite)
+		require.ErrorContains(t, err, "invalid port")
+		require.NotContains(t, err.Error(), "s3cret")
+	}
+}
+
+// TestConnector_ConnectRedactsCreds verifies that the
 // connect error does not echo the DSN password when the underlying URL
 // fails to parse (the parse fails before any network round-trip).
-func TestInsecureConnector_ConnectRedactsCreds(t *testing.T) {
-	c := &insecureConnector{
-		dsn:    "http://user:s3cret@\x7fbad-host:4001",
-		client: newInsecureHTTPClient(time.Second),
-	}
+func TestConnector_ConnectRedactsCreds(t *testing.T) {
+	c := newTestConnector("http://user:s3cret@\x7fbad-host:4001", newTransport(false))
 	_, err := c.Connect(context.Background())
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "s3cret")

@@ -53,6 +53,9 @@ for `sq add`.
 - Bind placeholders render as `:1`, `:2`, and so on.
 - Empty strings are treated as `NULL` in Oracle.
 - Booleans are stored as `NUMBER(1,0)`.
+- `DATE` and `TIMESTAMP` have no time zone, and are read as UTC with the clock time unchanged. If
+  the values are in another zone, add `?SERVER%20LOCATION=America/New_York` (an IANA name, not an
+  offset) to the location. It affects reads only.
 - `sq tbl` column-kind alteration is not implemented for Oracle yet.
 - Synonyms are not implemented yet.
 

@@ -534,7 +534,7 @@ func TestDriver_NewBatchInsert(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, conn.Close()) }()
 
-	bi, err := drvr.NewBatchInsert(ctx, "insert", conn, src, tblName, []string{"name", "val"})
+	bi, err := drvr.NewBatchInsert(ctx, "insert", conn, conn, src, tblName, []string{"name", "val"})
 	require.NoError(t, err)
 	require.NotNil(t, bi)
 

@@ -178,7 +178,6 @@ func (h history) versions() []string {
 func (h history) verify() error {
 	published := make(map[string]record)
 	reserved := make(map[string]string)
-	var baseline string
 	for _, v := range h.versions() {
 		t := h[v]
 		for key, prev := range published {
@@ -189,11 +188,7 @@ func (h history) verify() error {
 		if first, exists := reserved[t.revision]; exists && first != t.inventory.Revisions[t.revision].Introduced {
 			return errz.Errorf("%s reassigns %s from %s", v, t.revision, first)
 		}
-		if baseline != "" && semver.MajorMinor(v) == semver.MajorMinor(baseline) && t.revision != h[baseline].revision {
-			return errz.Errorf("patch %s must reuse %s", v, h[baseline].revision)
-		}
 		if t.published {
-			baseline = v
 			published[t.revision] = t.inventory.Revisions[t.revision]
 		}
 		reserved[t.revision] = t.inventory.Revisions[t.revision].Introduced

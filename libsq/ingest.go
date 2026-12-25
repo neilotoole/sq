@@ -2,6 +2,7 @@ package libsq
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -54,7 +55,7 @@ type ingestState struct {
 // prepareIngest runs in the writer goroutine, in record order. It holds
 // back the current record while the old batch finishes, so even a buffered
 // record channel can't put rows on the wrong side of an ALTER.
-func (w *DBWriter) prepareIngest(ctx context.Context, db sqlz.DB, rec record.Record) error {
+func (w *DBWriter) prepareIngest(ctx context.Context, conn *sql.Conn, db sqlz.DB, rec record.Record) error {
 	s := w.ingest
 	s.row++
 	if len(rec) != len(s.names) {
@@ -99,7 +100,7 @@ func (w *DBWriter) prepareIngest(ctx context.Context, db sqlz.DB, rec record.Rec
 		return err
 	}
 
-	bi, err := drvr.NewBatchInsert(ctx, w.msg, db, w.destGrip.Source(), w.destTbl, s.names)
+	bi, err := drvr.NewBatchInsert(ctx, w.msg, conn, db, w.destGrip.Source(), w.destTbl, s.names)
 	if err != nil {
 		return err
 	}

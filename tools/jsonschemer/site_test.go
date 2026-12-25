@@ -101,13 +101,18 @@ func TestSiteBuild(t *testing.T) {
 		return string(data)
 	}
 	write("_headers", "/*\n  Access-Control-Allow-Origin: *\n")
-	write("_redirects", "/version /version.json 200!\n")
+	root, err := findRoot()
+	require.NoError(t, err)
+	static, err := os.ReadFile(filepath.Join(root, "site", "static", "_redirects"))
+	require.NoError(t, err)
+	write("_redirects", string(static))
 	write("index.html", `<a href="https://sq.io/jsonschema/latest/missing.schema.json">missing</a>`)
 	require.ErrorContains(t, p.build(dir), "broken schema link")
 	write("index.html", `<a href="/jsonschema/latest/error.schema.json">error</a>`)
 	require.NoError(t, p.build(dir))
 	redirects, headers := read("_redirects"), read("_headers")
 	require.Contains(t, redirects, "/version /version.json 200!")
+	require.Contains(t, redirects, "\n/jsonschema/ /docs/jsonschema/ 302\n")
 	require.Contains(t, redirects, "/jsonschema/latest/*  /jsonschema/rev2/:splat  200")
 	require.Contains(t, headers, "/jsonschema/v0.57.0/error.schema.json\n  Content-Type: application/schema+json")
 	require.Contains(t, headers, "/jsonschema/latest/cmd/*")
@@ -199,6 +204,52 @@ func TestSiteRetryCanceled(t *testing.T) {
 	})
 }
 
+func TestSiteRootRedirect(t *testing.T) {
+	const policy = "public, max-age=0, must-revalidate"
+	for _, tc := range []struct {
+		name     string
+		status   int
+		location string
+		cache    string
+		wantErr  string
+	}{
+		{"relative", 302, "/docs/jsonschema/", policy, ""},
+		{"absolute", 302, "https://example.org/docs/jsonschema/", policy, ""},
+		{"permanent", 301, "/docs/jsonschema/", policy, "expected 302"},
+		{"missing location", 302, "", policy, "expected 302"},
+		{"wrong path", 302, "/docs/", policy, "expected 302"},
+		{"wrong origin", 302, "https://other.example.org/docs/jsonschema/", policy, "expected 302"},
+		{"no redirect", 200, "/docs/jsonschema/", policy, "expected 302"},
+		{"missing cache policy", 302, "/docs/jsonschema/", "", "Cache-Control"},
+		{"long cache lifetime", 302, "/docs/jsonschema/", "public, max-age=31536000", "Cache-Control"},
+		{"missing revalidation", 302, "/docs/jsonschema/", "public, max-age=0", "missing revalidation policy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			site := newSiteReader("https://example.org", io.Discard)
+			site.client.Transport = siteTransport(func(req *http.Request) (*http.Response, error) {
+				require.Equal(t, publicSchema, req.URL.Path)
+				w := httptest.NewRecorder()
+				if tc.location != "" {
+					w.Header().Set("Location", tc.location)
+				}
+				if tc.cache != "" {
+					w.Header().Set("Cache-Control", tc.cache)
+				}
+				w.WriteHeader(tc.status)
+				resp := w.Result()
+				resp.Request = req // Resolve relative Location headers as the HTTP transport does.
+				return resp, nil
+			})
+			_, err := site.getPath(t.Context(), publicSchema, false)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestSiteResponses(t *testing.T) {
 	h := siteHistory(t)
 	p, err := h.publishedSite(h["v0.58.1"].inventory, "")
@@ -206,12 +257,23 @@ func TestSiteResponses(t *testing.T) {
 	require.NoError(t, p.withDevelopment(h["v0.58.0"].files))
 	files, err := p.resources()
 	require.NoError(t, err)
-	for _, fault := range []string{"", "redirect", "stale", "wrong type", "cache", "missing", "cors", "drift"} {
+	for _, fault := range []string{
+		"", "redirect", "stale", "wrong type", "cache", "missing", "cors", "drift",
+		"missing /jsonschema", "missing /jsonschema/",
+	} {
 		t.Run(fault, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+				if r.URL.Path == "/jsonschema" || r.URL.Path == "/jsonschema/" {
+					if fault == "missing "+r.URL.Path {
+						http.NotFound(w, r)
+					} else {
+						http.Redirect(w, r, "/docs/jsonschema/", http.StatusFound)
+					}
+					return
+				}
 				name := strings.TrimPrefix(r.URL.Path, publicSchema)
 				w.Header().Set("Access-Control-Allow-Origin", "*")
-				w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
 				if strings.HasSuffix(name, ".schema.json") {
 					w.Header().Set("Content-Type", "application/schema+json")
@@ -251,6 +313,12 @@ func TestSiteResponses(t *testing.T) {
 				older, planErr := history{first: h[first]}.publishedSite(h[first].inventory, first)
 				require.NoError(t, planErr)
 				require.ErrorContains(t, older.preserve(t.Context(), site), "drop or change")
+			case "missing /jsonschema", "missing /jsonschema/":
+				require.ErrorContains(t, verifyErr, strings.TrimPrefix(fault, "missing ")+": expected 302")
+				require.NoError(t, p.verify(t.Context(), site, true))
+			case "redirect":
+				require.ErrorContains(t, verifyErr, "latest/error.schema.json: 302")
+				require.ErrorContains(t, p.verify(t.Context(), site, true), "latest/error.schema.json: 302")
 			case "drift":
 				require.NoError(t, verifyErr)
 				require.Contains(t, log.String(), "differ from master")

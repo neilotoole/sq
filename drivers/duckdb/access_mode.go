@@ -86,6 +86,23 @@ func (d *driveri) DetectReadOnlyConflict(loc string) (conflict string, ok bool) 
 	return accessModeKey + "=" + mode, true
 }
 
+// Compile-time check: driveri implements driver.ReadOnlyReopener.
+var _ driver.ReadOnlyReopener = (*driveri)(nil)
+
+// CanReopenReadOnly implements driver.ReadOnlyReopener. It returns false for
+// an in-memory database, and for a location that sets access_mode=READ_WRITE.
+func (d *driveri) CanReopenReadOnly(loc string) bool {
+	if filePathFromLocation(loc) == "" {
+		return false
+	}
+	_, query, _ := strings.Cut(loc, "?")
+	if _, err := url.ParseQuery(query); err != nil {
+		return false
+	}
+	_, conflict := d.DetectReadOnlyConflict(loc)
+	return !conflict
+}
+
 // ExplicitAccessMode returns the access_mode value the user set in loc's
 // query string, if any. Used by DetectReadOnlyConflict to detect
 // --readonly vs URL conflicts. Value is returned as-is (no case
