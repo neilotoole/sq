@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev3/cmd/inspect/inspect--overview.schema.json",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/inspect/inspect--overview.schema.json",
   "title": "sq inspect @src --overview --json",
   "description": "Source metadata without the table listing, table count or view count.",
   "examples": [

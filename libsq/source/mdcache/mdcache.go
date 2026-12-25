@@ -204,7 +204,7 @@ func (c *Cache) fetchTableNames(ctx context.Context, handle string) ([]string, e
 	// A not-found error isn't reported as an empty list: the source exists, so
 	// the error is for the catalog query, and an empty list would present every
 	// table as absent.
-	tbls, err := drvr.ListTableNames(ctx, db, "", true, true)
+	tbls, err := drvr.ListTableNames(ctx, db, src.Schema, true, true)
 	if err != nil {
 		return nil, err
 	}

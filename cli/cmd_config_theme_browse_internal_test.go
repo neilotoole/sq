@@ -519,8 +519,8 @@ func TestCreateOwnTheme(t *testing.T) {
 	require.Equal(t, filepath.Join(dir, "personal.yml"), path)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	const modeline = "# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json\n"
-	require.Equal(t, modeline+example, string(data))
+	const directive = "# $schema: https://sq.io/jsonschema/latest/theme.schema.json\n"
+	require.Equal(t, directive+example, string(data))
 
 	// The theme it writes loads, extending the theme in use.
 	th, err := theme.NewLoader(dir).Load("personal")
@@ -581,7 +581,7 @@ func TestOwnThemeBase(t *testing.T) {
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
 		first, _, _ := strings.Cut(string(data), "\n")
-		require.Equal(t, "# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json", first)
+		require.Equal(t, "# $schema: https://sq.io/jsonschema/latest/theme.schema.json", first)
 		th, err := theme.NewLoader(dir).Load("personal")
 		require.NoError(t, err, tc.inUse)
 		require.Equal(t, tc.wantCover, th.Coverage(), tc.inUse)

@@ -23,12 +23,13 @@ cname() {
     clickhouse) echo sakiladb-ch ;;
     oracle) echo sakiladb-or ;;
     rqlite) echo sakiladb-rq ;;
+    cassandra) echo sakiladb-cass ;;
   esac
 }
 
 engines=("$@")
 if [ ${#engines[@]} -eq 0 ]; then
-  engines=(postgres mysql mariadb sqlserver clickhouse oracle rqlite)
+  engines=(postgres mysql mariadb sqlserver clickhouse oracle rqlite cassandra)
 fi
 
 for engine in "${engines[@]}"; do

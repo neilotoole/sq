@@ -162,6 +162,7 @@ Use the same `sq` commands to inspect and query a database table, an Excel works
       <a href="https://sq.io/docs/drivers/oracle">Oracle</a>,
       <a href="https://sq.io/docs/drivers/clickhouse">ClickHouse</a>,
       <a href="https://sq.io/docs/drivers/databricks">Databricks</a>,
+      <a href="https://sq.io/docs/drivers/cassandra">Cassandra</a>,
       <a href="https://sq.io/docs/drivers/rqlite">rqlite</a>
     </td>
   </tr>

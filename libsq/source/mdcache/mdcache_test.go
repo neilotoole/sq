@@ -201,6 +201,23 @@ func TestCache_TableNames(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestCache_TableNames_SchemaOverride(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source("@miscdb_duck")
+	foo, bar := src.Clone(), src.Clone()
+	foo.Handle, foo.Schema = "@foo", "foo"
+	bar.Handle, bar.Schema = "@bar", "BAR"
+	th.Add(foo)
+	th.Add(bar)
+	c := mdcache.New(th.Log(), th.NewCollection(foo.Handle, bar.Handle), th.Grips())
+	t.Cleanup(func() { require.NoError(t, c.Close()) })
+
+	left, right, err := c.TableNamesPair(th.Context, foo, bar)
+	require.NoError(t, err)
+	require.Equal(t, []string{"t1"}, left)
+	require.Equal(t, []string{"t2"}, right)
+}
+
 func TestCache_DBProperties(t *testing.T) {
 	c, src := newCacheWithSL3(t)
 	ctx := context.Background()

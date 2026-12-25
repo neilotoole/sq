@@ -678,6 +678,13 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 
 // ListTableNames implements driver.SQLDriver.
 func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, tables, views bool) ([]string, error) {
+	if schma != "" && (tables || views) {
+		var err error
+		schma, err = d.lookupSchema(ctx, db, schma)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return listTableNames(ctx, db, schma, tables, views)
 }
 
@@ -841,7 +848,7 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 		return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, notFound)
 	}
 
-	schemaName, err := g.lookupSchema(ctx)
+	schemaName, err := g.drvr.lookupSchema(ctx, g.db, g.src.Schema)
 	if err != nil {
 		return nil, err
 	}
@@ -853,18 +860,16 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
 }
 
-// lookupSchema returns the schema that TableMetadata searches: the source's
-// schema override, as a query against the source applies it, or else the
-// current schema. A catalog override doesn't change it: TableMetadata has
-// already checked that the override names the source's database.
-func (g *grip) lookupSchema(ctx context.Context) (string, error) {
-	if g.src.Schema == "" {
-		return g.drvr.CurrentSchema(ctx, g.db)
+// lookupSchema resolves a schema override for both table listings and
+// individual table lookups in the source's database.
+func (d *driveri) lookupSchema(ctx context.Context, db sqlz.DB, override string) (string, error) {
+	if override == "" {
+		return d.CurrentSchema(ctx, db)
 	}
 
 	// The metadata queries match the schema name exactly, but DuckDB ignores
 	// case in an identifier, so find the name as the catalog spells it.
-	rows, err := g.db.QueryContext(ctx,
+	rows, err := db.QueryContext(ctx,
 		`SELECT schema_name FROM duckdb_schemas() WHERE database_name = current_database()`)
 	if err != nil {
 		return "", errw(err)
@@ -877,10 +882,10 @@ func (g *grip) lookupSchema(ctx context.Context) (string, error) {
 		if err = rows.Scan(&name); err != nil {
 			return "", errw(err)
 		}
-		if name == g.src.Schema {
+		if name == override {
 			return name, nil
 		}
-		if match == "" && identEqualFold(name, g.src.Schema) {
+		if match == "" && identEqualFold(name, override) {
 			match = name
 		}
 	}
@@ -890,7 +895,7 @@ func (g *grip) lookupSchema(ctx context.Context) (string, error) {
 	if match == "" {
 		// No such schema: the lookup doesn't find the table, and neither
 		// does a query.
-		return g.src.Schema, nil
+		return override, nil
 	}
 	return match, nil
 }

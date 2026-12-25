@@ -440,6 +440,9 @@ func verifySourceCatalogSchema(ctx context.Context, ru *run.Run, src *source.Sou
 		return err
 	}
 
+	// Likewise for the base config options, which Grips.Open merges.
+	openSrc = driver.SourceWithBaseOptions(openSrc, ru.Config.Options)
+
 	grip, err := d.Open(ctx, openSrc, mode)
 	if err != nil {
 		return err
