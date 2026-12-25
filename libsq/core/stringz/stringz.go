@@ -356,8 +356,7 @@ func TrimLen(s string, maxLen int) string {
 // Ellipsify shortens s to a length of maxLen by cutting the middle and
 // inserting an ellipsis rune "…".This is the actual ellipsis rune, not
 // three periods. For very short strings, the ellipsis may be elided.
-//
-// Be warned, Ellipsify may not be unicode-safe. Use at your own risk.
+// Length is counted in runes, so a multibyte rune is never split.
 //
 // See also: EllipsifyASCII.
 func Ellipsify(s string, width int) string {
@@ -365,14 +364,15 @@ func Ellipsify(s string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	length := len(s)
+	runes := []rune(s)
+	length := len(runes)
 
 	if length <= width {
 		return s
 	}
 
 	trimLen := ((width + 1) / 2) - 1
-	return s[:trimLen+1-(width%2)] + e + s[len(s)-trimLen:]
+	return string(runes[:trimLen+1-(width%2)]) + e + string(runes[length-trimLen:])
 }
 
 // EllipsifyASCII returns s but with a maximum length of maxLen,
