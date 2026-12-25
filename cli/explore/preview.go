@@ -44,11 +44,16 @@ type previewBuffer struct {
 	waiting                      bool
 }
 
+// At the cap the writer can't send more rows, even while it shuts down.
+func (p *previewBuffer) loading(limit int) bool {
+	return p.err == nil && !p.done && len(p.rows) < limit
+}
+
 func (p *previewBuffer) appendRows(pr *output.Printing, batch previewRowsAppendedMsg, limit int) {
 	start := len(p.rows)
 	p.rows = append(p.rows, batch.rows...)
 	p.done = batch.done
-	if p.done || len(p.rows) >= limit {
+	if !p.loading(limit) {
 		p.waiting = false
 	}
 	if p.done && len(p.rows) == 0 && p.mode == previewCopy {
@@ -134,13 +139,9 @@ func (m *Model) pressPreview(msg tea.KeyPressMsg) {
 }
 
 // Column copies and sorted row indices need the whole preview.
-// At the cap the writer can't send any more rows, even while it shuts down.
 func (m *Model) previewReady() bool {
-	if m.preview.done || len(m.preview.rows) >= m.cfg.PreviewRows {
-		return true
-	}
-	m.preview.waiting = true
-	return false
+	m.preview.waiting = m.preview.loading(m.cfg.PreviewRows)
+	return !m.preview.waiting
 }
 
 func moveRow(msg tea.KeyPressMsg, k keyMap, row, page, last int) int {

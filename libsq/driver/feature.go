@@ -50,6 +50,9 @@ type FeatureUnavailableError struct {
 	MaxDBSemver string
 	// Extension names the extension or plugin for ReasonMissingExtension.
 	Extension string
+	// Option is the key of the sq option that disables the feature, for
+	// ReasonDisabled. It's empty if the server's configuration disables it.
+	Option string
 }
 
 // Unwrap returns the underlying error, if any.
@@ -115,6 +118,9 @@ func (e *FeatureUnavailableError) description() string {
 			return subject + ": extension " + e.Extension + " is unavailable on " + server
 		}
 	case ReasonDisabled:
+		if e.Option != "" {
+			return subject + ": disabled by option " + e.Option
+		}
 		return subject + ": disabled on " + server
 	case ReasonEdition:
 		return subject + ": unavailable in this edition of " + server

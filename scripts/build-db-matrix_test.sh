@@ -18,6 +18,7 @@ echo "$out" | jq -e '.[0].tag == "12"' >/dev/null
 echo "$out" | jq -e '.[0].port == 5432' >/dev/null
 echo "$out" | jq -e '.[0].container_port == 5432' >/dev/null
 echo "$out" | jq -e '.[0].env == "SQ_TEST_SRC__SAKILA_PG"' >/dev/null
+echo "$out" | jq -e '.[0].container_env == {}' >/dev/null
 
 # the image ref defaults to GHCR and is stamped once here for downstream reuse
 echo "$out" | jq -e '.[0].image == "ghcr.io/sakiladb/postgres:12"' >/dev/null
@@ -36,6 +37,11 @@ echo "$out" | jq -e '[.[].tag] == ["12","10"]' >/dev/null
 echo "$out" | jq -e 'all(.port == 3307 and .container_port == 3306)' >/dev/null
 echo "$out" | jq -e 'all(.env == "SQ_TEST_SRC__SAKILA_MARIA")' >/dev/null
 echo "$out" | jq -e '.[0].image == "ghcr.io/sakiladb/mariadb:12"' >/dev/null
+
+# cassandra's container starts with materialized views enabled, or the test of
+# them would skip itself
+out=$(build '{"cassandra":["bookends"]}')
+echo "$out" | jq -e 'all(.container_env.JVM_EXTRA_OPTS | contains("materialized_views_enabled=true"))' >/dev/null
 
 # explicit tags pass through in the order given
 out=$(build '{"mysql":["8","9"]}')

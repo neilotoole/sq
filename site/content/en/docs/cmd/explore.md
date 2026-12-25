@@ -22,6 +22,11 @@ flags and behavior may change between releases.
 Move the cursor to see details on the right. The `*` marks the active source. Browsing leaves that
 setting unchanged.
 
+The browser needs at least **60 columns and 12 rows**. We recommend 80 columns or more so you
+can see more of each row. If the terminal gets too small, resize it to resume browsing with
+your selection, filters and row preview intact. You can still press `q` to quit or `ctrl+c`
+to cancel.
+
 ```shell
 # Start on the active source
 $ sq explore
@@ -37,11 +42,61 @@ For a table in the active source, you can leave off the handle, as in `.actor`. 
 spaces or dots, quote the table name and pass the whole address as one shell argument, as in `sq
 explore '@sales."order details"'`.
 
+## Browse table groups
+
+When 10 or more tables or views share a prefix followed by a number or date, `sq explore`
+groups them in the table list. The prefix must contain at least one letter and end in `_` or
+`-`. For example, `inventory_00000` through `inventory_02399` appear as `inventory_* (2,400)`.
+Monthly tables such as `events_2025_1` and `events_2025_12` can share a group, as can daily
+tables such as `sales_20250101`. Names such as `2025_01` stay separate.
+
+Select a group to see its size and the first and last names. Press `enter` or `space` to
+expand or collapse it. From any member in the list, press `esc` to collapse the group and
+return to its heading. Select a table to preview rows, copy its address or return it with `-q`.
+Quitting on a group heading prints no address. If the selected group disappears when you
+refresh with `R`, use `↑` or `↓` to select a table. Until then, quitting prints no address.
+
+Press `/` to search individual tables, including those in collapsed groups. Matches appear
+in the original order from the source. Press `esc` to clear the filter and show the selected
+table in its group. You can also go straight to a table with `sq explore @demo.inventory_02385`,
+which opens its group automatically.
+
 ## Browse a table
 
 With `actor` selected, the right pane shows its columns, indexes and foreign keys. Press
 `enter` to expand the table, move down to `columns` and press `enter` again. Move to a column
 to see its type, default value and other details.
+
+If the database reports no type for a column, the list shows the kind `sq` inferred, such as
+`int (inferred)`, when available. Select a view to see its SQL definition below the columns
+if the database provides it. Press `→` to focus the details pane and scroll with `↑` and `↓`.
+
+If a request takes more than two seconds, a spinner above the keys shows what's loading and
+how long you've been waiting. You can keep browsing while metadata loads. Press `esc` to leave
+a row preview and cancel its query, or `ctrl+c` to quit without printing a selection.
+
+Use [`progress.delay`](/docs/config/#progressdelay) to change the delay or `--no-progress` to
+hide the spinner.
+
+## Follow foreign keys
+
+Press `f` to open the selected table's foreign keys. If the selected column references
+another table, the cursor starts on that key. If the table filter hides the key, press
+`esc` to clear the filter and try `f` again.
+
+Move with `↑` and `↓` to see which columns each key connects. An outgoing key (`↗`)
+points to a table this one references. An incoming key (`↙`) leads to a table that
+references this one.
+
+Press `enter` to jump to the related column. For a composite key or when the driver doesn't
+identify a single column, the browser selects the table. You can follow keys within the
+current schema, including links to tables in collapsed groups.
+
+For example, open `sq explore @sakila.address`, press `f`, select `↗ city` and press `enter`
+to visit `city.city_id`. From there, press `f` and follow `↗ country`. Press `b` once to
+return to the key on `city` and again to return to the key on `address`. Each jump saves
+your selection, filter, expanded groups and scroll position. Changing sources or reloading
+metadata with `R` clears this history.
 
 ## Preview rows
 
@@ -106,7 +161,8 @@ To copy the table address, press `y`.
 
 ## Keys
 
-The bottom line shows the keys for the current selection. Press `?` for help.
+The bottom line shows the keys for the current selection. Press `?` for help. At the source
+list, press `esc` with no filter to quit without selecting.
 
 | Key                             | Action                                                                |
 | ------------------------------- | --------------------------------------------------------------------- |
@@ -115,8 +171,11 @@ The bottom line shows the keys for the current selection. Press `?` for help.
 | `→` / `←` or `l` / `h`          | Move between sources, tables and details, or pan across wide output   |
 | `tab` / `shift+tab`             | Cycle forward or backward                                             |
 | `enter` or `space`              | Open a source or expand or collapse a table or group                  |
+| `f`                             | Show the selected table's foreign keys                                |
+| `enter` on a foreign key        | Follow the key to the related column or table                         |
+| `b`                             | Return to the previous foreign key                                    |
 | `/`                             | Filter the list as you type. Press `enter` to keep the filter         |
-| `esc`                           | Clear a filter or go back. At the source list, quit without selecting |
+| `esc`                           | Clear a filter, collapse a group or go back. At the source list, quit |
 | `r`                             | Fetch a row preview                                                   |
 | `1` to `9`, `0`                 | Freeze the first N preview columns, or unfreeze them with `0`         |
 | `enter` or `space` in a preview | Inspect the selected cell or return to the rows                       |

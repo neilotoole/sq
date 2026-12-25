@@ -213,6 +213,41 @@ func TestTableTypeFromEngine(t *testing.T) {
 	}
 }
 
+// TestMetadata_SourceMetadata_SchemaOverride verifies that the source's schema
+// override, which names a database, selects the database that is described, and
+// not the connection's current database.
+func TestMetadata_SourceMetadata_SchemaOverride(t *testing.T) {
+	const dbName = "information_schema"
+	th := testh.New(t)
+	src := th.Source(sakila.CH).Clone()
+	src.Handle += "_override"
+	src.Schema = dbName
+	th.Add(src)
+
+	grip := th.Open(src)
+	for _, noSchema := range []bool{true, false} {
+		md, err := grip.SourceMetadata(th.Context, noSchema)
+		require.NoError(t, err)
+		require.Equal(t, dbName, md.Schema)
+		require.Equal(t, dbName, md.Catalog)
+		require.Equal(t, dbName, md.Name)
+		require.Equal(t, dbName, md.FQName)
+		if noSchema {
+			require.Empty(t, md.Tables)
+			continue
+		}
+
+		require.Contains(t, md.TableNames(), "schemata")
+		require.NotContains(t, md.TableNames(), sakila.TblActor)
+		for _, tbl := range md.Tables {
+			require.Equal(t, dbName+"."+tbl.Name, tbl.FQName)
+			if tbl.Name == "schemata" {
+				require.NotEmpty(t, tbl.ViewDefinition)
+			}
+		}
+	}
+}
+
 // TestMetadata_SourceMetadata tests source metadata retrieval.
 func TestMetadata_SourceMetadata(t *testing.T) {
 	tu.SkipShort(t, true)

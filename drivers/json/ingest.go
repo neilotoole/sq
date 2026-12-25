@@ -83,9 +83,12 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 	if err != nil {
 		return err
 	}
-	if !dl.CanWidenIngest && dl.TxSupport != dialect.TxFull {
+	if !dl.CanWidenIngest {
 		return job.insertObjectsBatch(ctx, proc, pool, scanner(r), format, bar)
 	}
+
+	// The rest is for a database, such as SQLite, whose table can change as
+	// objects are read. It inserts one object at a time.
 	conn, err := pool.Conn(ctx)
 	if err != nil {
 		return errz.Err(err)
@@ -96,7 +99,19 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 	var db sqlz.DB = conn
 	var tx *sql.Tx
 	if dl.TxSupport == dialect.TxFull {
-		tx, err = conn.BeginTx(ctx, nil)
+		// The tx is begun with a non-cancelable ctx, so the deferred rollback
+		// below is the only thing that ends it. With a cancelable ctx,
+		// database/sql's own Tx.awaitDone goroutine also rolls back the tx
+		// when ctx is canceled, racing our rollback. When it wins, our
+		// tx.Rollback returns ErrTxDone at once, and we return while that
+		// goroutine still holds (and then closes) the connection. The caller
+		// may then close the cache DB and delete its file, which on Windows
+		// fails while the file is still open (gh1689, see also gh1463).
+		//
+		// Cancellation is still honored: the conn is acquired with ctx, the
+		// loop below checks ctx, the inserts execute with ctx, and ctx is
+		// checked again before committing.
+		tx, err = conn.BeginTx(context.WithoutCancel(ctx), nil)
 		if err != nil {
 			return errz.Err(err)
 		}
@@ -109,7 +124,7 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 	}
 
 	next := scanner(r)
-	modified := !dl.CanWidenIngest && len(proc.colNamesOrdered) > 0
+	var modified bool
 	for count := 0; ; count++ {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return errz.Err(ctxErr)
@@ -123,8 +138,7 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 		}
 
 		// Flush a complete sample before processing the next object.
-		// With a full detection pass the schema is ready before row one.
-		if modified && (!dl.CanWidenIngest || obj == nil || count >= job.sampleSize) {
+		if modified && (obj == nil || count >= job.sampleSize) {
 			if err = job.flushSchemaFlat(ctx, drvr, db, proc); err != nil {
 				return err
 			}
@@ -144,6 +158,13 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 		}
 	}
 	if tx != nil {
+		// The tx ctx can't be canceled (see above), so tx.Commit won't refuse
+		// on ctx's behalf. Check ctx here so that a cancel that arrived while
+		// the final rows were written still rolls back, via the deferred
+		// rollback.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errz.Err(ctxErr)
+		}
 		err = tx.Commit()
 		tx = nil
 		return errz.Err(err)
@@ -151,10 +172,12 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 	return nil
 }
 
-// insertObjectsBatch writes the fixed schema through the driver's batch
-// inserter. In particular, ClickHouse buffers prepared inserts until a
-// commit, even though its transactions cannot roll back. The native batch
-// inserter sends each batch explicitly and reports partial writes.
+// insertObjectsBatch creates the table from the fixed schema that
+// detectObjects determined, and writes the objects through the driver's batch
+// inserter. That's much faster than an INSERT per object, particularly for
+// DuckDB (gh2230). ClickHouse needs it too: it buffers prepared inserts until a
+// commit, even though its transactions cannot roll back. Its batch inserter
+// sends each batch explicitly and reports partial writes.
 func (jb *ingestJob) insertObjectsBatch(ctx context.Context, proc *processor, db sqlz.DB,
 	next nextObject, format string, bar progress.Bar,
 ) error {

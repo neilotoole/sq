@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev3/cmd/config/config-get.schema.json",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/config/config-get.schema.json",
   "title": "sq config get conn.max-open --json",
   "description": "One configuration value, or its details in verbose output.",
   "examples": [
@@ -150,6 +150,13 @@
         },
         "download.refresh.ok-on-err": {
           "description": "Continue with stale download if refresh fails",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
           "type": [
             "boolean",
             "null"
@@ -523,6 +530,13 @@
           "description": "Scan token buffer limit",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "update.check": {
+          "description": "Check for new sq releases",
+          "type": [
+            "boolean",
             "null"
           ]
         },

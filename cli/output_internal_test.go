@@ -8,10 +8,25 @@ import (
 
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/libsq/core/debugz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 )
+
+func TestProgressEnabled(t *testing.T) {
+	o := options.Options{}
+	require.True(t, progressEnabled(o))
+	o[OptProgressMaxBars.Key()] = 0
+	require.False(t, progressEnabled(o))
+	o[OptProgressMaxBars.Key()] = 1
+	o[OptProgress.Key()] = false
+	require.False(t, progressEnabled(o))
+	o[debugz.OptProgressDebugForce.Key()] = true
+	require.True(t, progressEnabled(o))
+	o[OptProgressMaxBars.Key()] = 0
+	require.False(t, progressEnabled(o), "a zero bar limit still applies to forced progress")
+}
 
 func TestGetOutputConfig_MonochromeTableSpaces(t *testing.T) {
 	var buf bytes.Buffer
