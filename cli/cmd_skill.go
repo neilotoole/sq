@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -183,8 +184,10 @@ func addSkillFlags(cmd *cobra.Command) {
 }
 
 type skillTarget struct {
-	pathErr               error
-	base, dir, pluginHome string
+	pathErr error
+	// pluginsDir is the agent's plugins directory, which holds its plugin
+	// cache. It is empty if the agent has none or it can't be located.
+	base, dir, pluginHome, pluginsDir string
 }
 
 func skillTargets(cmd *cobra.Command) ([]skillTarget, error) {
@@ -196,6 +199,15 @@ func skillTargets(cmd *cobra.Command) ([]skillTarget, error) {
 	if homeErr == nil {
 		agents.pluginHome = cmp.Or(agents.pluginHome, filepath.Join(home, ".codex"))
 		claude.pluginHome = cmp.Or(claude.pluginHome, filepath.Join(home, ".claude"))
+	}
+	if agents.pluginHome != "" {
+		agents.pluginsDir = filepath.Join(agents.pluginHome, "plugins")
+	}
+	// Claude Code moves its plugins directory, not just the cache, to
+	// CLAUDE_CODE_PLUGIN_CACHE_DIR when that envar is set.
+	claude.pluginsDir = os.Getenv("CLAUDE_CODE_PLUGIN_CACHE_DIR")
+	if claude.pluginsDir == "" && claude.pluginHome != "" {
+		claude.pluginsDir = filepath.Join(claude.pluginHome, "plugins")
 	}
 
 	if cmdFlagBool(cmd, flag.SkillGlobal) {
@@ -220,7 +232,7 @@ func skillTargets(cmd *cobra.Command) ([]skillTarget, error) {
 	case "agents", "codex":
 		return []skillTarget{agents}, nil
 	case "cursor":
-		agents.pluginHome = ""
+		agents.pluginsDir = ""
 		return []skillTarget{agents}, nil
 	case "claude-code":
 		return []skillTarget{claude}, nil
@@ -229,13 +241,34 @@ func skillTargets(cmd *cobra.Command) ([]skillTarget, error) {
 	}
 }
 
+// warnPlugin warns if the agent also has the sq plugin installed. It checks
+// every marketplace in the plugin cache, not just "sq-io": Claude Code keeps
+// the name a marketplace had when the user added it, so a renamed marketplace
+// leaves installs under the old name, and Anthropic's directory installs the
+// plugin under a marketplace name of its own.
+//
+// Claude Code keeps a replaced or uninstalled plugin version in the cache for
+// a while, marked with an ".orphaned_at" file, so those versions are skipped.
 func (t skillTarget) warnPlugin(ru *run.Run) {
-	if t.pluginHome == "" {
+	if t.pluginsDir == "" {
 		return
 	}
-	matches, _ := fs.Glob(os.DirFS(t.pluginHome), "plugins/cache/sq-io/sq/*/skills/sq/SKILL.md")
-	if len(matches) > 0 {
-		fmt.Fprintf(ru.ErrOut, "Warning: found sq@sq-io in %s. Your agent may load both sq:sq and sq.\n", t.pluginHome)
+	fsys := os.DirFS(t.pluginsDir)
+	matches, _ := fs.Glob(fsys, "cache/*/sq/*/skills/sq/SKILL.md")
+	var mkts []string
+	for _, match := range matches {
+		// match is cache/MARKETPLACE/sq/VERSION/skills/sq/SKILL.md.
+		parts := strings.Split(match, "/")
+		if _, err := fs.Stat(fsys, path.Join(path.Join(parts[:4]...), ".orphaned_at")); err == nil {
+			continue
+		}
+		if !slices.Contains(mkts, parts[1]) {
+			mkts = append(mkts, parts[1])
+		}
+	}
+	for _, mkt := range mkts {
+		fmt.Fprintf(ru.ErrOut, "Warning: found sq@%s in %s. Your agent may load both sq:sq and sq.\n",
+			mkt, t.pluginsDir)
 	}
 }
 

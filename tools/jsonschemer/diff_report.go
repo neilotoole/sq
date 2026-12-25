@@ -110,6 +110,8 @@ func changeLabel(change string) string {
 		return "Extra properties"
 	case "items":
 		return "Array items"
+	case "propertyNames":
+		return "Property names"
 	case "recursive":
 		return "Recursive reference"
 	}

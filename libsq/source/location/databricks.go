@@ -96,8 +96,11 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	// Swap each placeholder for a digit-only sentinel, which is valid in
 	// every URL position, and swap them back afterwards. If that fails,
 	// which is astronomically unlikely, the placeholders stay as they are,
-	// and an input with one is likely to be invalid. In a JDBC URL, a "%"
-	// is literal, not the start of an escape.
+	// and an input with one is likely to be invalid. In a JDBC URL's
+	// properties and schema, a "%" is literal, not the start of an escape,
+	// except in the httpPath workspace ID. In its host and port, "%" starts
+	// an escape, and classifyJDBC rejects a partial escape before a
+	// placeholder there.
 	sw := sentinelSwap{swapped: input}
 	if refsErr == nil && len(refs) > 0 {
 		jdbc := hasPrefixFold(input, "jdbc:databricks://") || hasPrefixFold(input, "jdbc:spark://")
@@ -188,6 +191,9 @@ func (c dbxClassifier) classifyURL(rest string, canonical bool) (loc string, ok 
 	if u.Hostname() == "" {
 		return "", false, errz.New("databricks: location has no host")
 	}
+	if hasEscapedBracket(u) {
+		return "", false, errz.New("databricks: invalid location")
+	}
 	if u.User != nil && u.User.Username() != dbxPATUser {
 		return "", false, errz.Errorf("databricks: userinfo user must be %q", dbxPATUser)
 	}
@@ -205,11 +211,12 @@ func (c dbxClassifier) classifyURL(rest string, canonical bool) (loc string, ok 
 		return "", false, err
 	}
 
-	var userinfo string
-	if u.User != nil {
-		userinfo = u.User.String() + "@"
-	}
-	return c.build(userinfo, u.Host, u.Port(), path, query), true, nil
+	// The userinfo and host are kept as typed. url.Parse decodes them, and
+	// writing them back from u wouldn't escape every decoded character: a
+	// "$" decoded from "%24" would join a placeholder's "$" to form "$$",
+	// the escape for a literal "$".
+	userinfo, host := dbxAuthority(rest)
+	return c.build(userinfo, host, u.Port(), path, query), true, nil
 }
 
 // classifyJDBC classifies rest, the part of a Databricks JDBC URL after
@@ -238,7 +245,7 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 		return "", false, errz.New("databricks: invalid location")
 	}
 	hostPort, schema, _ := strings.Cut(head, "/")
-	if strings.Contains(schema, "/") {
+	if strings.Contains(schema, "/") || c.hasPartialEscapeBefore(hostPort) {
 		return "", false, errz.New("databricks: invalid location")
 	}
 	u, err := url.Parse(dbxPrefix + hostPort)
@@ -248,6 +255,9 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 	}
 	if u.Hostname() == "" {
 		return "", false, errz.New("databricks: location has no host")
+	}
+	if hasEscapedBracket(u) {
+		return "", false, errz.New("databricks: invalid location")
 	}
 
 	// With no AuthMech, the URL is a token login, as with AuthMech=3.
@@ -299,13 +309,16 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 	if pwd != "" {
 		userinfo = url.UserPassword(dbxPATUser, pwd).String() + "@"
 	}
-	return c.build(userinfo, u.Host, u.Port(), path, q.Encode()), true, nil
+	// The host is kept as typed, as in classifyURL.
+	return c.build(userinfo, hostPort, u.Port(), path, q.Encode()), true, nil
 }
 
 // build returns the canonical location from its parts: userinfo is empty or
-// ends with "@", and path and query are escaped. If port is empty, port 443
-// is added, unless host contains a placeholder sentinel, since the
-// placeholder may carry the port.
+// ends with "@", host includes any port, and every part is escaped. The
+// callers pass the host, and in URL forms the userinfo, as typed, so that
+// classifying the canonical location yields the same location. If port is
+// empty, port 443 is added, unless host contains a placeholder sentinel, since
+// the placeholder may carry the port.
 func (c dbxClassifier) build(userinfo, host, port, path, query string) string {
 	host = strings.TrimSuffix(host, ":")
 	if port == "" && !c.hasSentinel(host) {
@@ -337,6 +350,44 @@ func (c dbxClassifier) hasPartialEscape(s string) bool {
 		}
 	}
 	return false
+}
+
+// hasPartialEscapeBefore reports whether s contains a sentinel right after a
+// partial percent-escape, as in "h%C" plus a sentinel. ClassifyDatabricks
+// swaps a JDBC URL's placeholders without their partial escapes, since "%"
+// is literal in its properties. In the host and port, though, "%" starts an
+// escape, which the placeholder's value would complete. That value isn't
+// known until the placeholder is resolved, so the host can't be checked.
+func (c dbxClassifier) hasPartialEscapeBefore(s string) bool {
+	for _, sentinel := range c.sentinels {
+		if i := strings.Index(s, sentinel); i >= 0 && partialEscapeStart(s[:i]) < i {
+			return true
+		}
+	}
+	return false
+}
+
+// dbxAuthority returns the userinfo and host (with any port) of rest, a
+// URL-shaped input without its scheme, as typed: userinfo is empty, or ends
+// with "@". It splits rest as url.Parse does, so it must only be called on
+// input that url.Parse accepts, and that has no fragment.
+func dbxAuthority(rest string) (userinfo, host string) {
+	host = rest
+	if i := strings.IndexAny(rest, "/?"); i >= 0 {
+		host = rest[:i]
+	}
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		userinfo, host = host[:i+1], host[i+1:]
+	}
+	return userinfo, host
+}
+
+// hasEscapedBracket reports whether u's host has a "[" or "]" other than the
+// brackets of an IPv6 address, as an IPv6 zone can hold when escaped. The
+// canonical location keeps the escape, but the driver writes the host back
+// decoded, which it can't then parse.
+func hasEscapedBracket(u *url.URL) bool {
+	return strings.Count(u.Host, "[") > 1 || strings.Count(u.Host, "]") > 1
 }
 
 // isDBXCandidate reports whether rest, a URL-shaped input without its

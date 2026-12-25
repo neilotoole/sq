@@ -1076,6 +1076,57 @@ func TestCompletionCmd_leadingFlags(t *testing.T) {
 	}
 }
 
+// TestCompleteOptValue_csvDelim checks that "sq config set" completes the
+// delimiter aliases of driver.csv.delim, in order, with prefix matching, globally
+// and with --src for a CSV or TSV source.
+func TestCompleteOptValue_csvDelim(t *testing.T) {
+	t.Parallel()
+
+	tr := testrun.New(context.Background(), t, nil)
+	full := testComplete(t, tr, "config", "set", "driver.csv.delim", "")
+	require.Equal(t, []string{"comma", "tab", "semi", "colon", "space", "pipe", "period"}, full.values)
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder, full.result)
+
+	prefix := testComplete(t, tr, "config", "set", "driver.csv.delim", "pe")
+	require.Equal(t, []string{"period"}, prefix.values)
+	require.Equal(t, full.result, prefix.result)
+
+	// An unmatched prefix completes nothing.
+	none := testComplete(t, tr, "config", "set", "driver.csv.delim", "zz")
+	require.Empty(t, none.values)
+	require.Equal(t, full.result, none.result)
+
+	// With --src, a source of another driver gets no values: sq config set
+	// rejects the option for it (#2103).
+	xtr := testrun.New(context.Background(), t, nil).Add(source.Source{
+		Handle:   "@xlsx",
+		Type:     drivertype.XLSX,
+		Location: proj.Abs(sakila.PathXLSX),
+	})
+	got := testComplete(t, xtr, "config", "set", "--"+flag.ConfigSrc, "@xlsx", "driver.csv.delim", "")
+	require.Empty(t, got.values)
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
+
+	// Nor does a base-only option, such as format, which sq config set also
+	// rejects with --src. Without --src, its values are offered.
+	got = testComplete(t, xtr, "config", "set", "--"+flag.ConfigSrc, "@xlsx", "format", "")
+	require.Empty(t, got.values)
+	got = testComplete(t, xtr, "config", "set", "format", "")
+	require.NotEmpty(t, got.values)
+
+	// With --src, the values are the same for a CSV or TSV source.
+	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.TSV} {
+		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
+			Handle:   "@data",
+			Type:     typ,
+			Location: proj.Abs(sakila.PathCSVActor),
+		})
+		got := testComplete(t, tr, "config", "set", "--"+flag.ConfigSrc, "@data", "driver.csv.delim", "")
+		require.Equal(t, full.values, got.values, typ)
+		require.Equal(t, full.result, got.result, typ)
+	}
+}
+
 // TestCompleteOptValue_tinyint1As checks that "sq config set" completes the
 // values of driver.mysql.tinyint1-as, globally and for a source.
 func TestCompleteOptValue_tinyint1As(t *testing.T) {
@@ -1123,6 +1174,39 @@ func TestComplete_configSetSrcDriverOptKeys(t *testing.T) {
 				} else {
 					require.NotContains(t, got.values, key)
 				}
+			}
+		})
+	}
+}
+
+// TestCompleteFlagIngestDriver verifies that --ingest.driver completion
+// offers only the drivers that can read piped input: the document drivers,
+// and SQLite and DuckDB. A client/server driver, such as postgres, can't.
+// See #1709.
+func TestCompleteFlagIngestDriver(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{"--ingest.driver", ""},
+		{"sql", "--ingest.driver", ""},
+		{"inspect", "--ingest.driver", ""},
+	} {
+		t.Run(strings.Join(args[:len(args)-1], "_"), func(t *testing.T) {
+			t.Parallel()
+
+			got := testComplete(t, nil, args...)
+			require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
+			for _, want := range []drivertype.Type{
+				drivertype.SQLite, drivertype.DuckDB, drivertype.CSV, drivertype.TSV,
+				drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX,
+			} {
+				require.Contains(t, got.values, string(want))
+			}
+			for _, notWant := range []drivertype.Type{
+				drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse,
+				drivertype.Oracle, drivertype.Rqlite, drivertype.Databricks, drivertype.Cassandra,
+			} {
+				require.NotContains(t, got.values, string(notWant))
 			}
 		})
 	}

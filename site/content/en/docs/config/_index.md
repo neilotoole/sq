@@ -5,7 +5,7 @@ lead: ""
 draft: false
 images:
   - sq_config_ls.png
-weight: 1044
+weight: 1310
 toc: true
 url: /docs/config
 sidebar_skip: true
@@ -24,6 +24,8 @@ of options:
 - Source-specific config. Each source can have its own value for, say, `conn.max-open`.
   If an option is not explicitly set on a source, the source inherits that
   option value from base config.
+
+To change the colors of `sq`'s output, see [Themes](/docs/config/themes).
 
 ## Commands
 
@@ -95,20 +97,26 @@ conn.max-open               5      0        base
 ...
 ```
 
-The `SOURCE` column shows `source` for a setting on the source, `base` for an inherited
-setting and `default` when neither sets the option. Verbose JSON and YAML use the
-`source` field. With `--src`, `is_set` is true only if the source itself sets the option.
-An inherited value has `source: base` and `is_set: false`.
+The `SOURCE` column shows where each value comes from:
+
+| Value     | Meaning                                         |
+| --------- | ----------------------------------------------- |
+| `source`  | The source sets the option                      |
+| `base`    | The source inherits the option from base config |
+| `default` | Neither sets the option                         |
+
+Verbose JSON and YAML have this in the `source` field. With `--src`, `is_set` is true only if the
+source itself sets the option, so an inherited value has `source: base` and `is_set: false`.
 
 If you enter `conn.max-open: nonsense` in `sq.yml`, queries use the default of `0`.
 Both `sq config ls --src` and `sq config get --src` show `nonsense` so you can find
 and correct the invalid setting.
 
-A `null` on the source masks the base setting. For example, if the base sets
-`conn.max-open` to `5` and the source sets it to `null`, queries use the default of `0`.
-Verbose output shows `NULL` in the `VALUE` column and `source` in the `SOURCE` column.
-JSON and YAML preserve the `null` value. JSON represents non-finite YAML numbers
-as the strings `"+Inf"`, `"-Inf"` and `"NaN"`.
+A `null` on the source masks the base setting. For example, if the base sets `conn.max-open` to `5`
+and the source sets it to `null`, queries use the default of `0`. Verbose output shows `NULL` in the
+`VALUE` column and `source` in the `SOURCE` column. JSON and YAML preserve the `null`.
+
+JSON represents non-finite YAML numbers as the strings `"+Inf"`, `"-Inf"` and `"NaN"`.
 
 ### `get`
 
@@ -172,20 +180,28 @@ additional help for the options.
 
 ![sq config edit v](sq_config_edit_v.png)
 
+When you edit a source, `sq` rejects an option that doesn't apply to it, such as a base-only option
+or another driver's, and leaves the config unchanged.
+
+The source may already have such an option, for example from an earlier `sq` version. The editor
+shows it under a comment, and `sq` keeps it unless you delete its line.
+
+### Editor support
+
+A YAML editor can suggest settings and flag typos such as `conn.max-opeen`. `sq` adds a
+`# $schema:` comment when it saves `sq.yml` or opens `sq config edit`. For details and
+offline setup, see [`sq jsonschema config`](/docs/cmd/jsonschema-config).
+
 ## Upgrades
 
-When a new `sq` version changes the config schema, `sq` migrates `sq.yml`
-automatically on first run. Before migrating, `sq` writes a verbatim backup of
-the config to the same dir, named for the version being upgraded from, e.g.
-`sq.v0.53.0.bak.yml`. `sq` never reads, modifies, or deletes the backup: it
-exists solely so you can restore the previous config if needed.
+When the configuration file format changes, `sq` migrates `sq.yml` on the first run after an
+upgrade. Before doing so, it saves an exact backup in the same directory. The backup is named
+for the version you're upgrading from, such as `sq.v0.53.0.bak.yml`.
 
-The backup is created with user-only file permissions, but it preserves the
-old config exactly, including any inline credentials. If you later move your
-credentials out of the config (e.g. via
-[`sq config keyring migrate`](/docs/cmd/config-keyring-migrate)), remember
-that the backup still holds the plaintext values; delete it when you no
-longer need it.
+The backup has user-only file permissions, but it includes any inline credentials in plaintext.
+That's still true if you later move them out of the config, for example with
+[`sq config keyring migrate`](/docs/cmd/config-keyring-migrate). `sq` never deletes the backup, so
+delete it when you no longer need it.
 
 ## Logging
 
@@ -234,12 +250,12 @@ export SQ_LOG=true; export SQ_LOG_LEVEL=DEBUG; export SQ_LOG_FORMAT=text; export
 Below, all available options are listed. Use `sq config set OPTION` to
 modify the option value.
 
-Some config options apply only to base config. For example, `format=json` applies
-to the `sq` CLI itself, and not to a particular source such as `@sakila`. However,
-some options can apply to a source, and also have a base value. For example,
-`conn.max-open` controls the maximum number of connections that `sq` will open
-to a database. This option can be set for base config, but can also be set for
-an individual source, overriding the base config.
+Some options apply only to base config. For example, `format` applies to the `sq` CLI itself, and
+not to a particular source such as `@sakila`.
+
+Other options can also be set on a source, which overrides the base config. For example,
+`conn.max-open` controls the maximum number of connections that `sq` opens to a database. You can
+set it in base config, and set a different value for `@sakila`.
 
 ## CLI
 
@@ -319,6 +335,12 @@ an individual source, overriding the base config.
 
 {{< readfile file="../cmd/options/shell-completion.log.help.txt" code="true" lang="text" >}}
 
+### `update.check`
+
+{{< readfile file="../cmd/options/update.check.help.txt" code="true" lang="text" >}}
+
+See [`sq version`](/docs/cmd/version#update-check) for when `sq` checks for a new release.
+
 ### `config.lock.timeout`
 
 {{< readfile file="../cmd/options/config.lock.timeout.help.txt" code="true" lang="text" >}}
@@ -384,6 +406,20 @@ See also: [Excel date/time format reference](https://support.microsoft.com/en-gb
 This option applies to [`sq inspect`](/docs/inspect)'s HTML output. As with
 other options, it can be set per invocation via the matching
 `--format.html.embed-assets` flag.
+
+### `format.html.null`
+
+{{< readfile file="../cmd/options/format.html.null.help.txt" code="true" lang="text" >}}
+
+This option applies to record output (`sq --html`). It can be set per invocation via the
+matching `--format.html.null` flag.
+
+### `format.markdown.null`
+
+{{< readfile file="../cmd/options/format.markdown.null.help.txt" code="true" lang="text" >}}
+
+This option applies to record output (`sq --markdown`). It can be set per invocation via the
+matching `--format.markdown.null` flag.
 
 ### `header`
 
@@ -510,14 +546,13 @@ $ sq .actor
 ```
 
 {{< alert icon="👉" >}}
-Note that [`ingest.column.rename`](#ingestcolumnrename) and
-[`result.column.rename`](#resultcolumnrename) are distinct options.
-The _ingest_ option is applied to ingest data (e.g. a CSV file) column names
-before the data is sent to the database (pre-processing).
-The _result_ option, by contrast, is applied
-to result set column names after the data is returned from the database (post-processing).
-It is possible (and normal) to use both options.
-{{< /alert >}}
+[`ingest.column.rename`](#ingestcolumnrename) and [`result.column.rename`](#resultcolumnrename) are
+different options, and you can use both:
+
+- The _ingest_ option renames the columns of ingested data, such as a CSV file, before the data goes
+  to the database.
+- The _result_ option renames the columns of query results, after they come back from the database.
+  {{< /alert >}}
 
 ### `diff.data.format`
 
@@ -616,14 +651,13 @@ commands.
 {{< readfile file="../cmd/options/ingest.column.rename.help.txt" code="true" lang="text" >}}
 
 {{< alert icon="👉" >}}
-Note that [`ingest.column.rename`](#ingestcolumnrename) and
-[`result.column.rename`](#resultcolumnrename) are distinct options.
-The _ingest_ option is applied to ingest data (e.g. a CSV file) column names
-before the data is sent to the database (pre-processing).
-The _result_ option, by contrast, is applied
-to result set column names after the data is returned from the database (post-processing).
-It is possible (and normal) to use both options.
-{{< /alert >}}
+[`ingest.column.rename`](#ingestcolumnrename) and [`result.column.rename`](#resultcolumnrename) are
+different options, and you can use both:
+
+- The _ingest_ option renames the columns of ingested data, such as a CSV file, before the data goes
+  to the database.
+- The _result_ option renames the columns of query results, after they come back from the database.
+  {{< /alert >}}
 
 ### `ingest.header`
 
@@ -640,6 +674,16 @@ It is possible (and normal) to use both options.
 ### `driver.csv.empty-as-null`
 
 {{< readfile file="../cmd/options/driver.csv.empty-as-null.help.txt" code="true" lang="text" >}}
+
+### `driver.csv.text-columns`
+
+{{< readfile file="../cmd/options/driver.csv.text-columns.help.txt" code="true" lang="text" >}}
+
+### `driver.cassandra.allow-full-scan`
+
+{{< readfile file="../cmd/options/driver.cassandra.allow-full-scan.help.txt" code="true" lang="text" >}}
+
+See [Full table scans](/docs/drivers/cassandra#full-table-scans).
 
 ### `driver.databricks.ansi-mode`
 

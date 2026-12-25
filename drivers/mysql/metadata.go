@@ -816,6 +816,11 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv 
 	return md, nil
 }
 
+// setSourceSummaryMeta sets md's summary fields: version, user, catalog,
+// schema and size. When no database is selected, as for a location that
+// names none, DATABASE() is NULL, and so is the catalog looked up by it: the
+// schema is then empty, the catalog is "def", the only catalog name MySQL
+// and MariaDB use, and md.FQName is just the catalog.
 func setSourceSummaryMeta(ctx context.Context, db sqlz.DB, md *metadata.Source) error {
 	const summaryQuery = `SELECT @@GLOBAL.version, @@GLOBAL.version_comment, @@GLOBAL.version_compile_os,
        @@GLOBAL.version_compile_machine, DATABASE(), CURRENT_USER(),
@@ -823,7 +828,8 @@ func setSourceSummaryMeta(ctx context.Context, db sqlz.DB, md *metadata.Source) 
        (SELECT SUM( data_length + index_length )
         FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()) AS size`
 
-	var version, versionComment, versionOS, versionArch, schema string
+	var version, versionComment, versionOS, versionArch string
+	var schema, catalog sql.NullString
 	var size sql.NullInt64
 	err := db.QueryRowContext(ctx, summaryQuery).Scan(
 		&version,
@@ -832,7 +838,7 @@ func setSourceSummaryMeta(ctx context.Context, db sqlz.DB, md *metadata.Source) 
 		&versionArch,
 		&schema,
 		&md.User,
-		&md.Catalog,
+		&catalog,
 		&size,
 	)
 	if err != nil {
@@ -841,9 +847,16 @@ func setSourceSummaryMeta(ctx context.Context, db sqlz.DB, md *metadata.Source) 
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
 
-	md.Name = schema
-	md.Schema = schema
-	md.FQName = md.Catalog + "." + schema
+	md.Catalog = catalog.String
+	if !catalog.Valid {
+		md.Catalog = catalogDef
+	}
+	md.Name = schema.String
+	md.Schema = schema.String
+	md.FQName = md.Catalog
+	if schema.String != "" {
+		md.FQName += "." + schema.String
+	}
 	if size.Valid {
 		md.Size = &size.Int64
 	}

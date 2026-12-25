@@ -15,10 +15,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/cli/themebrowse"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
@@ -84,7 +84,7 @@ func TestNoUserThemes(t *testing.T) {
 			require.Contains(t, body, colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint("c"),
 				"the c key is bold, as in the help line")
 			require.Contains(t, body, pr.Key.Sprint("title"), "the example's keys are styled as keys")
-			require.Contains(t, body, themebrowse.Quiet(pr, pr.Location)("personal.yml"),
+			require.Contains(t, body, browse.Quiet(pr, pr.Location)("personal.yml"),
 				"the file name is styled like the theme dir")
 			require.Contains(t, body, "\x1b]8;;"+ownThemeURL, "the link text links to the docs")
 		} else {
@@ -453,7 +453,7 @@ func TestBrokenThemePane_styles(t *testing.T) {
 	info, err := brokenThemeErr(t, "cobalt", "styles: [\n")
 	got := brokenThemePane(pr, info, err, "", false, 70)
 	require.Contains(t, got, pr.Error.Sprint("This theme file is broken and can't be used."))
-	quietError := themebrowse.Quiet(pr, pr.Error)
+	quietError := browse.Quiet(pr, pr.Error)
 	require.Contains(t, got, "  "+quietError("line 1, column 9: invalid YAML: sequence end token ']' not found"))
 	require.Contains(t, got, pr.Error.Sprint(">"))
 }
@@ -519,7 +519,8 @@ func TestCreateOwnTheme(t *testing.T) {
 	require.Equal(t, filepath.Join(dir, "personal.yml"), path)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.Equal(t, example, string(data))
+	const directive = "# $schema: https://sq.io/jsonschema/latest/theme.schema.json\n"
+	require.Equal(t, directive+example, string(data))
 
 	// The theme it writes loads, extending the theme in use.
 	th, err := theme.NewLoader(dir).Load("personal")
@@ -575,8 +576,12 @@ func TestOwnThemeBase(t *testing.T) {
 		require.Equal(t, tc.wantModes, modes, tc.inUse)
 
 		dir := themesDir()
-		_, err := createOwnTheme(dir, ownThemeExample(name, modes))
+		path, err := createOwnTheme(dir, ownThemeExample(name, modes))
 		require.NoError(t, err)
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		first, _, _ := strings.Cut(string(data), "\n")
+		require.Equal(t, "# $schema: https://sq.io/jsonschema/latest/theme.schema.json", first)
 		th, err := theme.NewLoader(dir).Load("personal")
 		require.NoError(t, err, tc.inUse)
 		require.Equal(t, tc.wantCover, th.Coverage(), tc.inUse)

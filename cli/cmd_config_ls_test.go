@@ -10,6 +10,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -67,6 +68,15 @@ func TestCmdConfig_SrcDriverOptions(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
+
+			// savedOpts returns the options of @src as saved in the config
+			// file: testrun.New loads the config from the store.
+			savedOpts := func(from *testrun.TestRun) options.Options {
+				src, err := testrun.New(ctx, t, from).Run.Config.Collection.Get("@src")
+				require.NoError(t, err)
+				return src.Options
+			}
+
 			tr := testrun.New(ctx, t, nil).Hush()
 			args := append([]string{"add", tc.loc(t), "--handle=@src"}, tc.addArgs...)
 			require.NoError(t, tr.Exec(args...))
@@ -97,6 +107,7 @@ func TestCmdConfig_SrcDriverOptions(t *testing.T) {
 			tr.Bind(&gotOne)
 			want := optJSON{DefaultValue: tc.wantDelim.DefaultValue, Value: "semi", IsSet: true}
 			require.Equal(t, want, gotOne)
+			require.Equal(t, "semi", savedOpts(tr)[csv.OptDelim.Key()])
 
 			tr = testrun.New(ctx, t, tr)
 			require.NoError(t, tr.Exec("config", "set", "--src=@src", csv.OptDelim.Key(), "-D", "-v", "--json"))
@@ -105,12 +116,7 @@ func TestCmdConfig_SrcDriverOptions(t *testing.T) {
 			want = optJSON{DefaultValue: tc.wantDelim.DefaultValue, Value: tc.wantDelim.DefaultValue}
 			require.Equal(t, want, gotOne)
 
-			// Verify that the option was removed from the saved source.
-			tr = testrun.New(ctx, t, tr)
-			require.NoError(t, tr.Exec("src", "-j"))
-			src, err := tr.Run.Config.Collection.Get("@src")
-			require.NoError(t, err)
-			require.NotContains(t, src.Options, csv.OptDelim.Key())
+			require.NotContains(t, savedOpts(tr), csv.OptDelim.Key())
 		})
 	}
 }

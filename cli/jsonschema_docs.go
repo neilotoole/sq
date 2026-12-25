@@ -13,6 +13,7 @@ import (
 //
 //go:embed output/jsonw/metadatawriter.go output/jsonw/versionwriter.go output/jsonw/configwriter.go
 //go:embed output/jsonw/errorwriter.go
+//go:embed output/themewriter.go
 //go:embed cmd_help_json.go hostinfo/hostinfo.go buildinfo/buildinfo.go
 var outputSources embed.FS
 

@@ -42,6 +42,7 @@
     "site/layouts/**",
     "site/static/**",
     "site/examples/**",
+    "site/content/en/docs/inspect/changelog/*.diff.md",
     "**/*-lock.json",
     "sq.json",
     "site/assets/js/vendor/**",

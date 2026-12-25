@@ -17,7 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
-	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -46,6 +46,9 @@ FROM DUAL`
 	var schema, user, catalog string
 	if err := db.QueryRowContext(ctx, summaryQuery).Scan(&schema, &user, &catalog); err != nil {
 		return nil, errw(err)
+	}
+	if src.Schema != "" {
+		schema = strings.ToUpper(src.Schema)
 	}
 	md.Schema = schema
 	md.User = user
@@ -103,10 +106,10 @@ FROM DUAL`
 	// PDB- or database-wide equivalents (DBA_DATA_FILES) require DBA
 	// privileges and aren't appropriate for an ordinary application
 	// account. NVL guards against an empty user with no segments.
-	var size sql.NullInt64
-	if err := db.QueryRowContext(ctx,
-		"SELECT NVL(SUM(bytes), 0) FROM user_segments").Scan(&size); err == nil {
-		if size.Valid {
+	if schema == user {
+		var size sql.NullInt64
+		if err := db.QueryRowContext(ctx,
+			"SELECT NVL(SUM(bytes), 0) FROM user_segments").Scan(&size); err == nil && size.Valid {
 			md.Size = &size.Int64
 		}
 	}
@@ -124,7 +127,7 @@ FROM DUAL`
 		return md, nil
 	}
 
-	tables, err := loadUserSchemaObjectsMetadata(ctx, log, src.Handle, db)
+	tables, err := loadSchemaObjectsMetadata(ctx, log, src.Handle, db, schema)
 	if err != nil {
 		return nil, err
 	}
@@ -145,35 +148,34 @@ FROM DUAL`
 	// views are counted as views inside RecomputeTableCounts.
 	md.RecomputeTableCounts()
 
-	// Fetch FKs / unique constraints / indexes in three bulk queries
-	// instead of 3N per-table calls inside loadUserSchemaObjectsMetadata.
+	// Load constraints, indexes and triggers in bulk for the selected schema.
 	// The Assign* helpers route each result to its owning table, and
 	// LinkForeignKeys derives FK.Incoming across the whole source.
-	allFKs, err := getOracleForeignKeys(ctx, db, "")
+	allFKs, err := getOracleForeignKeys(ctx, db, schema, "")
 	if err != nil {
 		return nil, err
 	}
 	metadata.AssignForeignKeys(log, md.Tables, allFKs)
 
-	allUCs, err := getOracleUniqueConstraints(ctx, db, "")
+	allUCs, err := getOracleUniqueConstraints(ctx, db, schema, "")
 	if err != nil {
 		return nil, err
 	}
 	metadata.AssignUniqueConstraints(log, md.Tables, allUCs)
 
-	allIdxs, err := getOracleIndexes(ctx, db, "")
+	allIdxs, err := getOracleIndexes(ctx, db, schema, "")
 	if err != nil {
 		return nil, err
 	}
 	metadata.AssignIndexes(log, md.Tables, allIdxs)
 
-	allChecks, err := getOracleCheckConstraints(ctx, db, "")
+	allChecks, err := getOracleCheckConstraints(ctx, db, schema, "")
 	if err != nil {
 		return nil, err
 	}
 	metadata.AssignCheckConstraints(log, md.Tables, allChecks)
 
-	allTriggers, err := getOracleTriggers(ctx, db, "")
+	allTriggers, err := getOracleTriggers(ctx, db, schema, "")
 	if err != nil {
 		return nil, err
 	}
@@ -188,37 +190,22 @@ FROM DUAL`
 	return md, nil
 }
 
-// loadUserSchemaObjectsMetadata returns metadata for base tables, materialized
-// views, and views in the current schema (USER_* dictionary).
-func loadUserSchemaObjectsMetadata(
-	ctx context.Context, log *slog.Logger, handle string, db *sql.DB,
+// loadSchemaObjectsMetadata returns metadata for the selected owner's
+// base tables, materialized views and views.
+func loadSchemaObjectsMetadata(
+	ctx context.Context, log *slog.Logger, handle string, db *sql.DB, owner string,
 ) ([]*metadata.Table, error) {
-	// Oracle backs every materialized view with a container table of the
-	// same name, so that name appears in USER_TABLES as well as USER_MVIEWS.
-	// Exclude MV container tables here so the MV is reported once (via
-	// getMaterializedViewMetadata below) rather than twice. NOT EXISTS (not
-	// NOT IN) avoids the SQL footgun where a NULL in the subquery would
-	// filter out every row, and matches the ListTableNames approach.
-	baseNames, err := queryOracleObjectNames(ctx, db,
-		`SELECT t.table_name FROM user_tables t
-WHERE t.temporary = 'N'
-  AND NOT EXISTS (
-    SELECT 1 FROM user_mviews m
-    WHERE m.mview_name = t.table_name
-  )
-ORDER BY t.table_name`)
+	baseNames, err := queryOracleObjectNames(ctx, db, owner, queryTables)
 	if err != nil {
 		return nil, err
 	}
 
-	mviewNames, err := queryOracleObjectNames(ctx, db,
-		`SELECT mview_name FROM user_mviews ORDER BY mview_name`)
+	mviewNames, err := queryOracleObjectNames(ctx, db, owner, queryMViews)
 	if err != nil {
 		return nil, err
 	}
 
-	viewNames, err := queryOracleObjectNames(ctx, db,
-		`SELECT view_name FROM user_views ORDER BY view_name`)
+	viewNames, err := queryOracleObjectNames(ctx, db, owner, queryViews)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +214,7 @@ ORDER BY t.table_name`)
 	out := make([]*metadata.Table, 0, nCap)
 
 	for _, tblName := range baseNames {
-		tblMeta, err := getTableMetadata(ctx, db, tblName, false)
+		tblMeta, err := getTableMetadata(ctx, db, owner, tblName, false)
 		if err != nil {
 			log.Warn(
 				"oracle metadata: skipped base table (continuing)",
@@ -241,7 +228,7 @@ ORDER BY t.table_name`)
 	}
 
 	for _, mvName := range mviewNames {
-		tblMeta, err := getMaterializedViewMetadata(ctx, db, mvName)
+		tblMeta, err := getMaterializedViewMetadata(ctx, db, owner, mvName)
 		if err != nil {
 			log.Warn(
 				"oracle metadata: skipped materialized view (continuing)",
@@ -255,7 +242,7 @@ ORDER BY t.table_name`)
 	}
 
 	for _, viewName := range viewNames {
-		tblMeta, err := getViewMetadata(ctx, db, viewName, false)
+		tblMeta, err := getViewMetadata(ctx, db, owner, viewName, false)
 		if err != nil {
 			log.Warn(
 				"oracle metadata: skipped view (continuing)",
@@ -275,50 +262,43 @@ ORDER BY t.table_name`)
 	return out, nil
 }
 
-func queryOracleObjectNames(ctx context.Context, db *sql.DB, query string) ([]string, error) {
-	rows, err := db.QueryContext(ctx, query)
+func queryOracleObjectNames(ctx context.Context, db sqlz.DB, owner, query string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, query, owner)
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer rows.Close()
-
-	var names []string
-	for rows.Next() {
-		var name string
-		if err = rows.Scan(&name); err != nil {
-			return nil, errw(err)
-		}
-		names = append(names, name)
-	}
-
-	return names, errw(rows.Err())
+	names, err := sqlz.RowsScanColumn[string](ctx, rows)
+	return names, errw(err)
 }
 
 // getObjectMetadata returns metadata for a single named schema object,
-// classifying it via USER_OBJECTS and dispatching to the appropriate
-// table/view/materialized-view loader. Names are case-insensitive (Oracle
-// stores unquoted identifiers as upper case).
+// using the same owner for the lookup and every subsequent dictionary read.
 //
 // When an object name resolves to both a TABLE row and a MATERIALIZED VIEW
-// row (Oracle backs an MV with a base table of the same name), the MV
-// branch is preferred so that callers see the MV semantics.
-func getObjectMetadata(ctx context.Context, db *sql.DB, name string) (*metadata.Table, error) {
-	const q = `SELECT object_type FROM user_objects
+// row (Oracle backs an MV with a base table of the same name), QueryRow
+// takes the first row, so order the MV first.
+func getObjectMetadata(ctx context.Context, db *sql.DB, schema, name string) (*metadata.Table, error) {
+	// Match enquoteOracle's handling of both identifiers.
+	canonical := strings.ToUpper(name)
+	args := []any{canonical}
+	q := `SELECT owner, object_type FROM all_objects
 WHERE object_name = :1 AND object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')
+  AND owner = `
+	if schema == "" {
+		q += "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')"
+	} else {
+		q += ":2"
+		args = append(args, strings.ToUpper(schema))
+	}
+	q += `
 ORDER BY CASE object_type
     WHEN 'MATERIALIZED VIEW' THEN 1
     WHEN 'VIEW' THEN 2
     WHEN 'TABLE' THEN 3
-END
-FETCH FIRST 1 ROW ONLY`
+END`
 
-	// Canonicalize to Oracle's stored case (upper for unquoted identifiers)
-	// so that the returned metadata's Name field reflects the database's
-	// actual identifier rather than echoing the caller's input case.
-	canonical := strings.ToUpper(name)
-
-	var objType string
-	err := db.QueryRowContext(ctx, q, canonical).Scan(&objType)
+	var owner, objType string
+	err := db.QueryRowContext(ctx, q, args...).Scan(&owner, &objType)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// The lookup upper-cases the name, so it misses a quoted
@@ -332,40 +312,31 @@ FETCH FIRST 1 ROW ONLY`
 
 	switch objType {
 	case "MATERIALIZED VIEW":
-		return getMaterializedViewMetadata(ctx, db, canonical)
+		return getMaterializedViewMetadata(ctx, db, owner, canonical)
 	case "VIEW":
-		return getViewMetadata(ctx, db, canonical, true)
+		return getViewMetadata(ctx, db, owner, canonical, true)
 	case "TABLE":
-		return getTableMetadata(ctx, db, canonical, true)
+		return getTableMetadata(ctx, db, owner, canonical, true)
 	default:
 		return nil, errz.Errorf("unsupported Oracle object type %q for {%s}", objType, name)
 	}
 }
 
-// getTableMetadata returns metadata for a specific table. The
-// loadConstraints flag controls whether per-table FK /
-// unique-constraint / index queries are issued:
-//
-//   - Source-level inspect passes false. [getSourceMetadata] runs
-//     three bulk loaders after the table-iteration loop, which is 3
-//     round-trips total instead of 3N. [metadata.LinkForeignKeys]
-//     then derives [FK.Incoming] across the whole source.
-//   - Single-table inspect (grip.TableMetadata) passes true so the
-//     standalone [metadata.Table] carries its FK / unique-constraint /
-//     index metadata directly, including [FK.Incoming].
-func getTableMetadata(ctx context.Context, db *sql.DB, tblName string, loadConstraints bool,
+// getTableMetadata reads a base table. Single-table inspect loads its
+// constraints, indexes and triggers here. Source inspect loads them in bulk.
+func getTableMetadata(ctx context.Context, db *sql.DB, owner, tblName string, loadConstraints bool,
 ) (*metadata.Table, error) {
 	_ = progress.FromContext(ctx) // Future: use for progress tracking
 
-	// USER_TABLES is scoped to the current user, so it has no OWNER column;
-	// querying t.owner here previously raised ORA-00904.
+	// USER_SEGMENTS reports only the login user's storage. Leave the size
+	// unknown for other owners, even when the login has a same-named table.
 	const queryTable = `SELECT
     t.num_rows,
     tc.comments,
-    NVL(s.bytes, 0) AS bytes
-FROM user_tables t
-LEFT JOIN user_tab_comments tc
-    ON t.table_name = tc.table_name
+    CASE WHEN t.owner = USER THEN NVL(s.bytes, 0) END AS bytes
+FROM all_tables t
+LEFT JOIN all_tab_comments tc
+    ON t.owner = tc.owner AND t.table_name = tc.table_name
     AND tc.table_type = 'TABLE'
 LEFT JOIN (
     SELECT segment_name, SUM(bytes) AS bytes
@@ -373,20 +344,20 @@ LEFT JOIN (
     WHERE segment_type = 'TABLE'
     GROUP BY segment_name
 ) s ON t.table_name = s.segment_name
-WHERE t.table_name = :1`
+WHERE t.owner = :1 AND t.table_name = :2`
 
 	var numRows sql.NullInt64
 	var comment sql.NullString
-	var bytes int64
+	var bytes sql.NullInt64
 
-	err := db.QueryRowContext(ctx, queryTable, strings.ToUpper(tblName)).Scan(
+	err := db.QueryRowContext(ctx, queryTable, owner, tblName).Scan(
 		&numRows, &comment, &bytes,
 	)
 	if err != nil {
 		return nil, errw(err)
 	}
 
-	// USER_TABLES.NUM_ROWS is a Cost-Based Optimizer statistics column, not a
+	// ALL_TABLES.NUM_ROWS is a Cost-Based Optimizer statistics column, not a
 	// live row count. Oracle populates it only when statistics are gathered
 	// (DBMS_STATS.GATHER_TABLE_STATS, ANALYZE TABLE, or the auto-stats job);
 	// for freshly loaded schemas (e.g. a freshly seeded Sakila container)
@@ -399,7 +370,7 @@ WHERE t.table_name = :1`
 	// on large tables.
 	rowCount := numRows.Int64
 	if !numRows.Valid {
-		if rowCount, err = liveRowCount(ctx, db, tblName); err != nil {
+		if rowCount, err = liveRowCount(ctx, db, owner, tblName); err != nil {
 			return nil, err
 		}
 	}
@@ -409,49 +380,50 @@ WHERE t.table_name = :1`
 		TableType:   sqlz.TableTypeTable,
 		DBTableType: "TABLE",
 		RowCount:    rowCount,
-		Size:        &bytes,
 		Comment:     comment.String,
 	}
 
+	if bytes.Valid {
+		tblMeta.Size = &bytes.Int64
+	}
+
 	// Get column metadata
-	cols, err := getColumnsMetadata(ctx, db, tblName)
+	cols, err := getColumnsMetadata(ctx, db, owner, tblName)
 	if err != nil {
 		return nil, err
 	}
 	tblMeta.Columns = cols
 
-	// Source-level inspect skips per-table FK / UC / Index queries
-	// entirely; [getSourceMetadata] runs three bulk loaders below.
 	if !loadConstraints {
 		return tblMeta, nil
 	}
 
-	outgoing, err := getOracleForeignKeys(ctx, db, tblName)
+	outgoing, err := getOracleForeignKeys(ctx, db, owner, tblName)
 	if err != nil {
 		return nil, err
 	}
-	incoming, err := getOracleIncomingFKs(ctx, db, tblName)
+	incoming, err := getOracleIncomingFKs(ctx, db, owner, tblName)
 	if err != nil {
 		return nil, err
 	}
 	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
-	tblMeta.UniqueConstraints, err = getOracleUniqueConstraints(ctx, db, tblName)
+	tblMeta.UniqueConstraints, err = getOracleUniqueConstraints(ctx, db, owner, tblName)
 	if err != nil {
 		return nil, err
 	}
 
-	tblMeta.Indexes, err = getOracleIndexes(ctx, db, tblName)
+	tblMeta.Indexes, err = getOracleIndexes(ctx, db, owner, tblName)
 	if err != nil {
 		return nil, err
 	}
 
-	tblMeta.CheckConstraints, err = getOracleCheckConstraints(ctx, db, tblName)
+	tblMeta.CheckConstraints, err = getOracleCheckConstraints(ctx, db, owner, tblName)
 	if err != nil {
 		return nil, err
 	}
 
-	tblMeta.Triggers, err = getOracleTriggers(ctx, db, tblName)
+	tblMeta.Triggers, err = getOracleTriggers(ctx, db, owner, tblName)
 	if err != nil {
 		return nil, err
 	}
@@ -459,12 +431,9 @@ WHERE t.table_name = :1`
 	return tblMeta, nil
 }
 
-// getOracleUniqueConstraints returns the UNIQUE constraints declared
-// on tables in the current Oracle schema. If tblName is empty,
-// constraints for every base table are returned; otherwise only
-// constraints on tblName are returned. tblName is upper-cased to match
-// Oracle's stored identifier convention.
-func getOracleUniqueConstraints(ctx context.Context, db *sql.DB, tblName string,
+// getOracleUniqueConstraints returns UNIQUE constraints for tblName or,
+// if tblName is empty, for every table in the selected schema.
+func getOracleUniqueConstraints(ctx context.Context, db *sql.DB, owner, tblName string,
 ) ([]*metadata.UniqueConstraint, error) {
 	log := lg.FromContext(ctx)
 	query := `SELECT
@@ -472,14 +441,14 @@ func getOracleUniqueConstraints(ctx context.Context, db *sql.DB, tblName string,
     c.table_name,
     cc.column_name,
     cc.position
-FROM user_constraints  c
-JOIN user_cons_columns cc
-  ON  cc.constraint_name = c.constraint_name
-WHERE c.constraint_type = 'U'`
-	var args []any
+FROM all_constraints  c
+JOIN all_cons_columns cc
+  ON  cc.owner = c.owner AND cc.constraint_name = c.constraint_name
+WHERE c.owner = :1 AND c.constraint_type = 'U'`
+	args := []any{owner}
 	if tblName != "" {
-		query += ` AND c.table_name = :1`
-		args = append(args, strings.ToUpper(tblName))
+		query += ` AND c.table_name = :2`
+		args = append(args, tblName)
 	}
 	query += ` ORDER BY c.table_name, c.constraint_name, cc.position`
 
@@ -517,40 +486,45 @@ WHERE c.constraint_type = 'U'`
 	return ucs, errw(rows.Err())
 }
 
-// getOracleIndexes returns the physical indexes declared on tables in
-// the current Oracle schema. If tblName is empty, indexes for every
-// base table are returned. PK-backing indexes are detected via a LEFT
-// JOIN against USER_CONSTRAINTS type='P'.
+// getOracleIndexes returns indexes for tblName or, if tblName is empty,
+// for every table in the selected schema. Different owners can have
+// same-named indexes on the same table. The join to ALL_CONSTRAINTS
+// identifies indexes that back primary keys.
 //
 // LOB- and system-generated indexes (e.g. on hidden CLOB segments) are
 // excluded via index_type not in ('LOB', 'CLUSTER') and a generated=NO
 // filter.
-func getOracleIndexes(ctx context.Context, db *sql.DB, tblName string) ([]*metadata.Index, error) {
+func getOracleIndexes(ctx context.Context, db *sql.DB, owner, tblName string) ([]*metadata.Index, error) {
 	log := lg.FromContext(ctx)
 	query := `SELECT
     i.table_name,
     i.index_name,
+    i.owner,
     CASE WHEN i.uniqueness = 'UNIQUE' THEN 1 ELSE 0 END AS is_unique,
     CASE WHEN pk.constraint_name IS NOT NULL THEN 1 ELSE 0 END AS is_primary,
     i.index_type,
     ic.column_name,
     ic.column_position
-FROM user_indexes      i
-JOIN user_ind_columns  ic
-  ON  ic.index_name = i.index_name
+FROM all_indexes      i
+JOIN all_ind_columns  ic
+  ON  ic.index_owner = i.owner AND ic.index_name = i.index_name
+  AND ic.table_owner = i.table_owner
   AND ic.table_name = i.table_name
-LEFT JOIN user_constraints pk
-  ON  pk.index_name      = i.index_name
+LEFT JOIN all_constraints pk
+  ON  pk.owner           = i.table_owner
+  AND pk.index_owner     = i.owner
+  AND pk.index_name      = i.index_name
   AND pk.table_name      = i.table_name
   AND pk.constraint_type = 'P'
-WHERE i.index_type NOT IN ('LOB', 'CLUSTER')
+WHERE i.table_owner = :1
+  AND i.index_type NOT IN ('LOB', 'CLUSTER')
   AND i.generated = 'N'`
-	var args []any
+	args := []any{owner}
 	if tblName != "" {
-		query += ` AND i.table_name = :1`
-		args = append(args, strings.ToUpper(tblName))
+		query += ` AND i.table_name = :2`
+		args = append(args, tblName)
 	}
-	query += ` ORDER BY i.table_name, i.index_name, ic.column_position`
+	query += ` ORDER BY i.table_name, i.index_name, i.owner, ic.column_position`
 
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -559,21 +533,22 @@ WHERE i.index_type NOT IN ('LOB', 'CLUSTER')
 	defer sqlz.CloseRows(log, rows)
 
 	type idxKey struct {
-		table, name string
+		table, name, owner string
 	}
 	byKey := map[idxKey]*metadata.Index{}
 	var indexes []*metadata.Index
 	for rows.Next() {
 		var (
-			tableName, indexName, indexType, columnName string
-			isUnique, isPrimary                         int64
-			columnPosition                              int64
+			tableName, indexName, indexOwner string
+			indexType, columnName            string
+			isUnique, isPrimary              int64
+			columnPosition                   int64
 		)
-		if err = rows.Scan(&tableName, &indexName, &isUnique, &isPrimary,
+		if err = rows.Scan(&tableName, &indexName, &indexOwner, &isUnique, &isPrimary,
 			&indexType, &columnName, &columnPosition); err != nil {
 			return nil, errw(err)
 		}
-		k := idxKey{table: tableName, name: indexName}
+		k := idxKey{table: tableName, name: indexName, owner: indexOwner}
 		idx, ok := byKey[k]
 		if !ok {
 			idx = &metadata.Index{
@@ -591,46 +566,41 @@ WHERE i.index_type NOT IN ('LOB', 'CLUSTER')
 	return indexes, errw(rows.Err())
 }
 
-// getOracleForeignKeys returns the outgoing foreign-key constraints
-// declared on tables in the current Oracle schema. If tblName is empty,
-// FKs for every base table in the schema are returned; otherwise only
-// FKs declared on tblName are returned. tblName is matched after
-// upper-casing, since Oracle stores unquoted identifiers in upper case.
+// getOracleForeignKeys returns outgoing foreign keys for tblName or,
+// if tblName is empty, for every table in the selected schema.
 //
-// Oracle exposes only the DELETE_RULE on USER_CONSTRAINTS; there is no
-// ON UPDATE referential action, so [ForeignKey.OnUpdate] is left empty
-// for this driver. Cross-table linking is not done here; callers must
-// invoke metadata.LinkForeignKeys at the source level.
-func getOracleForeignKeys(ctx context.Context, db *sql.DB, tblName string,
+// Oracle exposes DELETE_RULE on ALL_CONSTRAINTS but has no ON UPDATE
+// action, so OnUpdate stays empty. Source inspect calls
+// [metadata.LinkForeignKeys] to link the tables.
+func getOracleForeignKeys(ctx context.Context, db *sql.DB, owner, tblName string,
 ) ([]*metadata.ForeignKey, error) {
 	log := lg.FromContext(ctx)
-	// USER_CONSTRAINTS rows of type 'R' are referential constraints (FKs).
+	// ALL_CONSTRAINTS rows of type 'R' are referential constraints (FKs).
 	// R_CONSTRAINT_NAME identifies the referenced unique/PK constraint;
-	// joining USER_CONS_COLUMNS twice on matching POSITION lines up the
+	// joining ALL_CONS_COLUMNS twice on matching POSITION lines up the
 	// FK column with its corresponding parent column for composite keys.
-	// NULLIF clears ref_schema when the reference is in the current
-	// user's schema, matching the normalization that
-	// metadata.LinkForeignKeys applies at the source level.
+	// NULLIF clears ref_schema for references within the selected schema,
+	// as metadata.LinkForeignKeys does for source metadata.
 	query := `SELECT
     c.constraint_name,
-    c.table_name                                                       AS fk_table,
-    fkc.column_name                                                    AS fk_column,
-    fkc.position                                                       AS ordinal_position,
-    NULLIF(c.r_owner, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))        AS ref_schema,
-    pkc.table_name                                                     AS ref_table,
-    pkc.column_name                                                    AS ref_column,
+    c.table_name AS fk_table,
+    fkc.column_name AS fk_column,
+    fkc.position AS ordinal_position,
+    NULLIF(c.r_owner, c.owner) AS ref_schema,
+    pkc.table_name AS ref_table,
+    pkc.column_name AS ref_column,
     c.delete_rule
-FROM user_constraints  c
-JOIN user_cons_columns fkc
-  ON  fkc.constraint_name = c.constraint_name
-JOIN user_cons_columns pkc
-  ON  pkc.constraint_name = c.r_constraint_name
+FROM all_constraints  c
+JOIN all_cons_columns fkc
+  ON  fkc.owner = c.owner AND fkc.constraint_name = c.constraint_name
+JOIN all_cons_columns pkc
+  ON  pkc.owner = c.r_owner AND pkc.constraint_name = c.r_constraint_name
   AND pkc.position        = fkc.position
-WHERE c.constraint_type = 'R'`
-	var args []any
+WHERE c.owner = :1 AND c.constraint_type = 'R'`
+	args := []any{owner}
 	if tblName != "" {
-		query += ` AND c.table_name = :1`
-		args = append(args, strings.ToUpper(tblName))
+		query += ` AND c.table_name = :2`
+		args = append(args, tblName)
 	}
 	query += ` ORDER BY c.table_name, c.constraint_name, fkc.position`
 
@@ -679,35 +649,32 @@ WHERE c.constraint_type = 'R'`
 	return fks, nil
 }
 
-// getOracleIncomingFKs returns the foreign-key constraints declared on
-// other tables in the current schema whose referenced side is tblName.
-// USER_CONSTRAINTS scopes results to the current user's schema, so
-// cross-schema references from tables in other schemas are not
-// reported here.
-func getOracleIncomingFKs(ctx context.Context, db *sql.DB, tblName string,
+// getOracleIncomingFKs returns references to tblName from the same schema,
+// matching the source-wide metadata.
+func getOracleIncomingFKs(ctx context.Context, db *sql.DB, owner, tblName string,
 ) ([]*metadata.ForeignKey, error) {
 	log := lg.FromContext(ctx)
 	const query = `SELECT
     c.constraint_name,
-    c.table_name      AS fk_table,
-    fkc.column_name   AS fk_column,
-    fkc.position      AS ordinal_position,
-    pk.table_name     AS ref_table,
-    pkc.column_name   AS ref_column,
+    c.table_name AS fk_table,
+    fkc.column_name AS fk_column,
+    fkc.position AS ordinal_position,
+    pk.table_name AS ref_table,
+    pkc.column_name AS ref_column,
     c.delete_rule
-FROM user_constraints  c
-JOIN user_constraints  pk
-  ON  pk.constraint_name = c.r_constraint_name
-JOIN user_cons_columns fkc
-  ON  fkc.constraint_name = c.constraint_name
-JOIN user_cons_columns pkc
-  ON  pkc.constraint_name = c.r_constraint_name
+FROM all_constraints  c
+JOIN all_constraints  pk
+  ON  pk.owner = c.r_owner AND pk.constraint_name = c.r_constraint_name
+JOIN all_cons_columns fkc
+  ON  fkc.owner = c.owner AND fkc.constraint_name = c.constraint_name
+JOIN all_cons_columns pkc
+  ON  pkc.owner = c.r_owner AND pkc.constraint_name = c.r_constraint_name
   AND pkc.position        = fkc.position
-WHERE c.constraint_type = 'R'
-  AND pk.table_name = :1
+WHERE c.owner = :1 AND c.constraint_type = 'R'
+  AND pk.owner = c.owner AND pk.table_name = :2
 ORDER BY c.table_name, c.constraint_name, fkc.position`
 
-	rows, err := db.QueryContext(ctx, query, strings.ToUpper(tblName))
+	rows, err := db.QueryContext(ctx, query, owner, tblName)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -741,7 +708,7 @@ ORDER BY c.table_name, c.constraint_name, fkc.position`
 			}
 			// RefSchema intentionally left empty: the referenced table
 			// is the current one we're inspecting, which lives in the
-			// current schema by USER_CONSTRAINTS scoping.
+			// same schema as the referencing table.
 			byKey[k] = fk
 			fks = append(fks, fk)
 		}
@@ -751,9 +718,8 @@ ORDER BY c.table_name, c.constraint_name, fkc.position`
 	return fks, errw(rows.Err())
 }
 
-// getOracleCheckConstraints returns the CHECK constraints declared on
-// tables in the current Oracle schema. If tblName is empty, checks for
-// every base table are returned; otherwise only checks on tblName.
+// getOracleCheckConstraints returns CHECK constraints for tblName or,
+// if tblName is empty, for every table in the selected schema.
 //
 // SEARCH_CONDITION_VC (a VARCHAR2 mirror of the LONG SEARCH_CONDITION,
 // available since 12.1) supplies the clause, sidestepping LONG entirely.
@@ -765,21 +731,21 @@ ORDER BY c.table_name, c.constraint_name, fkc.position`
 // "IS NOT NULL" would also be excluded; that ambiguity is inherent to
 // Oracle's dictionary (NOT NULL and a CHECK(... IS NOT NULL) are stored
 // identically) and is an accepted limitation.
-func getOracleCheckConstraints(ctx context.Context, db *sql.DB, tblName string,
+func getOracleCheckConstraints(ctx context.Context, db *sql.DB, owner, tblName string,
 ) ([]*metadata.CheckConstraint, error) {
 	log := lg.FromContext(ctx)
 	query := `SELECT
     c.table_name,
     c.constraint_name,
     c.search_condition_vc
-FROM user_constraints c
-WHERE c.constraint_type = 'C'
+FROM all_constraints c
+WHERE c.owner = :1 AND c.constraint_type = 'C'
   AND c.search_condition_vc IS NOT NULL
   AND c.search_condition_vc NOT LIKE '%IS NOT NULL'`
-	var args []any
+	args := []any{owner}
 	if tblName != "" {
-		query += ` AND c.table_name = :1`
-		args = append(args, strings.ToUpper(tblName))
+		query += ` AND c.table_name = :2`
+		args = append(args, tblName)
 	}
 	query += ` ORDER BY c.table_name, c.constraint_name`
 
@@ -800,17 +766,15 @@ WHERE c.constraint_type = 'C'
 	return checks, errw(rows.Err())
 }
 
-// getOracleTriggers returns the triggers declared on tables (and views,
-// for INSTEAD OF triggers) in the current Oracle schema. If tblName is
-// empty, triggers for every relation are returned; otherwise only those
-// on tblName.
+// getOracleTriggers returns triggers for tblName or, if tblName is empty,
+// for every table and view in the selected schema.
 //
 // TRIGGER_TYPE (e.g. "BEFORE EACH ROW", "AFTER STATEMENT", "INSTEAD OF")
 // is parsed to a canonical Timing. TRIGGERING_EVENT (e.g. "INSERT OR
 // UPDATE") is split on " OR " into Events. STATUS maps to Enabled.
 // TRIGGER_BODY is a LONG column carrying the trigger PL/SQL; go-ora reads
 // it cleanly, so it is captured into Definition.
-func getOracleTriggers(ctx context.Context, db *sql.DB, tblName string,
+func getOracleTriggers(ctx context.Context, db *sql.DB, owner, tblName string,
 ) ([]*metadata.Trigger, error) {
 	log := lg.FromContext(ctx)
 	query := `SELECT
@@ -820,11 +784,12 @@ func getOracleTriggers(ctx context.Context, db *sql.DB, tblName string,
     triggering_event,
     status,
     trigger_body
-FROM user_triggers`
-	var args []any
+FROM all_triggers
+WHERE table_owner = :1`
+	args := []any{owner}
 	if tblName != "" {
-		query += ` WHERE table_name = :1`
-		args = append(args, strings.ToUpper(tblName))
+		query += ` AND table_name = :2`
+		args = append(args, tblName)
 	}
 	query += ` ORDER BY table_name, trigger_name`
 
@@ -893,13 +858,13 @@ FROM user_triggers`
 }
 
 // getOracleViewDefinition returns the defining SQL text for the named view
-// from USER_VIEWS.TEXT (a LONG column, read cleanly by go-ora). An empty
+// from ALL_VIEWS.TEXT (a LONG column, read cleanly by go-ora). An empty
 // string is returned when the view has no recorded text.
-func getOracleViewDefinition(ctx context.Context, db *sql.DB, viewName string) (string, error) {
+func getOracleViewDefinition(ctx context.Context, db *sql.DB, owner, viewName string) (string, error) {
 	var text sql.NullString
 	err := db.QueryRowContext(ctx,
-		`SELECT text FROM user_views WHERE view_name = :1`,
-		strings.ToUpper(viewName)).Scan(&text)
+		`SELECT text FROM all_views WHERE owner = :1 AND view_name = :2`,
+		owner, viewName).Scan(&text)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", nil
@@ -909,34 +874,35 @@ func getOracleViewDefinition(ctx context.Context, db *sql.DB, viewName string) (
 	return strings.TrimSpace(text.String), nil
 }
 
-// getViewMetadata returns metadata for a view (USER_VIEWS / USER_TAB_COLUMNS).
+// getViewMetadata returns metadata for a view (ALL_VIEWS / ALL_TAB_COLUMNS).
 //
 // loadTriggers controls whether per-view trigger metadata is fetched:
 //   - Pass true for the per-table path (getObjectMetadata / Grip.TableMetadata)
 //     so that the standalone [metadata.Table] carries its INSTEAD OF triggers.
-//   - Pass false for the source-wide path (loadUserSchemaObjectsMetadata) where
+//   - Pass false for the source-wide path (loadSchemaObjectsMetadata) where
 //     a bulk getOracleTriggers("") + AssignTriggers runs after this function
 //     returns and would overwrite any per-view result; fetching triggers here
 //     would be an unnecessary N extra round-trips.
-func getViewMetadata(ctx context.Context, db *sql.DB, viewName string, loadTriggers bool) (*metadata.Table, error) {
+func getViewMetadata(ctx context.Context, db *sql.DB, owner, viewName string, loadTriggers bool,
+) (*metadata.Table, error) {
 	const q = `SELECT v.view_name, tc.comments
-FROM user_views v
-LEFT JOIN user_tab_comments tc
-    ON v.view_name = tc.table_name
+FROM all_views v
+LEFT JOIN all_tab_comments tc
+    ON v.owner = tc.owner AND v.view_name = tc.table_name
     AND tc.table_type = 'VIEW'
-WHERE v.view_name = :1`
+WHERE v.owner = :1 AND v.view_name = :2`
 
 	var name string
 	var comment sql.NullString
-	if err := db.QueryRowContext(ctx, q, strings.ToUpper(viewName)).Scan(&name, &comment); err != nil {
+	if err := db.QueryRowContext(ctx, q, owner, viewName).Scan(&name, &comment); err != nil {
 		return nil, errw(err)
 	}
 
-	// Views have no data-dictionary row count (USER_VIEWS doesn't carry
+	// Views have no data-dictionary row count (ALL_VIEWS doesn't carry
 	// one; the view is virtual). Match the behavior of other drivers
 	// (e.g. Postgres) by running a live COUNT(*) so `sq inspect` reports
 	// the actual cardinality the user would see when querying the view.
-	rowCount, err := liveRowCount(ctx, db, viewName)
+	rowCount, err := liveRowCount(ctx, db, owner, viewName)
 	if err != nil {
 		return nil, err
 	}
@@ -950,7 +916,7 @@ WHERE v.view_name = :1`
 		Comment:     comment.String,
 	}
 
-	cols, err := getColumnsMetadata(ctx, db, viewName)
+	cols, err := getColumnsMetadata(ctx, db, owner, viewName)
 	if err != nil {
 		return nil, err
 	}
@@ -960,16 +926,16 @@ WHERE v.view_name = :1`
 	// source-wide loader) so that both single-table inspect and
 	// full-source inspect populate it uniformly; the extra dictionary
 	// round-trip is negligible next to the liveRowCount COUNT(*) above.
-	if tblMeta.ViewDefinition, err = getOracleViewDefinition(ctx, db, viewName); err != nil {
+	if tblMeta.ViewDefinition, err = getOracleViewDefinition(ctx, db, owner, viewName); err != nil {
 		return nil, err
 	}
 
-	// INSTEAD OF triggers are stored in USER_TRIGGERS with TABLE_NAME equal
+	// INSTEAD OF triggers are stored in ALL_TRIGGERS with TABLE_NAME equal
 	// to the view name, so getOracleTriggers returns them when called for a
 	// view.  Only fetch here for the per-table path; the source-wide path
 	// relies on a subsequent bulk AssignTriggers call that overwrites this.
 	if loadTriggers {
-		tblMeta.Triggers, err = getOracleTriggers(ctx, db, viewName)
+		tblMeta.Triggers, err = getOracleTriggers(ctx, db, owner, viewName)
 		if err != nil {
 			return nil, err
 		}
@@ -979,44 +945,38 @@ WHERE v.view_name = :1`
 }
 
 // getMaterializedViewMetadata returns metadata for a materialized view.
-func getMaterializedViewMetadata(ctx context.Context, db *sql.DB, mvName string) (*metadata.Table, error) {
-	// USER_MVIEWS has no NUM_ROWS column; the CBO row-count statistic for a
-	// materialized view lives on its container table in USER_TABLES (joined
-	// here by name). It's NULL until stats are gathered, in which case the
-	// liveRowCount fallback below applies, mirroring getTableMetadata.
+func getMaterializedViewMetadata(ctx context.Context, db *sql.DB, owner, mvName string) (*metadata.Table, error) {
+	// ALL_MVIEWS has no NUM_ROWS column. Read the statistics of the
+	// materialized view's container table from ALL_TABLES instead.
 	const q = `SELECT m.mview_name, tc.comments, t.num_rows,
     NVL(s.bytes, 0) AS bytes
-FROM user_mviews m
-LEFT JOIN user_tables t
-    ON m.mview_name = t.table_name
-LEFT JOIN user_tab_comments tc
-    ON m.mview_name = tc.table_name
+FROM all_mviews m
+LEFT JOIN all_tables t
+    ON m.owner = t.owner AND m.mview_name = t.table_name
+LEFT JOIN all_tab_comments tc
+    ON m.owner = tc.owner AND m.mview_name = tc.table_name
     AND tc.table_type = 'MATERIALIZED VIEW'
 LEFT JOIN (
     SELECT segment_name, SUM(bytes) AS bytes
     FROM user_segments
     WHERE segment_type IN ('TABLE', 'MATERIALIZED VIEW')
     GROUP BY segment_name
-) s ON m.mview_name = s.segment_name
-WHERE m.mview_name = :1`
+) s ON m.owner = USER AND m.mview_name = s.segment_name
+WHERE m.owner = :1 AND m.mview_name = :2`
 
 	var name string
 	var comment sql.NullString
 	var numRows sql.NullInt64
 	var bytes int64
-	if err := db.QueryRowContext(ctx, q, strings.ToUpper(mvName)).Scan(&name, &comment, &numRows, &bytes); err != nil {
+	if err := db.QueryRowContext(ctx, q, owner, mvName).Scan(&name, &comment, &numRows, &bytes); err != nil {
 		return nil, errw(err)
 	}
 
-	// NUM_ROWS here comes from the MV's container table in USER_TABLES (see
-	// the query above); like any USER_TABLES.NUM_ROWS it is CBO-stats-derived
-	// and NULL until DBMS_STATS / ANALYZE has run on the materialized view.
-	// See getTableMetadata for the full rationale; the same fallback applies
-	// here.
+	// Use a live count until Oracle gathers statistics, as in getTableMetadata.
 	rowCount := numRows.Int64
 	if !numRows.Valid {
 		var err error
-		if rowCount, err = liveRowCount(ctx, db, mvName); err != nil {
+		if rowCount, err = liveRowCount(ctx, db, owner, mvName); err != nil {
 			return nil, err
 		}
 	}
@@ -1032,20 +992,20 @@ WHERE m.mview_name = :1`
 		tblMeta.Size = &bytes
 	}
 
-	cols, err := getColumnsMetadata(ctx, db, mvName)
+	cols, err := getColumnsMetadata(ctx, db, owner, mvName)
 	if err != nil {
 		return nil, err
 	}
 	tblMeta.Columns = cols
 
-	// USER_MVIEWS.QUERY is a LONG column holding the materialized view's
+	// ALL_MVIEWS.QUERY is a LONG column holding the materialized view's
 	// defining SELECT; go-ora reads it cleanly. Fetched in its own simple
 	// query (rather than joined into the metadata query above) to keep the
 	// LONG read away from the aggregate/segment joins.
 	var query sql.NullString
 	if err = db.QueryRowContext(ctx,
-		`SELECT query FROM user_mviews WHERE mview_name = :1`,
-		strings.ToUpper(mvName)).Scan(&query); err != nil {
+		`SELECT query FROM all_mviews WHERE owner = :1 AND mview_name = :2`,
+		owner, mvName).Scan(&query); err != nil {
 		return nil, errw(err)
 	}
 	tblMeta.ViewDefinition = strings.TrimSpace(query.String)
@@ -1053,15 +1013,10 @@ WHERE m.mview_name = :1`
 	return tblMeta, nil
 }
 
-// liveRowCount returns SELECT COUNT(*) for tblName. It exists as a fallback
-// path because Oracle's data-dictionary row counts (USER_TABLES.NUM_ROWS,
-// USER_MVIEWS.NUM_ROWS) are CBO statistics, populated only after stats are
-// gathered, and are NULL otherwise. tblName is expected to be the canonical
-// Oracle identifier as stored in the data dictionary (uppercase for
-// unquoted identifiers); it's re-quoted defensively to handle any
-// mixed-case input.
-func liveRowCount(ctx context.Context, db *sql.DB, tblName string) (int64, error) {
-	quoted := stringz.DoubleQuote(strings.ToUpper(tblName))
+// liveRowCount counts a view's rows or supplies a missing ALL_TABLES.NUM_ROWS.
+// Both names have the spelling stored in Oracle's dictionary.
+func liveRowCount(ctx context.Context, db *sql.DB, owner, tblName string) (int64, error) {
+	quoted := tablefq.T{Schema: owner, Table: tblName}.String()
 	var count int64
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quoted).Scan(&count); err != nil {
 		return 0, errw(err)
@@ -1070,13 +1025,13 @@ func liveRowCount(ctx context.Context, db *sql.DB, tblName string) (int64, error
 }
 
 // getColumnsMetadata returns metadata for all columns in a table.
-func getColumnsMetadata(ctx context.Context, db *sql.DB, tblName string) ([]*metadata.Column, error) {
-	// USER_TAB_COLS (not USER_TAB_COLUMNS) is the dictionary view that
+func getColumnsMetadata(ctx context.Context, db *sql.DB, owner, tblName string) ([]*metadata.Column, error) {
+	// ALL_TAB_COLS (not ALL_TAB_COLUMNS) is the dictionary view that
 	// exposes the IDENTITY_COLUMN / VIRTUAL_COLUMN / COLLATION flags. It
 	// also lists hidden/system columns (e.g. the shadow column backing an
 	// identity sequence, or function-based index expression columns), so
 	// HIDDEN_COLUMN = 'NO' restricts the result to the user-declared
-	// columns that USER_TAB_COLUMNS would have returned.
+	// columns that ALL_TAB_COLUMNS would have returned.
 	//
 	// go-ora reads the full DATA_DEFAULT LONG. DATA_DEFAULT_VC is unavailable
 	// on older servers and can truncate expressions to 4000 bytes.
@@ -1095,11 +1050,11 @@ func getColumnsMetadata(ctx context.Context, db *sql.DB, tblName string) ([]*met
     c.collation,
     c.data_default,
     cc.comments
-FROM user_tab_cols c
-LEFT JOIN user_col_comments cc
-    ON c.table_name = cc.table_name
+FROM all_tab_cols c
+LEFT JOIN all_col_comments cc
+    ON c.owner = cc.owner AND c.table_name = cc.table_name
     AND c.column_name = cc.column_name
-WHERE c.table_name = :1
+WHERE c.owner = :1 AND c.table_name = :2
   AND c.hidden_column = 'NO'
 ORDER BY c.column_id`
 
@@ -1107,12 +1062,12 @@ ORDER BY c.column_id`
 	// query so the scan loop can flag PK columns via a map lookup
 	// instead of issuing one COUNT(*) per column (a per-column round
 	// trip was the previous shape — quadratic on wide tables).
-	pkCols, err := getOraclePKColumnNames(ctx, db, tblName)
+	pkCols, err := getOraclePKColumnNames(ctx, db, owner, tblName)
 	if err != nil {
 		return nil, err
 	}
 
-	rows, err := db.QueryContext(ctx, query, strings.ToUpper(tblName))
+	rows, err := db.QueryContext(ctx, query, owner, tblName)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -1171,7 +1126,7 @@ ORDER BY c.column_id`
 	}
 
 	if hasVector {
-		if err = applyVectorColumnTypes(ctx, db, tblName, cols); err != nil {
+		if err = applyVectorColumnTypes(ctx, db, owner, tblName, cols); err != nil {
 			return nil, err
 		}
 	}
@@ -1180,7 +1135,7 @@ ORDER BY c.column_id`
 }
 
 // applyVectorColumnTypes sets ColumnType for each VECTOR column in cols to
-// its declared form from USER_TAB_COLS.VECTOR_INFO, e.g.
+// its declared form from ALL_TAB_COLS.VECTOR_INFO, e.g.
 // VECTOR(3,FLOAT32,DENSE). DATA_LENGTH for a VECTOR column is a storage size,
 // so without VECTOR_INFO the type is reported as bare VECTOR.
 //
@@ -1189,14 +1144,14 @@ ORDER BY c.column_id`
 // VECTOR_INFO column, so they never pay for this query, and no version check
 // is needed. If the server has VECTOR columns but not VECTOR_INFO, the
 // columns keep the bare VECTOR type.
-func applyVectorColumnTypes(ctx context.Context, db *sql.DB, tblName string, cols []*metadata.Column) error {
+func applyVectorColumnTypes(ctx context.Context, db *sql.DB, owner, tblName string, cols []*metadata.Column) error {
 	const query = `SELECT column_name, vector_info
-FROM user_tab_cols
-WHERE table_name = :1
+FROM all_tab_cols
+WHERE owner = :1 AND table_name = :2
   AND hidden_column = 'NO'
   AND data_type = 'VECTOR'`
 
-	rows, err := db.QueryContext(ctx, query, strings.ToUpper(tblName))
+	rows, err := db.QueryContext(ctx, query, owner, tblName)
 	if err != nil {
 		if hasErrCode(err, orshared.ErrCodeInvalidIdentifier) {
 			lg.FromContext(ctx).Debug("VECTOR_INFO not available, reporting bare VECTOR type",
@@ -1233,16 +1188,16 @@ WHERE table_name = :1
 // getOraclePKColumnNames returns the primary-key column names for
 // tblName as a set keyed by the column name. Returns an empty
 // (non-nil) map when the table has no primary key.
-func getOraclePKColumnNames(ctx context.Context, db *sql.DB, tblName string) (map[string]bool, error) {
+func getOraclePKColumnNames(ctx context.Context, db *sql.DB, owner, tblName string) (map[string]bool, error) {
 	log := lg.FromContext(ctx)
 	const query = `SELECT cols.column_name
-FROM user_constraints cons
-INNER JOIN user_cons_columns cols
-    ON cons.constraint_name = cols.constraint_name
-WHERE cons.table_name = :1
+FROM all_constraints cons
+INNER JOIN all_cons_columns cols
+    ON cons.owner = cols.owner AND cons.constraint_name = cols.constraint_name
+WHERE cons.owner = :1 AND cons.table_name = :2
   AND cons.constraint_type = 'P'`
 
-	rows, err := db.QueryContext(ctx, query, strings.ToUpper(tblName))
+	rows, err := db.QueryContext(ctx, query, owner, tblName)
 	if err != nil {
 		return nil, errw(err)
 	}

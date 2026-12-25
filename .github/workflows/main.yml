@@ -82,14 +82,10 @@ jobs:
           fetch-depth: 1
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/jsonschemer/go.mod
-            tools/jsonschemer/go.sum
+          # The Linux job and the first macOS shard save the cache.
+          save: ${{ github.ref == 'refs/heads/master' && matrix.shard == 1 }}
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
@@ -161,6 +157,32 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' && matrix.shard == 1 }}
         run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
 
+  release-scripts:
+    # The publish job runs these scripts from .goreleaser.yml, after every
+    # test has passed. Run them here too, so that a broken script fails a PR
+    # and not a release: v0.58.0 failed to publish this way.
+    #
+    # A separate job, because Linux test-nix is one of the jobs a PR waits on
+    # longest, and these scripts added about 35s to it.
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+
+      - name: Check release hook scripts
+        shell: bash
+        run: |
+          ./.generate-completions.sh
+          ./.manpages.sh
+          for f in completions/sq.{bash,zsh,fish,powershell} manpages/sq.1.gz; do
+            [ -s "$f" ] || { echo "::error::$f is missing or empty"; exit 1; }
+          done
+
   test-race:
     # The Go suite under the race detector (#1512). Data races (#1510, #1514)
     # otherwise go unreported: a racy test usually passes. Linux only, as a
@@ -182,9 +204,7 @@ jobs:
           fetch-depth: 1
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       # Same DuckDB extension cache as test-nix; see there.
       - name: Resolve DuckDB engine version
@@ -248,9 +268,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       - name: Build
         run: go build -tags '${{ env.BUILD_TAGS }}' -v ./...
@@ -328,7 +346,7 @@ jobs:
           else
             echo "jsonschema_lint=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$|scripts/go-test-shard\.sh$)' <<< "$code_changed"; then
+          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$|\.github/actions/|scripts/go-test-shard\.sh$)' <<< "$code_changed"; then
             echo "windows_full=true" >> "$GITHUB_OUTPUT"
           else
             echo "windows_full=false" >> "$GITHUB_OUTPUT"
@@ -375,14 +393,11 @@ jobs:
           fetch-depth: 1
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/jsonschemer/go.mod
-            tools/jsonschemer/go.sum
+          # The nightly run's first shard saves the Windows cache. The smoke job
+          # runs on every merge, but doesn't build the test packages.
+          save: ${{ github.ref == 'refs/heads/master' && matrix.shard == 1 }}
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
@@ -458,11 +473,28 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/jsonschemer/go.mod
-            tools/jsonschemer/go.sum
+          cache: false
+
+      # Not .github/actions/setup-go: this job checks out the PR head, which
+      # may predate it. Read the same cache; see that action.
+      - name: Locate the Go cache
+        id: go
+        shell: bash
+        run: |
+          {
+            echo "modcache=$(go env GOMODCACHE)"
+            echo "gocache=$(go env GOCACHE)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Go cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go.outputs.modcache }}
+            ${{ steps.go.outputs.gocache }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'tools/jsonschemer/go.mod', 'tools/jsonschemer/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Compare generated JSON Schemas with the merge base
         shell: bash
@@ -548,24 +580,17 @@ jobs:
           bash scripts/go-test-shard_test.sh
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/jsonschemer/go.mod
-            tools/jsonschemer/go.sum
+        uses: ./.github/actions/setup-go
 
       - name: Check JSON Schema freshness and test release tooling
-        run: make jsonschema-check jsonschemer-test jsonschemer-lint
+        run: make jsonschema-check jsonschemer-test
 
       - name: Set up Bun for JSON Schema linting
         if: needs.changes.outputs.jsonschema_lint == 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           # Keep in sync with format.yml.
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Lint JSON Schemas with Vacuum and Sourcemeta
         if: needs.changes.outputs.jsonschema_lint == 'true'
@@ -604,11 +629,17 @@ jobs:
           fi
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
-          skip-cache: true
           install-mode: "binary"
           version: ${{ env.GOLANGCI_LINT_VERSION }}
+
+      # After the step above, which puts its golangci-lint binary on the PATH.
+      # Without GOLANGCI_LINT, the script would build it from source.
+      - name: Lint the jsonschemer module
+        env:
+          GOLANGCI_LINT: golangci-lint
+        run: make jsonschemer-lint
 
   ci-ok:
     # The required status check for master's branch protection. Requiring
@@ -623,7 +654,7 @@ jobs:
     # always(), ci-ok would run and fail, leaving a failed ci-ok on the old
     # commit for automations that react to CI failures to pick up.
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    needs: [changes, lint, test-nix, test-windows-smoke, test-windows-full]
+    needs: [changes, lint, release-scripts, test-nix, test-windows-smoke, test-windows-full]
     runs-on: ubuntu-24.04
     steps:
       - name: Check job results
@@ -648,9 +679,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       - name: GoReleaser (build darwin binaries)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
@@ -691,9 +720,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       - name: GoReleaser (build linux-amd64 binaries)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
@@ -723,9 +750,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       - name: Install toolchain dependencies
         run: |
@@ -760,9 +785,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       - name: GoReleaser (build windows binaries)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
@@ -793,14 +816,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/jsonschemer/go.mod
-            tools/jsonschemer/go.sum
+        uses: ./.github/actions/setup-go
 
       - name: Verify schema release
         shell: bash
@@ -840,6 +856,7 @@ jobs:
     needs:
       - lint
       - release-verify
+      - release-scripts
       - test-nix
       - test-windows-full
       - binaries-darwin
@@ -858,14 +875,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/jsonschemer/go.mod
-            tools/jsonschemer/go.sum
+        uses: ./.github/actions/setup-go
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -1015,6 +1025,7 @@ jobs:
     needs: &docker_release_needs
       - lint
       - release-verify
+      - release-scripts
       - test-nix
       - test-windows-full
       - binaries-linux-amd64

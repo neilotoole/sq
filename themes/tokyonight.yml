@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=./theme.schema.json
+# $schema: ../jsonschema/theme.schema.json
 # Tokyo Night colors, from folke/tokyonight.nvim. Apache License 2.0.
 title: Tokyo Night
 description: "Deep blues with bright accents, after Tokyo at night. Night and Day styles. By Folke Lemaitre."

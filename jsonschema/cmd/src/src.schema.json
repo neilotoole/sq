@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/src/src.schema.json",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/src/src.schema.json",
   "title": "sq src --json",
   "description": "The active data source, or null when none is active.",
   "examples": [
@@ -87,6 +87,10 @@
           "description": "Continue with stale download if refresh fails",
           "type": "boolean"
         },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
+          "type": "boolean"
+        },
         "driver.csv.delim": {
           "description": "Delimiter for ingest CSV data",
           "type": "string"
@@ -94,6 +98,10 @@
         "driver.csv.empty-as-null": {
           "description": "Treat ingest empty CSV fields as NULL",
           "type": "boolean"
+        },
+        "driver.csv.text-columns": {
+          "description": "Ingest these CSV columns as text",
+          "type": "string"
         },
         "driver.databricks.ansi-mode": {
           "description": "Set the Databricks ansi_mode session setting",
@@ -128,7 +136,7 @@
           "type": "boolean"
         },
         "ingest.sample-size": {
-          "description": "Ingest data sample size for type detection",
+          "description": "Initial sample size for document ingest",
           "type": "integer"
         },
         "retry.max-interval": {

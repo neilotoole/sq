@@ -83,7 +83,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 }
 
 // Open implements driver.Driver.
-func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
+func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	log := lg.FromContext(ctx)
 	log.Debug(lgm.OpenSrc, lga.Src, src)
 
@@ -109,11 +109,19 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 			stmtCache:  map[string]map[string]*driver.StmtExecer{},
 		}
 
+		if !destGrip.SQLDriver().Dialect().CanWidenIngest {
+			open, closeReaders, err := d.files.TwoPassReader(ctx, src)
+			if err != nil {
+				return err
+			}
+			defer closeReaders()
+			job.newRdrFn = open
+		}
 		return d.ingestFn(ctx, job)
 	}
 
 	var err error
-	if g.impl, err = d.ingester.OpenIngest(ctx, src, allowCache, ingestFn); err != nil {
+	if g.impl, err = d.ingester.OpenIngest(ctx, src, mode, allowCache, ingestFn); err != nil {
 		return nil, err
 	}
 

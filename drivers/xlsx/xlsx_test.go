@@ -761,6 +761,8 @@ func TestIngestLateValue(t *testing.T) {
 		// keep their conversion to the sampled kind.
 		lossyData [][]string
 	}{
+		// Excelize formats a General numeric cell with 15 significant digits.
+		{"excel_general", []any{"a"}, [][]any{{2}, {int64(1234567890123451234)}}, []kind.Kind{kind.Float}, nil},
 		{"int_then_decimal", []any{"a"}, [][]any{{1}, {2}, {1.5}}, []kind.Kind{kind.Decimal}, nil},
 		{"int_then_text", []any{"a"}, [][]any{{1}, {2}, {"abc"}}, []kind.Kind{kind.Text}, nil},
 		{
