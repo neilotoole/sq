@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev4/error.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/error.schema.json",
   "title": "sq jsonschema error",
   "description": "A structured error written to stderr by sq when JSON error output is enabled.",
   "examples": [

@@ -567,7 +567,8 @@ jobs:
         run: |
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
           # dedup stubs docker on PATH), the release notes generator, the docker-publish
-          # script, the Repology check (stubs gh), the CPE check and the Databricks leaf assertion.
+          # script, the Repology check (stubs gh), the CPE check, and the check that named Go
+          # tests passed.
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
           bash scripts/release-notes_test.sh
@@ -850,6 +851,15 @@ jobs:
     secrets:
       SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
 
+  db-release-bigquery:
+    # BigQuery gates the release as Databricks does (gh #85).
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, release-verify]
+    permissions:
+      contents: read
+      id-token: write # db-bigquery.yml signs in to Google with it.
+    uses: ./.github/workflows/db-bigquery.yml
+
   publish:
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
@@ -865,6 +875,7 @@ jobs:
       - binaries-windows
       - db-release
       - db-release-databricks
+      - db-release-bigquery
     permissions:
       contents: read
       id-token: write # cosign keyless signing of checksums.txt (.goreleaser.yml signs:).
@@ -1032,6 +1043,7 @@ jobs:
       - binaries-linux-arm64
       - db-release
       - db-release-databricks
+      - db-release-bigquery
     env:
       DOCKER_VARIANT: slim
       IMAGE_TAG: ${{ github.ref_name }}

@@ -1436,9 +1436,10 @@ func sortedColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table)
 // order. The table's metadata can't give them, because which of a table's
 // columns a read returns, and in what order, can depend on the settings of
 // td's source. With no row to return, the database needn't read the table's
-// data, and ClickHouse, the one database whose reads are sorted, usually
-// doesn't. Some views do make it read rows: one with a scalar subquery, or
-// with an IN subquery in its WHERE, reads the rows that the subquery reads.
+// data. BigQuery bills nothing for the read of a table, and ClickHouse usually
+// reads no data. Some views do make ClickHouse read rows: one with a scalar
+// subquery, or with an IN subquery in its WHERE, reads the rows that the
+// subquery reads.
 func resultColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table) ([]string, error) {
 	meta, hasRow, err := probeQuery(ctx, qc, dataQuery(td, nil)+" | .[0:0]")
 	switch {

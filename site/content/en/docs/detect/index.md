@@ -310,6 +310,7 @@ table, it uses these types:
 | SQLite, rqlite | `UUID TEXT COLLATE NOCASE` |
 | MySQL, MariaDB | `CHAR(36)`                 |
 | Oracle         | `VARCHAR2(36)`             |
+| BigQuery       | `STRING`                   |
 
 MariaDB has a native `UUID` type, but `sq` doesn't use it yet.
 
