@@ -3517,7 +3517,7 @@ globalThis["mermaid"] = globalThis.__esbuild_esm_mermaid_nm["mermaid"].default;
 </head>
 <body>
 <h1>@sakila/pg</h1>
-<p class="sq-gen"><code><a href="https://sq.io/docs/inspect">sq inspect</a></code> @ <code>2026-05-23T04:03:38Z</code></p>
+<p class="sq-gen"><code><a href="https://sq.io/docs/inspect">sq inspect</a></code> @ <code>2026-12-25T05:25:59Z</code></p>
 <table>
 <thead>
 <tr><th>Property</th><th>Value</th></tr>
@@ -3526,12 +3526,13 @@ globalThis["mermaid"] = globalThis.__esbuild_esm_mermaid_nm["mermaid"].default;
 <tr><td>Name</td><td><code>sakila</code></td></tr>
 <tr><td>FQ name</td><td><code>sakila.public</code></td></tr>
 <tr><td>Driver</td><td><code>postgres</code></td></tr>
-<tr><td>DB product</td><td><code>PostgreSQL 12.16 on aarch64-unknown-linux-musl, compiled by gcc (Alpine 12.2.1_git20220924-r10) 12.2.1 20220924, 64-bit</code></td></tr>
-<tr><td>DB version</td><td><code>12.16</code></td></tr>
+<tr><td>DB product</td><td><code>PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit</code></td></tr>
+<tr><td>DB version</td><td><code>18.7</code></td></tr>
+<tr><td>DB semver</td><td><code>v18.7.0</code></td></tr>
 <tr><td>Schema</td><td><code>public</code></td></tr>
 <tr><td>Catalog</td><td><code>sakila</code></td></tr>
-<tr><td>Size</td><td><code>16.6MB</code></td></tr>
-<tr><td>Tables</td><td><code>21</code></td></tr>
+<tr><td>Size</td><td><code>16.1MB</code></td></tr>
+<tr><td>Tables</td><td><code>16</code></td></tr>
 <tr><td>Views</td><td><code>7</code></td></tr>
 <tr><td>Location</td><td><code>postgres://sakila:xxxxx@localhost/sakila</code></td></tr>
 </tbody>
@@ -3578,10 +3579,9 @@ erDiagram
         text last_name
         text email
         int address_id FK
-        bool activebool
-        date create_date
+        bool active
+        datetime create_date
         datetime last_update
-        int active
     }
     film {
         int film_id PK
@@ -3595,9 +3595,8 @@ erDiagram
         int length
         decimal replacement_cost
         unknown rating
-        datetime last_update
         unknown special_features
-        text fulltext
+        datetime last_update
     }
     film_actor {
         int actor_id PK,FK
@@ -3608,6 +3607,11 @@ erDiagram
         int film_id PK,FK
         int category_id PK,FK
         datetime last_update
+    }
+    film_text {
+        int film_id PK
+        text title
+        text description
     }
     inventory {
         int inventory_id PK
@@ -3627,54 +3631,7 @@ erDiagram
         int rental_id FK
         decimal amount
         datetime payment_date
-    }
-    payment_p2007_01 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
-    }
-    payment_p2007_02 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
-    }
-    payment_p2007_03 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
-    }
-    payment_p2007_04 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
-    }
-    payment_p2007_05 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
-    }
-    payment_p2007_06 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
+        datetime last_update
     }
     rental {
         int rental_id PK
@@ -3690,13 +3647,13 @@ erDiagram
         text first_name
         text last_name
         int address_id FK
+        bytes picture
         text email
         int store_id FK
         bool active
         text username
         text password
         datetime last_update
-        bytes picture
     }
     store {
         int store_id PK
@@ -3773,26 +3730,8 @@ erDiagram
     film ||--o{ inventory : &#34;inventory_film_id_fkey&#34;
     store ||--o{ inventory : &#34;inventory_store_id_fkey&#34;
     customer ||--o{ payment : &#34;payment_customer_id_fkey&#34;
-    rental ||--o{ payment : &#34;payment_rental_id_fkey&#34;
+    rental |o--o{ payment : &#34;payment_rental_id_fkey&#34;
     staff ||--o{ payment : &#34;payment_staff_id_fkey&#34;
-    customer ||--o{ payment_p2007_01 : &#34;payment_p2007_01_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_01 : &#34;payment_p2007_01_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_01 : &#34;payment_p2007_01_staff_id_fkey&#34;
-    customer ||--o{ payment_p2007_02 : &#34;payment_p2007_02_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_02 : &#34;payment_p2007_02_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_02 : &#34;payment_p2007_02_staff_id_fkey&#34;
-    customer ||--o{ payment_p2007_03 : &#34;payment_p2007_03_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_03 : &#34;payment_p2007_03_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_03 : &#34;payment_p2007_03_staff_id_fkey&#34;
-    customer ||--o{ payment_p2007_04 : &#34;payment_p2007_04_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_04 : &#34;payment_p2007_04_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_04 : &#34;payment_p2007_04_staff_id_fkey&#34;
-    customer ||--o{ payment_p2007_05 : &#34;payment_p2007_05_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_05 : &#34;payment_p2007_05_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_05 : &#34;payment_p2007_05_staff_id_fkey&#34;
-    customer ||--o{ payment_p2007_06 : &#34;payment_p2007_06_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_06 : &#34;payment_p2007_06_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_06 : &#34;payment_p2007_06_staff_id_fkey&#34;
     customer ||--o{ rental : &#34;rental_customer_id_fkey&#34;
     inventory ||--o{ rental : &#34;rental_inventory_id_fkey&#34;
     staff ||--o{ rental : &#34;rental_staff_id_fkey&#34;
@@ -3812,15 +3751,10 @@ erDiagram
 <a href="#film"><code>film</code></a>
 <a href="#film_actor"><code>film_actor</code></a>
 <a href="#film_category"><code>film_category</code></a>
+<a href="#film_text"><code>film_text</code></a>
 <a href="#inventory"><code>inventory</code></a>
 <a href="#language"><code>language</code></a>
 <a href="#payment"><code>payment</code></a>
-<a href="#payment_p2007_01"><code>payment_p2007_01</code></a>
-<a href="#payment_p2007_02"><code>payment_p2007_02</code></a>
-<a href="#payment_p2007_03"><code>payment_p2007_03</code></a>
-<a href="#payment_p2007_04"><code>payment_p2007_04</code></a>
-<a href="#payment_p2007_05"><code>payment_p2007_05</code></a>
-<a href="#payment_p2007_06"><code>payment_p2007_06</code></a>
 <a href="#rental"><code>rental</code></a>
 <a href="#staff"><code>staff</code></a>
 <a href="#store"><code>store</code></a>
@@ -3851,9 +3785,9 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>actor_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;actor_actor_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>first_name</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>last_name</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>actor_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.actor_actor_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>first_name</code></td><td><code>character varying(45)</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>last_name</code></td><td><code>character varying(45)</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td><code>now()</code></td></tr>
 </tbody>
 </table>
@@ -3876,8 +3810,17 @@ erDiagram
 <tr><td><code>idx_actor_last_name</code></td><td><code>last_name</code></td><td></td><td></td><td>btree</td></tr>
 </tbody>
 </table>
+<table>
+<caption id="actor-triggers"><a class="sq-anchor" href="#actor-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON actor FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+</tbody>
+</table>
 <h3 id="address" class="sq-table"><a class="sq-anchor" href="#address"><code>address</code></a></h3>
-<p class="summary">table · 603 rows · 144.0KB</p>
+<p class="summary">table · 603 rows · 160.0KB</p>
 <h4 id="address-erd"><a class="sq-anchor" href="#address-erd">Entity Relationship Diagram</a></h4>
 <pre class="mermaid">
 erDiagram
@@ -3902,13 +3845,13 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>address_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;address_address_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>address</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>address2</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td><td></td></tr>
-<tr><td><code>district</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>address_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.address_address_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>address</code></td><td><code>character varying(50)</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>address2</code></td><td><code>character varying(50)</code></td><td>✓</td><td></td><td></td><td></td></tr>
+<tr><td><code>district</code></td><td><code>character varying(20)</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>city_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>postal_code</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td><td></td></tr>
-<tr><td><code>phone</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>postal_code</code></td><td><code>character varying(10)</code></td><td>✓</td><td></td><td></td><td></td></tr>
+<tr><td><code>phone</code></td><td><code>character varying(20)</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td><code>now()</code></td></tr>
 </tbody>
 </table>
@@ -3934,6 +3877,15 @@ erDiagram
 <tr><td><code>idx_fk_city_id</code></td><td><code>city_id</code></td><td></td><td></td><td>btree</td></tr>
 </tbody>
 </table>
+<table>
+<caption id="address-triggers"><a class="sq-anchor" href="#address-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON address FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+</tbody>
+</table>
 <h3 id="category" class="sq-table"><a class="sq-anchor" href="#category"><code>category</code></a></h3>
 <p class="summary">table · 16 rows · 24.0KB</p>
 <h4 id="category-erd"><a class="sq-anchor" href="#category-erd">Entity Relationship Diagram</a></h4>
@@ -3952,8 +3904,8 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>category_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;category_category_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>name</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>category_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.category_category_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>name</code></td><td><code>character varying(25)</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td><code>now()</code></td></tr>
 </tbody>
 </table>
@@ -3975,8 +3927,17 @@ erDiagram
 <tr><td><code>category_pkey</code></td><td><code>category_id</code></td><td>✓</td><td>✓</td><td>btree</td></tr>
 </tbody>
 </table>
+<table>
+<caption id="category-triggers"><a class="sq-anchor" href="#category-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON category FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+</tbody>
+</table>
 <h3 id="city" class="sq-table"><a class="sq-anchor" href="#city"><code>city</code></a></h3>
-<p class="summary">table · 600 rows · 136.0KB</p>
+<p class="summary">table · 600 rows · 112.0KB</p>
 <h4 id="city-erd"><a class="sq-anchor" href="#city-erd">Entity Relationship Diagram</a></h4>
 <pre class="mermaid">
 erDiagram
@@ -3995,8 +3956,8 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>city_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;city_city_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>city</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>city_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.city_city_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>city</code></td><td><code>character varying(50)</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>country_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
 <tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td><code>now()</code></td></tr>
 </tbody>
@@ -4021,6 +3982,15 @@ erDiagram
 <tr><td><code>idx_fk_country_id</code></td><td><code>country_id</code></td><td></td><td></td><td>btree</td></tr>
 </tbody>
 </table>
+<table>
+<caption id="city-triggers"><a class="sq-anchor" href="#city-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON city FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+</tbody>
+</table>
 <h3 id="country" class="sq-table"><a class="sq-anchor" href="#country"><code>country</code></a></h3>
 <p class="summary">table · 109 rows · 24.0KB</p>
 <h4 id="country-erd"><a class="sq-anchor" href="#country-erd">Entity Relationship Diagram</a></h4>
@@ -4039,8 +4009,8 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>country_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;country_country_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>country</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>country_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.country_country_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>country</code></td><td><code>character varying(50)</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td><code>now()</code></td></tr>
 </tbody>
 </table>
@@ -4062,8 +4032,17 @@ erDiagram
 <tr><td><code>country_pkey</code></td><td><code>country_id</code></td><td>✓</td><td>✓</td><td>btree</td></tr>
 </tbody>
 </table>
+<table>
+<caption id="country-triggers"><a class="sq-anchor" href="#country-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON country FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+</tbody>
+</table>
 <h3 id="customer" class="sq-table"><a class="sq-anchor" href="#customer"><code>customer</code></a></h3>
-<p class="summary">table · 599 rows · 232.0KB</p>
+<p class="summary">table · 599 rows · 208.0KB</p>
 <h4 id="customer-erd"><a class="sq-anchor" href="#customer-erd">Entity Relationship Diagram</a></h4>
 <pre class="mermaid">
 erDiagram
@@ -4074,20 +4053,13 @@ erDiagram
         text last_name
         text email
         int address_id FK
-        bool activebool
-        date create_date
+        bool active
+        datetime create_date
         datetime last_update
-        int active
     }
     address ||--o{ customer : &#34;customer_address_id_fkey&#34;
     store ||--o{ customer : &#34;customer_store_id_fkey&#34;
     customer ||--o{ payment : &#34;payment_customer_id_fkey&#34;
-    customer ||--o{ payment_p2007_01 : &#34;payment_p2007_01_customer_id_fkey&#34;
-    customer ||--o{ payment_p2007_02 : &#34;payment_p2007_02_customer_id_fkey&#34;
-    customer ||--o{ payment_p2007_03 : &#34;payment_p2007_03_customer_id_fkey&#34;
-    customer ||--o{ payment_p2007_04 : &#34;payment_p2007_04_customer_id_fkey&#34;
-    customer ||--o{ payment_p2007_05 : &#34;payment_p2007_05_customer_id_fkey&#34;
-    customer ||--o{ payment_p2007_06 : &#34;payment_p2007_06_customer_id_fkey&#34;
     customer ||--o{ rental : &#34;rental_customer_id_fkey&#34;
 </pre>
 <table>
@@ -4096,16 +4068,15 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>customer_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;customer_customer_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>customer_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.customer_customer_id_seq&#39;::regclass)</code></td></tr>
 <tr><td><code>store_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>first_name</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>last_name</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>email</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td><td></td></tr>
+<tr><td><code>first_name</code></td><td><code>character varying(45)</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>last_name</code></td><td><code>character varying(45)</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>email</code></td><td><code>character varying(50)</code></td><td>✓</td><td></td><td></td><td></td></tr>
 <tr><td><code>address_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>activebool</code></td><td><code>boolean</code></td><td></td><td></td><td></td><td><code>true</code></td></tr>
-<tr><td><code>create_date</code></td><td><code>date</code></td><td></td><td></td><td></td><td><code>(&#39;now&#39;::text)::date</code></td></tr>
+<tr><td><code>active</code></td><td><code>boolean</code></td><td></td><td></td><td></td><td><code>true</code></td></tr>
+<tr><td><code>create_date</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td>✓</td><td></td><td></td><td><code>now()</code></td></tr>
-<tr><td><code>active</code></td><td><code>integer</code></td><td>✓</td><td></td><td></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -4117,12 +4088,6 @@ erDiagram
 <tr><td><code>address_id</code> <span class="fk-out">→</span> <code>address.address_id</code></td><td><code>customer_address_id_fkey</code></td><td>cascade</td><td>restrict</td></tr>
 <tr><td><code>store_id</code> <span class="fk-out">→</span> <code>store.store_id</code></td><td><code>customer_store_id_fkey</code></td><td>cascade</td><td>restrict</td></tr>
 <tr><td><code>customer_id</code> <span class="fk-in">←</span> <code>payment.customer_id</code></td><td><code>payment_customer_id_fkey</code></td><td>cascade</td><td>restrict</td></tr>
-<tr><td><code>customer_id</code> <span class="fk-in">←</span> <code>payment_p2007_01.customer_id</code></td><td><code>payment_p2007_01_customer_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>customer_id</code> <span class="fk-in">←</span> <code>payment_p2007_02.customer_id</code></td><td><code>payment_p2007_02_customer_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>customer_id</code> <span class="fk-in">←</span> <code>payment_p2007_03.customer_id</code></td><td><code>payment_p2007_03_customer_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>customer_id</code> <span class="fk-in">←</span> <code>payment_p2007_04.customer_id</code></td><td><code>payment_p2007_04_customer_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>customer_id</code> <span class="fk-in">←</span> <code>payment_p2007_05.customer_id</code></td><td><code>payment_p2007_05_customer_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>customer_id</code> <span class="fk-in">←</span> <code>payment_p2007_06.customer_id</code></td><td><code>payment_p2007_06_customer_id_fkey</code></td><td></td><td></td></tr>
 <tr><td><code>customer_id</code> <span class="fk-in">←</span> <code>rental.customer_id</code></td><td><code>rental_customer_id_fkey</code></td><td>cascade</td><td>restrict</td></tr>
 </tbody>
 </table>
@@ -4138,8 +4103,18 @@ erDiagram
 <tr><td><code>idx_last_name</code></td><td><code>last_name</code></td><td></td><td></td><td>btree</td></tr>
 </tbody>
 </table>
+<table>
+<caption id="customer-triggers"><a class="sq-anchor" href="#customer-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>customer_create_date</code></td><td>BEFORE</td><td>INSERT</td><td>✓</td><td><code>CREATE TRIGGER customer_create_date BEFORE INSERT ON customer FOR EACH ROW EXECUTE FUNCTION set_customer_create_date()</code></td></tr>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON customer FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+</tbody>
+</table>
 <h3 id="film" class="sq-table"><a class="sq-anchor" href="#film"><code>film</code></a></h3>
-<p class="summary">table · 1000 rows · 728.0KB</p>
+<p class="summary">table · 1000 rows · 416.0KB</p>
 <h4 id="film-erd"><a class="sq-anchor" href="#film-erd">Entity Relationship Diagram</a></h4>
 <pre class="mermaid">
 erDiagram
@@ -4155,9 +4130,8 @@ erDiagram
         int length
         decimal replacement_cost
         unknown rating
-        datetime last_update
         unknown special_features
-        text fulltext
+        datetime last_update
     }
     language |o--o{ film : &#34;film_original_language_id_fkey&#34;
     language ||--o{ film : &#34;film_language_id_fkey&#34;
@@ -4171,20 +4145,19 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>film_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;film_film_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>title</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>film_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.film_film_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>title</code></td><td><code>character varying(255)</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>description</code></td><td><code>text</code></td><td>✓</td><td></td><td></td><td></td></tr>
-<tr><td><code>release_year</code></td><td><code>integer</code></td><td>✓</td><td></td><td></td><td></td></tr>
+<tr><td><code>release_year</code></td><td><code>public.year</code></td><td>✓</td><td></td><td></td><td></td></tr>
 <tr><td><code>language_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
 <tr><td><code>original_language_id</code></td><td><code>smallint</code></td><td>✓</td><td></td><td>✓</td><td></td></tr>
 <tr><td><code>rental_duration</code></td><td><code>smallint</code></td><td></td><td></td><td></td><td><code>3</code></td></tr>
-<tr><td><code>rental_rate</code></td><td><code>numeric</code></td><td></td><td></td><td></td><td><code>4.99</code></td></tr>
+<tr><td><code>rental_rate</code></td><td><code>numeric(4,2)</code></td><td></td><td></td><td></td><td><code>4.99</code></td></tr>
 <tr><td><code>length</code></td><td><code>smallint</code></td><td>✓</td><td></td><td></td><td></td></tr>
-<tr><td><code>replacement_cost</code></td><td><code>numeric</code></td><td></td><td></td><td></td><td><code>19.99</code></td></tr>
-<tr><td><code>rating</code></td><td><code>USER-DEFINED</code></td><td>✓</td><td></td><td></td><td><code>&#39;G&#39;::mpaa_rating</code></td></tr>
+<tr><td><code>replacement_cost</code></td><td><code>numeric(5,2)</code></td><td></td><td></td><td></td><td><code>19.99</code></td></tr>
+<tr><td><code>rating</code></td><td><code>public.mpaa_rating</code></td><td>✓</td><td></td><td></td><td><code>&#39;G&#39;::public.mpaa_rating</code></td></tr>
+<tr><td><code>special_features</code></td><td><code>text[]</code></td><td>✓</td><td></td><td></td><td></td></tr>
 <tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td><code>now()</code></td></tr>
-<tr><td><code>special_features</code></td><td><code>ARRAY</code></td><td>✓</td><td></td><td></td><td></td></tr>
-<tr><td><code>fulltext</code></td><td><code>tsvector</code></td><td></td><td></td><td></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -4206,15 +4179,26 @@ erDiagram
 <tr><th>Index</th><th>Columns</th><th>Unique</th><th>Primary</th><th>Type</th></tr>
 </thead>
 <tbody>
-<tr><td><code>film_fulltext_idx</code></td><td><code>fulltext</code></td><td></td><td></td><td>gist</td></tr>
 <tr><td><code>film_pkey</code></td><td><code>film_id</code></td><td>✓</td><td>✓</td><td>btree</td></tr>
 <tr><td><code>idx_fk_language_id</code></td><td><code>language_id</code></td><td></td><td></td><td>btree</td></tr>
 <tr><td><code>idx_fk_original_language_id</code></td><td><code>original_language_id</code></td><td></td><td></td><td>btree</td></tr>
 <tr><td><code>idx_title</code></td><td><code>title</code></td><td></td><td></td><td>btree</td></tr>
 </tbody>
 </table>
+<table>
+<caption id="film-triggers"><a class="sq-anchor" href="#film-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>del_film</code></td><td>AFTER</td><td>DELETE</td><td>✓</td><td><code>CREATE TRIGGER del_film AFTER DELETE ON film FOR EACH ROW EXECUTE FUNCTION film_text_del()</code></td></tr>
+<tr><td><code>ins_film</code></td><td>AFTER</td><td>INSERT</td><td>✓</td><td><code>CREATE TRIGGER ins_film AFTER INSERT ON film FOR EACH ROW EXECUTE FUNCTION film_text_ins()</code></td></tr>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON film FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+<tr><td><code>upd_film</code></td><td>AFTER</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER upd_film AFTER UPDATE ON film FOR EACH ROW EXECUTE FUNCTION film_text_upd()</code></td></tr>
+</tbody>
+</table>
 <h3 id="film_actor" class="sq-table"><a class="sq-anchor" href="#film_actor"><code>film_actor</code></a></h3>
-<p class="summary">table · 5462 rows · 568.0KB</p>
+<p class="summary">table · 5462 rows · 496.0KB</p>
 <h4 id="film_actor-erd"><a class="sq-anchor" href="#film_actor-erd">Entity Relationship Diagram</a></h4>
 <pre class="mermaid">
 erDiagram
@@ -4257,8 +4241,17 @@ erDiagram
 <tr><td><code>idx_fk_film_id</code></td><td><code>film_id</code></td><td></td><td></td><td>btree</td></tr>
 </tbody>
 </table>
+<table>
+<caption id="film_actor-triggers"><a class="sq-anchor" href="#film_actor-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✗</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON film_actor FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+</tbody>
+</table>
 <h3 id="film_category" class="sq-table"><a class="sq-anchor" href="#film_category"><code>film_category</code></a></h3>
-<p class="summary">table · 1000 rows · 112.0KB</p>
+<p class="summary">table · 1000 rows · 128.0KB</p>
 <h4 id="film_category-erd"><a class="sq-anchor" href="#film_category-erd">Entity Relationship Diagram</a></h4>
 <pre class="mermaid">
 erDiagram
@@ -4298,10 +4291,51 @@ erDiagram
 </thead>
 <tbody>
 <tr><td><code>film_category_pkey</code></td><td><code>film_id, category_id</code></td><td>✓</td><td>✓</td><td>btree</td></tr>
+<tr><td><code>idx_fk_film_category_category_id</code></td><td><code>category_id</code></td><td></td><td></td><td>btree</td></tr>
+</tbody>
+</table>
+<table>
+<caption id="film_category-triggers"><a class="sq-anchor" href="#film_category-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON film_category FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+</tbody>
+</table>
+<h3 id="film_text" class="sq-table"><a class="sq-anchor" href="#film_text"><code>film_text</code></a></h3>
+<p class="summary">table · 1000 rows · 328.0KB</p>
+<h4 id="film_text-erd"><a class="sq-anchor" href="#film_text-erd">Entity Relationship Diagram</a></h4>
+<pre class="mermaid">
+erDiagram
+    film_text {
+        int film_id PK
+        text title
+        text description
+    }
+</pre>
+<table>
+<caption id="film_text-columns"><a class="sq-anchor" href="#film_text-columns">Columns</a></caption>
+<thead>
+<tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th></tr>
+</thead>
+<tbody>
+<tr><td><code>film_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td></tr>
+<tr><td><code>title</code></td><td><code>character varying(255)</code></td><td></td><td></td><td></td></tr>
+<tr><td><code>description</code></td><td><code>text</code></td><td>✓</td><td></td><td></td></tr>
+</tbody>
+</table>
+<table>
+<caption id="film_text-indexes"><a class="sq-anchor" href="#film_text-indexes">Indexes</a></caption>
+<thead>
+<tr><th>Index</th><th>Columns</th><th>Unique</th><th>Primary</th><th>Type</th></tr>
+</thead>
+<tbody>
+<tr><td><code>film_text_pkey</code></td><td><code>film_id</code></td><td>✓</td><td>✓</td><td>btree</td></tr>
 </tbody>
 </table>
 <h3 id="inventory" class="sq-table"><a class="sq-anchor" href="#inventory"><code>inventory</code></a></h3>
-<p class="summary">table · 4581 rows · 488.0KB</p>
+<p class="summary">table · 4581 rows · 536.0KB</p>
 <h4 id="inventory-erd"><a class="sq-anchor" href="#inventory-erd">Entity Relationship Diagram</a></h4>
 <pre class="mermaid">
 erDiagram
@@ -4321,7 +4355,7 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>inventory_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;inventory_inventory_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>inventory_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.inventory_inventory_id_seq&#39;::regclass)</code></td></tr>
 <tr><td><code>film_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
 <tr><td><code>store_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
 <tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td><code>now()</code></td></tr>
@@ -4344,8 +4378,18 @@ erDiagram
 <tr><th>Index</th><th>Columns</th><th>Unique</th><th>Primary</th><th>Type</th></tr>
 </thead>
 <tbody>
+<tr><td><code>idx_fk_inventory_film_id</code></td><td><code>film_id</code></td><td></td><td></td><td>btree</td></tr>
 <tr><td><code>idx_store_id_film_id</code></td><td><code>store_id, film_id</code></td><td></td><td></td><td>btree</td></tr>
 <tr><td><code>inventory_pkey</code></td><td><code>inventory_id</code></td><td>✓</td><td>✓</td><td>btree</td></tr>
+</tbody>
+</table>
+<table>
+<caption id="inventory-triggers"><a class="sq-anchor" href="#inventory-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON inventory FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
 </tbody>
 </table>
 <h3 id="language" class="sq-table"><a class="sq-anchor" href="#language"><code>language</code></a></h3>
@@ -4367,8 +4411,8 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>language_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;language_language_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>name</code></td><td><code>character</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>language_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.language_language_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>name</code></td><td><code>character(20)</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td><code>now()</code></td></tr>
 </tbody>
 </table>
@@ -4391,8 +4435,17 @@ erDiagram
 <tr><td><code>language_pkey</code></td><td><code>language_id</code></td><td>✓</td><td>✓</td><td>btree</td></tr>
 </tbody>
 </table>
+<table>
+<caption id="language-triggers"><a class="sq-anchor" href="#language-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON language FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+</tbody>
+</table>
 <h3 id="payment" class="sq-table"><a class="sq-anchor" href="#payment"><code>payment</code></a></h3>
-<p class="summary">table · 16049 rows · 2.0MB</p>
+<p class="summary">table · 16049 rows · 2.2MB</p>
 <h4 id="payment-erd"><a class="sq-anchor" href="#payment-erd">Entity Relationship Diagram</a></h4>
 <pre class="mermaid">
 erDiagram
@@ -4403,9 +4456,10 @@ erDiagram
         int rental_id FK
         decimal amount
         datetime payment_date
+        datetime last_update
     }
     customer ||--o{ payment : &#34;payment_customer_id_fkey&#34;
-    rental ||--o{ payment : &#34;payment_rental_id_fkey&#34;
+    rental |o--o{ payment : &#34;payment_rental_id_fkey&#34;
     staff ||--o{ payment : &#34;payment_staff_id_fkey&#34;
 </pre>
 <table>
@@ -4414,12 +4468,13 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>payment_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;payment_payment_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>payment_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.payment_payment_id_seq&#39;::regclass)</code></td></tr>
 <tr><td><code>customer_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
 <tr><td><code>staff_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>rental_id</code></td><td><code>integer</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>amount</code></td><td><code>numeric</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>rental_id</code></td><td><code>integer</code></td><td>✓</td><td></td><td>✓</td><td></td></tr>
+<tr><td><code>amount</code></td><td><code>numeric(5,2)</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>payment_date</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td>✓</td><td></td><td></td><td><code>now()</code></td></tr>
 </tbody>
 </table>
 <table>
@@ -4440,320 +4495,19 @@ erDiagram
 </thead>
 <tbody>
 <tr><td><code>idx_fk_customer_id</code></td><td><code>customer_id</code></td><td></td><td></td><td>btree</td></tr>
+<tr><td><code>idx_fk_payment_rental_id</code></td><td><code>rental_id</code></td><td></td><td></td><td>btree</td></tr>
 <tr><td><code>idx_fk_staff_id</code></td><td><code>staff_id</code></td><td></td><td></td><td>btree</td></tr>
 <tr><td><code>payment_pkey</code></td><td><code>payment_id</code></td><td>✓</td><td>✓</td><td>btree</td></tr>
 </tbody>
 </table>
-<h3 id="payment_p2007_01" class="sq-table"><a class="sq-anchor" href="#payment_p2007_01"><code>payment_p2007_01</code></a></h3>
-<p class="summary">table · 0 rows · 16.0KB</p>
-<h4 id="payment_p2007_01-erd"><a class="sq-anchor" href="#payment_p2007_01-erd">Entity Relationship Diagram</a></h4>
-<pre class="mermaid">
-erDiagram
-    payment_p2007_01 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
-    }
-    customer ||--o{ payment_p2007_01 : &#34;payment_p2007_01_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_01 : &#34;payment_p2007_01_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_01 : &#34;payment_p2007_01_staff_id_fkey&#34;
-</pre>
 <table>
-<caption id="payment_p2007_01-columns"><a class="sq-anchor" href="#payment_p2007_01-columns">Columns</a></caption>
+<caption id="payment-triggers"><a class="sq-anchor" href="#payment-triggers">Triggers</a></caption>
 <thead>
-<tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
 </thead>
 <tbody>
-<tr><td><code>payment_id</code></td><td><code>integer</code></td><td></td><td></td><td></td><td><code>nextval(&#39;payment_payment_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>customer_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>staff_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>rental_id</code></td><td><code>integer</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>amount</code></td><td><code>numeric</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>payment_date</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_01-foreign-keys"><a class="sq-anchor" href="#payment_p2007_01-foreign-keys">Foreign keys</a></caption>
-<thead>
-<tr><th>Relationship <span class="fk-legend">(<span class="fk-out">→</span> references · <span class="fk-in">←</span> referenced by)</span></th><th>Constraint</th><th>On update</th><th>On delete</th></tr>
-</thead>
-<tbody>
-<tr><td><code>customer_id</code> <span class="fk-out">→</span> <code>customer.customer_id</code></td><td><code>payment_p2007_01_customer_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>rental_id</code> <span class="fk-out">→</span> <code>rental.rental_id</code></td><td><code>payment_p2007_01_rental_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-out">→</span> <code>staff.staff_id</code></td><td><code>payment_p2007_01_staff_id_fkey</code></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_01-indexes"><a class="sq-anchor" href="#payment_p2007_01-indexes">Indexes</a></caption>
-<thead>
-<tr><th>Index</th><th>Columns</th><th>Unique</th><th>Primary</th><th>Type</th></tr>
-</thead>
-<tbody>
-<tr><td><code>idx_fk_payment_p2007_01_customer_id</code></td><td><code>customer_id</code></td><td></td><td></td><td>btree</td></tr>
-<tr><td><code>idx_fk_payment_p2007_01_staff_id</code></td><td><code>staff_id</code></td><td></td><td></td><td>btree</td></tr>
-</tbody>
-</table>
-<h3 id="payment_p2007_02" class="sq-table"><a class="sq-anchor" href="#payment_p2007_02"><code>payment_p2007_02</code></a></h3>
-<p class="summary">table · 0 rows · 16.0KB</p>
-<h4 id="payment_p2007_02-erd"><a class="sq-anchor" href="#payment_p2007_02-erd">Entity Relationship Diagram</a></h4>
-<pre class="mermaid">
-erDiagram
-    payment_p2007_02 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
-    }
-    customer ||--o{ payment_p2007_02 : &#34;payment_p2007_02_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_02 : &#34;payment_p2007_02_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_02 : &#34;payment_p2007_02_staff_id_fkey&#34;
-</pre>
-<table>
-<caption id="payment_p2007_02-columns"><a class="sq-anchor" href="#payment_p2007_02-columns">Columns</a></caption>
-<thead>
-<tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
-</thead>
-<tbody>
-<tr><td><code>payment_id</code></td><td><code>integer</code></td><td></td><td></td><td></td><td><code>nextval(&#39;payment_payment_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>customer_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>staff_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>rental_id</code></td><td><code>integer</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>amount</code></td><td><code>numeric</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>payment_date</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_02-foreign-keys"><a class="sq-anchor" href="#payment_p2007_02-foreign-keys">Foreign keys</a></caption>
-<thead>
-<tr><th>Relationship <span class="fk-legend">(<span class="fk-out">→</span> references · <span class="fk-in">←</span> referenced by)</span></th><th>Constraint</th><th>On update</th><th>On delete</th></tr>
-</thead>
-<tbody>
-<tr><td><code>customer_id</code> <span class="fk-out">→</span> <code>customer.customer_id</code></td><td><code>payment_p2007_02_customer_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>rental_id</code> <span class="fk-out">→</span> <code>rental.rental_id</code></td><td><code>payment_p2007_02_rental_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-out">→</span> <code>staff.staff_id</code></td><td><code>payment_p2007_02_staff_id_fkey</code></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_02-indexes"><a class="sq-anchor" href="#payment_p2007_02-indexes">Indexes</a></caption>
-<thead>
-<tr><th>Index</th><th>Columns</th><th>Unique</th><th>Primary</th><th>Type</th></tr>
-</thead>
-<tbody>
-<tr><td><code>idx_fk_payment_p2007_02_customer_id</code></td><td><code>customer_id</code></td><td></td><td></td><td>btree</td></tr>
-<tr><td><code>idx_fk_payment_p2007_02_staff_id</code></td><td><code>staff_id</code></td><td></td><td></td><td>btree</td></tr>
-</tbody>
-</table>
-<h3 id="payment_p2007_03" class="sq-table"><a class="sq-anchor" href="#payment_p2007_03"><code>payment_p2007_03</code></a></h3>
-<p class="summary">table · 0 rows · 16.0KB</p>
-<h4 id="payment_p2007_03-erd"><a class="sq-anchor" href="#payment_p2007_03-erd">Entity Relationship Diagram</a></h4>
-<pre class="mermaid">
-erDiagram
-    payment_p2007_03 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
-    }
-    customer ||--o{ payment_p2007_03 : &#34;payment_p2007_03_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_03 : &#34;payment_p2007_03_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_03 : &#34;payment_p2007_03_staff_id_fkey&#34;
-</pre>
-<table>
-<caption id="payment_p2007_03-columns"><a class="sq-anchor" href="#payment_p2007_03-columns">Columns</a></caption>
-<thead>
-<tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
-</thead>
-<tbody>
-<tr><td><code>payment_id</code></td><td><code>integer</code></td><td></td><td></td><td></td><td><code>nextval(&#39;payment_payment_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>customer_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>staff_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>rental_id</code></td><td><code>integer</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>amount</code></td><td><code>numeric</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>payment_date</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_03-foreign-keys"><a class="sq-anchor" href="#payment_p2007_03-foreign-keys">Foreign keys</a></caption>
-<thead>
-<tr><th>Relationship <span class="fk-legend">(<span class="fk-out">→</span> references · <span class="fk-in">←</span> referenced by)</span></th><th>Constraint</th><th>On update</th><th>On delete</th></tr>
-</thead>
-<tbody>
-<tr><td><code>customer_id</code> <span class="fk-out">→</span> <code>customer.customer_id</code></td><td><code>payment_p2007_03_customer_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>rental_id</code> <span class="fk-out">→</span> <code>rental.rental_id</code></td><td><code>payment_p2007_03_rental_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-out">→</span> <code>staff.staff_id</code></td><td><code>payment_p2007_03_staff_id_fkey</code></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_03-indexes"><a class="sq-anchor" href="#payment_p2007_03-indexes">Indexes</a></caption>
-<thead>
-<tr><th>Index</th><th>Columns</th><th>Unique</th><th>Primary</th><th>Type</th></tr>
-</thead>
-<tbody>
-<tr><td><code>idx_fk_payment_p2007_03_customer_id</code></td><td><code>customer_id</code></td><td></td><td></td><td>btree</td></tr>
-<tr><td><code>idx_fk_payment_p2007_03_staff_id</code></td><td><code>staff_id</code></td><td></td><td></td><td>btree</td></tr>
-</tbody>
-</table>
-<h3 id="payment_p2007_04" class="sq-table"><a class="sq-anchor" href="#payment_p2007_04"><code>payment_p2007_04</code></a></h3>
-<p class="summary">table · 0 rows · 16.0KB</p>
-<h4 id="payment_p2007_04-erd"><a class="sq-anchor" href="#payment_p2007_04-erd">Entity Relationship Diagram</a></h4>
-<pre class="mermaid">
-erDiagram
-    payment_p2007_04 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
-    }
-    customer ||--o{ payment_p2007_04 : &#34;payment_p2007_04_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_04 : &#34;payment_p2007_04_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_04 : &#34;payment_p2007_04_staff_id_fkey&#34;
-</pre>
-<table>
-<caption id="payment_p2007_04-columns"><a class="sq-anchor" href="#payment_p2007_04-columns">Columns</a></caption>
-<thead>
-<tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
-</thead>
-<tbody>
-<tr><td><code>payment_id</code></td><td><code>integer</code></td><td></td><td></td><td></td><td><code>nextval(&#39;payment_payment_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>customer_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>staff_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>rental_id</code></td><td><code>integer</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>amount</code></td><td><code>numeric</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>payment_date</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_04-foreign-keys"><a class="sq-anchor" href="#payment_p2007_04-foreign-keys">Foreign keys</a></caption>
-<thead>
-<tr><th>Relationship <span class="fk-legend">(<span class="fk-out">→</span> references · <span class="fk-in">←</span> referenced by)</span></th><th>Constraint</th><th>On update</th><th>On delete</th></tr>
-</thead>
-<tbody>
-<tr><td><code>customer_id</code> <span class="fk-out">→</span> <code>customer.customer_id</code></td><td><code>payment_p2007_04_customer_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>rental_id</code> <span class="fk-out">→</span> <code>rental.rental_id</code></td><td><code>payment_p2007_04_rental_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-out">→</span> <code>staff.staff_id</code></td><td><code>payment_p2007_04_staff_id_fkey</code></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_04-indexes"><a class="sq-anchor" href="#payment_p2007_04-indexes">Indexes</a></caption>
-<thead>
-<tr><th>Index</th><th>Columns</th><th>Unique</th><th>Primary</th><th>Type</th></tr>
-</thead>
-<tbody>
-<tr><td><code>idx_fk_payment_p2007_04_customer_id</code></td><td><code>customer_id</code></td><td></td><td></td><td>btree</td></tr>
-<tr><td><code>idx_fk_payment_p2007_04_staff_id</code></td><td><code>staff_id</code></td><td></td><td></td><td>btree</td></tr>
-</tbody>
-</table>
-<h3 id="payment_p2007_05" class="sq-table"><a class="sq-anchor" href="#payment_p2007_05"><code>payment_p2007_05</code></a></h3>
-<p class="summary">table · 0 rows · 16.0KB</p>
-<h4 id="payment_p2007_05-erd"><a class="sq-anchor" href="#payment_p2007_05-erd">Entity Relationship Diagram</a></h4>
-<pre class="mermaid">
-erDiagram
-    payment_p2007_05 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
-    }
-    customer ||--o{ payment_p2007_05 : &#34;payment_p2007_05_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_05 : &#34;payment_p2007_05_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_05 : &#34;payment_p2007_05_staff_id_fkey&#34;
-</pre>
-<table>
-<caption id="payment_p2007_05-columns"><a class="sq-anchor" href="#payment_p2007_05-columns">Columns</a></caption>
-<thead>
-<tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
-</thead>
-<tbody>
-<tr><td><code>payment_id</code></td><td><code>integer</code></td><td></td><td></td><td></td><td><code>nextval(&#39;payment_payment_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>customer_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>staff_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>rental_id</code></td><td><code>integer</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>amount</code></td><td><code>numeric</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>payment_date</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_05-foreign-keys"><a class="sq-anchor" href="#payment_p2007_05-foreign-keys">Foreign keys</a></caption>
-<thead>
-<tr><th>Relationship <span class="fk-legend">(<span class="fk-out">→</span> references · <span class="fk-in">←</span> referenced by)</span></th><th>Constraint</th><th>On update</th><th>On delete</th></tr>
-</thead>
-<tbody>
-<tr><td><code>customer_id</code> <span class="fk-out">→</span> <code>customer.customer_id</code></td><td><code>payment_p2007_05_customer_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>rental_id</code> <span class="fk-out">→</span> <code>rental.rental_id</code></td><td><code>payment_p2007_05_rental_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-out">→</span> <code>staff.staff_id</code></td><td><code>payment_p2007_05_staff_id_fkey</code></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_05-indexes"><a class="sq-anchor" href="#payment_p2007_05-indexes">Indexes</a></caption>
-<thead>
-<tr><th>Index</th><th>Columns</th><th>Unique</th><th>Primary</th><th>Type</th></tr>
-</thead>
-<tbody>
-<tr><td><code>idx_fk_payment_p2007_05_customer_id</code></td><td><code>customer_id</code></td><td></td><td></td><td>btree</td></tr>
-<tr><td><code>idx_fk_payment_p2007_05_staff_id</code></td><td><code>staff_id</code></td><td></td><td></td><td>btree</td></tr>
-</tbody>
-</table>
-<h3 id="payment_p2007_06" class="sq-table"><a class="sq-anchor" href="#payment_p2007_06"><code>payment_p2007_06</code></a></h3>
-<p class="summary">table · 0 rows · 16.0KB</p>
-<h4 id="payment_p2007_06-erd"><a class="sq-anchor" href="#payment_p2007_06-erd">Entity Relationship Diagram</a></h4>
-<pre class="mermaid">
-erDiagram
-    payment_p2007_06 {
-        int payment_id
-        int customer_id FK
-        int staff_id FK
-        int rental_id FK
-        decimal amount
-        datetime payment_date
-    }
-    customer ||--o{ payment_p2007_06 : &#34;payment_p2007_06_customer_id_fkey&#34;
-    rental ||--o{ payment_p2007_06 : &#34;payment_p2007_06_rental_id_fkey&#34;
-    staff ||--o{ payment_p2007_06 : &#34;payment_p2007_06_staff_id_fkey&#34;
-</pre>
-<table>
-<caption id="payment_p2007_06-columns"><a class="sq-anchor" href="#payment_p2007_06-columns">Columns</a></caption>
-<thead>
-<tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
-</thead>
-<tbody>
-<tr><td><code>payment_id</code></td><td><code>integer</code></td><td></td><td></td><td></td><td><code>nextval(&#39;payment_payment_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>customer_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>staff_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>rental_id</code></td><td><code>integer</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>amount</code></td><td><code>numeric</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>payment_date</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_06-foreign-keys"><a class="sq-anchor" href="#payment_p2007_06-foreign-keys">Foreign keys</a></caption>
-<thead>
-<tr><th>Relationship <span class="fk-legend">(<span class="fk-out">→</span> references · <span class="fk-in">←</span> referenced by)</span></th><th>Constraint</th><th>On update</th><th>On delete</th></tr>
-</thead>
-<tbody>
-<tr><td><code>customer_id</code> <span class="fk-out">→</span> <code>customer.customer_id</code></td><td><code>payment_p2007_06_customer_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>rental_id</code> <span class="fk-out">→</span> <code>rental.rental_id</code></td><td><code>payment_p2007_06_rental_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-out">→</span> <code>staff.staff_id</code></td><td><code>payment_p2007_06_staff_id_fkey</code></td><td></td><td></td></tr>
-</tbody>
-</table>
-<table>
-<caption id="payment_p2007_06-indexes"><a class="sq-anchor" href="#payment_p2007_06-indexes">Indexes</a></caption>
-<thead>
-<tr><th>Index</th><th>Columns</th><th>Unique</th><th>Primary</th><th>Type</th></tr>
-</thead>
-<tbody>
-<tr><td><code>idx_fk_payment_p2007_06_customer_id</code></td><td><code>customer_id</code></td><td></td><td></td><td>btree</td></tr>
-<tr><td><code>idx_fk_payment_p2007_06_staff_id</code></td><td><code>staff_id</code></td><td></td><td></td><td>btree</td></tr>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON payment FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+<tr><td><code>payment_date</code></td><td>BEFORE</td><td>INSERT</td><td>✓</td><td><code>CREATE TRIGGER payment_date BEFORE INSERT ON payment FOR EACH ROW EXECUTE FUNCTION set_payment_date()</code></td></tr>
 </tbody>
 </table>
 <h3 id="rental" class="sq-table"><a class="sq-anchor" href="#rental"><code>rental</code></a></h3>
@@ -4770,13 +4524,7 @@ erDiagram
         int staff_id FK
         datetime last_update
     }
-    rental ||--o{ payment : &#34;payment_rental_id_fkey&#34;
-    rental ||--o{ payment_p2007_01 : &#34;payment_p2007_01_rental_id_fkey&#34;
-    rental ||--o{ payment_p2007_02 : &#34;payment_p2007_02_rental_id_fkey&#34;
-    rental ||--o{ payment_p2007_03 : &#34;payment_p2007_03_rental_id_fkey&#34;
-    rental ||--o{ payment_p2007_04 : &#34;payment_p2007_04_rental_id_fkey&#34;
-    rental ||--o{ payment_p2007_05 : &#34;payment_p2007_05_rental_id_fkey&#34;
-    rental ||--o{ payment_p2007_06 : &#34;payment_p2007_06_rental_id_fkey&#34;
+    rental |o--o{ payment : &#34;payment_rental_id_fkey&#34;
     customer ||--o{ rental : &#34;rental_customer_id_fkey&#34;
     inventory ||--o{ rental : &#34;rental_inventory_id_fkey&#34;
     staff ||--o{ rental : &#34;rental_staff_id_fkey&#34;
@@ -4787,7 +4535,7 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>rental_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;rental_rental_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>rental_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.rental_rental_id_seq&#39;::regclass)</code></td></tr>
 <tr><td><code>rental_date</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>inventory_id</code></td><td><code>integer</code></td><td></td><td></td><td>✓</td><td></td></tr>
 <tr><td><code>customer_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
@@ -4805,12 +4553,6 @@ erDiagram
 <tr><td><code>customer_id</code> <span class="fk-out">→</span> <code>customer.customer_id</code></td><td><code>rental_customer_id_fkey</code></td><td>cascade</td><td>restrict</td></tr>
 <tr><td><code>inventory_id</code> <span class="fk-out">→</span> <code>inventory.inventory_id</code></td><td><code>rental_inventory_id_fkey</code></td><td>cascade</td><td>restrict</td></tr>
 <tr><td><code>staff_id</code> <span class="fk-out">→</span> <code>staff.staff_id</code></td><td><code>rental_staff_id_fkey</code></td><td>cascade</td><td>restrict</td></tr>
-<tr><td><code>rental_id</code> <span class="fk-in">←</span> <code>payment_p2007_01.rental_id</code></td><td><code>payment_p2007_01_rental_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>rental_id</code> <span class="fk-in">←</span> <code>payment_p2007_02.rental_id</code></td><td><code>payment_p2007_02_rental_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>rental_id</code> <span class="fk-in">←</span> <code>payment_p2007_03.rental_id</code></td><td><code>payment_p2007_03_rental_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>rental_id</code> <span class="fk-in">←</span> <code>payment_p2007_04.rental_id</code></td><td><code>payment_p2007_04_rental_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>rental_id</code> <span class="fk-in">←</span> <code>payment_p2007_05.rental_id</code></td><td><code>payment_p2007_05_rental_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>rental_id</code> <span class="fk-in">←</span> <code>payment_p2007_06.rental_id</code></td><td><code>payment_p2007_06_rental_id_fkey</code></td><td></td><td></td></tr>
 <tr><td><code>rental_id</code> <span class="fk-in">←</span> <code>payment.rental_id</code></td><td><code>payment_rental_id_fkey</code></td><td>cascade</td><td>set null</td></tr>
 </tbody>
 </table>
@@ -4821,12 +4563,24 @@ erDiagram
 </thead>
 <tbody>
 <tr><td><code>idx_fk_inventory_id</code></td><td><code>inventory_id</code></td><td></td><td></td><td>btree</td></tr>
+<tr><td><code>idx_fk_rental_customer_id</code></td><td><code>customer_id</code></td><td></td><td></td><td>btree</td></tr>
+<tr><td><code>idx_fk_rental_staff_id</code></td><td><code>staff_id</code></td><td></td><td></td><td>btree</td></tr>
 <tr><td><code>idx_unq_rental_rental_date_inventory_id_customer_id</code></td><td><code>rental_date, inventory_id, customer_id</code></td><td>✓</td><td></td><td>btree</td></tr>
 <tr><td><code>rental_pkey</code></td><td><code>rental_id</code></td><td>✓</td><td>✓</td><td>btree</td></tr>
 </tbody>
 </table>
+<table>
+<caption id="rental-triggers"><a class="sq-anchor" href="#rental-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON rental FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+<tr><td><code>rental_date</code></td><td>BEFORE</td><td>INSERT</td><td>✓</td><td><code>CREATE TRIGGER rental_date BEFORE INSERT ON rental FOR EACH ROW EXECUTE FUNCTION set_rental_date()</code></td></tr>
+</tbody>
+</table>
 <h3 id="staff" class="sq-table"><a class="sq-anchor" href="#staff"><code>staff</code></a></h3>
-<p class="summary">table · 2 rows · 32.0KB</p>
+<p class="summary">table · 2 rows · 64.0KB</p>
 <h4 id="staff-erd"><a class="sq-anchor" href="#staff-erd">Entity Relationship Diagram</a></h4>
 <pre class="mermaid">
 erDiagram
@@ -4835,21 +4589,15 @@ erDiagram
         text first_name
         text last_name
         int address_id FK
+        bytes picture
         text email
         int store_id FK
         bool active
         text username
         text password
         datetime last_update
-        bytes picture
     }
     staff ||--o{ payment : &#34;payment_staff_id_fkey&#34;
-    staff ||--o{ payment_p2007_01 : &#34;payment_p2007_01_staff_id_fkey&#34;
-    staff ||--o{ payment_p2007_02 : &#34;payment_p2007_02_staff_id_fkey&#34;
-    staff ||--o{ payment_p2007_03 : &#34;payment_p2007_03_staff_id_fkey&#34;
-    staff ||--o{ payment_p2007_04 : &#34;payment_p2007_04_staff_id_fkey&#34;
-    staff ||--o{ payment_p2007_05 : &#34;payment_p2007_05_staff_id_fkey&#34;
-    staff ||--o{ payment_p2007_06 : &#34;payment_p2007_06_staff_id_fkey&#34;
     staff ||--o{ rental : &#34;rental_staff_id_fkey&#34;
     address ||--o{ staff : &#34;staff_address_id_fkey&#34;
     store ||--o{ staff : &#34;staff_store_id_fkey&#34;
@@ -4861,17 +4609,17 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>staff_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;staff_staff_id_seq&#39;::regclass)</code></td></tr>
-<tr><td><code>first_name</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>last_name</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>staff_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.staff_staff_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>first_name</code></td><td><code>character varying(45)</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>last_name</code></td><td><code>character varying(45)</code></td><td></td><td></td><td></td><td></td></tr>
 <tr><td><code>address_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
-<tr><td><code>email</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td><td></td></tr>
+<tr><td><code>picture</code></td><td><code>bytea</code></td><td>✓</td><td></td><td></td><td></td></tr>
+<tr><td><code>email</code></td><td><code>character varying(50)</code></td><td>✓</td><td></td><td></td><td></td></tr>
 <tr><td><code>store_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
 <tr><td><code>active</code></td><td><code>boolean</code></td><td></td><td></td><td></td><td><code>true</code></td></tr>
-<tr><td><code>username</code></td><td><code>character varying</code></td><td></td><td></td><td></td><td></td></tr>
-<tr><td><code>password</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td><td></td></tr>
+<tr><td><code>username</code></td><td><code>character varying(16)</code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td><code>password</code></td><td><code>character varying(40)</code></td><td>✓</td><td></td><td></td><td></td></tr>
 <tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td><code>now()</code></td></tr>
-<tr><td><code>picture</code></td><td><code>bytea</code></td><td>✓</td><td></td><td></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -4882,12 +4630,6 @@ erDiagram
 <tbody>
 <tr><td><code>address_id</code> <span class="fk-out">→</span> <code>address.address_id</code></td><td><code>staff_address_id_fkey</code></td><td>cascade</td><td>restrict</td></tr>
 <tr><td><code>store_id</code> <span class="fk-out">→</span> <code>store.store_id</code></td><td><code>staff_store_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-in">←</span> <code>payment_p2007_01.staff_id</code></td><td><code>payment_p2007_01_staff_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-in">←</span> <code>payment_p2007_02.staff_id</code></td><td><code>payment_p2007_02_staff_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-in">←</span> <code>payment_p2007_03.staff_id</code></td><td><code>payment_p2007_03_staff_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-in">←</span> <code>payment_p2007_04.staff_id</code></td><td><code>payment_p2007_04_staff_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-in">←</span> <code>payment_p2007_05.staff_id</code></td><td><code>payment_p2007_05_staff_id_fkey</code></td><td></td><td></td></tr>
-<tr><td><code>staff_id</code> <span class="fk-in">←</span> <code>payment_p2007_06.staff_id</code></td><td><code>payment_p2007_06_staff_id_fkey</code></td><td></td><td></td></tr>
 <tr><td><code>staff_id</code> <span class="fk-in">←</span> <code>payment.staff_id</code></td><td><code>payment_staff_id_fkey</code></td><td>cascade</td><td>restrict</td></tr>
 <tr><td><code>staff_id</code> <span class="fk-in">←</span> <code>rental.staff_id</code></td><td><code>rental_staff_id_fkey</code></td><td>cascade</td><td>restrict</td></tr>
 <tr><td><code>staff_id</code> <span class="fk-in">←</span> <code>store.manager_staff_id</code></td><td><code>store_manager_staff_id_fkey</code></td><td>cascade</td><td>restrict</td></tr>
@@ -4899,11 +4641,22 @@ erDiagram
 <tr><th>Index</th><th>Columns</th><th>Unique</th><th>Primary</th><th>Type</th></tr>
 </thead>
 <tbody>
+<tr><td><code>idx_fk_staff_address_id</code></td><td><code>address_id</code></td><td></td><td></td><td>btree</td></tr>
+<tr><td><code>idx_fk_staff_store_id</code></td><td><code>store_id</code></td><td></td><td></td><td>btree</td></tr>
 <tr><td><code>staff_pkey</code></td><td><code>staff_id</code></td><td>✓</td><td>✓</td><td>btree</td></tr>
 </tbody>
 </table>
+<table>
+<caption id="staff-triggers"><a class="sq-anchor" href="#staff-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON staff FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
+</tbody>
+</table>
 <h3 id="store" class="sq-table"><a class="sq-anchor" href="#store"><code>store</code></a></h3>
-<p class="summary">table · 2 rows · 40.0KB</p>
+<p class="summary">table · 2 rows · 56.0KB</p>
 <h4 id="store-erd"><a class="sq-anchor" href="#store-erd">Entity Relationship Diagram</a></h4>
 <pre class="mermaid">
 erDiagram
@@ -4925,7 +4678,7 @@ erDiagram
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th><th>Default</th></tr>
 </thead>
 <tbody>
-<tr><td><code>store_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;store_store_id_seq&#39;::regclass)</code></td></tr>
+<tr><td><code>store_id</code></td><td><code>integer</code></td><td></td><td>✓</td><td></td><td><code>nextval(&#39;public.store_store_id_seq&#39;::regclass)</code></td></tr>
 <tr><td><code>manager_staff_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
 <tr><td><code>address_id</code></td><td><code>smallint</code></td><td></td><td></td><td>✓</td><td></td></tr>
 <tr><td><code>last_update</code></td><td><code>timestamp without time zone</code></td><td></td><td></td><td></td><td><code>now()</code></td></tr>
@@ -4950,8 +4703,18 @@ erDiagram
 <tr><th>Index</th><th>Columns</th><th>Unique</th><th>Primary</th><th>Type</th></tr>
 </thead>
 <tbody>
+<tr><td><code>idx_fk_store_address_id</code></td><td><code>address_id</code></td><td></td><td></td><td>btree</td></tr>
 <tr><td><code>idx_unq_manager_staff_id</code></td><td><code>manager_staff_id</code></td><td>✓</td><td></td><td>btree</td></tr>
 <tr><td><code>store_pkey</code></td><td><code>store_id</code></td><td>✓</td><td>✓</td><td>btree</td></tr>
+</tbody>
+</table>
+<table>
+<caption id="store-triggers"><a class="sq-anchor" href="#store-triggers">Triggers</a></caption>
+<thead>
+<tr><th>Trigger</th><th>Timing</th><th>Events</th><th>Enabled</th><th>Definition</th></tr>
+</thead>
+<tbody>
+<tr><td><code>last_updated</code></td><td>BEFORE</td><td>UPDATE</td><td>✓</td><td><code>CREATE TRIGGER last_updated BEFORE UPDATE ON store FOR EACH ROW EXECUTE FUNCTION last_updated()</code></td></tr>
 </tbody>
 </table>
 <h3 id="actor_info" class="sq-table"><a class="sq-anchor" href="#actor_info"><code>actor_info</code></a></h3>
@@ -4966,6 +4729,21 @@ erDiagram
         text film_info
     }
 </pre>
+<p><strong>View definition:</strong></p>
+<pre><code>SELECT a.actor_id,
+    a.first_name,
+    a.last_name,
+    string_agg(DISTINCT (c.name::text || &#39;: &#39;::text) || (( SELECT group_concat(f.title::text ORDER BY f.title) AS group_concat
+           FROM film f
+             JOIN film_category fc_1 ON f.film_id = fc_1.film_id
+             JOIN film_actor fa_1 ON f.film_id = fa_1.film_id
+          WHERE fc_1.category_id = c.category_id AND fa_1.actor_id = a.actor_id
+          GROUP BY fa_1.actor_id)), &#39;; &#39;::text) AS film_info
+   FROM actor a
+     LEFT JOIN film_actor fa ON a.actor_id = fa.actor_id
+     LEFT JOIN film_category fc ON fa.film_id = fc.film_id
+     LEFT JOIN category c ON fc.category_id = c.category_id
+  GROUP BY a.actor_id, a.first_name, a.last_name;</code></pre>
 <table>
 <caption id="actor_info-columns"><a class="sq-anchor" href="#actor_info-columns">Columns</a></caption>
 <thead>
@@ -4973,8 +4751,8 @@ erDiagram
 </thead>
 <tbody>
 <tr><td><code>actor_id</code></td><td><code>integer</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>first_name</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>last_name</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>first_name</code></td><td><code>character varying(45)</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>last_name</code></td><td><code>character varying(45)</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>film_info</code></td><td><code>text</code></td><td>✓</td><td></td><td></td></tr>
 </tbody>
 </table>
@@ -4995,6 +4773,23 @@ erDiagram
         int sid
     }
 </pre>
+<p><strong>View definition:</strong></p>
+<pre><code>SELECT cu.customer_id AS id,
+    (cu.first_name::text || &#39; &#39;::text) || cu.last_name::text AS name,
+    a.address,
+    a.postal_code AS &#34;zip code&#34;,
+    a.phone,
+    city.city,
+    country.country,
+        CASE
+            WHEN cu.active THEN &#39;active&#39;::text
+            ELSE &#39;&#39;::text
+        END AS notes,
+    cu.store_id AS sid
+   FROM customer cu
+     JOIN address a ON cu.address_id = a.address_id
+     JOIN city ON a.city_id = city.city_id
+     JOIN country ON city.country_id = country.country_id;</code></pre>
 <table>
 <caption id="customer_list-columns"><a class="sq-anchor" href="#customer_list-columns">Columns</a></caption>
 <thead>
@@ -5003,11 +4798,11 @@ erDiagram
 <tbody>
 <tr><td><code>id</code></td><td><code>integer</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>name</code></td><td><code>text</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>address</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>zip code</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>phone</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>city</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>country</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>address</code></td><td><code>character varying(50)</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>zip code</code></td><td><code>character varying(10)</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>phone</code></td><td><code>character varying(20)</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>city</code></td><td><code>character varying(50)</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>country</code></td><td><code>character varying(50)</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>notes</code></td><td><code>text</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>sid</code></td><td><code>smallint</code></td><td>✓</td><td></td><td></td></tr>
 </tbody>
@@ -5028,6 +4823,21 @@ erDiagram
         text actors
     }
 </pre>
+<p><strong>View definition:</strong></p>
+<pre><code>SELECT film.film_id AS fid,
+    film.title,
+    film.description,
+    category.name AS category,
+    film.rental_rate AS price,
+    film.length,
+    film.rating,
+    group_concat((actor.first_name::text || &#39; &#39;::text) || actor.last_name::text ORDER BY actor.first_name, actor.last_name, actor.actor_id) AS actors
+   FROM category
+     LEFT JOIN film_category ON category.category_id = film_category.category_id
+     LEFT JOIN film ON film_category.film_id = film.film_id
+     JOIN film_actor ON film.film_id = film_actor.film_id
+     JOIN actor ON film_actor.actor_id = actor.actor_id
+  GROUP BY film.film_id, film.title, film.description, category.name, film.rental_rate, film.length, film.rating;</code></pre>
 <table>
 <caption id="film_list-columns"><a class="sq-anchor" href="#film_list-columns">Columns</a></caption>
 <thead>
@@ -5035,12 +4845,12 @@ erDiagram
 </thead>
 <tbody>
 <tr><td><code>fid</code></td><td><code>integer</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>title</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>title</code></td><td><code>character varying(255)</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>description</code></td><td><code>text</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>category</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>price</code></td><td><code>numeric</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>category</code></td><td><code>character varying(25)</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>price</code></td><td><code>numeric(4,2)</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>length</code></td><td><code>smallint</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>rating</code></td><td><code>USER-DEFINED</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>rating</code></td><td><code>public.mpaa_rating</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>actors</code></td><td><code>text</code></td><td>✓</td><td></td><td></td></tr>
 </tbody>
 </table>
@@ -5060,6 +4870,21 @@ erDiagram
         text actors
     }
 </pre>
+<p><strong>View definition:</strong></p>
+<pre><code>SELECT film.film_id AS fid,
+    film.title,
+    film.description,
+    category.name AS category,
+    film.rental_rate AS price,
+    film.length,
+    film.rating,
+    group_concat((((upper(&#34;substring&#34;(actor.first_name::text, 1, 1)) || lower(&#34;substring&#34;(actor.first_name::text, 2))) || &#39; &#39;::text) || upper(&#34;substring&#34;(actor.last_name::text, 1, 1))) || lower(&#34;substring&#34;(actor.last_name::text, 2)) ORDER BY actor.first_name, actor.last_name, actor.actor_id) AS actors
+   FROM category
+     LEFT JOIN film_category ON category.category_id = film_category.category_id
+     LEFT JOIN film ON film_category.film_id = film.film_id
+     JOIN film_actor ON film.film_id = film_actor.film_id
+     JOIN actor ON film_actor.actor_id = actor.actor_id
+  GROUP BY film.film_id, film.title, film.description, category.name, film.rental_rate, film.length, film.rating;</code></pre>
 <table>
 <caption id="nicer_but_slower_film_list-columns"><a class="sq-anchor" href="#nicer_but_slower_film_list-columns">Columns</a></caption>
 <thead>
@@ -5067,12 +4892,12 @@ erDiagram
 </thead>
 <tbody>
 <tr><td><code>fid</code></td><td><code>integer</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>title</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>title</code></td><td><code>character varying(255)</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>description</code></td><td><code>text</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>category</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>price</code></td><td><code>numeric</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>category</code></td><td><code>character varying(25)</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>price</code></td><td><code>numeric(4,2)</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>length</code></td><td><code>smallint</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>rating</code></td><td><code>USER-DEFINED</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>rating</code></td><td><code>public.mpaa_rating</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>actors</code></td><td><code>text</code></td><td>✓</td><td></td><td></td></tr>
 </tbody>
 </table>
@@ -5086,13 +4911,24 @@ erDiagram
         decimal total_sales
     }
 </pre>
+<p><strong>View definition:</strong></p>
+<pre><code>SELECT c.name AS category,
+    sum(p.amount) AS total_sales
+   FROM payment p
+     JOIN rental r ON p.rental_id = r.rental_id
+     JOIN inventory i ON r.inventory_id = i.inventory_id
+     JOIN film f ON i.film_id = f.film_id
+     JOIN film_category fc ON f.film_id = fc.film_id
+     JOIN category c ON fc.category_id = c.category_id
+  GROUP BY c.name
+  ORDER BY (sum(p.amount)) DESC;</code></pre>
 <table>
 <caption id="sales_by_film_category-columns"><a class="sq-anchor" href="#sales_by_film_category-columns">Columns</a></caption>
 <thead>
 <tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th><th>FK</th></tr>
 </thead>
 <tbody>
-<tr><td><code>category</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>category</code></td><td><code>character varying(25)</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>total_sales</code></td><td><code>numeric</code></td><td>✓</td><td></td><td></td></tr>
 </tbody>
 </table>
@@ -5107,6 +4943,20 @@ erDiagram
         decimal total_sales
     }
 </pre>
+<p><strong>View definition:</strong></p>
+<pre><code>SELECT (c.city::text || &#39;,&#39;::text) || cy.country::text AS store,
+    (m.first_name::text || &#39; &#39;::text) || m.last_name::text AS manager,
+    sum(p.amount) AS total_sales
+   FROM payment p
+     JOIN rental r ON p.rental_id = r.rental_id
+     JOIN inventory i ON r.inventory_id = i.inventory_id
+     JOIN store s ON i.store_id = s.store_id
+     JOIN address a ON s.address_id = a.address_id
+     JOIN city c ON a.city_id = c.city_id
+     JOIN country cy ON c.country_id = cy.country_id
+     JOIN staff m ON s.manager_staff_id = m.staff_id
+  GROUP BY cy.country, c.city, s.store_id, m.first_name, m.last_name
+  ORDER BY cy.country, c.city;</code></pre>
 <table>
 <caption id="sales_by_store-columns"><a class="sq-anchor" href="#sales_by_store-columns">Columns</a></caption>
 <thead>
@@ -5134,6 +4984,19 @@ erDiagram
         int sid
     }
 </pre>
+<p><strong>View definition:</strong></p>
+<pre><code>SELECT s.staff_id AS id,
+    (s.first_name::text || &#39; &#39;::text) || s.last_name::text AS name,
+    a.address,
+    a.postal_code AS &#34;zip code&#34;,
+    a.phone,
+    city.city,
+    country.country,
+    s.store_id AS sid
+   FROM staff s
+     JOIN address a ON s.address_id = a.address_id
+     JOIN city ON a.city_id = city.city_id
+     JOIN country ON city.country_id = country.country_id;</code></pre>
 <table>
 <caption id="staff_list-columns"><a class="sq-anchor" href="#staff_list-columns">Columns</a></caption>
 <thead>
@@ -5142,11 +5005,11 @@ erDiagram
 <tbody>
 <tr><td><code>id</code></td><td><code>integer</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>name</code></td><td><code>text</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>address</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>zip code</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>phone</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>city</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
-<tr><td><code>country</code></td><td><code>character varying</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>address</code></td><td><code>character varying(50)</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>zip code</code></td><td><code>character varying(10)</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>phone</code></td><td><code>character varying(20)</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>city</code></td><td><code>character varying(50)</code></td><td>✓</td><td></td><td></td></tr>
+<tr><td><code>country</code></td><td><code>character varying(50)</code></td><td>✓</td><td></td><td></td></tr>
 <tr><td><code>sid</code></td><td><code>smallint</code></td><td>✓</td><td></td><td></td></tr>
 </tbody>
 </table>
