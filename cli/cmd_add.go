@@ -1220,7 +1220,22 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 
 	fmt.Fprintf(ru.ErrOut, "Password: %s ", ru.Writers.PrErr.Hint.Sprint("[ENTER]"))
 	defer fmt.Fprintln(ru.ErrOut)
-	return awaitInput(ctx, func() ([]byte, error) { return term.ReadPassword(int(stdin.Fd())) })
+
+	// term.ReadPassword turns off echo, and restores the terminal only when
+	// its read returns. That's too late if ctx is canceled: sq exits first.
+	fd := int(stdin.Fd())
+	state, err := term.GetState(fd)
+	if err != nil {
+		return nil, errz.Err(err)
+	}
+	if ctx.Err() != nil {
+		return nil, errz.Err(context.Cause(ctx))
+	}
+	passwd, err := awaitInput(ctx, func() ([]byte, error) { return term.ReadPassword(fd) })
+	if ctx.Err() != nil {
+		lg.WarnIfError(lg.FromContext(ctx), "Restore terminal", term.Restore(fd, state))
+	}
+	return passwd, err
 }
 
 // awaitInput returns the result of read, which reads user input from stdin.
