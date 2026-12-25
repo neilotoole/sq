@@ -49,8 +49,8 @@ c on "none yet" to create one, personal.yml, from the example shown.
 
 On a theme of your own, press e to open its file in your editor, from
 $SQ_EDITOR or $EDITOR. Without either envar set, there's no e key. The
-preview updates whenever a theme file changes, so you can also edit the file
-in another window.
+preview updates when the editor exits. You can also edit the file in another
+window: the preview updates each time you save it.
 
 Press d to delete a theme of your own; you're asked to confirm. If the
 theme is in use, sq goes back to the default theme.
@@ -108,9 +108,9 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	var ownExample string
 	// load reads the themes and builds the browser's items and their
 	// previews: at the start, and again when a theme file changes.
-	active := OptTheme.Get(o)
 	load := func() ([]themebrowse.Item, func(int, int) string, error) {
 		loader := newThemeLoader(ru)
+		active := activeTheme(cmd, loader)
 		ownExample = ownThemeExample(ownThemeBase(loader, inUse))
 		entries, lerr := loader.List()
 		if lerr != nil {
@@ -210,8 +210,12 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	reload := func() ([]themebrowse.Item, func(int, int) string, error) {
+		rereadConfig(cmd.Context())
+		return load()
+	}
 	cfg := themebrowse.Config{
-		Items: items, Preview: preview, Reload: load, Pr: pr, Status: status, Editor: editor,
+		Items: items, Preview: preview, Reload: reload, Pr: pr, Status: status, Editor: editor,
 		NoUserThemes: noUserThemes(),
 		NoUserThemesBody: func(width int) string {
 			var shown string
@@ -223,7 +227,9 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	}
 	if dir != "" {
 		cfg.State, cfg.LoadedState = func() string { return themeFilesState(dir) }, loadedState
-		cfg.Delete = themeDeleter(cmd.Context(), &active)
+		cfg.Delete = func(it themebrowse.Item) (string, error) {
+			return deleteTheme(cmd.Context(), it.Name, it.DeletePath)
+		}
 		cfg.Create = func() (name, path string, err error) {
 			path, err = createOwnTheme(dir, ownExample)
 			if err != nil {
@@ -366,37 +372,51 @@ func themeReplacement(name, path string) string {
 // to delete a theme, or the empty string if deleting it affects nothing
 // else. replacement is from themeReplacement: with one, the theme's name
 // still works. inUse is true if the config names the theme, and extendedBy
-// is the themes that extend it.
+// is the themes that extend it. The note is short because the question is
+// one row, which is cut if it doesn't fit.
 func deleteThemeNote(replacement string, inUse bool, extendedBy []string) string {
 	if replacement != "" {
 		return "It will be replaced by " + replacement + "."
 	}
 	var notes []string
 	if inUse {
-		notes = append(notes, "It's in use: sq will switch to "+theme.DefaultName+".")
+		notes = append(notes, "In use (switches to "+theme.DefaultName+").")
 	}
 	switch len(extendedBy) {
 	case 0:
 	case 1:
-		notes = append(notes, "It will break "+extendedBy[0]+", which extends it.")
+		notes = append(notes, "Breaks "+extendedBy[0]+".")
 	default:
-		notes = append(notes, fmt.Sprintf("It will break %d themes that extend it.", len(extendedBy)))
+		notes = append(notes, fmt.Sprintf("Breaks %d themes.", len(extendedBy)))
 	}
 	return strings.Join(notes, " ")
 }
 
-// themeDeleter returns the function that deletes a theme for the theme
-// browser's d key. If that deletes the active theme, and nothing takes its
-// place, it sets active to the theme that the config now names.
-func themeDeleter(ctx context.Context, active *string) func(themebrowse.Item) (string, error) {
-	ru := run.FromContext(ctx)
-	return func(it themebrowse.Item) (string, error) {
-		result, err := deleteTheme(ctx, it.Name, it.DeletePath)
-		if *active == it.Name && !slices.Contains(newThemeLoader(ru).Names(), it.Name) {
-			*active = OptTheme.Get(ru.Config.Options)
+// activeTheme returns the theme to mark as active in the theme browser: the
+// one named by --theme if it still exists, or else by the config.
+func activeTheme(cmd *cobra.Command, loader *theme.Loader) string {
+	if name := OptTheme.Flag().Name; cmdFlagChanged(cmd, name) {
+		if v := cmd.Flag(name).Value.String(); slices.Contains(loader.Names(), v) {
+			return v
 		}
-		return result, err
 	}
+	return OptTheme.Get(run.FromContext(cmd.Context()).Config.Options)
+}
+
+// rereadConfig updates the run's config from disk, because other commands can
+// change it while the theme browser is open. If it can't be read, the run
+// keeps the config it has.
+func rereadConfig(ctx context.Context) {
+	ru := run.FromContext(ctx)
+	if !ru.ConfigStore.Exists() {
+		return
+	}
+	cfg, err := ru.ConfigStore.Load(ctx)
+	if err != nil {
+		lg.FromContext(ctx).Warn("Theme browser: failed to read config again", lga.Err, err)
+		return
+	}
+	ru.Config = cfg
 }
 
 // deleteThemeLockTimeout is the longest that deleteTheme waits for the
@@ -421,24 +441,41 @@ func deleteTheme(ctx context.Context, name, path string) (result string, err err
 	}
 	defer unlock()
 
-	if err = os.Remove(path); err != nil {
-		return "", errz.Err(err)
-	}
 	log := lg.FromContext(ctx)
+	replacement := themeReplacement(name, path)
+	reset := replacement == "" && OptTheme.Get(ru.Config.Options) == name
+
+	// Save the config first: that can be undone, but deleting the file can't.
+	// A failed save can clear the config's options, so keep a copy.
+	oldOptions := ru.Config.Options.Clone()
+	if reset {
+		delete(ru.Config.Options, OptTheme.Key())
+		if err = ru.ConfigStore.Save(ctx, ru.Config); err != nil {
+			ru.Config.Options = oldOptions
+			return "", errz.Wrap(err, "reset theme option")
+		}
+		log.Info("Reset base config value", lga.Key, OptTheme.Key())
+	}
+	if err = os.Remove(path); err != nil {
+		err = errz.Err(err)
+		if reset {
+			ru.Config.Options = oldOptions
+			if saveErr := ru.ConfigStore.Save(ctx, ru.Config); saveErr != nil {
+				err = errz.Combine(err, errz.Wrap(saveErr, "restore theme option"))
+			}
+		}
+		return "", err
+	}
 	log.Info("Deleted theme", "theme", name, lga.Path, path)
 
-	if replacement := themeReplacement(name, path); replacement != "" {
+	switch {
+	case replacement != "":
 		return "replaced by " + replacement, nil
-	}
-	if OptTheme.Get(ru.Config.Options) != name {
+	case reset:
+		return "sq now uses " + theme.DefaultName, nil
+	default:
 		return "", nil
 	}
-	delete(ru.Config.Options, OptTheme.Key())
-	if err = ru.ConfigStore.Save(ctx, ru.Config); err != nil {
-		return "", errz.Wrapf(err, "deleted %s, but the theme option is still %s", filepath.Base(path), name)
-	}
-	log.Info("Reset base config value", lga.Key, OptTheme.Key())
-	return "sq now uses " + theme.DefaultName, nil
 }
 
 // ownThemeName is the name of the theme the browser's c key creates, from

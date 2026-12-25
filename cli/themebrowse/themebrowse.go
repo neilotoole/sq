@@ -61,7 +61,7 @@ type Item struct {
 	DeletePath string
 
 	// DeleteNote, if non-empty, says what else deleting the theme does, such
-	// as "It's in use: sq will use default.". It's shown after the question
+	// as "In use (switches to default).". It's shown after the question
 	// that the d key asks.
 	DeleteNote string
 
@@ -203,9 +203,9 @@ type model struct {
 	loadedState string
 	seenState   string
 	// notice, if set, is the result of a reload, create, edit or delete, or
-	// the question that the d key asks, shown until
-	// the next key: in the row above the help line, or in a window too
-	// short for that row, in the help line instead of the status.
+	// the question that the d key asks, shown until the next key: in the row
+	// above the help line, or in a window too short for that row, in the help
+	// line instead of the status.
 	notice string
 	keys   keyMap
 	cfg    Config
@@ -449,8 +449,13 @@ func (m *model) create() {
 }
 
 // askDelete asks whether to delete the highlighted theme. answerDelete
-// handles the answer.
+// handles the answer. The themes are reloaded first, so that DeleteNote is up
+// to date. If that fails, or the theme is gone, the notice is the reload's.
 func (m *model) askDelete() {
+	name := m.cfg.Items[m.cursor].Name
+	if !m.reload(name) || !m.highlighted(name) || !m.canDelete() {
+		return
+	}
 	it := m.cfg.Items[m.cursor]
 	m.deleting = &it
 	m.notice = m.warned(m.hint("Delete ") + m.file(filepath.Base(it.DeletePath)) + m.hint("?"))

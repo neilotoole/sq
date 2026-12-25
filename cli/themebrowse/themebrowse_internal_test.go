@@ -1271,19 +1271,20 @@ func TestModel_watch(t *testing.T) {
 	check("d", 2, "it's loaded")
 
 	send(m, "G", "d")
-	check("e", 2, "the question is open")
-	check("e", 2, "the question is open")
+	require.Equal(t, 3, reloads, "the themes are reloaded before asking")
+	check("e", 3, "the question is open")
+	check("e", 3, "the question is open")
 	require.Contains(t, m.notice, "Delete ")
 	send(m, "n")
-	check("e", 3, "it's answered")
+	check("e", 4, "it's answered")
 
 	reloadErr = errors.New("permission denied")
-	check("f", 3, "it might still be changing")
-	check("f", 4, "the reload fails")
-	check("f", 4, "it isn't tried again until something changes")
+	check("f", 4, "it might still be changing")
+	check("f", 5, "the reload fails")
+	check("f", 5, "it isn't tried again until something changes")
 	reloadErr = nil
-	check("a", 4, "it might still be changing")
-	check("a", 5, "the files changed back")
+	check("a", 5, "it might still be changing")
+	check("a", 6, "the files changed back")
 }
 
 // TestRun_watch checks that a running browser notices changed theme files by
@@ -1312,7 +1313,7 @@ func TestModel_delete(t *testing.T) {
 	cfg, _ := testConfig(t)
 	items := cfg.Items
 	items[3].DeletePath = "/x/mine.yml"
-	items[3].DeleteNote = "It's in use: sq will switch to default."
+	items[3].DeleteNote = "In use (switches to default). Breaks 2 themes."
 	cfg.NoUserThemes = Item{Name: "none yet"}
 	cfg.NoUserThemesBody = func(int) string { return "" }
 	cfg.Reload = func() ([]Item, func(int, int) string, error) { return items, cfg.Preview, nil }
@@ -1337,7 +1338,8 @@ func TestModel_delete(t *testing.T) {
 	send(m, "G")
 	require.Contains(t, lastLine(m.content()), "d delete theme   q quit")
 	send(m, "d")
-	require.Equal(t, " ! Delete mine.yml? It's in use: sq will switch to default.", noticeLine(m.content()))
+	require.Equal(t, " ! Delete mine.yml? In use (switches to default). Breaks 2 themes.", noticeLine(m.content()),
+		"it fits at 80 columns")
 	require.Contains(t, lastLine(m.content()), " y delete   any other key cancel  ")
 
 	// Any other key cancels, and does nothing else.

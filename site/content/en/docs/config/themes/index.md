@@ -161,7 +161,8 @@ Keep `sq config theme browse` open to preview your theme while you edit it:
 
 - The preview updates when you save the theme file. If the file has an error, the browser shows
   what's wrong.
-- Press `e` on your theme to open it in your editor. This needs the `$EDITOR` or `$SQ_EDITOR` envar.
+- Press `e` on your theme to open it in your editor. The preview updates when you close the
+  editor. This needs the `$EDITOR` or `$SQ_EDITOR` envar.
 - If you don't have a theme yet, highlight `none yet` under `user` and press `c`. This creates
   `personal.yml` in the `themes` directory, starting from the theme you use now.
 - Press `d` on your theme to delete its file. The browser asks you to confirm. If you're using the

@@ -705,11 +705,11 @@ func TestDeleteThemeNote(t *testing.T) {
 		inUse       bool
 	}{
 		{},
-		{inUse: true, want: "It's in use: sq will switch to default."},
-		{extendedBy: []string{"a"}, want: "It will break a, which extends it."},
+		{inUse: true, want: "In use (switches to default)."},
+		{extendedBy: []string{"a"}, want: "Breaks a."},
 		{
 			inUse: true, extendedBy: []string{"a", "b"},
-			want: "It's in use: sq will switch to default. It will break 2 themes that extend it.",
+			want: "In use (switches to default). Breaks 2 themes.",
 		},
 		{
 			replacement: "the built-in nord", inUse: true, extendedBy: []string{"a"},
