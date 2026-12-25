@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/c2h5oh/datasize"
+	mssql "github.com/microsoft/go-mssqldb"
 	"golang.org/x/mod/semver"
 	"golang.org/x/sync/errgroup"
 
@@ -426,6 +427,10 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		case err == nil:
 			progress.Incr(ctx, 1)
 			debugz.DebugSleep(ctx)
+		case ctx.Err() != nil:
+			return nil, errw(context.Cause(ctx))
+		case isErrDeadlockVictim(err), hasErrCode(err, errCodeBadObject):
+			return nil, errw(err)
 		case hasErrCode(err, errCodeViewBindingErr):
 			// Error 4413: the view exists but is unusable because an
 			// underlying object is gone (e.g. its base table was dropped).
@@ -442,7 +447,18 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 				lga.Table, tblName, lga.Err, err)
 			tblMeta.RowCount = -1
 		default:
-			return nil, errw(err)
+			if _, ok := errors.AsType[mssql.Error](err); !ok {
+				// A canceled context or lost connection isn't a server-side
+				// count failure; let inspect fail.
+				return nil, errw(err)
+			}
+			// SQL Server can report many reasons a view can't be counted,
+			// such as an offline database or a divide-by-zero. Keep the view
+			// visible with an unknown row count rather than failing the
+			// whole scan.
+			lg.FromContext(ctx).Warn("Count view rows failed; row count unavailable",
+				lga.Table, tblName, lga.Err, err)
+			tblMeta.RowCount = -1
 		}
 	}
 
