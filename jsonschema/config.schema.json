@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev4/config.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/config.schema.json",
   "title": "sq jsonschema config",
   "description": "The sq.yml configuration file, including base options and data sources.",
   "examples": [
