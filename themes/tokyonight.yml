@@ -1,0 +1,123 @@
+# $schema: ../jsonschema/theme.schema.json
+# Tokyo Night colors, from folke/tokyonight.nvim. Apache License 2.0.
+title: Tokyo Night
+description: "Deep blues with bright accents, after Tokyo at night. Night and Day styles. By Folke Lemaitre."
+url: https://github.com/folke/tokyonight.nvim
+
+dark:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#7aa2f7", attrs: [bold] }
+    key: { fg: "#7aa2f7" }
+    string: { fg: "#9ece6a" }
+    number: { fg: "#ff9e64" }
+    bool: { fg: "#ff9e64" }
+    "null": { fg: "#737aa2", attrs: [italic] }
+    datetime: { fg: "#7dcfff" }
+    duration: { fg: "#7dcfff" }
+    bytes: { fg: "#737aa2" }
+    punc: { fg: "#737aa2" }
+
+    # Sources and objects
+    handle: { fg: "#7aa2f7" }
+    active: { fg: "#9ece6a", attrs: [bold] }
+    location: { fg: "#7dcfff" }
+    name: { fg: "#73daca" }
+    tag: { fg: "#ff9e64" }
+
+    # Secondary text
+    muted: { fg: "#737aa2" }
+    hint: { fg: "#737aa2", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#f7768e", attrs: [bold] }
+    error-hilite: { fg: "#1a1b26", bg: "#f7768e", attrs: [bold] }
+    warning: { fg: "#e0af68" }
+    success: { fg: "#9ece6a", attrs: [bold] }
+    update-available: { fg: "#1a1b26", bg: "#e0af68", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#bb9af7", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#737aa2", attrs: [italic] }
+    syntax.type: { fg: "#7dcfff" }
+
+    # Format-specific
+    xml.key: { fg: "#7aa2f7" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#e0af68" }
+    stack.error-type: { fg: "#737aa2" }
+
+    # Diff
+    diff.command: { fg: "#7aa2f7", attrs: [bold] }
+    diff.header: { fg: "#c0caf5", attrs: [bold] }
+    diff.hunk: { fg: "#bb9af7" }
+    diff.hunk-comment: { fg: "#737aa2" }
+    diff.insertion: { fg: "#9ece6a" }
+    diff.deletion: { fg: "#f7768e" }
+
+    # Progress bars
+    progress.bar: { fg: "#9ece6a" }
+    progress.percent: { fg: "#7dcfff" }
+    progress.timer: { fg: "#737aa2" }
+    progress.waiting: { fg: "#e0af68" }
+
+light:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#2e7de9", attrs: [bold] }
+    key: { fg: "#2e7de9" }
+    string: { fg: "#587539" }
+    number: { fg: "#b15c00" }
+    bool: { fg: "#b15c00" }
+    "null": { fg: "#68709a", attrs: [italic] }
+    datetime: { fg: "#007197" }
+    duration: { fg: "#007197" }
+    bytes: { fg: "#68709a" }
+    punc: { fg: "#68709a" }
+
+    # Sources and objects
+    handle: { fg: "#2e7de9" }
+    active: { fg: "#587539", attrs: [bold] }
+    location: { fg: "#007197" }
+    name: { fg: "#387068" }
+    tag: { fg: "#b15c00" }
+
+    # Secondary text
+    muted: { fg: "#68709a" }
+    hint: { fg: "#68709a", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#c64343", attrs: [bold] }
+    error-hilite: { fg: "#e1e2e7", bg: "#c64343", attrs: [bold] }
+    warning: { fg: "#8c6c3e" }
+    success: { fg: "#587539", attrs: [bold] }
+    update-available: { fg: "#e1e2e7", bg: "#8c6c3e", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#9854f1", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#68709a", attrs: [italic] }
+    syntax.type: { fg: "#007197" }
+
+    # Format-specific
+    xml.key: { fg: "#2e7de9" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#8c6c3e" }
+    stack.error-type: { fg: "#68709a" }
+
+    # Diff
+    diff.command: { fg: "#2e7de9", attrs: [bold] }
+    diff.header: { fg: "#3760bf", attrs: [bold] }
+    diff.hunk: { fg: "#9854f1" }
+    diff.hunk-comment: { fg: "#68709a" }
+    diff.insertion: { fg: "#587539" }
+    diff.deletion: { fg: "#c64343" }
+
+    # Progress bars
+    progress.bar: { fg: "#587539" }
+    progress.percent: { fg: "#007197" }
+    progress.timer: { fg: "#68709a" }
+    progress.waiting: { fg: "#8c6c3e" }

@@ -12,6 +12,7 @@ compatibility: >-
   in site/netlify.toml, make and jq. Netlify CLI validation of site/ changes
   needs NETLIFY_AUTH_TOKEN and NETLIFY_SITE_ID in site/.env.
 metadata:
+  internal: "true"
   author: Todd Papaioannou
   homepage: https://sq.io
   version: "1.0.0"

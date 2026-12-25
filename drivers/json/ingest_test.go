@@ -3,23 +3,28 @@ package json_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	stdj "encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/json"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -213,7 +218,7 @@ func TestIngestJSONL_Flat(t *testing.T) {
 			input:     `{"a": 12345678901234567890}`,
 			wantRows:  1,
 			wantCols:  []string{"a"},
-			wantKinds: []kind.Kind{kind.Float},
+			wantKinds: []kind.Kind{kind.Text},
 		},
 		{
 			name: "int_overflow_later_row",
@@ -221,7 +226,7 @@ func TestIngestJSONL_Flat(t *testing.T) {
 {"a": 12345678901234567890}`,
 			wantRows:  2,
 			wantCols:  []string{"a"},
-			wantKinds: []kind.Kind{kind.Float},
+			wantKinds: []kind.Kind{kind.Text},
 		},
 		{
 			name: "int_max",
@@ -285,10 +290,8 @@ func TestIngestJSON_Flat(t *testing.T) {
 	require.Equal(t, sakila.TblActorCount, len(sink.Recs))
 }
 
-// TestIngest_IntOverflow verifies that, for each of JSON, JSONL and JSONA,
-// a round number outside the int64 range is ingested as a float (instead of
-// overflowing an int64 column), and that numbers inside the range still
-// ingest as int.
+// TestIngest_IntOverflow checks that integer literals within the int64
+// range stay exact and numbers that would round use text storage.
 //
 // Each case also runs with a sample size of 1, so that every row after the
 // first arrives after the column kinds have been detected. A value that
@@ -324,26 +327,26 @@ func TestIngest_IntOverflow(t *testing.T) {
 		{
 			name:     "overflow",
 			nums:     []string{"12345678901234567890"},
-			wantKind: kind.Float,
-			wantVals: []any{12345678901234567890.0},
+			wantKind: kind.Text,
+			wantVals: []any{"12345678901234567890"},
 		},
 		{
 			name:     "overflow_negative",
 			nums:     []string{"-12345678901234567890"},
-			wantKind: kind.Float,
-			wantVals: []any{-12345678901234567890.0},
+			wantKind: kind.Text,
+			wantVals: []any{"-12345678901234567890"},
 		},
 		{
 			name:     "overflow_first_row",
 			nums:     []string{"12345678901234567890", "1"},
-			wantKind: kind.Float,
-			wantVals: []any{12345678901234567890.0, 1.0},
+			wantKind: kind.Text,
+			wantVals: []any{"12345678901234567890", "1"},
 		},
 		{
 			name:     "overflow_later_row",
 			nums:     []string{"1", "12345678901234567890"},
-			wantKind: kind.Float,
-			wantVals: []any{1.0, 12345678901234567890.0},
+			wantKind: kind.Text,
+			wantVals: []any{"1", "12345678901234567890"},
 		},
 		{
 			// Integers beyond 2^53 are not rounded by a float64 decode.
@@ -418,14 +421,12 @@ func TestIngest_LateValue(t *testing.T) {
 		name     string
 		vals     []string
 		wantKind kind.Kind
+		wantVals []any // If set, check the fully sampled values too.
 		// lossy holds, by sample size, the values ingested where they differ
 		// from those ingested with every row sampled. The input is read
 		// once, so values inserted before the column widened keep their
 		// conversion to the sampled kind.
 		lossy map[int][]any
-		// formats, if set, are the names of the formats to run the case
-		// for, where it doesn't apply to every format.
-		formats []string
 	}{
 		{
 			name:     "leading_zero_then_text",
@@ -434,15 +435,60 @@ func TestIngest_LateValue(t *testing.T) {
 			lossy:    map[int][]any{1: {"1", "foo"}},
 		},
 		{
+			name:     "precision",
+			vals:     []string{"12345678901234567890123", "0.1234567890123456789", "1.5"},
+			wantKind: kind.Text,
+			wantVals: []any{"12345678901234567890123", "0.1234567890123456789", "1.5"},
+		},
+		{
+			name:     "distinct_decimals",
+			vals:     []string{"-2175.9952394839715", "-2175.9952394839716"},
+			wantKind: kind.Text,
+			wantVals: []any{"-2175.9952394839715", "-2175.9952394839716"},
+		},
+		{
+			name:     "mixed_float_text",
+			vals:     []string{"1.5", "2.0", "1e300", `"x"`},
+			wantKind: kind.Text,
+			wantVals: []any{"1.5", "2", "1e+300", "x"},
+		},
+		{
+			name:     "precision_before_and_after_widening",
+			vals:     []string{"0.1234567890123456", "0.1234567890123456789", "0.1234567890123456"},
+			wantKind: kind.Text,
+			wantVals: []any{"0.1234567890123456", "0.1234567890123456789", "0.1234567890123456"},
+		},
+		{
+			name:     "late_precision",
+			vals:     []string{"1.5", "0.25", "0.1234567890123456789"},
+			wantKind: kind.Text,
+			wantVals: []any{"1.5", "0.25", "0.1234567890123456789"},
+		},
+		{
+			name:     "exponent_precision",
+			vals:     []string{"9007199254740993", "-1.234567890123456789e+12"},
+			wantKind: kind.Text,
+			wantVals: []any{"9007199254740993", "-1.234567890123456789e+12"},
+		},
+		{
+			// Widening through float on the way to decimal must not
+			// round two distinct integers to the same value (gh1486).
+			name:     "bigint_float_decimal",
+			vals:     []string{`null`, `9007199254740992`, `9007199254740993`, `1.5`, `"2"`},
+			wantKind: kind.Decimal,
+			wantVals: []any{
+				nil, decimal.NewFromInt(9007199254740992), decimal.NewFromInt(9007199254740993),
+				decimal.New(15, -1), decimal.NewFromInt(2),
+			},
+		},
+		{
 			name:     "float_bigint_text",
 			vals:     []string{`1.5`, `9007199254740993`, `"x"`},
 			wantKind: kind.Text,
-			lossy: map[int][]any{
-				1: {"1.5", "9007199254740992.0", "x"},
-				2: {"1.5", "9007199254740992.0", "x"},
-			},
 		},
 		{name: "int_then_text", vals: []string{`1`, `2`, `"abc"`}, wantKind: kind.Text},
+		{name: "int_text_digits", vals: []string{`1`, `"word"`, `"0002"`}, wantKind: kind.Text},
+		{name: "date_digits", vals: []string{`"2025-01-01"`, `"007"`, `"1e5"`}, wantKind: kind.Text},
 		{name: "null_then_int", vals: []string{`null`, `42`}, wantKind: kind.Int},
 		{
 			// The blanks, inserted while the column was text, become null
@@ -454,12 +500,18 @@ func TestIngest_LateValue(t *testing.T) {
 		{name: "date_then_text", vals: []string{`"2025-01-01"`, `"unknown"`}, wantKind: kind.Text},
 		{name: "date_other_layout", vals: []string{`"2025-01-01"`, `"2025/01/02"`}, wantKind: kind.Text},
 		{
-			// The sample is null, so the column is text: it can't widen to
-			// bool, as "yes" was inserted without conversion to "true".
 			name:     "null_then_bool",
-			vals:     []string{`null`, `null`, `"yes"`},
+			vals:     []string{`null`, `null`, `"yes"`, `"no"`},
 			wantKind: kind.Bool,
-			lossy:    map[int][]any{1: {nil, nil, "yes"}, 2: {nil, nil, "yes"}},
+		},
+		{name: "bool_then_strings", vals: []string{`true`, `"yes"`, `"no"`}, wantKind: kind.Bool},
+		{name: "bool_blank_then_strings", vals: []string{`true`, `""`, `"yes"`, `"no"`}, wantKind: kind.Bool},
+		{name: "blank_then_date", vals: []string{`""`, `"02 Jan 2025"`, `"03 Jan 2025"`}, wantKind: kind.Date},
+		{name: "blank_then_time", vals: []string{`""`, `"2:30 PM"`, `"3:45 PM"`}, wantKind: kind.Time},
+		{
+			name:     "blank_then_uuid",
+			vals:     []string{`""`, `"F47AC10B-58CC-4372-A567-0E02B2C3D479"`, `""`},
+			wantKind: kind.UUID,
 		},
 		{
 			// "Jan 12, 2025" matches both "Jan _2, 2006" and "Jan 2, 2006";
@@ -522,22 +574,10 @@ func TestIngest_LateValue(t *testing.T) {
 			wantKind: kind.Text,
 		},
 		{
-			// JSON and JSONL widen the column to text when "x" arrives, so the
-			// blank after it stays blank: the insert no longer converts it as
-			// for the int column that it was.
+			// The new insert statement must keep the blank as text.
 			name:     "int_text_blank",
 			vals:     []string{`1`, `"x"`, `""`},
 			wantKind: kind.Text,
-			formats:  []string{"json", "jsonl"},
-		},
-		{
-			// JSONA widens the column after the insert, so with a sample of
-			// one row, the blank is inserted into the int column, as null.
-			name:     "int_text_blank_jsona",
-			vals:     []string{`1`, `"x"`, `""`},
-			wantKind: kind.Text,
-			lossy:    map[int][]any{1: {"1", "x", nil}},
-			formats:  []string{"jsona"},
 		},
 		{
 			// The sampled value fits a layout that requires "Z", and the
@@ -559,15 +599,14 @@ func TestIngest_LateValue(t *testing.T) {
 
 	for _, format := range singleColFormats {
 		for _, tc := range testCases {
-			if tc.formats != nil && !slices.Contains(tc.formats, format.name) {
-				continue
-			}
-
 			t.Run(format.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 
 				wantKind, wantVals := ingestSingleCol(t, format, tc.vals, 0)
 				require.Equal(t, tc.wantKind, wantKind)
+				if tc.wantVals != nil {
+					require.Equal(t, tc.wantVals, wantVals)
+				}
 
 				for _, sampleSize := range []int{1, 2} {
 					gotKind, gotVals := ingestSingleCol(t, format, tc.vals, sampleSize)
@@ -639,7 +678,10 @@ func ingestSingleCol(t *testing.T, format singleColFormat, vals []string, sample
 		return io.NopCloser(strings.NewReader(input)), nil
 	}
 
-	th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+	th := testh.New(t)
+	grip, err := th.Grips().OpenEphemeral(th.Context)
+	require.NoError(t, err)
+	src := grip.Source()
 	job := json.NewIngestJob(src, newRdrFn, grip, sampleSize, true)
 	require.NoError(t, format.ingestFn(th.Context, job))
 
@@ -1357,15 +1399,13 @@ func TestIngest_MixedDateLayouts(t *testing.T) {
 	}
 }
 
-// TestIngest_MungeFuncs verifies that JSON and JSONL ingest apply the
+// TestIngest_MungeFuncs verifies that JSON, JSONL and JSONA ingest apply the
 // kind.Detector munge funcs for Date, Time, Datetime, Bool, and UUID columns,
 // including when layouts narrow across rows, when a bool column transitions
 // from native booleans to string booleans, and when a late value widens a
 // column to text.
 func TestIngest_MungeFuncs(t *testing.T) {
 	t.Parallel()
-
-	jsonAndJSONL := singleColFormats[:2] // json and jsonl.
 
 	t.Run("values", func(t *testing.T) {
 		t.Parallel()
@@ -1467,7 +1507,7 @@ func TestIngest_MungeFuncs(t *testing.T) {
 			},
 		}
 
-		for _, format := range jsonAndJSONL {
+		for _, format := range singleColFormats {
 			for _, sampleSize := range []int{0, 1} {
 				for _, tc := range testCases {
 					name := format.name + "/" + tc.name
@@ -1541,7 +1581,7 @@ func TestIngest_MungeFuncs(t *testing.T) {
 			},
 		}
 
-		for _, format := range jsonAndJSONL {
+		for _, format := range singleColFormats {
 			for _, tc := range testCases {
 				t.Run(format.name+"/"+tc.name, func(t *testing.T) {
 					t.Parallel()
@@ -1681,4 +1721,313 @@ func TestIngest_MungeFuncs(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestIngest_DuckDBDecimal checks floats both before and after the value
+// that requires an exact decimal column.
+func TestIngest_DuckDBDecimal(t *testing.T) {
+	const (
+		f      = "123456789012345.5"
+		n      = "12345678901234567890123"
+		first  = `{"a":` + f + `}`
+		second = `{"a":` + n + `}`
+	)
+	for format, data := range map[string]string{
+		"json":  "[" + first + "," + second + "," + first + "]",
+		"jsonl": first + "\n" + second + "\n" + first + "\n",
+		"jsona": "[" + f + "]\n[" + n + "]\n[" + f + "]\n",
+	} {
+		for _, size := range []string{"1", "100"} {
+			t.Run(format+"/"+size, func(t *testing.T) {
+				ctx := t.Context()
+				tr := testrun.New(ctx, t, nil).Hush()
+				db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
+				require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("scratch", "@duck"))
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
+				tr = testrun.New(ctx, t, tr).Hush().PipeStdin(data)
+				require.NoError(t, tr.Exec("--ingest.driver", format, "--csv", "--header=false", ".data"))
+				require.Equal(t, [][]string{{f}, {n}, {f}}, tr.BindCSV())
+			})
+		}
+	}
+}
+
+// cancelingObjectReader returns one JSON object per Read call. After
+// cancelAfter objects, it cancels the ingest ctx and keeps producing objects,
+// so that the ingest sees the cancel partway through its input.
+type cancelingObjectReader struct {
+	cancel      context.CancelFunc
+	pending     []byte
+	array       bool
+	n           int
+	cancelAfter int
+}
+
+func (r *cancelingObjectReader) Read(p []byte) (int, error) {
+	if len(r.pending) == 0 {
+		switch {
+		case r.array && r.n == 0:
+			r.pending = []byte(`[{"a": 0}`)
+		case r.array:
+			r.pending = []byte(`,{"a": ` + strconv.Itoa(r.n) + `}`)
+		default:
+			r.pending = []byte(`{"a": ` + strconv.Itoa(r.n) + "}\n")
+		}
+		r.n++
+		if r.n == r.cancelAfter {
+			r.cancel()
+		}
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
+}
+
+// TestIngest_cancelReleasesConnBeforeReturn verifies that when a JSON or JSONL
+// ingest is canceled partway through, the ingest does not return until its tx
+// is rolled back and its connection is released back to the pool (gh1689).
+//
+// The ingest tx was begun with the cancelable ctx, so database/sql's own
+// Tx.awaitDone goroutine also rolled back the tx on cancel, racing the
+// ingest's deferred rollback. When awaitDone won, the deferred Rollback
+// returned ErrTxDone immediately, and the ingest returned while that goroutine
+// still held (and then closed) the connection. The caller then closes the
+// cache DB and deletes its file, which on Windows fails while the file is
+// still open. The race is timing dependent, so the test runs many iterations.
+func TestIngest_cancelReleasesConnBeforeReturn(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	testCases := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		array    bool
+	}{
+		{name: "json", ingestFn: json.IngestJSON, array: true},
+		{name: "jsonl", ingestFn: json.IngestJSONL},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			grip, err := th.Grips().OpenEphemeral(th.Context)
+			require.NoError(t, err)
+			src := grip.Source()
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+
+			const iterations = 100
+			for i := range iterations {
+				logBuf := &bytes.Buffer{}
+				log := slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+				ctx, cancel := context.WithCancel(lg.NewContext(th.Context, log))
+
+				rdr := &cancelingObjectReader{cancel: cancel, array: tc.array, cancelAfter: 500}
+				newRdrFn := func(context.Context) (io.ReadCloser, error) {
+					return io.NopCloser(rdr), nil
+				}
+				job := json.NewIngestJob(src, newRdrFn, grip, 0, true)
+
+				err = tc.ingestFn(ctx, job)
+				cancel()
+				require.ErrorIs(t, err, context.Canceled, "iteration %d", i)
+				require.Zero(t, db.Stats().InUse,
+					"iteration %d: tx conn still in use after the ingest returned", i)
+				require.NotContains(t, logBuf.String(), "already been committed or rolled back",
+					"iteration %d: tx was rolled back by another goroutine", i)
+				require.NotContains(t, logBuf.String(), "connection is already closed",
+					"iteration %d: conn was closed by another goroutine", i)
+			}
+		})
+	}
+}
+
+// cancelAtEOFReader reads from r, and cancels the ingest ctx when r is
+// exhausted, just before reporting io.EOF.
+type cancelAtEOFReader struct {
+	r      io.Reader
+	cancel context.CancelFunc
+}
+
+func (r *cancelAtEOFReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		r.cancel()
+	}
+	return n, err
+}
+
+// TestIngest_cancelBeforeCommitRollsBack verifies that a cancel that arrives
+// after the last object is inserted, but before the commit, still rolls back
+// the ingest tx. The tx ctx can't be canceled (gh1689), so tx.Commit won't
+// refuse on its own; the ingest must check ctx before committing.
+func TestIngest_cancelBeforeCommitRollsBack(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			input:    `[{"a": 1},{"a": 2},{"a": 3},{"a": 4},{"a": 5}]`,
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			input:    "{\"a\": 1}\n{\"a\": 2}\n{\"a\": 3}\n{\"a\": 4}\n{\"a\": 5}\n",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			grip, err := th.Grips().OpenEphemeral(th.Context)
+			require.NoError(t, err)
+			src := grip.Source()
+
+			ctx, cancel := context.WithCancel(th.Context)
+			t.Cleanup(cancel)
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(&cancelAtEOFReader{r: strings.NewReader(tc.input), cancel: cancel}), nil
+			}
+			// With a sample size of 1, each object is inserted as soon as it's
+			// read, so nothing is left to write after the input is exhausted.
+			job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+
+			err = tc.ingestFn(ctx, job)
+			require.ErrorIs(t, err, context.Canceled)
+
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			var n int
+			require.NoError(t, db.QueryRowContext(th.Context,
+				"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'data'").Scan(&n))
+			require.Zero(t, n, "a canceled ingest must not commit")
+		})
+	}
+}
+
+// batchCountGrip is a driver.Grip whose SQLDriver counts the ways that rows are
+// inserted.
+type batchCountGrip struct {
+	driver.Grip
+	drvr *batchCountDriver
+}
+
+func (g *batchCountGrip) SQLDriver() driver.SQLDriver { return g.drvr }
+
+type batchCountDriver struct {
+	driver.SQLDriver
+	batches int // Calls of NewBatchInsert.
+	stmts   int // Calls of PrepareInsertStmt, other than by NewBatchInsert.
+}
+
+func (d *batchCountDriver) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn, db sqlz.DB,
+	src *source.Source, tbl string, cols []string,
+) (*driver.BatchInsert, error) {
+	d.batches++
+	return d.SQLDriver.NewBatchInsert(ctx, msg, conn, db, src, tbl, cols)
+}
+
+func (d *batchCountDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, tbl string, cols []string,
+	numRows int,
+) (*driver.StmtExecer, error) {
+	d.stmts++
+	return d.SQLDriver.PrepareInsertStmt(ctx, db, tbl, cols, numRows)
+}
+
+// TestIngest_DuckDBBatch verifies that JSON and JSONL ingest into DuckDB uses
+// one batch insert, even if the objects have different fields, instead of an
+// INSERT per object (gh2230).
+func TestIngest_DuckDBBatch(t *testing.T) {
+	t.Parallel()
+
+	const (
+		repeat   = 1000
+		wantRows = repeat * 5
+	)
+	objs := make([]string, 0, wantRows)
+	for range repeat {
+		objs = append(
+			objs,
+			`{"i": 1, "s": "a", "n": {"x": 1.5}}`,
+			`{}`,
+			`{"i": null, "b": true}`,
+			`{"n": {"x": 2}, "arr": [1, 2], "s": ""}`,
+			`{"s": 7, "i": 2.0}`,
+		)
+	}
+	want := [][]any{
+		{int64(1), "a", 1.5, nil},
+		{nil, nil, nil, nil},
+		{nil, nil, nil, true},
+		{nil, "", 2.0, nil},
+		{int64(2), "7", nil, nil},
+	}
+
+	testCases := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{name: "json", ingestFn: json.IngestJSON, input: "[" + strings.Join(objs, ",") + "]"},
+		{name: "jsonl", ingestFn: json.IngestJSONL, input: strings.Join(objs, "\n")},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Add(&source.Source{
+				Handle:   "@duck_" + tc.name,
+				Type:     drivertype.DuckDB,
+				Location: "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb")),
+			})
+			grip := th.Open(src)
+			drvr := &batchCountDriver{SQLDriver: grip.SQLDriver()}
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(tc.input)), nil
+			}
+
+			job := json.NewIngestJob(src, newRdrFn, &batchCountGrip{Grip: grip, drvr: drvr}, 1, true)
+			require.NoError(t, tc.ingestFn(th.Context, job))
+			require.Equal(t, 1, drvr.batches)
+			require.Zero(t, drvr.stmts)
+
+			sink, err := th.QuerySQL(src, nil, "SELECT i, s, n_x, b FROM data ORDER BY rowid")
+			require.NoError(t, err)
+			require.Equal(t, []kind.Kind{kind.Int, kind.Text, kind.Float, kind.Bool}, sink.RecMeta.Kinds())
+			require.Len(t, sink.Recs, wantRows)
+			for i, rec := range sink.Recs {
+				require.Equal(t, want[i%len(want)], []any(rec), "row %d", i)
+			}
+		})
+	}
+}
+
+// TestIngest_DuckDBNoFields verifies that input whose objects have no fields to
+// store is an error that says so, and not one about a missing table.
+func TestIngest_DuckDBNoFields(t *testing.T) {
+	t.Parallel()
+
+	for i, input := range []string{"{}\n{}", `{"a": [1]}`} {
+		th := testh.New(t)
+		src := th.Add(&source.Source{
+			Handle:   "@duck_" + strconv.Itoa(i),
+			Type:     drivertype.DuckDB,
+			Location: "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb")),
+		})
+		newRdrFn := func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(input)), nil
+		}
+		job := json.NewIngestJob(src, newRdrFn, th.Open(src), 0, true)
+		require.ErrorContains(t, json.IngestJSONL(th.Context, job), "empty JSONL input")
+	}
 }

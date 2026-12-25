@@ -3,11 +3,14 @@
 #
 # Usage: build-db-matrix.sh <selection-json>
 #   selection-json: {"postgres":["12","latest"],"mysql":["bookends"],"*":["oldest"]}
-# Emits a JSON array of {engine,tag,image,port,container_port,env} on stdout.
+# Emits a JSON array of {engine,tag,image,port,container_port,container_env,env}
+# on stdout.
 # port is the host port the DSN uses; container_port is the port the image
 # listens on, which defaults to port. They differ for an engine that shares an
 # image's default port with another engine, such as mariadb (3307 on the host,
-# 3306 in the container), so both can run side by side locally.
+# 3306 in the container), so both can run side by side locally. container_env
+# holds the envars to start the container with, and defaults to {}. env is the
+# name of the envar that the tests read the DSN from.
 #
 # Selection grammar. Each engine key maps to a list of selectors:
 #   <tag>      an explicit numeric tag such as 18, 5.7 or 2019. Passes through
@@ -80,6 +83,7 @@ jq -cn \
           image:  "\($registry)/\($engine):\(.)",
           port:   $e.port,
           container_port: ($e.container_port // $e.port),
+          container_env: ($e.container_env // {}),
           env:    $e.env
         } ]
 '

@@ -422,9 +422,13 @@ type Column struct { //nolint:govet // field alignment
 	// reports false: a ClickHouse primary key doesn't enforce uniqueness.
 	PrimaryKey bool `json:"primary_key" yaml:"primary_key"`
 
-	// BaseType is the engine's bare type name, with no parameters or
-	// modifiers, in the same spelling and case as ColumnType. For a
-	// user-defined type, it is the type's own name.
+	// BaseType is the engine's bare type name, such as numeric for numeric(4,2).
+	// For a domain, enum or alias with its own schema, it is the unqualified
+	// name. SQLite and rqlite report an empty string when the catalog supplies no type.
+	//
+	// Collection types follow driver conventions (#1836). Postgres uses
+	// the internal array name (_text for text[]). ClickHouse keeps the
+	// full array type, such as Array(String).
 	//
 	// For example:
 	//
@@ -435,15 +439,10 @@ type Column struct { //nolint:govet // field alignment
 	//	ClickHouse  Decimal(5, 2)             Decimal
 	//	ClickHouse  LowCardinality(String)    String
 	//	Postgres    public.year               year
-	//
-	// Drivers are moving to this definition (#1491); a driver's values may
-	// differ until its change lands. See #1365.
 	BaseType string `json:"base_type" yaml:"base_type"`
 
-	// TypeSchema is the schema of a user-defined type, raw and unquoted. It
-	// is empty for built-in types. For a user-defined type, ColumnType is
-	// schema-qualified, and quoted where the engine requires it, so it is
-	// valid DDL whatever the session's schema search path.
+	// TypeSchema is the unquoted schema name of a Postgres user-defined type
+	// or a SQL Server alias type. It is omitted for built-in types.
 	//
 	// For example:
 	//
@@ -451,13 +450,12 @@ type Column struct { //nolint:govet // field alignment
 	//	Postgres    public      year         public.year         (domain)
 	//	Postgres    public      mpaa_rating  public.mpaa_rating  (enum)
 	//	SQL Server  dbo         ssn          dbo.ssn             (alias type)
-	//
-	// No driver sets this yet (#1491). See #1365.
 	TypeSchema string `json:"type_schema,omitempty" yaml:"type_schema,omitempty"`
 
-	// ColumnType is the column's type as a native type expression the engine
-	// accepts in CREATE TABLE, as the catalog stores it, spelled as the
-	// engine's own DDL export spells it.
+	// ColumnType is the full native type expression, including parameters
+	// and modifiers, as reported by the database. Postgres and SQL Server
+	// qualify user-defined type names with their schema. SQLite and rqlite
+	// report an empty string when the catalog supplies no type.
 	//
 	// For example:
 	//
@@ -471,13 +469,11 @@ type Column struct { //nolint:govet // field alignment
 	//	SQL Server  varchar(max)                      varchar
 	//	ClickHouse  LowCardinality(Nullable(String))  String
 	//	DuckDB      UTINYINT                          UTINYINT
-	//
-	// Drivers are moving to this definition (#1491); a driver's values may
-	// differ until its change lands. See #1365.
 	ColumnType string `json:"column_type" yaml:"column_type"`
 
-	// TypeParams holds the type's parameters and modifiers as fields. It is
-	// omitted when the type has no parameters or modifiers.
+	// TypeParams holds the parameters and modifiers the driver reports as
+	// separate fields. It is omitted when none are available. A numeric
+	// value of zero is preserved.
 	//
 	// For example:
 	//
@@ -495,27 +491,21 @@ type Column struct { //nolint:govet // field alignment
 	//	ClickHouse  LowCardinality(String)       LowCardinality
 	//	Postgres    integer                      nil
 	//
-	// For a type in its vocabulary, ColumnType can be rebuilt from BaseType
-	// and TypeParams, plus TypeSchema for a user-defined type and Nullable
-	// for ClickHouse, as in LowCardinality(Nullable(String)). The rebuild
-	// gives the canonical spelling; SQLite and rqlite keep the declared text,
-	// so ColumnType there can be a non-canonical spelling of the same type,
-	// such as DECIMAL(05,+02) for DECIMAL(5,2). A type outside the vocabulary
-	// has no TypeParams and can't be rebuilt.
-	//
-	// No driver sets this yet (#1491). See #1365.
+	// For supported types the driver can rebuild the canonical spelling
+	// from BaseType and TypeParams, plus TypeSchema for user-defined types
+	// and Nullable for ClickHouse. SQLite and rqlite preserve the catalog
+	// spelling in ColumnType, such as DECIMAL(05,+02) for DECIMAL(5,2).
+	// Some declarations have only partial information here. For example,
+	// interval day to second(3) on Postgres reports fractional precision
+	// but keeps the interval fields only in ColumnType.
 	//
 	//nolint:revive // revive doesn't recognize yaml omitzero yet
 	TypeParams *sqlz.TypeParams `json:"type_params,omitzero" yaml:"type_params,omitzero"`
 
-	// UnderlyingType is, for a user-defined type with an underlying built-in
-	// type (a Postgres domain, a SQL Server alias type), that built-in type,
-	// fully resolved: for a domain over another domain, it is the built-in
-	// type at the bottom. It is nil otherwise.
-	//
-	// Unlike BaseType and ColumnType, which are strings, UnderlyingType is an
-	// object, not a type name: it has its own BaseType and ColumnType, and
-	// TypeParams when the type has parameters.
+	// UnderlyingType describes the built-in type behind a Postgres domain
+	// or SQL Server alias, including its parameters when available. A chain
+	// of domains resolves to the final built-in type. The field is omitted
+	// if there is no underlying built-in type.
 	//
 	// For example:
 	//
@@ -524,8 +514,6 @@ type Column struct { //nolint:govet // field alignment
 	//	SQL Server  dbo.ssn             varchar(11), with TypeParams Length 11
 	//	Postgres    public.mpaa_rating  nil (an enum has no underlying type)
 	//	Postgres    integer             nil (a built-in type)
-	//
-	// No driver sets this yet (#1491). See #1365.
 	UnderlyingType *sqlz.TypeInfo `json:"underlying_type,omitempty" yaml:"underlying_type,omitempty"`
 
 	// Kind is sq's engine-independent kind of the column's data, such as
@@ -535,18 +523,14 @@ type Column struct { //nolint:govet // field alignment
 	// Nullable is true if the column accepts NULL.
 	Nullable bool `json:"nullable" yaml:"nullable"`
 
-	// DefaultValue is the column's default, as the driver reports it from the
-	// catalog. On most engines it is SQL text, such as 4.99, 'G' or
-	// CURRENT_TIMESTAMP, but MySQL, and MariaDB before 10.2.7, report a string
-	// default unquoted, as G for DEFAULT 'G'. A column declared DEFAULT NULL
-	// can report NULL.
+	// DefaultValue is the column's default as a SQL expression, such as
+	// 4.99, 'G' or CURRENT_TIMESTAMP. It is omitted when the database
+	// reports no default. Databricks omits it even for columns with a
+	// declared default.
 	//
-	// It is empty when the column has no default, and the field is then
-	// omitted from output. A MySQL string default of '' is also empty, so it
-	// looks the same as no default.
-	//
-	// The Oracle driver doesn't report defaults yet. Drivers are moving to
-	// one definition (#1491).
+	// A quoted empty string ('') is distinct from an absent default.
+	// An explicit DEFAULT NULL can appear as the SQL text NULL or be
+	// absent, depending on what the catalog records.
 	DefaultValue string `json:"default_value,omitempty" yaml:"default_value,omitempty"`
 
 	// Comment is the column's comment, where the driver reports one.

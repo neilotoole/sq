@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/version/version.schema.json",
+  "$id": "https://sq.io/jsonschema/rev4/cmd/version/version.schema.json",
   "title": "sq version --json",
   "description": "Build, JSON Schema and host details.",
   "examples": [
     {
       "version": "v0.57.0",
-      "latest_version": "v0.57.0",
+      "latest_version": null,
       "jsonschema": {
         "revision": "rev1",
         "catalog": "https://sq.io/jsonschema/rev1/schemacatalog.json",
@@ -43,8 +43,11 @@
       "$ref": "#/$defs/JSONSchema"
     },
     "latest_version": {
-      "description": "latest_version is the latest known release or an empty string.",
-      "type": "string"
+      "description": "latest_version is the latest release if --check is set. Otherwise, it's null.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "timestamp": {
       "description": "timestamp is the formatted build time, when known.",

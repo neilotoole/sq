@@ -16,10 +16,9 @@ import (
 
 func newConfigKeyringLsCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Args:    cobra.NoArgs,
-		Short:   "List keyring entries and their status",
+		Use:   "ls",
+		Args:  cobra.NoArgs,
+		Short: "List keyring entries and their status",
 		Long: `List every keyring entry under the sq service, reconciled against
 the ${keyring:<path>} placeholders referenced by sources.
 

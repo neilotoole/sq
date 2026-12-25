@@ -121,6 +121,21 @@ func newFakeGrips(reg *secret.Registry) (*driver.Grips, *fakeDriver) {
 	return driver.NewGrips(&fakeProvider{drvr: drvr}, nil, reg, nil), drvr
 }
 
+func TestGrips_Reset(t *testing.T) {
+	gs, drvr := newFakeGrips(nil)
+	src := &source.Source{Handle: "@fake", Type: drivertype.Pg}
+	first, err := gs.Open(t.Context(), src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	require.NoError(t, gs.Reset())
+	require.True(t, first.(*fakeGrip).isClosed())
+	second, err := gs.Open(t.Context(), src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	require.Equal(t, 2, drvr.openCount())
+	require.False(t, second.(*fakeGrip).isClosed())
+	require.NoError(t, gs.Close())
+	require.True(t, second.(*fakeGrip).isClosed())
+}
+
 // TestGrips_Open_ReadOnlyModeKeysCache verifies that the Grips cache
 // distinguishes read-write, implicit read-only, and explicit read-only
 // opens of the same source (gh #779). Previously the cache was keyed on
@@ -355,7 +370,8 @@ func TestGrips_ScratchSourceSecretsResolved(t *testing.T) {
 	csvPath := filepath.Join(tu.TempDir(t, "csv"), "data.csv")
 	csvSrc := &source.Source{Handle: "@csv", Type: drivertype.CSV, Location: csvPath}
 	require.NoError(t, os.WriteFile(csvSrc.Location, []byte("a\n1\n"), 0o600))
-	ingestGrip, err := gs.OpenIngest(ctx, csvSrc, false, func(context.Context, driver.Grip) error { return nil })
+	ingestGrip, err := gs.OpenIngest(ctx, csvSrc, driver.ModeReadOnly, false,
+		func(context.Context, driver.Grip) error { return nil })
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ingestGrip.Close()) })
 

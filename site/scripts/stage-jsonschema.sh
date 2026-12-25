@@ -33,7 +33,7 @@ trap 'rm -rf -- "${staged}"' EXIT
 
 mkdir -- "${staged}/${revision}"
 cp -R -- "${source_dir}/cmd" "${staged}/${revision}/"
-cp -- "${source_dir}/error.schema.json" "${source_dir}/schemacatalog.json" "${staged}/${revision}/"
+cp -- "${source_dir}"/*.schema.json "${source_dir}/schemacatalog.json" "${staged}/${revision}/"
 cp -- "${source_dir}/revisions.json" "${staged}/"
 
 # Replace an earlier local staging so switching revisions leaves only the current one.

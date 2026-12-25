@@ -120,6 +120,33 @@ sources:
 `sources.target` is the synthesized SQLite join DB into which both
 inputs are staged before the rendered SQL runs against it.
 
+A [Cassandra](/docs/drivers/cassandra#queries) source can't run most SQL, so `sq` often stages its
+tables too. The CQL that reads each table is in `reads`:
+
+```yaml
+# $ sq --render-sql --yaml '@cass.payment | where(.customer_id == 1) | order_by(.amount-) | .[0:3]'
+slq: "@cass.payment | where(.customer_id == 1) | order_by(.amount-) | .[0:3]"
+sql: SELECT * FROM "payment" ORDER BY "amount" DESC LIMIT 3 OFFSET 0
+dialect: sqlite3
+sources:
+  target: "@join_sy9xj4br"
+  inputs:
+    - "@cass"
+reads:
+  - source: "@cass"
+    sql: SELECT * FROM "payment" WHERE "customer_id" = 1
+```
+
+Without `--json` or `--yaml`, `sq` prints each read as a comment before the SQL. If the join database
+runs the SQL, another comment names its dialect:
+
+```sql
+-- $ sq --render-sql '@cass.payment | where(.customer_id == 1) | order_by(.amount-) | .[0:3]'
+-- @cass: SELECT * FROM "payment" WHERE "customer_id" = 1
+-- sqlite3:
+SELECT * FROM "payment" ORDER BY "amount" DESC LIMIT 3 OFFSET 0
+```
+
 ## Override active source
 
 As explained in the [sources](/docs/source#active-source) section,
@@ -170,12 +197,9 @@ schema()
 acme
 ```
 
-In addition to overriding the active schema, `--src.schema` can also
-be used to override the active [catalog](/docs/concepts#schema--catalog)
-when used in the `catalog.schema` form.
-Let's say you had another catalog (database) named `projects` on the
-same Postgres cluster, and a schema named `apollo` in that catalog.
-You would specify `catalog.schema` like this:
+`--src.schema` can also override the active [catalog](/docs/concepts#schema--catalog), using the
+form `catalog.schema`. For example, say the same Postgres server has another catalog (database)
+named `projects`, with a schema named `apollo`:
 
 ```shell
 $ sq --src.schema=projects.apollo '.missions | count'
@@ -197,5 +221,7 @@ Not every driver can switch catalog this way. See the
 Document sources, such as CSV or Excel, don't accept `--src.schema` at all.
 
 ## Reference
+
+Run `sq help --all` to see the full reference, or `sq help` for a short overview.
 
 {{< readfile file="sq.help.txt" code="true" lang="text" >}}

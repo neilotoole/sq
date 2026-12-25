@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -89,17 +90,19 @@ func TestJitter_Saturates(t *testing.T) {
 // to a negative duration, the timer would fire at once and fn would be
 // called many times before the deadline.
 func TestDoConstant_HugeIntervalClipped(t *testing.T) {
-	const maxDuration = time.Millisecond * 50
+	synctest.Test(t, func(t *testing.T) {
+		const maxDuration = time.Millisecond * 50
 
-	for range 20 {
-		var calls int
-		err := DoConstant(context.Background(), time.Duration(math.MaxInt64), maxDuration, func() error {
-			calls++
-			return errors.New("persistent")
-		})
-		require.Error(t, err)
-		require.Equal(t, 2, calls, "fn must get one retry, at the deadline")
-	}
+		for range 20 {
+			var calls int
+			err := DoConstant(context.Background(), time.Duration(math.MaxInt64), maxDuration, func() error {
+				calls++
+				return errors.New("persistent")
+			})
+			require.Error(t, err)
+			require.Equal(t, 2, calls, "fn must get one retry, at the deadline")
+		}
+	})
 }
 
 // TestDo_RetriesCount verifies that do passes the number of retries made so
@@ -184,23 +187,24 @@ func TestDo_NotRetriedErrorAsIs(t *testing.T) {
 // maxDuration is shortened to the time remaining, followed by a final
 // attempt, and that do then returns the last error from fn.
 func TestDo_MaxDurationClipsWait(t *testing.T) {
-	const maxDuration = time.Millisecond * 50
+	synctest.Test(t, func(t *testing.T) {
+		const maxDuration = time.Millisecond * 50
 
-	var (
-		calls   int
-		lastErr error
-	)
-	start := time.Now()
-	err := do(context.Background(), maxDuration, constant(time.Hour), func() error {
-		calls++
-		lastErr = fmt.Errorf("attempt %d failed", calls)
-		return lastErr
-	}, nil)
+		var (
+			calls   int
+			lastErr error
+		)
+		start := time.Now()
+		err := do(context.Background(), maxDuration, constant(time.Hour), func() error {
+			calls++
+			lastErr = fmt.Errorf("attempt %d failed", calls)
+			return lastErr
+		}, nil)
 
-	require.Equal(t, 2, calls, "fn must get a final attempt at the deadline")
-	require.Same(t, lastErr, err)
-	require.GreaterOrEqual(t, time.Since(start), maxDuration)
-	require.Less(t, time.Since(start), time.Minute, "the wait must be clipped to maxDuration")
+		require.Equal(t, 2, calls, "fn must get a final attempt at the deadline")
+		require.Same(t, lastErr, err)
+		require.Equal(t, maxDuration, time.Since(start), "the wait must be clipped to maxDuration")
+	})
 }
 
 // TestDo_NegativeMaxDuration verifies that a negative maxDuration, which is

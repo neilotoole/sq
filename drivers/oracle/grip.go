@@ -50,9 +50,8 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	md, err := getObjectMetadata(ctx, g.db, tblName)
-	// The lookup searches the user's own tables and views, not the source's
-	// override, nor synonyms.
+	md, err := getObjectMetadata(ctx, g.db, g.src.Schema, tblName)
+	// A query can resolve a synonym that the table and view lookup omits.
 	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
 }
 

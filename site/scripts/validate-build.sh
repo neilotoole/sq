@@ -165,7 +165,7 @@ fi
 
 # 5. Docs page loads
 print_test "Docs overview page loads"
-DOC_CODE=$(curl -sS -o /dev/null -w "%{http_code}" "${BASE_URL}/docs/overview/" 2>/dev/null || echo "000")
+DOC_CODE=$(curl -sS -o /dev/null -w "%{http_code}" "${BASE_URL}/docs/" 2>/dev/null || echo "000")
 if [[ "$DOC_CODE" == "200" ]]; then
     print_pass "Docs overview returned 200"
 else
@@ -219,7 +219,7 @@ fi
 
 # 9. Follow key nav links (simulate click: resolve href and fetch)
 print_test "Following key links from homepage (simulate click)"
-KEY_PATHS=("/docs/overview/" "/docs/install/")
+KEY_PATHS=("/docs/" "/docs/install/")
 LINK_FAIL=0
 for path in "${KEY_PATHS[@]}"; do
     url="${BASE_URL}${path}"
@@ -230,7 +230,7 @@ for path in "${KEY_PATHS[@]}"; do
     fi
 done
 if [[ $LINK_FAIL -eq 0 ]]; then
-    print_pass "Key links /docs/overview, /docs/install return 200"
+    print_pass "Key links /docs, /docs/install return 200"
 fi
 
 # 10. Nav links absolute with expected port when BASE_URL has a port (so click works)
@@ -239,7 +239,7 @@ if [[ "$HOMEPAGE_OK" != true ]]; then
     print_fail "Homepage did not respond; cannot check page content"
 elif [[ -z "$EXPECTED_PORT" ]]; then
     print_pass "Base URL has no port; skipping"
-elif echo "$BODY" | grep -qE "href=\"http://localhost:${EXPECTED_PORT}/(docs/overview|docs/install)"; then
+elif echo "$BODY" | grep -qE "href=\"http://localhost:${EXPECTED_PORT}/docs(/install)?/?\""; then
     print_pass "Nav has absolute links with port ${EXPECTED_PORT}"
 else
     if echo "$BODY" | grep -q 'href="/docs/'; then
@@ -258,7 +258,7 @@ if cmp -s "${SCHEMA_DIR}/revisions.json" <(curl -fsS "${BASE_URL%/}/jsonschema/r
 else
     print_fail "Schema revision inventory differs from the checkout"
 fi
-for schema in error.schema.json schemacatalog.json cmd/driver/driver-ls.schema.json; do
+for schema in config.schema.json error.schema.json theme.schema.json schemacatalog.json cmd/driver/driver-ls.schema.json; do
     if cmp -s "${SCHEMA_DIR}/${schema}" <(curl -fsS "${BASE_URL%/}/jsonschema/${REVISION}/${schema}"); then
         print_pass "Schema file matches: ${schema}"
     else

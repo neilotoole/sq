@@ -400,6 +400,12 @@ func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 			inLocation:     "postgres://alice:$${env:HOME}@db/sakila",
 			wantSkipReason: "malformed location",
 		},
+		{
+			// url.Parse reads the start of the password as a port.
+			name:           "password with unescaped slash not shown",
+			inLocation:     "postgres://alice:s3cret/x@db/sakila",
+			wantSkipReason: `malformed location: invalid port "xxxxx" after host`,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

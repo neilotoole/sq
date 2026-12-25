@@ -17,7 +17,8 @@ import (
 )
 
 const (
-	publicSchema = "/jsonschema/"
+	schemaRoot   = "/jsonschema"
+	publicSchema = schemaRoot + "/"
 	production   = "https://sq.io"
 )
 

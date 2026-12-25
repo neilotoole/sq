@@ -1,0 +1,123 @@
+# $schema: ../jsonschema/theme.schema.json
+# GitHub colors, from primer/primitives, Copyright (c) 2018 GitHub Inc. MIT License.
+title: GitHub
+description: "GitHub's code colors. GitHub Dark and GitHub Light."
+url: https://primer.style/foundations/color
+
+dark:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#58a6ff", attrs: [bold] }
+    key: { fg: "#7ee787" }
+    string: { fg: "#a5d6ff" }
+    number: { fg: "#79c0ff" }
+    bool: { fg: "#79c0ff" }
+    "null": { fg: "#8b949e", attrs: [italic] }
+    datetime: { fg: "#56d4dd" }
+    duration: { fg: "#56d4dd" }
+    bytes: { fg: "#8b949e" }
+    punc: { fg: "#8b949e" }
+
+    # Sources and objects
+    handle: { fg: "#58a6ff" }
+    active: { fg: "#7ee787", attrs: [bold] }
+    location: { fg: "#56d4dd" }
+    name: { fg: "#d2a8ff" }
+    tag: { fg: "#ffa657" }
+
+    # Secondary text
+    muted: { fg: "#8b949e" }
+    hint: { fg: "#8b949e", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#ff7b72", attrs: [bold] }
+    error-hilite: { fg: "#0d1117", bg: "#ff7b72", attrs: [bold] }
+    warning: { fg: "#d29922" }
+    success: { fg: "#7ee787", attrs: [bold] }
+    update-available: { fg: "#0d1117", bg: "#d29922", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#ff7b72", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#8b949e", attrs: [italic] }
+    syntax.type: { fg: "#56d4dd" }
+
+    # Format-specific
+    xml.key: { fg: "#7ee787" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#d29922" }
+    stack.error-type: { fg: "#8b949e" }
+
+    # Diff
+    diff.command: { fg: "#58a6ff", attrs: [bold] }
+    diff.header: { fg: "#e6edf3", attrs: [bold] }
+    diff.hunk: { fg: "#d2a8ff" }
+    diff.hunk-comment: { fg: "#8b949e" }
+    diff.insertion: { fg: "#7ee787" }
+    diff.deletion: { fg: "#ff7b72" }
+
+    # Progress bars
+    progress.bar: { fg: "#7ee787" }
+    progress.percent: { fg: "#56d4dd" }
+    progress.timer: { fg: "#8b949e" }
+    progress.waiting: { fg: "#d29922" }
+
+light:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#0969da", attrs: [bold] }
+    key: { fg: "#116329" }
+    string: { fg: "#0a3069" }
+    number: { fg: "#0550ae" }
+    bool: { fg: "#0550ae" }
+    "null": { fg: "#6e7781", attrs: [italic] }
+    datetime: { fg: "#1b7c83" }
+    duration: { fg: "#1b7c83" }
+    bytes: { fg: "#6e7781" }
+    punc: { fg: "#6e7781" }
+
+    # Sources and objects
+    handle: { fg: "#0969da" }
+    active: { fg: "#116329", attrs: [bold] }
+    location: { fg: "#1b7c83" }
+    name: { fg: "#8250df" }
+    tag: { fg: "#953800" }
+
+    # Secondary text
+    muted: { fg: "#6e7781" }
+    hint: { fg: "#6e7781", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#cf222e", attrs: [bold] }
+    error-hilite: { fg: "#ffffff", bg: "#cf222e", attrs: [bold] }
+    warning: { fg: "#9a6700" }
+    success: { fg: "#116329", attrs: [bold] }
+    update-available: { fg: "#ffffff", bg: "#9a6700", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#cf222e", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#6e7781", attrs: [italic] }
+    syntax.type: { fg: "#1b7c83" }
+
+    # Format-specific
+    xml.key: { fg: "#116329" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#9a6700" }
+    stack.error-type: { fg: "#6e7781" }
+
+    # Diff
+    diff.command: { fg: "#0969da", attrs: [bold] }
+    diff.header: { fg: "#1f2328", attrs: [bold] }
+    diff.hunk: { fg: "#8250df" }
+    diff.hunk-comment: { fg: "#6e7781" }
+    diff.insertion: { fg: "#116329" }
+    diff.deletion: { fg: "#cf222e" }
+
+    # Progress bars
+    progress.bar: { fg: "#116329" }
+    progress.percent: { fg: "#1b7c83" }
+    progress.timer: { fg: "#6e7781" }
+    progress.waiting: { fg: "#9a6700" }
