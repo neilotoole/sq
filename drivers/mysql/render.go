@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -301,6 +303,85 @@ func renderFuncEndsWithBinary(rc *render.Context, fn *ast.FuncNode) (string, err
 
 func renderFuncLikeBinary(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	return render.RenderLikeRaw(rc, fn, render.LikeRawOpts{Op: "LIKE BINARY"})
+}
+
+// renderFuncJSONValue rewrites json_value only when MySQL would reject the
+// path. JSON_VALUE requires a literal path, while JSON_EXTRACT accepts the
+// CONCAT_WS expression that quoteString emits for a backslash. MariaDB
+// accepts path expressions in native JSON_VALUE, so a DBSemver of v10.0.0
+// or later skips the rewrite. A path that contains '*' stays on native
+// JSON_VALUE so wildcard semantics are preserved.
+func renderFuncJSONValue(rc *render.Context, fn *ast.FuncNode) (string, error) {
+	children := fn.Children()
+	if len(children) != 2 {
+		return render.RenderFuncDefault(rc, fn)
+	}
+
+	path, ok := jsonValueConstPath(rc, children[1])
+	if !ok || !strings.ContainsRune(path, '\\') || strings.ContainsRune(path, '*') {
+		return render.RenderFuncDefault(rc, fn)
+	}
+
+	// The render context holds only the semver, so v10.0.0 or later is
+	// taken to be MariaDB, matching supportsCastAsDouble.
+	if semver.Compare(rc.DBSemver, "v10.0.0") >= 0 {
+		return render.RenderFuncDefault(rc, fn)
+	}
+
+	docSQL, err := render.RenderFuncArg(rc, children[0])
+	if err != nil {
+		return "", err
+	}
+	pathSQL, err := render.RenderFuncArg(rc, children[1])
+	if err != nil {
+		return "", err
+	}
+	return "json_value(json_extract(" + docSQL + ", " + pathSQL + "), '$')", nil
+}
+
+// jsonValueConstPath returns the constant JSON path in node. Function
+// arguments are often wrapped in ExprNode, including extra parentheses, so
+// a single-child expression is unwrapped in a loop. A missing --arg, or a
+// path that is not a string literal or --arg, is not constant.
+func jsonValueConstPath(rc *render.Context, node ast.Node) (string, bool) {
+	for {
+		expr, ok := node.(*ast.ExprNode)
+		if !ok {
+			break
+		}
+		children := expr.Children()
+		if len(children) != 1 {
+			return "", false
+		}
+		node = children[0]
+	}
+
+	switch n := node.(type) {
+	case *ast.LiteralNode:
+		if n.LiteralType() != ast.LiteralString {
+			return "", false
+		}
+		text := n.Text()
+		if len(text) < 2 || text[0] != '"' || text[len(text)-1] != '"' {
+			return "", false
+		}
+		val, err := stringz.DecodeStringLiteralBody(text[1 : len(text)-1])
+		if err != nil {
+			return "", false
+		}
+		return val, true
+	case *ast.ArgNode:
+		if rc.Args == nil {
+			return "", false
+		}
+		val, ok := rc.Args[n.Key()]
+		if !ok {
+			return "", false
+		}
+		return val, true
+	default:
+		return "", false
+	}
 }
 
 // renderNoMergeHint returns the optimizer hint that keeps MySQL from merging
