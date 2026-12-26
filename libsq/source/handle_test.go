@@ -176,6 +176,11 @@ func TestSuggestHandle_FromPlaceholder(t *testing.T) {
 		{loc: "${op://Private/sakila/dsn}", want: "@sakila"},
 		{loc: "${op://Private/sakila/Custom/password}", want: "@sakila"},
 
+		// pass://<store-path>: last path segment.
+		{loc: "${pass://db/sakila}", want: "@sakila"},
+		{loc: "${pass://sakila}", want: "@sakila"},
+		{loc: "${pass://db/Sakila-PG}", want: "@sakila_pg"},
+
 		// vault path: last segment, fragment stripped.
 		{loc: "${vault:secret/data/sakila}", want: "@sakila"},
 		{loc: "${vault:secret/data/sakila#password}", want: "@sakila"},

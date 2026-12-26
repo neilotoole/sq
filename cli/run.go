@@ -46,6 +46,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret/file"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/core/secret/op"
+	"github.com/neilotoole/sq/libsq/core/secret/pass"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
@@ -221,6 +222,7 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 		ru.SecretRegistry.Register("env", env.NewResolver())
 		ru.SecretRegistry.Register("file", file.NewResolver())
 		ru.SecretRegistry.Register("op", op.NewResolver())
+		ru.SecretRegistry.Register("pass", pass.NewResolver())
 
 		if err = FinishRunInit(ctx, ru); err != nil {
 			return err
