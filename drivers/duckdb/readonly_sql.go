@@ -19,7 +19,8 @@ var _ driver.ReadOnlyEscapeDetector = (*driveri)(nil)
 // (gh2322):
 //
 //   - ATTACH, if it attaches a database for writing. That can even be the file
-//     that's open already, if the SQL detaches it first.
+//     that's open already, if the SQL detaches it first. CONNECT is similar, and
+//     the statements after it then go to the server that it connects to.
 //   - IMPORT DATABASE, and the pragma that does the same, because it runs SQL
 //     from files, which can have such an ATTACH.
 //   - RESET access_mode, because ATTACH is then for writing by default. If the
@@ -29,39 +30,33 @@ var _ driver.ReadOnlyEscapeDetector = (*driveri)(nil)
 // DuckDB has a setting that prevents this, enable_external_access, but it also
 // prevents SQL from reading other files.
 //
-// DuckDB accepts these statements only on their own, and not in a query,
-// PREPARE or EXPLAIN, so it's enough to look at how each statement starts. If in
-// doubt about an ATTACH, DetectReadOnlyEscape reports it. It also asks DuckDB
-// how many statements there are, in case splitSQL gets that wrong.
+// DuckDB accepts these statements only on their own, and not in a query or
+// PREPARE. After EXPLAIN, it accepts RESET. So it's enough to look at how each
+// statement starts. If in doubt about an ATTACH, DetectReadOnlyEscape reports
+// it. It also reports a statement of a kind that sq doesn't know, because a new
+// version of DuckDB can have more that write.
 func (d *driveri) DetectReadOnlyEscape(loc, stmt string) (escape string, err error) {
+	writable := !d.CanReopenReadOnly(loc)
+	stmts := splitSQL(stmt)
+	attaches, known := 0, true
+	for _, toks := range stmts {
+		toks = explainedStmt(toks)
+		if escape = findEscape(toks, writable); escape != "" {
+			return escape, nil
+		}
+		if toks[0].isWord("ATTACH") || toks[0].isWord("CONNECT") || toks[0].isWord("DISCONNECT") {
+			attaches++
+		}
+		known = known && isKnownStmt(toks)
+	}
+
 	// None of these words can be written in another way, with an escape for
 	// example. Most SQL has none, and then there's no need to ask DuckDB.
 	lower := strings.ToLower(stmt)
-	if !strings.Contains(lower, "attach") && !strings.Contains(lower, "import") &&
-		!strings.Contains(lower, accessModeKey) {
+	if known && !slices.ContainsFunc([]string{"attach", "connect", "import", accessModeKey}, func(word string) bool {
+		return strings.Contains(lower, word)
+	}) {
 		return "", nil
-	}
-
-	writable := !d.CanReopenReadOnly(loc)
-	stmts := splitSQL(stmt)
-	attaches := 0
-	for _, toks := range stmts {
-		switch first := toks[0]; {
-		case first.isWord("ATTACH"):
-			attaches++
-			if attachesForWriting(toks[1:], writable) {
-				return "attaches a database for writing", nil
-			}
-		case len(toks) == 1:
-		case first.isWord("IMPORT") && toks[1].isWord("DATABASE"),
-			first.isWord("PRAGMA") && toks[1].isName("import_database"):
-			return "imports a database", nil
-		case (first.isWord("SET") || first.isWord("RESET")) && !toks[1].isWord("VARIABLE"):
-			// The name can follow a word such as GLOBAL.
-			if toks[1].isName(accessModeKey) || (len(toks) > 2 && toks[2].isName(accessModeKey)) {
-				return "changes " + accessModeKey, nil
-			}
-		}
 	}
 
 	conn, closeConn, err := openParserConn()
@@ -71,10 +66,106 @@ func (d *driveri) DetectReadOnlyEscape(loc, stmt string) (escape string, err err
 	defer closeConn()
 	count, duckAttaches := conn.countStatements(stmt)
 	// If count is 0, the SQL is invalid, and DuckDB returns an error when it runs.
-	if count != 0 && (count != len(stmts) || duckAttaches > attaches) {
+	// If it isn't len(stmts), splitSQL got something wrong.
+	if count != 0 && (!known || count != len(stmts) || duckAttaches > attaches) {
 		return "couldn't be checked for writes", nil
 	}
 	return "", nil
+}
+
+// findEscape returns how the statement toks could write although the connection
+// is read-only, or an empty string. If writable is true, the connection isn't
+// read-only.
+func findEscape(toks []sqlToken, writable bool) string {
+	first, rest := toks[0], toks[1:]
+	switch {
+	case first.isWord("ATTACH"):
+		if attachesForWriting(rest, writable) {
+			return "attaches a database for writing"
+		}
+	case len(rest) == 0:
+	case first.isWord("CONNECT"):
+		// CONNECT with only a name is for a database that's already attached.
+		isName := len(rest) == 1 && (rest[0].kind == tokWord || rest[0].kind == tokName)
+		if !isName && attachesForWriting(rest, writable) {
+			return "connects to a database for writing"
+		}
+	case first.isWord("IMPORT") && rest[0].isWord("DATABASE"),
+		first.isWord("PRAGMA") && rest[0].isName("import_database"):
+		return "imports a database"
+	case (first.isWord("SET") || first.isWord("RESET")) && !rest[0].isWord("VARIABLE"):
+		// The name can follow a word such as GLOBAL.
+		if rest[0].isName(accessModeKey) || (len(rest) > 1 && rest[1].isName(accessModeKey)) {
+			return "changes " + accessModeKey
+		}
+	}
+	return ""
+}
+
+// queryWords are the words that a query can start with.
+var queryWords = []string{
+	"DESC", "DESCRIBE", "FROM", "PIVOT", "PIVOT_LONGER", "PIVOT_WIDER", "SELECT", "SHOW", "SUMMARIZE", "TABLE",
+	"UNPIVOT", "VALUES", "WITH",
+}
+
+// knownWords are the words that other statements can start with, in DuckDB 2.0.
+// REGISTER and DESTROY aren't here, because they're only for external resources:
+// see isKnownStmt.
+var knownWords = []string{
+	"ABORT", "ALTER", "ANALYSE", "ANALYZE", "ATTACH", "BEGIN", "CALL", "CHECKPOINT", "COMMENT", "COMMIT", "CONNECT",
+	"COPY", "CREATE", "DEALLOCATE", "DELETE", "DETACH", "DISCONNECT", "DROP", "END", "EXECUTE", "EXPLAIN", "EXPORT",
+	"FORCE", "IMPORT", "INSERT", "INSTALL", "LOAD", "MERGE", "PRAGMA", "PREPARE", "RESET", "ROLLBACK", "SET", "START",
+	"TRUNCATE", "UPDATE", "USE", "VACUUM",
+}
+
+// isKnownStmt returns true if sq knows the kind of statement that toks is, and
+// so whether it can write although the connection is read-only.
+func isKnownStmt(toks []sqlToken) bool {
+	if isQuery(toks) {
+		return true
+	}
+	// An external resource is something that an extension creates, for example in
+	// the cloud.
+	if toks[0].isWord("CREATE") && len(toks) > 1 && toks[1].isWord("EXTERNAL") {
+		return false
+	}
+	return slices.ContainsFunc(knownWords, toks[0].isWord)
+}
+
+// isQuery returns true if toks starts like a query, which can be in parentheses.
+func isQuery(toks []sqlToken) bool {
+	i := slices.IndexFunc(toks, func(tok sqlToken) bool { return !tok.isSymbol("(") })
+	return i >= 0 && slices.ContainsFunc(queryWords, toks[i].isWord)
+}
+
+// explainedStmt returns the statement that toks explains, or toks if it isn't an
+// EXPLAIN. That matters because EXPLAIN ANALYZE runs the statement.
+func explainedStmt(toks []sqlToken) []sqlToken {
+	if !toks[0].isWord("EXPLAIN") {
+		return toks
+	}
+	stmt := toks[1:]
+	if len(stmt) != 0 && (stmt[0].isWord("ANALYZE") || stmt[0].isWord("ANALYSE")) {
+		stmt = stmt[1:]
+	}
+	if len(stmt) != 0 && stmt[0].isSymbol("(") && !isQuery(stmt) {
+		// These are the options, such as (ANALYZE, FORMAT json).
+		depth := 0
+		end := slices.IndexFunc(stmt, func(tok sqlToken) bool {
+			switch {
+			case tok.isSymbol("("):
+				depth++
+			case tok.isSymbol(")"):
+				depth--
+			}
+			return depth == 0
+		})
+		stmt = stmt[end+1:]
+	}
+	if len(stmt) == 0 {
+		return toks
+	}
+	return stmt
 }
 
 // parserConn is a connection to an empty in-memory database that's used only to
@@ -91,8 +182,12 @@ func openParserConn() (conn *parserConn, closeConn func(), err error) {
 		return nil, nil, errz.New("duckdb: create config of SQL parser")
 	}
 	defer mapping.DestroyConfig(&config)
-	if mapping.SetConfig(config, "enable_external_access", "false") == mapping.StateError {
-		return nil, nil, errz.New("duckdb: set config of SQL parser")
+	// Without the optimizer, preparing a statement doesn't calculate constant
+	// expressions, which can take long.
+	for _, name := range []string{"enable_external_access", "enable_optimizer"} {
+		if mapping.SetConfig(config, name, "false") == mapping.StateError {
+			return nil, nil, errz.Errorf("duckdb: set %s of SQL parser", name)
+		}
 	}
 
 	var db mapping.Database
@@ -113,8 +208,8 @@ func openParserConn() (conn *parserConn, closeConn func(), err error) {
 }
 
 // countStatements returns the number of statements in sql, and how many of them
-// are known to be an ATTACH. It doesn't run them. The count is 0 if sql is
-// invalid.
+// are known to be an ATTACH, CONNECT or DISCONNECT. It doesn't run them. The
+// count is 0 if sql is invalid.
 func (c *parserConn) countStatements(sql string) (count, attaches int) {
 	var stmts mapping.ExtractedStatements
 	n := mapping.ExtractStatements(c.conn, sql, &stmts)
@@ -124,9 +219,13 @@ func (c *parserConn) countStatements(sql string) (count, attaches int) {
 		// This fails for most statements, because the tables don't exist here. It
 		// succeeds for an ATTACH, unless that uses a variable, for example.
 		var prepared mapping.PreparedStatement
-		if mapping.PrepareExtractedStatement(c.conn, stmts, i, &prepared) != mapping.StateError &&
-			mapping.PreparedStatementType(prepared) == mapping.StatementTypeAttach {
-			attaches++
+		if mapping.PrepareExtractedStatement(c.conn, stmts, i, &prepared) != mapping.StateError {
+			switch mapping.PreparedStatementType(prepared) {
+			case mapping.StatementTypeAttach, mapping.StatementTypeInvalid:
+				// The C API has no type for CONNECT and DISCONNECT, so they're "invalid".
+				attaches++
+			default:
+			}
 		}
 		mapping.DestroyPrepare(&prepared)
 	}
@@ -136,32 +235,54 @@ func (c *parserConn) countStatements(sql string) (count, attaches int) {
 // harmlessAttachOptions are the options of ATTACH, apart from those for the
 // access mode, that are known not to affect whether it's for writing.
 var harmlessAttachOptions = []string{
-	"block_size", "compress", "default_table", "encryption_cipher", "encryption_key", "hidden", "recovery_mode",
-	"row_group_size", "schema", "secret", "storage_version", "type", "vacuum_rebuild_indexes",
+	"block_size", "compress", "data_path", "default_table", "encryption_cipher", "encryption_key", "hidden",
+	"recovery_mode", "row_group_size", "schema", "secret", "snapshot_time", "snapshot_version", "storage_version",
+	"type", "vacuum_rebuild_indexes",
 }
 
+// metaPrefix is what the names of some options of DuckLake start with.
+const metaPrefix = "meta_"
+
 // attachesForWriting returns true if an ATTACH statement could attach a database
-// for writing. Arg toks is what follows ATTACH. If the statement doesn't say,
-// the result is byDefault.
+// for writing. Arg toks is what follows ATTACH, or CONNECT, which has the same
+// options. If the statement doesn't say, the result is byDefault.
 //
 // It returns false for a new in-memory database, whose data is lost at the end.
 func attachesForWriting(toks []sqlToken, byDefault bool) bool {
+	if len(toks) != 0 && toks[0].isWord("TO") {
+		// This is an external resource. What the default is depends on its type. If
+		// the statement creates it, with NEW, the options can be for that instead.
+		if len(toks) > 1 && toks[1].isWord("NEW") {
+			return true
+		}
+		byDefault = true
+	}
+
 	var readOnly, readWrite, unknown, otherType bool
 	for _, opt := range attachOptions(toks) {
 		name, value := opt[0], opt[1:]
+		// DuckLake passes an option such as META_READ_WRITE on to the database that
+		// has its metadata. That doesn't say whether the rest is read-only.
+		isMeta := len(name.text) > len(metaPrefix) && strings.EqualFold(name.text[:len(metaPrefix)], metaPrefix)
+		if isMeta {
+			name.text = name.text[len(metaPrefix):]
+		}
 		switch {
 		case name.isName("read_only"), name.isName("readonly"):
 			if !isBool(value, true) {
 				return true
 			}
-			readOnly = true
+			readOnly = readOnly || !isMeta
 		case name.isName("read_write"), name.isName("readwrite"):
 			if isBool(value, false) {
-				readOnly = true
+				readOnly = readOnly || !isMeta
 			} else {
 				readWrite = true
 			}
-		case name.isName("type"):
+		case name.isName("metadata_parameters"):
+			// These are like the options with metaPrefix, but in a map.
+			readWrite = true
+		case name.isName("type") && !isMeta:
 			otherType = len(value) != 1 || !value[0].isName("duckdb")
 		case !slices.ContainsFunc(harmlessAttachOptions, name.isName):
 			unknown = true

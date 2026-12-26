@@ -1192,6 +1192,21 @@ func TestSQL_ReadOnly_DuckDBAttach(t *testing.T) {
 			wantErr: "sql: @db is opened read-only, but the SQL changes access_mode", want: "1",
 		},
 		{
+			name: "explain_access_mode", args: []string{"--src=@db", "--readonly"},
+			sql:     "EXPLAIN ANALYZE RESET access_mode; ATTACH 'FILE' AS q; INSERT INTO q.t VALUES (2)",
+			wantErr: "sql: @db is opened read-only, but the SQL changes access_mode", want: "1",
+		},
+		{
+			name: "connect", args: []string{"--src=@db", "--readonly"},
+			sql:     "CONNECT 'FILE' (READ_WRITE)",
+			wantErr: "sql: @db is opened read-only, but the SQL connects to a database for writing", want: "1",
+		},
+		{
+			name: "unknown_statement", args: []string{"--src=@db", "--readonly"},
+			sql:     "DESTROY EXTERNAL RESOURCE x",
+			wantErr: "sql: @db is opened read-only, but the SQL couldn't be checked for writes", want: "1",
+		},
+		{
 			name: "document", args: []string{"--src=@csv"},
 			sql:     "SELECT 1; ATTACH 'FILE' AS q (READ_WRITE); INSERT INTO q.t VALUES (2)",
 			wantErr: "sql: @csv" + errAttach, want: "1",

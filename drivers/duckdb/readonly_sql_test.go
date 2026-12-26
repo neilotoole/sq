@@ -32,9 +32,10 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		attach = "ATTACH FILE AS p (READ_WRITE)" + insert
 
 		escAttach = "attaches a database for writing"
+		escConn   = "connects to a database for writing"
 		escImport = "imports a database"
 		escMode   = "changes access_mode"
-		escSplit  = "couldn't be checked for writes"
+		escCheck  = "couldn't be checked for writes"
 	)
 	testCases := []struct {
 		name string
@@ -42,7 +43,8 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		sql  string
 		// want is the escape that must be detected, or empty if none.
 		want string
-		// noWrite is true if DuckDB doesn't write to FILE, although want is set.
+		// noWrite is true if DuckDB may return an error, and doesn't write to FILE
+		// although want is set.
 		noWrite bool
 		// skipExec is true if the SQL isn't run, because what DuckDB does with it
 		// depends on the platform.
@@ -71,6 +73,52 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 			name: "path_memory_expression", sql: "ATTACH ':memory:' || FILE AS p (READ_WRITE)",
 			want: escAttach, noWrite: true,
 		},
+
+		// These are options of DuckLake. DuckDB returns an error for them if it's
+		// another type of database.
+		{name: "ducklake", sql: "ATTACH FILE AS p (SNAPSHOT_VERSION 1, DATA_PATH 'x')", noWrite: true},
+		{name: "ducklake_time", sql: "ATTACH FILE AS p (SNAPSHOT_TIME '2026-01-01')", noWrite: true},
+		{name: "meta_harmless", sql: "ATTACH FILE AS p (META_TYPE postgres, META_SCHEMA 'x')", noWrite: true},
+		{name: "meta_read_only", sql: "ATTACH FILE AS p (META_READ_ONLY, READ_ONLY)", noWrite: true},
+		{
+			name: "meta_read_write", sql: "ATTACH FILE AS p (READ_ONLY, META_READ_WRITE)",
+			want: escAttach, noWrite: true,
+		},
+		{
+			name: "meta_read_only_false", sql: `ATTACH FILE AS p (READ_ONLY, "Meta_ReadOnly" false)`,
+			want: escAttach, noWrite: true,
+		},
+		{
+			name: "metadata_parameters", want: escAttach, noWrite: true,
+			sql: "ATTACH FILE AS p (READ_ONLY, METADATA_PARAMETERS MAP {'READ_WRITE': 'true'})",
+		},
+
+		// A DuckDB file doesn't support CONNECT. But DuckDB opens the file before it
+		// says so, and creates it if it doesn't exist.
+		{name: "connect_read_write", sql: "CONNECT FILE (READ_WRITE)", want: escConn, noWrite: true},
+		{name: "connect_read_only_false", sql: "connect FILE (READ_ONLY 0)", want: escConn, noWrite: true},
+		{name: "connect_comments", sql: "SELECT 1;CONNECT/**/FILE(READWRITE)", want: escConn, noWrite: true},
+		{name: "connect_escape_string", sql: "CONNECT E'x/y' (READ_WRITE)", want: escConn, noWrite: true},
+		{name: "connect_dollar_string", sql: "CONNECT $$x/y$$ (READ_WRITE)", want: escConn, noWrite: true},
+		{name: "connect_plain", sql: "CONNECT FILE", noWrite: true},
+		{name: "connect_read_only", sql: "CONNECT FILE (READ_ONLY)", noWrite: true},
+		{name: "connect_name", sql: "ATTACH FILE AS p; CONNECT p", noWrite: true},
+		{name: "connect_quoted_name", sql: `ATTACH FILE AS p; CONNECT "p"`, noWrite: true},
+		{name: "connect_local", sql: "CONNECT LOCAL; DISCONNECT", noWrite: true},
+		{name: "connect_nothing", sql: "CONNECT", noWrite: true},
+		{name: "connect_as_name", sql: `SELECT 1 AS "connect"; SELECT 2 AS connection`},
+
+		// None of these resources exist, so DuckDB returns an error.
+		{name: "attach_resource", sql: "ATTACH TO EXTERNAL RESOURCE x AS p", want: escAttach, noWrite: true},
+		{name: "attach_resource_read_only", sql: "ATTACH TO EXTERNAL RESOURCE x AS p (READ_ONLY)", noWrite: true},
+		{name: "connect_resource", sql: "CONNECT TO EXTERNAL RESOURCE x", want: escConn, noWrite: true},
+		{name: "connect_resource_read_only", sql: "CONNECT TO EXTERNAL RESOURCE x (READ_ONLY)", noWrite: true},
+		{
+			name: "connect_new_resource", want: escConn, noWrite: true,
+			sql: "CONNECT TO NEW TEMPORARY EXTERNAL RESOURCE x (READ_ONLY)",
+		},
+		{name: "create_resource", sql: "CREATE EXTERNAL RESOURCE x", want: escCheck, noWrite: true},
+		{name: "destroy_resource", sql: "SELECT 1; DESTROY EXTERNAL RESOURCE x", want: escCheck, noWrite: true},
 
 		{name: "read_write_true", sql: "ATTACH FILE AS p (READ_WRITE true)" + insert, want: escAttach},
 		{name: "read_write_1", sql: "ATTACH FILE AS p (READ_WRITE 1)" + insert, want: escAttach},
@@ -150,7 +198,7 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		},
 		{
 			// DuckDB stops at the NUL. If sq doesn't, the number of statements differs.
-			name: "nul", sql: "SELECT 'attach'\x00; SELECT 2", want: escSplit, skipExec: true,
+			name: "nul", sql: "SELECT 'attach'\x00; SELECT 2", want: escCheck, skipExec: true,
 		},
 
 		// Without a value for access_mode, ATTACH is for writing by default.
@@ -160,6 +208,22 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		{
 			name: "set_global_access_mode", want: escMode,
 			sql: "SET GLOBAL `ACCESS_MODE` TO DEFAULT; ATTACH FILE AS p" + insert,
+		},
+		{
+			name: "explain_analyze_reset", want: escMode,
+			sql: "EXPLAIN ANALYZE RESET access_mode; ATTACH FILE AS p" + insert,
+		},
+		{
+			name: "explain_analyse_set", want: escMode,
+			sql: "explain/**/analyse SET access_mode = DEFAULT; ATTACH FILE AS p" + insert,
+		},
+		{
+			name: "explain_options_reset", want: escMode,
+			sql: "EXPLAIN (ANALYZE, FORMAT json) RESET GLOBAL access_mode; ATTACH FILE AS p" + insert,
+		},
+		{
+			name: "explain_analyze_options_reset", want: escMode,
+			sql: `EXPLAIN ANALYZE (FORMAT 'json') RESET "access_mode"; ATTACH FILE AS p` + insert,
 		},
 		{name: "set_other", sql: "SET threads = 1; RESET threads"},
 		{name: "set_variable", sql: "SET VARIABLE access_mode = 1"},
@@ -172,6 +236,22 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		{name: "import_pragma_quoted", sql: `SELECT 1; PRAGMA "import_database"(DIR)`, want: escImport},
 		{name: "other_pragma", sql: "PRAGMA database_size"},
 
+		// These aren't refused, although some can't write to a read-only database.
+		{name: "from_first", sql: "FROM t SELECT id"},
+		{name: "query_parentheses", sql: "((SELECT 1) UNION SELECT 2) ORDER BY 1"},
+		{name: "values", sql: "VALUES (1), (2)"},
+		{name: "with", sql: "WITH x AS (SELECT 1) SELECT * FROM x"},
+		{name: "explain", sql: "EXPLAIN SELECT 1"},
+		{name: "explain_parentheses", sql: "EXPLAIN (SELECT 1) ORDER BY 1"},
+		{name: "explain_analyze_parentheses", sql: "EXPLAIN ANALYZE ((FROM t))"},
+		{name: "explain_options", sql: "EXPLAIN (ANALYZE, FORMAT json) (SELECT 1)"},
+		{name: "temp_table", sql: "CREATE TEMP TABLE x AS FROM t; DROP TABLE x"},
+		{name: "transaction", sql: "BEGIN; SELECT 1; COMMIT"},
+		{name: "insert", sql: "INSERT INTO t VALUES (2)", noWrite: true},
+		// DuckDB returns the error.
+		{name: "typo", sql: "SELEC 1", noWrite: true},
+		{name: "typo_attach", sql: "SELEC 1 AS attach", noWrite: true},
+
 		// The connection isn't read-only, so ATTACH isn't by default.
 		{name: "in_memory_plain", loc: "duckdb://", sql: "ATTACH FILE AS p" + insert, want: escAttach},
 		{name: "in_memory_read_write", loc: "duckdb://:memory:", sql: attach, want: escAttach},
@@ -181,6 +261,12 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		},
 		{name: "in_memory_read_only", loc: "duckdb://", sql: "ATTACH FILE AS p (READ_ONLY); FROM p.t"},
 		{name: "in_memory_readonly", loc: "duckdb://", sql: "ATTACH FILE AS p (READONLY); FROM p.t"},
+		{name: "in_memory_connect", loc: "duckdb://", sql: "CONNECT FILE", want: escConn, noWrite: true},
+		{name: "in_memory_connect_read_only", loc: "duckdb://", sql: "CONNECT FILE (READ_ONLY)", noWrite: true},
+		{
+			name: "in_memory_meta_read_only", loc: "duckdb://", want: escAttach, noWrite: true,
+			sql: "ATTACH FILE AS p (META_READ_ONLY)",
+		},
 		{name: "in_memory_attach_memory", loc: "duckdb://", sql: "ATTACH ':memory:' AS p"},
 	}
 
@@ -267,6 +353,8 @@ func TestDetectReadOnlyEscape_Invalid(t *testing.T) {
 
 	for _, sql := range []string{
 		"", ";", "ATTACH", "ATTACH (", "ATTACH 'x' (,", "ATTACH 'x' (READ_ONLY", "IMPORT", "PRAGMA",
+		"CONNECT", "CONNECT TO", "ATTACH TO", "ATTACH TO NEW", "EXPLAIN", "EXPLAIN ANALYZE", "EXPLAIN (",
+		"EXPLAIN (ANALYZE)", "EXPLAIN )", "(", "((", ")",
 		"'", `"`, "$", "$$", "$a$", "$1$", "E'", `E'\`, "/*", "/* /* */", "--", "\xff", "\xc2", "\x00",
 	} {
 		// The words at the end are those that make sq ask DuckDB.
