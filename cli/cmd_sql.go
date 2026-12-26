@@ -273,7 +273,11 @@ func checkReadOnlyEscape(grip driver.Grip, stmt string) error {
 	if bg, ok := grip.(driver.BackingGripper); ok {
 		dbSrc = bg.BackingGrip().Source()
 	}
-	if escape, ok := detector.DetectReadOnlyEscape(dbSrc.Location, stmt); ok {
+	escape, err := detector.DetectReadOnlyEscape(dbSrc.Location, stmt)
+	if err != nil {
+		return err
+	}
+	if escape != "" {
 		return errz.Errorf("sql: %s is opened read-only, but the SQL %s", grip.Source().Handle, escape)
 	}
 	return nil

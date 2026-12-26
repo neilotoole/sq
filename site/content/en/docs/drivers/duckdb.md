@@ -149,11 +149,14 @@ With `--readonly`, SQL can still read other files, and attach another database t
 
 - Attaches a database for writing, as `ATTACH 'other.duckdb' (READ_WRITE)` does. If the source is an
   in-memory database, a plain `ATTACH` is refused too, because DuckDB would open the file for writing.
-  Use `ATTACH 'other.duckdb' (READ_ONLY)` instead. You can still attach a new `:memory:` database.
+  Use `ATTACH 'other.duckdb' (READ_ONLY)` instead. You can still attach a new in-memory database, with
+  `ATTACH ':memory:' (READ_WRITE)`.
 - Uses `IMPORT DATABASE`, because that runs SQL from other files.
+- Changes `access_mode`, because `ATTACH` could then open a file for writing.
 
 `--readonly` doesn't prevent `COPY ... TO` or `EXPORT DATABASE` from writing files. They replace a
-file that already exists.
+file that already exists. `--readonly` protects against mistakes, but don't rely on it to run SQL that
+you don't trust.
 
 If a location sets `access_mode=READ_ONLY`, and also sets `access_mode` to another value, `sq` returns
 an error. It also returns an error if the location sets `access_mode=READ_ONLY` where DuckDB ignores

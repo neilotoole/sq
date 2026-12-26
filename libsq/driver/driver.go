@@ -398,11 +398,15 @@ type ReadOnlyConflictDetector interface {
 // A driver whose read-only mode refuses all writes, such as SQLite, doesn't need
 // it. Neither does a driver that ignores the mode.
 type ReadOnlyEscapeDetector interface {
-	// DetectReadOnlyEscape returns true if stmt could write to a database,
-	// although it runs on a read-only connection to loc. If so, escape says what
-	// the SQL does, for use in an error message, such as "attaches a database for
-	// writing". Arg stmt can have more than one statement. It isn't run.
-	DetectReadOnlyEscape(loc, stmt string) (escape string, ok bool)
+	// DetectReadOnlyEscape returns a description of what stmt does if it could
+	// write to a database, although it runs on a read-only connection to loc. The
+	// description is for use in an error message, such as "attaches a database for
+	// writing". Otherwise, it's empty. Arg stmt can have more than one statement.
+	// It isn't run.
+	//
+	// This protects against mistakes. It's no guarantee for SQL that's meant to
+	// get around it.
+	DetectReadOnlyEscape(loc, stmt string) (escape string, err error)
 }
 
 // ReadOnlyReopener is an optional interface implemented by a driver whose

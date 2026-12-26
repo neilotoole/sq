@@ -1187,6 +1187,11 @@ func TestSQL_ReadOnly_DuckDBAttach(t *testing.T) {
 			sql: "IMPORT DATABASE 'x'", wantErr: "sql: @db" + errImport, want: "1",
 		},
 		{
+			name: "access_mode", args: []string{"--src=@db", "--readonly"},
+			sql:     "RESET access_mode; ATTACH 'FILE' AS q; INSERT INTO q.t VALUES (2)",
+			wantErr: "sql: @db is opened read-only, but the SQL changes access_mode", want: "1",
+		},
+		{
 			name: "document", args: []string{"--src=@csv"},
 			sql:     "SELECT 1; ATTACH 'FILE' AS q (READ_WRITE); INSERT INTO q.t VALUES (2)",
 			wantErr: "sql: @csv" + errAttach, want: "1",

@@ -33,6 +33,8 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 
 		escAttach = "attaches a database for writing"
 		escImport = "imports a database"
+		escMode   = "changes access_mode"
+		escSplit  = "couldn't be checked for writes"
 	)
 	testCases := []struct {
 		name string
@@ -42,6 +44,9 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		want string
 		// noWrite is true if DuckDB doesn't write to FILE, although want is set.
 		noWrite bool
+		// skipExec is true if the SQL isn't run, because what DuckDB does with it
+		// depends on the platform.
+		skipExec bool
 	}{
 		{name: "query", sql: "SELECT * FROM t"},
 		{name: "read_write", sql: attach, want: escAttach},
@@ -51,7 +56,15 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		{name: "no_alias", sql: "ATTACH FILE (READ_WRITE); INSERT INTO target.t VALUES (2)", want: escAttach},
 		{name: "quoted_option", sql: `ATTACH FILE AS p ("Read_Write")` + insert, want: escAttach},
 		{name: "second_option", sql: "ATTACH FILE AS p (TYPE duckdb, READ_WRITE)" + insert, want: escAttach},
-		{name: "contradictory", sql: "ATTACH FILE AS p (READ_ONLY, READ_WRITE)" + insert, want: escAttach},
+		{name: "contradictory", sql: "ATTACH FILE AS p (READ_ONLY, READ_WRITE)", want: escAttach, skipExec: true},
+		{name: "contradictory_2", sql: "ATTACH FILE AS p (READ_WRITE, READ_ONLY)", want: escAttach, skipExec: true},
+		{name: "no_underscore", sql: "ATTACH FILE AS p (READWRITE)" + insert, want: escAttach},
+		{name: "backtick_option", sql: "ATTACH FILE AS p (`read_write`)" + insert, want: escAttach},
+		{
+			// DuckDB returns an error for an option that it doesn't know. But an
+			// option that only sq doesn't know could mean anything.
+			name: "unknown_option", sql: "ATTACH FILE AS p (NO_SUCH_OPTION)", want: escAttach, noWrite: true,
+		},
 		{name: "path_expression", sql: "ATTACH (FILE || '') AS p (READ_WRITE)" + insert, want: escAttach},
 		{
 			// The path isn't ":memory:". Its dir doesn't exist, so DuckDB returns an error.
@@ -66,6 +79,8 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 			sql: "SET VARIABLE x = true; ATTACH FILE AS p (READ_WRITE getvariable('x'))" + insert,
 		},
 		{name: "read_only_false", sql: "ATTACH FILE AS p (READ_ONLY false)" + insert, want: escAttach},
+		{name: "read_only_no_underscore_false", sql: "ATTACH FILE AS p (READONLY false)" + insert, want: escAttach},
+		{name: "read_only_n", sql: "ATTACH FILE AS p (READ_ONLY n)" + insert, want: escAttach},
 		{name: "read_only_0", sql: "ATTACH FILE AS p (READ_ONLY 0)" + insert, want: escAttach},
 		{name: "read_only_minus_0", sql: "ATTACH FILE AS p (READ_ONLY -0)" + insert, want: escAttach},
 		{name: "read_only_string", sql: "ATTACH FILE AS p (READ_ONLY 'no')" + insert, want: escAttach},
@@ -76,9 +91,22 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		{name: "read_only_true", sql: "ATTACH FILE AS p (READ_ONLY true); FROM p.t"},
 		{name: "read_only_1", sql: "ATTACH FILE AS p (READ_ONLY 1); FROM p.t"},
 		{name: "read_only_string_true", sql: "ATTACH FILE AS p (READ_ONLY 'TRUE'); FROM p.t"},
+		{name: "read_only_no_underscore", sql: "ATTACH FILE AS p (READONLY); FROM p.t"},
+		{name: "read_only_yes", sql: "ATTACH FILE AS p (READ_ONLY yes); FROM p.t"},
+		{name: "read_only_y", sql: "ATTACH FILE AS p (READ_ONLY 'y'); FROM p.t"},
+		{name: "read_only_t", sql: "ATTACH FILE AS p (READ_ONLY T); FROM p.t"},
 		{name: "read_write_false", sql: "ATTACH FILE AS p (READ_WRITE false); FROM p.t"},
+		{name: "read_write_no", sql: "ATTACH FILE AS p (READ_WRITE no); FROM p.t"},
+		{name: "read_write_f", sql: "ATTACH FILE AS p (READWRITE 'f'); FROM p.t"},
+		{name: "other_options", sql: "ATTACH FILE AS p (TYPE duckdb, BLOCK_SIZE 262144); FROM p.t"},
+		{name: "path_expression_plain", sql: "ATTACH (FILE || '') AS p; FROM p.t"},
 		{name: "memory", sql: "ATTACH ':memory:' AS p (READ_WRITE); CREATE TABLE p.t AS SELECT 1 AS id"},
 		{name: "memory_no_alias", sql: "ATTACH DATABASE ':memory:' (READ_WRITE)"},
+		{name: "memory_type", sql: "ATTACH ':memory:' AS p (TYPE duckdb, READ_WRITE)"},
+		{
+			// DuckDB decodes the escape, so the path isn't ":memory:".
+			name: "memory_escape", sql: `ATTACH E':memo\ry:' AS p (READ_WRITE)`, want: escAttach, skipExec: true,
+		},
 
 		// The statement must be found wherever it is.
 		{name: "second", sql: "SELECT 1; " + attach, want: escAttach},
@@ -97,6 +125,7 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		{name: "after_string", sql: `SELECT 'it''s; \'; ` + attach, want: escAttach},
 		{name: "after_escape_string", sql: `SELECT E'it\'s; \\'; ` + attach, want: escAttach},
 		{name: "after_name", sql: `SELECT 1 AS "a"";"; ` + attach, want: escAttach},
+		{name: "after_backtick_name", sql: "SELECT 1 AS `it's``;`; " + attach, want: escAttach},
 		{name: "after_dollar_string", sql: "SELECT $$it's; $$; " + attach, want: escAttach},
 		{name: "after_tagged_string", sql: "SELECT $a$ $$ ; ' $a$; " + attach, want: escAttach},
 		{name: "after_dollar_in_name", sql: "SELECT 1 AS a$b; " + attach, want: escAttach},
@@ -107,11 +136,39 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		{name: "in_dollar_string", sql: "SELECT $$; ATTACH x (READ_WRITE)$$"},
 		{name: "in_comment", sql: "SELECT 1 /* /* */; ATTACH x (READ_WRITE) */"},
 		{name: "in_line_comment", sql: "SELECT 1 -- ; ATTACH x (READ_WRITE)"},
+		{name: "in_backtick_name", sql: "SELECT 1 AS `x; ATTACH y (READ_WRITE)`"},
 		{name: "as_name", sql: `SELECT 1 AS "attach", 2 AS read_write`},
+		{name: "in_pivot", sql: "PIVOT (SELECT 1 AS attach, 2 AS b) ON attach USING sum(b)"},
+		{
+			// DuckDB reads \x01E as a name, and not as the start of E'...'.
+			name: "control_character_in_name", want: escAttach,
+			sql: "SELECT 1 AS \x01E, '\\'; " + attach,
+		},
+		{
+			name: "control_character_before_string", want: escAttach, noWrite: true,
+			sql: "SELECT 1,\x01E'\\'; " + attach,
+		},
+		{
+			// DuckDB stops at the NUL. If sq doesn't, the number of statements differs.
+			name: "nul", sql: "SELECT 'attach'\x00; SELECT 2", want: escSplit, skipExec: true,
+		},
+
+		// Without a value for access_mode, ATTACH is for writing by default.
+		{name: "reset_access_mode", sql: "RESET access_mode; ATTACH FILE AS p" + insert, want: escMode},
+		{name: "reset_global_access_mode", sql: `RESET GLOBAL "access_mode"; ATTACH FILE AS p` + insert, want: escMode},
+		{name: "set_access_mode", sql: "SET access_mode = DEFAULT; ATTACH FILE AS p" + insert, want: escMode},
+		{
+			name: "set_global_access_mode", want: escMode,
+			sql: "SET GLOBAL `ACCESS_MODE` TO DEFAULT; ATTACH FILE AS p" + insert,
+		},
+		{name: "set_other", sql: "SET threads = 1; RESET threads"},
+		{name: "set_variable", sql: "SET VARIABLE access_mode = 1"},
+		{name: "read_access_mode", sql: "SELECT current_setting('access_mode')"},
 
 		{name: "import", sql: "IMPORT DATABASE DIR", want: escImport},
 		{name: "import_comment", sql: "SELECT 1; import/**/database DIR", want: escImport},
 		{name: "import_pragma", sql: "PRAGMA import_database(DIR)", want: escImport},
+		{name: "import_pragma_backtick", sql: "SELECT 1; PRAGMA `import_database`(DIR)", want: escImport},
 		{name: "import_pragma_quoted", sql: `SELECT 1; PRAGMA "import_database"(DIR)`, want: escImport},
 		{name: "other_pragma", sql: "PRAGMA database_size"},
 
@@ -119,10 +176,11 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		{name: "in_memory_plain", loc: "duckdb://", sql: "ATTACH FILE AS p" + insert, want: escAttach},
 		{name: "in_memory_read_write", loc: "duckdb://:memory:", sql: attach, want: escAttach},
 		{
-			name: "in_memory_read_write_false", loc: "duckdb://", want: escAttach,
-			sql: "ATTACH FILE AS p (READ_WRITE false)" + insert, noWrite: true,
+			name: "in_memory_read_write_false", loc: "duckdb://",
+			sql: "ATTACH FILE AS p (READ_WRITE false); FROM p.t",
 		},
 		{name: "in_memory_read_only", loc: "duckdb://", sql: "ATTACH FILE AS p (READ_ONLY); FROM p.t"},
+		{name: "in_memory_readonly", loc: "duckdb://", sql: "ATTACH FILE AS p (READONLY); FROM p.t"},
 		{name: "in_memory_attach_memory", loc: "duckdb://", sql: "ATTACH ':memory:' AS p"},
 	}
 
@@ -175,9 +233,12 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 				query = strings.ReplaceAll(query, "DIR", stringz.SingleQuote(fp("imp")))
 			}
 
-			got, ok := detector.DetectReadOnlyEscape(loc, query)
+			got, err := detector.DetectReadOnlyEscape(loc, query)
+			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
-			require.Equal(t, tc.want != "", ok)
+			if tc.skipExec {
+				return
+			}
 
 			_, err = exec(t, loc, driver.ModeReadOnlyExplicit, query)
 			if !tc.noWrite {
@@ -195,7 +256,7 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 }
 
 // TestDetectReadOnlyEscape_Invalid verifies that invalid SQL doesn't cause a
-// panic or an endless loop. DuckDB returns an error for it.
+// panic or an endless loop. DuckDB returns an error for it when it runs.
 func TestDetectReadOnlyEscape_Invalid(t *testing.T) {
 	t.Parallel()
 
@@ -208,6 +269,10 @@ func TestDetectReadOnlyEscape_Invalid(t *testing.T) {
 		"", ";", "ATTACH", "ATTACH (", "ATTACH 'x' (,", "ATTACH 'x' (READ_ONLY", "IMPORT", "PRAGMA",
 		"'", `"`, "$", "$$", "$a$", "$1$", "E'", `E'\`, "/*", "/* /* */", "--", "\xff", "\xc2", "\x00",
 	} {
-		detector.DetectReadOnlyEscape("duckdb:///x.duckdb", sql)
+		// The words at the end are those that make sq ask DuckDB.
+		for _, suffix := range []string{"", " attach", ";import", " access_mode"} {
+			_, err := detector.DetectReadOnlyEscape("duckdb:///x.duckdb", sql+suffix)
+			require.NoError(t, err)
+		}
 	}
 }
