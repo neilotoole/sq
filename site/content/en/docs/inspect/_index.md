@@ -312,11 +312,7 @@ $ sq inspect @sakila_pg --dbprops
 Use `--dbprops` with `--yaml` or `--json` to get the properties in machine-readable
 format. Note that while the returned structure is generally a set of key-value
 pairs, the specifics can vary significantly from one driver type to another.
-Here's `--dbprops` from a [SQLite](/docs/drivers/sqlite/) database (in `--yaml` format):
-
-![sq inspect source dbprops sqlite yaml](sq_inspect_source_dbprops_sqlite_yaml.png)
-
-For more about the output, see the
+For SQLite's list-valued pragmas and examples from other engines, see the
 [database properties output reference](/docs/inspect/dbprops).
 
 ## Catalogs

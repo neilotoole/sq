@@ -173,6 +173,10 @@ and the `system.tables` catalog.
 | `db_version`                | `version()`                                                     |
 | `size`                      | `SELECT SUM(total_bytes) FROM system.tables WHERE database = ?` |
 
+`--dbprops` and verbose JSON or YAML report the non-obsolete session settings from
+`system.settings`. Use `catalog` for the database being inspected, including a schema override.
+On servers that expose a `database` setting, that setting describes the session's database.
+
 #### Per-table fields
 
 | Field       | Source                                                                                            |

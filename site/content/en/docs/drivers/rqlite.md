@@ -267,9 +267,18 @@ endpoints, SQLite pragmas, and `sqlite_master`.
 | `schema`     | same as `name`                                                             |
 | `catalog`    | hardcoded `default` (SQLite has no catalog concept)                        |
 | `user`       | not populated by this driver                                               |
-| `db_product` | `"rqlite (SQLite " + db_version + ")"`                                     |
-| `db_version` | `sqlite_version()` reported by the rqlite leader                           |
+| `db_product` | `rqlite` followed by the server version when available                     |
+| `db_version` | rqlite server version from the `X-Rqlite-Version` response header          |
+| `db_semver`  | canonical form of the rqlite version, when available                       |
+| `db_dialect` | SQLite and its version from `sqlite_version()`                             |
 | `size`       | not reported. rqlite does not expose a single-file size over its HTTP API. |
+
+The server version is for the node named in the source location. With cluster discovery, another
+node may run the SQL. If the version header is unavailable, `db_version` is empty and `db_semver`
+is omitted. `db_dialect` still identifies SQLite.
+
+`--dbprops` and verbose JSON or YAML report SQLite pragmas over the rqlite query API. Each pragma
+is read separately. Unsupported pragmas are omitted.
 
 ### Per-table fields
 

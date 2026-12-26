@@ -96,6 +96,10 @@
       "type": "string",
       "minLength": 1
     },
+    "db_dialect": {
+      "description": "db_dialect describes the SQL dialect when it belongs to a different product from the server. Its Semver is the version used to generate SQL.",
+      "$ref": "#/$defs/Dialect"
+    },
     "db_driver": {
       "description": "db_driver identifies the underlying database engine. A document such as a CSV file can use a different driver for its scratch database.",
       "examples": [
@@ -109,7 +113,7 @@
       "type": "string"
     },
     "db_properties": {
-      "description": "db_properties contains driver-specific settings in verbose output, when available. Values may be scalars, objects or arrays.",
+      "description": "db_properties contains driver-specific settings in verbose output, when available. Inspect loads it through SQLDriver.DBProperties. Values may be scalars, objects or arrays.",
       "examples": [
         {
           "max_connections": 100,
@@ -120,7 +124,7 @@
       "minProperties": 1
     },
     "db_semver": {
-      "description": "db_semver is the database version in semantic version form, such as \"v8.0.36\". Omitted when the version cannot be parsed.",
+      "description": "db_semver is the database version in semantic version form, such as \"v8.0.36\". Omitted when the version cannot be parsed. When DBDialect is present, use its Semver to generate SQL.",
       "type": "string",
       "minLength": 1
     },
@@ -365,6 +369,30 @@
         "underlying_type": {
           "description": "underlying_type describes the built-in type behind a Postgres domain or SQL Server alias, including its parameters when available. A chain of domains resolves to the final built-in type. The field is omitted if there is no underlying built-in type.",
           "$ref": "#/$defs/TypeInfo"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Dialect": {
+      "description": "The SQL dialect executed by the source.",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "description": "name is the product name, such as SQLite.",
+          "type": "string"
+        },
+        "semver": {
+          "description": "semver is the canonical semantic version of Version, when available.",
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "description": "version is the reported dialect version.",
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": false

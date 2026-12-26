@@ -44,7 +44,8 @@ Full output: [`dbprops-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/ma
 
 ### SQLite
 
-SQLite reports its pragmas. Some values are lists:
+SQLite reports its pragmas. `compile_options` and `module_list` are lists, even when they have
+one value. rqlite reads its pragmas through its query API.
 
 ```shell
 $ sq inspect @sakila_sl3 --dbprops --yaml
@@ -64,6 +65,11 @@ collation_list:
   seq: 1
 - name: BINARY
   seq: 2
+# ...
+compile_options:
+- ATOMIC_INTRINSICS=1
+- COMPILER=clang-17.0.0
+- DEFAULT_AUTOVACUUM
 # ...
 ```
 
@@ -100,5 +106,7 @@ The output is a single map of property names to values, not a list. There are no
 which properties appear, and what they're called, depends on the driver. Values are strings,
 numbers, booleans, lists, maps or null.
 
-The same map appears as the [`db_properties`](/docs/inspect/source#source-db_properties) field of
-`sq inspect @source --verbose`.
+In verbose JSON or YAML, the same map appears as
+[`db_properties`](/docs/inspect/source#source-db_properties) in the source and overview output.
+When the driver has no properties, `--dbprops` prints `{}` and verbose source output omits the field.
+DuckDB masks nonempty values for `password` and names ending in `_password`, `_secret`, or `_token`.

@@ -1,12 +1,46 @@
 package diff
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
+
+func TestRenderSourceMeta2YAML_FieldCoverage(t *testing.T) {
+	src := &metadata.Source{
+		Handle: "@test", Location: "postgres://alice@localhost/test", Name: "test",
+		FQName: "test.public", Schema: "public", Catalog: "test_catalog",
+		Driver: "postgres", DBDriver: "sqlite3", DBProduct: "product", DBVersion: "1.2.3",
+		DBSemver: "v1.2.3", DBDialect: &metadata.Dialect{Name: "SQLite", Semver: "v3.54.1"},
+		User: "login", Size: new(int64(101)), TableCount: 17, ViewCount: 9,
+		Tables: []*metadata.Table{{Name: "actor"}}, DBProperties: map[string]any{"key": "value"},
+	}
+	rendered, err := renderSourceMeta2YAML(src)
+	require.NoError(t, err)
+	full, err := ioz.MarshalYAML(src)
+	require.NoError(t, err)
+	var want, got map[string]any
+	require.NoError(t, ioz.UnmarshallYAML(full, &want))
+	require.NoError(t, ioz.UnmarshallYAML([]byte(rendered), &got))
+	for field := range reflect.TypeFor[metadata.Source]().Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		switch name {
+		case "-":
+			continue
+		case "tables", "db_properties":
+			require.NotContains(t, got, name)
+		default:
+			require.Contains(t, want, name, "populate %s in the test source", field.Name)
+			require.Contains(t, got, name)
+			require.Equal(t, want[name], got[name], name)
+		}
+	}
+}
 
 func TestRenderSourceMeta2YAML_DBSemver(t *testing.T) {
 	// Present when set.

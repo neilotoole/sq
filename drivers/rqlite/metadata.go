@@ -1091,16 +1091,15 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	}
 
 	const q = `SELECT sqlite_version(), (SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)`
-	if err := db.QueryRowContext(ctx, q).Scan(&md.DBVersion, &md.Schema); err != nil {
+	var sqliteVersion string
+	if err := db.QueryRowContext(ctx, q).Scan(&sqliteVersion, &md.Schema); err != nil {
 		return nil, errw(err)
 	}
-	if v, semverErr := parseSemver(md.DBVersion); semverErr != nil {
-		lg.FromContext(ctx).Warn("Cannot derive db_semver from db_version",
-			lga.Err, semverErr, lga.Version, md.DBVersion)
-	} else {
-		md.DBSemver = v
+	serverVersion, err := fetchServerVersion(ctx, src)
+	if err != nil {
+		lg.FromContext(ctx).Debug("Cannot read rqlite server version", lga.Src, src.Handle, lga.Err, err)
 	}
-	md.DBProduct = "rqlite (SQLite " + md.DBVersion + ")"
+	setSourceVersions(ctx, md, serverVersion, sqliteVersion)
 	md.Name = md.Schema
 	md.FQName = md.Schema
 
@@ -1108,7 +1107,6 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		return md, nil
 	}
 
-	var err error
 	md.Tables, err = getAllTableMetadata(ctx, db, md.Schema)
 	if err != nil {
 		return nil, err
@@ -1117,6 +1115,22 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	md.RecomputeTableCounts()
 
 	return md, nil
+}
+
+func setSourceVersions(ctx context.Context, md *metadata.Source, serverVersion, sqliteVersion string) {
+	md.DBProduct = "rqlite"
+	md.DBVersion = serverVersion
+	md.DBSemver = ""
+	if serverVersion != "" {
+		md.DBProduct += " " + serverVersion
+		md.DBSemver, _ = parseSemver(serverVersion)
+	}
+
+	sqliteSemver, err := parseSemver(sqliteVersion)
+	if err != nil {
+		lg.FromContext(ctx).Warn("Cannot derive the SQLite dialect semver", lga.Err, err, lga.Version, sqliteVersion)
+	}
+	md.DBDialect = &metadata.Dialect{Name: "SQLite", Version: sqliteVersion, Semver: sqliteSemver}
 }
 
 // getTableDDL returns the CREATE statement text recorded in

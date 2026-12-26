@@ -35,7 +35,11 @@ func TestSchemaAndCatalogMethods(t *testing.T) {
 	t.Run("DBProperties", func(t *testing.T) {
 		props, err := drvr.DBProperties(ctx, db)
 		require.NoError(t, err)
-		require.NotEmpty(t, props["sqlite_version"])
+		require.NotContains(t, props, "sqlite_version")
+		require.NotEmpty(t, props["journal_mode"])
+		require.Positive(t, props["page_size"])
+		require.IsType(t, []any{}, props["compile_options"])
+		require.Greater(t, len(props["compile_options"].([]any)), 1)
 	})
 
 	t.Run("CurrentSchema", func(t *testing.T) {

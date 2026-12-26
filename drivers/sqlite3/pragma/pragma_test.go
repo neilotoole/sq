@@ -1,0 +1,103 @@
+package pragma_test
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/drivers/sqlite3"
+	"github.com/neilotoole/sq/drivers/sqlite3/pragma"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+)
+
+func TestProperties(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	db.SetMaxOpenConns(1)
+
+	p := &sqlite3.Provider{}
+	d, err := p.DriverFor(drivertype.SQLite)
+	require.NoError(t, err)
+	props, err := pragma.Properties(t.Context(), db, d.(driver.SQLDriver).ErrWrapFunc(), nil)
+	require.NoError(t, err)
+	require.IsType(t, []any{}, props["compile_options"])
+	require.Greater(t, len(props["compile_options"].([]any)), 1)
+	require.IsType(t, []any{}, props["module_list"])
+	require.NotEmpty(t, props["module_list"])
+	require.IsType(t, int64(0), props["page_size"])
+	require.Equal(t, "UTF-8", props["encoding"])
+	require.Equal(t, []any{map[string]any{"seq": int64(0), "name": "main", "file": ""}}, props["database_list"])
+	for _, name := range []string{
+		"pragma_list", "optimize", "integrity_check", "quick_check",
+		"foreign_key_check", "incremental_vacuum", "wal_checkpoint",
+	} {
+		require.NotContains(t, props, name)
+	}
+}
+
+func TestRead(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+	for _, tc := range []struct {
+		name, query string
+		want        any
+		found       bool
+		wantErr     bool
+	}{
+		{name: "empty", query: "SELECT NULL WHERE 0"},
+		{name: "nullable", query: "SELECT NULL", found: true},
+		{name: "compile_options", query: "SELECT 'ONE'", want: []any{"ONE"}, found: true},
+		{name: "partway", wantErr: true, query: `
+			SELECT CASE WHEN column1 > 1 THEN abs(-9223372036854775808) ELSE column1 END
+			FROM (VALUES (1), (2))`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := queryDB{DB: db, query: tc.query}
+			value, ok, readErr := pragma.Read(t.Context(), db, tc.name, wrapError)
+			if tc.wantErr {
+				require.ErrorContains(t, readErr, "integer overflow")
+				require.False(t, ok)
+				return
+			}
+			require.NoError(t, readErr)
+			require.Equal(t, tc.found, ok)
+			require.Equal(t, tc.want, value)
+		})
+	}
+
+	t.Run("missing pragma", func(t *testing.T) {
+		db := queryDB{DB: db, err: driver.NewNotExistError(errz.New("unsupported"), "pragma_missing")}
+		_, ok, readErr := pragma.Read(t.Context(), db, "missing", wrapError)
+		require.NoError(t, readErr)
+		require.False(t, ok)
+
+		_, _, readErr = pragma.Read(t.Context(), db, "other", wrapError)
+		require.ErrorIs(t, readErr, db.err)
+	})
+}
+
+type queryDB struct {
+	sqlz.DB
+	query string
+	err   error
+}
+
+func (db queryDB) QueryContext(ctx context.Context, _ string, args ...any) (*sql.Rows, error) {
+	if db.err != nil {
+		return nil, db.err
+	}
+	return db.DB.QueryContext(ctx, db.query, args...)
+}
+
+func wrapError(err error) error {
+	return errz.Err(err)
+}

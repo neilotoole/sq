@@ -453,11 +453,8 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	if md.DBSemver, err = parseSemver(md.DBVersion); err != nil {
 		lg.FromContext(ctx).Warn("Could not parse server version", lga.Err, err, lga.Version, md.DBVersion)
 	}
-	if md.DBProperties, err = getDBProperties(ctx, db); err != nil {
+	if md.Catalog, err = clusterName(ctx, db); err != nil {
 		return nil, err
-	}
-	if cluster, ok := md.DBProperties["cluster_name"].(string); ok {
-		md.Catalog = cluster
 	}
 	if noSchema {
 		return md, nil

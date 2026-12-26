@@ -129,11 +129,6 @@ func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool) (*metadata.
 	md.Catalog = "default"
 	md.Location = g.src.Location
 
-	md.DBProperties, err = getDBProperties(ctx, g.db)
-	if err != nil {
-		return nil, err
-	}
-
 	if noSchema {
 		return md, nil
 	}

@@ -225,8 +225,8 @@ The database's product string, as the database reports it, such as
 jq: `.db_version` · string
 {.field-meta}
 
-The database's version, as the database reports it, such as `18.7`. Always present, but empty on
-[BigQuery](/docs/drivers/bigquery#inspect), which has no version.
+The server's version, such as `18.7`. Always present, but empty on a source without an available
+server version, such as [BigQuery](/docs/drivers/bigquery#inspect).
 
 ### `db_semver` {#source-db_semver}
 
@@ -235,6 +235,34 @@ jq: `.db_semver` · string
 
 The database's version in [semver](https://semver.org) form, such as `v18.7.0`, for comparing
 versions. Not present when `sq` can't derive a semver from [`db_version`](#source-db_version).
+
+### `db_dialect` {#source-db_dialect}
+
+jq: `.db_dialect` · object
+{.field-meta}
+
+Present when the SQL dialect belongs to a different product from the server. On rqlite,
+`.db_dialect.name` is `SQLite`, and `.db_dialect.version` and `.db_dialect.semver` describe the
+SQLite version used to run SQL. The flat `db_product`, `db_version`, and `db_semver` fields
+describe rqlite itself.
+
+```shell
+$ sq inspect @sakila_rq --overview --yaml
+```
+
+<!-- dprint-ignore -->
+```yaml
+# ...
+db_product: rqlite v10.9.0
+db_version: v10.9.0
+db_semver: v10.9.0
+db_dialect:
+  name: SQLite
+  version: 3.54.1
+  semver: v3.54.1
+```
+
+Full output: [`source-sakila_rq-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_rq-overview.yaml)
 
 ### `user` {#source-user}
 
@@ -281,8 +309,8 @@ except with [`--overview`](#overview).
 jq: `.db_properties` · object
 {.field-meta}
 
-Properties of the database, as name-value pairs. Present only with `--verbose`. It's the same map
-that [`--dbprops`](/docs/inspect/dbprops) prints.
+Properties of the database, as name-value pairs. Present in verbose JSON and YAML when the driver
+returns properties. It's the same map that [`--dbprops`](/docs/inspect/dbprops) prints.
 
 ```shell
 $ sq inspect @sakila_pg --yaml --overview --verbose

@@ -160,6 +160,7 @@ func TestMetadataWriter_DBSemver(t *testing.T) {
 	src := newTestSource()
 	src.DBVersion = "3.45.1"
 	src.DBSemver = "v3.45.1"
+	src.DBDialect = &metadata.Dialect{Name: "SQLite"}
 
 	buf := &bytes.Buffer{}
 	w := htmlw.NewMetadataWriter(buf, output.NewPrinting(), false)
@@ -167,13 +168,16 @@ func TestMetadataWriter_DBSemver(t *testing.T) {
 	got := buf.String()
 	require.Contains(t, got, "DB semver")
 	require.Contains(t, got, "v3.45.1")
+	require.Contains(t, got, "<td>DB dialect</td><td><code>SQLite</code></td>")
 
 	src.DBSemver = ""
+	src.DBDialect = nil
 	buf2 := &bytes.Buffer{}
 	w2 := htmlw.NewMetadataWriter(buf2, output.NewPrinting(), false)
 	require.NoError(t, w2.SourceMetadata(src, true))
 	got2 := buf2.String()
 	require.NotContains(t, got2, "DB semver")
+	require.NotContains(t, got2, "DB dialect")
 }
 
 // TestMetadataWriter_indexesAndUniqueConstraints checks that indexes and

@@ -40,6 +40,7 @@ import (
 
 	"github.com/rqlite/gorqlite"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/pragma"
 	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/ast"
@@ -132,18 +133,10 @@ func (d *driveri) ErrWrapFunc() func(error) error {
 	return errw
 }
 
-// DBProperties implements driver.SQLDriver. rqlite v10 surfaces a
-// SQLite version and a small cluster-level status payload over its
-// HTTP API rather than via pragmas, so this implementation returns
-// just the SQLite version. Richer cluster status (leader address,
-// node count) lands in a follow-up.
+// DBProperties implements driver.SQLDriver. It reads SQLite pragmas through
+// the rqlite query API.
 func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	const q = `SELECT sqlite_version()`
-	var v string
-	if err := db.QueryRowContext(ctx, q).Scan(&v); err != nil {
-		return nil, errw(err)
-	}
-	return map[string]any{"sqlite_version": v}, nil
+	return pragma.Properties(ctx, db, errw, nil)
 }
 
 // DriverMetadata implements driver.Driver.

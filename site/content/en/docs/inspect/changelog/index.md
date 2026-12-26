@@ -16,6 +16,35 @@ to. Each entry shows how values changed and how to adjust your filters. The
 
 ## Unreleased {#unreleased}
 
+### Database properties and rqlite versions
+
+ClickHouse `--dbprops` now lists the non-obsolete session settings. Read the server version from
+`db_version` and the inspected database from `catalog` in the source overview. Some ClickHouse
+versions still report `database` as a session setting. Oracle now reports the initialization
+parameters it can read from `V$PARAMETER`. Use `schema` for the inspected schema, `catalog` for
+the database and `db_version` for its version. An Oracle login without access to the view still
+gets the earlier properties.
+
+rqlite `--dbprops` now reports SQLite pragmas. If a script read `.sqlite_version` from that map,
+read `.db_dialect.version` from the source overview. `db_version` now reports the rqlite server
+version when available.
+
+```shell
+$ sq inspect @sakila_rq --overview --json | jq -c '{db_version, db_dialect}'
+# v0.59.0
+{"db_version":"3.54.1","db_dialect":null}
+# Unreleased
+{"db_version":"v10.9.0","db_dialect":{"name":"SQLite","version":"3.54.1","semver":"v3.54.1"}}
+```
+
+SQLite's `compile_options` and `module_list` are arrays. Iterate over them with `[]`. Use the keys
+of the settings map in place of `pragma_list`. DuckDB reports numeric and boolean settings in their
+declared types and masks nonempty secret values. For example, `allocator_background_threads` now
+returns `false` as a boolean. It previously returned the string `"false"`.
+
+Verbose JSON and YAML use the same property map as `--dbprops`. This adds the map to DuckDB and
+rqlite source and overview output.
+
 ### Restricted logins and partitioned indexes on SQL Server
 
 `sq inspect` no longer fails if SQL Server hides the definition of a check constraint or trigger.

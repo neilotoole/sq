@@ -59,6 +59,7 @@ import (
 
 	_ "github.com/ClickHouse/clickhouse-go/v2" // ClickHouse driver
 
+	"github.com/neilotoole/sq/drivers/internal/dbprops"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -69,6 +70,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -697,27 +699,49 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 	return errz.Wrapf(db.PingContext(ctx), "ping %s", src.Handle)
 }
 
-// DBProperties implements driver.SQLDriver.
+// DBProperties implements driver.SQLDriver with the non-obsolete session settings.
 func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	return getDBProperties(ctx, db)
-}
-
-// getDBProperties returns the ClickHouse session/database properties surfaced
-// by SourceMetadata.DBProperties. It's called both via the SQLDriver.DBProperties
-// method and inline from getSourceMetadata so the same query pattern is shared.
-func getDBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	props := make(map[string]any)
-
-	var version, database string
-	err := db.QueryRowContext(ctx,
-		"SELECT version(), currentDatabase()").Scan(&version, &database)
+	rows, err := db.QueryContext(ctx, "SELECT name, value, type FROM system.settings WHERE NOT is_obsolete ORDER BY name")
 	if err != nil {
 		return nil, errw(err)
 	}
-	props["version"] = version
-	props["database"] = database
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
+	props := make(map[string]any)
+	for rows.Next() {
+		var name, value, typ string
+		if err = rows.Scan(&name, &value, &typ); err != nil {
+			return nil, errw(err)
+		}
+		props[name] = convertSetting(typ, value)
+		progress.Incr(ctx, 1)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, errw(err)
+	}
 	return props, nil
+}
+
+func convertSetting(typ, value string) any {
+	switch typ {
+	case "Bool":
+		switch value {
+		case "1":
+			return true
+		case "0":
+			return false
+		}
+	case "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "NonZeroUInt64":
+		return dbprops.Integer(value)
+	case "Seconds", "Milliseconds":
+		if strings.ContainsAny(value, ".eE") {
+			return dbprops.Float(value)
+		}
+		return dbprops.Integer(value)
+	case "Float", "Double":
+		return dbprops.Float(value)
+	}
+	return value
 }
 
 // Truncate implements driver.Driver. It removes all rows from the specified

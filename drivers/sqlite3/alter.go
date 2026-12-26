@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/pragma"
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -297,9 +298,12 @@ func readSqliteSequence(ctx context.Context, db sqlz.DB, tbl string) (sql.NullIn
 // path (gh866), whose cache tables have no foreign keys, but it is a trap for
 // any future caller of AlterTableColumnKinds inside a transaction.
 func pragmaDisableForeignKeys(ctx context.Context, db sqlz.DB) (restore func(), err error) {
-	pragmaFkExisting, err := readPragma(ctx, db, "foreign_keys")
+	pragmaFkExisting, found, err := pragma.Read(ctx, db, "foreign_keys", errw)
 	if err != nil {
 		return nil, errz.Wrapf(err, "sqlite3: alter table: failed to read foreign_keys pragma")
+	}
+	if !found {
+		return nil, errz.New("sqlite3: alter table: foreign_keys pragma returned no value")
 	}
 
 	if _, err = db.ExecContext(ctx, "PRAGMA foreign_keys=off"); err != nil {

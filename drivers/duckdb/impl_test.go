@@ -295,9 +295,17 @@ func TestDBProperties(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, props)
 
-	// "threads" is always present in DuckDB's settings.
-	_, ok := props["threads"]
-	require.True(t, ok, "expected 'threads' in DBProperties result")
+	require.IsType(t, int64(0), props["threads"])
+	require.IsType(t, false, props["allocator_background_threads"])
+
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, conn.Close()) }()
+	_, err = conn.ExecContext(ctx, "SET http_proxy_password = 'synthetic_value'")
+	require.NoError(t, err)
+	props, err = drvr.DBProperties(ctx, conn)
+	require.NoError(t, err)
+	require.Equal(t, "xxxxx", props["http_proxy_password"])
 }
 
 // TestNewBatchInsert_RoundTrip bulk-inserts N rows into a table and verifies

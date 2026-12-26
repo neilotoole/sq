@@ -234,6 +234,9 @@ func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Sou
 	writeKVRow(buf, "DB product", md.DBProduct)
 	writeKVRow(buf, "DB version", md.DBVersion)
 	writeKVRow(buf, "DB semver", md.DBSemver)
+	if md.DBDialect != nil {
+		writeKVRow(buf, "DB dialect", strings.TrimSpace(md.DBDialect.Name+" "+md.DBDialect.Version))
+	}
 	writeKVRow(buf, "Schema", md.Schema)
 	writeKVRow(buf, "Catalog", md.Catalog)
 	writeKVRow(buf, "Size", stringz.FormatSize(md.Size))

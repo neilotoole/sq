@@ -8,6 +8,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,6 +34,124 @@ import (
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
+
+func TestCmdInspect_DBPropertiesParity(t *testing.T) {
+	for _, handle := range append(sakila.SQLAll(), sakila.CSVActor) {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+			for _, fm := range []format.Format{format.JSON, format.YAML} {
+				t.Run(fm.String(), func(t *testing.T) {
+					checkInspectPropertiesParity(t, th.Context, src, fm)
+				})
+			}
+		})
+	}
+}
+
+func checkInspectPropertiesParity(t *testing.T, ctx context.Context, src *source.Source, fm format.Format) {
+	t.Helper()
+	base := testrun.New(ctx, t, nil).Hush().Add(*src)
+	inspect := func(flags ...string) map[string]any {
+		t.Helper()
+		tr := testrun.New(ctx, t, base)
+		args := append([]string{"inspect", src.Handle, "--" + fm.String(), "-M"}, flags...)
+		require.NoError(t, tr.Exec(args...))
+		var result map[string]any
+		if fm == format.JSON {
+			dec := json.NewDecoder(bytes.NewReader(tr.Out.Bytes()))
+			dec.UseNumber()
+			require.NoError(t, dec.Decode(&result))
+		} else {
+			require.NoError(t, ioz.UnmarshallYAML(tr.Out.Bytes(), &result))
+		}
+		return result
+	}
+	// Start each comparison with the same existing ingest cache.
+	if src.Handle == sakila.CSVActor {
+		inspect("--overview")
+	}
+	props := inspect("--dbprops")
+	if src.Handle == sakila.BQ {
+		require.Equal(t, map[string]any{}, props)
+	} else {
+		require.NotEmpty(t, props)
+	}
+	for _, mode := range [][]string{nil, {"--overview"}} {
+		require.NotContains(t, inspect(mode...), "db_properties")
+		md := inspect(append(mode, "-v")...)
+		if src.Handle == sakila.BQ {
+			require.NotContains(t, md, "db_properties")
+			continue
+		}
+		require.IsType(t, map[string]any{}, md["db_properties"])
+		requireMatchingProperties(t, src.Handle, props, md["db_properties"].(map[string]any))
+		if src.Handle == sakila.Cass {
+			require.Equal(t, props["cluster_name"], md["catalog"])
+		}
+	}
+}
+
+func requireMatchingProperties(t *testing.T, handle string, want, got map[string]any) {
+	t.Helper()
+	require.Len(t, got, len(want))
+	for name, value := range want {
+		require.Contains(t, got, name)
+		// SHOW VARIABLES includes the current time, connection and
+		// statement IDs, and random seeds. These vary between sessions.
+		if (handle == sakila.My || handle == sakila.Maria) &&
+			slices.Contains([]string{"timestamp", "pseudo_thread_id", "statement_id", "rand_seed1", "rand_seed2"}, name) {
+			continue
+		}
+		if handle == sakila.RQ && name == "module_list" {
+			require.Equal(t, nativeModules(t, value), nativeModules(t, got[name]))
+			continue
+		}
+		require.True(t, reflect.DeepEqual(value, got[name]), "different setting: %s", name)
+	}
+}
+
+func nativeModules(t *testing.T, value any) []string {
+	t.Helper()
+	// rqlite's SQLite engine registers pragma modules on demand. Other
+	// requests can register them between the two settings snapshots.
+	require.IsType(t, []any{}, value)
+	var names []string
+	for _, entry := range value.([]any) {
+		require.IsType(t, "", entry)
+		if module := entry.(string); !strings.HasPrefix(module, "pragma_") {
+			names = append(names, module)
+		}
+	}
+	return names
+}
+
+func TestCmdInspect_DBPropertiesOnlyWhenRequested(t *testing.T) {
+	th := testh.New(t)
+	src := source.Source{Handle: "@badprops", Type: drivertype.SQLite, Location: "sqlite3://" + tu.TempFile(t, "props.db")}
+	db := th.OpenDB(&src)
+	_, err := db.ExecContext(th.Context, "CREATE VIEW pragma_pragma_list AS SELECT name FROM missing")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		flags   []string
+		wantErr bool
+	}{
+		{[]string{"--json", "--overview"}, false},
+		{[]string{"-v", "--overview"}, false},
+		{[]string{"-v", "--markdown", "--overview"}, false},
+		{[]string{"-v", "--json", "--overview"}, true},
+		{[]string{"-v", "--yaml", "--overview"}, true},
+		{[]string{"--dbprops"}, true},
+	} {
+		tr := testrun.New(th.Context, t, nil).Hush().Add(src)
+		err = tr.Exec(append([]string{"inspect", src.Handle, "-M"}, tc.flags...)...)
+		if tc.wantErr {
+			require.ErrorContains(t, err, "no such table: main.missing", "%v", tc.flags)
+		} else {
+			require.NoError(t, err, "%v", tc.flags)
+		}
+	}
+}
 
 // TestCmdInspect_EnrichmentMetadata_JSON confirms that sq inspect surfaces the
 // full enrichment pipeline through the CLI JSON path. It creates a fresh temp

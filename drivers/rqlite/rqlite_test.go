@@ -60,7 +60,11 @@ func TestSourceMetadata(t *testing.T) {
 	require.Equal(t, drivertype.Rqlite, md.Driver)
 	require.Equal(t, "main", md.Schema)
 	require.Equal(t, "default", md.Catalog)
-	require.NotEmpty(t, md.DBVersion, "expected SQLite version from rqlite")
+	require.True(t, semver.IsValid(md.DBSemver))
+	require.Equal(t, "rqlite "+md.DBVersion, md.DBProduct)
+	require.NotNil(t, md.DBDialect)
+	require.Equal(t, "SQLite", md.DBDialect.Name)
+	require.Equal(t, "v3", semver.Major(md.DBDialect.Semver))
 	// The strict baseline is 16 tables and 7 views; parallel write-path
 	// tests create extra transient tables and views (e.g. the inspect
 	// DDL-metadata test) that may still be live when the metadata query
@@ -2968,7 +2972,9 @@ func TestDBSemver(t *testing.T) {
 
 	md, err := th.SourceMetadata(src)
 	require.NoError(t, err)
-	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
+	require.NotNil(t, md.DBDialect)
+	require.Equal(t, v, md.DBDialect.Semver)
+	require.NotEqual(t, v, md.DBSemver)
 }
 
 // TestAlterTableColumnKinds_UUID verifies the UUID cases of the table

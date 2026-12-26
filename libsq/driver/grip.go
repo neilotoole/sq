@@ -31,13 +31,13 @@ type Grip interface {
 
 	// SourceMetadata returns metadata about the Grip.
 	// If noSchema is true, schema details are not populated
-	// on the returned metadata.Source.
+	// on the returned metadata.Source. Read settings through SQLDriver.DBProperties.
 	SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error)
 
 	// TableMetadata returns metadata for the specified table in the Grip.
 	TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error)
 
-	// DBSemver returns the database server version as a canonical semver
+	// DBSemver returns the version sq generates SQL for as a canonical semver
 	// string (e.g. "v8.0.36"). See SQLDriver.DBSemver.
 	DBSemver(ctx context.Context) (string, error)
 

@@ -8,9 +8,7 @@ import (
 )
 
 // renderSourceMeta2YAML returns a YAML rendering of metadata.Source.
-// The returned YAML is subtly different from that
-// returned by yamlw.NewSourceWriter. For example, it
-// adds a "table_count" field.
+// Tables and database properties are compared separately. The location is redacted.
 func renderSourceMeta2YAML(sm *metadata.Source) (string, error) {
 	if sm == nil {
 		return "", nil
@@ -19,20 +17,22 @@ func renderSourceMeta2YAML(sm *metadata.Source) (string, error) {
 	// sourceMeta holds values of metadata.Source in the structure
 	// that diff wants.
 	type sourceMeta struct { //nolint:govet // YAML output ordering matters more than 8 bytes.
-		Handle     string          `json:"handle" yaml:"handle"`
-		Location   string          `json:"location" yaml:"location"`
-		Name       string          `json:"name" yaml:"name"`
-		FQName     string          `json:"name_fq" yaml:"name_fq"`
-		Schema     string          `json:"schema,omitempty" yaml:"schema,omitempty"`
-		Driver     drivertype.Type `json:"driver" yaml:"driver"`
-		DBDriver   drivertype.Type `json:"db_driver" yaml:"db_driver"`
-		DBProduct  string          `json:"db_product" yaml:"db_product"`
-		DBVersion  string          `json:"db_version" yaml:"db_version"`
-		DBSemver   string          `json:"db_semver,omitempty" yaml:"db_semver,omitempty"`
-		User       string          `json:"user,omitempty" yaml:"user,omitempty"`
-		Size       *int64          `json:"size,omitempty" yaml:"size,omitempty"`
-		TableCount int64           `json:"table_count" yaml:"table_count"`
-		ViewCount  int64           `json:"view_count" yaml:"view_count"`
+		Handle     string            `json:"handle" yaml:"handle"`
+		Location   string            `json:"location" yaml:"location"`
+		Name       string            `json:"name" yaml:"name"`
+		FQName     string            `json:"name_fq" yaml:"name_fq"`
+		Schema     string            `json:"schema,omitempty" yaml:"schema,omitempty"`
+		Catalog    string            `json:"catalog,omitempty" yaml:"catalog,omitempty"`
+		Driver     drivertype.Type   `json:"driver" yaml:"driver"`
+		DBDriver   drivertype.Type   `json:"db_driver" yaml:"db_driver"`
+		DBProduct  string            `json:"db_product" yaml:"db_product"`
+		DBVersion  string            `json:"db_version" yaml:"db_version"`
+		DBSemver   string            `json:"db_semver,omitempty" yaml:"db_semver,omitempty"`
+		DBDialect  *metadata.Dialect `json:"db_dialect,omitempty" yaml:"db_dialect,omitempty"`
+		User       string            `json:"user,omitempty" yaml:"user,omitempty"`
+		Size       *int64            `json:"size,omitempty" yaml:"size,omitempty"`
+		TableCount int64             `json:"table_count" yaml:"table_count"`
+		ViewCount  int64             `json:"view_count" yaml:"view_count"`
 	}
 
 	redact := location.Redact
@@ -46,11 +46,13 @@ func renderSourceMeta2YAML(sm *metadata.Source) (string, error) {
 		Name:       sm.Name,
 		FQName:     sm.FQName,
 		Schema:     sm.Schema,
+		Catalog:    sm.Catalog,
 		Driver:     sm.Driver,
 		DBDriver:   sm.DBDriver,
 		DBProduct:  sm.DBProduct,
 		DBVersion:  sm.DBVersion,
 		DBSemver:   sm.DBSemver,
+		DBDialect:  sm.DBDialect,
 		User:       sm.User,
 		Size:       sm.Size,
 		TableCount: sm.TableCount,

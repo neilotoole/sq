@@ -571,20 +571,21 @@ fails before it's sent. `MaxBatchValues` alone counts values, not bytes.
 #### Metadata
 
 The compiler can't tell when a `metadata.Source` field is left unset, and several have been:
-ClickHouse once left `Catalog` unset ([#555](https://github.com/neilotoole/sq/issues/555)), and
-DuckDB and rqlite still leave `DBProperties` out of source metadata. Fill every field the engine
-can report: `Name`, `FQName`, `Schema`, `Catalog`, `DBProduct`, `DBVersion`, `DBSemver`, `User`,
-`Size`, `DBProperties`, and the tables. Leave `Size` nil when the engine can't report it: nil
-means "not reported", distinct from 0.
+ClickHouse once left `Catalog` unset ([#555](https://github.com/neilotoole/sq/issues/555)).
+Fill the source identity, version, size, and table fields the engine supports. Leave `Size` nil
+when the engine can't report it. `inspect` loads `DBProperties` through `SQLDriver.DBProperties`
+for verbose JSON and YAML, after opening the source grip.
 
 Some `SQLDriver` methods have contracts that only their doc comments, in
 [`libsq/driver/driver.go`](../libsq/driver/driver.go), and the shared tests enforce:
 
 - `ListCatalogs` returns the current catalog first, then the rest sorted.
-- `DBSemver` returns a canonical, `v`-prefixed semver, such as `v8.0.36`, distinct from
-  `DBVersion`. `driver.OpeningPing`, which every SQL driver calls from `Open`, runs it as the
-  opening ping and caches the result.
-- `DBProperties` returns a map whose values may be nested.
+- `DBSemver` returns the version `sq` generates SQL for as a canonical, `v`-prefixed semver.
+  Set `Source.DBDialect` when the dialect belongs to a different product, as with SQLite on
+  rqlite. Its `Semver` matches `DBSemver`. `driver.OpeningPing` uses the method and caches the result.
+- `DBProperties` reports settings under their database names. Use the declared types where
+  available. Preserve out-of-range integers and non-finite floats as strings. Mask nonempty
+  secret values with `stringz.Redacted`. Return an empty map when the engine has no properties.
 
 For tables `sq` creates, honor `schema.Table.PKColName`, and handle `tablefq.T`'s empty `Catalog`
 or `Schema` ([#652](https://github.com/neilotoole/sq/issues/652),

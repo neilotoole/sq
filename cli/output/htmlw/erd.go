@@ -134,6 +134,9 @@ func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Sou
 	addRow("DB product", md.DBProduct)
 	addRow("DB version", md.DBVersion)
 	addRow("DB semver", md.DBSemver)
+	if md.DBDialect != nil {
+		addRow("DB dialect", strings.TrimSpace(md.DBDialect.Name+" "+md.DBDialect.Version))
+	}
 	addRow("Schema", md.Schema)
 	addRow("Catalog", md.Catalog)
 	addRow("Size", stringz.FormatSize(md.Size))

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 	duckdbdriver "github.com/duckdb/duckdb-go/v2" // also registers the "duckdb" sql driver
 	"github.com/shopspring/decimal"
 
+	"github.com/neilotoole/sq/drivers/internal/dbprops"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -766,7 +768,7 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 	// duckdb_settings() returns (name VARCHAR, value VARCHAR, description VARCHAR,
 	// input_type VARCHAR, scope VARCHAR). The value column can be NULL for some
 	// settings.
-	const q = `SELECT name, value FROM duckdb_settings() ORDER BY name`
+	const q = `SELECT name, value, input_type FROM duckdb_settings() ORDER BY name`
 
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
@@ -777,17 +779,13 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 	m := make(map[string]any)
 	for rows.Next() {
 		var (
-			name string
-			val  sql.NullString
+			name, inputType string
+			val             sql.NullString
 		)
-		if err = rows.Scan(&name, &val); err != nil {
+		if err = rows.Scan(&name, &val, &inputType); err != nil {
 			return nil, errw(err)
 		}
-		if val.Valid {
-			m[name] = val.String
-		} else {
-			m[name] = nil
-		}
+		m[name] = settingValue(name, inputType, val)
 	}
 
 	if err = rows.Err(); err != nil {
@@ -795,6 +793,27 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 	}
 
 	return m, nil
+}
+
+func settingValue(name, inputType string, val sql.NullString) any {
+	if !val.Valid {
+		return nil
+	}
+	if val.String != "" && (name == "password" || strings.HasSuffix(name, "_password") ||
+		strings.HasSuffix(name, "_secret") || strings.HasSuffix(name, "_token")) {
+		return stringz.Redacted
+	}
+	switch inputType {
+	case "BOOLEAN":
+		if b, err := strconv.ParseBool(val.String); err == nil {
+			return b
+		}
+	case "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "UHUGEINT":
+		return dbprops.Integer(val.String)
+	case "FLOAT", "DOUBLE":
+		return dbprops.Float(val.String)
+	}
+	return val.String
 }
 
 // grip is the DuckDB implementation of driver.Grip.

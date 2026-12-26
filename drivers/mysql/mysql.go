@@ -110,8 +110,13 @@ func (d *driveri) ErrWrapFunc() func(error) error {
 }
 
 // DBProperties implements driver.SQLDriver.
-func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	return getDBProperties(ctx, db)
+func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (props map[string]any, err error) {
+	err = doRetry(ctx, func() error {
+		var readErr error
+		props, readErr = getDBProperties(ctx, db)
+		return readErr
+	})
+	return props, err
 }
 
 // DriverMetadata implements driver.Driver.

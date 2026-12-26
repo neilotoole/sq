@@ -739,14 +739,6 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv 
 		})
 	})
 
-	g.Go(func() error {
-		return doRetry(gCtx, func() error {
-			var err error
-			md.DBProperties, err = getDBProperties(gCtx, db)
-			return err
-		})
-	})
-
 	if !noSchema {
 		g.Go(func() error {
 			return scanThenSetExactDefaults(gCtx,

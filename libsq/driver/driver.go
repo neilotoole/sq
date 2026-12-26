@@ -267,11 +267,10 @@ type SQLDriver interface {
 	// map or array.
 	DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error)
 
-	// DBSemver returns the database server version as a canonical semver
-	// string (e.g. "v8.0.36"), comparable via golang.org/x/mod/semver. The
-	// value reflects the running server, parsed from the engine's native
-	// version string; it is distinct from the free-form
-	// metadata.Source.DBVersion display value. An error is returned if the
+	// DBSemver returns the version sq generates SQL for as a canonical semver
+	// string (e.g. "v8.0.36"), comparable via golang.org/x/mod/semver. It
+	// matches the source's dialect semver when metadata.Source.DBDialect is
+	// present, or its database semver otherwise. An error is returned if the
 	// version cannot be determined or parsed.
 	DBSemver(ctx context.Context, db sqlz.DB) (string, error)
 }

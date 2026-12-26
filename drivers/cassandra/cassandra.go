@@ -277,6 +277,10 @@ func (d *driveri) SchemaExists(ctx context.Context, db sqlz.DB, schma string) (b
 // CurrentCatalog implements driver.SQLDriver. Cassandra has no catalogs. As in
 // its JDBC drivers, the cluster is the only catalog.
 func (d *driveri) CurrentCatalog(ctx context.Context, db sqlz.DB) (string, error) {
+	return clusterName(ctx, db)
+}
+
+func clusterName(ctx context.Context, db sqlz.DB) (string, error) {
 	var cluster string
 	err := db.QueryRowContext(ctx, "SELECT cluster_name FROM system.local").Scan(&cluster)
 	return cluster, errw(err)

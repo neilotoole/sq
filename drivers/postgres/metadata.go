@@ -239,11 +239,6 @@ current_setting('server_version'), version(), "current_user"()`
 	md.Schema = schema.String
 	md.FQName = md.Name + "." + schema.String
 
-	md.DBProperties, err = getPgSettings(ctx, db)
-	if err != nil {
-		return nil, err
-	}
-
 	if noSchema {
 		return md, nil
 	}

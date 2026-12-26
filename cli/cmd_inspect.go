@@ -247,8 +247,9 @@ func execInspect(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	fm := getFormat(cmd, o)
 	if err = errBinaryFormatToTerminal(
-		getFormat(cmd, o),
+		fm,
 		cmdFlagChanged(cmd, flag.FileOutput),
 		termz.IsTerminal(ru.Stdout),
 	); err != nil {
@@ -355,6 +356,19 @@ func execInspect(cmd *cobra.Command, args []string) error {
 
 	overviewOnly := req.mode == flag.InspectOverview
 
+	var properties map[string]any
+	if OptVerbose.Get(src.Options) && isFormat(fm, format.JSON, format.YAML) {
+		// Read settings before metadata queries can change session state. SQLite,
+		// for example, registers some pragma modules on their first use.
+		db, dbErr := grip.DB(ctx)
+		if dbErr != nil {
+			return errz.Wrapf(dbErr, "failed to read %s database properties", src.Handle)
+		}
+		if properties, err = grip.SQLDriver().DBProperties(ctx, db); err != nil {
+			return errz.Wrapf(err, "failed to read %s database properties", src.Handle)
+		}
+	}
+
 	srcMeta, err := grip.SourceMetadata(ctx, overviewOnly)
 	if err != nil {
 		return errz.Wrapf(err, "failed to read %s source metadata", src.Handle)
@@ -373,12 +387,7 @@ func execInspect(cmd *cobra.Command, args []string) error {
 	// guard on the source/group/collection expand paths.
 	srcMeta.Location = src.Location
 	srcMeta.SecretsResolved = src.SecretsResolved
-
-	// This is a bit hacky, but it works... if not "--verbose", then just zap
-	// the DBVars, as we usually don't want to see those
-	if !OptVerbose.Get(src.Options) {
-		srcMeta.DBProperties = nil
-	}
+	srcMeta.DBProperties = properties
 
 	return ru.Writers.Metadata.SourceMetadata(srcMeta, !overviewOnly)
 }

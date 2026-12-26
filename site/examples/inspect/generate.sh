@@ -12,7 +12,7 @@
 # Requirements:
 #
 #   - sq on PATH, or set SQ to the binary to run.
-#   - The sakiladb Postgres, MySQL and SQL Server containers on their default
+#   - The sakiladb Postgres, MySQL, SQL Server and rqlite containers on their default
 #     ports and credentials. See docs/SAKILA.md.
 #   - Docker and jq. The script starts its own sakiladb ClickHouse container
 #     so it can create the time zone example without changing a shared database.
@@ -72,6 +72,7 @@ pw='p_ssW0rd'
 "$sq" add "postgres://sakila:${pw}@localhost:5432/sakila" --handle @sakila_pg >/dev/null
 "$sq" add "mysql://sakila:${pw}@localhost:3306/sakila" --handle @sakila_my >/dev/null
 "$sq" add "sqlserver://sakila:${pw}@localhost:1433?database=sakila" --handle @sakila_ms >/dev/null
+"$sq" add "rqlite://sakila:${pw}@localhost:4001?disableClusterDiscovery=true" --handle @sakila_rq >/dev/null
 "$sq" add "clickhouse://sakila:${pw}@$address?database=sakila" --handle @sakila_ch >/dev/null
 "$sq" add "$work/payments.duckdb" --handle @duck >/dev/null
 "$sq" add "$work/sakila.db" --handle @sakila_sl3 >/dev/null
@@ -105,6 +106,7 @@ gen source-sakila_pg-overview inspect @sakila_pg --yaml --overview
 gen source-sakila_pg-overview-reveal inspect @sakila_pg --yaml --overview --reveal
 gen source-sakila_pg-overview-verbose inspect @sakila_pg --yaml --overview --verbose
 gen source-sakila_my-overview inspect @sakila_my --yaml --overview
+gen source-sakila_rq-overview inspect @sakila_rq --yaml --overview
 gen source-actor inspect @actor --yaml
 
 # /docs/inspect/table
