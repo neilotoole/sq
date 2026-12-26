@@ -3,7 +3,9 @@ package driver
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,6 +53,11 @@ type Grips struct {
 	// overrides, and access mode. Each connection is registered on clnup.
 	grips map[gripCacheKey]Grip
 
+	// openTimeouts holds the error of each source whose open timed out, so
+	// that Open can return it again without waiting for another connection
+	// attempt to time out. See rememberOpenTimeout.
+	openTimeouts map[gripCacheKey]openTimeout
+
 	clnup     *cleanup.Cleanup
 	closeOnce sync.Once
 	mu        sync.Mutex
@@ -61,6 +68,15 @@ type gripCacheKey struct {
 	catalog string
 	schema  string
 	mode    string
+}
+
+// openTimeout is the error from an attempt to open a source that timed out.
+type openTimeout struct {
+	err error
+
+	// location is the source's location, before any secret placeholders are
+	// resolved. A source with the same handle but another location is tried.
+	location string
 }
 
 func newGripCacheKey(src *source.Source, mode AccessMode) gripCacheKey {
@@ -99,6 +115,7 @@ func NewGrips(drvrs Provider, fs *files.Files, secretReg *secret.Registry,
 		files:        fs,
 		secretReg:    secretReg,
 		grips:        map[gripCacheKey]Grip{},
+		openTimeouts: map[gripCacheKey]openTimeout{},
 		clnup:        cleanup.New(),
 	}
 }
@@ -113,6 +130,10 @@ func NewGrips(drvrs Provider, fs *files.Files, secretReg *secret.Registry,
 // ModeReadOnly or ModeReadOnlyExplicit for a read-only open). Separate
 // namespace overrides and access modes yield independent grips. A cache hit
 // returns the existing grip before secret resolution.
+//
+// If opening src times out, later calls for the same source return the same
+// error without trying to connect again, until [Grips.Reset] is called. After
+// any other error, a later call tries again.
 //
 // Arg mode is forwarded to Driver.Open.
 //
@@ -132,13 +153,31 @@ func (gs *Grips) Open(ctx context.Context, src *source.Source, mode AccessMode) 
 	src = SourceWithBaseOptions(src, options.FromContext(ctx))
 
 	key := newGripCacheKey(src, mode)
+	if failed, ok := gs.openTimeouts[key]; ok && failed.location == src.Location {
+		return nil, failed.err
+	}
+
 	g, err := gs.doOpen(ctx, src, mode)
 	if err != nil {
+		gs.rememberOpenTimeout(ctx, key, src, err)
 		return nil, err
 	}
 	gs.clnup.AddC(g)
 	gs.grips[key] = g
 	return g, nil
+}
+
+// rememberOpenTimeout records err for Open to return it again, if err says that
+// opening src timed out. If ctx itself is done, err may say nothing about src,
+// so it isn't recorded. The caller must hold gs.mu.
+func (gs *Grips) rememberOpenTimeout(ctx context.Context, key gripCacheKey, src *source.Source, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	var ne net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+		gs.openTimeouts[key] = openTimeout{err: err, location: src.Location}
+	}
 }
 
 // DriverFor returns the driver for typ.
@@ -855,12 +894,14 @@ func (gs *Grips) OpenJoin(ctx context.Context, srcs ...*source.Source) (Grip, er
 	return g, nil
 }
 
-// Reset closes all open grips and clears the cache. Subsequent calls to
-// Open acquire fresh grips. Callers must first stop all users of the grips.
+// Reset closes all open grips and clears the cache, including the errors of
+// sources whose open timed out. Subsequent calls to Open acquire fresh grips.
+// Callers must first stop all users of the grips.
 func (gs *Grips) Reset() error {
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
 	clear(gs.grips)
+	clear(gs.openTimeouts)
 	return gs.clnup.Run()
 }
 

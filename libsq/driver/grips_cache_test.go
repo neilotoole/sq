@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
@@ -33,7 +35,8 @@ type fakeDriver struct {
 	mu        sync.Mutex
 	opens     []openRecord
 	grips     []*fakeGrip
-	failOpens int // if >0, the next Open returns an error and decrements this.
+	failOpens int   // if >0, the next Open returns an error and decrements this.
+	openErr   error // the error for failOpens; if nil, a generic error.
 }
 
 func (d *fakeDriver) Open(_ context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
@@ -41,6 +44,9 @@ func (d *fakeDriver) Open(_ context.Context, src *source.Source, mode driver.Acc
 	defer d.mu.Unlock()
 	if d.failOpens > 0 {
 		d.failOpens--
+		if d.openErr != nil {
+			return nil, d.openErr
+		}
 		return nil, errors.New("fakeDriver: forced open failure")
 	}
 	d.opens = append(d.opens, openRecord{
@@ -305,7 +311,7 @@ func TestGrips_Open_CacheHitSkipsSecretResolution(t *testing.T) {
 }
 
 // TestGrips_Open_ErrorNotCached verifies that a failed Open does not poison
-// the cache: a later Open for the same cache key retries the driver rather
+// the cache, unless it timed out (see TestGrips_Open_TimeoutRemembered): a later Open for the same cache key retries the driver rather
 // than replaying the earlier error. (The secret layer tests the analogous
 // "failures not cached" property; this pins it for the grip cache.)
 func TestGrips_Open_ErrorNotCached(t *testing.T) {
@@ -331,6 +337,78 @@ func TestGrips_Open_ErrorNotCached(t *testing.T) {
 		"only the successful open is recorded; the failed one cached nothing")
 
 	require.NoError(t, gs.Close())
+}
+
+// TestGrips_Open_TimeoutRemembered verifies that Open doesn't try again to
+// connect to a source that didn't answer in time, so that each later use of an
+// unreachable source doesn't wait for the full timeout (gh #1574).
+func TestGrips_Open_TimeoutRemembered(t *testing.T) {
+	newSrc := func() *source.Source {
+		return &source.Source{Handle: "@fake", Type: drivertype.Pg, Location: "postgres://alice:pw@db/sakila"}
+	}
+	// failFirst returns a Grips whose first Open has failed with openErr. The
+	// driver opens any source after that.
+	failFirst := func(t *testing.T, ctx context.Context, openErr error) (*driver.Grips, *fakeDriver) {
+		t.Helper()
+		gs, drvr := newFakeGrips(nil)
+		drvr.failOpens = 1
+		drvr.openErr = openErr
+		_, err := gs.Open(ctx, newSrc(), driver.ModeReadOnly)
+		require.ErrorIs(t, err, openErr)
+		return gs, drvr
+	}
+	ctxTimeout := errz.Wrap(context.DeadlineExceeded, "open ping @fake")
+
+	t.Run("same source", func(t *testing.T) {
+		testCases := map[string]error{
+			"context": ctxTimeout,
+			"network": errz.Wrap(&net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}, "open ping @fake"),
+		}
+		for name, openErr := range testCases {
+			t.Run(name, func(t *testing.T) {
+				gs, drvr := failFirst(t, t.Context(), openErr)
+				_, err := gs.Open(t.Context(), newSrc(), driver.ModeReadOnly)
+				require.ErrorIs(t, err, openErr)
+				require.Zero(t, drvr.openCount(), "the driver must not be asked to open the source again")
+			})
+		}
+	})
+
+	t.Run("after reset", func(t *testing.T) {
+		gs, drvr := failFirst(t, t.Context(), ctxTimeout)
+		require.NoError(t, gs.Reset())
+		_, err := gs.Open(t.Context(), newSrc(), driver.ModeReadOnly)
+		require.NoError(t, err)
+		require.Equal(t, 1, drvr.openCount())
+	})
+
+	t.Run("other source", func(t *testing.T) {
+		testCases := map[string]func(src *source.Source){
+			"handle":   func(src *source.Source) { src.Handle = "@other" },
+			"schema":   func(src *source.Source) { src.Schema = "other" },
+			"location": func(src *source.Source) { src.Location = "postgres://alice:pw@other/sakila" },
+		}
+		for name, change := range testCases {
+			t.Run(name, func(t *testing.T) {
+				gs, drvr := failFirst(t, t.Context(), ctxTimeout)
+				src := newSrc()
+				change(src)
+				_, err := gs.Open(t.Context(), src, driver.ModeReadOnly)
+				require.NoError(t, err)
+				require.Equal(t, 1, drvr.openCount())
+			})
+		}
+	})
+
+	// The caller's own deadline, rather than the source, ended the open.
+	t.Run("caller deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 0)
+		defer cancel()
+		gs, drvr := failFirst(t, ctx, ctxTimeout)
+		_, err := gs.Open(t.Context(), newSrc(), driver.ModeReadOnly)
+		require.NoError(t, err)
+		require.Equal(t, 1, drvr.openCount())
+	})
 }
 
 // TestGrips_ScratchSourceSecretsResolved verifies that a configured scratch
