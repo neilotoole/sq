@@ -1233,9 +1233,13 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 	if err != nil {
 		return nil, errz.Err(err)
 	}
+	echo, err := termz.EchoEnabled(fd)
+	if err != nil {
+		return nil, err
+	}
 	passwd, err := awaitInput(ctx, func() ([]byte, error) { return term.ReadPassword(fd) })
 	if ctx.Err() != nil {
-		restoreTerminal(ctx, fd, state, 100*time.Millisecond)
+		restoreTerminal(ctx, fd, state, echo, 100*time.Millisecond)
 		return nil, errz.Err(context.Cause(ctx))
 	}
 	return passwd, err
@@ -1243,15 +1247,19 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 
 // restoreTerminal restores the terminal fd to state after a call to
 // term.ReadPassword is abandoned. ReadPassword turns off echo, and turns it on
-// again only when its read returns, which is too late if sq is exiting.
-func restoreTerminal(ctx context.Context, fd int, state *term.State, maxWait time.Duration) {
+// again only when its read returns, which is too late if sq is exiting. The echo
+// arg is true if echo was on before the call to ReadPassword.
+func restoreTerminal(ctx context.Context, fd int, state *term.State, echo bool, maxWait time.Duration) {
 	// ReadPassword runs in another goroutine, and may not have turned off echo
 	// yet. If it did so after the terminal was restored, echo would stay off.
 	// So wait for echo to go off, but no longer than maxWait: that never happens
 	// if ReadPassword didn't start or has already returned. Check echo itself,
 	// not the whole state, because Ctrl-C changes another flag on macOS.
+	//
+	// If echo was already off, it can't show whether ReadPassword has made its
+	// other changes, such as turning on line input. So wait for all of maxWait.
 	for deadline := time.Now().Add(maxWait); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		if on, err := termz.EchoEnabled(fd); err != nil || !on {
+		if on, err := termz.EchoEnabled(fd); err != nil || (echo && !on) {
 			break
 		}
 	}

@@ -39,7 +39,7 @@ func TestRestoreTerminal(t *testing.T) {
 			}
 			// The wait ends when echo goes off. The limit is generous
 			// because a loaded machine can delay the change.
-			restoreTerminal(t.Context(), fd, want, time.Minute)
+			restoreTerminal(t.Context(), fd, want, true, time.Minute)
 			require.NoError(t, <-changed)
 
 			got, err := term.GetState(fd)
@@ -63,7 +63,7 @@ func TestRestoreTerminal_OtherChange(t *testing.T) {
 	time.AfterFunc(20*time.Millisecond, func() {
 		changed <- tu.UpdateTermios(tty, func(tio *unix.Termios) { tio.Lflag &^= unix.ECHO })
 	})
-	restoreTerminal(t.Context(), fd, want, time.Minute)
+	restoreTerminal(t.Context(), fd, want, true, time.Minute)
 	require.NoError(t, <-changed)
 
 	got, err := term.GetState(fd)
@@ -78,7 +78,28 @@ func TestRestoreTerminal_NoChange(t *testing.T) {
 	fd := int(tty.Fd())
 	want, err := term.GetState(fd)
 	require.NoError(t, err)
-	restoreTerminal(t.Context(), fd, want, 10*time.Millisecond)
+	restoreTerminal(t.Context(), fd, want, true, 10*time.Millisecond)
+	got, err := term.GetState(fd)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
+// TestRestoreTerminal_EchoAlreadyOff verifies that restoreTerminal waits for all
+// of maxWait if echo was off to begin with, because then echo doesn't show
+// whether term.ReadPassword has made its other changes.
+func TestRestoreTerminal_EchoAlreadyOff(t *testing.T) {
+	_, tty := tu.OpenPTY(t)
+	fd := int(tty.Fd())
+	_, err := term.MakeRaw(fd)
+	require.NoError(t, err)
+	want, err := term.GetState(fd)
+	require.NoError(t, err)
+
+	const maxWait = 50 * time.Millisecond
+	start := time.Now()
+	restoreTerminal(t.Context(), fd, want, false, maxWait)
+	require.GreaterOrEqual(t, time.Since(start), maxWait)
+
 	got, err := term.GetState(fd)
 	require.NoError(t, err)
 	require.Equal(t, want, got)

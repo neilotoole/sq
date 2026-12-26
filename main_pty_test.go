@@ -7,13 +7,13 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"reflect"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/term"
 
+	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -28,7 +28,13 @@ func TestInterruptPasswordPrompt(t *testing.T) {
 		require.NoError(t, stateErr)
 		return state
 	}
+	echoEnabled := func() bool {
+		echo, echoErr := termz.EchoEnabled(int(tty.Fd()))
+		require.NoError(t, echoErr)
+		return echo
+	}
 	want := getState()
+	require.True(t, echoEnabled())
 
 	tmpDir := tu.TempDir(t)
 	cmd := newSQCmd(t, tmpDir, "", "add", "postgres://alice@localhost/db", "--skip-verify", "-p")
@@ -39,9 +45,8 @@ func TestInterruptPasswordPrompt(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
-	// The terminal's state changes when sq turns off echo.
 	deadline := time.After(2 * time.Minute)
-	for reflect.DeepEqual(want, getState()) {
+	for echoEnabled() {
 		select {
 		case err := <-done:
 			t.Fatalf("sq exited before it turned off echo: %v, stderr: %s", err, stderr.String())
