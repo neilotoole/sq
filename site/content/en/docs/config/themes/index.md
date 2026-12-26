@@ -159,11 +159,16 @@ and `diff.deletion`. `sq config theme show -v` lists every element, with its cur
 
 Keep `sq config theme browse` open to preview your theme while you edit it:
 
-- Press `r` to reload the theme files after a change.
-- Press `e` on your theme to open it in your editor. The browser reloads it when you close the
+- The preview updates when you save the theme file. If the file has an error, the browser shows
+  what's wrong.
+- Press `e` on your theme to open it in your editor. The preview updates when you close the
   editor. This needs the `$EDITOR` or `$SQ_EDITOR` envar.
 - If you don't have a theme yet, highlight `none yet` under `user` and press `c`. This creates
-  `personal.yml` in the `themes` directory, starting from the theme you use now.
+  `personal.yml` in the `themes` directory, starting from the theme you use now. To put the example
+  in a file yourself, press `y` to copy it. This needs a terminal that supports
+  [OSC 52](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Operating-System-Commands).
+- Press `d` on your theme to delete its file. The browser asks you to confirm. If you're using the
+  theme, `sq` goes back to `default`.
 
 ### Suggestions in your editor
 

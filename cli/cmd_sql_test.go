@@ -94,6 +94,12 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			wantDMLRowsAffected: dialect.RowsAffectedUnsupported,
 			wantDDLRowsAffected: dialect.RowsAffectedUnsupported,
 		},
+		sakila.BQ: {
+			// BigQuery has no VARCHAR type.
+			createSQL:           "CREATE TABLE test_exec_type (id INT64, name STRING)",
+			wantDMLRowsAffected: 1,
+			wantDDLRowsAffected: 0,
+		},
 	}
 
 	testCases := []struct {
@@ -176,6 +182,9 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The statements below write with raw SQL.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The statements below write with raw SQL.
+			}
 
 			// The server-backed sources are shared by every test run on the
 			// machine, so the table gets a unique name: otherwise two runs at
@@ -202,7 +211,8 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			require.NoError(t, tr.Exec("config", "set", "format", "json"))
 
 			tr.Reset().Add(*src)
-			require.NoError(t, tr.Exec("ping"), "source %s should be available", handle)
+			err := tr.Exec("ping")
+			require.NoError(t, err, "source %s should be available: %s", handle, tr.Out)
 
 			for _, tc := range testCases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -265,65 +275,109 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 func TestCmdSQL_ExecMode_WithDML(t *testing.T) {
 	t.Parallel()
 
-	// Handles whose databases accept WITH before INSERT, UPDATE and DELETE.
-	handles := []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.MS, sakila.RQ}
-
 	testCases := []struct {
-		name         string
-		sql          string
+		name string
+		sql  string
+		// handles are the sources whose databases accept sql.
+		handles []string
+		// wantAffected is the expected rows_affected, except for ClickHouse,
+		// which doesn't report it.
 		wantAffected int64
+		// wantIDs are the ids in the table afterwards. It has 1, 2 and 3 to
+		// start with.
+		wantIDs []int
 	}{
 		{
-			name: "with_insert",
-			sql: "WITH v(n) AS (SELECT 8 UNION ALL SELECT 9) " +
+			name: "insert",
+			sql: "WITH v AS (SELECT 8 AS n UNION ALL SELECT 9 AS n) " +
 				"INSERT INTO test_exec_type (id, name) SELECT n, 'x' FROM v",
+			handles:      []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.MS, sakila.CH, sakila.RQ},
 			wantAffected: 2,
+			wantIDs:      []int{1, 2, 3, 8, 9},
 		},
 		{
-			name:         "with_update",
-			sql:          "WITH v(n) AS (SELECT 8) UPDATE test_exec_type SET name = 'y' WHERE id IN (SELECT n FROM v)",
+			name:         "update",
+			sql:          "WITH v AS (SELECT 2 AS n) UPDATE test_exec_type SET id = 7 WHERE id IN (SELECT n FROM v)",
+			handles:      []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.My, sakila.Maria, sakila.MS, sakila.RQ},
 			wantAffected: 1,
+			wantIDs:      []int{1, 3, 7},
 		},
 		{
-			name: "with_delete",
-			sql: "WITH v(n) AS (SELECT 8 UNION ALL SELECT 9) " +
+			name: "delete",
+			sql: "WITH v AS (SELECT 1 AS n UNION ALL SELECT 2 AS n) " +
 				"DELETE FROM test_exec_type WHERE id IN (SELECT n FROM v)",
+			handles:      []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.My, sakila.Maria, sakila.MS, sakila.RQ},
 			wantAffected: 2,
+			wantIDs:      []int{3},
+		},
+		{
+			name:         "replace",
+			sql:          "WITH v AS (SELECT 8 AS n) REPLACE INTO test_exec_type (id, name) SELECT n, 'x' FROM v",
+			handles:      []string{sakila.SL3, sakila.RQ},
+			wantAffected: 1,
+			wantIDs:      []int{1, 2, 3, 8},
+		},
+		{
+			// The leading semicolon and brackets are common in T-SQL.
+			name:         "leading_semicolon_and_brackets",
+			sql:          ";WITH [v] AS (SELECT 1 AS [n]) DELETE FROM [test_exec_type] WHERE [id] IN (SELECT [n] FROM [v])",
+			handles:      []string{sakila.SL3, sakila.MS, sakila.RQ},
+			wantAffected: 1,
+			wantIDs:      []int{2, 3},
 		},
 	}
 
-	for _, handle := range handles {
-		t.Run(handle, func(t *testing.T) {
-			t.Parallel()
+	// minSemver has the first server version that accepts WITH before UPDATE and
+	// DELETE, for the databases whose older versions are tested.
+	minSemver := map[string]string{sakila.My: "v8.0.0", sakila.Maria: "v12.3.0"}
 
-			th := testh.New(t)
-			src := th.Source(handle) // Will skip test if source not available
-			tbl := stringz.UniqTableName("test_exec_type")
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	for _, tc := range testCases {
+		for _, handle := range tc.handles {
+			t.Run(tc.name+"/"+handle, func(t *testing.T) {
+				t.Parallel()
 
-			tr := testrun.New(th.Context, t, nil)
-			require.NoError(t, tr.Exec("config", "set", "format", "json"))
-			tr.Reset().Add(*src)
-			require.NoError(t, tr.Exec("sql", "CREATE TABLE "+tbl+" (id INTEGER, name VARCHAR(100))"))
+				th := testh.New(t)
+				src := th.Source(handle) // Will skip test if source not available
+				if minVer, ok := minSemver[handle]; ok {
+					tu.SkipIf(t, !th.DBSemverAtLeast(handle, minVer), "%s: needs server version %s", handle, minVer)
+				}
 
-			for _, tc := range testCases {
-				tr.Reset()
-				sql := strings.ReplaceAll(tc.sql, "test_exec_type", tbl)
-				require.NoError(t, tr.Exec("sql", sql), "failed to execute: %s", sql)
+				createSQL, wantAffected := "CREATE TABLE test_exec_type (id INTEGER, name VARCHAR(100))", tc.wantAffected
+				if handle == sakila.CH {
+					createSQL = "CREATE TABLE test_exec_type (id Int32, name String) ENGINE = MergeTree() ORDER BY id"
+					wantAffected = dialect.RowsAffectedUnsupported
+				}
 
-				result := tr.BindMap()
-				gotAffected, ok := result["rows_affected"].(float64)
-				require.True(t, ok, "%s: expected 'rows_affected' in output, got: %s", tc.name, tr.Out.String())
-				require.Equal(t, tc.wantAffected, int64(gotAffected), tc.name)
-			}
+				tbl := stringz.UniqTableName("test_exec_type")
+				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				tr := testrun.New(th.Context, t, nil).Add(*src)
+				execSQL := func(sql string) {
+					t.Helper()
+					tr.Reset()
+					sql = strings.ReplaceAll(sql, "test_exec_type", tbl)
+					require.NoError(t, tr.Exec("sql", "--json", sql), "failed to execute: %s", sql)
+				}
 
-			tr.Reset()
-			require.NoError(t, tr.Exec("sql", "SELECT COUNT(*) AS n FROM "+tbl))
-			var results []map[string]any
-			tr.Bind(&results)
-			require.Len(t, results, 1)
-			require.EqualValues(t, 0, results[0]["n"])
-		})
+				execSQL(createSQL)
+				execSQL("INSERT INTO test_exec_type (id, name) VALUES (1, 'a'), (2, 'b'), (3, 'c')")
+
+				execSQL(tc.sql)
+				gotAffected, ok := tr.BindMap()["rows_affected"].(float64)
+				require.True(t, ok, "expected 'rows_affected' in output, got: %s", tr.Out.String())
+				require.Equal(t, wantAffected, int64(gotAffected))
+
+				execSQL("SELECT id FROM test_exec_type ORDER BY id")
+				var rows []struct {
+					ID int `json:"id"`
+				}
+				tr.Bind(&rows)
+				gotIDs := make([]int, len(rows))
+				for i := range rows {
+					gotIDs[i] = rows[i].ID
+				}
+				require.Equal(t, tc.wantIDs, gotIDs)
+			})
+		}
 	}
 }
 
@@ -410,10 +464,16 @@ func TestCmdSQL_MultipleStatements(t *testing.T) {
 				// them.
 				th.DBXWritable()
 			}
+			if handle == sakila.BQ {
+				// The statements below write to actor, if the engine runs
+				// them.
+				th.BQWritable()
+			}
 			tr := testrun.New(th.Context, t, nil).Hush()
 
 			tr.Add(*src)
-			require.NoError(t, tr.Exec("ping"), "source %s should be available", handle)
+			err := tr.Exec("ping")
+			require.NoError(t, err, "source %s should be available: %s", handle, tr.Out)
 
 			for _, tc := range testCases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -476,6 +536,11 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 			// ClickHouse does not report rows affected for DML. The CLI
 			// intercepts the raw 0 from the protocol and converts it to -1.
 			wantDMLRowsAffected: dialect.RowsAffectedUnsupported,
+		},
+		sakila.BQ: {
+			// BigQuery has no VARCHAR type.
+			createSQL:           "CREATE TABLE test_edge_cases (id INT64, name STRING)",
+			wantDMLRowsAffected: 1,
 		},
 	}
 
@@ -566,6 +631,9 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The statements below write with raw SQL.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The statements below write with raw SQL.
+			}
 
 			// Register cleanup before any DDL runs, so the table is dropped
 			// even if an early require.NoError aborts the test. DropTable
@@ -583,11 +651,12 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 			require.NoError(t, tr.Exec("config", "set", "format", "json"))
 
 			tr.Reset().Add(*src)
-			require.NoError(t, tr.Exec("ping"), "source %s should be available", handle)
+			err := tr.Exec("ping")
+			require.NoError(t, err, "source %s should be available: %s", handle, tr.Out)
 
 			// Setup: Create test table and insert initial data
 			tr.Reset()
-			err := tr.Exec("sql", cfg.createSQL)
+			err = tr.Exec("sql", cfg.createSQL)
 			require.NoError(t, err, "failed to create test table")
 
 			tr.Reset()
@@ -1026,6 +1095,59 @@ func TestSQL_ReadOnlyWithInsert_DestStaysRW(t *testing.T) {
 		"--readonly should apply to the source only; INSERT into dest must succeed")
 }
 
+// TestSQL_ReadOnly_SelfInsert verifies that --readonly still protects the
+// source if --insert is into the same source. The SQL can write, although it
+// returns rows to insert.
+func TestSQL_ReadOnly_SelfInsert(t *testing.T) {
+	t.Parallel()
+
+	const (
+		errSQLite = "attempt to write a readonly database"
+		errDuckDB = "sql: --readonly can't be used with --insert into the same DuckDB source: @db"
+	)
+	testCases := []struct {
+		name, params string
+		typ          drivertype.Type
+		wantWriteErr string
+		wantReadErr  string
+	}{
+		{name: "sqlite", typ: drivertype.SQLite, wantWriteErr: errSQLite},
+		{name: "sqlite_wal", typ: drivertype.SQLite, params: "?_journal_mode=WAL", wantWriteErr: errSQLite},
+		{name: "sqlite_shared_cache", typ: drivertype.SQLite, params: "?cache=shared", wantWriteErr: errSQLite},
+		{name: "duckdb", typ: drivertype.DuckDB, wantWriteErr: errDuckDB, wantReadErr: errDuckDB},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil).Hush().Add(source.Source{
+				Handle:   "@db",
+				Type:     tc.typ,
+				Location: tc.typ.String() + "://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "test.db")) + tc.params,
+			})
+			require.NoError(t, tr.Exec("sql", "--src=@db", "CREATE TABLE t AS SELECT 1 AS id"))
+
+			for _, flg := range []string{"--readonly", "--ro"} {
+				err := tr.Reset().Exec("sql", "--src=@db", flg, "--insert=@db.out",
+					"INSERT INTO t VALUES (2) RETURNING id")
+				require.ErrorContains(t, err, tc.wantWriteErr)
+			}
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@db", "--csv", "--no-header", "SELECT id FROM t"))
+			require.Equal(t, "1\n", tr.Out.String(), "the source must not change")
+
+			// The insert itself works, if the driver supports it.
+			err := tr.Reset().Exec("sql", "--src=@db", "--readonly", "--insert=@db.out", "SELECT id FROM t")
+			if tc.wantReadErr != "" {
+				require.EqualError(t, err, tc.wantReadErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@db", "--csv", "--no-header", "SELECT id FROM out"))
+			require.Equal(t, "1\n", tr.Out.String())
+		})
+	}
+}
+
 // TestSQL_ReadOnly_RejectsWrites verifies a write statement under --readonly
 // surfaces DuckDB's native read-only error cleanly. Uses a temp copy of the
 // shared fixture so the write attempt can't accidentally mutate it.
@@ -1287,6 +1409,24 @@ func TestCmdSQL_Insert_NotQuery(t *testing.T) {
 		{
 			name:         "two_deletes",
 			query:        "DELETE FROM data WHERE id = 1; DELETE FROM data",
+			wantErr:      "--insert requires a query",
+			wantSrcCount: 3,
+		},
+		{
+			name:         "with_delete",
+			query:        "WITH v AS (SELECT 1 AS n) DELETE FROM data WHERE id IN (SELECT n FROM v)",
+			wantErr:      "--insert requires a query",
+			wantSrcCount: 3,
+		},
+		{
+			name:         "with_replace",
+			query:        "WITH v AS (SELECT 4 AS n) REPLACE INTO data SELECT n FROM v",
+			wantErr:      "--insert requires a query",
+			wantSrcCount: 3,
+		},
+		{
+			name:         "leading_semicolon_delete",
+			query:        "; DELETE FROM data",
 			wantErr:      "--insert requires a query",
 			wantSrcCount: 3,
 		},
@@ -1611,6 +1751,10 @@ func TestCmdInsert_SQLiteSameFile(t *testing.T) {
 		{"slq_new_table", []string{"@a.t", "--insert=@a.t2"}},
 		{"slq_other_handle", []string{"@a.t", "--insert=@b.t2"}},
 		{"slq_active_source", []string{".t", "--insert=@a.t2"}},
+		// With cache=shared, another connection to the destination, opened
+		// during the insert, would undo the fix (#2228).
+		{"sql_shared_cache", []string{"sql", "--src=@a", "--insert=@shared.t2", "SELECT * FROM t"}},
+		{"slq_shared_cache", []string{"@a.t", "--insert=@shared.t2"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			th := testh.New(t)
@@ -1622,10 +1766,13 @@ func TestCmdInsert_SQLiteSameFile(t *testing.T) {
 			}
 			b := a
 			b.Handle = "@b"
+			shared := a
+			shared.Handle = "@shared"
+			shared.Location += "&cache=shared"
 
 			ctx, cancel := context.WithTimeout(th.Context, 60*time.Second)
 			defer cancel()
-			tr := testrun.New(ctx, t, nil).Add(a, b).Hush()
+			tr := testrun.New(ctx, t, nil).Add(a, b, shared).Hush()
 			require.NoError(t, tr.Exec("src", "@a"))
 			require.NoError(t, tr.Reset().Exec("sql", "--src=@a", `CREATE TABLE t AS
 WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM n WHERE id < 5000)
@@ -1644,6 +1791,64 @@ SELECT id, printf('%0100d', id) AS s FROM n`))
 				"SELECT count(*), count(DISTINCT id) FROM "+tbl))
 			require.Equal(t, fmt.Sprintf("%d,%d\n", want, wantRows), tr.Out.String())
 		})
+	}
+}
+
+// TestCmdInsert_SQLiteScratchSource is like TestCmdInsert_SQLiteSameFile, but
+// the query is of a document source, and the destination is the scratch source
+// that the document is ingested into. So the query reads the destination's file,
+// although its own source is the document (#2228).
+func TestCmdInsert_SQLiteScratchSource(t *testing.T) {
+	const wantRows = 5000
+	th := testh.New(t)
+	dir := tu.TempDir(t)
+
+	// Generate the documents.
+	gen := testrun.New(th.Context, t, nil).Hush().Add(source.Source{
+		Handle:   "@gen",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(dir, "gen.db")),
+	})
+	const genQuery = `WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM n WHERE id < 5000)
+SELECT id, printf('row%0100d', id) AS s FROM n`
+	for _, format := range []string{"csv", "json", "xlsx"} {
+		require.NoError(t, gen.Reset().Exec("sql", "--src=@gen", "--"+format,
+			"--output="+filepath.Join(dir, "doc."+format), genQuery))
+	}
+
+	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.JSON, drivertype.XLSX} {
+		for name, args := range map[string][]string{
+			"sql": {"sql", "--src=@doc", "--insert=@scratch.t2", "SELECT * FROM " + source.MonotableName},
+			"slq": {"@doc." + source.MonotableName, "--insert=@scratch.t2"},
+		} {
+			t.Run(typ.String()+"/"+name, func(t *testing.T) {
+				th := testh.New(t)
+				ctx, cancel := context.WithTimeout(th.Context, 20*time.Second)
+				defer cancel()
+
+				doc := source.Source{
+					Handle:   "@doc",
+					Type:     typ,
+					Location: filepath.Join(dir, "doc."+typ.String()),
+				}
+				scratch := source.Source{
+					Handle: "@scratch",
+					Type:   drivertype.SQLite,
+					Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.db")) +
+						"?_cache_size=10&_busy_timeout=10000",
+				}
+				tr := testrun.New(ctx, t, nil).Add(doc, scratch).Hush()
+				require.NoError(t, tr.Exec("scratch", "@scratch"))
+
+				start := time.Now()
+				require.NoError(t, tr.Reset().Exec(args...))
+				require.Less(t, time.Since(start), 10*time.Second, "insert waited for the busy timeout")
+
+				require.NoError(t, tr.Reset().Exec("sql", "--src=@scratch", "--csv", "--no-header",
+					"SELECT count(*), count(DISTINCT id) FROM t2"))
+				require.Equal(t, fmt.Sprintf("%d,%d\n", wantRows, wantRows), tr.Out.String())
+			})
+		}
 	}
 }
 

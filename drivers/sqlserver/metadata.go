@@ -419,7 +419,8 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 			return nil, errw(err)
 		}
 	} else {
-		// sp_spaceused doesn't report a row count for a view.
+		// sp_spaceused doesn't report a row count for a view, unless it's an
+		// indexed view.
 		err = db.QueryRowContext(ctx, `SELECT COUNT_BIG(*) FROM `+qualified).Scan(&tblMeta.RowCount)
 		switch {
 		case err == nil:
@@ -428,10 +429,18 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		case hasErrCode(err, errCodeViewBindingErr):
 			// Error 4413: the view exists but is unusable because an
 			// underlying object is gone (e.g. its base table was dropped).
-			// Keep the view visible with no row count rather than failing
-			// the scan or omitting the view from the results.
+			// Keep the view visible with an unknown row count rather than
+			// failing the scan or omitting the view from the results.
 			lg.FromContext(ctx).Warn("View has binding errors; row count unavailable",
 				lga.Table, tblName, lga.Err, err)
+			tblMeta.RowCount = -1
+		case isErrReadDenied(err):
+			// The catalog lists the object if the user has any permission on
+			// it, but counting its rows needs SELECT on every column, and
+			// access to whatever a view reads.
+			lg.FromContext(ctx).Warn("Not allowed to read object; row count unavailable",
+				lga.Table, tblName, lga.Err, err)
+			tblMeta.RowCount = -1
 		default:
 			return nil, errw(err)
 		}
@@ -544,7 +553,10 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 // getMSSQLIndexes returns the physical indexes declared on tables in
 // the given schema, and the UNIQUE constraints. If tblName is empty, those
 // for every table in the schema are returned. Heap (type=0) entries and
-// INCLUDE columns are excluded.
+// INCLUDE columns are excluded. So is the partitioning column that SQL Server
+// adds to an index that is partitioned the same way as its table, if it isn't
+// in the index's key. A key ordinal of zero doesn't identify that column by
+// itself, because the columns of XML and spatial indexes also have it.
 //
 // SQL Server backs each UNIQUE constraint with an index of the same name,
 // which has the same key columns, so one query returns both. That avoids the
@@ -570,6 +582,7 @@ JOIN sys.columns        AS c  ON c.object_id  = ic.object_id AND c.column_id = i
 WHERE s.name = @p1
   AND i.type > 0
   AND ic.is_included_column = 0
+  AND NOT (ic.key_ordinal = 0 AND ic.partition_ordinal > 0)
 `
 	args := []any{tblSchema}
 	if tblName != "" {
@@ -1010,7 +1023,8 @@ type columnMeta struct { //nolint:govet // field alignment
 // the given schema. If tblName is empty, constraints for every table in the
 // schema are returned; otherwise only constraints on tblName are returned.
 // The Clause field holds the engine-formatted expression as stored in
-// sys.check_constraints.definition.
+// sys.check_constraints.definition. That's NULL if the user isn't allowed to
+// view definitions, in which case Clause is empty.
 func getMSSQLCheckConstraints(ctx context.Context, db sqlz.DB, tblSchema, tblName string,
 ) ([]*metadata.CheckConstraint, error) {
 	log := lg.FromContext(ctx)
@@ -1044,9 +1058,11 @@ WHERE s.name = @p1`
 		debugz.DebugSleep(ctx)
 
 		cc := &metadata.CheckConstraint{}
-		if err = rows.Scan(&cc.Table, &cc.Name, &cc.Clause); err != nil {
+		var clause sql.NullString
+		if err = rows.Scan(&cc.Table, &cc.Name, &clause); err != nil {
 			return nil, errw(err)
 		}
+		cc.Clause = clause.String
 		checks = append(checks, cc)
 	}
 	return checks, errw(rows.Err())
@@ -1061,7 +1077,9 @@ WHERE s.name = @p1`
 // SQL Server has no BEFORE trigger timing. Events are built from the
 // ExecIsInsertTrigger / ExecIsUpdateTrigger / ExecIsDeleteTrigger properties
 // in INSERT, UPDATE, DELETE order. Enabled = NOT is_disabled as a *bool.
-// Definition comes from sys.sql_modules.definition (not truncated).
+// Definition comes from sys.sql_modules.definition (not truncated). That's
+// NULL if the trigger was created WITH ENCRYPTION, or the user isn't allowed to
+// view definitions, in which case Definition is empty.
 func getMSSQLTriggers(ctx context.Context, db sqlz.DB, tblSchema, tblName string,
 ) ([]*metadata.Trigger, error) {
 	log := lg.FromContext(ctx)
@@ -1108,7 +1126,7 @@ WHERE tr.parent_class = 1
 			onUpdate   bool
 			onDelete   bool
 			enabled    bool
-			definition string
+			definition sql.NullString
 		)
 		if err = rows.Scan(&tblNameVal, &trigName, &timing,
 			&onInsert, &onUpdate, &onDelete, &enabled, &definition); err != nil {
@@ -1135,7 +1153,7 @@ WHERE tr.parent_class = 1
 			Timing:     timing,
 			Events:     events,
 			Enabled:    &enabledVal,
-			Definition: definition,
+			Definition: definition.String,
 		})
 	}
 	return triggers, errw(rows.Err())

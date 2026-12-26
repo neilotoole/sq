@@ -156,6 +156,7 @@ the kind for each column.
 ```yaml
 # sq inspect --yaml @actor.data
 name: data
+name_fq: main.data
 table_type: table
 table_type_db: table
 row_count: 200
@@ -310,6 +311,7 @@ table, it uses these types:
 | SQLite, rqlite | `UUID TEXT COLLATE NOCASE` |
 | MySQL, MariaDB | `CHAR(36)`                 |
 | Oracle         | `VARCHAR2(36)`             |
+| BigQuery       | `STRING`                   |
 
 MariaDB has a native `UUID` type, but `sq` doesn't use it yet.
 

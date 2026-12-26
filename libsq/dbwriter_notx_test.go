@@ -369,6 +369,38 @@ func TestDBWriter_NoTx_Success(t *testing.T) {
 	require.NotContains(t, strings.ToLower(logBuf.String()), "rollback")
 }
 
+// TestDBWriter_NoTx_DuplicateColumnNames verifies that a DBWriter for a
+// destination without transactions inserts into the munged column names that
+// the create hook gave the table, when the records have duplicate column names,
+// as from a join (gh1630). SQLite accepts an INSERT that names a column twice,
+// and drops the second value, so check the stored values.
+func TestDBWriter_NoTx_DuplicateColumnNames(t *testing.T) {
+	grip, _, begins := newNoTxGrip(t, 200)
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "id", Kind: kind.Int}, "id"),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "id", Kind: kind.Int}, "id_1"),
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+
+	w := libsq.NewDBWriter("test", grip, noTxTbl, 16, libsq.DBWriterCreateTableIfNotExistsHook(noTxTbl))
+	recCh, _, err := w.Open(ctx, cancel, recMeta)
+	require.NoError(t, err)
+	recCh <- record.Record{int64(1), int64(100)} // recCh is buffered.
+	close(recCh)
+
+	written, err := waitWithin(t, w, 10*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), written)
+	require.Zero(t, begins.Load(), "BeginTx must not be called")
+
+	var id, id1 sql.NullInt64
+	require.NoError(t, grip.db.QueryRowContext(t.Context(), "SELECT id, id_1 FROM "+noTxTbl).Scan(&id, &id1))
+	require.Equal(t, sql.NullInt64{Int64: 1, Valid: true}, id)
+	require.Equal(t, sql.NullInt64{Int64: 100, Valid: true}, id1)
+}
+
 // TestDBWriter_NoTx_FailureBeforeSubmission verifies that a record that
 // fails to munge before any batch is submitted ends the write: Wait returns
 // the munge error, nothing is written, and nothing claims a rollback.

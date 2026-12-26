@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/mod/semver"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq"
@@ -169,8 +170,12 @@ func Run(t *testing.T, cfg Config) { //nolint:thelper // Run is the test body; f
 		// Run creates and fills its tables with raw SQL.
 		th.DBXWritable()
 	}
+	if cfg.Handle == sakila.BQ {
+		// Run creates and fills its tables with raw SQL.
+		th.BQWritable()
+	}
 
-	serverVer, err := th.Open(src).DBSemver(th.Context)
+	serverVer, err := serverVersion(th.Context, cfg.Handle, th.Open(src).DBSemver)
 	require.NoError(t, err)
 	t.Logf("%s: server version %s", cfg.Handle, serverVer)
 
@@ -223,6 +228,26 @@ func Run(t *testing.T, cfg Config) { //nolint:thelper // Run is the test body; f
 			checkDefaultRoundTrip(t, th, src, cfg, serverVer, tbl, mainCols)
 		})
 	}
+}
+
+// serverVersion returns the version of the server that handle connects to, as
+// read by dbSemver. For a handle in sakila.Versionless, it returns an empty
+// string without calling dbSemver. For any other, a version that isn't a
+// canonical semver is an error.
+func serverVersion(ctx context.Context, handle string, dbSemver func(context.Context) (string, error),
+) (string, error) {
+	if slices.Contains(sakila.Versionless(), handle) {
+		return "", nil
+	}
+	ver, err := dbSemver(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !semver.IsValid(ver) {
+		return "", errz.Errorf("typetest: source %s: invalid server version {%s}: must be a canonical semver",
+			handle, ver)
+	}
+	return ver, nil
 }
 
 // checkTable runs the checks on table tbl of cols, each in a subtest: the

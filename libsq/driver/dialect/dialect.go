@@ -152,9 +152,9 @@ type Dialect struct {
 	// The zero value, TxFull, is real database/sql transactions, as for
 	// Postgres, MySQL, SQL Server, Oracle, SQLite and DuckDB. TxNoOp means
 	// that the client fakes them, so writes aren't atomic (ClickHouse,
-	// rqlite). TxNone means that BeginTx fails (Databricks, Cassandra). For
-	// TxNoOp and TxNone, sq writes records without a transaction, so a failed
-	// write can leave rows already written.
+	// rqlite). TxNone means that BeginTx fails (Databricks, Cassandra,
+	// BigQuery). For TxNoOp and TxNone, sq writes records without a
+	// transaction, so a failed write can leave rows already written.
 	TxSupport TxSupport
 }
 
@@ -322,6 +322,9 @@ func DefaultExecModeFor(sqlStr string) (ExecMode, error) {
 	if sqlStr == "" {
 		return "", errz.New("empty SQL string")
 	}
+
+	// FindPrefix returns "" for input that starts with a semicolon.
+	sqlStr = trimEmptyStmts(sqlStr)
 
 	// Use usql's FindPrefix to extract the statement prefix (first 6 words).
 	// Parameters: (sql, allowCComments, allowHashComments, allowMultilineComments)

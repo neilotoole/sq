@@ -120,6 +120,12 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 
 func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
 	loc := src.Location
+	if err := checkAccessMode(src); err != nil {
+		return nil, err
+	}
+	if err := checkReadOnlyPath(src, mode); err != nil {
+		return nil, err
+	}
 	if mode.IsReadOnly() {
 		// Defense-in-depth: an explicit read-only request against a
 		// location that explicitly demands write access (access_mode=
@@ -176,6 +182,10 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 	}
 	db := sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
+	if err = checkOpenedReadOnly(ctx, src, db, mode); err != nil {
+		lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
+		return nil, err
+	}
 	return db, nil
 }
 

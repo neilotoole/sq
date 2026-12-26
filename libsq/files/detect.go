@@ -224,6 +224,12 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 		return drivertype.None, false, err
 	}
 
+	// A detector can treat a canceled read as input that doesn't match its
+	// type. Don't report that as a failure to detect the type.
+	if ctx.Err() != nil {
+		return drivertype.None, false, errz.Err(context.Cause(ctx))
+	}
+
 	// On a tie, the first detector in detectFns wins, because only a
 	// strictly higher score replaces the current best.
 	var highestScore float32

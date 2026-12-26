@@ -128,8 +128,8 @@ type Run struct {
 	Theme *theme.Palette
 
 	// ThemeBackground is the result of terminal background detection for
-	// this run, if it ran. It's for diagnostics, such as "sq config theme
-	// ls".
+	// this run, if it ran. It's for the theme browser, and for diagnostics,
+	// such as "sq config theme ls".
 	ThemeBackground *termz.Background
 
 	// Cleanup holds cleanup functions, except log closing, which

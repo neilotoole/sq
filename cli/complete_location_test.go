@@ -24,6 +24,7 @@ import (
 )
 
 var locSchemes = []string{
+	"bigquery://",
 	"cassandra://",
 	"clickhouse://",
 	"databricks://",

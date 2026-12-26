@@ -337,9 +337,9 @@ The tag run fails early if the section is missing or uses an
 `[#N]` reference with no link definition at the bottom of `CHANGELOG.md`.
 
 Pushing the tag triggers the release path of the **Main Pipeline**
-([`main.yml`](../.github/workflows/main.yml)): the full suites, every SQL engine at every
-supported version, and Databricks, then the GoReleaser builds, `publish`, the Docker image, and
-the post-publish install checks. When the GitHub release is published, sq.io redeploys. For the
+([`main.yml`](../.github/workflows/main.yml)): the full suites, every SQL engine at every supported
+version, Databricks and BigQuery, then the GoReleaser builds, `publish`, the Docker image, and the
+post-publish install checks. When the GitHub release is published, sq.io redeploys. For the
 job-by-job detail, see [`CI.md`](./CI.md#on-a-release-tag).
 
 ### Release asset names
@@ -459,15 +459,16 @@ A security fix differs in several places, including before step 1 and after step
    gh workflow run main.yml --ref release/v0.56.x
    gh workflow run db-scheduled.yml --ref release/v0.56.x -f mode=all
    gh workflow run db-databricks.yml --ref release/v0.56.x
+   gh workflow run db-bigquery.yml --ref release/v0.56.x
    ```
 
-   Pushing the branch starts no workflows by itself. `--ref` runs the workflows as they are on
-   the release branch, which are the ones the tag will run. A dispatched `main.yml` run is the
-   full suite on every platform but builds and publishes nothing, and `mode=all` tests every
-   container engine at every supported version, as `db-release` does. Neither runs Databricks,
-   which gates the release as `db-release-databricks`, so dispatch `db-databricks.yml` too (skip
-   it if the release tag predates `db-databricks.yml`, as v0.56.0 does). Tag only once every run
-   is green.
+   Pushing the branch starts no workflows by itself. `--ref` runs the workflows as they are on the
+   release branch, which are the ones the tag will run. A dispatched `main.yml` run is the full
+   suite on every platform but builds and publishes nothing, and `mode=all` tests every container
+   engine at every supported version, as `db-release` does. Neither runs Databricks or BigQuery,
+   which gate the release as `db-release-databricks` and `db-release-bigquery`, so dispatch
+   `db-databricks.yml` and `db-bigquery.yml` too (skip either one if the release tag predates it, as
+   v0.56.0 predates both). Tag only once every run is green.
 5. **Tag and push the tag**, which starts the normal [release pipeline](#release-procedure).
    Then delete the remote release branch, if you pushed it; the tag keeps its commits reachable.
 

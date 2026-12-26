@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 
@@ -87,7 +90,7 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 	w.tplRecEnd = newline + indent + w.elemColor.Sprintf("</%s>", recElemName)
 
 	for i, name := range recMeta.MungedNames() {
-		elementName := stringz.SanitizeAlphaNumeric(name, '_')
+		elementName := xmlElementName(name)
 		w.tplFieldStart[i] = newline + indent + indent + w.elemColor.Sprintf("<%s>", elementName)
 		w.tplFieldEnd[i] = w.elemColor.Sprintf("</%s>", elementName)
 
@@ -110,6 +113,55 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 	w.outBuf = &bytes.Buffer{}
 	w.outBuf.WriteString(w.pr.PuncDeclaration.Sprint(decl))
 	return nil
+}
+
+// xmlElementName returns name as an XML element name. Characters other
+// than letters and numbers become '_', as do the letters and numbers that
+// XML doesn't allow in a name, such as '²' and 'µ'. An XML name can't be
+// empty or start with a digit, so for a column name such as "1", "2024" or ""
+// (all of which a SQL query can produce), a '_' is prepended.
+func xmlElementName(name string) string {
+	s := strings.Map(func(r rune) rune {
+		if unicode.Is(xmlNameChars, r) {
+			return r
+		}
+		return '_'
+	}, stringz.SanitizeAlphaNumeric(name, '_'))
+
+	// XML 1.0 has allowed a name to start with a digit other than 0-9 since
+	// its fifth edition, but many parsers still reject that.
+	if r, _ := utf8.DecodeRuneInString(s); s == "" || unicode.IsDigit(r) {
+		s = "_" + s
+	}
+	return s
+}
+
+// xmlNameChars holds the characters that can appear in an XML name: NameChar
+// in the XML 1.0 spec, fifth edition.
+//
+// See: https://www.w3.org/TR/xml/#NT-NameChar
+var xmlNameChars = &unicode.RangeTable{
+	R16: []unicode.Range16{
+		{Lo: '-', Hi: '.', Stride: 1},
+		{Lo: '0', Hi: ':', Stride: 1},
+		{Lo: 'A', Hi: 'Z', Stride: 1},
+		{Lo: '_', Hi: '_', Stride: 1},
+		{Lo: 'a', Hi: 'z', Stride: 1},
+		{Lo: 0xB7, Hi: 0xB7, Stride: 1},
+		{Lo: 0xC0, Hi: 0xD6, Stride: 1},
+		{Lo: 0xD8, Hi: 0xF6, Stride: 1},
+		{Lo: 0xF8, Hi: 0x37D, Stride: 1},
+		{Lo: 0x37F, Hi: 0x1FFF, Stride: 1},
+		{Lo: 0x200C, Hi: 0x200D, Stride: 1},
+		{Lo: 0x203F, Hi: 0x2040, Stride: 1},
+		{Lo: 0x2070, Hi: 0x218F, Stride: 1},
+		{Lo: 0x2C00, Hi: 0x2FEF, Stride: 1},
+		{Lo: 0x3001, Hi: 0xD7FF, Stride: 1},
+		{Lo: 0xF900, Hi: 0xFDCF, Stride: 1},
+		{Lo: 0xFDF0, Hi: 0xFFFD, Stride: 1},
+	},
+	R32:         []unicode.Range32{{Lo: 0x10000, Hi: 0xEFFFF, Stride: 1}},
+	LatinOffset: 8,
 }
 
 // monoPrint delegates to fmt.Fprint, for

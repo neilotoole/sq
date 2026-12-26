@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/bigquery"
 	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
@@ -319,7 +320,9 @@ func isBareCancel(err error) bool {
 // lazily, only once the query's first row has been scanned (or the query
 // has returned no rows) without error, so that a query that fails before
 // then doesn't leave an empty database file behind (gh1599). A query that
-// fails on a later row still leaves the file, empty (gh1607).
+// fails on a later row still leaves the file, empty (gh1607). It's opened
+// earlier if the query is against destSrc too, and destSrc's conn.max-open is
+// 1, but then the query has already opened the file.
 //
 // Any other destination is opened now, before the query runs, as it was
 // before gh1599, so that a destination that can't be opened fails before a
@@ -520,6 +523,7 @@ func addQueryCmdFlags(cmd *cobra.Command) {
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
 	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
+	addOptionFlag(cmd.Flags(), bigquery.OptMaxBytesBilled)
 }
 
 // addResultFormatFlags adds the individual flags that control result

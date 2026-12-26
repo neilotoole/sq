@@ -14,6 +14,38 @@ to. Each entry shows how values changed and how to adjust your filters. The
 
 <div class="inspect-changelog">
 
+## Unreleased {#unreleased}
+
+### Restricted logins and partitioned indexes on SQL Server
+
+`sq inspect` no longer fails if SQL Server hides the definition of a check constraint or trigger.
+That happens if the login isn't allowed to view definitions, or if the trigger was created
+`WITH ENCRYPTION`. `sq` still lists the constraint or trigger, but the check constraint's `clause` is
+an empty string, and the trigger has no `definition`. If a script uses either field, handle those
+cases.
+
+It also no longer fails if the login can see a view but isn't allowed to read all of it. The view's
+`row_count` is now `-1`, which means unknown. Indexed views aren't affected, because SQL Server
+reports their row count even if the login can't read them. A view that refers to a table that no
+longer exists also has a `row_count` of `-1`. Before, that was `0`. If a script adds up row counts,
+leave out negative values.
+
+An index on a partitioned table now lists only its own key columns. If the index is partitioned the
+same way as the table, SQL Server adds the partitioning column to it, and `sq` used to list that
+column first. In this example, `orders` is partitioned by `region`, and has an index on `total`:
+
+```shell
+$ sq inspect @ms.orders --json | jq -c '.indexes[] | [.name, .columns]'
+# v0.59.0
+["ix_total",["region","total"]]
+# Unreleased
+["ix_total",["total"]]
+```
+
+`sq` doesn't list columnstore indexes yet. Before, it listed a nonclustered columnstore index on a
+partitioned table if the index didn't include the partitioning column, but showed only that column.
+That entry is now gone.
+
 ## v0.59.0 {#v0-59-0}
 
 Upgrading from `v0.58.2`

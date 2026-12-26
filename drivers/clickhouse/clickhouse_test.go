@@ -11,7 +11,10 @@
 package clickhouse_test
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -22,10 +25,12 @@ import (
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -607,4 +612,112 @@ func TestDBSemver(t *testing.T) {
 	md, err := th.SourceMetadata(src)
 	require.NoError(t, err)
 	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
+}
+
+// TestEmptyAggregation verifies that the driver can tell that a table, schema
+// or catalog doesn't exist, count the rows of an empty table, and read the
+// size of a database that has no tables. It does so on a source with the
+// default settings, and on one with empty_result_for_aggregation_by_empty_set,
+// under which an aggregate over no rows returns no row (#1799).
+func TestEmptyAggregation(t *testing.T) {
+	th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
+	ctx := th.Context
+
+	emptyDBName := "test_empty_agg_" + stringz.Uniq8()
+	require.NoError(t, drvr.CreateSchema(ctx, db, emptyDBName))
+	t.Cleanup(func() { assert.NoError(t, drvr.DropSchema(ctx, db, emptyDBName)) })
+
+	testCases := []struct {
+		name    string
+		setting bool
+	}{
+		{name: "default"},
+		{name: "empty_aggregation", setting: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// newSource returns a source for database dbName. If dbName is
+			// empty, it's the database of src.
+			newSource := func(t *testing.T, handleSuffix, dbName string) *source.Source {
+				t.Helper()
+				u, err := url.Parse(src.Location)
+				require.NoError(t, err)
+				q := u.Query()
+				if dbName != "" {
+					q.Set("database", dbName)
+				}
+				if tc.setting {
+					q.Set("empty_result_for_aggregation_by_empty_set", "1")
+				}
+				u.RawQuery = q.Encode()
+
+				tcSrc := src.Clone()
+				tcSrc.Handle += "_" + tc.name + handleSuffix
+				tcSrc.Location = u.String()
+				return tcSrc
+			}
+
+			tcSrc := newSource(t, "", "")
+			tcDB := th.OpenDB(tcSrc)
+
+			// Under the setting, a count of no rows returns no row.
+			var n int
+			err := tcDB.QueryRowContext(ctx,
+				"SELECT COUNT(*) FROM system.tables WHERE database = 'sq_no_such_database'").Scan(&n)
+			if tc.setting {
+				require.ErrorIs(t, err, sql.ErrNoRows, "the setting should be in effect")
+			} else {
+				require.NoError(t, err)
+			}
+
+			existsCases := []struct {
+				name   string
+				exists func(ctx context.Context, db sqlz.DB, name string) (bool, error)
+				have   string
+			}{
+				{name: "table_exists", exists: drvr.TableExists, have: sakila.TblActor},
+				{name: "schema_exists", exists: drvr.SchemaExists, have: emptyDBName},
+				{name: "catalog_exists", exists: drvr.CatalogExists, have: emptyDBName},
+			}
+			for _, ec := range existsCases {
+				t.Run(ec.name, func(t *testing.T) {
+					ok, err := ec.exists(ctx, tcDB, ec.have)
+					require.NoError(t, err)
+					require.True(t, ok)
+
+					ok, err = ec.exists(ctx, tcDB, "sq_no_such_name")
+					require.NoError(t, err)
+					require.False(t, ok)
+				})
+			}
+
+			t.Run("truncate", func(t *testing.T) {
+				tblName := stringz.UniqTableName("test_empty_agg")
+				_, err := db.ExecContext(ctx,
+					"CREATE TABLE "+tblName+" ENGINE = MergeTree ORDER BY id AS SELECT 1 AS id")
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.From(tblName), true)) })
+
+				for _, want := range []int64{1, 0} {
+					affected, err := drvr.Truncate(ctx, tcSrc, tblName, false)
+					require.NoError(t, err)
+					require.Equal(t, want, affected)
+				}
+			})
+
+			t.Run("source_metadata", func(t *testing.T) {
+				md, err := th.Open(newSource(t, "_no_tables", emptyDBName)).SourceMetadata(ctx, false)
+				require.NoError(t, err)
+				require.Equal(t, emptyDBName, md.Name)
+				require.Empty(t, md.Tables)
+				require.Nil(t, md.Size)
+
+				md, err = th.Open(tcSrc).SourceMetadata(ctx, true)
+				require.NoError(t, err)
+				require.NotNil(t, md.Size)
+				require.Positive(t, *md.Size)
+			})
+		})
+	}
 }
