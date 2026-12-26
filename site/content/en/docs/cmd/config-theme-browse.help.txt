@@ -14,9 +14,10 @@ window: the preview updates each time you save it.
 Press d to delete a theme of your own; you're asked to confirm. If the
 theme is in use, sq goes back to the default theme.
 
-The preview uses the terminal's mode (dark or light) and color depth. To
-see a theme's colors for the other mode, use "sq config theme show THEME
---mode light" (or dark); a theme with one mode only always shows that one.
+The preview uses the terminal's mode (dark or light) and color depth. Press
+m to preview the themes' colors for the other mode, or use --mode to start
+with them. The terminal's background stays the same, so some of those colors
+can be hard to read. A theme with one mode only always shows that one.
 
 The command needs a terminal, and color output.
 
@@ -26,6 +27,12 @@ Usage:
 Examples:
   # Browse the themes
   $ sq config theme browse
+
+  # Start with the themes' light mode colors
+  $ sq config theme browse --mode light
+
+Command flags:
+      --mode MODE  Start with dark or light mode colors
 
 Global flags:
       --help                 Show help

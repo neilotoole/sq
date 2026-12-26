@@ -193,9 +193,10 @@ func themeInfo(loader *theme.Loader, entry theme.Entry, active string) (output.T
 
 // themeTerminal describes the terminal for theme output, and returns the
 // background and depth to resolve th for. If override is non-nil, it's the
-// background to use (the --mode flag of "show"); a theme pinned to one
-// background still uses that background. The terminal is queried at most
-// once per run: the result from preRun is reused.
+// background to use (the --mode flag of "show", or the mode that the theme
+// browser previews); a theme pinned to one background still uses that
+// background. The terminal is queried at most once per run: the result from
+// preRun is reused.
 func themeTerminal(ru *run.Run, o options.Options, th *theme.Theme, override *theme.Background,
 ) (output.ThemeTerminal, theme.Background, colorz.Depth) {
 	depth := termz.ColorDepth(ru.Stdout)
@@ -350,7 +351,7 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	override, err := configThemeShowBackground(cmd)
+	override, err := themeModeFlag(cmd)
 	if err != nil {
 		return err
 	}
@@ -411,7 +412,9 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 	return ru.Writers.Theme.Show(info, elements, term, sample)
 }
 
-func configThemeShowBackground(cmd *cobra.Command) (*theme.Background, error) {
+// themeModeFlag returns the background named by cmd's --mode flag, or nil if
+// it isn't given.
+func themeModeFlag(cmd *cobra.Command) (*theme.Background, error) {
 	if !cmdFlagChanged(cmd, flag.ThemeMode) {
 		return nil, nil //nolint:nilnil // No background override.
 	}
