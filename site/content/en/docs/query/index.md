@@ -248,7 +248,8 @@ actor_id  first_name  last_name  last_update
 | `>`      | Greater than             |
 | `>=`     | Greater than or equal to |
 
-You can use boolean operators (`&&`, `||`) to combine expressions.
+You can use boolean operators (`&&`, `||`) to combine expressions, and `!` to negate one, as in
+`where(!(.actor_id < 3))`.
 
 ```shell
 $ sq '.actor | where(.actor_id <= 2 || .actor_id == 105)'

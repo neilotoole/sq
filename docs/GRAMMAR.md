@@ -363,7 +363,7 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 ```text
 (expr)                     -- parens (tightest)
 selector / literal / arg / func(...)
-unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
+unary  -x  +x  ~x  !x      -- ~ is bitwise not, ! is logical not (see below)
 *  /  %
 +  -
 <<  >>  &                   -- bitwise
@@ -410,6 +410,11 @@ chain such as `"a" = 1 < 2` differently or rejected it
   renders as `"a" % (-100)*10`, and `-.a * 2` as `(-"a")*2`. SQL Server reads
   the flat `"a" % -100*10` as `"a" % -(100*10)`, a different value, and
   `-"a"*2` as `-("a"*2)`, which can overflow where `(-"a")*2` doesn't.
+
+- A `~x` or `!x` that is an operand of any operator other than `&&` and `||`:
+  `~.a + 1` renders as `(~"a")+1`, and `!.a == .b` as `(NOT ("a")) = "b"`.
+  SLQ binds both operators tightest, but Postgres and DuckDB bind `~` looser
+  than `+`, and SQL binds `NOT` looser than `=`.
 
 Operands the user parenthesized get no more. When a new operator or pairing could group
 differently in some database, add parentheses. ClickHouse and Oracle have no bitwise operators at
@@ -501,12 +506,16 @@ Things that have bitten contributors, beyond those covered above:
 - **Rendering adjacent minus signs.** The renderer joins an expression's parts without whitespace,
   so `.v - -1` would render `"v"--1`, and `--` starts a SQL comment. `libsq/ast/render` separates
   them ([#1530](https://github.com/neilotoole/sq/issues/1530)).
-- **Unary operators.** `-x` and `+x` work on any expression. `~x` and `!x`
-  parse, but `libsq/ast` rejects them ("unsupported operator"), since
-  ClickHouse and Oracle have no `~` operator, and only some databases have
-  `!` (MySQL does, as a synonym for `NOT`; Postgres doesn't). The renderer
-  parenthesizes a unary operand that starts with a sign (`- -x` renders
-  `-(-x)`), because Oracle rejects consecutive signs.
+- **Unary operators.** `-x`, `+x`, `~x` and `!x` work on any expression.
+  `!x` renders as `NOT (x)`, since only some databases have `!` (MySQL does,
+  as a synonym for `NOT`; Postgres doesn't). SQL Server applies `NOT` only to
+  a predicate, so `!.bit_col` renders as `("bit_col") = 0` there
+  (`Renderer.LogicalNot`). ClickHouse and Oracle have no `~` operator, so
+  `~x` renders as `bitNot(x)` and `-(x)-1` there (`Renderer.BitwiseNot`). The
+  renderer parenthesizes a unary operand that starts with a sign (`- -x`
+  renders `-(-x)`), because Oracle rejects consecutive signs, and `~-x` and
+  `-~x` render as `~(-x)` and `-(~x)`, because Postgres reads `~-` and `-~`
+  as single operators.
 - **Number tokens are unsigned.** `NUMBER` must not absorb a leading `-`,
   or `rownum()-1` lexes as `rownum()` followed by the literal `-1`. A
   negative literal is parsed as unary minus, and `libsq/ast` folds it back

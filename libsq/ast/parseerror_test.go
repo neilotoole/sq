@@ -493,9 +493,8 @@ func TestParse_NoFalseWhitespaceIssue(t *testing.T) {
 	require.Equal(t, "unexpected whitespace before '.b'", pe.First().Msg)
 }
 
-// TestParse_UnaryOperators verifies that unary minus and plus apply to any
-// expression, and that the unary operators sq can't render, '!' and '~', are
-// reported as syntax errors at their position.
+// TestParse_UnaryOperators verifies that the unary operators apply to any
+// expression.
 func TestParse_UnaryOperators(t *testing.T) {
 	for _, input := range []string{
 		`@q.a | -.v`,
@@ -508,48 +507,33 @@ func TestParse_UnaryOperators(t *testing.T) {
 		`@q.a | .w - -.v`,
 		`@q.a | where(-.v < 0)`,
 		`@q.a | max(-.v)`,
+		`@q.a | ~.v`,
+		`@q.a | ~ .v`,
+		`@q.a | ~5`,
+		`@q.a | ~-.v`,
+		`@q.a | max(~.v)`,
+		`@q.a | !.v`,
+		`@q.a | !true`,
+		`@q.a | where(!(.v == 1))`,
+		`@q.a | where(.w == 1 && !.v)`,
 	} {
 		t.Run(input, func(t *testing.T) {
 			a, err := Parse(lg.Discard(), input)
 			require.NoError(t, err)
 
-			// A unary operator is the first child of its expression. Any
-			// other '-' or '+', such as the binary minus in `.w - -.v`,
-			// isn't.
+			// A unary operator is the first child of its expression. A binary
+			// operator, such as the first minus in `.w - -.v`, isn't.
 			var found bool
 			for _, expr := range FindNodes[*ExprNode](a) {
 				children := expr.Children()
 				if len(children) < 2 {
 					continue
 				}
-				if op, ok := children[0].(*OperatorNode); ok && (op.Text() == "-" || op.Text() == "+") {
+				if _, ok := children[0].(*OperatorNode); ok {
 					found = true
 				}
 			}
 			require.True(t, found, "expected a unary operator node")
-		})
-	}
-
-	testCases := []struct {
-		input string
-		token string
-		start int
-	}{
-		{input: `@q.a | !.v`, token: "!", start: 7},
-		{input: `@q.a | ~.v`, token: "~", start: 7},
-		{input: `@q.a | where(!(.v == 1))`, token: "!", start: 13},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.input, func(t *testing.T) {
-			_, err := Parse(lg.Discard(), tc.input)
-			require.Error(t, err)
-
-			var pe *ParseError
-			require.True(t, errors.As(err, &pe), "expected *ParseError, got %T: %v", err, err)
-			require.Len(t, pe.Issues, 1)
-			require.Equal(t, tc.token, pe.First().Token)
-			require.Equal(t, "unsupported operator '"+tc.token+"'", pe.First().Msg)
-			require.Equal(t, &Span{Start: tc.start, Stop: tc.start}, pe.First().Span)
 		})
 	}
 }

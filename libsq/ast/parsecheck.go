@@ -11,9 +11,6 @@ import (
 // checkStatement reports problems in a parse tree that the grammar accepts,
 // but that sq rejects as syntax errors.
 //
-//   - A unary operator other than `-` and `+`, such as `!` or `~`, which sq
-//     can't render.
-//
 //   - A `*` argument to a portable function, such as `sum(*)`, which would
 //     render invalid SQL. A proprietary function, such as `_count(*)`, may
 //     take `*`, and `count(*)` is a countFunc, not a func.
@@ -83,13 +80,6 @@ func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
 			}
 		case *slq.FuncContext:
 			issues = append(issues, checkFuncStarArg(ctx)...)
-		case *slq.UnaryOperatorContext:
-			// libsq/ast supports only unary minus and plus.
-			if op := ctx.GetStart(); op != nil && op.GetStart() >= 0 {
-				if text := op.GetText(); text != "-" && text != "+" {
-					issues = append(issues, newTokenIssue(op, "unsupported operator '"+text+"'"))
-				}
-			}
 		}
 	})
 

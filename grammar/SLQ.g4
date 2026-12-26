@@ -577,10 +577,10 @@ expr:
 literal: NN | NUMBER | BOOL | STRING | NULL;
 
 // unaryOperator -- standard set, including bitwise-not (`~`) and
-// logical-not (`!`). libsq/ast supports `-` and `+`, applied to any
-// expression (`-.amount`, `-(1+2)`, `-sum(.amount)`). It rejects `~` and `!`
-// after parsing, since not every database has an equivalent. Unary minus
-// applied directly to a number, as in `-3`, is folded into a literal.
+// logical-not (`!`). Each applies to any expression (`-.amount`, `-(1+2)`,
+// `-sum(.amount)`, `!(.a == 1)`). `~` and `!` render differently from one
+// database to another: see docs/GRAMMAR.md. Unary minus applied directly to a
+// number, as in `-3`, is folded into a literal.
 unaryOperator: '-' | '+' | '~' | '!';
 
 
