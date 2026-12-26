@@ -102,16 +102,26 @@ func TestAwaitInput_Canceled(t *testing.T) {
 	})
 
 	t.Run("with_input", func(t *testing.T) {
-		// Whether awaitInput sees the input or the cancellation first is up to
-		// chance, so repeat until both have almost certainly happened.
-		for range 200 {
-			ctx, cancel := context.WithCancel(t.Context())
-			got, err := awaitInput(ctx, func() (string, error) {
-				cancel()
-				return "y", nil
-			})
-			require.ErrorIs(t, err, context.Canceled)
-			require.Empty(t, got)
-		}
+		ctx := &lateDoneCtx{Context: t.Context()}
+		got, err := awaitInput(ctx, func() (string, error) {
+			ctx.canceled.Store(true)
+			return "y", nil
+		})
+		require.ErrorIs(t, err, context.Canceled)
+		require.Empty(t, got)
 	})
+}
+
+// lateDoneCtx is a context whose Done channel doesn't close when it's canceled.
+// Thus awaitInput always sees the input before the cancellation.
+type lateDoneCtx struct {
+	context.Context
+	canceled atomic.Bool
+}
+
+func (c *lateDoneCtx) Err() error {
+	if c.canceled.Load() {
+		return context.Canceled
+	}
+	return nil
 }

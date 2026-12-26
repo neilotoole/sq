@@ -24,5 +24,5 @@ func ptyName(ptmx *os.File) (string, error) {
 	if err := unix.Fstat(fd, &st); err != nil {
 		return "", errz.Err(err)
 	}
-	return fmt.Sprintf("/dev/ttys%03d", unix.Minor(uint64(st.Rdev))), nil
+	return fmt.Sprintf("/dev/ttys%03d", unix.Minor(uint64(st.Rdev))), nil //nolint:gosec
 }
