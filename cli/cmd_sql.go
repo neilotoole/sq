@@ -44,6 +44,7 @@ source.`,
 
 	addQueryCmdFlags(cmd)
 
+	cmd.Flags().String(flag.SQLFile, "", flag.SQLFileUsage)
 	cmd.Flags().Bool(flag.SQLReadOnly, false, flag.SQLReadOnlyUsage)
 	cmd.Flags().Bool(flag.SQLReadOnlyAlias, false, flag.SQLReadOnlyAliasUsage)
 
@@ -67,6 +68,10 @@ source.`,
 }
 
 func execSQL(cmd *cobra.Command, args []string) error {
+	if cmdFlagChanged(cmd, flag.SQLFile) {
+		return execSQLScript(cmd, args)
+	}
+
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
 	switch len(args) {
@@ -80,59 +85,11 @@ func execSQL(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// --readonly / --ro: opt the raw-SQL command into read-only mode for
-	// the source. When set, peek at the would-be active source and surface
-	// the URL-conflict error preemptively, before determineSources does any
-	// validation pre-open or secret resolution. The driver also refuses an
-	// explicit read-only open against access_mode=READ_WRITE (see duckdb
-	// doOpen), so the conflict can't slip through; surfacing it here just
-	// fails fast, before that work. The check is generic: any driver
-	// implementing driver.ReadOnlyConflictDetector (currently only DuckDB)
-	// gets consulted, rather than hardcoding a driver type here.
-	readOnlySrc := cmdFlagIsSetTrue(cmd, flag.SQLReadOnly) ||
-		cmdFlagIsSetTrue(cmd, flag.SQLReadOnlyAlias)
-	if readOnlySrc {
-		if err := checkReadOnlyConflict(ru, peekActiveSrc(ru)); err != nil {
-			return err
-		}
-	}
-
-	// The --src.schema validation pre-open inside determineSources is
-	// read-only; pass it ModeReadOnlyExplicit when --readonly was given so
-	// the driver may override an AUTOMATIC access_mode.
-	validationMode := driver.ModeReadOnly
-	if readOnlySrc {
-		validationMode = driver.ModeReadOnlyExplicit
-	}
-
-	// Refuse a read-only --insert destination before anything opens a
-	// source, including the --src.schema check in determineSources.
-	if err := checkInsertDestWritable(ru); err != nil {
-		return err
-	}
-
-	err := determineSources(ctx, ru, true, validationMode, nil)
+	activeSrc, readOnlySrc, err := resolveSQLSource(cmd)
 	if err != nil {
 		return err
 	}
-
 	coll := ru.Config.Collection
-	// activeSrc is guaranteed to be non-nil after
-	// determineSources successfully returns.
-	activeSrc := coll.Active()
-
-	if readOnlySrc {
-		// The preflight skips the configured source when stdin has input,
-		// as determineSources then makes @stdin the active source. Check
-		// the source it did resolve, in case that wasn't @stdin after all.
-		if err = checkReadOnlyConflict(ru, activeSrc); err != nil {
-			return err
-		}
-	}
-
-	if err = applySourceOptions(cmd, activeSrc); err != nil {
-		return err
-	}
 
 	if !cmdFlagChanged(cmd, flag.Insert) {
 		// The user didn't specify the --insert=@src.tbl flag, so we just
@@ -164,6 +121,68 @@ func execSQL(cmd *cobra.Command, args []string) error {
 	applySourceConfigOptions(ru, destSrc)
 
 	return execSQLInsert(ctx, ru, activeSrc, destSrc, destTbl, readOnlySrc)
+}
+
+// resolveSQLSource returns the source that "sq sql" runs against, with the
+// options from cmd's flags applied, and whether to open it read-only.
+func resolveSQLSource(cmd *cobra.Command) (activeSrc *source.Source, readOnlySrc bool, err error) {
+	ctx := cmd.Context()
+	ru := run.FromContext(ctx)
+
+	// --readonly / --ro: opt the raw-SQL command into read-only mode for
+	// the source. When set, peek at the would-be active source and surface
+	// the URL-conflict error preemptively, before determineSources does any
+	// validation pre-open or secret resolution. The driver also refuses an
+	// explicit read-only open against access_mode=READ_WRITE (see duckdb
+	// doOpen), so the conflict can't slip through; surfacing it here just
+	// fails fast, before that work. The check is generic: any driver
+	// implementing driver.ReadOnlyConflictDetector (currently only DuckDB)
+	// gets consulted, rather than hardcoding a driver type here.
+	readOnlySrc = cmdFlagIsSetTrue(cmd, flag.SQLReadOnly) ||
+		cmdFlagIsSetTrue(cmd, flag.SQLReadOnlyAlias)
+	if readOnlySrc {
+		if err = checkReadOnlyConflict(ru, peekActiveSrc(ru)); err != nil {
+			return nil, false, err
+		}
+	}
+
+	// The --src.schema validation pre-open inside determineSources is
+	// read-only; pass it ModeReadOnlyExplicit when --readonly was given so
+	// the driver may override an AUTOMATIC access_mode.
+	validationMode := driver.ModeReadOnly
+	if readOnlySrc {
+		validationMode = driver.ModeReadOnlyExplicit
+	}
+
+	// Refuse a read-only --insert destination before anything opens a
+	// source, including the --src.schema check in determineSources.
+	if err = checkInsertDestWritable(ru); err != nil {
+		return nil, false, err
+	}
+
+	err = determineSources(ctx, ru, true, validationMode, nil)
+	if err != nil {
+		return nil, false, err
+	}
+
+	// activeSrc is guaranteed to be non-nil after
+	// determineSources successfully returns.
+	activeSrc = ru.Config.Collection.Active()
+
+	if readOnlySrc {
+		// The preflight skips the configured source when stdin has input,
+		// as determineSources then makes @stdin the active source. Check
+		// the source it did resolve, in case that wasn't @stdin after all.
+		if err = checkReadOnlyConflict(ru, activeSrc); err != nil {
+			return nil, false, err
+		}
+	}
+
+	if err = applySourceOptions(cmd, activeSrc); err != nil {
+		return nil, false, err
+	}
+
+	return activeSrc, readOnlySrc, nil
 }
 
 // checkReadOnlyConflict returns an error if src's location conflicts with
@@ -200,7 +219,7 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	stmt := args[0]
 
 	if err := checkDocumentSourceStmt(ru.Grips, fromSrc, stmt); err != nil {
-		return err
+		return errz.Wrap(err, "sql")
 	}
 
 	isSQLSource := ru.Grips.IsSQLSource(fromSrc)
@@ -213,7 +232,7 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	}
 	if srcMode == driver.ModeReadOnlyExplicit {
 		if err = checkReadOnlyEscape(grip, stmt); err != nil {
-			return err
+			return errz.Wrap(err, "sql")
 		}
 	}
 
@@ -226,7 +245,7 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 
 	if execMode != dialect.ExecModeQuery {
 		if !isSQLSource {
-			return errDocumentSourceReadOnly(fromSrc)
+			return errz.Wrap(errDocumentSourceReadOnly(fromSrc), "sql")
 		}
 
 		// ExecModeExec: use DB.Exec (returns affected count, not rows)
@@ -278,7 +297,7 @@ func checkReadOnlyEscape(grip driver.Grip, stmt string) error {
 		return err
 	}
 	if escape != "" {
-		return errz.Errorf("sql: %s is opened read-only, but the SQL %s", grip.Source().Handle, escape)
+		return errz.Errorf("%s is opened read-only, but the SQL %s", grip.Source().Handle, escape)
 	}
 	return nil
 }
@@ -312,7 +331,7 @@ func checkDocumentSourceStmt(grips *driver.Grips, src *source.Source, stmt strin
 // to that cache are rejected: they would not modify the source document,
 // and would make later query results differ from the document's contents.
 func errDocumentSourceReadOnly(src *source.Source) error {
-	return errz.Errorf("sql: document source %s (%s) is read-only: only queries are supported",
+	return errz.Errorf("document source %s (%s) is read-only: only queries are supported",
 		src.Handle, src.Type)
 }
 
@@ -329,7 +348,7 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	defer cancelFn()
 
 	if err := checkDocumentSourceStmt(grips, fromSrc, args[0]); err != nil {
-		return err
+		return errz.Wrap(err, "sql")
 	}
 
 	// DuckDB can't open one file read-only for the source and read-write for
@@ -378,7 +397,7 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	}
 	if srcMode == driver.ModeReadOnlyExplicit {
 		if err = checkReadOnlyEscape(fromGrip, args[0]); err != nil {
-			return err
+			return errz.Wrap(err, "sql")
 		}
 	}
 

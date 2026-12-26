@@ -1,0 +1,241 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/proj"
+	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
+)
+
+// newScriptRun returns a TestRun whose active source is @new, a SQLite file
+// that doesn't exist yet.
+func newScriptRun(t *testing.T) *testrun.TestRun {
+	t.Helper()
+	return testrun.New(testh.New(t).Context, t, nil).Add(source.Source{
+		Handle:   "@new",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "new.db"),
+	})
+}
+
+// writeScript writes a script to a file named x.sql, and returns its path.
+func writeScript(t *testing.T, script string) string {
+	t.Helper()
+	fpath := filepath.Join(tu.TempDir(t), "x.sql")
+	require.NoError(t, os.WriteFile(fpath, []byte(script), 0o600))
+	return fpath
+}
+
+// TestCmdSQL_File_Sakila creates and fills a Sakila database. See gh430.
+func TestCmdSQL_File_Sakila(t *testing.T) {
+	t.Parallel()
+	tr := newScriptRun(t).Hush()
+	const dir = "drivers/sqlite3/testdata/"
+	require.NoError(t, tr.Exec("sql", "--file", proj.Abs(dir+"sqlite-sakila-schema.sql")))
+	require.Equal(t, "79 statements executed, 0 rows affected\n", tr.Out.String())
+
+	require.NoError(t, tr.Reset().Exec("sql", "--file", proj.Abs(dir+"sqlite-sakila-insert-data.sql")))
+	require.Equal(t, "46291 statements executed, 46273 rows affected\n", tr.Out.String())
+
+	require.NoError(t, tr.Reset().Exec("sql", "--csv", "--no-header", "SELECT count(*) FROM rental"))
+	require.Equal(t, "16044\n", tr.Out.String())
+}
+
+func TestCmdSQL_File_Stdin(t *testing.T) {
+	t.Parallel()
+	const script = "CREATE TABLE t(a);\nINSERT INTO t VALUES (1), (2);\n"
+
+	t.Run("active_src", func(t *testing.T) {
+		t.Parallel()
+		tr := newScriptRun(t).PipeStdin(script)
+		require.NoError(t, tr.Exec("sql", "--file", "-"))
+		require.Equal(t, "2 statements executed, 2 rows affected\n", tr.Out.String())
+	})
+
+	t.Run("src_flag", func(t *testing.T) {
+		t.Parallel()
+		tr := newScriptRun(t).PipeStdin(script)
+		require.NoError(t, tr.Exec("sql", "--src", "@new", "--file=-"))
+		require.Equal(t, "2 statements executed, 2 rows affected\n", tr.Out.String())
+	})
+
+	t.Run("pipe", func(t *testing.T) {
+		t.Parallel()
+		tr := newScriptRun(t)
+		pr, pw, err := os.Pipe()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = pr.Close() })
+		_, err = pw.WriteString(script)
+		require.NoError(t, err)
+		require.NoError(t, pw.Close())
+		tr.Run.Stdin = pr
+		require.NoError(t, tr.Exec("sql", "--file", "-"))
+		require.Equal(t, "2 statements executed, 2 rows affected\n", tr.Out.String())
+	})
+
+	t.Run("readonly", func(t *testing.T) {
+		t.Parallel()
+		// The preflight check must look at the active source, and not at stdin.
+		th := testh.New(t)
+		src := th.Source(sakila.Duck).Clone()
+		src.Location += "?access_mode=READ_WRITE"
+		tr := testrun.New(th.Context, t, nil).Add(*src).PipeStdin("SELECT 1;")
+		require.ErrorContains(t, tr.Exec("sql", "--readonly", "--file", "-"), "sql: --readonly conflicts with")
+	})
+
+	t.Run("error_name", func(t *testing.T) {
+		t.Parallel()
+		tr := newScriptRun(t).PipeStdin("\nnope;")
+		require.EqualError(t, tr.Exec("sql", "--file", "-"),
+			`sql: <stdin>:2: statement 1 failed (0 completed): near "nope": syntax error`)
+	})
+}
+
+// TestCmdSQL_File_PipedData verifies that when the script is in a file, stdin
+// is still a data source.
+func TestCmdSQL_File_PipedData(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(proj.Abs(sakila.PathCSVActor))
+	require.NoError(t, err)
+	tr := newScriptRun(t).PipeStdin(string(data))
+	require.NoError(t, tr.Exec("sql", "--csv", "--no-header",
+		"--file", writeScript(t, "SELECT count(*) FROM data;")))
+	require.Equal(t, "200\n", tr.Out.String())
+}
+
+func TestCmdSQL_File_Results(t *testing.T) {
+	t.Parallel()
+	const script = "SELECT 1 AS x; PRAGMA shrink_memory; SELECT 2 AS z;"
+
+	testCases := []struct {
+		format  string
+		want    string
+		summary string
+	}{
+		{"--csv", "x\n1\nz\n2\n", "3 statements executed, 0 rows affected\n"},
+		{"--text", "x\n1\nz\n2\n", "3 statements executed, 0 rows affected\n"},
+		{"--jsonl", "{\"x\": 1}\n{\"z\": 2}\n", "3 statements executed, 0 rows affected\n"},
+		{"--yaml", "- x: 1\n---\n- z: 2\n", "3 statements executed, 0 rows affected\n"},
+		{
+			"--markdown", "| x |\n| --- |\n| 1 |\n\n| z |\n| --- |\n| 2 |\n",
+			"3 statements executed, 0 rows affected\n",
+		},
+		{
+			"--json", "[\n  {\n    \"x\": 1\n  }\n]\n[\n  {\n    \"z\": 2\n  }\n]\n",
+			"{\n  \"target\": \"@new\",\n  \"statements\": 3,\n  \"rows_affected\": 0\n}\n",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.format, func(t *testing.T) {
+			t.Parallel()
+			tr := newScriptRun(t)
+			require.NoError(t, tr.Exec("sql", tc.format, "--file", writeScript(t, script)))
+			require.Equal(t, tc.want, tr.Out.String())
+			require.Equal(t, tc.summary, tr.ErrOut.String())
+		})
+	}
+}
+
+func TestCmdSQL_File_XLSX(t *testing.T) {
+	t.Parallel()
+	out := filepath.Join(tu.TempDir(t), "out.xlsx")
+	tr := newScriptRun(t)
+	require.NoError(t, tr.Exec("sql", "--xlsx", "-o", out, "--file",
+		writeScript(t, "PRAGMA foreign_keys(1); SELECT 1 AS x;")))
+	fi, err := os.Stat(out)
+	require.NoError(t, err)
+	require.NotZero(t, fi.Size())
+
+	err = tr.Reset().Exec("sql", "--xlsx", "-o", out, "--file", writeScript(t, "SELECT 1;\nSELECT 2;"))
+	require.EqualError(t, err,
+		"sql: x.sql:2: statement 2 failed (1 completed): xlsx output can't hold more than one result")
+}
+
+func TestCmdSQL_File_ReadOnly(t *testing.T) {
+	t.Parallel()
+	tr := newScriptRun(t)
+	require.NoError(t, tr.Exec("sql", "CREATE TABLE t(a)"))
+	script := writeScript(t, "SELECT count(*) FROM t; CREATE TABLE u(a);")
+	err := tr.Reset().Exec("sql", "--readonly", "--file", script)
+	require.ErrorContains(t, err, "sql: x.sql:1: statement 2 failed (1 completed): ")
+	require.ErrorContains(t, err, "readonly")
+	require.NoError(t, tr.Reset().Exec("sql", "--csv", "--no-header", "SELECT name FROM sqlite_master"))
+	require.Equal(t, "t\n", tr.Out.String())
+}
+
+func TestCmdSQL_File_Document(t *testing.T) {
+	t.Parallel()
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.CSVActor))
+	require.NoError(t, tr.Exec("sql", "--csv", "--no-header",
+		"--file", writeScript(t, "SELECT count(*) FROM data;")))
+	require.Equal(t, "200\n", tr.Out.String())
+
+	err := tr.Reset().Exec("sql", "--file", writeScript(t, "DELETE FROM data;"))
+	require.EqualError(t, err, "sql: x.sql:1: statement 1 failed (0 completed): document source "+
+		"@sakila_csv_actor (csv) is read-only: only queries are supported")
+}
+
+func TestCmdSQL_File_Errors(t *testing.T) {
+	t.Parallel()
+	script := writeScript(t, "SELECT 1;")
+	dir := tu.TempDir(t)
+
+	testCases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"arg", []string{"--file", script, "SELECT 1"}, "sql: --file can't be used with a SQL argument"},
+		{"empty_name", []string{"--file", ""}, "sql: --file is empty"},
+		{"insert", []string{"--file", script, "--insert", "@new.t"}, "sql: --file can't be used with --insert"},
+		{"dir", []string{"--file", dir}, "sql: " + dir + " is a directory"},
+		{"no_stmts", []string{"--file", writeScript(t, "-- none")}, "sql: x.sql: no SQL statements"},
+		{
+			"fail",
+			[]string{"--file", writeScript(t, "SELECT 1;\nnope;")},
+			`sql: x.sql:2: statement 2 failed (1 completed): near "nope": syntax error`,
+		},
+		{
+			"open_tx",
+			[]string{"--file", writeScript(t, "BEGIN; CREATE TABLE t(a);")},
+			"sql: x.sql: transaction not committed: its changes were rolled back",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tr := newScriptRun(t)
+			require.EqualError(t, tr.Exec(append([]string{"sql"}, tc.args...)...), tc.want)
+			require.NotContains(t, tr.Out.String(), "executed")
+		})
+	}
+
+	t.Run("missing", func(t *testing.T) {
+		t.Parallel()
+		fpath := filepath.Join(dir, "missing.sql")
+		err := newScriptRun(t).Exec("sql", "--file", fpath)
+		require.ErrorIs(t, err, os.ErrNotExist)
+		require.ErrorContains(t, err, fpath)
+	})
+
+	t.Run("unsupported", func(t *testing.T) {
+		t.Parallel()
+		// The source can't be opened, so the check must come first.
+		tr := testrun.New(testh.New(t).Context, t, nil).Add(source.Source{
+			Handle: "@nope", Type: drivertype.Pg, Location: "postgres://u:p@localhost:1/nope",
+		})
+		require.EqualError(t, tr.Exec("sql", "--file", script), "sql: --file is not supported for postgres")
+	})
+}

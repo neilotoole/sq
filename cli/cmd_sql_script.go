@@ -1,0 +1,189 @@
+package cli
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/driver"
+)
+
+// stdinScript is the value of --file that means stdin.
+const stdinScript = "-"
+
+// execSQLScript implements "sq sql --file".
+func execSQLScript(cmd *cobra.Command, args []string) error {
+	ctx := cmd.Context()
+	ru := run.FromContext(ctx)
+
+	fpath, _ := cmd.Flags().GetString(flag.SQLFile)
+	switch {
+	case len(args) > 0:
+		return errz.Errorf("sql: --%s can't be used with a SQL argument", flag.SQLFile)
+	case fpath == "":
+		return errz.Errorf("sql: --%s is empty", flag.SQLFile)
+	case cmdFlagChanged(cmd, flag.Insert):
+		return errz.Errorf("sql: --%s can't be used with --%s", flag.SQLFile, flag.Insert)
+	}
+
+	name, script := "<stdin>", ru.Stdin
+	if fpath != stdinScript {
+		var err error
+		if script, err = openScript(fpath); err != nil {
+			return errz.Wrap(err, "sql")
+		}
+		defer lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseFileReader, script)
+		name = filepath.Base(fpath)
+	}
+
+	src, readOnly, err := resolveSQLSource(cmd)
+	if err != nil {
+		return err
+	}
+
+	mode := driver.ModeReadWrite
+	if readOnly {
+		mode = driver.ModeReadOnlyExplicit
+	}
+	if ru.Grips.IsSQLSource(src) {
+		// Check this before opening src.
+		var drvr driver.SQLDriver
+		if drvr, err = ru.DriverRegistry.SQLDriverFor(src.Type); err != nil {
+			return err
+		}
+		if err = checkScriptDialect(drvr); err != nil {
+			return err
+		}
+	} else {
+		mode = driver.ModeReadOnlyExplicit
+	}
+
+	grip, err := ru.Grips.Open(ctx, src, mode)
+	if err != nil {
+		return err
+	}
+	if err = checkScriptDialect(grip.SQLDriver()); err != nil {
+		return err
+	}
+
+	start := time.Now()
+	res, err := libsq.ExecScript(ctx, grip, &ctxReader{ctx: ctx, r: script}, libsq.ScriptOpts{
+		Name: name,
+		CheckStmt: func(stmt string) error {
+			checkErr := checkDocumentSourceStmt(ru.Grips, src, stmt)
+			if checkErr == nil && mode == driver.ModeReadOnlyExplicit {
+				checkErr = checkReadOnlyEscape(grip, stmt)
+			}
+			return checkErr
+		},
+		NewRecordWriter: func(n int) (libsq.RecordWriter, error) {
+			recw, recwErr := ru.Writers.ScriptRecord(n)
+			if recwErr != nil {
+				return nil, recwErr
+			}
+			return output.NewRecordWriterAdapter(ctx, recw), nil
+		},
+	})
+	if err != nil {
+		return errz.Wrap(err, "sql")
+	}
+
+	w := ru.Writers.StmtExec
+	if res.Results > 0 {
+		// Leave stdout to the records.
+		w = ru.Writers.StmtExecErr
+	}
+	return w.ScriptExecuted(ctx, src, res.Stmts, res.Affected, time.Since(start))
+}
+
+// openScript opens the file at fpath, which can also be a named pipe.
+func openScript(fpath string) (*os.File, error) {
+	f, err := os.Open(fpath)
+	if err != nil {
+		return nil, errz.Err(err)
+	}
+	fi, err := f.Stat()
+	if err == nil && fi.IsDir() {
+		err = errz.Errorf("%s is a directory", fpath)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, errz.Err(err)
+	}
+	return f, nil
+}
+
+// checkScriptDialect returns an error if drvr can't run SQL scripts.
+func checkScriptDialect(drvr driver.SQLDriver) error {
+	if drvr.Dialect().Script == nil {
+		return errz.Errorf("sql: --%s is not supported for %s", flag.SQLFile, drvr.Dialect().Type)
+	}
+	return nil
+}
+
+// ctxReader reads from r until ctx is done. A read of a terminal or a named
+// pipe can't always be interrupted, so Read doesn't wait for it: the goroutine
+// that is reading r is left behind, until its read returns or sq exits.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+
+	// pending receives the result of a read of r.
+	pending chan ctxRead
+
+	// data is what has been read from r, but not from the ctxReader. If err is
+	// set, it follows data.
+	data []byte
+	err  error
+
+	buf []byte
+}
+
+type ctxRead struct {
+	err error
+	n   int
+}
+
+// Read implements io.Reader.
+func (r *ctxReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+
+	if len(r.data) == 0 && r.err == nil {
+		if r.buf == nil {
+			r.buf = make([]byte, 64*1024)
+			r.pending = make(chan ctxRead, 1)
+		}
+		go func() {
+			n, err := r.r.Read(r.buf)
+			r.pending <- ctxRead{n: n, err: err}
+		}()
+
+		select {
+		case <-r.ctx.Done():
+			r.err = errz.Err(r.ctx.Err())
+			return 0, r.err
+		case read := <-r.pending:
+			r.data, r.err = r.buf[:read.n], read.err
+		}
+	}
+
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	if len(r.data) == 0 {
+		return n, r.err
+	}
+	return n, nil
+}

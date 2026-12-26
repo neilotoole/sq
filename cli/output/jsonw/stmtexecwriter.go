@@ -44,10 +44,10 @@ func (w *stmtExecWriter) StmtExecuted(_ context.Context, target *source.Source, 
 func (w *stmtExecWriter) ScriptExecuted(_ context.Context, target *source.Source, stmts int, affected int64,
 	_ time.Duration,
 ) error {
-	type scriptOutput struct {
-		RowsAffected *int64 `json:"rows_affected,omitempty" yaml:"rows_affected,omitempty"`
+	type scriptOutput struct { //nolint:govet // The field order is that of the output.
 		Target       string `json:"target" yaml:"target"`
 		Statements   int    `json:"statements" yaml:"statements"`
+		RowsAffected *int64 `json:"rows_affected,omitempty" yaml:"rows_affected,omitempty"`
 	}
 
 	out := scriptOutput{Target: target.Handle, Statements: stmts}

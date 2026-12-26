@@ -1,0 +1,88 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"testing/iotest"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/errz"
+)
+
+// TestCtxReader_Cancel verifies that canceling ctx ends a read that is waiting
+// for input.
+func TestCtxReader_Cancel(t *testing.T) {
+	pr, pw, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = pw.Close()
+		_ = pr.Close()
+	})
+	_, err = pw.WriteString("abc")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := &ctxReader{ctx: ctx, r: pr}
+	buf := make([]byte, 10)
+	n, err := r.Read(buf)
+	require.NoError(t, err)
+	require.Equal(t, "abc", string(buf[:n]))
+
+	time.AfterFunc(50*time.Millisecond, cancel)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Read(buf)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(30 * time.Second):
+		t.Fatal("Read didn't return")
+	}
+}
+
+func TestCtxReader(t *testing.T) {
+	want := strings.Repeat("0123456789", 10000)
+	require.NoError(t, iotest.TestReader(&ctxReader{ctx: t.Context(), r: strings.NewReader(want)}, []byte(want)))
+
+	r := &ctxReader{ctx: t.Context(), r: io.MultiReader(strings.NewReader("a"), iotest.ErrReader(os.ErrPermission))}
+	got, err := io.ReadAll(r)
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.Equal(t, "a", string(got))
+}
+
+type humanTestError struct{ error }
+
+func (humanTestError) HumanError() string { return "human" }
+
+// TestHumanizeError_Script verifies that the user can tell how much of a failed
+// or canceled script ran.
+func TestHumanizeError_Script(t *testing.T) {
+	testCases := []struct {
+		name  string
+		stmt  int
+		cause error
+		want  string
+	}{
+		{"canceled", 3, context.Canceled, "sql: x.sql:7: statement 3 failed (2 completed): canceled"},
+		{"canceled_first_stmt", 1, context.Canceled, "canceled"},
+		{"human", 1, humanTestError{errors.New("raw")}, "sql: x.sql:7: statement 1 failed (0 completed): human"},
+		{"other", 1, errors.New("raw"), "sql: x.sql:7: statement 1 failed (0 completed): raw"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := errz.Wrap(errz.Err(&libsq.ScriptError{Name: "x.sql", Line: 7, Stmt: tc.stmt, Cause: tc.cause}), "sql")
+			require.EqualError(t, humanizeError(err), tc.want)
+		})
+	}
+}

@@ -42,7 +42,7 @@ func peekActiveSrc(ru *run.Run) *source.Source {
 		s, _ := coll.Get(h)
 		return s
 	}
-	if ru.Stdin != nil {
+	if ru.Stdin != nil && !stdinIsScript(ru.Cmd) {
 		// On a stat error, peek at the configured source, as before.
 		// checkStdinSource reports the error, if nothing fails first.
 		if fi, err := ru.Stdin.Stat(); err == nil && stdinHasInput(fi) {
@@ -56,6 +56,16 @@ func peekActiveSrc(ru *run.Run) *source.Source {
 // redirected input. checkStdinSource reads stdin as a source only if so.
 func stdinHasInput(fi os.FileInfo) bool {
 	return os.ModeNamedPipe&fi.Mode() > 0 || fi.Size() > 0
+}
+
+// stdinIsScript returns true if cmd is "sq sql --file -", which reads a SQL
+// script from stdin, so stdin isn't a data source.
+func stdinIsScript(cmd *cobra.Command) bool {
+	if cmd == nil || cmd.Name() != "sql" {
+		return false
+	}
+	fpath, err := cmd.Flags().GetString(flag.SQLFile)
+	return err == nil && fpath == stdinScript
 }
 
 // checkWritable returns a driver.FeatureUnavailableError if the
@@ -614,12 +624,16 @@ func readsStdin(reg *driver.Registry, typ drivertype.Type) bool {
 // is, that pipe is inspected, and if it has recognizable input, a new source
 // instance with handle @stdin is constructed and returned. If stdin is neither
 // a pipe nor a redirect of a non-empty file (see stdinHasInput), then
-// (nil,nil) is returned. An empty pipe is read, and fails type detection.
+// (nil,nil) is returned, as it is if stdin is a SQL script. An empty pipe is read, and fails type detection.
 //
 // There's special handling for a SQLite db on stdin: the input is copied to
 // a temp file, and a Source returned with handle @stdin, but with the location
 // set to the temp file path.
 func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) {
+	if stdinIsScript(ru.Cmd) {
+		return nil, nil //nolint:nilnil
+	}
+
 	f := ru.Stdin
 	fi, err := f.Stat()
 	if err != nil {

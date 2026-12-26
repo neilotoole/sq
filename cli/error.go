@@ -169,8 +169,12 @@ func humanizeError(err error) error {
 	}
 
 	// writeReport is what a canceled --insert wrote, when its message is
-	// kept: see keepCanceledErr.
+	// kept: see keepCanceledErr. For a SQL script, it's where the script failed.
 	var writeReport string
+	scriptErr, isScriptErr := errors.AsType[*libsq.ScriptError](err)
+	if isScriptErr {
+		writeReport = "sql: " + scriptErr.Report()
+	}
 
 	switch {
 	// Friendlier messages for context errors. These take precedence
@@ -191,6 +195,9 @@ func humanizeError(err error) error {
 		if pwe, ok := errors.AsType[*libsq.PartialWriteError](err); ok {
 			writeReport = pwe.Report()
 		}
+	case errors.Is(err, context.Canceled) && isScriptErr && scriptErr.Completed() > 0:
+		// The statements that completed may have changed the database.
+		err = errz.New(writeReport + ": canceled")
 	case errors.Is(err, context.Canceled):
 		err = errz.New("canceled")
 	case errors.Is(err, context.DeadlineExceeded):
