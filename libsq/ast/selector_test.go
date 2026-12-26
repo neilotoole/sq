@@ -9,6 +9,34 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+func TestParse_TableSegment(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  string
+	}{
+		{`@q | .a.zzz`, `.zzz`},
+		{`@q | .main.a`, `.a`},
+		{`.a."two words"`, `."two words"`},
+		{`@q | .a, .b`, `.b`},
+		{`@q.a, @q.b`, `.b`},
+		{`.a, .b | join(.c, .v)`, `.b`},
+		{`.a, .b, .b | join(.b, .v)`, `.b`},
+		{`@q.a, @other.b | join(.b, .v)`, `.b`},
+		{`.a, .b:x | join(.b:y, .v)`, `.b`},
+		{`.a, .b, .c | join(.b, .v)`, `.c`},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := Parse(lgt.New(t), tc.input)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+
+	a := mustParse(t, `@q.a, .b, @other.c | join(.b, .v) | join(@other.c, .v) | .a.v, .b.v`)
+	require.Equal(t, "a", NewInspector(a).FindFirstTableSelector().Table().Table)
+	require.Len(t, FindNodes[*JoinNode](a), 2)
+	require.Len(t, FindNodes[*TblColSelectorNode](a), 2)
+}
+
 func TestColumnAlias(t *testing.T) {
 	t.Parallel()
 

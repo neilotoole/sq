@@ -305,9 +305,9 @@ func TestParse_SelectorWhitespace(t *testing.T) {
 	require.Equal(t, 2, pe.First().Col)
 	require.Equal(t, &Span{Start: 15, Stop: 16}, pe.First().Span)
 
-	// Without whitespace, a compound selector is valid.
+	// Without whitespace, a compound column selector or handle with a table is valid.
 	for _, input := range []string{
-		`@q | .a.b`,
+		`@q.a | .a.b`,
 		`@q | .a | .v.w`,
 		`@q | .a | where(.v.w == 1)`,
 		`@q | .a | order_by(.v.w)`,
