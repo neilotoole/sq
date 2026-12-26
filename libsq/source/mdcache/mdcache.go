@@ -34,31 +34,51 @@ type Cache struct {
 func New(_ *slog.Logger, coll *source.Collection, grips *driver.Grips) *Cache {
 	c := &Cache{coll: coll, grips: grips}
 
-	c.tblMeta = oncecache.New[source.Table, TableMetaResult](
-		c.fetchTableMeta,
-		oncecache.Name("mdcache.tblMeta"),
-		// oncecache.Log(log, slog.LevelDebug),
-	)
-
-	c.srcMeta = oncecache.New[string, *metadata.Source](
-		c.fetchSourceMeta,
-		oncecache.Name("mdcache.srcMeta"),
-		// oncecache.Log(log, slog.LevelDebug),
-	)
-	c.tblNames = oncecache.New[string, []string](
-		c.fetchTableNames,
-		oncecache.Name("mdcache.tblNames"),
-		// oncecache.Log(log, slog.LevelDebug),
-	)
-
-	c.dbProps = oncecache.New[string, map[string]any](
-		c.fetchDBProps,
-		oncecache.Name("mdcache.dbProps"),
-		// oncecache.Log(log, slog.LevelDebug),
-	)
+	c.tblMeta = newOnceCache(c.fetchTableMeta, "mdcache.tblMeta")
+	c.srcMeta = newOnceCache(c.fetchSourceMeta, "mdcache.srcMeta")
+	c.tblNames = newOnceCache(c.fetchTableNames, "mdcache.tblNames")
+	c.dbProps = newOnceCache(c.fetchDBProps, "mdcache.dbProps")
 
 	return c
 }
+
+// newOnceCache returns an [oncecache.Cache] that doesn't keep a fetch that
+// failed after its ctx ended: see [dropCtxDoneFill].
+func newOnceCache[K comparable, V any](fetch oncecache.FetchFunc[K, V], name string) *oncecache.Cache[K, V] {
+	return oncecache.New[K, V](
+		fetch,
+		oncecache.Name(name),
+		oncecache.OnFill(dropCtxDoneFill[K, V]),
+		// oncecache.Log(log, slog.LevelDebug),
+	)
+}
+
+// dropCtxDoneFill is an [oncecache.OnFill] callback that removes an entry
+// whose fetch failed after the fetch's ctx ended. Such an error is most
+// likely that ctx's, and says nothing about the key, so a later fetch of the
+// key, with a live ctx, should try again rather than get the stale error.
+//
+// The ctx is that of the call that ran the fetch, not of the other callers
+// waiting on it, or of later callers that get the cached entry. The callback
+// runs before the waiting callers get the result, and they still get the
+// error. Delete removes the key's current entry, which is the one being
+// filled, unless that one was removed during the fetch and the key requested
+// again since. Removing the new entry instead only costs another fetch.
+func dropCtxDoneFill[K comparable, V any](ctx context.Context, key K, _ V, err error) {
+	if err == nil || ctx.Err() == nil {
+		return
+	}
+	if c := oncecache.FromContext[K, V](ctx); c != nil {
+		c.Delete(ctx, key)
+		if dropped, ok := ctx.Value(droppedKey{}).(*atomic.Bool); ok {
+			dropped.Store(true)
+		}
+	}
+}
+
+// droppedKey is the ctx key of an *atomic.Bool that [dropCtxDoneFill] sets when
+// it calls Delete for the entry of a fetch that ran with that ctx.
+type droppedKey struct{}
 
 // Close closes the cache.
 func (c *Cache) Close() error {
@@ -283,28 +303,32 @@ func getPair[K comparable, V any](ctx context.Context, c *oncecache.Cache[K, V],
 	}
 
 	// We've got neither. Fetch both in parallel. The first failure cancels the
-	// other fetch, so that the error isn't held up by it. But the cache keeps
-	// each fetch's result, errors included, and a fetch that ended because of
-	// that cancellation would stay cached as failed. Its error can't be told
-	// apart from a real one: the context's cause is the first fetch's error,
-	// and a canceled fetch can return that cause, wrapped or as is. So each
-	// fetch that fails claims to be first, and the first to claim it failed
-	// before any cancellation. Its error is returned, and the other fetch's
-	// entry, if that fetch failed too, is removed from the cache, so that a
-	// later fetch of that key retries it.
+	// other fetch, so that the error isn't held up by it. The other fetch's
+	// error can't be told apart from a real one: the context's cause is the
+	// first fetch's error, and a canceled fetch can return that cause, wrapped
+	// or as is. So each fetch that fails claims to be first, and the first to
+	// claim it failed before any cancellation. Its error is returned, and the
+	// other fetch's entry, if that fetch failed too, is removed from the cache,
+	// so that a later fetch of that key retries it. If this call ran that fetch,
+	// and it failed after the cancellation, dropCtxDoneFill already removed its
+	// entry, and the key may have been fetched again since, so it isn't removed
+	// here too. But that fetch can also fail on its own just before the
+	// cancellation, or be one that another caller ran. In the last case, this
+	// can remove a newer entry, which only costs another fetch.
 	const (
 		noneFailed = iota
 		key1Failed
 		key2Failed
 	)
 	var (
-		firstFailed atomic.Int32
-		err1, err2  error
+		firstFailed        atomic.Int32
+		dropped1, dropped2 atomic.Bool
+		err1, err2         error
 	)
 	g, gCtx := errgroup.WithContext(ctx)
 	ch1 := make(chan V, 1)
 	g.Go(func() error {
-		v, gErr := c.Get(gCtx, key1)
+		v, gErr := c.Get(context.WithValue(gCtx, droppedKey{}, &dropped1), key1)
 		if gErr != nil {
 			firstFailed.CompareAndSwap(noneFailed, key1Failed)
 		}
@@ -314,7 +338,7 @@ func getPair[K comparable, V any](ctx context.Context, c *oncecache.Cache[K, V],
 	})
 	ch2 := make(chan V, 1)
 	g.Go(func() error {
-		v, gErr := c.Get(gCtx, key2)
+		v, gErr := c.Get(context.WithValue(gCtx, droppedKey{}, &dropped2), key2)
 		if gErr != nil {
 			firstFailed.CompareAndSwap(noneFailed, key2Failed)
 		}
@@ -327,12 +351,12 @@ func getPair[K comparable, V any](ctx context.Context, c *oncecache.Cache[K, V],
 
 	switch firstFailed.Load() {
 	case key1Failed:
-		if err2 != nil && ctx.Err() == nil {
+		if err2 != nil && ctx.Err() == nil && !dropped2.Load() {
 			c.Delete(ctx, key2)
 		}
 		return val1, val2, err1
 	case key2Failed:
-		if err1 != nil && ctx.Err() == nil {
+		if err1 != nil && ctx.Err() == nil && !dropped1.Load() {
 			c.Delete(ctx, key1)
 		}
 		return val1, val2, err2
