@@ -7,7 +7,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
-    "@sourcemeta/jsonschema": "17.3.3",
+    "@sourcemeta/jsonschema": "17.3.4",
     "dprint": "^0.67.1"
   }
 }
