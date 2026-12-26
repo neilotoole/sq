@@ -1103,8 +1103,12 @@ func (qm *queryModel) resolveTakenNames(ctx context.Context, p *pipeline) error 
 	if qm.GroupBy == nil && qm.Having == nil {
 		return nil
 	}
-	qm.resultColsFirst = p.resultColsFirst(qm)
-	if !qm.resultColsFirst {
+	rndr := p.nameRenderer(qm)
+	if rndr == nil {
+		return nil
+	}
+	qm.resultColsFirst = rndr.ResultColsFirst
+	if !qm.resultColsFirst && !rndr.HavingArgsPreferResult {
 		return nil
 	}
 	if err := qm.askTakenNames(ctx, p); err != nil {
@@ -1183,13 +1187,12 @@ func (qm *queryModel) askTakenNames(ctx context.Context, p *pipeline) error {
 	return nil
 }
 
-// resultColsFirst returns true if the driver of the source that qm reads from
-// renders with render.Renderer.ResultColsFirst. It doesn't open the source. It
-// returns false if the source isn't a SQL database, or doesn't execute qm.
-func (p *pipeline) resultColsFirst(qm *queryModel) bool {
+// nameRenderer returns the renderer for the source that executes qm. It doesn't
+// open the source and returns nil if the source isn't a SQL database or is staged.
+func (p *pipeline) nameRenderer(qm *queryModel) *render.Renderer {
 	tbl := qm.sourceTable()
 	if tbl == nil || p.qc.Grips == nil || qm.isCrossSource() || p.isStaged(tbl.Handle()) {
-		return false
+		return nil
 	}
 	handle := tbl.Handle()
 	if handle == "" {
@@ -1197,14 +1200,17 @@ func (p *pipeline) resultColsFirst(qm *queryModel) bool {
 	}
 	src, err := p.qc.Collection.Get(handle)
 	if err != nil {
-		return false
+		return nil
 	}
 	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(handle))
 	if err != nil {
-		return false
+		return nil
 	}
 	sqlDrvr, ok := drvr.(driver.SQLDriver)
-	return ok && sqlDrvr.Renderer().ResultColsFirst
+	if !ok {
+		return nil
+	}
+	return sqlDrvr.Renderer()
 }
 
 // discardUnusedOrderCols removes keys that were carried toward an outer query

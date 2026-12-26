@@ -91,7 +91,7 @@ func TestQuery_orderby(t *testing.T) {
 			wantSQL: `SELECT 1000-"actor_id" AS "actor_id" FROM "actor" ORDER BY "actor"."actor_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT 1000-`actor_id` AS `actor_id` FROM `actor` ORDER BY `actor`.`actor_id`",
-				drivertype.ClickHouse: "SELECT 1000-`actor_id` AS `actor_id` FROM `actor` ORDER BY `actor`.`actor_id`",
+				drivertype.ClickHouse: "SELECT 1000-`actor`.`actor_id` AS `actor_id` FROM `actor` ORDER BY `actor`.`actor_id`",
 			},
 			wantRecCount: sakila.TblActorCount,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "999"), assertSinkCellString(199, 0, "800")},
@@ -104,7 +104,7 @@ func TestQuery_orderby(t *testing.T) {
 			wantSQL: `SELECT 1000-"actor_id" AS "actor_id" FROM "actor" ORDER BY "actor_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT 1000-`actor_id` AS `actor_id` FROM `actor` ORDER BY `actor_id`",
-				drivertype.ClickHouse: "SELECT 1000-`actor_id` AS `actor_id` FROM `actor` ORDER BY `actor_id`",
+				drivertype.ClickHouse: "SELECT 1000-`actor`.`actor_id` AS `actor_id` FROM `actor` ORDER BY `actor_id`",
 			},
 			wantRecCount: sakila.TblActorCount,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "800"), assertSinkCellString(199, 0, "999")},
@@ -145,7 +145,7 @@ func TestQuery_orderby(t *testing.T) {
 			wantSQL: `SELECT 1000-"customer_id" AS "CUSTOMER_ID", "customer_id", "payment_id" FROM "payment" ORDER BY "payment"."customer_id" DESC, "payment_id" LIMIT 3 OFFSET 30`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT 1000-`customer_id` AS `CUSTOMER_ID`, `customer_id`, `payment_id` FROM `payment` ORDER BY `payment`.`customer_id` DESC, `payment_id` LIMIT 3 OFFSET 30",
-				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `CUSTOMER_ID`, `customer_id`, `payment_id` FROM `payment` ORDER BY `payment`.`customer_id` DESC, `payment_id` LIMIT 3 OFFSET 30",
+				drivertype.ClickHouse: "SELECT 1000-`payment`.`customer_id` AS `CUSTOMER_ID`, `payment`.`customer_id`, `payment_id` FROM `payment` ORDER BY `payment`.`customer_id` DESC, `payment_id` LIMIT 3 OFFSET 30",
 				drivertype.MSSQL:      `SELECT 1000-"customer_id" AS "CUSTOMER_ID", "customer_id", "payment_id" FROM "payment" ORDER BY "payment"."customer_id" DESC, "payment_id" OFFSET 30 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT 1000-"CUSTOMER_ID" AS "CUSTOMER_ID", "CUSTOMER_ID", "PAYMENT_ID" FROM "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC, "PAYMENT_ID" OFFSET 30 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
@@ -237,7 +237,7 @@ func TestQuery_orderby(t *testing.T) {
 			wantSQL: `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC",
-				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC",
+				drivertype.ClickHouse: "SELECT 1000-`payment`.`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC",
 			},
 			wantRecCount: 599,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "401"), assertSinkCellString(0, 1, "19")},
