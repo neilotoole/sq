@@ -44,13 +44,24 @@ func isRead(cql string) bool {
 // returns its groups in pages.
 func aggregatesTable(cql string) bool {
 	words := keywords(cql)
-	if !isRead(cql) || slices.Contains(words, "GROUP") ||
+	if !isRead(cql) || hasGroupBy(words) ||
 		(slices.Contains(words, "WHERE") && !slices.Contains(words, "FILTERING")) {
 		return false
 	}
 	for i, word := range words[1:] {
 		// A column can have the name of a function.
 		if word == "(" && slices.Contains([]string{"COUNT", "MIN", "MAX", "SUM", "AVG"}, words[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasGroupBy returns true if words, from keywords, has a GROUP BY. GROUP alone
+// can be the name of a table or a column.
+func hasGroupBy(words []string) bool {
+	for i, word := range words {
+		if word == "BY" && i > 0 && words[i-1] == "GROUP" {
 			return true
 		}
 	}
