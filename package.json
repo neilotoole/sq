@@ -8,6 +8,6 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
     "@sourcemeta/jsonschema": "17.3.3",
-    "dprint": "^0.67.1"
+    "dprint": "^0.67.2"
   }
 }
