@@ -129,24 +129,16 @@ func write(ctx context.Context, db sqlz.DB, withTx bool,
 			return errz.Errorf("rqlite: driver conn is %T, "+
 				"expected gorqlite-backed", raw)
 		}
-		if !withTx {
-			if txErr := gc.SetExecutionWithTransaction(false); txErr != nil {
-				return errz.Wrap(txErr,
-					"rqlite: failed to clear connection transaction flag")
-			}
-			// Restore gorqlite's default (transactions on) before the
-			// connection goes back to the pool, whether or not the
-			// write succeeded.
-			defer func() {
-				if txErr := gc.SetExecutionWithTransaction(true); txErr != nil {
-					log.Error("rqlite: failed to restore connection transaction flag",
-						lga.Err, txErr)
-				}
-			}()
+
+		doWrite := func() error {
+			var wErr error
+			results, wErr = gc.WriteParameterizedContext(ctx, stmts)
+			return wErr
 		}
-		var wErr error
-		results, wErr = gc.WriteParameterizedContext(ctx, stmts)
-		return wErr
+		if !withTx {
+			return withoutTransaction(ctx, gc, doWrite)
+		}
+		return doWrite()
 	})
 
 	if err := batchStatementError(results, rawErr, len(stmts)); err != nil {
@@ -190,4 +182,25 @@ func batchStatementError(results []gorqlite.WriteResult, rawErr error, n int) er
 		return errz.Wrapf(wrapped, "rqlite: statement %d/%d failed", i+1, n)
 	}
 	return nil
+}
+
+// withoutTransaction clears gorqlite's transaction flag for fn and restores it
+// before returning, including when fn fails. The caller must hold the connection
+// exclusively through sql.Conn.Raw or database/sql's statement connection lock.
+func withoutTransaction(ctx context.Context, gc gorqliteWriter, fn func() error) error {
+	log := lg.FromContext(ctx)
+	if txErr := gc.SetExecutionWithTransaction(false); txErr != nil {
+		return errz.Wrap(txErr,
+			"rqlite: failed to clear connection transaction flag")
+	}
+	// Restore gorqlite's default (transactions on) before the
+	// connection goes back to the pool, whether or not the
+	// write succeeded.
+	defer func() {
+		if txErr := gc.SetExecutionWithTransaction(true); txErr != nil {
+			log.Error("rqlite: failed to restore connection transaction flag",
+				lga.Err, txErr)
+		}
+	}()
+	return fn()
 }
