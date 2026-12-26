@@ -631,15 +631,19 @@ func (e browseEnv) examples(palette *theme.Palette, mode theme.Background) strin
 	text := render(palette)
 
 	var note string
-	th := palette.Requested()
-	_, pinned := th.Pinned()
+	// The theme that the colors are from: default, if the terminal has too few
+	// colors for the requested theme's own.
+	_, pinned := palette.Theme().Pinned()
 	switch {
 	case palette.Background() != mode:
 		note = "The theme has no " + mode.String() + " mode"
 	case mode == e.termBg:
 		// It looks as it would in this terminal: there's nothing to say.
-	case !pinned && text == render(theme.NewPalette(th, e.termBg, palette.Depth())):
+	case !pinned && text == render(theme.NewPalette(palette.Requested(), e.termBg, palette.Depth())):
 		note = "The same in " + mode.String() + " mode"
+	case palette.Fallback() != "":
+		// Default's colors aren't for one background, and the details above
+		// say that it's used here.
 	default:
 		note = "Showing " + mode.String() + " colors on a " + e.termBg.String() + " background"
 	}

@@ -959,9 +959,11 @@ func TestModel_helpChoose(t *testing.T) {
 // TestModel_mode checks the m key: it switches the preview between dark and
 // light mode, starting with Config.Mode, and the help line says which mode it
 // switches to. The mode stays the same on the next theme, in a resized window
-// and after a reload.
+// and after a reload. While the d key is asking, m cancels, like any other key.
 func TestModel_mode(t *testing.T) {
 	cfg, _ := testConfig(t)
+	cfg.Items[2].DeletePath = "/x/nord.yml"
+	cfg.Delete = func(Item) (string, error) { return "", nil }
 	built := map[string]int{}
 	cfg.Mode = theme.Light
 	cfg.Preview = func(i, _ int, mode theme.Background) string {
@@ -990,6 +992,12 @@ func TestModel_mode(t *testing.T) {
 	changeFiles(m)
 	require.Contains(t, m.content(), "nord in dark mode")
 	require.Equal(t, 3, built["nord in dark mode"], "it's built again for the new width, and after the reload")
+
+	send(m, "d")
+	require.NotNil(t, m.deleting)
+	send(m, "m")
+	require.Nil(t, m.deleting)
+	require.Contains(t, m.content(), "nord in dark mode")
 
 	send(m, "enter")
 	require.Equal(t, "nord", m.chosen)

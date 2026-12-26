@@ -585,8 +585,11 @@ func TestCmdConfigThemeBrowse_modeNote(t *testing.T) {
 		{"15;0", "truecolor", "nord", "", "The theme has no light mode"},
 		{"15;0", "truecolor", "default", "", "The same in light mode"},
 		{"15;0", "truecolor", "day", "The theme has no dark mode", "Showing light colors on a dark background"},
-		// In 16 colors, default's colors are shown instead of github's.
+		// In 16 colors, default's colors are shown instead of hex colors.
 		{"15;0", "", "github", "", "The same in light mode"},
+		{"15;0", "", "day", "The theme has no dark mode", "The same in light mode"},
+		{"15;0", "", "mixed", "", ""},
+		{"0;15", "", "nord", "The same in dark mode", "The theme has no light mode"},
 		{"0;15", "truecolor", "github", "Showing dark colors on a light background", ""},
 		{"0;15", "truecolor", "nord", "Showing dark colors on a light background", "The theme has no light mode"},
 		{"0;15", "truecolor", "default", "The same in dark mode", ""},
@@ -595,6 +598,8 @@ func TestCmdConfigThemeBrowse_modeNote(t *testing.T) {
 		t.Setenv("COLORTERM", tc.colorterm)
 		tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 		writeUserTheme(t, tr, "day", "light:\n  styles:\n    header: { fg: \"#805500\" }\n")
+		writeUserTheme(t, tr, "mixed",
+			"dark:\n  styles:\n    header: { fg: red }\nlight:\n  styles:\n    header: { fg: \"#805500\" }\n")
 		var dark, light string
 		restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
 			func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
@@ -687,9 +692,6 @@ func TestCmdConfigThemeBrowse_reload(t *testing.T) {
 // browser describe the background they show, while the JSON color depths
 // cover both backgrounds.
 func TestCmdConfigTheme_mixedColors(t *testing.T) {
-	// The browser below previews dark mode: no light background from the
-	// environment.
-	t.Setenv("COLORFGBG", "")
 	ctx := context.Background()
 	tr := testrun.New(ctx, t, nil).Hush()
 	writeUserTheme(t, tr, "mixed",
@@ -712,7 +714,7 @@ func TestCmdConfigTheme_mixedColors(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &info))
 	require.Equal(t, "256", info.MinDepth)
 
-	// So does the browser, for the mode it previews.
+	// So does the browser, for each mode.
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
 	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
@@ -828,8 +830,8 @@ func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 					require.NotContains(t, details, "…")
 				}
 			}
-			// A user theme's details aren't padded: the line above the two
-			// blank lines before EXAMPLES is a detail, not padding.
+			// The details of personal, which has one mode only, aren't padded:
+			// the line above the two blank lines before EXAMPLES is a detail.
 			require.NotEqual(t, -1, user)
 			lines := strings.Split(cfg.Preview(user, 60, theme.Dark), "\n")
 			require.NotEmpty(t, strings.TrimSpace(ansi.Strip(lines[row(user, theme.Dark)-3])))
