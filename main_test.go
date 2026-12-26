@@ -166,6 +166,7 @@ SELECT count(*) FROM c, data`
 
 // TestInterruptIdleStdin verifies that an interrupt ends sq promptly while it
 // waits for more input from a pipe whose writer is still running (gh2310).
+// The same goes for a piped password (gh2321).
 func TestInterruptIdleStdin(t *testing.T) {
 	t.Parallel()
 
@@ -176,14 +177,15 @@ func TestInterruptIdleStdin(t *testing.T) {
 		input string
 		args  []string
 	}{
-		{"json", `[{"a":1},{"a":2}`, []string{"--ingest.driver=json"}},
-		{"jsonl", "{\"a\":1}\n{\"a\":2}\n", []string{"--ingest.driver=jsonl"}},
-		{"jsona", "[1]\n[2]\n", []string{"--ingest.driver=jsona"}},
-		{"csv", "a,b\n1,2\n", []string{"--ingest.driver=csv"}},
-		{"xlsx", "PK\x03\x04", []string{"--ingest.driver=xlsx"}},
-		{"detect_type", "a,b\n1,2\n", nil},
+		{"json", `[{"a":1},{"a":2}`, []string{"--ingest.driver=json", ".data"}},
+		{"jsonl", "{\"a\":1}\n{\"a\":2}\n", []string{"--ingest.driver=jsonl", ".data"}},
+		{"jsona", "[1]\n[2]\n", []string{"--ingest.driver=jsona", ".data"}},
+		{"csv", "a,b\n1,2\n", []string{"--ingest.driver=csv", ".data"}},
+		{"xlsx", "PK\x03\x04", []string{"--ingest.driver=xlsx", ".data"}},
+		{"detect_type", "a,b\n1,2\n", []string{".data"}},
 		// Enough input that only the CSV detector is still reading.
-		{"detect_type_csv", "a,b\n" + strings.Repeat("1,"+strings.Repeat("x", 2000)+"\n", 70), nil},
+		{"detect_type_csv", "a,b\n" + strings.Repeat("1,"+strings.Repeat("x", 2000)+"\n", 70), []string{".data"}},
+		{"add_password", "secret", []string{"add", "postgres://alice@localhost/db", "--skip-verify", "-p"}},
 	}
 
 	for _, tc := range testCases {
@@ -191,7 +193,7 @@ func TestInterruptIdleStdin(t *testing.T) {
 			t.Parallel()
 
 			tmpDir := tu.TempDir(t)
-			cmd := newSQCmd(t, tmpDir, "", append(tc.args, ".data")...)
+			cmd := newSQCmd(t, tmpDir, "", tc.args...)
 			cmd.Stdin = nil // Use StdinPipe instead.
 			stdin, err := cmd.StdinPipe()
 			require.NoError(t, err)
