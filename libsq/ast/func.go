@@ -3,6 +3,8 @@ package ast
 import (
 	"strings"
 
+	antlr "github.com/antlr4-go/antlr/v4"
+
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 )
 
@@ -248,10 +250,27 @@ func (v *parseTreeVisitor) VisitFunc(ctx *slq.FuncContext) any {
 // VisitCountFunc implements antlr.ParseTreeVisitor.
 // Although the "count" and "count_unique" funcs have special handling in the
 // grammar (because count has a no-arg form, e.g. ".actor | count"), a
-// regular FuncNode is inserted into the AST. Only the selector and the alias
-// are visited, so that the '*' of count(*) doesn't become an operator node:
-// count(*) is the same FuncNode as count().
+// regular FuncNode is inserted into the AST.
 func (v *parseTreeVisitor) VisitCountFunc(ctx *slq.CountFuncContext) any {
+	var selCtx slq.ISelectorContext
+	if call := ctx.CountCall(); call != nil {
+		selCtx = call.Selector()
+	}
+	return v.addCountNode(ctx, selCtx, ctx.Alias())
+}
+
+// VisitCountCall implements antlr.ParseTreeVisitor. It handles a count or
+// count_unique call that is an operand of an expression.
+func (v *parseTreeVisitor) VisitCountCall(ctx *slq.CountCallContext) any {
+	return v.addCountNode(ctx, ctx.Selector(), nil)
+}
+
+// addCountNode adds the FuncNode for count or count_unique. Only the selector
+// and the alias are visited, so that the '*' of count(*) doesn't become an
+// operator node: count(*) is the same FuncNode as count().
+func (v *parseTreeVisitor) addCountNode(ctx antlr.ParserRuleContext,
+	selCtx slq.ISelectorContext, aliasCtx slq.IAliasContext,
+) any {
 	node := &FuncNode{fnName: ctx.GetStart().GetText(), class: FuncAggregate}
 	node.ctx = ctx
 	node.text = ctx.GetText()
@@ -261,20 +280,20 @@ func (v *parseTreeVisitor) VisitCountFunc(ctx *slq.CountFuncContext) any {
 	}
 
 	if err := v.using(node, func() any {
-		if sel := ctx.Selector(); sel != nil {
-			if err := v.Visit(sel); err != nil {
+		if selCtx != nil {
+			if err := v.Visit(selCtx); err != nil {
 				return err
 			}
 		}
-		if alias := ctx.Alias(); alias != nil {
-			return v.Visit(alias)
+		if aliasCtx != nil {
+			return v.Visit(aliasCtx)
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
 
-	if ctx.Alias() == nil {
+	if aliasCtx == nil {
 		switch {
 		case node.fnName == FuncNameCountUnique:
 			// Name the column after the SLQ, as for other funcs, e.g.

@@ -544,6 +544,10 @@
     "result": "ok"
   },
   {
+    "query": ".actor | .first_name, count | group_by(.first_name) | having(count(.actor_id) > 3)",
+    "result": "ok"
+  },
+  {
     "query": ".actor | .first_name:\"First Name\"",
     "result": "ok"
   },
@@ -2728,6 +2732,10 @@
     "result": "ok"
   },
   {
+    "query": "@q.a | -count_unique(.v)",
+    "result": "ok"
+  },
+  {
     "query": "@q.a | -sum(.v)",
     "result": "ok"
   },
@@ -2792,8 +2800,28 @@
     "result": "line 1, col 11: unexpected 'garbage'"
   },
   {
+    "query": "@q.a | .v | group_by(.v) | having(count > 3)",
+    "result": "line 1, col 41: unexpected '>'"
+  },
+  {
     "query": "@q.a | .v#2024",
     "result": "line 1, col 10: unexpected '#'"
+  },
+  {
+    "query": "@q.a | .v, count | group_by(.v) | having(count() > 3)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .v, count | group_by(.v) | having(count(*) > 3)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .v, count | group_by(.v) | having(count(.v) > 3)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .v, count | group_by(.v) | having(count_unique(.v) > 1)",
+    "result": "ok"
   },
   {
     "query": "@q.a | .v, garbage",
@@ -2844,6 +2872,14 @@
     "result": "line 1, col 9: unexpected '日本'"
   },
   {
+    "query": "@q.a | 1 + count(*):n",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | _coalesce(count(.v), 0)",
+    "result": "ok"
+  },
+  {
     "query": "@q.a | _count(*)",
     "result": "ok"
   },
@@ -2854,6 +2890,10 @@
   {
     "query": "@q.a | count",
     "result": "ok"
+  },
+  {
+    "query": "@q.a | count + 1",
+    "result": "line 1, col 14: unexpected '+'"
   },
   {
     "query": "@q.a | count :n",
@@ -2884,8 +2924,16 @@
     "result": "ok"
   },
   {
+    "query": "@q.a | count(.v) + 1",
+    "result": "ok"
+  },
+  {
     "query": "@q.a | count(.v):n",
     "result": "ok"
+  },
+  {
+    "query": "@q.a | count(.v:n) + 1",
+    "result": "line 1, col 16: unexpected ':'"
   },
   {
     "query": "@q.a | count:n",
@@ -2893,6 +2941,10 @@
   },
   {
     "query": "@q.a | count_unique(*)",
+    "result": "line 1, col 21: unexpected '*'"
+  },
+  {
+    "query": "@q.a | count_unique(*) + 1",
     "result": "line 1, col 21: unexpected '*'"
   },
   {
@@ -2914,6 +2966,10 @@
   {
     "query": "@q.a | count_unique(.v):n",
     "result": "ok"
+  },
+  {
+    "query": "@q.a | count_unique(.v, .w) + 1",
+    "result": "line 1, col 23: unexpected ','"
   },
   {
     "query": "@q.a | join(.b :t, .v)",
@@ -3028,6 +3084,10 @@
     "result": "line 1, col 23: unexpected '*'"
   },
   {
+    "query": "@q.a | where(count(.v) > 3)",
+    "result": "ok"
+  },
+  {
     "query": "@q.a | ~.v",
     "result": "line 1, col 8: unsupported operator '~'"
   },
@@ -3121,6 +3181,10 @@
   },
   {
     "query": "@sakila | .actor | (2--1):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (count(*) * 2):n",
     "result": "ok"
   },
   {
@@ -4028,6 +4092,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | .first_name, count | group_by(.first_name) | having(count(.actor_id) > 3)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | .first_name, count | group_by(.first_name) | order_by(.first_name) | .[0:5] | .first_name, .count",
     "result": "ok"
   },
@@ -4164,6 +4232,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | .last_name, count | group_by(.last_name) | having(count_unique(.first_name) > 3)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | 1",
     "result": "ok"
   },
@@ -4225,6 +4297,10 @@
   },
   {
     "query": "@sakila | .actor | count(.\"first name\")",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count(.actor_id) + 1:n",
     "result": "ok"
   },
   {

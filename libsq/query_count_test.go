@@ -230,6 +230,54 @@ func TestQuery_count(t *testing.T) {
 			},
 			wantRecCount: 1,
 		},
+		{
+			name: "expr/having",
+			in:   `@sakila | .actor | .first_name, count | group_by(.first_name) | having(count(.actor_id) > 3)`,
+			wantSQL: `SELECT "first_name", count(*) AS "count" FROM "actor" GROUP BY "first_name" ` +
+				`HAVING count("actor_id") > 3`,
+			override: driverMap{
+				drivertype.MySQL: "SELECT `first_name`, count(*) AS `count` FROM `actor` GROUP BY `first_name` " +
+					"HAVING count(`actor_id`) > 3",
+				drivertype.ClickHouse: "SELECT `first_name`, count(*) AS `count` FROM `actor` GROUP BY `first_name` " +
+					"HAVING count(`actor_id`) > 3",
+			},
+			wantRecCount: 3,
+		},
+		{
+			name: "expr/having-count_unique",
+			in:   `@sakila | .actor | .last_name, count | group_by(.last_name) | having(count_unique(.first_name) > 3)`,
+			wantSQL: `SELECT "last_name", count(*) AS "count" FROM "actor" GROUP BY "last_name" ` +
+				`HAVING count(DISTINCT "first_name") > 3`,
+			override: driverMap{
+				drivertype.MySQL: "SELECT `last_name`, count(*) AS `count` FROM `actor` GROUP BY `last_name` " +
+					"HAVING count(DISTINCT `first_name`) > 3",
+				drivertype.ClickHouse: "SELECT `last_name`, count(*) AS `count` FROM `actor` GROUP BY `last_name` " +
+					"HAVING count(DISTINCT `first_name`) > 3",
+			},
+			wantRecCount: 3,
+		},
+		{
+			name:    "expr/arithmetic",
+			in:      `@sakila | .actor | count(.actor_id) + 1:n`,
+			wantSQL: `SELECT count("actor_id")+1 AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(`actor_id`)+1 AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT count(`actor_id`)+1 AS `n` FROM `actor`",
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(201))},
+		},
+		{
+			name:    "expr/arithmetic-star",
+			in:      `@sakila | .actor | (count(*) * 2):n`,
+			wantSQL: `SELECT (count(*)*2) AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT (count(*)*2) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT (count(*)*2) AS `n` FROM `actor`",
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(400))},
+		},
 	}
 
 	for _, tc := range testCases {
