@@ -1,6 +1,7 @@
 package location_test
 
 import (
+	"cmp"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -68,6 +69,7 @@ func TestSplitBigQuery(t *testing.T) {
 func TestBigQueryLocation(t *testing.T) {
 	testCases := []struct {
 		loc, project, short string
+		redactLiteral       string // Same as loc if empty.
 	}{
 		{loc: "bigquery://p/d?credentials_file=/k.json", project: "p", short: "p/d"},
 		{
@@ -81,6 +83,8 @@ func TestBigQueryLocation(t *testing.T) {
 		{
 			loc:     "bigquery://p/d?credentials_file=${file:/a&b@c}",
 			project: "p", short: "p/d",
+			// In a resolved location, the '&' starts a param with no value.
+			redactLiteral: "bigquery://p/d?credentials_file=${file:/a&xxxxx",
 		},
 		{
 			loc:     "bigquery://${env:PROJ}/d?credentials_file=${env:CREDS}",
@@ -113,7 +117,7 @@ func TestBigQueryLocation(t *testing.T) {
 			require.Equal(t, tc.short, location.Short(tc.loc))
 			require.Equal(t, tc.short, location.ShortForDriver(tc.loc, drivertype.BigQuery, false))
 			require.Equal(t, tc.loc, location.Redact(tc.loc))
-			require.Equal(t, tc.loc, location.RedactLiteral(tc.loc))
+			require.Equal(t, cmp.Or(tc.redactLiteral, tc.loc), location.RedactLiteral(tc.loc))
 			require.Equal(t, tc.loc, location.StripSecrets(tc.loc))
 
 			handle, err := source.SuggestHandle(&source.Collection{}, drivertype.None, tc.loc)
