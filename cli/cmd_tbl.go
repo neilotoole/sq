@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/progress"
@@ -151,28 +152,12 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 			tblHandles[1].handle, tblHandles[1].tbl)
 	}
 
-	msg := fmt.Sprintf("Copied table: %s.%s --> %s.%s",
-		tblHandles[0].handle, tblHandles[0].tbl,
-		tblHandles[1].handle, tblHandles[1].tbl)
-
-	if copyData {
-		// Handle the row count display. Some drivers (e.g., ClickHouse) do not
-		// support reporting row counts for INSERT ... SELECT operations and return
-		// dialect.RowsAffectedUnsupported (-1). In that case, we display a
-		// message indicating the count is unsupported rather than showing
-		// an incorrect "0 rows copied" message.
-		switch copied {
-		case dialect.RowsAffectedUnsupported:
-			msg += " (rows copied: unsupported)"
-		case 1:
-			msg += " (1 row copied)"
-		default:
-			msg += fmt.Sprintf(" (%d rows copied)", copied)
-		}
-	}
-
-	fmt.Fprintln(ru.Out, msg)
-	return nil
+	return ru.Writers.Tbl.Copied(newTblCopyResult(
+		fmt.Sprintf("%s.%s", tblHandles[0].handle, tblHandles[0].tbl),
+		fmt.Sprintf("%s.%s", tblHandles[1].handle, tblHandles[1].tbl),
+		copyData,
+		copied,
+	))
 }
 
 func newTblTruncateCmd() *cobra.Command {
@@ -217,6 +202,7 @@ func execTblTruncate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	results := make([]output.TblTruncateResult, 0, len(tblHandles))
 	for _, tblH := range tblHandles {
 		var affected int64
 		if !tblH.drvr.DriverMetadata().IsSQL {
@@ -231,10 +217,10 @@ func execTblTruncate(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		fmt.Fprintln(ru.Out, truncatedMsg(tblH.src.Handle, tblH.tbl, affected))
+		results = append(results, newTblTruncateResult(tblH.src.Handle, tblH.tbl, affected))
 	}
 
-	return nil
+	return ru.Writers.Tbl.Truncated(results)
 }
 
 // truncateTable truncates table tbl of src, using drvr. A driver's Truncate
@@ -250,14 +236,25 @@ func truncateTable(ctx context.Context, reg *secret.Registry, drvr driver.SQLDri
 	return drvr.Truncate(ctx, src, tbl, true)
 }
 
-// truncatedMsg returns the message that "sq tbl truncate" prints after it
-// truncates table tbl of the source with handle. If affected is
-// dialect.RowsAffectedUnsupported, the message has no count.
-func truncatedMsg(handle, tbl string, affected int64) string {
-	if affected == dialect.RowsAffectedUnsupported {
-		return fmt.Sprintf("Truncated %s.%s", handle, tbl)
+// newTblCopyResult builds the copy result passed to the output writer.
+// RowsCopied is nil when data was not copied or the driver cannot report
+// a row count.
+func newTblCopyResult(from, to string, copyData bool, copied int64) output.TblCopyResult {
+	result := output.TblCopyResult{From: from, To: to, Data: copyData}
+	if copyData && copied != dialect.RowsAffectedUnsupported {
+		result.RowsCopied = &copied
 	}
-	return stringz.Plu(fmt.Sprintf("Truncated %d row(s) from %s.%s", affected, handle, tbl), int(affected))
+	return result
+}
+
+// newTblTruncateResult builds the truncate result passed to the output
+// writer. RowsAffected is nil when the driver cannot report a row count.
+func newTblTruncateResult(handle, tbl string, affected int64) output.TblTruncateResult {
+	result := output.TblTruncateResult{Target: handle, Table: tbl}
+	if affected != dialect.RowsAffectedUnsupported {
+		result.RowsAffected = &affected
+	}
+	return result
 }
 
 func newTblDropCmd() *cobra.Command {

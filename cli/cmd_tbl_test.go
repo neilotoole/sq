@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -175,4 +176,94 @@ func requireUnsupported(t *testing.T, err error) {
 	require.Equal(t, testh.ReadOnlyType, fe.Driver)
 	require.Equal(t, "@ro", fe.Handle)
 	require.Equal(t, "writes", fe.Feature)
+}
+
+func TestCmdTblCopyJSON(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	srcTblHandle := src.Handle + "." + sakila.TblActor
+
+	t.Run("with data", func(t *testing.T) {
+		destTbl := stringz.UniqTableName(sakila.TblActor)
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(destTbl)) })
+
+		tr := testrun.New(th.Context, t, nil).Add(*src)
+		err := tr.Exec("tbl", "copy", "--json", srcTblHandle, src.Handle+"."+destTbl)
+		require.NoError(t, err)
+
+		var got struct {
+			From       string `json:"from"`
+			To         string `json:"to"`
+			Data       bool   `json:"data"`
+			RowsCopied *int64 `json:"rows_copied"`
+		}
+		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
+		require.Equal(t, srcTblHandle, got.From)
+		require.Equal(t, src.Handle+"."+destTbl, got.To)
+		require.True(t, got.Data)
+		require.NotNil(t, got.RowsCopied)
+		require.Equal(t, int64(sakila.TblActorCount), *got.RowsCopied)
+		require.NotContains(t, tr.Out.String(), "Copied table:")
+	})
+
+	t.Run("without data", func(t *testing.T) {
+		destTbl := stringz.UniqTableName(sakila.TblActor)
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(destTbl)) })
+
+		tr := testrun.New(th.Context, t, nil).Add(*src)
+		err := tr.Exec("tbl", "copy", "-j", "--data=false", srcTblHandle, src.Handle+"."+destTbl)
+		require.NoError(t, err)
+
+		var got struct {
+			From       string `json:"from"`
+			To         string `json:"to"`
+			Data       bool   `json:"data"`
+			RowsCopied *int64 `json:"rows_copied"`
+		}
+		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
+		require.Equal(t, srcTblHandle, got.From)
+		require.Equal(t, src.Handle+"."+destTbl, got.To)
+		require.False(t, got.Data)
+		require.Nil(t, got.RowsCopied)
+		require.Equal(t, int64(0), th.RowCount(src, destTbl))
+	})
+}
+
+func TestCmdTblTruncateJSON(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	srcTblHandle := src.Handle + "." + sakila.TblActor
+
+	dest1 := stringz.UniqTableName(sakila.TblActor)
+	dest2 := stringz.UniqTableName(sakila.TblActor)
+	t.Cleanup(func() {
+		th.DropTable(src, tablefq.From(dest1))
+		th.DropTable(src, tablefq.From(dest2))
+	})
+
+	for _, dest := range []string{dest1, dest2} {
+		tr := testrun.New(th.Context, t, nil).Add(*src)
+		err := tr.Exec("tbl", "copy", srcTblHandle, src.Handle+"."+dest)
+		require.NoError(t, err)
+	}
+
+	tr := testrun.New(th.Context, t, nil).Add(*src)
+	err := tr.Exec("tbl", "truncate", "--json", src.Handle+"."+dest1, src.Handle+"."+dest2)
+	require.NoError(t, err)
+
+	var got []struct {
+		Target       string `json:"target"`
+		Table        string `json:"table"`
+		RowsAffected *int64 `json:"rows_affected"`
+	}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
+	require.Len(t, got, 2)
+	for i, wantTbl := range []string{dest1, dest2} {
+		require.Equal(t, src.Handle, got[i].Target)
+		require.Equal(t, wantTbl, got[i].Table)
+		require.NotNil(t, got[i].RowsAffected)
+		require.Equal(t, int64(sakila.TblActorCount), *got[i].RowsAffected)
+		require.Equal(t, int64(0), th.RowCount(src, wantTbl))
+	}
+	require.NotContains(t, tr.Out.String(), "Truncated")
 }
