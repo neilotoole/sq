@@ -7,6 +7,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -37,4 +38,21 @@ func (w *stmtExecWriter) StmtExecuted(_ context.Context, target *source.Source, 
 		Target:       target.Handle,
 		RowsAffected: affected,
 	})
+}
+
+// ScriptExecuted implements output.StmtExecWriter.
+func (w *stmtExecWriter) ScriptExecuted(_ context.Context, target *source.Source, stmts int, affected int64,
+	_ time.Duration,
+) error {
+	type scriptOutput struct {
+		RowsAffected *int64 `json:"rows_affected,omitempty" yaml:"rows_affected,omitempty"`
+		Target       string `json:"target" yaml:"target"`
+		Statements   int    `json:"statements" yaml:"statements"`
+	}
+
+	out := scriptOutput{Target: target.Handle, Statements: stmts}
+	if affected != dialect.RowsAffectedUnsupported {
+		out.RowsAffected = &affected
+	}
+	return writeJSON(w.out, w.pr, out)
 }
