@@ -30,6 +30,20 @@ reports their row count even if the login can't read them. A view that refers to
 longer exists also has a `row_count` of `-1`. Before, that was `0`. If a script adds up row counts,
 leave out negative values.
 
+The `row_count` is also `-1` if SQL Server can't count the view's rows for another reason, such as
+a division by zero in the view, or a database that's offline. Before, one such view made
+`sq inspect` fail for the whole source. In this example, `unit_price` divides by zero:
+
+```shell
+$ sq inspect @ms.unit_price --json | jq -c '[.name, .row_count]'
+# v0.59.0
+sq: ERROR 8134: mssql: Divide by zero error encountered. (8134)
+# Unreleased
+["unit_price",-1]
+```
+
+If a script relies on the error to find such views, check for a `row_count` of `-1` instead.
+
 An index on a partitioned table now lists only its own key columns. If the index is partitioned the
 same way as the table, SQL Server adds the partitioning column to it, and `sq` used to list that
 column first. In this example, `orders` is partitioned by `region`, and has an index on `total`:
