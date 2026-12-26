@@ -120,6 +120,7 @@ In these examples, `actor_id` is the partition key of `actor`:
 | `.actor`                                                                                      | Runs. You asked for every row.          |
 | `.actor \| order_by(.last_name)`                                                              | Runs. It also returns every row.        |
 | `.actor \| .[0:10]`                                                                           | Runs, and reads only 10 rows.           |
+| `.actor \| order_by(.actor_id) \| .[0:10]`                                                    | Refused. It has to sort every row.      |
 | `.actor \| where(.actor_id == 1)`                                                             | Runs. Cassandra looks up the key.       |
 | `.actor \| where(.first_name == "TOM")`                                                       | Refused, unless `first_name` is indexed |
 | `.actor \| count`                                                                             | Runs. Cassandra counts the rows.        |
@@ -135,6 +136,10 @@ $ sq '@sakila_cass.actor | where(.first_name == "TOM")'
 sq: @sakila_cass: scan of table "actor": disabled by option driver.cassandra.allow-full-scan
 The query has to read every row of actor, but doesn't return every row. It has no usable filter on the partition key (actor_id) or an indexed column.
 ```
+
+Cassandra stores rows by a hash of the partition key, and sorts only the rows of a partition. So an
+`order_by` with a row range needs a filter too, even if it sorts on the partition key. An index on
+the column doesn't help. If any rows will do, leave out the `order_by`.
 
 A `count` still makes Cassandra read the whole table, so it can be slow. Cassandra sends one response
 when it has finished, and `sq` waits for it for as long as the source's [`timeout`](#connection-string),

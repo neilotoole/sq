@@ -249,7 +249,7 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 	// Iter.Close doesn't stop that.
 	ctx, cancel := context.WithCancel(ctx)
 	iter := c.session.Query(query, vals...).Idempotent(isRead(query)).
-		RetryPolicy(retryPolicy{isTableCount: countsTable(query)}).IterContext(ctx)
+		RetryPolicy(retryPolicy{isTableAggregate: aggregatesTable(query)}).IterContext(ctx)
 	r := &rows{iter: iter, cols: iter.Columns(), cancel: cancel}
 	if len(r.cols) == 0 {
 		// The statement failed, or returns nothing.
