@@ -5,10 +5,51 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
+
+// SQL Server accepts predicates in WHERE but not as values. See #1679.
+func TestQuery_SQLServerPredicateValue(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []queryTestCase{
+		{
+			name: "comparison",
+			in:   `@sakila | .rental | where(.rental_id == 1) | .rental_id, .rental_id == 1`,
+			wantSQL: `SELECT "rental_id", CAST(CASE WHEN "rental_id" = 1 THEN 1 ` +
+				`WHEN NOT ("rental_id" = 1) THEN 0 END AS bit) AS ".rental_id==1"` +
+				` FROM "rental" WHERE "rental_id" = 1`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColKind(1, kind.Bool), assertSinkCellValue(0, 1, true)},
+		},
+		{
+			name: "null",
+			in: `@sakila | .rental | where(.return_date == null) | ` +
+				`.return_date == null:missing, .return_date == .return_date:same | .[0:1]`,
+			wantSQL: `SELECT CAST(CASE WHEN "return_date" IS NULL THEN 1 ELSE 0 END AS bit) AS "missing", ` +
+				`CAST(CASE WHEN "return_date" = "return_date" THEN 1 ` +
+				`WHEN NOT ("return_date" = "return_date") THEN 0 END AS bit) AS "same"` +
+				` FROM "rental" WHERE "return_date" IS NULL ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, true), assertSinkCellValue(0, 1, nil)},
+		},
+		{
+			name: "function argument",
+			in: `@sakila | .rental | where(.rental_id == 1) | ` +
+				`_iif(.rental_id == 1, (.rental_id == 1 || .rental_id == 2) && .return_date != null, false):n`,
+			wantSQL: `SELECT iif("rental_id" = 1, CAST(CASE ` +
+				`WHEN ("rental_id" = 1 OR "rental_id" = 2) AND "return_date" IS NOT NULL THEN 1 ` +
+				`WHEN NOT (("rental_id" = 1 OR "rental_id" = 2) AND "return_date" IS NOT NULL) THEN 0 END AS bit), 0) AS "n"` +
+				` FROM "rental" WHERE "rental_id" = 1`,
+			wantRecCount: 1,
+		},
+	} {
+		tc.onlyFor = []drivertype.Type{drivertype.MSSQL}
+		t.Run(tc.name, func(t *testing.T) { execQueryTestCase(t, tc) })
+	}
+}
 
 //nolint:exhaustive
 func TestQuery_expr_where(t *testing.T) {

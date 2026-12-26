@@ -9,11 +9,11 @@ import (
 )
 
 // comparisonChainDrivers are the driver types that can compare the result of
-// one comparison with another. SQL Server can't: it has no boolean values.
+// one comparison with another. SQL Server compares the resulting bits.
 // Oracle can only from 23ai: see comparisonChainMinVersion.
 var comparisonChainDrivers = []drivertype.Type{
 	drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-	drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
+	drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle, drivertype.MSSQL,
 }
 
 // comparisonChainMinVersion is the minDBVersion for comparing one comparison
@@ -200,14 +200,16 @@ func TestQuery_where(t *testing.T) {
 			// A comparison whose operand is a comparison renders that operand in
 			// parentheses. Flat, as "actor_id" < 5 = "actor_id" < 3, MySQL and
 			// ClickHouse grouped it differently from SQLite, and DuckDB,
-			// Postgres and Oracle rejected it. See #1659. SQL Server has no
-			// boolean values, so it can't compare two comparisons.
+			// Postgres and Oracle rejected it. See #1659.
 			name:    "where_comparison_chain",
 			in:      `@sakila | .actor | where(.actor_id < 5 == .actor_id < 3)`,
 			wantSQL: `SELECT * FROM "actor" WHERE ("actor_id" < 5) = ("actor_id" < 3)`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE (`actor_id` < 5) = (`actor_id` < 3)",
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE (`actor_id` < 5) = (`actor_id` < 3)",
+				drivertype.MSSQL: `SELECT * FROM "actor" WHERE ` +
+					`(CAST(CASE WHEN "actor_id" < 5 THEN 1 WHEN NOT ("actor_id" < 5) THEN 0 END AS bit)) = ` +
+					`(CAST(CASE WHEN "actor_id" < 3 THEN 1 WHEN NOT ("actor_id" < 3) THEN 0 END AS bit))`,
 			},
 			onlyFor:      comparisonChainDrivers,
 			minDBVersion: comparisonChainMinVersion,
@@ -220,6 +222,8 @@ func TestQuery_where(t *testing.T) {
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM `rental` WHERE (`return_date` IS NULL) = true",
 				drivertype.ClickHouse: "SELECT * FROM `rental` WHERE (`return_date` IS NULL) = true",
+				drivertype.MSSQL: `SELECT * FROM "rental" WHERE ` +
+					`(CAST(CASE WHEN "return_date" IS NULL THEN 1 ELSE 0 END AS bit)) = 1`,
 			},
 			onlyFor:      comparisonChainDrivers,
 			minDBVersion: comparisonChainMinVersion,
