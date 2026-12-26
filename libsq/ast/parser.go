@@ -716,16 +716,10 @@ func (v *parseTreeVisitor) VisitStatement(_ *slq.StatementContext) any {
 }
 
 // VisitUnaryOperator implements slq.SLQVisitor. It adds an OperatorNode for
-// unary minus or plus to v.cur, ahead of the operand, so that `-.v` renders
-// as `-"v"`. checkStatement has already rejected the other unary operators,
-// which sq can't render.
+// the unary operator, `-`, `+`, `~` or `!`, to v.cur, ahead of the operand, so
+// that `-.v` renders as `-"v"`.
 func (v *parseTreeVisitor) VisitUnaryOperator(ctx *slq.UnaryOperatorContext) any {
-	switch text := ctx.GetText(); text {
-	case "-", "+":
-		return v.VisitChildren(ctx)
-	default:
-		return errorf("unsupported operator '%s'", text)
-	}
+	return v.VisitChildren(ctx)
 }
 
 // VisitTerminal implements slq.SLQVisitor.

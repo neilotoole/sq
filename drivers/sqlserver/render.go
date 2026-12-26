@@ -291,3 +291,13 @@ func renderFuncILikeCollate(rc *render.Context, fn *ast.FuncNode) (string, error
 		ColCollate: mssqlCICollate,
 	})
 }
+
+// renderLogicalNot implements render.Renderer.LogicalNot. SQL Server applies
+// NOT only to a predicate, so a value, such as a bit column, is compared with
+// 0 instead.
+func renderLogicalNot(operand string, isPredicate bool) string {
+	if isPredicate {
+		return "NOT " + operand
+	}
+	return operand + " = 0"
+}

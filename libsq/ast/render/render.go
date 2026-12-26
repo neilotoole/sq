@@ -528,6 +528,16 @@ type Renderer struct {
 	// Operator renders an operator fragment.
 	Operator func(rc *Context, op *ast.OperatorNode) (string, error)
 
+	// BitwiseNot returns the SQL for the SLQ expression ~x. The operand arg is
+	// the rendered x.
+	BitwiseNot func(operand string) string
+
+	// LogicalNot returns the SQL for the SLQ expression !x. The operand arg is
+	// the rendered x, in parentheses. The isPredicate arg is true if x is a
+	// predicate, such as a comparison, rather than a value, such as a column:
+	// in SQL Server, NOT applies only to a predicate.
+	LogicalNot func(operand string, isPredicate bool) string
+
 	// Distinct renders the DISTINCT fragment. Returns an
 	// empty string if n is nil.
 	Distinct func(rc *Context, n *ast.UniqueNode) (string, error)
@@ -639,6 +649,8 @@ func NewDefaultRenderer() *Renderer {
 		Where:               doWhere,
 		Expr:                doExpr,
 		Operator:            doOperator,
+		BitwiseNot:          doBitwiseNot,
+		LogicalNot:          doLogicalNot,
 		Distinct:            doDistinct,
 		Render:              doRender,
 	}

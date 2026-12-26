@@ -372,3 +372,9 @@ func renderFuncIEndsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 func renderFuncILike(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	return render.RenderLikeRaw(rc, fn, render.LikeRawOpts{Op: "ILIKE"})
 }
+
+// renderBitwiseNot implements render.Renderer.BitwiseNot. ClickHouse has no ~
+// operator. On an unsigned type, bitNot wraps: bitNot(toUInt8(5)) is 250.
+func renderBitwiseNot(operand string) string {
+	return "bitNot(" + operand + ")"
+}

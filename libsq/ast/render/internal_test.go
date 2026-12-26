@@ -285,6 +285,47 @@ func TestRenderSignedOperand(t *testing.T) {
 	})
 }
 
+// TestRenderUnaryNot verifies how the unary operators ~ and ! render, and that
+// their operand, or the operator that they're an operand of, is in parentheses
+// where SQL would otherwise group the expression differently. SLQ binds both
+// operators tightest, but Postgres and DuckDB bind ~ looser than +, and SQL
+// binds NOT looser than =. See #1546.
+func TestRenderUnaryNot(t *testing.T) {
+	testRenderWhere(t, []renderWhereCase{
+		{in: `!.a`, want: `WHERE NOT ("a")`},
+		{in: `!(.a)`, want: `WHERE NOT ("a")`},
+		{in: `!true`, want: `WHERE NOT (true)`},
+		{in: `!null`, want: `WHERE NOT (NULL)`},
+		{in: `!(null)`, want: `WHERE NOT (NULL)`},
+		{in: `!(.a == 1)`, want: `WHERE NOT ("a" = 1)`},
+		{in: `!(.a == null)`, want: `WHERE NOT ("a" IS NULL)`},
+		{in: `!(.a == 1 || .b == 2)`, want: `WHERE NOT ("a" = 1 OR "b" = 2)`},
+		{in: `(!(.a == 1))`, want: `WHERE (NOT ("a" = 1))`},
+		{in: `!!.a`, want: `WHERE NOT (NOT ("a"))`},
+		{in: `!.a && .b`, want: `WHERE NOT ("a") AND "b"`},
+		{in: `.a || !.b`, want: `WHERE "a" OR NOT ("b")`},
+		{in: `!.a == .b`, want: `WHERE (NOT ("a")) = "b"`},
+		{in: `.a != !.b`, want: `WHERE "a" != (NOT ("b"))`},
+		{in: `(!.a) == .b`, want: `WHERE (NOT ("a")) = "b"`},
+		{in: `!.a == null`, want: `WHERE (NOT ("a")) IS NULL`},
+		{in: `!contains(.a, "x")`, want: `WHERE NOT ("a" LIKE '%x%' ESCAPE '|')`},
+
+		{in: `~.a == 1`, want: `WHERE (~"a") = 1`},
+		{in: `(~.a) == 1`, want: `WHERE (~"a") = 1`},
+		{in: `1 == ~.a`, want: `WHERE 1 = (~"a")`},
+		{in: `~(.a & 1) == 1`, want: `WHERE (~("a" & 1)) = 1`},
+		{in: `.a & ~.b == 1`, want: `WHERE ("a" & (~"b")) = 1`},
+		{in: `~.a + 1 == 1`, want: `WHERE (~"a")+1 = 1`},
+		{in: `~.a * 2 == 1`, want: `WHERE (~"a")*2 = 1`},
+		{in: `~-.a == 1`, want: `WHERE (~(-"a")) = 1`},
+		{in: `~-1 == .a`, want: `WHERE (~(-1)) = "a"`},
+		{in: `-~.a == 1`, want: `WHERE -(~"a") = 1`},
+		{in: `~~.a == 1`, want: `WHERE (~(~"a")) = 1`},
+		{in: `_abs(~.a) == 1`, want: `WHERE abs(~"a") = 1`},
+		{in: `!(~.a == 1)`, want: `WHERE NOT ((~"a") = 1)`},
+	})
+}
+
 type renderWhereCase struct {
 	in   string
 	want string
