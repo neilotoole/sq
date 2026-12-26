@@ -3,7 +3,6 @@ package diff
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -41,8 +40,8 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 	rm1, rm2 record.Meta, pairs []record.Pair,
 ) {
 	var (
-		hunkHeader, hunkBody string
-		err                  error
+		hunkHeader string
+		err        error
 	)
 
 	defer func() {
@@ -65,7 +64,7 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 	}
 
 	if !hidden {
-		if hunkHeader, hunkBody, err = wa.textDiffHunk(ctx, rm1, rm2, pairs, hunk.Offset()); err != nil {
+		if hunkHeader, err = wa.writeTextDiffHunk(ctx, hunk, rm1, rm2, pairs); err != nil {
 			return
 		}
 
@@ -76,29 +75,25 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 	}
 
 	if hidden {
+		var hunkBody string
 		if hunkHeader, hunkBody, err = wa.changedRunsHunk(ctx, rm1, rm2, pairs, hunk.Offset()); err != nil {
+			return
+		}
+		if err = diffdoc.ColorizeHunks(ctx, hunk, wa.pr.Diff, hunkBody); err != nil {
 			return
 		}
 	}
 
-	if hunkHeader == "" {
-		// No diff was found.
-		return
+	if hunkHeader != "" {
+		hunkHeader = wa.pr.Diff.Section.Sprintln(hunkHeader)
 	}
-
-	if err = diffdoc.ColorizeHunks(ctx, hunk, wa.pr.Diff, hunkBody); err != nil {
-		return
-	}
-
-	// hunkHeader will be passed to hunk.Seal in the top defer.
-	hunkHeader = wa.pr.Diff.Section.Sprintln(hunkHeader)
 }
 
-// textDiffHunk returns the header and body of a unified diff of the text that
-// pairs render to. The header is empty if the text is the same.
-func (wa *recordHunkWriterAdapter) textDiffHunk(ctx context.Context,
-	rm1, rm2 record.Meta, pairs []record.Pair, offset int,
-) (header, body string, err error) {
+// writeTextDiffHunk writes the diff of the rendered text and returns its
+// row-based header. The header is empty if the text is the same.
+func (wa *recordHunkWriterAdapter) writeTextDiffHunk(ctx context.Context, hunk *diffdoc.Hunk,
+	rm1, rm2 record.Meta, pairs []record.Pair,
+) (string, error) {
 	recs1 := make([]record.Record, 0)
 	recs2 := make([]record.Record, 0)
 	for i := range pairs {
@@ -128,51 +123,60 @@ func (wa *recordHunkWriterAdapter) textDiffHunk(ctx context.Context,
 		})
 	}
 
-	if err = g.Wait(); err != nil {
-		return "", "", err
+	if err := g.Wait(); err != nil {
+		return "", err
 	}
 
-	var unified string
-	if unified, err = diffdoc.ComputeUnified(
+	unified, err := diffdoc.ComputeUnified(
 		ctx,
 		"recs1", // not actually used
 		"recs2", // not actually used
 		wa.lines,
 		stringz.UnsafeString(body1),
 		stringz.UnsafeString(body2),
-	); err != nil {
-		return "", "", err
+	)
+	if err != nil {
+		return "", err
 	}
 
 	if unified == "" {
-		return "", "", nil
+		return "", nil
 	}
 
 	// Skip the two file headers without reading the body line by line.
 	var ok bool
 	for range 2 {
 		if _, unified, ok = strings.Cut(unified, "\n"); !ok {
-			return "", "", errz.New("file header not found")
+			return "", errz.New("file header not found")
 		}
 	}
-	if header, body, ok = strings.Cut(unified, "\n"); !ok {
-		return "", "", errz.New("hunk header not found")
+
+	// One row hunk can span several text hunks, even for adjacent rows
+	// in pretty-printed JSON. Keep each body, but discard all the text
+	// headers. Data lines always start with a space, "-" or "+".
+	for unified != "" {
+		if _, unified, ok = strings.Cut(unified, "\n"); !ok {
+			return "", errz.New("hunk header not found")
+		}
+		end := len(unified)
+		if i := strings.Index(unified, "\n@@ "); i >= 0 {
+			end = i + 1
+		}
+		if err = diffdoc.ColorizeHunks(ctx, hunk, wa.pr.Diff, unified[:end]); err != nil {
+			return "", err
+		}
+		unified = unified[end:]
 	}
 
-	if header, err = adjustHunkOffset(header, offset); err != nil {
-		return "", "", err
-	}
-
-	return header, body, nil
+	return recordHunkHeader(hunk.Offset()+1, len(recs1), len(recs2)), nil
 }
 
 // changedRunsHunk returns the header and body of a hunk that prints each run
 // of consecutive changed pairs as a section of its own: the run's records in
 // rm1, each line prefixed with "-", then its records in rm2, prefixed with
 // "+". The unchanged pairs are left out. Each section has a header giving
-// the run's first row, as the other diff writers number rows, and its number
-// of lines. The first section's header is returned as header; the others are
-// in body.
+// the run's first row and row counts. The first section's header is
+// returned as header; the others are in body.
 func (wa *recordHunkWriterAdapter) changedRunsHunk(ctx context.Context,
 	rm1, rm2 record.Meta, pairs []record.Pair, offset int,
 ) (header, body string, err error) {
@@ -208,10 +212,7 @@ func (wa *recordHunkWriterAdapter) changedRunsHunk(ctx context.Context,
 			return "", "", errz.Err(context.Cause(ctx))
 		}
 
-		lines1, lines2 := splitLines(body1), splitLines(body2)
-		row := offset + start + 1
-		sectionHeader := "@@ -" + diffdoc.HunkRange(row, len(lines1)) + " +" +
-			diffdoc.HunkRange(row, len(lines2)) + " @@"
+		sectionHeader := recordHunkHeader(offset+start+1, len(recs1), len(recs2))
 		if header == "" {
 			header = sectionHeader
 		} else {
@@ -219,12 +220,12 @@ func (wa *recordHunkWriterAdapter) changedRunsHunk(ctx context.Context,
 			sb.WriteString("\n")
 		}
 
-		for _, line := range lines1 {
+		for _, line := range splitLines(body1) {
 			sb.WriteString("-")
 			sb.WriteString(line)
 			sb.WriteString("\n")
 		}
-		for _, line := range lines2 {
+		for _, line := range splitLines(body2) {
 			sb.WriteString("+")
 			sb.WriteString(line)
 			sb.WriteString("\n")
@@ -317,87 +318,6 @@ func (wa *recordHunkWriterAdapter) renderRecords(ctx context.Context,
 	return buf.Bytes(), nil
 }
 
-// adjustHunkOffset adjusts the offset of a diff hunk. The hunk input is
-// expected to be a string of one of two basic forms. This is the long form:
-//
-//	@@ -44,7 +44,7 @@
-//
-// Given an offset of 10, this would become:
-//
-//	@@ -54,7 +54,7 @@
-//
-// The short form is:
-//
-//	@@ -44 +44 @@
-//
-// Given an offset of 10, this would become:
-//
-//	@@ -54 +54 @@
-//
-// The short form is used when there's no surrounding lines (-U=0).
-//
-// Annoyingly, it's actually possible to find hybrid forms, such as:
-//
-//	@@ -44 +44,7 @@
-//	@@ -44,7 +44 @@
-//
-// These hybrid forms are handled as expected.
-//
-// Note that "-44,7 +44,7" means that the first line shown is line 44 and the
-// number of lines compared is 7 (although 8 lines will be rendered, because the
-// changed line is shown twice: the before and after versions of the line).
-func adjustHunkOffset(hunk string, offset int) (string, error) {
-	// https://unix.stackexchange.com/questions/81998/understanding-of-diff-output
-	const fm1 = "@@ -%d,%d +%d,%d @@"
-	const fm2 = "@@ -%d +%d,%d @@"
-	const fm3 = "@@ -%d,%d +%d @@"
-	const fm4 = "@@ -%d +%d @@"
-
-	var i1, i2, i3, i4 int
-	count, err := fmt.Fscanf(strings.NewReader(hunk), fm1, &i1, &i2, &i3, &i4)
-	if err == nil {
-		if count != 4 {
-			return "", errz.Errorf("expected 4 values, got %d", count)
-		}
-
-		i1 += offset
-		i3 += offset
-
-		return fmt.Sprintf(fm1, i1, i2, i3, i4), nil
-	}
-
-	count, err = fmt.Fscanf(strings.NewReader(hunk), fm2, &i1, &i3, &i4)
-	if err == nil {
-		if count != 3 {
-			return "", errz.Errorf("expected 3 values, got %d", count)
-		}
-
-		i1 += offset
-		i3 += offset
-
-		return fmt.Sprintf(fm2, i1, i3, i4), nil
-	}
-
-	count, err = fmt.Fscanf(strings.NewReader(hunk), fm3, &i1, &i2, &i3)
-	if err == nil {
-		if count != 3 {
-			return "", errz.Errorf("expected 3 values, got %d", count)
-		}
-
-		i1 += offset
-		i3 += offset
-
-		return fmt.Sprintf(fm3, i1, i2, i3), nil
-	}
-
-	// Long format didn't work, try the short format.
-	_, err = fmt.Fscanf(strings.NewReader(hunk), fm4, &i1, &i3)
-	if err != nil {
-		return "", errz.Errorf("failed to parse Hunk: %s", hunk)
-	}
-
-	i1 += offset
-	i3 += offset
-
-	return fmt.Sprintf(fm4, i1, i3), nil
+func recordHunkHeader(row, leftCount, rightCount int) string {
+	return "@@ -" + diffdoc.HunkRange(row, leftCount) + " +" + diffdoc.HunkRange(row, rightCount) + " @@"
 }

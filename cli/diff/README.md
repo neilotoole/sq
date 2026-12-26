@@ -435,11 +435,11 @@ Changes to this package must preserve these:
 - **A missing table is empty.** If a table doesn't exist on one side, the query engine never
   calls `dbResults.Open`, so the query goroutine calls `signalNotExist` to signal end-of-data.
   Without it, the collation would report that the query returned no results.
-- **Unified-diff headers follow GNU diff.** The native writers build `@@ -l,s +l,s @@` headers
-  with `diffdoc.HunkRange`, using separate counts for each side and GNU diff's conventions,
-  including the start line of an empty range. `TestDiff_Data_HunkHeaderCounts` checks single-hunk
-  headers against GNU diff output. Later hunks don't yet have a correct left start line (see
-  [Known limitations](#known-limitations)).
+- **Unified-diff headers count rows.** All formats build `@@ -l,s +l,s @@` headers with
+  `diffdoc.HunkRange`, using separate row counts for each side and GNU diff's convention for
+  empty ranges. Even if the rendered text splits into several hunks, they share one row header.
+  `TestDiff_Data_HunkHeaderCounts` checks headers against GNU diff output for one line per row.
+  The left start line can still drift in later hunks (see [Known limitations](#known-limitations)).
 - **Errors seal the document.** On error, the collation sets the cause before closing
   `recPairsCh`, so the consumer can't seal the diff document with a nil error while the real
   error is still in flight.
