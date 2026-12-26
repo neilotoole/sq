@@ -2,6 +2,7 @@ package diff_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -1572,6 +1573,43 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 			err := tr.Exec("diff", "--data", "--stop", "0", src.Handle+"."+left, src.Handle+"."+right)
 			require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
 		})
+	}
+}
+
+// TestDiff_Data_StableRead_DuckDB verifies that a data diff of a keyless
+// DuckDB view against itself reports no differences (sq#1804). The order of a
+// GROUP BY is never guaranteed, so a multi-threaded read of the view can return
+// its rows in a different order each time, and the positional diff must read
+// both sides in the same order. The diff runs a few times, because an unordered
+// read only sometimes returns the rows in a different order.
+//
+// There's no case for a table: DuckDB returns a table's rows in insertion order
+// unless preserve_insertion_order is off, and with it off, DuckDB 2.0 ignores
+// the ORDER BY of a large result (duckdb/duckdb#30665).
+func TestDiff_Data_StableRead_DuckDB(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th := testh.New(t)
+	src := th.Source(sakila.Duck)
+	tbl := stringz.UniqTableName("sq1804_tbl")
+	view := stringz.UniqTableName("sq1804_view")
+
+	db, err := sql.Open("duckdb", strings.TrimPrefix(src.Location, "duckdb://"))
+	require.NoError(t, err)
+	for _, stmt := range []string{
+		"CREATE TABLE " + tbl + " AS SELECT range AS id FROM range(300000)",
+		"CREATE VIEW " + view +
+			" AS SELECT id % 100000 AS g, count(*) AS n, sum(id) AS s FROM " + tbl + " GROUP BY g",
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Close())
+
+	for range 3 {
+		tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+		err := tr.Exec("diff", "--data", "--stop", "0", src.Handle+"."+view, src.Handle+"."+view)
+		require.NoError(t, err, "a view must not differ from itself; got:\n%s", tr.Out.String())
 	}
 }
 

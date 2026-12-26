@@ -39,7 +39,27 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
+		// DuckDB keeps a table's insertion order only while
+		// preserve_insertion_order is on, and never guarantees the order of a
+		// GROUP BY, so a multi-threaded read of a keyless table or view can
+		// return its rows in a different order each time. Every DuckDB type
+		// can appear in ORDER BY, so Unsortable is nil.
+		StableRead: dialect.StableRead{
+			OrderByColumns: true,
+			StoredOrder:    storedOrder,
+		},
 	}
+}
+
+// storedOrder returns the rowid pseudo-column for a DuckDB table, which
+// numbers its rows in the order the table stores them, and nil for any other
+// table type, such as a view, which has no rowid. It implements
+// dialect.StableRead.StoredOrder.
+func storedOrder(dbTableType string) []string {
+	if dbTableType == "TABLE" {
+		return []string{"rowid"}
+	}
+	return nil
 }
 
 // placeholders generates "$1, $2, ..., $n" style placeholders for n columns
