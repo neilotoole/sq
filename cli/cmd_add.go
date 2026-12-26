@@ -803,7 +803,9 @@ func fileDBPath(typ drivertype.Type, loc string) (string, bool) {
 //
 // Other resolver schemes (env, file, keyring) don't have a URL-style
 // "scheme://" form so there is nothing to normalize for them: their bare
-// natural forms ("VAR", "/path/to/file", "abc") are not URL-shaped.
+// natural forms ("VAR", "/path/to/file", "abc") are not URL-shaped. The
+// pass scheme does, but none of the pass CLIs print a "pass://" reference
+// to paste, so it needs the full placeholder.
 func wrapBareSecretURI(loc string) string {
 	if strings.HasPrefix(loc, "op://") {
 		return "${" + loc + "}"

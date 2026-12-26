@@ -58,6 +58,7 @@ func TestSuggestNameForScheme_edges(t *testing.T) {
 		{scheme: "file", body: "/path/.dsn", want: "", ok: false},
 		{scheme: "op", body: "//vault", want: "", ok: false},
 		{scheme: "op", body: "//vault/", want: "", ok: false},
+		{scheme: "pass", body: "//", want: "", ok: false},
 		{scheme: "vault", body: "secret/", want: "", ok: false},
 		{scheme: "unknown", body: "whatever", want: "", ok: false},
 	}

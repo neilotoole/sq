@@ -62,6 +62,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret/file"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/core/secret/op"
+	"github.com/neilotoole/sq/libsq/core/secret/pass"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -1909,5 +1910,6 @@ func newSecretRegistry() *secret.Registry {
 	reg.Register("env", env.NewResolver())
 	reg.Register("file", file.NewResolver())
 	reg.Register("op", op.NewResolver())
+	reg.Register("pass", pass.NewResolver())
 	return reg
 }

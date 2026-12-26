@@ -352,7 +352,7 @@ func suggestNameFromPlaceholder(loc string) (name string, ok bool) {
 // drawn from body for a given resolver scheme. The picked segment is
 // the one with most identity-bearing meaning under each scheme's
 // convention: env-var name; file basename without extension;
-// 1Password's "item" segment; Vault's last path segment; etc.
+// 1Password's "item" segment; pass's or Vault's last path segment; etc.
 // Returns ok=false when no meaningful name can be lifted (e.g. opaque
 // Crockford keyring IDs); the caller falls back to the generic path.
 func suggestNameForScheme(scheme, body string) (string, bool) {
@@ -388,6 +388,14 @@ func suggestNameForScheme(scheme, body string) (string, bool) {
 			return "", false
 		}
 		return strings.ToLower(parts[1]), true
+
+	case "pass":
+		// pass://<store-path>. The last path segment is the name.
+		base := path.Base(strings.TrimPrefix(body, "//"))
+		if base == "." || base == "/" {
+			return "", false
+		}
+		return strings.ToLower(base), true
 
 	case "vault":
 		// HashiCorp Vault path, possibly with sq's "#field" fragment.

@@ -31,9 +31,10 @@ location: postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sakila
 ```
 
 The password isn't in `sq.yml`; `sq` reads it from the OS keyring at the
-opaque ID `j2k7m3pxtz` whenever the source connects. Four schemes ship in
-the box: [`keyring`](#keyring), [`env`](#env), [`file`](#file), and
-[`op`](#op) for 1Password.
+opaque ID `j2k7m3pxtz` whenever the source connects. Five schemes ship in
+the box: [`keyring`](#keyring), [`env`](#env), [`file`](#file),
+[`op`](#op) for 1Password, and [`pass`](#pass) for `pass`, `gopass` and
+`passage`.
 
 Two global flags opt out of the defaults:
 
@@ -125,7 +126,7 @@ location: ${keyring:j2k7m3pxtz}
 location: postgres://alice:${env:DB_PW}@db.acme.com/sakila
 ```
 
-`sq` ships with four schemes: `keyring`, `env`, `file`, and `op`.
+`sq` ships with five schemes: `keyring`, `env`, `file`, `op`, and `pass`.
 
 ### Literal dollar signs
 
@@ -167,12 +168,13 @@ requires.
 
 ### Choosing a scheme
 
-| Environment            | Recommended scheme    | Why                                                                               |
-| ---------------------- | --------------------- | --------------------------------------------------------------------------------- |
-| Dev laptop             | [`keyring`](#keyring) | Plaintext never lives on disk; OS handles the storage and prompting.              |
-| CI runner              | [`env`](#env)         | CI systems already inject secrets as environment variables.                       |
-| Container / Kubernetes | [`file`](#file)       | Secrets are typically mounted into the container as files (e.g. `/run/secrets/`). |
-| Shared / team secrets  | [`op`](#op)           | 1Password is the team source of truth; `sq` reads it via the `op` CLI.            |
+| Environment            | Recommended scheme    | Why                                                                                                    |
+| ---------------------- | --------------------- | ------------------------------------------------------------------------------------------------------ |
+| Dev laptop             | [`keyring`](#keyring) | Plaintext never lives on disk; OS handles the storage and prompting.                                   |
+| CI runner              | [`env`](#env)         | CI systems already inject secrets as environment variables.                                            |
+| Container / Kubernetes | [`file`](#file)       | Secrets are typically mounted into the container as files (e.g. `/run/secrets/`).                      |
+| Shared / team secrets  | [`op`](#op)           | 1Password is the team source of truth; `sq` reads it via the `op` CLI.                                 |
+| `pass` user            | [`pass`](#pass)       | Secrets stay in your existing password store; `sq` reads it via the `pass`, `gopass` or `passage` CLI. |
 
 The schemes are not mutually exclusive: an `sq.yml` may use `keyring` for one
 source, `env` for another, and inline plaintext for a third.
@@ -305,6 +307,47 @@ one you store there. The error names the placeholder and points to three ways to
 2. Use composition: `sq add 'postgres://alice:${op://Private/sakila/password}@db/sakila'`.
 3. Pass `--driver <type>` to skip driver inference entirely.
 
+### `pass`
+
+`${pass://<store-path>}` reads an entry from a [`pass`](https://www.passwordstore.org) password
+store. The value is the first line of the entry, which by `pass` convention is the secret.
+
+```yaml
+- handle: "@sakila"
+  driver: postgres
+  location: ${pass://db/sakila/dsn} # whole DSN
+- handle: "@sakila/composed"
+  driver: postgres
+  location: postgres://alice:${pass://db/sakila/password}@db/sakila
+```
+
+`sq` runs the `pass` CLI by default. To use a compatible CLI instead, set the
+`SQ_SECRET_PASS_BINARY` envar to its name or path:
+
+```shell
+export SQ_SECRET_PASS_BINARY=gopass
+```
+
+| CLI                                                 | Command that `sq` runs           |
+| --------------------------------------------------- | -------------------------------- |
+| [`pass`](https://www.passwordstore.org) (default)   | `pass show -- <store-path>`      |
+| [`gopass`](https://www.gopass.pw)                   | `gopass show -o -- <store-path>` |
+| [`passage`](https://github.com/FiloSottile/passage) | `passage show -- <store-path>`   |
+
+Any other CLI is run the same way as `pass`.
+
+Notes:
+
+- The CLI must already be able to decrypt the entry. `sq` doesn't manage `gpg-agent`, `age`
+  identities or hardware keys.
+- The store path is passed to the CLI verbatim. It must name an entry, not a folder.
+- Other lines of an entry, such as `user: alice`, are ignored.
+- Within one `sq` invocation, each entry is read at most once.
+- `pass` is read-only: `--store pass` is not a thing. To add a secret, use the CLI directly, e.g.
+  `pass insert db/sakila/password`.
+- A missing entry surfaces as the standard `secret not found` message. Other failures, such as a
+  locked key, surface the CLI's own stderr.
+
 <a id="verifying-a-source"></a>
 
 ### Verifying placeholders resolve
@@ -326,9 +369,9 @@ underlying error with the source's handle.
 ## Expanding placeholders
 
 `--expand` replaces `${scheme:path}` placeholders with their resolved values wherever `sq` displays
-a source's location. It works with every kind of placeholder: `keyring`, `env`, `file` and `op`
-(1Password). Every subcommand accepts the flag, but it affects only the commands that print a
-location.
+a source's location. It works with every kind of placeholder: `keyring`, `env`, `file`, `op`
+(1Password) and `pass`. Every subcommand accepts the flag, but it affects only the commands that
+print a location.
 
 ### On display commands
 
