@@ -1432,6 +1432,9 @@ func TestCmdInsert_ErrorPrefix(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			// The subtest needs its own Helper, to close dest before its temp
+			// dir is removed. On Windows, an open file can't be removed.
+			th := testh.New(t)
 			dest := source.Source{
 				Handle:   "@dest_" + stringz.Uniq8(),
 				Type:     drivertype.SQLite,
