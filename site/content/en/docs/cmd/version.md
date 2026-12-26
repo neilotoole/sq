@@ -35,7 +35,8 @@ or Podman, and builds from source that don't turn it on, such as Void Linux's pa
 default in Homebrew installs and the `sq` release builds, which include the project's apt and yum
 repositories. See [packaging `sq`](/docs/install/other#packaging).
 
-`sq --version` works the same way. No other command checks for updates.
+`sq --version` works the same way. Other commands check too, and show a [notice](#notices) when
+there's a new release.
 
 To look up the latest release now, use `--check`. It works even when the update check is off.
 If the lookup fails, the command fails:
@@ -77,6 +78,25 @@ Update check:          on
 ```
 
 If you upgrade before the formula does, `sq` reports the version you're running as the latest.
+
+### Notices
+
+When the update check is on and you run other commands in a terminal, `sq` makes the same lookup
+in the background while the command runs, within the same daily limit. If there's a new release,
+`sq` tells you on stderr after the command succeeds:
+
+```text
+sq v0.58.2 is available (you have v0.57.0). To upgrade: brew upgrade sq
+Check the CHANGELOG first: https://sq.io/changelog. To turn off these notices: SQ_NO_UPDATE_CHECK=1
+```
+
+You see the notice at most once a day, or sooner when another release comes out. It never changes
+the exit code, and never shows after an error. When the lookup is still running as the command
+ends, `sq` waits up to 250ms for it.
+
+`sq` only checks while a person is watching. It doesn't check when stdout or stderr is piped or
+redirected, in CI, during shell completion, or for `help`, `version`, `man`, `skill`, `explore` and
+the `config` commands.
 
 ## JSON Schema revision
 

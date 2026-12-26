@@ -111,6 +111,10 @@ type Run struct {
 	// fake fetch, so that no test reaches the network.
 	UpdateChecker *updatecheck.Checker
 
+	// UpdateSession is the background update check for this command, or nil
+	// if the command doesn't check.
+	UpdateSession *updatecheck.Session
+
 	// Grips mediates access to driver.Grip instances.
 	Grips *driver.Grips
 

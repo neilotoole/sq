@@ -62,8 +62,8 @@ scripts. It doesn't run anything, send data anywhere or fetch anything itself.
 
 The instructions tell the agent how to run `sq` commands on your machine. Those commands connect to
 the data sources you configure, read or write the files you name, and use your `sq` config and
-cache directories. `sq version` looks up the latest `sq` release on GitHub only when it runs in a
-terminal, at most once a day, or when called with `--check`. Agent commands usually don't run in a
+cache directories. `sq` looks up the latest `sq` release on GitHub at most once a day, and only
+when it runs in a terminal, or when `sq version --check` asks. Agent commands usually don't run in a
 terminal, so they don't trigger it.
 
 ## License
