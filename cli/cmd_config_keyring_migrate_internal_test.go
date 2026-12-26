@@ -72,9 +72,13 @@ func TestPromptYesNo_DoesNotRetry(t *testing.T) {
 // its line, while it waits for an answer.
 func TestPromptYesNo_Canceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	in, w := io.Pipe() // Never written to.
+	pr, w := io.Pipe() // Never written to.
+	// Cancel only once the prompt is waiting for the answer.
+	in := readerFunc(func(p []byte) (int, error) {
+		cancel()
+		return pr.Read(p)
+	})
 	timer := time.AfterFunc(5*time.Second, func() { _ = w.Close() })
-	time.AfterFunc(20*time.Millisecond, cancel)
 	var out bytes.Buffer
 	ok, err := promptYesNo(ctx, in, &out, "Proceed?")
 	require.True(t, timer.Stop(), "prompt waited for EOF")
@@ -90,6 +94,11 @@ func TestPromptYesNo_Canceled(t *testing.T) {
 	require.False(t, ok)
 	require.Empty(t, out.String())
 }
+
+// readerFunc is a function that implements io.Reader.
+type readerFunc func(p []byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // TestAwaitInput_Canceled verifies that awaitInput doesn't read if its context
 // is already canceled, and never returns input that arrives with, or after,

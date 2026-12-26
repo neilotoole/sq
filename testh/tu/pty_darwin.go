@@ -9,6 +9,11 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
+const (
+	ioctlReadTermios  = unix.TIOCGETA
+	ioctlWriteTermios = unix.TIOCSETA
+)
+
 // ptyName unlocks the terminal of the pseudo-terminal master ptmx, and returns
 // its path.
 func ptyName(ptmx *os.File) (string, error) {

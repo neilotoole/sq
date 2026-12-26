@@ -30,6 +30,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
+	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -1246,10 +1247,11 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 func restoreTerminal(ctx context.Context, fd int, state *term.State, maxWait time.Duration) {
 	// ReadPassword runs in another goroutine, and may not have turned off echo
 	// yet. If it did so after the terminal was restored, echo would stay off.
-	// So wait for the change, but no longer than maxWait: it never comes if
-	// ReadPassword has already returned, or if echo was off to begin with.
+	// So wait for echo to go off, but no longer than maxWait: that never happens
+	// if ReadPassword didn't start or has already returned. Check echo itself,
+	// not the whole state, because Ctrl-C changes another flag on macOS.
 	for deadline := time.Now().Add(maxWait); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		if cur, err := term.GetState(fd); err != nil || *cur != *state {
+		if on, err := termz.EchoEnabled(fd); err != nil || !on {
 			break
 		}
 	}

@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 // OpenPTY opens a pseudo-terminal. What's written to ptmx is typed at tty. Both
@@ -23,4 +26,15 @@ func OpenPTY(tb testing.TB) (ptmx, tty *os.File) {
 	require.NoError(tb, err)
 	tb.Cleanup(func() { _ = tty.Close() })
 	return ptmx, tty
+}
+
+// UpdateTermios applies fn to the settings of the terminal tty.
+func UpdateTermios(tty *os.File, fn func(tio *unix.Termios)) error {
+	fd := int(tty.Fd())
+	tio, err := unix.IoctlGetTermios(fd, ioctlReadTermios)
+	if err != nil {
+		return errz.Err(err)
+	}
+	fn(tio)
+	return errz.Err(unix.IoctlSetTermios(fd, ioctlWriteTermios, tio))
 }

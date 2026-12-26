@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
 	"github.com/neilotoole/sq/cli/output"
@@ -36,7 +37,7 @@ func TestRestoreTerminal(t *testing.T) {
 			} else {
 				time.AfterFunc(delay, change)
 			}
-			// The wait ends when the terminal changes. The limit is generous
+			// The wait ends when echo goes off. The limit is generous
 			// because a loaded machine can delay the change.
 			restoreTerminal(t.Context(), fd, want, time.Minute)
 			require.NoError(t, <-changed)
@@ -48,8 +49,30 @@ func TestRestoreTerminal(t *testing.T) {
 	}
 }
 
-// TestRestoreTerminal_NoChange verifies that restoreTerminal gives up if the
-// terminal doesn't change.
+// TestRestoreTerminal_OtherChange verifies that restoreTerminal keeps waiting
+// for echo to go off if something else about the terminal changes first. On
+// macOS, Ctrl-C itself makes such a change: it clears the PENDIN flag.
+func TestRestoreTerminal_OtherChange(t *testing.T) {
+	_, tty := tu.OpenPTY(t)
+	fd := int(tty.Fd())
+	want, err := term.GetState(fd)
+	require.NoError(t, err)
+
+	require.NoError(t, tu.UpdateTermios(tty, func(tio *unix.Termios) { tio.Iflag ^= unix.IXON }))
+	changed := make(chan error, 1)
+	time.AfterFunc(20*time.Millisecond, func() {
+		changed <- tu.UpdateTermios(tty, func(tio *unix.Termios) { tio.Lflag &^= unix.ECHO })
+	})
+	restoreTerminal(t.Context(), fd, want, time.Minute)
+	require.NoError(t, <-changed)
+
+	got, err := term.GetState(fd)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
+// TestRestoreTerminal_NoChange verifies that restoreTerminal gives up if echo
+// doesn't go off.
 func TestRestoreTerminal_NoChange(t *testing.T) {
 	_, tty := tu.OpenPTY(t)
 	fd := int(tty.Fd())
