@@ -234,27 +234,27 @@ type ConfigWriter interface {
 
 // TblCopyResult describes the result of "sq tbl copy".
 type TblCopyResult struct {
+	// RowsCopied is the number of rows copied, or nil when data was not
+	// copied or the driver cannot report a row count.
+	RowsCopied *int64
 	// From is the source table in "@handle.table" form.
 	From string
 	// To is the destination table in "@handle.table" form.
 	To string
 	// Data indicates whether table data was copied.
 	Data bool
-	// RowsCopied is the number of rows copied, or nil when data was not
-	// copied or the driver cannot report a row count.
-	RowsCopied *int64
 }
 
 // TblTruncateResult describes the result of truncating one table in
 // "sq tbl truncate".
 type TblTruncateResult struct {
+	// RowsAffected is the number of rows removed, or nil when the driver
+	// cannot report a row count.
+	RowsAffected *int64
 	// Target is the source handle.
 	Target string
 	// Table is the table name.
 	Table string
-	// RowsAffected is the number of rows removed, or nil when the driver
-	// cannot report a row count.
-	RowsAffected *int64
 }
 
 // TblWriter outputs the results of "sq tbl copy" and "sq tbl truncate".

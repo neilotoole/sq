@@ -155,7 +155,9 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 	return ru.Writers.Tbl.Copied(newTblCopyResult(
 		fmt.Sprintf("%s.%s", tblHandles[0].handle, tblHandles[0].tbl),
 		fmt.Sprintf("%s.%s", tblHandles[1].handle, tblHandles[1].tbl),
-		copyData, copied))
+		copyData,
+		copied,
+	))
 }
 
 func newTblTruncateCmd() *cobra.Command {

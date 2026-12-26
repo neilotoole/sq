@@ -23,10 +23,10 @@ func NewTblWriter(out io.Writer, pr *output.Printing) output.TblWriter {
 // Copied implements output.TblWriter.
 func (w *tblWriter) Copied(result output.TblCopyResult) error {
 	type copyOutput struct {
+		RowsCopied *int64 `json:"rows_copied"`
 		From       string `json:"from"`
 		To         string `json:"to"`
 		Data       bool   `json:"data"`
-		RowsCopied *int64 `json:"rows_copied"`
 	}
 	return writeJSON(w.out, w.pr, copyOutput{
 		From:       result.From,
@@ -39,9 +39,9 @@ func (w *tblWriter) Copied(result output.TblCopyResult) error {
 // Truncated implements output.TblWriter.
 func (w *tblWriter) Truncated(results []output.TblTruncateResult) error {
 	type truncateOutput struct {
+		RowsAffected *int64 `json:"rows_affected"`
 		Target       string `json:"target"`
 		Table        string `json:"table"`
-		RowsAffected *int64 `json:"rows_affected"`
 	}
 	out := make([]truncateOutput, len(results))
 	for i, result := range results {
