@@ -1389,6 +1389,70 @@ func TestCmdSQL_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
 	}
 }
 
+// TestCmdInsert_ErrorPrefix verifies that SQL and SLQ identify the
+// destination consistently whether the query or the destination writer fails.
+func TestCmdInsert_ErrorPrefix(t *testing.T) {
+	th := testh.New(t)
+	src := source.Source{
+		Handle:   "@seed_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "seed.db")),
+	}
+	db := th.OpenDB(&src)
+	_, err := db.ExecContext(th.Context, `CREATE TABLE seed (x INTEGER); INSERT INTO seed VALUES (-1)`)
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name    string
+		args    func(string) []string
+		wantErr string
+	}{
+		{
+			name: "sql_query",
+			args: func(target string) []string {
+				return []string{"sql", "--src", src.Handle, "--insert=" + target, "SELECT * FROM no_such_table"}
+			},
+			wantErr: "no such table",
+		},
+		{
+			name: "sql_writer",
+			args: func(target string) []string {
+				return []string{"sql", "--src", src.Handle, "--insert=" + target, "SELECT x FROM seed"}
+			},
+			wantErr: "CHECK constraint failed",
+		},
+		{
+			name: "slq_writer",
+			args: func(target string) []string {
+				return []string{"slq", "--insert=" + target, src.Handle + ".seed"}
+			},
+			wantErr: "CHECK constraint failed",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// The subtest needs its own Helper, to close dest before its temp
+			// dir is removed. On Windows, an open file can't be removed.
+			th := testh.New(t)
+			dest := source.Source{
+				Handle:   "@dest_" + stringz.Uniq8(),
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db")),
+			}
+			db := th.OpenDB(&dest)
+			_, err := db.ExecContext(th.Context, `CREATE TABLE out (x INTEGER CHECK (x >= 0))`)
+			require.NoError(t, err)
+
+			target := dest.Handle + ".out"
+			tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
+			err = tr.Exec(tc.args(target)...)
+			require.ErrorContains(t, err, "insert "+target+" failed")
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
 // TestCmdSQL_Insert_NotQuery verifies that "sq sql --insert" returns an error,
 // and doesn't panic, if the input returns no columns, whether or not the
 // destination table exists. If the input is a statement such as DELETE, the

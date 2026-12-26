@@ -371,12 +371,8 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	queryErr := libsq.QuerySQL(ctx, fromGrip, nil, inserter, nil, args[0])
 	affected, waitErr := inserter.Wait() // Stop for the writer to finish processing
 	elapsed := time.Since(start)
-	if queryErr != nil {
-		return errz.Wrapf(joinWriterErr(queryErr, waitErr), "insert to {%s} failed",
-			source.Target(destSrc, destTbl))
-	}
-	if waitErr != nil {
-		return errz.Wrapf(waitErr, "insert %s.%s failed", destSrc.Handle, destTbl)
+	if err := joinWriterErr(queryErr, waitErr); err != nil {
+		return errz.Wrapf(err, "insert %s.%s failed", destSrc.Handle, destTbl)
 	}
 
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),
