@@ -280,7 +280,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 	poolCfg.ConnConfig.ConnectTimeout = driver.OptConnOpenTimeout.Get(src.Options)
 
-	db := stdlib.OpenDB(*poolCfg.ConnConfig, opts...)
+	connector := stdlib.GetConnector(*poolCfg.ConnConfig, opts...)
+	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || location.HasAmbiguousUserinfo(src.Location) {
+		connector = redactingConnector{connector}
+	}
+	db := sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
@@ -925,6 +929,20 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 // returned config; this is provided as an option, because the connection
 // timeout is sometimes better handled via [context.WithTimeout].
 func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
+	poolCfg, err := parsePoolConfig(src, includeConnTimeout)
+	if err != nil {
+		return nil, err
+	}
+	// Check only the config that will be used. When parsePoolConfig rewrites
+	// the location, it escapes each '@' in the password.
+	if err = checkHosts(poolCfg.ConnConfig); err != nil {
+		return nil, err
+	}
+	return poolCfg, nil
+}
+
+// parsePoolConfig implements getPoolConfig, without checking the hosts.
+func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
 	poolCfg, err := pgxpool.ParseConfig(src.Location)
 	if err != nil {
 		return nil, configParseError(err)
