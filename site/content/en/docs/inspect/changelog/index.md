@@ -46,6 +46,24 @@ $ sq inspect @ms.orders --json | jq -c '.indexes[] | [.name, .columns]'
 partitioned table if the index didn't include the partitioning column, but showed only that column.
 That entry is now gone.
 
+### Catalogs on SQLite, rqlite and document sources
+
+`sq inspect --catalogs` now lists one catalog, `default`, for these sources. Before, it returned an
+error, even though `--schemata` and `--overview` already showed the catalog as `default`:
+
+```shell
+$ sq inspect @sakila_sl3 --catalogs --json | jq -c '.'
+# v0.59.0
+sq: sqlite3: catalog mechanism not supported
+# Unreleased
+[{"catalog":"default","active":true}]
+```
+
+[Document sources](/docs/concepts#document-source), such as CSV or Excel, change too, because `sq`
+loads them into SQLite. If a script uses the error to detect a source without catalogs, check
+`db_driver` in the `--overview` output instead. It's `rqlite` for rqlite, and `sqlite3` for the
+others. Don't check for a catalog named `default`: other databases can have a catalog with that name.
+
 ## v0.59.0 {#v0-59-0}
 
 Upgrading from `v0.58.2`

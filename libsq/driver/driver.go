@@ -105,14 +105,15 @@ type SQLDriver interface {
 	// ListSchemaMetadata returns the metadata for the schemas on db.
 	ListSchemaMetadata(ctx context.Context, db sqlz.DB) ([]*metadata.Schema, error)
 
-	// CurrentCatalog returns the current catalog name. An error is
-	// returned if the driver doesn't support catalogs.
+	// CurrentCatalog returns the current catalog name. If the database
+	// has no catalogs, it returns the placeholder name that the driver
+	// also reports in its source metadata, such as "default".
 	CurrentCatalog(ctx context.Context, db sqlz.DB) (string, error)
 
 	// ListCatalogs lists the available catalog names on db. The first
 	// returned element is the current catalog, and the remaining
-	// catalogs are sorted alphabetically. An error is returned
-	// if the driver doesn't support catalogs.
+	// catalogs are sorted alphabetically. If the database has no
+	// catalogs, the only element is the CurrentCatalog placeholder.
 	ListCatalogs(ctx context.Context, db sqlz.DB) ([]string, error)
 
 	// TableColumnTypes returns the column type info from
