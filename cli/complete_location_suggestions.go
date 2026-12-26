@@ -46,7 +46,9 @@ import (
 // a stack-traced sentinel describing the failure category; callers
 // should log the redacted location separately.
 func parseSourceLoc(loc string, typ drivertype.Type) (*dburl.URL, error) {
-	loc = location.StripSecrets(loc)
+	if loc = location.StripSecrets(loc); loc == "" {
+		return nil, errz.New("parse location: can't tell which part is the password")
+	}
 	loc = sentinelizePlaceholderPassword(loc)
 	if typ == drivertype.BigQuery {
 		project, dataset, rawQuery, err := location.SplitBigQuery(loc)
