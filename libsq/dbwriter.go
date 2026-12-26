@@ -479,7 +479,7 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 		conn,
 		w.destGrip.Source(),
 		w.destTbl,
-		recMeta.Names(),
+		writerColNames(recMeta),
 	)
 	if err != nil {
 		w.endFailure(ctx, err)
