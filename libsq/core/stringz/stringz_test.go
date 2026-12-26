@@ -421,6 +421,11 @@ func TestEllipsify(t *testing.T) {
 		{input: "abcdefghijk", maxLen: 7, want: "abc…ijk"},
 		{input: "abcdefghijk", maxLen: 8, want: "abcd…ijk"},
 		{input: "abcdefghijk", maxLen: 9, want: "abcd…hijk"},
+		{input: "日本語テキストです", maxLen: 2, want: "日…"},
+		{input: "日本語テキストです", maxLen: 5, want: "日本…です"},
+		{input: "日本語テキストです", maxLen: 6, want: "日本語…です"},
+		{input: "données", maxLen: 7, want: "données"},
+		{input: "données_clients", maxLen: 6, want: "don…ts"},
 	}
 
 	for i, tc := range testCases {

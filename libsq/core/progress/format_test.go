@@ -107,7 +107,7 @@ func TestTimeoutText(t *testing.T) {
 func TestMsgWidth(t *testing.T) {
 	t.Parallel()
 
-	// Shorter than max: padded with spaces to exactly msgMaxLen bytes.
+	// Shorter than max: padded with spaces to exactly msgMaxLen runes.
 	got := progress.MsgWidth("hello")
 	require.Equal(t, progress.MsgMaxLen, len(got))
 	require.True(t, strings.HasPrefix(got, "hello"))
@@ -122,4 +122,11 @@ func TestMsgWidth(t *testing.T) {
 	gotLong := progress.MsgWidth(long)
 	require.Equal(t, progress.MsgMaxLen, utf8.RuneCountInString(gotLong))
 	require.Contains(t, gotLong, "…")
+
+	multi := progress.MsgWidth("@pg.données_clients_2024: read schema")
+	require.True(t, utf8.ValidString(multi))
+	require.Equal(t, progress.MsgMaxLen, utf8.RuneCountInString(multi))
+
+	short := progress.MsgWidth("@pg.données")
+	require.Equal(t, progress.MsgMaxLen, utf8.RuneCountInString(short))
 }

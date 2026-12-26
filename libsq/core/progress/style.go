@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	mpb "github.com/vbauerster/mpb/v8"
 	"github.com/vbauerster/mpb/v8/decor"
@@ -202,10 +203,11 @@ func nopWidget(p *Progress, wc decor.WC) decor.Decorator {
 }
 
 func msgWidth(msg string) string {
+	n := utf8.RuneCountInString(msg)
 	switch {
-	case len(msg) < msgMaxLen:
-		msg += strings.Repeat(" ", msgMaxLen-len(msg))
-	case len(msg) > msgMaxLen:
+	case n < msgMaxLen:
+		msg += strings.Repeat(" ", msgMaxLen-n)
+	case n > msgMaxLen:
 		msg = stringz.Ellipsify(msg, msgMaxLen)
 	}
 	return msg
