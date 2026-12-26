@@ -92,6 +92,35 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 			name: "metadata_parameters", want: escAttach, noWrite: true,
 			sql: "ATTACH FILE AS p (READ_ONLY, METADATA_PARAMETERS MAP {'READ_WRITE': 'true'})",
 		},
+		{
+			name: "metadata_parameters_second", want: escAttach, noWrite: true,
+			sql: "ATTACH FILE AS p (METADATA_PARAMETERS MAP {'TYPE': 'duckdb', 'read_only': 'false'}, READ_ONLY)",
+		},
+		{
+			name: "metadata_parameters_expression", want: escAttach, noWrite: true,
+			sql: "ATTACH FILE AS p (READ_ONLY, METADATA_PARAMETERS MAP {'READ' || '_WRITE': 'true'})",
+		},
+		{
+			name: "metadata_parameters_joined_strings", want: escAttach, noWrite: true,
+			sql: "ATTACH FILE AS p (READ_ONLY, METADATA_PARAMETERS MAP {'READ'\n'_WRITE': 'true'})",
+		},
+		{
+			name: "metadata_parameters_escape", want: escAttach, noWrite: true,
+			sql: `ATTACH FILE AS p (READ_ONLY, METADATA_PARAMETERS MAP {E'READ\x5fWRITE': 'true'})`,
+		},
+		{
+			name: "metadata_parameters_lists", want: escAttach, noWrite: true,
+			sql: "ATTACH FILE AS p (READ_ONLY, METADATA_PARAMETERS MAP(['READ_WRITE'], ['true']))",
+		},
+		{
+			name: "metadata_parameters_harmless", noWrite: true,
+			sql: "ATTACH FILE AS p (READ_ONLY, METADATA_PARAMETERS MAP {'TYPE': 'postgres', 'SCHEMA': 'x'})",
+		},
+		{
+			// As with any other option that sq doesn't know, READ_ONLY is needed.
+			name: "metadata_parameters_no_read_only", want: escAttach, noWrite: true,
+			sql: "ATTACH FILE AS p (METADATA_PARAMETERS MAP {'TYPE': 'postgres'})",
+		},
 
 		// A DuckDB file doesn't support CONNECT. But DuckDB opens the file before it
 		// says so, and creates it if it doesn't exist.

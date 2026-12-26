@@ -35,6 +35,10 @@ var _ driver.ReadOnlyEscapeDetector = (*driveri)(nil)
 // statement starts. If in doubt about an ATTACH, DetectReadOnlyEscape reports
 // it. It also reports a statement of a kind that sq doesn't know, because a new
 // version of DuckDB can have more that write.
+//
+// It can't detect everything. For example, a secret for DuckLake can have the
+// option READ_WRITE for the database with the metadata, and ATTACH then uses it.
+// The secret can be from an earlier session.
 func (d *driveri) DetectReadOnlyEscape(loc, stmt string) (escape string, err error) {
 	writable := !d.CanReopenReadOnly(loc)
 	stmts := splitSQL(stmt)
@@ -182,7 +186,7 @@ func openParserConn() (conn *parserConn, closeConn func(), err error) {
 		return nil, nil, errz.New("duckdb: create config of SQL parser")
 	}
 	defer mapping.DestroyConfig(&config)
-	// Without the optimizer, preparing a statement doesn't calculate constant
+	// Without the optimizer, preparing a statement doesn't calculate most constant
 	// expressions, which can take long.
 	for _, name := range []string{"enable_external_access", "enable_optimizer"} {
 		if mapping.SetConfig(config, name, "false") == mapping.StateError {
@@ -281,7 +285,10 @@ func attachesForWriting(toks []sqlToken, byDefault bool) bool {
 			}
 		case name.isName("metadata_parameters"):
 			// These are like the options with metaPrefix, but in a map.
-			readWrite = true
+			if !isHarmlessMap(value) {
+				return true
+			}
+			unknown = true
 		case name.isName("type") && !isMeta:
 			otherType = len(value) != 1 || !value[0].isName("duckdb")
 		case !slices.ContainsFunc(harmlessAttachOptions, name.isName):
@@ -306,9 +313,9 @@ func attachOptions(toks []sqlToken) (opts [][]sqlToken) {
 	depth, end := 0, len(toks)-1
 	for i := end; i >= 0; i-- {
 		switch {
-		case toks[i].isSymbol(")"):
+		case toks[i].isSymbol(")"), toks[i].isSymbol("]"), toks[i].isSymbol("}"):
 			depth++
-		case toks[i].isSymbol("("):
+		case toks[i].isSymbol("("), toks[i].isSymbol("["), toks[i].isSymbol("{"):
 			depth--
 		}
 		if depth == 0 || (depth == 1 && toks[i].isSymbol(",")) {
@@ -354,6 +361,29 @@ func isBool(value []sqlToken, want bool) bool {
 		words = []string{"true", "t", "yes", "y", "1"}
 	}
 	return len(value) == 1 && slices.ContainsFunc(words, value[0].isName)
+}
+
+// isHarmlessMap returns true if value, the value of an option, is certain to be a
+// map without an access mode, such as MAP {'TYPE': 'postgres'}.
+func isHarmlessMap(value []sqlToken) bool {
+	if len(value) < 2 || !value[0].isWord("MAP") || !value[1].isSymbol("{") {
+		return false
+	}
+	for i, tok := range value[1:] {
+		switch {
+		case tok.kind == tokSymbol:
+			if !slices.ContainsFunc([]string{"{", "}", ":", ","}, tok.isSymbol) {
+				return false // It's an expression.
+			}
+		case value[i].kind != tokSymbol, strings.Contains(tok.text, `\`):
+			// DuckDB joins strings that follow each other, and a string can have
+			// escapes.
+			return false
+		case slices.ContainsFunc([]string{"read_only", "readonly", "read_write", "readwrite"}, tok.isName):
+			return false
+		}
+	}
+	return true
 }
 
 type sqlTokenKind int
