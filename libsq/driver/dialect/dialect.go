@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
@@ -63,6 +64,10 @@ type Dialect struct {
 	// starts with a statement such as DELETE or CREATE may return rows. If
 	// empty, RETURNING is used. See [Dialect.NeverReturnsRows].
 	RowKeywords []string
+
+	// Script holds the rules for splitting a SQL script into statements, for
+	// "sq sql --file". Nil means that the dialect doesn't support scripts.
+	Script *sqlsplit.Rules `json:"-"`
 
 	// ClassifyFunc identifies proprietary calls before query planning.
 	// The name is lower-case without the leading underscore. The argument

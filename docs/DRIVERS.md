@@ -453,6 +453,10 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   parentheses. Leave it empty for the default, `RETURNING`. SQL Server uses `OUTPUT`, and also
   `SELECT`, `EXEC` and `EXECUTE`, because T-SQL doesn't require a semicolon before the next
   statement.
+- **Script**: How to split a SQL script into statements, for `sq sql --file`. Leave it nil if the
+  driver doesn't support scripts, and `--file` is then an error. SQLite uses `sqlsplit.SQLite()`. For
+  another dialect, add its rules and tests to `libsq/core/sqlsplit`, including a
+  `sqlsplit.BlockTracker` if any statement has semicolons in its body, as `CREATE TRIGGER` does.
 - **ClassifyFunc** tells the planner which proprietary functions aggregate rows or read a window.
   The driver gets the lower-case name without the leading underscore and the argument count.
   For example, SQLite's `_max(x)` aggregates rows and `_max(x, y)` compares values in one row.
