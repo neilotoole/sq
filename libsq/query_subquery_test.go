@@ -1384,7 +1384,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT 1000-"actor_id" AS "actor_id" FROM "actor" ORDER BY "actor"."actor_id" LIMIT 3 OFFSET 0`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT 1000-`actor_id` AS `actor_id` FROM `actor` ORDER BY `actor`.`actor_id` LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT 1000-`actor_id` AS `actor_id` FROM `actor` ORDER BY `actor`.`actor_id` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT 1000-`actor`.`actor_id` AS `actor_id` FROM `actor` ORDER BY `actor`.`actor_id` LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT 1000-"actor_id" AS "actor_id" FROM "actor" ORDER BY "actor"."actor_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT 1000-"ACTOR_ID" AS "ACTOR_ID" FROM "ACTOR" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
@@ -1416,7 +1416,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC LIMIT 3 OFFSET 0`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT 1000-`payment`.`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT 1000-"CUSTOMER_ID" AS "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
@@ -1481,7 +1481,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC LIMIT 3 OFFSET 0`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT 1000-`payment`.`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT 1000-"CUSTOMER_ID" AS "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
@@ -2348,7 +2348,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM "payment" GROUP BY "payment"."customer_id" HAVING "payment"."customer_id" > 590 ORDER BY "customer_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` HAVING `payment`.`customer_id` > 590 ORDER BY `customer_id`",
-				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` HAVING `payment`.`customer_id` > 590 ORDER BY `customer_id`",
+				drivertype.ClickHouse: "SELECT 1000-`payment`.`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` HAVING `payment`.`customer_id` > 590 ORDER BY `customer_id`",
 				drivertype.Oracle:     `SELECT 1000-"CUSTOMER_ID" AS "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID" HAVING "PAYMENT"."CUSTOMER_ID" > 590 ORDER BY "CUSTOMER_ID"`,
 			},
 			wantRecCount: 9,
@@ -2383,7 +2383,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT * FROM (SELECT 1000-"customer_id" AS "CUSTOMER_ID", "customer_id" AS "customer_id_1", "payment_id" FROM "payment" ORDER BY "customer_id_1" DESC, "payment_id" LIMIT 3 OFFSET 30) "payment" WHERE "payment"."payment_id" > 0 ORDER BY "payment"."customer_id_1" DESC, "payment"."payment_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM (SELECT 1000-`customer_id` AS `CUSTOMER_ID`, `customer_id` AS `customer_id_1`, `payment_id` FROM `payment` ORDER BY `customer_id_1` DESC, `payment_id` LIMIT 3 OFFSET 30) `payment` WHERE `payment`.`payment_id` > 0 ORDER BY `payment`.`customer_id_1` DESC, `payment`.`payment_id`",
-				drivertype.ClickHouse: "SELECT * FROM (SELECT 1000-`customer_id` AS `CUSTOMER_ID`, `customer_id` AS `customer_id_1`, `payment_id` FROM `payment` ORDER BY `customer_id_1` DESC, `payment_id` LIMIT 3 OFFSET 30) `payment` WHERE `payment`.`payment_id` > 0 ORDER BY `payment`.`customer_id_1` DESC, `payment`.`payment_id`",
+				drivertype.ClickHouse: "SELECT * FROM (SELECT 1000-`payment`.`customer_id` AS `CUSTOMER_ID`, `payment`.`customer_id` AS `customer_id_1`, `payment_id` FROM `payment` ORDER BY `customer_id_1` DESC, `payment_id` LIMIT 3 OFFSET 30) `payment` WHERE `payment`.`payment_id` > 0 ORDER BY `payment`.`customer_id_1` DESC, `payment`.`payment_id`",
 				drivertype.MSSQL:      `SELECT * FROM (SELECT 1000-"customer_id" AS "CUSTOMER_ID", "customer_id" AS "customer_id_1", "payment_id" FROM "payment" ORDER BY "customer_id_1" DESC, "payment_id" OFFSET 30 ROWS FETCH NEXT 3 ROWS ONLY) "payment" WHERE "payment"."payment_id" > 0 ORDER BY "payment"."customer_id_1" DESC, "payment"."payment_id"`,
 				drivertype.Oracle:     `SELECT * FROM (SELECT 1000-"CUSTOMER_ID" AS "CUSTOMER_ID", "CUSTOMER_ID" AS "CUSTOMER_ID_1", "PAYMENT_ID" FROM "PAYMENT" ORDER BY "CUSTOMER_ID_1" DESC, "PAYMENT_ID" OFFSET 30 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" WHERE "PAYMENT"."PAYMENT_ID" > 0 ORDER BY "PAYMENT"."CUSTOMER_ID_1" DESC, "PAYMENT"."PAYMENT_ID"`,
 			},
@@ -2567,7 +2567,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT "x" AS "id", "y" AS "X" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor") "actor" ORDER BY "X" DESC, "actor"."x" LIMIT 3 OFFSET 0`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT /*+ NO_MERGE(`actor`) */ `x` AS `id`, `y` AS `X` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor`) `actor` ORDER BY `X` DESC, `actor`.`x` LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT `x` AS `id`, `y` AS `X` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor`) `actor` ORDER BY `X` DESC, `actor`.`x` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `actor`.`x` AS `id`, `y` AS `X` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor`) `actor` ORDER BY `X` DESC, `actor`.`x` LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT "x" AS "id", "y" AS "X" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor") "actor" ORDER BY "X" DESC, "actor"."x" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT "X" AS "ID", "Y" AS "X" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y" FROM "ACTOR") "ACTOR" ORDER BY "X" DESC, "ACTOR"."X" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
@@ -2781,7 +2781,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" GROUP BY (1000-"payment"."customer_id") HAVING (1000-"payment"."customer_id") > 700 ORDER BY "customer_id" DESC LIMIT 4 OFFSET 0`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT /*+ NO_MERGE(`payment`) */ 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` GROUP BY (1000-`payment`.`customer_id`) HAVING `customer_id` > 700 ORDER BY `customer_id` DESC LIMIT 4 OFFSET 0",
-				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` GROUP BY (1000-`payment`.`customer_id`) HAVING (1000-`payment`.`customer_id`) > 700 ORDER BY `customer_id` DESC LIMIT 4 OFFSET 0",
+				drivertype.ClickHouse: "SELECT 1000-`payment`.`customer_id` AS `customer_id`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` GROUP BY (1000-`payment`.`customer_id`) HAVING (1000-`payment`.`customer_id`) > 700 ORDER BY `customer_id` DESC LIMIT 4 OFFSET 0",
 				drivertype.MSSQL:      `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" GROUP BY (1000-"payment"."customer_id") HAVING (1000-"payment"."customer_id") > 700 ORDER BY "customer_id" DESC OFFSET 0 ROWS FETCH NEXT 4 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT 1000-"CUSTOMER_ID" AS "CUSTOMER_ID", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" GROUP BY (1000-"PAYMENT"."CUSTOMER_ID") HAVING (1000-"PAYMENT"."CUSTOMER_ID") > 700 ORDER BY "CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 4 ROWS ONLY`,
 				drivertype.BigQuery:   "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY (1000-`sq_tbl_payment`.`customer_id`) HAVING `customer_id` > 700 ORDER BY `customer_id` DESC LIMIT 4 OFFSET 0",
@@ -3044,7 +3044,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT "x" AS "x", "y" AS "z" FROM (SELECT DISTINCT "first_name" AS "x", "actor_id" AS "y" FROM "actor") "actor" ORDER BY "actor"."x", "z" DESC LIMIT 3 OFFSET 0`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT `x` AS `x`, `y` AS `z` FROM (SELECT DISTINCT `first_name` AS `x`, `actor_id` AS `y` FROM `actor`) `actor` ORDER BY `actor`.`x`, `z` DESC LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT `x` AS `x`, `y` AS `z` FROM (SELECT DISTINCT `first_name` AS `x`, `actor_id` AS `y` FROM `actor`) `actor` ORDER BY `actor`.`x`, `z` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `actor`.`x` AS `x`, `y` AS `z` FROM (SELECT DISTINCT `first_name` AS `x`, `actor_id` AS `y` FROM `actor`) `actor` ORDER BY `actor`.`x`, `z` DESC LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT "x" AS "x", "y" AS "z" FROM (SELECT DISTINCT "first_name" AS "x", "actor_id" AS "y" FROM "actor") "actor" ORDER BY "actor"."x", "z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT "X" AS "X", "Y" AS "Z" FROM (SELECT DISTINCT "FIRST_NAME" AS "X", "ACTOR_ID" AS "Y" FROM "ACTOR") "ACTOR" ORDER BY "ACTOR"."X", "Z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
@@ -3063,7 +3063,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT 1000-"x" AS "x", "y" AS "z" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor") "actor" ORDER BY "z" DESC, "actor"."x" LIMIT 3 OFFSET 0`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT /*+ NO_MERGE(`actor`) */ 1000-`x` AS `x`, `y` AS `z` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor`) `actor` ORDER BY `z` DESC, `actor`.`x` LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT 1000-`x` AS `x`, `y` AS `z` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor`) `actor` ORDER BY `z` DESC, `actor`.`x` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT 1000-`actor`.`x` AS `x`, `y` AS `z` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor`) `actor` ORDER BY `z` DESC, `actor`.`x` LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT 1000-"x" AS "x", "y" AS "z" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor") "actor" ORDER BY "z" DESC, "actor"."x" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT 1000-"X" AS "X", "Y" AS "Z" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y" FROM "ACTOR") "ACTOR" ORDER BY "Z" DESC, "ACTOR"."X" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
@@ -3191,7 +3191,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT min("customer_id") AS "min(.customer_id)" FROM (SELECT "pid" AS "customer_id", "customer_id" AS "customer_id_1" FROM (SELECT "payment"."customer_id" AS "customer_id", "customer"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "pid" FROM (SELECT DISTINCT "payment_id", "customer_id", "staff_id" FROM "payment" WHERE "payment_id" <= 20) "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id") "payment" WHERE "payment"."pid" > 0 ORDER BY "payment"."customer_id_1" DESC, "payment"."pid" DESC LIMIT 3 OFFSET 0) "payment"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT min(`customer_id`) AS `min(.customer_id)` FROM (SELECT /*+ NO_MERGE(`payment`) */ `pid` AS `customer_id`, `customer_id` AS `customer_id_1` FROM (SELECT `payment`.`customer_id` AS `customer_id`, `customer`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `pid` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment` WHERE `payment_id` <= 20) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id`) `payment` WHERE `payment`.`pid` > 0 ORDER BY `payment`.`customer_id_1` DESC, `payment`.`pid` DESC LIMIT 3 OFFSET 0) `payment`",
-				drivertype.ClickHouse: "SELECT min(`customer_id`) AS `min(.customer_id)` FROM (SELECT `pid` AS `customer_id`, `customer_id` AS `customer_id_1` FROM (SELECT `payment`.`customer_id` AS `customer_id`, `customer`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `pid` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment` WHERE `payment_id` <= 20) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id`) `payment` WHERE `payment`.`pid` > 0 ORDER BY `payment`.`customer_id_1` DESC, `payment`.`pid` DESC LIMIT 3 OFFSET 0) `payment`",
+				drivertype.ClickHouse: "SELECT min(`customer_id`) AS `min(.customer_id)` FROM (SELECT `pid` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1` FROM (SELECT `payment`.`customer_id` AS `customer_id`, `customer`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `pid` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment` WHERE `payment_id` <= 20) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id`) `payment` WHERE `payment`.`pid` > 0 ORDER BY `payment`.`customer_id_1` DESC, `payment`.`pid` DESC LIMIT 3 OFFSET 0) `payment`",
 				drivertype.MSSQL:      `SELECT min("customer_id") AS "min(.customer_id)" FROM (SELECT "pid" AS "customer_id", "customer_id" AS "customer_id_1" FROM (SELECT "payment"."customer_id" AS "customer_id", "customer"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "pid" FROM (SELECT DISTINCT "payment_id", "customer_id", "staff_id" FROM "payment" WHERE "payment_id" <= 20) "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id") "payment" WHERE "payment"."pid" > 0 ORDER BY "payment"."customer_id_1" DESC, "payment"."pid" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "payment"`,
 				drivertype.Oracle:     `SELECT min("CUSTOMER_ID") AS "MIN(.CUSTOMER_ID)" FROM (SELECT "PID" AS "CUSTOMER_ID", "CUSTOMER_ID" AS "CUSTOMER_ID_1" FROM (SELECT "PAYMENT"."CUSTOMER_ID" AS "CUSTOMER_ID", "CUSTOMER"."CUSTOMER_ID" AS "CUSTOMER_ID_1", "PAYMENT"."PAYMENT_ID" AS "PID" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID", "STAFF_ID" FROM "PAYMENT" WHERE "PAYMENT_ID" <= 20) "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."STAFF_ID" = "CUSTOMER"."CUSTOMER_ID") "PAYMENT" WHERE "PAYMENT"."PID" > 0 ORDER BY "PAYMENT"."CUSTOMER_ID_1" DESC, "PAYMENT"."PID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT"`,
 			},
@@ -4116,7 +4116,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT * FROM (SELECT "customer_id", "staff_id"+10 AS "CUSTOMER_ID_1", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id", "customer_id" FROM "payment") "payment" GROUP BY "payment"."customer_id", ("payment"."staff_id"+10) HAVING ("payment"."staff_id"+10) > 11 ORDER BY "customer_id" LIMIT 3 OFFSET 0) "payment" WHERE "payment"."n" > 0 ORDER BY "payment"."customer_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM (SELECT `customer_id`, `staff_id`+10 AS `CUSTOMER_ID_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment`) `payment` GROUP BY `payment`.`customer_id`, (`payment`.`staff_id`+10) HAVING `CUSTOMER_ID_1` > 11 ORDER BY `customer_id` LIMIT 3 OFFSET 0) `payment` WHERE `payment`.`n` > 0 ORDER BY `payment`.`customer_id`",
-				drivertype.ClickHouse: "SELECT * FROM (SELECT `customer_id`, `staff_id`+10 AS `CUSTOMER_ID_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment`) `payment` GROUP BY `payment`.`customer_id`, (`payment`.`staff_id`+10) HAVING (`payment`.`staff_id`+10) > 11 ORDER BY `customer_id` LIMIT 3 OFFSET 0) `payment` WHERE `payment`.`n` > 0 ORDER BY `payment`.`customer_id`",
+				drivertype.ClickHouse: "SELECT * FROM (SELECT `payment`.`customer_id`, `staff_id`+10 AS `CUSTOMER_ID_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment`) `payment` GROUP BY `payment`.`customer_id`, (`payment`.`staff_id`+10) HAVING (`payment`.`staff_id`+10) > 11 ORDER BY `customer_id` LIMIT 3 OFFSET 0) `payment` WHERE `payment`.`n` > 0 ORDER BY `payment`.`customer_id`",
 				drivertype.MSSQL:      `SELECT * FROM (SELECT "customer_id", "staff_id"+10 AS "CUSTOMER_ID_1", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id", "customer_id" FROM "payment") "payment" GROUP BY "payment"."customer_id", ("payment"."staff_id"+10) HAVING ("payment"."staff_id"+10) > 11 ORDER BY "customer_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "payment" WHERE "payment"."n" > 0 ORDER BY "payment"."customer_id"`,
 				drivertype.Oracle:     `SELECT * FROM (SELECT "CUSTOMER_ID", "STAFF_ID"+10 AS "CUSTOMER_ID_1", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "STAFF_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID", ("PAYMENT"."STAFF_ID"+10) HAVING ("PAYMENT"."STAFF_ID"+10) > 11 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" WHERE "PAYMENT"."N" > 0 ORDER BY "PAYMENT"."CUSTOMER_ID"`,
 				drivertype.BigQuery:   "SELECT * FROM (SELECT `customer_id`, `staff_id`+10 AS `CUSTOMER_ID_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY `sq_tbl_payment`.`customer_id`, (`sq_tbl_payment`.`staff_id`+10) HAVING `CUSTOMER_ID_1` > 11 ORDER BY `customer_id` LIMIT 3 OFFSET 0) `sq_tbl_payment` WHERE `sq_tbl_payment`.`n` > 0 ORDER BY `sq_tbl_payment`.`customer_id`",
@@ -4576,7 +4576,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT "x" AS "x", "y" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor" ORDER BY "actor"."x" DESC LIMIT 3 OFFSET 0`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT `x` AS `x`, `y` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor` ORDER BY `actor`.`x` DESC LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT `x` AS `x`, `y` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor` ORDER BY `actor`.`x` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `actor`.`x` AS `x`, `y` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor` ORDER BY `actor`.`x` DESC LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT "x" AS "x", "y" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor" ORDER BY "actor"."x" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT "X" AS "X", "Y" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y", "LAST_NAME" AS "L" FROM "ACTOR") "ACTOR" ORDER BY "ACTOR"."X" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
@@ -4595,7 +4595,7 @@ func TestQuery_subquery(t *testing.T) {
 			wantSQL: `SELECT "x" AS "x", "y", count(*) AS "n" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor" GROUP BY "actor"."x", "actor"."y" ORDER BY "actor"."x" DESC, "actor"."y" LIMIT 3 OFFSET 0`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT `x` AS `x`, `y`, count(*) AS `n` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor` GROUP BY `actor`.`x`, `actor`.`y` ORDER BY `actor`.`x` DESC, `actor`.`y` LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT `x` AS `x`, `y`, count(*) AS `n` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor` GROUP BY `actor`.`x`, `actor`.`y` ORDER BY `actor`.`x` DESC, `actor`.`y` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `actor`.`x` AS `x`, `y`, count(*) AS `n` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor` GROUP BY `actor`.`x`, `actor`.`y` ORDER BY `actor`.`x` DESC, `actor`.`y` LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT "x" AS "x", "y", count(*) AS "n" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor" GROUP BY "actor"."x", "actor"."y" ORDER BY "actor"."x" DESC, "actor"."y" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT "X" AS "X", "Y", count(*) AS "N" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y", "LAST_NAME" AS "L" FROM "ACTOR") "ACTOR" GROUP BY "ACTOR"."X", "ACTOR"."Y" ORDER BY "ACTOR"."X" DESC, "ACTOR"."Y" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
