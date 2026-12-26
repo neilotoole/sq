@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
 func TestParseOSC11(t *testing.T) {
@@ -130,27 +132,34 @@ func TestQueryBackground(t *testing.T) {
 	const (
 		white = "\x1b]11;rgb:ffff/ffff/ffff\x07"
 		black = "\x1b]11;rgb:0000/0000/0000\x1b\\"
+		slate = "\x1b]11;rgb:2828/2c2c/3434\x07"
 		da1   = "\x1b[?62;22c"
 	)
+	colorWhite, colorBlack := colorz.RGBColor(255, 255, 255), colorz.RGBColor(0, 0, 0)
 
 	testCases := []struct {
 		name         string
 		chunks       []fakeChunk
 		err          error
+		wantColor    colorz.Color
 		wantLight    bool
 		wantTimedOut bool
 		wantErr      bool
 		wantIntr     byte
 		maxLatency   time.Duration
 	}{
-		{name: "light", chunks: []fakeChunk{{data: white + da1}}, wantLight: true},
-		{name: "dark_st", chunks: []fakeChunk{{data: black + da1}}},
-		{name: "split_chunks", chunks: []fakeChunk{{data: white[:6]}, {data: white[6:]}, {data: da1}}, wantLight: true},
+		{name: "light", chunks: []fakeChunk{{data: white + da1}}, wantLight: true, wantColor: colorWhite},
+		{name: "dark_st", chunks: []fakeChunk{{data: black + da1}}, wantColor: colorBlack},
+		{name: "dark_color", chunks: []fakeChunk{{data: slate + da1}}, wantColor: colorz.RGBColor(0x28, 0x2c, 0x34)},
+		{
+			name: "split_chunks", chunks: []fakeChunk{{data: white[:6]}, {data: white[6:]}, {data: da1}},
+			wantLight: true, wantColor: colorWhite,
+		},
 		{
 			name: "da1_first_means_unsupported", chunks: []fakeChunk{{data: da1}}, wantErr: true,
 			maxLatency: 100 * time.Millisecond,
 		},
-		{name: "osc_without_da1", chunks: []fakeChunk{{data: white}}, wantLight: true},
+		{name: "osc_without_da1", chunks: []fakeChunk{{data: white}}, wantLight: true, wantColor: colorWhite},
 		{name: "partial_reply", chunks: []fakeChunk{{data: "\x1b]11;rgb:ff"}}, wantErr: true},
 		{name: "malformed", chunks: []fakeChunk{{data: "\x1b]11;nope\x07" + da1}}, wantErr: true},
 		{name: "timeout", wantTimedOut: true},
@@ -175,6 +184,7 @@ func TestQueryBackground(t *testing.T) {
 			require.Equal(t, tc.wantTimedOut, bg.TimedOut)
 			require.Equal(t, tc.wantErr, bg.Err != nil, bg.Err)
 			require.Equal(t, tc.wantLight, bg.Light)
+			require.Equal(t, tc.wantColor, bg.Color)
 			if tc.maxLatency > 0 {
 				require.Less(t, bg.Latency, tc.maxLatency)
 			}

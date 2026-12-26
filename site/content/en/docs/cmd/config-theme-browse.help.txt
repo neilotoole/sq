@@ -2,7 +2,9 @@ Browse the color themes, with a preview of sq's output in each one. Move
 with the arrow keys (or j and k; g and G for the first and last theme).
 Press enter to use the highlighted theme, the same as "sq config theme set",
 or q to quit without choosing one. If you have no themes of your own, press
-c on "none yet" to create one, personal.yml, from the example shown.
+c on "none yet" to create one, personal.yml, from the example shown. Or
+press y to copy the example to the clipboard, in a terminal that supports
+OSC 52.
 
 On a theme of your own, press e to open its file in your editor, from
 $SQ_EDITOR or $EDITOR. Without either envar set, there's no e key. The

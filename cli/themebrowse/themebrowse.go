@@ -107,6 +107,11 @@ type Config struct {
 	// as how to add a theme, for a pane width columns wide.
 	NoUserThemesBody func(width int) string
 
+	// Example, if non-nil, returns the text of the example theme that
+	// NoUserThemesBody shows, for the y key, which copies it to the clipboard
+	// while NoUserThemes is highlighted.
+	Example func() string
+
 	// Reload, if non-nil, reads the themes again and returns new Items and
 	// a new Preview: when State changes, and after the c, d and e keys.
 	Reload func() ([]Item, func(i, width int) string, error)
@@ -172,6 +177,7 @@ type keyMap struct {
 	Bottom key.Binding
 	Choose key.Binding
 	Create key.Binding
+	Copy   key.Binding
 	Edit   key.Binding
 	Delete key.Binding
 	Quit   key.Binding
@@ -185,6 +191,7 @@ func defaultKeys() keyMap {
 		Bottom: key.NewBinding(key.WithKeys("G", "end"), key.WithHelp("G", "bottom")),
 		Choose: key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "use theme")),
 		Create: key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "create theme")),
+		Copy:   key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy example")),
 		Edit:   key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit theme")),
 		Delete: key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "delete theme")),
 		Quit:   key.NewBinding(key.WithKeys("q", "esc", "ctrl+c"), key.WithHelp("q", "quit")),
@@ -202,7 +209,7 @@ type model struct {
 	// seenState is from the latest check.
 	loadedState string
 	seenState   string
-	// notice, if set, is the result of a reload, create, edit or delete, or
+	// notice, if set, is the result of a reload, create, copy, edit or delete, or
 	// the question that the d key asks, shown until the next key: in the row
 	// above the help line, or in a window too short for that row, in the help
 	// line instead of the status.
@@ -215,6 +222,8 @@ type model struct {
 	height int
 	// previewWidth is the pane width that previews were built for.
 	previewWidth int
+	// answeredYes is true if the last key was the y that confirmed a delete.
+	answeredYes bool
 	// descHeight is the most rows any built-in theme's description wraps to
 	// at previewWidth. Shorter built-in descriptions are padded to it, so
 	// that a theme's details don't move up and down as the cursor moves
@@ -291,6 +300,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.checked(string(msg))
 		return m, m.watch()
 	case tea.KeyPressMsg:
+		again := m.answeredYes && msg.String() == "y"
+		m.answeredYes = false
+		if again {
+			// Most likely a double press of the y that confirmed a delete. If
+			// that was the last user theme, the cursor is now on the
+			// placeholder, where y would replace what's on the clipboard.
+			return m, nil
+		}
 		m.notice = ""
 		if m.deleting != nil && msg.String() != "ctrl+c" {
 			m.answerDelete(msg.String() == "y")
@@ -300,6 +317,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case key.Matches(msg, m.keys.Create) && m.canCreate():
 			m.create()
+		case key.Matches(msg, m.keys.Copy) && m.canCopy():
+			return m, m.copyExample()
 		case key.Matches(msg, m.keys.Edit) && m.canEdit():
 			return m, m.edit()
 		case key.Matches(msg, m.keys.Delete) && m.canDelete():
@@ -448,6 +467,15 @@ func (m *model) create() {
 	m.notice = m.done(m.hint("Created ") + m.file(filepath.Base(path)) + m.hint(": press ") + m.key("enter") + how)
 }
 
+// copyExample returns the command that copies the example theme to the
+// clipboard. It uses the terminal's own clipboard support (OSC 52), which
+// also works over SSH. The terminal doesn't say whether it worked, so the
+// notice doesn't promise that it did.
+func (m *model) copyExample() tea.Cmd {
+	m.notice = m.done(m.hint("Copied the example, if your terminal allows it."))
+	return tea.SetClipboard(m.cfg.Example())
+}
+
 // askDelete asks whether to delete the highlighted theme. answerDelete
 // handles the answer. The themes are reloaded first, so that DeleteNote is up
 // to date. If that fails, or the theme is gone, the notice is the reload's.
@@ -473,6 +501,7 @@ func (m *model) answerDelete(yes bool) {
 	if !yes {
 		return
 	}
+	m.answeredYes = true
 	result, err := m.cfg.Delete(it)
 	// Reload even after an error: the file can be gone all the same.
 	reloaded := m.reload("")
@@ -599,7 +628,12 @@ func (m *model) content() string {
 		Notice: m.notice, Status: m.cfg.Status, Preview: m.previewView,
 		Keys: m.helpKeys(), ShortHelp: shortHelp,
 	}
-	// Allow two spaces and the 60-column schema comment in the example.
+	if m.deleting != nil {
+		// The question's keys are short already, and its y isn't copy.
+		frame.ShortHelp = nil
+	}
+	// Allow the 60-column schema comment in the example, and a column of
+	// padding on each side of it.
 	// If both panes won't fit, give the example the full width while
 	// "none yet" is selected. Moving back to a theme restores the list.
 	if m.cfg.Items[len(m.cfg.Items)-1].placeholder {
@@ -764,6 +798,7 @@ var shortHelp = map[string]string{
 	"↑/↓":   "",
 	"enter": "use",
 	"c":     "create",
+	"y":     "copy",
 	"e":     "edit",
 	"d":     "delete",
 	"q":     "quit",
@@ -773,6 +808,13 @@ var shortHelp = map[string]string{
 // no user themes is highlighted, and Config has Create and Reload.
 func (m *model) canCreate() bool {
 	return m.cfg.Create != nil && m.cfg.Reload != nil &&
+		m.cursor >= 0 && m.cursor < len(m.cfg.Items) && m.cfg.Items[m.cursor].placeholder
+}
+
+// canCopy returns true if the y key copies the example theme: the placeholder
+// for no user themes is highlighted, and Config has Example.
+func (m *model) canCopy() bool {
+	return m.cfg.Example != nil &&
 		m.cursor >= 0 && m.cursor < len(m.cfg.Items) && m.cfg.Items[m.cursor].placeholder
 }
 
@@ -809,7 +851,7 @@ func (m *model) helpKeys() []key.Binding {
 		}
 	}
 	// Up and down share one entry; j, k, g and G also work, and are
-	// described in the command's help. Enter, c, e and d are listed only if
+	// described in the command's help. Enter, c, y, e and d are listed only if
 	// they do something for the highlighted item.
 	move := key.NewBinding(key.WithHelp("↑/↓", "up/down"))
 	bindings := []key.Binding{move}
@@ -818,6 +860,9 @@ func (m *model) helpKeys() []key.Binding {
 	}
 	if m.canCreate() {
 		bindings = append(bindings, m.keys.Create)
+	}
+	if m.canCopy() {
+		bindings = append(bindings, m.keys.Copy)
 	}
 	if m.canEdit() {
 		bindings = append(bindings, m.keys.Edit)

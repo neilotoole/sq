@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,7 +46,9 @@ func newConfigThemeBrowseCmd() *cobra.Command {
 with the arrow keys (or j and k; g and G for the first and last theme).
 Press enter to use the highlighted theme, the same as "sq config theme set",
 or q to quit without choosing one. If you have no themes of your own, press
-c on "none yet" to create one, personal.yml, from the example shown.
+c on "none yet" to create one, personal.yml, from the example shown. Or
+press y to copy the example to the clipboard, in a terminal that supports
+OSC 52.
 
 On a theme of your own, press e to open its file in your editor, from
 $SQ_EDITOR or $EDITOR. Without either envar set, there's no e key. The
@@ -89,8 +92,14 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 
 	// The terminal's own background, as used by a theme with separate dark
 	// and light colors.
-	term, termBg, _ := themeTerminal(ru, o, theme.Default(), nil)
+	term, termBg, depth := themeTerminal(ru, o, theme.Default(), nil)
 	status := "Terminal: " + term.Mode + " mode, " + term.Colors()
+	// The background of the example theme, when there are no user themes.
+	var termColor colorz.Color
+	if ru.ThemeBackground != nil {
+		termColor = ru.ThemeBackground.Color
+	}
+	shade := browse.SoftShade(termColor, termBg, depth)
 
 	pr := ru.Writers.PrOut
 	home, _ := os.UserHomeDir()
@@ -222,8 +231,9 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			if dir != "" {
 				shown = tildePath(home, dir)
 			}
-			return noUserThemesBody(pr, shown, ownExample, dir != "", width)
+			return noUserThemesBody(pr, shade, shown, ownExample, dir != "", width)
 		},
+		Example: func() string { return ownExample },
 	}
 	if dir != "" {
 		cfg.State, cfg.LoadedState = func() string { return themeFilesState(dir) }, loadedState
@@ -538,15 +548,18 @@ func ownThemeBase(loader *theme.Loader, inUse string) (string, []theme.Backgroun
 // theme keeps it. (A section for one mode only, extending default, would
 // pin the new theme to that mode, since default's styles don't count toward
 // a theme's modes. Extending a theme with both modes, the new theme would
-// keep both, but a section for each is still the clearer example.) Every
-// built-in theme's header is blue, so the header is a change whichever
-// theme it extends: yellow in dark mode, and in light mode, where yellow
+// keep both, but a section for each is still the clearer example.) No
+// built-in theme's header looks like either, so the header is a change
+// whichever theme it extends: yellow in dark mode, and in light mode, where yellow
 // reads poorly, the terminal's own text color, underlined. Both are
 // terminal colors, as on the rest of the page.
 func ownThemeExample(extends string, modes []theme.Background) string {
 	description := "Yellow headers; underlined in light mode."
-	if len(modes) == 1 && modes[0] == theme.Light {
-		description = "Bold underlined headers."
+	if len(modes) == 1 {
+		description = "Yellow headers."
+		if modes[0] == theme.Light {
+			description = "Bold underlined headers."
+		}
 	}
 	var sb strings.Builder
 	sb.WriteString(config.SchemaDirectivePrefix + "https://sq.io/jsonschema/latest/theme.schema.json\n")
@@ -925,8 +938,11 @@ func boldKey(pr *output.Printing, key string) string {
 // noUserThemesBody returns the preview pane's body for noUserThemes, for a
 // pane width columns wide: a link to how to write a theme, where theme
 // files go, dir (if it's known), shown with a trailing separator so that it
-// reads as a dir, and example, the theme the c key creates if canCreate.
-func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, width int) string {
+// reads as a dir, and example, the theme the c key creates if canCreate. The
+// example has YAML colors, and the background color shade (if it's not zero),
+// which sets it apart from the rest of the pane.
+func noUserThemesBody(pr *output.Printing, shade colorz.Color, dir, example string, canCreate bool, width int,
+) string {
 	key := browse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
 	quiet := func(st *colorz.Style) func(string) string { return browse.Quiet(pr, st) }
 	link := browse.Restyle(pr, pr.Location, browse.Deemphasis(pr),
@@ -974,13 +990,17 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 	}
 	// An editor directive has to fit on one line. In a narrower terminal
 	// show the URL as an ordinary comment so the example is still YAML.
-	directive, body, _ := strings.Cut(example, "\n")
-	if ansi.StringWidth(directive)+2 <= width {
-		lines = append(lines, "", "  "+pr.Muted.Sprint(directive))
+	directive, body, _ := strings.Cut(strings.TrimRight(example, "\n"), "\n")
+	// A pane too narrow for the directive also has no rows to spare, in a
+	// 24-row window, for space around the example.
+	roomy := ansi.StringWidth(directive)+2 <= width
+	var block []string
+	if roomy {
+		block = append(block, pr.Muted.Sprint(directive))
 	} else {
 		url := strings.TrimPrefix(directive, config.SchemaDirectivePrefix)
 		for _, part := range browse.WrapPath(url, width-4) {
-			lines = append(lines, "  "+pr.Muted.Sprint("# "+part))
+			block = append(block, pr.Muted.Sprint("# "+part))
 		}
 	}
 	// Fold only at spaces to keep names such as rose-pine intact.
@@ -1000,11 +1020,62 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 		}
 		rows = append(rows, line)
 	}
-	colored := string(yamlw.Colorize(pr, []byte(strings.Join(rows, "\n"))))
-	for _, l := range strings.Split(strings.TrimRight(colored, "\n"), "\n") {
-		lines = append(lines, "  "+l)
+	block = append(block, exampleYAML(pr, strings.Join(rows, "\n"))...)
+	if roomy {
+		lines = append(lines, "", "")
+		block = append(block, "")
 	}
-	return strings.Join(lines, "\n")
+	if pr.IsMonochrome() {
+		shade = colorz.Color{}
+	}
+	return strings.Join(append(lines, shadedBlock(block, shade, width)...), "\n")
+}
+
+// shadedBlock returns rows as a block on the background color shade, with two
+// columns of padding on each side, or one if width has no room for two. If
+// shade is zero, it only indents rows, by two columns. The rows must be at
+// least two columns narrower than width.
+func shadedBlock(rows []string, shade colorz.Color, width int) []string {
+	longest := 0
+	for _, row := range rows {
+		longest = max(longest, ansi.StringWidth(row))
+	}
+	pad := "  "
+	if longest+2*len(pad) > width {
+		pad = " "
+	}
+	bg := colorz.NewStyle(colorz.Spec{Bg: shade})
+	block := make([]string, len(rows))
+	for i, row := range rows {
+		if shade.IsZero() {
+			block[i] = strings.TrimRight("  "+row, " ")
+			continue
+		}
+		block[i] = bg.Sprint(pad + row + strings.Repeat(" ", longest-ansi.StringWidth(row)) + pad)
+	}
+	return block
+}
+
+// yamlPartRegex matches the parts of colored YAML that exampleYAML looks at:
+// text with a style, including the escape sequences that set and reset it, and
+// punctuation without one.
+var yamlPartRegex = regexp.MustCompile(`\x1b\[[0-9;]*m[^\x1b]*\x1b\[[0-9;]*m|[\[\]{},:]+`)
+
+// exampleYAML returns the lines of s, the example theme's YAML, in the colors of
+// sq's YAML output, but quieter: keys aren't bold, and punctuation, which has no
+// color there, has pr's punctuation style.
+func exampleYAML(pr *output.Printing, s string) []string {
+	pr = pr.Scoped(theme.ScopeYAML).Clone()
+	key := pr.Key.Spec()
+	key.Attrs &^= colorz.AttrBold
+	pr.Key = colorz.NewStyle(key)
+	colored := yamlPartRegex.ReplaceAllStringFunc(string(yamlw.Colorize(pr, []byte(s))), func(part string) string {
+		if part[0] == '\x1b' {
+			return part
+		}
+		return pr.Punc.Sprint(part)
+	})
+	return strings.Split(colored, "\n")
 }
 
 // tildePath returns path for display: with home, if it's a prefix,
