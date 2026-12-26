@@ -348,6 +348,11 @@ func migrateSkipReason(loc string) string {
 // no answer given, so the caller exits non-zero rather than treating it as a
 // silent "no". If ctx is canceled, it returns the cancellation error.
 func promptYesNo(ctx context.Context, in io.Reader, out io.Writer, prompt string) (bool, error) {
+	if ctx.Err() != nil {
+		// Don't show the prompt.
+		return false, errz.Err(context.Cause(ctx))
+	}
+
 	fmt.Fprintf(out, "%s [y/N] ", prompt)
 	line, err := awaitInput(ctx, func() (string, error) { return bufio.NewReader(in).ReadString('\n') })
 	if ctx.Err() != nil {

@@ -82,6 +82,13 @@ func TestPromptYesNo_Canceled(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, ok)
 	require.Equal(t, "Proceed? [y/N] \n", out.String())
+
+	// The context is already canceled this time, so there's no prompt.
+	out.Reset()
+	ok, err = promptYesNo(ctx, strings.NewReader("y\n"), &out, "Proceed?")
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, ok)
+	require.Empty(t, out.String())
 }
 
 // TestAwaitInput_Canceled verifies that awaitInput doesn't read if its context

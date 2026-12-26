@@ -1206,6 +1206,11 @@ func filterToAdvertisedParams(ctx context.Context, drvr driver.Driver,
 // readPassword reads piped input silently. Interactive prompts go to stderr
 // so stdout contains only the command result.
 func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
+	if ctx.Err() != nil {
+		// Don't show the prompt.
+		return nil, errz.Err(context.Cause(ctx))
+	}
+
 	stdin := ru.Stdin
 	stat, err := stdin.Stat()
 	if err != nil {
@@ -1229,7 +1234,7 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 	}
 	passwd, err := awaitInput(ctx, func() ([]byte, error) { return term.ReadPassword(fd) })
 	if ctx.Err() != nil {
-		restoreTerminal(ctx, fd, state)
+		restoreTerminal(ctx, fd, state, 100*time.Millisecond)
 		return nil, errz.Err(context.Cause(ctx))
 	}
 	return passwd, err
@@ -1238,16 +1243,12 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 // restoreTerminal restores the terminal fd to state after a call to
 // term.ReadPassword is abandoned. ReadPassword turns off echo, and turns it on
 // again only when its read returns, which is too late if sq is exiting.
-func restoreTerminal(ctx context.Context, fd int, state *term.State) {
+func restoreTerminal(ctx context.Context, fd int, state *term.State, maxWait time.Duration) {
 	// ReadPassword runs in another goroutine, and may not have turned off echo
 	// yet. If it did so after the terminal was restored, echo would stay off.
-	// So wait for the change, but not for long: it never comes if ReadPassword
-	// didn't start, or has already returned, or if echo was off to begin with.
-	const (
-		maxWait  = 100 * time.Millisecond
-		interval = time.Millisecond
-	)
-	for deadline := time.Now().Add(maxWait); time.Now().Before(deadline); time.Sleep(interval) {
+	// So wait for the change, but no longer than maxWait: it never comes if
+	// ReadPassword has already returned, or if echo was off to begin with.
+	for deadline := time.Now().Add(maxWait); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		if cur, err := term.GetState(fd); err != nil || *cur != *state {
 			break
 		}

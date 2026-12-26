@@ -3,12 +3,16 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/term"
 
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -32,7 +36,9 @@ func TestRestoreTerminal(t *testing.T) {
 			} else {
 				time.AfterFunc(delay, change)
 			}
-			restoreTerminal(t.Context(), fd, want)
+			// The wait ends when the terminal changes. The limit is generous
+			// because a loaded machine can delay the change.
+			restoreTerminal(t.Context(), fd, want, time.Minute)
 			require.NoError(t, <-changed)
 
 			got, err := term.GetState(fd)
@@ -40,4 +46,31 @@ func TestRestoreTerminal(t *testing.T) {
 			require.Equal(t, want, got)
 		})
 	}
+}
+
+// TestRestoreTerminal_NoChange verifies that restoreTerminal gives up if the
+// terminal doesn't change.
+func TestRestoreTerminal_NoChange(t *testing.T) {
+	_, tty := tu.OpenPTY(t)
+	fd := int(tty.Fd())
+	want, err := term.GetState(fd)
+	require.NoError(t, err)
+	restoreTerminal(t.Context(), fd, want, 10*time.Millisecond)
+	got, err := term.GetState(fd)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
+// TestReadPassword_AlreadyCanceled verifies that there's no password prompt if
+// the command is already canceled.
+func TestReadPassword_AlreadyCanceled(t *testing.T) {
+	_, tty := tu.OpenPTY(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var errOut bytes.Buffer
+	ru := &run.Run{Stdin: tty, ErrOut: &errOut, Writers: &output.Writers{PrErr: output.NewPrinting()}}
+	passwd, err := readPassword(ctx, ru)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, passwd)
+	require.Empty(t, errOut.String())
 }
