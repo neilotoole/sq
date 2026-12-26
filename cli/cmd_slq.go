@@ -14,6 +14,8 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/bigquery"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/libsq"
@@ -42,7 +44,10 @@ func newSLQCmd() *cobra.Command {
 	// --render-sql is registered here on slq (the active command); the
 	// same flag is mirrored on the root cmd so it shows up in
 	// `sq --help` (see cmd_root.go). Keep the two registrations in sync.
+	// The same goes for cassandra.OptAllowFullScan. sq sql doesn't take it:
+	// it runs the statement as given, with no full-scan check.
 	cmd.Flags().Bool(flag.RenderSQL, false, flag.RenderSQLUsage)
+	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
 
 	cmd.Flags().StringArray(flag.Arg, nil, flag.ArgUsage)
 	// The --arg value is a free-form variable name (and then a literal value),
@@ -315,7 +320,9 @@ func isBareCancel(err error) bool {
 // lazily, only once the query's first row has been scanned (or the query
 // has returned no rows) without error, so that a query that fails before
 // then doesn't leave an empty database file behind (gh1599). A query that
-// fails on a later row still leaves the file, empty (gh1607).
+// fails on a later row still leaves the file, empty (gh1607). It's opened
+// earlier if the query is against destSrc too, and destSrc's conn.max-open is
+// 1, but then the query has already opened the file.
 //
 // Any other destination is opened now, before the query runs, as it was
 // before gh1599, so that a destination that can't be opened fails before a
@@ -397,6 +404,10 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 		return errz.Wrap(err, "render SQL")
 	}
 
+	reads := make([]output.SQLRead, len(res.Reads))
+	for i, read := range res.Reads {
+		reads[i] = output.SQLRead(read)
+	}
 	return ru.Writers.SQL.Render(output.SQLPayload{
 		SLQ:     slq,
 		SQL:     res.SQL,
@@ -405,7 +416,8 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 			Target: res.Target,
 			Inputs: res.Inputs,
 		},
-		Args: mArgs,
+		Reads: reads,
+		Args:  mArgs,
 	})
 }
 
@@ -502,14 +514,16 @@ func addQueryCmdFlags(cmd *cobra.Command) {
 
 	// The driver flag can be used if data is piped to sq over stdin
 	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)
-	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeDriverType))
+	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeIngestDriverType))
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestHeader)
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Key(), completeStrings(csv.NamedDelims()...)))
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
+	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
+	addOptionFlag(cmd.Flags(), bigquery.OptMaxBytesBilled)
 }
 
 // addResultFormatFlags adds the individual flags that control result
@@ -536,6 +550,9 @@ func addResultFormatFlags(cmd *cobra.Command) {
 	// available. It currently only affects sq inspect's HTML output (the
 	// Mermaid ERD); for query --html (a plain data table) it's a no-op.
 	addOptionFlag(cmd.Flags(), OptHTMLEmbedAssets)
+	// The NULL text options only apply to record output.
+	addOptionFlag(cmd.Flags(), OptHTMLNull)
+	addOptionFlag(cmd.Flags(), OptMarkdownNull)
 }
 
 // extractFlagArgsValues returns a map {key:value} of predefined variables

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -53,6 +54,16 @@ type Item struct {
 	// theme, it's the file with the problem, which can be a theme it
 	// extends.
 	EditPath string
+
+	// DeletePath is the theme's own file, which the d key deletes with
+	// Config.Delete, or empty if the item can't be deleted, such as a
+	// built-in theme.
+	DeletePath string
+
+	// DeleteNote, if non-empty, says what else deleting the theme does, such
+	// as "In use (switches to default).". It's shown after the question
+	// that the d key asks.
+	DeleteNote string
 
 	// Active is true for the active theme.
 	Active bool
@@ -97,8 +108,16 @@ type Config struct {
 	NoUserThemesBody func(width int) string
 
 	// Reload, if non-nil, reads the themes again and returns new Items and
-	// a new Preview, for the r key.
+	// a new Preview: when State changes, and after the c, d and e keys.
 	Reload func() ([]Item, func(i, width int) string, error)
+
+	// State, if non-nil, returns a string that changes when the user's theme
+	// files do. The browser calls it regularly, and reloads the themes when
+	// it changes, which needs Reload. It's called from other goroutines.
+	State func() string
+
+	// LoadedState is what State returned just before Items were read.
+	LoadedState string
 
 	// Editor, if non-nil, opens the file at path in the user's editor, for
 	// the e key on an item with an EditPath, and returns when the editor
@@ -112,6 +131,12 @@ type Config struct {
 	// file's path, whose base name the notice shows. The browser then
 	// reloads the themes, which needs Reload, and highlights the new theme.
 	Create func() (name, path string, err error)
+
+	// Delete, if non-nil, deletes user theme it, for the d key on an item
+	// with a DeletePath, once the user confirms. It returns what else
+	// changed, such as "sq now uses default", or empty. The browser then
+	// reloads the themes, which needs Reload.
+	Delete func(it Item) (result string, err error)
 
 	// Items are the themes to list.
 	Items []Item
@@ -148,7 +173,7 @@ type keyMap struct {
 	Choose key.Binding
 	Create key.Binding
 	Edit   key.Binding
-	Reload key.Binding
+	Delete key.Binding
 	Quit   key.Binding
 }
 
@@ -161,7 +186,7 @@ func defaultKeys() keyMap {
 		Choose: key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "use theme")),
 		Create: key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "create theme")),
 		Edit:   key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit theme")),
-		Reload: key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "reload themes")),
+		Delete: key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "delete theme")),
 		Quit:   key.NewBinding(key.WithKeys("q", "esc", "ctrl+c"), key.WithHelp("q", "quit")),
 	}
 }
@@ -170,9 +195,17 @@ type model struct {
 	// previews caches Preview's result for each item, for previewWidth.
 	previews map[int]string
 	chosen   string
-	// notice, if set, is the result of a reload, create or edit, shown until
-	// the next key: in the row above the help line, or in a window too
-	// short for that row, in the help line instead of the status.
+	// deleting, if set, is the item that the d key has asked about. The next
+	// key answers.
+	deleting *Item
+	// loadedState is Config.State from just before the themes were read, and
+	// seenState is from the latest check.
+	loadedState string
+	seenState   string
+	// notice, if set, is the result of a reload, create, edit or delete, or
+	// the question that the d key asks, shown until the next key: in the row
+	// above the help line, or in a window too short for that row, in the help
+	// line instead of the status.
 	notice string
 	keys   keyMap
 	cfg    Config
@@ -192,11 +225,13 @@ type model struct {
 
 func newModel(cfg Config) *model {
 	m := &model{
-		cfg:      cfg,
-		keys:     defaultKeys(),
-		previews: map[int]string{},
-		width:    80,
-		height:   24,
+		cfg:         cfg,
+		keys:        defaultKeys(),
+		loadedState: cfg.LoadedState,
+		seenState:   cfg.LoadedState,
+		previews:    map[int]string{},
+		width:       80,
+		height:      24,
 	}
 	m.cfg.Items = m.withPlaceholder(cfg.Items)
 	for i, it := range m.cfg.Items {
@@ -209,7 +244,40 @@ func newModel(cfg Config) *model {
 
 // Init implements tea.Model.
 func (m *model) Init() tea.Cmd {
-	return nil
+	return m.watch()
+}
+
+// watchInterval is the time between checks for changed theme files. A
+// change is loaded at the second check that finds it, so that an editor's
+// several writes for one save aren't read partway through.
+const watchInterval = 400 * time.Millisecond
+
+// stateMsg is the result of a check for changed theme files: what
+// Config.State returned.
+type stateMsg string
+
+// watch returns the command that makes the next check for changed theme
+// files, or nil if the browser can't check. The files are polled, instead of
+// using the OS's file events, because the themes dir might not exist yet,
+// and a theme file can be a symlink to a file in another dir.
+func (m *model) watch() tea.Cmd {
+	state := m.cfg.State
+	if state == nil || m.cfg.Reload == nil {
+		return nil
+	}
+	return tea.Tick(watchInterval, func(time.Time) tea.Msg { return stateMsg(state()) })
+}
+
+// checked handles a check for changed theme files. It reloads the themes if
+// the files have changed since they were loaded and are the same as at the
+// last check. While the d key's question is open, it waits, so that the
+// theme in question stays as it was when the user was asked.
+func (m *model) checked(state string) {
+	settled := state == m.seenState
+	m.seenState = state
+	if state != m.loadedState && settled && m.deleting == nil {
+		m.reload("")
+	}
 }
 
 // Update implements tea.Model.
@@ -219,16 +287,23 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 	case editedMsg:
 		m.edited(msg)
+	case stateMsg:
+		m.checked(string(msg))
+		return m, m.watch()
 	case tea.KeyPressMsg:
 		m.notice = ""
+		if m.deleting != nil && msg.String() != "ctrl+c" {
+			m.answerDelete(msg.String() == "y")
+			return m, nil
+		}
 		n := len(m.cfg.Items)
 		switch {
-		case key.Matches(msg, m.keys.Reload) && m.cfg.Reload != nil:
-			m.reload("")
 		case key.Matches(msg, m.keys.Create) && m.canCreate():
 			m.create()
 		case key.Matches(msg, m.keys.Edit) && m.canEdit():
 			return m, m.edit()
+		case key.Matches(msg, m.keys.Delete) && m.canDelete():
+			m.askDelete()
 		case key.Matches(msg, m.keys.Quit):
 			return m, tea.Quit
 		case key.Matches(msg, m.keys.Up):
@@ -366,17 +441,63 @@ func (m *model) create() {
 	// The new theme can be used as it is, or edited: the notice offers
 	// both, with the keys for them. The details' Source line shows the
 	// full path, so the file name is enough here.
-	how := m.hint(" to use it, or edit the file and press ") + m.key("r") + m.hint(".")
+	how := m.hint(" to use it, or edit the file to change it.")
 	if m.canEdit() {
 		how = m.hint(" to use it, or ") + m.key("e") + m.hint(" to edit it.")
 	}
 	m.notice = m.done(m.hint("Created ") + m.file(filepath.Base(path)) + m.hint(": press ") + m.key("enter") + how)
 }
 
+// askDelete asks whether to delete the highlighted theme. answerDelete
+// handles the answer. The themes are reloaded first, so that DeleteNote is up
+// to date. If that fails, or the theme is gone, the notice is the reload's.
+func (m *model) askDelete() {
+	name := m.cfg.Items[m.cursor].Name
+	if !m.reload(name) || !m.highlighted(name) || !m.canDelete() {
+		return
+	}
+	it := m.cfg.Items[m.cursor]
+	m.deleting = &it
+	m.notice = m.warned(m.hint("Delete ") + m.file(filepath.Base(it.DeletePath)) + m.hint("?"))
+	if it.DeleteNote != "" {
+		m.notice += m.hint(" " + stringz.Printable(it.DeleteNote))
+	}
+}
+
+// answerDelete deletes the theme that askDelete asked about if yes is true,
+// and reloads the themes. The cursor stays on the theme's row, for the next
+// theme, unless another theme has taken its name.
+func (m *model) answerDelete(yes bool) {
+	it := *m.deleting
+	m.deleting = nil
+	if !yes {
+		return
+	}
+	result, err := m.cfg.Delete(it)
+	// Reload even after an error: the file can be gone all the same.
+	reloaded := m.reload("")
+	switch {
+	case err != nil:
+		m.notice = m.failed("delete theme: " + err.Error())
+	case reloaded:
+		if result != "" {
+			result = ": " + stringz.Printable(result)
+		}
+		m.notice = m.done(m.hint("Deleted ") + m.file(filepath.Base(it.DeletePath)) + m.hint(result+"."))
+	}
+}
+
 // reload reads the themes again, putting the cursor on theme name, or if
 // that's empty, keeping it on the same theme if it's still there. It
 // returns false if the themes couldn't be read, which the notice says.
 func (m *model) reload(name string) bool {
+	if m.cfg.State != nil {
+		// Checked before the files are read, so that a change made while
+		// they're read is noticed. After an error, the themes are read again
+		// only when something changes.
+		m.loadedState = m.cfg.State()
+		m.seenState = m.loadedState
+	}
 	items, preview, err := m.cfg.Reload()
 	if err != nil {
 		m.notice = m.failed("reload: " + err.Error())
@@ -416,7 +537,7 @@ func (m *model) warned(styled string) string {
 
 // hint, file and key style the parts of a notice: its text in the quiet
 // hint style; a file name or path like the details' Source line; and a
-// key, such as "r", in bold, as the browser shows keys in its text.
+// key, such as "e", in bold, as the browser shows keys in its text.
 func (m *model) hint(s string) string {
 	return m.cfg.Pr.Hint.Sprint(s)
 }
@@ -477,6 +598,13 @@ func (m *model) content() string {
 		Pr: m.cfg.Pr, Header: "THEMES", Title: m.title(), Width: m.width, Height: m.height,
 		Notice: m.notice, Status: m.cfg.Status, Preview: m.previewView,
 		Keys: m.helpKeys(), ShortHelp: shortHelp,
+	}
+	// Allow two spaces and the 60-column schema comment in the example.
+	// If both panes won't fit, give the example the full width while
+	// "none yet" is selected. Moving back to a theme restores the list.
+	if m.cfg.Items[len(m.cfg.Items)-1].placeholder {
+		frame.MinPreviewWidth = 62
+		frame.PreviewFocused = m.cfg.Items[m.cursor].placeholder
 	}
 	rows, items, cursor := m.listRows(frame.NameLimit())
 	return frame.Content(rows, items, cursor, &m.offset)
@@ -595,8 +723,10 @@ func (m *model) previewView(width, height int) []string {
 		}
 		top = strings.Join(styled, "\n")
 	case it.placeholder:
-		if top != "" {
-			top = ansi.Wrap(top, width, "")
+		// Drop the introduction before cutting off the example.
+		top = ansi.Wrap(top, width, "")
+		if strings.Count(top, "\n")+2+len(lines) > height {
+			top = ""
 		}
 	default:
 		// A usable built-in theme's description is padded to the tallest
@@ -635,7 +765,7 @@ var shortHelp = map[string]string{
 	"enter": "use",
 	"c":     "create",
 	"e":     "edit",
-	"r":     "reload",
+	"d":     "delete",
 	"q":     "quit",
 }
 
@@ -653,6 +783,13 @@ func (m *model) canEdit() bool {
 		m.cursor >= 0 && m.cursor < len(m.cfg.Items) && m.cfg.Items[m.cursor].EditPath != ""
 }
 
+// canDelete returns true if the d key deletes the highlighted item: it has a
+// DeletePath, and Config has Delete and Reload.
+func (m *model) canDelete() bool {
+	return m.cfg.Delete != nil && m.cfg.Reload != nil &&
+		m.cursor >= 0 && m.cursor < len(m.cfg.Items) && m.cfg.Items[m.cursor].DeletePath != ""
+}
+
 // canChoose returns true if the highlighted item can be chosen with enter:
 // it's a usable theme, not a broken one or the placeholder for no user
 // themes.
@@ -665,8 +802,14 @@ func (m *model) canChoose() bool {
 }
 
 func (m *model) helpKeys() []key.Binding {
+	if m.deleting != nil {
+		return []key.Binding{
+			key.NewBinding(key.WithHelp("y", "delete")),
+			key.NewBinding(key.WithHelp("any other key", "cancel")),
+		}
+	}
 	// Up and down share one entry; j, k, g and G also work, and are
-	// described in the command's help. Enter, c and e are listed only if
+	// described in the command's help. Enter, c, e and d are listed only if
 	// they do something for the highlighted item.
 	move := key.NewBinding(key.WithHelp("↑/↓", "up/down"))
 	bindings := []key.Binding{move}
@@ -679,8 +822,8 @@ func (m *model) helpKeys() []key.Binding {
 	if m.canEdit() {
 		bindings = append(bindings, m.keys.Edit)
 	}
-	if m.cfg.Reload != nil {
-		bindings = append(bindings, m.keys.Reload)
+	if m.canDelete() {
+		bindings = append(bindings, m.keys.Delete)
 	}
 	bindings = append(bindings, m.keys.Quit)
 	return bindings

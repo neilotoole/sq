@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/xo/dburl"
 
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -33,6 +34,7 @@ func TestIsSQL(t *testing.T) {
 		{loc: "postgres://sq:p_ssW0rd@localhost/sqtest?sslmode=disable", want: true},
 		{loc: "mysql://sq:p_ssW0rd@tcp(localhost:3306)/sqtest", want: true},
 		{loc: "clickhouse://sakila:p_ssW0rd@localhost:9000/sakila", want: true},
+		{loc: "cassandra://sakila:p_ssW0rd@h1,h2:9042/sakila", want: true},
 	}
 
 	for _, tc := range testCases {
@@ -319,6 +321,9 @@ func TestShort(t *testing.T) {
 		{loc: "https://acme.com/", want: "acme.com"},
 		// SQL DSN with the database in query params (clickhouse), not the path.
 		{loc: "clickhouse://sakila:p_ssW0rd@localhost:9000?database=mydb", want: "sakila@localhost:9000/mydb"},
+		// Cassandra can have several hosts.
+		{loc: "cassandra://sakila:p_ssW0rd@h1,h2:9042/ks?consistency=ONE", want: "sakila@h1,h2:9042/ks"},
+		{loc: "cassandra://localhost/ks", want: "localhost/ks"},
 		// MSSQL without a "?database=" part: just user@host.
 		{loc: "sqlserver://sq:p_ssW0rd@localhost", want: "sq@localhost"},
 		// Placeholder-prefixed location is returned verbatim.
@@ -793,8 +798,12 @@ func TestShort_Placeholders(t *testing.T) {
 			want: "rqlites://host/data?token=${keyring:demo}",
 		},
 		{
+			loc:  "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
+			want: "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
+		},
+		{
 			loc:  "rqlites://host/data?password=${keyring:demo}#section",
-			want: "rqlites://host/data?password=${keyring:demo}#section",
+			want: "rqlites://host/data?password=xxxxx",
 		},
 		{
 			loc:  "rqlite://alice:${env:RQ_PW}@localhost:4001",
@@ -849,7 +858,7 @@ func TestParseUnknownSchemeRedaction(t *testing.T) {
 			require.NotContains(t, err.Error(), tc.password,
 				"Parse must not echo inline passwords on unknown schemes")
 			require.Contains(t, err.Error(), "xxxxx",
-				"redactBestEffort should mask the password")
+				"Parse should mask the location")
 		})
 	}
 }
@@ -890,6 +899,9 @@ func TestParseErrorRedaction(t *testing.T) {
 		"postgres://alice@db:99999999999999999999/sakila?sslmode=require&ssl%70assword=s3cretpw",
 		"sqlserver://alice@db:99999999999999999999?database=sakila&access_token=s3cretpw",
 		"https://db:99999999999999999999/data.csv?api_key=s3cretpw#top",
+		"postgres://alice@db:99999999999999999999/sakila?sslpassword=ab#s3cretpw",
+		"postgres://alice@db:99999999999999999999/sakila?sslmode=require#x&sslpassword=s3cretpw",
+		"postgres://alice@db:99999999999999999999/sakila?sslmode=require#sslpassword=s3cretpw",
 		"https://db:99999999999999999999/a&b=c.csv?token=s3cretpw",
 		// The userinfo pattern reads ":&token=@" as a password, and
 		// masking it hid the "&token=" before the secret value.
@@ -902,6 +914,87 @@ func TestParseErrorRedaction(t *testing.T) {
 			require.NotContains(t, err.Error(), password)
 			require.NotContains(t, location.Redact(loc), password)
 			require.NotContains(t, location.RedactLiteral(loc), password)
+		})
+	}
+}
+
+// TestParse_ErrorOmitsLocation verifies that a Parse error shows no part of
+// the location other than its scheme. A password with an unescaped '/', '?'
+// or '#' in it, or with no '@' after it, can end up in the host, port, path,
+// query or fragment, so masking only the userinfo isn't enough.
+func TestParse_ErrorOmitsLocation(t *testing.T) {
+	schemes := []string{
+		"postgres", "postgresql", "mysql", "sqlserver", "clickhouse", "oracle",
+		"rqlite", "databricks", "cassandra", "cockroachdb", "https", "unknown",
+	}
+	rests := []string{
+		"alice:s3cret/pa55@db/sakila",
+		"alice:s3cret?pa55@db/sakila",
+		"alice:s3cret#pa55@db/sakila",
+		"alice:s3cret/x:pa55@db/sakila",
+		"alice:99999999999999999999/pa55@db/sakila",
+		"alice:s3cret",
+		"alice:s3cret/sakila",
+		"alice:s3cret:db/sakila",
+		"alice:s3cret%40db/sakila",
+		"alice:%zzs3cret@db/sakila",
+		"alice:s3cret@db:pa55/sakila",
+	}
+	for _, scheme := range schemes {
+		for _, rest := range rests {
+			loc := scheme + "://" + rest
+			t.Run(tu.Name(loc), func(t *testing.T) {
+				_, err := location.Parse(loc)
+				require.Error(t, err)
+				for _, s := range []string{"s3cret", "pa55", "%zz", "9999", "alice", "sakila"} {
+					require.NotContains(t, err.Error(), s)
+				}
+			})
+		}
+	}
+
+	for _, loc := range []string{
+		"postgres:/alice:s3cret/pa55@db/sakila",
+		"alice:/s3cret@tcp(db)/sakila",
+		"alice:s3cret/pa55:/x@tcp(db)/sakila",
+		"sqlserver://alice@db?database=sakila&x=%zzs3cret",
+		"sqlserver://alice:1234#s3cret@db/sakila",
+		"rqlite://alice:1234#s3cret@db/sakila",
+		"file://alice/s3cret@db/sakila",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			_, err := location.Parse(loc)
+			require.Error(t, err)
+			for _, s := range []string{"s3cret", "pa55", "%zz", "sakila"} {
+				require.NotContains(t, err.Error(), s)
+			}
+		})
+	}
+}
+
+// TestParse_ErrorReason verifies that a Parse error, which doesn't show the
+// location, still says what's wrong with it.
+func TestParse_ErrorReason(t *testing.T) {
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{"postgres://alice:s3cret@db:x/sakila", `parse location: postgres://xxxxx: invalid port "xxxxx" after host`},
+		{"rqlite://alice:s3cret@db:x/sakila", `parse location: rqlite://xxxxx: invalid port "xxxxx" after host`},
+		{
+			"postgres://alice:s3cret@db:99999999999999999999/sakila",
+			"parse location: postgres://xxxxx: invalid port: value out of range",
+		},
+		{"postgres://alice:s3cret@[::1", "parse location: postgres://xxxxx: missing ']' in host"},
+		{"postgress://alice:s3cret@db/sakila", "parse location: xxxxx: unknown database scheme"},
+		{"cockroachdb://alice:s3cret@db/sakila", "parse location: invalid scheme: cockroachdb"},
+		{"odbc+s3cret://alice@db/sakila", "parse location: invalid scheme: odbc"},
+		{"sqlite3:/path/to/sakila.db", `parse location: invalid scheme: missing "://"`},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			_, err := location.Parse(tc.loc)
+			require.EqualError(t, err, tc.want)
 		})
 	}
 }
@@ -947,6 +1040,12 @@ func TestMergeQuery(t *testing.T) {
 		{
 			name:    "unparseable loc errors without echoing it",
 			loc:     "rqlite://alice:secret@[::1",
+			params:  url.Values{"tls": {"true"}},
+			wantErr: true,
+		},
+		{
+			name:    "password with unescaped slash not echoed",
+			loc:     "rqlite://alice:secret/x@host:4001",
 			params:  url.Values{"tls": {"true"}},
 			wantErr: true,
 		},
@@ -1029,9 +1128,14 @@ func TestStripSecrets(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "fragment after secret query param",
+			name: "hash tail after secret query param stripped",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2#frag",
-			want: "sqlite3:///data/app.db?_auth_pass=#frag",
+			want: "sqlite3:///data/app.db?_auth_pass=",
+		},
+		{
+			name: "benign fragment after non-secret query param preserved",
+			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2&mode=ro#frag",
+			want: "sqlite3:///data/app.db?_auth_pass=&mode=ro#frag",
 		},
 		{
 			name: "fragment no query",
@@ -1156,9 +1260,14 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			want: "sqlite3:///data/app.db?_auth_pass=",
 		},
 		{
-			name: "sqlite3 fragment after secret query param",
+			name: "sqlite3 hash tail after secret query param masked",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2#frag",
-			want: "sqlite3:///data/app.db?_auth_pass=xxxxx#frag",
+			want: "sqlite3:///data/app.db?_auth_pass=xxxxx",
+		},
+		{
+			name: "sqlite3 benign fragment after non-secret query param preserved",
+			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2&mode=ro#frag",
+			want: "sqlite3:///data/app.db?_auth_pass=xxxxx&mode=ro#frag",
 		},
 		{
 			name: "duckdb token query param",
@@ -1224,11 +1333,11 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			want: "rqlites://host/data?password=xxxxx",
 		},
 		{
-			// The fallback looks for secrets in the query only, not in
-			// the fragment or the path.
-			name: "query-shaped fragment unchanged in fallback",
+			// A secret query key inside a fragment is masked, while a
+			// query-shaped segment in the path stays untouched.
+			name: "query-shaped fragment masked in fallback",
 			loc:  "rqlites://host/data#section?token=overview",
-			want: "rqlites://host/data#section?token=overview",
+			want: "rqlites://host/data#section?token=xxxxx",
 		},
 		{
 			name: "query-shaped path unchanged in fallback",
@@ -1242,9 +1351,14 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			want: "rqlites://host/data?caption=section?token=overview",
 		},
 		{
-			name: "placeholder password query value and fragment kept in fallback",
+			name: "placeholder password query value and hash tail masked in fallback",
 			loc:  "rqlites://host/data?password=${keyring:demo}#section",
-			want: "rqlites://host/data?password=${keyring:demo}#section",
+			want: "rqlites://host/data?password=xxxxx",
+		},
+		{
+			name: "placeholder password query value and benign fragment kept in fallback",
+			loc:  "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
+			want: "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
 		},
 		{
 			name: "secret query value with semicolon masked whole in fallback",
@@ -1607,4 +1721,277 @@ func TestScheme(t *testing.T) {
 			require.NotContains(t, got, secret)
 		})
 	}
+}
+
+func TestRedactSignedHTTPQuery(t *testing.T) {
+	const (
+		base = "https://example.test/data.csv?"
+		meta = "sv=2024-01-01&sp=r&X-Amz-Expires=300&part=a%2Fb"
+	)
+	for _, key := range []string{
+		"subscription-key", "security-token", "X-Amz-S3session-Token",
+		"api-key", "X-Api-Key", "X-Oss-Signature", "X-Oss-Credential", "X-Oss-Security-Token",
+		"sig", "s%69G", "key", "Signature", "AWSAccessKeyId", "X-Amz-Signature",
+		"X-Amz-Credential", "X-Amz-Security-Token", "X-Goog-Signature", "X-Goog-Credential",
+	} {
+		t.Run(key, func(t *testing.T) {
+			prefix := base + meta + "&" + key + "="
+			loc := prefix + "SignedCanary%2Bvalue#top"
+			// A '#' doesn't end a secret value: see TestRedactAndStrip_FragmentSecrets.
+			require.Equal(t, prefix+"xxxxx", location.Redact(loc))
+			require.Equal(t, prefix+"xxxxx", location.RedactLiteral(loc))
+			require.Equal(t, prefix, location.StripSecrets(loc))
+
+			// The key is also found after a '#', but only in an HTTP URL.
+			frag := base + "part=1#top&" + key + "="
+			require.Equal(t, frag+"xxxxx", location.Redact(frag+"SignedCanary"))
+			require.Equal(t, frag, location.StripSecrets(frag+"SignedCanary"))
+		})
+	}
+
+	const mixed = "hTtPs://example.test/data.csv?sig=first&sig=second&key=&part=1"
+	require.Equal(t, "hTtPs://example.test/data.csv?sig=xxxxx&sig=xxxxx&key=&part=1", location.Redact(mixed))
+	const ref = base + "sig=${env:SIGNATURE}"
+	require.Equal(t, ref, location.Redact(ref))
+	require.Equal(t, base+"sig=xxxxx", location.RedactLiteral(ref))
+	require.Equal(t, base+"sig=xxxxx", location.Redact(ref+"suffix"))
+	require.Equal(t, "${env:BASE}?sig=xxxxx", location.Redact("${env:BASE}?sig=SignedCanary"))
+	for _, prefix := range []string{"${env:SCHEME}://example.test/data.csv?", "${env:URL}&"} {
+		loc := prefix + "sig=SignedCanary&part=2"
+		require.Equal(t, prefix+"sig=xxxxx&part=2", location.Redact(loc))
+		require.Equal(t, prefix+"sig=&part=2", location.StripSecrets(loc))
+		require.NotContains(t, location.ShortForDriver(loc, drivertype.CSV, false), "SignedCanary")
+		require.NotContains(t, location.Short(loc), "SignedCanary")
+	}
+	const origin = "${env:ORIGIN}/data.csv?sig=SignedCanary"
+	require.Equal(t, "${env:ORIGIN}/data.csv?sig=xxxxx", location.Redact(origin))
+	require.Equal(t, "${env:ORIGIN}/data.csv?sig=", location.StripSecrets(origin))
+	require.NotContains(t, location.Short(origin), "SignedCanary")
+	require.Equal(t, "data.csv?sig=xxxxx", location.ShortForDriver(origin, drivertype.CSV, false))
+	const mysql = "${env:USER}:PasswordCanary?key=tail@tcp(db:3306)/reports"
+	const wantMySQL = "${env:USER}:xxxxx@tcp(db:3306)/reports"
+	require.Equal(t, wantMySQL, location.ShortForDriver(mysql, drivertype.MySQL, false))
+	require.Equal(t, wantMySQL, location.Short(mysql))
+	for _, db := range []string{
+		"postgres://db.example.test/sakila?key=column",
+		"postgres://db.example.test/sakila?sslmode=require#key=column",
+	} {
+		require.Equal(t, db, location.Redact(db))
+		require.Equal(t, db, location.StripSecrets(db))
+	}
+}
+
+// TestRedactAndStrip_FragmentSecrets verifies that location redaction and
+// secret stripping do not leak secrets after an unencoded '#', whether '#'
+// appears inside a secret parameter value or precedes a credential key.
+//
+// See: https://github.com/neilotoole/sq/issues/2122.
+func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
+	testCases := []struct {
+		name             string
+		loc              string
+		wantRedact       string
+		wantRedactLit    string
+		wantStrip        string
+		checkShort       bool
+		wantShort        string
+		wantShortLiteral string
+	}{
+		{
+			name:       "password value containing hash",
+			loc:        "postgres://alice@db.example.com/sales?password=ab#cd",
+			wantRedact: "postgres://alice@db.example.com/sales?password=xxxxx",
+			wantStrip:  "postgres://alice@db.example.com/sales?password=",
+		},
+		{
+			name:       "password value starting with hash",
+			loc:        "postgres://alice@db.example.com/sales?password=#cd",
+			wantRedact: "postgres://alice@db.example.com/sales?password=xxxxx",
+			wantStrip:  "postgres://alice@db.example.com/sales?password=",
+		},
+		{
+			name:       "password value containing hash before non-secret param",
+			loc:        "postgres://alice@db.example.com/sales?password=ab#cd&sslmode=require",
+			wantRedact: "postgres://alice@db.example.com/sales?password=xxxxx&sslmode=require",
+			wantStrip:  "postgres://alice@db.example.com/sales?password=&sslmode=require",
+		},
+		{
+			name:       "credential param after hash and ampersand",
+			loc:        "postgres://alice@db.example.com/sales?sslmode=require#x&password=s3cret",
+			wantRedact: "postgres://alice@db.example.com/sales?sslmode=require#x&password=xxxxx",
+			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#x&password=",
+		},
+		{
+			name:       "credential param directly after hash",
+			loc:        "postgres://alice@db.example.com/sales?sslmode=require#password=s3cret",
+			wantRedact: "postgres://alice@db.example.com/sales?sslmode=require#password=xxxxx",
+			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#password=",
+		},
+		{
+			name:       "credential param after hash and semicolon",
+			loc:        "postgres://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
+			wantRedact: "postgres://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
+			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
+		},
+		{
+			name:       "credential value after hash containing semicolon and question mark",
+			loc:        "postgres://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
+			wantRedact: "postgres://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
+			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+		},
+		{
+			name:       "credential param after hash without query",
+			loc:        "postgres://alice@db.example.com/sales#x?password=s3cret",
+			wantRedact: "postgres://alice@db.example.com/sales#x?password=xxxxx",
+			wantStrip:  "postgres://alice@db.example.com/sales#x?password=",
+		},
+		{
+			name:       "credential param after multiple hashes",
+			loc:        "postgres://alice@db.example.com/sales?foo#x#token=ab#cd",
+			wantRedact: "postgres://alice@db.example.com/sales?foo#x%23token=xxxxx",
+			wantStrip:  "postgres://alice@db.example.com/sales?foo#x#token=",
+		},
+		{
+			name:       "credential param after non-secret param and second hash",
+			loc:        "postgres://alice@db.example.com/sales?foo#bar=1#token=s3cret",
+			wantRedact: "postgres://alice@db.example.com/sales?foo#bar=1%23token=xxxxx",
+			wantStrip:  "postgres://alice@db.example.com/sales?foo#bar=1#token=",
+		},
+		{
+			name:       "sqlite3 auth_pass containing hash",
+			loc:        "sqlite3:///data/app.db?_auth_pass=ab#cd",
+			wantRedact: "sqlite3:///data/app.db?_auth_pass=xxxxx",
+			wantStrip:  "sqlite3:///data/app.db?_auth_pass=",
+		},
+		{
+			name:       "rqlite auth_token containing hash",
+			loc:        "rqlite://alice@localhost:4001/mydb?auth_token=ab#cd",
+			wantRedact: "rqlite://alice@localhost:4001/mydb?auth_token=xxxxx",
+			wantStrip:  "rqlite://alice@localhost:4001/mydb?auth_token=",
+		},
+		{
+			name:       "unknown scheme fallback password containing hash",
+			loc:        "rqlites://host/data?password=ab#cd",
+			wantRedact: "rqlites://host/data?password=xxxxx",
+			wantStrip:  "rqlites://host/data?password=",
+			checkShort: true,
+			wantShort:  "rqlites://host/data?password=xxxxx",
+		},
+		{
+			name:       "unknown scheme fallback credential after hash",
+			loc:        "rqlites://host/data?sslmode=require#x&password=s3cret",
+			wantRedact: "rqlites://host/data?sslmode=require#x&password=xxxxx",
+			wantStrip:  "rqlites://host/data?sslmode=require#x&password=",
+			checkShort: true,
+			wantShort:  "rqlites://host/data?sslmode=require#x&password=xxxxx",
+		},
+		{
+			name:       "unknown scheme fallback query-shaped fragment",
+			loc:        "rqlites://host/data#section?token=s3cret",
+			wantRedact: "rqlites://host/data#section?token=xxxxx",
+			wantStrip:  "rqlites://host/data#section?token=",
+			checkShort: true,
+			wantShort:  "rqlites://host/data#section?token=xxxxx",
+		},
+		{
+			name:       "mixed placeholder and hash tail masked",
+			loc:        "rqlites://host/data?password=${keyring:demo}#tail",
+			wantRedact: "rqlites://host/data?password=xxxxx",
+			wantStrip:  "rqlites://host/data?password=",
+			checkShort: true,
+			wantShort:  "rqlites://host/data?password=xxxxx",
+		},
+		{
+			name:             "placeholder secret before non-secret param and benign fragment kept",
+			loc:              "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
+			wantRedact:       "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
+			wantRedactLit:    "rqlites://host/data?password=xxxxx&mode=ro#section",
+			wantStrip:        "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
+			checkShort:       true,
+			wantShort:        "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
+			wantShortLiteral: "rqlites://host/data?password=xxxxx&mode=ro#section",
+		},
+		{
+			name:       "benign fragment after non-secret param preserved",
+			loc:        "postgres://alice:pw@db.example.com/sales?sslmode=require#top",
+			wantRedact: "postgres://alice:xxxxx@db.example.com/sales?sslmode=require#top",
+			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#top",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			wantLit := tc.wantRedactLit
+			if wantLit == "" {
+				wantLit = tc.wantRedact
+			}
+			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
+			require.Equal(t, wantLit, location.RedactLiteral(tc.loc))
+			require.Equal(t, tc.wantRedact, location.RedactForDiagnostics(tc.loc, false))
+			require.Equal(t, wantLit, location.RedactForDiagnostics(tc.loc, true))
+			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
+			if tc.checkShort {
+				wantShortLit := tc.wantShortLiteral
+				if wantShortLit == "" {
+					wantShortLit = tc.wantShort
+				}
+				require.Equal(t, tc.wantShort, location.Short(tc.loc))
+				require.Equal(t, wantShortLit, location.ShortLiteral(tc.loc))
+			}
+		})
+	}
+}
+
+// TestRedactAndStrip_FragmentWithoutQuery covers the schemes parsed with
+// url.ParseRequestURI, which reads a '#' in the path as path text.
+func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
+	testCases := []struct {
+		loc        string
+		wantRedact string
+		wantStrip  string
+	}{
+		{
+			loc:        "https://alice:pw@example.com/data.csv#password=ab#cd",
+			wantRedact: "https://alice:xxxxx@example.com/data.csv#password=xxxxx",
+			wantStrip:  "https://alice@example.com/data.csv#password=",
+		},
+		{
+			loc:        "https://example.com/data.csv#x&sig=s3cret",
+			wantRedact: "https://example.com/data.csv#x&sig=xxxxx",
+			wantStrip:  "https://example.com/data.csv#x&sig=",
+		},
+		{
+			loc:        "rqlite://localhost:4001/mydb#auth_token=s3cret",
+			wantRedact: "rqlite://localhost:4001/mydb#auth_token=xxxxx",
+			wantStrip:  "rqlite://localhost:4001/mydb#auth_token=",
+		},
+		{
+			loc:        "databricks://example.com/path#token=s3cret",
+			wantRedact: "databricks://example.com/path#token=xxxxx",
+			wantStrip:  "databricks://example.com/path#token=",
+		},
+		{
+			loc:        "https://example.com/data.csv#top",
+			wantRedact: "https://example.com/data.csv#top",
+			wantStrip:  "https://example.com/data.csv#top",
+		},
+		{
+			loc:        "https://example.com/a%23b.csv",
+			wantRedact: "https://example.com/a%23b.csv",
+			wantStrip:  "https://example.com/a%23b.csv",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
+			require.Equal(t, tc.wantRedact, location.RedactLiteral(tc.loc))
+			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
+		})
+	}
+
+	t.Run("hash in username", func(t *testing.T) {
+		const loc = "https://al#ice:s3cret@example.com/data.csv"
+		require.Equal(t, "https://al#ice:xxxxx@example.com/data.csv", location.Redact(loc))
+	})
 }

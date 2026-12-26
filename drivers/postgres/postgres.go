@@ -104,11 +104,24 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "array_agg", "string_agg", "json_agg", "jsonb_agg", "json_object_agg",
+		"jsonb_object_agg", "xmlagg", "bool_and", "bool_or", "every", "bit_and", "bit_or",
+		"bit_xor", "stddev", "stddev_pop", "stddev_samp", "variance", "var_pop", "var_samp",
+		"corr", "covar_pop", "covar_samp":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
 		// Unconstrained DECIMAL limits from https://www.postgresql.org/docs/current/datatype-numeric.html.
 		IngestDecimal:  kind.DecimalRange{IntegerDigits: 131072, FractionalDigits: 16383},
+		ClassifyFunc:   classifyFunc,
 		Type:           drivertype.Pg,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,
@@ -585,7 +598,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 }
 
 // NewBatchInsert implements driver.SQLDriver.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)

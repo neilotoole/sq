@@ -192,7 +192,9 @@ type RenderResult struct {
 	// Target is the handle of the source that the SQL targets. For
 	// cross-source queries this is the synthetic join DB handle,
 	// generated as "@join_<uniq>" (see libsq/driver/grips.go). For
-	// queries with no active source this is the scratch source's handle.
+	// queries with no active source this is the scratch source's handle. A
+	// query on one source whose driver is a driver.TableReadPlanner can also
+	// target the join DB: Inputs then holds the source.
 	Target string `json:"target" yaml:"target"`
 
 	// Inputs is the set of input source handles referenced by the SLQ,
@@ -203,6 +205,20 @@ type RenderResult struct {
 	// into the join DB; Target in that case names the join DB rather
 	// than any of these inputs. SLQ2SQL itself does no staging.
 	Inputs []string `json:"inputs" yaml:"inputs"`
+
+	// Reads holds the native queries that read the tables of the sources whose
+	// driver is a driver.TableReadPlanner, if SQL executes on the scratch
+	// database. SQL doesn't evaluate the conditions that they apply.
+	Reads []RenderedRead `json:"reads,omitempty" yaml:"reads,omitempty"`
+}
+
+// RenderedRead is a query that reads a table for a RenderResult.
+type RenderedRead struct {
+	// Source is the handle of the source that the query executes on.
+	Source string `json:"source" yaml:"source"`
+
+	// SQL is the query, in the source's own language.
+	SQL string `json:"sql" yaml:"sql"`
 }
 
 // newRenderResult constructs a RenderResult, returning an error if any
@@ -253,7 +269,16 @@ func SLQ2SQL(ctx context.Context, qc *QueryContext, query string) (*RenderResult
 	}
 
 	src := p.targetGrip.Source()
-	return newRenderResult(p.targetSQL, src.Type, src.Handle, p.inputSourceHandles())
+	res, err := newRenderResult(p.targetSQL, src.Type, src.Handle, p.inputSourceHandles())
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range p.tasks {
+		if jt, ok := t.(*joinCopyTask); ok && jt.plan != nil {
+			res.Reads = append(res.Reads, RenderedRead{Source: jt.fromGrip.Source().Handle, SQL: jt.plan.SQL})
+		}
+	}
+	return res, nil
 }
 
 // inputSourceHandles returns the set of source handles that the SLQ
@@ -263,7 +288,8 @@ func SLQ2SQL(ctx context.Context, qc *QueryContext, query string) (*RenderResult
 // are the handles of the sources that would be staged into the join
 // DB. When the pipeline has no joinCopyTasks — single-source queries,
 // and the no-active-source / scratch-source case — the result is a
-// one-element slice equal to p.targetGrip's handle.
+// one-element slice equal to p.targetGrip's handle, or to p.noTableHandle if
+// that's set.
 func (p *pipeline) inputSourceHandles() []string {
 	seen := map[string]bool{}
 	var handles []string
@@ -279,7 +305,11 @@ func (p *pipeline) inputSourceHandles() []string {
 		seen[h] = true
 		handles = append(handles, h)
 	}
-	if len(handles) == 0 {
+	switch {
+	case len(handles) > 0:
+	case p.noTableHandle != "":
+		handles = []string{p.noTableHandle}
+	default:
 		handles = []string{p.targetGrip.Source().Handle}
 	}
 	return handles
@@ -358,11 +388,46 @@ type sqlQuery struct {
 	// rc is set for a rendered SLQ query, never for raw SQL.
 	rc *render.Context
 
+	// check, if non-nil, is called with each record. If it returns an error,
+	// the query fails with it.
+	check func(recMeta record.Meta, rec record.Record) error
+
 	text string
 	args []any
 
 	// hideSQL is set when text can contain inlined SLQ arguments.
 	hideSQL bool
+}
+
+// checkRecord calls q.check, if set.
+func (q *sqlQuery) checkRecord(recMeta record.Meta, rec record.Record) error {
+	if q.check == nil {
+		return nil
+	}
+	return q.check(recMeta, rec)
+}
+
+// queryDB returns the DB that querySQL runs its query against: db, or grip's DB
+// if db is nil. It returns an error if the query would hold the only connection
+// that recw can use. See checkConnLimit.
+func queryDB(ctx context.Context, grip driver.Grip, db sqlz.DB, recw RecordWriter) (sqlz.DB, error) {
+	if err := checkConnLimit(ctx, grip, recw); err != nil {
+		return nil, err
+	}
+	if db != nil {
+		return db, nil
+	}
+	return grip.DB(ctx)
+}
+
+// queryDBSource returns the source of the database that grip's queries run
+// against. For a document source, that's the database that the document was
+// ingested into, and not grip.Source, which is the document.
+func queryDBSource(grip driver.Grip) *source.Source {
+	if bg, ok := grip.(driver.BackingGripper); ok {
+		return bg.BackingGrip().Source()
+	}
+	return grip.Source()
 }
 
 func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
@@ -371,11 +436,9 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	log := lg.FromContext(ctx)
 	errw := grip.SQLDriver().ErrWrapFunc()
 
-	if db == nil {
-		var err error
-		if db, err = grip.DB(ctx); err != nil {
-			return err
-		}
+	db, err := queryDB(ctx, grip, db, recw)
+	if err != nil {
+		return err
 	}
 
 	// The query runs with ctx, whose cancelFn is passed to recw.Open: if recw
@@ -520,7 +583,7 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 				i, recMeta[i].Name(), rec[i])
 		}
 
-		return rec, nil
+		return rec, query.checkRecord(recMeta, rec)
 	}
 
 	// toRecord returns the row in scanRow as a Record. Every driver's row
@@ -552,6 +615,12 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	// '001' as 1.
 	if hasNext {
 		if err = scanCurrent(); err != nil {
+			return err
+		}
+	}
+
+	if w, ok := recw.(*DBWriter); ok {
+		if err = w.setQuery(grip.Source(), queryDBSource(grip), recMeta); err != nil {
 			return err
 		}
 	}

@@ -444,10 +444,39 @@ func TestResolve_RebuildExemptErrors(t *testing.T) {
 }
 
 func TestResolve_InvalidServerVer(t *testing.T) {
-	for _, ver := range []string{"", "8.0", "nope"} {
+	for _, ver := range []string{" ", "8.0", "nope"} {
 		t.Run(ver, func(t *testing.T) {
 			_, err := typetest.Resolve([]typetest.Case{intCase("int")}, ver)
 			require.Error(t, err)
+		})
+	}
+}
+
+// TestResolve_NoServerVer verifies that the server version can be empty, for
+// an engine that has none, but only if no case depends on it.
+func TestResolve_NoServerVer(t *testing.T) {
+	cols, err := typetest.Resolve([]typetest.Case{intCase("a"), intCase("b")}, "")
+	require.NoError(t, err)
+	want, err := typetest.Resolve([]typetest.Case{intCase("a"), intCase("b")}, "v9.1.0")
+	require.NoError(t, err)
+	require.Equal(t, want, cols)
+
+	minVer := intCase("min_ver")
+	minVer.MinVer = "v8.0.0"
+	for _, c := range []typetest.Case{
+		minVer,
+		intCase("override").WithVersionOverrides(typetest.Override{
+			Before: "v8.0.0",
+			Want:   typetest.Want{Kind: typetest.Is(kind.Text)},
+		}),
+	} {
+		t.Run(c.Name, func(t *testing.T) {
+			// Not the first case, so that it isn't only the first that's checked.
+			cases := []typetest.Case{intCase("a"), c}
+			_, err := typetest.Resolve(cases, "v9.1.0")
+			require.NoError(t, err)
+			_, err = typetest.Resolve(cases, "")
+			require.ErrorContains(t, err, "case {"+c.Name+"}: depends on the server version, but the server has none")
 		})
 	}
 }

@@ -14,6 +14,8 @@ import (
 	"github.com/neilotoole/sq/cli/output/xlsxw"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/bigquery"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/mysql"
@@ -268,10 +270,13 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		OptProgressMaxBars,
 		OptCompact,
 		OptHTMLEmbedAssets,
+		OptHTMLNull,
+		OptMarkdownNull,
 		OptPingCmdTimeout,
 		OptShellCompletionTimeout,
 		OptShellCompletionLog,
 		OptShellCompletionGroupFilter,
+		OptUpdateCheck,
 		config.OptConfigLockTimeout,
 		OptLogEnabled,
 		OptLogFile,
@@ -305,7 +310,10 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		driver.OptIngestSampleSize,
 		csv.OptDelim,
 		csv.OptEmptyAsNull,
+		csv.OptTextColumns,
 		databricks.OptAnsiMode,
+		cassandra.OptAllowFullScan,
+		bigquery.OptMaxBytesBilled,
 		mysql.OptTinyint1As,
 		OptDebugTrackMemory,
 		pprofile.OptMode,

@@ -31,7 +31,7 @@ reading credentials or changing your configuration.
 
 ```sh
 sq inspect @sales.orders --jsonschema -M > orders.schema.json
-sq rm @sales --jsonschema -M | jq '.examples[0]'
+sq driver ls --jsonschema -M | jq '.examples[0]'
 ```
 
 Use `-M` to disable color. With the default indentation, the first command writes
@@ -91,6 +91,14 @@ Both schemas allow new option names. Use `sq config get OPTION --jsonschema` to 
 whether your installed version recognizes a particular option.
 If you edit `sq.yml` by hand and enter a value of the wrong type, ordinary output
 shows the value as written and may fail schema validation.
+
+## Edit configuration
+
+`sq jsonschema config -M` prints [`config.schema.json`](config.schema.json) for `sq.yml`.
+Look up its URL in `jsonschema.global.config` in `sq version --json` or `sq help --json`.
+`sq config edit` uses `#/$defs/Options` for base options and `#/$defs/Source` for one source.
+The editor schema checks for unregistered keys and options that don't apply to a source.
+See [editor setup](https://sq.io/docs/cmd/jsonschema-config) for examples and offline use.
 
 ## Edit a theme
 

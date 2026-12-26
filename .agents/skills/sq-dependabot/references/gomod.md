@@ -30,14 +30,16 @@ envar, so green PR checks and `make test-short` never run the new library
 against a database. Dispatch the legs for the engine yourself, on the pushed
 roll-up branch:
 
-| Module                                   | Engines (dispatch inputs) |
-| ---------------------------------------- | ------------------------- |
-| `github.com/jackc/pgx/v5`                | `postgres`                |
-| `github.com/go-sql-driver/mysql`         | `mysql`, `mariadb`        |
-| `github.com/microsoft/go-mssqldb`        | `sqlserver`               |
-| `github.com/ClickHouse/clickhouse-go/v2` | `clickhouse`              |
-| `github.com/sijms/go-ora/v2`             | `oracle`                  |
-| `github.com/rqlite/gorqlite`             | `rqlite`                  |
+| Module                                       | Engines (dispatch inputs)          |
+| -------------------------------------------- | ---------------------------------- |
+| `github.com/jackc/pgx/v5`                    | `postgres`                         |
+| `github.com/go-sql-driver/mysql`             | `mysql`, `mariadb`                 |
+| `github.com/microsoft/go-mssqldb`            | `sqlserver`                        |
+| `github.com/ClickHouse/clickhouse-go/v2`     | `clickhouse`                       |
+| `github.com/sijms/go-ora/v2`                 | `oracle`                           |
+| `github.com/rqlite/gorqlite`                 | `rqlite`                           |
+| `github.com/databricks/databricks-sql-go/v2` | None: dispatch `db-databricks.yml` |
+| `cloud.google.com/go/bigquery`               | None: dispatch `db-bigquery.yml`   |
 
 ```bash
 gh workflow run db-integration.yml --ref <branch> -f mysql=bookends -f mariadb=bookends
@@ -70,6 +72,7 @@ in `go.mod`).
 | `goimports-reviser` | `make fmt`, then `git status`. If it reorders imports across the tree, hold it for its own PR.                                                                                                                                                                                                       |
 | `tparse`            | `cd tools/tparse && go tool tparse -v` prints the new version.                                                                                                                                                                                                                                       |
 | `betteralign`       | `make gen` (it runs betteralign on the generated parser), then `git status` shows no change.                                                                                                                                                                                                         |
+| `vacuum`            | Update the digests in [`tools/vacuum/vacuum.sh`](../../../../tools/vacuum/vacuum.sh) from the release's `checksums.txt`, then `make jsonschema-lint` passes.                                                                                                                                         |
 
 ## Validate
 

@@ -182,3 +182,40 @@ func TestMaybeFloatToInt(t *testing.T) {
 		require.True(t, math.IsNaN(got))
 	})
 }
+
+// TestProcessor_LeadingEmpties verifies that objects with no fields to store,
+// before the first that has one, are counted and not held in memory. After
+// that, an empty object is held, to keep its place among the others.
+func TestProcessor_LeadingEmpties(t *testing.T) {
+	proc := newProcessor(true, kind.DecimalRange{})
+	process := func(chunk string) {
+		obj, err := decodeJSONLLine([]byte(chunk))
+		require.NoError(t, err)
+		_, err = proc.processObject(obj, []byte(chunk))
+		require.NoError(t, err)
+	}
+
+	for range 10 {
+		process(`{}`)
+		process(`{"n": {}}`)
+	}
+	require.Equal(t, 20, proc.leadingEmpties)
+	require.Empty(t, proc.unwrittenObjVals)
+
+	process(`{"a": 1}`)
+	process(`{}`)
+	require.Equal(t, 20, proc.leadingEmpties)
+	require.Len(t, proc.unwrittenObjVals, 2)
+}
+
+// TestObjectsInArrayScanner_LastObject verifies that the scanner checks what
+// follows the array before it returns the last object, because type detection
+// can stop there.
+func TestObjectsInArrayScanner_LastObject(t *testing.T) {
+	for _, input := range []string{`[{"a":1}]x`, `[{"a":1}] [{"a":2}]`} {
+		sc := newObjectInArrayScanner(slog.New(slog.DiscardHandler), strings.NewReader(input))
+		obj, _, err := sc.next()
+		require.Error(t, err, input)
+		require.Nil(t, obj, input)
+	}
+}

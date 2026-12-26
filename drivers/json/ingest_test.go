@@ -3,14 +3,18 @@ package json_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	stdj "encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -18,8 +22,11 @@ import (
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/json"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -789,6 +796,17 @@ func TestScanObjectsInArray(t *testing.T) {
 		{in: `[{"a":1},{"a":2}]`, wantObjs: m2, wantChunks: []string{`{"a":1}`, `{"a":2}`}},
 		{in: `[,{"a":1},{"a":2}]`, wantErr: true},
 		{in: `[{"a":1},,{"a":2}]`, wantErr: true},
+		{in: `[`, wantErr: true},
+		{in: `[{"a":1}`, wantErr: true},
+		{in: `[{"a":1},`, wantErr: true},
+		{in: `[{"a":1} {"a":2}]`, wantErr: true},
+		{in: `[{"a":1}}`, wantErr: true},
+		{in: `[{"a":1}],`, wantErr: true},
+		{in: `[{"a":1}] [{"a":2}]`, wantErr: true},
+		{in: `[null]`, wantErr: true},
+		{in: `[null,{"a":1}]`, wantErr: true},
+		{in: `[{"a":1},null]`, wantErr: true},
+		{in: `[{"a":1},null,{"a":2}]`, wantErr: true},
 		{in: `  [{"a":1},{"a":2}]`, wantObjs: m2, wantChunks: []string{`{"a":1}`, `{"a":2}`}},
 		{in: `[{"a":1}, {"a":2}]`, wantObjs: m2, wantChunks: []string{`{"a":1}`, `{"a":2}`}},
 		{in: `[{"a":1} ,{"a":2}]`, wantObjs: m2, wantChunks: []string{`{"a":1}`, `{"a":2}`}},
@@ -1746,6 +1764,625 @@ func TestIngest_DuckDBDecimal(t *testing.T) {
 				require.NoError(t, tr.Exec("--ingest.driver", format, "--csv", "--header=false", ".data"))
 				require.Equal(t, [][]string{{f}, {n}, {f}}, tr.BindCSV())
 			})
+		}
+	}
+}
+
+// cancelingObjectReader returns one JSON object per Read call. After
+// cancelAfter objects, it cancels the ingest ctx and keeps producing objects,
+// so that the ingest sees the cancel partway through its input.
+type cancelingObjectReader struct {
+	cancel      context.CancelFunc
+	pending     []byte
+	array       bool
+	n           int
+	cancelAfter int
+}
+
+func (r *cancelingObjectReader) Read(p []byte) (int, error) {
+	if len(r.pending) == 0 {
+		switch {
+		case r.array && r.n == 0:
+			r.pending = []byte(`[{"a": 0}`)
+		case r.array:
+			r.pending = []byte(`,{"a": ` + strconv.Itoa(r.n) + `}`)
+		default:
+			r.pending = []byte(`{"a": ` + strconv.Itoa(r.n) + "}\n")
+		}
+		r.n++
+		if r.n == r.cancelAfter {
+			r.cancel()
+		}
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
+}
+
+// TestIngest_cancelReleasesConnBeforeReturn verifies that when a JSON or JSONL
+// ingest is canceled partway through, the ingest does not return until its tx
+// is rolled back and its connection is released back to the pool (gh1689).
+//
+// The ingest tx was begun with the cancelable ctx, so database/sql's own
+// Tx.awaitDone goroutine also rolled back the tx on cancel, racing the
+// ingest's deferred rollback. When awaitDone won, the deferred Rollback
+// returned ErrTxDone immediately, and the ingest returned while that goroutine
+// still held (and then closed) the connection. The caller then closes the
+// cache DB and deletes its file, which on Windows fails while the file is
+// still open. The race is timing dependent, so the test runs many iterations.
+func TestIngest_cancelReleasesConnBeforeReturn(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	testCases := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		array    bool
+	}{
+		{name: "json", ingestFn: json.IngestJSON, array: true},
+		{name: "jsonl", ingestFn: json.IngestJSONL},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			grip, err := th.Grips().OpenEphemeral(th.Context)
+			require.NoError(t, err)
+			src := grip.Source()
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+
+			const iterations = 100
+			for i := range iterations {
+				logBuf := &bytes.Buffer{}
+				log := slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+				ctx, cancel := context.WithCancel(lg.NewContext(th.Context, log))
+
+				rdr := &cancelingObjectReader{cancel: cancel, array: tc.array, cancelAfter: 500}
+				newRdrFn := func(context.Context) (io.ReadCloser, error) {
+					return io.NopCloser(rdr), nil
+				}
+				job := json.NewIngestJob(src, newRdrFn, grip, 0, true)
+
+				err = tc.ingestFn(ctx, job)
+				cancel()
+				require.ErrorIs(t, err, context.Canceled, "iteration %d", i)
+				require.Zero(t, db.Stats().InUse,
+					"iteration %d: tx conn still in use after the ingest returned", i)
+				require.NotContains(t, logBuf.String(), "already been committed or rolled back",
+					"iteration %d: tx was rolled back by another goroutine", i)
+				require.NotContains(t, logBuf.String(), "connection is already closed",
+					"iteration %d: conn was closed by another goroutine", i)
+			}
+		})
+	}
+}
+
+// cancelAtEOFReader reads from r, and cancels the ingest ctx when r is
+// exhausted, just before reporting io.EOF.
+type cancelAtEOFReader struct {
+	r      io.Reader
+	cancel context.CancelFunc
+}
+
+func (r *cancelAtEOFReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		r.cancel()
+	}
+	return n, err
+}
+
+// TestIngest_cancelBeforeCommitRollsBack verifies that a cancel that arrives
+// after the last object is inserted, but before the commit, still rolls back
+// the ingest tx. The tx ctx can't be canceled (gh1689), so tx.Commit won't
+// refuse on its own; the ingest must check ctx before committing.
+func TestIngest_cancelBeforeCommitRollsBack(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			input:    `[{"a": 1},{"a": 2},{"a": 3},{"a": 4},{"a": 5}]`,
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			input:    "{\"a\": 1}\n{\"a\": 2}\n{\"a\": 3}\n{\"a\": 4}\n{\"a\": 5}\n",
+		},
+		{
+			// This must not be reported as empty input.
+			name:     "jsonl_no_fields",
+			ingestFn: json.IngestJSONL,
+			input:    "{}\n{}\n",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			grip, err := th.Grips().OpenEphemeral(th.Context)
+			require.NoError(t, err)
+			src := grip.Source()
+
+			ctx, cancel := context.WithCancel(th.Context)
+			t.Cleanup(cancel)
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(&cancelAtEOFReader{r: strings.NewReader(tc.input), cancel: cancel}), nil
+			}
+			// With a sample size of 1, each object is inserted as soon as it's
+			// read, so nothing is left to write after the input is exhausted.
+			job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+
+			err = tc.ingestFn(ctx, job)
+			require.ErrorIs(t, err, context.Canceled)
+
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			var n int
+			require.NoError(t, db.QueryRowContext(th.Context,
+				"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'data'").Scan(&n))
+			require.Zero(t, n, "a canceled ingest must not commit")
+		})
+	}
+}
+
+// batchCountGrip is a driver.Grip whose SQLDriver counts the ways that rows are
+// inserted.
+type batchCountGrip struct {
+	driver.Grip
+	drvr *batchCountDriver
+}
+
+func (g *batchCountGrip) SQLDriver() driver.SQLDriver { return g.drvr }
+
+type batchCountDriver struct {
+	driver.SQLDriver
+	batches int // Calls of NewBatchInsert.
+	stmts   int // Calls of PrepareInsertStmt, other than by NewBatchInsert.
+}
+
+func (d *batchCountDriver) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn, db sqlz.DB,
+	src *source.Source, tbl string, cols []string,
+) (*driver.BatchInsert, error) {
+	d.batches++
+	return d.SQLDriver.NewBatchInsert(ctx, msg, conn, db, src, tbl, cols)
+}
+
+func (d *batchCountDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, tbl string, cols []string,
+	numRows int,
+) (*driver.StmtExecer, error) {
+	d.stmts++
+	return d.SQLDriver.PrepareInsertStmt(ctx, db, tbl, cols, numRows)
+}
+
+// TestIngest_DuckDBBatch verifies that JSON and JSONL ingest into DuckDB uses
+// one batch insert, even if the objects have different fields, instead of an
+// INSERT per object (gh2230).
+func TestIngest_DuckDBBatch(t *testing.T) {
+	t.Parallel()
+
+	const (
+		repeat   = 1000
+		wantRows = repeat * 5
+	)
+	objs := make([]string, 0, wantRows)
+	for range repeat {
+		objs = append(
+			objs,
+			`{"i": 1, "s": "a", "n": {"x": 1.5}}`,
+			`{}`,
+			`{"i": null, "b": true}`,
+			`{"n": {"x": 2}, "arr": [1, 2], "s": ""}`,
+			`{"s": 7, "i": 2.0}`,
+		)
+	}
+	want := [][]any{
+		{int64(1), "a", 1.5, nil},
+		{nil, nil, nil, nil},
+		{nil, nil, nil, true},
+		{nil, "", 2.0, nil},
+		{int64(2), "7", nil, nil},
+	}
+
+	testCases := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{name: "json", ingestFn: json.IngestJSON, input: "[" + strings.Join(objs, ",") + "]"},
+		{name: "jsonl", ingestFn: json.IngestJSONL, input: strings.Join(objs, "\n")},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Add(&source.Source{
+				Handle:   "@duck_" + tc.name,
+				Type:     drivertype.DuckDB,
+				Location: "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb")),
+			})
+			grip := th.Open(src)
+			drvr := &batchCountDriver{SQLDriver: grip.SQLDriver()}
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(tc.input)), nil
+			}
+
+			job := json.NewIngestJob(src, newRdrFn, &batchCountGrip{Grip: grip, drvr: drvr}, 1, true)
+			require.NoError(t, tc.ingestFn(th.Context, job))
+			require.Equal(t, 1, drvr.batches)
+			require.Zero(t, drvr.stmts)
+
+			sink, err := th.QuerySQL(src, nil, "SELECT i, s, n_x, b FROM data ORDER BY rowid")
+			require.NoError(t, err)
+			require.Equal(t, []kind.Kind{kind.Int, kind.Text, kind.Float, kind.Bool}, sink.RecMeta.Kinds())
+			require.Len(t, sink.Recs, wantRows)
+			for i, rec := range sink.Recs {
+				require.Equal(t, want[i%len(want)], []any(rec), "row %d", i)
+			}
+		})
+	}
+}
+
+// emptyObjectFormats are the JSON formats that hold objects.
+var emptyObjectFormats = []struct {
+	name     string
+	ingestFn func(context.Context, *json.IngestJob) error
+	input    func(objs []string) string
+	emptyErr string
+}{
+	{
+		name:     "json",
+		ingestFn: json.IngestJSON,
+		input:    func(objs []string) string { return "[" + strings.Join(objs, ",") + "]" },
+		emptyErr: "empty JSON input",
+	},
+	{
+		name:     "jsonl",
+		ingestFn: json.IngestJSONL,
+		input:    func(objs []string) string { return strings.Join(objs, "\n") },
+		emptyErr: "empty JSONL input",
+	},
+}
+
+// emptyObjectSampleSizes are sample sizes that end the sample before, during
+// and after the objects of the empty object tests.
+var emptyObjectSampleSizes = []int{0, 1, 2, 100}
+
+// newScratchSource returns a source for an empty database of type typ, which
+// must be drivertype.SQLite or drivertype.DuckDB.
+func newScratchSource(t *testing.T, th *testh.Helper, typ drivertype.Type) *source.Source {
+	t.Helper()
+	fp := filepath.Join(tu.TempDir(t), "scratch.db")
+	if typ == drivertype.SQLite {
+		// Unlike DuckDB, sq won't create a missing SQLite file.
+		require.NoError(t, os.WriteFile(fp, nil, 0o600))
+	}
+	return th.Add(&source.Source{
+		Handle:   "@scratch",
+		Type:     typ,
+		Location: typ.String() + "://" + filepath.ToSlash(fp),
+	})
+}
+
+// TestIngest_EmptyObjects verifies that an object with no fields to store is
+// kept, in order, as a row of nulls, if another object has a field (gh2296).
+func TestIngest_EmptyObjects(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name string
+		objs []string
+		cols []string
+		want [][]any
+	}{
+		{
+			name: "middle",
+			objs: []string{`{"a": 1, "b": "x"}`, `{}`, `{"a": 2, "b": "y"}`},
+			cols: []string{"a", "b"},
+			want: [][]any{{int64(1), "x"}, {nil, nil}, {int64(2), "y"}},
+		},
+		{
+			name: "first",
+			objs: []string{`{}`, `{}`, `{"a": 1}`},
+			cols: []string{"a"},
+			want: [][]any{{nil}, {nil}, {int64(1)}},
+		},
+		{
+			name: "last",
+			objs: []string{`{"a": 1}`, `{}`, `{}`},
+			cols: []string{"a"},
+			want: [][]any{{int64(1)}, {nil}, {nil}},
+		},
+		{
+			name: "nested",
+			objs: []string{`{"n": {}}`, `{"arr": []}`, `{"a": 1}`, `{"n": {}}`, `{"m": {}}`, `{"arr": [1]}`},
+			cols: []string{"a"},
+			want: [][]any{{nil}, {nil}, {int64(1)}, {nil}, {nil}, {nil}},
+		},
+		{
+			name: "nested_gains_field",
+			objs: []string{`{"n": {}}`, `{"n": {"x": 1}}`, `{}`, `{"b": "z"}`},
+			cols: []string{"n_x", "b"},
+			want: [][]any{{nil, nil}, {int64(1), nil}, {nil, nil}, {nil, "z"}},
+		},
+		{
+			// A field that's first an empty object or array can still have a
+			// regular value, or be an object that has fields.
+			name: "field_gains_value",
+			objs: []string{`{"a": {}}`, `{"a": {"x": [], "y": {}}}`, `{"b": []}`, `{"a": 7}`, `{"b": "z"}`, `{"a": {}}`},
+			cols: []string{"a", "b"},
+			want: [][]any{{nil, nil}, {nil, nil}, {nil, nil}, {int64(7), nil}, {nil, "z"}, {nil, nil}},
+		},
+		{
+			// The empty array doesn't determine the position of column "a".
+			name: "array_gains_value",
+			objs: []string{`{"a": [], "b": 1}`, `{"a": 7}`},
+			cols: []string{"b", "a"},
+			want: [][]any{{int64(1), nil}, {nil, int64(7)}},
+		},
+		{
+			// Nor does a value that a duplicate field replaces.
+			name: "duplicate_field",
+			objs: []string{`{"a": 1, "b": 2, "a": []}`, `{"a": 7}`},
+			cols: []string{"b", "a"},
+			want: [][]any{{int64(2), nil}, {nil, int64(7)}},
+		},
+	}
+
+	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
+		for _, format := range emptyObjectFormats {
+			for _, tc := range testCases {
+				for _, sampleSize := range emptyObjectSampleSizes {
+					t.Run(tu.Name(typ, format.name, tc.name, sampleSize), func(t *testing.T) {
+						t.Parallel()
+
+						newRdrFn := func(context.Context) (io.ReadCloser, error) {
+							return io.NopCloser(strings.NewReader(format.input(tc.objs))), nil
+						}
+						th := testh.New(t)
+						src := newScratchSource(t, th, typ)
+						job := json.NewIngestJob(src, newRdrFn, th.Open(src), sampleSize, true)
+						require.NoError(t, format.ingestFn(th.Context, job))
+
+						sink, err := th.QuerySQL(src, nil, "SELECT * FROM data ORDER BY rowid")
+						require.NoError(t, err)
+						require.Equal(t, tc.cols, sink.RecMeta.MungedNames())
+						require.Len(t, sink.Recs, len(tc.want))
+						for i, rec := range sink.Recs {
+							require.Equal(t, tc.want[i], []any(rec), "row %d", i)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// TestIngest_NoFields verifies that input whose objects have no fields to
+// store is an error that says so, and not a panic or an error about a missing
+// table (gh2296).
+func TestIngest_NoFields(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name string
+		objs []string
+	}{
+		{name: "empty", objs: []string{`{}`, `{}`}},
+		{name: "array", objs: []string{`{"a": [1]}`}},
+		{name: "object", objs: []string{`{"a": {}}`, `{}`}},
+		{name: "array_and_object", objs: []string{`{"a": [1], "b": {}}`}},
+	}
+
+	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
+		for _, format := range emptyObjectFormats {
+			for _, tc := range testCases {
+				for _, sampleSize := range emptyObjectSampleSizes {
+					t.Run(tu.Name(typ, format.name, tc.name, sampleSize), func(t *testing.T) {
+						t.Parallel()
+
+						newRdrFn := func(context.Context) (io.ReadCloser, error) {
+							return io.NopCloser(strings.NewReader(format.input(tc.objs))), nil
+						}
+						th := testh.New(t)
+						src := newScratchSource(t, th, typ)
+						job := json.NewIngestJob(src, newRdrFn, th.Open(src), sampleSize, true)
+						require.ErrorContains(t, format.ingestFn(th.Context, job), format.emptyErr)
+					})
+				}
+			}
+		}
+	}
+}
+
+// TestTableMetadata_NoTable verifies that getting the metadata of a table is an
+// error, and not a panic, if the ingest cache has no table (gh2296).
+func TestTableMetadata_NoTable(t *testing.T) {
+	const handle = "@no_table"
+
+	ctx := context.Background()
+	fp := filepath.Join(tu.TempDir(t), "data.jsonl")
+	require.NoError(t, os.WriteFile(fp, []byte(`{"a": 1}`), 0o600))
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", fp, "--handle", handle))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("inspect", handle+".data"))
+
+	src, err := tr.Run.Config.Collection.Get(handle)
+	require.NoError(t, err)
+	_, cacheDB, _, err := tr.Run.Files.CachePaths(src)
+	require.NoError(t, err)
+	db, err := sql.Open("sqlite3", cacheDB)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `DROP TABLE "data"`)
+	require.NoError(t, errz.Append(err, db.Close()))
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	err = tr.Exec("inspect", handle+".data")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+}
+
+// TestIngest_NullElement verifies that a null in a JSON array of objects is an
+// error, and neither a panic nor the end of the input.
+func TestIngest_NullElement(t *testing.T) {
+	t.Parallel()
+
+	for _, input := range []string{`[null]`, `[null,{"a":1}]`, `[{"a":1},null]`, `[{"a":1},null,{"a":2}]`} {
+		t.Run(tu.Name(input), func(t *testing.T) {
+			t.Parallel()
+
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(input)), nil
+			}
+			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+			job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+			require.ErrorContains(t, json.IngestJSON(th.Context, job), "expected object in array but got: null")
+		})
+	}
+}
+
+// TestScanObjectsInArray_ReadBoundary verifies that an array is scanned the
+// same wherever a read of the input ends, and whatever its size. The end of
+// the decoder's buffer can fall between an object and the comma or bracket
+// that follows it (gh2296).
+func TestScanObjectsInArray_ReadBoundary(t *testing.T) {
+	t.Parallel()
+
+	log := slog.New(slog.DiscardHandler)
+	want := []map[string]any{{"a": int64(1)}, {"a": int64(2)}}
+	for pad := range 1100 {
+		space := strings.Repeat(" ", pad)
+		for _, input := range []string{
+			"[\n" + space + "{\"a\":1}\n,\n{\"a\":2}\n]\n",
+			"[{\"a\":1}" + space + "\n,{\"a\":2}" + space + "\n]\n" + space,
+		} {
+			for name, r := range map[string]io.Reader{
+				"whole":    strings.NewReader(input),
+				"one_byte": iotest.OneByteReader(strings.NewReader(input)),
+			} {
+				objs, chunks, err := json.ScanObjectsInArray(log, r)
+				require.NoError(t, err, "pad %d, %s", pad, name)
+				require.Equal(t, want, objs)
+				require.Equal(t, `{"a":1}`, string(chunks[0]))
+				require.Equal(t, `{"a":2}`, string(chunks[1]))
+			}
+
+			_, _, err := json.ScanObjectsInArray(log, strings.NewReader(input+"x"))
+			require.Error(t, err, "pad %d: trailing input", pad)
+		}
+	}
+}
+
+// TestIngest_EmptyFieldName verifies that a field named "" isn't made the
+// primary key, which would replace its nulls with generated numbers, and
+// reject a repeated value (gh2296).
+func TestIngest_EmptyFieldName(t *testing.T) {
+	t.Parallel()
+
+	const input = `[{}, {"": null}, {"": 1}, {"": 1}]`
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	}
+	th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+	job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+	require.NoError(t, json.IngestJSON(th.Context, job))
+
+	sink, err := th.QuerySQL(src, nil, "SELECT * FROM data ORDER BY rowid")
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 4)
+	for i, want := range []any{nil, nil, int64(1), int64(1)} {
+		require.Equal(t, want, sink.Recs[i][0], "row %d", i)
+	}
+}
+
+// TestIngest_AmbiguousFieldNames verifies that objects whose field names join
+// to the same text don't share an insert statement, which would put values in
+// the wrong columns (gh2296).
+func TestIngest_AmbiguousFieldNames(t *testing.T) {
+	t.Parallel()
+
+	const input = `{"ab": 1, "c": 2}
+{"a": 3, "bc": 4}
+{"": 5, "a": 6, "bc": 7}`
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	}
+	for _, sampleSize := range []int{1, 100} {
+		th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+		job := json.NewIngestJob(src, newRdrFn, grip, sampleSize, true)
+		require.NoError(t, json.IngestJSONL(th.Context, job))
+
+		sink, err := th.QuerySQL(src, nil, "SELECT * FROM data ORDER BY rowid")
+		require.NoError(t, err)
+		require.Equal(t, []string{"ab", "c", "a", "bc", ""}, sink.RecMeta.MungedNames())
+		require.Len(t, sink.Recs, 3)
+		require.Equal(t, []any{int64(1), int64(2), nil, nil, nil}, []any(sink.Recs[0]))
+		require.Equal(t, []any{nil, nil, int64(3), int64(4), nil}, []any(sink.Recs[1]))
+		require.Equal(t, []any{nil, nil, int64(6), int64(7), int64(5)}, []any(sink.Recs[2]))
+	}
+}
+
+// TestIngest_DuckDBCancelNoFields verifies that canceling an ingest that has no
+// fields to store is reported as such, and not as empty input.
+func TestIngest_DuckDBCancelNoFields(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := newScratchSource(t, th, drivertype.DuckDB)
+	ctx, cancel := context.WithCancel(th.Context)
+	t.Cleanup(cancel)
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(&cancelAtEOFReader{r: strings.NewReader("{}\n{}\n"), cancel: cancel}), nil
+	}
+	job := json.NewIngestJob(src, newRdrFn, th.Open(src), 1, true)
+	require.ErrorIs(t, json.IngestJSONL(ctx, job), context.Canceled)
+}
+
+// dataErrReader returns err along with the last bytes of data, and io.EOF after
+// that.
+type dataErrReader struct {
+	err  error
+	data []byte
+}
+
+func (r *dataErrReader) Read(p []byte) (int, error) {
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	if len(r.data) > 0 {
+		return n, nil
+	}
+	err := r.err
+	r.err = io.EOF
+	return n, err
+}
+
+// TestScanObjectsInArray_ReadError verifies that a read error isn't lost if it
+// arrives with the end of the array.
+func TestScanObjectsInArray_ReadError(t *testing.T) {
+	t.Parallel()
+
+	wantErr := errors.New("read failed")
+	for _, input := range []string{`[]`, `[{"a":1}]`, `[{"a":1} ]`, `[{"a":1}`, `[{"a":1},`} {
+		// The bracket is in the same read as the object, or in its own.
+		for _, r := range []io.Reader{
+			&dataErrReader{data: []byte(input), err: wantErr},
+			io.MultiReader(
+				strings.NewReader(input[:len(input)-1]),
+				&dataErrReader{data: []byte(input[len(input)-1:]), err: wantErr},
+			),
+		} {
+			_, _, err := json.ScanObjectsInArray(slog.New(slog.DiscardHandler), r)
+			require.ErrorIs(t, err, wantErr, input)
 		}
 	}
 }

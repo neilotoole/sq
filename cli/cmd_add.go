@@ -13,8 +13,11 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/bigquery"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/duckdb"
@@ -114,6 +117,8 @@ minimum, the following drivers are bundled:
   clickhouse ClickHouse
   oracle     Oracle Database (experimental)
   databricks Databricks (beta)
+  bigquery   Google BigQuery (beta)
+  cassandra  Apache Cassandra (beta)
   csv        Comma-Separated Values
   tsv        Tab-Separated Values
   json       JSON
@@ -132,6 +137,14 @@ The databricks driver also accepts a Databricks Go driver DSN, with or
 without "https://", and a JDBC URL ("jdbc:databricks://" or "jdbc:spark://")
 with AuthMech=3 or no AuthMech. sq add stores each in "databricks://" form.
 With flag -p, sq prompts for the personal access token.
+
+A bigquery location is a project and a dataset. BigQuery has no user or
+password. Instead, sq logs in with Google's application-default credentials,
+which "gcloud auth application-default login" sets up, or with the credentials
+file, such as a service account key, that parameter "credentials_file" names.
+Queries are billed to the location's project, unless parameter
+"billing_project" names another. By default, BigQuery refuses a query that
+would bill more than 10 GiB: see --driver.bigquery.max-bytes-billed.
 
 If there isn't already an active source, the newly added source becomes the
 active source (but the active group does not change). Otherwise you can
@@ -164,6 +177,18 @@ More examples:
   # Add a SQL warehouse on Databricks (beta), prompting for the token
   $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main' -p
 
+  # Add a BigQuery dataset (beta), using your gcloud login
+  $ sq add 'bigquery://my-project/sakila'
+
+  # Add a public BigQuery dataset, billing queries to your own project
+  $ sq add 'bigquery://bigquery-public-data/usa_names?billing_project=my-project'
+
+  # Add a BigQuery dataset, using a service account key
+  $ sq add 'bigquery://my-project/sakila?credentials_file=~/key.json'
+
+  # Add a Cassandra source, with two hosts and the keyspace "sakila"
+  $ sq add 'cassandra://user@node1,node2:9042/sakila' -p
+
   # Add a SQLite DB, and immediately make it the active source
   $ sq add ./testdata/sqlite1.db --active
 
@@ -193,7 +218,6 @@ func newSrcAddCmd(registry commandRegistry) *cobra.Command {
 		Long:              `Add data source specified by LOCATION, optionally identified by @HANDLE.`,
 	}
 
-	cmdMarkRequiresConfigLock(cmd)
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
@@ -212,9 +236,12 @@ func newSrcAddCmd(registry commandRegistry) *cobra.Command {
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestHeader)
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
+	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Flag().Name, completeStrings(csv.NamedDelims()...)))
 	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
+	addOptionFlag(cmd.Flags(), bigquery.OptMaxBytesBilled)
+	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
 
 	registry.add(cmd, addContracts, func(cmd *cobra.Command, args []string) (string, error) {
 		return "", validateAddArgs(cmd, args)
@@ -274,7 +301,12 @@ func checkAddPlaceholder(cmd *cobra.Command, loc string) (bool, error) {
 func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
-	cfg := ru.Config
+
+	// The config lock is taken only to save the source (see saveAddedSource)
+	// and to ping a DuckDB source (see pingAddedSource), because the other
+	// steps can wait on the user or the network. Until the source is saved,
+	// ru.Config is config as loaded at startup, and checks against it only
+	// serve to fail early.
 
 	// keyringRollbackID is set non-empty by applyPassword when (and only
 	// when) --store keyring mints a fresh keyring entry. If anything in
@@ -310,7 +342,8 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 	loc = location.Abs(loc)
-	handle, err := handleForAdd(cmd, cfg.Collection, loc)
+	typedLoc := loc
+	handle, err := handleForAdd(cmd, ru.Config.Collection, loc)
 	if err != nil {
 		return err
 	}
@@ -319,7 +352,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if cfg.Collection.IsExistingSource(handle) {
+	if ru.Config.Collection.IsExistingSource(handle) {
 		return errz.Errorf("source handle already exists: %s", handle)
 	}
 
@@ -407,23 +440,14 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	// Detection may rewrite src.Location (e.g. appending ?tls=true
 	// for a TLS-only rqlite endpoint), so it runs before the source
 	// is added to the collection and before Ping verifies it.
-	if err = detectConnParamsForAdd(ctx, cmd, drvr, src); err != nil {
+	if err = detectConnParamsForAdd(ctx, cmd, drvr, src, ru.Config.Options); err != nil {
 		return err
 	}
 
-	if err = cfg.Collection.Add(src); err != nil {
+	// Check that src can be added before pinging it, because the ping can
+	// create a file. Use a clone: saveAddedSource adds src to the real thing.
+	if err = ru.Config.Collection.Clone().Add(src); err != nil {
 		return err
-	}
-
-	if cfg.Collection.Active() == nil || cmdFlagIsSetTrue(cmd, flag.AddActive) {
-		// If no current active data source, use this one, OR if
-		// flagAddActive is true.
-		if _, err = cfg.Collection.SetActive(src.Handle, false); err != nil {
-			return err
-		}
-
-		// However, we do not set the active group to be the new src's group.
-		// In UX testing, it led to confused users.
 	}
 
 	if !cmdFlagIsSetTrue(cmd, flag.SkipVerify) {
@@ -439,17 +463,20 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		if err != nil {
 			return err
 		}
+		// The added source must not store the base config options, so they're
+		// merged only into the source that's pinged.
+		pingSrc = driver.SourceWithBaseOptions(pingSrc, ru.Config.Options)
 		// Ping read-write (not read-only like "sq ping"): "sq add" validates
 		// the source the way it will be used (writable by default), and for a
 		// not-yet-existing file source (DuckDB, SQLite) the read-write ping
 		// creates the file, which is the established add-a-new-file behavior.
 		// See driver.Driver.Ping.
-		if err = drvr.Ping(ctx, pingSrc, driver.ModeReadWrite); err != nil {
+		if err = pingAddedSource(ctx, ru, drvr, pingSrc); err != nil {
 			return err
 		}
 	}
 
-	if err = ru.ConfigStore.Save(ctx, ru.Config); err != nil {
+	if err = saveAddedSource(cmd, src, typedLoc, keyringRollbackID); err != nil {
 		return err
 	}
 	// Placeholder is now persisted to YAML; the keyring entry it
@@ -464,19 +491,128 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	return ru.Writers.Source.Added(ru.Config.Collection, src)
 }
 
+// pingAddedSource pings src read-write. Arg src's secrets must already be
+// resolved.
+//
+// Two processes can't have a DuckDB file open read-write at once. So, for
+// DuckDB, the config lock is held during the ping, to keep concurrent sq add
+// runs for the same file from failing. The ping only opens a local file, so it
+// doesn't hold up other commands for long.
+func pingAddedSource(ctx context.Context, ru *run.Run, drvr driver.Driver, src *source.Source) error {
+	if src.Type == drivertype.DuckDB {
+		lock, err := ru.ConfigStore.Lockfile()
+		if err != nil {
+			return errz.Wrap(err, "failed to get config lock")
+		}
+		timeout := config.OptConfigLockTimeout.Get(options.FromContext(ctx))
+		unlock, err := newProgressLockFunc(lock, "acquire config lock", timeout)(ctx)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+
+	return drvr.Ping(ctx, src, driver.ModeReadWrite)
+}
+
+// saveAddedSource adds src to config, under the config lock. If the user
+// didn't specify a handle, src's handle is suggested again from typedLoc,
+// because another process may have taken the handle, or changed the active
+// group, since sq add started.
+//
+// Arg keyringID is the keyring entry that was created for src, or empty.
+func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID string) error {
+	return lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		// With both --skip-verify and --driver, sq add never reads an entry that
+		// the user refers to, so the entry doesn't need to exist. An entry that
+		// sq add created always does.
+		neverRead := cmdFlagIsSetTrue(cmd, flag.SkipVerify) && cmdFlagChanged(cmd, flag.AddDriver)
+		if keyringID != "" || !neverRead {
+			if err := requireKeyringEntries(cmd.Context(), src.Location); err != nil {
+				return err
+			}
+		}
+
+		if !cmdFlagChanged(cmd, flag.Handle) {
+			var err error
+			if src.Handle, err = suggestHandleForAdd(cfg.Collection, typedLoc); err != nil {
+				return err
+			}
+			if err = source.ValidNewHandle(src.Handle); err != nil {
+				return err
+			}
+		}
+
+		if cfg.Collection.IsExistingSource(src.Handle) {
+			return errz.Errorf("source handle already exists: %s", src.Handle)
+		}
+
+		if err := cfg.Collection.Add(src); err != nil {
+			return err
+		}
+
+		if cfg.Collection.Active() == nil || cmdFlagIsSetTrue(cmd, flag.AddActive) {
+			// If no current active data source, use this one, OR if
+			// flagAddActive is true.
+			if _, err := cfg.Collection.SetActive(src.Handle, false); err != nil {
+				return err
+			}
+
+			// However, we do not set the active group to be the new src's group.
+			// In UX testing, it led to confused users.
+		}
+		return nil
+	})
+}
+
+// requireKeyringEntries returns an error if loc refers to a keyring entry that
+// doesn't exist. Until a source that refers to an entry is saved, the entry
+// looks like an orphan to "sq config keyring prune", which could have deleted
+// it since sq add created or verified it. Call requireKeyringEntries with the
+// config lock held: prune takes the lock too, so it can't delete the entry
+// between the check and the save.
+func requireKeyringEntries(ctx context.Context, loc string) error {
+	refs, err := secret.ExtractRefs(loc)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if ref.Scheme != "keyring" {
+			continue
+		}
+		ok, err := keyring.NewStore().Exists(ctx, ref.Path)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errz.Errorf("keyring entry was deleted before the source was saved: %s", ref.Path)
+		}
+	}
+	return nil
+}
+
 // handleForAdd honors --handle and warns when the URL needs a generic handle.
 func handleForAdd(cmd *cobra.Command, coll *source.Collection, loc string) (string, error) {
 	if cmdFlagChanged(cmd, flag.Handle) {
 		handle, _ := cmd.Flags().GetString(flag.Handle)
 		return handle, nil
 	}
-	handle, err := source.SuggestHandle(coll, drivertype.None, loc)
+	handle, err := suggestHandleForAdd(coll, loc)
 	if err != nil {
-		return "", errz.Wrap(err, "unable to suggest a handle: use --handle flag")
+		return "", err
 	}
 	if location.HasAmbiguousUserinfo(loc) {
 		lg.FromContext(cmd.Context()).Warn("Using a generic handle to avoid including part of a URL password",
 			lga.Handle, handle)
+	}
+	return handle, nil
+}
+
+// suggestHandleForAdd returns a handle for loc that isn't used in coll.
+func suggestHandleForAdd(coll *source.Collection, loc string) (string, error) {
+	handle, err := source.SuggestHandle(coll, drivertype.None, loc)
+	if err != nil {
+		return "", errz.Wrap(err, "unable to suggest a handle: use --handle flag")
 	}
 	return handle, nil
 }
@@ -820,8 +956,8 @@ func driverTypeFromResolved(
 // A preview can check for a password flag without reading the password.
 func validateKeyringLocation(loc string, hasPassword bool) error {
 	if !isURLLocation(loc) {
-		return errz.Errorf("--%s %s requires a URL location (got %q)",
-			flag.AddStore, flag.AddStoreKeyring, location.RedactForDiagnostics(loc, false))
+		// Don't show loc: its password can't be masked reliably.
+		return errz.Errorf("--%s %s requires a URL location", flag.AddStore, flag.AddStoreKeyring)
 	}
 	if !hasPassword && !urlHasPassword(loc) {
 		return errz.Errorf(
@@ -859,8 +995,8 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 	newLoc, mintedID string, err error,
 ) {
 	if !isURLLocation(loc) {
-		return loc, "", errz.Errorf("--%s %s requires a URL location (got %q)",
-			flag.AddStore, flag.AddStoreKeyring, location.RedactForDiagnostics(loc, false))
+		// Don't show loc: its password can't be masked reliably.
+		return loc, "", errz.Errorf("--%s %s requires a URL location", flag.AddStore, flag.AddStoreKeyring)
 	}
 	if len(passwd) == 0 && !urlHasPassword(loc) {
 		return loc, "", errz.Errorf(
@@ -973,9 +1109,10 @@ func urlHasPassword(loc string) bool {
 // name carries the add-time coupling deliberately: the interface is
 // a general capability, but the location rewrite is only legitimate
 // here, while the source is being established and nothing yet
-// references it.
+// references it. Arg baseOpts is the base config options, which apply to
+// the probe under src's own options, but aren't added to src.
 func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
-	drvr driver.Driver, src *source.Source,
+	drvr driver.Driver, src *source.Source, baseOpts options.Options,
 ) error {
 	if cmdFlagIsSetTrue(cmd, flag.SkipVerify) {
 		return nil
@@ -1008,6 +1145,7 @@ func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
 	if err != nil {
 		return err
 	}
+	probeSrc = driver.SourceWithBaseOptions(probeSrc, baseOpts)
 	params, err := detector.DetectConnParams(ctx, probeSrc)
 	if err != nil {
 		return err

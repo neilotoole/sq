@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestDsnFromLocation_TLSParam(t *testing.T) {
@@ -192,6 +193,31 @@ func TestDsnFromLocation_MalformedRedaction(t *testing.T) {
 	require.Contains(t, err.Error(), "missing ']' in host")
 }
 
+// TestMalformedLocation_ErrorOmitsPassword verifies that the error for a
+// location that isn't a valid URL shows none of its password. net/url reads
+// the start of a password with an unescaped '/', '?' or '#' as a port, and
+// quotes it.
+func TestMalformedLocation_ErrorOmitsPassword(t *testing.T) {
+	for _, loc := range []string{
+		"rqlite://alice:s3cret/pa55@host:4001",
+		"rqlite://alice:s3cret?pa55@host:4001",
+		"rqlite://alice:s3cret#pa55@host:4001",
+		"rqlite://alice:s3cret",
+		"rqlite://alice:%zzs3cret@host:4001",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			_, _, dsnErr := dsnFromLocation(loc)
+			_, _, portErr := locationWithDefaultPort(loc)
+			for _, err := range []error{dsnErr, portErr} {
+				require.ErrorContains(t, err, "invalid")
+				for _, s := range []string{"s3cret", "pa55", "%zz"} {
+					require.NotContains(t, err.Error(), s)
+				}
+			}
+		})
+	}
+}
+
 func TestValidateSource_RejectsContradictions(t *testing.T) {
 	d := &driveri{}
 	src := &source.Source{
@@ -218,22 +244,24 @@ func TestValidateSource_AllowsPlaceholderLocation(t *testing.T) {
 	require.Same(t, src, got)
 }
 
-func TestClientTimeout(t *testing.T) {
-	// The gorqlite-native ?timeout param wins over the option default.
-	got := clientTimeout("https://host:4001?timeout=30", options.Options{})
-	require.Equal(t, 30*time.Second, got)
+func TestTimeouts(t *testing.T) {
+	opts := options.Options{driver.OptConnOpenTimeout.Key(): 3 * time.Second}
 
-	// No param: falls back to OptConnOpenTimeout's default.
-	got = clientTimeout("https://host:4001", options.Options{})
-	require.Equal(t, driver.OptConnOpenTimeout.Get(options.Options{}), got)
-
-	// Invalid param: falls back.
-	got = clientTimeout("https://host:4001?timeout=abc", options.Options{})
-	require.Equal(t, driver.OptConnOpenTimeout.Get(options.Options{}), got)
-
-	// Non-positive param: falls back.
-	got = clientTimeout("https://host:4001?timeout=0", options.Options{})
-	require.Equal(t, driver.OptConnOpenTimeout.Get(options.Options{}), got)
+	for _, tc := range []struct {
+		dsn         string
+		wantRequest time.Duration
+		wantProbe   time.Duration
+	}{
+		{dsn: "https://host:4001?timeout=30", wantRequest: 30 * time.Second, wantProbe: 30 * time.Second},
+		{dsn: "https://host:4001", wantRequest: defaultRequestTimeout, wantProbe: 3 * time.Second},
+		{dsn: "https://host:4001?timeout=abc", wantRequest: defaultRequestTimeout, wantProbe: 3 * time.Second},
+		{dsn: "https://host:4001?timeout=0", wantRequest: defaultRequestTimeout, wantProbe: 3 * time.Second},
+	} {
+		t.Run(tc.dsn, func(t *testing.T) {
+			require.Equal(t, tc.wantRequest, requestTimeout(tc.dsn))
+			require.Equal(t, tc.wantProbe, probeTimeout(tc.dsn, opts))
+		})
+	}
 }
 
 func TestConnParams_HasTLSAndInsecure(t *testing.T) {

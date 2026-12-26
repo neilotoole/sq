@@ -33,6 +33,9 @@ const (
 	EnvarConfig = "SQ_CONFIG"
 )
 
+// SchemaDirectivePrefix starts the YAML editor comment in config and theme files.
+const SchemaDirectivePrefix = "# $schema: "
+
 // Config holds application config/session data.
 type Config struct {
 	// Version is the config version. This will allow sq to

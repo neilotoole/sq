@@ -15,7 +15,7 @@ func versionContracts() []schemagen.Contract {
 	root := schemagen.RootOf[jsonw.VersionInfo](
 		schemaInfoModel(),
 		schemagen.ModelOf[hostinfo.Info]("Host", "Operating system and architecture."),
-	).WithExamples(exampleVersion())
+	).WithConstraints(schemagen.OrNull("latest_version")).WithExamples(exampleVersion())
 	return []schemagen.Contract{{
 		Title: "sq version --json", Description: "Build, JSON Schema and host details.", Root: root,
 	}}

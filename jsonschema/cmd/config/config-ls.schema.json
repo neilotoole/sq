@@ -155,6 +155,20 @@
             "null"
           ]
         },
+        "driver.bigquery.max-bytes-billed": {
+          "description": "Max bytes that BigQuery can bill for a query",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "driver.csv.delim": {
           "description": "Delimiter for ingest CSV data",
           "type": [
@@ -166,6 +180,13 @@
           "description": "Treat ingest empty CSV fields as NULL",
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "driver.csv.text-columns": {
+          "description": "Ingest these CSV columns as text",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -271,6 +292,20 @@
           "description": "Embed assets (Mermaid.js) in HTML output for offline use",
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "format.html.null": {
+          "description": "Text to print for a NULL cell in HTML output",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format.markdown.null": {
+          "description": "Text to print for a NULL cell in Markdown output",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -502,6 +537,13 @@
           "description": "Scan token buffer limit",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "update.check": {
+          "description": "Check for new sq releases",
+          "type": [
+            "boolean",
             "null"
           ]
         },

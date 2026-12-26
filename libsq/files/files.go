@@ -436,6 +436,11 @@ var downloadStatHook func()
 // AddStdin copies f to fs's cache: the stdin data in f
 // is later accessible via Files.NewReader(src) where src.Handle
 // is source.StdinHandle; f's type can be detected via DetectStdinType.
+//
+// If ctx is canceled, f is closed, so that a read waiting for input returns
+// the cancellation error. Thus ctx must last as long as stdin is needed.
+// Where closing f can't interrupt a read, such as for a named FIFO on macOS
+// (see prepareStdin), the read still waits for input or EOF.
 func (fs *Files) AddStdin(ctx context.Context, f *os.File) error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
@@ -448,18 +453,45 @@ func (fs *Files) AddStdin(ctx context.Context, f *os.File) error {
 	if err != nil {
 		return err
 	}
-	// Both the stream and a canceled ingest can close the pipe.
-	r := &stdinReader{Reader: in, close: sync.OnceValue(closeIn)}
+	// The stream, a failed ingest and a canceled ctx can each close the pipe.
+	r := &stdinReader{ctx: ctx, in: in, close: sync.OnceValue(closeIn)}
 	fs.streams[source.StdinHandle] = streamcache.New(r)
 	log := lg.FromContext(ctx).With(lga.Handle, source.StdinHandle, lga.File, f.Name())
-	fs.interruptRead[source.StdinHandle] = func() { lg.WarnIfCloseError(log, lgm.CloseFileReader, r) }
+	interrupt := func() { lg.WarnIfCloseError(log, lgm.CloseFileReader, r) }
+	fs.interruptRead[source.StdinHandle] = interrupt
+	// The stream checks for cancellation only before it reads from the pipe.
+	// A read that is already waiting for input returns only if the pipe is
+	// closed. Do that here, rather than in each ingest, so that it also covers
+	// type detection and the rows read before an ingest's writer starts.
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		interrupt()
+	})
+	fs.clnup.Add(func() {
+		if !stop() {
+			<-done
+		}
+	})
 	log.Debug("Added stdin to reader cache")
 	return nil
 }
 
+// stdinReader reads in, and closes it via close. If in was closed because ctx
+// was canceled, Read returns the cancellation error. It returns other errors,
+// including io.EOF, as they are.
 type stdinReader struct {
-	io.Reader
+	ctx   context.Context
+	in    io.Reader
 	close func() error
+}
+
+func (r *stdinReader) Read(p []byte) (int, error) {
+	n, err := r.in.Read(p)
+	if errors.Is(err, os.ErrClosed) && r.ctx.Err() != nil {
+		return n, errz.Err(context.Cause(r.ctx))
+	}
+	return n, err
 }
 
 func (r *stdinReader) Close() error { return errz.Err(r.close()) }

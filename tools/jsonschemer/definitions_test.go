@@ -18,6 +18,10 @@ func TestPublicDefinitions(t *testing.T) {
 		"Partitioning", "SortKeyPart", "TimeZone", "Trigger", "TypeInfo", "TypeParams", "UniqueConstraint",
 	}
 	for path, want := range map[string][]string{
+		"config": {
+			"Options", "Source", "SourceOptions", "BigQueryOptions", "CSVOptions", "MySQLOptions",
+			"CassandraOptions", "DatabricksOptions",
+		},
 		"theme":                         {"color", "elementKey", "section", "style", "styles"},
 		"cmd/config/config-get":         {"VerboseOption"},
 		"cmd/config/config-ls":          {"VerboseOption"},

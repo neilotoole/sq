@@ -11,27 +11,29 @@ toc: true
 url: /docs/cmd/jsonschema-theme
 ---
 
-`sq jsonschema theme` prints the schema for a [color theme](/docs/config/themes).
-Your editor can use it to suggest element names and check colors and text attributes.
+`sq jsonschema theme` prints the [JSON Schema](/docs/jsonschema) for a
+[color theme](/docs/config/themes). Your editor can use it to suggest element names and check
+colors and text attributes.
 
-## Use the schema offline
+## Use the JSON Schema offline {#use-the-schema-offline}
 
-Save the schema in your [configuration directory](/docs/cmd/config-location), one level
-above `themes/`. This keeps the schema out of the list of themes.
+Save the JSON Schema in your [configuration directory](/docs/cmd/config-location), one level
+above `themes/`. This keeps it out of the list of themes.
 
 ```sh
 sq jsonschema theme -M > theme.schema.json
 ```
 
-Put this comment on the first line of the theme file to tell the YAML language server
-to read your local copy.
+Put this comment on the first line of the theme file to use your local copy. The YAML
+language server recognizes this syntax from version 1.22.0 onward. With an older version,
+use the [longer form](/docs/config/themes#suggestions-in-your-editor) with the same path.
 
 ```yaml
-# yaml-language-server: $schema=../theme.schema.json
+# $schema: ../theme.schema.json
 ```
 
 After upgrading `sq`, run the command again to refresh the local copy. To follow the
-latest published schema automatically, use the URL in the
+latest published version automatically, use the URL in the
 [theme example](/docs/config/themes#customizing-a-theme).
 
 For the JSON output of a command that displays a theme, use

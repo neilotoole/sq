@@ -49,14 +49,14 @@ make deps
 make site-local
 # same as: bun start
 
-# Stable checks (what PRs block on): scripts, styles, markdown, and internal links
+# Run the script tests and check internal links
 make site-test
 # same as: bun run test:ci
 
 # Optional: Docker smoke checks against a containerized dev server (:8080)
 make smoke-test
 
-# Optional: full link crawl (includes third-party URLs; can be noisy/slow)
+# Run the script tests and check internal and external links
 make site-test-full
 # same as: bun run test:full
 
@@ -108,11 +108,10 @@ Netlify API until `state=ready`. See
 Think of site testing as two layers:
 
 1. **Stable checks (must pass on PRs)**
-   `make ci` runs `make site-test`, which runs `bun run test:ci`. That includes
-   offline link checking against a **temporary local build**, but
-   it does **not** crawl arbitrary third-party websites. This is what you want
-   to be strict about: broken docs routes, missing local assets, bad internal
-   links, etc.
+   `make ci` runs `make site-test`, which runs `bun run test:ci`. It runs the Bun tests in
+   `scripts/` and checks internal links against a temporary local build. Run
+   `bun run test:scripts` for the script tests alone. The Hugo tests use a preview URL
+   to catch links that accidentally point to production.
 
 2. **External link crawl (informational on PRs)**
    GitHub Actions also runs a full `bun run lint:links` crawl after `make ci`.
@@ -122,9 +121,8 @@ Think of site testing as two layers:
 If you want the full external crawl locally, use `make site-test-full` (or
 `bun run lint:links`).
 
-**Heads up (`bun run test` vs CI):** `bun run test` currently runs the **full**
-lint pipeline (including external link crawling). PR CI uses `bun run test:ci`
-via `make site-test`, which is the **stable** lane.
+`bun run test` runs the script tests and the full link crawl. PR CI uses `bun run test:ci`
+via `make site-test`.
 
 ### 4. Submit a Pull Request
 
@@ -233,8 +231,8 @@ use **`make site-build`** for a normal production build to `public/`.
 | `make site-local`            | `bun scripts/dev-server.js`          | Hugo dev server                                       |
 | `make screencap-terminal`    | (script)                             | Open Ghostty for screenshots and recordings on macOS  |
 | `make smoke-test`            | (script)                             | Docker smoke checks (`validate-build.sh --start`)     |
-| `make site-test`             | `bun run test:ci`                    | Stable linters + internal link check                  |
-| `make site-test-full`        | `bun run test:full`                  | Full linters + external link crawl                    |
+| `make site-test`             | `bun run test:ci`                    | Script tests and internal links                       |
+| `make site-test-full`        | `bun run test:full`                  | Script tests and full link crawl                      |
 | `make site-build`            | `bun run build`                      | Production site → `public/`                           |
 | `make ci`                    | (sequence below)                     | `deps`, then `site-test`, then `site-build` (CI)      |
 | `make site-netlify-validate` | —                                    | Netlify deploy-preview build + API poll (`NETLIFY_*`) |
@@ -271,7 +269,11 @@ temporary DuckDB file, then removes both.
 Regenerate them in the same PR as any change to what `sq inspect` outputs, then update any page
 snippet that no longer matches its file.
 
-Both are also regenerated at each release: see
+The [inspect output changelog](content/en/docs/inspect/changelog/index.md) has its own
+[paired captures](../docs/RELEASING.md#updating-the-inspect-output-changelog). Its historical
+excerpts and comparison tables stay unchanged when you regenerate current examples.
+
+For the pre-release checks, see
 [`docs/RELEASING.md`](../docs/RELEASING.md#release-procedure).
 
 ### Previewing JSON Schemas
@@ -307,8 +309,10 @@ Shared schemas such as `sq jsonschema error` already have a command that prints 
 After Hugo finishes, the production workflow builds `jsonschemer` and runs
 `site build` with the pinned development commit. It reconstructs each published collection
 from its original release tag and checks links, release history and the live inventory.
-Netlify receives that verified tree without rebuilding. Application versions and `latest`
-use HTTP 200 rewrites. The development snapshot uses the matching revision when possible.
+Netlify receives that verified tree without rebuilding. Both `/jsonschema` and `/jsonschema/`
+redirect to [the guide](https://sq.io/docs/jsonschema/) with HTTP 302. Application versions
+and `latest` use HTTP 200 rewrites. The development snapshot uses the matching revision when
+possible.
 
 The workflow rejects a stale release event or an unpublished numbered development revision.
 After a failure, leave the published release and tags intact. Resolve the discrepancy or wait
@@ -334,7 +338,10 @@ External 403, 429, and 5xx responses are tolerated; dead links such as 404 and
 `check-links.sh` builds into `.serve-lint`, stages the current JSON Schema collection,
 maps generated `https://sq.io` URLs back to that directory, and invokes lychee with either
 `internal` or `full` scope. Both scopes check current schema links and exempt remapped
-links to historical revisions and production aliases. The nightly workflow uses
+links to historical revisions and production aliases. In a development build, the inspect
+changelog's `preview_revision` setting tells Hugo to link that revision to `dev` until the
+revision appears in `revisions.json`. Links to the staged collection use the preview origin,
+including when preparing a numbered revision. Older revisions stay on sq.io. The nightly workflow uses
 `make deps-links` so unrelated package lifecycle scripts cannot prevent the crawl from starting.
 
 ## Redirects

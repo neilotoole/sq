@@ -22,12 +22,7 @@ Removing an empty group returns `[]`. Text output remains silent unless you use
 `--verbose`.
 
 If your script previously checked for empty stdout, check the list length instead.
-You can try this on the examples in the {{< jsonschema "rm/rm" >}} **without removing
-anything**. The following command prints `1` and then `0`.
-
-```sh
-sq rm @pg --jsonschema -M | jq '.examples[] | length'
-```
+For the fields of each item, see the {{< jsonschema "rm/rm" >}}.
 
 ## Reference
 

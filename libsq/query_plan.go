@@ -495,13 +495,13 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 			return false
 		}
 		// Projecting before a row range selects the same rows, unless the
-		// projection aggregates, or numbers the rows of a range that doesn't
-		// start at the first row.
+		// projection aggregates or looks at other rows in a window. Only
+		// rownum() can number a prefix before the range is applied.
 		if ast.HasFunc(seg, (*ast.FuncNode).IsAggregate) {
 			return false
 		}
-		return !c.has[segRange] || c.rangeOffset == 0 || !ast.HasFunc(seg, func(fn *ast.FuncNode) bool {
-			return fn.FuncName() == ast.FuncNameRowNum
+		return !c.has[segRange] || !ast.HasFunc(seg, func(fn *ast.FuncNode) bool {
+			return fn.Class() == ast.FuncWindow && (c.rangeOffset != 0 || !fn.IsRowNum())
 		})
 	case segUnique, segRange:
 		// SQL applies DISTINCT, then ORDER BY, then LIMIT.
@@ -680,10 +680,10 @@ func (c *planChunk) dropProjectionsAfterRange(seg *ast.SegmentNode) {
 }
 
 // readsManyRows returns true if node, a projection or one of its columns,
-// aggregates, or numbers the rows.
+// contains an aggregate or window function.
 func readsManyRows(node ast.Node) bool {
 	return ast.HasFunc(node, func(fn *ast.FuncNode) bool {
-		return fn.IsAggregate() || fn.FuncName() == ast.FuncNameRowNum
+		return fn.Class() != ast.FuncScalar
 	})
 }
 

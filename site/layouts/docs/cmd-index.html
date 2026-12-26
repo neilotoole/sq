@@ -63,6 +63,7 @@
         {{ with .blurb }}<p>{{ . | markdownify }}</p>{{ end }}
         {{ partial "main/cmd-index-rows.html" .pages }}
       {{ end }}
+      {{ partial "main/docs-navigation.html" . }}
   </main>
 </div>
 {{ end }}

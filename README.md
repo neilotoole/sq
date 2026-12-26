@@ -20,7 +20,7 @@ into SQLite.
 
 **[CHANGELOG](./CHANGELOG.md) · [Install](#install) · [Try it](#try-it) ·
 [Data sources](#data-sources) · [Output options](#output-options) ·
-[Docs](https://sq.io/docs/overview) ·
+[Docs](https://sq.io/docs) ·
 [Tutorial](https://sq.io/docs/tutorial) · [Contributing](./CONTRIBUTING.md)**
 
 ## Query data
@@ -162,6 +162,8 @@ Use the same `sq` commands to inspect and query a database table, an Excel works
       <a href="https://sq.io/docs/drivers/oracle">Oracle</a>,
       <a href="https://sq.io/docs/drivers/clickhouse">ClickHouse</a>,
       <a href="https://sq.io/docs/drivers/databricks">Databricks</a>,
+      <a href="https://sq.io/docs/drivers/bigquery">BigQuery</a>,
+      <a href="https://sq.io/docs/drivers/cassandra">Cassandra</a>,
       <a href="https://sq.io/docs/drivers/rqlite">rqlite</a>
     </td>
   </tr>
@@ -235,8 +237,8 @@ and the additional standalone database clients.
 <a name="source"></a>
 <a name="build-from-source"></a>
 
-See the [installation guide](https://sq.io/docs/install) for other package managers,
-release binaries, and [building from source](https://sq.io/docs/install#source).
+See the [installation guide](https://sq.io/docs/install/other) for other package managers,
+release binaries, and [building from source](https://sq.io/docs/install/other#source).
 
 ## Try it
 

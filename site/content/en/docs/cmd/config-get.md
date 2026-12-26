@@ -24,7 +24,7 @@ Use `sq config get conn.max-open --jsonschema` to preview both forms. Supply a v
 option name. The same {{< jsonschema "config/config-get" >}} applies to every option.
 
 If you edit `sq.yml` by hand and enter a value of the wrong type, ordinary output
-shows the value as written and may fail schema validation.
+shows the value as written and may fail JSON Schema validation.
 
 ## Reference
 

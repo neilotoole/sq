@@ -4,7 +4,7 @@ description: Inspect source or table metadata
 lead: ""
 draft: false
 images:
-weight: 1037
+weight: 1220
 toc: true
 url: /docs/inspect
 sidebar_skip: true
@@ -22,11 +22,14 @@ reference for [source](/docs/inspect/source), [table](/docs/inspect/table),
 [database properties](/docs/inspect/dbprops), [catalogs](/docs/inspect/catalogs) and
 [schemata](/docs/inspect/schemata).
 
+Upgrading `sq`? See the [output changelog](/docs/inspect/changelog) for before-and-after
+examples and tips for updating scripts.
+
 Let's start off with a single source, a Postgres [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) database:
 
 ```shell
 # Start the Postgres container
-$ docker run -d -p 5432:5432 sakiladb/postgres:12
+$ docker run -d -p 5432:5432 sakiladb/postgres:18
 
 # Add the source
 $ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila_pg
@@ -55,6 +58,9 @@ SOURCE  DRIVER  NAME    FQ NAME  SIZE   TABLES  VIEWS  LOCATION
 NAME  TYPE   ROWS  COLS
 data  table  2     name, score
 ```
+
+The piped data is the source `@stdin`, which is also the active source, so you can name it or one
+of its tables, as in a query: `cat actor.csv | sq inspect @stdin.data`, or `.data`.
 
 Note that `stdin` sources can't take advantage of [ingest caching](/docs/source#ingest), because
 the `stdin` pipe is "anonymous", and `sq` can't do a cache lookup for it. If you're going to
@@ -122,13 +128,15 @@ See more examples in the [cookbook](/docs/cookbook).
 
 ### `markdown`
 
-The `markdown` format (via `--markdown` or `-f markdown`) renders a schema
-document suited for embedding in project docs or a pull request: a source
-overview, per-table
-column / key / constraint / index detail, and a
-[Mermaid](https://mermaid.js.org) entity-relationship diagram. The diagram
-renders inline on GitHub, GitLab, and most Markdown viewers, showing every
-table and its foreign-key relationships.
+The `markdown` format (`--markdown` or `-f markdown`) produces a schema document that you can add to
+project docs or a pull request. It has:
+
+- A source overview
+- The columns, keys, constraints and indexes of each table
+- A [Mermaid](https://mermaid.js.org) entity-relationship diagram, showing every table and its
+  foreign-key relationships
+
+GitHub, GitLab and most Markdown viewers render the diagram inline.
 
 ```shell
 # Redirect output to sakila.md
@@ -147,12 +155,9 @@ $ sq inspect @sakila_pg.actor --markdown -o actor.md
 
 ### `html`
 
-The `html` format (via `--html` or `-f html`) renders the same schema document
-as the `markdown` format — a source overview, per-table column / key /
-constraint / index detail, and a [Mermaid](https://mermaid.js.org)
-entity-relationship diagram —
-but as a standalone HTML page. The diagrams are rendered client-side by
-Mermaid.js, so the page can be opened directly in a browser.
+The `html` format (`--html` or `-f html`) produces the same document as [`markdown`](#markdown), but
+as a standalone HTML page that you can open in a browser. [Mermaid](https://mermaid.js.org) renders
+the diagrams in the page.
 
 ```shell
 $ sq inspect @sakila_pg --html
@@ -175,12 +180,9 @@ Note that you can click on the diagram in your browser to zoom/pan etc.
 
 ![sq_inspect_html](sq_inspect_html.png)
 
-By default, the page loads Mermaid.js from a CDN, producing a small file that
-requires internet access to render the diagram. To produce a fully
-self-contained document that renders offline, inline the Mermaid.js library
-via the `format.html.embed-assets` option. Set it persistently with
-`sq config set`, or per invocation with the matching
-`--format.html.embed-assets` flag:
+By default, the page loads Mermaid.js from a CDN. This keeps the file small, but the diagram needs
+internet access to render. For a self-contained page that works offline, set the
+`format.html.embed-assets` option:
 
 ```shell
 # Persistently, for all HTML output.
@@ -196,13 +198,11 @@ diagram, and inspecting a single table
 
 ### `mermaid-erd`
 
-The `mermaid-erd` format emits just the bare
-[Mermaid](https://mermaid.js.org) entity-relationship diagram source — the
-same diagram embedded in the `markdown` and `html` schema documents, but
-with nothing wrapped around it (no code fence, no HTML page). It's handy for
-pasting into a Markdown file, the [Mermaid live editor](https://mermaid.live),
-or a docs pipeline. There's no dedicated flag for it; select it via the
-generic `--format` (`-f`) flag:
+The `mermaid-erd` format outputs only the source of the [Mermaid](https://mermaid.js.org)
+entity-relationship diagram, with no code fence or HTML page around it. It's the same diagram that's
+in the `markdown` and `html` documents. You can paste it into a Markdown file or the [Mermaid live editor](https://mermaid.live), or use it in a docs pipeline.
+
+There's no dedicated flag for this format, so use `--format` (`-f`):
 
 ```shell
 # Whole-source ERD.
@@ -227,19 +227,19 @@ erDiagram
     actor ||--o{ film_actor : "film_actor_actor_id_fkey"
 ```
 
-The format covers only source and single-table schema inspection. Operations
-with no diagram — such as `--overview` (`-O`), `--catalogs`, or `--dbprops` —
-return an error rather than empty output.
+The format covers only source and single-table schema inspection. Operations with no diagram, such
+as `--overview` (`-O`), `--catalogs` or `--dbprops`, return an error rather than empty output.
 
 ### `svg-erd`
 
-The `svg-erd` format renders the schema entity-relationship diagram directly
-to an **SVG image**, without piping the diagram source through a separate
-rendering toolchain. The diagram is laid out and rendered natively by an
-embedded [Graphviz](https://graphviz.org) engine, so it needs no external
-tools, no browser, and no network access. Each table is drawn as a box of its
-columns (with type and `PK`/`FK` markers) and foreign keys as crow's-foot
-relationship edges. Select it via the generic `--format` (`-f`) flag:
+The `svg-erd` format renders the entity-relationship diagram as an **SVG image**. It uses an
+embedded [Graphviz](https://graphviz.org) engine, so it needs no external tools, browser or network
+access.
+
+Each table is a box that lists its columns, with their types and `PK`/`FK` markers. Crow's-foot
+lines show the foreign keys.
+
+Select the format with `--format` (`-f`):
 
 ```shell
 # Whole-source ERD to a file.
@@ -259,10 +259,9 @@ schema); `png-erd` produces the same image as a PNG:
 
 ### `png-erd`
 
-The `png-erd` format renders the same entity-relationship diagram as
-`svg-erd`, but as a **PNG image** — convenient for dropping a schema picture
-into a README, ticket, or chat message. Like `svg-erd`, it's rendered natively
-by the embedded Graphviz engine.
+The `png-erd` format renders the same diagram as `svg-erd`, but as a **PNG image**. It's handy for
+adding a picture of a schema to a README, ticket or chat message. Like `svg-erd`, it uses the
+embedded Graphviz engine.
 
 PNG is binary, so `png-erd` requires a file target: pass `-o`/`--output` (or
 redirect stdout). Writing it directly to a terminal is refused, to avoid
@@ -280,11 +279,9 @@ single-table schema inspection; operations with no diagram (`--overview`,
 `--catalogs`, `--dbprops`) return an error.
 
 {{< alert icon="👉" >}}
-The `svg-erd` and `png-erd` diagrams are laid out by Graphviz, so they look
-different from the [Mermaid](https://mermaid.js.org) diagrams produced by the
-`markdown`, `html`, and `mermaid-erd` formats. Use `mermaid-erd` when you want
-the Mermaid layout; use `svg-erd` / `png-erd` when you want a self-contained
-image file with no external rendering step.
+The `svg-erd` and `png-erd` diagrams are laid out by Graphviz, so they look different from the
+[Mermaid](https://mermaid.js.org) diagrams in the other formats. For the Mermaid layout, use
+`mermaid-erd`. For a self-contained image file, use `svg-erd` or `png-erd`.
 {{< /alert >}}
 
 ## Source overview
@@ -345,13 +342,13 @@ To list the schemas in a specific catalog, supply `CATALOG.` to the
 [`--src.schema`](/docs/source#source-override) flag:
 
 ```shell
-# List the schemas in the "inventory" catalog.
-$ sq inspect @sakila/pg12 --schemata --src.schema inventory.
+# List the schemas in the "sakila" catalog.
+$ sq inspect @sakila_pg --schemata --src.schema sakila.
 ```
 
 ## Inspect table
 
-In additional to inspecting a source, you can drill down on a specific table.
+In addition to inspecting a source, you can drill down on a specific table.
 
 ```shell
 $ sq inspect @sakila_pg.actor
@@ -377,36 +374,31 @@ not tables.
 
 ## Foreign-key relationships
 
-`sq inspect` reports foreign-key constraints for any SQL source that
-supports them (SQLite, Postgres, MySQL, SQL Server, Oracle, DuckDB).
-The relationships appear under each table's `fk` object — the same FK
-shows up once under its owning table's `fk.outgoing` and once under
-the referenced table's `fk.incoming`:
+`sq inspect` reports foreign-key constraints for any SQL source that supports them (SQLite,
+rqlite, Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks, BigQuery). They're in each table's
+`fk` object. The same foreign key appears twice, once from each side:
 
-- `tables[].fk.outgoing` — constraints declared on this table (its
-  outgoing edges). Tells you what rows in this table depend on.
-- `tables[].fk.incoming` — constraints declared on other tables whose
-  referenced side is this table (its incoming edges). Tells you what
-  depends on rows in this table. Useful for "blast radius" questions
-  ("if I delete this row, what else breaks?") and for visualization
-  tools that want to render the schema as a directed graph without
-  walking every table to discover incoming edges.
+- `tables[].fk.outgoing`: constraints declared on this table. They tell you what its rows depend on.
+- `tables[].fk.incoming`: constraints on other tables that reference this one. They tell you what
+  depends on its rows, and so what else would break if you deleted one.
 
-Composite foreign keys are supported by every driver. Cross-schema
-and cross-catalog references are reported by Postgres, MySQL, and
-SQL Server. Oracle reports cross-schema references via `ref_schema`
-for _outgoing_ FKs only — `fk.incoming` is scoped to the current
-user's schema, so FKs from tables in other schemas are not surfaced.
+Composite foreign keys are supported by every driver. MySQL and SQL Server report references
+across schemas or catalogs. On Postgres and Oracle, an outgoing key that points to another
+schema includes `ref_schema`. The incoming list only includes keys declared in the selected
+schema, even when you inspect a single table. That's the source's schema override, or the
+session's current schema if there isn't one.
 DuckDB's `duckdb_constraints()` view does not expose the referenced
 table's schema, so a DuckDB FK that crosses schemas is reported as
 same-schema.
+
+BigQuery reports `fk.incoming` only when you inspect the source, not a single table.
 
 The `on_delete` and `on_update` referential actions are surfaced
 where the driver reports them (Oracle exposes `on_delete` only;
 DuckDB's `duckdb_constraints()` view doesn't expose either action, so
 both fields are left empty for DuckDB sources).
 
-For example, to list every parent → child relationship in the
+For example, to list the foreign keys from child tables to parent tables in the
 [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) schema:
 
 ```shell
@@ -415,21 +407,18 @@ $ sq inspect -j @sakila_pg | jq -r '
   | .name as $child
   | .fk.outgoing[]?
   | "\($child).\(.columns | join(",")) -> \(.ref_table).\(.ref_columns | join(","))"'
-film.original_language_id -> language.language_id
-film.language_id -> language.language_id
-film_actor.actor_id -> actor.actor_id
-film_actor.film_id -> film.film_id
+address.city_id -> city.city_id
+city.country_id -> country.country_id
+customer.address_id -> address.address_id
+customer.store_id -> store.store_id
 ...
 ```
 
 ### Filtering composites
 
-Composite constraints (FK, unique, or index) are represented as a
-single entry whose `columns` slice carries every participating column
-in declaration order — single-column constraints are just the
-one-element case. There's no separate `composite` flag because the
-arity is the slice length, so `(.columns | length) > 1` is the
-idiomatic filter:
+A composite constraint (a foreign key, unique constraint or index on more than one column) is a
+single entry. Its `columns` array lists every column, in declaration order. To find the composites,
+filter on the number of columns:
 
 ```shell
 # Composite foreign keys only
@@ -445,7 +434,7 @@ The `--verbose` text output also gains an `FK` column listing the
 referenced table and columns for each FK column.
 
 {{< alert icon="👉" >}}
-ClickHouse has no foreign-key concept and so reports no FK metadata.
+ClickHouse and Cassandra have no foreign keys, and so report no FK metadata.
 {{< /alert >}}
 
 ## Unique constraints and indexes
@@ -453,19 +442,15 @@ ClickHouse has no foreign-key concept and so reports no FK metadata.
 In addition to foreign keys, each table reports its UNIQUE constraints
 and the physical indexes that back it:
 
-- `tables[].unique_constraints` — UNIQUE declarations (inline or via
-  `ALTER TABLE ADD CONSTRAINT`). Primary keys are reported separately
-  via `columns[].primary_key` and are not repeated here. Composite
-  members appear in declaration order.
-- `tables[].indexes` — physical indexes, including the implicit
-  PK-backing index, unique-constraint-backing indexes, and any
-  user-declared `CREATE INDEX` entries. Each entry carries `unique`,
-  `primary`, and a driver-specific `type` (e.g. `BTREE`, `HASH`,
-  `NONCLUSTERED`). DuckDB is the exception: its `duckdb_indexes()`
-  catalog only lists explicit `CREATE INDEX` definitions, so
-  PK-backing and UNIQUE-backing indexes don't appear there. The PK
-  and UNIQUE information is still available via
-  `columns[].primary_key` and `unique_constraints`.
+- `tables[].unique_constraints`: `UNIQUE` declarations, inline or with `ALTER TABLE ADD CONSTRAINT`.
+  The columns of a composite constraint are in declaration order. Primary keys aren't repeated here:
+  see `columns[].primary_key`.
+- `tables[].indexes`: physical indexes. These include the indexes behind the primary key and unique
+  constraints, and those created with `CREATE INDEX`. Each entry has `unique`, `primary` and a
+  `type` that depends on the driver, such as `BTREE`, `HASH` or `NONCLUSTERED`.
+
+DuckDB lists only the indexes created with `CREATE INDEX`. For its primary keys and unique
+constraints, use `columns[].primary_key` and `unique_constraints`.
 
 For example, list non-unique indexes per table:
 
@@ -475,7 +460,7 @@ $ sq inspect -j @sakila_pg | jq -r '
   | .name as $t
   | .indexes[]?
   | select(.unique == false)
-  | "\($t).\(.name) (\(.columns | join(\",\"))) [\(.type)]"'
+  | "\($t).\(.name) (\(.columns | join(","))) [\(.type)]"'
 ```
 
 ### How verbose text marks redundant index entries
@@ -484,16 +469,10 @@ The `INDEXES` column of `sq inspect --verbose` text output applies
 two display rules so the column reads cleanly without losing
 information:
 
-- **PK-backing indexes are dropped** entirely. The `PK` column
-  already marks the participating columns; repeating the implicit
-  index name adds nothing.
-- **UNIQUE-constraint-backing indexes are shown muted**, with the
-  index name wrapped in parentheses and rendered in a subdued style
-  (italic + faint, on color terminals). The constraint name also appears
-  under `UNIQUE`, so the parens signal "this is the
-  implicit backing index" while keeping the name visible. The match
-  is by column-set, not name, so SQLite's auto-generated
-  `sqlite_autoindex_*` entries pair up with the right UC.
+- **Indexes behind a primary key are left out.** The `PK` column already marks those columns.
+- **Indexes behind a unique constraint are muted.** The name is in parentheses, and in faint italics
+  on a color terminal. The constraint's own name appears under `UNIQUE`. `sq` matches the two by
+  their columns, not by name, so SQLite's generated `sqlite_autoindex_*` indexes are matched too.
 
 ```text
 NAME     TYPE   ROWS  COLS  NAME        TYPE               PK  AUTO  FK  INDEXES                               UNIQUE
@@ -527,9 +506,11 @@ Each key position has either `column`, for a plain column, or `expr`, for an exp
 database reports it. A table with neither a sort order nor partitioning has no `layout`. The field
 appears in the JSON and YAML output only.
 
-Only ClickHouse reports `layout` so far. A MergeTree table's sorting key (its `ORDER BY`) gives
-`sort_order`, and its partition key gives `partitioning`, with the method `value`: ClickHouse
-creates one partition per distinct value of the key.
+Only ClickHouse and Cassandra report `layout` so far. A MergeTree table's sorting key (its
+`ORDER BY`) gives `sort_order`, and its partition key gives `partitioning`, with the method `value`:
+ClickHouse creates one partition per distinct value of the key. A Cassandra table's partition key
+gives `partitioning`, also with the method `value`. Its clustering columns give `sort_order`, the
+order of the rows within each partition.
 
 If `sq` can't read the directions of a table's sorting key, which is rare, it leaves `sort_order`
 out rather than guess. So a table without `sort_order` can still have a sorting key.
@@ -608,17 +589,14 @@ but here's a quick example of
 inspecting Postgres's `information_schema` schema:
 
 ```shell
-$ sq inspect @sakila/pg12 --src.schema sakila.information_schema
-SOURCE        DRIVER    NAME    FQ NAME                    SIZE    TABLES  VIEWS  LOCATION
-@sakila/pg12  postgres  sakila  sakila.information_schema  16.6MB  7       61     postgres://sakila:xxxxx@192.168.50.132/sakila
+$ sq inspect @sakila_pg --src.schema sakila.information_schema
+SOURCE      DRIVER    NAME    FQ NAME                    SIZE    TABLES  VIEWS  LOCATION
+@sakila_pg  postgres  sakila  sakila.information_schema  15.8MB  4       65     postgres://sakila:xxxxx@localhost/sakila
 
 NAME                                   TYPE   ROWS   COLS
-sql_features                           table  716    feature_id, feature_name, sub_feature_id, sub_feature_name, is_supported, is_verified_by, comments
+sql_features                           table  755    feature_id, feature_name, sub_feature_id, sub_feature_name, is_supported, is_verified_by, comments
 sql_implementation_info                table  12     implementation_info_id, implementation_info_name, integer_value, character_value, comments
-sql_languages                          table  4      sql_language_source, sql_language_year, sql_language_conformance, sql_language_integrity, sql_language_implementation, sql_language_binding_style, sql_language_programming_language
-sql_packages                           table  10     feature_id, feature_name, is_supported, is_verified_by, comments
-sql_parts                              table  9      feature_id, feature_name, is_supported, is_verified_by, comments
+sql_parts                              table  11     feature_id, feature_name, is_supported, is_verified_by, comments
 sql_sizing                             table  23     sizing_id, sizing_name, supported_value, comments
-sql_sizing_profiles                    table  0      sizing_id, sizing_name, profile_id, required_value, comments
-_pg_foreign_data_wrappers              view   0      oid, fdwowner, fdwoptions, foreign_data_wrapper_catalog, foreign_da
+...
 ```

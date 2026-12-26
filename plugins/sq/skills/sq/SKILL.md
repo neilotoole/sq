@@ -4,9 +4,9 @@ description: >-
   Use when the user mentions sq, SLQ, an @handle data source, or wants to
   query, inspect, convert, diff or copy data in SQL databases (Postgres,
   MySQL, SQL Server, SQLite, DuckDB, ClickHouse, Oracle, rqlite,
-  Databricks) or files (CSV, TSV, JSON, Excel) from the command line,
-  including joins across sources and writing query results to another
-  database.
+  Databricks, BigQuery, Cassandra) or files (CSV, TSV, JSON, Excel) from the
+  command line, including joins across sources and writing query results to
+  another database.
 license: MIT
 compatibility: Requires the sq CLI on PATH; install from https://sq.io/docs/install/
 metadata:
@@ -108,7 +108,7 @@ to a file. See [Output](https://sq.io/docs/output/).
 ```shell
 sq -j '@sakila.actor | .[0:5]'                              # JSON for parsing
 sq -x '@sakila.actor' -o actor.xlsx                          # Excel file
-sq --insert @pg.actor_copy '@sakila.actor'                   # write rows to a table (created if missing, else appended)
+sq --insert @pg.actor_copy '@sakila.actor'                   # write rows to a table (created if missing, except on Cassandra)
 ```
 
 To write into a new local database, add an empty SQLite file first:
@@ -199,6 +199,8 @@ caveats), open its reference file:
 | `oracle`                | [references/oracle.md](references/oracle.md)         |
 | `rqlite`                | [references/rqlite.md](references/rqlite.md)         |
 | `databricks`            | [references/databricks.md](references/databricks.md) |
+| `bigquery`              | [references/bigquery.md](references/bigquery.md)     |
+| `cassandra`             | [references/cassandra.md](references/cassandra.md)   |
 | `csv`                   | [references/csv.md](references/csv.md)               |
 | `tsv`                   | [references/tsv.md](references/tsv.md)               |
 | `json`                  | [references/json.md](references/json.md)             |

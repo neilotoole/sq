@@ -212,6 +212,9 @@ func TestRowNumGroupOrder(t *testing.T) {
 				rows  int
 			}{
 				{".actor | group_by(.rn) | order_by(.rn) | rownum():rn", "`rn`", sakila.TblActorCount},
+				// A native projection needs classification. The final model
+				// still checks whether rn names a column of actor.
+				{".actor | group_by(.rn) | order_by(.rn) | rownum():rn, _abs(1):x", "`rn`", sakila.TblActorCount},
 				{".actor | .[1:6] | rownum():RN | group_by(.rn) | order_by(.rn-)", "`RN` DESC", 5},
 				// The outer SELECT must retain the group's descending order.
 				{
@@ -398,6 +401,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id"`,
 				drivertype.ClickHouse: "SELECT `customer_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
 				drivertype.Databricks: "SELECT `customer_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
+				drivertype.BigQuery:   "SELECT `customer_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id`",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID"`,
 			},
 			wantRecCount: 599,
@@ -412,6 +416,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id"`,
 				drivertype.ClickHouse: "SELECT `customer_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
 				drivertype.Databricks: "SELECT `customer_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
+				drivertype.BigQuery:   "SELECT `customer_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id`",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID"`,
 			},
 			wantRecCount: 599,
@@ -426,6 +431,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", "staff_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id", "staff_id"`,
 				drivertype.ClickHouse: "SELECT `customer_id`, `staff_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`, `staff_id`",
 				drivertype.Databricks: "SELECT `customer_id`, `staff_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`, `staff_id`",
+				drivertype.BigQuery:   "SELECT `customer_id`, `staff_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id`, `staff_id`",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", "STAFF_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID", "STAFF_ID"`,
 			},
 			wantRecCount: 1198,
@@ -447,6 +453,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id" HAVING sum(CAST("amount" AS DECIMAL(38, 6))) > 100`,
 				drivertype.ClickHouse: "SELECT `customer_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id` HAVING CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) > 100",
 				drivertype.Databricks: "SELECT `customer_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id` HAVING CAST(sum(`amount`) AS DECIMAL(38, 6)) > 100",
+				drivertype.BigQuery:   "SELECT `customer_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id` HAVING CAST(sum(`amount`) AS BIGNUMERIC) > 100",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING CAST(sum("AMOUNT") AS NUMBER(38, 6)) > 100`,
 			},
 			wantRecCount: 395,

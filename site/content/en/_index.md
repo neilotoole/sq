@@ -28,7 +28,7 @@ sq '@postgres_db | .actor | .first_name, .last_name | .[0:5]'
 {{% tab name="more" %}}Install options for `apt`, `yum`, `apk`, `pacman`, `yay` on the [install page](/docs/install).{{% /tab %}}}
 {{< /tabs >}}
 
-For help, `sq help` is your starting point. And then see the [docs](/docs/overview).
+For help, `sq help` is your starting point. And then see the [docs](/docs).
 
 ### Let's get this out of the way
 
@@ -36,7 +36,7 @@ For help, `sq help` is your starting point. And then see the [docs](/docs/overvi
 
 ## Feature Highlights
 
-Some feature highlights are shown below. For more, see the [docs](/docs/overview),
+Some feature highlights are shown below. For more, see the [docs](/docs),
 including the [query guide](/docs/query), [tutorial](/docs/tutorial) and [cookbook](/docs/cookbook).
 
 ### Diff database tables
@@ -108,7 +108,7 @@ $ sq ls -v                    # list sources (verbose)
 $ sq group                    # get active group
 $ sq group prod               # set active group
 $ sq mv @sales @prod/sales    # rename a source
-$ sq ping --all               # ping all sources
+$ sq ping /                   # ping all sources
 $ sq rm @actor_tsv            # remove a source
 ```
 

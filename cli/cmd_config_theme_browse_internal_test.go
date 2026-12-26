@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -59,24 +61,27 @@ func TestNoUserThemes(t *testing.T) {
 		pr := output.NewPrinting()
 		pr.EnableColor(color)
 		item := noUserThemes()
-		// The pane is 56 columns wide in an 80-column terminal.
+		// At 80 columns the pane has room for the full schema comment.
+		const width = 62
 		example := ownThemeExample("gruvbox", []theme.Background{theme.Dark, theme.Light})
-		body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, 56)
+		body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, width)
 
 		plain := ansi.Strip(body)
 		sep := string(filepath.Separator)
 		require.Contains(t, plain, "Guide:       "+ownThemeText+"\nTheme dir:   ~/.config/sq/themes"+sep+"\n",
 			"the guide is above the theme dir")
 		require.Contains(t, plain, "\nPress c to create personal.yml in the theme dir:\n")
-		// The whole example is shown, indented, extending the theme in use.
+		// The example includes the editor directive exactly as saved.
+		require.Contains(t, plain, "\n  # $schema: https://sq.io/jsonschema/latest/theme.schema.json\n  title: Personal\n")
 		require.Contains(t, plain, "\n  extends: gruvbox\n")
-		for _, line := range strings.Split(strings.TrimRight(example, "\n"), "\n") {
-			require.Contains(t, plain, "\n  "+line, "example line %q", line)
-		}
+		indented := strings.ReplaceAll(strings.TrimSuffix(example, "\n"), "\n", "\n  ")
+		require.Contains(t, plain, "\n  "+indented)
+		// Leave room for the description and its blank row in an 80x24 terminal.
+		require.LessOrEqual(t, strings.Count(plain, "\n")+1, 15)
 		// No line is wider than the theme browser shows in full at 80
-		// columns (TestModel_paneFitsAt80 in package themebrowse).
+		// columns (TestModel_starterPreview in package themebrowse).
 		for _, line := range strings.Split(plain, "\n") {
-			require.LessOrEqual(t, ansi.StringWidth(line), 56, "line %q", line)
+			require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 		}
 		require.Equal(t, "Create your own themes by adding YAML files to sq's themes directory.", item.Description)
 
@@ -99,20 +104,53 @@ func TestNoUserThemes_narrow(t *testing.T) {
 	t.Parallel()
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
-	const width = 42 // The pane at 60 columns.
+	const width = 42
 	example := ownThemeExample("default", []theme.Background{theme.Dark, theme.Light})
 	body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, width)
 	require.Contains(t, body, "Guide:\n  "+ownThemeText+"\n")
 	require.Contains(t, body, "\nPress c to create personal.yml in the\ntheme dir:\n")
-	// Every line but the example's fits; the example is YAML, so it isn't
-	// wrapped, and its section's lines are cut to the pane by the browser.
-	before, _, ok := strings.Cut(body, "\n\n  title:")
+	before, _, ok := strings.Cut(body, "\n  title:")
 	require.True(t, ok)
+	require.NotContains(t, before, "$schema:", "a partial directive would mislead editors")
+	require.Contains(t, strings.ReplaceAll(before, "\n  # ", ""), "https://sq.io/jsonschema/latest/theme.schema.json")
 	for _, line := range strings.Split(before, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 	}
 	require.Contains(t, noUserThemesBody(pr, "~/.config/sq/themes", example, true, 56),
 		"Guide:       "+ownThemeText+"\n")
+}
+
+// TestNoUserThemes_copy checks that the starter fits the preview width
+// and can be copied as valid YAML with the same settings as the file.
+func TestNoUserThemes_copy(t *testing.T) {
+	t.Parallel()
+	// A break at the hyphen would change the name to "rose- pine".
+	example := ownThemeExample("rose-pine", []theme.Background{theme.Dark, theme.Light})
+	for width := 18; width <= 72; width++ {
+		t.Run(strconv.Itoa(width), func(t *testing.T) {
+			t.Parallel()
+			pr := output.NewPrinting()
+			pr.EnableColor(true)
+			body := ansi.Strip(noUserThemesBody(pr, "~/.config/sq/themes", example, true, width))
+			// A 48x24 terminal leaves 46 columns and 18 rows for the
+			// starter. Narrower terminals can need more rows.
+			if width >= 46 {
+				require.LessOrEqual(t, strings.Count(body, "\n")+1, 18)
+			}
+			start := strings.Index(body, "  # ")
+			require.NotEqual(t, -1, start)
+			copied := body[start:]
+			for _, line := range strings.Split(copied, "\n") {
+				require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
+			}
+
+			require.Empty(t, theme.ParseFile("personal", []byte(copied)).Problems)
+			require.YAMLEq(t, example, copied)
+			if width >= 62 {
+				require.Contains(t, copied, "# $schema: https://sq.io/jsonschema/latest/theme.schema.json\n")
+			}
+		})
+	}
 }
 
 // TestTildePath checks that a path is shortened with "~" and shown only as
@@ -318,7 +356,7 @@ func TestBrokenThemePane(t *testing.T) {
 		"      │   ^",
 		"",
 		"",
-		"Fix the file, then press r to reload the themes.",
+		"Fix the file. The preview updates when you save it.",
 	}, "\n"), got)
 }
 
@@ -333,7 +371,7 @@ func TestBrokenThemePane_noPosition(t *testing.T) {
 	got := brokenThemePane(pr, info, err, "", false, 70)
 	require.Contains(t, got, "This theme can't be used: the theme it extends doesn't exist.")
 	require.NotContains(t, got, "│")
-	require.Contains(t, got, "Fix its extends line, then press r to reload the themes.")
+	require.Contains(t, got, "Fix its extends line. The preview updates when you save it.")
 }
 
 // TestErrorContext checks the lines shown around an error: a tab is shown
@@ -519,8 +557,8 @@ func TestCreateOwnTheme(t *testing.T) {
 	require.Equal(t, filepath.Join(dir, "personal.yml"), path)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	const modeline = "# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json\n"
-	require.Equal(t, modeline+example, string(data))
+	require.Equal(t, example, string(data))
+	require.Equal(t, 1, strings.Count(example, "# $schema:"))
 
 	// The theme it writes loads, extending the theme in use.
 	th, err := theme.NewLoader(dir).Load("personal")
@@ -581,7 +619,7 @@ func TestOwnThemeBase(t *testing.T) {
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
 		first, _, _ := strings.Cut(string(data), "\n")
-		require.Equal(t, "# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json", first)
+		require.Equal(t, "# $schema: https://sq.io/jsonschema/latest/theme.schema.json", first)
 		th, err := theme.NewLoader(dir).Load("personal")
 		require.NoError(t, err, tc.inUse)
 		require.Equal(t, tc.wantCover, th.Coverage(), tc.inUse)
@@ -604,6 +642,7 @@ func TestNoUserThemes_noCreate(t *testing.T) {
 	require.NotContains(t, body, "Theme dir")
 	require.NotContains(t, body, "Press c")
 	require.Contains(t, body, "For example, personal.yml:")
+	require.Contains(t, body, "https://sq.io/jsonschema/latest/theme.schema.json")
 }
 
 // TestThemeEditor checks the editor for the browser's e key: none if
@@ -644,5 +683,77 @@ func TestBrokenThemePane_edit(t *testing.T) {
 	info, err := brokenThemeErr(t, "cobalt", "styles: [\n")
 	require.NotContains(t, brokenThemePane(pr, info, err, "", false, 70), "Press e")
 	require.True(t, strings.HasSuffix(brokenThemePane(pr, info, err, "", true, 70),
-		"Fix the file, then press r to reload the themes.\nPress e to open the file in your editor."))
+		"Fix the file. The preview updates when you save it.\nPress e to open the file in your editor."))
+}
+
+// TestThemeFilesState checks that the state changes when a theme file is
+// added, changed or removed, including through a symlink, and not for a
+// hidden file or one that isn't a theme file.
+func TestThemeFilesState(t *testing.T) {
+	dir := filepath.Join(tu.TempDir(t), "themes")
+	require.Empty(t, themeFilesState(""))
+	last := themeFilesState(dir)
+	require.Empty(t, last, "the dir doesn't exist")
+
+	write := func(path, data string) {
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+	}
+	requireChange := func(want bool, msg string) {
+		t.Helper()
+		got := themeFilesState(dir)
+		require.Equal(t, got, themeFilesState(dir), "it's stable")
+		require.Equal(t, want, got != last, msg)
+		last = got
+	}
+
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	mine := filepath.Join(dir, "mine.yml")
+	write(mine, "extends: nord\n")
+	requireChange(true, "added")
+	write(filepath.Join(dir, ".mine.yml.swp"), "x")
+	write(filepath.Join(dir, ".hidden.yml"), "x")
+	write(filepath.Join(dir, "README.md"), "x")
+	requireChange(false, "not theme files")
+
+	// The same size, but a different time.
+	later := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(mine, later, later))
+	requireChange(true, "modified")
+	require.NoError(t, os.Remove(mine))
+	requireChange(true, "removed")
+
+	if runtime.GOOS == "windows" {
+		return // Symlinks can need extra permission.
+	}
+	target := filepath.Join(tu.TempDir(t), "dotfiles.yml")
+	write(target, "extends: nord\n")
+	require.NoError(t, os.Symlink(target, mine))
+	requireChange(true, "symlink added")
+	write(target, "extends: gruvbox\n")
+	requireChange(true, "the symlink's target changed")
+}
+
+// TestDeleteThemeNote checks what the d key's question says about a theme.
+func TestDeleteThemeNote(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		replacement string
+		want        string
+		extendedBy  []string
+		inUse       bool
+	}{
+		{},
+		{inUse: true, want: "In use (switches to default)."},
+		{extendedBy: []string{"a"}, want: "Breaks a."},
+		{
+			inUse: true, extendedBy: []string{"a", "b"},
+			want: "In use (switches to default). Breaks 2 themes.",
+		},
+		{
+			replacement: "the built-in nord", inUse: true, extendedBy: []string{"a"},
+			want: "It will be replaced by the built-in nord.",
+		},
+	} {
+		require.Equal(t, tc.want, deleteThemeNote(tc.replacement, tc.inUse, tc.extendedBy))
+	}
 }

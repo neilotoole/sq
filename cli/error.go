@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/execz"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -143,13 +144,13 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		Error(err, humanErr)
 }
 
-// commandErrorForLog omits errors from commands using --arg because even
-// the driver's own error text can include rendered SQL or argument values.
+// commandErrorForLog removes sensitive subprocess diagnostics and omits
+// errors from commands using --arg. Both can include SQL or argument values.
 func commandErrorForLog(cmd *cobra.Command, err error) error {
 	if cmdFlagChanged(cmd, flag.Arg) {
 		return nil
 	}
-	return err
+	return execz.ErrorForLog(err)
 }
 
 func panicOn(err error) {

@@ -1,17 +1,269 @@
 package libsq_test
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
 )
 
 const infoSchema = "information_schema"
+
+func TestFuncClassByDriver(t *testing.T) {
+	th := testh.New(t)
+	for _, tc := range []struct {
+		typ       drivertype.Type
+		aggregate string
+	}{
+		{drivertype.SQLite, "group_concat"},
+		{drivertype.Rqlite, "group_concat"},
+		{drivertype.Pg, "string_agg"},
+		{drivertype.DuckDB, "list"},
+		{drivertype.MySQL, "group_concat"},
+		{drivertype.ClickHouse, "uniq"},
+		{drivertype.MSSQL, "count_big"},
+		{drivertype.Oracle, "listagg"},
+		{drivertype.Databricks, "collect_list"},
+		{drivertype.BigQuery, "approx_top_count"},
+	} {
+		t.Run(string(tc.typ), func(t *testing.T) {
+			drvr, err := th.Registry().SQLDriverFor(tc.typ)
+			require.NoError(t, err)
+			classify := drvr.Dialect().ClassifyFunc
+			require.NotNil(t, classify)
+			require.Equal(t, ast.FuncAggregate, classify(tc.aggregate, 1))
+			require.Equal(t, ast.FuncWindow, classify("rank", 0))
+			require.Equal(t, ast.FuncScalar, classify("unlisted_func", 1))
+			want := ast.FuncWindow
+			if tc.typ == drivertype.Databricks || tc.typ == drivertype.ClickHouse {
+				want = ast.FuncAggregate
+			}
+			require.Equal(t, want, classify("first_value", 1))
+			require.Equal(t, want, classify("last_value", 1))
+		})
+	}
+}
+
+func TestQueryFuncClassScratch(t *testing.T) {
+	th := testh.New(t)
+	coll := th.NewCollection(sakila.SL3, sakila.Duck)
+	// The scratch callback supplies the database even when the collection
+	// has no scratch source. DuckDB's max(x, n) is an aggregate.
+	opens := 0
+	scratch := func(context.Context, string) (*source.Source, func() error, error) {
+		opens++
+		return &source.Source{
+			Type:     drivertype.DuckDB,
+			Handle:   source.ScratchHandle,
+			Location: "duckdb://:memory:",
+		}, nil, nil
+	}
+	grips := driver.NewGrips(th.Registry(), th.Files(), nil, scratch)
+	t.Cleanup(func() { require.NoError(t, grips.Close()) })
+	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
+	q := sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id) | .[0:3] | _max(.film_id, 2)"
+	res, err := libsq.SLQ2SQL(th.Context, qc, q)
+	require.NoError(t, err)
+	require.Contains(t, res.SQL, "FROM (SELECT")
+	require.Equal(t, 1, opens)
+}
+
+func TestQueryFuncClassUnavailableActiveDriver(t *testing.T) {
+	th := testh.New(t)
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(&source.Source{Handle: "@missing", Type: "missing", Location: "missing://db"}))
+	_, err := coll.SetActive("@missing", false)
+	require.NoError(t, err)
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+	sink, err := th.QuerySLQWithContext("_abs(-1)", qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.EqualValues(t, 1, sink.Recs[0][0])
+}
+
+func TestQueryFuncClassValidation(t *testing.T) {
+	th := testh.New(t)
+	coll := th.NewCollection(sakila.CSVActor)
+	// Register SQL dialects but leave out the CSV driver. Any attempt to
+	// read the input before reporting a planning error will fail.
+	reg := driver.NewRegistry(th.Log())
+	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
+		reg.AddProvider(typ, th.Registry().ProviderFor(typ))
+	}
+	grips := driver.NewGrips(reg, th.Files(), nil, nil)
+	t.Cleanup(func() { require.NoError(t, grips.Close()) })
+	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
+	for _, suffix := range []string{
+		"where(.actor_id > 1) | where(_abs(.actor_id) < 4)",
+		".[0:3] | where(.actor_id > 1) | where(_abs(.actor_id) < 4)",
+		"where(.actor_id > 1) | where(.actor_id < 4) | _total(.actor_id)",
+		".[0:3] | where(.actor_id > 1) | where(.actor_id < 4) | _total(.actor_id)",
+		"group_by(.actor_id) | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)",
+		"unique | where(.actor_id > 1) | where(.actor_id < 5) | where(.actor_id > 2) | _abs(.actor_id)",
+		".[0:3] | order_by(.actor_id) | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)",
+		".[0:3] | _abs(.actor_id):n | where(.n > 1) | where(.n < 4)",
+		".[0:3] | _total(.actor_id):n | where(.n > 1) | where(.n < 4)",
+		".[0:3] | where(.actor_id > 1) | _abs(.actor_id):n | where(1 == 1)",
+	} {
+		_, err := libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | "+suffix)
+		require.ErrorContains(t, err, "only one WHERE clause is supported, but found 2", suffix)
+	}
+	_, err := libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | _abs(.actor_id) | having(.actor_id > 1)")
+	require.ErrorContains(t, err, "expected preceding segment to have child of type {*ast.GroupByNode}")
+
+	_, err = libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+
+		".data | .[0:3] | join(.data:other, .actor_id) | _abs(.actor_id)")
+	require.ErrorContains(t, err, "column {.actor_id} doesn't name its table")
+
+	_, err = libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | .first_name, .actor_id | "+
+		"unique | order_by(.actor_id) | _lower(.first_name):name | unique | .[0:3]")
+	require.ErrorContains(t, err, "can't reach the row range")
+
+	// A range puts the filters in separate SELECTs.
+	qc.Grips = th.Grips()
+	q := sakila.CSVActor + ".data | where(.actor_id > 1) | order_by(.actor_id) | .[0:3] | where(_abs(.actor_id) < 4)"
+	sink, err := th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 2)
+
+	// As a scalar, _total would leave both filters in the same SELECT.
+	// SQLite's aggregate puts the second filter in an outer SELECT.
+	q = sakila.CSVActor + ".data | order_by(.actor_id) | .[0:3] | where(.actor_id > 1) | " +
+		"_total(.actor_id):n | where(1 == 1)"
+	sink, err = th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.EqualValues(t, 5, sink.Recs[0][0])
+
+	// A bare unique can absorb the first filter.
+	q = sakila.CSVActor + ".data | unique | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)"
+	sink, err = th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 2)
+
+	// Grouping moves the range after the aggregate. The first filter can
+	// then move before unique, so both filters have a SELECT of their own.
+	q = sakila.CSVActor + ".data | unique | group_by(.actor_id) | .[0:3] | " +
+		"where(.actor_id > 1) | where(.actor_id < 4) | .actor_id, sum(.actor_id), _abs(1)"
+	sink, err = th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 2)
+}
+
+func TestQueryFuncClassCachedSQL(t *testing.T) {
+	th := testh.New(t, testh.OptReadOnly())
+	coll := th.NewCollection(sakila.Duck)
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+	_, err := libsq.SLQ2SQL(th.Context, qc, sakila.Duck+".actor | count")
+	require.NoError(t, err)
+
+	// Replacing the source leaves the DuckDB grip cached under its handle.
+	// DuckDB aggregates max(x, n), while SQLite compares two scalars.
+	replacement := th.Source(sakila.SL3).Clone()
+	replacement.Handle = sakila.Duck
+	require.NoError(t, coll.Remove(sakila.Duck))
+	require.NoError(t, coll.Add(replacement))
+	q := sakila.Duck + `.actor | order_by(.actor_id) | .[0:3] | _array_to_string(_max(.actor_id, 2), ","):ids`
+	sink, err := th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.Equal(t, "3,2", sink.Recs[0][0])
+}
+
+func TestQueryFuncClassCachedDocument(t *testing.T) {
+	th := testh.New(t)
+	coll := th.NewCollection(sakila.CSVActor)
+	require.NoError(t, coll.Add(&source.Source{Handle: "@work", Type: drivertype.DuckDB, Location: "duckdb://:memory:"}))
+	scratch := func(ctx context.Context, name string) (*source.Source, func() error, error) {
+		if src := coll.Scratch(); src != nil {
+			return src.Clone(), nil, nil
+		}
+		return sqlite3.NewScratchSource(ctx, name)
+	}
+	reg := driver.NewRegistry(th.Log())
+	reg.AddProvider(drivertype.SQLite, th.Registry().ProviderFor(drivertype.SQLite))
+	reg.AddProvider(drivertype.DuckDB, th.Registry().ProviderFor(drivertype.DuckDB))
+	grips := driver.NewGrips(reg, th.Files(), nil, scratch)
+	t.Cleanup(func() { require.NoError(t, grips.Close()) })
+	reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
+	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
+
+	// Ingest into SQLite, then change the configured scratch source.
+	// The cached CSV still runs on SQLite, where total is an aggregate.
+	_, err := th.QuerySLQWithContext(sakila.CSVActor+".data | count", qc)
+	require.NoError(t, err)
+	_, err = coll.SetScratch("@work")
+	require.NoError(t, err)
+	fresh, err := grips.OpenEphemeral(th.Context)
+	require.NoError(t, err)
+	require.Equal(t, drivertype.DuckDB, fresh.SQLDriver().Dialect().Type)
+	q := sakila.CSVActor + ".data | order_by(.actor_id) | .[0:2] | _total(.actor_id)"
+	sink, err := th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.EqualValues(t, 3, sink.Recs[0][0])
+}
+
+// A newly recognized aggregate keeps the database's existing GROUP BY
+// alias resolution. Portable aggregate keys still name the input column.
+func TestQueryFuncClassGroupKey(t *testing.T) {
+	th := testh.New(t, testh.OptReadOnly())
+	qc := &libsq.QueryContext{Collection: th.NewCollection(sakila.SL3), Grips: th.Grips()}
+	for _, tc := range []struct {
+		fn  string
+		key string
+	}{
+		{"_total", `"n"`},
+		{"sum", `"payment"."n"`},
+	} {
+		q := sakila.SL3 + ".payment | " + tc.fn + "(.amount):n | group_by(.n)"
+		res, err := libsq.SLQ2SQL(th.Context, qc, q)
+		require.NoError(t, err, q)
+		require.True(t, strings.HasSuffix(res.SQL, "GROUP BY "+tc.key), res.SQL)
+	}
+}
+
+// The same spelling can mean different things on different engines.
+// Render only: SLQ passes native calls through without adding an OVER clause.
+func TestQueryFuncClass(t *testing.T) {
+	th := testh.New(t, testh.OptReadOnly())
+	coll := th.NewCollection(sakila.SL3, sakila.Duck)
+	_, err := coll.SetActive(sakila.SL3, false)
+	require.NoError(t, err)
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+
+	for _, tc := range []struct {
+		source   string
+		expr     string
+		subquery bool
+	}{
+		{".actor", "_list(.actor_id)", false},
+		{sakila.Duck + ".actor", "_list(.actor_id)", true},
+		{sakila.Duck + " | .actor", "_list(.actor_id)", true},
+		{".actor", "_unlisted_func(.actor_id)", false},
+		{".actor", "_LAG(.actor_id)", true},
+		{".actor", "rownum()", false},
+		{sakila.Duck + ".actor | join(" + sakila.SL3 + ".film_actor, .actor_id)", "_total(.film_id)", true},
+	} {
+		q := tc.source + " | .[0:3] | " + tc.expr
+		res, err := libsq.SLQ2SQL(th.Context, qc, q)
+		require.NoError(t, err, q)
+		require.Equal(t, tc.subquery, strings.Contains(res.SQL, "FROM (SELECT"), "%s: %s", q, res.SQL)
+	}
+}
 
 // TestQuery_func tests miscellaneous functions that aren't
 // tested elsewhere.
@@ -59,6 +311,8 @@ func TestQuery_func(t *testing.T) {
 				drivertype.ClickHouse: "SELECT avg(`actor_id`) AS `avg(.actor_id)` FROM `actor`",
 				drivertype.Databricks: "SELECT coalesce(avg(`actor_id`), avg(`actor_id`) * CAST(NULL AS DOUBLE)) " +
 					"AS `avg(.actor_id)` FROM `actor`",
+				drivertype.BigQuery: "SELECT CAST(avg(`actor_id`) AS FLOAT64) AS `ǃǃavgǃ28ǃ2eactor_idǃ29` " +
+					"FROM `actor` AS `sq_tbl_actor`",
 				drivertype.Oracle: `SELECT CAST(avg("ACTOR_ID") AS BINARY_DOUBLE) AS "AVG(.ACTOR_ID)" FROM "ACTOR"`,
 			},
 			// mysql's override above is only correct on MySQL >= 8.0.17; below
@@ -69,7 +323,11 @@ func TestQuery_func(t *testing.T) {
 			sinkFns: []SinkTestFunc{
 				assertSinkColName(0, "avg(.actor_id)"),
 				assertSinkColKind(0, kind.Float),
-				assertSinkColValue(0, float64(100.5)),
+				assertSinkColFloat(0, 100.5, map[drivertype.Type]float64{
+					// BigQuery averages in floating point, even over integers,
+					// so the row order changes the last digits.
+					drivertype.BigQuery: 1e-9,
+				}),
 			},
 		},
 		{
@@ -86,6 +344,8 @@ func TestQuery_func(t *testing.T) {
 				drivertype.ClickHouse: "SELECT avg(`amount`) AS `avg(.amount)` FROM `payment`",
 				drivertype.Databricks: "SELECT coalesce(avg(`amount`), avg(`amount`) * CAST(NULL AS DOUBLE)) " +
 					"AS `avg(.amount)` FROM `payment`",
+				drivertype.BigQuery: "SELECT CAST(avg(`amount`) AS FLOAT64) AS `ǃǃavgǃ28ǃ2eamountǃ29` " +
+					"FROM `payment` AS `sq_tbl_payment`",
 				drivertype.Oracle: `SELECT CAST(avg("AMOUNT") AS BINARY_DOUBLE) AS "AVG(.AMOUNT)" FROM "PAYMENT"`,
 			},
 			mysqlAvgVersionSQL: true,
@@ -110,7 +370,9 @@ func TestQuery_func(t *testing.T) {
 				drivertype.MSSQL:      `SELECT sum(CAST("actor_id" AS DECIMAL(38, 6))) AS "sum(.actor_id)" FROM "actor"`,
 				drivertype.ClickHouse: "SELECT CAST(sum(`actor_id`) AS Nullable(Decimal(38, 6))) AS `sum(.actor_id)` FROM `actor`",
 				drivertype.Databricks: "SELECT CAST(sum(`actor_id`) AS DECIMAL(38, 6)) AS `sum(.actor_id)` FROM `actor`",
-				drivertype.Oracle:     `SELECT CAST(sum("ACTOR_ID") AS NUMBER(38, 6)) AS "SUM(.ACTOR_ID)" FROM "ACTOR"`,
+				drivertype.BigQuery: "SELECT CAST(sum(`actor_id`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eactor_idǃ29` " +
+					"FROM `actor` AS `sq_tbl_actor`",
+				drivertype.Oracle: `SELECT CAST(sum("ACTOR_ID") AS NUMBER(38, 6)) AS "SUM(.ACTOR_ID)" FROM "ACTOR"`,
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
@@ -133,7 +395,9 @@ func TestQuery_func(t *testing.T) {
 				drivertype.MSSQL:      `SELECT sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment"`,
 				drivertype.ClickHouse: "SELECT CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment`",
 				drivertype.Databricks: "SELECT CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment`",
-				drivertype.Oracle:     `SELECT CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT"`,
+				drivertype.BigQuery: "SELECT CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` " +
+					"FROM `payment` AS `sq_tbl_payment`",
+				drivertype.Oracle: `SELECT CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT"`,
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{

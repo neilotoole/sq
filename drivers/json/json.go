@@ -83,7 +83,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 }
 
 // Open implements driver.Driver.
-func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
+func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	log := lg.FromContext(ctx)
 	log.Debug(lgm.OpenSrc, lga.Src, src)
 
@@ -121,7 +121,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	}
 
 	var err error
-	if g.impl, err = d.ingester.OpenIngest(ctx, src, allowCache, ingestFn); err != nil {
+	if g.impl, err = d.ingester.OpenIngest(ctx, src, mode, allowCache, ingestFn); err != nil {
 		return nil, err
 	}
 
@@ -166,6 +166,13 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+var _ driver.BackingGripper = (*grip)(nil)
+
+// BackingGrip implements driver.BackingGripper.
+func (g *grip) BackingGrip() driver.Grip {
+	return g.impl
+}
+
 // TableMetadata implements driver.Grip.
 func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
 	if tblName != source.MonotableName {
@@ -178,7 +185,11 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 		return nil, err
 	}
 
-	// There will only ever be one table for CSV.
+	if len(srcMeta.Tables) == 0 {
+		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found in %s", tblName, g.src.Handle), tblName)
+	}
+
+	// There will only ever be one table.
 	return srcMeta.Tables[0], nil
 }
 

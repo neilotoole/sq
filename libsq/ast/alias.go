@@ -1,8 +1,6 @@
 package ast
 
 import (
-	"strings"
-
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
@@ -10,16 +8,15 @@ import (
 // extractAliasValue returns the alias value from ctx, handling every token
 // shape permitted by the grammar's alias rule:
 //
-//	alias: ALIAS_RESERVED | ':' (ARG | ID | STRING)
+//	alias: ':' (ARG | ID | STRING | keyword)
 //
 // The shapes are:
 //
 //   - ID: e.g. ":given_name" yields "given_name".
 //   - STRING: e.g. the quoted form :"given name" yields "given name".
-//   - ALIAS_RESERVED: e.g. ":count" yields "count". ALIAS_RESERVED is a
-//     pre-baked ":keyword" token (e.g. ":count") that the grammar uses to
-//     work around the lexer otherwise tokenizing the keyword; the leading
-//     colon is trimmed to recover the name.
+//   - keyword: a reserved word, which the lexer reads as its own token
+//     rather than as an ID, e.g. ":count" or ":where" yields "count" or
+//     "where", as written. See issue #1880.
 //   - ARG: e.g. ":$x" is rejected. An ARG (e.g. "$x") is a parameter
 //     reference, not a name, and sq does not substitute it in the alias
 //     position. Rather than silently produce a literal "$x" column, it is
@@ -40,13 +37,20 @@ func extractAliasValue(ctx slq.IAliasContext) (string, error) {
 			return "", errorf("illegal alias string: %s", raw)
 		}
 		return stringz.DecodeStringLiteralBody(raw[1 : len(raw)-1])
-	case ctx.ALIAS_RESERVED() != nil:
-		return strings.TrimPrefix(ctx.ALIAS_RESERVED().GetText(), ":"), nil
+	case ctx.Keyword() != nil:
+		return ctx.Keyword().GetText(), nil
 	case ctx.ARG() != nil:
 		return "", errorf("alias may not be an argument reference: %s", ctx.ARG().GetText())
 	default:
 		return "", nil
 	}
+}
+
+// VisitKeyword implements slq.SLQVisitor. A keyword is visited only as an
+// alias name, which VisitAlias reads.
+func (v *parseTreeVisitor) VisitKeyword(_ *slq.KeywordContext) any {
+	// no-op
+	return nil
 }
 
 // VisitAlias implements slq.SLQVisitor.

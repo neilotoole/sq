@@ -3,8 +3,10 @@ package sqlserver
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
-	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -164,12 +166,34 @@ func loadWithRetry[T any](ctx context.Context, load func() (T, error)) (T, error
 	return result, err
 }
 
+// canonicalSchemaName returns the name of the schema that SQL Server matches to
+// schma, as the catalog spells it. The two can differ in case, if the
+// database's collation ignores case. If there's no such schema, it returns
+// schma.
+func canonicalSchemaName(ctx context.Context, db sqlz.DB, schma string) (string, error) {
+	const q = `SELECT name FROM sys.schemas WHERE name = @p1`
+	return loadWithRetry(ctx, func() (string, error) {
+		var name string
+		err := db.QueryRowContext(ctx, q, schma).Scan(&name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return schma, nil
+		}
+		return name, errw(err)
+	})
+}
+
+// sizeBytesExpr is the total size in bytes of the files in sys.master_files.
+// That view's size column is an INT, and counts 8 KB pages. SUM of an INT is
+// also an INT, so without the cast, a total of 2 GB or more is an arithmetic
+// overflow (error 8115).
+const sizeBytesExpr = `SUM(CAST(size AS BIGINT)) * 8192`
+
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 	ctx = options.NewContext(ctx, src.Options)
 
 	const query = `SELECT DB_NAME(), SCHEMA_NAME(), SERVERPROPERTY('ProductVersion'), @@VERSION,
-(SELECT SUM(size) * 8192
+(SELECT ` + sizeBytesExpr + `
 FROM sys.master_files WITH(NOWAIT)
 WHERE database_id = DB_ID()
 GROUP BY database_id) AS total_size_bytes`
@@ -198,6 +222,11 @@ GROUP BY database_id) AS total_size_bytes`
 		md.Size = &size.Int64
 	}
 
+	if src.Schema != "" {
+		if schema, err = canonicalSchemaName(ctx, db, src.Schema); err != nil {
+			return nil, err
+		}
+	}
 	md.Name = catalog
 	md.FQName = catalog + "." + schema
 	md.Catalog = catalog
@@ -234,7 +263,7 @@ GROUP BY database_id) AS total_size_bytes`
 				if isObjectVanishedErr(gErr) {
 					// This can happen if the table or view is dropped while
 					// we're collecting metadata: sp_spaceused raises 15009,
-					// and the view row-count fallback's SELECT COUNT(*)
+					// and the view row-count fallback's SELECT COUNT_BIG(*)
 					// raises 208 if the view itself is gone. (A view with
 					// binding errors, 4413, is handled inside
 					// getTableMetadata and stays visible; the predicate
@@ -289,14 +318,6 @@ GROUP BY database_id) AS total_size_bytes`
 	}
 	metadata.AssignForeignKeys(log, md.Tables, allFKs)
 
-	allUCs, err := loadWithRetry(ctx, func() ([]*metadata.UniqueConstraint, error) {
-		return getMSSQLUniqueConstraints(ctx, db, catalog, schema, "")
-	})
-	if err != nil {
-		return nil, err
-	}
-	metadata.AssignUniqueConstraints(log, md.Tables, allUCs)
-
 	allChecks, err := loadWithRetry(ctx, func() ([]*metadata.CheckConstraint, error) {
 		return getMSSQLCheckConstraints(ctx, db, schema, "")
 	})
@@ -313,13 +334,18 @@ GROUP BY database_id) AS total_size_bytes`
 	}
 	metadata.AssignTriggers(log, md.Tables, allTriggers)
 
-	allIdxs, err := loadWithRetry(ctx, func() ([]*metadata.Index, error) {
-		return getMSSQLIndexes(ctx, db, schema, "")
+	var allIdxs []*metadata.Index
+	var allUCs []*metadata.UniqueConstraint
+	err = doRetryDeadlock(ctx, func() error {
+		var e error
+		allIdxs, allUCs, e = getMSSQLIndexes(ctx, db, schema, "")
+		return e
 	})
 	if err != nil {
 		return nil, err
 	}
 	metadata.AssignIndexes(log, md.Tables, allIdxs)
+	metadata.AssignUniqueConstraints(log, md.Tables, allUCs)
 
 	allViewDefs, err := loadWithRetry(ctx, func() (map[string]string, error) {
 		return getMSSQLViewDefinitions(ctx, db, schema, "")
@@ -353,11 +379,9 @@ GROUP BY database_id) AS total_size_bytes`
 func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	tblSchema, tblName, tblType string, loadConstraints bool,
 ) (*metadata.Table, error) {
-	// sp_spaceused parses @objname as an identifier from a string literal, so
-	// the name is bracket-quoted (so a name like we"ird resolves) and then
-	// single-quoted (SingleQuote doubles any embedded ' so it can't break the
-	// literal). Raw interpolation broke on any name containing a quote char.
-	tplTblUsage := `sp_spaceused ` + stringz.SingleQuote(bracketQuote(tblName))
+	// sp_spaceused parses @objname as a multipart identifier. Quote each
+	// part separately so a dot or bracket in either name stays literal.
+	qualified := tablefq.T{Schema: tblSchema, Table: tblName}.Render(bracketQuote)
 
 	tblMeta := &metadata.Table{Name: tblName, DBTableType: tblType}
 	tblMeta.FQName = tblCatalog + "." + tblSchema + "." + tblName
@@ -371,7 +395,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	}
 
 	var spName, rowCount, reserved, data, indexSize, unused sql.NullString
-	row := db.QueryRowContext(ctx, tplTblUsage)
+	row := db.QueryRowContext(ctx, "sp_spaceused", sql.Named("objname", qualified))
 
 	err := row.Scan(&spName, &rowCount, &reserved, &data, &indexSize, &unused)
 	if err != nil {
@@ -395,10 +419,9 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 			return nil, errw(err)
 		}
 	} else {
-		// We can't get the "row count" for a VIEW from sp_spaceused,
-		// so we need to select it the old-fashioned way. DoubleQuote escapes the
-		// identifier (%q applies Go backslash-quoting, not SQL doubling).
-		err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+stringz.DoubleQuote(tblName)).Scan(&tblMeta.RowCount)
+		// sp_spaceused doesn't report a row count for a view, unless it's an
+		// indexed view.
+		err = db.QueryRowContext(ctx, `SELECT COUNT_BIG(*) FROM `+qualified).Scan(&tblMeta.RowCount)
 		switch {
 		case err == nil:
 			progress.Incr(ctx, 1)
@@ -406,10 +429,18 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		case hasErrCode(err, errCodeViewBindingErr):
 			// Error 4413: the view exists but is unusable because an
 			// underlying object is gone (e.g. its base table was dropped).
-			// Keep the view visible with no row count rather than failing
-			// the scan or omitting the view from the results.
+			// Keep the view visible with an unknown row count rather than
+			// failing the scan or omitting the view from the results.
 			lg.FromContext(ctx).Warn("View has binding errors; row count unavailable",
 				lga.Table, tblName, lga.Err, err)
+			tblMeta.RowCount = -1
+		case isErrReadDenied(err):
+			// The catalog lists the object if the user has any permission on
+			// it, but counting its rows needs SELECT on every column, and
+			// access to whatever a view reads.
+			lg.FromContext(ctx).Warn("Not allowed to read object; row count unavailable",
+				lga.Table, tblName, lga.Err, err)
+			tblMeta.RowCount = -1
 		default:
 			return nil, errw(err)
 		}
@@ -431,10 +462,12 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		return nil, err
 	}
 
-	var dbConstraints []constraintMeta
-	dbConstraints, err = getConstraints(ctx, db, tblCatalog, tblSchema, tblName)
-	if err != nil {
-		return nil, errw(err)
+	var pkCols []string // A view has none.
+	if tblMeta.TableType != sqlz.TableTypeView {
+		pkCols, err = getPrimaryKeyColumns(ctx, db, qualified)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	cols := make([]*metadata.Column, len(dbCols))
@@ -456,14 +489,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		// SQL Server IDENTITY maps to Identity; there is no separate
 		// auto-increment concept, so AutoIncrement remains false.
 
-		for _, dbConstraint := range dbConstraints {
-			if dbCols[i].ColumnName == dbConstraint.ColumnName {
-				if dbConstraint.ConstraintType == "PRIMARY KEY" {
-					cols[i].PrimaryKey = true
-					break
-				}
-			}
-		}
+		cols[i].PrimaryKey = slices.Contains(pkCols, dbCols[i].ColumnName)
 	}
 
 	tblMeta.Columns = cols
@@ -506,11 +532,6 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	}
 	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
-	tblMeta.UniqueConstraints, err = getMSSQLUniqueConstraints(ctx, db, tblCatalog, tblSchema, tblName)
-	if err != nil {
-		return nil, err
-	}
-
 	tblMeta.CheckConstraints, err = getMSSQLCheckConstraints(ctx, db, tblSchema, tblName)
 	if err != nil {
 		return nil, err
@@ -521,7 +542,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		return nil, err
 	}
 
-	tblMeta.Indexes, err = getMSSQLIndexes(ctx, db, tblSchema, tblName)
+	tblMeta.Indexes, tblMeta.UniqueConstraints, err = getMSSQLIndexes(ctx, db, tblSchema, tblName)
 	if err != nil {
 		return nil, err
 	}
@@ -529,77 +550,19 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	return tblMeta, nil
 }
 
-// getMSSQLUniqueConstraints returns the UNIQUE constraints declared on
-// tables in the given catalog and schema. If tblName is empty,
-// constraints for every table in the schema are returned; otherwise
-// only constraints on tblName are returned.
-func getMSSQLUniqueConstraints(ctx context.Context, db sqlz.DB, tblCatalog, tblSchema, tblName string,
-) ([]*metadata.UniqueConstraint, error) {
-	log := lg.FromContext(ctx)
-
-	query := `SELECT
-  tc.CONSTRAINT_NAME,
-  tc.TABLE_NAME,
-  kcu.COLUMN_NAME,
-  kcu.ORDINAL_POSITION
-FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS tc
-JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE  AS kcu
-  ON  kcu.CONSTRAINT_CATALOG = tc.CONSTRAINT_CATALOG
-  AND kcu.CONSTRAINT_SCHEMA  = tc.CONSTRAINT_SCHEMA
-  AND kcu.CONSTRAINT_NAME    = tc.CONSTRAINT_NAME
-WHERE tc.CONSTRAINT_TYPE = 'UNIQUE'
-  AND tc.TABLE_CATALOG = @p1
-  AND tc.TABLE_SCHEMA  = @p2
-`
-	args := []any{tblCatalog, tblSchema}
-	if tblName != "" {
-		query += ` AND tc.TABLE_NAME = @p3`
-		args = append(args, tblName)
-	}
-	query += ` ORDER BY tc.TABLE_NAME, tc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION`
-
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, errw(err)
-	}
-	defer sqlz.CloseRows(log, rows)
-
-	type ucKey struct {
-		table, name string
-	}
-	byKey := map[ucKey]*metadata.UniqueConstraint{}
-	var ucs []*metadata.UniqueConstraint
-	for rows.Next() {
-		progress.Incr(ctx, 1)
-		debugz.DebugSleep(ctx)
-
-		var (
-			constraintName, ownerTable, columnName string
-			ordinalPosition                        int64
-		)
-		if err = rows.Scan(&constraintName, &ownerTable, &columnName, &ordinalPosition); err != nil {
-			return nil, errw(err)
-		}
-		k := ucKey{table: ownerTable, name: constraintName}
-		uc, ok := byKey[k]
-		if !ok {
-			uc = &metadata.UniqueConstraint{
-				Name:  constraintName,
-				Table: ownerTable,
-			}
-			byKey[k] = uc
-			ucs = append(ucs, uc)
-		}
-		uc.Columns = append(uc.Columns, columnName)
-	}
-	return ucs, errw(rows.Err())
-}
-
 // getMSSQLIndexes returns the physical indexes declared on tables in
-// the given schema. If tblName is empty, indexes for every table in
-// the schema are returned. Heap (type=0) entries and INCLUDE columns
-// are excluded.
-func getMSSQLIndexes(ctx context.Context, db sqlz.DB, tblSchema, tblName string) ([]*metadata.Index, error) {
+// the given schema, and the UNIQUE constraints. If tblName is empty, those
+// for every table in the schema are returned. Heap (type=0) entries and
+// INCLUDE columns are excluded. So is the partitioning column that SQL Server
+// adds to an index that is partitioned the same way as its table, if it isn't
+// in the index's key. A key ordinal of zero doesn't identify that column by
+// itself, because the columns of XML and spatial indexes also have it.
+//
+// SQL Server backs each UNIQUE constraint with an index of the same name,
+// which has the same key columns, so one query returns both. That avoids the
+// other views that list UNIQUE constraints: see getPrimaryKeyColumns.
+func getMSSQLIndexes(ctx context.Context, db sqlz.DB, tblSchema, tblName string,
+) ([]*metadata.Index, []*metadata.UniqueConstraint, error) {
 	log := lg.FromContext(ctx)
 
 	query := `SELECT
@@ -607,6 +570,7 @@ func getMSSQLIndexes(ctx context.Context, db sqlz.DB, tblSchema, tblName string)
   i.name           AS index_name,
   i.is_unique,
   i.is_primary_key,
+  i.is_unique_constraint,
   i.type_desc      AS index_type,
   c.name           AS column_name,
   ic.key_ordinal
@@ -618,6 +582,7 @@ JOIN sys.columns        AS c  ON c.object_id  = ic.object_id AND c.column_id = i
 WHERE s.name = @p1
   AND i.type > 0
   AND ic.is_included_column = 0
+  AND NOT (ic.key_ordinal = 0 AND ic.partition_ordinal > 0)
 `
 	args := []any{tblSchema}
 	if tblName != "" {
@@ -628,7 +593,7 @@ WHERE s.name = @p1
 
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, errw(err)
+		return nil, nil, errw(err)
 	}
 	defer sqlz.CloseRows(log, rows)
 
@@ -637,18 +602,20 @@ WHERE s.name = @p1
 	}
 	byKey := map[idxKey]*metadata.Index{}
 	var indexes []*metadata.Index
+	uniqueKeys := map[idxKey]*metadata.UniqueConstraint{}
+	var ucs []*metadata.UniqueConstraint
 	for rows.Next() {
 		progress.Incr(ctx, 1)
 		debugz.DebugSleep(ctx)
 
 		var (
 			tableName, indexName, indexType, columnName string
-			isUnique, isPrimary                         bool
+			isUnique, isPrimary, isUniqueConstraint     bool
 			keyOrdinal                                  int64
 		)
 		if err = rows.Scan(&tableName, &indexName, &isUnique, &isPrimary,
-			&indexType, &columnName, &keyOrdinal); err != nil {
-			return nil, errw(err)
+			&isUniqueConstraint, &indexType, &columnName, &keyOrdinal); err != nil {
+			return nil, nil, errw(err)
 		}
 		k := idxKey{table: tableName, name: indexName}
 		idx, ok := byKey[k]
@@ -662,10 +629,21 @@ WHERE s.name = @p1
 			}
 			byKey[k] = idx
 			indexes = append(indexes, idx)
+			if isUniqueConstraint {
+				uc := &metadata.UniqueConstraint{Name: indexName, Table: tableName}
+				uniqueKeys[k] = uc
+				ucs = append(ucs, uc)
+			}
 		}
 		idx.Columns = append(idx.Columns, columnName)
+		if uc := uniqueKeys[k]; uc != nil {
+			uc.Columns = append(uc.Columns, columnName)
+		}
 	}
-	return indexes, errw(rows.Err())
+	if err = rows.Err(); err != nil {
+		return nil, nil, errw(err)
+	}
+	return indexes, ucs, nil
 }
 
 // getMSSQLForeignKeys returns the outgoing foreign keys for tables in
@@ -774,7 +752,9 @@ WHERE parent_s.name = @p1
 // getMSSQLIncomingFKs returns the foreign-key constraints declared on
 // other tables in tblSchema whose referenced side is tblName. Same
 // query shape as getMSSQLForeignKeys, filtered on the *referenced*
-// table's schema/name rather than the parent's.
+// table rather than the parent. Matching the referenced table by object ID
+// makes deadlocks with DDL on other tables less likely than matching it by
+// name (gh1018). Matching by object ID didn't help getMSSQLForeignKeys.
 func getMSSQLIncomingFKs(ctx context.Context, db sqlz.DB, tblSchema, tblName string,
 ) ([]*metadata.ForeignKey, error) {
 	log := lg.FromContext(ctx)
@@ -802,15 +782,14 @@ JOIN sys.schemas             AS parent_s ON parent_s.schema_id       = parent_t.
 JOIN sys.columns             AS parent_c ON parent_c.object_id       = fkc.parent_object_id
                                         AND parent_c.column_id       = fkc.parent_column_id
 JOIN sys.objects             AS ref_t    ON ref_t.object_id          = fkc.referenced_object_id
-JOIN sys.schemas             AS ref_s    ON ref_s.schema_id          = ref_t.schema_id
 JOIN sys.columns             AS ref_c    ON ref_c.object_id          = fkc.referenced_object_id
                                         AND ref_c.column_id          = fkc.referenced_column_id
 WHERE parent_s.name = @p1
-  AND ref_s.name    = @p1
-  AND ref_t.name    = @p2
+  AND fk.referenced_object_id = OBJECT_ID(@p2)
 ORDER BY parent_t.name, fk.name, fkc.constraint_column_id`
 
-	rows, err := db.QueryContext(ctx, query, tblSchema, tblName)
+	qualified := tablefq.T{Schema: tblSchema, Table: tblName}.Render(bracketQuote)
+	rows, err := db.QueryContext(ctx, query, tblSchema, qualified)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -977,58 +956,34 @@ func getColumnMeta(ctx context.Context, db sqlz.DB, tblCatalog, tblSchema, tblNa
 	return cols, nil
 }
 
-func getConstraints(ctx context.Context, db sqlz.DB, tblCatalog, tblSchema, tblName string) ([]constraintMeta, error) {
-	log := lg.FromContext(ctx)
+// getPrimaryKeyColumns returns the names of the primary key columns of the
+// table with the given bracket-quoted, schema-qualified name. It returns none
+// if the table has no primary key, or doesn't exist.
+//
+// It reads sys.indexes by object ID, and not the INFORMATION_SCHEMA constraint
+// views or sys.key_constraints. Those also read rows that DDL on other tables
+// has locked, so with other sessions creating and dropping tables, they were
+// often chosen as deadlock victims. See gh1018.
+func getPrimaryKeyColumns(ctx context.Context, db sqlz.DB, qualifiedTbl string) ([]string, error) {
+	const query = `SELECT c.name
+FROM sys.indexes       AS i
+JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+JOIN sys.columns       AS c  ON c.object_id  = ic.object_id AND c.column_id = ic.column_id
+WHERE i.object_id = OBJECT_ID(@p1)
+  AND i.is_primary_key = 1
+ORDER BY ic.key_ordinal`
 
-	const query = `SELECT kcu.TABLE_CATALOG, kcu.TABLE_SCHEMA, kcu.TABLE_NAME,  tc.CONSTRAINT_TYPE,
-       kcu.COLUMN_NAME, kcu.CONSTRAINT_NAME
-		FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS tc
-		  JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE AS kcu
-			ON tc.TABLE_NAME = kcu.TABLE_NAME
-			   AND tc.CONSTRAINT_CATALOG = kcu.CONSTRAINT_CATALOG
-			   AND tc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
-			   AND tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
-		WHERE tc.TABLE_CATALOG = @p1 AND tc.TABLE_SCHEMA = @p2 AND tc.TABLE_NAME = @p3
-		ORDER BY kcu.TABLE_NAME, tc.CONSTRAINT_TYPE, kcu.CONSTRAINT_NAME`
-
-	rows, err := db.QueryContext(ctx, query, tblCatalog, tblSchema, tblName)
+	rows, err := db.QueryContext(ctx, query, qualifiedTbl)
+	if err != nil {
+		return nil, errw(err)
+	}
+	names, err := sqlz.RowsScanColumn[string](ctx, rows)
 	if err != nil {
 		return nil, errw(err)
 	}
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
-
-	defer sqlz.CloseRows(log, rows)
-
-	var constraints []constraintMeta
-	for rows.Next() {
-		c := constraintMeta{}
-		err = rows.Scan(&c.TableCatalog, &c.TableSchema, &c.TableName, &c.ConstraintType, &c.ColumnName,
-			&c.ConstraintName)
-		if err != nil {
-			return nil, errw(err)
-		}
-		progress.Incr(ctx, 1)
-		debugz.DebugSleep(ctx)
-
-		constraints = append(constraints, c)
-	}
-
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
-
-	return constraints, nil
-}
-
-// constraintMeta models constraint metadata from information schema.
-type constraintMeta struct {
-	TableCatalog   string `db:"TABLE_CATALOG"` // REVISIT: why do we have the `db` tag here?
-	TableSchema    string `db:"TABLE_SCHEMA"`
-	TableName      string `db:"TABLE_NAME"`
-	ConstraintType string `db:"CONSTRAINT_TYPE"`
-	ColumnName     string `db:"COLUMN_NAME"`
-	ConstraintName string `db:"CONSTRAINT_NAME"`
+	return names, nil
 }
 
 // columnMeta models column metadata from information schema.
@@ -1068,7 +1023,8 @@ type columnMeta struct { //nolint:govet // field alignment
 // the given schema. If tblName is empty, constraints for every table in the
 // schema are returned; otherwise only constraints on tblName are returned.
 // The Clause field holds the engine-formatted expression as stored in
-// sys.check_constraints.definition.
+// sys.check_constraints.definition. That's NULL if the user isn't allowed to
+// view definitions, in which case Clause is empty.
 func getMSSQLCheckConstraints(ctx context.Context, db sqlz.DB, tblSchema, tblName string,
 ) ([]*metadata.CheckConstraint, error) {
 	log := lg.FromContext(ctx)
@@ -1083,8 +1039,10 @@ JOIN sys.schemas s ON s.schema_id = t.schema_id
 WHERE s.name = @p1`
 	args := []any{tblSchema}
 	if tblName != "" {
-		query += ` AND t.name = @p2`
-		args = append(args, tblName)
+		// This can still wait for uncommitted DDL on another table, but is much
+		// less likely to deadlock with it than matching t.name (gh1018).
+		query += ` AND cc.parent_object_id = OBJECT_ID(@p2)`
+		args = append(args, tablefq.T{Schema: tblSchema, Table: tblName}.Render(bracketQuote))
 	}
 	query += ` ORDER BY t.name, cc.name`
 
@@ -1100,9 +1058,11 @@ WHERE s.name = @p1`
 		debugz.DebugSleep(ctx)
 
 		cc := &metadata.CheckConstraint{}
-		if err = rows.Scan(&cc.Table, &cc.Name, &cc.Clause); err != nil {
+		var clause sql.NullString
+		if err = rows.Scan(&cc.Table, &cc.Name, &clause); err != nil {
 			return nil, errw(err)
 		}
+		cc.Clause = clause.String
 		checks = append(checks, cc)
 	}
 	return checks, errw(rows.Err())
@@ -1117,7 +1077,9 @@ WHERE s.name = @p1`
 // SQL Server has no BEFORE trigger timing. Events are built from the
 // ExecIsInsertTrigger / ExecIsUpdateTrigger / ExecIsDeleteTrigger properties
 // in INSERT, UPDATE, DELETE order. Enabled = NOT is_disabled as a *bool.
-// Definition comes from sys.sql_modules.definition (not truncated).
+// Definition comes from sys.sql_modules.definition (not truncated). That's
+// NULL if the trigger was created WITH ENCRYPTION, or the user isn't allowed to
+// view definitions, in which case Definition is empty.
 func getMSSQLTriggers(ctx context.Context, db sqlz.DB, tblSchema, tblName string,
 ) ([]*metadata.Trigger, error) {
 	log := lg.FromContext(ctx)
@@ -1164,7 +1126,7 @@ WHERE tr.parent_class = 1
 			onUpdate   bool
 			onDelete   bool
 			enabled    bool
-			definition string
+			definition sql.NullString
 		)
 		if err = rows.Scan(&tblNameVal, &trigName, &timing,
 			&onInsert, &onUpdate, &onDelete, &enabled, &definition); err != nil {
@@ -1191,7 +1153,7 @@ WHERE tr.parent_class = 1
 			Timing:     timing,
 			Events:     events,
 			Enabled:    &enabledVal,
-			Definition: definition,
+			Definition: definition.String,
 		})
 	}
 	return triggers, errw(rows.Err())

@@ -29,7 +29,8 @@ func shortDSN(loc string, typ drivertype.Type, sentinels []string) (string, bool
 	case drivertype.MSSQL:
 		return shortSQLServer(loc, sentinels), true
 	case drivertype.MySQL, drivertype.None, drivertype.Rqlite, drivertype.ClickHouse,
-		drivertype.Oracle, drivertype.Databricks:
+		drivertype.Oracle, drivertype.Databricks, drivertype.Cassandra,
+		drivertype.BigQuery:
 		// Check for native MySQL DSNs and unrecognized keyword strings below.
 	}
 
@@ -432,7 +433,7 @@ func fieldSpans(loc string, f dsnField, sentinels []string) [][2]int {
 	var spans [][2]int
 	switch {
 	case hasURLScheme(content):
-		if hasAmbiguousUserinfo(content) {
+		if hasAmbiguousUserinfo(content, sentinels) {
 			return [][2]int{{start, end}}
 		}
 		spans = append(redactRawUserinfoSpans(content), urlDisplaySpans(content, sentinels)...)

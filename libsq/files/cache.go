@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
+	"github.com/neilotoole/sq/libsq/core/ioz/usertemp"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -445,9 +446,14 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     driver.csv.delim reads as tab, not comma), which merged before v3
 //     was released.
 //   - v4 stores numbers that would lose digits as text (#1517).
+//   - v5 fixes the ingest of JSON and JSONL objects (#2296): values no longer
+//     go to the wrong columns when field names join to the same text (such as
+//     "ab" and "c", or "a" and "bc"), null isn't replaced with a generated
+//     number in a column named "", and there's no cached database without a
+//     table for a file of empty objects.
 const (
-	cacheDBName        = "cache.v4.sqlite.db"
-	cacheChecksumsName = "checksums.v4.txt"
+	cacheDBName        = "cache.v5.sqlite.db"
+	cacheChecksumsName = "checksums.v5.txt"
 )
 
 // CacheDBPath returns the path of the cache DB in cacheDir, a dir returned
@@ -1184,8 +1190,17 @@ func DefaultCacheDir() (dir string) {
 	return dir
 }
 
-// DefaultTempDir returns the default sq temp dir. It is not
-// guaranteed that the returned dir exists or is accessible.
+// DefaultTempDir returns the default sq temp dir, which is the current
+// user's own: see [usertemp.Dir]. It is not guaranteed that the returned
+// dir exists or is accessible: see MakeDefaultTempDir.
 func DefaultTempDir() (dir string) {
-	return filepath.Join(os.TempDir(), "sq")
+	return usertemp.Dir()
+}
+
+// MakeDefaultTempDir creates the dir that DefaultTempDir returns, if it
+// doesn't exist, and returns its path. It returns an error if the dir
+// belongs to another user.
+func MakeDefaultTempDir() (dir string, err error) {
+	dir, err = usertemp.Make()
+	return dir, errz.Err(err)
 }
