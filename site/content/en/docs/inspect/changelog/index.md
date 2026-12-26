@@ -60,8 +60,9 @@ sq: sqlite3: catalog mechanism not supported
 ```
 
 [Document sources](/docs/concepts#document-source), such as CSV or Excel, change too, because `sq`
-loads them into SQLite. If a script uses the error to detect a source without catalogs, check for
-`default` instead.
+loads them into SQLite. If a script uses the error to detect a source without catalogs, check
+`db_driver` in the `--overview` output instead. It's `rqlite` for rqlite, and `sqlite3` for the
+others. Don't check for a catalog named `default`: other databases can have a catalog with that name.
 
 ## v0.59.0 {#v0-59-0}
 
