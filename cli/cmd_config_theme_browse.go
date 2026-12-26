@@ -1022,9 +1022,8 @@ func noUserThemesBody(pr *output.Printing, shade colorz.Color, dir, example stri
 	}
 	block = append(block, exampleYAML(pr, strings.Join(rows, "\n"))...)
 	if roomy {
-		// Of the two empty rows above the example, one is part of its block.
-		lines = append(lines, "")
-		block = slices.Concat([]string{""}, block, []string{""})
+		lines = append(lines, "", "")
+		block = append(block, "")
 	}
 	if pr.IsMonochrome() {
 		shade = colorz.Color{}

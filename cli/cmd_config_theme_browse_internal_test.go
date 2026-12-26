@@ -100,12 +100,12 @@ func TestNoUserThemes(t *testing.T) {
 				pr.String.Sprint(" Personal"), "the example has YAML colors, but its keys aren't bold")
 			require.Contains(t, body, pr.Muted.Sprint("# $schema: https://sq.io/jsonschema/latest/theme.schema.json"))
 
-			// The example and the empty rows above and below it are a block
-			// on the shade, as wide as the pane here.
+			// The example and the empty row below it are a block on the
+			// shade, as wide as the pane here.
 			bg := string(colorz.NewStyle(colorz.Spec{Bg: shade}).Seqs().Prefix)
-			require.Equal(t, strings.Count(example, "\n")+2, strings.Count(body, bg))
-			_, block, ok := strings.Cut(body, "\n\n"+bg)
-			require.True(t, ok, "it's below a blank row")
+			require.Equal(t, strings.Count(example, "\n")+1, strings.Count(body, bg))
+			_, block, ok := strings.Cut(body, "\n\n\n"+bg)
+			require.True(t, ok, "it's below two blank rows")
 			for _, line := range strings.Split(bg+block, "\n") {
 				require.True(t, strings.HasPrefix(line, bg), "%q", line)
 				require.Regexp(t, ` \x1b\[(0|49)m$`, line, "it's on the shade to the end")
@@ -144,12 +144,11 @@ func TestNoUserThemes_shade(t *testing.T) {
 	} {
 		body := noUserThemesBody(pr, browse.Shade(theme.Light, tc.depth), "~/themes", example, true, tc.width)
 		require.Equal(t, tc.shaded, strings.Contains(body, "\x1b[48;"), "%+v", tc)
-		first, above := tc.pad+directive, ""
+		first := tc.pad + directive
 		if tc.shaded {
 			first += tc.pad
-			above = strings.Repeat(" ", len(first))
 		}
-		require.Contains(t, ansi.Strip(body), " dir:\n\n"+above+"\n"+first+"\n", "%+v", tc)
+		require.Contains(t, ansi.Strip(body), " dir:\n\n\n"+first+"\n", "%+v", tc)
 	}
 }
 
