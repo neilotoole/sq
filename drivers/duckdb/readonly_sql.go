@@ -270,6 +270,9 @@ func attachesForWriting(toks []sqlToken, byDefault bool) bool {
 		isMeta := len(name.text) > len(metaPrefix) && strings.EqualFold(name.text[:len(metaPrefix)], metaPrefix)
 		if isMeta {
 			name.text = name.text[len(metaPrefix):]
+			if !isPlainName(name.text) {
+				return true
+			}
 		}
 		switch {
 		case name.isName("read_only"), name.isName("readonly"):
@@ -306,7 +309,9 @@ func attachesForWriting(toks []sqlToken, byDefault bool) bool {
 // and the tokens of its value, if any. Arg toks is what follows ATTACH.
 func attachOptions(toks []sqlToken) (opts [][]sqlToken) {
 	// The options are in parentheses, at the end. The path can also have
-	// parentheses, if it's an expression, but it's followed by something else.
+	// parentheses, if it's an expression. If nothing follows it, as in
+	// ATTACH ('x.duckdb'), it's taken for an option that sq doesn't know, so the
+	// ATTACH is refused.
 	if len(toks) == 0 || !toks[len(toks)-1].isSymbol(")") {
 		return nil
 	}
@@ -370,6 +375,7 @@ func isHarmlessMap(value []sqlToken) bool {
 		return false
 	}
 	for i, tok := range value[1:] {
+		isKey := i+2 < len(value) && value[i+2].isSymbol(":")
 		switch {
 		case tok.kind == tokSymbol:
 			if !slices.ContainsFunc([]string{"{", "}", ":", ","}, tok.isSymbol) {
@@ -379,11 +385,21 @@ func isHarmlessMap(value []sqlToken) bool {
 			// DuckDB joins strings that follow each other, and a string can have
 			// escapes.
 			return false
+		case isKey && !isPlainName(tok.text):
+			return false
 		case slices.ContainsFunc([]string{"read_only", "readonly", "read_write", "readwrite"}, tok.isName):
 			return false
 		}
 	}
 	return true
+}
+
+// isPlainName returns true if name, the name of an option for DuckLake's metadata
+// database, is a plain word. DuckLake puts the name in the SQL of another ATTACH
+// without quotes, so a name such as "READ_WRITE " has the same effect as
+// READ_WRITE.
+func isPlainName(name string) bool {
+	return name != "" && sqlWordLen(name) == len(name)
 }
 
 type sqlTokenKind int

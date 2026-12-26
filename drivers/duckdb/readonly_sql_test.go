@@ -113,6 +113,27 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 			sql: "ATTACH FILE AS p (READ_ONLY, METADATA_PARAMETERS MAP(['READ_WRITE'], ['true']))",
 		},
 		{
+			name: "metadata_parameters_space", want: escAttach, noWrite: true,
+			sql: "ATTACH FILE AS p (READ_ONLY, METADATA_PARAMETERS MAP {'READ_WRITE ': 'true'})",
+		},
+		{
+			name: "metadata_parameters_two_in_one", want: escAttach, noWrite: true,
+			sql: "ATTACH FILE AS p (READ_ONLY, METADATA_PARAMETERS MAP {'READ_WRITE true, TYPE': 'duckdb'})",
+		},
+		{
+			name: "meta_read_write_space", want: escAttach, noWrite: true,
+			sql: `ATTACH FILE AS p (READ_ONLY, "META_READ_WRITE " 'true')`,
+		},
+		{
+			name: "meta_two_in_one", want: escAttach, noWrite: true,
+			sql: `ATTACH FILE AS p (READ_ONLY, "META_READ_WRITE true, TYPE" 'duckdb')`,
+		},
+		{
+			// The path is taken for an option.
+			name: "path_parentheses", sql: "ATTACH (FILE)", want: escAttach, noWrite: true,
+		},
+		{name: "path_parentheses_alias", sql: "ATTACH (FILE) AS p; FROM p.t"},
+		{
 			name: "metadata_parameters_harmless", noWrite: true,
 			sql: "ATTACH FILE AS p (READ_ONLY, METADATA_PARAMETERS MAP {'TYPE': 'postgres', 'SCHEMA': 'x'})",
 		},
