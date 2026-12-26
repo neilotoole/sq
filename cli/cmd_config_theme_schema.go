@@ -77,6 +77,6 @@ func configThemeShowSchemaMode(cmd *cobra.Command, args []string) (string, error
 			return "", err
 		}
 	}
-	_, err := configThemeShowBackground(cmd)
+	_, err := themeModeFlag(cmd)
 	return "", err
 }

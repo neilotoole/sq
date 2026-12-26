@@ -20,6 +20,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -78,6 +79,10 @@ type Item struct {
 	placeholder bool
 }
 
+// PreviewFunc returns the body of the preview pane for Items[i], for a pane
+// width columns wide, in the theme's colors for mode, dark or light.
+type PreviewFunc func(i, width int, mode theme.Background) string
+
 // Config configures the browser.
 type Config struct {
 	// Pr styles the browser's own text: the list and the help line.
@@ -94,8 +99,8 @@ type Config struct {
 	// description, or for an Unusable theme with no body, its Problem. width is
 	// the pane's width, for wrapping long values such as paths (see
 	// WrapPath); other lines wider than the pane are cut. Preview is called
-	// once per item until the pane's width changes.
-	Preview func(i, width int) string
+	// once per item and mode until the pane's width changes.
+	Preview PreviewFunc
 
 	// NoUserThemes, if its Name is set, is listed under the "user"
 	// subheading when there are no user themes, so that it's clear they're
@@ -114,7 +119,7 @@ type Config struct {
 
 	// Reload, if non-nil, reads the themes again and returns new Items and
 	// a new Preview: when State changes, and after the c, d and e keys.
-	Reload func() ([]Item, func(i, width int) string, error)
+	Reload func() ([]Item, PreviewFunc, error)
 
 	// State, if non-nil, returns a string that changes when the user's theme
 	// files do. The browser calls it regularly, and reloads the themes when
@@ -145,6 +150,10 @@ type Config struct {
 
 	// Items are the themes to list.
 	Items []Item
+
+	// Mode is the mode, dark or light, that the previews start in. The m key
+	// switches them to the other one.
+	Mode theme.Background
 }
 
 // Run runs the browser on in and out until the user chooses a theme or
@@ -176,6 +185,7 @@ type keyMap struct {
 	Top    key.Binding
 	Bottom key.Binding
 	Choose key.Binding
+	Mode   key.Binding
 	Create key.Binding
 	Copy   key.Binding
 	Edit   key.Binding
@@ -190,6 +200,7 @@ func defaultKeys() keyMap {
 		Top:    key.NewBinding(key.WithKeys("g", "home"), key.WithHelp("g", "top")),
 		Bottom: key.NewBinding(key.WithKeys("G", "end"), key.WithHelp("G", "bottom")),
 		Choose: key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "use theme")),
+		Mode:   key.NewBinding(key.WithKeys("m")), // For its help, see helpKeys.
 		Create: key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "create theme")),
 		Copy:   key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy example")),
 		Edit:   key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit theme")),
@@ -198,9 +209,15 @@ func defaultKeys() keyMap {
 	}
 }
 
+// previewKey identifies a preview: the index of its item, and its mode.
+type previewKey struct {
+	item int
+	mode theme.Background
+}
+
 type model struct {
-	// previews caches Preview's result for each item, for previewWidth.
-	previews map[int]string
+	// previews caches Preview's results for previewWidth.
+	previews map[previewKey]string
 	chosen   string
 	// deleting, if set, is the item that the d key has asked about. The next
 	// key answers.
@@ -224,6 +241,8 @@ type model struct {
 	previewWidth int
 	// answeredYes is true if the last key was the y that confirmed a delete.
 	answeredYes bool
+	// mode is the mode that the previews show. It's the same for every theme.
+	mode theme.Background
 	// descHeight is the most rows any built-in theme's description wraps to
 	// at previewWidth. Shorter built-in descriptions are padded to it, so
 	// that a theme's details don't move up and down as the cursor moves
@@ -238,7 +257,8 @@ func newModel(cfg Config) *model {
 		keys:        defaultKeys(),
 		loadedState: cfg.LoadedState,
 		seenState:   cfg.LoadedState,
-		previews:    map[int]string{},
+		previews:    map[previewKey]string{},
+		mode:        cfg.Mode,
 		width:       80,
 		height:      24,
 	}
@@ -315,6 +335,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		n := len(m.cfg.Items)
 		switch {
+		case key.Matches(msg, m.keys.Mode) && m.canSwitchMode():
+			m.mode = m.otherMode()
 		case key.Matches(msg, m.keys.Create) && m.canCreate():
 			m.create()
 		case key.Matches(msg, m.keys.Copy) && m.canCopy():
@@ -536,7 +558,7 @@ func (m *model) reload(name string) bool {
 		name = m.cfg.Items[m.cursor].Name
 	}
 	m.cfg.Items, m.cfg.Preview = m.withPlaceholder(items), preview
-	m.previews = map[int]string{}
+	m.previews = map[previewKey]string{}
 	m.previewWidth = 0 // Recompute descHeight for the new items.
 	m.cursor = min(m.cursor, max(len(m.cfg.Items)-1, 0))
 	for i, it := range m.cfg.Items {
@@ -626,7 +648,7 @@ func (m *model) content() string {
 	frame := browse.Frame{
 		Pr: m.cfg.Pr, Header: "THEMES", Title: m.title(), Width: m.width, Height: m.height,
 		Notice: m.notice, Status: m.cfg.Status, Preview: m.previewView,
-		Keys: m.helpKeys(), ShortHelp: shortHelp,
+		Keys: m.helpKeys(), ShortHelp: m.shortHelp(),
 	}
 	if m.deleting != nil {
 		// The question's keys are short already, and its y isn't copy.
@@ -718,18 +740,19 @@ func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow
 func (m *model) previewView(width, height int) []string {
 	it := m.cfg.Items[m.cursor]
 	if width != m.previewWidth {
-		m.previews, m.previewWidth = map[int]string{}, width
+		m.previews, m.previewWidth = map[previewKey]string{}, width
 		m.descHeight = m.maxDescHeight(width)
 	}
-	text, ok := m.previews[m.cursor]
+	shown := previewKey{item: m.cursor, mode: m.mode}
+	text, ok := m.previews[shown]
 	switch {
 	case it.placeholder:
 		if m.cfg.NoUserThemesBody != nil {
 			text = m.cfg.NoUserThemesBody(width)
 		}
 	case !ok:
-		text = m.cfg.Preview(m.cursor, width)
-		m.previews[m.cursor] = text
+		text = m.cfg.Preview(m.cursor, width, m.mode)
+		m.previews[shown] = text
 	}
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 
@@ -792,16 +815,34 @@ func (m *model) previewView(width, height int) []string {
 	return lines
 }
 
-// shortHelp is each key's description in the help line when the full ones
+// shortHelp returns each key's description in the help line when the full ones
 // don't fit: the arrows alone, and one word for the rest.
-var shortHelp = map[string]string{
-	"↑/↓":   "",
-	"enter": "use",
-	"c":     "create",
-	"y":     "copy",
-	"e":     "edit",
-	"d":     "delete",
-	"q":     "quit",
+func (m *model) shortHelp() map[string]string {
+	return map[string]string{
+		"↑/↓":   "",
+		"enter": "use",
+		"m":     m.otherMode().String(),
+		"c":     "create",
+		"y":     "copy",
+		"e":     "edit",
+		"d":     "delete",
+		"q":     "quit",
+	}
+}
+
+// otherMode returns the mode that the m key switches the previews to.
+func (m *model) otherMode() theme.Background {
+	if m.mode == theme.Light {
+		return theme.Dark
+	}
+	return theme.Light
+}
+
+// canSwitchMode returns true if the m key switches the previews to the other
+// mode: the highlighted item is a theme with a preview in its colors, not a
+// broken one or the placeholder for no user themes.
+func (m *model) canSwitchMode() bool {
+	return m.canChoose()
 }
 
 // canCreate returns true if the c key creates a theme: the placeholder for
@@ -851,12 +892,15 @@ func (m *model) helpKeys() []key.Binding {
 		}
 	}
 	// Up and down share one entry; j, k, g and G also work, and are
-	// described in the command's help. Enter, c, y, e and d are listed only if
-	// they do something for the highlighted item.
+	// described in the command's help. Enter, m, c, y, e and d are listed only
+	// if they do something for the highlighted item.
 	move := key.NewBinding(key.WithHelp("↑/↓", "up/down"))
 	bindings := []key.Binding{move}
 	if m.canChoose() {
 		bindings = append(bindings, m.keys.Choose)
+	}
+	if m.canSwitchMode() {
+		bindings = append(bindings, key.NewBinding(key.WithHelp("m", m.otherMode().String()+" mode")))
 	}
 	if m.canCreate() {
 		bindings = append(bindings, m.keys.Create)
