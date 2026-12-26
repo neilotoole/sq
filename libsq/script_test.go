@@ -1,0 +1,361 @@
+package libsq_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/tu"
+)
+
+// scriptTest runs scripts against a new SQLite file.
+type scriptTest struct {
+	th    *testh.Helper
+	src   *source.Source
+	grip  driver.Grip
+	sinks []*testh.RecordSink
+}
+
+func newScriptTest(t *testing.T) *scriptTest {
+	t.Helper()
+	th := testh.New(t)
+	src := th.Add(&source.Source{
+		Handle:   "@script",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "script.db"),
+	})
+	return &scriptTest{th: th, src: src, grip: th.Open(src)}
+}
+
+// opts returns options that collect the results in st.sinks.
+func (st *scriptTest) opts() libsq.ScriptOpts {
+	return libsq.ScriptOpts{
+		Name: "s.sql",
+		NewRecordWriter: func(n int) (libsq.RecordWriter, error) {
+			sink := &testh.RecordSink{}
+			st.sinks = append(st.sinks, sink)
+			if n != len(st.sinks) {
+				return nil, errors.New("wrong result number")
+			}
+			return output.NewRecordWriterAdapter(st.th.Context, sink), nil
+		},
+	}
+}
+
+func (st *scriptTest) exec(script string) (libsq.ScriptResult, error) {
+	return libsq.ExecScript(st.th.Context, st.grip, strings.NewReader(script), st.opts())
+}
+
+func TestExecScript_Result(t *testing.T) {
+	testCases := []struct {
+		name   string
+		script string
+		want   libsq.ScriptResult
+		recs   [][]record.Record // The records of each result.
+	}{
+		{
+			"results",
+			"CREATE TABLE t(a); INSERT INTO t VALUES (1),(2); SELECT a FROM t ORDER BY a; SELECT 7 AS b;",
+			libsq.ScriptResult{Stmts: 4, Results: 2, Affected: 2},
+			[][]record.Record{{{int64(1)}, {int64(2)}}, {{int64(7)}}},
+		},
+		{
+			// SQLite reports the last count again for statements such as COMMIT.
+			"stale_counts",
+			"CREATE TABLE t(a); BEGIN; INSERT INTO t VALUES (1),(2); CREATE TABLE u(a); COMMIT;",
+			libsq.ScriptResult{Stmts: 5, Affected: 2},
+			nil,
+		},
+		{
+			"returning",
+			"CREATE TABLE t(a); INSERT INTO t VALUES (5) RETURNING a;",
+			libsq.ScriptResult{Stmts: 2, Results: 1, Affected: 1},
+			[][]record.Record{{{int64(5)}}},
+		},
+		{
+			"with",
+			"CREATE TABLE t(a); WITH x AS (SELECT 1 AS a) INSERT INTO t SELECT a FROM x; " +
+				"WITH x AS (SELECT 2 AS a) INSERT INTO t SELECT a FROM x RETURNING a;",
+			libsq.ScriptResult{Stmts: 3, Results: 1, Affected: 2},
+			[][]record.Record{{{int64(2)}}},
+		},
+		{
+			// A backslash isn't an escape in SQLite.
+			"backslash_in_insert",
+			`CREATE TABLE t(a,b); INSERT INTO t VALUES ('C:\','x; RETURNING y'); SELECT count(*) FROM t;`,
+			libsq.ScriptResult{Stmts: 3, Results: 1, Affected: 1},
+			[][]record.Record{{{int64(1)}}},
+		},
+		{
+			"pragma",
+			"PRAGMA foreign_keys=OFF; PRAGMA foreign_keys(1); PRAGMA shrink_memory; PRAGMA journal_mode=DELETE;",
+			libsq.ScriptResult{Stmts: 4, Results: 1},
+			[][]record.Record{{{"delete"}}},
+		},
+		{
+			"empty_result",
+			"CREATE TABLE t(a); SELECT a FROM t;",
+			libsq.ScriptResult{Stmts: 2, Results: 1},
+			[][]record.Record{nil},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScriptTest(t)
+			got, err := st.exec(tc.script)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+			require.Len(t, st.sinks, len(tc.recs))
+			for i, sink := range st.sinks {
+				require.Equal(t, tc.recs[i], sink.Recs)
+			}
+		})
+	}
+}
+
+// TestExecScript_Session verifies that the script runs on one connection, which
+// isn't used again.
+func TestExecScript_Session(t *testing.T) {
+	st := newScriptTest(t)
+	db, err := st.grip.DB(st.th.Context)
+	require.NoError(t, err)
+	db.SetMaxIdleConns(-1) // Otherwise the pool would usually reuse one connection.
+
+	_, err = st.exec("CREATE TEMP TABLE x(a); INSERT INTO x VALUES (1); SELECT * FROM x;")
+	require.NoError(t, err)
+	require.Len(t, st.sinks, 1)
+	require.Len(t, st.sinks[0].Recs, 1)
+
+	db.SetMaxIdleConns(2)
+	_, err = st.exec("CREATE TEMP TABLE y(a);")
+	require.NoError(t, err)
+	_, err = db.ExecContext(st.th.Context, "SELECT * FROM y")
+	require.ErrorContains(t, err, "no such table", "the connection should not go back to the pool")
+}
+
+func TestExecScript_Error(t *testing.T) {
+	testCases := []struct {
+		name      string
+		script    string
+		want      string
+		wantStmts int
+	}{
+		{
+			"exec", "CREATE TABLE t(a);\nINSERT INTO nope VALUES ('secret');",
+			"s.sql:2: statement 2 failed (1 completed): no such table: nope", 1,
+		},
+		{
+			"query", "SELECT 1;\n\nSELECT * FROM nope;",
+			"s.sql:3: statement 2 failed (1 completed): no such table: nope", 1,
+		},
+		{
+			"syntax", "SELECT 1; CREATE TRIGER x;",
+			`s.sql:1: statement 2 failed (1 completed): near "TRIGER": syntax error`, 1,
+		},
+		{
+			"not_a_word", "'abc';",
+			`s.sql:1: statement 1 failed (0 completed): near "'abc'": syntax error`, 0,
+		},
+		{
+			"split", "CREATE TABLE t(a);\nSELECT 'x",
+			"s.sql:2: statement 2 failed (1 completed): unterminated quote", 1,
+		},
+		{
+			"dot_command", ".mode csv\nSELECT 1;",
+			`s.sql:1: statement 1 failed (0 completed): client command ".mode" is not supported`, 0,
+		},
+		{"empty", "-- nothing", "s.sql: no SQL statements", 0},
+		{
+			"open_tx", "CREATE TABLE t(a); BEGIN; INSERT INTO t VALUES (1);",
+			"s.sql: transaction not committed: its changes were rolled back", 3,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScriptTest(t)
+			got, err := st.exec(tc.script)
+			require.EqualError(t, err, tc.want)
+			require.Equal(t, tc.wantStmts, got.Stmts)
+		})
+	}
+}
+
+// TestExecScript_FailInTx verifies that a failure in the script's transaction
+// rolls it back, and doesn't leave the database locked.
+func TestExecScript_FailInTx(t *testing.T) {
+	st := newScriptTest(t)
+	_, err := st.exec("CREATE TABLE t(a);\nBEGIN;\nINSERT INTO t VALUES (1);\nINSERT INTO nope VALUES (1);\nCOMMIT;")
+	require.EqualError(t, err, "s.sql:4: statement 4 failed (3 completed): no such table: nope")
+
+	require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
+	db, err := st.grip.DB(st.th.Context)
+	require.NoError(t, err)
+	_, err = db.ExecContext(st.th.Context, "INSERT INTO t VALUES (2)")
+	require.NoError(t, err)
+}
+
+func TestExecScript_CheckStmt(t *testing.T) {
+	st := newScriptTest(t)
+	opts := st.opts()
+	opts.CheckStmt = func(stmt string) error {
+		if strings.HasPrefix(stmt, "DROP") {
+			return errors.New("no drops")
+		}
+		return nil
+	}
+	got, err := libsq.ExecScript(st.th.Context, st.grip,
+		strings.NewReader("CREATE TABLE t(a); DROP TABLE t;"), opts)
+	require.EqualError(t, err, "s.sql:1: statement 2 failed (1 completed): no drops")
+	require.Equal(t, 1, got.Stmts)
+	require.Equal(t, int64(0), st.th.RowCount(st.src, "t"), "t should still exist")
+}
+
+// TestExecScript_NewRecordWriterError verifies that the script stops if it
+// can't get a writer for a result.
+func TestExecScript_NewRecordWriterError(t *testing.T) {
+	st := newScriptTest(t)
+	opts := st.opts()
+	newWriter := opts.NewRecordWriter
+	opts.NewRecordWriter = func(n int) (libsq.RecordWriter, error) {
+		if n > 1 {
+			return nil, errors.New("only one")
+		}
+		return newWriter(n)
+	}
+	got, err := libsq.ExecScript(st.th.Context, st.grip,
+		strings.NewReader("SELECT 1; SELECT 2; SELECT 3;"), opts)
+	require.EqualError(t, err, "s.sql:1: statement 2 failed (1 completed): only one")
+	require.Equal(t, 1, got.Results)
+}
+
+type failingRecordSink struct{ testh.RecordSink }
+
+func (*failingRecordSink) WriteRecords(context.Context, []record.Record) error {
+	return errors.New("disk full")
+}
+
+// TestExecScript_WriterError verifies that the script stops if a writer fails,
+// although the query itself succeeds.
+func TestExecScript_WriterError(t *testing.T) {
+	st := newScriptTest(t)
+	opts := st.opts()
+	opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) {
+		return output.NewRecordWriterAdapter(st.th.Context, &failingRecordSink{}), nil
+	}
+	got, err := libsq.ExecScript(st.th.Context, st.grip,
+		strings.NewReader("SELECT 1; CREATE TABLE t(a);"), opts)
+	require.EqualError(t, err, "s.sql:1: statement 1 failed (0 completed): disk full")
+	require.Equal(t, 0, got.Stmts)
+}
+
+// TestExecScript_CancelBetweenStmts cancels after the first statement.
+func TestExecScript_CancelBetweenStmts(t *testing.T) {
+	st := newScriptTest(t)
+	ctx, cancel := context.WithCancel(st.th.Context)
+	defer cancel()
+	opts := st.opts()
+	opts.CheckStmt = func(stmt string) error {
+		if strings.HasPrefix(stmt, "INSERT") {
+			cancel()
+		}
+		return nil
+	}
+	got, err := libsq.ExecScript(ctx, st.grip,
+		strings.NewReader("CREATE TABLE t(a); INSERT INTO t VALUES (1);"), opts)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, got.Stmts)
+	var scriptErr *libsq.ScriptError
+	require.ErrorAs(t, err, &scriptErr)
+	require.Equal(t, "s.sql:1: statement 2 failed (1 completed)", scriptErr.Report())
+}
+
+// TestExecScript_CancelAtEnd verifies that a script canceled while it waits for
+// more input doesn't succeed if the input then ends.
+func TestExecScript_CancelAtEnd(t *testing.T) {
+	st := newScriptTest(t)
+	ctx, cancel := context.WithCancel(st.th.Context)
+	defer cancel()
+	r := io.MultiReader(strings.NewReader("CREATE TABLE t(a);\n"), readerFunc(func([]byte) (int, error) {
+		cancel()
+		return 0, io.EOF
+	}))
+	got, err := libsq.ExecScript(ctx, st.grip, r, st.opts())
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, got.Stmts)
+}
+
+type readerFunc func(p []byte) (int, error)
+
+func (fn readerFunc) Read(p []byte) (int, error) { return fn(p) }
+
+// TestExecScript_LeakedRows verifies that a panic that leaves rows locked fails
+// the script, and that ExecScript doesn't then block closing the connection.
+func TestExecScript_LeakedRows(t *testing.T) {
+	st := newScriptTest(t)
+	db := sql.OpenDB(panicRowsConnector{panicRow: 1, val: "scan bug", inScan: true})
+	t.Cleanup(func() { _ = db.Close() })
+	grip := dbGrip{Grip: st.grip, db: db}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := libsq.ExecScript(st.th.Context, grip, strings.NewReader("SELECT 1;"), st.opts())
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		var leaked *libsq.RowsLeakedError
+		require.ErrorAs(t, err, &leaked)
+	case <-time.After(30 * time.Second):
+		t.Fatal("ExecScript blocked")
+	}
+}
+
+// noScriptGrip is a driver.Grip whose dialect has no script rules.
+type noScriptGrip struct{ driver.Grip }
+
+func (g noScriptGrip) SQLDriver() driver.SQLDriver {
+	return noScriptDriver{SQLDriver: g.Grip.SQLDriver()}
+}
+
+type noScriptDriver struct{ driver.SQLDriver }
+
+func (d noScriptDriver) Dialect() dialect.Dialect {
+	dlct := d.SQLDriver.Dialect()
+	dlct.Script = nil
+	return dlct
+}
+
+func TestExecScript_Unsupported(t *testing.T) {
+	st := newScriptTest(t)
+	_, err := libsq.ExecScript(st.th.Context, noScriptGrip{st.grip}, strings.NewReader("SELECT 1;"), st.opts())
+	require.EqualError(t, err, "SQL scripts are not supported for sqlite3")
+}
+
+// TestExecScript_ReadError verifies that an error reading the script isn't taken
+// for its end.
+func TestExecScript_ReadError(t *testing.T) {
+	st := newScriptTest(t)
+	r := io.MultiReader(strings.NewReader("CREATE TABLE t(a);\nSELECT"),
+		readerFunc(func([]byte) (int, error) { return 0, os.ErrPermission }))
+	_, err := libsq.ExecScript(st.th.Context, st.grip, r, st.opts())
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.EqualError(t, err, "s.sql:2: statement 2 failed (1 completed): permission denied")
+}

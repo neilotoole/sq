@@ -410,6 +410,16 @@ type ReadOnlyEscapeDetector interface {
 	DetectReadOnlyEscape(loc, stmt string) (escape string, err error)
 }
 
+// OpenTxDetector is an optional interface implemented by a driver that can tell
+// whether SQL has left a transaction open on a connection. "sq sql --file"
+// consults it at the end of a script, because closing the connection then rolls
+// back the script's changes.
+type OpenTxDetector interface {
+	// HasOpenTx returns true if conn has an open transaction, whether or not it
+	// has changed anything.
+	HasOpenTx(conn *sql.Conn) (bool, error)
+}
+
 // ReadOnlyReopener is an optional interface implemented by a driver whose
 // databases can hold the data ingested from a document source. After the
 // ingest, [Grips.OpenIngest] can then close the database and reopen it with

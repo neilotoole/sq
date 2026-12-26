@@ -1,0 +1,317 @@
+package libsq
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
+	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
+)
+
+// ScriptOpts are the options for ExecScript.
+type ScriptOpts struct {
+	// CheckStmt, if non-nil, is called with each statement before it runs. An
+	// error ends the script.
+	CheckStmt func(stmt string) error
+
+	// NewRecordWriter returns the writer for the script's nth result, from 1.
+	// It's called once the database has returned the result's columns, so the
+	// statement has already started. An error ends the script.
+	NewRecordWriter func(n int) (RecordWriter, error)
+
+	// Name identifies the script in errors, such as "schema.sql".
+	Name string
+}
+
+// ScriptResult says what a script did.
+type ScriptResult struct {
+	// Stmts is the number of statements that completed.
+	Stmts int
+
+	// Results is the number of results, including any without records. A
+	// statement that returns no columns has no result.
+	Results int
+
+	// Affected is the total number of rows inserted, updated and deleted. It's
+	// dialect.RowsAffectedUnsupported if the database doesn't report that.
+	Affected int64
+}
+
+// ScriptError is the error of a script that failed at one of its statements.
+// The statements before it completed.
+type ScriptError struct {
+	// Cause is the error that ended the script.
+	Cause error
+
+	// Name is ScriptOpts.Name.
+	Name string
+
+	// Line is the line that the statement starts on, from 1. If the script
+	// couldn't be split, it's the line where the problem starts.
+	Line int
+
+	// Stmt is the statement's position in the script, from 1.
+	Stmt int
+}
+
+// Error implements error. It's the Report, followed by the Cause.
+func (e *ScriptError) Error() string {
+	return e.Report() + ": " + e.Cause.Error()
+}
+
+// Report returns where the script failed, without the cause.
+func (e *ScriptError) Report() string {
+	return fmt.Sprintf("%s:%d: statement %d failed (%d completed)", e.Name, e.Line, e.Stmt, e.Completed())
+}
+
+// Completed returns the number of statements that completed.
+func (e *ScriptError) Completed() int { return e.Stmt - 1 }
+
+// Unwrap returns Cause.
+func (e *ScriptError) Unwrap() error { return e.Cause }
+
+// ExecScript runs the statements of the SQL script in r, in order, against
+// grip, and stops at the first error. The dialect of grip must have
+// dialect.Dialect.Script.
+//
+// All statements run on one connection, so a transaction, temporary table or
+// setting in the script applies to its later statements. The connection isn't
+// used again. ExecScript adds no transaction: if the script fails, what it
+// already committed stays. It's an error if the script leaves a transaction
+// open, because its changes are lost.
+//
+// The returned ScriptResult is valid even if there's an error. If a statement
+// failed, or couldn't be read, the error contains a *ScriptError. The caller is
+// responsible for closing grip.
+//
+// See also: ExecSQL, QuerySQL.
+func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptOpts) (res ScriptResult, err error) {
+	log := lg.FromContext(ctx)
+	dlct := grip.SQLDriver().Dialect()
+	if dlct.Script == nil {
+		return res, errz.Errorf("SQL scripts are not supported for %s", dlct.Type)
+	}
+	if dlct.IsRowsAffectedUnsupported {
+		res.Affected = dialect.RowsAffectedUnsupported
+	}
+
+	db, err := grip.DB(ctx)
+	if err != nil {
+		return res, err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return res, errz.Err(err)
+	}
+	defer func() { closeQueryConn(log, conn, err) }()
+
+	bar := progress.FromContext(ctx).NewUnitCounter("Execute script", "stmt")
+	defer bar.Stop()
+
+	x := &scriptExec{
+		grip: grip,
+		dlct: dlct,
+		conn: conn,
+		opts: opts,
+		res:  &res,
+	}
+	// The script has one progress bar, not one for each statement.
+	stmtCtx := progress.NewContext(ctx, nil)
+	splitter := sqlsplit.New(r, dlct.Script)
+	for {
+		stmt, stmtErr := splitter.Next()
+		if ctx.Err() != nil {
+			// The end of the input may only be due to the cancellation.
+			stmtErr = ctx.Err()
+		}
+		if errors.Is(stmtErr, io.EOF) {
+			break
+		}
+		if stmtErr == nil {
+			stmtErr = x.exec(stmtCtx, stmt)
+		}
+		if stmtErr != nil {
+			logScriptStmt(log, stmt, stmtErr)
+			return res, errz.Err(&ScriptError{Cause: stmtErr, Name: opts.Name, Line: stmt.Line, Stmt: stmt.Ordinal})
+		}
+		res.Stmts++
+		bar.Incr(1)
+	}
+
+	if res.Stmts == 0 {
+		return res, errz.Errorf("%s: no SQL statements", opts.Name)
+	}
+	if detector, ok := grip.SQLDriver().(driver.OpenTxDetector); ok {
+		open, txErr := detector.HasOpenTx(conn)
+		if txErr != nil {
+			return res, txErr
+		}
+		if open {
+			return res, errz.Errorf("%s: transaction not committed: its changes were rolled back", opts.Name)
+		}
+	}
+	return res, nil
+}
+
+// logScriptStmt logs a statement that failed. The error that the user sees
+// doesn't have its text, which can be very long.
+func logScriptStmt(log *slog.Logger, stmt sqlsplit.Stmt, err error) {
+	const maxLen = 1000
+	text := stmt.Text[:min(len(stmt.Text), maxLen*4)] // Up to four bytes per character.
+	log.Debug("Script statement failed", lga.SQL, stringz.Ellipsify(text, maxLen), lga.Err, err)
+}
+
+// scriptExec runs the statements of a script for ExecScript.
+type scriptExec struct {
+	grip driver.Grip
+	conn *sql.Conn
+	res  *ScriptResult
+	opts ScriptOpts
+	dlct dialect.Dialect
+}
+
+func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
+	if x.opts.CheckStmt != nil {
+		if err := x.opts.CheckStmt(stmt.Text); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+
+	// Databases report a count for other statements too, but it can mean
+	// something else. SQLite's is that of the last statement that changed rows.
+	var changesRows bool
+	switch stmt.Verb {
+	case "INSERT", "UPDATE", "DELETE", "REPLACE":
+		changesRows = true
+	default:
+	}
+
+	var affected int64
+	var err error
+	if x.isQuery(stmt, changesRows) {
+		affected, err = x.query(ctx, stmt.Text)
+	} else {
+		affected, err = x.execStmt(ctx, stmt.Text)
+	}
+	if err != nil {
+		return err
+	}
+	if changesRows && !x.dlct.IsRowsAffectedUnsupported {
+		x.res.Affected += max(affected, 0)
+	}
+	return nil
+}
+
+// isQuery returns true if stmt can return rows.
+func (x *scriptExec) isQuery(stmt sqlsplit.Stmt, changesRows bool) bool {
+	if changesRows && stmt.Returning {
+		return true
+	}
+	if stmt.Verb == "PRAGMA" {
+		// Whether a PRAGMA returns rows depends on its name: "PRAGMA
+		// journal_mode=WAL" does, but "PRAGMA foreign_keys=ON" doesn't.
+		return true
+	}
+	// The error is for text that isn't a statement. The database's own error for
+	// that is better.
+	mode, err := x.dlct.ExecModeFor(stmt.Text)
+	return err == nil && mode == dialect.ExecModeQuery
+}
+
+func (x *scriptExec) execStmt(ctx context.Context, stmt string) (affected int64, err error) {
+	errw := x.grip.SQLDriver().ErrWrapFunc()
+	result, err := x.conn.ExecContext(ctx, stmt)
+	if err != nil {
+		if ctx.Err() != nil {
+			// The database's error may not say that it was canceled.
+			return 0, ctx.Err()
+		}
+		return 0, errw(err)
+	}
+	affected, err = result.RowsAffected()
+	return affected, errw(err)
+}
+
+// query runs stmt, and returns the number of records written.
+func (x *scriptExec) query(ctx context.Context, stmt string) (written int64, err error) {
+	recw := &scriptRecordWriter{newWriter: func() (RecordWriter, error) {
+		return x.opts.NewRecordWriter(x.res.Results + 1)
+	}}
+	err = querySQL(ctx, x.grip, x.conn, recw, nil, sqlQuery{text: stmt, inScript: true})
+	written, waitErr := recw.Wait()
+	switch {
+	case err != nil:
+		return written, PreferWriterErr(err, waitErr)
+	case waitErr != nil:
+		// The query can end before its writer fails.
+		return written, waitErr
+	}
+	if recw.w != nil {
+		x.res.Results++
+	}
+	return written, nil
+}
+
+var _ RecordWriter = (*scriptRecordWriter)(nil)
+
+// scriptRecordWriter is the RecordWriter for one statement of a script. It gets
+// the writer that it writes to only when the statement returns columns. If there
+// are none, as for some PRAGMA statements, the statement has no result.
+type scriptRecordWriter struct {
+	newWriter func() (RecordWriter, error)
+
+	// w is nil if the statement has no result.
+	w RecordWriter
+
+	cancelFn context.CancelFunc
+}
+
+// Open implements RecordWriter.
+func (r *scriptRecordWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMeta record.Meta) (
+	recCh chan<- record.Record, errCh <-chan error, err error,
+) {
+	if len(recMeta) == 0 {
+		r.cancelFn = cancelFn
+		discard := make(chan record.Record)
+		go func() {
+			for range discard {
+			}
+		}()
+		return discard, make(chan error), nil
+	}
+
+	w, err := r.newWriter()
+	if err != nil {
+		return nil, nil, err
+	}
+	if recCh, errCh, err = w.Open(ctx, cancelFn, recMeta); err != nil {
+		return nil, nil, err
+	}
+	r.w = w
+	return recCh, errCh, nil
+}
+
+// Wait implements RecordWriter.
+func (r *scriptRecordWriter) Wait() (written int64, err error) {
+	if r.w != nil {
+		return r.w.Wait()
+	}
+	if r.cancelFn != nil {
+		r.cancelFn()
+	}
+	return 0, nil
+}

@@ -382,6 +382,22 @@ func (d *driveri) Dialect() dialect.Dialect {
 	}
 }
 
+var _ driver.OpenTxDetector = (*driveri)(nil)
+
+// HasOpenTx implements driver.OpenTxDetector.
+func (d *driveri) HasOpenTx(conn *sql.Conn) (bool, error) {
+	var open bool
+	err := conn.Raw(func(driverConn any) error {
+		sqliteConn, ok := driverConn.(*msqlite3.SQLiteConn)
+		if !ok {
+			return errz.Errorf("unexpected SQLite connection type %T", driverConn)
+		}
+		open = !sqliteConn.AutoCommit()
+		return nil
+	})
+	return open, errz.Err(err)
+}
+
 func placeholders(numCols, numRows int) string {
 	rows := make([]string, numRows)
 	for i := 0; i < numRows; i++ {

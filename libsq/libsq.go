@@ -397,6 +397,10 @@ type sqlQuery struct {
 
 	// hideSQL is set when text can contain inlined SLQ arguments.
 	hideSQL bool
+
+	// inScript is set for a statement of a script. If it fails to start, the
+	// error is the database's own: ScriptError says which statement it was.
+	inScript bool
 }
 
 // checkRecord calls q.check, if set.
@@ -705,9 +709,12 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 	if rc := query.rc; rc != nil && rc.Renderer.QueryError != nil {
 		err = rc.Renderer.QueryError(rc, handle, query.text, err)
 	}
-	if query.hideSQL {
+	switch {
+	case query.inScript:
+		err = errw(err)
+	case query.hideSQL:
 		err = errz.Wrapf(errw(err), "SQL query against %s failed", handle)
-	} else {
+	default:
 		err = errz.Wrapf(errw(err), "SQL query against %s failed: %s", handle, query.text)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
