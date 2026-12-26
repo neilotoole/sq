@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -84,7 +85,7 @@ func TestCmdSQL_File_Stdin(t *testing.T) {
 
 	t.Run("readonly", func(t *testing.T) {
 		t.Parallel()
-		// The preflight check must look at the active source, and not at stdin.
+		// The check applies to the active source, and not to stdin.
 		th := testh.New(t)
 		src := th.Source(sakila.Duck).Clone()
 		src.Location += "?access_mode=READ_WRITE"
@@ -142,6 +143,23 @@ func TestCmdSQL_File_Results(t *testing.T) {
 			require.NoError(t, tr.Exec("sql", tc.format, "--file", writeScript(t, script)))
 			require.Equal(t, tc.want, tr.Out.String())
 			require.Equal(t, tc.summary, tr.ErrOut.String())
+		})
+	}
+}
+
+// TestCmdSQL_File_OutputFails verifies that the script stops if its output can't
+// be written, as when it's piped to head, and doesn't go on to change data.
+func TestCmdSQL_File_OutputFails(t *testing.T) {
+	t.Parallel()
+	for _, format := range []string{"--text", "--csv", "--json", "--yaml", "--markdown", "--html", "--xml", "--raw"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+			tr := newScriptRun(t)
+			tr.Run.Stdout = failWriter{err: errors.New("disk full")}
+			err := tr.Exec("sql", format, "--file", writeScript(t, "CREATE TABLE t(a);\nSELECT 1;\nDROP TABLE t;"))
+			require.ErrorContains(t, err, "sql: x.sql:2: statement 2 failed (1 completed): ")
+			require.ErrorContains(t, err, "disk full")
+			require.NoError(t, tr.Reset().Exec("sql", "SELECT * FROM t"), "t should still exist")
 		})
 	}
 }

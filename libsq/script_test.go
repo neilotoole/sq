@@ -206,8 +206,10 @@ func TestExecScript_FailInTx(t *testing.T) {
 	require.EqualError(t, err, "s.sql:4: statement 4 failed (3 completed): no such table: nope")
 
 	require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
-	db, err := st.grip.DB(st.th.Context)
+	// Another connection could write only once the script's is closed.
+	db, err := sql.Open("sqlite3", strings.TrimPrefix(st.src.Location, "sqlite3://")+"?_busy_timeout=10")
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	_, err = db.ExecContext(st.th.Context, "INSERT INTO t VALUES (2)")
 	require.NoError(t, err)
 }
@@ -244,6 +246,19 @@ func TestExecScript_NewRecordWriterError(t *testing.T) {
 		strings.NewReader("SELECT 1; SELECT 2; SELECT 3;"), opts)
 	require.EqualError(t, err, "s.sql:1: statement 2 failed (1 completed): only one")
 	require.Equal(t, 1, got.Results)
+}
+
+// TestExecScript_ReturningNoWriter verifies that a statement that changes data
+// and returns rows doesn't run if there's no writer for its result. SQLite makes
+// all of its changes before it returns the first row.
+func TestExecScript_ReturningNoWriter(t *testing.T) {
+	st := newScriptTest(t)
+	opts := st.opts()
+	opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) { return nil, errors.New("only one") }
+	_, err := libsq.ExecScript(st.th.Context, st.grip,
+		strings.NewReader("CREATE TABLE t(a); INSERT INTO t VALUES (7), (8) RETURNING a;"), opts)
+	require.EqualError(t, err, "s.sql:1: statement 2 failed (1 completed): only one")
+	require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
 }
 
 type failingRecordSink struct{ testh.RecordSink }

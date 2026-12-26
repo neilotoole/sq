@@ -25,9 +25,10 @@ type ScriptOpts struct {
 	// error ends the script.
 	CheckStmt func(stmt string) error
 
-	// NewRecordWriter returns the writer for the script's nth result, from 1.
-	// It's called once the database has returned the result's columns, so the
-	// statement has already started. An error ends the script.
+	// NewRecordWriter returns the writer for the script's nth result, from 1. An
+	// error ends the script. For a statement that changes data and returns rows,
+	// it's called before the statement runs. For others, it's called once the
+	// database has returned the columns, because some have none.
 	NewRecordWriter func(n int) (RecordWriter, error)
 
 	// Name identifies the script in errors, such as "schema.sql".
@@ -203,7 +204,7 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 	var affected int64
 	var err error
 	if x.isQuery(stmt, changesRows) {
-		affected, err = x.query(ctx, stmt.Text)
+		affected, err = x.query(ctx, stmt.Text, changesRows)
 	} else {
 		affected, err = x.execStmt(ctx, stmt.Text)
 	}
@@ -246,11 +247,22 @@ func (x *scriptExec) execStmt(ctx context.Context, stmt string) (affected int64,
 	return affected, errw(err)
 }
 
-// query runs stmt, and returns the number of records written.
-func (x *scriptExec) query(ctx context.Context, stmt string) (written int64, err error) {
-	recw := &scriptRecordWriter{newWriter: func() (RecordWriter, error) {
+// query runs stmt, and returns the number of records written. Arg changesRows is
+// true if stmt also changes data.
+func (x *scriptExec) query(ctx context.Context, stmt string, changesRows bool) (written int64, err error) {
+	newWriter := func() (RecordWriter, error) {
 		return x.opts.NewRecordWriter(x.res.Results + 1)
-	}}
+	}
+	if changesRows {
+		// The database can make all of the changes before it returns a row, so
+		// it would be too late to find out that there's no writer.
+		w, wErr := newWriter()
+		if wErr != nil {
+			return 0, wErr
+		}
+		newWriter = func() (RecordWriter, error) { return w, nil }
+	}
+	recw := &scriptRecordWriter{newWriter: newWriter}
 	err = querySQL(ctx, x.grip, x.conn, recw, nil, sqlQuery{text: stmt, inScript: true})
 	written, waitErr := recw.Wait()
 	switch {

@@ -478,7 +478,11 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 				return nil, err
 			}
 		}
-		return recwFn(outCfg.out, outCfg.outPr), nil
+		recw := recwFn(outCfg.out, outCfg.outPr)
+		if rec, ok := outCfg.out.(*errRecorder); ok {
+			recw = &errCheckRecordWriter{RecordWriter: recw, rec: rec}
+		}
+		return recw, nil
 	}
 
 	if cmd != nil {
@@ -878,6 +882,23 @@ func (r *errRecorder) Err() error {
 	r.errMu.Lock()
 	defer r.errMu.Unlock()
 	return r.err
+}
+
+// errCheckRecordWriter is a RecordWriter whose Close returns the error recorded
+// by rec, if the writer itself returns none. The text writer ignores write
+// errors. For a single query, it's enough to check rec when the command is done,
+// but a script must stop before its next statement.
+type errCheckRecordWriter struct {
+	output.RecordWriter
+	rec *errRecorder
+}
+
+// Close implements output.RecordWriter.
+func (w *errCheckRecordWriter) Close(ctx context.Context) error {
+	if err := w.RecordWriter.Close(ctx); err != nil {
+		return err
+	}
+	return errz.Err(w.rec.Err())
 }
 
 func getFormat(cmd *cobra.Command, o options.Options) format.Format {
