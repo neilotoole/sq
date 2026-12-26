@@ -104,6 +104,8 @@ $ sq add --driver sqlite3 hello.db
 @hello  sqlite3  hello.db
 ```
 
+Then use [`sq sql --file`](/docs/cmd/sql#sql-scripts) to create its tables with a SQL script.
+
 If the file goes missing later, some commands create it again, and others fail:
 
 | Command                                           | If the database file doesn't exist                                                       |

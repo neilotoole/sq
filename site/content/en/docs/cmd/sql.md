@@ -19,8 +19,8 @@ $ sq sql 'SELECT * FROM actor WHERE actor_id < 5'
 ```
 
 {{< alert icon="👉" >}}
-`sq sql` is designed to accept only a single SQL statement or query
-in the input string; behavior is undefined for multiple statements.
+The SQL argument must be a single query or statement. Behavior is undefined for more than one.
+To run several, use a [SQL script](#sql-scripts).
 {{< /alert >}}
 
 ## Active source & schema
@@ -44,6 +44,73 @@ sakila         pg_catalog            pg_shadow                              VIEW
 sakila         pg_catalog            pg_statistic_ext_data                  BASE TABLE
 [...]
 ```
+
+## SQL scripts
+
+Use `--file` to run a SQL script, such as one that creates and fills a database. It can be of any
+length. Only [SQLite](/docs/drivers/sqlite) supports this so far.
+
+```shell
+$ sq add --driver sqlite3 hello.db
+@hello  sqlite3  hello.db
+
+$ sq sql --file schema.sql
+79 statements executed, 0 rows affected
+```
+
+With `--file -`, `sq` reads the script from stdin:
+
+```shell
+$ sq sql --src @hello --file - < schema.sql
+```
+
+Without `--file -`, input on stdin is a [data source](/docs/query#stdin), and not SQL. If `sq` runs
+where stdin is an empty pipe, as in some job runners, add `</dev/null`.
+
+### Results
+
+If a script has queries, their results are printed in order, and the summary goes to stderr.
+
+```shell
+$ cat people.sql
+CREATE TABLE person (name TEXT);
+INSERT INTO person VALUES ('Alice'), ('Bob');
+SELECT * FROM person;
+SELECT count(*) AS n FROM person;
+
+$ sq sql --file people.sql
+name
+Alice
+Bob
+n
+2
+4 statements executed, 2 rows affected
+```
+
+With `--json`, each result is an array of its own, and `jq` reads one after the other. With `--html`
+and `--xml`, each result is a document of its own. An `--xlsx` file can hold only one result.
+
+If you pipe the output to a command that exits early, such as `head`, the script stops too, and the
+rest of its statements don't run.
+
+### Errors and transactions
+
+The script stops at the first statement that fails. The error shows where it is:
+
+```shell
+$ cat more.sql
+INSERT INTO person VALUES ('Carol');
+INSERT INTO persons VALUES ('Dan');
+
+$ sq sql --file more.sql
+sq: sql: more.sql:2: statement 2 failed (1 completed): no such table: persons
+```
+
+`sq` doesn't run the script in a transaction, so here Carol is still inserted. To make it all or
+nothing, begin the script with `BEGIN;` and end it with `COMMIT;`. Then a failure undoes everything.
+A script that begins a transaction but never commits it is an error, and its changes are undone.
+
+A script holds SQL only. Commands of the `sqlite3` shell, such as `.mode`, are an error.
 
 ## Reference
 

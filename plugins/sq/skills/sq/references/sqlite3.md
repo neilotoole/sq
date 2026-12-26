@@ -38,6 +38,8 @@ With `mode=ro`, `mode=rw` or `immutable=1`, the file must already exist.
 sq add --driver=sqlite3 hello.db
 ```
 
+Then create its tables with a SQL script, if you have one: `sq sql --src @hello --file schema.sql`.
+
 ## Notes
 
 - SQLite implements the full optional driver feature set for `sq`.

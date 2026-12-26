@@ -23,11 +23,15 @@ import (
 
 func newSQLCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "sql QUERY|STMT",
+		Use:   "sql [QUERY|STMT]",
 		Short: "Execute DB-native SQL query or statement",
 		Long: `Execute a SQL query or statement against the active source using the
 source's SQL dialect. Use flag --src=@HANDLE to specify an alternative
-source.`,
+source.
+
+Use --file to execute a SQL script, which can have any number of statements.
+If a statement fails, the script stops. Changes that it has committed are kept.
+Only SQLite supports --file.`,
 		RunE: execSQL,
 		Example: `  # Select from active source
   $ sq sql 'SELECT * FROM actor'
@@ -37,6 +41,12 @@ source.`,
 
   # Drop table @sakila_pg.actor
   $ sq sql --src=@sakila_pg 'DROP TABLE actor'
+
+  # Execute a SQL script
+  $ sq sql --file schema.sql
+
+  # Execute a SQL script from stdin
+  $ sq sql --src=@sakila --file - < schema.sql
 
   # Select from active source and write results to @sakila_ms.actor
   $ sq sql 'SELECT * FROM actor' --insert=@sakila_ms.actor`,

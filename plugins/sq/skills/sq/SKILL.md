@@ -98,6 +98,16 @@ sq sql --src @pg 'SELECT COUNT(*) AS n FROM film'
 sq sql --src @pg --insert @local.recent 'SELECT * FROM rental WHERE rental_date > now() - interval '"'"'7 days'"'"''
 ```
 
+Pass exactly one statement as the argument. To run a SQL script on SQLite (no other database supports
+this yet), use `--file`:
+
+```shell
+sq sql --src @local --file schema.sql
+sq sql --src @local --file - < schema.sql      # without --file -, stdin is a data source
+```
+
+It stops at the first error, whose message has the line number, and adds no transaction of its own.
+
 ## Output
 
 Default output is a text table. Format flags: `-j` JSON, `-J` JSON Lines, `-A`
@@ -123,7 +133,9 @@ exit status before you parse stderr. If `FORCE_COLOR` is set, add `-M` to keep c
 the JSON.
 
 Query results with `-j` are an array of row objects keyed by column name. `--insert` and
-statements run with `sq sql` print an object with `target` and `rows_affected` instead.
+statements run with `sq sql` print an object with `target` and `rows_affected` instead. A script run
+with `sq sql --file` prints an object with `target`, `statements` and `rows_affected`. If the script
+has queries, stdout has one array for each, and that object goes to stderr.
 
 From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,
 `ls`, `src`, `add`, `mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`,

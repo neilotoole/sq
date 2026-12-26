@@ -69,7 +69,7 @@ func (s commandRegistry) commandArguments(cmd *cobra.Command) []helpArgument {
 			Required: true, Repeated: true,
 		}}
 	case "sql":
-		args = []helpArgument{arg("query", "SQL query or statement.", true)}
+		args = []helpArgument{arg("query", "SQL query or statement. Required unless --file is used.", false)}
 	case "skill":
 		args = []helpArgument{arg("file", "Topic or file path from 'sq skill ls -v' (default overview).", false)}
 	case "add":
