@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -1221,28 +1222,50 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 	fmt.Fprintf(ru.ErrOut, "Password: %s ", ru.Writers.PrErr.Hint.Sprint("[ENTER]"))
 	defer fmt.Fprintln(ru.ErrOut)
 
-	// term.ReadPassword turns off echo, and restores the terminal only when
-	// its read returns. That's too late if ctx is canceled: sq exits first.
 	fd := int(stdin.Fd())
 	state, err := term.GetState(fd)
 	if err != nil {
 		return nil, errz.Err(err)
 	}
-	if ctx.Err() != nil {
-		return nil, errz.Err(context.Cause(ctx))
-	}
 	passwd, err := awaitInput(ctx, func() ([]byte, error) { return term.ReadPassword(fd) })
 	if ctx.Err() != nil {
-		lg.WarnIfError(lg.FromContext(ctx), "Restore terminal", term.Restore(fd, state))
+		restoreTerminal(ctx, fd, state)
+		return nil, errz.Err(context.Cause(ctx))
 	}
 	return passwd, err
+}
+
+// restoreTerminal restores the terminal fd to state after a call to
+// term.ReadPassword is abandoned. ReadPassword turns off echo, and turns it on
+// again only when its read returns, which is too late if sq is exiting.
+func restoreTerminal(ctx context.Context, fd int, state *term.State) {
+	// ReadPassword runs in another goroutine, and may not have turned off echo
+	// yet. If it did so after the terminal was restored, echo would stay off.
+	// So wait for the change, but not for long: it never comes if ReadPassword
+	// didn't start, or has already returned, or if echo was off to begin with.
+	const (
+		maxWait  = 100 * time.Millisecond
+		interval = time.Millisecond
+	)
+	for deadline := time.Now().Add(maxWait); time.Now().Before(deadline); time.Sleep(interval) {
+		if cur, err := term.GetState(fd); err != nil || *cur != *state {
+			break
+		}
+	}
+	lg.WarnIfError(lg.FromContext(ctx), "Restore terminal", term.Restore(fd, state))
 }
 
 // awaitInput returns the result of read, which reads user input from stdin.
 // If ctx is canceled, it returns the cancellation error at once, even if read
 // is still waiting for input. In that case read is left running, so use
-// awaitInput only where cancellation ends the command.
+// awaitInput only where cancellation ends the command. If ctx is already
+// canceled, read isn't called.
 func awaitInput[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	var zero T
+	if ctx.Err() != nil {
+		return zero, errz.Err(context.Cause(ctx))
+	}
+
 	type result struct {
 		val T
 		err error
@@ -1255,7 +1278,6 @@ func awaitInput[T any](ctx context.Context, read func() (T, error)) (T, error) {
 		done <- result{val: val, err: err}
 	}()
 
-	var zero T
 	select {
 	case <-ctx.Done():
 		return zero, errz.Err(context.Cause(ctx))

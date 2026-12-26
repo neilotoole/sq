@@ -1,10 +1,12 @@
-package main
+package tu
 
 import (
 	"fmt"
 	"os"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 // ptyName unlocks the terminal of the pseudo-terminal master ptmx, and returns
@@ -12,11 +14,11 @@ import (
 func ptyName(ptmx *os.File) (string, error) {
 	fd := int(ptmx.Fd())
 	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
-		return "", err
+		return "", errz.Err(err)
 	}
 	n, err := unix.IoctlGetUint32(fd, unix.TIOCGPTN)
 	if err != nil {
-		return "", err
+		return "", errz.Err(err)
 	}
 	return fmt.Sprintf("/dev/pts/%d", n), nil
 }

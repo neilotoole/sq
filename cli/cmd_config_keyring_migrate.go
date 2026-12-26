@@ -350,8 +350,13 @@ func migrateSkipReason(loc string) string {
 func promptYesNo(ctx context.Context, in io.Reader, out io.Writer, prompt string) (bool, error) {
 	fmt.Fprintf(out, "%s [y/N] ", prompt)
 	line, err := awaitInput(ctx, func() (string, error) { return bufio.NewReader(in).ReadString('\n') })
+	if ctx.Err() != nil {
+		// End the prompt's line, so that the error is on a line of its own.
+		fmt.Fprintln(out)
+		return false, errz.Err(context.Cause(ctx))
+	}
 	if err != nil && !errors.Is(err, io.EOF) {
-		return false, errz.Err(err)
+		return false, err
 	}
 
 	resp := strings.TrimSpace(line)

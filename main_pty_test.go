@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
-	"syscall"
 	"testing"
 	"time"
 
@@ -23,14 +22,7 @@ import (
 func TestInterruptPasswordPrompt(t *testing.T) {
 	t.Parallel()
 
-	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
-	require.NoError(t, err)
-	defer ptmx.Close()
-	name, err := ptyName(ptmx)
-	require.NoError(t, err)
-	tty, err := os.OpenFile(name, os.O_RDWR|syscall.O_NOCTTY, 0)
-	require.NoError(t, err)
-	defer tty.Close()
+	_, tty := tu.OpenPTY(t)
 	getState := func() *term.State {
 		state, stateErr := term.GetState(int(tty.Fd()))
 		require.NoError(t, stateErr)
@@ -38,24 +30,33 @@ func TestInterruptPasswordPrompt(t *testing.T) {
 	}
 	want := getState()
 
-	cmd := newSQCmd(t, tu.TempDir(t), "", "add", "postgres://alice@localhost/db", "--skip-verify", "-p")
+	tmpDir := tu.TempDir(t)
+	cmd := newSQCmd(t, tmpDir, "", "add", "postgres://alice@localhost/db", "--skip-verify", "-p")
 	cmd.Stdin = tty
 	stderr := &bytes.Buffer{}
 	cmd.Stderr = stderr
 	require.NoError(t, cmd.Start())
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
 
 	// The terminal's state changes when sq turns off echo.
-	deadline := time.Now().Add(2 * time.Minute)
+	deadline := time.After(2 * time.Minute)
 	for reflect.DeepEqual(want, getState()) {
-		require.True(t, time.Now().Before(deadline), "sq did not turn off echo")
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case err := <-done:
+			t.Fatalf("sq exited before it turned off echo: %v, stderr: %s", err, stderr.String())
+		case <-deadline:
+			t.Fatal("sq did not turn off echo")
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 	require.NoError(t, cmd.Process.Signal(os.Interrupt))
 
-	err = cmd.Wait()
+	err := <-done
 	exitErr, ok := errors.AsType[*exec.ExitError](err)
 	require.True(t, ok, "want *exec.ExitError, got: %v", err)
 	require.Equal(t, 1, exitErr.ExitCode(), "stderr: %s", stderr.String())
 	require.Equal(t, "Password: [ENTER] \nsq: canceled\n", stderr.String())
 	require.Equal(t, want, getState())
+	require.Empty(t, sqTempDirs(t, tmpDir))
 }

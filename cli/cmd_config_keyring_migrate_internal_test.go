@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,26 +68,50 @@ func TestPromptYesNo_DoesNotRetry(t *testing.T) {
 	require.Equal(t, 1, strings.Count(out.String(), "Proceed?"), "prompt must be issued once")
 }
 
-// TestPromptYesNo_Canceled verifies that a cancellation ends the prompt while
-// it waits for an answer, and that an answer isn't acted on afterwards.
+// TestPromptYesNo_Canceled verifies that a cancellation ends the prompt, and
+// its line, while it waits for an answer.
 func TestPromptYesNo_Canceled(t *testing.T) {
-	t.Run("waiting", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		in, w := io.Pipe() // Never written to.
-		timer := time.AfterFunc(5*time.Second, func() { _ = w.Close() })
-		time.AfterFunc(20*time.Millisecond, cancel)
-		ok, err := promptYesNo(ctx, in, io.Discard, "Proceed?")
-		require.True(t, timer.Stop(), "prompt waited for EOF")
-		require.NoError(t, w.Close())
-		require.ErrorIs(t, err, context.Canceled)
-		require.False(t, ok)
-	})
+	ctx, cancel := context.WithCancel(t.Context())
+	in, w := io.Pipe() // Never written to.
+	timer := time.AfterFunc(5*time.Second, func() { _ = w.Close() })
+	time.AfterFunc(20*time.Millisecond, cancel)
+	var out bytes.Buffer
+	ok, err := promptYesNo(ctx, in, &out, "Proceed?")
+	require.True(t, timer.Stop(), "prompt waited for EOF")
+	require.NoError(t, w.Close())
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, ok)
+	require.Equal(t, "Proceed? [y/N] \n", out.String())
+}
 
-	t.Run("answered", func(t *testing.T) {
+// TestAwaitInput_Canceled verifies that awaitInput doesn't read if its context
+// is already canceled, and never returns input that arrives with, or after,
+// the cancellation.
+func TestAwaitInput_Canceled(t *testing.T) {
+	t.Run("before", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		ok, err := promptYesNo(ctx, strings.NewReader("y\n"), io.Discard, "Proceed?")
+		var called atomic.Bool
+		_, err := awaitInput(ctx, func() (string, error) {
+			called.Store(true)
+			return "y", nil
+		})
 		require.ErrorIs(t, err, context.Canceled)
-		require.False(t, ok)
+		time.Sleep(10 * time.Millisecond)
+		require.False(t, called.Load())
+	})
+
+	t.Run("with_input", func(t *testing.T) {
+		// Whether awaitInput sees the input or the cancellation first is up to
+		// chance, so repeat until both have almost certainly happened.
+		for range 200 {
+			ctx, cancel := context.WithCancel(t.Context())
+			got, err := awaitInput(ctx, func() (string, error) {
+				cancel()
+				return "y", nil
+			})
+			require.ErrorIs(t, err, context.Canceled)
+			require.Empty(t, got)
+		}
 	})
 }
