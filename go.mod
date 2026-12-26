@@ -19,7 +19,7 @@ require (
 	charm.land/bubbles/v2 v2.2.2
 	charm.land/bubbletea/v2 v2.4.1
 	cloud.google.com/go v0.123.0
-	cloud.google.com/go/auth v0.24.7
+	cloud.google.com/go/auth v0.24.8
 	cloud.google.com/go/bigquery v1.87.0
 	github.com/ClickHouse/clickhouse-go/v2 v2.53.0
 	github.com/Masterminds/sprig/v3 v3.3.0
