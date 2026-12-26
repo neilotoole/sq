@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -846,8 +847,50 @@ func TestMaterializedView(t *testing.T) {
 	require.Equal(t, `SELECT * FROM "`+keyspace+`"."person_by_name" WHERE "name" = 'a'`, res.SQL)
 }
 
-// TestRetry checks how often a statement is sent if the server gives up on it. A
-// count of a whole table isn't sent again, because it would start from the
+// TestRefuse checks that the error for a query that reads a whole table blames
+// order_by only if the query would run without it.
+func TestRefuse(t *testing.T) {
+	t.Parallel()
+	src := noScan(testh.New(t).Source(sakila.Cass))
+	orderBy := regexp.MustCompile(` \| order_by\([^)]*\)`)
+	const (
+		sorts = "The query has to read every row of actor to sort them, but doesn't return every row. " +
+			"Cassandra sorts only the rows of a partition, and the query has no usable filter on " +
+			"the partition key (actor_id) or an indexed column."
+		filters = "The query has to read every row of actor, but doesn't return every row. " +
+			"It has no usable filter on the partition key (actor_id) or an indexed column."
+	)
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{in: `.actor | order_by(.actor_id) | .[0:3]`, want: sorts},
+		{in: `.actor | order_by(.last_name-) | .[2:3]`, want: sorts},
+		{in: `.actor | .actor_id | unique | order_by(.actor_id) | .[0:3]`, want: sorts},
+		{in: `.actor | order_by(.actor_id) | .[2:]`, want: filters},
+		{in: `.actor | .last_name | unique | order_by(.last_name) | .[0:3]`, want: filters},
+		{in: `.actor | where(.first_name == "TOM") | order_by(.actor_id) | .[0:3]`, want: filters},
+		{in: `.actor | where(.first_name == "TOM")`, want: filters},
+	} {
+		t.Run(tu.Name(tc.in), func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			coll := &source.Collection{}
+			require.NoError(t, coll.Add(src.Clone()))
+			qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+			_, err := libsq.SLQ2SQL(th.Context, qc, src.Handle+orderBy.ReplaceAllString(tc.in, ""))
+			require.Equal(t, tc.want == sorts, err == nil, "without order_by: %v", err)
+			_, err = libsq.SLQ2SQL(th.Context, qc, src.Handle+tc.in)
+			unavailable, ok := errz.As[*driver.FeatureUnavailableError](err)
+			require.True(t, ok, "error: %v", err)
+			_, got, _ := strings.Cut(unavailable.HumanError(), "\n")
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestRetry checks how often a statement is sent if the server gives up on it. An
+// aggregate of a whole table isn't sent again, because it would start from the
 // beginning.
 func TestRetry(t *testing.T) {
 	t.Parallel()
@@ -859,7 +902,9 @@ func TestRetry(t *testing.T) {
 	}{
 		{query: "SELECT count(*) FROM actor", want: once},
 		{query: `SELECT count(*) AS "n" FROM actor WHERE first_name = 'TOM' ALLOW FILTERING`, want: once},
+		{query: "SELECT max(actor_id) FROM actor", want: once},
 		{query: "SELECT count(*) FROM actor WHERE actor_id = 1", want: always},
+		{query: "SELECT actor_id, max(film_id) FROM film_actor GROUP BY actor_id", want: always},
 		{query: `SELECT actor_id AS "count" FROM actor`, want: always},
 	} {
 		for _, code := range []int{cassandra.ErrCodeReadTimeout, cassandra.ErrCodeOverloaded} {

@@ -379,12 +379,12 @@ GROUP BY database_id) AS total_size_bytes`
 //     including [FK.Incoming].
 func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	tblSchema, tblName, tblType string, loadConstraints bool,
-) (*metadata.Table, error) {
+) (tblMeta *metadata.Table, err error) {
 	// sp_spaceused parses @objname as a multipart identifier. Quote each
 	// part separately so a dot or bracket in either name stays literal.
 	qualified := tablefq.T{Schema: tblSchema, Table: tblName}.Render(bracketQuote)
 
-	tblMeta := &metadata.Table{Name: tblName, DBTableType: tblType}
+	tblMeta = &metadata.Table{Name: tblName, DBTableType: tblType}
 	tblMeta.FQName = tblCatalog + "." + tblSchema + "." + tblName
 
 	switch tblMeta.DBTableType {
@@ -398,7 +398,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	var spName, rowCount, reserved, data, indexSize, unused sql.NullString
 	row := db.QueryRowContext(ctx, "sp_spaceused", sql.Named("objname", qualified))
 
-	err := row.Scan(&spName, &rowCount, &reserved, &data, &indexSize, &unused)
+	err = row.Scan(&spName, &rowCount, &reserved, &data, &indexSize, &unused)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -413,6 +413,34 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	tblMeta.Name = spName.String
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
+
+	var objectID sql.NullInt64
+	if err = db.QueryRowContext(ctx, `SELECT OBJECT_ID(@p1)`, qualified).Scan(&objectID); err != nil {
+		return nil, errw(err)
+	}
+	if !objectID.Valid {
+		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
+	}
+
+	// Concurrent DDL can drop the table after sp_spaceused and the object ID
+	// lookup. The remaining catalog queries then return no rows, which looks
+	// the same as a table without columns, keys, or indexes. Verify that the
+	// name still resolves to the same object before returning any metadata.
+	defer func() {
+		if err != nil {
+			return
+		}
+		var currentID sql.NullInt64
+		if checkErr := db.QueryRowContext(ctx, `SELECT OBJECT_ID(@p1)`, qualified).
+			Scan(&currentID); checkErr != nil {
+			tblMeta, err = nil, errw(checkErr)
+			return
+		}
+		if !currentID.Valid || currentID.Int64 != objectID.Int64 {
+			tblMeta = nil
+			err = driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
+		}
+	}()
 
 	if rowCount.Valid {
 		tblMeta.RowCount, err = strconv.ParseInt(strings.TrimSpace(rowCount.String), 10, 64)

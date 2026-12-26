@@ -156,6 +156,7 @@ the kind for each column.
 ```yaml
 # sq inspect --yaml @actor.data
 name: data
+name_fq: main.data
 table_type: table
 table_type_db: table
 row_count: 200

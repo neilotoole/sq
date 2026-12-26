@@ -2,7 +2,9 @@ Browse the color themes, with a preview of sq's output in each one. Move
 with the arrow keys (or j and k; g and G for the first and last theme).
 Press enter to use the highlighted theme, the same as "sq config theme set",
 or q to quit without choosing one. If you have no themes of your own, press
-c on "none yet" to create one, personal.yml, from the example shown.
+c on "none yet" to create one, personal.yml, from the example shown. Or
+press y to copy the example to the clipboard, in a terminal that supports
+OSC 52.
 
 On a theme of your own, press e to open its file in your editor, from
 $SQ_EDITOR or $EDITOR. Without either envar set, there's no e key. The
@@ -12,9 +14,10 @@ window: the preview updates each time you save it.
 Press d to delete a theme of your own; you're asked to confirm. If the
 theme is in use, sq goes back to the default theme.
 
-The preview uses the terminal's mode (dark or light) and color depth. To
-see a theme's colors for the other mode, use "sq config theme show THEME
---mode light" (or dark); a theme with one mode only always shows that one.
+The preview uses the terminal's mode (dark or light) and color depth. Press
+m to preview the themes' colors for the other mode, or use --mode to start
+with them. The terminal's background stays the same, so some of those colors
+can be hard to read. A theme with one mode only always shows that one.
 
 The command needs a terminal, and color output.
 
@@ -24,6 +27,12 @@ Usage:
 Examples:
   # Browse the themes
   $ sq config theme browse
+
+  # Start with the themes' light mode colors
+  $ sq config theme browse --mode light
+
+Command flags:
+      --mode MODE  Start with dark or light mode colors
 
 Global flags:
       --help                 Show help

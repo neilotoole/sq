@@ -145,11 +145,6 @@ func TestJSONSchema(t *testing.T) {
 					}
 					tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 					err := tr.Exec(args...)
-					withoutCatalogs := []string{sakila.SL3, sakila.RQ, sakila.CSVActor, sakila.TSVActor, sakila.XLSX}
-					if mode == "catalogs" && slices.Contains(withoutCatalogs, h) {
-						require.ErrorContains(t, err, "catalog")
-						return
-					}
 					require.NoError(t, err)
 					v.validate(t, "inspect/inspect--"+mode, tr.Out.Bytes())
 					if mode == "overview" || mode == "source" {

@@ -12,10 +12,12 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 	"unsafe"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/google/uuid"
+	runewidth "github.com/mattn/go-runewidth"
 	"github.com/samber/lo"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -353,11 +355,14 @@ func TrimLen(s string, maxLen int) string {
 	return s[:maxLen]
 }
 
-// Ellipsify shortens s to a length of maxLen by cutting the middle and
-// inserting an ellipsis rune "…".This is the actual ellipsis rune, not
-// three periods. For very short strings, the ellipsis may be elided.
+// Ellipsify shortens s to at most width terminal columns by cutting the
+// middle and inserting an ellipsis rune "…". This is the actual ellipsis
+// rune, not three periods. If the ellipsis itself doesn't fit, the empty
+// string is returned.
 //
-// Be warned, Ellipsify may not be unicode-safe. Use at your own risk.
+// Many characters, such as CJK ideographs and most emoji, are two columns
+// wide. A character is never split, so the result can be narrower than width.
+// Invalid UTF-8 in s is replaced with U+FFFD.
 //
 // See also: EllipsifyASCII.
 func Ellipsify(s string, width int) string {
@@ -365,14 +370,22 @@ func Ellipsify(s string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	length := len(s)
 
-	if length <= width {
+	// The runewidth cut funcs can panic on invalid UTF-8.
+	s = strings.ToValidUTF8(s, string(utf8.RuneError))
+	if runewidth.StringWidth(s) <= width {
 		return s
 	}
 
-	trimLen := ((width + 1) / 2) - 1
-	return s[:trimLen+1-(width%2)] + e + s[len(s)-trimLen:]
+	// The ellipsis is two columns wide in an East Asian locale.
+	avail := width - runewidth.StringWidth(e)
+	if avail < 0 {
+		return ""
+	}
+
+	head := runewidth.Truncate(s, (avail+1)/2, "")
+	tail := runewidth.TruncatePrefix(s, avail-runewidth.StringWidth(head), "")
+	return head + e + tail
 }
 
 // EllipsifyASCII returns s but with a maximum length of maxLen,

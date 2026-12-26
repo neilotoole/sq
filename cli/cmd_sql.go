@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 func newSQLCmd() *cobra.Command {
@@ -210,6 +211,11 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	if err != nil {
 		return err
 	}
+	if srcMode == driver.ModeReadOnlyExplicit {
+		if err = checkReadOnlyEscape(grip, stmt); err != nil {
+			return err
+		}
+	}
 
 	// Detect if this is a query (SELECT) or statement (CREATE, INSERT, etc.)
 	execMode, err := grip.SQLDriver().Dialect().ExecModeFor(stmt)
@@ -251,6 +257,30 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	}
 	_, err = recw.Wait() // Stop for the writer to finish processing
 	return err
+}
+
+// checkReadOnlyEscape returns an error if stmt could write to a database, although
+// grip was opened with driver.ModeReadOnlyExplicit. See
+// driver.ReadOnlyEscapeDetector.
+func checkReadOnlyEscape(grip driver.Grip, stmt string) error {
+	detector, ok := grip.SQLDriver().(driver.ReadOnlyEscapeDetector)
+	if !ok {
+		return nil
+	}
+
+	// The data of a document source is in another database.
+	dbSrc := grip.Source()
+	if bg, ok := grip.(driver.BackingGripper); ok {
+		dbSrc = bg.BackingGrip().Source()
+	}
+	escape, err := detector.DetectReadOnlyEscape(dbSrc.Location, stmt)
+	if err != nil {
+		return err
+	}
+	if escape != "" {
+		return errz.Errorf("sql: %s is opened read-only, but the SQL %s", grip.Source().Handle, escape)
+	}
+	return nil
 }
 
 // checkDocumentSourceStmt returns an error if src is a document source (CSV,
@@ -302,6 +332,13 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 		return err
 	}
 
+	// DuckDB can't open one file read-only for the source and read-write for
+	// the destination. Its own error for that is hard to understand.
+	if readOnlySrc && fromSrc.Handle == destSrc.Handle && fromSrc.Type == drivertype.DuckDB {
+		return errz.Errorf("sql: --%s can't be used with --%s into the same DuckDB source: %s",
+			flag.SQLReadOnly, flag.Insert, fromSrc.Handle)
+	}
+
 	// A destination that isn't embedded SQL (SQLite, DuckDB) is opened here,
 	// before the source, and an embedded SQL one only once the query has
 	// scanned its first row.
@@ -316,24 +353,33 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	}
 
 	// The source is read: open it read-only so inserting from a read-only
-	// source works. Three exceptions: a self-insert (fromSrc shares destSrc's
-	// handle) opens read-write so that it and the destination share one
-	// cached grip (DuckDB can't open one file read-only and read-write at
-	// once); --readonly forces an explicit read-only open; and so does a
-	// document source, whose ingested data must not change. A self-insert
-	// from a SQLite file that doesn't exist creates the file here, even if
-	// the query then fails: see execSLQInsert.
+	// source works. Three exceptions: --readonly forces an explicit read-only
+	// open, even for a self-insert (fromSrc shares destSrc's handle), because
+	// SQL that returns rows can also write; any other self-insert opens
+	// read-write so that it and the destination share one cached grip (DuckDB
+	// can't open one file read-only and read-write at once); and a document
+	// source, whose ingested data must not change, gets an explicit read-only
+	// open. A self-insert from a SQLite file that doesn't exist creates the
+	// file here, unless --readonly is set, even if the query then fails: see
+	// execSLQInsert.
 	srcMode := driver.ModeReadOnly
 	switch {
+	case readOnlySrc:
+		srcMode = driver.ModeReadOnlyExplicit
 	case fromSrc.Handle == destSrc.Handle:
 		srcMode = driver.ModeReadWrite
-	case readOnlySrc, !grips.IsSQLSource(fromSrc):
+	case !grips.IsSQLSource(fromSrc):
 		srcMode = driver.ModeReadOnlyExplicit
 	}
 
 	fromGrip, err := grips.Open(ctx, fromSrc, srcMode)
 	if err != nil {
 		return err
+	}
+	if srcMode == driver.ModeReadOnlyExplicit {
+		if err = checkReadOnlyEscape(fromGrip, args[0]); err != nil {
+			return err
+		}
 	}
 
 	// Refuse statements such as DELETE before they run, since they could change
@@ -359,12 +405,8 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	queryErr := libsq.QuerySQL(ctx, fromGrip, nil, inserter, nil, args[0])
 	affected, waitErr := inserter.Wait() // Stop for the writer to finish processing
 	elapsed := time.Since(start)
-	if queryErr != nil {
-		return errz.Wrapf(joinWriterErr(queryErr, waitErr), "insert to {%s} failed",
-			source.Target(destSrc, destTbl))
-	}
-	if waitErr != nil {
-		return errz.Wrapf(waitErr, "insert %s.%s failed", destSrc.Handle, destTbl)
+	if err := joinWriterErr(queryErr, waitErr); err != nil {
+		return errz.Wrapf(err, "insert %s.%s failed", destSrc.Handle, destTbl)
 	}
 
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/neilotoole/shelleditor"
 
 	"github.com/neilotoole/sq/cli/config"
+	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
@@ -45,7 +47,9 @@ func newConfigThemeBrowseCmd() *cobra.Command {
 with the arrow keys (or j and k; g and G for the first and last theme).
 Press enter to use the highlighted theme, the same as "sq config theme set",
 or q to quit without choosing one. If you have no themes of your own, press
-c on "none yet" to create one, personal.yml, from the example shown.
+c on "none yet" to create one, personal.yml, from the example shown. Or
+press y to copy the example to the clipboard, in a terminal that supports
+OSC 52.
 
 On a theme of your own, press e to open its file in your editor, from
 $SQ_EDITOR or $EDITOR. Without either envar set, there's no e key. The
@@ -55,15 +59,21 @@ window: the preview updates each time you save it.
 Press d to delete a theme of your own; you're asked to confirm. If the
 theme is in use, sq goes back to the default theme.
 
-The preview uses the terminal's mode (dark or light) and color depth. To
-see a theme's colors for the other mode, use "sq config theme show THEME
---mode light" (or dark); a theme with one mode only always shows that one.
+The preview uses the terminal's mode (dark or light) and color depth. Press
+m to preview the themes' colors for the other mode, or use --mode to start
+with them. The terminal's background stays the same, so some of those colors
+can be hard to read. A theme with one mode only always shows that one.
 
 The command needs a terminal, and color output.`,
 		RunE: execConfigThemeBrowse,
 		Example: `  # Browse the themes
-  $ sq config theme browse`,
+  $ sq config theme browse
+
+  # Start with the themes' light mode colors
+  $ sq config theme browse --mode light`,
 	}
+	cmd.Flags().String(flag.ThemeMode, "", flag.ThemeBrowseModeUsage)
+	setFlagSupportedValues(cmd, flag.ThemeMode, themeModeDark, themeModeLight)
 	return cmd
 }
 
@@ -81,6 +91,10 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	startMode, err := themeModeFlag(cmd)
+	if err != nil {
+		return err
+	}
 	if err = checkBrowseTerminal(ru); err != nil {
 		return err
 	}
@@ -89,13 +103,23 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 
 	// The terminal's own background, as used by a theme with separate dark
 	// and light colors.
-	term, termBg, _ := themeTerminal(ru, o, theme.Default(), nil)
+	term, termBg, depth := themeTerminal(ru, o, theme.Default(), nil)
 	status := "Terminal: " + term.Mode + " mode, " + term.Colors()
+	if startMode == nil {
+		startMode = &termBg
+	}
+	// The background of the example theme, when there are no user themes.
+	var termColor colorz.Color
+	if ru.ThemeBackground != nil {
+		termColor = ru.ThemeBackground.Color
+	}
+	shade := browse.SoftShade(termColor, termBg, depth)
 
 	pr := ru.Writers.PrOut
 	home, _ := os.UserHomeDir()
 	// The editor for the e key, if the user has set one.
 	editor := themeEditor()
+	env := browseEnv{ru: ru, o: o, pr: pr, home: home, termBg: termBg, canEdit: editor != nil}
 	// The theme in use, for the example of a theme of your own. It's the
 	// theme requested, even if the terminal has too few colors to show it.
 	inUse := theme.DefaultName
@@ -108,7 +132,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	var ownExample string
 	// load reads the themes and builds the browser's items and their
 	// previews: at the start, and again when a theme file changes.
-	load := func() ([]themebrowse.Item, func(int, int) string, error) {
+	load := func() ([]themebrowse.Item, themebrowse.PreviewFunc, error) {
 		loader := newThemeLoader(ru)
 		active := activeTheme(cmd, loader)
 		ownExample = ownThemeExample(ownThemeBase(loader, inUse))
@@ -117,13 +141,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			return nil, nil, lerr
 		}
 
-		type entry struct {
-			th   *theme.Theme
-			err  error
-			item themebrowse.Item
-			info output.ThemeInfo
-		}
-		var list []entry
+		var list []browseTheme
 		for _, e := range entries {
 			if e.Flag != "" {
 				// Not a theme, such as a file with an invalid name.
@@ -145,9 +163,9 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 				// a theme this one extends: the file the pane shows.
 				_, _, _, it.EditPath = brokenTheme(info.Name, info.Path, loadErr)
 			}
-			list = append(list, entry{th: th, err: loadErr, info: info, item: it})
+			list = append(list, browseTheme{th: th, err: loadErr, info: info, item: it})
 		}
-		slices.SortStableFunc(list, func(a, b entry) int { return compareThemes(a.info, b.info) })
+		slices.SortStableFunc(list, func(a, b browseTheme) int { return compareThemes(a.info, b.info) })
 		items := make([]themebrowse.Item, len(list))
 		loaded := make([]*theme.Theme, len(list))
 		for i := range list {
@@ -156,53 +174,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		}
 		setDeleteNotes(items, loaded, OptTheme.Get(ru.Config.Options))
 
-		details := func(i, width int) ([]string, *theme.Palette) {
-			env := browseEnv{ru: ru, o: o, pr: pr, home: home, termBg: termBg}
-			return env.details(list[i].info, list[i].th, width)
-		}
-
-		// A built-in theme's details are padded to the most lines any
-		// built-in theme's details take at the pane's width, so that the
-		// examples below start on the same row whichever built-in theme is
-		// highlighted. A user theme's details aren't padded: like its
-		// description, they take the lines they need.
-		mostDetails := map[int]int{}
-		detailsHeight := func(width int) int {
-			if n, ok := mostDetails[width]; ok {
-				return n
-			}
-			n := 0
-			for i := range list {
-				if list[i].th != nil && list[i].info.Builtin {
-					lines, _ := details(i, width)
-					n = max(n, len(lines))
-				}
-			}
-			mostDetails[width] = n
-			return n
-		}
-
-		preview := func(i, width int) string {
-			if list[i].th == nil {
-				// A broken theme: say what's wrong and how to fix it.
-				return brokenThemePane(pr, list[i].info, list[i].err, home, editor != nil, width)
-			}
-			lines, palette := details(i, width)
-			for list[i].info.Builtin && len(lines) < detailsHeight(width) {
-				lines = append(lines, "")
-			}
-			lines = append(lines, "", "", browse.Subheading(pr, "EXAMPLES"), "")
-
-			sample := pr.Clone()
-			sample.SetTheme(palette)
-			body, perr := themebrowse.Preview(sample)
-			if perr != nil {
-				body = pr.Error.Sprint(perr.Error())
-			}
-			return strings.Join(lines, "\n") + "\n" + body
-		}
-
-		return items, preview, nil
+		return items, env.previewFunc(list), nil
 	}
 	dir := themesDir(ru)
 	loadedState := themeFilesState(dir)
@@ -210,20 +182,21 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	reload := func() ([]themebrowse.Item, func(int, int) string, error) {
+	reload := func() ([]themebrowse.Item, themebrowse.PreviewFunc, error) {
 		rereadConfig(cmd.Context())
 		return load()
 	}
 	cfg := themebrowse.Config{
-		Items: items, Preview: preview, Reload: reload, Pr: pr, Status: status, Editor: editor,
+		Items: items, Preview: preview, Mode: *startMode, Reload: reload, Pr: pr, Status: status, Editor: editor,
 		NoUserThemes: noUserThemes(),
 		NoUserThemesBody: func(width int) string {
 			var shown string
 			if dir != "" {
 				shown = tildePath(home, dir)
 			}
-			return noUserThemesBody(pr, shown, ownExample, dir != "", width)
+			return noUserThemesBody(pr, shade, shown, ownExample, dir != "", width)
 		},
+		Example: func() string { return ownExample },
 	}
 	if dir != "" {
 		cfg.State, cfg.LoadedState = func() string { return themeFilesState(dir) }, loadedState
@@ -538,15 +511,18 @@ func ownThemeBase(loader *theme.Loader, inUse string) (string, []theme.Backgroun
 // theme keeps it. (A section for one mode only, extending default, would
 // pin the new theme to that mode, since default's styles don't count toward
 // a theme's modes. Extending a theme with both modes, the new theme would
-// keep both, but a section for each is still the clearer example.) Every
-// built-in theme's header is blue, so the header is a change whichever
-// theme it extends: yellow in dark mode, and in light mode, where yellow
+// keep both, but a section for each is still the clearer example.) No
+// built-in theme's header looks like either, so the header is a change
+// whichever theme it extends: yellow in dark mode, and in light mode, where yellow
 // reads poorly, the terminal's own text color, underlined. Both are
 // terminal colors, as on the rest of the page.
 func ownThemeExample(extends string, modes []theme.Background) string {
 	description := "Yellow headers; underlined in light mode."
-	if len(modes) == 1 && modes[0] == theme.Light {
-		description = "Bold underlined headers."
+	if len(modes) == 1 {
+		description = "Yellow headers."
+		if modes[0] == theme.Light {
+			description = "Bold underlined headers."
+		}
 	}
 	var sb strings.Builder
 	sb.WriteString(config.SchemaDirectivePrefix + "https://sq.io/jsonschema/latest/theme.schema.json\n")
@@ -571,22 +547,119 @@ func noUserThemes() themebrowse.Item {
 	}
 }
 
+// browseTheme is a theme listed in the theme browser. For a broken theme, th
+// is nil, and err is the error loading it.
+type browseTheme struct {
+	th   *theme.Theme
+	err  error
+	item themebrowse.Item
+	info output.ThemeInfo
+}
+
 // browseEnv is what the theme browser's previews need from the run: the
 // options, the styles for the browser's own text, the user's home dir (for
-// shortening paths), and the terminal's background.
+// shortening paths), the terminal's background, and whether the user has set
+// an editor.
 type browseEnv struct {
-	ru     *run.Run
-	o      options.Options
-	pr     *output.Printing
-	home   string
-	termBg theme.Background
+	ru      *run.Run
+	o       options.Options
+	pr      *output.Printing
+	home    string
+	termBg  theme.Background
+	canEdit bool
+}
+
+// previewFunc returns the function that builds the theme browser's preview of
+// each theme in list: its details and examples, or if it's broken, what's wrong
+// and how to fix it.
+//
+// The details are padded to the lines they take in dark or light mode,
+// whichever is more, so that the examples below them stay on the same row when
+// the m key switches the mode. A built-in theme's are padded to the most that
+// any built-in theme's take, so that its examples are also on the same row as
+// those of the other built-in themes.
+func (e browseEnv) previewFunc(list []browseTheme) themebrowse.PreviewFunc {
+	bothModes := func(t browseTheme, width int) int {
+		dark, _ := e.details(t.info, t.th, width, theme.Dark)
+		light, _ := e.details(t.info, t.th, width, theme.Light)
+		return max(len(dark), len(light))
+	}
+	mostBuiltin := map[int]int{} // By width.
+	height := func(t browseTheme, width int) int {
+		if !t.info.Builtin {
+			return bothModes(t, width)
+		}
+		n, ok := mostBuiltin[width]
+		if !ok {
+			for _, other := range list {
+				if other.th != nil && other.info.Builtin {
+					n = max(n, bothModes(other, width))
+				}
+			}
+			mostBuiltin[width] = n
+		}
+		return n
+	}
+
+	return func(i, width int, mode theme.Background) string {
+		t := list[i]
+		if t.th == nil {
+			return brokenThemePane(e.pr, t.info, t.err, e.home, e.canEdit, width)
+		}
+		lines, palette := e.details(t.info, t.th, width, mode)
+		for range height(t, width) - len(lines) {
+			lines = append(lines, "")
+		}
+		return strings.Join(append(lines, "", "", e.examples(palette, mode)), "\n")
+	}
+}
+
+// examples returns the theme browser's examples in palette's colors, under
+// their heading. mode is the mode to show. Beside the heading, a note says if
+// the theme doesn't have that mode, if it looks the same as the terminal's own
+// mode, or if its colors are for a different background than the terminal's.
+func (e browseEnv) examples(palette *theme.Palette, mode theme.Background) string {
+	render := func(p *theme.Palette) string {
+		sample := e.pr.Clone()
+		sample.SetTheme(p)
+		text, err := themebrowse.Preview(sample)
+		if err != nil {
+			return e.pr.Error.Sprint(err.Error())
+		}
+		return text
+	}
+	text := render(palette)
+
+	var note string
+	// The theme that the colors are from: default, if the terminal has too few
+	// colors for the requested theme's own.
+	_, pinned := palette.Theme().Pinned()
+	switch {
+	case palette.Background() != mode:
+		note = "The theme has no " + mode.String() + " mode"
+	case mode == e.termBg:
+		// It looks as it would in this terminal: there's nothing to say.
+	case !pinned && text == render(theme.NewPalette(palette.Requested(), e.termBg, palette.Depth())):
+		note = "The same in " + mode.String() + " mode"
+	case palette.Fallback() != "":
+		// Default's colors aren't for one background, and the details above
+		// say that it's used here.
+	default:
+		note = "Showing " + mode.String() + " colors on a " + e.termBg.String() + " background"
+	}
+	heading := browse.Subheading(e.pr, "EXAMPLES")
+	if note != "" {
+		heading += "  " + e.pr.Hint.Sprint(note)
+	}
+	return heading + "\n\n" + text
 }
 
 // details returns the theme browser's detail lines for usable theme th,
 // described by info, for a pane width columns wide, and the theme resolved
-// for the terminal.
-func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([]string, *theme.Palette) {
-	ru, o, pr, home, termBg := e.ru, e.o, e.pr, e.home, e.termBg
+// for mode.
+func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int, mode theme.Background,
+) ([]string, *theme.Palette) {
+	ru, o, pr, home := e.ru, e.o, e.pr, e.home
 	// Labels are muted and bold; values are quieter: muted, or for numbers,
 	// paths and URLs their own styles, quieted.
 	key := browse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
@@ -625,7 +698,7 @@ func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([
 			quiet(pr.Location), suffix, value, width)...)
 	}
 
-	_, bg, depth := themeTerminal(ru, o, th, nil)
+	_, bg, depth := themeTerminal(ru, o, th, &mode)
 	palette := theme.NewPalette(th, bg, depth)
 	shownMin, shownFull := theme.RequirementsFor(th, bg)
 	info.ShownMinDepth, info.ShownFullDepth = shownMin.String(), shownFull.String()
@@ -642,10 +715,6 @@ func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([
 			url = colorz.Hyperlink(target, url)
 		}
 		label("URL", url)
-	}
-	if bg != termBg {
-		lines = append(lines, pr.Warning.Sprint("Shown in "+bg.String()+
-			" mode: the theme has no "+termBg.String()+" mode."))
 	}
 	return lines, palette
 }
@@ -925,8 +994,11 @@ func boldKey(pr *output.Printing, key string) string {
 // noUserThemesBody returns the preview pane's body for noUserThemes, for a
 // pane width columns wide: a link to how to write a theme, where theme
 // files go, dir (if it's known), shown with a trailing separator so that it
-// reads as a dir, and example, the theme the c key creates if canCreate.
-func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, width int) string {
+// reads as a dir, and example, the theme the c key creates if canCreate. The
+// example has YAML colors, and the background color shade (if it's not zero),
+// which sets it apart from the rest of the pane.
+func noUserThemesBody(pr *output.Printing, shade colorz.Color, dir, example string, canCreate bool, width int,
+) string {
 	key := browse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
 	quiet := func(st *colorz.Style) func(string) string { return browse.Quiet(pr, st) }
 	link := browse.Restyle(pr, pr.Location, browse.Deemphasis(pr),
@@ -974,13 +1046,17 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 	}
 	// An editor directive has to fit on one line. In a narrower terminal
 	// show the URL as an ordinary comment so the example is still YAML.
-	directive, body, _ := strings.Cut(example, "\n")
-	if ansi.StringWidth(directive)+2 <= width {
-		lines = append(lines, "", "  "+pr.Muted.Sprint(directive))
+	directive, body, _ := strings.Cut(strings.TrimRight(example, "\n"), "\n")
+	// A pane too narrow for the directive also has no rows to spare, in a
+	// 24-row window, for space around the example.
+	roomy := ansi.StringWidth(directive)+2 <= width
+	var block []string
+	if roomy {
+		block = append(block, pr.Muted.Sprint(directive))
 	} else {
 		url := strings.TrimPrefix(directive, config.SchemaDirectivePrefix)
 		for _, part := range browse.WrapPath(url, width-4) {
-			lines = append(lines, "  "+pr.Muted.Sprint("# "+part))
+			block = append(block, pr.Muted.Sprint("# "+part))
 		}
 	}
 	// Fold only at spaces to keep names such as rose-pine intact.
@@ -1000,11 +1076,65 @@ func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, 
 		}
 		rows = append(rows, line)
 	}
-	colored := string(yamlw.Colorize(pr, []byte(strings.Join(rows, "\n"))))
-	for _, l := range strings.Split(strings.TrimRight(colored, "\n"), "\n") {
-		lines = append(lines, "  "+l)
+	block = append(block, exampleYAML(pr, strings.Join(rows, "\n"))...)
+	if pr.IsMonochrome() {
+		shade = colorz.Color{}
 	}
-	return strings.Join(lines, "\n")
+	if roomy {
+		lines = append(lines, "", "")
+		if !shade.IsZero() {
+			// An empty row at the top and bottom of the shade.
+			block = append(append([]string{""}, block...), "")
+		}
+	}
+	return strings.Join(append(lines, shadedBlock(block, shade, width)...), "\n")
+}
+
+// shadedBlock returns rows as a block on the background color shade, with two
+// columns of padding on each side, or one if width has no room for two. If
+// shade is zero, it only indents rows, by two columns. The rows must be at
+// least two columns narrower than width.
+func shadedBlock(rows []string, shade colorz.Color, width int) []string {
+	longest := 0
+	for _, row := range rows {
+		longest = max(longest, ansi.StringWidth(row))
+	}
+	pad := "  "
+	if longest+2*len(pad) > width {
+		pad = " "
+	}
+	bg := colorz.NewStyle(colorz.Spec{Bg: shade})
+	block := make([]string, len(rows))
+	for i, row := range rows {
+		if shade.IsZero() {
+			block[i] = strings.TrimRight("  "+row, " ")
+			continue
+		}
+		block[i] = bg.Sprint(pad + row + strings.Repeat(" ", longest-ansi.StringWidth(row)) + pad)
+	}
+	return block
+}
+
+// yamlPartRegex matches the parts of colored YAML that exampleYAML looks at:
+// text with a style, including the escape sequences that set and reset it, and
+// punctuation without one.
+var yamlPartRegex = regexp.MustCompile(`\x1b\[[0-9;]*m[^\x1b]*\x1b\[[0-9;]*m|[\[\]{},:]+`)
+
+// exampleYAML returns the lines of s, the example theme's YAML, in the colors of
+// sq's YAML output, but quieter: keys aren't bold, and punctuation, which has no
+// color there, has pr's punctuation style.
+func exampleYAML(pr *output.Printing, s string) []string {
+	pr = pr.Scoped(theme.ScopeYAML).Clone()
+	key := pr.Key.Spec()
+	key.Attrs &^= colorz.AttrBold
+	pr.Key = colorz.NewStyle(key)
+	colored := yamlPartRegex.ReplaceAllStringFunc(string(yamlw.Colorize(pr, []byte(s))), func(part string) string {
+		if part[0] == '\x1b' {
+			return part
+		}
+		return pr.Punc.Sprint(part)
+	})
+	return strings.Split(colored, "\n")
 }
 
 // tildePath returns path for display: with home, if it's a prefix,

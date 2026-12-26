@@ -317,7 +317,7 @@ $ sq sql --src @sakila_dbx 'CREATE TABLE tagged (id INT, tags ARRAY<STRING>)'
 0 rows affected
 
 $ sq sql --src @sakila_dbx --insert @sakila_dbx.tagged "SELECT 1 AS id, '[\"a\"]' AS tags"
-sq: insert to {@sakila_dbx.tagged} failed: insert into tagged: 0 rows written: databricks: column {tags} of type {ARRAY}: writing to ARRAY, MAP, STRUCT and VARIANT columns isn't supported
+sq: insert @sakila_dbx.tagged failed: insert into tagged: 0 rows written: databricks: column {tags} of type {ARRAY}: writing to ARRAY, MAP, STRUCT and VARIANT columns isn't supported
 ```
 
 `9.994` rounds to `9.99`, which fits `DECIMAL(3,2)`, but `9.996` rounds to `10.00`, which doesn't:
