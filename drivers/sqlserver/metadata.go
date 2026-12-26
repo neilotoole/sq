@@ -457,7 +457,12 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 			debugz.DebugSleep(ctx)
 		case ctx.Err() != nil:
 			return nil, errw(context.Cause(ctx))
-		case isErrDeadlockVictim(err), hasErrCode(err, errCodeBadObject):
+		case isErrDeadlockVictim(err), hasErrCode(err, errCodeBadObject),
+			!errz.Has[mssql.Error](err), errz.Has[mssql.ServerError](err):
+			// The caller retries a deadlock, and skips an object that's gone.
+			// The other two mean that the connection was lost, which isn't a
+			// problem with the view. go-mssqldb returns ServerError, which
+			// unwraps to mssql.Error, when a fatal error ends the session.
 			return nil, errw(err)
 		case hasErrCode(err, errCodeViewBindingErr):
 			// Error 4413: the view exists but is unusable because an
@@ -475,11 +480,6 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 				lga.Table, tblName, lga.Err, err)
 			tblMeta.RowCount = -1
 		default:
-			if _, ok := errors.AsType[mssql.Error](err); !ok {
-				// A canceled context or lost connection isn't a server-side
-				// count failure; let inspect fail.
-				return nil, errw(err)
-			}
 			// SQL Server can report many reasons a view can't be counted,
 			// such as an offline database or a divide-by-zero. Keep the view
 			// visible with an unknown row count rather than failing the

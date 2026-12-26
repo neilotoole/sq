@@ -65,6 +65,14 @@ func TestGetTableMetadata_ViewCountErrors(t *testing.T) {
 			},
 		},
 		{
+			name:     "fatal_server_error",
+			countErr: mssql.ServerError{},
+			checkErr: func(t *testing.T, err error) {
+				t.Helper()
+				require.True(t, errz.Has[mssql.ServerError](err))
+			},
+		},
+		{
 			name:     "canceled_context",
 			countErr: mssql.Error{Number: 942},
 			cancel:   true,
@@ -132,6 +140,8 @@ func (c *fakeViewCountConn) QueryContext(_ context.Context, query string, _ []dr
 	case strings.Contains(query, "sp_spaceused"):
 		rows := [][]driver.Value{{"gh2302_view", nil, nil, nil, nil, nil}}
 		return &fakeCatalogResult{rows: rows}, nil
+	case strings.Contains(query, "SELECT OBJECT_ID(@p1)"):
+		return &fakeCatalogResult{rows: [][]driver.Value{{int64(1)}}}, nil
 	case strings.Contains(query, "SELECT COUNT_BIG(*)"):
 		if c.db.onCount != nil {
 			c.db.onCount()
