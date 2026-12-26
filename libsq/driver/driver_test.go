@@ -1338,6 +1338,10 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 			// `sq inspect` and rely on for cross-source operations.
 			for _, tbl := range md.Tables {
 				require.NotEmpty(t, tbl.Name, "Table.Name on %s", tc.handle)
+				if testh.IsScratchTableName(tbl.Name) {
+					// Another test may drop its scratch table during inspect.
+					continue
+				}
 				require.NotEmpty(t, tbl.FQName, "Table.FQName on %s.%s", tc.handle, tbl.Name)
 				require.NotEmpty(t, tbl.TableType, "Table.TableType on %s.%s", tc.handle, tbl.Name)
 				require.NotEmpty(t, tbl.DBTableType, "Table.DBTableType on %s.%s", tc.handle, tbl.Name)

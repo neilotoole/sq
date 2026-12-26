@@ -31,18 +31,18 @@ import (
 func TestScratchTableNamePatterns(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		name := stringz.UniqTableName("actor")
-		require.True(t, isScratchTableName(name), "UniqTableName %q", name)
+		require.True(t, IsScratchTableName(name), "UniqTableName %q", name)
 		require.True(t, staleScratchTableNameRe.MatchString(name), "UniqTableName %q", name)
 
 		// Oracle stores unquoted identifiers upper-case.
 		upper := strings.ToUpper(name)
-		require.True(t, isScratchTableName(upper), "upper-cased %q", upper)
+		require.True(t, IsScratchTableName(upper), "upper-cased %q", upper)
 		require.True(t, staleScratchTableNameRe.MatchString(upper), "upper-cased %q", upper)
 
 		// UniqSuffix names (single underscore) are matched by the broad
 		// DiffDB pattern, but deliberately NOT by the sweep pattern.
 		suffixed := stringz.UniqSuffix("test_tbl")
-		require.True(t, isScratchTableName(suffixed), "UniqSuffix %q", suffixed)
+		require.True(t, IsScratchTableName(suffixed), "UniqSuffix %q", suffixed)
 		require.False(t, staleScratchTableNameRe.MatchString(suffixed), "UniqSuffix %q", suffixed)
 	}
 
@@ -50,17 +50,17 @@ func TestScratchTableNamePatterns(t *testing.T) {
 	// harness-generated and must not match either pattern.
 	digitLeading := []string{"actor__2abcdefg", "actor_23456892", "ACTOR__2ABCDEFG"}
 	for _, name := range digitLeading {
-		require.False(t, isScratchTableName(name), "digit-leading %q", name)
+		require.False(t, IsScratchTableName(name), "digit-leading %q", name)
 		require.False(t, staleScratchTableNameRe.MatchString(name), "digit-leading %q", name)
 	}
 
 	stable := sakila.AllTblsViews()
 	stable = append(stable, "sales_by_film_category", "actor_info", "type_test")
 	for _, name := range stable {
-		require.False(t, isScratchTableName(name), "stable name %q", name)
+		require.False(t, IsScratchTableName(name), "stable name %q", name)
 		require.False(t, staleScratchTableNameRe.MatchString(name), "stable name %q", name)
 		upper := strings.ToUpper(name)
-		require.False(t, isScratchTableName(upper), "stable name %q", upper)
+		require.False(t, IsScratchTableName(upper), "stable name %q", upper)
 		require.False(t, staleScratchTableNameRe.MatchString(upper), "stable name %q", upper)
 	}
 }
