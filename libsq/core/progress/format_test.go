@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	runewidth "github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/progress"
@@ -107,7 +108,7 @@ func TestTimeoutText(t *testing.T) {
 func TestMsgWidth(t *testing.T) {
 	t.Parallel()
 
-	// Shorter than max: padded with spaces to exactly msgMaxLen runes.
+	// Shorter than max: padded with spaces to exactly msgMaxLen columns.
 	got := progress.MsgWidth("hello")
 	require.Equal(t, progress.MsgMaxLen, len(got))
 	require.True(t, strings.HasPrefix(got, "hello"))
@@ -117,16 +118,25 @@ func TestMsgWidth(t *testing.T) {
 	exact := strings.Repeat("x", progress.MsgMaxLen)
 	require.Equal(t, exact, progress.MsgWidth(exact))
 
-	// Longer than max: ellipsified to msgMaxLen runes (visual width).
+	// Longer than max: ellipsified to msgMaxLen columns.
 	long := strings.Repeat("y", progress.MsgMaxLen*2)
 	gotLong := progress.MsgWidth(long)
-	require.Equal(t, progress.MsgMaxLen, utf8.RuneCountInString(gotLong))
+	require.Equal(t, progress.MsgMaxLen, runewidth.StringWidth(gotLong))
 	require.Contains(t, gotLong, "…")
 
-	multi := progress.MsgWidth("@pg.données_clients_2024: read schema")
-	require.True(t, utf8.ValidString(multi))
-	require.Equal(t, progress.MsgMaxLen, utf8.RuneCountInString(multi))
-
-	short := progress.MsgWidth("@pg.données")
-	require.Equal(t, progress.MsgMaxLen, utf8.RuneCountInString(short))
+	// Every message takes up the same number of columns, or the bars don't
+	// line up. A CJK character is two columns wide.
+	for _, msg := range []string{
+		"",
+		"@pg.données",
+		"@pg.données_clients_2024: read schema",
+		"@pg.顧客",
+		"@pg.顧客注文明細履歴データ集計テーブル二〇二四年: read schema",
+		"@pg.a顧客注文明細履歴データ集計テーブル二〇二四年: read schema",
+		"@pg.\xff\xff: a table name that is not valid UTF-8\xff",
+	} {
+		got = progress.MsgWidth(msg)
+		require.True(t, utf8.ValidString(got), "%q", got)
+		require.Equal(t, progress.MsgMaxLen, runewidth.StringWidth(got), "%q", got)
+	}
 }

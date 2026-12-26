@@ -33,7 +33,8 @@ import (
 //	notfound  -> writes "isn't an item" to stderr, exit 1
 //	stderr    -> writes $SQ_TEST_OP_STDERR verbatim to stderr, exit 1
 //	unauthed  -> writes a 1Password sign-in message to stderr, exit 1
-//	hang      -> touches $SQ_TEST_OP_STARTED_FILE (if set) then sleeps 60s
+//	hang      -> touches $SQ_TEST_OP_STARTED_FILE (if set), sleeps 60s, then touches
+//	             $SQ_TEST_OP_STARTED_FILE.done (if set)
 //	count     -> appends "x" to $SQ_TEST_OP_COUNT_FILE then prints $SQ_TEST_OP_VALUE with "\n", exit 0
 func installStubOp(t *testing.T) {
 	t.Helper()
@@ -45,7 +46,9 @@ case "$SQ_TEST_OP_MODE" in
   notfound) echo "[ERROR] \"$2\" isn't an item. Specify the item by its name or ID." >&2; exit 1 ;;
   stderr)   printf '%s\n' "$SQ_TEST_OP_STDERR" >&2; exit 1 ;;
   unauthed) echo "[ERROR] you aren't signed in. Run 'op signin' to sign in." >&2; exit 1 ;;
-  hang)     if [ -n "$SQ_TEST_OP_STARTED_FILE" ]; then : >"$SQ_TEST_OP_STARTED_FILE"; fi; sleep 60 ;;
+  hang)     if [ -n "$SQ_TEST_OP_STARTED_FILE" ]; then : >"$SQ_TEST_OP_STARTED_FILE"; fi
+            sleep 60
+            if [ -n "$SQ_TEST_OP_STARTED_FILE" ]; then : >"$SQ_TEST_OP_STARTED_FILE.done"; fi ;;
   count)    printf 'x' >>"$SQ_TEST_OP_COUNT_FILE"; printf '%s\n' "$SQ_TEST_OP_VALUE" ;;
   *)        echo "stub op: unknown mode '$SQ_TEST_OP_MODE'" >&2; exit 2 ;;
 esac
@@ -277,11 +280,9 @@ func TestResolver_PerCallerCtxCancel(t *testing.T) {
 	defer cancel()
 	_, err := r.Resolve(ctx, "//v/i/f")
 	require.Error(t, err)
-	select {
-	case err := <-leaderErr:
-		require.FailNow(t, "follower must bail on its own ctx, not wait for leader", "leader error: %v", err)
-	default:
-	}
+	// The stub touches this file before it exits, so if the follower waited
+	// for the leader, the file exists.
+	require.NoFileExists(t, startedFile+".done", "follower must bail on its own ctx, not wait for leader")
 	require.True(t,
 		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled),
 		"follower error should chain to a context sentinel; got %v", err)

@@ -178,10 +178,13 @@ func TestRecordWriter_ElementNames(t *testing.T) {
 	pr.EnableColor(false)
 
 	recMeta := testh.NewRecordMeta(
-		[]string{"1", "", "2024", "1st", "a b", "_x", "名前"},
-		[]kind.Kind{kind.Int, kind.Text, kind.Int, kind.Int, kind.Text, kind.Text, kind.Text},
+		[]string{"1", "", "2024", "1st", "a b", "_x", "名前", "area_m²", "µg", "½", "٣", "〇"},
+		[]kind.Kind{
+			kind.Int, kind.Text, kind.Int, kind.Int, kind.Text, kind.Text, kind.Text,
+			kind.Text, kind.Text, kind.Text, kind.Text, kind.Text,
+		},
 	)
-	recs := []record.Record{{int64(1), "a", int64(2), int64(3), "b", "c", "d"}}
+	recs := []record.Record{{int64(1), "a", int64(2), int64(3), "b", "c", "d", "e", "f", "g", "h", "i"}}
 
 	buf := &bytes.Buffer{}
 	w := xmlw.NewRecordWriter(buf, pr)
@@ -199,6 +202,11 @@ func TestRecordWriter_ElementNames(t *testing.T) {
     <a_b>b</a_b>
     <_x>c</_x>
     <名前>d</名前>
+    <area_m_>e</area_m_>
+    <_g>f</_g>
+    <_>g</_>
+    <_٣>h</_٣>
+    <〇>i</〇>
   </record>
 </records>
 `
