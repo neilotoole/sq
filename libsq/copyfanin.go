@@ -149,7 +149,12 @@ func runCopyFanIn(ctx context.Context, readers []func(context.Context) error,
 func newJoinDestTableHook(destTbl tablefq.T) DBWriterPreWriteHook {
 	write := func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
 		destTblDef := schema.NewTable(destTbl.Table, recMeta.Names(), recMeta.Kinds())
-		if err := destGrip.SQLDriver().CreateTable(ctx, tx, destTblDef); err != nil {
+		drvr := destGrip.SQLDriver()
+		createTable := drvr.CreateTable
+		if joinCreator, ok := drvr.(driver.JoinTableCreator); ok {
+			createTable = joinCreator.CreateJoinTable
+		}
+		if err := createTable(ctx, tx, destTblDef); err != nil {
 			return true, errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTbl)
 		}
 		return true, nil

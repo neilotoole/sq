@@ -830,8 +830,17 @@ func (d *driveri) DropSchema(ctx context.Context, db sqlz.DB, schemaName string)
 
 // CreateTable implements driver.SQLDriver.
 func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-	query := buildCreateTableStmt(tblDef)
+	return d.createTable(ctx, db, buildCreateTableStmt(tblDef))
+}
 
+// CreateJoinTable creates a scratch join table without a declared type for
+// unknown columns, so SQLite preserves both numeric and text storage classes.
+// Ordinary destination tables retain their existing TEXT declaration.
+func (d *driveri) CreateJoinTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
+	return d.createTable(ctx, db, buildCreateTableStmtWithUntypedUnknown(tblDef, true))
+}
+
+func (d *driveri) createTable(ctx context.Context, db sqlz.DB, query string) error {
 	stmt, err := db.PrepareContext(ctx, query)
 	if err != nil {
 		return errw(err)

@@ -164,21 +164,23 @@ func TestWriteCopyTable_preservesKindsAtOpen(t *testing.T) {
 
 	db, err := destGrip.DB(ctx)
 	require.NoError(t, err)
-	rows, err := db.QueryContext(ctx, `SELECT id, x FROM copy_target ORDER BY id`)
+	rows, err := db.QueryContext(ctx, `SELECT id, x, typeof(x) FROM copy_target ORDER BY id`)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = rows.Close() })
 	var gotIDs []int64
-	var gotVals []string
+	var gotVals, gotTypes []string
 	for rows.Next() {
 		var id int64
-		var x string
-		require.NoError(t, rows.Scan(&id, &x))
+		var x, typ string
+		require.NoError(t, rows.Scan(&id, &x, &typ))
 		gotIDs = append(gotIDs, id)
 		gotVals = append(gotVals, x)
+		gotTypes = append(gotTypes, typ)
 	}
 	require.NoError(t, rows.Err())
 	require.Equal(t, []int64{1, 2}, gotIDs)
 	require.Equal(t, []string{"1", "001"}, gotVals)
+	require.Equal(t, []string{"integer", "text"}, gotTypes)
 }
 
 // TestWriteCopyTable_writerErrorReported verifies that when the DBWriter fails
