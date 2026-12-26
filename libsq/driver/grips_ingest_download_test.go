@@ -546,8 +546,8 @@ func TestGrips_OpenIngest_remoteIngestTwiceRevalidates(t *testing.T) {
 // TestGrips_OpenIngest_remoteAfterDetection verifies that a remote source
 // whose type was detected in the same process, which downloads the source
 // into the download dir of a source without a type, is downloaded into its
-// own download dir once the detection's download is retired, so that its
-// ingest is cached (#2080).
+// own download dir and cached on its first ingest, and that a subsequent
+// ingest revalidates and updates the cache (#2080, #1783).
 func TestGrips_OpenIngest_remoteAfterDetection(t *testing.T) {
 	var body, cacheControl atomic.Value
 	body.Store(dlBody1)
@@ -563,20 +563,24 @@ func TestGrips_OpenIngest_remoteAfterDetection(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, drivertype.CSV, typ)
 
-	// The first ingest reads the detection's download stream, which isn't
-	// in src's download dir, so the ingest isn't cached.
+	// The first ingest downloads into src's own download dir rather than
+	// reusing the type-less detection stream, so the ingest is cached right away.
 	var got string
 	g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readIngest(fs, src, &got, nil))
 	require.NoError(t, err)
 	require.NoError(t, g.Close())
 	require.Equal(t, dlBody1, got)
+	b, err := os.ReadFile(downloadBodyPath(t, cacheDir, src))
+	require.NoError(t, err)
+	require.Equal(t, dlBody1, string(b), "src is downloaded into its own download dir")
+	require.True(t, checksumsPublished(t, cacheDir, src))
 
 	body.Store(dlBody2)
 	g, err = gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readIngest(fs, src, &got, nil))
 	require.NoError(t, err)
 	require.NoError(t, g.Close())
 	require.Equal(t, dlBody2, got)
-	b, err := os.ReadFile(downloadBodyPath(t, cacheDir, src))
+	b, err = os.ReadFile(downloadBodyPath(t, cacheDir, src))
 	require.NoError(t, err)
 	require.Equal(t, dlBody2, string(b), "src is downloaded into its own download dir")
 	require.True(t, checksumsPublished(t, cacheDir, src))

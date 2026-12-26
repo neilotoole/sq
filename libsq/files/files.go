@@ -46,10 +46,11 @@ type Files struct {
 	clnup       *cleanup.Cleanup
 	optRegistry *options.Registry
 
-	// streams is a map of source handles to streamcache.Stream
-	// instances: this is used to cache non-regular-file streams, such
-	// as stdin, or in-progress downloads. This streamcache mechanism
-	// permits multiple readers to access the stream. For example:
+	// streams is a map of keys to streamcache.Stream instances: this is used
+	// to cache non-regular-file streams, such as stdin, or in-progress
+	// downloads. Stdin is keyed by source.StdinHandle; remote HTTP sources are
+	// keyed by their download dir (see Files.downloadPaths). This streamcache
+	// mechanism permits multiple readers to access the stream. For example:
 	//
 	//  $ cat FILE | sq .data
 	//
@@ -60,6 +61,7 @@ type Files struct {
 	streams map[string]*streamcache.Stream
 
 	// interruptRead stops a blocked read from a stream's underlying source.
+	// Keyed identically to Files.streams.
 	// A streamcache.Reader must not be closed concurrently with Read.
 	interruptRead map[string]func()
 
@@ -69,16 +71,17 @@ type Files struct {
 	// a reader closing the stream's source holds that lock.
 	sealedStreams map[*streamcache.Stream]struct{}
 
-	// refetch holds the handles of remote sources whose next download must
-	// check the freshness of a download on disk with the server, as a new sq
-	// process does, rather than read it from disk as it is: retireSealedStream
-	// retired the source's download stream, and the source hasn't been
-	// downloaded since.
+	// refetch holds the download dirs (see Files.downloadPaths) of remote
+	// sources whose next download must check the freshness of a download on
+	// disk with the server, as a new sq process does, rather than read it from
+	// disk as it is: retireSealedStream retired the source's download stream,
+	// and the source hasn't been downloaded since.
 	refetch map[string]struct{}
 
-	// retiredSizes holds, by handle, the size of the download of a stream
-	// that retireSealedStream retired, which wasn't put on disk. A grip on
-	// the ingest of that download may still be open: see Files.Filesize.
+	// retiredSizes holds, by download dir (see Files.downloadPaths), the size
+	// of the download of a stream that retireSealedStream retired, which
+	// wasn't put on disk. A grip on the ingest of that download may still be
+	// open: see Files.Filesize.
 	retiredSizes map[string]int64
 
 	// downloaders is a cache map of download dirs to the downloader for
@@ -86,18 +89,19 @@ type Files struct {
 	// See Files.downloaderFor.
 	downloaders map[string]*downloader.Downloader
 
-	// downloadedFiles is a map of source handles to filepath of
-	// already downloaded files. Consulting this map allows Files
+	// downloadedFiles is a map of download dirs (see Files.downloadPaths) to
+	// filepath of already downloaded files. Consulting this map allows Files
 	// to directly serve the downloaded file from disk instead of
 	// using downloader.Downloader (which typically makes an HTTP
 	// call to check the freshness of an already downloaded file).
 	downloadedFiles map[string]string
 
-	// downloadReads is a map of source handles to the downloads that the
-	// readers of a remote source, returned by NewReader, read. The ingest
-	// cache's checksum is that of the download an ingest read, which may no
-	// longer be the download on disk when the ingest completes. See
-	// recordDownloadRead and WriteIngestChecksum, which consumes the record.
+	// downloadReads is a map of download dirs (see Files.downloadPaths) to the
+	// downloads that the readers of a remote source, returned by NewReader,
+	// read. The ingest cache's checksum is that of the download an ingest
+	// read, which may no longer be the download on disk when the ingest
+	// completes. See recordDownloadRead and WriteIngestChecksum, which
+	// consumes the record.
 	downloadReads map[string][]downloadRead
 
 	// closed is closed by Close.
@@ -239,12 +243,16 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		return streamTotal(ctx, stdinStream)
 
 	case location.TypeHTTP:
+		dlDir, _, err := fs.downloadPaths(src)
+		if err != nil {
+			return 0, err
+		}
 		// A retired download that wasn't put on disk, whose ingest a grip
 		// may still have open, is the latest until the next download of src:
 		// a download on disk is an earlier one (see retireSealedStream).
 		fs.mu.Lock()
-		_, pending := fs.refetch[src.Handle]
-		retiredSize, retired := fs.retiredSizes[src.Handle]
+		_, pending := fs.refetch[dlDir]
+		retiredSize, retired := fs.retiredSizes[dlDir]
 		fs.mu.Unlock()
 		if pending && retired {
 			return retiredSize, nil
@@ -387,15 +395,20 @@ func (fs *Files) downloadFilesize(ctx context.Context, src *source.Source) (size
 // download of src in another process goes. A file whose path is returned
 // isn't guaranteed to exist.
 func (fs *Files) downloadOnRecord(src *source.Source) (dlFile string, dlStream *streamcache.Stream, err error) {
+	dlDir, defaultDLFile, err := fs.downloadPaths(src)
+	if err != nil {
+		return "", nil, err
+	}
+
 	// First check if the file is already downloaded and in Files' list
 	// of downloaded files. If it's not, check if there's a download stream.
 	fs.mu.Lock()
 	if downloadRecordHook != nil {
 		downloadRecordHook()
 	}
-	dlFile, ok := fs.downloadedFiles[src.Handle]
+	dlFile, ok := fs.downloadedFiles[dlDir]
 	if !ok {
-		dlStream = fs.streams[src.Handle]
+		dlStream = fs.streams[dlDir]
 	}
 	fs.mu.Unlock()
 	if ok || dlStream != nil {
@@ -409,8 +422,7 @@ func (fs *Files) downloadOnRecord(src *source.Source) (dlFile string, dlStream *
 	// CachedBackingSourceOnDisk). The downloader can't be asked for the
 	// file: it only knows of its cache once it has been asked for the
 	// download.
-	_, dlFile, err = fs.downloadPaths(src)
-	return dlFile, nil, err
+	return defaultDLFile, nil, nil
 }
 
 // downloadRecordHook, if non-nil, is called by downloadOnRecord once it has
@@ -545,15 +557,15 @@ type streamReader struct {
 	interrupt func()
 }
 
-func (fs *Files) newStreamReader(ctx context.Context, handle string, final bool) *streamReader {
-	stream := fs.streams[handle]
+func (fs *Files) newStreamReader(ctx context.Context, key, handle string, final bool) *streamReader {
+	stream := fs.streams[key]
 	r := stream.NewReader(ctx)
 	if final {
 		lg.FromContext(ctx).Debug("Sealing source stream", lga.Handle, handle)
 		stream.Seal()
 		fs.sealedStreams[stream] = struct{}{}
 	}
-	return &streamReader{ReadCloser: r, interrupt: fs.interruptRead[handle]}
+	return &streamReader{ReadCloser: r, interrupt: fs.interruptRead[key]}
 }
 
 // IngestReaderCleanup returns a function that interrupts a blocked read and
@@ -592,25 +604,30 @@ func (fs *Files) newReader(ctx context.Context, src *source.Source, finalRdr boo
 			// Probably should panic here.
 			return nil, errz.New("@stdin not cached: has AddStdin been invoked yet?")
 		}
-		return fs.newStreamReader(ctx, source.StdinHandle, finalRdr), nil
+		return fs.newStreamReader(ctx, source.StdinHandle, source.StdinHandle, finalRdr), nil
 	default:
 		// It's a remote file.
 	}
 
+	dlDir, _, err := fs.downloadPaths(src)
+	if err != nil {
+		return nil, err
+	}
+
 	// A sealed download stream can't be read again.
-	if err := fs.retireSealedStream(src.Handle); err != nil {
+	if err = fs.retireSealedStream(dlDir, src.Handle); err != nil {
 		return nil, err
 	}
 
 	// Is there a download in progress?
-	if dlStream, ok := fs.streams[src.Handle]; ok {
-		fs.recordDownloadRead(src, downloadRead{stream: dlStream})
-		return fs.newStreamReader(ctx, src.Handle, finalRdr), nil
+	if dlStream, ok := fs.streams[dlDir]; ok {
+		fs.recordDownloadRead(dlDir, downloadRead{stream: dlStream})
+		return fs.newStreamReader(ctx, dlDir, src.Handle, finalRdr), nil
 	}
 
 	// Is the file already downloaded?
-	if fp, ok := fs.downloadedFiles[src.Handle]; ok {
-		return fs.openDownload(src, fp)
+	if fp, ok := fs.downloadedFiles[dlDir]; ok {
+		return fs.openDownload(dlDir, fp)
 	}
 
 	// One of dlFile, dlStream, or err is guaranteed to be non-nil.
@@ -619,10 +636,10 @@ func (fs *Files) newReader(ctx context.Context, src *source.Source, finalRdr boo
 	case err != nil:
 		return nil, err
 	case dlFile != "":
-		return fs.openDownload(src, dlFile)
+		return fs.openDownload(dlDir, dlFile)
 	case dlStream != nil:
-		fs.recordDownloadRead(src, downloadRead{stream: dlStream})
-		return fs.newStreamReader(ctx, src.Handle, finalRdr), nil
+		fs.recordDownloadRead(dlDir, downloadRead{stream: dlStream})
+		return fs.newStreamReader(ctx, dlDir, src.Handle, finalRdr), nil
 	default:
 		// Should be impossible.
 		panic("Files.maybeStartDownload returned all nils")
@@ -643,13 +660,13 @@ type downloadRead struct {
 	sum checksum.Checksum
 }
 
-// recordDownloadRead records that a reader of src, a remote source, reads
-// the download in read. See Files.downloadReads.
-func (fs *Files) recordDownloadRead(src *source.Source, read downloadRead) {
-	if slices.Contains(fs.downloadReads[src.Handle], read) {
+// recordDownloadRead records that a reader of a remote source whose download
+// dir is dlDir reads the download in read. See Files.downloadReads.
+func (fs *Files) recordDownloadRead(dlDir string, read downloadRead) {
+	if slices.Contains(fs.downloadReads[dlDir], read) {
 		return
 	}
-	fs.downloadReads[src.Handle] = append(fs.downloadReads[src.Handle], read)
+	fs.downloadReads[dlDir] = append(fs.downloadReads[dlDir], read)
 }
 
 // EndIngest is called when an ingest of src, a remote source, ends, whether
@@ -663,9 +680,13 @@ func (fs *Files) EndIngest(ctx context.Context, src *source.Source) {
 	if location.TypeOf(src.Location) != location.TypeHTTP {
 		return
 	}
+	dlDir, _, err := fs.downloadPaths(src)
+	if err != nil {
+		return
+	}
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
-	stream, ok := fs.streams[src.Handle]
+	stream, ok := fs.streams[dlDir]
 	if !ok {
 		return
 	}
@@ -705,16 +726,23 @@ func closeDoneStreamSource(log *slog.Logger, stream *streamcache.Stream) {
 // that doesn't use the ingest cache calls it once it's done, so that the
 // record doesn't grow with each such ingest.
 func (fs *Files) ClearDownloadReads(src *source.Source) {
+	if location.TypeOf(src.Location) != location.TypeHTTP {
+		return
+	}
+	dlDir, _, err := fs.downloadPaths(src)
+	if err != nil {
+		return
+	}
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
-	delete(fs.downloadReads, src.Handle)
+	delete(fs.downloadReads, dlDir)
 }
 
-// openDownload opens dlFile, the file of a completed download of src, a
-// remote source, for reading, and records the download read. Another
-// download of src can replace the file at dlFile at any time after it's
-// opened, so its checksum is computed from the open file.
-func (fs *Files) openDownload(src *source.Source, dlFile string) (io.ReadCloser, error) {
+// openDownload opens dlFile, the file of a completed download in dlDir,
+// for reading, and records the download read. Another download can replace
+// the file at dlFile at any time after it's opened, so its checksum is
+// computed from the open file.
+func (fs *Files) openDownload(dlDir, dlFile string) (io.ReadCloser, error) {
 	f, err := os.Open(dlFile)
 	if err != nil {
 		return nil, errz.Err(err)
@@ -727,7 +755,7 @@ func (fs *Files) openDownload(src *source.Source, dlFile string) (io.ReadCloser,
 		_ = f.Close()
 		return nil, errz.Wrap(err, "open download")
 	}
-	fs.recordDownloadRead(src, downloadRead{path: dlFile, sum: checksum.ForFileInfo(fi)})
+	fs.recordDownloadRead(dlDir, downloadRead{path: dlFile, sum: checksum.ForFileInfo(fi)})
 	return f, nil
 }
 
