@@ -95,8 +95,8 @@ the exit code, and never shows after an error. When the lookup is still running 
 ends, `sq` waits up to 250ms for it.
 
 `sq` only checks while a person is watching. It doesn't check when stdout or stderr is piped or
-redirected, in CI, during shell completion, or for `help`, `version`, `man`, `skill`, `explore`,
-`config edit` and `config theme browse`.
+redirected, in CI, during shell completion, or for `help`, `version`, `man`, `skill`, `explore` and
+the `config` commands.
 
 ## JSON Schema revision
 

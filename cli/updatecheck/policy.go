@@ -96,7 +96,9 @@ type Invocation struct {
 
 // noticeExcludedCmds are the commands, with their subcommands, that never
 // get an update notice: commands about sq itself, which have their own
-// update reporting or no place for a notice, and full-screen commands.
+// update reporting or no place for a notice, and full-screen commands. The
+// config commands are here so that "sq config set update.check false" doesn't
+// make a request before it turns checks off.
 var noticeExcludedCmds = []string{
 	"sq version",
 	"sq help",
@@ -104,8 +106,7 @@ var noticeExcludedCmds = []string{
 	"sq man",
 	"sq skill",
 	"sq explore",
-	"sq config edit",
-	"sq config theme browse",
+	"sq config",
 }
 
 // InvocationAllows reports whether a command may check for updates in the

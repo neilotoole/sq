@@ -63,6 +63,7 @@ func TestUpdateNotice_none(t *testing.T) {
 		{name: "version_flag", args: []string{"--version"}, fetches: true},
 		{name: "help", args: []string{"help"}},
 		{name: "completion", args: []string{"__complete", "ls", ""}},
+		{name: "turn_off", args: []string{"config", "set", "update.check", "false"}},
 		{name: "ci", args: []string{"ls"}, setup: func(t *testing.T) {
 			t.Helper()
 			t.Setenv("CI", "true")

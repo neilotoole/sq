@@ -161,7 +161,6 @@ func TestInvocationAllows(t *testing.T) {
 	}{
 		{name: "ls", command: "sq ls", want: true},
 		{name: "query", command: "sq slq", want: true},
-		{name: "config_set", command: "sq config set", want: true},
 		{name: "similar_name", command: "sq versionx", want: true},
 		{name: "version", command: "sq version"},
 		{name: "help", command: "sq help"},
@@ -170,6 +169,7 @@ func TestInvocationAllows(t *testing.T) {
 		{name: "skill", command: "sq skill"},
 		{name: "skill_install", command: "sq skill install"},
 		{name: "explore", command: "sq explore"},
+		{name: "config_set", command: "sq config set"},
 		{name: "config_edit", command: "sq config edit"},
 		{name: "theme_browse", command: "sq config theme browse"},
 		{name: "version_flag", command: "sq ls", mod: func(inv *updatecheck.Invocation) { inv.Version = true }},
