@@ -14,7 +14,6 @@ import (
 	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/xo/dburl"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -941,36 +940,25 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 		return poolCfg, nil
 	}
 
-	var base, query string
-	if setCatalog || setTimeout {
-		// pgx reads a literal # as data. Escape it before the generic URL
-		// parser can treat the rest of the connection string as a fragment.
-		u, parseErr := dburl.Parse(strings.ReplaceAll(src.Location, "#", "%23"))
-		if parseErr != nil {
-			return nil, configParseError(parseErr)
-		}
-		switch {
-		case setCatalog:
-			u.Path = "/" + src.Catalog
-		case u.Path == "":
-			// Delimit the authority so an @ in the query stays in its value.
-			u.Path = "/"
-		}
-		query, u.RawQuery, u.ForceQuery = u.RawQuery, "", false
-		base = u.String()
-	} else {
-		// Only the query can change. Keep the authority exactly as pgx
-		// parsed it, including any literal ? in userinfo.
-		_, rest, _ := strings.Cut(src.Location, "://")
-		if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
-			rest = rest[i+1:]
-		}
-		var found bool
-		_, query, found = strings.Cut(rest, "?")
-		if !found {
-			return poolCfg, nil
-		}
-		base = strings.TrimSuffix(src.Location, "?"+query)
+	// Split the location the way pgx (like libpq) parses it, rather than
+	// with net/url: userinfo runs to the first @ before any /, so it can
+	// hold a literal ? or #.
+	authority, path, query, ok := splitPgURL(src.Location)
+	var base string
+	switch {
+	case !ok && (setCatalog || setTimeout):
+		return nil, configParseError(errz.New("not a postgres URL"))
+	case !ok:
+		// A keyword/value connection string has no URL query to filter.
+		return poolCfg, nil
+	case setCatalog:
+		base = authority + "/" + url.PathEscape(src.Catalog)
+	case !setTimeout && query == "":
+		// Only the query can change, and there is none.
+		return poolCfg, nil
+	default:
+		// Always write the / so an @ in the query stays in its value.
+		base = authority + "/" + path
 	}
 
 	// pgx gives both database query spellings precedence over the path.
@@ -1008,6 +996,34 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 		return nil, configParseError(err)
 	}
 	return poolCfg, nil
+}
+
+// splitPgURL splits a postgres URL location into its scheme and authority
+// (including any userinfo), its raw path without the leading slash, and its
+// raw query without the leading ?. It follows pgx's libpq-compatible URL
+// parser: userinfo runs to the first @ before any /, and the host list ends
+// at the first / or ?. It returns false if loc isn't a postgres URL.
+func splitPgURL(loc string) (authority, path, query string, ok bool) {
+	scheme, rest, ok := strings.Cut(loc, "://")
+	if !ok || (scheme != "postgres" && scheme != "postgresql") {
+		return "", "", "", false
+	}
+	var userinfo string
+	if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
+		userinfo, rest = rest[:i+1], rest[i+1:]
+	}
+	hosts := rest
+	if i := strings.IndexAny(rest, "/?"); i >= 0 {
+		hosts, rest = rest[:i], rest[i:]
+	} else {
+		rest = ""
+	}
+	if after, found := strings.CutPrefix(rest, "/"); found {
+		path, query, _ = strings.Cut(after, "?")
+	} else {
+		query = strings.TrimPrefix(rest, "?")
+	}
+	return scheme + "://" + userinfo + hosts, path, query, true
 }
 
 // Postgres splits startup options on unescaped whitespace, then removes

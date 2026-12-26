@@ -351,13 +351,70 @@ func TestGetPoolConfig_CatalogKeepsPGOptions(t *testing.T) {
 
 func TestGetPoolConfig_PathlessURLTimeout(t *testing.T) {
 	src := &source.Source{
-		Location: "postgres://localhost?dbname=sakila&application_name=sq@cli",
+		Location: "postgres://alice@localhost?dbname=sakila&application_name=sq@cli",
 		Options:  options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
 	}
 	cfg, err := getPoolConfig(src, true)
 	require.NoError(t, err)
+	require.Equal(t, "alice", cfg.ConnConfig.User)
 	require.Equal(t, "localhost", cfg.ConnConfig.Host)
 	require.Equal(t, "sakila", cfg.ConnConfig.Database)
 	require.Equal(t, "sq@cli", cfg.ConnConfig.RuntimeParams["application_name"])
+	require.Equal(t, 7*time.Second, cfg.ConnConfig.ConnectTimeout)
+}
+
+func TestGetPoolConfig_RewriteKeepsUserinfo(t *testing.T) {
+	// pgx parses userinfo by libpq rules: it runs to the first @ before
+	// any /, so a raw ? is part of the password. Rewriting the database or
+	// connect_timeout must keep it there.
+	for _, tc := range []struct {
+		name, location, catalog string
+		includeConnTimeout      bool
+		wantDB                  string
+	}{
+		{"catalog", "postgres://alice:p?ss@localhost/sakila", "other_db", false, "other_db"},
+		{"catalog_timeout", "postgres://alice:p?ss@localhost/sakila", "other_db", true, "other_db"},
+		{"timeout", "postgres://alice:p?ss@localhost/sakila", "", true, "sakila"},
+		{"pathless_timeout", "postgres://alice:p?ss@localhost", "", true, ""},
+		{"catalog_query", "postgresql://alice:p?ss@localhost:5433/sakila?sslmode=disable", "other_db", true, "other_db"},
+		{"catalog_escaped", "postgres://alice:p?ss@localhost/sakila", "my db/?#%", true, "my db/?#%"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &source.Source{
+				Location: tc.location,
+				Catalog:  tc.catalog,
+				Options:  options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+			}
+			cfg, err := getPoolConfig(src, tc.includeConnTimeout)
+			require.NoError(t, err)
+			require.Equal(t, "alice", cfg.ConnConfig.User)
+			require.Equal(t, "p?ss", cfg.ConnConfig.Password)
+			require.Equal(t, "localhost", cfg.ConnConfig.Host)
+			if tc.wantDB != "" {
+				require.Equal(t, tc.wantDB, cfg.ConnConfig.Database)
+			}
+			if tc.includeConnTimeout {
+				require.Equal(t, 7*time.Second, cfg.ConnConfig.ConnectTimeout)
+			}
+		})
+	}
+}
+
+func TestGetPoolConfig_TimeoutMatchesPlainParse(t *testing.T) {
+	// Without a path, pgx takes everything up to the @ as userinfo, even
+	// after a ?. Adding connect_timeout must not change the host or user.
+	const loc = "postgres://localhost?dbname=sakila&application_name=sq@cli"
+	plain, err := getPoolConfig(&source.Source{Location: loc}, false)
+	require.NoError(t, err)
+
+	src := &source.Source{
+		Location: loc,
+		Options:  options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+	}
+	cfg, err := getPoolConfig(src, true)
+	require.NoError(t, err)
+	require.Equal(t, plain.ConnConfig.Host, cfg.ConnConfig.Host)
+	require.Equal(t, plain.ConnConfig.User, cfg.ConnConfig.User)
+	require.Equal(t, plain.ConnConfig.Database, cfg.ConnConfig.Database)
 	require.Equal(t, 7*time.Second, cfg.ConnConfig.ConnectTimeout)
 }
