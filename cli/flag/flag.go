@@ -184,6 +184,8 @@ const (
 
 	ThemeMode      = "mode"
 	ThemeModeUsage = "Show the theme's dark or light mode colors"
+	// ThemeBrowseModeUsage is ThemeMode's usage for "sq config theme browse".
+	ThemeBrowseModeUsage = "Start with dark or light mode colors"
 
 	ConfigDelete      = "delete"
 	ConfigDeleteShort = "D"
