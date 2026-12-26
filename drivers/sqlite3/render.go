@@ -35,14 +35,20 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive // ignore 
 // doubles any embedded quote char, so a name like `we"ird` cannot break out of
 // its quoting.
 func buildCreateTableStmt(tblDef *schema.Table) string {
+	return buildCreateTableStmtWithUntypedUnknown(tblDef, false)
+}
+
+func buildCreateTableStmtWithUntypedUnknown(tblDef *schema.Table, untypedUnknown bool) string {
 	var buf *bytes.Buffer
 
 	cols := make([]string, len(tblDef.Cols))
 	for i, col := range tblDef.Cols {
 		buf = &bytes.Buffer{}
 		buf.WriteString(stringz.DoubleQuote(col.Name))
-		buf.WriteRune(' ')
-		buf.WriteString(DBTypeForKind(col.Kind))
+		if !untypedUnknown || col.Kind != kind.Unknown {
+			buf.WriteRune(' ')
+			buf.WriteString(DBTypeForKind(col.Kind))
+		}
 		if col.Kind == kind.UUID {
 			buf.WriteString(" COLLATE NOCASE")
 		}

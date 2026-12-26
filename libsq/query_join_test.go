@@ -459,6 +459,31 @@ func TestQuery_join_cross_source_same_table_name(t *testing.T) {
 	}
 }
 
+// TestQuery_join_cross_source_untyped_numeric_view checks that an expression
+// column in a SQLite view retains numeric storage and comparisons in the join DB.
+func TestQuery_join_cross_source_untyped_numeric_view(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	query := fmt.Sprintf(
+		`%s.sales_by_film_category | join(%s.category, .category == .name) | `+
+			`where(.total_sales > 500) | order_by(.total_sales) | .category, .total_sales`,
+		sakila.SL3, sakila.SL3Whitespace,
+	)
+	sink, err := th.QuerySLQ(query, nil)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 16)
+	require.Equal(t, "Music", sink.Recs[0][0])
+	require.Equal(t, "Sports", sink.Recs[15][0])
+	var previous float64
+	for _, rec := range sink.Recs {
+		value, ok := rec[1].(float64)
+		require.True(t, ok, "sales value %v is %T, not float64", rec[1], rec[1])
+		require.Greater(t, value, previous)
+		previous = value
+	}
+}
+
 // TestQuery_join_cross_source_duplicate_user_alias asserts that two
 // user-supplied table aliases that collide in a cross-source join are
 // rejected with a clear error before any scratch-DB work runs, rather

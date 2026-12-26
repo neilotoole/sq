@@ -123,6 +123,27 @@ func (fm *FieldMeta) Kind() kind.Kind {
 // for a record.
 type Meta []*FieldMeta
 
+// Clone returns a deep copy of rm: the slice and each FieldMeta are new, as
+// is the ColumnTypeData backing each FieldMeta. Mutating the kind of a column
+// in rm, as SetKindIfUnknown does, does not affect the clone.
+func (rm Meta) Clone() Meta {
+	if rm == nil {
+		return nil
+	}
+	clone := make(Meta, len(rm))
+	for i, fm := range rm {
+		if fm == nil {
+			continue
+		}
+		clone[i] = &FieldMeta{mungedName: fm.mungedName}
+		if fm.data != nil {
+			data := *fm.data
+			clone[i].data = &data
+		}
+	}
+	return clone
+}
+
 // Names returns the column names. These are the col names from
 // the database. See also: MungedNames.
 func (rm Meta) Names() []string {

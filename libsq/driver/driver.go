@@ -309,6 +309,13 @@ const (
 // the rollback discards every batch, whatever the class.
 type ExecErrClassifier func(err error, submitted bool) ExecErrClass
 
+// JoinTableCreator is an optional interface for drivers that need different
+// column declarations in temporary cross-source join tables than in ordinary
+// destination tables created by CreateTable.
+type JoinTableCreator interface {
+	CreateJoinTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error
+}
+
 // ExecErrClassifierProvider is an optional interface that a SQLDriver
 // implements to classify its batch insert errors, since what an error says
 // about the server's state is driver-specific. Without it, or if it returns
