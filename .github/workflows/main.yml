@@ -567,7 +567,8 @@ jobs:
         run: |
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
           # dedup stubs docker on PATH), the release notes generator, the docker-publish
-          # script, the Repology check (stubs gh), the CPE check and the Databricks leaf assertion.
+          # script, the Repology check (stubs gh), the CPE check, and the check that named Go
+          # tests passed.
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
           bash scripts/release-notes_test.sh
@@ -641,6 +642,50 @@ jobs:
           GOLANGCI_LINT: golangci-lint
         run: make jsonschemer-lint
 
+  maintainer-edits:
+    # PRs from forks must allow maintainers to push to the PR branch; see
+    # "Maintainer edits" in docs/PULL_REQUESTS.md. Skipped for a branch in this
+    # repo, where GitHub always reports the setting as false. Doesn't need the
+    # changes job, because it applies to docs-only PRs too.
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      # Read the setting from the API, not the event payload: a re-run reuses
+      # the original payload, so it would still fail after the author turns the
+      # setting on.
+      - name: Check that maintainers can edit the PR branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          policy="https://github.com/neilotoole/sq/blob/master/docs/PULL_REQUESTS.md#maintainer-edits"
+          for attempt in 1 2 3; do
+            # On an HTTP error, gh prints the response body to stdout, so
+            # discard the output unless gh succeeds.
+            allowed="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.maintainer_can_modify')" || allowed=""
+            case "$allowed" in
+              true)
+                echo "Maintainer edits are allowed."
+                exit 0
+                ;;
+              false)
+                echo "::error title=Maintainer edits are off::Turn on 'Allow edits by maintainers' in this PR's sidebar, then push a commit or ask us to re-run this check. See $policy"
+                exit 1
+                ;;
+            esac
+            echo "Attempt $attempt of 3: couldn't read maintainer_can_modify." >&2
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 5)); fi
+          done
+          echo "::error title=Couldn't read the maintainer edits setting::The GitHub API didn't return this PR's 'Allow edits by maintainers' setting, so it may be on or off. Push a commit or ask us to re-run this check. See $policy"
+          exit 1
+
   ci-ok:
     # The required status check for master's branch protection. Requiring
     # this one job, not each job it needs, means a PR that skips them (a
@@ -654,7 +699,15 @@ jobs:
     # always(), ci-ok would run and fail, leaving a failed ci-ok on the old
     # commit for automations that react to CI failures to pick up.
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    needs: [changes, lint, release-scripts, test-nix, test-windows-smoke, test-windows-full]
+    needs: [
+      changes,
+      lint,
+      maintainer-edits,
+      release-scripts,
+      test-nix,
+      test-windows-smoke,
+      test-windows-full,
+    ]
     runs-on: ubuntu-24.04
     steps:
       - name: Check job results
@@ -850,6 +903,15 @@ jobs:
     secrets:
       SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
 
+  db-release-bigquery:
+    # BigQuery gates the release as Databricks does (gh #85).
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, release-verify]
+    permissions:
+      contents: read
+      id-token: write # db-bigquery.yml signs in to Google with it.
+    uses: ./.github/workflows/db-bigquery.yml
+
   publish:
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
@@ -865,6 +927,7 @@ jobs:
       - binaries-windows
       - db-release
       - db-release-databricks
+      - db-release-bigquery
     permissions:
       contents: read
       id-token: write # cosign keyless signing of checksums.txt (.goreleaser.yml signs:).
@@ -1032,6 +1095,7 @@ jobs:
       - binaries-linux-arm64
       - db-release
       - db-release-databricks
+      - db-release-bigquery
     env:
       DOCKER_VARIANT: slim
       IMAGE_TAG: ${{ github.ref_name }}

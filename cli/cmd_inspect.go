@@ -151,6 +151,13 @@ Use --html with --output to save a standalone page.`,
 	// The driver flag can be used if data is piped to sq over stdin.
 	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeIngestDriverType))
+	// The ingest flags the query commands take, so that piped data that
+	// needs one, such as a semicolon-delimited CSV, can be inspected as it's
+	// queried (#1709).
+	addOptionFlag(cmd.Flags(), driver.OptIngestHeader)
+	addOptionFlag(cmd.Flags(), csv.OptDelim)
+	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Key(), completeStrings(csv.NamedDelims()...)))
+	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 

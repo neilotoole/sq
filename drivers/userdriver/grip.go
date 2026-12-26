@@ -35,6 +35,13 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+var _ driver.BackingGripper = (*grip)(nil)
+
+// BackingGrip implements driver.BackingGripper.
+func (g *grip) BackingGrip() driver.Grip {
+	return g.impl
+}
+
 // TableMetadata implements driver.Grip.
 func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
 	return g.impl.TableMetadata(ctx, tblName)

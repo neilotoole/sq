@@ -301,6 +301,9 @@ func TestDocumentSourceOptions_NotAppliedToCacheDB(t *testing.T) {
 // the query reads fails, instead of waiting forever, if the source's
 // conn.max-open is 1: the query and the insert each need a connection. The
 // query must not run, because it could change data. See #2254.
+//
+// With --readonly, SQLite's query and insert use separate pools, so the insert
+// works. DuckDB refuses --readonly for any self-insert.
 func TestInsert_SelfInsert_ConnMaxOpen(t *testing.T) {
 	t.Parallel()
 
@@ -314,6 +317,8 @@ func TestInsert_SelfInsert_ConnMaxOpen(t *testing.T) {
 			srcOpt  bool
 			args    func(handle, destTbl string) []string
 			wantErr string
+			// wantDuckErr overrides wantErr for DuckDB, if it isn't empty.
+			wantDuckErr string
 		}{
 			{name: "sql_base", maxOpen: 1, args: selfInsertSQL, wantErr: wantErr},
 			{name: "sql_src", maxOpen: 1, srcOpt: true, args: selfInsertSQL, wantErr: wantErr},
@@ -321,6 +326,12 @@ func TestInsert_SelfInsert_ConnMaxOpen(t *testing.T) {
 			{name: "slq_src", maxOpen: 1, srcOpt: true, args: selfInsertSLQ, wantErr: wantErr},
 			{name: "sql_max_open_2", maxOpen: 2, args: selfInsertSQL},
 			{name: "slq_max_open_2", maxOpen: 2, args: selfInsertSLQ},
+			{
+				name: "sql_readonly", maxOpen: 1, wantDuckErr: "--readonly can't be used with --insert",
+				args: func(handle, destTbl string) []string {
+					return append(selfInsertSQL(handle, destTbl), "--readonly")
+				},
+			},
 			{
 				name: "query_not_run", maxOpen: 1, wantErr: wantErr,
 				args: func(handle, destTbl string) []string {
@@ -333,6 +344,11 @@ func TestInsert_SelfInsert_ConnMaxOpen(t *testing.T) {
 		} {
 			t.Run(handle+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
+
+				wantErr := tc.wantErr
+				if handle == sakila.Duck && tc.wantDuckErr != "" {
+					wantErr = tc.wantDuckErr
+				}
 
 				th := testh.New(t)
 				ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
@@ -357,8 +373,8 @@ func TestInsert_SelfInsert_ConnMaxOpen(t *testing.T) {
 
 				destTbl := stringz.UniqSuffix("copy")
 				err := tr.Reset().Exec(tc.args(src.Handle, destTbl)...)
-				if tc.wantErr != "" {
-					require.ErrorContains(t, err, tc.wantErr)
+				if wantErr != "" {
+					require.ErrorContains(t, err, wantErr)
 					require.Equal(t, wantFilmText, count("film_text"))
 					return
 				}

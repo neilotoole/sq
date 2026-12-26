@@ -87,8 +87,8 @@ func wantUUIDColType(src *source.Source) string {
 		return "char(36)"
 	case drivertype.Oracle:
 		return "VARCHAR2(36)"
-	case drivertype.Databricks:
-		// Databricks has no UUID type: sq creates a UUID column as STRING.
+	case drivertype.Databricks, drivertype.BigQuery:
+		// Neither has a UUID type: sq creates a UUID column as STRING.
 		return "STRING"
 	default:
 		return ""
@@ -254,6 +254,9 @@ func TestKindUUID_Insert(t *testing.T) {
 			if lg.dest == sakila.DBX {
 				th.DBXWritable() // The --insert below writes to the dest.
 			}
+			if lg.dest == sakila.BQ {
+				th.BQWritable() // The --insert below writes to the dest.
+			}
 			destTbl := stringz.UniqTableName("test_uuid_insert")
 			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
 
@@ -323,6 +326,9 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The --insert below writes to the dest.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The --insert below writes to the dest.
+			}
 			destTbl := stringz.UniqTableName("test_uuid_insert_empty")
 			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
 
@@ -336,9 +342,9 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 			case drivertype.SQLite, drivertype.Rqlite, drivertype.MySQL:
 				// Also MariaDB.
 				wantEmpty = ""
-			case drivertype.Databricks:
-				// Databricks has no UUID type: sq creates the column as
-				// STRING, which keeps the empty string.
+			case drivertype.Databricks, drivertype.BigQuery:
+				// Neither has a UUID type: sq creates the column as STRING,
+				// which keeps the empty string.
 				wantEmpty = ""
 			default:
 				// Postgres, SQL Server, DuckDB and ClickHouse have a native

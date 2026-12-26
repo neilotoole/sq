@@ -1262,3 +1262,13 @@ func TestMetadataForeignKeys_CaseInsensitive(t *testing.T) {
 		require.Equal(t, "parent", parent.UniqueConstraints[0].Table)
 	}
 }
+
+// TestBuildCreateTableStmt_EmptyColName verifies that a column named "" isn't
+// made the primary key of a table that has none (gh2296).
+func TestBuildCreateTableStmt_EmptyColName(t *testing.T) {
+	tblDef := schema.NewTable("data", []string{"", "a"}, []kind.Kind{kind.Int, kind.Int})
+	require.NotContains(t, buildCreateTableStmt(tblDef), "PRIMARY KEY")
+
+	tblDef.PKColName = "a"
+	require.Contains(t, buildCreateTableStmt(tblDef), `"a" INTEGER PRIMARY KEY`)
+}

@@ -1205,6 +1205,7 @@ func TestCompleteFlagIngestDriver(t *testing.T) {
 			for _, notWant := range []drivertype.Type{
 				drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse,
 				drivertype.Oracle, drivertype.Rqlite, drivertype.Databricks, drivertype.Cassandra,
+				drivertype.BigQuery,
 			} {
 				require.NotContains(t, got.values, string(notWant))
 			}

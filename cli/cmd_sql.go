@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 func newSQLCmd() *cobra.Command {
@@ -302,6 +303,13 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 		return err
 	}
 
+	// DuckDB can't open one file read-only for the source and read-write for
+	// the destination. Its own error for that is hard to understand.
+	if readOnlySrc && fromSrc.Handle == destSrc.Handle && fromSrc.Type == drivertype.DuckDB {
+		return errz.Errorf("sql: --%s can't be used with --%s into the same DuckDB source: %s",
+			flag.SQLReadOnly, flag.Insert, fromSrc.Handle)
+	}
+
 	// A destination that isn't embedded SQL (SQLite, DuckDB) is opened here,
 	// before the source, and an embedded SQL one only once the query has
 	// scanned its first row.
@@ -316,18 +324,22 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	}
 
 	// The source is read: open it read-only so inserting from a read-only
-	// source works. Three exceptions: a self-insert (fromSrc shares destSrc's
-	// handle) opens read-write so that it and the destination share one
-	// cached grip (DuckDB can't open one file read-only and read-write at
-	// once); --readonly forces an explicit read-only open; and so does a
-	// document source, whose ingested data must not change. A self-insert
-	// from a SQLite file that doesn't exist creates the file here, even if
-	// the query then fails: see execSLQInsert.
+	// source works. Three exceptions: --readonly forces an explicit read-only
+	// open, even for a self-insert (fromSrc shares destSrc's handle), because
+	// SQL that returns rows can also write; any other self-insert opens
+	// read-write so that it and the destination share one cached grip (DuckDB
+	// can't open one file read-only and read-write at once); and a document
+	// source, whose ingested data must not change, gets an explicit read-only
+	// open. A self-insert from a SQLite file that doesn't exist creates the
+	// file here, unless --readonly is set, even if the query then fails: see
+	// execSLQInsert.
 	srcMode := driver.ModeReadOnly
 	switch {
+	case readOnlySrc:
+		srcMode = driver.ModeReadOnlyExplicit
 	case fromSrc.Handle == destSrc.Handle:
 		srcMode = driver.ModeReadWrite
-	case readOnlySrc, !grips.IsSQLSource(fromSrc):
+	case !grips.IsSQLSource(fromSrc):
 		srcMode = driver.ModeReadOnlyExplicit
 	}
 

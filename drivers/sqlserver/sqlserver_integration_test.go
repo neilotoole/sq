@@ -313,7 +313,7 @@ func TestDriver_QuotedView_RowCount_MSSQL(t *testing.T) {
 // Previously only error 15009 was tolerated, so either failed the whole scan;
 // this was the cause of TestDBSemver flakes under parallel test load (issue
 // #1027). A broken view exists in the catalog, so it stays visible in the
-// results, with no row count; an object that is gone (15009/208) is omitted.
+// results, with an unknown row count; an object that is gone (15009/208) is omitted.
 // The dangling view used here reproduces the 4413 shape deterministically,
 // with no race; 208 is pinned by Test_isObjectVanishedErr.
 func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
@@ -341,7 +341,7 @@ func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
 	require.NoError(t, drvr.DropTable(th.Context, db, tablefq.From(baseTbl), false))
 
 	// Source-wide path: the scan succeeds, and the broken view stays visible
-	// with no row count.
+	// with an unknown row count.
 	md, err := grip.SourceMetadata(th.Context, false)
 	require.NoError(t, err,
 		"source scan must tolerate a view with binding errors (error 4413)")
@@ -354,14 +354,14 @@ func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
 		}
 	}
 	require.NotNil(t, foundView, "the broken view stays visible in the results")
-	require.Equal(t, int64(0), foundView.RowCount, "no row count for a broken view")
+	require.Equal(t, int64(-1), foundView.RowCount, "unknown row count for a broken view")
 
 	// Per-table path: same behavior.
 	tblMd, err := grip.TableMetadata(th.Context, viewName)
 	require.NoError(t, err,
 		"per-table metadata must tolerate a view with binding errors (error 4413)")
 	require.Equal(t, viewName, tblMd.Name)
-	require.Equal(t, int64(0), tblMd.RowCount, "no row count for a broken view")
+	require.Equal(t, int64(-1), tblMd.RowCount, "unknown row count for a broken view")
 }
 
 // TestDriver_Truncate_QuotedIdentity_MSSQL exercises Truncate's reseed path

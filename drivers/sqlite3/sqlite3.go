@@ -1037,7 +1037,8 @@ var _ driver.InsertConnPreparer = (*driveri)(nil)
 // query locks it: a query that reads no table gets the setting too, and its
 // insert uses more memory than it needs to. A query that reads the file only
 // through ATTACH isn't detected. The setting lasts as long as conn's underlying
-// connection.
+// connection. But with cache=shared, it's overridden if another connection to
+// the shared cache is opened before the insert finishes (gh2228).
 func (d *driveri) PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error {
 	if !isSameFile(destSrc, querySrc) {
 		return nil

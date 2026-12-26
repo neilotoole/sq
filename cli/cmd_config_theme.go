@@ -8,6 +8,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/spf13/cobra"
 
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
@@ -106,7 +107,6 @@ warnings, and the theme is set.`,
   # Go back to the default theme
   $ sq config theme set default`,
 	}
-	cmdMarkRequiresConfigLock(cmd)
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
@@ -283,7 +283,7 @@ func execConfigThemeSet(cmd *cobra.Command, args []string) error {
 // setTheme makes the named theme the active theme, as "sq config theme set"
 // does: it validates the theme, saves the config, and prints the option.
 func setTheme(cmd *cobra.Command, name string) error {
-	ru, ctx := run.FromContext(cmd.Context()), cmd.Context()
+	ru := run.FromContext(cmd.Context())
 	// Reported as "sq config theme show" reports it, rather than as an
 	// error in the theme option, as "sq config set theme" does.
 	if err := themeNameError(name); err != nil {
@@ -297,8 +297,16 @@ func setTheme(cmd *cobra.Command, name string) error {
 		return err
 	}
 
-	ru.Config.Options[OptTheme.Key()] = o2[OptTheme.Key()]
-	if err = ru.ConfigStore.Save(ctx, ru.Config); err != nil {
+	// The config is read again under the lock: the theme browser can be open
+	// for a long time, and other commands can change the config meanwhile.
+	err = lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		if cfg.Options == nil {
+			cfg.Options = options.Options{}
+		}
+		cfg.Options[OptTheme.Key()] = o2[OptTheme.Key()]
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	lg.From(cmd).Info("Set base config value", lga.Key, OptTheme.Key(), lga.Val, name)

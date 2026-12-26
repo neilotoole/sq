@@ -120,8 +120,8 @@ func TestFiles_CachePaths_Versioned(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, wantDir, srcCacheDir)
 
-	require.Equal(t, filepath.Join(srcCacheDir, "cache.v4.sqlite.db"), cacheDB)
-	require.Equal(t, filepath.Join(srcCacheDir, "checksums.v4.txt"), checksums)
+	require.Equal(t, filepath.Join(srcCacheDir, "cache.v5.sqlite.db"), cacheDB)
+	require.Equal(t, filepath.Join(srcCacheDir, "checksums.v5.txt"), checksums)
 }
 
 // TestFiles_CachedBackingSourceFor_IgnoresOldCache verifies that an ingest

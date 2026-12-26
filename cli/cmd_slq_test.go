@@ -1690,7 +1690,8 @@ func TestCmdSLQ_FormatDecimal(t *testing.T) {
 // list when all of the table's columns are inserted in table order, and
 // otherwise returns an error. See #1487. The same goes for a name whose
 // parentheses clickhouse-go can't parse, such as col)q, while a name such as
-// count(x) can be listed. See #1501.
+// count(x) can be listed. See #1501. A SETTINGS assignment inside a name
+// can also prevent clickhouse-go from reading the list. See #1533.
 func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 	tu.SkipShort(t, true)
 
@@ -1709,6 +1710,44 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 		// order.
 		want []int64
 	}{
+		{
+			name:     "settings_full",
+			destCols: []string{"x SETTINGS max_threads=1", "plain"},
+			extraDDL: ", m Int64 MATERIALIZED plain * 2",
+			query:    actor1 + `.actor_id:"x SETTINGS max_threads=1", (.actor_id + 100):plain`,
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "settings_partial",
+			destCols: []string{"x settings k = 1", "plain"},
+			extraDDL: " DEFAULT 99",
+			query:    actor1 + `.actor_id:"x settings k = 1"`,
+			wantErr:  `column name "x settings k = 1" can't be used in a partial or reordered column list`,
+		},
+		{
+			name:     "settings_reordered",
+			destCols: []string{"x SETTINGS k=1", "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"x SETTINGS k=1"`,
+			wantErr:  `column name "x SETTINGS k=1" can't be used in a partial or reordered column list`,
+		},
+		{
+			// The first match starts right after a backtick, so clickhouse-go
+			// leaves the entire list alone, including the second match.
+			name:     "settings_at_start_partial",
+			destCols: []string{"SETTINGS k=1", "x SETTINGS k=1", "plain"},
+			extraDDL: " DEFAULT 99",
+			query:    actor1 + `.actor_id:"SETTINGS k=1", (.actor_id + 1):"x SETTINGS k=1"`,
+			want:     []int64{1, 2, 99},
+		},
+		{
+			// The regexp accepts a long s but the driver's fixed-width
+			// keyword check rejects it.
+			name:     "settings_long_s_partial",
+			destCols: []string{"x settingſ k=1", "plain"},
+			extraDDL: " DEFAULT 99",
+			query:    actor1 + `.actor_id:"x settingſ k=1"`,
+			want:     []int64{1, 99},
+		},
 		{
 			name:     "unknown_escape_full",
 			destCols: []string{`col\q`},

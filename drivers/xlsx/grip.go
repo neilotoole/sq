@@ -39,6 +39,13 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+var _ driver.BackingGripper = (*grip)(nil)
+
+// BackingGrip implements driver.BackingGripper.
+func (g *grip) BackingGrip() driver.Grip {
+	return g.dbGrip
+}
+
 // SourceMetadata implements driver.Grip.
 func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
 	md, err := g.dbGrip.SourceMetadata(ctx, noSchema)

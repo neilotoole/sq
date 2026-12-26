@@ -20,8 +20,11 @@ import (
 
 // parseSourceLoc parses a source location string. dburl.Parse is used
 // for schemes dburl knows; rqlite and databricks fall back to net/url
-// since dburl does not recognize them. The returned *dburl.URL wraps the
-// parsed URL so callers can read User/Host/Path/RawQuery uniformly.
+// since dburl does not recognize them. BigQuery uses
+// location.SplitBigQuery, because net/url rejects a domain-scoped project
+// such as "example.com:my-proj": the project is the Host, and the dataset
+// is the Path. The returned *dburl.URL wraps the parsed URL so callers can
+// read User/Host/Path/RawQuery uniformly.
 //
 // The location is first passed through location.StripSecrets: every
 // field parsed here can end up in shell-completion candidates echoed
@@ -45,6 +48,15 @@ import (
 func parseSourceLoc(loc string, typ drivertype.Type) (*dburl.URL, error) {
 	loc = location.StripSecrets(loc)
 	loc = sentinelizePlaceholderPassword(loc)
+	if typ == drivertype.BigQuery {
+		project, dataset, rawQuery, err := location.SplitBigQuery(loc)
+		if err != nil {
+			return nil, errz.Errorf("parse %s location", typ)
+		}
+		scheme := string(typ)
+		u := url.URL{Scheme: scheme, Host: project, Path: "/" + dataset, RawQuery: rawQuery}
+		return &dburl.URL{URL: u, OriginalScheme: scheme}, nil
+	}
 	if typ == drivertype.Rqlite || typ == drivertype.Databricks {
 		u, err := url.Parse(loc)
 		if err != nil {

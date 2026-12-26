@@ -15,3 +15,10 @@ var (
 	GetPrimaryKeyColumns = getPrimaryKeyColumns
 	GetMSSQLIndexes      = getMSSQLIndexes
 )
+
+// GetTableMetadata and GetSourceMetadata export the metadata loaders, so that a
+// test can call them on connections that impersonate another user.
+var (
+	GetTableMetadata  = getTableMetadata
+	GetSourceMetadata = getSourceMetadata
+)

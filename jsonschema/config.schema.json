@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev4/config.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/config.schema.json",
   "title": "sq jsonschema config",
   "description": "The sq.yml configuration file, including base options and data sources.",
   "examples": [
@@ -70,6 +70,64 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "BigQueryOptions": {
+      "description": "Source options for the bigquery driver.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "conn.max-idle": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle"
+        },
+        "conn.max-idle-time": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle-time"
+        },
+        "conn.max-lifetime": {
+          "$ref": "#/$defs/Options/properties/conn.max-lifetime"
+        },
+        "conn.max-open": {
+          "$ref": "#/$defs/Options/properties/conn.max-open"
+        },
+        "conn.open-timeout": {
+          "$ref": "#/$defs/Options/properties/conn.open-timeout"
+        },
+        "download.cache": {
+          "$ref": "#/$defs/Options/properties/download.cache"
+        },
+        "download.refresh.ok-on-err": {
+          "$ref": "#/$defs/Options/properties/download.refresh.ok-on-err"
+        },
+        "driver.bigquery.max-bytes-billed": {
+          "$ref": "#/$defs/Options/properties/driver.bigquery.max-bytes-billed"
+        },
+        "http.request.timeout": {
+          "$ref": "#/$defs/Options/properties/http.request.timeout"
+        },
+        "http.response.timeout": {
+          "$ref": "#/$defs/Options/properties/http.response.timeout"
+        },
+        "https.insecure-skip-verify": {
+          "$ref": "#/$defs/Options/properties/https.insecure-skip-verify"
+        },
+        "ingest.cache": {
+          "$ref": "#/$defs/Options/properties/ingest.cache"
+        },
+        "ingest.column.rename": {
+          "$ref": "#/$defs/Options/properties/ingest.column.rename"
+        },
+        "ingest.header": {
+          "$ref": "#/$defs/Options/properties/ingest.header"
+        },
+        "ingest.sample-size": {
+          "$ref": "#/$defs/Options/properties/ingest.sample-size"
+        },
+        "retry.max-interval": {
+          "$ref": "#/$defs/Options/properties/retry.max-interval"
+        }
+      },
+      "additionalProperties": false
+    },
     "CSVOptions": {
       "description": "Source options for the csv and tsv drivers.",
       "type": [
@@ -422,6 +480,10 @@
           "description": "Continue with stale download if refresh fails",
           "type": "boolean"
         },
+        "driver.bigquery.max-bytes-billed": {
+          "description": "Max bytes that BigQuery can bill for a query",
+          "type": "integer"
+        },
         "driver.cassandra.allow-full-scan": {
           "description": "Allow queries that read a whole Cassandra table",
           "type": "boolean"
@@ -727,17 +789,14 @@
         "properties": {
           "driver": {
             "type": "string",
-            "enum": [
-              "csv",
-              "tsv"
-            ]
+            "const": "bigquery"
           }
         }
       },
       "then": {
         "properties": {
           "options": {
-            "$ref": "#/$defs/CSVOptions"
+            "$ref": "#/$defs/BigQueryOptions"
           }
         }
       },
@@ -749,14 +808,17 @@
           "properties": {
             "driver": {
               "type": "string",
-              "const": "cassandra"
+              "enum": [
+                "csv",
+                "tsv"
+              ]
             }
           }
         },
         "then": {
           "properties": {
             "options": {
-              "$ref": "#/$defs/CassandraOptions"
+              "$ref": "#/$defs/CSVOptions"
             }
           }
         },
@@ -768,14 +830,14 @@
             "properties": {
               "driver": {
                 "type": "string",
-                "const": "databricks"
+                "const": "cassandra"
               }
             }
           },
           "then": {
             "properties": {
               "options": {
-                "$ref": "#/$defs/DatabricksOptions"
+                "$ref": "#/$defs/CassandraOptions"
               }
             }
           },
@@ -787,21 +849,41 @@
               "properties": {
                 "driver": {
                   "type": "string",
-                  "const": "mysql"
+                  "const": "databricks"
                 }
               }
             },
             "then": {
               "properties": {
                 "options": {
-                  "$ref": "#/$defs/MySQLOptions"
+                  "$ref": "#/$defs/DatabricksOptions"
                 }
               }
             },
             "else": {
-              "properties": {
-                "options": {
-                  "$ref": "#/$defs/SourceOptions"
+              "if": {
+                "required": [
+                  "driver"
+                ],
+                "properties": {
+                  "driver": {
+                    "type": "string",
+                    "const": "mysql"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "#/$defs/MySQLOptions"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "options": {
+                    "$ref": "#/$defs/SourceOptions"
+                  }
                 }
               }
             }
