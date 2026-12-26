@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -1060,6 +1061,44 @@ func Test_Store_Load_RejectsBrokenConfig(t *testing.T) {
 			require.Error(t, err, "broken config must fail load")
 			require.Contains(t, err.Error(), tc.wantErr)
 		})
+	}
+}
+
+// Test_Store_Load_BrokenConfigOmitsPassword verifies that the error for a config
+// with invalid YAML doesn't show the lines around the problem, which can have a
+// source's password.
+func Test_Store_Load_BrokenConfigOmitsPassword(t *testing.T) {
+	setBuildVersion(t, "v0.55.0")
+	noop := func(_ context.Context, b []byte) ([]byte, error) { return b, nil }
+
+	const cfgContent = `config.version: v0.34.0
+collection:
+  sources:
+    - handle: "@pg"
+      driver: postgres
+      location: postgres://alice:hunter2@db/sakila
+      %s
+`
+	testCases := []struct {
+		name    string
+		line    string
+		wantErr string
+	}{
+		{"syntax", `catalog: "sakila`, "[7:16]"},
+		{"type", "options: 7", "[7:16]"},
+	}
+
+	for _, tc := range testCases {
+		for _, registry := range []UpgradeRegistry{nil, {"v0.34.0": noop}} {
+			t.Run(tu.Name(tc.name, registry != nil), func(t *testing.T) {
+				_, cfgPath := writeTestConfig(t, fmt.Sprintf(cfgContent, tc.line))
+				store := &Store{Path: cfgPath, OptionsRegistry: &options.Registry{}, UpgradeRegistry: registry}
+
+				_, err := store.Load(lg.NewContext(context.Background(), lgt.New(t)))
+				require.ErrorContains(t, err, tc.wantErr)
+				require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+			})
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -304,6 +305,46 @@ func TestUnmarshallYAML_error(t *testing.T) {
 	var v map[string]any
 	err := ioz.UnmarshallYAML([]byte("\tnot: valid: yaml: ["), &v)
 	require.Error(t, err)
+}
+
+// TestUnmarshallYAML_ErrorOmitsContent verifies that a decoding error has the
+// position of the problem, but no excerpt of the YAML, which in a config file
+// can have a source's password on a nearby line.
+func TestUnmarshallYAML_ErrorOmitsContent(t *testing.T) {
+	const base = "driver: postgres\nlocation: postgres://alice:hunter2@db/sakila\n"
+	type target struct {
+		Driver   string         `yaml:"driver"`
+		Location string         `yaml:"location"`
+		Options  map[string]any `yaml:"options"`
+		Count    int8           `yaml:"count"`
+	}
+
+	testCases := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"unclosed quote", base + "bad: \"unclosed\n", "[3:6] could not find end character of double-quoted text"},
+		{"tab", base + "\tbad: x\n", "[3:1] found character '\t' that cannot start any token"},
+		{"wrong type", base + "options: 7\n", "[3:10] int was used where mapping is expected"},
+		{"list as string", "location: [postgres://alice:hunter2@db/sakila]\n", "[1:11] cannot unmarshal"},
+		{"overflow", base + "count: 1000\n", "[3:8] cannot unmarshal 1000 into Go value of type int8"},
+		{"duplicate key", base + "driver: mysql\n", `[3:1] mapping key "driver" already defined at [1:1]`},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ioz.UnmarshallYAML([]byte(tc.yaml), &target{})
+			require.ErrorContains(t, err, tc.want)
+			require.NotContains(t, err.Error(), "\n")
+
+			// Verbose output prints each error in the chain.
+			require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+			for e := err; e != nil; e = errors.Unwrap(e) {
+				require.NotContains(t, e.Error(), "hunter2")
+			}
+		})
+	}
 }
 
 func TestDelayReader_nil(t *testing.T) {
