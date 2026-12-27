@@ -46,6 +46,13 @@ sq add 'mysql://user@localhost/dbname' -p <<< "$MYSQL_PASSWORD"
 sq add 'mysql://user:${env:MYSQL_PASSWORD}@localhost/dbname'
 ```
 
+## SQL scripts
+
+Run a script with `sq sql --src @my --file schema.sql`. It can be a `mysqldump` or `mariadb-dump` file.
+Put `DELIMITER //` before a statement with semicolons in its body, such as `CREATE PROCEDURE`, and
+`DELIMITER ;` after it. Statements such as `CREATE TABLE` commit the open transaction, so `BEGIN;` can't
+make a script with those all or nothing.
+
 ## Schema
 
 In MySQL a schema is a database. The database in the URL path is the source's default.

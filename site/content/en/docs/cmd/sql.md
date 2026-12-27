@@ -48,8 +48,9 @@ sakila         pg_catalog            pg_statistic_ext_data                  BASE
 ## SQL scripts
 
 Use `--file` to run a SQL script, such as one that creates and fills a database. It can be of any
-length. [SQLite](/docs/drivers/sqlite), [DuckDB](/docs/drivers/duckdb) and
-[Postgres](/docs/drivers/postgres#sql-scripts) support this so far. The script must be in the
+length. [SQLite](/docs/drivers/sqlite), [DuckDB](/docs/drivers/duckdb),
+[Postgres](/docs/drivers/postgres#sql-scripts) and
+[MySQL and MariaDB](/docs/drivers/mysql#sql-scripts) support this so far. The script must be in the
 source's own SQL dialect.
 
 ```shell
@@ -128,9 +129,12 @@ whose rows can't be written, such as when the disk is full.
 `sq` doesn't run the script in a transaction, so here Carol is still inserted. To make it all or
 nothing, begin the script with `BEGIN;` and end it with `COMMIT;`. Then a failure undoes everything.
 A script that begins a transaction but never commits it is an error, and its changes are undone.
+MySQL and MariaDB [commit at some statements](/docs/drivers/mysql#sql-scripts), such as
+`CREATE TABLE`, even within a transaction.
 
 A script holds SQL only. Commands of the database's own shell, such as `.mode` in `sqlite3` and
-`duckdb`, or `\connect` in `psql`, are an error.
+`duckdb`, `\connect` in `psql`, or `source` in `mysql`, are an error. The exception is `DELIMITER` in a
+script for MySQL or MariaDB.
 
 ## Reference
 

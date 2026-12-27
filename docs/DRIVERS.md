@@ -445,7 +445,8 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   has its own (`execModeFor` in `drivers/databricks/exec.go`), which sends statements that return
   rows on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query mode,
   classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE` by its
-  literal statement. Cassandra's sends a conditional write, such as `INSERT ... IF NOT EXISTS`, to
+  literal statement. MySQL's sends statements such as `CHECK TABLE` to query mode, because they report
+  problems as rows. Cassandra's sends a conditional write, such as `INSERT ... IF NOT EXISTS`, to
   query mode, because it returns a row. BigQuery's sends several statements to query mode, because
   the last one may return rows.
 - **RowKeywords**: `sq sql --insert` refuses input before running it if every statement is one such
@@ -455,18 +456,20 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   statement.
 - **Script**: How to split a SQL script into statements, for `sq sql --file`. Leave it nil if the
   driver doesn't support scripts, and `--file` is then an error. SQLite uses `sqlsplit.SQLite()`,
-  DuckDB uses `sqlsplit.DuckDB()`, and Postgres uses `sqlsplit.Postgres()`. For another dialect, add
-  its rules and tests to
-  `libsq/core/sqlsplit`, including a `sqlsplit.BlockTracker` if any statement has semicolons in its
+  DuckDB uses `sqlsplit.DuckDB()`, Postgres uses `sqlsplit.Postgres()`, and MySQL uses
+  `sqlsplit.MySQL()`. For another dialect, add its rules and tests to `libsq/core/sqlsplit`, including a `sqlsplit.BlockTracker` if any statement has semicolons in its
   body, as SQLite's `CREATE TRIGGER` does. Implement `driver.OpenTxDetector` too, so that a script
   that leaves a transaction open is an error. If the rules have `CopyData`, for statements such as
   `COPY t FROM STDIN` whose data is in the script, implement `driver.CopyInExecer`. If queries in a
   script need options for the `database/sql` driver, implement `driver.ScriptQueryArger`. If the
   database, or its own library, can split a script, use it to test the rules, as
-  `TestSplitter_MatchesDuckDB` and `TestSplitter_MatchesPostgres` do.
+  `TestSplitter_MatchesDuckDB`, `TestSplitter_MatchesPostgres` and `TestSplitter_MatchesMySQL` do.
 - **NoResultColumns**: For a driver with `Script`, the names of the column that the database returns
   for a statement that turns out to have no result, such as DuckDB's `PRAGMA threads=2`. Leave it
   empty if the database returns no columns for those.
+- **ImplicitCommit**: For a driver with `Script`, the verbs of the statements that commit the open
+  transaction, such as `CREATE` in MySQL. `sq` needs them to count the affected rows that remain after a
+  rollback. Leave it empty if the database has none.
 - **ClassifyFunc** tells the planner which proprietary functions aggregate rows or read a window.
   The driver gets the lower-case name without the leading underscore and the argument count.
   For example, SQLite's `_max(x)` aggregates rows and `_max(x, y)` compares values in one row.
