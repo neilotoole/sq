@@ -549,20 +549,24 @@ func TestExecScript_CancelBetweenStmts(t *testing.T) {
 }
 
 // TestExecScript_CancelAtEnd verifies that a script canceled while it waits for
-// more input doesn't succeed if the input then ends.
+// more input doesn't succeed if the input then ends. The error doesn't say that a
+// second statement failed, because there's none.
 func TestExecScript_CancelAtEnd(t *testing.T) {
-	st := newScriptTest(t)
-	ctx, cancel := context.WithCancel(st.th.Context)
-	defer cancel()
-	r := io.MultiReader(strings.NewReader("CREATE TABLE t(a);\n"), readerFunc(func([]byte) (int, error) {
-		cancel()
-		return 0, io.EOF
-	}))
-	got, err := libsq.ExecScript(ctx, st.grip, r, st.opts())
-	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, 1, got.Stmts)
-	// The error doesn't say that a second statement failed, because there's none.
-	require.EqualError(t, err, "s.sql: 1 statement completed: context canceled")
+	for name, readErr := range map[string]error{"eof": io.EOF, "read_error": context.Canceled} {
+		t.Run(name, func(t *testing.T) {
+			st := newScriptTest(t)
+			ctx, cancel := context.WithCancel(st.th.Context)
+			defer cancel()
+			r := io.MultiReader(strings.NewReader("CREATE TABLE t(a);\n"), readerFunc(func([]byte) (int, error) {
+				cancel()
+				return 0, readErr
+			}))
+			got, err := libsq.ExecScript(ctx, st.grip, r, st.opts())
+			require.ErrorIs(t, err, context.Canceled)
+			require.EqualError(t, err, "s.sql: 1 statement completed: context canceled")
+			require.Equal(t, 1, got.Stmts)
+		})
+	}
 }
 
 // TestExecScript_CancelTxState cancels once all statements have run, while

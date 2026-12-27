@@ -13,8 +13,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/config"
+	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -91,6 +96,28 @@ func TestHumanizeError_Script(t *testing.T) {
 			err := errz.Wrap(errz.Err(&libsq.ScriptError{Name: "x.sql", Line: line, Stmt: tc.stmt, Cause: tc.cause}), "sql")
 			require.EqualError(t, humanizeError(err), tc.want)
 		})
+	}
+}
+
+// TestPeekActiveSrc_Script verifies that piped input doesn't hide the active
+// source if it's a script.
+func TestPeekActiveSrc_Script(t *testing.T) {
+	pr, pw, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, pr.Close()) }()
+	defer func() { require.NoError(t, pw.Close()) }()
+
+	src := &source.Source{Handle: "@a", Type: drivertype.SQLite, Location: "sqlite3://a.db"}
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(src))
+	_, err = coll.SetActive(src.Handle, false)
+	require.NoError(t, err)
+
+	for fpath, want := range map[string]*source.Source{stdinScript: src, "x.sql": nil} {
+		cmd := newSQLCmd()
+		require.NoError(t, cmd.Flags().Set(flag.SQLFile, fpath))
+		got := peekActiveSrc(&run.Run{Cmd: cmd, Stdin: pr, Config: &config.Config{Collection: coll}})
+		require.Equal(t, want, got, fpath)
 	}
 }
 
