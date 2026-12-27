@@ -30,12 +30,12 @@ func TestSourceMeta_Golden(t *testing.T) {
 		}
 
 		var resolved string
-		src := &source.Source{Handle: "@" + c.Name, Type: c.Type, Location: location.Parse(c.Type, c.Location)}
+		src := &source.Source{Handle: "@" + c.Name, Location: location.Parse(c.Type, c.Location)}
 		if src, err = driver.ResolveSourceSecrets(context.Background(), reg, src); err != nil {
 			resolved = golden.ErrText(err)
 		} else if resolved, err = renderSourceMeta2YAML(&metadata.Source{
 			// The source is returned as it is if it has nothing to resolve.
-			Location: location.ParseLiteral(src.Type, src.Location.Reveal()),
+			Location: location.ParseLiteral(src.Type(), src.Location.Reveal()),
 		}); err != nil {
 			resolved = golden.ErrText(err)
 		}

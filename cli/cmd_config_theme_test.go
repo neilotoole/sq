@@ -1036,7 +1036,7 @@ func TestCmdConfigThemeBrowse_delete(t *testing.T) {
 
 					// Another command changes the config while the browser is open.
 					src := source.Source{
-						Handle: "@new", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://localhost/new"),
+						Handle: "@new", Location: location.Parse(drivertype.Pg, "postgres://localhost/new"),
 					}
 					testrun.New(ctx, t, tr).Add(src)
 
@@ -1092,7 +1092,7 @@ func TestCmdConfigThemeBrowse_chooseKeepsConfig(t *testing.T) {
 		func(context.Context, io.Reader, io.Writer, themebrowse.Config) (string, error) {
 			testrun.New(ctx, t, tr).Add(
 				source.Source{
-					Handle: "@new", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://localhost/new"),
+					Handle: "@new", Location: location.Parse(drivertype.Pg, "postgres://localhost/new"),
 				},
 			)
 			return "contrast", nil

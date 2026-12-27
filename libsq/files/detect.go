@@ -119,9 +119,8 @@ func (fs *Files) DetectStdinType(ctx context.Context) (drivertype.Type, error) {
 	return typ, nil
 }
 
-// detectType detects the type of src's location. The value of Source.Type
-// is ignored. If the type cannot be detected, drivertype.None and false are
-// returned.
+// detectType detects the type of the location text loc. If the type can't be
+// detected, drivertype.None and false are returned.
 func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ drivertype.Type, ok bool, err error) {
 	if len(fs.detectFns) == 0 {
 		return drivertype.None, false, nil

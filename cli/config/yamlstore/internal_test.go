@@ -1462,7 +1462,7 @@ func TestStore_Save_EncodeError(t *testing.T) {
 
 	cfg := config.New()
 	require.NoError(t, cfg.Collection.Add(&source.Source{
-		Handle: "@pg", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
+		Handle: "@pg", Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
 	}))
 
 	noColl := config.New()

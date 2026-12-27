@@ -188,7 +188,6 @@ func TestFiles_NewReader(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@test_" + stringz.Uniq8(),
-		Type:     drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, proj.Abs(fpath)),
 	}
 
@@ -474,7 +473,7 @@ func TestFiles_TwoPassReaderCancel(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			const head = "a,b\n"
 			parent, fs := newTestFiles(t)
-			src := &source.Source{Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "")}
+			src := &source.Source{Location: location.Parse(drivertype.CSV, "")}
 			var release func()
 			if name == "stdin" {
 				in, out, err := os.Pipe()

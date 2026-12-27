@@ -29,8 +29,8 @@ func TestConfig_ScratchIgnored(t *testing.T) {
 
 	for _, handle := range []string{"@db", "@missing", ""} {
 		tr := testrun.New(t.Context(), t, nil).Hush().Add(
-			source.Source{Handle: "@csv", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, csvPath)},
-			source.Source{Handle: "@db", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(dbPath))},
+			source.Source{Handle: "@csv", Location: location.Parse(drivertype.CSV, csvPath)},
+			source.Source{Handle: "@db", Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(dbPath))},
 		)
 		cfgPath := tr.Run.ConfigStore.(*yamlstore.Store).Path
 		saved, err := os.ReadFile(cfgPath)

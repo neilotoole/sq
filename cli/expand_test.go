@@ -71,7 +71,6 @@ func TestMaybeExpandCollection_FlagUnset_ReturnsInputUnchanged(t *testing.T) {
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 
@@ -89,7 +88,6 @@ func TestMaybeExpandCollection_FlagSet_ExpandsKeyring(t *testing.T) {
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 
@@ -111,12 +109,10 @@ func TestMaybeExpandCollection_FlagSet_LenientOnResolverError(t *testing.T) {
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@missing",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@ok",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:def}"),
 	}))
 
@@ -139,7 +135,6 @@ func TestMaybeExpandCollection_ContextCanceled_Propagates(t *testing.T) {
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 
@@ -157,7 +152,6 @@ func TestMaybeExpandSource_FlagUnset_ReturnsInputUnchanged(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 
@@ -174,7 +168,6 @@ func TestMaybeExpandSource_FlagSet_Expands(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 
@@ -196,7 +189,6 @@ func TestMaybeExpandSource_ZeroRefs_AgreesWithConnect(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://alice:pa$$wd@db/sakila"),
 	}
 
@@ -216,7 +208,6 @@ func TestMaybeExpandSource_FlagSet_LenientOnResolverError(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 
@@ -233,7 +224,6 @@ func TestMaybeExpandCollection_ParseErrorPropagates(t *testing.T) {
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@bad",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${malformed"), // unclosed brace: parse error.
 	}))
 
@@ -249,7 +239,6 @@ func TestMaybeExpandSource_ParseErrorPropagates(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@bad",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${malformed"), // unclosed brace: parse error.
 	}
 
@@ -268,7 +257,6 @@ func TestMaybeExpandSource_Resolved_Skipped(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.ParseLiteral(drivertype.Pg, "postgres://alice:pa$$wd@db/sakila"),
 	}
 
@@ -291,12 +279,10 @@ func TestMaybeExpandCollection_Resolved_Skipped(t *testing.T) {
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@resolved",
-		Type:     drivertype.Pg,
 		Location: location.ParseLiteral(drivertype.Pg, "postgres://b:pa$$wd@h/db"),
 	}))
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@template",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 
@@ -352,7 +338,6 @@ func TestMaybeExpandCollection_DebugLogsSwallowedError(t *testing.T) {
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@missing",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 

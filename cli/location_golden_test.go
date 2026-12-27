@@ -111,7 +111,7 @@ func newLocationRun(t *testing.T, cases []loccorpus.Case) *testrun.TestRun {
 	tr := testrun.New(t.Context(), t, nil).Hush()
 	srcs := make([]source.Source, len(cases))
 	for i, c := range cases {
-		srcs[i] = source.Source{Handle: "@" + c.Name, Type: c.Type, Location: location.Parse(c.Type, c.Location)}
+		srcs[i] = source.Source{Handle: "@" + c.Name, Location: location.Parse(c.Type, c.Location)}
 	}
 	tr.Add(srcs...)
 	return tr

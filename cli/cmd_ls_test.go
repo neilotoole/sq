@@ -75,15 +75,15 @@ func TestLs_ShortConnectionStrings(t *testing.T) {
 
 	tr := testrun.New(t.Context(), t, nil).Add(
 		source.Source{
-			Handle: "@mysqlfield", Type: drivertype.MSSQL,
+			Handle:   "@mysqlfield",
 			Location: location.Parse(drivertype.MSSQL, `Server=db;DSN="alice@example.com:synthetic/part@tcp(db:3306)/reports"`),
 		},
 		source.Source{
-			Handle: "@urlfield", Type: drivertype.MSSQL,
+			Handle:   "@urlfield",
 			Location: location.Parse(drivertype.MSSQL, `Server=db;URL="https://example.test/report;access_token=synthetic"`),
 		},
 		source.Source{
-			Handle: "@pg", Type: drivertype.Pg,
+			Handle:   "@pg",
 			Location: location.Parse(drivertype.Pg, `${env:PG_DSN} password=synthetic dbname=reports`),
 		},
 	)
@@ -299,7 +299,6 @@ func TestExpandRevealMatrix(t *testing.T) {
 					tr := testrun.New(t.Context(), t, nil)
 					require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 						Handle:   "@matrix",
-						Type:     drivertype.Pg,
 						Location: location.Parse(drivertype.Pg, c.loc),
 					}))
 
@@ -340,12 +339,10 @@ func TestExpandLenient_PartialFailure(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@ok",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:ok_id}"),
 	}))
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@missing",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:missing_id}"),
 	}))
 
@@ -393,7 +390,6 @@ func TestExpand_PerCommandWiring(t *testing.T) {
 	makeSrc := func() *source.Source {
 		return &source.Source{
 			Handle:   "@h",
-			Type:     drivertype.Pg,
 			Location: location.Parse(drivertype.Pg, placeholder),
 		}
 	}
@@ -575,7 +571,6 @@ func TestExpandCentral_GroupCmd(t *testing.T) {
 			tr := testrun.New(t.Context(), t, nil)
 			require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 				Handle:   "@group_expand",
-				Type:     drivertype.Pg,
 				Location: location.Parse(drivertype.Pg, loc),
 			}))
 
@@ -597,7 +592,6 @@ func TestCmdLs_SignedHTTPQuery(t *testing.T) {
 			tr := testrun.New(t.Context(), t, nil)
 			tr.Add(source.Source{
 				Handle: "@report",
-				Type:   drivertype.CSV,
 				Location: location.Parse(drivertype.CSV,
 					"https://example.test/data.csv?part=1&sig=${env:SQ_TEST_SIGNED_QUERY}&key="+canary),
 			})

@@ -22,7 +22,7 @@ import (
 func TestOpeningPing(t *testing.T) {
 	ctx := context.Background()
 	src := &source.Source{
-		Handle: "@ping_test", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, "sqlite3://:memory:"),
+		Handle: "@ping_test", Location: location.Parse(drivertype.SQLite, "sqlite3://:memory:"),
 	}
 
 	openDB := func(t *testing.T) *sql.DB {

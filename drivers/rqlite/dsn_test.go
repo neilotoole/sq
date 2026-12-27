@@ -222,7 +222,6 @@ func TestMalformedLocation_ErrorOmitsPassword(t *testing.T) {
 func TestValidateSource_RejectsContradictions(t *testing.T) {
 	d := &driveri{}
 	src := &source.Source{
-		Type:     drivertype.Rqlite,
 		Location: location.Parse(drivertype.Rqlite, "rqlite://h:4001?insecure=true"),
 	}
 	_, err := d.ValidateSource(src)
@@ -237,7 +236,6 @@ func TestValidateSource_RejectsContradictions(t *testing.T) {
 func TestValidateSource_AllowsPlaceholderLocation(t *testing.T) {
 	d := &driveri{}
 	src := &source.Source{
-		Type:     drivertype.Rqlite,
 		Location: location.Parse(drivertype.Rqlite, "${keyring:abc123}"),
 	}
 	got, err := d.ValidateSource(src)

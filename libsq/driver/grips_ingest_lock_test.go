@@ -103,7 +103,7 @@ func newRemoteIngester(cacheDir, tmpDir string) (context.Context, *files.Files, 
 
 // remoteSource returns a remote CSV source at url.
 func remoteSource(url string) *source.Source {
-	return &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, url)}
+	return &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, url)}
 }
 
 // readingIngestFn returns an ingest func that reads src to the end, as a
@@ -135,7 +135,7 @@ func newScratchSrcFn(onCreate func(name string)) driver.ScratchSrcFunc {
 			return nil, nil, err
 		}
 		scratch := &source.Source{
-			Handle: "@scratch", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, name),
+			Handle: "@scratch", Location: location.Parse(drivertype.SQLite, name),
 		}
 		return scratch, func() error { return os.Remove(name) }, nil
 	}
@@ -178,7 +178,7 @@ func newIngestTester(t *testing.T) *ingestTester {
 
 	csvPath := filepath.Join(tu.TempDir(t, "data"), "data.csv")
 	require.NoError(t, os.WriteFile(csvPath, []byte("a,b\n1,2\n"), 0o600))
-	it.src = &source.Source{Handle: "@csv", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, csvPath)}
+	it.src = &source.Source{Handle: "@csv", Location: location.Parse(drivertype.CSV, csvPath)}
 	return it
 }
 

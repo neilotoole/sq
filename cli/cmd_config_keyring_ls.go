@@ -141,7 +141,7 @@ func collectKeyringRefs(srcs []*source.Source) ([]output.KeyringRef, error) {
 			rows = append(rows, output.KeyringRef{
 				Path:   ref.Path,
 				Handle: src.Handle,
-				Driver: string(src.Type),
+				Driver: string(src.Type()),
 			})
 		}
 	}

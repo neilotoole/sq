@@ -692,8 +692,8 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != Type {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	if src.Type() != Type {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
 
 	// If the location contains a ${scheme:path} secret placeholder, skip

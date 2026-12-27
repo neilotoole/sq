@@ -35,7 +35,6 @@ func TestFiles_NewReader_HTTPSecrets(t *testing.T) {
 
 	src := &source.Source{
 		Handle: "@remote",
-		Type:   drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, "http://alice:s3cret@"+strings.TrimPrefix(srvr.URL, "http://")+
 			"/data.csv?token=t0ken&page=2"),
 	}

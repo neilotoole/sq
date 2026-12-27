@@ -26,16 +26,15 @@ func TestCmdSrcGroup_ConfigLock(t *testing.T) {
 	const password = "p_ssW0rd"
 
 	devSrc := source.Source{
-		Handle: "@dev/db", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),
+		Handle: "@dev/db", Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),
 	}
 	prodSrc := source.Source{
-		Handle: "@prod/db", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://localhost/prod"),
+		Handle: "@prod/db", Location: location.Parse(drivertype.Pg, "postgres://localhost/prod"),
 	}
 	// newSrc is added by another run while the command under test waits for
 	// the config lock.
 	newSrc := source.Source{
 		Handle:   "@prod/new",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://sakila:"+password+"@localhost/new"),
 	}
 

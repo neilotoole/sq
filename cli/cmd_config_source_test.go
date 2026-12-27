@@ -24,9 +24,9 @@ func TestConfigSourceOptions(t *testing.T) {
 		"conn.max-open":    5,
 		"format":           "text",
 	}
-	tr.Add(source.Source{Handle: "@c", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "data.csv")},
-		source.Source{Handle: "@t", Type: drivertype.TSV, Location: location.Parse(drivertype.TSV, "data.tsv")},
-		source.Source{Handle: "@db", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, "data.db")})
+	tr.Add(source.Source{Handle: "@c", Location: location.Parse(drivertype.CSV, "data.csv")},
+		source.Source{Handle: "@t", Location: location.Parse(drivertype.TSV, "data.tsv")},
+		source.Source{Handle: "@db", Location: location.Parse(drivertype.SQLite, "data.db")})
 
 	run := func(args ...string) *testrun.TestRun {
 		t.Helper()
@@ -102,9 +102,9 @@ func TestConfigSourceInvalidOptions(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil).Hush()
 	tr.Run.Config.Options["conn.max-open"] = 5
 	tr.Add(source.Source{
-		Handle: "@c", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "data.csv"),
+		Handle: "@c", Location: location.Parse(drivertype.CSV, "data.csv"),
 		Options: options.Options{"conn.max-open": 7},
-	}, source.Source{Handle: "@t", Type: drivertype.TSV, Location: location.Parse(drivertype.TSV, "data.tsv")})
+	}, source.Source{Handle: "@t", Location: location.Parse(drivertype.TSV, "data.tsv")})
 
 	// Edit the file directly because config set rejects invalid values.
 	path := filepath.Join(tr.Run.ConfigStore.Location(), "sq.yml")

@@ -62,7 +62,6 @@ func TestExecTableDiff_HunkWriteFailureDoesNotHang(t *testing.T) {
 			newSrc := func(handle string, shift int) *source.Source {
 				src := &source.Source{
 					Handle: handle,
-					Type:   drivertype.SQLite,
 					Location: location.Parse(drivertype.SQLite,
 						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
@@ -128,7 +127,6 @@ func TestExecTableDiff_LateQueryErrorReported(t *testing.T) {
 	newSrc := func(handle string, stmts ...string) *source.Source {
 		src := &source.Source{
 			Handle:   handle,
-			Type:     drivertype.SQLite,
 			Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 		}
 		for _, stmt := range stmts {
@@ -305,7 +303,6 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 			newSrc := func(handle string, stmts []string) *source.Source {
 				src := &source.Source{
 					Handle: handle,
-					Type:   drivertype.SQLite,
 					Location: location.Parse(drivertype.SQLite,
 						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
@@ -381,7 +378,6 @@ func TestExecTableDiff_NoStopQueryErrorWhileHunkWriterBlocked(t *testing.T) {
 	newSrc := func(handle string, stmts ...string) *source.Source {
 		src := &source.Source{
 			Handle:   handle,
-			Type:     drivertype.SQLite,
 			Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 		}
 		for _, stmt := range stmts {
@@ -433,7 +429,6 @@ func TestResultColumns(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@result_cols",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "result_cols.db")),
 	}
 	th.ExecSQL(src, "CREATE TABLE no_rows (b INTEGER, a TEXT)")

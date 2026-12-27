@@ -288,7 +288,6 @@ func TestWriteJSON_Color(t *testing.T) {
 func TestPingWriter_Result(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "test://"),
 	}
 
@@ -409,7 +408,6 @@ func TestConfigWriter_DurationOpt(t *testing.T) {
 		// metadatawriter; duration values there must take the string form too.
 		src := &source.Source{
 			Handle:   "@duration_test",
-			Type:     drivertype.SQLite,
 			Location: location.Parse(drivertype.SQLite, "test://"),
 			Options:  o,
 		}
@@ -457,7 +455,6 @@ func TestPingWriter_Result_RedactsLocation(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@redact_test",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, plainLoc),
 	}
 
@@ -561,7 +558,7 @@ func TestPingWriter_SourceFields(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 
-	src := &source.Source{Handle: "@a", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d")}
+	src := &source.Source{Handle: "@a", Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d")}
 	require.NoError(t, jsonw.NewPingWriter(buf, pr).Result(src, time.Second, nil))
 	require.Equal(t, `{
   "handle": "@a",

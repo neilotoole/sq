@@ -86,7 +86,7 @@ func newLiveRunParams(t *testing.T, ctx context.Context, params url.Values) (*te
 	u.RawQuery = q.Encode()
 
 	src := source.Source{
-		Handle: sakila.DBX, Type: drivertype.Databricks, Location: location.Parse(drivertype.Databricks, u.String()),
+		Handle: sakila.DBX, Location: location.Parse(drivertype.Databricks, u.String()),
 	}
 	return testrun.New(ctx, t, nil).Add(src), catalog
 }

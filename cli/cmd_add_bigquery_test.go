@@ -65,7 +65,7 @@ func TestCmdAdd_BigQuery(t *testing.T) {
 
 			src, err := tr.Run.Config.Collection.Get(tc.wantHandle)
 			require.NoError(t, err)
-			require.Equal(t, drivertype.BigQuery, src.Type)
+			require.Equal(t, drivertype.BigQuery, src.Type())
 			gotFile, ok := strings.CutPrefix(src.Location.Reveal(), tc.wantLoc)
 			require.True(t, ok, src.Location.Reveal())
 			gotFile, err = url.QueryUnescape(gotFile)
@@ -98,12 +98,10 @@ func TestCompleteAddLocation_BigQuery(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle:   "@plain",
-			Type:     drivertype.BigQuery,
 			Location: location.Parse(drivertype.BigQuery, "bigquery://my-proj/sakila?billing_project=b"),
 		},
 		source.Source{
 			Handle:   "@scoped",
-			Type:     drivertype.BigQuery,
 			Location: location.Parse(drivertype.BigQuery, "bigquery://example.com:my-proj/sales?credentials_file=/keys/k.json"),
 		},
 	)

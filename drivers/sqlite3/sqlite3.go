@@ -338,8 +338,8 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.SQLite {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.SQLite, src.Type)
+	if src.Type() != drivertype.SQLite {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.SQLite, src.Type())
 	}
 	return src, nil
 }
@@ -1065,7 +1065,7 @@ func (d *driveri) PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc
 
 // isSameFile returns true if a and b are SQLite sources for the same file.
 func isSameFile(a, b *source.Source) bool {
-	if a.Type != drivertype.SQLite || b.Type != drivertype.SQLite {
+	if a.Type() != drivertype.SQLite || b.Type() != drivertype.SQLite {
 		return false
 	}
 	if a.Location.Equal(b.Location) {
@@ -1231,7 +1231,6 @@ const scratchConnParams = "?_synchronous=OFF&_journal_mode=MEMORY"
 func NewScratchSource(ctx context.Context, fpath string) (src *source.Source, clnup func() error, err error) {
 	log := lg.FromContext(ctx)
 	src = &source.Source{
-		Type:   drivertype.SQLite,
 		Handle: source.ScratchHandle,
 		// The path isn't a template, even if it looks like it has a placeholder.
 		Location: location.ParseLiteral(drivertype.SQLite, Prefix+fpath+scratchConnParams),
@@ -1264,8 +1263,8 @@ func NewScratchSource(ctx context.Context, fpath string) (src *source.Source, cl
 // suffix is stripped; callers that need the full DSN should use
 // dsnFromLocation instead.
 func PathFromLocation(src *source.Source) (string, error) {
-	if src.Type != drivertype.SQLite {
-		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.SQLite, src.Type)
+	if src.Type() != drivertype.SQLite {
+		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.SQLite, src.Type())
 	}
 
 	if !strings.HasPrefix(src.Location.Reveal(), Prefix) {

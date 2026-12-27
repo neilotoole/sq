@@ -75,7 +75,6 @@ func TestPingSource_TimeoutDoesNotLeakGoroutine(t *testing.T) {
 	dp := fakePingProvider{drvr: drvr}
 	src := &source.Source{
 		Handle: "@p",
-		Type:   drivertype.SQLite,
 		// No placeholders: ResolveSourceSecrets is a no-op.
 		Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/sq_ping_leak_test.db"),
 	}
@@ -134,7 +133,7 @@ func TestPingSource_Duration(t *testing.T) {
 				},
 			}
 			src := &source.Source{
-				Handle: "@p", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, "sqlite3:///p.db"),
+				Handle: "@p", Location: location.Parse(drivertype.SQLite, "sqlite3:///p.db"),
 			}
 
 			// pingSource can get the timeout from ctx or from the driver, so

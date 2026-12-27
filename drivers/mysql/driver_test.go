@@ -438,12 +438,11 @@ func TestDriver_BadSource(t *testing.T) {
 
 	th := testh.New(t)
 	drvr := th.SQLDriverFor(&source.Source{
-		Type: drivertype.MySQL, Location: location.Parse(drivertype.MySQL, "mysql://x"),
+		Location: location.Parse(drivertype.MySQL, "mysql://x"),
 	})
 
 	badSrc := &source.Source{
 		Handle:   "@bad",
-		Type:     drivertype.MySQL,
 		Location: location.Parse(drivertype.MySQL, "mysql://"), // too short to yield a DSN
 	}
 

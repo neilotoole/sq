@@ -38,7 +38,7 @@ func TestSmoke(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.RQ)
-	require.Equal(t, drivertype.Rqlite, src.Type)
+	require.Equal(t, drivertype.Rqlite, src.Type())
 
 	sink, err := th.QuerySQL(src, nil, "SELECT * FROM "+sakila.TblActor)
 	require.NoError(t, err)
@@ -1598,8 +1598,7 @@ func TestConsistencyLevels_Smoke(t *testing.T) {
 
 			src := &source.Source{
 				Handle:   base.Handle + "_" + level,
-				Type:     base.Type,
-				Location: location.Parse(base.Type, u.String()),
+				Location: location.Parse(base.Type(), u.String()),
 				Options:  base.Options,
 			}
 
@@ -1668,8 +1667,7 @@ func TestOpen_DefaultsPort(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   base.Handle + "_noport",
-		Type:     base.Type,
-		Location: location.Parse(base.Type, noPortLoc),
+		Location: location.Parse(base.Type(), noPortLoc),
 		Options:  base.Options,
 	}
 

@@ -41,7 +41,7 @@ func TestGrips_Open_BaseOptions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			gs, _ := newFakeGrips(nil)
 			src := &source.Source{
-				Handle: "@fake", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, ""), Options: tc.srcOpts.Clone(),
+				Handle: "@fake", Location: location.Parse(drivertype.Pg, ""), Options: tc.srcOpts.Clone(),
 			}
 
 			grip, err := gs.Open(ctx, src, driver.ModeReadOnly)

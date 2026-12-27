@@ -145,7 +145,6 @@ func TestExpandSourceWriter_Source_FlagSet_Expands(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 	require.NoError(t, ew.Source(nil, src))
@@ -162,7 +161,6 @@ func TestExpandSourceWriter_Source_FlagUnset_PassThrough(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 	require.NoError(t, ew.Source(nil, src))
@@ -179,7 +177,6 @@ func TestExpandSourceWriter_ParseErrorPropagates(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@bad",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${malformed"), // Unclosed brace: parse error.
 	}
 	err := ew.Source(nil, src)
@@ -199,7 +196,6 @@ func TestExpandSourceWriter_Collection_Expands(t *testing.T) {
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 
@@ -224,13 +220,13 @@ func TestExpandSourceWriter_Group_ExpandsNestedSources(t *testing.T) {
 	group := &source.Group{
 		Name: "/",
 		Sources: []*source.Source{
-			{Handle: "@a", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "${keyring:abc}")},
+			{Handle: "@a", Location: location.Parse(drivertype.Pg, "${keyring:abc}")},
 		},
 		Groups: []*source.Group{
 			{
 				Name: "prod",
 				Sources: []*source.Source{
-					{Handle: "@prod/b", Type: drivertype.MySQL, Location: location.Parse(drivertype.MySQL, "${keyring:def}")},
+					{Handle: "@prod/b", Location: location.Parse(drivertype.MySQL, "${keyring:def}")},
 				},
 			},
 		},
@@ -269,7 +265,6 @@ func TestExpandPingWriter_OpenCachesForResult(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@a",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 

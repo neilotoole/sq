@@ -156,7 +156,7 @@ func TestSavedConfigSchema(t *testing.T) {
 		cfg.Options[opt.Key()] = opt.DefaultAny()
 	}
 	require.NoError(t, cfg.Collection.Add(&source.Source{
-		Handle: "@work/orders", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/data/orders.csv"),
+		Handle: "@work/orders", Location: location.Parse(drivertype.CSV, "/data/orders.csv"),
 		Options: options.Options{"ingest.header": false, "conn.max-open": 0},
 	}))
 	save()

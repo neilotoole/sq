@@ -61,7 +61,7 @@ func TestBaseOptions_Ping(t *testing.T) {
 	require.Greater(t, driver.OptConnOpenTimeout.Get(nil), baseTimeoutLimit)
 
 	tr := newBaseOptsRun(t, options.Options{driver.OptConnOpenTimeout.Key(): 200 * time.Millisecond},
-		source.Source{Handle: "@pg", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, silentServerLoc(t))})
+		source.Source{Handle: "@pg", Location: location.Parse(drivertype.Pg, silentServerLoc(t))})
 	require.Error(t, tr.Exec("ping", "@pg", "--ping.timeout=1m", "--csv"))
 
 	recs, err := csv.NewReader(tr.Out).ReadAll()
@@ -80,7 +80,7 @@ func TestPing_TimeoutDuration(t *testing.T) {
 	t.Parallel()
 
 	tr := newBaseOptsRun(t, nil,
-		source.Source{Handle: "@pg", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, silentServerLoc(t))})
+		source.Source{Handle: "@pg", Location: location.Parse(drivertype.Pg, silentServerLoc(t))})
 	require.Error(t, tr.Exec("ping", "@pg", "--ping.timeout=300ms", "--csv"))
 	recs, err := csv.NewReader(tr.Out).ReadAll()
 	require.NoError(t, err)
@@ -209,7 +209,6 @@ func TestDocumentSourceOptions_NotAppliedToCacheDB(t *testing.T) {
 	require.NoError(t, os.WriteFile(fp, []byte("x\n1\n"), 0o600))
 	src := &source.Source{
 		Handle:   "@doc",
-		Type:     drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, fp),
 		Options:  options.Options{driver.OptConnMaxOpen.Key(): 3},
 	}

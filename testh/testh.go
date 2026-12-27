@@ -448,7 +448,7 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		h.loadBQFixture(src, collSrc)
 	}
 
-	if src.Type == drivertype.SQLite {
+	if src.Type() == drivertype.SQLite {
 		// This could be easily generalized for CSV/XLSX etc.
 		srcPath, err := sqlite3.PathFromLocation(src)
 		require.NoError(t, err)
@@ -478,7 +478,7 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		collSrc.Location = src.Location
 	}
 
-	if src.Type == drivertype.DuckDB {
+	if src.Type() == drivertype.DuckDB {
 		// DuckDB takes a process-exclusive lock on a file opened read-write.
 		// Multiple parallel tests opening the same fixture cause "file in use"
 		// errors on Windows (POSIX is more forgiving). Copy the fixture per
@@ -822,7 +822,7 @@ func (h *Helper) openNew(src *source.Source) driver.Grip {
 // would call FailNow and skip the remaining cleanups.
 func (h *Helper) openNewE(ctx context.Context, src *source.Source) (driver.Grip, error) {
 	h.Log().Debug("openNew", lga.Src, src)
-	drvr, err := h.Registry().DriverFor(src.Type)
+	drvr, err := h.Registry().DriverFor(src.Type())
 	if err != nil {
 		return nil, err
 	}
@@ -832,7 +832,7 @@ func (h *Helper) openNewE(ctx context.Context, src *source.Source) (driver.Grip,
 // SQLDriverFor is a convenience method to get src's driver.SQLDriver.
 func (h *Helper) SQLDriverFor(src *source.Source) driver.SQLDriver {
 	reg := h.Registry()
-	drvr, err := reg.DriverFor(src.Type)
+	drvr, err := reg.DriverFor(src.Type())
 	require.NoError(h.T, err)
 	sqlDrvr, ok := drvr.(driver.SQLDriver)
 	require.True(h.T, ok,
@@ -844,7 +844,7 @@ func (h *Helper) SQLDriverFor(src *source.Source) driver.SQLDriver {
 // DriverFor is a convenience method to get src's driver.Driver.
 func (h *Helper) DriverFor(src *source.Source) driver.Driver {
 	reg := h.Registry()
-	drvr, err := reg.DriverFor(src.Type)
+	drvr, err := reg.DriverFor(src.Type())
 	require.NoError(h.T, err)
 	return drvr
 }
@@ -1171,7 +1171,7 @@ func (h *Helper) InsertDefaultRow(src *source.Source, tbl string) {
 	drvr := h.SQLDriverFor(src)
 	var query string
 
-	if src.Type == drivertype.MySQL {
+	if src.Type() == drivertype.MySQL {
 		// One driver had to be different...
 		// We could push this mysql-specific logic down to the driver impl
 		// but prob not worth the effort just for one driver.
@@ -1202,7 +1202,7 @@ func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) 
 // tables in src. That's so for Cassandra: see drivers/cassandra.
 func (h *Helper) SkipNoTableDDL(src *source.Source) {
 	h.T.Helper()
-	tu.SkipIf(h.T, src.Type == drivertype.Cassandra, "Cassandra: sq can't create, copy, truncate or drop tables")
+	tu.SkipIf(h.T, src.Type() == drivertype.Cassandra, "Cassandra: sq can't create, copy, truncate or drop tables")
 }
 
 // skipUnlessWritable skips the test unless the harness may write to src. A
@@ -1230,7 +1230,7 @@ func (h *Helper) skipUnlessWritable(src *source.Source) {
 // like); there's also the test driver of ReadOnlyProvider.
 func (h *Helper) skipIfReadOnly(src *source.Source) {
 	h.T.Helper()
-	drvr, err := h.Registry().DriverFor(src.Type)
+	drvr, err := h.Registry().DriverFor(src.Type())
 	require.NoError(h.T, err)
 	if drvr.DriverMetadata().ReadOnly {
 		h.T.Skipf("source %s is read-only: sq doesn't write to it", src.Handle)
@@ -1626,12 +1626,12 @@ func (h *Helper) sweepStaleScratchTables(src *source.Source) {
 		return
 	}
 
-	query := staleScratchTableQuery(src.Type)
+	query := staleScratchTableQuery(src.Type())
 	if query == "" {
 		return
 	}
 
-	if src.Type == drivertype.Databricks {
+	if src.Type() == drivertype.Databricks {
 		// As for the tests, only a run catalog is the harness's to write
 		// to. loadSource has already set h.dbxCatalog.
 		h.mu.Lock()
@@ -1849,7 +1849,6 @@ func NewActorSource(tb testing.TB, handle string) *source.Source {
 
 	return &source.Source{
 		Handle:   handle,
-		Type:     drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, loc),
 	}
 }
@@ -1870,7 +1869,6 @@ func NewSakilaSource(tb testing.TB, handle string) *source.Source {
 
 	return &source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+loc),
 	}
 }
@@ -1888,7 +1886,6 @@ func DuckDBType() drivertype.Type {
 func MakeDuckDBSource(handle, path string) *source.Source {
 	return &source.Source{
 		Handle:   handle,
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://"+path),
 	}
 }

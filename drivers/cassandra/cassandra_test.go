@@ -483,7 +483,6 @@ func createSQLite(t *testing.T, th *testh.Helper, stmts ...string) *source.Sourc
 	t.Helper()
 	src := &source.Source{
 		Handle:   "@" + stringz.UniqSuffix("origin"),
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "origin.db"))),
 	}
 	for _, stmt := range stmts {
@@ -511,7 +510,6 @@ func TestOpen_errors(t *testing.T) {
 	} {
 		_, err = th.Grips().Open(th.Context, &source.Source{
 			Handle:   "@bad_" + stringz.Uniq8(),
-			Type:     drivertype.Cassandra,
 			Location: location.Parse(drivertype.Cassandra, tc.loc.String()),
 		}, driver.ModeReadOnly)
 		require.ErrorContains(t, err, tc.wantErr)

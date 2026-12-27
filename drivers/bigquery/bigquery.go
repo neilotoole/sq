@@ -182,8 +182,8 @@ func (d *driveri) ExecErrClassifier() driver.ExecErrClassifier {
 // an absolute credentials_file path: see canonicalLocation. A location that's
 // wholly a placeholder is checked when the source is opened.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != Type {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	if src.Type() != Type {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
 
 	if spans, err := secret.RefSpans(src.Location.Reveal()); err == nil && len(spans) == 1 &&

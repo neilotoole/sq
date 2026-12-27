@@ -330,7 +330,7 @@ func isBareCancel(err error) bool {
 func newInsertDestOpener(ctx context.Context, grips *driver.Grips, destSrc *source.Source) (
 	destDrvr driver.Driver, openDest func(ctx context.Context) (driver.Grip, error), err error,
 ) {
-	if destDrvr, err = grips.DriverFor(destSrc.Type); err != nil {
+	if destDrvr, err = grips.DriverFor(destSrc.Type()); err != nil {
 		return nil, nil, err
 	}
 

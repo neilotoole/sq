@@ -113,7 +113,6 @@ func TestDSNFromLocation(t *testing.T) {
 		t.Run(tu.Name(tc.loc, tc.parseTime), func(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@testhandle",
-				Type:     drivertype.MySQL,
 				Location: location.Parse(drivertype.MySQL, tc.loc),
 			}
 
@@ -148,7 +147,7 @@ func TestDSNFromLocation_ErrorOmitsSecrets(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			src := &source.Source{Handle: "@h", Type: drivertype.MySQL, Location: location.Parse(drivertype.MySQL, tc.loc)}
+			src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.MySQL, tc.loc)}
 			_, err := dsnFromLocation(src, true)
 			require.ErrorContains(t, err, tc.wantReason)
 			for _, s := range []string{"s3cret", "pa55", "%zz"} {

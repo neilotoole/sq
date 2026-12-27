@@ -67,7 +67,6 @@ func (r *Record) Source() *Source {
 
 	return &Source{
 		Handle:   r.Handle,
-		Type:     r.Type,
 		Location: location.Parse(r.Type, r.Location),
 		Catalog:  r.Catalog,
 		Schema:   r.Schema,
@@ -103,7 +102,7 @@ func (s *Source) Record(text func(location.Loc) string) *Record {
 
 	return &Record{
 		Handle:   s.Handle,
-		Type:     s.Type,
+		Type:     s.Type(),
 		Location: text(s.Location),
 		Catalog:  s.Catalog,
 		Schema:   s.Schema,

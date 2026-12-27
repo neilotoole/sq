@@ -309,7 +309,7 @@ func TestCmdAdd(t *testing.T) {
 			gotSrc, err := tr.Run.Config.Collection.Get(tc.wantHandle)
 			require.NoError(t, err)
 			require.Equal(t, tc.wantHandle, gotSrc.Handle)
-			require.Equal(t, tc.wantType, gotSrc.Type)
+			require.Equal(t, tc.wantType, gotSrc.Type())
 			require.Equal(t, len(tc.wantOptions), len(gotSrc.Options))
 
 			if tc.query == nil {
@@ -722,7 +722,7 @@ func TestCmdAdd_Placeholder_AutoResolve_Env(t *testing.T) {
 	// Location is the placeholder verbatim; the resolved DSN is not persisted.
 	require.Equal(t, "${env:SQ_TEST_DSN_FOR_ADD}", src.Location.Reveal())
 	// Driver was inferred from the resolved URL's scheme.
-	require.Equal(t, drivertype.Pg, src.Type)
+	require.Equal(t, drivertype.Pg, src.Type())
 }
 
 // TestCmdAdd_BareOpURI_IsAutoWrapped verifies the 1Password copy-paste
@@ -747,7 +747,7 @@ func TestCmdAdd_BareOpURI_IsAutoWrapped(t *testing.T) {
 	require.NoError(t, err)
 	// The location stored in YAML is the canonical wrapped form.
 	require.Equal(t, "${op://Private/sakila_pg/dsn}", src.Location.Reveal())
-	require.Equal(t, drivertype.Pg, src.Type)
+	require.Equal(t, drivertype.Pg, src.Type())
 }
 
 // TestCmdAdd_Placeholder_NonDSNResolved_GuidesUser verifies that when a
@@ -796,7 +796,7 @@ func TestCmdAdd_Placeholder_ExplicitDriver(t *testing.T) {
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
 	require.Equal(t, "${env:SQ_TEST_DSN_FOR_ADD_NONEXISTENT}", src.Location.Reveal())
-	require.Equal(t, drivertype.Pg, src.Type)
+	require.Equal(t, drivertype.Pg, src.Type())
 }
 
 // TestCmdAdd_Placeholder_ResolveFails verifies that when neither --driver
@@ -900,7 +900,7 @@ func TestCmdAdd_Placeholder_SkipVerifyWithDriverWorks(t *testing.T) {
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
 	require.Equal(t, "${env:SQ_TEST_DSN_FOR_ADD_NEVER_SET}", src.Location.Reveal())
-	require.Equal(t, drivertype.Pg, src.Type)
+	require.Equal(t, drivertype.Pg, src.Type())
 }
 
 // TestCmdAdd_Placeholder_StoreRejected verifies that --store with any
@@ -1285,7 +1285,6 @@ func TestCmdInspect_MalformedURLOmitsPlaceholderSecret(t *testing.T) {
 				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			src := source.Source{
 				Handle:   "@h",
-				Type:     typ,
 				Location: location.Parse(typ, typ.String()+"://alice:${env:SQ_TEST_CANARY_PW}@127.0.0.1:x/sakila"),
 			}
 			for _, cmd := range []string{"inspect", "ping"} {
@@ -1527,7 +1526,6 @@ func TestFilterToAdvertisedParams(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@rq",
-		Type:     drivertype.Rqlite,
 		Location: location.Parse(drivertype.Rqlite, "rqlite://host:4001"),
 	}
 	in := url.Values{

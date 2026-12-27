@@ -258,7 +258,7 @@ func TestGetDelimiter(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			src := &source.Source{Handle: "@data", Type: tc.typ, Location: location.Parse(tc.typ, ""), Options: tc.opts}
+			src := &source.Source{Handle: "@data", Location: location.Parse(tc.typ, ""), Options: tc.opts}
 			got, err := getDelimiter(src)
 			if tc.wantErr {
 				require.Error(t, err)

@@ -223,8 +223,8 @@ func srcDSN(ctx context.Context, src *source.Source) (string, error) {
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != Type {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	if src.Type() != Type {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
 	if err := validateTemplate(src.Location.Reveal()); err != nil {
 		return nil, err

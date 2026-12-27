@@ -43,7 +43,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 		for _, src := range items {
 			row := []string{
 				src.Handle,
-				string(src.Type),
+				string(src.Type()),
 				src.Location.Short(),
 			}
 
@@ -69,7 +69,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 		row := []string{
 			src.Handle,
 			"",
-			string(src.Type),
+			string(src.Type()),
 			pr.LocText()(src.Location),
 			renderSrcOptions(pr, src),
 		}
@@ -134,7 +134,7 @@ func (w *sourceWriter) doSource(coll *source.Collection, src *source.Source) err
 		var rows [][]string
 		row := []string{
 			src.Handle,
-			string(src.Type),
+			string(src.Type()),
 			src.Location.Short(),
 		}
 		rows = append(rows, row)
@@ -154,7 +154,7 @@ func (w *sourceWriter) doSource(coll *source.Collection, src *source.Source) err
 	var rows [][]string
 	row := []string{
 		src.Handle,
-		string(src.Type),
+		string(src.Type()),
 		w.tbl.pr.LocText()(src.Location),
 		renderSrcOptions(w.tbl.pr, src),
 	}

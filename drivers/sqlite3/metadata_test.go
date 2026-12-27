@@ -508,7 +508,6 @@ func TestIndexes_ExpressionArity(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@idx_arity_sl3",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "idx_arity.db")),
 	}
 	th.Add(src)
@@ -550,7 +549,6 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@inspect_ddl_sl3",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "inspect_ddl.db")),
 	}
 	th.Add(src)
@@ -676,7 +674,6 @@ func TestInspect_DefaultReplay(t *testing.T) {
 			th := testh.New(t)
 			src := th.Add(&source.Source{
 				Handle:   "@default_replay",
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "default_replay.db")),
 			})
 			grip := th.Open(src)
@@ -721,7 +718,6 @@ func TestInspect_CommentedTypeReplay(t *testing.T) {
 			if handle == sakila.SL3 {
 				src = th.Add(&source.Source{
 					Handle:   "@commented_types",
-					Type:     drivertype.SQLite,
 					Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "commented_types.db")),
 				})
 			} else {
@@ -792,7 +788,6 @@ func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@tblcase_sl3",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "tblcase.db")),
 	}
 	th.Add(src)
@@ -854,7 +849,6 @@ func TestTableTriggers_CaseInsensitiveTableName(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@trgcase_sl3",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "trgcase.db")),
 	}
 	th.Add(src)
@@ -925,7 +919,6 @@ func TestTableMetadata_ProblematicTableNames(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@tblnames_sl3",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "tblnames.db")),
 	}
 	th.Add(src)
@@ -992,7 +985,6 @@ func TestTableMetadata_ForeignKeys_CaseInsensitiveRefTable(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@fkcase_sl3",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "fkcase.db")),
 	}
 	th.Add(src)
@@ -1056,7 +1048,6 @@ func TestColumnNullable_RowidAlias(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@rowid_alias_sl3",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "rowid_alias.db")),
 	}
 	th.Add(src)
@@ -1143,7 +1134,6 @@ func TestListTableNames_SqlitePrefix(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@sqlite_prefix_sl3",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "sqlite_prefix.db")),
 	}
 	th.Add(src)
@@ -1209,7 +1199,6 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@untyped_max_open_one_sl3",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "untyped_max_open_one.db")),
 		Options: options.Options{
 			driver.OptConnMaxOpen.Key(): 1,

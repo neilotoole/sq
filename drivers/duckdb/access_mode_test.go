@@ -270,7 +270,6 @@ func TestDoOpen_HonorsReadOnlyContext(t *testing.T) {
 	tmp := filepath.Join(tu.TempDir(t), "doesnotexist.duckdb")
 	src := &source.Source{
 		Handle:   "@test_ro",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://"+tmp),
 	}
 
@@ -294,7 +293,6 @@ func TestPing_ReadOnly_MissingFile(t *testing.T) {
 	tmp := filepath.Join(tu.TempDir(t), "doesnotexist.duckdb")
 	src := &source.Source{
 		Handle:   "@test_ping_ro",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://"+tmp),
 	}
 

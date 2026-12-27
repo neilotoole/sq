@@ -133,8 +133,8 @@ func (d *driveri) ExecErrClassifier() driver.ExecErrClassifier {
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != Type {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	if src.Type() != Type {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
 	refs, err := secret.ExtractRefs(src.Location.Reveal())
 	if err != nil {

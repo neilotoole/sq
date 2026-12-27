@@ -146,7 +146,7 @@ c_ntz TIMESTAMP, c_ts_str TIMESTAMPTZ)`)
 	require.NoError(t, tx.Commit())
 
 	return source.Source{
-		Handle: "@duck_rt", Type: drivertype.DuckDB, Location: location.Parse(drivertype.DuckDB, "duckdb://"+path),
+		Handle: "@duck_rt", Location: location.Parse(drivertype.DuckDB, "duckdb://"+path),
 	}
 }
 
@@ -432,7 +432,7 @@ func TestRoundTrip_TblCommands(t *testing.T) {
 	const envar = "SQ_TEST_DBX_RT_LOCATION"
 	t.Setenv(envar, src.Location.Reveal())
 	phSrc := src.Clone()
-	phSrc.Location = location.Parse(phSrc.Type, "${env:"+envar+"}")
+	phSrc.Location = location.Parse(phSrc.Type(), "${env:"+envar+"}")
 
 	tr := testrun.New(ctx, t, nil).Add(*phSrc)
 	require.NoError(t, dbxfixture.Redact(tr.Exec("tbl", "copy", rtHandle+".tc", rtHandle+".tc2")))

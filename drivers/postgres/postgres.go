@@ -330,8 +330,8 @@ func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSe
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Pg {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Pg, src.Type)
+	if src.Type() != drivertype.Pg {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Pg, src.Type())
 	}
 	return src, nil
 }

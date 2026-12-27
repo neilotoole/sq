@@ -531,7 +531,6 @@ func TestInvalidLocation_OmitsCredentials(t *testing.T) {
 	d := &driveri{log: log}
 	src := &source.Source{
 		Handle: "@ch",
-		Type:   Type,
 		Location: location.Parse(Type,
 			"clickhouse://alice:ChCanaryPassword@localhost:ChCanaryPort/sakila?sig=ChCanarySignature"),
 	}
@@ -566,7 +565,6 @@ func TestValidateSource_DoesNotLogPassword(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@ch",
-		Type:     Type,
 		Location: location.Parse(Type, "clickhouse://alice:"+passwd+"@localhost/sakila?secure=true&sig=FakeSignature"),
 	}
 
@@ -596,7 +594,6 @@ func TestDoOpen_DoesNotLogPassword(t *testing.T) {
 	d := &driveri{log: log}
 	src := &source.Source{
 		Handle:   "@ch",
-		Type:     Type,
 		Location: location.Parse(Type, "clickhouse://alice:"+passwd+"@localhost/sakila?sig=FakeSignature"),
 	}
 
@@ -1021,7 +1018,6 @@ func TestValidateSource_MalformedPlaceholder(t *testing.T) {
 	d := &driveri{log: slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	src := &source.Source{
 		Handle:   "@ch",
-		Type:     Type,
 		Location: location.Parse(Type, "clickhouse://alice:${ChCanary:path}@localhost/sakila"),
 	}
 	_, err := d.ValidateSource(src)

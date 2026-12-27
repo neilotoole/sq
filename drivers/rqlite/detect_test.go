@@ -137,7 +137,6 @@ func countingHandler(h http.Handler, n *atomic.Int64) http.Handler {
 func detectTestSrc(loc string) *source.Source {
 	return &source.Source{
 		Handle:   "@rq",
-		Type:     drivertype.Rqlite,
 		Location: location.Parse(drivertype.Rqlite, loc),
 	}
 }

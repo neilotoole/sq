@@ -192,7 +192,6 @@ func TestPathFromLocation(t *testing.T) {
 		t.Run(tu.Name(tc.srcType, tc.loc), func(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@h",
-				Type:     tc.srcType,
 				Location: location.Parse(tc.srcType, tc.loc),
 			}
 			got, err := PathFromLocation(src)

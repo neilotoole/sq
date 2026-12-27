@@ -217,7 +217,7 @@ func TestDatasetProject(t *testing.T) {
 			f.handle(routeResults, func(r *fakeReq) fakeResp { return resultPage(r.ID, schema, "", rawRowOf("1")) })
 
 			src := &source.Source{
-				Handle: "@bq", Type: Type, Location: location.Parse(Type, tc.loc), Catalog: tc.catalog, Schema: tc.schema,
+				Handle: "@bq", Location: location.Parse(Type, tc.loc), Catalog: tc.catalog, Schema: tc.schema,
 			}
 			cfg, err := newTestDriver(f).configFor(t.Context(), src)
 			require.NoError(t, err)

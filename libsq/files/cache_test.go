@@ -60,7 +60,7 @@ func populateLeaf(t *testing.T, leafDir string) (cacheDB string) {
 func TestFiles_CacheClearSourceAll_ClearsAllLeaves(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 
-	src := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	src := &source.Source{Handle: "@prod", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 
 	currentLeaf, currentDB, _, err := fs.CachePaths(src)
 	require.NoError(t, err)
@@ -82,9 +82,9 @@ func TestFiles_CacheClearSourceAll_ClearsAllLeaves(t *testing.T) {
 func TestFiles_CacheClearSourceAll_PreservesNestedHandleDirs(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 
-	parent := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	parent := &source.Source{Handle: "@prod", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	nested := &source.Source{
-		Handle: "@prod/db/x", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/b.csv"),
+		Handle: "@prod/db/x", Location: location.Parse(drivertype.CSV, "/tmp/b.csv"),
 	}
 
 	parentLeaf, parentDB, _, err := fs.CachePaths(parent)
@@ -109,7 +109,7 @@ func TestFiles_CacheClearSourceAll_PreservesNestedHandleDirs(t *testing.T) {
 func TestFiles_CacheClearSourceAll_BlockedByLockHolder(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 
-	src := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	src := &source.Source{Handle: "@prod", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	leafDir, cacheDB, _, err := fs.CachePaths(src)
 	require.NoError(t, err)
 	populateLeaf(t, leafDir)
@@ -137,7 +137,7 @@ func TestFiles_CacheClearSourceAll_BlockedByLockHolder(t *testing.T) {
 func TestFiles_CacheClearAll_BlockedByLockHolder(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 
-	src := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	src := &source.Source{Handle: "@prod", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	leafDir, cacheDB, _, err := fs.CachePaths(src)
 	require.NoError(t, err)
 	populateLeaf(t, leafDir)
@@ -212,7 +212,7 @@ func TestFiles_CacheClearAll_TimeoutIsOverall(t *testing.T) {
 func TestFiles_CacheClearAll_WaitsForLockHolder(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 
-	src := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	src := &source.Source{Handle: "@prod", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	leafDir, cacheDB, _, err := fs.CachePaths(src)
 	require.NoError(t, err)
 	populateLeaf(t, leafDir)
@@ -262,7 +262,7 @@ func TestFiles_CacheClearAll_NestedDirs(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 
 	for _, handle := range []string{"@prod", "@prod/db/x", "@a/b/c"} {
-		src := &source.Source{Handle: handle, Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+		src := &source.Source{Handle: handle, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 		leafDir, _, _, err := fs.CachePaths(src)
 		require.NoError(t, err)
 		populateLeaf(t, leafDir)
@@ -346,7 +346,7 @@ func TestFiles_CacheClearAll_Canceled(t *testing.T) {
 func TestFiles_CacheClearSourceAll_Canceled(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 
-	src := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	src := &source.Source{Handle: "@prod", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	handleDir := filepath.Join(fs.CacheDir(), "sources", "prod")
 	leafDir := filepath.Join(handleDir, "a0000000")
 	populateLeaf(t, leafDir)
@@ -412,7 +412,7 @@ func clearCanceledWhileWaiting(t *testing.T, cancel context.CancelFunc, parentDi
 func TestFiles_CacheClearSourceAll_ContinuesPastLockedLeaf(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 
-	src := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	src := &source.Source{Handle: "@prod", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	handleDir := filepath.Join(fs.CacheDir(), "sources", "prod")
 
 	const n = 12

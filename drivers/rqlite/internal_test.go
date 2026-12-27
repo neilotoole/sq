@@ -344,7 +344,6 @@ func Test_DiscoveryError(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@rq",
 		Location: location.Parse(drivertype.Rqlite, "rqlite://localhost:4001"),
-		Type:     drivertype.Rqlite,
 	}
 	gorqliteErr := errors.New("tried all peers unsuccessfully. here are the results:\n" +
 		`   peer #0: http://rqlite1:4001/db/query failed due to ` +
@@ -392,7 +391,7 @@ func Test_rewriteAuthError(t *testing.T) {
 		"failed due to got: 401 Unauthorized, message:")
 
 	newSrc := func(loc string) *source.Source {
-		return &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, loc), Type: drivertype.Rqlite}
+		return &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, loc)}
 	}
 
 	t.Run("nil", func(t *testing.T) {
@@ -499,7 +498,6 @@ func Test_grip_MetadataEnrichment(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@rq",
 		Location: location.Parse(drivertype.Rqlite, "rqlite://localhost:4001"),
-		Type:     drivertype.Rqlite,
 	}
 	g := &grip{db: db, src: src}
 
@@ -553,7 +551,6 @@ func Test_enrichingSQLDriver_ErrWrapFunc(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@rq",
 		Location: location.Parse(drivertype.Rqlite, "rqlite://localhost:4001"),
-		Type:     drivertype.Rqlite,
 	}
 	g := &grip{src: src, drvrw: &enrichingSQLDriver{driveri: &driveri{}, src: src}}
 
@@ -825,7 +822,7 @@ func Test_rewritePeerDiscoveryError(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, tc.loc), Type: drivertype.Rqlite}
+			src := &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, tc.loc)}
 			got := rewritePeerDiscoveryError(tc.err, src)
 
 			if tc.err == nil {

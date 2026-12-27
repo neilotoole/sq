@@ -311,8 +311,8 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 // dsnFromLocation at every Open, but doing it here catches the
 // error at sq add time even when --skip-verify suppresses Ping.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Rqlite {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Rqlite, src.Type)
+	if src.Type() != drivertype.Rqlite {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Rqlite, src.Type())
 	}
 
 	// If the location contains a ${scheme:path} secret placeholder

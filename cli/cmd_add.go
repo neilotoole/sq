@@ -434,7 +434,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	drvr, err := ru.DriverRegistry.DriverFor(src.Type)
+	drvr, err := ru.DriverRegistry.DriverFor(src.Type())
 	if err != nil {
 		return err
 	}
@@ -501,7 +501,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 // runs for the same file from failing. The ping only opens a local file, so it
 // doesn't hold up other commands for long.
 func pingAddedSource(ctx context.Context, ru *run.Run, drvr driver.Driver, src *source.Source) error {
-	if src.Type == drivertype.DuckDB {
+	if src.Type() == drivertype.DuckDB {
 		lock, err := ru.ConfigStore.Lockfile()
 		if err != nil {
 			return errz.Wrap(err, "failed to get config lock")
@@ -781,7 +781,7 @@ func checkPathEscape(typedPath string) error {
 // for other driver types and for non-file forms (e.g. duckdb
 // ":memory:").
 func fileDBPath(typ drivertype.Type, loc string) (string, bool) {
-	src := &source.Source{Type: typ, Location: location.Parse(typ, loc)}
+	src := &source.Source{Location: location.Parse(typ, loc)}
 	if typ == drivertype.SQLite {
 		p, err := sqlite3.PathFromLocation(src)
 		return p, err == nil
@@ -1032,7 +1032,7 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 			return loc, "", err
 		}
 		// loc is unescaped already, so it isn't a template.
-		probe := &source.Source{Type: typ, Location: location.ParseLiteral(typ, loc)}
+		probe := &source.Source{Location: location.ParseLiteral(typ, loc)}
 		if _, err = drvr.ValidateSource(probe); err != nil {
 			return loc, "", err
 		}

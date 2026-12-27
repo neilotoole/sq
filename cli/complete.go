@@ -308,7 +308,7 @@ func completeOptKey(cmd *cobra.Command, _ []string, toComplete string) ([]string
 			return nil, cobra.ShellCompDirectiveError
 		}
 
-		opts := filterOptionsForSrc(src.Type, ru.OptionsRegistry.Opts()...)
+		opts := filterOptionsForSrc(src.Type(), ru.OptionsRegistry.Opts()...)
 		keys = lo.Map(opts, func(item options.Opt, _ int) string {
 			return item.Key()
 		})
@@ -361,7 +361,7 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 	if cmdFlagChanged(cmd, flag.ConfigSrc) {
 		if handle, err := cmd.Flags().GetString(flag.ConfigSrc); err == nil {
 			if src, err := ru.Config.Collection.Get(handle); err == nil &&
-				(!opt.HasTag(options.TagSource) || isOtherDriverOpt(src.Type, opt)) {
+				(!opt.HasTag(options.TagSource) || isOtherDriverOpt(src.Type(), opt)) {
 				return nil, cobra.ShellCompDirectiveNoFileComp
 			}
 		}
@@ -528,7 +528,7 @@ func (c activeSchemaCompleter) complete(cmd *cobra.Command, args []string, toCom
 		return nil, cobra.ShellCompDirectiveError
 	}
 
-	drvr, err := ru.DriverRegistry.SQLDriverFor(src.Type)
+	drvr, err := ru.DriverRegistry.SQLDriverFor(src.Type())
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveError
 	}
@@ -929,7 +929,7 @@ func isSQLDriver(ru *run.Run, handle string) (bool, error) {
 		return false, err
 	}
 
-	drvr, err := ru.DriverRegistry.DriverFor(src.Type)
+	drvr, err := ru.DriverRegistry.DriverFor(src.Type())
 	if err != nil {
 		return false, err
 	}

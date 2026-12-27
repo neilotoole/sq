@@ -40,7 +40,7 @@ func TestCmdTblTruncate_ResolvesSecrets(t *testing.T) {
 	reg := secret.NewRegistry()
 	reg.Register("env", env.NewResolver())
 	src := &source.Source{
-		Handle: "@trunc", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "${env:"+envar+"}"),
+		Handle: "@trunc", Location: location.Parse(drivertype.Pg, "${env:"+envar+"}"),
 	}
 
 	drvr := &fakeTruncDriver{}

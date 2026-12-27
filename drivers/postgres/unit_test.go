@@ -80,13 +80,13 @@ func TestDriver_Renderer(t *testing.T) {
 func TestDriver_ValidateSource(t *testing.T) {
 	d := &driveri{log: lg.Discard()}
 
-	src := &source.Source{Handle: "@h", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, pgLoc)}
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.Pg, pgLoc)}
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
 	require.Same(t, src, got)
 
 	_, err = d.ValidateSource(&source.Source{
-		Handle: "@h", Type: drivertype.Type("mysql"), Location: location.Parse(drivertype.Type("mysql"), ""),
+		Handle: "@h", Location: location.Parse(drivertype.Type("mysql"), ""),
 	})
 	require.Error(t, err)
 }
@@ -240,21 +240,21 @@ func TestTblfmt(t *testing.T) {
 
 func TestGetPoolConfig(t *testing.T) {
 	// Basic parse.
-	src := &source.Source{Handle: "@h", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, pgLoc)}
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.Pg, pgLoc)}
 	cfg, err := getPoolConfig(src, false)
 	require.NoError(t, err)
 	require.Equal(t, "sakila", cfg.ConnConfig.Database)
 
 	// Catalog override rewrites the database in the connection string.
 	src2 := &source.Source{
-		Handle: "@h", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, pgLoc), Catalog: "other_db",
+		Handle: "@h", Location: location.Parse(drivertype.Pg, pgLoc), Catalog: "other_db",
 	}
 	cfg2, err := getPoolConfig(src2, false)
 	require.NoError(t, err)
 	require.Equal(t, "other_db", cfg2.ConnConfig.Database)
 
 	// includeConnTimeout sets connect_timeout in the conn string.
-	src3 := &source.Source{Handle: "@h", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, pgLoc)}
+	src3 := &source.Source{Handle: "@h", Location: location.Parse(drivertype.Pg, pgLoc)}
 	src3.Options = options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second}
 	cfg3, err := getPoolConfig(src3, true)
 	require.NoError(t, err)
@@ -262,7 +262,7 @@ func TestGetPoolConfig(t *testing.T) {
 
 	// A malformed location is an error.
 	_, err = getPoolConfig(&source.Source{
-		Handle: "@h", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "://bad"),
+		Handle: "@h", Location: location.Parse(drivertype.Pg, "://bad"),
 	}, false)
 	require.Error(t, err)
 }

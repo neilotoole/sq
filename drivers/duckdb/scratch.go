@@ -23,7 +23,6 @@ var _ driver.ScratchSrcFunc = NewScratchSource
 // sq uses SQLite for its scratch databases. Only tests use DuckDB so far.
 func NewScratchSource(_ context.Context, fpath string) (src *source.Source, clnup func() error, err error) {
 	src = &source.Source{
-		Type:   drivertype.DuckDB,
 		Handle: source.ScratchHandle,
 		// The path isn't a template, even if it looks like it has a placeholder.
 		Location: location.ParseLiteral(drivertype.DuckDB, Prefix+filepath.ToSlash(fpath)),

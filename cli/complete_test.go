@@ -1101,7 +1101,6 @@ func TestCompleteOptValue_csvDelim(t *testing.T) {
 	// rejects the option for it (#2103).
 	xtr := testrun.New(context.Background(), t, nil).Add(source.Source{
 		Handle:   "@xlsx",
-		Type:     drivertype.XLSX,
 		Location: location.Parse(drivertype.XLSX, proj.Abs(sakila.PathXLSX)),
 	})
 	got := testComplete(t, xtr, "config", "set", "--"+flag.ConfigSrc, "@xlsx", "driver.csv.delim", "")
@@ -1119,7 +1118,6 @@ func TestCompleteOptValue_csvDelim(t *testing.T) {
 	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.TSV} {
 		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
 			Handle:   "@data",
-			Type:     typ,
 			Location: location.Parse(typ, proj.Abs(sakila.PathCSVActor)),
 		})
 		got := testComplete(t, tr, "config", "set", "--"+flag.ConfigSrc, "@data", "driver.csv.delim", "")
@@ -1140,7 +1138,6 @@ func TestCompleteOptValue_tinyint1As(t *testing.T) {
 	} {
 		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
 			Handle:   "@my",
-			Type:     drivertype.MySQL,
 			Location: location.Parse(drivertype.MySQL, "mysql://sakila:p_ssW0rd@localhost:3306/sakila"),
 		})
 		got := testComplete(t, tr, args...)

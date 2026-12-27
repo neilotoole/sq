@@ -27,7 +27,6 @@ func TestHarnessGripsResolvesEnvPlaceholder(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@secret_env_sl3",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://${env:SQ_TEST_SECRET_SL3_PATH}"),
 	}
 	th.Add(src)
@@ -61,7 +60,6 @@ func TestHelperSourceResolvesEnvPlaceholder(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@source_resolve_sl3",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://${env:SQ_TEST_SOURCE_RESOLVE_DB}"),
 	}
 	th.Add(src)
@@ -70,7 +68,7 @@ func TestHelperSourceResolvesEnvPlaceholder(t *testing.T) {
 	// For SQLite, Source copies the db to a temp file and rewrites Location
 	// to the copy; the key assertion is that no ${...} placeholder survives.
 	require.NotContains(t, got.Location.Reveal(), "${", "placeholder must be resolved")
-	require.Equal(t, drivertype.SQLite, got.Type)
+	require.Equal(t, drivertype.SQLite, got.Type())
 
 	// And it actually opens and queries.
 	grip := th.Open(got)

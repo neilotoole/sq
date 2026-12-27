@@ -46,7 +46,6 @@ func TestCmdConfigEdit_SchemaDirective(t *testing.T) {
 
 			tr := testrun.New(t.Context(), t, nil).Hush().Add(source.Source{
 				Handle:   "@data",
-				Type:     drivertype.CSV,
 				Location: location.Parse(drivertype.CSV, filepath.Join(dir, "data.csv")),
 			})
 			store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
@@ -113,7 +112,6 @@ func TestCmdConfigEditSource_KeepsPassword(t *testing.T) {
 
 			tr := testrun.New(t.Context(), t, nil).Hush().Add(source.Source{
 				Handle:   "@pg",
-				Type:     drivertype.Pg,
 				Location: location.Parse(drivertype.Pg, loc),
 			})
 			store, ok := tr.Run.ConfigStore.(*yamlstore.Store)

@@ -102,7 +102,7 @@ func TestCmdExplore_TableSelectors(t *testing.T) {
 	cfg := stubExplore(t)
 	th := testh.New(t)
 	src := source.Source{
-		Handle: "@mixed", Type: drivertype.SQLite,
+		Handle:   "@mixed",
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "mixed.db"))),
 	}
 	for _, name := range []string{"odd name", "a.b", "007bond"} {
@@ -130,7 +130,7 @@ func TestCmdExplore_SchemaCompletion(t *testing.T) {
 	require.Contains(t, testComplete(t, tr, "explore", ".actor", "--src.schema", "").values, "main")
 	// An explicit handle must work even when the active source is offline.
 	offline := source.Source{
-		Handle: "@offline", Type: drivertype.SQLite,
+		Handle: "@offline",
 		Location: location.Parse(drivertype.SQLite,
 			"sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "missing.db"))),
 	}

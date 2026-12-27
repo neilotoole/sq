@@ -229,7 +229,6 @@ func TestPathFromLocation(t *testing.T) {
 		t.Run(tc.loc, func(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@h1",
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, tc.loc),
 			}
 
@@ -369,7 +368,6 @@ func TestPlaceholderLocation_Connect(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@gh798",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "${env:SQ_TEST_GH798_DB_PATH}"),
 	}
 
@@ -422,7 +420,6 @@ func testReadOnlyOpenMissingFile(t *testing.T, asURI bool) {
 				path := filepath.Join(tu.TempDir(t, "db %2F #1"), "missing.db")
 				src := &source.Source{
 					Handle:   "@missing_" + stringz.Uniq8(),
-					Type:     drivertype.SQLite,
 					Location: location.Parse(drivertype.SQLite, testSQLiteLocation(path, asURI)),
 				}
 				drvr := th.DriverFor(src)
@@ -480,7 +477,7 @@ func TestReadOnlyOpen_NewConnection(t *testing.T) {
 			require.NoError(t, err)
 
 			loc := testSQLiteLocation(path, tc.uri) + tc.suffix
-			src := &source.Source{Handle: "@db", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, loc)}
+			src := &source.Source{Handle: "@db", Location: location.Parse(drivertype.SQLite, loc)}
 			drvr := th.DriverFor(src)
 			grip, err := drvr.Open(th.Context, src, driver.ModeReadOnly)
 			require.NoError(t, err)
@@ -538,7 +535,7 @@ func TestReadOnlyOpen_Errors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			th := testh.New(t)
 			loc := sqlite3.Prefix + tc.dsn
-			src := &source.Source{Handle: "@db", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, loc)}
+			src := &source.Source{Handle: "@db", Location: location.Parse(drivertype.SQLite, loc)}
 			err := th.DriverFor(src).Ping(th.Context, src, driver.ModeReadOnly)
 			if strings.HasPrefix(tc.dsn, "?") {
 				assert.NoFileExists(t, tc.dsn)
@@ -557,7 +554,6 @@ func TestReadOnlyOpen_RedactsPathInLogs(t *testing.T) {
 	path := tu.TempFile(t, marker+".db")
 	src := &source.Source{
 		Handle:   "@probe",
-		Type:     drivertype.SQLite,
 		Location: location.ParseLiteral(drivertype.SQLite, testSQLiteLocation(path, false)),
 	}
 	drvr := th.DriverFor(src)
@@ -639,7 +635,6 @@ func TestReadOnlyOpen_RedactsQueryValues(t *testing.T) {
 				th := testh.New(t)
 				src := &source.Source{
 					Handle:   "@probe",
-					Type:     drivertype.SQLite,
 					Location: location.Parse(drivertype.SQLite, sqlite3.Prefix+filepath.ToSlash(path)+"?"+tc.query),
 				}
 				resolved, err := driver.ResolveSourceSecrets(th.Context, reg, src)
@@ -681,7 +676,7 @@ func TestReadOnlyOpen_LegacyCache(t *testing.T) {
 // openTestDB opens a grip on loc in mode, and returns its DB.
 func openTestDB(t *testing.T, th *testh.Helper, loc string, mode driver.AccessMode) *sql.DB {
 	t.Helper()
-	src := &source.Source{Handle: "@db", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, loc)}
+	src := &source.Source{Handle: "@db", Location: location.Parse(drivertype.SQLite, loc)}
 	grip, err := th.DriverFor(src).Open(th.Context, src, mode)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, grip.Close()) })
@@ -763,7 +758,6 @@ func TestOpen_ImmutableIgnoresLock(t *testing.T) {
 			// Without immutable, the lock blocks the open.
 			src := &source.Source{
 				Handle:   "@db",
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, testSQLiteLocation(path, false)+"?_busy_timeout=1"),
 			}
 			_, err = th.DriverFor(src).Open(th.Context, src, mode)
@@ -864,7 +858,6 @@ func TestReadWriteOpen_MissingFile(t *testing.T) {
 				path := filepath.Join(tu.TempDir(t, "db %2F #1"), "missing.db")
 				src := &source.Source{
 					Handle:   "@db",
-					Type:     drivertype.SQLite,
 					Location: location.Parse(drivertype.SQLite, testSQLiteLocation(path, false)+tc.query),
 				}
 				err := op(th.Context, th.DriverFor(src), src, driver.ModeReadWrite)
@@ -902,7 +895,6 @@ func TestDriveri_AlterTableColumnKinds(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 
@@ -1001,7 +993,6 @@ func TestDriveri_AlterTableColumnKinds_QuotedIdentifier(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@test",
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 			}
 
@@ -1038,7 +1029,6 @@ func TestDriveri_AlterTruncate_EmbeddedQuoteIdentifier(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 
@@ -1111,7 +1101,6 @@ func TestDriveri_AlterTableColumnKinds_EscapedQuoteColumnName(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@test",
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 			}
 
@@ -1145,7 +1134,6 @@ func TestDriveri_AlterTableColumnKinds_SingleQuotedTableName(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 
@@ -1176,7 +1164,6 @@ func TestDriveri_CopyTable_SingleQuotedTableName(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 
@@ -1239,7 +1226,6 @@ func TestDriveri_AlterTableColumnKinds_ColumnNamePrefixesType(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@test",
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 			}
 
@@ -1274,7 +1260,6 @@ func TestDriveri_AlterTableColumnKinds_PreservesAutoincrementSeq(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 
@@ -1322,7 +1307,6 @@ func TestDriveri_AlterTableColumnKinds_AutoincrementSeqEmptiedTable(t *testing.T
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 
@@ -1367,7 +1351,6 @@ func TestDriveri_AlterTableColumnKinds_AutoincrementSeqNeighborUntouched(t *test
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 
@@ -1409,7 +1392,6 @@ func TestDriveri_CopyTable_TableIdentInDefaultLiteral(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 
@@ -1452,7 +1434,6 @@ func openSqliteForFKTest(t *testing.T) (*testh.Helper, *sql.DB, driver.SQLDriver
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 	grip := th.Open(src)
@@ -1777,7 +1758,6 @@ func TestBusyTimeoutDefault(t *testing.T) {
 
 			src := &source.Source{
 				Handle:   "@gh699_" + tc.name,
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, loc),
 			}
 
@@ -1802,7 +1782,7 @@ func TestPrepareInsertConn(t *testing.T) {
 
 	loc := testSQLiteLocation(path, false)
 	newSrc := func(typ drivertype.Type, loc string) *source.Source {
-		return &source.Source{Handle: "@query", Type: typ, Location: location.Parse(typ, loc)}
+		return &source.Source{Handle: "@query", Location: location.Parse(typ, loc)}
 	}
 	for _, tc := range []struct {
 		name      string
@@ -1848,7 +1828,6 @@ func TestSourceMetadata_Memory(t *testing.T) {
 			path := filepath.Join(tu.TempDir(t), "mem.db")
 			src := &source.Source{
 				Handle:   "@mem",
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, testSQLiteLocation(path, false)+"?mode=memory"),
 			}
 			grip, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
@@ -1875,7 +1854,7 @@ func TestSourceMetadata_FileRemoved(t *testing.T) {
 	th := testh.New(t)
 	path := newTestDBFile(t)
 	src := &source.Source{
-		Handle: "@db", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, testSQLiteLocation(path, false)),
+		Handle: "@db", Location: location.Parse(drivertype.SQLite, testSQLiteLocation(path, false)),
 	}
 	grip, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
 	require.NoError(t, err)
@@ -1901,7 +1880,6 @@ func TestSourceMetadata_LocationWithConnParams(t *testing.T) {
 	// First, create a tiny db with no conn params.
 	bootSrc := &source.Source{
 		Handle:   "@bootstrap",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(dbPath)),
 	}
 	bootGrip := th.Open(bootSrc)
@@ -1917,7 +1895,6 @@ func TestSourceMetadata_LocationWithConnParams(t *testing.T) {
 
 	roSrc := &source.Source{
 		Handle:   "@ro",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, roLoc),
 	}
 	roGrip := th.Open(roSrc)
@@ -2023,7 +2000,6 @@ func TestDriveri_CopyTable_CopiesIndexesAndTriggers(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 
@@ -2115,7 +2091,6 @@ func TestDriveri_CopyTable_TriggerBodySelfRef(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 
@@ -2168,7 +2143,6 @@ func TestDriveri_CopyTable_NoCompanions_StructureOnly(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 
@@ -2217,7 +2191,6 @@ func TestDriveri_TableExists_CaseInsensitive(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@tblexists_case",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "tblexists_case.db")),
 	}
 
@@ -2252,7 +2225,6 @@ func TestDriveri_AlterTruncate_CaseInsensitiveName(t *testing.T) {
 	ctx := th.Context
 	src := &source.Source{
 		Handle:   "@alter_truncate_case",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "alter_truncate_case.db")),
 	}
 	grip := th.Open(src)
@@ -2304,7 +2276,6 @@ func TestDriveri_CopyTable_CaseInsensitiveName(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@copy_case",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "copy_case.db")),
 	}
 
@@ -2359,7 +2330,6 @@ func TestDriveri_CopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@copy_trg_alias",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "copy_trg_alias.db")),
 	}
 
@@ -2414,7 +2384,6 @@ func TestDriveri_CopyTable_TriggerDestNameCaptured(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@copy_trg_capture",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "copy_trg_capture.db")),
 	}
 
@@ -2461,7 +2430,6 @@ func TestDriveri_CopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@copy_kelvin",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "copy_kelvin.db")),
 	}
 
@@ -2524,7 +2492,6 @@ func TestUUIDColumn(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@test_uuid",
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 			}
 
@@ -2579,7 +2546,6 @@ func TestDriveri_AlterTableColumnKinds_UUID(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 	grip := th.Open(src)
@@ -2653,7 +2619,6 @@ func TestKindUUID_TextAffinity(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 	grip := th.Open(src)
@@ -2702,7 +2667,6 @@ func TestDriveri_AlterTableColumnKinds_UUIDReplacesCollate(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 	}
 	grip := th.Open(src)
@@ -2774,7 +2738,6 @@ func TestDriveri_AlterTableColumnKinds_UUIDCollateAfterComment(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@test",
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "test.db")),
 			}
 			grip := th.Open(src)

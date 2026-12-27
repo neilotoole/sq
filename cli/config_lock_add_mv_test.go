@@ -49,7 +49,7 @@ func checkConfigLockScope(t *testing.T, tr *testrun.TestRun) *lockCheckStore {
 // can block on a secret. See #2206.
 func TestCmdMv_ConfigLock(t *testing.T) {
 	newSrc := source.Source{
-		Handle: "@prod/new", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://localhost/new"),
+		Handle: "@prod/new", Location: location.Parse(drivertype.Pg, "postgres://localhost/new"),
 	}
 
 	testCases := []struct {
@@ -73,7 +73,7 @@ func TestCmdMv_ConfigLock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := noLockWaitContext(t)
 			src := source.Source{
-				Handle: tc.handle, Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),
+				Handle: tc.handle, Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),
 			}
 			if src.Handle == "" {
 				src.Handle = "@dev/db"
@@ -185,7 +185,7 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 		ctx := noLockWaitContext(t)
 		tr := testrun.New(ctx, t, nil).Add(
 			source.Source{
-				Handle: "@dev/db", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),
+				Handle: "@dev/db", Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),
 			},
 		)
 		require.NoError(t, testrun.New(ctx, t, tr).Exec("group", "dev"))
@@ -225,7 +225,7 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 		ctx := noLockWaitContext(t)
 		tr := testrun.New(ctx, t, nil).Add(
 			source.Source{
-				Handle: "@prod/db", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://localhost/prod"),
+				Handle: "@prod/db", Location: location.Parse(drivertype.Pg, "postgres://localhost/prod"),
 			},
 		)
 		dbPath := filepath.Join(tu.TempDir(t), "new.db")

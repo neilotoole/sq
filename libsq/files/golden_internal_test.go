@@ -24,7 +24,6 @@ func TestCacheKey_Golden(t *testing.T) {
 		// fields changes the hash.
 		src := &source.Source{
 			Handle:   "@" + c.Name,
-			Type:     c.Type,
 			Location: location.Parse(c.Type, c.Location),
 			Catalog:  "cat",
 			Schema:   "sch",

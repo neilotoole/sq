@@ -545,7 +545,6 @@ func TestGetDBProperties_ExplicitReadOnly(t *testing.T) {
 	ctx := context.Background()
 	src := &source.Source{
 		Handle:   "@props",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, Prefix+filepath.ToSlash(filepath.Join(tu.TempDir(t), "props.db"))),
 	}
 	drvr := &driveri{log: lgt.New(t)}

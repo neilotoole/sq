@@ -139,7 +139,7 @@ func (gs *Grips) DriverOf(src *source.Source, mode AccessMode) (Driver, error) {
 	if ok {
 		return grip.SQLDriver(), nil
 	}
-	return gs.drvrs.DriverFor(src.Type)
+	return gs.drvrs.DriverFor(src.Type())
 }
 
 // RegisteredSQLDrivers returns the available SQL drivers without opening
@@ -172,7 +172,7 @@ func (gs *Grips) IsSQLSource(src *source.Source) bool {
 		return false
 	}
 
-	drvr, err := gs.drvrs.DriverFor(src.Type)
+	drvr, err := gs.drvrs.DriverFor(src.Type())
 	if err != nil {
 		return false
 	}
@@ -274,7 +274,7 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 	// still-placeholder-shaped string must not be reinterpreted as a
 	// file path; it passes through for the driver to reject.
 	if resolved != src.Location.Reveal() {
-		if resolved, err = location.MungeForDriver(src.Type, resolved); err != nil {
+		if resolved, err = location.MungeForDriver(src.Type(), resolved); err != nil {
 			// Don't echo the resolved location: it is secret material.
 			if len(refs) > 0 {
 				return nil, errz.Wrapf(err, "source %s: invalid location after resolving placeholders", src.Handle)
@@ -284,7 +284,7 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 	}
 
 	clone := src.Clone()
-	clone.Location = location.ParseLiteral(src.Type, resolved)
+	clone.Location = location.ParseLiteral(src.Type(), resolved)
 	return clone, nil
 }
 
@@ -301,7 +301,7 @@ func (gs *Grips) doOpen(ctx context.Context, src *source.Source, mode AccessMode
 		return nil, err
 	}
 
-	drvr, err := gs.drvrs.DriverFor(src.Type)
+	drvr, err := gs.drvrs.DriverFor(src.Type())
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +348,7 @@ func (gs *Grips) OpenEphemeral(ctx context.Context) (Grip, error) {
 	src.Handle = "@ephemeral_" + stringz.Uniq8()
 
 	clnup.AddE(cleanFn)
-	drvr, err := gs.drvrs.DriverFor(src.Type)
+	drvr, err := gs.drvrs.DriverFor(src.Type())
 	if err != nil {
 		lg.WarnIfFuncError(log, msgCloseDB, clnup.Run)
 		return nil, err
@@ -395,7 +395,7 @@ func (gs *Grips) openNewCacheGrip(ctx context.Context, src *source.Source, cache
 	}
 	log.Debug("Opening scratch cache src", lga.Src, scratchSrc)
 
-	backingDrvr, err := gs.drvrs.DriverFor(scratchSrc.Type)
+	backingDrvr, err := gs.drvrs.DriverFor(scratchSrc.Type())
 	if err != nil {
 		lg.WarnIfFuncError(log, msgRemoveScratch, cleanFn)
 		return nil, nil, err
@@ -685,7 +685,7 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 // open. If an error is returned, grip is closed.
 func (gs *Grips) reopenReadOnly(ctx context.Context, grip Grip) (Grip, error) {
 	src := grip.Source()
-	drvr, err := gs.drvrs.DriverFor(src.Type)
+	drvr, err := gs.drvrs.DriverFor(src.Type())
 	if err != nil {
 		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseDB, grip)
 		return nil, err
@@ -805,7 +805,7 @@ func (gs *Grips) OpenJoin(ctx context.Context, srcs ...*source.Source) (Grip, er
 	joinSrc.Handle = "@join_" + stringz.Uniq8()
 
 	clnup.AddE(cleanFn)
-	drvr, err := gs.drvrs.DriverFor(joinSrc.Type)
+	drvr, err := gs.drvrs.DriverFor(joinSrc.Type())
 	if err != nil {
 		lg.WarnIfFuncError(log, msgCloseJoinDB, clnup.Run)
 		return nil, err

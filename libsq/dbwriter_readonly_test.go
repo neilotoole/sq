@@ -56,7 +56,7 @@ func TestDBWriter_ReadOnlyDest(t *testing.T) {
 	}
 
 	grip := roGrip{t: t, src: &source.Source{
-		Handle: "@ro", Type: testh.ReadOnlyType, Location: location.Parse(testh.ReadOnlyType, ""),
+		Handle: "@ro", Location: location.Parse(testh.ReadOnlyType, ""),
 	}}
 	w := libsq.NewDBWriter("msg", grip, "tbl", 1, libsq.DBWriterPreWriteHook{Write: hook})
 
@@ -84,7 +84,7 @@ func TestLazyDBWriter_ReadOnlyDest(t *testing.T) {
 		return nil, errors.New("openDest must not be called")
 	}
 
-	destSrc := &source.Source{Handle: "@ro", Type: testh.ReadOnlyType, Location: location.Parse(testh.ReadOnlyType, "")}
+	destSrc := &source.Source{Handle: "@ro", Location: location.Parse(testh.ReadOnlyType, "")}
 	w := libsq.NewLazyDBWriter("msg", destSrc, roSQLDriver{}, openDest, "tbl", 1)
 
 	ctx, cancelFn := context.WithCancel(context.Background())

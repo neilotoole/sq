@@ -351,7 +351,6 @@ func newCacheWithBadSrc(t *testing.T) *mdcache.Cache {
 	coll := &source.Collection{}
 	bad := &source.Source{
 		Handle:   "@bad",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3:/missing-prefix/foo.db"),
 	}
 	require.NoError(t, coll.Add(bad))
@@ -393,7 +392,6 @@ func newCacheWithCorruptSrc(t *testing.T) *mdcache.Cache {
 	coll := &source.Collection{}
 	bad := &source.Source{
 		Handle:   "@corrupt",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+p),
 	}
 	require.NoError(t, coll.Add(bad))
@@ -468,7 +466,6 @@ func TestCache_SourceMeta_brokenView(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@broken_view",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "broken_view.db")),
 	}
 	for _, stmt := range []string{
@@ -581,7 +578,6 @@ func newFakeRqliteSrc(t *testing.T, handle string, catalogFn http.HandlerFunc) *
 
 	return &source.Source{
 		Handle: handle,
-		Type:   drivertype.Rqlite,
 		Location: location.Parse(drivertype.Rqlite,
 			"rqlite://"+server.Listener.Addr().String()+"?disableClusterDiscovery=true"),
 	}
@@ -600,7 +596,6 @@ func TestCache_TableMetaPair_failureDoesNotCancelPeer(t *testing.T) {
 	coll := th.NewCollection(sakila.SL3)
 	bad := &source.Source{
 		Handle:   "@bad",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3:/missing-prefix/foo.db"),
 	}
 	require.NoError(t, coll.Add(bad))

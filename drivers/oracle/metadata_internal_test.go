@@ -178,7 +178,7 @@ func TestMetadataHelpers_ErrorPaths(t *testing.T) {
 	_, err = loadSchemaObjectsMetadata(ctx, slog.New(slog.DiscardHandler), "@h", db, owner)
 	require.Error(t, err)
 
-	src := &source.Source{Handle: "@h", Type: drivertype.Oracle, Location: location.Parse(drivertype.Oracle, dsn)}
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.Oracle, dsn)}
 	_, err = getSourceMetadata(ctx, src, db, false)
 	require.Error(t, err)
 }

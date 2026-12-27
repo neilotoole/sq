@@ -28,7 +28,6 @@ func TestCmdInsert_JoinsWriter(t *testing.T) {
 	// an int64.
 	src := source.Source{
 		Handle:   "@bad_" + stringz.Uniq8(),
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db"))),
 	}
 	db := th.OpenDB(&src)
@@ -58,7 +57,6 @@ func TestCmdInsert_JoinsWriter(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dest := source.Source{
 				Handle:   "@dest_" + stringz.Uniq8(),
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db"))),
 			}
 

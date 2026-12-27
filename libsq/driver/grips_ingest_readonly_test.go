@@ -118,7 +118,7 @@ func TestGrips_OpenIngest_notReopened(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			g, err := newReopenTester(t, tc.drvr).open(&source.Source{
-				Handle: source.StdinHandle, Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, source.StdinHandle),
+				Handle: source.StdinHandle, Location: location.Parse(drivertype.CSV, source.StdinHandle),
 			}, true)
 			require.NoError(t, err)
 			require.Len(t, tc.fake.opens, 1)

@@ -19,14 +19,12 @@ func TestValidSource(t *testing.T) {
 	// Invalid handle.
 	require.Error(t, validSource(&Source{
 		Handle:   "bad-handle",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "/tmp/x.db"),
 	}))
 
 	// Empty location.
 	require.Error(t, validSource(&Source{
 		Handle:   "@x",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, ""),
 	}))
 
@@ -39,7 +37,6 @@ func TestValidSource(t *testing.T) {
 	// Valid.
 	require.NoError(t, validSource(&Source{
 		Handle:   "@x",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "/tmp/x.db"),
 	}))
 }
@@ -127,7 +124,6 @@ func TestCollection_nilEntryDefenseInDepth(t *testing.T) {
 			nil,
 			{
 				Handle:   "@prod/real",
-				Type:     drivertype.Type("sqlite3"),
 				Location: location.Parse(drivertype.Type("sqlite3"), "/tmp/a.db"),
 			},
 		}

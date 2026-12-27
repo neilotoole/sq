@@ -68,7 +68,6 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@data",
-				Type:     drivertype.TSV,
 				Location: location.Parse(drivertype.TSV, "/tmp/data.tsv"),
 				Catalog:  tc.catalog,
 				Schema:   tc.schema,
@@ -76,7 +75,7 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 			}
 
 			srcReg := &options.Registry{}
-			srcReg.Add(filterOptionsForSrc(src.Type, reg.Opts()...)...)
+			srcReg.Add(filterOptionsForSrc(src.Type(), reg.Opts()...)...)
 
 			text, err := sourceEditableText(context.Background(), src, srcReg, reg, tc.verbose)
 			require.NoError(t, err)
@@ -111,7 +110,7 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 			src2, err := parseEditedSource([]byte(strings.Join(lines, "\n")))
 			require.NoError(t, err)
 			require.Equal(t, src.Handle, src2.Handle)
-			require.Equal(t, src.Type, src2.Type)
+			require.Equal(t, src.Type(), src2.Type())
 			require.Equal(t, src.Location.Reveal(), src2.Location.Reveal())
 			require.Equal(t, tc.wantCatalog, src2.Catalog)
 			require.Equal(t, tc.wantSchema, src2.Schema)
@@ -138,7 +137,6 @@ func TestSourceEditableText_MisplacedOptions(t *testing.T) {
 	multiline := "a\nb\n\n"
 	src := &source.Source{
 		Handle:   "@data",
-		Type:     drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, "/tmp/data.csv"),
 		Options: options.Options{
 			mysql.OptTinyint1As.Key():    "int",
@@ -153,7 +151,7 @@ func TestSourceEditableText_MisplacedOptions(t *testing.T) {
 	for _, verbose := range []bool{false, true} {
 		t.Run(tu.Name("verbose", verbose), func(t *testing.T) {
 			srcReg := &options.Registry{}
-			srcReg.Add(filterOptionsForSrc(src.Type, reg.Opts()...)...)
+			srcReg.Add(filterOptionsForSrc(src.Type(), reg.Opts()...)...)
 
 			text, err := sourceEditableText(context.Background(), src, srcReg, reg, verbose)
 			require.NoError(t, err)
@@ -248,9 +246,9 @@ func TestCheckEditedSourceOptions(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			shown := &source.Source{
-				Handle: "@data", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, ""), Options: tc.shown,
+				Handle: "@data", Location: location.Parse(drivertype.CSV, ""), Options: tc.shown,
 			}
-			after := &source.Source{Handle: "@renamed", Type: tc.typ, Location: location.Parse(tc.typ, ""), Options: tc.after}
+			after := &source.Source{Handle: "@renamed", Location: location.Parse(tc.typ, ""), Options: tc.after}
 			err := checkEditedSourceOptions(reg, "@data", shown, after)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
@@ -312,7 +310,6 @@ func TestApplySourceEdit(t *testing.T) {
 			cfg := config.New()
 			src := &source.Source{
 				Handle:   "@data",
-				Type:     drivertype.CSV,
 				Location: location.Parse(drivertype.CSV, "/tmp/data.csv"),
 				Options:  options.Options{mysql.OptTinyint1As.Key(): "int"},
 			}
@@ -323,7 +320,7 @@ func TestApplySourceEdit(t *testing.T) {
 
 			ru := &run.Run{Config: cfg, ConfigStore: store, OptionsRegistry: reg}
 			srcReg := &options.Registry{}
-			srcReg.Add(filterOptionsForSrc(src.Type, reg.Opts()...)...)
+			srcReg.Add(filterOptionsForSrc(src.Type(), reg.Opts()...)...)
 			before, err := sourceEditableText(ctx, src, srcReg, reg, false)
 			require.NoError(t, err)
 			after := tc.edit(string(before))

@@ -43,7 +43,7 @@ func TestCmdRemove(t *testing.T) {
 func TestCmdRemoveOutput(t *testing.T) {
 	const loc = "postgres://user:example_password@localhost/demo"
 	src := func(handle string) source.Source {
-		return source.Source{Handle: handle, Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, loc)}
+		return source.Source{Handle: handle, Location: location.Parse(drivertype.Pg, loc)}
 	}
 	for _, format := range []string{"--json", "--yaml"} {
 		t.Run(format, func(t *testing.T) {

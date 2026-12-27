@@ -332,8 +332,8 @@ func dsnFromLocation(loc string) (string, error) {
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Oracle {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Oracle, src.Type)
+	if src.Type() != drivertype.Oracle {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Oracle, src.Type())
 	}
 	return src, nil
 }

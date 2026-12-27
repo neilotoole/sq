@@ -46,7 +46,7 @@ func TestQuery_sum_floatColumn(t *testing.T) {
 			// already covered structurally: it uses the same result cast as the
 			// int/decimal cases in TestQuery_func, which force every sum() to
 			// decimal regardless of the operand type.
-			tu.SkipIf(t, src.Type == drivertype.ClickHouse,
+			tu.SkipIf(t, src.Type() == drivertype.ClickHouse,
 				"ClickHouse needs the batch-insert pipeline; sum(float) is covered via its result cast")
 
 			tblName := stringz.UniqTableName("sum_float")

@@ -36,7 +36,7 @@ func sourceMetadata(ctx context.Context, c *connector, src *source.Source, noSch
 	md := &metadata.Source{
 		Handle:    src.Handle,
 		Location:  src.Location,
-		Driver:    src.Type,
+		Driver:    src.Type(),
 		DBDriver:  Type,
 		DBProduct: productName,
 		Name:      c.cfg.Project,

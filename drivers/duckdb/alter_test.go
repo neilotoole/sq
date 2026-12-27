@@ -42,7 +42,6 @@ func newAlterTestDB(t *testing.T) (*sql.DB, *testh.Helper, *source.Source) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@alter_test",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 	}
 	th.Add(src)
@@ -158,7 +157,6 @@ func TestAlterTruncate_EmbeddedQuoteIdentifier(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@embed_quote_test",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 	}
 	th.Add(src)

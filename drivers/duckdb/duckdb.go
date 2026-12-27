@@ -299,8 +299,8 @@ func filePathFromLocation(loc string) string {
 // source. Returns an error for non-DuckDB sources and for in-memory
 // (":memory:") locations.
 func PathFromLocation(src *source.Source) (string, error) {
-	if src.Type != drivertype.DuckDB {
-		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.DuckDB, src.Type)
+	if src.Type() != drivertype.DuckDB {
+		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.DuckDB, src.Type())
 	}
 	p := filePathFromLocation(src.Location.Reveal())
 	if p == "" {
@@ -363,8 +363,8 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, mode driver.Acce
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.DuckDB {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.DuckDB, src.Type)
+	if src.Type() != drivertype.DuckDB {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.DuckDB, src.Type())
 	}
 	return src, nil
 }

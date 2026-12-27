@@ -29,7 +29,6 @@ func TestSourceWriter_Resolved(t *testing.T) {
 			name: "short",
 			src: &source.Source{
 				Handle:   "@data",
-				Type:     drivertype.CSV,
 				Location: location.ParseLiteral(drivertype.CSV, "/data/${file:alice:"+pw+"@db}.csv"),
 			},
 		},
@@ -38,7 +37,6 @@ func TestSourceWriter_Resolved(t *testing.T) {
 			name: "verbose",
 			src: &source.Source{
 				Handle:   "@app",
-				Type:     drivertype.SQLite,
 				Location: location.ParseLiteral(drivertype.SQLite, "sqlite3:///data/app.db?_auth_pass=${env:"+pw+"}"),
 			},
 			verbose: true,

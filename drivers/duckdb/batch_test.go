@@ -496,7 +496,6 @@ func BenchmarkBatchInsert(b *testing.B) {
 	th := testh.New(b)
 	src := &source.Source{
 		Handle:   "@bench",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://"+tu.TempDir(b)+"/b.duckdb"),
 	}
 	th.Add(src)

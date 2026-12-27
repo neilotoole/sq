@@ -266,7 +266,6 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 	// it scans the first row.
 	badSrc := &source.Source{
 		Handle:   "@bad_" + stringz.Uniq8(),
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db"))),
 	}
 	_, err := th.OpenDB(badSrc).ExecContext(ctx,
@@ -341,7 +340,6 @@ func TestDBWriter_waitsForSQLiteWriter(t *testing.T) {
 				ctx := th.Context
 				destGrip := th.Open(&source.Source{
 					Handle: "@dest",
-					Type:   drivertype.SQLite,
 					Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "dest.db")+
 						"?_busy_timeout=20000&_journal_mode="+journalMode+tc.params),
 				})

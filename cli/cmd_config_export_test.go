@@ -29,7 +29,6 @@ func TestCmdConfigExport_Portable(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://${keyring:abc123}"),
 	}))
 
@@ -58,7 +57,6 @@ func TestCmdConfigExport_Expand_Keyring(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc123}"),
 	}))
 
@@ -88,7 +86,6 @@ func TestCmdConfigExport_Expand_Env(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://u:${env:SQ_TEST_DB_PASS}@h/db"),
 	}))
 
@@ -114,7 +111,6 @@ func TestCmdConfigExport_Expand_EscapesDollar(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://u:${env:SQ_TEST_DB_PASS}@h/db"),
 	}))
 
@@ -145,7 +141,6 @@ func TestCmdConfigExport_Expand_ZeroRefs_DollarRoundTrip(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://u:pa$$wd@h/db"),
 	}))
 
@@ -168,7 +163,6 @@ func TestCmdConfigExport_Expand_MissingKeyring(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@orphan",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://${keyring:missing}"),
 	}))
 
@@ -190,7 +184,6 @@ func TestCmdConfigExport_Output_Portable(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://${keyring:abc123}"),
 	}))
 
@@ -222,7 +215,6 @@ func TestCmdConfigExport_Output_Expand(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:abc123}"),
 	}))
 
@@ -254,7 +246,6 @@ func TestCmdConfigExport_Expand_File(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${file:"+secretPath+"}"),
 	}))
 
@@ -283,19 +274,16 @@ func TestCmdConfigExport_Expand_MultiSource(t *testing.T) {
 	// 1) Keyring-backed.
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@pg",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "${keyring:pg_dsn}"),
 	}))
 	// 2) Env-backed (placeholder inside DSN, not whole DSN).
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@mysql",
-		Type:     drivertype.MySQL,
 		Location: location.Parse(drivertype.MySQL, "mysql://m_user:${env:SQ_TEST_MYSQL_PASS}@m.host/db"),
 	}))
 	// 3) Inline plaintext credentials — no placeholders.
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sqlite",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/inline.db"),
 	}))
 
@@ -325,7 +313,6 @@ func TestCmdConfigExport_Output_CreatesParentDir(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/inline.db"),
 	}))
 

@@ -13,7 +13,7 @@ import (
 )
 
 func toolSrc() *source.Source {
-	return &source.Source{Handle: "@h", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, pgLoc)}
+	return &source.Source{Handle: "@h", Location: location.Parse(drivertype.Pg, pgLoc)}
 }
 
 func TestDumpCatalogCmd(t *testing.T) {
@@ -51,7 +51,7 @@ func TestDumpCatalogCmd_RedactsResolvedPassword(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := toolSrc()
-			src.Location = location.ParseLiteral(src.Type,
+			src.Location = location.ParseLiteral(src.Type(),
 				"postgres://alice@localhost:5432/original?dbname=original&"+tc.key+"="+tc.password)
 			src.Catalog = "selected"
 
@@ -123,7 +123,7 @@ func TestExecCmd(t *testing.T) {
 
 	// A malformed location surfaces the getPoolConfig error.
 	_, err = ExecCmd(&source.Source{
-		Handle: "@h", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "://bad"),
+		Handle: "@h", Location: location.Parse(drivertype.Pg, "://bad"),
 	}, &ExecToolParams{})
 	require.Error(t, err)
 }

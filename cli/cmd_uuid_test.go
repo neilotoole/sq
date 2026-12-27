@@ -60,7 +60,7 @@ func isSQLiteFamily(typ drivertype.Type) bool {
 // wantUUIDResultKind returns the kind that a query result reports for a
 // column created from kind.UUID on src.
 func wantUUIDResultKind(src *source.Source) kind.Kind {
-	switch src.Type { //nolint:exhaustive // Remaining SQL engines store text.
+	switch src.Type() { //nolint:exhaustive // Remaining SQL engines store text.
 	case drivertype.Pg, drivertype.MSSQL, drivertype.DuckDB, drivertype.ClickHouse,
 		drivertype.SQLite, drivertype.Rqlite:
 		return kind.UUID
@@ -73,7 +73,7 @@ func wantUUIDResultKind(src *source.Source) kind.Kind {
 // wantUUIDColType returns the column type that inspect reports for a column
 // created from kind.UUID on src. The comparison is case-insensitive.
 func wantUUIDColType(src *source.Source) string {
-	switch src.Type { //nolint:exhaustive // Only SQL engines are created into.
+	switch src.Type() { //nolint:exhaustive // Only SQL engines are created into.
 	case drivertype.Pg:
 		return "uuid"
 	case drivertype.MSSQL:
@@ -151,7 +151,7 @@ func TestKindUUID_RoundTrip(t *testing.T) {
 			// Uppercase input: the native UUID types return canonical
 			// lowercase text. The text-backed engines (SQLite, rqlite,
 			// MySQL, MariaDB and Oracle) store the text as given.
-			if isNativeUUIDType(src.Type) {
+			if isNativeUUIDType(src.Type()) {
 				require.Equal(t, uuidUpperLow, sink.Recs[5][1])
 			} else {
 				require.Equal(t, uuidUpper, sink.Recs[5][1])
@@ -163,7 +163,7 @@ func TestKindUUID_RoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, sink.Recs, 1)
 
-			if isSQLiteFamily(src.Type) {
+			if isSQLiteFamily(src.Type()) {
 				// COLLATE NOCASE: the lowercase filter matches the value
 				// stored in uppercase.
 				slq = fmt.Sprintf(`%s.%s | where(.u == "%s")`, handle, tblDef.Name, uuidUpperLow)
@@ -193,7 +193,7 @@ func requireUUIDDest(t *testing.T, th *testh.Helper, destSrc *source.Source, des
 	}
 	require.NotNil(t, colU)
 	gotType := colU.ColumnType
-	if destSrc.Type == drivertype.ClickHouse {
+	if destSrc.Type() == drivertype.ClickHouse {
 		gotType = strings.TrimSuffix(strings.TrimPrefix(gotType, "Nullable("), ")")
 	}
 	require.True(t, strings.EqualFold(wantUUIDColType(destSrc), gotType),
@@ -208,7 +208,7 @@ func requireUUIDDest(t *testing.T, th *testh.Helper, destSrc *source.Source, des
 	require.Equal(t, uuidCanonical, sink.Recs[0][0])
 	require.Nil(t, sink.Recs[0][1])
 
-	if isSQLiteFamily(destSrc.Type) {
+	if isSQLiteFamily(destSrc.Type()) {
 		// Inspect doesn't report the collation, so check COLLATE NOCASE
 		// with an uppercase comparison.
 		query = fmt.Sprintf("SELECT %s FROM %s WHERE %s = '%s'",
@@ -277,7 +277,7 @@ func TestKindUUID_Insert(t *testing.T) {
 		csvPath := filepath.Join(tu.TempDir(t), "uuid.csv")
 		csvData := "id,u,n\n1," + strings.ToUpper(uuidCanonical) + ",\n"
 		require.NoError(t, os.WriteFile(csvPath, []byte(csvData), 0o600))
-		csvSrc := &source.Source{Handle: "@uuid_csv", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, csvPath)}
+		csvSrc := &source.Source{Handle: "@uuid_csv", Location: location.Parse(drivertype.CSV, csvPath)}
 
 		th := testh.New(t)
 		destSrc := th.Source(sakila.Duck)
@@ -313,7 +313,6 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 			require.NoError(t, os.WriteFile(csvPath, []byte(csvData), 0o600))
 			csvSrc := &source.Source{
 				Handle:   "@uuid_empty_csv",
-				Type:     drivertype.CSV,
 				Location: location.Parse(drivertype.CSV, csvPath),
 				Options: options.Options{
 					csv.OptEmptyAsNull.Key():     false,
@@ -339,7 +338,7 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 			require.NoError(t, err)
 
 			var wantEmpty any
-			switch destSrc.Type { //nolint:exhaustive // Only SQL engines are created into.
+			switch destSrc.Type() { //nolint:exhaustive // Only SQL engines are created into.
 			case drivertype.SQLite, drivertype.Rqlite, drivertype.MySQL:
 				// Also MariaDB.
 				wantEmpty = ""

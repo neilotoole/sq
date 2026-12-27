@@ -36,7 +36,6 @@ func newImplTestDB(t *testing.T) (*sql.DB, *testh.Helper, *source.Source) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@impl_test",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 	}
 	th.Add(src)
@@ -64,7 +63,7 @@ func TestValidateSource(t *testing.T) {
 	require.Equal(t, src, got)
 
 	bad := &source.Source{
-		Handle: "@bad", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, "sqlite3:///x.db"),
+		Handle: "@bad", Location: location.Parse(drivertype.SQLite, "sqlite3:///x.db"),
 	}
 	_, err = drvr.ValidateSource(bad)
 	require.Error(t, err)

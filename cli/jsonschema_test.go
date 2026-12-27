@@ -89,7 +89,6 @@ func TestJSONSchema(t *testing.T) {
 				if tc.schema == "src/src" || tc.schema == "group/group" || tc.args[0] == "ls" {
 					tr = testrun.New(t.Context(), t, nil).Hush().Add(source.Source{
 						Handle:   "@a/b/c",
-						Type:     drivertype.SQLite,
 						Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/example.db"),
 					})
 					require.NoError(t, tr.Exec(args...))
@@ -169,7 +168,6 @@ func TestJSONSchema(t *testing.T) {
 		th := testh.New(t)
 		src := source.Source{
 			Handle:   "@empty",
-			Type:     drivertype.SQLite,
 			Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "empty.db")),
 		}
 		_, err := th.OpenDB(&src).ExecContext(th.Context, "CREATE TABLE empty(x); DROP TABLE empty")
@@ -185,7 +183,6 @@ func TestJSONSchema(t *testing.T) {
 		th := testh.New(t)
 		src := source.Source{
 			Handle:   "@empty",
-			Type:     drivertype.SQLite,
 			Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "empty.db")),
 		}
 		_, err := th.OpenDB(&src).ExecContext(th.Context, "CREATE TABLE pragma_pragma_list(name)")

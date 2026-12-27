@@ -32,7 +32,6 @@ func mustCSVSrc(t *testing.T, dir, data string) *source.Source {
 	require.NoError(t, os.WriteFile(fp, []byte(data), 0o600))
 	return &source.Source{
 		Handle:   "@csv_" + stringz.Uniq8(),
-		Type:     drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, fp),
 	}
 }
@@ -60,14 +59,14 @@ func TestFiles_CacheDirFor(t *testing.T) {
 	_, fs := newTestFiles(t)
 
 	// Valid handle.
-	src := &source.Source{Handle: "@h1", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	src := &source.Source{Handle: "@h1", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	dir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
 	require.NotEmpty(t, dir)
 
 	// Stdin handle gets a unique suffix each time.
 	stdinSrc := &source.Source{
-		Handle: source.StdinHandle, Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, source.StdinHandle),
+		Handle: source.StdinHandle, Location: location.Parse(drivertype.CSV, source.StdinHandle),
 	}
 	d1, err := fs.CacheDirFor(stdinSrc)
 	require.NoError(t, err)
@@ -77,7 +76,7 @@ func TestFiles_CacheDirFor(t *testing.T) {
 
 	// Invalid handle returns an error.
 	badSrc := &source.Source{
-		Handle: "not-a-handle", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
+		Handle: "not-a-handle", Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
 	}
 	_, err = fs.CacheDirFor(badSrc)
 	require.Error(t, err)
@@ -85,7 +84,7 @@ func TestFiles_CacheDirFor(t *testing.T) {
 
 func TestFiles_CachePaths_InvalidHandle(t *testing.T) {
 	_, fs := newTestFiles(t)
-	badSrc := &source.Source{Handle: "nope", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	badSrc := &source.Source{Handle: "nope", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	_, _, _, err := fs.CachePaths(badSrc)
 	require.Error(t, err)
 }
@@ -108,13 +107,13 @@ func TestFiles_sourceHash_IngestMutate(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	base := &source.Source{Handle: "@h", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	base := &source.Source{Handle: "@h", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	baseDir, err := fs.CacheDirFor(base)
 	require.NoError(t, err)
 
 	// A mutate-tagged opt changes the hash.
 	withMutate := &source.Source{
-		Handle: "@h", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
+		Handle: "@h", Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
 		Options: options.Options{optMutate.Key(): true},
 	}
 	mutateDir, err := fs.CacheDirFor(withMutate)
@@ -123,7 +122,7 @@ func TestFiles_sourceHash_IngestMutate(t *testing.T) {
 
 	// A non-mutate opt does NOT change the hash.
 	withPlain := &source.Source{
-		Handle: "@h", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
+		Handle: "@h", Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
 		Options: options.Options{optPlain.Key(): true},
 	}
 	plainDir, err := fs.CacheDirFor(withPlain)
@@ -136,7 +135,7 @@ func TestFiles_CacheClearAll(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
 	// Populate the cache dir.
-	src := &source.Source{Handle: "@h", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	leafDir, cacheDB, _, err := fs.CachePaths(src)
 	require.NoError(t, err)
 	populateLeaf(t, leafDir)
@@ -263,7 +262,7 @@ func TestFiles_CacheClearDir(t *testing.T) {
 			ctx, fs := newTestFiles(t)
 			t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-			src := &source.Source{Handle: "@h", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+			src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 			leafDir, cacheDB, _, err := fs.CachePaths(src)
 			require.NoError(t, err)
 			populateLeaf(t, leafDir)
@@ -291,7 +290,7 @@ func TestFiles_CacheClearDir(t *testing.T) {
 func TestFiles_CacheClearDir_NotExist(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@gone", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/gone.csv")}
+	src := &source.Source{Handle: "@gone", Location: location.Parse(drivertype.CSV, "/tmp/gone.csv")}
 	cacheDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
 	require.NoError(t, fs.CacheClearDir(ctx, cacheDir, src.Handle, true))
@@ -301,7 +300,7 @@ func TestFiles_CacheLockAcquire(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	src := &source.Source{Handle: "@h", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	unlock, err := fs.CacheLockAcquire(ctx, src)
 	require.NoError(t, err)
 	require.NotNil(t, unlock)
@@ -309,7 +308,7 @@ func TestFiles_CacheLockAcquire(t *testing.T) {
 
 	// Invalid handle error path.
 	badSrc := &source.Source{
-		Handle: "bad handle", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
+		Handle: "bad handle", Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
 	}
 	_, err = fs.CacheLockAcquire(ctx, badSrc)
 	require.Error(t, err)
@@ -326,7 +325,7 @@ func TestFiles_WriteIngestChecksum_CreatesLeafDir(t *testing.T) {
 	dir := tu.TempDir(t, "src")
 	src := mustCSVSrc(t, dir, "a,b,c\n1,2,3\n")
 	backingSrc := &source.Source{
-		Handle: src.Handle + "_cached", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, ""),
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
 	}
 
 	// Deliberately do NOT create the cache leaf dir first.
@@ -348,7 +347,7 @@ func TestFiles_WriteIngestChecksum_File(t *testing.T) {
 	dir := tu.TempDir(t, "src")
 	src := mustCSVSrc(t, dir, "a,b,c\n1,2,3\n")
 	backingSrc := &source.Source{
-		Handle: src.Handle + "_cached", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, ""),
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
 	}
 
 	// Before writing checksum, no cached backing source.
@@ -375,7 +374,7 @@ func TestFiles_WriteIngestChecksum_File(t *testing.T) {
 	got, ok, err := fs.CachedBackingSourceFor(ctx, src)
 	require.NoError(t, err)
 	require.True(t, ok, "checksum matches and cache DB exists")
-	require.Equal(t, drivertype.SQLite, got.Type)
+	require.Equal(t, drivertype.SQLite, got.Type())
 	require.True(t, strings.HasPrefix(got.Location.Reveal(), "sqlite3://"))
 
 	// Mutate the source file size: checksum no longer matches. Changing the
@@ -395,7 +394,6 @@ func TestFiles_CachedBackingSourceFor_UnsupportedType(t *testing.T) {
 
 	sqlSrc := &source.Source{
 		Handle:   "@pg",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://user:pass@localhost/db"),
 	}
 	_, ok, err := fs.CachedBackingSourceFor(ctx, sqlSrc)
@@ -415,9 +413,9 @@ func TestFiles_WriteIngestChecksum_HTTP(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	backingSrc := &source.Source{
-		Handle: src.Handle + "_cached", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, ""),
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
 	}
 
 	// Drive a download so the body is cached on disk.
@@ -455,9 +453,9 @@ func TestFiles_WriteIngestChecksum_HTTP_Cacheable(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	backingSrc := &source.Source{
-		Handle: src.Handle + "_cached", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, ""),
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
 	}
 
 	// Full download + drain so the body is cached on disk.
@@ -505,7 +503,7 @@ func TestFiles_CachedBackingSourceFor_InProgressStream(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	// Start the download stream but do NOT drain it: the stream entry stays in
 	// fs.streams, so cachedBackingSourceForFile sees an active download.
@@ -534,7 +532,7 @@ func TestFiles_CachedBackingSourceFor_SrcFileGone(t *testing.T) {
 	require.NoError(t, os.MkdirAll(leafDir, 0o700))
 
 	backingSrc := &source.Source{
-		Handle: src.Handle + "_cached", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, ""),
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
 	}
 	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
 
@@ -584,7 +582,7 @@ func TestFiles_CacheClearSourceAll_InvalidHandle(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
 	bad := &source.Source{
-		Handle: "not a handle", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
+		Handle: "not a handle", Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
 	}
 	err := fs.CacheClearSourceAll(ctx, bad, []string{bad.Handle})
 	require.Error(t, err)
@@ -597,7 +595,7 @@ func TestFiles_CacheClearSourceAll_NoHandleDir(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
 	src := &source.Source{
-		Handle: "@never_cached", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
+		Handle: "@never_cached", Location: location.Parse(drivertype.CSV, "/tmp/a.csv"),
 	}
 	require.NoError(t, fs.CacheClearSourceAll(ctx, src, []string{src.Handle}))
 }
@@ -636,7 +634,7 @@ func TestFiles_CachedBackingSourceFor_RemoteBadURL(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "http://%zz")}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, "http://%zz")}
 	_, ok, err := fs.CachedBackingSourceFor(ctx, src)
 	require.Error(t, err)
 	require.False(t, ok)

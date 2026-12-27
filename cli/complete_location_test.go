@@ -1314,13 +1314,11 @@ func TestCompleteAddLocation_History_Postgres(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle: "@src1",
-			Type:   drivertype.Pg,
 			Location: location.Parse(drivertype.Pg,
 				"postgres://alice:abc123@dev.acme.com:7777/sakila?application_name=app1&channel_binding=prefer"),
 		},
 		source.Source{
 			Handle: "@src2",
-			Type:   drivertype.Pg,
 			Location: location.Parse(drivertype.Pg,
 				"postgres://bob:abc123@prod.acme.com:8888/sales?application_name=app2&channel_binding=require"),
 		},
@@ -1459,19 +1457,16 @@ func TestCompleteAddLocation_History_SQLServer(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle: "@src1",
-			Type:   drivertype.MSSQL,
 			Location: location.Parse(drivertype.MSSQL,
 				"sqlserver://alice:abc123@dev.acme.com:7777?database=sakila&app+name=app1&encrypt=disable"),
 		},
 		source.Source{
 			Handle: "@src2",
-			Type:   drivertype.MSSQL,
 			Location: location.Parse(drivertype.MSSQL,
 				"sqlserver://bob:abc123@prod.acme.com:8888?database=sales&app+name=app2&encrypt=true"),
 		},
 		source.Source{
 			Handle:   "@src3",
-			Type:     drivertype.MSSQL,
 			Location: location.Parse(drivertype.MSSQL, "sqlserver://bob:abc123@prod.acme.com:8888/my_instance?database=sakila"),
 		},
 	)
@@ -1667,19 +1662,16 @@ func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle: "@src2",
-			Type:   drivertype.SQLite,
 			// Note that this file doesn't actually exist
 			Location: location.Parse(drivertype.SQLite, "sqlite3:///zz_dir1/sqtest/sq/src2.db?mode=rwc&cache=FAST"),
 		},
 		source.Source{
 			Handle: "@src1",
-			Type:   drivertype.SQLite,
 			// Note that this file doesn't actually exist
 			Location: location.Parse(drivertype.SQLite, "sqlite3:///zz_dir1/sqtest/sq/src1.db"),
 		},
 		source.Source{
 			Handle: "@src3",
-			Type:   drivertype.SQLite,
 			// This file DOES exist
 			Location: location.Parse(drivertype.SQLite, src3Loc),
 		},
@@ -1806,13 +1798,11 @@ func TestCompleteAddLocation_History_SecretsStripped(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle: "@pg1",
-			Type:   drivertype.Pg,
 			Location: location.Parse(drivertype.Pg, "postgres://alice:"+userinfoSecret+
 				"@dev.acme.com:7777/sakila?sslmode=require&sslpassword="+querySecret),
 		},
 		source.Source{
 			Handle: "@pg2",
-			Type:   drivertype.Pg,
 			// A ${scheme:path} placeholder password isn't itself a secret
 			// (it's the text stored in config). net/url rejects the
 			// placeholder characters in userinfo, but the parse gate
@@ -1823,14 +1813,12 @@ func TestCompleteAddLocation_History_SecretsStripped(t *testing.T) {
 		},
 		source.Source{
 			Handle: "@sl1",
-			Type:   drivertype.SQLite,
 			// Note that this file doesn't actually exist.
 			Location: location.Parse(drivertype.SQLite,
 				"sqlite3:///zz_dir1/sqtest/sq/app.db?_auth_user=admin&_auth_pass="+querySecret),
 		},
 		source.Source{
 			Handle: "@sl2",
-			Type:   drivertype.SQLite,
 			// Placeholder-valued secret query param: offered verbatim.
 			Location: location.Parse(drivertype.SQLite,
 				"sqlite3:///zz_dir1/sqtest/sq/app2.db?_auth_user=admin&_auth_pass=${keyring:sl-dev}"),
@@ -1899,27 +1887,22 @@ func TestCompleteAddLocation_History_AmbiguousPassword(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle:   "@pg1",
-			Type:     drivertype.Pg,
 			Location: location.Parse(drivertype.Pg, "postgres://alice:2024/Winter77@db.acme.com/sakila"),
 		},
 		source.Source{
 			Handle:   "@pg2",
-			Type:     drivertype.Pg,
 			Location: location.Parse(drivertype.Pg, "postgres://alice:Winter77:5432/sakila"),
 		},
 		source.Source{
 			Handle:   "@pg3",
-			Type:     drivertype.Pg,
 			Location: location.Parse(drivertype.Pg, "postgres://alice:Winter77/sakila"),
 		},
 		source.Source{
 			Handle:   "@rq1",
-			Type:     drivertype.Rqlite,
 			Location: location.Parse(drivertype.Rqlite, "rqlite://alice:Winter77:4001"),
 		},
 		source.Source{
 			Handle: "@ch1",
-			Type:   drivertype.ClickHouse,
 			Location: location.Parse(drivertype.ClickHouse,
 				"clickhouse://alice@db.acme.com:9000/sakila?http_proxy=http%3A%2F%2Fbob%3AWinter77%40proxy%3A3128"),
 		},

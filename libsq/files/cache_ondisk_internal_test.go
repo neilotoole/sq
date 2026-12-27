@@ -48,7 +48,7 @@ func newOnDiskCache(t *testing.T) (fs *Files, src *source.Source, dlFile string)
 	t.Helper()
 	fs = newInternalFiles(t)
 	src = &source.Source{
-		Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "http://127.0.0.1:1/data.csv"),
+		Handle: "@remote", Location: location.Parse(drivertype.CSV, "http://127.0.0.1:1/data.csv"),
 	}
 
 	_, dlFile, err := fs.downloadPaths(src)
@@ -229,7 +229,7 @@ func TestFilesize_downloadReaderClosedEarly(t *testing.T) {
 	fs := newInternalFiles(t)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	src := &source.Source{
-		Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL+"/data.csv"),
+		Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL+"/data.csv"),
 	}
 
 	r, err := fs.NewReader(ctx, src, true)
@@ -276,7 +276,7 @@ func TestFilesize_streamFails(t *testing.T) {
 			fs := newInternalFiles(t)
 			ctx, cancel := context.WithCancel(lg.NewContext(context.Background(), lgt.New(t)))
 			cancel()
-			src := &source.Source{Handle: tc.handle, Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, tc.loc)}
+			src := &source.Source{Handle: tc.handle, Location: location.Parse(drivertype.CSV, tc.loc)}
 
 			// The stream is never read, so its total never arrives.
 			fs.streams[src.Handle] = streamcache.New(strings.NewReader(streamBody))
@@ -369,7 +369,7 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 			}
 			ctx = options.NewContext(ctx, options.Options{OptCacheLockTimeout.Key(): timeout.String()})
 			src := &source.Source{
-				Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "http://127.0.0.1:1/data.csv"),
+				Handle: "@remote", Location: location.Parse(drivertype.CSV, "http://127.0.0.1:1/data.csv"),
 			}
 
 			dlDir, dlFile, err := fs.downloadPaths(src)
@@ -468,7 +468,7 @@ func TestFilesize_downloadNotThere(t *testing.T) {
 	fs := newInternalFiles(t)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	src := &source.Source{
-		Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "http://127.0.0.1:1/data.csv"),
+		Handle: "@remote", Location: location.Parse(drivertype.CSV, "http://127.0.0.1:1/data.csv"),
 	}
 
 	dlDir, dlFile, err := fs.downloadPaths(src)
@@ -537,7 +537,7 @@ func TestFilesize_downloadStarted(t *testing.T) {
 
 	fs := newInternalFiles(t)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	dlDir, _, err := fs.downloadPaths(src)
 	require.NoError(t, err)
@@ -624,7 +624,7 @@ func TestFilesize_downloadNotCached(t *testing.T) {
 
 	fs := newInternalFiles(t)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	_, dlFile, err := fs.downloadPaths(src)
 	require.NoError(t, err)
@@ -920,7 +920,7 @@ func TestWriteIngestChecksum_cachedStreamReadPartway(t *testing.T) {
 
 	fs := newInternalFiles(t)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	r, err := fs.NewReader(ctx, src, false)
 	require.NoError(t, err)
@@ -977,7 +977,7 @@ func TestRetireSealedStream(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	newSrc := func(dlCache bool) *source.Source {
 		return &source.Source{
-			Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL),
+			Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL),
 			Options: options.Options{OptDownloadCache.Key(): dlCache},
 		}
 	}
@@ -1242,7 +1242,7 @@ func TestFilesize_retiredSize(t *testing.T) {
 		}))
 		t.Cleanup(srvr.Close)
 		fs := newInternalFiles(t)
-		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+		src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 		fs.mu.Lock()
 		fs.refetch[src.Handle] = struct{}{}
 		fs.retiredSizes[src.Handle] = retiredSize
@@ -1279,7 +1279,7 @@ func TestEndIngest_closesPartlyReadDownload(t *testing.T) {
 	t.Cleanup(srvr.Close)
 	fs := newInternalFiles(t)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	r, err := fs.NewReader(ctx, src, false)
 	require.NoError(t, err)

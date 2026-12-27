@@ -36,13 +36,13 @@ func TestDriverFor(t *testing.T) {
 func TestValidateSource(t *testing.T) {
 	d := &driveri{}
 
-	src := &source.Source{Handle: "@my", Type: drivertype.MySQL, Location: location.Parse(drivertype.MySQL, "mysql://x")}
+	src := &source.Source{Handle: "@my", Location: location.Parse(drivertype.MySQL, "mysql://x")}
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
 	require.Equal(t, src, got)
 
 	_, err = d.ValidateSource(&source.Source{
-		Handle: "@bad", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, ""),
+		Handle: "@bad", Location: location.Parse(drivertype.Pg, ""),
 	})
 	require.Error(t, err, "non-MySQL source type should be rejected")
 }

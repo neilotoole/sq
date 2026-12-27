@@ -964,7 +964,6 @@ Ordino,42.55623,1.53319,AD,5,`
 			tr := testrun.New(context.Background(), t, nil).Hush()
 			src := &source.Source{
 				Handle:   "@cities",
-				Type:     drivertype.JSON,
 				Location: location.Parse(drivertype.JSON, proj.Abs(filepath.Join("drivers/json/testdata/", tc.name))),
 			}
 			tr = tr.Add(*src)
@@ -980,7 +979,6 @@ Ordino,42.55623,1.53319,AD,5,`
 func Test_Cities_MixedFieldKind(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@cities",
-		Type:     drivertype.JSON,
 		Location: location.Parse(drivertype.JSON, proj.Abs("drivers/json/testdata/cities.sample-mixed-10.json")),
 	}
 
@@ -1727,7 +1725,6 @@ func TestIngest_MungeFuncs(t *testing.T) {
 				tr := testrun.New(context.Background(), t, nil).Hush()
 				tr = tr.Add(source.Source{
 					Handle:   "@t",
-					Type:     tc.srcType,
 					Location: location.Parse(tc.srcType, fpath),
 				})
 				require.NoError(t, tr.Exec("@t.data", "--jsonl"))
@@ -2002,7 +1999,6 @@ func TestIngest_DuckDBBatch(t *testing.T) {
 			th := testh.New(t)
 			src := th.Add(&source.Source{
 				Handle: "@duck_" + tc.name,
-				Type:   drivertype.DuckDB,
 				Location: location.Parse(drivertype.DuckDB,
 					"duckdb://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))),
 			})
@@ -2064,7 +2060,6 @@ func newScratchSource(t *testing.T, th *testh.Helper, typ drivertype.Type) *sour
 	}
 	return th.Add(&source.Source{
 		Handle:   "@scratch",
-		Type:     typ,
 		Location: location.Parse(typ, typ.String()+"://"+filepath.ToSlash(fp)),
 	})
 }

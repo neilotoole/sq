@@ -39,7 +39,7 @@ func TestFiles_filepath(t *testing.T) {
 	fs := newInternalFiles(t)
 
 	t.Run("file", func(t *testing.T) {
-		src := &source.Source{Handle: "@h", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+		src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 		fp, err := fs.filepath(src)
 		require.NoError(t, err)
 		require.Equal(t, "/tmp/a.csv", fp)
@@ -47,7 +47,7 @@ func TestFiles_filepath(t *testing.T) {
 
 	t.Run("sql", func(t *testing.T) {
 		src := &source.Source{
-			Handle: "@pg", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://u:p@localhost/db"),
+			Handle: "@pg", Location: location.Parse(drivertype.Pg, "postgres://u:p@localhost/db"),
 		}
 		_, err := fs.filepath(src)
 		require.Error(t, err)
@@ -73,10 +73,10 @@ func TestFiles_WriteIngestChecksum_FilepathError(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 
 	sqlSrc := &source.Source{
-		Handle: "@pg", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://u:p@localhost/db"),
+		Handle: "@pg", Location: location.Parse(drivertype.Pg, "postgres://u:p@localhost/db"),
 	}
 	backingSrc := &source.Source{
-		Handle: "@pg_cached", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, ""),
+		Handle: "@pg_cached", Location: location.Parse(drivertype.SQLite, ""),
 	}
 	err := fs.WriteIngestChecksum(ctx, sqlSrc, backingSrc)
 	require.Error(t, err, "SQL source has no filepath -> error")
@@ -118,7 +118,7 @@ func TestDriverFromFileExt(t *testing.T) {
 // stays the unversioned CacheDirFor (which also locates downloads).
 func TestFiles_CachePaths_Versioned(t *testing.T) {
 	fs := newInternalFiles(t)
-	src := &source.Source{Handle: "@h", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 
 	srcCacheDir, cacheDB, checksums, err := fs.CachePaths(src)
 	require.NoError(t, err)
@@ -140,7 +140,7 @@ func TestFiles_CachedBackingSourceFor_IgnoresOldCache(t *testing.T) {
 
 	fp := filepath.Join(tu.TempDir(t), "data.csv")
 	require.NoError(t, os.WriteFile(fp, []byte("a,b\n1,2\n"), 0o600))
-	src := &source.Source{Handle: "@h", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, fp)}
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.CSV, fp)}
 
 	srcCacheDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)

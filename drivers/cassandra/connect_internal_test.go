@@ -127,7 +127,7 @@ func TestOpen_slowDNS(t *testing.T) {
 	}
 
 	src := &source.Source{
-		Handle: "@slow_dns", Type: Type, Location: location.Parse(Type, "cassandra://node1.test/ks"),
+		Handle: "@slow_dns", Location: location.Parse(Type, "cassandra://node1.test/ks"),
 		Options: options.Options{driver.OptConnOpenTimeout.Key(): 200 * time.Millisecond},
 	}
 	start := time.Now()

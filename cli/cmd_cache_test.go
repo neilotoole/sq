@@ -31,7 +31,6 @@ func setupPlaceholderCSVCache(t *testing.T, handle, envar string) (tr *testrun.T
 
 	phSrc := &source.Source{
 		Handle:   handle,
-		Type:     drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, "${env:"+envar+"}"),
 	}
 

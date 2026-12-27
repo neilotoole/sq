@@ -43,7 +43,6 @@ CREATE TABLE main.other (id INTEGER)`)
 	} {
 		src := &source.Source{
 			Handle:   "@override_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
 			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Catalog:  tc.catalog,
 			Schema:   tc.schema,
@@ -89,7 +88,6 @@ DROP TABLE reporting.base`)
 	} {
 		src := &source.Source{
 			Handle:   "@broken_view_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
 			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Catalog:  tc.catalog,
 			Schema:   tc.override,
@@ -129,7 +127,6 @@ func TestTableMetadata_SchemaOverrideIsDefault(t *testing.T) {
 	for i, override := range []string{"main", "MAIN"} {
 		src := &source.Source{
 			Handle:   "@override_default_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
 			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Schema:   override,
 		}
@@ -173,7 +170,6 @@ CREATE TABLE main.orders (id INTEGER)`)
 	} {
 		src := &source.Source{
 			Handle:   "@other_catalog_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
 			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Catalog:  tc.catalog,
 			Schema:   tc.schema,
@@ -214,7 +210,6 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 	} {
 		src := &source.Source{
 			Handle:   "@clash_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
 			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Catalog:  tc.catalog,
 			Schema:   tc.schema,
@@ -228,7 +223,6 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 
 	src := &source.Source{
 		Handle:   "@clash_both",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 		Catalog:  "clash",
 		Schema:   "clash",
@@ -256,7 +250,6 @@ func TestTableMetadata_CatalogOnly(t *testing.T) {
 	for i, catalog := range []string{"catalog_only", "CATALOG_ONLY"} {
 		src := &source.Source{
 			Handle:   "@catalog_only_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
 			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Catalog:  catalog,
 		}

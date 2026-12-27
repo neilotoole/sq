@@ -143,7 +143,7 @@ func TestPing_ErrorOmitsPassword(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			drvr := &driveri{log: lgt.New(t)}
 			src := &source.Source{
-				Handle: "@test", Type: drivertype.Pg, Location: location.ParseLiteral(drivertype.Pg, tc.loc),
+				Handle: "@test", Location: location.ParseLiteral(drivertype.Pg, tc.loc),
 			}
 
 			err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
@@ -167,7 +167,6 @@ func TestPing_ErrorNamesHost(t *testing.T) {
 	drvr := &driveri{log: lgt.New(t)}
 	src := &source.Source{
 		Handle:   "@test",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://alice:synthetic@127.0.0.1:1/db"),
 	}
 	err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)

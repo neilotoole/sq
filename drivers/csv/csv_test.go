@@ -114,7 +114,6 @@ func TestSakila_query(t *testing.T) {
 					th := testh.New(t)
 					src := th.Add(&source.Source{
 						Handle:   "@" + tc.file,
-						Type:     drvr,
 						Location: location.Parse(drvr, filepath.Join("testdata", "sakila-"+drvr.String(), tc.file+"."+drvr.String())),
 					})
 
@@ -1112,7 +1111,6 @@ func TestIngest_Kind_Timestamp(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
-				Type:     drivertype.TSV,
 				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)
@@ -1175,7 +1173,6 @@ func TestIngest_Kind_Date(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
-				Type:     drivertype.TSV,
 				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)
@@ -1226,7 +1223,6 @@ func TestIngest_Kind_Time(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
-				Type:     drivertype.TSV,
 				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)

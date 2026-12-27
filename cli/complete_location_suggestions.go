@@ -177,7 +177,7 @@ func (s *locSuggestions) Tails(kind driver.SegmentKind) []string {
 func (s *locSuggestions) Locations() []string {
 	var locs []string
 	_ = s.coll.Visit(func(src *source.Source) error {
-		if src.Type != s.typ {
+		if src.Type() != s.typ {
 			return nil
 		}
 		loc := location.StripSecrets(src.Location.Reveal())
@@ -200,7 +200,7 @@ func (s *locSuggestions) Locations() []string {
 func (s *locSuggestions) usernames() []string {
 	var unames []string
 	_ = s.coll.Visit(func(src *source.Source) error {
-		if src.Type != s.typ {
+		if src.Type() != s.typ {
 			return nil
 		}
 		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)
@@ -224,7 +224,7 @@ func (s *locSuggestions) usernames() []string {
 func (s *locSuggestions) hosts() []string {
 	var hosts []string
 	_ = s.coll.Visit(func(src *source.Source) error {
-		if src.Type != s.typ {
+		if src.Type() != s.typ {
 			return nil
 		}
 		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)
@@ -244,7 +244,7 @@ func (s *locSuggestions) hosts() []string {
 func (s *locSuggestions) pathNames() []string {
 	var names []string
 	_ = s.coll.Visit(func(src *source.Source) error {
-		if src.Type != s.typ {
+		if src.Type() != s.typ {
 			return nil
 		}
 		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)
@@ -277,7 +277,7 @@ func (s *locSuggestions) pathFiles() []string {
 	// portion of the location is the file path.
 	var paths []string
 	_ = s.coll.Visit(func(src *source.Source) error {
-		if src.Type != s.typ {
+		if src.Type() != s.typ {
 			return nil
 		}
 		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)
@@ -299,7 +299,7 @@ func (s *locSuggestions) pathFiles() []string {
 func (s *locSuggestions) hostsWithPathAndQuery() []string {
 	var values []string
 	_ = s.coll.Visit(func(src *source.Source) error {
-		if src.Type != s.typ {
+		if src.Type() != s.typ {
 			return nil
 		}
 		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)
@@ -322,7 +322,7 @@ func (s *locSuggestions) hostsWithPathAndQuery() []string {
 func (s *locSuggestions) pathsWithQueries() []string {
 	var values []string
 	_ = s.coll.Visit(func(src *source.Source) error {
-		if src.Type != s.typ {
+		if src.Type() != s.typ {
 			return nil
 		}
 		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)

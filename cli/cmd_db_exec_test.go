@@ -80,7 +80,6 @@ func TestCmdDBExec_ToolArgs(t *testing.T) {
 					tr := testrun.New(ctx, t, nil).Hush()
 					tr.Add(source.Source{
 						Handle:   handle,
-						Type:     drivertype.Pg,
 						Location: location.Parse(drivertype.Pg, conn.location),
 						// Leave the DSN in its original format.
 						Options: options.Options{driver.OptConnOpenTimeout.Key(): time.Duration(0)},
@@ -123,7 +122,6 @@ func TestCmdDBExec_FailureLog(t *testing.T) {
 	tr := testrun.New(ctx, t, nil).Hush()
 	tr.Add(source.Source{
 		Handle:   "@pg",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://alice@db.example.test/sakila"),
 	})
 

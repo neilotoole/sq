@@ -100,7 +100,6 @@ func TestCmdPing_KeyringPlaceholder_NoLeakInJSON(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil)
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@px_leak",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:@px_leak/password}@127.0.0.1:1/sakila"),
 	}))
 
@@ -128,7 +127,6 @@ func newEscapedDollarCSVRun(t *testing.T, handle string) (tr *testrun.TestRun, f
 	tr = testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   handle,
-		Type:     drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, secret.Escape(fpath)),
 	}))
 	return tr, fpath
@@ -161,7 +159,6 @@ func TestCmdPing_KeyringMissing_DoesNotPanic(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil)
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@px_missing",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:@px_missing/password}@127.0.0.1:1/sakila"),
 	}))
 

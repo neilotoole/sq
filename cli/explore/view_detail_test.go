@@ -19,7 +19,6 @@ import (
 func TestDetails_Source(t *testing.T) {
 	m := newTestModel(t)
 	m.focusedSrc.Location = m.focusedSrc.Location.WithText("postgres://test:secret@localhost/db")
-	m.focusedSrc.Type = "postgres"
 	m.focusedSrc.Location = m.focusedSrc.Location.WithType("postgres")
 	size := int64(1024)
 	m.Update(sourceOverviewLoadedMsg{handle: "@test", meta: &metadata.Source{

@@ -23,7 +23,6 @@ func TestExtension_fts5(t *testing.T) {
 	th := testh.New(t)
 	src := th.Add(&source.Source{
 		Handle:   "@fts",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.MustAbsFilepath("testdata", "sakila_fts5.db")),
 	})
 

@@ -87,7 +87,7 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			require.NoError(t, err) // verify that the table exists
 			// Oracle returns identifiers in their stored case (upper for
 			// unquoted), so compare table names case-insensitively.
-			if src.Type == drivertype.Oracle {
+			if src.Type() == drivertype.Oracle {
 				require.True(t, strings.EqualFold(destTblName, tblMeta.Name),
 					"table name got %q want ~%q", tblMeta.Name, destTblName)
 			} else {
@@ -121,7 +121,6 @@ func TestCmdTblTruncate_Placeholder(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "${env:SQ_TEST_SL3_LOC}"),
 	})
 
@@ -272,7 +271,6 @@ func TestCmdTbl_SchemaOverride_DuckDB(t *testing.T) {
 	th := testh.New(t)
 	src := source.Source{
 		Handle:   "@duck",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(tu.TempDir(t), "sales.duckdb")),
 	}
 	run := func(schma string, args ...string) (string, error) {

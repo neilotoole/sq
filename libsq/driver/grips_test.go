@@ -141,7 +141,6 @@ func TestGrips_ResolveSourceSecrets_AgreesWithExpand(t *testing.T) {
 
 			src := &source.Source{
 				Handle:   "@sakila",
-				Type:     drivertype.Pg,
 				Location: location.Parse(drivertype.Pg, tc.loc),
 			}
 			resolved, err := driver.ResolveSourceSecrets(ctx, reg, src)
@@ -282,7 +281,6 @@ func TestGrips_ResolveSourceSecrets_MungeFileDB(t *testing.T) {
 
 			src := &source.Source{
 				Handle:   "@gh798",
-				Type:     tc.typ,
 				Location: location.Parse(tc.typ, "${env:SQ_TEST_GH798_DB_PATH}"),
 			}
 
@@ -314,7 +312,6 @@ func TestGrips_ResolveSourceSecrets_MungeFileDB_NoChange(t *testing.T) {
 	t.Run("literal non-canonical location", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@gh798",
-			Type:     drivertype.SQLite,
 			Location: location.Parse(drivertype.SQLite, "/data/sakila.db"),
 		}
 		resolved, err := driver.ResolveSourceSecrets(context.Background(), nil, src)
@@ -333,7 +330,6 @@ func TestGrips_ResolveSourceSecrets_MungeFileDB_NoChange(t *testing.T) {
 
 		src := &source.Source{
 			Handle:   "@gh798",
-			Type:     drivertype.SQLite,
 			Location: location.Parse(drivertype.SQLite, tmpl),
 		}
 		resolved, err := driver.ResolveSourceSecrets(ctx, reg, src)
@@ -355,7 +351,6 @@ func TestResolveSourceSecrets_Once(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@a",
-		Type:     drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, "${env:SQ_TEST_RESOLVE_ONCE}"),
 	}
 	for range 3 {
@@ -378,7 +373,6 @@ func TestGrips_ResolveSourceSecrets_MungeFileDB_NonFileDriver(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:my_db_pw}@db/sakila"),
 	}
 

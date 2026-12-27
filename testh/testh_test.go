@@ -134,7 +134,6 @@ func TestHelper_Files(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@test_" + stringz.Uniq8(),
-		Type:     drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, proj.Abs(fpath)),
 	}
 
@@ -143,7 +142,7 @@ func TestHelper_Files(t *testing.T) {
 
 	typ, err := fs.DetectType(th.Context, src.Handle, src.Location.Reveal())
 	require.NoError(t, err)
-	require.Equal(t, src.Type, typ)
+	require.Equal(t, src.Type(), typ)
 
 	g, _ := errgroup.WithContext(th.Context)
 

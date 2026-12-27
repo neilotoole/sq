@@ -654,7 +654,7 @@ func TestCmdSLQ_StringComparison(t *testing.T) {
 			ddl := "CREATE TEMPORARY TABLE " + tbl + " (path String) ENGINE = Memory"
 			args := []any{path, other}
 			filter := ""
-			if src.Type == drivertype.MySQL {
+			if src.Type() == drivertype.MySQL {
 				ddl = "CREATE TEMPORARY TABLE " + tbl + " (" +
 					"path VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, " +
 					"path_bin VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin) ENGINE = MEMORY"
@@ -684,7 +684,7 @@ func TestCmdSLQ_StringComparison(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, []string{path}, paths)
 			}
-			if src.Type != drivertype.MySQL {
+			if src.Type() != drivertype.MySQL {
 				check(t)
 				return
 			}
@@ -1069,7 +1069,7 @@ func TestCmdSLQ_FlagActiveSchema_PostgresQueryDatabase(t *testing.T) {
 			// so the location redactor sees them as part of the value.
 			loc := strings.ReplaceAll(src.Location.Reveal(), "#", "%23") + sep + param + "=sakila"
 			t.Setenv(fixtureEnv, loc)
-			src.Location = location.Parse(src.Type, "${env:"+fixtureEnv+"}")
+			src.Location = location.Parse(src.Type(), "${env:"+fixtureEnv+"}")
 			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
 
 			require.NoError(t, tr.Exec("--csv", "-H", ".actor | count"))
@@ -2075,7 +2075,6 @@ func TestCmdSLQ_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
 			path := filepath.Join(tu.TempDir(t), "dest.db")
 			dest := source.Source{
 				Handle:   "@dest_" + stringz.Uniq8(),
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(path)),
 			}
 
@@ -2099,7 +2098,6 @@ func TestCmdSLQ_Insert_SelfMissingFile(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "new.db")
 	src := source.Source{
 		Handle:   "@new_" + stringz.Uniq8(),
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(path)),
 	}
 

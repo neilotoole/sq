@@ -1375,7 +1375,7 @@ func specifyTableFully(qc *QueryContext, tbl *ast.TblSelectorNode) error {
 			// with a catalog. On the others (e.g. MySQL, Oracle) the
 			// catalog would render as part of the name, and the query
 			// would fail or read the wrong table, so it's dropped.
-			drvr, err := qc.Grips.DriverFor(src.Type)
+			drvr, err := qc.Grips.DriverFor(src.Type())
 			if err != nil {
 				return err
 			}

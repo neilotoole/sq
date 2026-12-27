@@ -551,7 +551,6 @@ func TestTruncatePing_DoOpenError(t *testing.T) {
 	ctx := context.Background()
 	src := &source.Source{
 		Handle:   "@rq",
-		Type:     drivertype.Rqlite,
 		Location: location.Parse(drivertype.Rqlite, "rqlite://"),
 	}
 
@@ -594,7 +593,7 @@ func TestPing_RewrittenURLErrorOmitsPassword(t *testing.T) {
 		"rqlite://alice:s3cret:12/x@127.0.0.1:1",
 		"rqlite://alice:s3cret:4001",
 	} {
-		src := &source.Source{Handle: "@rq", Type: drivertype.Rqlite, Location: location.Parse(drivertype.Rqlite, loc)}
+		src := &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, loc)}
 		err := d.Ping(context.Background(), src, driver.ModeReadWrite)
 		require.ErrorContains(t, err, "invalid port")
 		require.NotContains(t, err.Error(), "s3cret")

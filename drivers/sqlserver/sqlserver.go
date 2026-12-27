@@ -311,8 +311,8 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.MSSQL {
-		return nil, errz.Errorf("expected driver type %q but got %q", drivertype.MSSQL, src.Type)
+	if src.Type() != drivertype.MSSQL {
+		return nil, errz.Errorf("expected driver type %q but got %q", drivertype.MSSQL, src.Type())
 	}
 	return src, nil
 }

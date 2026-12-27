@@ -376,7 +376,7 @@ func openBlockedStdin(t *testing.T, th *testh.Helper, grip driver.Grip, typ driv
 	doc, err := provider.DriverFor(typ)
 	require.NoError(t, err)
 	src := &source.Source{
-		Handle: source.StdinHandle, Location: location.Parse(typ, source.StdinHandle), Type: typ,
+		Handle: source.StdinHandle, Location: location.Parse(typ, source.StdinHandle),
 		Options: options.Options{driver.OptIngestSampleSize.Key(): 1, driver.OptIngestHeader.Key(): false},
 	}
 
@@ -487,7 +487,7 @@ func TestIngestDecimalRanges(t *testing.T) {
 		{drivertype.ClickHouse, []string{"12345678901234.12345"}, kind.Text},
 		{drivertype.ClickHouse, []string{"123456789012345", "12345678901234.1234"}, kind.Text},
 	} {
-		d := th.SQLDriverFor(&source.Source{Type: tc.typ, Location: location.Parse(tc.typ, "")}).Dialect()
+		d := th.SQLDriverFor(&source.Source{Location: location.Parse(tc.typ, "")}).Dialect()
 		det := kind.NewDetectorWithDecimal(d.IngestDecimal)
 		for _, v := range tc.values {
 			det.Sample(v)
@@ -518,7 +518,7 @@ func TestIngest_JSONBatch(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "values.json")
 	data := `[{"a":1},{"b":{"x":2}},{"b":{"x":4},"a":3}]`
 	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
-	src := &source.Source{Handle: "@values", Location: location.Parse(drivertype.JSON, path), Type: drivertype.JSON}
+	src := &source.Source{Handle: "@values", Location: location.Parse(drivertype.JSON, path)}
 	_, err = doc.Open(th.Context, src, driver.ModeReadOnly)
 	require.NoError(t, err)
 	require.Zero(t, begins.Load())
@@ -615,7 +615,7 @@ func TestIngest_ScratchDecimal(t *testing.T) {
 			path := filepath.Join(tu.TempDir(t), "values."+tc.typ.String())
 			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
 			src := &source.Source{
-				Handle: "@values", Location: location.Parse(tc.typ, path), Type: tc.typ,
+				Handle: "@values", Location: location.Parse(tc.typ, path),
 				Options: options.Options{driver.OptIngestSampleSize.Key(): 1, driver.OptIngestHeader.Key(): true},
 			}
 			_, err = doc.Open(ctx, src, driver.ModeReadOnly)

@@ -53,7 +53,7 @@ func TestFiles_NewReader_HTTP(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	// First read: stream download path.
 	r, err := fs.NewReader(ctx, src, false)
@@ -76,7 +76,7 @@ func TestFiles_InterruptDownload(t *testing.T) {
 	const head = "a,b\n"
 	srvr, release := newBlockingCSVServer(t, head, "1,2\n")
 	ctx, fs := newTestFiles(t)
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	sample, err := fs.NewReader(ctx, src, false)
 	require.NoError(t, err)
 	_, err = io.ReadFull(sample, make([]byte, len(head)))
@@ -107,7 +107,7 @@ func TestFiles_NewReader_HTTP_Final(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	r, err := fs.NewReader(ctx, src, true)
 	require.NoError(t, err)
@@ -124,7 +124,7 @@ func TestFiles_NewReader_ErrorTypes(t *testing.T) {
 
 	t.Run("sql", func(t *testing.T) {
 		src := &source.Source{
-			Handle: "@pg", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://u:p@localhost/db"),
+			Handle: "@pg", Location: location.Parse(drivertype.Pg, "postgres://u:p@localhost/db"),
 		}
 		_, err := fs.NewReader(ctx, src, false)
 		require.Error(t, err)
@@ -150,7 +150,7 @@ func TestFiles_Filesize_ErrorTypes(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
 	sqlSrc := &source.Source{
-		Handle: "@pg", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://u:p@localhost/db"),
+		Handle: "@pg", Location: location.Parse(drivertype.Pg, "postgres://u:p@localhost/db"),
 	}
 	_, err := fs.Filesize(ctx, sqlSrc)
 	require.Error(t, err)
@@ -178,7 +178,7 @@ func TestFiles_Ping(t *testing.T) {
 
 	t.Run("file_missing", func(t *testing.T) {
 		src := &source.Source{
-			Handle: "@h", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/no/such/file.csv"),
+			Handle: "@h", Location: location.Parse(drivertype.CSV, "/no/such/file.csv"),
 		}
 		require.Error(t, fs.Ping(ctx, src))
 	})
@@ -194,7 +194,7 @@ func TestFiles_Ping(t *testing.T) {
 		}))
 		t.Cleanup(srvr.Close)
 		loc := "hTtP" + strings.TrimPrefix(srvr.URL, "http") + "?" + query
-		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, loc)}
+		src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, loc)}
 		require.NoError(t, fs.Ping(ctx, src))
 	})
 
@@ -203,13 +203,13 @@ func TestFiles_Ping(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}))
 		t.Cleanup(srvr.Close)
-		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+		src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 		require.Error(t, fs.Ping(ctx, src))
 	})
 
 	t.Run("default", func(t *testing.T) {
 		src := &source.Source{
-			Handle: "@pg", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://u:p@localhost/db"),
+			Handle: "@pg", Location: location.Parse(drivertype.Pg, "postgres://u:p@localhost/db"),
 		}
 		require.Error(t, fs.Ping(ctx, src))
 	})
@@ -290,7 +290,7 @@ func TestFiles_Filesize_HTTP_AlreadyDownloaded(t *testing.T) {
 
 	cacheDir := tu.TempDir(t, "cache")
 	tmpDir := tu.TempDir(t, "temp")
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	// Instance 1: download the body to the shared on-disk cache.
 	ctx1, fs1 := newFilesAtDir(t, tmpDir, cacheDir)
@@ -334,7 +334,7 @@ func TestFiles_Filesize_HTTP_ActiveStream(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	// Open a reader to start the download stream, but don't drain it yet.
 	r, err := fs.NewReader(ctx, src, false)
@@ -359,7 +359,7 @@ func TestFiles_Filesize_SQLError(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
 	src := &source.Source{
-		Handle: "@pg", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://x:y@localhost/db"),
+		Handle: "@pg", Location: location.Parse(drivertype.Pg, "postgres://x:y@localhost/db"),
 	}
 	_, err := fs.Filesize(ctx, src)
 	require.Error(t, err)
@@ -404,7 +404,7 @@ func TestFiles_NewReader_HTTP_StreamReuseSeal(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	// First NewReader starts the download stream (don't drain).
 	r1, err := fs.NewReader(ctx, src, false)
@@ -443,7 +443,7 @@ func TestFiles_Filesize_HTTP_NotDownloaded(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
 	src := &source.Source{
-		Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "http://example.com/data.csv"),
+		Handle: "@remote", Location: location.Parse(drivertype.CSV, "http://example.com/data.csv"),
 	}
 	_, err := fs.Filesize(ctx, src)
 	require.Error(t, err, "no download yet -> no cache file -> error")
@@ -455,7 +455,7 @@ func TestFiles_NewReader_HTTP_BadURL(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "http://%zz")}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, "http://%zz")}
 	_, err := fs.NewReader(ctx, src, false)
 	require.Error(t, err)
 }
@@ -500,7 +500,6 @@ func TestFiles_Ping_HTTP_TransportError(t *testing.T) {
 	const secret = "S3CRET"
 	src := &source.Source{
 		Handle:   "@remote",
-		Type:     drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, "http://127.0.0.1:1/x.csv?sig="+secret),
 	}
 	err := fs.Ping(ctx, src)
@@ -519,7 +518,7 @@ func TestFiles_Ping_HTTP_BadRequestURL(t *testing.T) {
 	// parse it.
 	const secret = "S3CRET"
 	src := &source.Source{
-		Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "HTTP://\x7f/x.csv?sig="+secret),
+		Handle: "@remote", Location: location.Parse(drivertype.CSV, "HTTP://\x7f/x.csv?sig="+secret),
 	}
 	err := fs.Ping(ctx, src)
 	require.ErrorContains(t, err, "ping: @remote")
@@ -533,7 +532,6 @@ func TestFiles_Ping_HTTP_InvalidNumericPort(t *testing.T) {
 	const oversizedPort = "999999999999999999999999"
 	src := &source.Source{
 		Handle:   "@remote",
-		Type:     drivertype.CSV,
 		Location: location.Parse(drivertype.CSV, "hTtP://127.0.0.1:"+oversizedPort+"/data.csv"),
 	}
 	err := fs.Ping(ctx, src)

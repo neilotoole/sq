@@ -63,13 +63,14 @@ var _ slog.LogValuer = (*Source)(nil)
 
 // Source describes a data source. It can't be encoded directly: encode the
 // result of [Source.Record]. Its fields, apart from Location, are documented
-// on [Record], which has the same fields in the same order.
+// on [Record], which has the same fields in the same order, plus Type, which a
+// Source holds in its Location: see [Source.Type].
 type Source struct { //nolint:govet // fields are in Record's order
 	Handle string
-	Type   drivertype.Type
 
-	// Location is a connection URI or file path. Printing or logging it shows no
-	// secret.
+	// Location is a connection URI or file path, and it holds the source's driver
+	// type. Printing or logging it shows no secret. To change the type, use
+	// [location.Loc.WithType].
 	//
 	// It's either a template, as in sq.yml, or resolved: see
 	// [location.Loc.Resolved]. Code that hands the location to anything external
@@ -80,6 +81,15 @@ type Source struct { //nolint:govet // fields are in Record's order
 	Catalog string
 	Schema  string
 	Options options.Options
+}
+
+// Type returns the source's driver type, which is the type of its Location. It
+// returns [drivertype.None] if s is nil.
+func (s *Source) Type() drivertype.Type {
+	if s == nil {
+		return drivertype.None
+	}
+	return s.Location.Type()
 }
 
 // MarshalJSON implements json.Marshaler. It always returns an error: encode the
@@ -102,7 +112,7 @@ func (s *Source) LogValue() slog.Value {
 
 	attrs := make([]slog.Attr, 3, 5)
 	attrs[0] = slog.String(lga.Handle, s.Handle)
-	attrs[1] = slog.String(lga.Driver, string(s.Type))
+	attrs[1] = slog.String(lga.Driver, string(s.Type()))
 	attrs[2] = slog.String(lga.Loc, s.Location.String())
 	if s.Catalog != "" {
 		attrs = append(attrs, slog.String(lga.Catalog, s.Catalog))
@@ -126,7 +136,7 @@ func (s *Source) String() string {
 	if s == nil {
 		return "<nil>"
 	}
-	return fmt.Sprintf("%s|%s|%s", s.Handle, s.Type, s.Location)
+	return fmt.Sprintf("%s|%s|%s", s.Handle, s.Type(), s.Location)
 }
 
 // Group returns the source's group. If s is in the root group,
@@ -162,7 +172,6 @@ func (s *Source) Clone() *Source {
 
 	return &Source{
 		Handle:   s.Handle,
-		Type:     s.Type,
 		Location: s.Location,
 		Catalog:  s.Catalog,
 		Schema:   s.Schema,
@@ -194,8 +203,8 @@ func validSource(s *Source) error {
 		return errz.Errorf("%s: location is empty", s.Handle)
 	}
 
-	if s.Type == drivertype.None {
-		return errz.Errorf("%s: driver type is empty or unknown: %s", s.Handle, s.Type)
+	if s.Type() == drivertype.None {
+		return errz.Errorf("%s: driver type is empty or unknown: %s", s.Handle, s.Type())
 	}
 
 	return nil

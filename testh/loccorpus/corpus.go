@@ -246,7 +246,7 @@ func Connect(tb testing.TB, typ drivertype.Type, resolve ResolveFunc,
 		if c.Type != typ {
 			continue
 		}
-		src := &source.Source{Handle: "@" + c.Name, Type: c.Type, Location: location.Parse(c.Type, c.Location)}
+		src := &source.Source{Handle: "@" + c.Name, Location: location.Parse(c.Type, c.Location)}
 		src, err := resolve(context.Background(), reg, src)
 		if err != nil {
 			got[c.Name] = golden.ErrText(err)

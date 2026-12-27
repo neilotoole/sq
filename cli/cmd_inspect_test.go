@@ -56,7 +56,6 @@ func TestCmdInspect_EnrichmentMetadata_JSON(t *testing.T) {
 	const handle = "@enrich_test"
 	src := source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3://"+dbPath),
 	}
 
@@ -269,7 +268,7 @@ func TestCmdInspect_json_yaml(t *testing.T) { //nolint:tparallel
 
 					srcMeta := &metadata.Source{}
 					require.NoError(t, tf.unmarshalFn(tr.Out.Bytes(), srcMeta))
-					require.Equal(t, src.Type, srcMeta.Driver)
+					require.Equal(t, src.Type(), srcMeta.Driver)
 					require.Equal(t, src.Handle, srcMeta.Handle)
 					require.Equal(t, location.Redact(src.Location.Reveal()), srcMeta.Location.Reveal())
 
@@ -308,7 +307,7 @@ func TestCmdInspect_json_yaml(t *testing.T) { //nolint:tparallel
 
 						srcMeta := &metadata.Source{}
 						require.NoError(t, tf.unmarshalFn(tr2.Out.Bytes(), srcMeta))
-						require.Equal(t, src.Type, srcMeta.Driver)
+						require.Equal(t, src.Type(), srcMeta.Driver)
 						require.Equal(t, src.Handle, srcMeta.Handle)
 						require.Nil(t, srcMeta.Tables)
 						require.Zero(t, srcMeta.TableCount)
@@ -378,7 +377,7 @@ func TestCmdInspect_text(t *testing.T) { //nolint:tparallel
 			require.NoError(t, err)
 
 			output := tr.Out.String()
-			require.Contains(t, output, src.Type)
+			require.Contains(t, output, src.Type())
 			require.Contains(t, output, src.Handle)
 			require.Contains(t, output, location.Redact(src.Location.Reveal()))
 
@@ -412,7 +411,7 @@ func TestCmdInspect_text(t *testing.T) { //nolint:tparallel
 				)
 				require.NoError(t, err)
 				output := tr2.Out.String()
-				require.Contains(t, output, src.Type)
+				require.Contains(t, output, src.Type())
 				require.Contains(t, output, src.Handle)
 				require.Contains(t, output, location.Redact(src.Location.Reveal()))
 			})
@@ -1394,7 +1393,6 @@ func TestCmdInspect_FlagActiveSchema_Placeholder(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "${env:SQ_TEST_SL3_LOC}"),
 	})
 
@@ -1639,7 +1637,6 @@ func TestInspect_LocationOverride_NoLeak(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@leak",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, placeholder),
 	}))
 	require.NoError(t, tr.Exec("inspect", "@leak", "--overview", "--yaml"),
@@ -1658,7 +1655,6 @@ func TestInspect_LocationOverride_NoLeak(t *testing.T) {
 	tr = testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@leak",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, placeholder),
 	}))
 	require.NoError(t, tr.Exec("inspect", "@leak", "--overview", "--yaml", "--expand"),
@@ -1686,7 +1682,6 @@ func TestInspect_LocationOverride_NoLeak_MissingFile(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil).Hush()
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@leak",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "${keyring:"+keyringID+"}"),
 	}))
 	err := tr.Exec("inspect", "@leak", "--overview", "--yaml")

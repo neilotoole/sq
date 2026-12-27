@@ -74,7 +74,7 @@ func TestFiles_downloadLock_heldUntilDownloadCompletes(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	lockPath := downloadLockPath(t, fs, src)
 
 	r, err := fs.NewReader(ctx, src, false)
@@ -104,7 +104,7 @@ func TestFiles_downloadLock_releasedOnClose(t *testing.T) {
 	srvr, _ := newBlockingCSVServer(t, "a,b,c\n", "1,2,3\n")
 
 	ctx, fs := newSweepingTestFiles(t)
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	lockPath := downloadLockPath(t, fs, src)
 
 	r, err := fs.NewReader(ctx, src, false)
@@ -130,7 +130,7 @@ func TestFiles_downloadLock_otherProcess(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 	ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	release := lockfiletest.Hold(t, downloadLockPath(t, fs, src))
 
 	_, err := fs.NewReader(ctx, src, false)
@@ -160,7 +160,7 @@ func TestFiles_downloadLock_Filesize(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 	ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	release := lockfiletest.Hold(t, downloadLockPath(t, fs, src))
 
 	_, err := fs.Filesize(ctx, src)
@@ -205,7 +205,7 @@ func TestFiles_CacheClearSourceAll_DownloadLocked(t *testing.T) {
 	ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
 
 	src := &source.Source{
-		Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "https://example.com/a.csv"),
+		Handle: "@remote", Location: location.Parse(drivertype.CSV, "https://example.com/a.csv"),
 	}
 	leafDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
@@ -227,7 +227,7 @@ func TestFiles_CacheClearSourceAll_BlockedBySharedHolder(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
 
-	src := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
+	src := &source.Source{Handle: "@prod", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	leafDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
 	cacheDB := populateLeaf(t, leafDir)
@@ -251,7 +251,7 @@ func TestFiles_CacheClearDir_DownloadLocked(t *testing.T) {
 	ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
 
 	src := &source.Source{
-		Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "https://example.com/a.csv"),
+		Handle: "@remote", Location: location.Parse(drivertype.CSV, "https://example.com/a.csv"),
 	}
 	leafDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
@@ -330,7 +330,7 @@ func TestFiles_downloadLock_releasedOnEarlyClose(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	lockPath := downloadLockPath(t, fs, src)
 
 	r, err := fs.NewReader(ctx, src, true)
@@ -359,7 +359,7 @@ func TestFiles_CachedBackingSourceOnDisk(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	_, ok, err := fs.CachedBackingSourceOnDisk(ctx, src)
 	require.NoError(t, err)
@@ -376,7 +376,7 @@ func TestFiles_CachedBackingSourceOnDisk(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
 	backingSrc := &source.Source{
-		Handle: src.Handle + "_cached", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, ""),
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
 	}
 	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
 	require.Equal(t, int32(1), requests.Load())
@@ -426,7 +426,7 @@ func TestFiles_CachedBackingSourceFor_streamOfOtherSource(t *testing.T) {
 	// concerned.
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	r, err := fs.NewReader(ctx, src, false)
 	require.NoError(t, err)
 	_, err = readAllAndClose(t, r)
@@ -435,7 +435,7 @@ func TestFiles_CachedBackingSourceFor_streamOfOtherSource(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
 	backingSrc := &source.Source{
-		Handle: src.Handle + "_cached", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, ""),
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
 	}
 	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
 
@@ -444,7 +444,7 @@ func TestFiles_CachedBackingSourceFor_streamOfOtherSource(t *testing.T) {
 	second.Store(true)
 	ctx2, fs2 := newTestFilesAt(t, fs.CacheDir())
 	t.Cleanup(func() { assert.NoError(t, fs2.Close()) })
-	untyped := &source.Source{Handle: src.Handle, Location: src.Location}
+	untyped := &source.Source{Handle: src.Handle, Location: src.Location.WithType(drivertype.None)}
 	r, err = fs2.NewReader(ctx2, untyped, false)
 	require.NoError(t, err)
 	got, err := readAllAndClose(t, r)
@@ -480,7 +480,7 @@ func TestFiles_CachedBackingSourceOnDisk_failedDownload(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	r, err := fs.NewReader(ctx, src, false)
 	require.NoError(t, err)
 	_, err = readAllAndClose(t, r)
@@ -489,7 +489,7 @@ func TestFiles_CachedBackingSourceOnDisk_failedDownload(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
 	backingSrc := &source.Source{
-		Handle: src.Handle + "_cached", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, ""),
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
 	}
 	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
 
@@ -529,7 +529,7 @@ func TestFiles_CachedBackingSourceOnDisk_uncachedDownload(t *testing.T) {
 	// Ingest the first version, as far as the cache is concerned.
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, srvr.URL)}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	r, err := fs.NewReader(ctx, src, false)
 	require.NoError(t, err)
 	_, err = readAllAndClose(t, r)
@@ -538,7 +538,7 @@ func TestFiles_CachedBackingSourceOnDisk_uncachedDownload(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
 	backingSrc := &source.Source{
-		Handle: src.Handle + "_cached", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, ""),
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
 	}
 	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
 

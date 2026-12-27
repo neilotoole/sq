@@ -77,7 +77,6 @@ func TestCmdMv_InvalidArgDiagnostics(t *testing.T) {
 			// Seed a source so the mv command has something to operate on.
 			require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 				Handle:   "@sakila",
-				Type:     drivertype.Pg,
 				Location: location.Parse(drivertype.Pg, "postgres://alice:pw@db/sakila"),
 			}))
 

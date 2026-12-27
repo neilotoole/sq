@@ -138,7 +138,7 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 	}
 
 	opts := ru.OptionsRegistry.Opts()
-	opts = filterOptionsForSrc(src.Type, opts...)
+	opts = filterOptionsForSrc(src.Type(), opts...)
 	srcReg := &options.Registry{}
 	srcReg.Add(opts...)
 
@@ -363,7 +363,7 @@ func configEditBody(text []byte) []byte {
 func checkEditedSourceOptions(reg *options.Registry, handle string, shown, after *source.Source) error {
 	for _, k := range after.Options.Keys() {
 		opt := reg.Get(k)
-		if opt == nil || (opt.HasTag(options.TagSource) && !isOtherDriverOpt(after.Type, opt)) {
+		if opt == nil || (opt.HasTag(options.TagSource) && !isOtherDriverOpt(after.Type(), opt)) {
 			continue
 		}
 
@@ -374,7 +374,7 @@ func checkEditedSourceOptions(reg *options.Registry, handle string, shown, after
 		if !opt.HasTag(options.TagSource) {
 			return errBaseOnlyOpt(opt)
 		}
-		return errOtherDriverOpt(opt, after.Type, handle)
+		return errOtherDriverOpt(opt, after.Type(), handle)
 	}
 	return nil
 }

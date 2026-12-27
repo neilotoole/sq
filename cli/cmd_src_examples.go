@@ -12,7 +12,6 @@ import (
 func exampleAddedSource() *source.Source {
 	return &source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.SQLite,
 		Location: location.Parse(drivertype.SQLite, "sqlite3:///home/alex/sakila.db"),
 	}
 }
@@ -26,7 +25,7 @@ func exampleMovedGroup() *source.Group {
 func exampleConfiguredSource() *source.Source {
 	pg := sakilaSource()
 	return &source.Source{
-		Handle: pg.Handle, Type: pg.Driver, Location: pg.Location,
+		Handle: pg.Handle, Location: pg.Location,
 		Options: options.Options{"conn.max-open": 10, "conn.open-timeout": 30 * time.Second},
 	}
 }

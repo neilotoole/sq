@@ -83,7 +83,7 @@ func TestQueryFuncClassUnavailableActiveDriver(t *testing.T) {
 	th := testh.New(t)
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(&source.Source{
-		Handle: "@missing", Type: "missing", Location: location.Parse("missing", "missing://db"),
+		Handle: "@missing", Location: location.Parse("missing", "missing://db"),
 	}))
 	_, err := coll.SetActive("@missing", false)
 	require.NoError(t, err)

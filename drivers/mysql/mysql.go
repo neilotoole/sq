@@ -714,8 +714,8 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.MySQL {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.MySQL, src.Type)
+	if src.Type() != drivertype.MySQL {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.MySQL, src.Type())
 	}
 	return src, nil
 }

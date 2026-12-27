@@ -47,7 +47,6 @@ func TestRecordMeta_TypeSpectrum(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@type_spectrum",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 	}
 	th.Add(src)
@@ -165,7 +164,6 @@ func TestRecordMeta_HugeIntPrecision(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@hugeint_test",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
@@ -226,7 +224,6 @@ func TestOpen_Memory(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@mem_e2e",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
@@ -258,7 +255,6 @@ func TestConcurrentOpen(t *testing.T) {
 	th := testh.New(t)
 	probe := &source.Source{
 		Handle:   "@conc_probe",
-		Type:     drivertype.DuckDB,
 		Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(dir, "probe.duckdb")),
 	}
 	th.Add(probe)
@@ -270,7 +266,6 @@ func TestConcurrentOpen(t *testing.T) {
 		g.Go(func() error {
 			src := &source.Source{
 				Handle:   "@conc",
-				Type:     drivertype.DuckDB,
 				Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(dir, "conc_"+strconv.Itoa(i)+".duckdb")),
 			}
 			grip, err := drv.Open(th.Context, src, driver.ModeReadWrite)

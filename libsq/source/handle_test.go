@@ -393,7 +393,6 @@ func TestSuggestHandle(t *testing.T) {
 			for i := range tc.taken {
 				err := set.Add(&source.Source{
 					Handle:   tc.taken[i],
-					Type:     drivertype.SQLite,
 					Location: location.Parse(drivertype.SQLite, "/tmp/taken.db"),
 				})
 				require.NoError(t, err)
@@ -424,7 +423,7 @@ func TestSuggestHandle_AmbiguousUserinfoInGroup(t *testing.T) {
 	coll := &source.Collection{}
 	for _, h := range []string{"@prod/source", "@prod/source2/actor"} {
 		require.NoError(t, coll.Add(&source.Source{
-			Handle: h, Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "/tmp/actor.csv"),
+			Handle: h, Location: location.Parse(drivertype.CSV, "/tmp/actor.csv"),
 		}))
 	}
 	require.NoError(t, coll.SetActiveGroup("prod"))
@@ -718,7 +717,6 @@ func FuzzSuggestHandle(f *testing.F) {
 		for _, h := range []string{"@h", "@sakila", "@actor", "@prod/actor"} {
 			require.NoError(t, coll.Add(&source.Source{
 				Handle:   h,
-				Type:     drivertype.SQLite,
 				Location: location.Parse(drivertype.SQLite, "/tmp/taken.db"),
 			}))
 		}

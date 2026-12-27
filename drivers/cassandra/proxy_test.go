@@ -138,7 +138,6 @@ func openHosts(th *testh.Helper, loc *url.URL, hosts, params string) (driver.Gri
 	u.Host, u.RawQuery = hosts, params
 	return th.Grips().Open(th.Context, &source.Source{
 		Handle:   "@proxied_" + stringz.Uniq8(),
-		Type:     drivertype.Cassandra,
 		Location: location.Parse(drivertype.Cassandra, u.String()),
 	}, driver.ModeReadOnly)
 }

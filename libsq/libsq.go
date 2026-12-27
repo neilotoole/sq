@@ -269,7 +269,7 @@ func SLQ2SQL(ctx context.Context, qc *QueryContext, query string) (*RenderResult
 	}
 
 	src := p.targetGrip.Source()
-	res, err := newRenderResult(p.targetSQL, src.Type, src.Handle, p.inputSourceHandles())
+	res, err := newRenderResult(p.targetSQL, src.Type(), src.Handle, p.inputSourceHandles())
 	if err != nil {
 		return nil, err
 	}

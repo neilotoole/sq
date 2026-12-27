@@ -48,7 +48,6 @@ func TestCmdDB_Placeholder_Resolved(t *testing.T) {
 			tr := testrun.New(th.Context, t, nil)
 			tr.Add(source.Source{
 				Handle:   handle,
-				Type:     drivertype.Pg,
 				Location: location.Parse(drivertype.Pg, "postgres://alice:${env:"+envar+"}@db.acme.com:5432/sakila"),
 			})
 

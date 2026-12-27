@@ -377,7 +377,6 @@ func (fs *Files) cachedBackingSourceForFile(ctx context.Context, src *source.Sou
 		Handle: src.Handle + "_cached",
 		// The path isn't a template, even if it looks like it has a placeholder.
 		Location: location.ParseLiteral(drivertype.SQLite, "sqlite3://"+cacheDBPath),
-		Type:     drivertype.SQLite,
 	}
 
 	lg.FromContext(ctx).Debug("Found cached backing source DB", lga.Src, src, "backing_src", backingSrc)
@@ -486,7 +485,7 @@ func (fs *Files) sourceHash(src *source.Source) string {
 
 	buf := bytes.Buffer{}
 	buf.WriteString(src.Handle)
-	buf.WriteString(string(src.Type))
+	buf.WriteString(string(src.Type()))
 	buf.WriteString(src.Location.Reveal())
 	buf.WriteString(src.Catalog)
 	buf.WriteString(src.Schema)

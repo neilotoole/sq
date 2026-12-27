@@ -128,7 +128,6 @@ func TestDoOpen_Insecure(t *testing.T) {
 	t.Run("insecure=true succeeds via skip-verify", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@rq_insecure",
-			Type:     drivertype.Rqlite,
 			Location: location.Parse(drivertype.Rqlite, "rqlite://"+host+"?tls=true&insecure=true"),
 		}
 		db, err := d.doOpen(ctx, src)
@@ -140,7 +139,6 @@ func TestDoOpen_Insecure(t *testing.T) {
 	t.Run("without insecure the default path fails cert verification", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@rq_verify",
-			Type:     drivertype.Rqlite,
 			Location: location.Parse(drivertype.Rqlite, "rqlite://"+host+"?tls=true"),
 		}
 		db, err := d.doOpen(ctx, src)
@@ -229,7 +227,6 @@ func TestDoOpen_Timeouts(t *testing.T) {
 
 				src := &source.Source{
 					Handle:   "@rq",
-					Type:     drivertype.Rqlite,
 					Location: location.Parse(drivertype.Rqlite, "rqlite://"+host+"?"+params),
 					Options:  options.Options{},
 				}

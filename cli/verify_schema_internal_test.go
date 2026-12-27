@@ -42,7 +42,6 @@ func TestVerifySourceCatalogSchema_BaseOptions(t *testing.T) {
 	}
 	src := &source.Source{
 		Handle:   "@fake",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, ""),
 		Schema:   "public",
 		Options:  options.Options{maxOpen: 7},

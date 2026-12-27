@@ -120,7 +120,7 @@ func newFakeGrips(reg *secret.Registry) (*driver.Grips, *fakeDriver) {
 
 func TestGrips_Reset(t *testing.T) {
 	gs, drvr := newFakeGrips(nil)
-	src := &source.Source{Handle: "@fake", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "")}
+	src := &source.Source{Handle: "@fake", Location: location.Parse(drivertype.Pg, "")}
 	first, err := gs.Open(t.Context(), src, driver.ModeReadOnly)
 	require.NoError(t, err)
 	require.NoError(t, gs.Reset())
@@ -144,7 +144,6 @@ func TestGrips_Open_ReadOnlyModeKeysCache(t *testing.T) {
 	newSrc := func() *source.Source {
 		return &source.Source{
 			Handle:   "@fake",
-			Type:     drivertype.Pg,
 			Location: location.Parse(drivertype.Pg, "postgres://alice:pw@db/sakila"),
 		}
 	}
@@ -229,7 +228,7 @@ func TestGrips_Open_NamespaceKeysCache(t *testing.T) {
 	gs, drvr := newFakeGrips(nil)
 	ctx := context.Background()
 	src := &source.Source{
-		Handle: "@fake", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://alice@db/sakila"),
+		Handle: "@fake", Location: location.Parse(drivertype.Pg, "postgres://alice@db/sakila"),
 	}
 
 	original, err := gs.Open(ctx, src, driver.ModeReadOnly)
@@ -280,7 +279,6 @@ func TestGrips_Open_CacheHitSkipsSecretResolution(t *testing.T) {
 	gs, drvr := newFakeGrips(reg)
 	src := &source.Source{
 		Handle:   "@fake",
-		Type:     drivertype.Pg,
 		Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:pw}@db/sakila"),
 	}
 
@@ -314,7 +312,6 @@ func TestGrips_Open_ErrorNotCached(t *testing.T) {
 	newSrc := func() *source.Source {
 		return &source.Source{
 			Handle:   "@fake",
-			Type:     drivertype.Pg,
 			Location: location.Parse(drivertype.Pg, "postgres://alice:pw@db/sakila"),
 		}
 	}

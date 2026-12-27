@@ -57,7 +57,7 @@ func TestFlagActiveSchema_DocumentSource(t *testing.T) {
 					err := tr.Exec(argsFn(src.Handle, "--src.schema="+val)...)
 					require.Error(t, err)
 					require.Equal(t,
-						src.Handle+": driver {"+src.Type.String()+"} does not support --src.schema",
+						src.Handle+": driver {"+src.Type().String()+"} does not support --src.schema",
 						err.Error())
 				})
 			}
@@ -403,7 +403,6 @@ func TestFlagActiveSchema_QuerySourceDuckDB(t *testing.T) {
 	for _, handle := range []string{"@shop", "@p"} {
 		src := source.Source{
 			Handle:   handle,
-			Type:     drivertype.DuckDB,
 			Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(dir, handle[1:]+".duckdb")),
 		}
 		tr.Add(src)

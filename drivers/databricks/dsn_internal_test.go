@@ -199,7 +199,7 @@ func TestBuildDSN_ForwardsOnlyAllowlisted(t *testing.T) {
 func TestValidateSource_Placeholders(t *testing.T) {
 	d := &driveri{}
 	validate := func(loc string) error {
-		_, err := d.ValidateSource(&source.Source{Handle: "@x", Type: Type, Location: location.Parse(Type, loc)})
+		_, err := d.ValidateSource(&source.Source{Handle: "@x", Location: location.Parse(Type, loc)})
 		return err
 	}
 

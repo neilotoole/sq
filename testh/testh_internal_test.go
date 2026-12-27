@@ -103,7 +103,6 @@ func TestSweepStaleScratchTables_OffByDefault(t *testing.T) {
 			th := New(t)
 			src := &source.Source{
 				Handle:   "@sweep_off_" + stringz.Uniq8(),
-				Type:     drivertype.MySQL,
 				Location: location.Parse(drivertype.MySQL, "mysql://sakila:p_ssW0rd@localhost:1/sakila"),
 			}
 			th.sweepStaleScratchTables(src)
@@ -323,7 +322,6 @@ func TestHelper_WritesNeedRunCatalog(t *testing.T) {
 				h.srcCache = map[string]*source.Source{
 					sakila.DBX: {
 						Handle:   sakila.DBX,
-						Type:     drivertype.Databricks,
 						Location: location.Parse(drivertype.Databricks, dbxLoc+"?catalog="+tc.locCatalog),
 						Catalog:  tc.srcCatalog,
 					},
@@ -375,7 +373,6 @@ func TestHelper_WritesNeedRunDataset(t *testing.T) {
 				h.srcCache = map[string]*source.Source{
 					sakila.BQ: {
 						Handle:   sakila.BQ,
-						Type:     drivertype.BigQuery,
 						Location: location.Parse(drivertype.BigQuery, tc.ensured),
 						Schema:   tc.schema,
 					},
@@ -400,7 +397,6 @@ func TestHelper_WritesSkipReadOnly(t *testing.T) {
 		})
 		return &source.Source{
 			Handle:   "@ro",
-			Type:     ReadOnlyType,
 			Location: location.Parse(ReadOnlyType, "postgres://sakila:p_ssW0rd@localhost:1/sakila"),
 		}
 	}
@@ -437,7 +433,6 @@ func TestDBXNotWritable(t *testing.T) {
 			}
 			src := &source.Source{
 				Handle:   sakila.DBX,
-				Type:     drivertype.Databricks,
 				Location: location.Parse(drivertype.Databricks, loc),
 				Catalog:  tc.srcCatalog,
 			}
@@ -487,7 +482,6 @@ func TestBQNotWritable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := &source.Source{
 				Handle:   sakila.BQ,
-				Type:     drivertype.BigQuery,
 				Location: location.Parse(drivertype.BigQuery, tc.location),
 				Catalog:  tc.catalog,
 				Schema:   tc.schema,
