@@ -68,22 +68,29 @@ When inspecting a single table, `sq inspect` looks in the selected schema. Witho
 SQL Server resolves the name in the user's default schema first, then in `dbo`. This determines
 which table `sq` describes when two schemas contain a table with the same name.
 
-#### `schema()` builtin caveat
+#### Native SQL and the default schema
 
 For databases such as [Postgres](/docs/drivers/postgres), `sq` implements `--src.schema` by setting
 the connection's default schema, as well as adding the schema name to the SQL. On SQL Server, the
 default schema is a property of the DB user, and [can't be set per connection](https://stackoverflow.com/questions/48506918/is-it-possible-to-change-the-default-schema).
 
-Most of the time, this makes no difference. The exception is the [SLQ](/docs/concepts#slq) builtin
-`schema()`, which always returns the user's default schema, regardless of `--src.schema`:
+The [SLQ](/docs/concepts#slq) builtin `schema()` returns the schema you set, but SQL Server itself
+still uses the user's default schema:
 
 ```shell
-$ sq -H 'schema()'
-dbo
-
 $ sq -H --src.schema=INFORMATION_SCHEMA 'schema()'
+INFORMATION_SCHEMA
+
+$ sq sql -H --src.schema=INFORMATION_SCHEMA 'SELECT SCHEMA_NAME()'
 dbo
 ```
+
+So in native SQL, a table name without a schema refers to the user's default schema, and then to
+`dbo`, whatever `--src.schema` says. In native SQL, include the schema, as in `sales.actor`.
+
+`--insert` and the `sq tbl` commands add the schema you set to their statements, so they change the
+table in that schema. This applies to `--src.schema`, which `sq tbl` doesn't have, and to the
+source's `schema` field.
 
 ### UUID
 

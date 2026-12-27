@@ -53,10 +53,8 @@ type GripOpenIngester interface {
 	// ingestFn may not be invoked). ingestFn must not keep using dest after
 	// it returns.
 	//
-	// The returned Grip may be read-only for any mode. If mode is
-	// ModeReadOnlyExplicit, it's read-only unless the driver of the database
-	// that holds the data can't reopen it that way, as for an in-memory
-	// database. See [Grips.OpenIngest].
-	OpenIngest(ctx context.Context, src *source.Source, mode AccessMode, allowCache bool,
+	// The returned Grip is read-only, unless the driver of the database that
+	// holds the data can't reopen it that way. See [Grips.OpenIngest].
+	OpenIngest(ctx context.Context, src *source.Source, allowCache bool,
 		ingestFn func(ctx context.Context, dest Grip) error) (Grip, error)
 }

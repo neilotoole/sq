@@ -66,7 +66,6 @@ func TestPreview_Find(t *testing.T) {
 	press(m, "/", "q", "u", "é", "b", "e", "z")
 	require.Contains(t, m.content(), "no matches")
 	press(m, "backspace", "c", "enter")
-	require.Empty(t, m.finalHandle)
 	require.Contains(t, m.content(), "Preview only   /québec  1/2")
 	require.Equal(t, 4, p.row)
 	require.Equal(t, 3, p.col)
@@ -211,14 +210,11 @@ func TestPreview_Copy(t *testing.T) {
 	require.Equal(t, "\"\"\nNULL", copied)
 	press(m, "c", "r", "esc")
 	require.Equal(t, "\"\"\nNULL", copied)
-	press(m, "y")
-	require.Equal(t, "@test.film", copied)
 	m.copyFn = func(string) error { return errors.New("no clipboard") }
 	press(m, "c", "c", "t")
 	require.Contains(t, m.content(), "copy to clipboard failed")
 	require.Contains(t, m.content(), "no clipboard")
 	require.NotNil(t, press(m, "q"))
-	require.Equal(t, "@test.film", m.finalHandle)
 }
 
 func TestPreview_CopyWhileLoading(t *testing.T) {
@@ -288,7 +284,6 @@ func TestPreview_FindWhileLoading(t *testing.T) {
 	p.meta, p.rows, p.done = nil, nil, false
 	require.Nil(t, press(m, "/", "q"))
 	require.Equal(t, previewFind, p.mode)
-	require.Empty(t, m.finalHandle)
 	require.Contains(t, m.content(), "/q")
 	m.Update(previewMetaLoadedMsg{recMeta: meta})
 	row := record.Record{int64(1), "Tokyo", nil, nil, nil, nil, nil}

@@ -577,6 +577,7 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 	p.rc = &render.Context{
 		Renderer: rndr,
 		Args:     p.qc.Args,
+		Schema:   src.Schema,
 		Dialect:  fromGrip.SQLDriver().Dialect(),
 		DBSemver: p.tableDBSemver(ctx, fromGrip),
 	}
@@ -697,6 +698,7 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 	p.rc = &render.Context{
 		Renderer: rndr,
 		Args:     p.qc.Args,
+		Schema:   src.Schema,
 		Dialect:  fromGrip.SQLDriver().Dialect(),
 		DBSemver: p.tableDBSemver(ctx, fromGrip),
 	}

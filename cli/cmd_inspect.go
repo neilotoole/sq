@@ -370,7 +370,8 @@ func execInspect(cmd *cobra.Command, args []string) error {
 	return writeSourceMetadata(ctx, ru, src, grip, fm, req.mode == flag.InspectOverview)
 }
 
-// writeSourceMetadata serves both inspect and the noninteractive explore overview.
+// writeSourceMetadata writes the full source or overview for sq inspect.
+// Only verbose JSON and YAML include database properties.
 func writeSourceMetadata(ctx context.Context, ru *run.Run, src *source.Source, grip driver.Grip,
 	fm format.Format, overviewOnly bool,
 ) error {

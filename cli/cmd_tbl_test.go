@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
@@ -160,6 +161,98 @@ func TestCmdTblTruncate(t *testing.T) {
 			tblMeta, err = th.Open(src).TableMetadata(th.Context, destTblName)
 			require.NoError(t, err)
 			require.Equal(t, int64(0), tblMeta.RowCount)
+		})
+	}
+}
+
+// TestCmdTbl_SchemaOverride verifies that the commands that change a table use
+// the source's schema, not the default schema, if both have a table of that
+// name. See #2352.
+func TestCmdTbl_SchemaOverride(t *testing.T) {
+	t.Parallel()
+
+	for _, handle := range []string{sakila.MS, sakila.Pg} {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(handle)
+			db := th.OpenDB(src)
+			drvr := th.Open(src).SQLDriver()
+
+			schma := stringz.UniqSuffix("gh2352_")
+			tbl := stringz.UniqTableName("gh2352_t")
+			tblCopy := stringz.UniqTableName("gh2352_copy")
+			inDefault, inOverride := tablefq.New(tbl), tablefq.T{Schema: schma, Table: tbl}
+			t.Cleanup(func() {
+				th.DropTable(src, inDefault)
+				th.DropTable(src, tablefq.New(tblCopy))
+				assert.NoError(t, drvr.DropSchema(th.Context, db, schma))
+			})
+
+			require.NoError(t, drvr.CreateSchema(th.Context, db, schma))
+			for _, stmt := range []string{
+				"CREATE TABLE " + inOverride.String() + " (id INT)",
+				"CREATE TABLE " + inDefault.String() + " (id INT)",
+				"INSERT INTO " + inOverride.String() + " VALUES (1), (2)",
+				"INSERT INTO " + inDefault.String() + " VALUES (1), (2), (3)",
+			} {
+				_, err := db.ExecContext(th.Context, stmt)
+				require.NoError(t, err, stmt)
+			}
+
+			count := func(tbl tablefq.T) (n int) {
+				t.Helper()
+				require.NoError(t, db.QueryRowContext(th.Context, "SELECT COUNT(*) FROM "+tbl.String()).Scan(&n))
+				return n
+			}
+			run := func(src source.Source, args ...string) error {
+				t.Helper()
+				return testrun.New(th.Context, t, nil).Add(src).Exec(args...)
+			}
+
+			// The flag, on the source that is also the destination.
+			tblH, copyH := handle+"."+tbl, handle+"."+tblCopy
+			require.NoError(t, run(*src, "."+tbl, "--src", handle, "--src.schema", schma, "--insert", tblH))
+			require.Equal(t, 4, count(inOverride))
+
+			override := *src
+			override.Schema = schma
+
+			require.NoError(t, run(override, "sql", "--src", handle, "--insert", tblH, "SELECT 9 AS id"))
+			require.Equal(t, 5, count(inOverride))
+
+			// The destination table doesn't exist, so sq creates it.
+			require.NoError(t, run(override, tblH, "--insert", copyH))
+			require.Equal(t, 5, count(tablefq.T{Schema: schma, Table: tblCopy}))
+			require.NoError(t, run(override, "tbl", "drop", copyH))
+
+			require.NoError(t, run(override, "tbl", "copy", tblH, copyH))
+			require.Equal(t, 5, count(tablefq.T{Schema: schma, Table: tblCopy}))
+
+			require.NoError(t, run(override, "tbl", "truncate", tblH))
+			require.Zero(t, count(inOverride))
+
+			require.NoError(t, run(override, "tbl", "drop", tblH))
+			schemaTbls, err := drvr.ListTableNames(th.Context, db, schma, true, false)
+			require.NoError(t, err)
+			require.Equal(t, []string{tblCopy}, schemaTbls)
+
+			require.Equal(t, 3, count(inDefault), "the table in the default schema must not change")
+			exists, err := drvr.TableExists(th.Context, db, tblCopy)
+			require.NoError(t, err)
+			require.False(t, exists, "the copy must not be in the default schema")
+
+			if handle != sakila.MS {
+				return
+			}
+
+			// On SQL Server, a schema that doesn't exist is an error.
+			override.Schema = "no_such_schema"
+			require.Error(t, run(override, "tbl", "truncate", tblH))
+			require.Error(t, run(override, "tbl", "drop", tblH))
+			require.Error(t, run(override, "sql", "--src", handle, "--insert", tblH, "SELECT 9 AS id"))
+			require.Equal(t, 3, count(inDefault))
 		})
 	}
 }

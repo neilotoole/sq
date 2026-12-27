@@ -86,6 +86,12 @@ has its own users, schemas and tables. In `sq`:
   session's current schema, which defaults to the connected user. `sq` can list schemas, but can't
   create or drop them, because Oracle does that with `CREATE USER` and `DROP USER`.
 
+To use another schema, set the source's `schema` field, or use `--src.schema` for one command. `sq`
+makes it the session's current schema, with `ALTER SESSION SET CURRENT_SCHEMA`. So native SQL,
+`schema()` and `--insert` use it too. The `sq tbl` commands don't have a `--src.schema` flag, but
+they use the `schema` field. The user's privileges don't change. If the schema doesn't exist, `sq`
+can't open the source.
+
 To work with another PDB, add a source whose URL names that PDB's service. Oracle SQL can't qualify
 a table name with a catalog, and an ordinary user can't switch PDB within a session.
 
@@ -105,8 +111,7 @@ destination's stored case (typically lowercase) transparently.
 
 ### Metadata visibility
 
-For `sq inspect`, the source's `schema` field or `--src.schema` selects the owner. If neither
-is set, `sq` uses the session's current schema. The connected user must have access to the
+`sq inspect` describes the session's current schema. The connected user must have access to the
 objects in that schema. A `catalog` field in the source configuration has no effect on Oracle
 table names.
 

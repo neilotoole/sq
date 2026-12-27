@@ -745,11 +745,10 @@ Key considerations:
   `driveri` carries its type). Set `driver.Metadata.Monotable` for a format that holds a single
   table, as CSV does and an XLSX workbook doesn't.
 - **Ingest pattern**: `Open` doesn't connect. It hands an ingest func to `Ingester.OpenIngest`,
-  which manages the scratch database (SQLite by default) and the ingest cache, and returns
-  a `Grip` on the scratch database. Pass it the access mode that `Open` was given. After the
-  ingest, the scratch database can be closed and reopened read-only, if its driver implements
-  `driver.ReadOnlyReopener`, so that a query can't change the ingested data. An ingest func must
-  not keep using the `Grip` that it's given after it returns.
+  which manages the scratch database (SQLite) and the ingest cache, and returns a `Grip` on the
+  scratch database. After the ingest, the scratch database is closed and reopened read-only, if
+  its driver implements `driver.ReadOnlyReopener`, so that a query can't change the ingested data.
+  An ingest func must not keep using the `Grip` that it's given after it returns.
   See `Open` in [`csv.go`](../drivers/csv/csv.go) and
   [`csv/ingest.go`](../drivers/csv/ingest.go).
 - **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It
