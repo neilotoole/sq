@@ -72,8 +72,9 @@ where stdin is an empty pipe, as in some job runners, add `</dev/null`.
 
 ### Results
 
-If a script has queries, their results are printed in order, and the summary goes to stderr. Rows
-that the script changes and then rolls back aren't counted as affected.
+If a script has queries, their results are printed in order, and the summary goes to stderr. The
+number of affected rows is the total for all statements, including any rows that the script then rolls
+back.
 
 ```shell
 $ cat people.sql

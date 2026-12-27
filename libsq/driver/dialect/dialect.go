@@ -14,7 +14,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
-	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
@@ -64,24 +63,6 @@ type Dialect struct {
 	// starts with a statement such as DELETE or CREATE may return rows. If
 	// empty, RETURNING is used. See [Dialect.NeverReturnsRows].
 	RowKeywords []string
-
-	// Script holds the rules for splitting a SQL script into statements, for
-	// "sq sql --file". Nil means that the dialect doesn't support scripts.
-	Script *sqlsplit.Rules `json:"-"`
-
-	// NoResultColumns are for a database that returns columns even for a
-	// statement that has no result, such as "PRAGMA threads=2" in DuckDB. If a
-	// statement of a script may or may not have a result, and its only column has
-	// one of these names, then it has none. If the database returns no columns for
-	// such a statement, leave this empty.
-	NoResultColumns []string
-
-	// ImplicitCommit has the upper-case verbs of the statements that commit the
-	// open transaction, if there is one, such as "CREATE" in MySQL. It's for a
-	// driver with Script. If it isn't empty, a SAVEPOINT outside a transaction
-	// has no effect, and "SET autocommit = 0" means that there's always a
-	// transaction.
-	ImplicitCommit []string
 
 	// ClassifyFunc identifies proprietary calls before query planning.
 	// The name is lower-case without the leading underscore. The argument

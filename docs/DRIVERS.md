@@ -454,22 +454,6 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   parentheses. Leave it empty for the default, `RETURNING`. SQL Server uses `OUTPUT`, and also
   `SELECT`, `EXEC` and `EXECUTE`, because T-SQL doesn't require a semicolon before the next
   statement.
-- **Script**: How to split a SQL script into statements, for `sq sql --file`. Leave it nil if the
-  driver doesn't support scripts, and `--file` is then an error. SQLite uses `sqlsplit.SQLite()`,
-  DuckDB uses `sqlsplit.DuckDB()`, Postgres uses `sqlsplit.Postgres()`, and MySQL uses
-  `sqlsplit.MySQL()`. For another dialect, add its rules and tests to `libsq/core/sqlsplit`, including a `sqlsplit.BlockTracker` if any statement has semicolons in its
-  body, as SQLite's `CREATE TRIGGER` does. Implement `driver.OpenTxDetector` too, so that a script
-  that leaves a transaction open is an error. If the rules have `CopyData`, for statements such as
-  `COPY t FROM STDIN` whose data is in the script, implement `driver.CopyInExecer`. If queries in a
-  script need options for the `database/sql` driver, implement `driver.ScriptQueryArger`. If the
-  database, or its own library, can split a script, use it to test the rules, as
-  `TestSplitter_MatchesDuckDB`, `TestSplitter_MatchesPostgres` and `TestSplitter_MatchesMySQL` do.
-- **NoResultColumns**: For a driver with `Script`, the names of the column that the database returns
-  for a statement that turns out to have no result, such as DuckDB's `PRAGMA threads=2`. Leave it
-  empty if the database returns no columns for those.
-- **ImplicitCommit**: For a driver with `Script`, the verbs of the statements that commit the open
-  transaction, such as `CREATE` in MySQL. `sq` needs them to count the affected rows that remain after a
-  rollback. Leave it empty if the database has none.
 - **ClassifyFunc** tells the planner which proprietary functions aggregate rows or read a window.
   The driver gets the lower-case name without the leading underscore and the argument count.
   For example, SQLite's `_max(x)` aggregates rows and `_max(x, y)` compares values in one row.
@@ -636,6 +620,22 @@ These are optional, and only some drivers need them:
   exclusive. Leave either bound empty if it doesn't apply. Oracle uses `Renderer.QueryError` to
   check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
   error code alone is ambiguous.
+- **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --file` run SQL scripts. Without
+  it, `--file` is an error. SQLite, DuckDB, Postgres and MySQL implement it, in the `script.go` of
+  each. Its one method returns a `driver.ScriptSupport`:
+  - `Rules` say how to split a script into statements. For another dialect, add its rules and tests to
+    `libsq/core/sqlsplit`, including a `sqlsplit.BlockTracker` if any statement has semicolons in its
+    body, as SQLite's `CREATE TRIGGER` does. If the database, or its own library, can split a script,
+    use it to test the rules, as `TestSplitter_MatchesDuckDB`, `TestSplitter_MatchesPostgres` and
+    `TestSplitter_MatchesMySQL` do.
+  - `Classify` says whether a statement returns rows and whether it changes them. Start with
+    `driver.DefaultStmtClass`, and handle only what differs.
+  - `TxState` asks the database whether a transaction is open, so that a script that leaves one open is
+    an error. It's also called in the middle of a script, so it must not disturb the transaction. In
+    DuckDB, for example, a `BEGIN` that fails would abort it.
+  - `CopyIn` is for rules with `CopyData`, for statements such as Postgres's `COPY t FROM STDIN` whose
+    data is in the script. `QueryArgs` is for a `database/sql` driver that needs options for the queries
+    of a script. Leave them nil otherwise.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.

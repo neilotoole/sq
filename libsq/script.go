@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"slices"
-	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -51,9 +50,10 @@ type ScriptResult struct {
 	// statement that returns no columns has no result.
 	Results int
 
-	// Affected is the total number of rows inserted, updated and deleted, other
-	// than those that the script then rolled back. It's
-	// dialect.RowsAffectedUnsupported if the database doesn't report that.
+	// Affected is the total number of rows inserted, updated and deleted, as
+	// reported for each statement. That includes any that the script then rolled
+	// back. It's dialect.RowsAffectedUnsupported if the database doesn't report
+	// that.
 	Affected int64
 }
 
@@ -91,8 +91,8 @@ func (e *ScriptError) Completed() int { return e.Stmt - 1 }
 func (e *ScriptError) Unwrap() error { return e.Cause }
 
 // ExecScript runs the statements of the SQL script in r, in order, against
-// grip, and stops at the first error. The dialect of grip must have
-// dialect.Dialect.Script.
+// grip, and stops at the first error. The driver of grip must implement
+// driver.Scripter.
 //
 // All statements run on one connection, so a transaction, temporary table or
 // setting in the script applies to its later statements. The connection isn't
@@ -110,9 +110,11 @@ func (e *ScriptError) Unwrap() error { return e.Cause }
 func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptOpts) (res ScriptResult, err error) {
 	log := lg.FromContext(ctx)
 	dlct := grip.SQLDriver().Dialect()
-	if dlct.Script == nil {
+	scripter, ok := grip.SQLDriver().(driver.Scripter)
+	if !ok {
 		return res, errz.Errorf("SQL scripts are not supported for %s", dlct.Type)
 	}
+	support := scripter.ScriptSupport()
 	if dlct.IsRowsAffectedUnsupported {
 		res.Affected = dialect.RowsAffectedUnsupported
 	}
@@ -131,21 +133,21 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 	defer bar.Stop()
 
 	x := &scriptExec{
-		grip: grip,
-		dlct: dlct,
-		conn: conn,
-		opts: opts,
-		res:  &res,
-		bar:  bar,
+		grip:    grip,
+		conn:    conn,
+		opts:    opts,
+		res:     &res,
+		bar:     bar,
+		support: support,
 	}
-	if arger, ok := grip.SQLDriver().(driver.ScriptQueryArger); ok {
-		if x.queryArgs, err = arger.ScriptQueryArgs(conn); err != nil {
+	if support.QueryArgs != nil {
+		if x.queryArgs, err = support.QueryArgs(conn); err != nil {
 			return res, err
 		}
 	}
 	// The script has one progress bar, not one for each statement.
 	stmtCtx := progress.NewContext(ctx, nil)
-	splitter := sqlsplit.New(r, dlct.Script)
+	splitter := sqlsplit.New(r, support.Rules)
 	for {
 		stmt, stmtErr := splitter.Next()
 		if ctx.Err() != nil {
@@ -169,14 +171,12 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 	if res.Stmts == 0 {
 		return res, errz.Errorf("%s: no SQL statements", opts.Name)
 	}
-	if detector, ok := grip.SQLDriver().(driver.OpenTxDetector); ok {
-		open, txErr := detector.HasOpenTx(ctx, conn)
-		if txErr != nil {
-			return res, txErr
-		}
-		if open {
-			return res, errz.Errorf("%s: transaction not committed: its changes were rolled back", opts.Name)
-		}
+	txState, err := support.TxState(ctx, conn)
+	if err != nil {
+		return res, err
+	}
+	if txState == driver.TxOpen {
+		return res, errz.Errorf("%s: transaction not committed: its changes were rolled back", opts.Name)
 	}
 	return res, nil
 }
@@ -191,17 +191,15 @@ func logScriptStmt(log *slog.Logger, stmt sqlsplit.Stmt, err error) {
 
 // scriptExec runs the statements of a script for ExecScript.
 type scriptExec struct {
-	grip driver.Grip
-	conn *sql.Conn
-	res  *ScriptResult
-	bar  *scriptBar
-	tx   scriptTx
-	opts ScriptOpts
+	grip    driver.Grip
+	conn    *sql.Conn
+	res     *ScriptResult
+	bar     *scriptBar
+	support driver.ScriptSupport
+	opts    ScriptOpts
 
-	// queryArgs is from driver.ScriptQueryArger.
+	// queryArgs is from driver.ScriptSupport.QueryArgs.
 	queryArgs []any
-
-	dlct dialect.Dialect
 }
 
 func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
@@ -214,118 +212,26 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 		}
 	}
 
-	// Databases report a count for other statements too, but it can mean
-	// something else. SQLite's is that of the last statement that changed rows.
-	var changesRows bool
-	var err error
-	switch stmt.Verb {
-	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE", "TRUNCATE", "LOAD":
-		changesRows = true
-	case "COPY":
-		var toStdout bool
-		if changesRows, toStdout, err = copyTarget(stmt, x.dlct.Script); err != nil {
-			return err
-		}
-		if toStdout && x.dlct.Script.CopyData {
-			return errz.New("COPY ... TO STDOUT is not supported")
-		}
-	default:
+	class, err := x.support.Classify(stmt)
+	if err != nil {
+		return err
 	}
-
 	var affected int64
 	switch {
 	case stmt.CopyData != nil:
 		affected, err = x.copyIn(ctx, stmt)
-	case x.isQuery(stmt, changesRows):
-		affected, err = x.query(ctx, stmt, changesRows)
+	case class.Query:
+		affected, err = x.query(ctx, stmt.Text, class)
 	default:
 		affected, err = x.execStmt(ctx, stmt.Text)
 	}
 	if err != nil {
 		return err
 	}
-	if x.dlct.IsRowsAffectedUnsupported {
-		affected = 0
-	}
-	if changesRows {
+	if class.ChangesRows && x.res.Affected != dialect.RowsAffectedUnsupported {
 		x.res.Affected += max(affected, 0)
 	}
-	x.res.Affected, err = x.tx.executed(stmt, x.dlct, x.res.Affected)
-	return err
-}
-
-// copyTarget says where stmt, which is a COPY, copies to. If it's like "COPY t
-// FROM 'x.csv'", intoTable is true. The other kind, "COPY t TO 'x.csv'", changes
-// no rows in the database. If it's like "COPY t TO STDOUT", toStdout is true.
-func copyTarget(stmt sqlsplit.Stmt, rules *sqlsplit.Rules) (intoTable, toStdout bool, err error) {
-	toks, err := sqlsplit.Tokens(stmt.Text, rules)
-	if err != nil {
-		return false, false, err
-	}
-	var depth int
-	for i, tok := range toks {
-		switch {
-		case tok == "(":
-			depth++
-		case tok == ")":
-			depth--
-		case depth > 0:
-		case strings.EqualFold(tok, "FROM"):
-			return true, false, nil
-		case strings.EqualFold(tok, "TO"):
-			return false, i+1 < len(toks) && sqlsplit.IsStdio(toks[i+1]), nil
-		}
-	}
-	return false, false, nil
-}
-
-// changesRowsInWith returns true if a query in the WITH clause of stmt can change
-// rows, as in "WITH x AS (DELETE FROM t RETURNING a) SELECT a FROM x". It can
-// return true for other statements, such as one with a column that's named
-// "delete".
-func changesRowsInWith(stmt sqlsplit.Stmt, rules *sqlsplit.Rules) (bool, error) {
-	if len(stmt.Text) < 4 || !strings.EqualFold(stmt.Text[:4], "WITH") {
-		return false, nil
-	}
-	toks, err := sqlsplit.Tokens(stmt.Text, rules)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(toks, func(tok string) bool {
-		switch strings.ToUpper(tok) {
-		case "INSERT", "UPDATE", "DELETE", "MERGE":
-			return true
-		default:
-			return false
-		}
-	}), nil
-}
-
-// mayHaveNoResult returns true if whether stmt returns rows depends on more than
-// its verb. For example, "PRAGMA journal_mode=WAL" does in SQLite, but "PRAGMA
-// foreign_keys=ON" doesn't.
-func mayHaveNoResult(stmt sqlsplit.Stmt) bool {
-	return stmt.Verb == "PRAGMA" || stmt.Verb == "CALL" || stmt.Verb == "EXECUTE"
-}
-
-// isQuery returns true if stmt can return rows.
-func (x *scriptExec) isQuery(stmt sqlsplit.Stmt, changesRows bool) bool {
-	if changesRows {
-		return stmt.Returning
-	}
-	if mayHaveNoResult(stmt) || stmt.Verb == "" {
-		// Without a verb, it's a query such as "(SELECT 1)", or not a statement.
-		return true
-	}
-	text := stmt.Text
-	if strings.HasPrefix(text, "/*") {
-		// It's a statement in a comment, such as "/*!80000 SELECT 1 */".
-		text = stmt.Verb
-	}
-	// The error is for text that isn't a statement. The database's own error for
-	// that is better.
-	mode, err := x.dlct.ExecModeFor(text)
-	return err == nil && mode == dialect.ExecModeQuery
+	return nil
 }
 
 func (x *scriptExec) execStmt(ctx context.Context, stmt string) (affected int64, err error) {
@@ -344,11 +250,7 @@ func (x *scriptExec) execStmt(ctx context.Context, stmt string) (affected int64,
 
 // copyIn runs stmt with its CopyData.
 func (x *scriptExec) copyIn(ctx context.Context, stmt sqlsplit.Stmt) (affected int64, err error) {
-	copier, ok := x.grip.SQLDriver().(driver.CopyInExecer)
-	if !ok {
-		return 0, errz.Errorf("%s: COPY ... FROM STDIN is not supported", x.dlct.Type)
-	}
-	affected, err = copier.ExecCopyIn(ctx, x.conn, stmt.Text, x.bar.copyReader(stmt.CopyData))
+	affected, err = x.support.CopyIn(ctx, x.conn, stmt.Text, x.bar.copyReader(stmt.CopyData))
 	if err != nil && ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
@@ -359,36 +261,38 @@ func (x *scriptExec) copyIn(ctx context.Context, stmt sqlsplit.Stmt) (affected i
 	return affected, err
 }
 
-// query runs stmt, and returns the number of records written. Arg changesRows is
-// true if stmt also changes data.
-func (x *scriptExec) query(ctx context.Context, stmt sqlsplit.Stmt, changesRows bool) (written int64, err error) {
-	if !changesRows {
-		if changesRows, err = changesRowsInWith(stmt, x.dlct.Script); err != nil {
-			return 0, err
+// query runs stmt, which is of the given class, and returns the number of records
+// written.
+func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtClass) (written int64, err error) {
+	results := &scriptResults{
+		res:             x.res,
+		noResultColumns: class.NoResultColumns,
+		newWriter:       func() (RecordWriter, error) { return x.opts.NewRecordWriter(x.res.Results + 1) },
+	}
+	if !class.ChangesRows && !class.ChangesRowsInWith {
+		return x.queryDB(ctx, x.conn, stmt, results)
+	}
+
+	// The database can make all of the changes before it returns a row, so it
+	// would be too late to find out that there's no writer.
+	recw, err := results.newWriter()
+	if err != nil {
+		return 0, err
+	}
+	results.newWriter = func() (RecordWriter, error) { return recw, nil }
+
+	txState, err := x.support.TxState(ctx, x.conn)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
 		}
+		return 0, err
 	}
-	newWriter := func() (RecordWriter, error) {
-		return x.opts.NewRecordWriter(x.res.Results + 1)
+	if txState == driver.TxNone {
+		return x.queryInTx(ctx, stmt, results)
 	}
-	if changesRows {
-		// The database can make all of the changes before it returns a row, so
-		// it would be too late to find out that there's no writer.
-		w, wErr := newWriter()
-		if wErr != nil {
-			return 0, wErr
-		}
-		newWriter = func() (RecordWriter, error) { return w, nil }
-	}
-	results := &scriptResults{res: x.res, newWriter: newWriter}
-	if mayHaveNoResult(stmt) {
-		results.noResultColumns = x.dlct.NoResultColumns
-	}
-	if changesRows && !x.tx.open() {
-		return x.queryInTx(ctx, stmt.Text, results)
-	}
-	// If the script has a transaction open, an error ends the script, and the
-	// transaction with it.
-	return x.queryDB(ctx, x.conn, stmt.Text, results)
+	// An error ends the script, and the script's transaction with it.
+	return x.queryDB(ctx, x.conn, stmt, results)
 }
 
 // queryInTx is like queryDB, but if there's an error, it undoes the changes that
@@ -474,183 +378,6 @@ func (r *scriptResults) wait() error {
 	return err
 }
 
-// scriptTx follows the transactions and savepoints of a script, to know how many
-// affected rows remain after a rollback.
-type scriptTx struct {
-	// marks are the points that the script can roll back to. The first is the
-	// start of the transaction, whether that's a BEGIN or a SAVEPOINT. It's empty
-	// if there's no transaction.
-	marks []scriptTxMark
-
-	// noAutocommit is true after "SET autocommit = 0", in a database that has
-	// that. See dialect.Dialect.ImplicitCommit.
-	noAutocommit bool
-}
-
-type scriptTxMark struct {
-	// name is that of the savepoint. It's empty for a BEGIN.
-	name string
-
-	// affected is ScriptResult.Affected at this point.
-	affected int64
-}
-
-// open returns true if the script has a transaction open.
-func (t *scriptTx) open() bool { return len(t.marks) > 0 }
-
-// begin records that a transaction begins. Arg affected is the number of
-// affected rows so far.
-func (t *scriptTx) begin(affected int64) {
-	t.marks = append(t.marks, scriptTxMark{affected: affected})
-}
-
-// end records that the transaction, if any, has ended. If chain is true, another
-// begins. Arg affected is the number of affected rows that remain.
-func (t *scriptTx) end(affected int64, chain bool) {
-	t.marks = nil
-	if chain || t.noAutocommit {
-		t.begin(affected)
-	}
-}
-
-// executed is called after stmt succeeds. Arg affected is the number of affected
-// rows so far, and the result is how many of those remain after stmt.
-func (t *scriptTx) executed(stmt sqlsplit.Stmt, dlct dialect.Dialect, affected int64) (int64, error) {
-	implicit := len(dlct.ImplicitCommit) > 0
-	switch stmt.Verb {
-	case "BEGIN", "START":
-		if implicit {
-			t.marks = nil
-		}
-		t.begin(affected)
-		return affected, nil
-	case "COMMIT", "END", "ABORT", "SAVEPOINT", "RELEASE", "ROLLBACK", "PREPARE":
-	case "SET":
-		if !implicit {
-			return affected, nil
-		}
-	default:
-		if !slices.Contains(dlct.ImplicitCommit, stmt.Verb) {
-			return affected, nil
-		}
-	}
-
-	toks, err := sqlsplit.Tokens(strings.TrimSuffix(stmt.Text, ";"), dlct.Script)
-	if err != nil {
-		return affected, err
-	}
-	last := toks[len(toks)-1]
-	// "COMMIT AND CHAIN" begins another transaction, but "COMMIT AND NO CHAIN"
-	// doesn't.
-	and := slices.IndexFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "AND") })
-	chain := and > 0 && and+1 < len(toks) && strings.EqualFold(toks[and+1], "CHAIN")
-	name := savepointName(last)
-	switch stmt.Verb {
-	case "SET":
-		if off, ok := setsAutocommit(toks); ok {
-			t.setAutocommit(!off, affected)
-		}
-		return affected, nil
-	case "PREPARE":
-		// "PREPARE TRANSACTION 'x'" ends the transaction, but "PREPARE x AS SELECT
-		// 1" is for a prepared statement.
-		if len(toks) == 3 && strings.EqualFold(toks[1], "TRANSACTION") {
-			t.end(affected, false)
-		}
-		return affected, nil
-	case "COMMIT", "END":
-		t.end(affected, chain)
-		return affected, nil
-	case "ABORT":
-		if t.open() {
-			affected = t.marks[0].affected
-		}
-		t.end(affected, chain)
-		return affected, nil
-	case "SAVEPOINT":
-		if t.open() || !implicit {
-			t.marks = append(t.marks, scriptTxMark{name: name, affected: affected})
-		}
-		return affected, nil
-	case "RELEASE", "ROLLBACK":
-	default:
-		// It's in ImplicitCommit. "CREATE TEMPORARY TABLE" doesn't commit.
-		isTemp := func(tok string) bool { return strings.EqualFold(tok, "TEMPORARY") }
-		if !slices.ContainsFunc(toks[:min(len(toks), 4)], isTemp) {
-			t.end(affected, false)
-		}
-		return affected, nil
-	}
-
-	// A name can be used again, and then means the latest savepoint.
-	i := len(t.marks) - 1
-	for i > 0 && t.marks[i].name != name {
-		i--
-	}
-	isTo := func(tok string) bool { return strings.EqualFold(tok, "TO") }
-	switch {
-	case i < 0:
-		// The database would have returned an error.
-	case stmt.Verb == "RELEASE":
-		t.marks = t.marks[:i]
-	case slices.ContainsFunc(toks, isTo):
-		// The savepoint itself remains.
-		affected = t.marks[i].affected
-		t.marks = t.marks[:i+1]
-	default:
-		affected = t.marks[0].affected
-		t.end(affected, chain)
-	}
-	return affected, nil
-}
-
-// setAutocommit records that the script has turned autocommit on or off. If it
-// was off, turning it on commits the open transaction. Otherwise, a transaction
-// that's open remains so.
-func (t *scriptTx) setAutocommit(on bool, affected int64) {
-	wasOff := t.noAutocommit
-	t.noAutocommit = !on
-	if (on && wasOff) || !t.open() {
-		t.end(affected, false)
-	}
-}
-
-// setsAutocommit returns ok as true if toks, the tokens of a SET statement, are
-// like "SET autocommit = 0", which turns autocommit off. It can also be one of
-// several variables. A global or user variable doesn't count.
-func setsAutocommit(toks []string) (off, ok bool) {
-	for i, tok := range toks {
-		if !strings.EqualFold(tok, "autocommit") {
-			continue
-		}
-		before, rest := strings.ToUpper(strings.Join(toks[:i], " ")), toks[i+1:]
-		if strings.HasSuffix(before, "GLOBAL") || strings.HasSuffix(before, "GLOBAL .") ||
-			(strings.HasSuffix(before, "@") && !strings.HasSuffix(before, "@ @")) {
-			continue
-		}
-		if len(rest) > 0 && rest[0] == ":" {
-			rest = rest[1:]
-		}
-		if len(rest) < 2 || rest[0] != "=" {
-			continue
-		}
-		val := strings.ToUpper(sqlsplit.Unquote(rest[1]))
-		off, ok = val == "0" || val == "OFF" || val == "FALSE", true
-	}
-	return off, ok
-}
-
-// savepointName returns the name in tok, in a form that can be compared. The
-// case of ASCII letters doesn't matter, but that of others does.
-func savepointName(tok string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, sqlsplit.Unquote(tok))
-}
-
 var _ RecordWriter = (*scriptRecordWriter)(nil)
 
 // scriptRecordWriter is the RecordWriter for one statement of a script. It gets
@@ -664,8 +391,7 @@ type scriptRecordWriter struct {
 
 	cancelFn context.CancelFunc
 
-	// noResultColumns is Dialect.NoResultColumns if the statement may have no
-	// result.
+	// noResultColumns is driver.StmtClass.NoResultColumns.
 	noResultColumns []string
 }
 

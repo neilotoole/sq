@@ -37,7 +37,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -376,26 +375,9 @@ func (d *driveri) Dialect() dialect.Dialect {
 		SingleWriter:   true,
 		Ops:            dialect.DefaultOps(),
 		ExecModeFor:    dialect.DefaultExecModeFor,
-		Script:         sqlsplit.SQLite(),
 		Joins:          jointype.All(),
 		Catalog:        false,
 	}
-}
-
-var _ driver.OpenTxDetector = (*driveri)(nil)
-
-// HasOpenTx implements driver.OpenTxDetector.
-func (d *driveri) HasOpenTx(_ context.Context, conn *sql.Conn) (bool, error) {
-	var open bool
-	err := conn.Raw(func(driverConn any) error {
-		sqliteConn, ok := driverConn.(*msqlite3.SQLiteConn)
-		if !ok {
-			return errz.Errorf("unexpected SQLite connection type %T", driverConn)
-		}
-		open = !sqliteConn.AutoCommit()
-		return nil
-	})
-	return open, errz.Err(err)
 }
 
 func placeholders(numCols, numRows int) string {

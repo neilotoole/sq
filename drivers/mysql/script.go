@@ -10,13 +10,24 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
-// implicitCommit returns the value of dialect.Dialect.ImplicitCommit. See
-// https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html.
-func implicitCommit() []string {
-	return []string{
-		"ALTER", "ANALYZE", "BEGIN", "CACHE", "CHECK", "CREATE", "DROP", "FLUSH", "GRANT", "INSTALL", "LOCK",
-		"OPTIMIZE", "RENAME", "REPAIR", "RESET", "REVOKE", "START", "TRUNCATE", "UNINSTALL",
+var _ driver.Scripter = (*driveri)(nil)
+
+// ScriptSupport implements driver.Scripter.
+func (d *driveri) ScriptSupport() driver.ScriptSupport {
+	return driver.ScriptSupport{
+		Rules:    sqlsplit.MySQL(),
+		Classify: classifyStmt,
+		TxState:  txState,
 	}
+}
+
+// classifyStmt implements driver.ScriptSupport.Classify.
+func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
+	class, err := driver.DefaultStmtClass(stmt, sqlsplit.MySQL(), execModeFor)
+	if stmt.Verb == "LOAD" { // Such as LOAD DATA.
+		class.ChangesRows = true
+	}
+	return class, err
 }
 
 // execModeFor implements dialect.Dialect.ExecModeFor. Statements such as "CHECK
@@ -33,16 +44,24 @@ func execModeFor(stmt string) (dialect.ExecMode, error) {
 	return dialect.DefaultExecModeFor(stmt)
 }
 
-var _ driver.OpenTxDetector = (*driveri)(nil)
-
-// HasOpenTx implements driver.OpenTxDetector. MySQL has no function for this that
-// every user can call, but it refuses to change the characteristics of a
+// txState implements driver.ScriptSupport.TxState. MySQL has no function for this
+// that every user can call, but it refuses to change the characteristics of a
 // transaction that's in progress. This sets what is already the default for the
 // next one.
-func (d *driveri) HasOpenTx(ctx context.Context, conn *sql.Conn) (bool, error) {
+func txState(ctx context.Context, conn *sql.Conn) (driver.TxState, error) {
 	_, err := conn.ExecContext(ctx, "SET TRANSACTION READ WRITE")
 	if hasErrCode(err, errNumTxInProgress) {
-		return true, nil
+		return driver.TxOpen, nil
 	}
-	return false, errw(err)
+	if err != nil {
+		return driver.TxNone, errw(err)
+	}
+	var autocommit bool
+	if err = conn.QueryRowContext(ctx, "SELECT @@autocommit").Scan(&autocommit); err != nil {
+		return driver.TxNone, errw(err)
+	}
+	if !autocommit {
+		return driver.TxPending, nil
+	}
+	return driver.TxNone, nil
 }

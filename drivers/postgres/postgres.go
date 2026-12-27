@@ -28,7 +28,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -129,7 +128,6 @@ func (d *driveri) Dialect() dialect.Dialect {
 		MaxBatchValues: 1000,
 		Ops:            dialect.DefaultOps(),
 		ExecModeFor:    dialect.DefaultExecModeFor,
-		Script:         sqlsplit.Postgres(),
 		Joins:          jointype.All(),
 		Catalog:        true,
 		CatalogConnect: true,

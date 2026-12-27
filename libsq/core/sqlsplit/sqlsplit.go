@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -226,23 +227,6 @@ func Tokens(stmt string, rules *Rules) ([]string, error) {
 		if kind != tokSpace && kind != tokVersion {
 			toks = append(toks, string(s.buf[start:]))
 		}
-	}
-}
-
-// Unquote returns the name that tok, a token from [Tokens], stands for. If tok
-// isn't quoted, that's tok itself.
-func Unquote(tok string) string {
-	if len(tok) < 2 {
-		return tok
-	}
-	quote, inner := tok[:1], tok[1:len(tok)-1]
-	switch quote {
-	case "[":
-		return inner
-	case "'", `"`, "`":
-		return strings.ReplaceAll(inner, quote+quote, quote)
-	default:
-		return tok
 	}
 }
 
@@ -792,6 +776,28 @@ func isWordByte(c byte) bool {
 		(c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
+// ChangesRowsInWith returns true if a query in the WITH clause of stmt can change
+// rows, as in "WITH x AS (DELETE FROM t RETURNING a) SELECT a FROM x". It can
+// return true for other statements, such as one with a column that's named
+// "delete".
+func ChangesRowsInWith(stmt Stmt, rules *Rules) (bool, error) {
+	if len(stmt.Text) < 4 || !strings.EqualFold(stmt.Text[:4], "WITH") {
+		return false, nil
+	}
+	toks, err := Tokens(stmt.Text, rules)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(toks, func(tok string) bool {
+		switch strings.ToUpper(tok) {
+		case "INSERT", "UPDATE", "DELETE", "MERGE":
+			return true
+		default:
+			return false
+		}
+	}), nil
+}
+
 // verbScanner finds Stmt.Verb and Stmt.Returning.
 type verbScanner struct {
 	verb      string
@@ -820,7 +826,7 @@ func (v *verbScanner) token(kind tokenKind, tok string) {
 		v.verb = strings.ToUpper(tok)
 	case strings.EqualFold(tok, "RETURNING"):
 		v.returning = true
-	case v.verb == "COPY" && strings.EqualFold(v.prev, "FROM") && IsStdio(tok):
+	case v.verb == "COPY" && strings.EqualFold(v.prev, "FROM") && isStdio(tok):
 		v.copiesStdin = true
 	}
 }

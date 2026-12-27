@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"io"
 
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -409,36 +408,6 @@ type ReadOnlyEscapeDetector interface {
 	// This protects against mistakes. It's no guarantee for SQL that's meant to
 	// get around it.
 	DetectReadOnlyEscape(loc, stmt string) (escape string, err error)
-}
-
-// OpenTxDetector is an optional interface implemented by a driver that can tell
-// whether SQL has left a transaction open on a connection. "sq sql --file"
-// consults it at the end of a script, because closing the connection then rolls
-// back the script's changes.
-type OpenTxDetector interface {
-	// HasOpenTx returns true if conn has an open transaction, whether or not it
-	// has changed anything.
-	HasOpenTx(ctx context.Context, conn *sql.Conn) (bool, error)
-}
-
-// CopyInExecer is an optional interface implemented by a driver whose database
-// has statements that read data from the client, such as "COPY t FROM STDIN" in
-// Postgres. It's required if the driver's [dialect.Dialect.Script] has
-// CopyData.
-type CopyInExecer interface {
-	// ExecCopyIn runs stmt on conn, with data as its input, and returns the number
-	// of rows that it copied. If data returns an error other than io.EOF, no rows
-	// are copied.
-	ExecCopyIn(ctx context.Context, conn *sql.Conn, stmt string, data io.Reader) (affected int64, err error)
-}
-
-// ScriptQueryArger is an optional interface implemented by a driver whose
-// queries need extra arguments when they're part of a script.
-type ScriptQueryArger interface {
-	// ScriptQueryArgs returns the arguments that are passed to QueryContext with
-	// each query that a script runs on conn. They're not parameters of the query,
-	// but options for the driver's database/sql driver.
-	ScriptQueryArgs(conn *sql.Conn) ([]any, error)
 }
 
 // ReadOnlyReopener is an optional interface implemented by a driver whose

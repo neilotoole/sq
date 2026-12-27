@@ -1,20 +1,14 @@
 package duckdb
 
 import (
-	"context"
-	"database/sql"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
-
-	duckdbdriver "github.com/duckdb/duckdb-go/v2"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
-	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -44,12 +38,8 @@ func (d *driveri) Dialect() dialect.Dialect {
 		MaxBatchValues: 1000,
 		Ops:            dialect.DefaultOps(),
 		ExecModeFor:    execModeFor,
-		Script:         sqlsplit.DuckDB(),
-		// For example, "PRAGMA threads=2" returns "Success", and an EXECUTE of an
-		// INSERT returns "Count".
-		NoResultColumns: []string{"Success", "Count"},
-		Joins:           jointype.All(),
-		Catalog:         true,
+		Joins:          jointype.All(),
+		Catalog:        true,
 	}
 }
 
@@ -74,22 +64,6 @@ func execModeFor(stmt string) (dialect.ExecMode, error) {
 		break
 	}
 	return dialect.DefaultExecModeFor(stmt)
-}
-
-var _ driver.OpenTxDetector = (*driveri)(nil)
-
-// HasOpenTx implements driver.OpenTxDetector. DuckDB has no function for this,
-// but it can't begin a transaction in another.
-func (d *driveri) HasOpenTx(ctx context.Context, conn *sql.Conn) (bool, error) {
-	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
-		var duckErr *duckdbdriver.Error
-		if errors.As(err, &duckErr) && duckErr.Type == duckdbdriver.ErrorTypeTransaction {
-			return true, nil
-		}
-		return false, errw(err)
-	}
-	_, err := conn.ExecContext(ctx, "ROLLBACK")
-	return false, errw(err)
 }
 
 // placeholders generates "$1, $2, ..., $n" style placeholders for n columns

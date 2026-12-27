@@ -251,23 +251,6 @@ func TestTokens(t *testing.T) {
 	require.EqualError(t, err, "unterminated quote")
 }
 
-func TestUnquote(t *testing.T) {
-	for tok, want := range map[string]string{
-		"":         "",
-		"a":        "a",
-		"ab":       "ab",
-		`"a ""b"`:  `a "b`,
-		"`a``b`":   "a`b",
-		"'it''s'":  "it's",
-		"[a \"b]":  `a "b`,
-		`""`:       "",
-		`"[a]"`:    "[a]",
-		`'"a""b"'`: `"a""b"`,
-	} {
-		require.Equal(t, want, sqlsplit.Unquote(tok), tok)
-	}
-}
-
 func TestSplitter_Offset(t *testing.T) {
 	const input = bom + "SELECT 1; -- caf\u00e9\n SELECT 2;\n\n"
 	for name, r := range map[string]io.Reader{

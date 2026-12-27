@@ -17,7 +17,6 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -68,13 +67,13 @@ func (st *scriptTest) exec(script string) (libsq.ScriptResult, error) {
 	return libsq.ExecScript(st.th.Context, st.grip, strings.NewReader(script), st.opts())
 }
 
-// rowCount returns the number of rows in tbl. Unlike testh.Helper.RowCount, it
+// rowCount returns the number of rows in table t. Unlike testh.Helper.RowCount, it
 // doesn't open the source again, which fails for DuckDB on Windows.
-func (st *scriptTest) rowCount(t *testing.T, tbl string) (n int64) {
+func (st *scriptTest) rowCount(t *testing.T) (n int64) {
 	t.Helper()
 	db, err := st.grip.DB(st.th.Context)
 	require.NoError(t, err)
-	require.NoError(t, db.QueryRowContext(st.th.Context, "SELECT count(*) FROM "+tbl).Scan(&n))
+	require.NoError(t, db.QueryRowContext(st.th.Context, "SELECT count(*) FROM t").Scan(&n))
 	return n
 }
 
@@ -339,46 +338,40 @@ func TestExecScript_ReturningCommitError(t *testing.T) {
 	require.Equal(t, int64(0), st.th.RowCount(st.src, "c"))
 }
 
-// TestExecScript_AffectedRollback verifies that ScriptResult.Affected leaves out
-// the rows that the script rolled back.
-func TestExecScript_AffectedRollback(t *testing.T) {
-	// Each ins1 affects one row, and each ins2 two rows.
-	const ins1, ins2 = "INSERT INTO t VALUES (1); ", "INSERT INTO t VALUES (1),(2); "
+// TestExecScript_Tx verifies that a statement that changes data and returns rows
+// is part of the script's transaction, if there is one. It otherwise gets one of
+// its own. Rows count as affected even if the script then rolls them back.
+func TestExecScript_Tx(t *testing.T) {
+	const ins, ret = "INSERT INTO t VALUES (1); ", "INSERT INTO t VALUES (1), (2) RETURNING a; "
 
 	testCases := []struct {
-		name   string
-		script string
-		want   int64
+		name         string
+		script       string
+		wantAffected int64
+		wantRows     int64
+		notDuckDB    bool // DuckDB has no savepoints.
 	}{
-		{"rollback", ins1 + "BEGIN; " + ins2 + "ROLLBACK;", 1},
-		{"rollback_returning", "BEGIN; INSERT INTO t VALUES (1) RETURNING a; ROLLBACK; " + ins2, 2},
-		{"named_tx", "BEGIN TRANSACTION x; " + ins2 + "ROLLBACK TRANSACTION x; " + ins1, 1},
-		{"commit", "BEGIN; " + ins1 + "COMMIT; BEGIN; " + ins2 + "ROLLBACK;", 1},
-		{"end", "BEGIN; " + ins1 + "END; BEGIN; " + ins2 + "ROLLBACK;", 1},
-		{"rollback_to", "BEGIN; " + ins1 + "SAVEPOINT x; " + ins2 + "ROLLBACK TO x; " + ins1 + "COMMIT;", 2},
-		{"rollback_to_twice", "SAVEPOINT x; " + ins2 + "ROLLBACK TO x; " + ins2 + "ROLLBACK TO x; RELEASE x; " + ins1, 1},
-		{"same_name", "SAVEPOINT x; " + ins1 + "SAVEPOINT x; " + ins2 + "ROLLBACK TO x; RELEASE x; RELEASE x;", 1},
-		{
-			"release_then_rollback_to_outer",
-			"SAVEPOINT x; " + ins1 + "SAVEPOINT y; " + ins2 + "RELEASE y; ROLLBACK TO x; RELEASE x;", 0,
-		},
-		{"release_outer", "SAVEPOINT x; SAVEPOINT y; " + ins1 + "RELEASE x; BEGIN; " + ins2 + "ROLLBACK;", 1},
-		{"rollback_all", "BEGIN; " + ins1 + "SAVEPOINT x; " + ins2 + "ROLLBACK;", 0},
-		{
-			"quoted_names",
-			`BEGIN; SAVEPOINT "a ""b"; ` + ins2 + `SAVEPOINT "to"; ` + ins1 +
-				"ROLLBACK /* TO x */ TRANSACTION to SAVEPOINT [A \"B] -- x\n; COMMIT;", 0,
-		},
-		{"non_ascii_names", "BEGIN; SAVEPOINT é; " + ins1 + "SAVEPOINT É; " + ins2 + "ROLLBACK TO é; COMMIT;", 0},
+		{"no_tx", ret + ins, 3, 3, false},
+		{"rollback", ins + "BEGIN; " + ret + ins + ret + "ROLLBACK;", 6, 1, false},
+		{"rollback_first", "BEGIN; " + ret + "ROLLBACK; " + ret, 4, 2, false},
+		{"commit", "BEGIN; " + ret + ins + "COMMIT; " + ret, 5, 5, false},
+		{"commit_as_end", "BEGIN; " + ins + "END; " + ret + "BEGIN; " + ret + "ROLLBACK;", 5, 3, false},
+		{"savepoint", "SAVEPOINT x; " + ret + "ROLLBACK TO x; " + ret + "RELEASE x; " + ins, 5, 3, true},
+		{"savepoint_in_tx", "BEGIN; SAVEPOINT x; " + ret + "RELEASE x; " + ret + "ROLLBACK;", 4, 0, true},
 	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			st := newScriptTest(t)
-			got, err := st.exec("CREATE TABLE t(a); " + tc.script)
-			require.NoError(t, err)
-			require.Equal(t, tc.want, got.Affected)
-			require.Equal(t, tc.want, st.th.RowCount(st.src, "t"), "count should match what was kept")
-		})
+	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
+		for _, tc := range testCases {
+			if tc.notDuckDB && typ == drivertype.DuckDB {
+				continue
+			}
+			t.Run(typ.String()+"/"+tc.name, func(t *testing.T) {
+				st := newScriptTestFor(t, typ)
+				got, err := st.exec("CREATE TABLE t(a INT); " + tc.script)
+				require.NoError(t, err)
+				require.Equal(t, tc.wantAffected, got.Affected)
+				require.Equal(t, tc.wantRows, st.rowCount(t))
+			})
+		}
 	}
 }
 
@@ -448,7 +441,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 			"rollback",
 			"CREATE TABLE t(a INT); START TRANSACTION; INSERT INTO t VALUES (1); ROLLBACK; " +
 				"BEGIN; INSERT INTO t VALUES (1); ABORT; BEGIN; INSERT INTO t VALUES (1), (2) RETURNING a; COMMIT; FROM t;",
-			libsq.ScriptResult{Stmts: 11, Results: 2, Affected: 2},
+			libsq.ScriptResult{Stmts: 11, Results: 2, Affected: 4},
 			[]int{2, 2},
 		},
 	}
@@ -475,7 +468,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 			st := newScriptTestFor(t, drivertype.DuckDB)
 			_, err := st.exec(script)
 			require.EqualError(t, err, "s.sql: transaction not committed: its changes were rolled back")
-			require.Equal(t, int64(0), st.rowCount(t, "t"))
+			require.Equal(t, int64(0), st.rowCount(t))
 		})
 	}
 
@@ -484,7 +477,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 		_, err := st.exec("CREATE TABLE t(a INT);\nBEGIN;\nINSERT INTO t VALUES (1);\nINSERT INTO nope VALUES (1);")
 		require.ErrorContains(t, err, "s.sql:4: statement 4 failed (3 completed): ")
 		require.ErrorContains(t, err, "nope")
-		require.Equal(t, int64(0), st.rowCount(t, "t"))
+		require.Equal(t, int64(0), st.rowCount(t))
 	})
 
 	t.Run("returning_writer_error", func(t *testing.T) {
@@ -496,7 +489,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 		_, err := libsq.ExecScript(st.th.Context, st.grip,
 			strings.NewReader("CREATE TABLE t(a INT); INSERT INTO t FROM range(20000) RETURNING a;"), opts)
 		require.ErrorContains(t, err, "disk full")
-		require.Equal(t, int64(0), st.rowCount(t, "t"))
+		require.Equal(t, int64(0), st.rowCount(t))
 	})
 }
 
@@ -562,19 +555,11 @@ func TestExecScript_LeakedRows(t *testing.T) {
 	}
 }
 
-// noScriptGrip is a driver.Grip whose dialect has no script rules.
+// noScriptGrip is a driver.Grip whose driver doesn't implement driver.Scripter.
 type noScriptGrip struct{ driver.Grip }
 
 func (g noScriptGrip) SQLDriver() driver.SQLDriver {
-	return noScriptDriver{SQLDriver: g.Grip.SQLDriver()}
-}
-
-type noScriptDriver struct{ driver.SQLDriver }
-
-func (d noScriptDriver) Dialect() dialect.Dialect {
-	dlct := d.SQLDriver.Dialect()
-	dlct.Script = nil
-	return dlct
+	return struct{ driver.SQLDriver }{g.Grip.SQLDriver()}
 }
 
 func TestExecScript_Unsupported(t *testing.T) {

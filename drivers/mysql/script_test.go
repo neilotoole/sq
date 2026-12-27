@@ -155,7 +155,7 @@ func TestExecScript(t *testing.T) {
 			"START TRANSACTION; INSERT INTO t VALUES (1); SAVEPOINT s; INSERT INTO t VALUES (2); " +
 				"ROLLBACK WORK TO SAVEPOINT S; RELEASE SAVEPOINT s; COMMIT; BEGIN; INSERT INTO t VALUES (3); ROLLBACK; " +
 				"SELECT * FROM t;",
-			libsq.ScriptResult{Stmts: 11, Results: 1, Affected: 1},
+			libsq.ScriptResult{Stmts: 11, Results: 1, Affected: 3},
 			[]int{1},
 		},
 		{
@@ -169,7 +169,7 @@ func TestExecScript(t *testing.T) {
 			"BEGIN; INSERT INTO t VALUES (1); COMMIT AND CHAIN; INSERT INTO t VALUES (2), (3); " +
 				"ROLLBACK AND CHAIN; INSERT INTO t VALUES (4); ROLLBACK AND NO CHAIN; INSERT INTO t VALUES (5); " +
 				"SELECT * FROM t;",
-			libsq.ScriptResult{Stmts: 9, Results: 1, Affected: 2},
+			libsq.ScriptResult{Stmts: 9, Results: 1, Affected: 5},
 			[]int{2},
 		},
 		{
@@ -178,7 +178,7 @@ func TestExecScript(t *testing.T) {
 				"BEGIN; INSERT INTO t VALUES (2); BEGIN; INSERT INTO t VALUES (3); ROLLBACK; " +
 				"BEGIN; INSERT INTO t VALUES (4); CREATE TEMPORARY TABLE v(a INT); DROP TEMPORARY TABLE v; ROLLBACK; " +
 				"SELECT * FROM t;",
-			libsq.ScriptResult{Stmts: 15, Results: 1, Affected: 2},
+			libsq.ScriptResult{Stmts: 15, Results: 1, Affected: 4},
 			[]int{2},
 		},
 		{
@@ -187,7 +187,7 @@ func TestExecScript(t *testing.T) {
 				"INSERT INTO t VALUES (3); SET @@session.autocommit = 1; ROLLBACK; " +
 				"BEGIN; INSERT INTO t VALUES (4); SET autocommit = ON; ROLLBACK; INSERT INTO t VALUES (5); ROLLBACK; " +
 				"SELECT * FROM t;",
-			libsq.ScriptResult{Stmts: 15, Results: 1, Affected: 3},
+			libsq.ScriptResult{Stmts: 15, Results: 1, Affected: 5},
 			[]int{3},
 		},
 		{
@@ -195,7 +195,7 @@ func TestExecScript(t *testing.T) {
 			"INSERT INTO t VALUES (5), (6) RETURNING a; DELETE FROM t WHERE a = 5 RETURNING a; " +
 				"SET autocommit = 0; INSERT INTO t VALUES (7) RETURNING a; ROLLBACK; REPLACE INTO t VALUES (8) RETURNING a; " +
 				"SET autocommit = 1; SELECT * FROM t;",
-			libsq.ScriptResult{Stmts: 8, Results: 5, Affected: 4},
+			libsq.ScriptResult{Stmts: 8, Results: 5, Affected: 5},
 			[]int{2, 1, 1, 1, 2},
 		},
 	}

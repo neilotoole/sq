@@ -28,11 +28,36 @@ type CopyData struct {
 	mu sync.Mutex
 }
 
-// IsStdio returns true if word is what a COPY statement has in place of a file
+// isStdio returns true if word is what a COPY statement has in place of a file
 // name for data that the client sends or receives. Postgres accepts either word
 // for both.
-func IsStdio(word string) bool {
+func isStdio(word string) bool {
 	return strings.EqualFold(word, "STDIN") || strings.EqualFold(word, "STDOUT")
+}
+
+// CopyTarget says where stmt, which is a COPY, copies to. If it's like "COPY t
+// FROM 'x.csv'", intoTable is true. The other kind, "COPY t TO 'x.csv'", changes
+// no rows in the database. If it's like "COPY t TO STDOUT", toStdout is true.
+func CopyTarget(stmt Stmt, rules *Rules) (intoTable, toStdout bool, err error) {
+	toks, err := Tokens(stmt.Text, rules)
+	if err != nil {
+		return false, false, err
+	}
+	var depth int
+	for i, tok := range toks {
+		switch {
+		case tok == "(":
+			depth++
+		case tok == ")":
+			depth--
+		case depth > 0:
+		case strings.EqualFold(tok, "FROM"):
+			return true, false, nil
+		case strings.EqualFold(tok, "TO"):
+			return false, i+1 < len(toks) && isStdio(toks[i+1]), nil
+		}
+	}
+	return false, false, nil
 }
 
 // startCopyData sets s.copyData after a statement on the given line, and moves

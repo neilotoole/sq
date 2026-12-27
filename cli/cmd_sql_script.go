@@ -197,7 +197,7 @@ func scriptSize(f *os.File) int64 {
 
 // checkScriptDialect returns an error if drvr can't run SQL scripts.
 func checkScriptDialect(drvr driver.SQLDriver) error {
-	if drvr.Dialect().Script == nil {
+	if _, ok := drvr.(driver.Scripter); !ok {
 		return errz.Errorf("sql: --%s is not supported for %s", flag.SQLFile, drvr.Dialect().Type)
 	}
 	return nil

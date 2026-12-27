@@ -168,14 +168,21 @@ func TestExecScript(t *testing.T) {
 			"rollback", "",
 			"CREATE TABLE t(a INT); BEGIN; INSERT INTO t VALUES (1); SAVEPOINT s; INSERT INTO t VALUES (2); " +
 				"ROLLBACK WORK TO SAVEPOINT s; RELEASE s; END; START TRANSACTION; INSERT INTO t VALUES (3); ABORT; TABLE t;",
-			libsq.ScriptResult{Stmts: 12, Results: 1, Affected: 1},
+			libsq.ScriptResult{Stmts: 12, Results: 1, Affected: 3},
 			[]int{1},
+		},
+		{
+			"returning_in_tx", "",
+			"CREATE TABLE t(a INT); BEGIN; INSERT INTO t VALUES (1) RETURNING a; " +
+				"WITH x AS (INSERT INTO t VALUES (2) RETURNING a) SELECT a FROM x; ROLLBACK; TABLE t;",
+			libsq.ScriptResult{Stmts: 6, Results: 3, Affected: 1},
+			[]int{1, 1, 0},
 		},
 		{
 			"chain", "v12.0.0",
 			"CREATE TABLE t(a INT); BEGIN; INSERT INTO t VALUES (1); COMMIT AND CHAIN; INSERT INTO t VALUES (2), (3); " +
 				"ROLLBACK AND CHAIN; INSERT INTO t VALUES (4); ROLLBACK AND NO CHAIN; INSERT INTO t VALUES (5); TABLE t;",
-			libsq.ScriptResult{Stmts: 10, Results: 1, Affected: 2},
+			libsq.ScriptResult{Stmts: 10, Results: 1, Affected: 5},
 			[]int{2},
 		},
 		{
@@ -184,7 +191,7 @@ func TestExecScript(t *testing.T) {
 				"COPY t (b, a) FROM STDIN WITH (FORMAT csv);\n\"';--\n\",3\n\\.\nBEGIN; " +
 				"COPY t FROM STDIN;\n4\t4\n\\.\nROLLBACK; TABLE t;" +
 				"COPY t FROM STDIN;\n\\.\n",
-			libsq.ScriptResult{Stmts: 8, Results: 1, Affected: 3},
+			libsq.ScriptResult{Stmts: 8, Results: 1, Affected: 4},
 			[]int{3},
 		},
 	}

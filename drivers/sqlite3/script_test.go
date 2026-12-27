@@ -32,8 +32,9 @@ func TestSakilaScripts_Split(t *testing.T) {
 	require.NoError(t, err)
 	sqlDrvr, ok := drvr.(driver.SQLDriver)
 	require.True(t, ok)
-	rules := sqlDrvr.Dialect().Script
-	require.NotNil(t, rules)
+	scripter, ok := sqlDrvr.(driver.Scripter)
+	require.True(t, ok)
+	rules := scripter.ScriptSupport().Rules
 
 	for _, script := range []struct {
 		fpath string
