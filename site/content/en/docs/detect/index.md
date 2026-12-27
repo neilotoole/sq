@@ -251,29 +251,16 @@ or TSV column as text, name it in
 
 ### Number precision
 
-With the default SQLite scratch database, `sq` keeps signed 64-bit integers such as
-`9007199254740993` exact when reading CSV, TSV, JSON, JSONL or JSONA. For other numbers,
-`sq` checks whether converting the value to a floating-point number and back would change it.
-If so, `sq` stores the column as `text`.
+`sq` keeps signed 64-bit integers such as `9007199254740993` exact when reading CSV, TSV, JSON, JSONL
+or JSONA. For other numbers, `sq` checks whether converting the value to a floating-point number and
+back would change it. If so, `sq` stores the column as `text`.
 
-Integer limits depend on the scratch database. For example, `sq` creates 32-bit `INT` columns
-on MySQL. In strict mode, MySQL rejects integers outside that range, including
-`9007199254740993`.
-
-When the scratch database supports exact decimals, `sq` can keep more values numeric. For
-example, DuckDB's `DECIMAL(38,9)` can store up to 29 digits before the decimal point and nine
-after it. A column of 23-digit integers stays numeric, so you can use `sum` on it.
-
-A column containing `0.1234567890123456789` and `1.5` uses text on both SQLite and DuckDB.
+For example, a column containing `0.1234567890123456789` and `1.5` is stored as text.
 Sorting and comparisons on that column use text order, so `10` sorts before `2`.
 
-With a SQLite scratch database, `sq` starts inserting rows after the
-[sample](/docs/config#ingestsample-size). If a later value requires text, earlier rows keep any
-formatting changes from the initial conversion, such as `1.50` becoming `1.5`.
-
-With other scratch databases, `sq` checks all rows before the first insert, to avoid rounding values
-when changing column types. This takes an extra pass over the input, and large streams can use
-temporary disk space.
+`sq` starts inserting rows after the [sample](/docs/config#ingestsample-size). If a later value
+requires text, earlier rows keep any formatting changes from the initial conversion, such as `1.50`
+becoming `1.5`.
 
 ### UUID detection
 
@@ -296,8 +283,7 @@ turn UUID detection off.
   [`driver.csv.empty-as-null`](/docs/config#drivercsvempty-as-null) to `false` to keep them as empty
   strings. They still become NULL if you `--insert` them into a database with a native UUID type.
 - **A value after the sample that isn't a UUID**, such as `00123`, changes the column to `text`.
-  With the default SQLite scratch database, UUIDs that were already ingested stay in lowercase. Other
-  scratch databases check every row first, so they keep the original case.
+  UUIDs that were already ingested stay in lowercase.
 
 When `sq` creates a table with a `uuid` column, e.g. when ingesting, or on `--insert` into a new
 table, it uses these types:

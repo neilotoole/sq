@@ -106,7 +106,7 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		//
 		// In this scenario, the query '1+2' would typically be executed
 		// against the active source. However, libsq will fall back to
-		// using the scratch source (i.e. embedded SQLite) if there's no
+		// using a scratch DB (i.e. embedded SQLite) if there's no
 		// active source, so we allow progress to continue.
 	}
 

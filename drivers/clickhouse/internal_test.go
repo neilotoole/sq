@@ -1028,3 +1028,36 @@ func TestValidateSource_MalformedPlaceholder(t *testing.T) {
 	require.NotContains(t, fmt.Sprintf("%+v", err), "ChCanary")
 	require.NotContains(t, buf.String(), "ChCanary")
 }
+
+// TestLocationWithDatabase verifies that clickhouse-go uses the database that
+// locationWithDatabase sets, whether loc names a database in its path, in its
+// "database" param, in both or not at all, and that nothing else changes.
+func TestLocationWithDatabase(t *testing.T) {
+	for _, loc := range []string{
+		"clickhouse://user:p%40ss@localhost:9000",
+		"clickhouse://user:p%40ss@localhost:9000/mydb",
+		"clickhouse://user:p%40ss@localhost:9000?database=mydb",
+		"clickhouse://user:p%40ss@localhost:9000/mydb?database=mydb2&secure=true&max_execution_time=60",
+	} {
+		t.Run(loc, func(t *testing.T) {
+			const dbName = "a b&c=`d`"
+			got, err := locationWithDatabase(loc, dbName)
+			require.NoError(t, err)
+
+			want, err := clickhouse.ParseDSN(loc)
+			require.NoError(t, err)
+			gotOpts, err := clickhouse.ParseDSN(got)
+			require.NoError(t, err)
+			require.Equal(t, dbName, gotOpts.Auth.Database)
+			require.Equal(t, want.Auth.Username, gotOpts.Auth.Username)
+			require.Equal(t, want.Auth.Password, gotOpts.Auth.Password)
+			require.Equal(t, want.Addr, gotOpts.Addr)
+			require.Equal(t, want.Settings, gotOpts.Settings)
+			require.Equal(t, want.TLS == nil, gotOpts.TLS == nil)
+		})
+	}
+
+	_, err := locationWithDatabase("clickhouse://user:secret@local host", "db")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "secret")
+}

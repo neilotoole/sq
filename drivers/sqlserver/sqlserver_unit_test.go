@@ -106,6 +106,7 @@ func TestDriver_Renderer(t *testing.T) {
 
 	// SQL Server-specific function name and override wiring.
 	require.Equal(t, "SCHEMA_NAME", r.FunctionNames[ast.FuncNameSchema])
+	require.Contains(t, r.FunctionOverrides, ast.FuncNameSchema)
 	require.Equal(t, "DB_NAME", r.FunctionNames[ast.FuncNameCatalog])
 	require.Contains(t, r.FunctionOverrides, ast.FuncNameAvg)
 	require.Contains(t, r.FunctionOverrides, ast.FuncNameSum)

@@ -30,6 +30,20 @@ reports their row count even if the login can't read them. A view that refers to
 longer exists also has a `row_count` of `-1`. Before, that was `0`. If a script adds up row counts,
 leave out negative values.
 
+The `row_count` is also `-1` if SQL Server can't count the view's rows for another reason, such as
+a division by zero in the view, or a database that's offline. Before, one such view made
+`sq inspect` fail for the whole source. In this example, `unit_price` divides by zero:
+
+```shell
+$ sq inspect @ms.unit_price --json | jq -c '[.name, .row_count]'
+# v0.59.0
+sq: ERROR 8134: mssql: Divide by zero error encountered. (8134)
+# Unreleased
+["unit_price",-1]
+```
+
+If a script relies on the error to find such views, check for a `row_count` of `-1` instead.
+
 An index on a partitioned table now lists only its own key columns. If the index is partitioned the
 same way as the table, SQL Server adds the partitioning column to it, and `sq` used to list that
 column first. In this example, `orders` is partitioned by `region`, and has an index on `total`:
@@ -63,6 +77,33 @@ sq: sqlite3: catalog mechanism not supported
 loads them into SQLite. If a script uses the error to detect a source without catalogs, check
 `db_driver` in the `--overview` output instead. It's `rqlite` for rqlite, and `sqlite3` for the
 others. Don't check for a catalog named `default`: other databases can have a catalog with that name.
+
+### Schema overrides on Oracle and ClickHouse
+
+A schema that you set with `--src.schema`, or with the source's `schema` field, now applies to the
+connection too, not only to the tables that `sq` lists. So the database properties name that schema,
+and on ClickHouse, `--catalogs` marks it as `active`. In this example, `@ch` connects to the
+`sakila` database, and the server also has an `alt` database:
+
+```shell
+$ sq inspect @ch --src.schema alt --dbprops --json | jq -r '.database'
+# v0.59.0
+sakila
+# Unreleased
+alt
+
+$ sq inspect @ch --src.schema alt --catalogs --json | jq -r '.[] | select(.active).catalog'
+# v0.59.0
+sakila
+# Unreleased
+alt
+```
+
+On Oracle, the property is `current_schema`.
+
+If the `schema` field names a schema that doesn't exist, `sq inspect` now returns an error on these
+databases. Before, it described a schema without tables. Fix the source's `schema` field, or remove
+it.
 
 ## v0.59.0 {#v0-59-0}
 

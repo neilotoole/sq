@@ -49,8 +49,7 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 		return nil, err
 	}
 
-	// Apply default port if not specified.
-	loc, _, err := locationWithDefaultPort(src.Location)
+	loc, _, err := connLocation(src)
 	if err != nil {
 		return nil, err
 	}

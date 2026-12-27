@@ -6,8 +6,8 @@
     "bun": ">=1.2"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
-    "@sourcemeta/jsonschema": "17.3.3",
-    "dprint": "^0.67.1"
+    "@biomejs/biome": "^2.6.12",
+    "@sourcemeta/jsonschema": "17.3.4",
+    "dprint": "^0.67.2"
   }
 }
