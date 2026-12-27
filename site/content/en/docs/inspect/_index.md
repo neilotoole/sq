@@ -245,8 +245,7 @@ tables and the diagram.
 
 ### HTML {#html}
 
-`--html` produces the same document as [Markdown](#markdown), as a web page. In the browser, you can
-zoom and pan the diagram.
+`--html` produces the same document as [Markdown](#markdown), as a web page.
 
 ```shell
 $ sq inspect @sakila/pg --html -o sakila.html
@@ -255,9 +254,9 @@ $ sq inspect @sakila/pg --html -o sakila.html
 $ open sakila.html
 ```
 
-See a [**live example**](/examples/sakila.html).
+[![The top of an HTML schema document, with a table of properties and part of a diagram](sq_inspect_html.png)](/examples/sakila.html)
 
-![sq_inspect_html](sq_inspect_html.png)
+Open the [**full example**](/examples/sakila.html) to see the rest, and to zoom and pan the diagram.
 
 The page loads [Mermaid](https://mermaid.js.org), which draws the diagram, from the internet. To
 make a larger file that works offline, set `format.html.embed-assets`:
