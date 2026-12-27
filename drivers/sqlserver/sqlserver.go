@@ -2,6 +2,7 @@
 package sqlserver
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -68,10 +69,10 @@ type driveri struct {
 	schema string
 }
 
-// withSchema returns a driver like d whose unqualified table names refer to
-// schma, or d itself if schma is empty.
+// withSchema returns a driver like d, but with schma, which may be empty, as its
+// schema override.
 func (d *driveri) withSchema(schma string) *driveri {
-	if schma == "" {
+	if schma == d.schema {
 		return d
 	}
 	return &driveri{log: d.log, schema: schma}
@@ -349,7 +350,8 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	}
 	defer lg.WarnIfFuncError(d.log, lgm.CloseDB, db.Close)
 
-	// Use src's override rather than d's, because d may be Provider's driver.
+	// Use src's override rather than d's: d may be Provider's driver, or that of
+	// another source.
 	tblName := d.withSchema(src.Schema).qualify(tablefq.New(tbl))
 
 	affected, err = sqlz.ExecAffected(ctx, db, `DELETE FROM `+tblfmt(tblName))
@@ -363,7 +365,7 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		// quoting as sp_spaceused: bracket-quote so a name with a '.' resolves
 		// as one identifier (matching the DELETE above), then single-quote the
 		// literal. Raw single-quoting diverged from the DELETE for such names.
-		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+stringz.SingleQuote(tblName.Render(bracketQuote))+`, RESEED, 1)`)
+		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(tblName.Render(bracketQuote))+`, RESEED, 1)`)
 		if err != nil {
 			if hasErrCode(err, errNoIdentityColumn) {
 				// The table has no identity column, so we can't reseed.
@@ -704,6 +706,7 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 
 	var args []any
 	q := "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE table_schema = "
+	schma = cmp.Or(schma, d.schema)
 	if schma == "" {
 		q += "SCHEMA_NAME()"
 	} else {
@@ -758,7 +761,7 @@ func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName
 	// verbatim. Bracket-quote each identifier part, then single-quote the
 	// whole literal so embedded ] or ' can't break out.
 	oldName := bracketQuote(schma) + "." + bracketQuote(tbl)
-	q := `exec sp_rename ` + stringz.SingleQuote(oldName) + `, ` + stringz.SingleQuote(newName)
+	q := `exec sp_rename ` + nstring(oldName) + `, ` + nstring(newName)
 	_, err = db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "alter table: failed to rename table %q to %q", tbl, newName)
 }
@@ -771,7 +774,7 @@ func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, c
 	}
 
 	oldName := bracketQuote(schma) + "." + bracketQuote(tbl) + "." + bracketQuote(col)
-	q := `exec sp_rename ` + stringz.SingleQuote(oldName) + `, ` + stringz.SingleQuote(newName)
+	q := `exec sp_rename ` + nstring(oldName) + `, ` + nstring(newName)
 	_, err = db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "alter table: failed to rename column {%s.%s.%s} to {%s}", schma, tbl, col, newName)
 }
@@ -813,7 +816,7 @@ func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifEx
 	if ifExists {
 		// OBJECT_ID takes the object name as a string literal; single-quote the
 		// (already identifier-quoted) tblID so an embedded ' can't break it.
-		stmt = `IF OBJECT_ID(` + stringz.SingleQuote(tblID) + `, 'U') IS NOT NULL DROP TABLE ` + tblID
+		stmt = `IF OBJECT_ID(` + nstring(tblID) + `, 'U') IS NOT NULL DROP TABLE ` + tblID
 	} else {
 		stmt = "DROP TABLE " + tblID
 	}
@@ -974,6 +977,13 @@ func setIdentityInsert(ctx context.Context, db sqlz.DB, tbl tablefq.T, on bool) 
 // or a tablefq.T.
 func tblfmt[T string | tablefq.T](tbl T) string {
 	return tablefq.Format(tbl, stringz.DoubleQuote)
+}
+
+// nstring returns s as an NVARCHAR string literal. In a literal without the N
+// prefix, SQL Server replaces each character that isn't in the code page of the
+// database's collation with "?" or a similar character.
+func nstring(s string) string {
+	return "N" + stringz.SingleQuote(s)
 }
 
 // bracketQuote quotes a SQL Server identifier using [ ] delimiters, doubling

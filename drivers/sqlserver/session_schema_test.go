@@ -26,20 +26,17 @@ func TestSchemaOverride_Writes(t *testing.T) {
 	defaultDrvr := th.Open(src).SQLDriver()
 	ctx := th.Context
 
-	// The names have characters that need quoting.
-	schma := stringz.UniqSuffix(`gh2352 "s].x'`)
-	tbl := stringz.UniqTableName(`gh2352_t"].x'`)
-	const tblCopy, tblNew = "gh2352_copy", "gh2352_new"
+	// The names have characters that need quoting, and the schema's also has
+	// some that aren't in the code page of the database's collation.
+	schma := stringz.UniqSuffix(`gh2352 "s].x'?продажи`)
+	tbl := stringz.UniqTableName(`gh2352_t"].x'?`)
+	tblCopy := stringz.UniqTableName("gh2352_copy") // It's also in the default schema.
+	const tblNew = "gh2352_new"
+	defaultSchema, err := defaultDrvr.CurrentSchema(ctx, defaultDB)
+	require.NoError(t, err)
 	t.Cleanup(func() {
-		// DropSchema can't drop the tables of a schema with such a name.
-		for _, x := range []tablefq.T{
-			{Table: tbl},
-			{Schema: schma, Table: tbl},
-			{Schema: schma, Table: tblCopy},
-			{Schema: schma, Table: tblCopy + "2"},
-			{Schema: schma, Table: tblNew},
-		} {
-			assert.NoError(t, defaultDrvr.DropTable(ctx, defaultDB, x, true))
+		for _, name := range []string{tbl, tblCopy} {
+			assert.NoError(t, defaultDrvr.DropTable(ctx, defaultDB, tablefq.New(name), true))
 		}
 		assert.NoError(t, defaultDrvr.DropSchema(ctx, defaultDB, schma))
 	})
@@ -90,6 +87,11 @@ func TestSchemaOverride_Writes(t *testing.T) {
 	exists, err = drvr.TableExists(ctx, db, tbl)
 	require.NoError(t, err)
 	require.True(t, exists)
+
+	// An empty schema arg means the current schema.
+	names, err := drvr.ListTableNames(ctx, db, "", true, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{tbl}, names)
 
 	// Batch insert. An explicit ID needs SET IDENTITY_INSERT on the table.
 	conn, err := db.Conn(ctx)
@@ -151,15 +153,33 @@ func TestSchemaOverride_Writes(t *testing.T) {
 		require.Equal(t, 2, id, "Truncate reset the identity to 1, so the next is 2")
 	}
 
+	// Truncate uses the schema of its source arg, not that of its driver: the
+	// source here has none, so this changes the default schema's table.
+	fqDefaultCopy := tablefq.T{Schema: defaultSchema, Table: tblCopy}
+	exec("CREATE TABLE " + fqDefaultCopy.String() + " (id INT)")
+	exec("CREATE TABLE " + tablefq.T{Schema: schma, Table: tblCopy}.String() + " (id INT)")
+	for _, x := range []tablefq.T{fqDefaultCopy, {Schema: schma, Table: tblCopy}} {
+		exec("INSERT INTO " + x.String() + " VALUES (1)")
+	}
+	affected, err = drvr.Truncate(ctx, src, tblCopy, false)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), affected)
+	require.Zero(t, count(fqDefaultCopy))
+	require.Equal(t, 1, count(tablefq.T{Schema: schma, Table: tblCopy}))
+
+	// An explicit schema wins over the override.
+	require.NoError(t, drvr.DropTable(ctx, db, fqDefaultCopy, true))
+	exists, err = defaultDrvr.TableExists(ctx, defaultDB, tblCopy)
+	require.NoError(t, err)
+	require.False(t, exists)
+	require.Equal(t, 1, count(tablefq.T{Schema: schma, Table: tblCopy}))
+
 	// Drop, both ways.
 	require.NoError(t, drvr.DropTable(ctx, db, tablefq.New(tbl), false))
 	require.NoError(t, drvr.DropTable(ctx, db, tablefq.New(tbl), true), "it's gone, so this is a no-op")
 	exists, err = drvr.TableExists(ctx, db, tbl)
 	require.NoError(t, err)
 	require.False(t, exists)
-
-	// An explicit schema wins over the override.
-	require.NoError(t, drvr.DropTable(ctx, db, fqCopy, true))
 
 	require.Equal(t, 3, count(tablefq.New(tbl)), "the table in the default schema must not change")
 }

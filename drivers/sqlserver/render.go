@@ -158,26 +158,28 @@ func buildUpdateStmt(tbl tablefq.T, cols []string, where string) (string, error)
 			sb.WriteString(`, `)
 		}
 		sb.WriteString(stringz.DoubleQuote(col))
-		sb.WriteString(` = ?`)
+		sb.WriteString(` = @p`)
+		sb.WriteString(strconv.Itoa(i + 1))
 	}
 	if where != "" {
 		sb.WriteString(" WHERE ")
-		sb.WriteString(where)
+		// Replace the placeholders of only this clause, because a table or
+		// column name can have a question mark in it.
+		sb.WriteString(replacePlaceholders(where, len(cols)+1))
 	}
 
-	s := replacePlaceholders(sb.String())
-	return s, nil
+	return sb.String(), nil
 }
 
-// replacePlaceholders replaces all instances of the question mark
-// rune in input with $1, $2, $3 placeholders.
-func replacePlaceholders(input string) string {
+// replacePlaceholders replaces each question mark in input with a numbered
+// placeholder, such as @p1. The first number is start.
+func replacePlaceholders(input string, start int) string {
 	if input == "" {
 		return input
 	}
 
 	var sb strings.Builder
-	pCount := 1
+	pCount := start
 	var i int
 	for {
 		i = strings.IndexRune(input, '?')
@@ -210,7 +212,7 @@ func renderFuncSchema(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if rc.Schema == "" {
 		return render.RenderFuncDefault(rc, fn)
 	}
-	name := "N" + stringz.SingleQuote(rc.Schema)
+	name := nstring(rc.Schema)
 	return "COALESCE(SCHEMA_NAME(SCHEMA_ID(" + name + ")), " + name + ")", nil
 }
 

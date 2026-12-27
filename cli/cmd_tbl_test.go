@@ -182,7 +182,7 @@ func TestCmdTbl_SchemaOverride(t *testing.T) {
 
 			schma := stringz.UniqSuffix("gh2352_")
 			tbl := stringz.UniqTableName("gh2352_t")
-			tblCopy := tbl + "_copy"
+			tblCopy := stringz.UniqTableName("gh2352_copy")
 			inDefault, inOverride := tablefq.New(tbl), tablefq.T{Schema: schma, Table: tbl}
 			t.Cleanup(func() {
 				th.DropTable(src, inDefault)
