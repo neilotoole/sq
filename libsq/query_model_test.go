@@ -43,12 +43,12 @@ func TestSLQ2SQL_source_catalog(t *testing.T) {
 			wantSQL: `SELECT * FROM "fake_catalog"."main"."actor"`,
 		},
 		// DuckDB stays in the source's database, so a catalog with no
-		// schema is kept, and DuckDB reads it as the catalog's default
-		// schema.
+		// schema is kept. The driver adds the default schema, because
+		// DuckDB could take a two-part name to be schema.table.
 		{
 			handle:  sakila.Duck,
 			catalog: "fake_catalog",
-			wantSQL: `SELECT * FROM "fake_catalog"."actor"`,
+			wantSQL: `SELECT * FROM "fake_catalog"."main"."actor"`,
 		},
 		// Postgres and SQL Server connect to the catalog, where an
 		// unqualified name is in its default schema, and would read a

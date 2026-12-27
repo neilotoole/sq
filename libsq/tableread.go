@@ -112,6 +112,7 @@ func (p *pipeline) loadReads(ctx context.Context) error {
 		}
 		planner, ok := grip.SQLDriver().(driver.TableReadPlanner)
 		if !ok {
+			qualifyTables(grip, tbl)
 			if otherCols[tbl], err = colNames(ctx, grip, tbl.Table()); err != nil {
 				return err
 			}
@@ -410,6 +411,7 @@ func (p *pipeline) planStagedRead(ctx context.Context, qm *queryModel, tbl *ast.
 		if err != nil {
 			return nil, err
 		}
+		qualifyTables(grip, tbl)
 		plan, err := driver.PlanTableRead(ctx, grip, &driver.TableRead{Table: tbl.Table(), Limit: -1})
 		if err != nil {
 			return nil, err

@@ -355,6 +355,8 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 		return "", nil, err
 	}
 
+	qualifyTables(fromGrip, tblSel)
+
 	rndr := fromGrip.SQLDriver().Renderer()
 	p.rc = &render.Context{
 		Renderer: rndr,
@@ -370,6 +372,24 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 	}
 
 	return fromClause, fromGrip, nil
+}
+
+// qualifyTables changes the names of tbls, which are tables of grip's source, to
+// those that a query of that source uses: see driver.TableQualifier. Call it
+// before rendering a name. The source has to be open, so specifyTableFully
+// can't do this: a query that isn't valid shouldn't open a source.
+func qualifyTables(grip driver.Grip, tbls ...*ast.TblSelectorNode) {
+	for _, tbl := range tbls {
+		tbl.SetTable(qualifiedName(grip, tbl.Table()))
+	}
+}
+
+// qualifiedName returns the name that a query of grip's source uses for tbl.
+func qualifiedName(grip driver.Grip, tbl tablefq.T) tablefq.T {
+	if q, ok := grip.SQLDriver().(driver.TableQualifier); ok {
+		return q.QualifyTable(tbl)
+	}
+	return tbl
 }
 
 // tableDBSemver keeps the version used when checking a group key, even
@@ -457,6 +477,8 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 	if err != nil {
 		return "", err
 	}
+
+	qualifyTables(fromGrip, jc.tables()...)
 
 	rndr := fromGrip.SQLDriver().Renderer()
 	p.rc = &render.Context{
