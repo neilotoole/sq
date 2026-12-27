@@ -854,12 +854,14 @@ const catalogDef = "def"
 
 const selectCatalog = `SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1`
 
+// doRenderFuncCatalog renders catalog(). As with CurrentCatalog, the result is
+// catalogDef when no database is selected, and so the lookup finds no row.
 func doRenderFuncCatalog(_ *render.Context, fn *ast.FuncNode) (string, error) {
 	if fn.FuncName() != ast.FuncNameCatalog {
 		// Shouldn't happen
 		return "", errz.Errorf("expected %s function, got %q", ast.FuncNameCatalog, fn.FuncName())
 	}
 
-	const frag = `(` + selectCatalog + `)`
+	const frag = `COALESCE((` + selectCatalog + `), '` + catalogDef + `')`
 	return frag, nil
 }

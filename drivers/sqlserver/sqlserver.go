@@ -953,7 +953,7 @@ func bracketQuote(s string) string {
 //nolint:lll
 func genDropSchemaObjectsStmt(schemaName string) string {
 	const tpl = `
-declare @SchemaName nvarchar(100) = %s
+declare @SchemaName sysname = N%s
 declare @SchemaID int = schema_id(@SchemaName)
 
 declare @n char(1)
@@ -962,39 +962,39 @@ declare @stmt nvarchar(max)
 
 -- procedures
 select @stmt = isnull( @stmt + @n, '' ) +
-               'drop procedure [' + @SchemaName + '].[' + name + ']'
+               'drop procedure ' + quotename(@SchemaName) + '.' + quotename(name)
 from sys.procedures where schema_id = @SchemaID
 
 
 -- check constraints
 select @stmt = isnull( @stmt + @n, '' ) +
-               'alter table [' + @SchemaName + '].[' + object_name( parent_object_id ) + ']    drop constraint [' + name + ']'
+               'alter table ' + quotename(@SchemaName) + '.' + quotename(object_name(parent_object_id)) + ' drop constraint ' + quotename(name)
 from sys.check_constraints where schema_id = @SchemaID
 
 -- functions
 select @stmt = isnull( @stmt + @n, '' ) +
-               'drop function [' + @SchemaName + '].[' + name + ']'
+               'drop function ' + quotename(@SchemaName) + '.' + quotename(name)
 from sys.objects
 where schema_id = @SchemaID and type in ( 'FN', 'IF', 'TF' )
 --
 -- views
 select @stmt = isnull( @stmt + @n, '' ) +
-               'drop view [' + @SchemaName + '].[' + name + ']'
+               'drop view ' + quotename(@SchemaName) + '.' + quotename(name)
 from sys.views  where schema_id = @SchemaID
 --
 -- foreign keys
 select @stmt = isnull( @stmt + @n, '' ) +
-               'alter table [' + @SchemaName + '].[' + object_name( parent_object_id ) + '] drop constraint [' + name + ']'
+               'alter table ' + quotename(@SchemaName) + '.' + quotename(object_name(parent_object_id)) + ' drop constraint ' + quotename(name)
 from sys.foreign_keys where schema_id = @SchemaID
 
 -- tables
 select @stmt = isnull( @stmt + @n, '' ) +
-               'drop table [' + @SchemaName + '].[' + name + ']'
+               'drop table ' + quotename(@SchemaName) + '.' + quotename(name)
 from sys.tables where schema_id = @SchemaID
 
 -- user defined types
 select @stmt = isnull( @stmt + @n, '' ) +
-               'drop type [' + @SchemaName + '].[' + name + ']'
+               'drop type ' + quotename(@SchemaName) + '.' + quotename(name)
 from sys.types
 where schema_id = @SchemaID and is_user_defined = 1
 
@@ -1002,7 +1002,7 @@ exec sp_executesql @stmt
 `
 
 	// @SchemaName is assigned from a string literal; single-quote it so an
-	// embedded ' can't break out. (The inner dynamic SQL still bracket-quotes
-	// object names server-side.)
+	// embedded ' can't break out. In the inner dynamic SQL, quotename does the
+	// same for names that contain ].
 	return fmt.Sprintf(tpl, stringz.SingleQuote(schemaName))
 }

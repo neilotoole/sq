@@ -44,6 +44,11 @@ func TestDriver_NoDatabase(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "def", cat)
 
+			sink, err := th.QuerySLQ(src.Handle+" | catalog()", nil)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+			require.Equal(t, "def", sink.Recs[0][0])
+
 			cats, err := drvr.ListCatalogs(th.Context, db)
 			require.NoError(t, err)
 			require.Equal(t, []string{"def"}, cats)
