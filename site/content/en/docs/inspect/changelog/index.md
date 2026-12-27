@@ -36,6 +36,14 @@ This change affects every `sq inspect` command.
 - ☢️ Oracle and ClickHouse: it's now an error if the source's `schema` field names a schema that
   doesn't exist. Before, the output had no tables. Correct the field, or remove it. ([#2351])
 
+### Source output
+
+This change affects `sq inspect @sales --expand` ([field reference](/docs/inspect/source)).
+
+- [`location`](/docs/inspect/source#source-location) now masks a secret parameter, such as
+  `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as `${a:b}`.
+  Before, the value was shown. To show it, add `--reveal`. ([#2101])
+
 ### Table output
 
 These changes affect `sq inspect @sales.orders`, and each table listed by `sq inspect @sales`
@@ -318,6 +326,7 @@ each revision.
 [#1949]: https://github.com/neilotoole/sq/pull/1949
 [#1984]: https://github.com/neilotoole/sq/pull/1984
 [#2058]: https://github.com/neilotoole/sq/pull/2058
+[#2101]: https://github.com/neilotoole/sq/issues/2101
 [#2137]: https://github.com/neilotoole/sq/pull/2137
 [#2182]: https://github.com/neilotoole/sq/pull/2182
 [#2236]: https://github.com/neilotoole/sq/pull/2236
