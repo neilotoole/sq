@@ -115,9 +115,12 @@ the list above covers the parameters most commonly used from the CLI.
 
 The default schema is `main`. Use `--src.schema`, or the source's `schema` field, to set another. It
 becomes the connection's current schema, but DuckDB also looks in `main`. So in native SQL, a table
-name without a schema can still refer to a table in `main`, if the schema you set doesn't exist or
-doesn't have that table. SLQ queries, `--insert` and the `sq tbl` commands use only the schema you
-set. `sq tbl` doesn't have the `--src.schema` flag, but it uses the `schema` field.
+name without a schema can still refer to a table in `main`, if the schema you set doesn't have that
+table. SLQ queries, `--insert` and the `sq tbl` commands use only the schema you set. `sq tbl`
+doesn't have the `--src.schema` flag, but it uses the `schema` field.
+
+If the schema doesn't exist, `sq` rejects `--src.schema`. It doesn't check the `schema` field, so
+native SQL then uses `main`.
 
 ## Read-only access by default
 

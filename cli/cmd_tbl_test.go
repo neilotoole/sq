@@ -308,6 +308,8 @@ func TestCmdTbl_SchemaOverride_DuckDB(t *testing.T) {
 	requireCount("3", "sales.sales.t")
 	requireOK("sales", "sql", "--insert", "@duck.t_new", "SELECT 9 AS id")
 	requireCount("1", "sales.sales.t_new")
+	requireOK("SALES", "sql", "--insert", "@duck.t_new", "SELECT 9 AS id") // DuckDB ignores case.
+	requireCount("2", "sales.sales.t_new")
 	requireOK("sales", "tbl", "copy", "@duck.t", "@duck.t_copy")
 	requireCount("3", "sales.sales.t_copy")
 	requireOK("sales", "tbl", "truncate", "@duck.t")

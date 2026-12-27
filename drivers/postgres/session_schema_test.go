@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -234,4 +235,38 @@ func TestSchemaOverride_MissingSchema(t *testing.T) {
 			require.Equal(t, int64(sakila.TblActorCount), th.RowCount(src, tbl))
 		})
 	}
+}
+
+// TestSchemaOverride_LongName verifies that a schema override that's longer than
+// 63 bytes works: Postgres truncates it in statements, so the lookups must too.
+func TestSchemaOverride_LongName(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	defaultDB, defaultDrvr := th.OpenDB(src), th.Open(src).SQLDriver()
+
+	// The unique part is in the first 63 bytes.
+	schma := stringz.UniqSuffix("gh2355_long") + strings.Repeat("x", 70)
+	require.NoError(t, defaultDrvr.CreateSchema(th.Context, defaultDB, schma))
+	t.Cleanup(func() { assert.NoError(t, defaultDrvr.DropSchema(th.Context, defaultDB, schma)) })
+
+	long := src.Clone()
+	long.Handle += "_long"
+	long.Schema = schma
+	th.Add(long)
+	grip := th.Open(long)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	const tbl = "gh2355_t"
+	require.NoError(t, drvr.CreateTable(th.Context, db, schema.NewTable(tbl, []string{"id"}, []kind.Kind{kind.Int})))
+	exists, err := drvr.TableExists(th.Context, db, tbl)
+	require.NoError(t, err)
+	require.True(t, exists)
+	names, err := drvr.ListTableNames(th.Context, db, "", true, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{tbl}, names)
+	execer, err := drvr.PrepareInsertStmt(th.Context, db, tbl, []string{"id"}, 1)
+	require.NoError(t, err)
+	require.NoError(t, execer.Close())
 }

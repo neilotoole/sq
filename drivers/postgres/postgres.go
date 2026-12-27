@@ -705,9 +705,10 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 	// (see issue #484). With the table_schema predicate, the count is 0 or 1, so
 	// > 0 means the table exists in that schema; don't drop the predicate or the
 	// count can exceed 1. If the schema override doesn't exist, CURRENT_SCHEMA()
-	// is another schema, so use the override itself.
+	// is another schema, so use the override itself. The cast to name truncates
+	// it to 63 bytes, as Postgres does with an identifier in a statement.
 	const query = `SELECT COUNT(*) FROM information_schema.tables
-WHERE table_schema = COALESCE(NULLIF($2, ''), CURRENT_SCHEMA()) AND table_name = $1`
+WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA()) AND table_name = $1`
 
 	var count int64
 	err := db.QueryRowContext(ctx, query, tbl, d.schema).Scan(&count)
@@ -738,7 +739,7 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 	if schma == "" {
 		q += "current_schema()"
 	} else {
-		q += "$1"
+		q += "$1::name"
 		args = append(args, schma)
 	}
 	q += tblClause + " ORDER BY table_name"
@@ -872,7 +873,7 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 func getTableColumnNames(ctx context.Context, db sqlz.DB, schma, tblName string) ([]string, error) {
 	log := lg.FromContext(ctx)
 	const query = `SELECT column_name FROM information_schema.columns
-	WHERE table_schema = COALESCE(NULLIF($2, ''), CURRENT_SCHEMA())
+	WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA())
 	AND table_name = $1
 	ORDER BY ordinal_position`
 
