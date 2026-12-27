@@ -450,15 +450,22 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 
 // TableExists implements driver.SQLDriver.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT COUNT(*) FROM information_schema.tables
-WHERE table_schema = schema_name() AND table_name = @p1`
+	// Synonyms aren't listed in information_schema.tables, but they can be
+	// the destination of an insert or other table operation (gh2360).
+	const query = `SELECT COUNT(*) FROM (
+	SELECT 1 FROM information_schema.tables
+	WHERE table_schema = schema_name() AND table_name = @p1
+	UNION ALL
+	SELECT 1 FROM sys.synonyms
+	WHERE schema_id = schema_id() AND name = @p1
+) AS found`
 
 	var count int64
 	if err := db.QueryRowContext(ctx, query, tbl).Scan(&count); err != nil {
 		return false, errw(err)
 	}
 
-	return count == 1, nil
+	return count > 0, nil
 }
 
 // CurrentSchema implements driver.SQLDriver.
