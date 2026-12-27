@@ -58,6 +58,21 @@ func FuzzSplitter_Postgres(f *testing.F) {
 	fuzzSplitter(f, sqlsplit.Postgres(), skipPostgresGap)
 }
 
+// FuzzSplitter_ClickHouse is like FuzzSplitter, for the rules of ClickHouse.
+func FuzzSplitter_ClickHouse(f *testing.F) {
+	for _, seed := range []string{
+		`SELECT 'a\';b', "c\";d", ` + "`e\\`;f`; SELECT ‘a;’, “b;”;",
+		"SELECT $1$a;b$1$; SELECT 5−$$a;$$;\u3000SELECT\u00a01;",
+		"#! a;\n# b;\nSELECT 1 // c;\n; /* a; /* b; */ */ SELECT #x;",
+		"INSERT INTO t FORMAT CSV 1,a;\n2,b\n\nSELECT 1; INSERT INTO t VALUES (1), (2);",
+		"INSERT INTO t FORMAT JSONEachRow\r\n{\"a\": 1}\r\n", "INSERT INTO t FORMAT CSV;", "INSERT INTO t VALUES;",
+		"INSERT INTO t RETURNING (SELECT 1) FORMAT Values (1); INSERT INTO t FROM INFILE 'a'", "SELECT ‘a", "SELECT $a$b",
+	} {
+		f.Add(seed)
+	}
+	fuzzSplitter(f, sqlsplit.ClickHouse(), skipClickHouseGap)
+}
+
 func fuzzSplitter(f *testing.F, rules *sqlsplit.Rules, skipGap func(string) string) {
 	f.Helper()
 	f.Fuzz(func(t *testing.T, input string) {
@@ -168,6 +183,22 @@ func skipDuckDBGap(s string) string {
 	const spaces = " \t\r\n\f\v;\u00a0\u202f\u205f\u2060\u3000\ufeff" +
 		"\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b"
 	return skipNestedGap(s, func(s string) string { return strings.TrimLeft(s, spaces) })
+}
+
+// skipClickHouseGap is like skipGap, for ClickHouse.
+func skipClickHouseGap(s string) string {
+	const spaces = " \t\r\n\f\v;\u0085\u00a0\u180e\u2028\u2029\u202f\u205f\u2060\u3000\ufeff" +
+		"\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d"
+	return skipNestedGap(s, func(s string) string {
+		s = strings.TrimLeft(s, spaces)
+		for _, prefix := range []string{"--", "//", "# ", "#!"} {
+			if strings.HasPrefix(s, prefix) {
+				_, s, _ = strings.Cut(s, "\n")
+				break
+			}
+		}
+		return s
+	})
 }
 
 // skipPostgresGap is like skipGap, for Postgres.
