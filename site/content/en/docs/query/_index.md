@@ -22,7 +22,8 @@ Behind the scenes, nearly all `sq` queries execute against a SQL database. This 
 [document sources](/docs/source#document-source) such as [CSV](/docs/drivers/csv)
 or [XLSX](/docs/drivers/xlsx). For those document
 sources, `sq` loads the source data into an [ingest database](/docs/source#ingest),
-and executes the query against that database.
+and executes the query against that database. The main exception is
+[Cassandra](/docs/drivers/cassandra#queries), which doesn't use SQL.
 
 {{< alert icon="👉" >}}
 You can always bypass `sq`'s query language
@@ -66,10 +67,6 @@ LIMIT 3 OFFSET 0
 To see the SQL that `sq` generates for a query, without executing it, add the
 [`--render-sql`](/docs/cmd/sq#render-sql) flag.
 {{< /alert >}}
-
-[Cassandra](/docs/drivers/cassandra#queries) doesn't use SQL. `sq` sends it CQL, and uses SQLite for
-the parts of a query that CQL can't do. By default, `sq` refuses a query, such as a join, that has
-to read a whole table, unless the query returns every row or only counts them.
 
 ### Multiline queries and comments
 
