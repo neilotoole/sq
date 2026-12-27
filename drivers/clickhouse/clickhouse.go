@@ -607,13 +607,9 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-// doOpen creates the underlying sql.DB connection to ClickHouse.
-// It handles default port application and connection pool configuration.
-//
-// This is an internal helper used by both Open (for normal connections)
-// and other methods that need temporary connections (e.g., Ping, Truncate).
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
-	ctx = options.NewContext(ctx, src.Options)
+// connInput returns the location that doOpen passes to clickhouse-go: src's,
+// with a default port if it has none.
+func connInput(ctx context.Context, src *source.Source) (string, error) {
 	log := lg.FromContext(ctx)
 
 	// Apply default port if not specified. This is a fallback for legacy sources
@@ -622,7 +618,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	// does not apply a default port automatically.
 	loc, portAdded, err := locationWithDefaultPort(src.Location)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 
 	if portAdded != 0 {
@@ -631,6 +627,22 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 			lga.Src, src.Handle,
 			lga.Default, portAdded,
 		)
+	}
+
+	return loc, nil
+}
+
+// doOpen creates the underlying sql.DB connection to ClickHouse.
+// It handles default port application and connection pool configuration.
+//
+// This is an internal helper used by both Open (for normal connections)
+// and other methods that need temporary connections (e.g., Ping, Truncate).
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+	ctx = options.NewContext(ctx, src.Options)
+
+	loc, err := connInput(ctx, src)
+	if err != nil {
+		return nil, err
 	}
 
 	db, err := sql.Open("clickhouse", loc)

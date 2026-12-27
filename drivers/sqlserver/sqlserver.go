@@ -243,12 +243,13 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+// connInput returns the connection string that doOpen passes to go-mssqldb.
+func connInput(ctx context.Context, src *source.Source) (string, error) {
 	log := lg.FromContext(ctx)
 	loc := src.Location
 	cfg, err := msdsn.Parse(loc)
 	if err != nil {
-		return nil, errw(err)
+		return "", errw(err)
 	}
 	if src.Catalog != "" {
 		cfg.Database = src.Catalog
@@ -263,7 +264,14 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	}
 
 	cfg.DialTimeout = driver.OptConnOpenTimeout.Get(src.Options)
-	loc = cfg.URL().String()
+	return cfg.URL().String(), nil
+}
+
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+	loc, err := connInput(ctx, src)
+	if err != nil {
+		return nil, err
+	}
 
 	db, err := sql.Open(dbDrvr, loc)
 	if err != nil {

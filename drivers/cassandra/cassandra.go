@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	gocql "github.com/apache/cassandra-gocql-driver/v2"
+
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -162,8 +164,13 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
+// connInput returns the config that doOpen builds its gocql connector from.
+func connInput(src *source.Source) (*gocql.ClusterConfig, error) {
+	return clusterConfig(src.Location, src.Schema)
+}
+
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
-	cfg, err := clusterConfig(src.Location, src.Schema)
+	cfg, err := connInput(src)
 	if err != nil {
 		return nil, err
 	}

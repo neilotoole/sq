@@ -118,13 +118,15 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
+// connInput checks that src can be opened with mode, and returns the DSN that
+// doOpen passes to duckdb-go.
+func (d *driveri) connInput(ctx context.Context, src *source.Source, mode driver.AccessMode) (string, error) {
 	loc := src.Location
 	if err := checkAccessMode(src); err != nil {
-		return nil, err
+		return "", err
 	}
 	if err := checkReadOnlyPath(src, mode); err != nil {
-		return nil, err
+		return "", err
 	}
 	if mode.IsReadOnly() {
 		// Defense-in-depth: an explicit read-only request against a
@@ -138,7 +140,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		// the location win (see ApplyReadOnlyToLocation).
 		if mode == driver.ModeReadOnlyExplicit {
 			if conflict, ok := d.DetectReadOnlyConflict(loc); ok {
-				return nil, errz.Errorf(
+				return "", errz.Errorf(
 					"duckdb: cannot open %s read-only: its location sets %s", src.Handle, conflict,
 				)
 			}
@@ -150,7 +152,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 				lga.Src, src)
 		}
 	}
-	dsn, err := dsnFromLocation(loc)
+	return dsnFromLocation(loc)
+}
+
+func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
+	dsn, err := d.connInput(ctx, src, mode)
 	if err != nil {
 		return nil, err
 	}

@@ -248,17 +248,22 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
+// connInput returns the DSN that doOpen passes to go-ora.
+func connInput(src *source.Source) (string, error) {
+	// go-ora doesn't parse the location until it connects, and its error for an
+	// invalid URL quotes all of it, including the password.
+	if _, err := url.Parse(src.Location); err != nil {
+		return "", errz.Wrapf(httpz.URLErrorReason(err), "invalid source location for %s", src.Handle)
+	}
+
+	return dsnFromLocation(src.Location)
+}
+
 // doOpen opens a connection to the Oracle database.
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
-	// go-ora doesn't parse the location until it connects, and its error for an
-	// invalid URL quotes all of it, including the password.
-	if _, err := url.Parse(src.Location); err != nil {
-		return nil, errz.Wrapf(httpz.URLErrorReason(err), "invalid source location for %s", src.Handle)
-	}
-
-	dsn, err := dsnFromLocation(src.Location)
+	dsn, err := connInput(src)
 	if err != nil {
 		return nil, err
 	}
