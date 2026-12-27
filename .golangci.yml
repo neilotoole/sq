@@ -81,7 +81,9 @@ linters:
         - pattern: ^testing\.(T|B|F|TB)\.TempDir$
           msg: use tu.TempDir
         # A location can hold a password. Elsewhere, use Display, Short or String.
-        - pattern: ^location\.Loc\.Reveal$
+        # The pattern matches any named type, so that a call through a struct that
+        # embeds a location.Loc, or through an interface, is reported too.
+        - pattern: ^\w+\.\w+\.Reveal$
           msg: only the files listed in .golangci.yml may read a location's raw text
     funlen:
       lines: 175
@@ -423,11 +425,14 @@ linters:
           - gosec
         path: cli/cmd_(add|db_exec|config_keyring_create|config_keyring_update)\.go
         text: "G101"
-      # The files that connect, read, hash, store or resolve a location.
+      # The files that connect, read, hash, store or resolve a location. A cgo
+      # package's file paths come from the Go build cache. With -trimpath, git
+      # worktrees share it, so drivers/sqlite3 can have the path of another
+      # worktree, such as ../sq/drivers/sqlite3/sqlite3.go.
       - linters: [forbidigo]
         text: may read a location's raw text
         path: >-
-          _test\.go$|^(drivers|testh|libsq/files|cli/config)/|^libsq/driver/grips\.go$|^cli/output/printing\.go$|^cli/expand\.go$|^cli/cmd_(add|config_edit|config_export|config_keyring_[a-z]+)\.go$
+          _test\.go$|^(\.\./.+/)?((drivers|libsq/files)/|(libsq/driver/grips|cli/(expand|output/printing|config/yamlstore/yamlstore|cmd_(add|config_edit|config_export|config_keyring_migrate))|testh/testh)\.go$)
     paths:
       # ANTLR-generated lexer/parser packages. Their canonical "Code generated
       # ... DO NOT EDIT." header stopped being honored by golangci-lint's
@@ -439,7 +444,7 @@ linters:
       - cli/output/tablew/internal
       - libsq/core/lg/devlog/tint
       - libsq/core/upgrademu
-      - scratch
+      - ^scratch/
       - third_party$
       - builtin$
       - examples$

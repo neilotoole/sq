@@ -20,8 +20,9 @@ import (
 // A Loc is immutable, and the zero Loc is valid and has no text. Loc isn't
 // comparable with ==: use Equal.
 //
-// Don't embed a Loc in a struct, or call Reveal through an interface. The lint
-// rule that limits which files may call Reveal can't see either of those.
+// Don't call Reveal through a type parameter, or through an unnamed struct or
+// interface type, such as struct{ Loc } or interface{ Reveal() string }. The lint
+// rule that limits which files may call it can't see those.
 //
 // A failing require.Equal on a Loc, or on a struct that holds one, prints the
 // raw text in its diff, so tests with real credentials shouldn't compare that
@@ -181,6 +182,10 @@ func (l Loc) LogValue() slog.Value {
 // A placeholder isn't a secret, so it's kept, except in the password position,
 // or where a secret is part placeholder and part literal text. If l is resolved,
 // text shaped like a placeholder is masked like any other secret.
+//
+// The masking can miss part of a quoted password in a keyword connection string:
+// password={hunter;2} for SQL Server becomes password=xxxxx;2}. See
+// https://github.com/neilotoole/sq/issues/2359.
 func (l Loc) Display() string {
 	d := l.data()
 	if d.resolved {
@@ -190,17 +195,21 @@ func (l Loc) Display() string {
 }
 
 // Short returns a short form of the location: the base name of a file, such as
-// data.xlsx, or user@host[:port]/db for a DSN. It never has a password in it. If l
-// is Ambiguous, it's masked in full.
+// data.xlsx, or user@host[:port]/db for a database URL, which leaves out the
+// password. Any other form, such as a keyword connection string, isn't shortened,
+// only masked. As with Display, the masking can miss part of a quoted password in
+// a SQL Server string. If l is Ambiguous, it's masked in full.
 func (l Loc) Short() string {
 	d := l.data()
 	return shortForDriver(d.text, d.typ, d.resolved)
 }
 
-// Stripped returns the location with its secrets removed instead of masked, so
-// that it's still valid, for example as a shell completion candidate. It's empty
-// if l is Ambiguous. A placeholder that's a whole secret is kept, unless l is
-// resolved: then text shaped like one is removed like any other secret.
+// Stripped returns the location with the password and the secret query params of
+// a URL removed instead of masked, so that it's still valid, for example as a
+// shell completion candidate. Any other form, such as a keyword connection string,
+// keeps its password. It's empty if l is Ambiguous. A placeholder that's a whole
+// secret is kept, unless l is resolved: then text shaped like one is removed like
+// any other secret.
 func (l Loc) Stripped() string {
 	d := l.data()
 	if d.resolved {
