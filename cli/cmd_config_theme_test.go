@@ -287,6 +287,9 @@ func TestCmdConfigTheme_showDefaultKeys(t *testing.T) {
 // TestCmdConfigTheme_shadowedBuiltin checks that a user theme extending the
 // built-in theme it shadows reports which of the two supplied each style.
 func TestCmdConfigTheme_shadowedBuiltin(t *testing.T) {
+	// The user theme has "styles", so it uses the terminal's mode, and the
+	// built-in nord has dark mode colors only.
+	t.Setenv("COLORFGBG", "")
 	ctx := context.Background()
 	tr := testrun.New(ctx, t, nil).Hush()
 	writeUserTheme(t, tr, "nord", "extends: nord\nstyles:\n  header: { fg: red }\n")
