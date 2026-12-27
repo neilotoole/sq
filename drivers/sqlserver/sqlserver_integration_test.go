@@ -422,14 +422,12 @@ func TestDriver_AlterTable_QuotedIdentifier_MSSQL(t *testing.T) {
 }
 
 // TestDriver_DropSchema_QuotedIdentifier_MSSQL exercises DropSchema and
-// genDropSchemaObjectsStmt against a schema whose name contains a single quote
-// (#1027). DropSchema first enumerates and drops the schema's objects (the
-// generated script assigns @SchemaName from a string literal, so the name must
-// be single-quoted with the ' doubled), then drops the schema itself
-// (identifier-quoted). A single quote is the char that breaks the generated
-// script's string literal; a name containing a ] can still fail server-side
-// because the generated script bracket-builds object names without doubling ]
-// (a deeper pre-existing limit, out of scope here).
+// genDropSchemaObjectsStmt against a schema whose name, and the names of its
+// objects, need escaping (#1027, #2168). A single quote in the schema's name
+// would end the string literal that the generated script assigns to
+// @SchemaName, and a ] in any name would end the bracket-quoted identifier in
+// the statements that the script builds. The schema has one of each kind of
+// object that the script drops.
 func TestDriver_DropSchema_QuotedIdentifier_MSSQL(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
@@ -437,7 +435,7 @@ func TestDriver_DropSchema_QuotedIdentifier_MSSQL(t *testing.T) {
 	th, _, drvr, _, db := testh.NewWith(t, sakila.MS)
 	ctx := th.Context
 
-	schemaName := `s'ch_` + stringz.Uniq8()
+	schemaName := `s'c]h_` + stringz.Uniq8()
 	require.NoError(t, drvr.CreateSchema(ctx, db, schemaName),
 		"CreateSchema must escape a quoted schema name")
 	dropped := false
@@ -447,15 +445,28 @@ func TestDriver_DropSchema_QuotedIdentifier_MSSQL(t *testing.T) {
 		}
 	})
 
-	// Put a table in the schema so genDropSchemaObjectsStmt has an object to
-	// drop before DROP SCHEMA (it enumerates sys.tables for the schema).
-	_, err := db.ExecContext(ctx,
-		`CREATE TABLE `+stringz.DoubleQuote(schemaName)+`.`+stringz.DoubleQuote(`t"1`)+` (id INT)`)
-	require.NoError(t, err)
+	name := func(s string) string {
+		return stringz.DoubleQuote(schemaName) + "." + stringz.DoubleQuote(s)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE ` + name(`t"]1`) + ` (id INT PRIMARY KEY, CONSTRAINT "ck]1" CHECK (id > 0))`,
+		`CREATE TABLE ` + name(`t"]2`) + ` (id INT CONSTRAINT "fk]1" REFERENCES ` + name(`t"]1`) + `)`,
+		`CREATE VIEW ` + name(`v]1`) + ` AS SELECT id FROM ` + name(`t"]1`),
+		`CREATE PROCEDURE ` + name(`p]1`) + ` AS SELECT 1`,
+		`CREATE FUNCTION ` + name(`f]1`) + ` () RETURNS INT AS BEGIN RETURN 1 END`,
+		`CREATE TYPE ` + name(`y]1`) + ` FROM INT`,
+	} {
+		_, err := db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
 
 	require.NoError(t, drvr.DropSchema(ctx, db, schemaName),
 		"DropSchema must escape a quoted schema name and its objects")
 	dropped = true
+
+	exists, err := drvr.SchemaExists(ctx, db, schemaName)
+	require.NoError(t, err)
+	require.False(t, exists)
 }
 
 func TestDriver_PrepareUpdateStmt_MSSQL(t *testing.T) {
