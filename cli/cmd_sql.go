@@ -31,7 +31,7 @@ source.
 
 Use --file to execute a SQL script, which can have any number of statements.
 If a statement fails, the script stops. Changes that it has committed are kept.
-Only SQLite supports --file.`,
+Only SQLite and DuckDB support --file.`,
 		RunE: execSQL,
 		Example: `  # Select from active source
   $ sq sql 'SELECT * FROM actor'
