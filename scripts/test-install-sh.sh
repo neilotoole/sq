@@ -329,7 +329,10 @@ pacman -S --noconfirm sequoia-sq > /dev/null
 before=$(pacman -Q sequoia-sq)
 install_must_fail "A different sq package is installed: sequoia-sq"
 [ "$(pacman -Q sequoia-sq)" = "$before" ] || fail "sequoia-sq changed"
-ok "$before kept"
+for f in /tmp/sq-bin*; do
+  [ ! -e "$f" ] || fail "$f was downloaded"
+done
+ok "$before kept, nothing downloaded"
 '
     ;;
   yay-arch)
@@ -349,14 +352,17 @@ install_twice
     script='install_twice'
     ;;
   xbps-other-sq)
+    # install.sh updates the system before it installs sq, so it must check
+    # first. The image is older than the repo, so an update changes the list of
+    # installed packages.
     image=ghcr.io/void-linux/void-glibc:latest
     script='
 xbps-install -Syu xbps > /dev/null
 xbps-install -y sequoia-sq > /dev/null
-before=$(xbps-query -p pkgver sequoia-sq)
+before=$(xbps-query -l)
 install_must_fail "A different sq package is installed: sequoia-sq"
-[ "$(xbps-query -p pkgver sequoia-sq)" = "$before" ] || fail "sequoia-sq changed"
-ok "$before kept"
+[ "$(xbps-query -l)" = "$before" ] || fail "the installed packages changed"
+ok "$(xbps-query -p pkgver sequoia-sq) kept, no packages changed"
 '
     ;;
   nix)
