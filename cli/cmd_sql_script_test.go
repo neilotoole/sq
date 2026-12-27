@@ -65,8 +65,8 @@ func TestCmdSQL_File_Sakila(t *testing.T) {
 }
 
 // TestCmdSQL_File_Sakila_DuckDB creates a Sakila database in DuckDB, and fills
-// the first tables. DuckDB takes about a millisecond for each INSERT, so running
-// the whole data script would take a minute.
+// the first tables. DuckDB is slow at small INSERT statements, so running the
+// whole data script would take about half a minute.
 func TestCmdSQL_File_Sakila_DuckDB(t *testing.T) {
 	t.Parallel()
 	const dir = "drivers/duckdb/testdata/"

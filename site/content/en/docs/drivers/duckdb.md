@@ -105,9 +105,9 @@ Use [`sq sql --file`](/docs/cmd/sql#sql-scripts) to run a SQL script:
 $ sq sql --src @sakila_duck --file schema.sql
 ```
 
-DuckDB is slow at running many small `INSERT` statements: each can take a millisecond or more,
-depending on the table. If a script has tens of thousands of them, it's much faster to insert many
-rows with each one, or to use `COPY ... FROM`.
+DuckDB is slow at running many small `INSERT` statements: 10,000 of them can take several seconds.
+If a script has that many, it's much faster to insert many rows with each one, or to use
+`COPY ... FROM`.
 
 ## Connection parameters
 
