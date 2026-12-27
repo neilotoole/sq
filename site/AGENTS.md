@@ -279,6 +279,14 @@ already matches it.
 
 ## Content Style Guide
 
+### Example handles
+
+Group related example sources under one name, with the database after the slash: `@sakila/pg`,
+`@sakila/my`, `@sakila/sl3`. Use a standalone handle such as `@actor` for an independent file.
+Older pages still use `@sakila_pg`. When you change a handle on a page, change it in all of the
+page's commands, output and screenshots. The `@sakila_*` handles in the Go tests are separate, and
+stay as they are.
+
 ### Right-hand TOC
 
 Every docs page shows the right-hand "On this page" TOC, so the layout is the same from

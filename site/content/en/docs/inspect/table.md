@@ -5,7 +5,7 @@ description: The fields of sq inspect output for a table
 lead: ""
 draft: false
 images: []
-weight: 1222
+weight: 1223
 toc: true
 url: /docs/inspect/table
 ---
@@ -26,7 +26,7 @@ Here's the `film` table from the Postgres [Sakila](https://github.com/neilotoole
 database. Some of the columns, foreign keys, triggers and indexes are cut, marked by `# ...`.
 
 ```shell
-$ sq inspect @sakila_pg.film --yaml
+$ sq inspect @sakila/pg.film --yaml
 ```
 
 `sq` produces output similar to this, but without the comments:
@@ -197,7 +197,7 @@ database-specific: it can differ from the `CREATE VIEW` statement that made the 
 be compared across databases. Not present for a table.
 
 ```shell
-$ sq inspect @sakila_pg.actor_info --yaml
+$ sq inspect @sakila/pg.actor_info --yaml
 ```
 
 ```yaml
@@ -226,7 +226,7 @@ A count of `-1` means the number of rows is unknown, as for a view on
 as most views that the login can't read. Leave those out when you add up counts:
 
 ```shell
-$ sq inspect @sakila_pg --json | jq '[.tables[].row_count | select(. >= 0)] | add'
+$ sq inspect @sakila/pg --json | jq '[.tables[].row_count | select(. >= 0)] | add'
 ```
 
 ### `size` {#table-size}
@@ -414,7 +414,7 @@ To list the underlying type name when available and the column's own type name o
 use this `jq` expression:
 
 ```shell
-$ sq inspect @sakila_pg.film -j | jq -r '.columns[] | "\(.name) \(.underlying_type.base_type // .base_type)"'
+$ sq inspect @sakila/pg.film -j | jq -r '.columns[] | "\(.name) \(.underlying_type.base_type // .base_type)"'
 ```
 
 ### `kind` {#column-kind}
@@ -470,7 +470,7 @@ jq: `.columns[].auto_increment` · boolean
 `AUTOINCREMENT`.
 
 ```shell
-$ sq inspect @sakila_my.actor --yaml
+$ sq inspect @sakila/my.actor --yaml
 ```
 
 ```yaml
@@ -542,7 +542,7 @@ For example, a SQL Server `varchar(255)` column has a `length`, and a `decimal(4
 `precision` and a `scale`:
 
 ```shell
-$ sq inspect @sakila_ms.film --yaml
+$ sq inspect @sakila/ms.film --yaml
 ```
 
 <!-- dprint-ignore -->
@@ -639,7 +639,7 @@ when the table has no foreign keys in either direction.
 
 On Postgres, different tables can use the same constraint name. Within a schema, use
 the pair `table` and `name` to identify a foreign key. For
-[cross-schema references](/docs/inspect#foreign-key-relationships), inspect the declaring
+[references to other schemas](#foreign-key-differences), inspect the declaring
 table's `outgoing` list.
 
 Each entry has the same fields, whichever list it's in:
@@ -659,7 +659,7 @@ Each entry has the same fields, whichever list it's in:
 For example, Postgres `film` references `language`, and `film_actor` references `film`:
 
 ```shell
-$ sq inspect @sakila_pg.film --yaml
+$ sq inspect @sakila/pg.film --yaml
 ```
 
 <!-- dprint-ignore -->
@@ -692,9 +692,16 @@ fk:
 
 Full output: [`table-sakila_pg-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-film.yaml)
 
-Not every database reports every field. See
-[Foreign-key relationships](/docs/inspect#foreign-key-relationships) for the differences, and for
-`jq` examples.
+For `jq` examples, see [Foreign keys](/docs/inspect#foreign-key-relationships) in the guide.
+
+### Differences between databases {#foreign-key-differences}
+
+- **ClickHouse and Cassandra** don't have foreign keys, so there's no `fk`.
+- **`on_delete` and `on_update`:** Oracle reports only `on_delete`. DuckDB reports neither.
+- **References to other schemas:** these appear in `outgoing`, with `ref_schema`. But `incoming` has
+  only the foreign keys that are declared in the schema you're inspecting. DuckDB doesn't allow
+  foreign keys between schemas.
+- **BigQuery** reports `incoming` only when you inspect the whole source, not one table.
 
 ## Unique constraints
 
@@ -711,7 +718,7 @@ primary key isn't listed here: see [`primary_key`](#column-primary_key).
 | `columns` | array of strings | The columns the constraint covers, in declaration order. Always present. |
 
 ```shell
-$ sq inspect @sakila_my.rental --yaml
+$ sq inspect @sakila/my.rental --yaml
 ```
 
 ```yaml
@@ -742,7 +749,7 @@ Each entry in [`check_constraints`](#table-check_constraints) is one `CHECK` con
 | `clause` | string | The constraint's expression, as the database reports it. It's database-specific. Always present, but empty if the database doesn't let the user see it. |
 
 ```shell
-$ sq inspect @sakila_ms.film --yaml
+$ sq inspect @sakila/ms.film --yaml
 ```
 
 ```yaml
@@ -778,7 +785,7 @@ Each entry in [`triggers`](#table-triggers) is one trigger on the table.
 For example, a Postgres trigger on `film`:
 
 ```shell
-$ sq inspect @sakila_pg.film --yaml
+$ sq inspect @sakila/pg.film --yaml
 ```
 
 <!-- dprint-ignore -->
@@ -817,7 +824,7 @@ Each entry in [`indexes`](#table-indexes) is one index on the table.
 For example, the index that backs Postgres `film`'s primary key, and an index on `title`:
 
 ```shell
-$ sq inspect @sakila_pg.film --yaml
+$ sq inspect @sakila/pg.film --yaml
 ```
 
 <!-- dprint-ignore -->
@@ -843,9 +850,12 @@ indexes:
 Full output: [`table-sakila_pg-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-film.yaml)
 
 Databases differ in which indexes they report. Postgres, MySQL, SQL Server and SQLite include the
-indexes that back the primary key and unique constraints. Oracle leaves out the indexes it names
-itself, and DuckDB reports only indexes made with `CREATE INDEX`. See
-[Unique constraints and indexes](/docs/inspect#unique-constraints-and-indexes) for more.
+indexes that back the primary key and unique constraints. But a SQLite `INTEGER PRIMARY KEY` column
+doesn't have an index. Oracle leaves out the indexes it names itself, and DuckDB reports only indexes
+made with `CREATE INDEX`. To find primary keys and unique constraints on any database, use
+[`primary_key`](#column-primary_key) and [`unique_constraints`](#unique-constraints) instead. For a
+`jq` example, see
+[Unique constraints and indexes](/docs/inspect#unique-constraints-and-indexes) in the guide.
 
 ## Layout
 
@@ -880,7 +890,7 @@ Each `sort_order` entry (`.layout.sort_order[]`) has:
 | `subpartitioning` | object           | How each partition is split again, with the same fields as `partitioning`.                      |
 
 ```shell
-$ sq inspect @sakila_ch.film --yaml
+$ sq inspect @sakila/ch.film --yaml
 ```
 
 ```yaml
@@ -893,4 +903,35 @@ layout:
 
 Full output: [`table-sakila_ch-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_ch-film.yaml)
 
-See [Layout](/docs/inspect#layout) for a partitioned example.
+In ClickHouse, a MergeTree table's sorting key (its `ORDER BY`) gives `sort_order`, and its
+partition key gives `partitioning`. For example, create a table that isn't part of Sakila:
+
+```sql
+CREATE TABLE visits (ts DateTime, user_id UInt64, event String)
+ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (user_id, toDate(ts));
+```
+
+```shell
+$ sq inspect @sakila/ch.visits --yaml
+```
+
+```yaml
+# ...
+layout:
+  sort_order:
+    - column: user_id
+      direction: asc
+    - expr: toDate(ts)
+      direction: asc
+  partitioning:
+    method: value
+    keys:
+      - expr: toYYYYMM(ts)
+```
+
+The method is `value` because ClickHouse makes one partition for each value of the key. In rare
+cases, `sq` can't read the direction of a sorting key, and leaves out `sort_order`. So a table
+without it can still have a sorting key.
+
+In Cassandra, a table's partition key gives `partitioning`, also with the method `value`. Its
+clustering columns give `sort_order`, which is the order of the rows within each partition.
