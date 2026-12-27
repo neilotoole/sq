@@ -32,7 +32,10 @@ $ sq config theme browse
 
 The [theme browser](/docs/cmd/config-theme-browse) lists the themes on the left. On the right, it
 previews `sq`'s output in the highlighted theme. Press `enter` to use that theme, or `q` to quit
-without changing anything.
+without choosing one.
+
+The theme browser needs a terminal that shows color. Anywhere else, use
+[`sq config theme show`](/docs/cmd/config-theme-show) to see the details of one theme.
 
 If you already know which theme you want, set it with
 [`sq config theme set`](/docs/cmd/config-theme-set). To use a theme for just one command, add the
@@ -82,6 +85,7 @@ $ sq config set theme.mode light
 
 Usually you don't need to do this, because `sq` asks the terminal for its background color. If it
 can't tell, it uses dark mode. Setting `theme.mode` also helps if your terminal is slow to answer.
+To go back to asking the terminal, set it to `auto`.
 
 Two themes don't change with the mode:
 
@@ -161,18 +165,39 @@ Under `styles`, each element, such as `header`, can have:
 | `bg`    | The background color | `bg: "#073642"`            |
 | `attrs` | Text attributes      | `attrs: [bold, underline]` |
 
-- **Colors** can be a name, such as `yellow` or `bright-blue`, or a hex color in quotes, such as
-  `"#073642"`. Your terminal's color scheme decides how the named colors look. You can also use a
-  number from `16` to `255`, from the
+- **Colors** can be a name, or a six-digit hex color in quotes, such as `"#073642"`. The names are
+  `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan` and `white`, or any of these with
+  `bright-` in front, such as `bright-blue`. Your terminal's color scheme decides how they look. Use
+  `default` for your terminal's normal text or background color.
+
+  You can also use a number from `16` to `255`, without quotes, from the
   [256-color palette](https://en.wikipedia.org/wiki/ANSI_escape_code#8-bit).
 - **Attributes** are `bold`, `faint`, `italic`, `underline`, `reverse` and `strikethrough`.
 
-What you set for an element replaces its whole style. For example, if you set only `bg` for `header`,
-it loses the text color and attributes from the theme that yours starts from.
+What you set for an element replaces its whole style. For example, if you set only `bg` for
+`header`, it loses the text color and attributes from the theme that yours starts from.
 
-If you start from a theme with one mode only, such as `nord`, put your `styles` inside a `dark`
-section (or `light`, to match the theme). Otherwise, when your terminal is in the other mode, your
-theme gets the rest of its colors from `default` instead.
+### Different colors for dark and light mode
+
+The `styles` at the top level of the file apply in both modes. To set a style for just one mode, put
+it in a `dark` or `light` section. The file that the theme browser creates usually has both:
+
+```yaml
+dark:
+  styles:
+    header: { fg: yellow, attrs: [bold] }
+light:
+  styles:
+    header: { fg: default, attrs: [bold, underline] }
+```
+
+If an element is in one of these sections and also in the top-level `styles`, the section wins. So
+if you change a style and nothing happens, check whether the element is also in a `dark` or `light`
+section.
+
+If you start from a theme with one mode only, such as `nord`, put all of your styles in the section
+for that mode. Otherwise, when your terminal is in the other mode, your theme gets the rest of its
+colors from `default` instead.
 
 ### Finding what to change
 
@@ -181,7 +206,8 @@ Good elements to start with are `header`, for table headers, `key`, for JSON and
 
 To see more, use [`sq config theme show`](/docs/cmd/config-theme-show). It lists a theme's main
 elements, with the style of each one. If the style comes from somewhere else, such as the theme that
-yours starts from, it says where. Add `-v` to list every element.
+yours starts from, it says where. Add `-v` to list every element, or `--mode light` to see the light
+mode colors. In a color terminal, it also prints some sample output.
 
 ```shell
 $ sq config theme show personal
@@ -194,12 +220,23 @@ see the [full theme reference](https://github.com/neilotoole/sq/blob/master/docs
 
 Keep the theme browser open to preview your theme while you edit it:
 
-- The preview updates when you save the theme file. If the file has an error, the theme browser
+- The preview updates when you save the theme file. If `sq` can't read the file, the theme browser
   shows what's wrong.
 - Press `m` to switch between your theme's dark and light mode colors.
 - Press `e` to open your theme in your editor. The preview updates when you close the editor.
 - Press `d` to delete your theme's file. The theme browser asks you to confirm. If you're using the
   theme, `sq` goes back to `default`.
+
+If just one of your changes has no effect, it may have a mistake, such as a misspelled element or
+color. `sq` ignores that style, and uses the rest of the theme. To see the problem, run
+`sq config theme show`:
+
+```shell
+$ sq config theme show personal
+[...]
+Problems:
+  personal: line 6: header: fg: invalid color "yelow"
+```
 
 ### Suggestions in your editor
 
