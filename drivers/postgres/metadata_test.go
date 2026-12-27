@@ -149,7 +149,7 @@ func TestIndexes_ExpressionArity_Postgres(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+tbl+" (a INT, b TEXT, c INT)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	_, err = db.ExecContext(th.Context,
 		"CREATE INDEX ix_mixed ON "+tbl+" (a, lower(b), c)")
@@ -189,7 +189,7 @@ func TestIndexes_IncludeFilter_Postgres(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+tbl+" (k INT, extra TEXT)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	_, err = db.ExecContext(th.Context,
 		"CREATE UNIQUE INDEX ix_inc ON "+tbl+" (k) INCLUDE (extra)")
@@ -341,11 +341,11 @@ func TestForeignKey_CompositeOrdering_Postgres(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (a INT, b INT, PRIMARY KEY (b, a))")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		"CREATE TABLE "+child+" (x INT, y INT, FOREIGN KEY (x, y) REFERENCES "+parent+" (b, a))")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)
@@ -372,12 +372,12 @@ func TestForeignKey_OnDeleteOnUpdate_Postgres(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (id INT PRIMARY KEY)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		"CREATE TABLE "+child+" (parent_id INT REFERENCES "+parent+
 			" (id) ON DELETE CASCADE ON UPDATE SET NULL)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)
@@ -404,11 +404,11 @@ func TestForeignKey_ReservedWordColumn_Postgres(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (id INT PRIMARY KEY)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		`CREATE TABLE `+child+` ("from" INT, FOREIGN KEY ("from") REFERENCES `+parent+` (id))`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)
@@ -434,7 +434,7 @@ func TestPostgres_CheckConstraints(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		`CREATE TABLE `+tbl+` (id INT, price NUMERIC, CONSTRAINT `+conName+` CHECK (price > 0))`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, tbl)
 	require.NoError(t, err)
@@ -474,7 +474,7 @@ func TestPostgres_QuotedTableName_Metadata(t *testing.T) {
 	qtbl := stringz.DoubleQuote(tbl)
 	_, err := db.ExecContext(th.Context, `CREATE TABLE `+qtbl+` (id INT PRIMARY KEY, name TEXT)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	_, err = db.ExecContext(th.Context, `INSERT INTO `+qtbl+` (id, name) VALUES (1, 'a'), (2, 'b')`)
 	require.NoError(t, err)
@@ -555,7 +555,7 @@ func TestPostgres_TempTableShadow_TableMetadata(t *testing.T) {
 	tbl := stringz.UniqTableName("shadow")
 	_, err := db.ExecContext(th.Context, `CREATE TABLE `+tbl+` (id INT PRIMARY KEY)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 	_, err = db.ExecContext(th.Context, `INSERT INTO `+tbl+` (id) VALUES (1), (2)`)
 	require.NoError(t, err)
 	_, err = db.ExecContext(th.Context, `COMMENT ON COLUMN `+tbl+`.id IS 'the real id'`)
@@ -625,7 +625,7 @@ func TestPostgres_ViewDefinition(t *testing.T) {
 
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(th.Context, `DROP VIEW IF EXISTS `+view)
-		th.DropTable(src, tablefq.From(tbl))
+		th.DropTable(src, tablefq.New(tbl))
 	})
 
 	viewMd, err := th.Open(src).TableMetadata(th.Context, view)
@@ -658,7 +658,7 @@ func TestPostgres_Triggers(t *testing.T) {
 	_, err := db.ExecContext(th.Context, `CREATE TABLE `+tbl+` (id INT)`)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		th.DropTable(src, tablefq.From(tbl))
+		th.DropTable(src, tablefq.New(tbl))
 		_, _ = db.ExecContext(th.Context, `DROP FUNCTION IF EXISTS `+fnName+`()`)
 	})
 
@@ -710,7 +710,7 @@ func TestPostgres_ViewInsteadOfTrigger(t *testing.T) {
 	// Register base-table cleanup FIRST (LIFO: view + trigger cleaned up first).
 	_, err := db.ExecContext(th.Context, `CREATE TABLE `+baseTbl+` (id INT)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(baseTbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(baseTbl)) })
 
 	_, err = db.ExecContext(th.Context,
 		`CREATE VIEW `+viewName+` AS SELECT id FROM `+baseTbl)
@@ -786,7 +786,7 @@ func TestPostgres_Matview(t *testing.T) {
 
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(th.Context, `DROP MATERIALIZED VIEW IF EXISTS `+mv)
-		th.DropTable(src, tablefq.From(tbl))
+		th.DropTable(src, tablefq.New(tbl))
 	})
 
 	// Per-table path.

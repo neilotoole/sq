@@ -223,9 +223,9 @@ func writeHelpers() map[string]func(h *Helper, src *source.Source) {
 		"CreateTable": func(h *Helper, src *source.Source) { h.CreateTable(true, src, tblDef, []any{1}) },
 		"Insert":      func(h *Helper, src *source.Source) { h.Insert(src, "t", []string{"c"}, []any{1}) },
 		"CopyTable": func(h *Helper, src *source.Source) {
-			h.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			h.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 		},
-		"DropTable":        func(h *Helper, src *source.Source) { h.DropTable(src, tablefq.From("t")) },
+		"DropTable":        func(h *Helper, src *source.Source) { h.DropTable(src, tablefq.New("t")) },
 		"InsertDefaultRow": func(h *Helper, src *source.Source) { h.InsertDefaultRow(src, "t") },
 		"TruncateTable":    func(h *Helper, src *source.Source) { h.TruncateTable(src, "t") },
 	}

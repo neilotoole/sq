@@ -782,7 +782,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tablefq.New(destTbl), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}

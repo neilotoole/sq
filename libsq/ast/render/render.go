@@ -105,7 +105,8 @@ type Context struct {
 
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
-	// Populated by the pipeline from the grip's DBSemver.
+	// Populated by the pipeline from the grip's DBSemver. It's empty for a scratch
+	// database, which doesn't exist yet when the query is rendered.
 	DBSemver string
 
 	// Subquery, if non-empty, is the SQL of a subquery that takes the place

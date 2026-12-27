@@ -1,297 +1,172 @@
 ---
 title: Inspect output changelog
 linkTitle: Output changelog
-description: Changes to sq inspect output by release, with examples and migration advice for scripts.
+description: Changes to sq inspect output by release, and how to update your scripts.
 weight: 1226
 preview_revision: rev4
 toc: true
 url: /docs/inspect/changelog
 ---
 
-If you use [`sq inspect`](/docs/cmd/inspect) in a script, start with the version you're upgrading
-to. Each entry shows how values changed and how to adjust your filters. The
-[Inspect Guide](/docs/inspect) describes the current output.
+We're reworking the output of [`sq inspect`](/docs/cmd/inspect) to make it more accurate, more
+complete, and consistent from one database to the next. For example, a column's type now has the same
+set of fields on every database. Some of these changes can break a script, so this page lists them in
+more detail than the main [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md),
+with what to do about each one. We expect fewer of them as the output settles.
+
+If you have a script or tool that reads `sq inspect` output, read the entry for each release after
+the one you're upgrading from. If you only read the output yourself, you can skip this page.
+
+Changes are grouped by the command they affect, and field names are those of the JSON output. ☢️ marks
+a change that can break a script.
 
 <div class="inspect-changelog">
 
 ## Unreleased {#unreleased}
 
-### Restricted logins and partitioned indexes on SQL Server
+Most of these changes affect SQL Server, or Oracle and ClickHouse sources that set a schema. On SQL
+Server, check any script that adds up the row counts of views or reads the indexes of partitioned
+tables. On Oracle and ClickHouse, the database properties now match the schema you set, and a source
+whose saved schema doesn't exist is now an error.
 
-`sq inspect` no longer fails if SQL Server hides the definition of a check constraint or trigger.
-That happens if the login isn't allowed to view definitions, or if the trigger was created
-`WITH ENCRYPTION`. `sq` still lists the constraint or trigger, but the check constraint's `clause` is
-an empty string, and the trigger has no `definition`. If a script uses either field, handle those
-cases.
+### All commands
 
-It also no longer fails if the login can see a view but isn't allowed to read all of it. The view's
-`row_count` is now `-1`, which means unknown. Indexed views aren't affected, because SQL Server
-reports their row count even if the login can't read them. A view that refers to a table that no
-longer exists also has a `row_count` of `-1`. Before, that was `0`. If a script adds up row counts,
-leave out negative values.
+This change affects every `sq inspect` command.
 
-The `row_count` is also `-1` if SQL Server can't count the view's rows for another reason, such as
-a division by zero in the view, or a database that's offline. Before, one such view made
-`sq inspect` fail for the whole source. In this example, `unit_price` divides by zero:
+- ☢️ Oracle and ClickHouse: it's now an error if the source's `schema` field names a schema that
+  doesn't exist. Before, the output had no tables. Correct the field, or remove it. ([#2351])
 
-```shell
-$ sq inspect @ms.unit_price --json | jq -c '[.name, .row_count]'
-# v0.59.0
-sq: ERROR 8134: mssql: Divide by zero error encountered. (8134)
-# Unreleased
-["unit_price",-1]
-```
+### Table output
 
-If a script relies on the error to find such views, check for a `row_count` of `-1` instead.
+These changes affect `sq inspect @sales.orders`, and each table listed by `sq inspect @sales`
+([field reference](/docs/inspect/table)).
 
-An index on a partitioned table now lists only its own key columns. If the index is partitioned the
-same way as the table, SQL Server adds the partitioning column to it, and `sq` used to list that
-column first. In this example, `orders` is partitioned by `region`, and has an index on `total`:
+- ☢️ SQL Server: [`row_count`](/docs/inspect/table#table-row_count) of a view is now `-1` if SQL
+  Server can't count its rows. Before, it could be `0`, or `sq inspect` failed. If you add up row
+  counts, skip negative values. ([#2288], [#2319])
+- ☢️ SQL Server: [`indexes[].columns`](/docs/inspect/table#indexes) now lists only the index's own key
+  columns for a partitioned table. Before, it could start with the partitioning column. Columnstore
+  indexes on these tables are no longer listed. ([#2288])
+- SQL Server: `clause` of a [check constraint](/docs/inspect/table#check-constraints) can now be
+  empty, and `definition` of a [trigger](/docs/inspect/table#triggers) can now be missing, if SQL
+  Server hides them from the login. Before, `sq inspect` failed. ([#2288])
 
-```shell
-$ sq inspect @ms.orders --json | jq -c '.indexes[] | [.name, .columns]'
-# v0.59.0
-["ix_total",["region","total"]]
-# Unreleased
-["ix_total",["total"]]
-```
+### DB props output
 
-`sq` doesn't list columnstore indexes yet. Before, it listed a nonclustered columnstore index on a
-partitioned table if the index didn't include the partitioning column, but showed only that column.
-That entry is now gone.
+This change affects `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbprops)), and the
+`db_properties` field of `sq inspect @sales --verbose`.
 
-### Catalogs on SQLite, rqlite and document sources
+- ☢️ Oracle and ClickHouse: if you set a schema with `--src.schema` or the source's `schema` field,
+  `current_schema` on Oracle and `database` on ClickHouse now report that schema. Before, they
+  reported the connection's own schema. ([#2351])
 
-`sq inspect --catalogs` now lists one catalog, `default`, for these sources. Before, it returned an
-error, even though `--schemata` and `--overview` already showed the catalog as `default`:
+### Catalogs output
 
-```shell
-$ sq inspect @sakila_sl3 --catalogs --json | jq -c '.'
-# v0.59.0
-sq: sqlite3: catalog mechanism not supported
-# Unreleased
-[{"catalog":"default","active":true}]
-```
+These changes affect `sq inspect @sales --catalogs` ([field reference](/docs/inspect/catalogs)).
 
-[Document sources](/docs/concepts#document-source), such as CSV or Excel, change too, because `sq`
-loads them into SQLite. If a script uses the error to detect a source without catalogs, check
-`db_driver` in the `--overview` output instead. It's `rqlite` for rqlite, and `sqlite3` for the
-others. Don't check for a catalog named `default`: other databases can have a catalog with that name.
-
-### Schema overrides on Oracle and ClickHouse
-
-A schema that you set with `--src.schema`, or with the source's `schema` field, now applies to the
-connection too, not only to the tables that `sq` lists. So the database properties name that schema,
-and on ClickHouse, `--catalogs` marks it as `active`. In this example, `@ch` connects to the
-`sakila` database, and the server also has an `alt` database:
-
-```shell
-$ sq inspect @ch --src.schema alt --dbprops --json | jq -r '.database'
-# v0.59.0
-sakila
-# Unreleased
-alt
-
-$ sq inspect @ch --src.schema alt --catalogs --json | jq -r '.[] | select(.active).catalog'
-# v0.59.0
-sakila
-# Unreleased
-alt
-```
-
-On Oracle, the property is `current_schema`.
-
-If the `schema` field names a schema that doesn't exist, `sq inspect` now returns an error on these
-databases. Before, it described a schema without tables. Fix the source's `schema` field, or remove
-it.
+- ☢️ ClickHouse: if you set a schema with `--src.schema` or the source's `schema` field, that schema
+  is now the one marked as `active`. ([#2351])
+- SQLite, rqlite and [document sources](/docs/concepts#document-source) such as CSV: the output now
+  lists one catalog, `default`. Before, the command returned an error. ([#1938])
 
 ## v0.59.0 {#v0-59-0}
+
+This release mostly corrects values that were wrong or missing. Foreign keys are more accurate on
+Postgres, SQLite and rqlite, and SQL Server, Oracle and ClickHouse now describe the schema you set.
+Values changed, but the structure of the JSON is the same, so you mainly need to check scripts that
+worked around the old values.
 
 Upgrading from `v0.58.2`
 · [Previous JSON Schemas (rev3)](https://sq.io/jsonschema/rev3/schemacatalog.json)
 · [Current JSON Schemas (rev4)](https://sq.io/jsonschema/rev4/schemacatalog.json)
 
-### JSON Schema comparison {#v0-59-0-schemas}
+### All commands
 
-{{< readfile file="v0.59.0.diff.md" required="true" >}}
+This change affects every `sq inspect` command if you set a schema on SQL Server, Oracle or
+ClickHouse, with `--src.schema` or the source's `schema` field.
 
-### Postgres foreign keys
+- ☢️ `sq inspect` now describes the schema you set. Before, it could describe the default schema, or
+  a table with the same name in another schema. To describe the default schema, remove the setting.
+  ([#2058], [#2278])
 
-Two tables can use the same constraint name. In this example, `orders.owner_id` references
-`users.id` and `invoices.owner_id` references `orgs.id`. Both keys are named `fk_owner`.
-Earlier versions could report the wrong parent, repeat a column or list an unrelated child.
+### Source output
 
-```shell
-$ sq inspect @postgres.users --json | jq -c '[.fk.incoming[].table]'
-# v0.58.2
-["invoices","orders"]
-# v0.59.0
-["orders"]
+This change affects `sq inspect @sales` ([field reference](/docs/inspect/source)).
 
-$ sq inspect @postgres.orders --json | jq -c '.fk.outgoing[0] | [.columns, .ref_table]'
-# v0.58.2
-[["owner_id","owner_id"],"orgs"]
-# v0.59.0
-[["owner_id"],"users"]
-```
+- ☢️ Oracle: [`size`](/docs/inspect/source#source-size) is now omitted if you set a schema that
+  doesn't belong to the connected user. This applies to the source and to each table. ([#2058])
 
-Within a schema, group keys by both `.table` and `.name`. Remove any workaround that sorts or
-deduplicates the columns. Each entry in `.columns` pairs with the entry at the same position in
-`.ref_columns`. A name shared with a primary or unique constraint no longer adds columns from
-another table to that constraint.
+### Table output
 
-When you inspect one table, `.fk.incoming` now lists only keys declared in the current schema,
-as it does when you inspect the whole source. To find a reference from another schema, inspect
-the declaring table there and check `.fk.outgoing[].ref_schema`.
+These changes affect `sq inspect @sales.orders`, and each table listed by `sq inspect @sales`
+([field reference](/docs/inspect/table)).
 
-### Schema overrides on SQL Server, Oracle and ClickHouse
+Several are about foreign keys. As a reminder, [`fk.outgoing`](/docs/inspect/table#foreign-keys) is
+the foreign keys that a table declares, and `fk.incoming` is the foreign keys in other tables that
+refer to it.
 
-`sq inspect` now describes the schema that queries use when you set one with `--src.schema`, or
-with the source's `schema` field. Before, inspecting a whole source described the login's default
-schema on SQL Server and Oracle, and the connection's database on ClickHouse. Inspecting one table
-on SQL Server or Oracle could describe a table of the same name in another schema. In this
-example, the SQL Server database has a `sales` schema with its own `actor` table:
+- ☢️ Postgres: `fk.outgoing` and `fk.incoming` are now correct if two tables have a constraint with
+  the same name. Before, they could list the wrong table or repeat a column. Remove any workaround,
+  and identify a key by its table and name, not by name alone. ([#2237])
+- ☢️ Postgres: `fk.incoming` now lists only keys declared in the current schema when you inspect
+  one table, as it already did for a whole source. To find a reference from another schema, inspect
+  the table that declares it, and check `fk.outgoing[].ref_schema`. ([#2237])
+- ☢️ SQLite and rqlite: `fk.outgoing[].ref_table` is now the parent table's own name, even if the
+  foreign key spells it in a different case. The parent table now lists that key in `fk.incoming`
+  too. ([#1432])
+- ☢️ rqlite: `fk`, [`indexes`](/docs/inspect/table#indexes) and
+  [`unique_constraints`](/docs/inspect/table#unique-constraints) are now complete. Before, `sq`
+  reported only outgoing foreign keys, and only if you inspected the table by name. ([#2182])
+- SQLite and rqlite: `fk.outgoing[].ref_columns` now lists the parent table's primary key if the
+  foreign key doesn't name any columns. If the parent table doesn't exist, it contains an empty string.
+  Before, `sq inspect` failed. ([#2255])
+- rqlite: the table name you give can now be in any case, as in `sq inspect @rq.ACTOR`. Before, this
+  failed. ([#1432])
 
-```shell
-$ sq inspect @ms --src.schema sales --json | jq -r '.name_fq'
-# v0.58.2
-sakila.dbo
-# v0.59.0
-sakila.sales
+### DB props output
 
-$ sq inspect @ms.actor --src.schema sales --json | jq -c '[.name_fq, .row_count]'
-# v0.58.2
-["sakila.dbo.actor",200]
-# v0.59.0
-["sakila.sales.actor",2]
-```
+These changes affect `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbprops)), and the
+`db_properties` field of `sq inspect @sales --verbose`.
 
-If a script sets a schema on one of these databases, check that it expects that schema's tables.
-To describe the default schema, remove the override. `--schemata` now marks the schema you set as
-`active` too.
+- ☢️ CSV, Excel and other [document sources](/docs/concepts#document-source): `query_only` is no
+  longer listed. It was always `0`. ([#2236])
+- ☢️ CSV, Excel and other document sources: `journal_mode` is now always `delete`. Before, it could
+  also be `memory`. ([#2236])
 
-On Oracle, `size` is omitted if the schema doesn't belong to the connected user, because Oracle
-only reports the storage of the user's own objects.
+### Schemata output
 
-### Database properties of document sources
+This change affects `sq inspect @sales --schemata` ([field reference](/docs/inspect/schemata)).
 
-`sq` now opens the ingested data of a [document source](/docs/concepts#document-source), such as
-CSV or Excel, read-only. This changes two of the SQLite settings that `--dbprops` and `--verbose`
-show for these sources. In JSON or YAML output, read them from `.db_properties` for `--verbose`,
-or from the top level for `--dbprops`.
-
-- `query_only` is no longer listed. It was always `0`. Remove any check for it.
-- `journal_mode` is now always `delete`. It was `memory` if `sq` had just ingested the source, and
-  `delete` if it used the cache.
-
-SQLite sources aren't affected.
-
-### Foreign keys and indexes on rqlite and SQLite
-
-rqlite now reports the same foreign keys, unique constraints and indexes as SQLite. Before, `sq`
-reported only a table's outgoing foreign keys, and only when you inspected that table by name.
-
-For example, this lists the foreign keys and indexes that `sq` reports for Sakila's `film_actor`
-table when you inspect the whole source:
-
-```sh
-sq inspect @rq --json |
-  jq -c '.tables[] | select(.name == "film_actor") |
-         {fk: [.fk.outgoing[]?.ref_table], indexes: [.indexes[]?.name]}'
-```
-
-**Before** (`v0.58.2`)
-
-```json
-{ "fk": [], "indexes": [] }
-```
-
-**After** (`v0.59.0`)
-
-```json
-{
-  "fk": ["film", "actor"],
-  "indexes": ["idx_fk_film_actor_film", "idx_fk_film_actor_actor", "sqlite_autoindex_film_actor_1"]
-}
-```
-
-If a script treats an rqlite table without `fk`, `indexes` or `unique_constraints` as having none,
-check its results again. Entity-relationship diagrams of an rqlite source now show relationships
-too.
-
-On SQLite and rqlite, a foreign key can leave out the columns it refers to, as in
-`REFERENCES parent`. `sq inspect` used to fail on these. Now `ref_columns` lists the parent table's
-primary key. If the parent table doesn't exist, the entry in `ref_columns` is an empty string.
-
-### Table names on SQLite and rqlite
-
-SQLite and rqlite ignore case in table names. `sq inspect` now does the same in two more places.
-
-- **Foreign keys.** `ref_table` is now the parent table's own name, even if the foreign key spells
-  it differently. The parent table now lists that foreign key in `fk.incoming` too.
-- **rqlite tables.** You can now inspect a table using any case, as in `sq inspect @rq.ACTOR`.
-  The output shows the table's own name, `actor`. Before, this failed. Triggers declared with a
-  different case are also listed now.
-
-For example, suppose a SQLite table named `parent` has a child table declared with
-`REFERENCES PARENT (id)`. This lists each table's foreign keys:
-
-```sh
-sq inspect @fk --json |
-  jq -c '.tables[] | {name, outgoing: [.fk.outgoing[]?.ref_table], incoming: [.fk.incoming[]?.table]}'
-```
-
-**Before** (`v0.58.2`)
-
-```json
-{"name":"child","outgoing":["PARENT"],"incoming":[]}
-{"name":"parent","outgoing":[],"incoming":[]}
-```
-
-**After** (`v0.59.0`)
-
-```json
-{"name":"child","outgoing":["parent"],"incoming":[]}
-{"name":"parent","outgoing":[],"incoming":["child"]}
-```
-
-If a script matches `ref_table` against the spelling in the `CREATE TABLE` statement, match the
-parent table's own name instead.
+- SQL Server, Oracle and ClickHouse: the schema you set is now marked as `active`. ([#2058], [#2278])
 
 ## v0.58.1 {#v0-58-1}
+
+This release changes how columns are described on every database, so check any script that reads
+column types or default values. The type name, its parameters and the full type are now in separate
+fields, and default values are SQL text. On MySQL and MariaDB, boolean columns also changed in query
+results, which affects you even if you don't use `sq inspect`.
 
 Upgrading from `v0.57.0`
 · [Previous JSON Schemas (rev1)](https://sq.io/jsonschema/rev1/schemacatalog.json)
 · [Current JSON Schemas (rev3)](https://sq.io/jsonschema/rev3/schemacatalog.json)
 
-### Check these first
+### All commands
 
-These changes are the most likely to affect your scripts.
+These changes affect which table or schema `sq inspect` describes.
 
-- **MySQL and MariaDB booleans.** Signed `TINYINT(1)` columns, including `BOOLEAN`, now read as
-  `true` or `false` instead of a number. This changes your **query results** too, even if you
-  never use `sq inspect`. See [Booleans and UUIDs](#booleans-and-uuids).
-- **Piped data.** If you pipe data into `sq inspect .data`, it now reads the pipe, not the active
-  source. See [Files and piped input](#files-and-piped-input).
-- **Type names.** `base_type` no longer includes a length or precision, so `DECIMAL(10,2)` becomes
-  `DECIMAL`. Postgres types use their SQL names, such as `integer` for `int4`. See
-  [Column types and positions](#column-types-and-positions).
-- **Column positions.** `position` now starts at 1 on SQLite, rqlite and document sources too. See
-  [Column types and positions](#column-types-and-positions).
-- **SQL defaults.** `default_value` is SQL text, so on MySQL `G` becomes `'G'`. See
-  [SQL defaults and generated columns](#sql-defaults-and-generated-columns).
+- ☢️ All databases: `sq inspect .data` now reads piped data if there is any. Before, it always
+  inspected the active source. To inspect that source, use its handle, as in
+  `sq inspect @sales.data`. ([#1949])
+- ☢️ DuckDB and ClickHouse: `--src.schema` now applies even if the default schema has a table with the
+  same name. ([#1946] for DuckDB)
 
-The [JSON Schema comparison](#v0-58-1-schemas) lists changes to the JSON structure.
-A string's value can change even when its JSON Schema stays the same.
+### Table output: columns
 
-The examples below show selected fields from the same tables in both versions. For
-[table output](/docs/inspect/table), read `.columns[]`. For [source output](/docs/inspect/source),
-read `.tables[].columns[]`. The same field changes apply to YAML.
+These changes affect the items in `columns`, in `sq inspect @sales.orders` and in each table listed
+by `sq inspect @sales` ([field reference](/docs/inspect/table#column)).
 
-### Column types and positions
-
-Suppose the first column in a SQLite table is `amount DECIMAL(10,2) DEFAULT (1 + 6)`.
-A script that looks for `DECIMAL(10,2)` in `base_type` now misses that column.
+For example, this is the first column of a SQLite table, declared as
+`amount DECIMAL(10,2) DEFAULT (1 + 6)`:
 
 **Before** (`v0.57.0`)
 
@@ -316,220 +191,139 @@ A script that looks for `DECIMAL(10,2)` in `base_type` now misses that column.
 }
 ```
 
-Column `position` now starts at **1** on SQLite, rqlite and document sources, matching the
-other drivers. JSON arrays still start at 0. To get the first column, use `.columns[0]`.
-To find a column by its reported position, use `.columns[] | select(.position == 1)`.
+#### All databases
 
-Choose the field that answers your question.
+- ☢️ `base_type` no longer includes a length, precision or time zone, so `DECIMAL(10,2)` is now
+  `DECIMAL`. Read those from [`type_params`](/docs/inspect/table#column-type_params), or use
+  `column_type` for the full type. ([#1526])
+- ☢️ `type_params.time_zone` is a new field with a column's declared
+  [time zone](/docs/inspect/table#time-zone). If you look for a time zone in `base_type`, use this
+  instead. ([#1936])
+- ☢️ `default_value` is now SQL text, so a string includes its quotes, as in `'G'`. An explicit `NULL`
+  default can now appear as the string `"NULL"`.
+- ☢️ `kind` can now be `uuid`. Before, a UUID column was `unknown` on SQLite and `text` on DuckDB.
+  ([#1488])
+- `type_schema` is a new field with the schema of a user-defined type on Postgres, or of an alias type
+  on SQL Server. ([#1526])
 
-- Match the native type name with [`base_type`](/docs/inspect/table#column-base_type).
-- Display the full type, including modifiers, with [`column_type`](/docs/inspect/table#column-column_type).
-- Read length, precision, scale and other parameters from
-  [`type_params`](/docs/inspect/table#column-type_params). Only applicable fields appear.
-  A scale of `0` is different from an omitted scale.
+#### Postgres
 
-These values come from Sakila's `film` table and from an `amount DECIMAL(10,2)` column on
-SQLite and DuckDB.
+- ☢️ `base_type` now uses SQL names for built-in types: `int4` is now `integer`, `varchar` is now
+  `character varying`, `bool` is now `boolean` and `bpchar` is now `character`. ([#1857])
+- ☢️ `column_type` now includes the length or precision, so `character varying` is now
+  `character varying(255)`. To match every length, use `base_type`. ([#1857])
+- ☢️ `base_type` of a domain column is now the domain's name, such as `year`. Before, it was the
+  built-in type, such as `int4`, which is now in `underlying_type`. To match both kinds of column,
+  use `(.underlying_type // .).base_type` in jq. ([#1857])
+- ☢️ `column_type` of an enum is now its name, such as `public.mpaa_rating`. Before, it was
+  `USER-DEFINED`. For an array, it's now the element type, such as `text[]`. Before, it was `ARRAY`.
+  ([#1857])
+- ☢️ `default_value` now includes the schema of types and sequences, so `'G'::mpaa_rating` is now
+  `'G'::public.mpaa_rating`. ([#1857])
 
-| Driver and field                      | Before              | After                    |
-| ------------------------------------- | ------------------- | ------------------------ |
-| Postgres `title.base_type`            | `varchar`           | `character varying`      |
-| Postgres `title.column_type`          | `character varying` | `character varying(255)` |
-| Postgres `film_id.base_type`          | `int4`              | `integer`                |
-| SQLite and DuckDB `amount.base_type`  | `DECIMAL(10,2)`     | `DECIMAL`                |
-| rqlite `title.base_type`              | `VARCHAR(255)`      | `VARCHAR`                |
-| SQL Server `rental_rate.column_type`  | `decimal(4)`        | `decimal(4,2)`           |
-| SQL Server `film_id.column_type`      | `int(10)`           | `int`                    |
-| Oracle `FILM_ID.column_type`          | `NUMBER(5)`         | `NUMBER(5,0)`            |
-| MySQL and MariaDB `title.type_params` | Omitted             | `{"length":128}`         |
+#### MySQL and MariaDB
 
-On Postgres, check filters that use internal type names. For built-in scalar types,
-`base_type` now uses SQL names such as `integer` for `int4` and `boolean` for `bool`.
-For a `CHAR(2)` column, `bpchar` becomes `character` and `type_params.length` is `2`.
+- ☢️ `kind` of a signed `TINYINT(1)` or `BOOLEAN` column is now `bool`. Before, it was `int`. This
+  changes your **query results** too: they now contain `true` and `false`, not numbers. To keep
+  numbers, set [`driver.mysql.tinyint1-as`](/docs/drivers/mysql#boolean-and-tinyint1) to `int`.
+  ([#1888])
+- ☢️ `default_value` of a string now has quotes on MySQL, so `G` is now `'G'`. ([#1888])
 
-This [jq](https://jqlang.github.io/jq/) filter used to find the Postgres `title` column.
-Now it only matches `character varying` without a length.
+#### SQL Server
 
-```sh
-sq inspect @postgres.film --json |
-  jq '.columns[] | select(.column_type == "character varying") | .name'
-```
+- ☢️ `column_type` now matches the declared type, so `decimal(4)` is now `decimal(4,2)` and `int(10)`
+  is now `int`. ([#1364])
+- ☢️ `column_type` of an alias type is now the alias, such as `dbo.event_code`. The built-in type is
+  now in `underlying_type`. ([#1666])
 
-Match `base_type` to include all lengths. This prints `{"name":"title","length":255}`
-for `title`.
+#### Oracle
 
-```sh
-sq inspect @postgres.film --json |
-  jq -c '.columns[] | select(.base_type == "character varying") |
-         {name, length: .type_params.length}'
-```
+- ☢️ `column_type` of a number now includes a scale of zero, so `NUMBER(5)` is now `NUMBER(5,0)`.
+  ([#1907])
+- `default_value` is now included. ([#1907])
 
-### Domains and user-defined types
+#### ClickHouse
 
-On Postgres, `film.release_year` uses the domain `public.year`. Previously, `base_type`
-was `int4` and `column_type` was `integer`. Now the column describes the domain and
-reports the underlying integer separately.
+- ☢️ `generated_expr` now holds the expression of a `MATERIALIZED` or `ALIAS` column. Before, it was
+  in `default_value`. ([#1906])
+- ☢️ `nullable` is now `true` for `LowCardinality(Nullable(…))` columns. ([#1906])
 
-```json
-{
-  "base_type": "year",
-  "type_schema": "public",
-  "column_type": "public.year",
-  "underlying_type": { "base_type": "integer", "column_type": "integer" }
-}
-```
+#### SQLite, rqlite and document sources
 
-Use `type_schema` and `base_type` to distinguish types with the same name in different
-database schemas. For Postgres domains and SQL Server aliases, use
-`(.underlying_type // .).base_type` to match the built-in type across both ordinary and
-user-defined columns. Read its parameters from the same object.
+- ☢️ `position` now starts at 1, as on other databases. Before, it started at 0. ([#1642])
+- ☢️ `default_value` now keeps the parentheses around an expression, so `1 + 6` is now `(1 + 6)`.
+  ([#1884])
+- ☢️ `nullable` is now `false` for an `INTEGER PRIMARY KEY` column. ([#1002])
+- ☢️ `kind` of a column in a file is now `text` if a number would lose
+  [precision](/docs/detect#number-precision). Before, it was `decimal`. ([#2137])
 
-For example, on SQL Server a column declared with the alias `dbo.event_code` for
-`VARCHAR(11)` used to have `column_type: varchar(11)`. Now `column_type` is
-`dbo.event_code` and `underlying_type.column_type` is `varchar(11)`.
+### Table output: other fields
 
-A Postgres enum like `film.rating` now has `column_type` of `public.mpaa_rating` in
-place of `USER-DEFINED`. For the array `film.special_features`, `column_type` changed from
-`ARRAY` to `text[]`. Its `base_type` remains `_text`.
+These changes affect `sq inspect @sales.orders`, and each table listed by `sq inspect @sales`
+([field reference](/docs/inspect/table)).
 
-### Time zones
+- ☢️ Databricks: [`row_count`](/docs/inspect/table#table-row_count) can now be `-1`, which means
+  unknown, as for a view. If you add up row counts, skip negative values. ([#1747])
+- ClickHouse: [`layout`](/docs/inspect/table#table-layout) is a new field with a table's partitioning
+  and sort order. ([#1645])
 
-`v0.57.0` had no `type_params`. For example, Postgres reported `timestamp with time zone`
-for a `timestamp(0) with time zone` column. Now the precision is visible in `column_type`
-and beside `time_zone`, even when it's zero.
+### Catalogs output
 
-```json
-{
-  "column_type": "timestamp(0) with time zone",
-  "type_params": {
-    "datetime_precision": 0,
-    "time_zone": { "clause": "with_time_zone" }
-  }
-}
-```
+This change affects `sq inspect @sales --catalogs` ([field reference](/docs/inspect/catalogs)).
 
-The optional [`time_zone`](/docs/inspect/table#time-zone) object describes the native
-declaration. When present, it has exactly one key.
+- Oracle: the output now has the database name. Before, the command returned an error. ([#1745])
 
-| Declaration                                  | `type_params.time_zone` in `v0.58.1` |
-| -------------------------------------------- | ------------------------------------ |
-| Postgres, DuckDB or Oracle `WITH TIME ZONE`  | `{"clause":"with_time_zone"}`        |
-| Oracle `WITH LOCAL TIME ZONE`                | `{"clause":"with_local_time_zone"}`  |
-| ClickHouse `DateTime64(0, 'America/Denver')` | `{"name":"America/Denver"}`          |
+### Schemata output
 
-If your filter infers the time zone from `base_type`, switch to `type_params.time_zone`.
+This change affects `sq inspect @sales --schemata` ([field reference](/docs/inspect/schemata)).
 
-- On Postgres, `timestamptz` becomes `timestamp` and `timetz` becomes `time`.
-- On DuckDB and Oracle, `TIMESTAMP WITH TIME ZONE` becomes `TIMESTAMP`. Oracle also uses
-  `TIMESTAMP` for `TIMESTAMP WITH LOCAL TIME ZONE`. Check `clause` to distinguish the two.
-- On ClickHouse, `base_type` changed from `DateTime64(0, 'America/Denver')` to `DateTime64`
-  and from `DateTime('UTC')` to `DateTime`. Read `America/Denver` or `UTC` from
-  `type_params.time_zone.name`. For the first column, `type_params.datetime_precision` is `0`.
+- Oracle: `catalog` is now the database name. Before, it was empty. ([#1745])
 
-Postgres keeps `without time zone` in `column_type` and omits `time_zone`. SQL Server
-`datetimeoffset`, MySQL `timestamp` and ClickHouse `DateTime` or `DateTime64` without a
-zone argument also omit it. A missing `time_zone` tells you nothing about the session's zone.
+### Text output
 
-To include Postgres domains, look for the declaration on the underlying type first.
+This change affects `sq inspect --verbose` if you don't choose another format, such as `--json`.
 
-```sh
-sq inspect @postgres.events --json |
-  jq '.columns[] | (.underlying_type // .).type_params.time_zone as $zone |
-      select($zone) | {name, zone: $zone}'
-```
+- ☢️ All databases: the output now shows full column types, and the `UNIQUE CONSTRAINTS` heading is now
+  `UNIQUE`. In a script, use [JSON output](/docs/cmd/inspect#json-output) instead. ([#1892], [#1984])
 
-### SQL defaults and generated columns
+### JSON Schema comparison
 
-Treat [`default_value`](/docs/inspect/table#column-default_value) as SQL text.
-For example, the quotes around `'G'` are part of the string. Comparing the field directly
-with the stored value `G` will miss that default.
-
-| Driver and example           | Before             | After                     |
-| ---------------------------- | ------------------ | ------------------------- |
-| MySQL `film.rating`          | `G`                | `'G'`                     |
-| MariaDB 12 `film.rating`     | `'G'`              | `'G'`                     |
-| Postgres `film.rating`       | `'G'::mpaa_rating` | `'G'::public.mpaa_rating` |
-| Oracle `FILM.RATING`         | Omitted            | `'G'`                     |
-| Oracle `FILM.RELEASE_YEAR`   | Omitted            | `NULL`                    |
-| SQLite and rqlite expression | `1 + 6`            | `(1 + 6)`                 |
-
-Postgres also qualifies sequence names. For `film.film_id`, the default changed from
-`nextval('film_film_id_seq'::regclass)` to `nextval('public.film_film_id_seq'::regclass)`.
-Allow for the schema name if you match sequence defaults.
-
-An explicit SQL `NULL` can appear as the string `"NULL"`. Use `has("default_value")`
-in jq to check whether the field is present.
-
-On ClickHouse, read `generated_expr` for `MATERIALIZED` and `ALIAS` columns. For example,
-`day Date MATERIALIZED toDate(raw)` used to have `"default_value":"toDate(raw)"`. Now
-`generated` is `true`, `generated_expr` is `"toDate(raw)"` and `default_value` is absent.
-
-### Booleans and UUIDs
-
-MySQL and MariaDB now report signed `TINYINT(1)`, including `BOOLEAN`, as `kind: bool`
-instead of `kind: int`. This affects both `sq inspect` and **query results**. For example,
-`staff.active` in Sakila now reads as a boolean. Zero becomes `false`, every other non-null
-integer becomes `true` and `NULL` stays `NULL`. Unsigned and `ZEROFILL` columns stay integers.
-
-If the difference between `1` and `2` matters, keep integers for that source with
-[`driver.mysql.tinyint1-as`](/docs/drivers/mysql#boolean-and-tinyint1).
-
-```sh
-sq config set --src @mysql driver.mysql.tinyint1-as int
-```
-
-Allow `uuid` in any list of recognized `kind` values. A `UUID` column that used to report
-`unknown` on SQLite or `text` on DuckDB now reports `uuid`. [UUID detection](/docs/detect#uuid-detection)
-also applies to document sources.
-
-### Files and piped input
-
-With the default SQLite scratch database, a CSV column containing `0.1234567890123456789`
-and `1.5` used to report `kind: decimal` and `base_type: NUMERIC`. It now reports
-`kind: text` and `base_type: TEXT` to [preserve precision](/docs/detect#number-precision).
-If you select columns by numeric `kind`, check for expected columns that now contain text.
-Use a decimal parser if you need exact arithmetic.
-
-When you pipe data into `sq inspect .data` or `sq inspect @active.data`, the pipe now takes
-precedence over the configured active source. For example, with `@sales` active, this command
-used to inspect `@sales.data`. It now inspects the columns in `actor.csv`.
-
-```sh
-cat actor.csv | sq inspect .data --json
-```
-
-Starting in `v0.58.1`, use `@stdin.data` to name the piped table explicitly and
-`--ingest.driver` to override format detection. To keep inspecting the configured source,
-name it explicitly, as in `sq inspect @sales.data`. This leaves the pipe unread.
-
-### Tables, catalogs and text output
-
-- Treat `row_count: -1` as **unknown**. A new Databricks source can report this for a view.
-  Exclude unknown counts before summing rows. An empty table has a count of `0`.
-- ClickHouse tables can now include [`layout`](/docs/inspect/table#table-layout). For
-  `PARTITION BY day ORDER BY raw`, read `day` at `.layout.partitioning.keys[0].column`
-  and `raw` at `.layout.sort_order[0].column`. Check for `layout` before reading it.
-- ClickHouse now reports `type_params.low_cardinality: true` for `LowCardinality` columns.
-  For `LowCardinality(Nullable(String))`, `nullable` also changed from `false` to `true`.
-- SQLite and rqlite now report rowid aliases such as `id INTEGER PRIMARY KEY` as
-  `nullable: false`.
-- On SQLite, if a user table named `SQLiteInfo` references `orders`, inspecting `orders`
-  directly now lists that reference in `fk.incoming`. Inspecting the whole source already
-  showed it in `v0.57.0`.
-- DuckDB and ClickHouse now honor `--src.schema` when the default schema contains a table
-  of the same name. For example, on DuckDB, `sq inspect @duck.payment --src.schema reporting`
-  now returns `reporting.payment` in `name_fq` where it used to return `main.payment`.
-- Oracle `--catalogs` previously returned an error. It now returns the database name.
-  On Sakila, `--schemata` now reports `"catalog": "SAKILA"` in place of `"catalog": ""`.
-- In verbose text output for sources and tables, `sq inspect -v` now shows full column types.
-  Postgres `film.rental_rate` changed from `numeric` to `numeric(4,2)`. The heading
-  `UNIQUE CONSTRAINTS` became `UNIQUE`. If your script splits text columns, switch to
-  [JSON output](/docs/cmd/inspect#json-output) so spacing and headings don't affect it.
-
-### JSON Schema comparison {#v0-58-1-schemas}
-
-The **Before** and **After** links open the JSON Schema for that output in each revision.
+If you validate the output, or generate code from the [JSON Schemas](/docs/jsonschema), these are all
+the structural changes. The **Before** and **After** links open the JSON Schema for that output in
+each revision.
 
 {{< readfile file="v0.58.1.diff.md" required="true" >}}
 
 </div>
+
+[#1002]: https://github.com/neilotoole/sq/pull/1002
+[#1364]: https://github.com/neilotoole/sq/pull/1364
+[#1432]: https://github.com/neilotoole/sq/pull/1432
+[#1488]: https://github.com/neilotoole/sq/pull/1488
+[#1526]: https://github.com/neilotoole/sq/pull/1526
+[#1642]: https://github.com/neilotoole/sq/pull/1642
+[#1645]: https://github.com/neilotoole/sq/pull/1645
+[#1666]: https://github.com/neilotoole/sq/pull/1666
+[#1745]: https://github.com/neilotoole/sq/pull/1745
+[#1747]: https://github.com/neilotoole/sq/pull/1747
+[#1857]: https://github.com/neilotoole/sq/pull/1857
+[#1884]: https://github.com/neilotoole/sq/pull/1884
+[#1888]: https://github.com/neilotoole/sq/pull/1888
+[#1892]: https://github.com/neilotoole/sq/pull/1892
+[#1906]: https://github.com/neilotoole/sq/pull/1906
+[#1907]: https://github.com/neilotoole/sq/pull/1907
+[#1936]: https://github.com/neilotoole/sq/pull/1936
+[#1938]: https://github.com/neilotoole/sq/pull/1938
+[#1946]: https://github.com/neilotoole/sq/pull/1946
+[#1949]: https://github.com/neilotoole/sq/pull/1949
+[#1984]: https://github.com/neilotoole/sq/pull/1984
+[#2058]: https://github.com/neilotoole/sq/pull/2058
+[#2137]: https://github.com/neilotoole/sq/pull/2137
+[#2182]: https://github.com/neilotoole/sq/pull/2182
+[#2236]: https://github.com/neilotoole/sq/pull/2236
+[#2237]: https://github.com/neilotoole/sq/pull/2237
+[#2255]: https://github.com/neilotoole/sq/pull/2255
+[#2278]: https://github.com/neilotoole/sq/pull/2278
+[#2288]: https://github.com/neilotoole/sq/pull/2288
+[#2319]: https://github.com/neilotoole/sq/pull/2319
+[#2351]: https://github.com/neilotoole/sq/pull/2351

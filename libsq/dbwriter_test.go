@@ -47,7 +47,7 @@ func TestDBWriter_cancelReleasesConnBeforeWait(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, qsink.Recs)
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 	destDB, err := destGrip.DB(ctx)
 	require.NoError(t, err)
@@ -288,7 +288,7 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			destGrip, err := th.Grips().OpenJoin(ctx, src)
+			destGrip, err := th.Grips().OpenEphemeral(ctx)
 			require.NoError(t, err)
 
 			var opens int
@@ -427,7 +427,7 @@ func TestDBWriter_batchFailureStopsBlockedQuery(t *testing.T) {
 	src := th.Source(sakila.SL3)
 	srcGrip := th.Open(src)
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 	destDB, err := destGrip.DB(ctx)
 	require.NoError(t, err)
@@ -490,7 +490,7 @@ func TestDBWriter_duplicateColumnNames(t *testing.T) {
 	}
 	require.Equal(t, wantCols, qsink.RecMeta.MungedNames())
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 
 	writeOnce := func() {

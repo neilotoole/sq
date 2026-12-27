@@ -93,7 +93,7 @@ func TestBinaryDefaults_latin1(t *testing.T) {
 				defs[i] = c.name + " " + c.decl
 			}
 			th.ExecSQL(src, "CREATE TABLE "+tbl+" (row_id INT NOT NULL PRIMARY KEY, "+strings.Join(defs, ", ")+")")
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			srcL := latin1Source(src)
 			tblMeta, err := th.TableMetadata(srcL, tbl)
@@ -116,7 +116,7 @@ func TestBinaryDefaults_latin1(t *testing.T) {
 			tbl2 := stringz.UniqTableName("bin_latin1_rt")
 			th.ExecSQL(src, "CREATE TABLE "+tbl2+" (row_id INT NOT NULL PRIMARY KEY, "+
 				strings.Join(redecl, ", ")+")")
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl2)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl2)) })
 			th.ExecSQL(src, "INSERT INTO "+tbl+" (row_id) VALUES (1)")
 			th.ExecSQL(src, "INSERT INTO "+tbl2+" (row_id) VALUES (1)")
 

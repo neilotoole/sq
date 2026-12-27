@@ -50,7 +50,7 @@ func (l *liveDB) newTable(prefix string) string {
 	l.t.Helper()
 	name := stringz.UniqTableName(prefix)
 	l.t.Cleanup(func() {
-		require.NoError(l.t, l.drvr.DropTable(context.WithoutCancel(l.ctx), l.db, tablefq.From(name), true))
+		require.NoError(l.t, l.drvr.DropTable(context.WithoutCancel(l.ctx), l.db, tablefq.New(name), true))
 	})
 	return name
 }
@@ -200,7 +200,7 @@ func TestLive_CopyTable(t *testing.T) {
 				}
 
 				dest := l.newTable(name)
-				n, err := l.drvr.CopyTable(l.ctx, l.db, tablefq.From(src), tablefq.From(dest), copyData)
+				n, err := l.drvr.CopyTable(l.ctx, l.db, tablefq.New(src), tablefq.New(dest), copyData)
 				require.NoError(t, err)
 				require.Equal(t, wantRows, n)
 				require.Equal(t, wantRows, l.count("FROM "+dest))
@@ -216,7 +216,7 @@ func TestLive_CopyTable(t *testing.T) {
 					require.Len(t, got.FK.Outgoing, len(srcMD.FK.Outgoing))
 				}
 
-				_, err = l.drvr.CopyTable(l.ctx, l.db, tablefq.From(sakila.TblActor), tablefq.From(dest), copyData)
+				_, err = l.drvr.CopyTable(l.ctx, l.db, tablefq.New(sakila.TblActor), tablefq.New(dest), copyData)
 				require.ErrorContains(t, err, "already exists")
 				require.Equal(t, wantRows, l.count("FROM "+dest))
 			})
@@ -258,10 +258,10 @@ func TestLive_AlterAndDrop(t *testing.T) {
 	require.Equal(t, "It's ($)", cols[1].Comment)
 	require.Equal(t, "BIGNUMERIC", cols[1].ColumnType)
 
-	require.NoError(t, l.drvr.DropTable(l.ctx, l.db, tablefq.From(renamed), false))
+	require.NoError(t, l.drvr.DropTable(l.ctx, l.db, tablefq.New(renamed), false))
 	require.False(t, l.exists(renamed))
-	require.NoError(t, l.drvr.DropTable(l.ctx, l.db, tablefq.From(renamed), true))
-	err := l.drvr.DropTable(l.ctx, l.db, tablefq.From(renamed), false)
+	require.NoError(t, l.drvr.DropTable(l.ctx, l.db, tablefq.New(renamed), true))
+	err := l.drvr.DropTable(l.ctx, l.db, tablefq.New(renamed), false)
 	require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
 
 	withPK := l.newTable("alter_pk")
@@ -301,11 +301,11 @@ func TestLive_Schema(t *testing.T) {
 	require.True(t, exists)
 
 	dest := tablefq.T{Schema: name, Table: "copied"}
-	n, err := l.drvr.CopyTable(l.ctx, l.db, tablefq.From(sakila.TblActor), dest, true)
+	n, err := l.drvr.CopyTable(l.ctx, l.db, tablefq.New(sakila.TblActor), dest, true)
 	require.NoError(t, err)
 	require.Equal(t, int64(sakila.TblActorCount), n)
 	require.NoError(t, l.drvr.DropTable(l.ctx, l.db, dest, false))
-	_, err = l.drvr.CopyTable(l.ctx, l.db, tablefq.From(sakila.TblActor), dest, false)
+	_, err = l.drvr.CopyTable(l.ctx, l.db, tablefq.New(sakila.TblActor), dest, false)
 	require.NoError(t, err)
 
 	require.NoError(t, l.drvr.DropSchema(l.ctx, l.db, name))
