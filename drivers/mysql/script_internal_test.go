@@ -25,12 +25,7 @@ func TestClassifyStmt(t *testing.T) {
 		"SET STATEMENT x=1, y=2 FOR DELETE FROM t RETURNING a": {Query: true, ChangesRows: true},
 		"SET STATEMENT x=1 FOR SELECT a FROM t FOR UPDATE":     {Query: true},
 		"SET STATEMENT x=SUBSTRING('60' FROM 1 FOR 2)+0 FOR INSERT INTO t VALUES (1)": {ChangesRows: true},
-		"ANALYZE DELETE FROM t": {Query: true, MayChangeRows: true},
-		"ANALYZE DELETE FROM t WHERE a IN (SELECT 1 FROM information_schema.TABLES)": {
-			Query: true, MayChangeRows: true,
-		},
-		"ANALYZE LOCAL TABLE t UPDATE HISTOGRAM ON a":     {Query: true},
-		"ANALYZE FORMAT=JSON UPDATE t SET a = 1":          {Query: true, MayChangeRows: true},
+		"ANALYZE DELETE FROM t":                           {Query: true},
 		"ANALYZE SELECT a FROM t":                         {Query: true},
 		"ANALYZE TABLE t UPDATE HISTOGRAM ON a":           {Query: true},
 		"INSERT INTO t VALUES (1)":                        {ChangesRows: true},

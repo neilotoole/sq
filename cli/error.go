@@ -186,8 +186,6 @@ func humanizeError(err error) error {
 	case errors.Is(err, context.Canceled) && keepCanceledErr(err):
 		// A canceled write that may have changed the destination keeps its
 		// message, which says what was written.
-	case errz.Has[*libsq.CommitCanceledError](err):
-		// The error says that the changes may have been kept.
 	case errors.Is(err, context.Canceled) && isScriptErr && scriptErr.Completed() > 0:
 		// The statements that completed may have changed the database.
 		err = errz.New("sql: " + scriptErr.Report() + ": canceled")

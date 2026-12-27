@@ -3,11 +3,14 @@ package libsq_test
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -275,19 +278,6 @@ func TestExecScript_NewRecordWriterError(t *testing.T) {
 	require.Equal(t, 1, got.Results)
 }
 
-// TestExecScript_ReturningNoWriter verifies that a statement that changes data
-// and returns rows doesn't run if there's no writer for its result. SQLite makes
-// all of its changes before it returns the first row.
-func TestExecScript_ReturningNoWriter(t *testing.T) {
-	st := newScriptTest(t)
-	opts := st.opts()
-	opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) { return nil, errors.New("only one") }
-	_, err := libsq.ExecScript(st.th.Context, st.grip,
-		strings.NewReader("CREATE TABLE t(a); INSERT INTO t VALUES (7), (8) RETURNING a;"), opts)
-	require.EqualError(t, err, "s.sql:1: statement 2 failed (1 completed): only one")
-	require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
-}
-
 type failingRecordSink struct{ testh.RecordSink }
 
 func (*failingRecordSink) WriteRecords(context.Context, []record.Record) error {
@@ -309,37 +299,166 @@ func TestExecScript_WriterError(t *testing.T) {
 }
 
 // TestExecScript_ReturningWriterError verifies that if the rows of a statement
-// that changes data can't be written, none of its changes are kept.
+// that changes data can't be written, a transaction in the script undoes its
+// changes.
 func TestExecScript_ReturningWriterError(t *testing.T) {
 	// With many rows, the writer fails before the last one is read.
 	const manyRows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 20000) " +
 		"INSERT INTO t SELECT i FROM n RETURNING a;"
 
-	testCases := []struct {
-		name, script string
-	}{
-		{"few_rows", "INSERT INTO t VALUES (7), (8) RETURNING a;"},
-		{"many_rows", manyRows},
-		{"in_tx", "BEGIN; INSERT INTO t VALUES (7) RETURNING a; COMMIT;"},
-		{"in_savepoint", "SAVEPOINT x; INSERT INTO t VALUES (7) RETURNING a; RELEASE x;"},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for name, script := range map[string]string{
+		"few_rows":  "BEGIN; INSERT INTO t VALUES (7), (8) RETURNING a; COMMIT;",
+		"many_rows": "BEGIN; " + manyRows + " COMMIT;",
+		"savepoint": "SAVEPOINT x; INSERT INTO t VALUES (7) RETURNING a; RELEASE x;",
+	} {
+		t.Run(name, func(t *testing.T) {
 			st := newScriptTest(t)
 			opts := st.opts()
 			opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) {
 				return output.NewRecordWriterAdapter(st.th.Context, &failingRecordSink{}), nil
 			}
 			_, err := libsq.ExecScript(st.th.Context, st.grip,
-				strings.NewReader("CREATE TABLE t(a); INSERT INTO t VALUES (1); "+tc.script), opts)
+				strings.NewReader("CREATE TABLE t(a); INSERT INTO t VALUES (1); "+script), opts)
 			require.ErrorContains(t, err, "disk full")
 			require.Equal(t, int64(1), st.th.RowCount(st.src, "t"))
 		})
 	}
 }
 
+// TestExecScript_SendsOnlyScript verifies that ExecScript sends the statements of
+// the script as written, and nothing else until the last one has completed. See
+// the guideline for driver.Scripter in docs/DRIVERS.md.
+func TestExecScript_SendsOnlyScript(t *testing.T) {
+	const txOpen = "(TxOpen)"
+	stmts := []string{
+		"CREATE TABLE t(a INT, b INT);",
+		"INSERT INTO t VALUES (1, 2),\n  (3, 4) -- It's; a comment.\n  RETURNING a;",
+		"WITH x AS (SELECT 1 AS a) UPDATE t SET b = 7 WHERE a IN (SELECT a FROM x) RETURNING b;",
+		"SELECT * FROM t;",
+		"EXPLAIN DELETE FROM t;",
+		"BEGIN;",
+		"DELETE FROM t WHERE a = 1 RETURNING a;",
+		"ROLLBACK;",
+		"delete /* all */ from t;",
+	}
+	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
+		for _, tc := range []struct {
+			name  string
+			want  []string
+			fails bool
+		}{
+			{"completes", append(slices.Clone(stmts), txOpen), false},
+			// The writer of the first RETURNING clause fails.
+			{"writer_error", stmts[:2], true},
+		} {
+			t.Run(typ.String()+"/"+tc.name, func(t *testing.T) {
+				st := newScriptTestFor(t, typ)
+				db, err := st.grip.DB(st.th.Context)
+				require.NoError(t, err)
+				rec := &recordingConnector{db: db}
+				recDB := sql.OpenDB(rec)
+				t.Cleanup(func() { require.NoError(t, recDB.Close()) })
+
+				opts := st.opts()
+				if tc.fails {
+					opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) {
+						return output.NewRecordWriterAdapter(st.th.Context, &failingRecordSink{}), nil
+					}
+				}
+				grip := txOpenGrip{
+					Grip: dbGrip{Grip: st.grip, db: recDB},
+					txOpen: func(context.Context, *sql.Conn) (bool, error) {
+						rec.add(txOpen)
+						return false, nil
+					},
+				}
+				_, err = libsq.ExecScript(st.th.Context, grip, strings.NewReader(strings.Join(stmts, "\n")), opts)
+				if tc.fails {
+					require.ErrorContains(t, err, "disk full")
+				} else {
+					require.NoError(t, err)
+				}
+				require.Equal(t, tc.want, rec.sent)
+			})
+		}
+	}
+}
+
+// recordingConnector is a sqldriver.Connector that opens connections of db's
+// driver, and records everything that's sent on them. It's for one connection at
+// a time.
+type recordingConnector struct {
+	db   *sql.DB
+	mu   sync.Mutex
+	sent []string
+}
+
+func (c *recordingConnector) add(s string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sent = append(c.sent, s)
+}
+
+// Connect implements sqldriver.Connector. The connection is one of db's, which
+// gets it back once it's closed.
+func (c *recordingConnector) Connect(ctx context.Context) (sqldriver.Conn, error) {
+	conn, err := c.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rc := &recordingConn{rec: c, sqlConn: conn}
+	return rc, conn.Raw(func(impl any) error {
+		rc.recordedConn = impl.(recordedConn)
+		return nil
+	})
+}
+
+// Driver implements sqldriver.Connector.
+func (c *recordingConnector) Driver() sqldriver.Driver { return c.db.Driver() }
+
+// recordedConn has the methods through which database/sql sends anything.
+type recordedConn interface {
+	sqldriver.Conn
+	sqldriver.ConnBeginTx
+	sqldriver.ConnPrepareContext
+	sqldriver.ExecerContext
+	sqldriver.QueryerContext
+}
+
+type recordingConn struct {
+	recordedConn
+	rec     *recordingConnector
+	sqlConn *sql.Conn
+}
+
+func (c *recordingConn) ExecContext(ctx context.Context, query string, args []sqldriver.NamedValue) (
+	sqldriver.Result, error,
+) {
+	c.rec.add(query)
+	return c.recordedConn.ExecContext(ctx, query, args)
+}
+
+func (c *recordingConn) QueryContext(ctx context.Context, query string, args []sqldriver.NamedValue) (
+	sqldriver.Rows, error,
+) {
+	c.rec.add(query)
+	return c.recordedConn.QueryContext(ctx, query, args)
+}
+
+func (c *recordingConn) PrepareContext(ctx context.Context, query string) (sqldriver.Stmt, error) {
+	c.rec.add("(prepare) " + query)
+	return c.recordedConn.PrepareContext(ctx, query)
+}
+
+func (c *recordingConn) BeginTx(ctx context.Context, opts sqldriver.TxOptions) (sqldriver.Tx, error) {
+	c.rec.add("(begin)")
+	return c.recordedConn.BeginTx(ctx, opts)
+}
+
+func (c *recordingConn) Close() error { return c.sqlConn.Close() }
+
 // TestExecScript_ReturningCommitError verifies that a statement fails if its
-// changes can't be committed, although its rows have been written.
+// changes can't be committed, although it has returned its rows.
 func TestExecScript_ReturningCommitError(t *testing.T) {
 	st := newScriptTest(t)
 	got, err := st.exec("PRAGMA foreign_keys=ON; CREATE TABLE p(id INTEGER PRIMARY KEY);\n" +
@@ -351,8 +470,8 @@ func TestExecScript_ReturningCommitError(t *testing.T) {
 }
 
 // TestExecScript_Tx verifies that a statement that changes data and returns rows
-// is part of the script's transaction, if there is one. It otherwise gets one of
-// its own. Rows count as affected even if the script then rolls them back.
+// is part of the script's transaction, if there is one. Rows count as affected even
+// if the script then rolls them back.
 func TestExecScript_Tx(t *testing.T) {
 	const ins, ret = "INSERT INTO t VALUES (1); ", "INSERT INTO t VALUES (1), (2) RETURNING a; "
 
@@ -446,9 +565,9 @@ func TestExecScript_DuckDB(t *testing.T) {
 		{
 			// Without the real function, there would seem to be a transaction.
 			"tx_id_macro",
-			"CREATE TABLE t(a INT); CREATE MACRO current_transaction_id() AS 1; INSERT INTO t VALUES (1) RETURNING a; FROM t;",
-			libsq.ScriptResult{Stmts: 4, Results: 2, Affected: 1},
-			[]int{1, 1},
+			"CREATE TABLE t(a INT); CREATE MACRO current_transaction_id() AS 1; FROM t;",
+			libsq.ScriptResult{Stmts: 3, Results: 1},
+			[]int{0},
 		},
 		{
 			"session",
@@ -537,9 +656,8 @@ func TestExecScript_DuckDB(t *testing.T) {
 	})
 
 	for name, stmt := range map[string]string{
-		"returning": "INSERT INTO t FROM range(20000) RETURNING a;",
-		"execute":   "PREPARE i AS INSERT INTO t FROM range(20000) RETURNING a; EXECUTE i;",
-		"explain":   "EXPLAIN ANALYZE INSERT INTO t FROM range(20000);",
+		"returning": "BEGIN; INSERT INTO t FROM range(20000) RETURNING a; COMMIT;",
+		"execute":   "PREPARE i AS INSERT INTO t FROM range(20000) RETURNING a; BEGIN; EXECUTE i; COMMIT;",
 	} {
 		t.Run("writer_error_"+name, func(t *testing.T) {
 			st := newScriptTestFor(t, drivertype.DuckDB)
@@ -596,13 +714,20 @@ func TestExecScript_CancelAtEnd(t *testing.T) {
 	}
 }
 
-// TestExecScript_CancelTxState cancels once all statements have run, while
+// TestExecScript_CancelTxOpen cancels once all statements have run, while
 // DuckDB is asked whether there's a transaction.
-func TestExecScript_CancelTxState(t *testing.T) {
+func TestExecScript_CancelTxOpen(t *testing.T) {
 	st := newScriptTestFor(t, drivertype.DuckDB)
 	ctx, cancel := context.WithCancel(st.th.Context)
 	defer cancel()
-	grip := cancelTxStateGrip{Grip: st.grip, cancel: cancel}
+	realTxOpen := st.grip.SQLDriver().(driver.Scripter).ScriptSupport().TxOpen
+	grip := txOpenGrip{
+		Grip: st.grip,
+		txOpen: func(ctx context.Context, conn *sql.Conn) (bool, error) {
+			cancel()
+			return realTxOpen(ctx, conn)
+		},
+	}
 	got, err := libsq.ExecScript(ctx, grip,
 		strings.NewReader("CREATE TABLE t(a INT); INSERT INTO t VALUES (1);"), st.opts())
 	require.ErrorIs(t, err, context.Canceled)
@@ -611,29 +736,24 @@ func TestExecScript_CancelTxState(t *testing.T) {
 	require.Equal(t, int64(1), st.rowCount(t))
 }
 
-// cancelTxStateGrip is a driver.Grip whose driver.ScriptSupport.TxState first
-// calls cancel.
-type cancelTxStateGrip struct {
+// txOpenGrip is a driver.Grip whose driver.ScriptSupport.TxOpen is txOpen.
+type txOpenGrip struct {
 	driver.Grip
-	cancel context.CancelFunc
+	txOpen func(ctx context.Context, conn *sql.Conn) (bool, error)
 }
 
-func (g cancelTxStateGrip) SQLDriver() driver.SQLDriver {
-	return cancelTxStateDriver{SQLDriver: g.Grip.SQLDriver(), cancel: g.cancel}
+func (g txOpenGrip) SQLDriver() driver.SQLDriver {
+	return txOpenDriver{SQLDriver: g.Grip.SQLDriver(), txOpen: g.txOpen}
 }
 
-type cancelTxStateDriver struct {
+type txOpenDriver struct {
 	driver.SQLDriver
-	cancel context.CancelFunc
+	txOpen func(ctx context.Context, conn *sql.Conn) (bool, error)
 }
 
-func (d cancelTxStateDriver) ScriptSupport() driver.ScriptSupport {
+func (d txOpenDriver) ScriptSupport() driver.ScriptSupport {
 	support := d.SQLDriver.(driver.Scripter).ScriptSupport()
-	txState := support.TxState
-	support.TxState = func(ctx context.Context, conn *sql.Conn) (driver.TxState, error) {
-		d.cancel()
-		return txState(ctx, conn)
-	}
+	support.TxOpen = d.txOpen
 	return support
 }
 

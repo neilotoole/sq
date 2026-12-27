@@ -72,10 +72,6 @@ n
   this, and can then find the wrong end of a string with a backslash in it.
 - If you stop `sq` with `Ctrl-C`, the server still finishes the statement that's running, and its
   changes can be kept. The rest of the script doesn't run.
-- In MariaDB, `sq` can't undo the changes of a statement with a `RETURNING` clause in a table without
-  transactions, such as a MyISAM or Aria table, if its rows can't be written.
-- In MariaDB, `ROW_COUNT()` and `FOUND_ROWS()` don't work as expected within or right after a statement
-  with a `RETURNING` clause, because `sq` runs statements of its own around it.
 
 ## Inspect field provenance
 

@@ -21,22 +21,20 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 		Classify: func(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 			return driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor), nil
 		},
-		TxState: txState,
+		TxOpen: txOpen,
 	}
 }
 
-// txState implements driver.ScriptSupport.TxState. A SAVEPOINT outside a
+// txOpen implements driver.ScriptSupport.TxOpen. A SAVEPOINT outside a
 // transaction also begins one.
-func txState(_ context.Context, conn *sql.Conn) (state driver.TxState, err error) {
+func txOpen(_ context.Context, conn *sql.Conn) (open bool, err error) {
 	err = conn.Raw(func(driverConn any) error {
 		sqliteConn, ok := driverConn.(*sqlite3.SQLiteConn)
 		if !ok {
 			return errz.Errorf("unexpected SQLite connection type %T", driverConn)
 		}
-		if !sqliteConn.AutoCommit() {
-			state = driver.TxOpen
-		}
+		open = !sqliteConn.AutoCommit()
 		return nil
 	})
-	return state, errz.Err(err)
+	return open, errz.Err(err)
 }

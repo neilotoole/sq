@@ -1,7 +1,6 @@
 package libsq
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"slices"
-	"time"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -96,34 +94,20 @@ func (e *ScriptError) Completed() int { return e.Stmt - 1 }
 // Unwrap returns Cause.
 func (e *ScriptError) Unwrap() error { return e.Cause }
 
-// CommitCanceledError is the cause of a ScriptError if the script was canceled
-// while the changes of the statement were being committed, so that it's not known
-// whether they're kept.
-type CommitCanceledError struct {
-	// Err is the error of the context.
-	Err error
-}
-
-// Error implements error.
-func (e *CommitCanceledError) Error() string {
-	return "canceled during commit: changes may have been kept"
-}
-
-// Unwrap returns Err.
-func (e *CommitCanceledError) Unwrap() error { return e.Err }
-
 // ExecScript runs the statements of the SQL script in r, in order, against
 // grip, and stops at the first error. The driver of grip must implement
 // driver.Scripter.
 //
 // All statements run on one connection, so a transaction, temporary table or
 // setting in the script applies to its later statements. The connection isn't
-// used again. ExecScript doesn't run the script in a transaction: if the script
-// fails, what it already committed stays. If the rows of a statement that changes
-// data can't be written, none of its changes are kept either. The exception is a
-// change that the driver can't know about, such as one by a function that a
-// SELECT calls, or by a procedure. See driver.StmtClass. It's an error if the
-// script leaves a transaction open, because its changes are lost.
+// used again.
+//
+// ExecScript sends the statements as written, and none of its own until the last
+// one has completed. In particular, it never begins or commits a transaction. If
+// the script fails, what it already committed stays. So can the changes of a
+// statement with a RETURNING clause whose rows can't be written. A script that
+// needs more than that has a transaction of its own. It's an error if the script
+// leaves one open, because its changes are lost.
 //
 // The returned ScriptResult is valid even if there's an error. If a statement
 // failed, or couldn't be read, the error contains a *ScriptError. The caller is
@@ -202,14 +186,14 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 	if res.Stmts == 0 {
 		return res, errz.Errorf("%s: no SQL statements", opts.Name)
 	}
-	txState, err := support.TxState(ctx, conn)
+	txOpen, err := support.TxOpen(ctx, conn)
 	if err != nil {
 		if ctx.Err() != nil {
 			return res, canceledErr()
 		}
 		return res, err
 	}
-	if txState == driver.TxOpen {
+	if txOpen {
 		return res, errz.Errorf("%s: transaction not committed: its changes were rolled back", opts.Name)
 	}
 	return res, nil
@@ -295,76 +279,14 @@ func (x *scriptExec) copyIn(ctx context.Context, stmt sqlsplit.Stmt) (affected i
 	return affected, err
 }
 
-// query runs stmt, which is of the given class, and returns the number of records
-// written. The database may keep the changes of a statement that succeeds, although
-// its rows can't be written. If there's no transaction that ends with the script,
-// stmt gets its own.
+// query runs stmt, which is of the given class, waits until all of its records are
+// written, and returns how many there are.
 func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtClass) (written int64, err error) {
 	results := &scriptResults{
 		res:             x.res,
 		noResultColumns: class.NoResultColumns,
 		newWriter:       func() (RecordWriter, error) { return x.opts.NewRecordWriter(x.res.Results + 1) },
 	}
-	if !class.ChangesRows && !class.MayChangeRows {
-		return x.queryDB(ctx, stmt, results)
-	}
-
-	txState, err := x.support.TxState(ctx, x.conn)
-	if err != nil {
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
-		}
-		return 0, err
-	}
-	if txState != driver.TxNone {
-		return x.queryDB(ctx, stmt, results)
-	}
-
-	// If there's an error, the connection is closed, and that rolls back. A sql.Tx
-	// would begin the transaction in the same way for each database, and roll back
-	// if ctx is done during the commit, which can be too late.
-	if _, err = x.execStmt(ctx, cmp.Or(x.support.BeginTx, "BEGIN")); err != nil {
-		return 0, err
-	}
-	if written, err = x.queryDB(ctx, stmt, results); err != nil {
-		return written, err
-	}
-	if ctx.Err() != nil {
-		return written, ctx.Err()
-	}
-	return written, x.commit(ctx)
-}
-
-// commitGrace is how long a commit can take after its context is canceled. It must
-// be well below the time that sq has to shut down. See shutdownTimeout in main.go.
-const commitGrace = time.Second
-
-// commit commits the transaction that query began. Canceling a commit leaves it
-// unknown whether the changes are kept, so if ctx is done, commit first waits for
-// commitGrace. If it then has to cancel, it returns a *CommitCanceledError.
-func (x *scriptExec) commit(ctx context.Context) error {
-	commitCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancel()
-	stop := context.AfterFunc(ctx, func() {
-		select {
-		case <-commitCtx.Done():
-		case <-time.After(commitGrace):
-			cancel()
-		}
-	})
-	defer stop()
-
-	_, err := x.execStmt(commitCtx, cmp.Or(x.support.CommitTx, "COMMIT"))
-	if err != nil && commitCtx.Err() != nil {
-		return errz.Err(&CommitCanceledError{Err: ctx.Err()})
-	}
-	return err
-}
-
-// queryDB runs stmt, and waits until all of its records are written.
-func (x *scriptExec) queryDB(ctx context.Context, stmt string, results *scriptResults) (
-	written int64, err error,
-) {
 	recw, err := results.next()
 	if err != nil {
 		return 0, err

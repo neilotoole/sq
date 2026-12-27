@@ -48,24 +48,3 @@ func TestDefaultStmtClass(t *testing.T) {
 		require.Equal(t, want, driver.DefaultStmtClass(s, dialect.DefaultExecModeFor), stmt)
 	}
 }
-
-func TestQueryMayChangeRows(t *testing.T) {
-	for stmt, want := range map[string]bool{
-		"WITH x AS (DELETE FROM t RETURNING a) SELECT a FROM x":         true,
-		"(WITH x AS (INSERT INTO t VALUES (1)) SELECT 1)":               true,
-		"EXPLAIN (ANALYZE) MERGE INTO t USING u ON true":                true,
-		"EXPLAIN ANALYZE EXECUTE p":                                     true,
-		"execute p(1)":                                                  true,
-		"SELECT 1":                                                      false,
-		"CALL p('x', \"update\")":                                       false,
-		"CALL p(update)":                                                false,
-		"WITH x AS (SELECT 'DELETE' AS a) SELECT a FROM x -- or UPDATE": false,
-	} {
-		rules := sqlsplit.Postgres()
-		s, err := sqlsplit.New(strings.NewReader(stmt), rules).Next()
-		require.NoError(t, err, stmt)
-		got, err := driver.QueryMayChangeRows(s, rules)
-		require.NoError(t, err, stmt)
-		require.Equal(t, want, got, stmt)
-	}
-}

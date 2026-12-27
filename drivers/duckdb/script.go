@@ -17,7 +17,7 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 	return driver.ScriptSupport{
 		Rules:    sqlsplit.DuckDB(),
 		Classify: (&stmtClassifier{returnsRows: map[string]bool{}}).classify,
-		TxState:  txState,
+		TxOpen:   txOpen,
 	}
 }
 
@@ -63,7 +63,7 @@ func (c *stmtClassifier) prepare(stmt sqlsplit.Stmt) error {
 
 // classifyExecute returns the class of stmt, which is an EXECUTE.
 func (c *stmtClassifier) classifyExecute(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
-	class = driver.StmtClass{Query: true, MayChangeRows: true, NoResultColumns: noResultColumns}
+	class = driver.StmtClass{Query: true, NoResultColumns: noResultColumns}
 	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.DuckDB())
 	if err != nil || len(toks) < 2 {
 		return class, err
@@ -100,10 +100,7 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 		class.NoResultColumns = noResultColumns
 	default:
 	}
-	if class.Query && !class.ChangesRows {
-		class.MayChangeRows, err = driver.QueryMayChangeRows(stmt, rules)
-	}
-	return class, err
+	return class, nil
 }
 
 // copyReturnsFiles returns true if stmt, a COPY ... TO, has the option
@@ -138,20 +135,17 @@ func copyReturnsFiles(stmt sqlsplit.Stmt) (bool, error) {
 	return files && !stats, nil
 }
 
-// txState implements driver.ScriptSupport.TxState. Outside a transaction, each
+// txOpen implements driver.ScriptSupport.TxOpen. Outside a transaction, each
 // statement has one of its own, with another ID. Trying to begin a transaction
 // would also show whether there's one already, but would abort it. The script can
 // define a macro that hides the function, so its name is qualified.
-func txState(ctx context.Context, conn *sql.Conn) (driver.TxState, error) {
+func txOpen(ctx context.Context, conn *sql.Conn) (bool, error) {
 	var ids [2]uint64
 	for i := range ids {
 		row := conn.QueryRowContext(ctx, "SELECT system.main.current_transaction_id()")
 		if err := row.Scan(&ids[i]); err != nil {
-			return driver.TxNone, errw(err)
+			return false, errw(err)
 		}
 	}
-	if ids[0] == ids[1] {
-		return driver.TxOpen, nil
-	}
-	return driver.TxNone, nil
+	return ids[0] == ids[1], nil
 }

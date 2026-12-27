@@ -21,7 +21,7 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 	return driver.ScriptSupport{
 		Rules:     sqlsplit.Postgres(),
 		Classify:  classifyStmt,
-		TxState:   txState,
+		TxOpen:    txOpen,
 		CopyIn:    copyIn,
 		QueryArgs: scriptQueryArgs,
 	}
@@ -29,32 +29,24 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 
 // classifyStmt implements driver.ScriptSupport.Classify.
 func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
-	rules := sqlsplit.Postgres()
 	if stmt.Verb != "COPY" {
-		class := driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor)
-		var err error
-		if class.Query && !class.ChangesRows {
-			class.MayChangeRows, err = driver.QueryMayChangeRows(stmt, rules)
-		}
-		return class, err
+		return driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor), nil
 	}
-	intoTable, toStdout, err := sqlsplit.CopyTarget(stmt, rules)
+	intoTable, toStdout, err := sqlsplit.CopyTarget(stmt, sqlsplit.Postgres())
 	if err == nil && toStdout {
 		err = errz.New("COPY ... TO STDOUT is not supported")
 	}
 	return driver.StmtClass{ChangesRows: intoTable}, err
 }
 
-// txState implements driver.ScriptSupport.TxState.
-func txState(_ context.Context, conn *sql.Conn) (state driver.TxState, err error) {
+// txOpen implements driver.ScriptSupport.TxOpen.
+func txOpen(_ context.Context, conn *sql.Conn) (open bool, err error) {
 	err = withPgxConn(conn, func(pgxConn *pgx.Conn) error {
 		const idle = 'I'
-		if pgxConn.PgConn().TxStatus() != idle {
-			state = driver.TxOpen
-		}
+		open = pgxConn.PgConn().TxStatus() != idle
 		return nil
 	})
-	return state, err
+	return open, err
 }
 
 // copyIn implements driver.ScriptSupport.CopyIn.

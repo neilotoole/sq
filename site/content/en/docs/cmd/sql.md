@@ -124,19 +124,17 @@ $ sq sql --file more.sql
 sq: sql: more.sql:2: statement 2 failed (1 completed): no such table: persons
 ```
 
-If a statement changes data and returns rows, as with a `RETURNING` clause, and its rows can't be
-written, such as when the disk is full, its changes are undone. `sq` can't undo what it can't know
-about: a change by a function that a `SELECT` calls, by a procedure, or by a prepared statement in
-MariaDB.
+`sq` runs the script's statements as written, and adds no transactions, so here Carol is still
+inserted. To make it all or nothing, begin the script with `BEGIN;` and end it with `COMMIT;`. Then a
+failure undoes everything. A script that begins a transaction but never commits it is an error, and
+its changes are undone. MySQL and MariaDB [commit at some statements](/docs/drivers/mysql#sql-scripts), such as `CREATE TABLE`, even within a transaction.
 
-If the database itself reports an error, it has usually undone all of the statement's changes. There
-are exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.
+If the database reports an error, it has usually undone all of the statement's changes. There are
+exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.
 
-`sq` doesn't run the script in a transaction, so here Carol is still inserted. To make it all or
-nothing, begin the script with `BEGIN;` and end it with `COMMIT;`. Then a failure undoes everything.
-A script that begins a transaction but never commits it is an error, and its changes are undone.
-MySQL and MariaDB [commit at some statements](/docs/drivers/mysql#sql-scripts), such as
-`CREATE TABLE`, even within a transaction.
+A statement with a `RETURNING` clause both changes data and returns rows. If `sq` can't write those
+rows, such as when the disk is full, the changes can still be kept. If you need the rows, put the
+statement between `BEGIN;` and `COMMIT;`, so that its changes are then undone.
 
 A script holds SQL only. Commands of the database's own shell, such as `.mode` in `sqlite3` and
 `duckdb`, `\connect` in `psql`, or `source` in `mysql`, are an error. The exception is `DELIMITER` in a

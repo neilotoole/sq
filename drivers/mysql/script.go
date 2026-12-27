@@ -18,12 +18,7 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 	return driver.ScriptSupport{
 		Rules:    sqlsplit.MySQL(),
 		Classify: classifyStmt,
-		TxState:  txState,
-
-		// START TRANSACTION and COMMIT would release the locks of LOCK TABLES. This
-		// begins a transaction with the next statement, and then commits it.
-		BeginTx:  "SET autocommit = 0",
-		CommitTx: "SET autocommit = 1",
+		TxOpen:   txOpen,
 	}
 }
 
@@ -45,8 +40,6 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 		if innerErr != nil || ok {
 			return inner, innerErr
 		}
-	case "ANALYZE":
-		class.MayChangeRows, err = analyzeMayChangeRows(stmt)
 	default:
 	}
 	class.Query = class.Query || !class.ChangesRows
@@ -84,26 +77,6 @@ func setStatementFor(stmt sqlsplit.Stmt) (class driver.StmtClass, ok bool, err e
 	return class, true, err
 }
 
-// analyzeMayChangeRows returns true if stmt is like "ANALYZE DELETE FROM t", which
-// runs the DELETE in MariaDB. It's not for "ANALYZE TABLE t UPDATE HISTOGRAM ON a".
-func analyzeMayChangeRows(stmt sqlsplit.Stmt) (bool, error) {
-	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.MySQL())
-	if err != nil {
-		return false, err
-	}
-	for _, tok := range toks[1:] {
-		switch strings.ToUpper(tok) {
-		case "LOCAL", "NO_WRITE_TO_BINLOG":
-			continue
-		case "TABLE", "TABLES":
-			return false, nil
-		default:
-		}
-		break
-	}
-	return sqlsplit.HasWord(stmt, sqlsplit.MySQL(), "INSERT", "UPDATE", "DELETE", "REPLACE")
-}
-
 // execModeFor implements dialect.Dialect.ExecModeFor. Statements such as "CHECK
 // TABLE t" return rows. That's also how they report an error.
 func execModeFor(stmt string) (dialect.ExecMode, error) {
@@ -118,38 +91,18 @@ func execModeFor(stmt string) (dialect.ExecMode, error) {
 	return dialect.DefaultExecModeFor(stmt)
 }
 
-// txState implements driver.ScriptSupport.TxState. MariaDB has a variable that
-// says whether there's a transaction. For MySQL, see mysqlTxOpen.
-func txState(ctx context.Context, conn *sql.Conn) (driver.TxState, error) {
-	var open, autocommit bool
-	err := conn.QueryRowContext(ctx, "SELECT @@in_transaction, @@autocommit").Scan(&open, &autocommit)
-	if hasErrCode(err, errNumUnknownSysVar) {
-		if open, err = mysqlTxOpen(ctx, conn); err == nil {
-			err = conn.QueryRowContext(ctx, "SELECT @@autocommit").Scan(&autocommit)
-		}
+// txOpen implements driver.ScriptSupport.TxOpen. MariaDB has a variable that says
+// whether there's a transaction. MySQL has nothing for this that every user can
+// use, but it refuses to change the characteristics of a transaction that's in
+// progress.
+func txOpen(ctx context.Context, conn *sql.Conn) (open bool, err error) {
+	err = conn.QueryRowContext(ctx, "SELECT @@in_transaction").Scan(&open)
+	if !hasErrCode(err, errNumUnknownSysVar) {
+		return open, errw(err)
 	}
-	switch {
-	case err != nil:
-		return driver.TxNone, errw(err)
-	case open:
-		return driver.TxOpen, nil
-	case !autocommit:
-		return driver.TxPending, nil
-	default:
-		return driver.TxNone, nil
-	}
-}
-
-// mysqlTxOpen returns true if conn, which is to MySQL, has a transaction open.
-// MySQL has no function for this that every user can call, but it refuses to
-// change the characteristics of a transaction that's in progress. If there's none,
-// this undoes what the script has set for the next one. That doesn't matter at the
-// end of the script. Before then, TxState is only called for statements that both
-// change and return rows, which MySQL doesn't have.
-func mysqlTxOpen(ctx context.Context, conn *sql.Conn) (bool, error) {
-	_, err := conn.ExecContext(ctx, "SET TRANSACTION READ WRITE")
+	_, err = conn.ExecContext(ctx, "SET TRANSACTION READ WRITE")
 	if hasErrCode(err, errNumTxInProgress) {
 		return true, nil
 	}
-	return false, err
+	return false, errw(err)
 }

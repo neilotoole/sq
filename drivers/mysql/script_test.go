@@ -237,6 +237,14 @@ func TestExecScript(t *testing.T) {
 			[]int{2, 1, 1, 1, 2},
 		},
 		{
+			// The functions are about the script's own previous statement.
+			"returning_row_count", sakila.Maria, "v10.5.0",
+			"INSERT INTO t VALUES (5), (6), (7); SELECT a FROM t LIMIT 2; SELECT a FROM t WHERE a = FOUND_ROWS() + 3; " +
+				"DELETE FROM t WHERE a > 5 RETURNING a; SELECT 1 FROM t WHERE ROW_COUNT() = -1;",
+			libsq.ScriptResult{Stmts: 5, Results: 4, Affected: 5},
+			[]int{2, 1, 2, 1},
+		},
+		{
 			"returning_after_name", sakila.Maria, "v10.5.0",
 			"CREATE TABLE u(a INT, `from` INT); INSERT INTO u VALUES (1, 5); DELETE FROM u WHERE 5 = u.from RETURNING a; " +
 				"SET STATEMENT max_statement_time=SUBSTRING('60' FROM 1 FOR 2)+0 FOR INSERT INTO t VALUES (1);",
@@ -412,7 +420,7 @@ func (*failingRecordSink) WriteRecords(context.Context, []record.Record) error {
 }
 
 // TestExecScript_WriterError verifies that a script ends if a result can't be
-// written, and that the changes of the statement aren't kept.
+// written, and that a transaction in the script then undoes its changes.
 func TestExecScript_WriterError(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
@@ -430,28 +438,19 @@ func TestExecScript_WriterError(t *testing.T) {
 				"procedure": {proc, 2},
 			}
 			if handle == sakila.Maria {
-				const returning = "INSERT INTO t WITH RECURSIVE x AS (SELECT 1 AS a UNION ALL SELECT a + 1 FROM x WHERE a < 900) " +
-					"SELECT x.a FROM x, x AS y WHERE y.a < 20 RETURNING a;"
-				for name, script := range map[string]string{
-					"returning":               returning,
-					"returning_set_statement": "SET STATEMENT max_statement_time=60 FOR " + returning,
-					"returning_set_value": "SET STATEMENT max_statement_time=SUBSTRING('60' FROM 1 FOR 2)+0 FOR " +
-						"INSERT INTO t VALUES (1) RETURNING a;",
-					"returning_analyze": "ANALYZE FORMAT=JSON INSERT INTO t VALUES (1);",
-					"returning_analyze_tables": "ANALYZE FORMAT=JSON INSERT INTO t " +
-						"SELECT count(*) FROM information_schema.TABLES WHERE table_schema = 'x';",
-				} {
-					testCases[name] = struct {
-						script string
-						failAt int
-					}{script, 1}
+				testCases["returning"] = struct {
+					script string
+					failAt int
+				}{
+					"BEGIN; INSERT INTO t WITH RECURSIVE x AS (SELECT 1 AS a UNION ALL SELECT a + 1 FROM x WHERE a < 900) " +
+						"SELECT x.a FROM x, x AS y WHERE y.a < 20 RETURNING a; COMMIT;", 1,
 				}
 			}
 			for name, tc := range testCases {
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
 					st := newScriptTest(t, handle)
-					returning := strings.HasPrefix(name, "returning")
+					returning := name == "returning"
 					if returning && !st.th.DBSemverAtLeast(handle, "v10.5.0") {
 						t.Skip("requires MariaDB 10.5")
 					}

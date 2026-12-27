@@ -7,7 +7,6 @@ import (
 	rand "math/rand/v2"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -377,18 +376,15 @@ func (*failingRecordSink) WriteRecords(context.Context, []record.Record) error {
 	return errors.New("disk full")
 }
 
-// TestExecScript_WriterError verifies that a statement's changes aren't kept if
-// its rows can't be written.
+// TestExecScript_WriterError verifies that if a statement's rows can't be written,
+// a transaction in the script undoes its changes.
 func TestExecScript_WriterError(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
 
 	for name, stmt := range map[string]string{
-		"returning":   "INSERT INTO t SELECT generate_series(1, 20000) RETURNING a",
-		"with":        "WITH x AS (INSERT INTO t SELECT generate_series(1, 20000) RETURNING a) SELECT a FROM x",
-		"with_parens": "(WITH x AS (INSERT INTO t SELECT generate_series(1, 20000) RETURNING a) SELECT a FROM x)",
-		"execute":     "PREPARE i AS INSERT INTO t SELECT generate_series(1, 20000) RETURNING a; EXECUTE i",
-		"explain":     "EXPLAIN ANALYZE INSERT INTO t SELECT generate_series(1, 20000)",
+		"returning": "INSERT INTO t SELECT generate_series(1, 20000) RETURNING a",
+		"with":      "WITH x AS (INSERT INTO t SELECT generate_series(1, 20000) RETURNING a) SELECT a FROM x",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -398,61 +394,11 @@ func TestExecScript_WriterError(t *testing.T) {
 				return output.NewRecordWriterAdapter(st.th.Context, &failingRecordSink{}), nil
 			}
 			_, err := libsq.ExecScript(st.th.Context, st.grip,
-				strings.NewReader("SET search_path TO "+st.schema+"; CREATE TABLE t(a INT); "+stmt), opts)
+				strings.NewReader("SET search_path TO "+st.schema+"; CREATE TABLE t(a INT); BEGIN; "+stmt+"; COMMIT;"), opts)
 			require.ErrorContains(t, err, "disk full")
 			require.Equal(t, int64(0), st.rowCount(t))
 		})
 	}
-}
-
-// TestExecScript_CancelCommit cancels while the changes of a statement with a
-// RETURNING clause are committed. If the commit then ends soon, the statement must
-// be reported as completed, because its changes are kept. Otherwise, the error must
-// say that they may have been.
-func TestExecScript_CancelCommit(t *testing.T) {
-	tu.SkipShort(t, true)
-	t.Parallel()
-
-	t.Run("completes", func(t *testing.T) {
-		t.Parallel()
-		st, got, err := cancelCommit(t, "1.4")
-		require.EqualError(t, err, "s.sql:1: statement 6 failed (5 completed): context canceled")
-		require.Equal(t, 5, got.Stmts)
-		require.Equal(t, int64(1), st.rowCount(t))
-	})
-	t.Run("too_slow", func(t *testing.T) {
-		t.Parallel()
-		start := time.Now()
-		_, got, err := cancelCommit(t, "20")
-		require.EqualError(t, err,
-			"s.sql:1: statement 5 failed (4 completed): canceled during commit: changes may have been kept")
-		require.Equal(t, 4, got.Stmts)
-		require.Less(t, time.Since(start), 10*time.Second)
-	})
-}
-
-// cancelCommit runs a script whose fifth statement has a commit that takes the
-// given number of seconds, and cancels it one second after the statement has
-// returned its first row.
-func cancelCommit(t *testing.T, seconds string) (*scriptTest, libsq.ScriptResult, error) {
-	t.Helper()
-	st := newScriptTest(t)
-	ctx, cancel := context.WithCancel(st.th.Context)
-	defer cancel()
-	opts := st.opts()
-	opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) {
-		// By then, the commit is waiting for the trigger.
-		time.AfterFunc(time.Second, cancel)
-		return output.NewRecordWriterAdapter(ctx, &testh.RecordSink{}), nil
-	}
-	got, err := libsq.ExecScript(ctx, st.grip, strings.NewReader("SET search_path TO "+st.schema+"; "+
-		"CREATE TABLE t(a INT); CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql "+
-		"AS $$ BEGIN PERFORM pg_sleep("+seconds+"); "+
-		"RETURN NULL; END $$; "+
-		"CREATE CONSTRAINT TRIGGER g AFTER INSERT ON t DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE PROCEDURE f(); "+
-		"INSERT INTO t VALUES (1) RETURNING a; INSERT INTO t VALUES (2);"), opts)
-	require.ErrorIs(t, err, context.Canceled)
-	return st, got, err
 }
 
 // TestExecScript_CancelCopy verifies that a script can be canceled while it

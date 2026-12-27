@@ -121,16 +121,6 @@ func TestPeekActiveSrc_Script(t *testing.T) {
 	}
 }
 
-// TestHumanizeError_ScriptCommit verifies that the user is told if a statement's
-// changes may have been kept, even if it was the first statement.
-func TestHumanizeError_ScriptCommit(t *testing.T) {
-	err := errz.Wrap(errz.Err(&libsq.ScriptError{
-		Name: "x.sql", Line: 7, Stmt: 1, Cause: errz.Err(&libsq.CommitCanceledError{Err: context.Canceled}),
-	}), "sql")
-	require.EqualError(t, humanizeError(err),
-		"sql: x.sql:7: statement 1 failed (0 completed): canceled during commit: changes may have been kept")
-}
-
 func TestScriptSize(t *testing.T) {
 	fpath := filepath.Join(tu.TempDir(t), "x.sql")
 	require.NoError(t, os.WriteFile(fpath, []byte("SELECT 1;"), 0o600))

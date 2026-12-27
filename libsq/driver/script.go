@@ -27,9 +27,9 @@ type ScriptSupport struct {
 	// better. See DefaultStmtClass.
 	Classify func(stmt sqlsplit.Stmt) (StmtClass, error)
 
-	// TxState returns the state of conn. It must not change that, or anything
-	// else that the script can notice.
-	TxState func(ctx context.Context, conn *sql.Conn) (TxState, error)
+	// TxOpen returns true if conn has a transaction open, whether or not it has
+	// changed anything. It's called once, after the script's last statement.
+	TxOpen func(ctx context.Context, conn *sql.Conn) (bool, error)
 
 	// CopyIn is required if Rules has CopyData. It runs stmt, such as "COPY t FROM
 	// STDIN", with data as its input, and returns the number of rows that it
@@ -40,11 +40,6 @@ type ScriptSupport struct {
 	// with each query that the script runs on conn. They're not parameters of the
 	// query, but options for the driver's database/sql driver.
 	QueryArgs func(conn *sql.Conn) ([]any, error)
-
-	// BeginTx and CommitTx are the statements that begin and commit a transaction.
-	// If empty, they're BEGIN and COMMIT. They're only used if TxState returned
-	// TxNone.
-	BeginTx, CommitTx string
 }
 
 // StmtClass says what a statement of a script does, as far as that matters for
@@ -65,13 +60,6 @@ type StmtClass struct {
 	// statements, but it means something else, or nothing. For a Query, it's the
 	// rows that it returns that count.
 	ChangesRows bool
-
-	// MayChangeRows is true for a Query that may change rows, although ChangesRows
-	// is false, as in "WITH x AS (DELETE FROM t RETURNING a) SELECT a FROM x". Those
-	// rows don't count as affected. If there's no transaction open, the statement
-	// gets one of its own, so that the changes aren't kept if its result can't be
-	// written. See QueryMayChangeRows.
-	MayChangeRows bool
 }
 
 // DefaultStmtClass returns the StmtClass of stmt, for a database without any
@@ -90,33 +78,3 @@ func DefaultStmtClass(stmt sqlsplit.Stmt, execModeFor func(string) (dialect.Exec
 		return StmtClass{Query: err == nil && mode == dialect.ExecModeQuery}
 	}
 }
-
-// QueryMayChangeRows returns the value of StmtClass.MayChangeRows for stmt, which
-// is a Query without ChangesRows. It's for a database in which a statement that
-// changes rows can be part of a query, or in which EXPLAIN can run it. It can
-// return true for a query that changes nothing. It returns false for a CALL,
-// because a procedure may need to commit, and for a SELECT that calls a function
-// that changes rows, because that can't be known.
-func QueryMayChangeRows(stmt sqlsplit.Stmt, rules *sqlsplit.Rules) (bool, error) {
-	if stmt.Verb == "CALL" {
-		return false, nil
-	}
-	return sqlsplit.HasWord(stmt, rules, "INSERT", "UPDATE", "DELETE", "MERGE", "EXECUTE")
-}
-
-// TxState says whether a connection has a transaction open.
-type TxState int
-
-const (
-	// TxNone means that there's no transaction: the next statement commits by
-	// itself, unless it begins one.
-	TxNone TxState = iota
-
-	// TxOpen means that there's an open transaction, whether or not it has changed
-	// anything.
-	TxOpen
-
-	// TxPending means that there's no open transaction, but that the next
-	// statement begins one, as after "SET autocommit = 0" in MySQL.
-	TxPending
-)
