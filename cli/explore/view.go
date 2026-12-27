@@ -60,9 +60,6 @@ func (m *Model) resizeView() string {
 
 	pr := m.cfg.Pr
 	quit := "q" + pr.Muted.Sprint(" quit")
-	if m.width >= 22 {
-		quit += "   ctrl+c" + pr.Muted.Sprint(" cancel")
-	}
 	prompt := []string{
 		pr.Header.Sprint("Terminal too small"),
 		"",
@@ -181,7 +178,7 @@ func (m *Model) layout() browse.Layout {
 }
 
 var shortHelp = map[string]string{
-	"↑/↓": "", "←/→": "", "r": "rows", "y": "copy", "R": "reload", "c": "copy",
+	"↑/↓": "", "←/→": "", "r": "rows", "R": "reload", "c": "copy",
 	"f": "FKs",
 }
 
@@ -279,9 +276,6 @@ func (m *Model) helpKeys() []key.Binding {
 	if m.focusedTbl != "" {
 		keys = append(keys, k.Preview)
 	}
-	if m.currentAddress() != "" {
-		keys = append(keys, k.Copy)
-	}
 	if m.focused != paneDetail && m.sources.selectedSource() != nil {
 		keys = append(keys, k.Refresh)
 	}
@@ -306,9 +300,8 @@ func (m *Model) helpView() string {
 		{"?", "Show preview keys while viewing rows"},
 		{"pgup/pgdown", "Scroll details by a page"},
 		{"R", "Reload metadata"},
-		{"y", "Copy the selected address"},
-		{"q", "Quit and accept the selection"},
-		{"ctrl+c", "Quit without selecting"},
+		{"q", "Quit"},
+		{"ctrl+c", "Quit, even while typing"},
 	}
 	if m.preview != nil {
 		lines[1] = "  " + pr.Header.Sprint("PREVIEW KEYS") + "   " + pr.Muted.Sprint("Fetched rows only")
@@ -324,12 +317,11 @@ func (m *Model) helpView() string {
 			{"a  d", "Sort column ascending or descending"},
 			{"u", "Restore original row order"},
 			{"c", "Copy a cell, row or column"},
-			{"y", "Copy the table address"},
 			{"r", "Fetch rows again"},
 			{"R", "Reload metadata"},
 			{"esc", "Close value, clear search or go back"},
-			{"q", "Quit and accept the selection"},
-			{"ctrl+c", "Quit without selecting"},
+			{"q", "Quit"},
+			{"ctrl+c", "Quit, even while typing"},
 		}
 	}
 	for _, line := range bindings {

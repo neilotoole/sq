@@ -83,8 +83,7 @@ func TestModel_FollowForeignKey(t *testing.T) {
 	// restore the old filter results without evicting the cached metadata.
 	require.Nil(t, press(m, "enter"))
 	require.Contains(t, m.content(), "@test.fast.code")
-	press(m, "q")
-	require.Equal(t, "@test.fast", m.finalHandle)
+	require.Equal(t, "@test.fast", m.currentAddress())
 }
 
 func foreignKeyModel(t *testing.T) *Model {
@@ -371,12 +370,11 @@ func incomingKeyModel(t *testing.T, names ...string) *Model {
 }
 
 func TestModel_ForeignKeyIncomingPending(t *testing.T) {
-	for _, action := range []string{"y", "q", "r", "b", "esc", "right", "enter", "fail"} {
+	for _, action := range []string{"r", "b", "esc", "right", "enter", "fail"} {
 		t.Run(action, func(t *testing.T) {
 			m := incomingKeyModel(t, "parent", "child")
 			m.focusedSrc.Type = drivertype.Pg
-			var copied, preview string
-			m.copyFn = func(s string) error { copied = s; return nil }
+			var preview string
 			m.previewFn = func(_ context.Context, _ func(any), _, table string, _ int) { preview = table }
 			if action == "fail" {
 				m.fetcher = &fkFetcher{target: &metadata.Table{Name: "unavailable"}}
@@ -395,11 +393,6 @@ func TestModel_ForeignKeyIncomingPending(t *testing.T) {
 			}
 			m.Update(reply)
 			switch action {
-			case "y":
-				require.Equal(t, "@test.parent", copied)
-				require.Equal(t, "pid", m.schema.selectedNode().label)
-			case "q":
-				require.Equal(t, "@test.parent", m.finalHandle)
 			case "enter":
 				require.Equal(t, "pid", m.schema.selectedNode().label)
 				require.Len(t, m.schema.history, 1)
@@ -474,7 +467,7 @@ func TestModel_ForeignKeyNarrowFooter(t *testing.T) {
 		for width := 60; width <= 96; width++ {
 			resize(m, width, 12)
 			line := strings.Split(m.content(), "\n")[11]
-			for _, want := range []string{hint, "b back", "esc collapse", "r rows", "y copy"} {
+			for _, want := range []string{hint, "b back", "esc collapse", "r rows"} {
 				require.Contains(t, line, want, width)
 			}
 		}

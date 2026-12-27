@@ -144,7 +144,6 @@ func TestCollection_nilEntryDefenseInDepth(t *testing.T) {
 	require.NotPanics(t, func() { _, _ = c.HandlesInGroup("prod") })
 	require.NotPanics(t, func() { _, _ = c.Tree("/") })
 	require.NotPanics(t, func() { _, _ = c.SetActive("@prod/real", false) })
-	require.NotPanics(t, func() { _, _ = c.SetScratch("@prod/real") })
 
 	clone := newColl().Clone()
 	require.Equal(t, []string{"@prod/real"}, clone.Handles())

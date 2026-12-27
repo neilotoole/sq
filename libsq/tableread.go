@@ -594,6 +594,7 @@ func (p *pipeline) setTargetContext(ctx context.Context) {
 	p.rc = &render.Context{
 		Renderer: drvr.Renderer(),
 		Args:     p.qc.Args,
+		Schema:   p.targetGrip.Source().Schema,
 		Dialect:  drvr.Dialect(),
 		DBSemver: dbSemverOf(ctx, p.targetGrip),
 	}

@@ -13,6 +13,9 @@
 ### dk_fileuri_2
 "rw: file:/data/sakila.duckdb?mode=ro\nro: file:/data/sakila.duckdb?mode=ro&access_mode=READ_ONLY\nro_explicit: file:/data/sakila.duckdb?mode=ro&access_mode=READ_ONLY\n"
 
+### dk_j_1
+"rw: /tmp/${env:SQ_TEST_NOT_A_SECRET}/scratch.db\nro: /tmp/${env:SQ_TEST_NOT_A_SECRET}/scratch.db?access_mode=READ_ONLY\nro_explicit: /tmp/${env:SQ_TEST_NOT_A_SECRET}/scratch.db?access_mode=READ_ONLY\n"
+
 ### dk_lit_1
 "rw: /path/to/sakila.duckdb?access_mode=READ_ONLY\nro: /path/to/sakila.duckdb?access_mode=READ_ONLY\nro_explicit: /path/to/sakila.duckdb?access_mode=READ_ONLY\n"
 

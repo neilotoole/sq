@@ -277,10 +277,48 @@ func TestExecute_ReportsCancelCauseOverInterruptError(t *testing.T) {
 	require.NotErrorIs(t, err, interruptErr)
 }
 
-// TestExecute_ReportsDocErrorWithoutCancel verifies that a doc's error is
-// returned as is when no differ canceled ctx: here, the only differ seals an
-// error without canceling.
-func TestExecute_ReportsDocErrorWithoutCancel(t *testing.T) {
+// TestExecute_ReportsWriteErrorOverDifferError verifies that when writing the
+// output fails, Execute returns that error, even if a differ has also failed,
+// and so canceled ctx, by the time the write returns. See #2168.
+func TestExecute_ReportsWriteErrorOverDifferError(t *testing.T) {
+	writeErr := errz.New("output file is full")
+
+	var differCtx context.Context
+	writing := make(chan struct{})
+	doc := diffdoc.NewUnifiedDoc(diffdoc.Title("DOC\n"))
+	_, err := doc.Write([]byte("body\n"))
+	require.NoError(t, err)
+	written := diffdoc.NewDiffer(doc, func(ctx context.Context, _ func(error)) {
+		differCtx = ctx
+		doc.Seal(nil)
+	})
+
+	failingDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("FAILING\n"))
+	failing := diffdoc.NewDiffer(failingDoc, func(_ context.Context, _ func(error)) {
+		<-writing
+		failingDoc.Seal(errz.New("query failed for second table"))
+	})
+
+	// The write fails only once the failing differ has canceled ctx.
+	w := writerFunc(func([]byte) (int, error) {
+		close(writing)
+		<-differCtx.Done()
+		return 0, writeErr
+	})
+
+	_, err = diffdoc.Execute(context.Background(), w, -1, []*diffdoc.Differ{written, failing})
+	require.ErrorIs(t, err, writeErr)
+}
+
+// writerFunc is an [io.Writer] that calls itself.
+type writerFunc func(p []byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// TestExecute_ReportsDocError verifies that the error of the only differ's doc
+// is returned. The differ doesn't call its cancel function: sealing the doc
+// with an error is enough.
+func TestExecute_ReportsDocError(t *testing.T) {
 	wantErr := errz.New("doc failure")
 
 	doc := diffdoc.NewUnifiedDoc(diffdoc.Title("DOC\n"))

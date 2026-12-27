@@ -499,6 +499,21 @@
 ### ch_lit_31
 "sourceHash: 34fa476d\ndownload dir: 6493c3"
 
+### ch_lit_32
+"sourceHash: ecb8e09b\ndownload dir: 6543102a"
+
+### ch_lit_33
+"sourceHash: 642edfd6\ndownload dir: 4cc515f"
+
+### ch_lit_34
+"sourceHash: 54c63c1f\ndownload dir: 6e2dff4f"
+
+### ch_lit_35
+"sourceHash: a82618ef\ndownload dir: fe9e56fa"
+
+### ch_lit_36
+"sourceHash: 805d10c0\ndownload dir: 4dbf0cc7"
+
 ### ch_lit_4
 "sourceHash: 2cb8786d\ndownload dir: a15eb4c9"
 
@@ -1752,6 +1767,9 @@
 
 ### dk_fileuri_2
 "sourceHash: 86810977\ndownload dir: a81535c2"
+
+### dk_j_1
+"sourceHash: a8b32a31\ndownload dir: f4984883"
 
 ### dk_lit_1
 "sourceHash: 68ce1b86\ndownload dir: 171926e0"

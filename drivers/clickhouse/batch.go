@@ -25,8 +25,7 @@ import (
 // batchOptions returns the options of the native connection that NewBatchInsert
 // opens for src.
 func batchOptions(src *source.Source) (*chv2.Options, error) {
-	// Apply default port if not specified.
-	loc, _, err := locationWithDefaultPort(src.Location)
+	loc, _, err := connLocation(src)
 	if err != nil {
 		return nil, err
 	}
