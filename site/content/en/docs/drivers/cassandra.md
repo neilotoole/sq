@@ -28,8 +28,8 @@ counts them. See [Full table scans](#full-table-scans).
 Use [`sq add`](/docs/cmd/add) to add a source. The location names one or more hosts and a keyspace:
 
 ```shell
-$ sq add 'cassandra://sakila:p_ssW0rd@localhost/sakila' --handle @sakila_cass
-@sakila_cass  cassandra  sakila@localhost/sakila
+$ sq add 'cassandra://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/cass
+@sakila/cass  cassandra  sakila@localhost/sakila
 
 # Several nodes, so that sq can use another one if the first is down
 $ sq add 'cassandra://alice@node1,node2,node3:9042/shop' -p --handle @shop
@@ -38,10 +38,10 @@ $ sq add 'cassandra://alice@node1,node2,node3:9042/shop' -p --handle @shop
 $ sq add 'cassandra://alice@node1/shop?tls=true&tls_ca=/etc/ssl/cassandra-ca.pem' -p
 ```
 
-The default port is `9042`. If you give several hosts, put the port after the last one. A host
-without a port has the port of the next host that has one. An IPv6 address, such as `[::1]`, works
-only as the only host. Leave out the user and password if the
-cluster doesn't require them.
+The default port is `9042`. If you give several hosts, put the port after the last one: in
+`node1,node2,node3:9042`, all three hosts use port `9042`. You can use an IPv6 address, such as
+`[::1]`, only if it's the only host. Leave out the user and password if the cluster doesn't require
+them.
 
 `sq` connects only to the hosts in the location, as `cqlsh` does. It doesn't look for the cluster's
 other nodes, which may not be reachable from your machine, or may be in another data center.
@@ -73,125 +73,135 @@ cassandra://username:password@host1,host2:port/keyspace?param=value
 
 ## Queries
 
-CQL can't express most SLQ queries. It has no joins, and it sorts only on a table's clustering
-columns. So `sq` runs a query in one of two ways:
+Filter on the table's partition key, so that Cassandra can go straight to the rows. In the `payment`
+table, that's `customer_id`:
+
+```shell
+$ sq '@sakila/cass.payment | where(.customer_id == 1) | count'
+count
+32
+```
+
+To find a table's partition key, [inspect the table](#inspect). If the key has several columns,
+filter on all of them.
+
+You can ask for several keys with `||`:
+
+```shell
+$ sq '@sakila/cass.actor | where(.actor_id == 1 || .actor_id == 2)'
+actor_id  first_name  last_name  last_update
+1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
+2         NICK        WAHLBERG   2006-02-15T04:34:33Z
+```
+
+In a join, filter each table on its own key:
+
+```shell
+$ sq '@sakila/cass.actor:a | join(.film_actor:fa, .actor_id) | where(.a.actor_id == 1 && .fa.actor_id == 1)'
+```
+
+Column names are case-sensitive.
+
+### Full table scans
+
+Without a filter on the partition key or on an indexed column, Cassandra has to read the whole
+table, on every node. By default, `sq` refuses a query that would do that, unless the query returns
+every row or only counts them. `cqlsh` has a similar rule: it refuses most filters that aren't on
+the key or an index, unless you add `ALLOW FILTERING`.
+
+In these examples, `actor_id` is the partition key of `actor`, and no column is indexed.
+
+These queries run:
+
+| Query                                                 | Why                              |
+| ----------------------------------------------------- | -------------------------------- |
+| `.actor`                                              | It returns every row.            |
+| `.actor \| order_by(.last_name)`                      | It returns every row.            |
+| `.actor \| .[0:10]`                                   | Cassandra reads only 10 rows.    |
+| `.actor \| count`                                     | It only counts the rows.         |
+| `.actor \| where(.actor_id == 1)`                     | It filters on the partition key. |
+| `.actor \| where(.actor_id == 1 \|\| .actor_id == 2)` | It filters on the partition key. |
+
+These are refused:
+
+| Query                                      | Why                                                |
+| ------------------------------------------ | -------------------------------------------------- |
+| `.actor \| where(.first_name == "TOM")`    | `first_name` isn't the key, and isn't indexed.     |
+| `.actor \| where(.actor_id > 5)`           | Cassandra can't look up a range of partition keys. |
+| `.actor \| order_by(.actor_id) \| .[0:10]` | It has to sort every row to find the first 10.     |
+| `.actor \| .last_name \| unique`           | It has to read every row to find the unique names. |
+| `.actor \| join(.film_actor, .actor_id)`   | Neither table has a filter on its key.             |
+
+The error says which columns you can filter on:
+
+```shell
+$ sq '@sakila/cass.actor | where(.first_name == "TOM")'
+sq: @sakila/cass: scan of table "actor": disabled by option driver.cassandra.allow-full-scan
+The query has to read every row of actor, but doesn't return every row. It has no usable filter on the partition key (actor_id) or an indexed column.
+```
+
+If `sq` refuses your query, you can:
+
+- Add a filter on the partition key or an indexed column.
+- Leave out the `order_by`, if you want a few rows and any will do.
+- Allow the scan, if the table is small or you accept the cost:
+
+  ```shell
+  $ sq '@sakila/cass.actor | where(.first_name == "TOM")' --driver.cassandra.allow-full-scan
+  actor_id  first_name  last_name  last_update
+  42        TOM         MIRANDA    2006-02-15T04:34:33Z
+  38        TOM         MCKELLEN   2006-02-15T04:34:33Z
+  ```
+
+To allow scans for every query of a source, set the option on the source:
+
+```shell
+$ sq config set --src @sakila/cass driver.cassandra.allow-full-scan true
+```
+
+A `count` of a whole table always runs, but it can be slow, because Cassandra still reads every row.
+If it times out, raise the source's [`timeout`](#connection-string).
+
+The rule doesn't apply to [`sq sql`](#cql), or to Cassandra's virtual tables, such as
+`system_views.settings`.
+
+### How `sq` runs a query
+
+CQL has no joins, and it sorts only on a table's clustering columns. So `sq` runs a query in one of
+two ways:
 
 - If CQL can do everything in the query, `sq` sends it as one CQL statement.
 - Otherwise, `sq` reads the rows it needs with CQL, copies them to its local
   [scratch database](/docs/concepts#join-db), and runs the query there. A cross-source join works
   the same way.
 
-You don't have to choose. Use [`--render-sql`](/docs/cmd/sq#render-sql) to see what `sq` does. Here,
-one CQL statement is enough:
+Use [`--render-sql`](/docs/cmd/sq#render-sql) to see which one `sq` uses. Here, one CQL statement is
+enough:
 
 ```shell
-$ sq --render-sql '@sakila_cass.payment | where(.customer_id == 1) | count'
+$ sq --render-sql '@sakila/cass.payment | where(.customer_id == 1) | count'
 SELECT count(*) AS "count" FROM "payment" WHERE "customer_id" = 1
 ```
 
 Here, Cassandra finds the customer's payments, and the scratch database sorts them:
 
 ```shell
-$ sq --render-sql '@sakila_cass.payment | where(.customer_id == 1) | order_by(.amount-) | .[0:3]'
--- @sakila_cass: SELECT * FROM "payment" WHERE "customer_id" = 1
+$ sq --render-sql '@sakila/cass.payment | where(.customer_id == 1) | order_by(.amount-) | .[0:3]'
+-- @sakila/cass: SELECT * FROM "payment" WHERE "customer_id" = 1
 -- sqlite3:
 SELECT * FROM "payment" ORDER BY "amount" DESC LIMIT 3 OFFSET 0
 ```
 
-The line that starts with `-- @sakila_cass:` is the CQL. The SQL under `-- sqlite3:` runs in the
-scratch database.
-
-`sq` sends Cassandra the filters that it can use: comparisons (`==`, `<`, `<=`, `>`, `>=`) with a
-value, combined with `&&`, or with `||` for several values of one column.
-
-Column names are case-sensitive.
-
-### Full table scans
-
-Unless a query has an `==` filter on every column of the partition key, or a filter on an indexed
-column, Cassandra has to read the whole table, on every node. `cqlsh` refuses such a query unless it
-says `ALLOW FILTERING`. `sq` applies one rule to every query: by default, it refuses one that has to
-read a whole table but doesn't return every row. The one exception is a plain `count` of a table.
-
-In these examples, `actor_id` is the partition key of `actor`:
-
-| Query                                                                                         | Default                                 |
-| --------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `.actor`                                                                                      | Runs. You asked for every row.          |
-| `.actor \| order_by(.last_name)`                                                              | Runs. It also returns every row.        |
-| `.actor \| .[0:10]`                                                                           | Runs, and reads only 10 rows.           |
-| `.actor \| order_by(.actor_id) \| .[0:10]`                                                    | Refused. It has to sort every row.      |
-| `.actor \| where(.actor_id == 1)`                                                             | Runs. Cassandra looks up the key.       |
-| `.actor \| where(.first_name == "TOM")`                                                       | Refused, unless `first_name` is indexed |
-| `.actor \| count`                                                                             | Runs. Cassandra counts the rows.        |
-| `.actor \| where(.first_name == "TOM") \| count`                                              | Refused, unless `first_name` is indexed |
-| `.actor \| .last_name \| unique`                                                              | Refused                                 |
-| `.actor \| join(.film_actor, .actor_id)`                                                      | Refused                                 |
-| `.actor:a \| join(.film_actor:fa, .actor_id) \| where(.a.actor_id == 1 && .fa.actor_id == 1)` | Runs. It has a key for each table.      |
-
-The error says what the query lacks:
-
-```shell
-$ sq '@sakila_cass.actor | where(.first_name == "TOM")'
-sq: @sakila_cass: scan of table "actor": disabled by option driver.cassandra.allow-full-scan
-The query has to read every row of actor, but doesn't return every row. It has no usable filter on the partition key (actor_id) or an indexed column.
-```
-
-Cassandra stores rows by a hash of the partition key, and sorts only the rows of a partition. So an
-`order_by` with a row range needs a filter too, even if it sorts on the partition key. An index on
-the column doesn't help. If any rows will do, leave out the `order_by`.
-
-A `count` still makes Cassandra read the whole table, so it can be slow. Cassandra sends one response
-when it has finished, and `sq` waits for it for as long as the source's [`timeout`](#connection-string),
-which is one minute by default. To count a very large table, raise that.
-
-If the table is small, or you accept the cost, allow scans for one query:
-
-```shell
-$ sq '@sakila_cass.actor | where(.first_name == "TOM")' --driver.cassandra.allow-full-scan
-actor_id  first_name  last_name  last_update
-42        TOM         MIRANDA    2006-02-15T04:34:33Z
-38        TOM         MCKELLEN   2006-02-15T04:34:33Z
-```
-
-Or allow them for every query of a source:
-
-```shell
-$ sq config set --src @sakila_cass driver.cassandra.allow-full-scan true
-```
-
-`sq` doesn't use an estimate or a list of rules to tell whether a filter is efficient. It asks the
-server to prepare the statement, so secondary indexes, SASI and SAI work as they do in `cqlsh`. The
-rule doesn't apply to [`sq sql`](#cql), or to Cassandra's virtual tables, such as
-`system_views.settings`.
-
-### Values that differ in SQLite
-
-The scratch database is SQLite. Where it can't do what Cassandra does, the query fails:
-
-- **`timeuuid` order.** Cassandra orders a `timeuuid` by its time, and SQLite would order its text.
-  A query can sort on a `timeuuid`, or compare one with `<` or `>`, only if Cassandra can do that
-  part. That's so for a clustering column, in the rows of one partition. Otherwise, sort on a
-  `timestamp` column. `==` and `!=` always work, and `min` and `max` never do.
-- **Large decimals.** SQLite holds about 15 significant digits of a `decimal`, and 64 bits of a
-  `varint`. `sq` reports a value that doesn't fit, and never rounds it.
-- **NaN.** SQLite has no `NaN`.
-
-[`sq diff --data`](/docs/diff) sorts a table whose primary key columns are integers, in SQLite. So
-it fails if any column of such a table has a value that SQLite can't hold.
-
-SQLite sorts a `uuid`, an `inet` or a collection by its text, so `10.0.0.1` comes before `9.0.0.1`.
-
-SQLite also drops the trailing zeros of a `decimal`: `1.50` becomes `1.5`. In Cassandra, those are
-different values in a partition key. If a table has both keys, and you `--insert` the result of a
-query that ran in SQLite into a table with the same key, one row overwrites the other.
+The line that starts with `-- @sakila/cass:` is the CQL. The SQL under `-- sqlite3:` runs in the
+scratch database, which is SQLite. A few Cassandra values
+[don't work there](#limits-of-the-scratch-database).
 
 ### CQL
 
 [`sq sql`](/docs/cmd/sql) sends a statement to Cassandra unchanged:
 
 ```shell
-$ sq sql --src @sakila_cass 'SELECT TTL(first_name), WRITETIME(first_name) FROM actor WHERE actor_id = 1'
+$ sq sql --src @sakila/cass 'SELECT TTL(first_name), WRITETIME(first_name) FROM actor WHERE actor_id = 1'
 ttl(first_name)  writetime(first_name)
 NULL             1798028627886443
 ```
@@ -201,20 +211,25 @@ NULL             1798028627886443
 
 ## Writes
 
-[`--insert`](/docs/output#insert) writes the result of a query on any source into an existing table:
+[`--insert`](/docs/output#insert) writes the result of a query on any source into an existing table.
+`sq` can't create the table for you, because a Cassandra table needs a primary key that suits its
+queries. Create it with `cqlsh`, or with [`sq sql`](#cql):
 
 ```shell
-$ sq '@pg.actor' --insert @sakila_cass.actor
-200 rows inserted into @sakila_cass.actor
+$ sq sql --src @sakila/cass 'CREATE TABLE actor_copy (actor_id int PRIMARY KEY, first_name text, last_name text, last_update timestamp)'
+rows affected: unsupported
+
+$ sq '@sakila/pg.actor' --insert @sakila/cass.actor_copy
+200 rows inserted into @sakila/cass.actor_copy
 ```
 
-`sq` can't create the table. A Cassandra table needs a primary key that suits its queries, and `sq`
-can't choose that for you. Create the table with `cqlsh`, or with [`sq sql`](#cql).
+Cassandra doesn't report how many rows a statement affects, so `sq sql` prints
+`rows affected: unsupported`. The statement still ran.
 
 - **An insert replaces.** In Cassandra, `INSERT` overwrites a row that has the same primary key. If
   several of the rows that you insert have the same key, the last one wins.
-- **NULL is written.** A `NULL` clears the column's value, and Cassandra stores a tombstone for it.
-  To keep existing values, leave the column out of the query.
+- **`NULL` erases.** Inserting a `NULL` erases the column's existing value. To keep existing values,
+  leave the column out of the query.
 - **No transactions.** If an insert fails, the rows that `sq` already wrote stay in the table. The
   error says how many: `158492 rows written; 64 rows in an unconfirmed batch`. An unconfirmed row is
   one that `sq` sent, but got no answer for. You can run the insert again: each row replaces the one
@@ -244,7 +259,7 @@ can't choose that for you. Create the table with `cqlsh`, or with [`sq sql`](#cq
 A collection, a tuple, a vector and a value of a user-defined type are JSON:
 
 ```shell
-$ sq '@sakila_cass.film | where(.film_id == 1) | .title, .special_features'
+$ sq '@sakila/cass.film | where(.film_id == 1) | .title, .special_features'
 title             special_features
 ACADEMY DINOSAUR  ["Behind the Scenes","Deleted Scenes"]
 ```
@@ -253,17 +268,66 @@ To insert one, give the same JSON text. `sq` keeps every digit of the numbers in
 
 `sq` shows a tuple whose fields are all `NULL` as `NULL`.
 
+<span id="values-that-differ-in-sqlite"></span>
+
+## Limits of the scratch database
+
+When `sq` runs part of a query in its [scratch database](#how-sq-runs-a-query), the rows are copied
+to SQLite, which can't handle every Cassandra value.
+
+The query fails, rather than return a wrong result, if it has to:
+
+- **Sort or compare a `timeuuid`.** Cassandra orders a `timeuuid` by its time, but SQLite would
+  order its text. This affects `order_by`, `<`, `>`, `min` and `max`. Sort on a `timestamp` column
+  instead. `==` and `!=` work. So do `order_by`, `<` and `>` on a clustering column within one partition,
+  if Cassandra can do that part of the query itself.
+- **Copy a large number.** SQLite holds about 15 significant digits of a `decimal`, and 64 bits of a
+  `varint`.
+- **Copy a `NaN`.** SQLite has no `NaN`.
+
+[`sq diff --data`](/docs/diff) uses the scratch database to sort a table that has an integer primary
+key. If any column of the table has a value that SQLite can't hold, the diff fails.
+
+Two other values behave differently, without an error:
+
+- **`uuid`, `inet` and collections** are sorted as text, so `10.0.0.1` comes before `9.0.0.1`.
+- **`decimal`** loses its trailing zeros: `1.50` becomes `1.5`. This matters only if you insert the
+  result into a table with a `decimal` partition key. Cassandra treats `1.50` and `1.5` as different
+  keys, but after the copy they're the same, so one row overwrites the other.
+
 ## Inspect
 
 [`sq inspect`](/docs/inspect) works on a source or a table. A keyspace is a schema, and the cluster
 is the only catalog.
 
+To find a table's partition key, use YAML or JSON output, and look under `layout`. `partitioning`
+has the partition key, and `sort_order` has the clustering columns, which sort the rows within a
+partition:
+
+```shell
+$ sq inspect @sakila/cass.film_actor --yaml
+```
+
+```yaml
+# Excerpt
+layout:
+  sort_order:
+    - column: film_id
+      direction: asc
+  partitioning:
+    method: value
+    keys:
+      - column: actor_id
+```
+
+So in `film_actor`, filter on `actor_id`. You can add a filter on `film_id`, such as
+`where(.actor_id == 1 && .film_id > 500)`.
+
+The text output, and `primary_key` in YAML and JSON, mark both kinds of column as the primary key.
+
 - **Row counts** are unknown, since Cassandra can only count by reading the table: `ROWS` is empty,
   and `row_count` is `-1` in JSON and YAML.
 - **Columns** are in Cassandra's order: the primary key, then static columns, then the rest by name.
-- **Keys:** `primary_key` is true for a partition key or clustering column. In JSON and YAML,
-  `layout` tells them apart: `partitioning` holds the partition key, and `sort_order` the clustering
-  columns.
 - **Materialized views** are listed as views.
 - `sq inspect --dbprops` shows the cluster, data center, partitioner, and the keyspace's
   replication.
