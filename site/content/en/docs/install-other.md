@@ -19,6 +19,16 @@ On macOS, Windows and the most common Linux distributions, use the commands on t
 Each [release](https://github.com/neilotoole/sq/releases/latest) has binaries for macOS, Linux and
 Windows. Download the one for your system, and put `sq` in a directory on your `PATH`.
 
+On macOS, a binary that you download with a browser may be blocked, with a warning that Apple can't
+check it. That's because the `sq` binaries aren't signed with an Apple developer certificate. To
+allow it, run this in the directory that contains `sq`:
+
+```shell
+xattr -d com.apple.quarantine sq
+```
+
+This doesn't affect `sq` installed with Homebrew.
+
 ## Nix
 
 `sq` is in [nixpkgs](https://search.nixos.org/packages?query=sq). Use whichever command you use for
@@ -39,9 +49,9 @@ behind the latest release.
 
 ## Other packages
 
-These packages are maintained by others, not by the `sq` project. They can lag behind the latest
-release, and some are built with different features. [Repology](https://repology.org/project/sq/versions)
-shows the version each one has.
+These packages are maintained by others, not by the `sq` project. Some are many releases behind, or
+are built with different features. Before you install one, check its version on
+[Repology](https://repology.org/project/sq/versions).
 
 | Platform      | Package                                                                        | Install                                   |
 | ------------- | ------------------------------------------------------------------------------ | ----------------------------------------- |
@@ -64,8 +74,8 @@ The `sq` image is published to
 
 Before `v0.58.1`, the default image included the tools that are now only in `full`.
 
-For a particular release, use its version as the tag, such as `v0.58.1`. For the full variant,
-append `-full`, as in `v0.58.1-full`.
+For a particular release, use its version as the tag, such as `v0.59.0`. For the full variant,
+append `-full`, as in `v0.59.0-full`.
 
 To keep a container running in the background, and open a shell in it when you need one:
 
@@ -101,25 +111,6 @@ Don't use `go install github.com/neilotoole/sq@latest`. It leaves out the SQLite
 enable FTS5 and math functions such as `sqrt`, and the resulting binary reports its version as
 `v0.0.0-dev`.
 
-### Packaging `sq` {#packaging}
-
-A build from source doesn't check for new releases automatically, so a distribution package
-doesn't need a patch to stop `sq` from contacting the network. To turn on the
-[update check](/docs/cmd/version#update-check), as the `sq` release builds do, add this ldflag:
-
-```shell
--X github.com/neilotoole/sq/cli/buildinfo.UpdateCheck=enabled
-```
-
-The build must also set `buildinfo.Version` to the release version, such as `v0.58.2`. Otherwise
-it's a development build, which doesn't check.
-
-Homebrew builds check unless the ldflag sets `UpdateCheck=disabled`, because `sq` detects them at
-runtime. Nix installs never check automatically, and neither does `sq` in a Linux container run by
-Docker or Podman. With other container runtimes, such as those under Kubernetes, `sq` may only
-recognize its own Docker image, and it doesn't recognize Windows containers. To be sure, set
-`SQ_NO_UPDATE_CHECK=1` there. Whatever the build, the user can run `sq version --check`.
-
 ## Install script
 
 `install.sh` detects your OS and installs `sq` with its package manager:
@@ -129,15 +120,16 @@ recognize its own Docker image, and it doesn't recognize Windows containers. To 
 - Otherwise, it installs the platform's own `sq` package, which can lag behind the latest release.
 - On Alpine, it currently installs the release `.apk`.
 
-The following have been tested:
+It supports these package managers:
 
 | Package Manager | OS / Distribution                    | Architecture    | Installs                                          |
 | --------------- | ------------------------------------ | --------------- | ------------------------------------------------- |
 | `apt`           | Debian-based (Ubuntu etc.)           | `arm64` `amd64` | `sq` from the project's apt repository            |
 | `yum`           | RPM-based (Rocky Linux, Fedora etc.) | `arm64` `amd64` | `sq` from the project's yum repository            |
 | `apk`           | Alpine Linux                         | `arm64` `amd64` | the release `.apk` (rerun `install.sh` to update) |
-| `pacman`        | Arch Linux                           | `amd64`         | the AUR `sq-bin` package                          |
-| `yay`           | Arch Linux                           | `amd64`         | the AUR `sq-bin` package                          |
+| `pacman`        | Arch Linux                           | `arm64` `amd64` | the AUR `sq-bin` package                          |
+| `yay`           | Arch Linux                           | `arm64` `amd64` | the AUR `sq-bin` package                          |
+| `paru`          | Arch Linux                           | `arm64` `amd64` | the AUR `sq-bin` package                          |
 | `xbps`          | Void Linux                           | `arm64` `amd64` | Void's `sq` package                               |
 | `brew`          | macOS                                | `arm64` `amd64` | Homebrew's `sq` formula                           |
 | `brew`          | Linux                                | `arm64` `amd64` | Homebrew's `sq` formula                           |
@@ -175,3 +167,22 @@ scoop uninstall sq
 scoop bucket rm sq
 scoop install sq
 ```
+
+## Packaging `sq` {#packaging}
+
+A build from source doesn't check for new releases automatically, so a distribution package
+doesn't need a patch to stop `sq` from contacting the network. To turn on the
+[update check](/docs/cmd/version#update-check), as the `sq` release builds do, add this ldflag:
+
+```shell
+-X github.com/neilotoole/sq/cli/buildinfo.UpdateCheck=enabled
+```
+
+The build must also set `buildinfo.Version` to the release version, such as `v0.59.0`. Otherwise
+it's a development build, which doesn't check.
+
+Homebrew builds check unless the ldflag sets `UpdateCheck=disabled`, because `sq` detects them at
+runtime. Nix installs never check automatically, and neither does `sq` in a Linux container run by
+Docker or Podman. With other container runtimes, such as those under Kubernetes, `sq` may only
+recognize its own Docker image, and it doesn't recognize Windows containers. To be sure, set
+`SQ_NO_UPDATE_CHECK=1` there. Whatever the build, the user can run `sq version --check`.
