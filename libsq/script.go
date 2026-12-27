@@ -132,6 +132,11 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 		opts: opts,
 		res:  &res,
 	}
+	if arger, ok := grip.SQLDriver().(driver.ScriptQueryArger); ok {
+		if x.queryArgs, err = arger.ScriptQueryArgs(conn); err != nil {
+			return res, err
+		}
+	}
 	// The script has one progress bar, not one for each statement.
 	stmtCtx := progress.NewContext(ctx, nil)
 	splitter := sqlsplit.New(r, dlct.Script)
@@ -185,6 +190,10 @@ type scriptExec struct {
 	res  *ScriptResult
 	tx   scriptTx
 	opts ScriptOpts
+
+	// queryArgs is from driver.ScriptQueryArger.
+	queryArgs []any
+
 	dlct dialect.Dialect
 }
 
@@ -206,16 +215,23 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE", "TRUNCATE":
 		changesRows = true
 	case "COPY":
-		if changesRows, err = copiesIntoTable(stmt, x.dlct.Script); err != nil {
+		var toStdout bool
+		if changesRows, toStdout, err = copyTarget(stmt, x.dlct.Script); err != nil {
 			return err
+		}
+		if toStdout && x.dlct.Script.CopyData {
+			return errz.New("COPY ... TO STDOUT is not supported")
 		}
 	default:
 	}
 
 	var affected int64
-	if x.isQuery(stmt, changesRows) {
+	switch {
+	case stmt.CopyData != nil:
+		affected, err = x.copyIn(ctx, stmt)
+	case x.isQuery(stmt, changesRows):
 		affected, err = x.query(ctx, stmt, changesRows)
-	} else {
+	default:
 		affected, err = x.execStmt(ctx, stmt.Text)
 	}
 	if err != nil {
@@ -231,15 +247,16 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 	return err
 }
 
-// copiesIntoTable returns true if stmt, which is a COPY, is like "COPY t FROM
-// 'x.csv'". The other kind, "COPY t TO 'x.csv'", changes no rows in the database.
-func copiesIntoTable(stmt sqlsplit.Stmt, rules *sqlsplit.Rules) (bool, error) {
+// copyTarget says where stmt, which is a COPY, copies to. If it's like "COPY t
+// FROM 'x.csv'", intoTable is true. The other kind, "COPY t TO 'x.csv'", changes
+// no rows in the database. If it's like "COPY t TO STDOUT", toStdout is true.
+func copyTarget(stmt sqlsplit.Stmt, rules *sqlsplit.Rules) (intoTable, toStdout bool, err error) {
 	toks, err := sqlsplit.Tokens(stmt.Text, rules)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	var depth int
-	for _, tok := range toks {
+	for i, tok := range toks {
 		switch {
 		case tok == "(":
 			depth++
@@ -247,12 +264,34 @@ func copiesIntoTable(stmt sqlsplit.Stmt, rules *sqlsplit.Rules) (bool, error) {
 			depth--
 		case depth > 0:
 		case strings.EqualFold(tok, "FROM"):
-			return true, nil
+			return true, false, nil
 		case strings.EqualFold(tok, "TO"):
-			return false, nil
+			return false, i+1 < len(toks) && sqlsplit.IsStdio(toks[i+1]), nil
 		}
 	}
-	return false, nil
+	return false, false, nil
+}
+
+// changesRowsInWith returns true if a query in the WITH clause of stmt can change
+// rows, as in "WITH x AS (DELETE FROM t RETURNING a) SELECT a FROM x". It can
+// return true for other statements, such as one with a column that's named
+// "delete".
+func changesRowsInWith(stmt sqlsplit.Stmt, rules *sqlsplit.Rules) (bool, error) {
+	if len(stmt.Text) < 4 || !strings.EqualFold(stmt.Text[:4], "WITH") {
+		return false, nil
+	}
+	toks, err := sqlsplit.Tokens(stmt.Text, rules)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(toks, func(tok string) bool {
+		switch strings.ToUpper(tok) {
+		case "INSERT", "UPDATE", "DELETE", "MERGE":
+			return true
+		default:
+			return false
+		}
+	}), nil
 }
 
 // mayHaveNoResult returns true if whether stmt returns rows depends on more than
@@ -267,7 +306,8 @@ func (x *scriptExec) isQuery(stmt sqlsplit.Stmt, changesRows bool) bool {
 	if changesRows {
 		return stmt.Returning
 	}
-	if mayHaveNoResult(stmt) {
+	if mayHaveNoResult(stmt) || stmt.Verb == "" {
+		// Without a verb, it's a query such as "(SELECT 1)", or not a statement.
 		return true
 	}
 	// The error is for text that isn't a statement. The database's own error for
@@ -290,9 +330,31 @@ func (x *scriptExec) execStmt(ctx context.Context, stmt string) (affected int64,
 	return affected, errw(err)
 }
 
+// copyIn runs stmt with its CopyData.
+func (x *scriptExec) copyIn(ctx context.Context, stmt sqlsplit.Stmt) (affected int64, err error) {
+	copier, ok := x.grip.SQLDriver().(driver.CopyInExecer)
+	if !ok {
+		return 0, errz.Errorf("%s: COPY ... FROM STDIN is not supported", x.dlct.Type)
+	}
+	affected, err = copier.ExecCopyIn(ctx, x.conn, stmt.Text, stmt.CopyData)
+	if err != nil && ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	if dataErr := stmt.CopyData.Err(); dataErr != nil {
+		// The database's error only repeats it.
+		return 0, dataErr
+	}
+	return affected, err
+}
+
 // query runs stmt, and returns the number of records written. Arg changesRows is
 // true if stmt also changes data.
 func (x *scriptExec) query(ctx context.Context, stmt sqlsplit.Stmt, changesRows bool) (written int64, err error) {
+	if !changesRows {
+		if changesRows, err = changesRowsInWith(stmt, x.dlct.Script); err != nil {
+			return 0, err
+		}
+	}
 	newWriter := func() (RecordWriter, error) {
 		return x.opts.NewRecordWriter(x.res.Results + 1)
 	}
@@ -352,7 +414,7 @@ func (x *scriptExec) queryInTx(ctx context.Context, stmt string, recw RecordWrit
 func (x *scriptExec) queryDB(ctx context.Context, db sqlz.DB, stmt string, recw RecordWriter) (
 	written int64, err error,
 ) {
-	err = querySQL(ctx, x.grip, db, recw, nil, sqlQuery{text: stmt, inScript: true})
+	err = querySQL(ctx, x.grip, db, recw, nil, sqlQuery{text: stmt, args: x.queryArgs, inScript: true})
 	written, waitErr := recw.Wait()
 	if err != nil {
 		return written, PreferWriterErr(err, waitErr)
@@ -388,16 +450,7 @@ func (t *scriptTx) executed(stmt sqlsplit.Stmt, rules *sqlsplit.Rules, affected 
 	case "BEGIN", "START":
 		t.marks = append(t.marks, scriptTxMark{affected: affected})
 		return affected, nil
-	case "COMMIT", "END":
-		t.marks = nil
-		return affected, nil
-	case "ABORT":
-		if t.open() {
-			affected = t.marks[0].affected
-		}
-		t.marks = nil
-		return affected, nil
-	case "SAVEPOINT", "RELEASE", "ROLLBACK":
+	case "COMMIT", "END", "ABORT", "SAVEPOINT", "RELEASE", "ROLLBACK", "PREPARE":
 	default:
 		return affected, nil
 	}
@@ -406,10 +459,37 @@ func (t *scriptTx) executed(stmt sqlsplit.Stmt, rules *sqlsplit.Rules, affected 
 	if err != nil {
 		return affected, err
 	}
-	name := savepointName(toks[len(toks)-1])
-	if stmt.Verb == "SAVEPOINT" {
+	last := toks[len(toks)-1]
+	// "COMMIT AND CHAIN" begins another transaction, but "COMMIT AND NO CHAIN"
+	// doesn't.
+	chains := len(toks) > 2 && strings.EqualFold(last, "CHAIN") && strings.EqualFold(toks[len(toks)-2], "AND")
+	end := func(affected int64) (int64, error) {
+		t.marks = nil
+		if chains {
+			t.marks = []scriptTxMark{{affected: affected}}
+		}
+		return affected, nil
+	}
+	name := savepointName(last)
+	switch stmt.Verb {
+	case "PREPARE":
+		// "PREPARE TRANSACTION 'x'" ends the transaction, but "PREPARE x AS SELECT
+		// 1" is for a prepared statement.
+		if len(toks) == 3 && strings.EqualFold(toks[1], "TRANSACTION") {
+			return end(affected)
+		}
+		return affected, nil
+	case "COMMIT", "END":
+		return end(affected)
+	case "ABORT":
+		if t.open() {
+			affected = t.marks[0].affected
+		}
+		return end(affected)
+	case "SAVEPOINT":
 		t.marks = append(t.marks, scriptTxMark{name: name, affected: affected})
 		return affected, nil
+	default:
 	}
 
 	// A name can be used again, and then means the latest savepoint.
@@ -428,8 +508,7 @@ func (t *scriptTx) executed(stmt sqlsplit.Stmt, rules *sqlsplit.Rules, affected 
 		affected = t.marks[i].affected
 		t.marks = t.marks[:i+1]
 	default:
-		affected = t.marks[0].affected
-		t.marks = nil
+		return end(t.marks[0].affected)
 	}
 	return affected, nil
 }
