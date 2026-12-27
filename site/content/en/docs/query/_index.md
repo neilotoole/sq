@@ -726,212 +726,40 @@ actor_id  first_name  last_name  last_update
 
 ## Joins
 
-Use the `join` construct to [join](https://en.wikipedia.org/wiki/Join_(SQL))
-two or more tables. You can join tables in a
-single data source, or across data sources. That is, you can join a Postgres table
-and a CSV file, or an Excel worksheet and a JSON file, etc.
-
-Given our Sakila dataset, let's say we want to get the names of the films
-that each actor appears in. The relevant tables here are `actor`, `film_actor`,
-and `film`.
-
-In SQL, the join would look like:
-
-```sql
-SELECT first_name, last_name, title
-FROM actor a
-    INNER JOIN film_actor fa ON a.actor_id = fa.actor_id
-    INNER JOIN film f ON fa.film_id = f.film_id
-```
-
-The most terse `sq` query to express this is:
+Use `join` to combine tables. For example, to get the films that each actor appears in, join `actor`
+to `film_actor`, and then to `film`:
 
 ```shell
-$ sq '.actor | join(.film_actor, .actor_id) | join(.film, .film_id) | .first_name, .last_name, .title | .[0:3]'
+$ sq '.actor
+    | join(.film_actor, .actor_id)
+    | join(.film, .film_id)
+    | .first_name, .last_name, .title
+    | .[0:3]'
 first_name  last_name  title
 PENELOPE    GUINESS    ACADEMY DINOSAUR
 PENELOPE    GUINESS    ANACONDA CONFESSIONS
 PENELOPE    GUINESS    ANGELS LIFE
 ```
 
-The general form of a join is:
+Here, `.actor_id` is a column that both tables have. If the columns have different names, write a
+comparison instead:
 
 ```shell
-join_type(.table, predicate_expression)
+$ sq '.store
+    | join(.staff, .store.manager_staff_id == .staff.staff_id)
+    | .store.store_id, .staff.first_name, .staff.last_name'
+store_id  first_name  last_name
+1         Mike        Hillyer
+2         Jon         Stephens
 ```
 
-### Join types
-
-The usual SQL join types are supported, except `NATURAL JOIN`[^1]. Each join
-type has a short form and a synonym, e.g. `fojoin` and `full_outer_join`. You can use
-either form in your query.
-
-| Join type | Synonym            | SQL                | Notes                                                              |
-| --------- | ------------------ | ------------------ | ------------------------------------------------------------------ |
-| `join`    | `inner_join`       | `INNER JOIN`       | <small>A plain SQL `JOIN` is actually an `INNER JOIN`</small>      |
-| `ljoin`   | `left_join`        | `LEFT JOIN`        |                                                                    |
-| `lojoin`  | `left_outer_join`  | `LEFT OUTER JOIN`  |                                                                    |
-| `rjoin`   | `right_join`       | `RIGHT JOIN`       |                                                                    |
-| `rojoin`  | `right_outer_join` | `RIGHT OUTER JOIN` |                                                                    |
-| `fojoin`  | `full_outer_join`  | `FULL OUTER JOIN`  | <small>Not supported in [MySQL](/docs/drivers/mysql)</small>       |
-| `xjoin`   | `cross_join`       | `CROSS JOIN`       | <small>Doesn't take a predicate, e.g. `xjoin(.film_actor)`</small> |
-
-[^1]: `NATURAL JOIN` is not implemented, for several reasons. It's not universally
-    supported (e.g. [SQL Server](/docs/drivers/sqlserver)). It's considered an [anti-pattern](https://stackoverflow.com/a/6039758) by some.
-    And in testing, it doesn't always work consistently from one DB to the other, leading to user surprise.
-    That said, it's possible this decision will be reconsidered based on [user feedback](https://github.com/neilotoole/sq/issues/new/choose).
-
-### Join predicate
-
-The join predicate is an expression that renders to the SQL `JOIN ... ON x` term.
-
-Let's take our terse example from above.
-
-```shell
-$ sq '.actor | join(.film_actor, .actor_id) | join(.film, .film_id) | .first_name, .last_name, .title'
-```
-
-The most explicit form of that query would be (linebreaks added for legibility):
-
-```shell
-$ sq '.actor
-| join(.film_actor, .actor.actor_id == .film_actor.actor_id)
-| join(.film, .film_actor.film_id == .film.film_id)
-| .actor.first_name, .actor.last_name, .film.title'
-```
-
-The query above is obviously needlessly verbose.
-
-### Table aliases
-
-We can use _table aliases_ to make the query more legible:
-
-```shell
-$ sq '.actor:a
-| join(.film_actor:fa, .a.actor_id == .fa.actor_id)
-| join(.film:f, .fa.film_id == .f.film_id)
-| .a.first_name, .a.last_name, .f.title'
-```
-
-Table aliases work like [column aliases](#column-aliases).
-
-Aliases also serve to disambiguate
-[cross-source joins](#cross-source-joins) where participants happen
-to share a table name; see
-[Same-name tables across sources](#same-name-tables-across-sources)
-below.
-
-Note that table aliases aren't
-restricted to join scenarios. You can generally use them anywhere you reference a table,
-although it's often somewhat pointless:
-
-```shell
-# No table alias
-$ sq '.actor | .first_name, .last_name'
-
-# With table alias
-$ sq '.actor:a | .a.first_name, .a.last_name'
-```
-
-### Unary join predicate
-
-In the common case where tables are joined on equality of
-identically-named columns, you can simply specify the column name.
-
-```shell
-# Explicit column equality predicate
-$ sq '.actor | join(.film_actor, .actor.actor_id == .film_actor.actor_id)'
-
-# Much better!
-$ sq '.actor | join(.film_actor, .actor_id)'
-```
-
-This form is logically equivalent to SQL's `USING(col)` mechanism, although
-`sq` chooses to render it using the explicit equality comparison `ON tbl1.col = tbl2.col`.
-
-### Multiple join predicates
-
-The join predicate is an expression, and can feature an arbitrary number
-of terms. For example:
-
-```shell
-$ sq '.tbl1 | join(.tbl2, .tbl1.col1 == .tbl2.col1 && .tbl1.col2 != .tbl2.col2)'
-```
-
-This would render to:
-
-```sql
-SELECT * FROM "tbl1" INNER JOIN "tbl2"
-    ON "tbl1"."col1" = "tbl2"."col1"
-    AND "tbl1"."col2" != "tbl2"."col2"
-```
-
-Like any `sq` expression, you can add parentheses if desired.
-
-```shell
-$ sq '.tbl1 | join(.tbl2, (.tbl1.col1 == .tbl2.col1) && (.tbl1.col2 != .tbl2.col2))'
-```
-
-### No join predicate
-
-`CROSS JOIN` is the odd man out, in that it doesn't take a predicate.
-
-```shell
-$ sq '.film:f | xjoin(.language:l) | .f.title, .l.name'
-```
+If both tables have a column that you select or filter on, name the table too, as in
+`.actor.actor_id`. Otherwise, the column is <span id="ambiguous-columns"></span>[ambiguous](/docs/query/joins#ambiguous-columns).
 
 ### Cross-source joins
 
-<span id="join"></span>`sq` can join across two or more data sources. Given three sources:
-
-- `@sakila/pg12` (Postgres)
-- `@sakila/my8` (MySQL)
-- `@sakila/ms17` (Microsoft SQL Server)
-
-You can join them as follows:
-
-```shell
-$ sq '@sakila/pg12.actor
-| join(@sakila/my8.film_actor, .actor_id)
-| join(@sakila/ms17.film, .film_id)
-| .first_name, .last_name, .title'
-```
-
-If there's an active source (`@sakila/pg12` in this example),
-you don't need to qualify the left (first) table:
-
-```shell
-$ sq '.actor
-| join(@sakila/my8.film_actor, .actor_id)
-| join(@sakila/ms17.film, .film_id)
-| .first_name, .last_name, .title'
-```
-
-If the handle is omitted from any join table reference, the table's
-source is assumed to be that of the leftmost table.
-
-```shell
-$ sq '@sakila/pg12.actor
-| join(@sakila/my8.film_actor, .actor_id)
-| join(.film, .film_id)
-| .first_name, .last_name, .title'
-```
-
-In the example above, the `.film` table's source is taken
-to be the same as the `@sakila/pg12.actor`
-table's source, i.e. `@sakila/pg12`.
-
-With `@sakila/pg12` as the active source, this query is equivalent to the above:
-
-```shell
-$ sq '.actor
-| join(@sakila/my8.film_actor, .actor_id)
-| join(.film, .film_id)
-| .first_name, .last_name, .title'
-```
-
-[Piped data](#stdin) can take part in a join too. Here a CSV file on stdin is
-joined with a table in `@sakila/pg12`:
+<span id="join"></span>You can also join tables from different sources, such as a CSV file and a Postgres
+database:
 
 ```shell
 $ cat actor.csv | sq '@stdin.data
@@ -945,145 +773,19 @@ PENELOPE    GUINESS    23
 PENELOPE    GUINESS    25
 ```
 
-{{< alert icon="👉" >}}
-How do cross-source joins work?
+`sq` copies both tables to a temporary database to join them, so this is best suited to smaller
+tables.
 
-The implementation is very basic (and could be dramatically enhanced).
-Given a two-source join:
+### More about joins
 
-1. `sq` copies the full contents of the left table to the [join DB](/docs/concepts#join-db).
-2. `sq` copies the full contents of the right table to the join DB.
-3. `sq` executes the query against the join DB.
+The [Joins page](/docs/query/joins) covers these in more detail:
 
-Given that this naive implementation performs a full copy of both tables, cross-source joins
-are only suitable for smaller datasets.
-
-From a [Cassandra](/docs/drivers/cassandra#full-table-scans) table, `sq` copies only the rows and
-columns that the query needs.
-{{< /alert >}}
-
-#### Same-name tables across sources
-
-When two sources contribute tables with the same name, the join DB
-can only hold one table by that name. `sq` resolves this automatically:
-the first occurrence keeps its bare name, and subsequent ones get a
-numeric-suffixed alias (`actor`, `actor_2`, `actor_3`, ...).
-
-```shell
-$ sq '@src1.actor | join(@src2.actor, .actor_id) | .actor.first_name'
-```
-
-`sq` runs this SQL in the join DB:
-
-```sql
-SELECT "actor"."first_name"
-FROM "actor"
-INNER JOIN "actor_2" ON "actor"."actor_id" = "actor_2"."actor_id"
-```
-
-Both tables have a `first_name` column, so the query has to say which one it means. Here, `.actor`
-is the table from `@src1`. See [ambiguous columns](#ambiguous-columns).
-
-The same applies when both names differ only in case. `sq` treats
-`Actor` and `actor` as colliding because the join DB (SQLite) compares
-identifier names case-insensitively even when double-quoted.
-
-If you have already given each participant a distinct
-[table alias](#table-aliases), that wins and no rename happens:
-
-```shell
-$ sq '@src1.actor:a | join(@src2.actor:b, .a.actor_id == .b.actor_id) | .a.first_name'
-```
-
-But two participants in the same cross-source join cannot share an
-explicit alias. The following is rejected up front:
-
-```shell
-$ sq '@src1.actor:x | join(@src2.actor:x, .x.actor_id == .x.actor_id) | .first_name'
-sq: cross-source join: duplicate table alias "x"
-```
-
-Give them different aliases to fix.
-
-### Ambiguous columns
-
-There are two scenarios where column name ambiguity can cause trouble: in
-the query, and in the result set.
-
-Both `actor` and `film_actor` have an `actor_id` column. Selecting `.actor_id`
-without naming its table fails. On Postgres, the error looks like this.
-
-```shell
-$ sq '.actor | join(.film_actor, .actor_id) | .first_name, .actor_id'
-sq: ... ERROR: column reference "actor_id" is ambiguous (SQLSTATE 42702)
-```
-
-The solution here is to qualify the `.actor_id` column, using either the
-table name, or table alias (if specified).
-
-```shell
-# Explicitly specify the column's table
-$ sq '.actor | join(.film_actor, .actor_id) | .first_name, .actor.actor_id'
-
-# Same, but using table alias
-$ sq '.actor:a | join(.film_actor, .actor_id) | .first_name, .a.actor_id'
-```
-
-If you do want the column values from both tables, you can use a column alias:
-
-```shell
-$ sq '.actor:a | join(.film_actor:fa, .actor_id)
-| .first_name, .a.actor_id:a_actor, .fa.actor_id:fa_actor'
-first_name  a_actor  fa_actor
-PENELOPE    1        1
-```
-
-What happens if you don't use a column alias?
-
-```shell
-$ sq '.actor:a | join(.film_actor:fa, .actor_id) | .first_name, .a.actor_id, .fa.actor_id'
-first_name  actor_id  actor_id_1
-PENELOPE    1         1
-```
-
-`sq` automatically renames duplicate column names in the result set. Thus the
-second `actor_id` column becomes `actor_id_1`. This is most frequently seen
-when executing a `SELECT * FROM tbl1 JOIN tbl2`: note the `actor_id_1` and
-`last_update_1` columns.
-
-```shell
-$ sq '.actor | join(.film_actor, .actor_id) | .[0:1]'
-actor_id  first_name  last_name  last_update           actor_id_1  film_id  last_update_1
-1         PENELOPE    GUINESS    2006-02-15T04:34:33Z  1           1        2006-02-15T05:05:03Z
-```
-
-The renaming behavior is configurable via the [`result.column.rename`](/docs/config/#resultcolumnrename)
-option.
-
-### Join examples
-
-```shell
-# INNER JOIN
-$ sq '.actor | join(.film_actor, .actor_id)'
-
-# LEFT JOIN
-$ sq '.actor | ljoin(.film_actor, .actor_id)'
-
-# LEFT OUTER JOIN
-$ sq '.actor | lojoin(.film_actor, .actor_id)'
-
-# RIGHT JOIN
-$ sq '.actor | rjoin(.film_actor, .actor_id)'
-
-# RIGHT OUTER JOIN
-$ sq '.actor | rojoin(.film_actor, .actor_id)'
-
-# FULL OUTER JOIN
-$ sq '.actor | fojoin(.film_actor, .actor_id)'
-
-# CROSS JOIN
-$ sq '.actor | xjoin(.film_actor)'
-```
+- <span id="join-predicate"></span><span id="unary-join-predicate"></span><span id="multiple-join-predicates"></span><span id="no-join-predicate"></span>[Join conditions](/docs/query/joins#join-conditions)
+- <span id="join-types"></span><span id="join-examples"></span>[Join types](/docs/query/joins#join-types),
+  such as left joins
+- <span id="table-aliases"></span>[Table aliases](/docs/query/joins#table-aliases)
+- [Cross-source joins](/docs/query/joins#cross-source-joins), including
+  <span id="same-name-tables-across-sources"></span>[tables with the same name](/docs/query/joins#same-name-tables-across-sources)
 
 ## Segment order
 
@@ -1106,7 +808,8 @@ actor_id  first_name  last_name     last_update
 ```
 
 Other segments follow the order of the SQL clauses. If a query with `unique` or a range gives an
-error or a result you don't expect, see [Segment order](/docs/query/segment-order), which covers:
+error or a result you don't expect, see the [Segment order page](/docs/query/segment-order), which
+covers:
 
 - <span id="subqueries"></span><span id="columns-of-a-subquery"></span>[Subqueries](/docs/query/segment-order#subqueries), and
   [which columns they pass on](/docs/query/segment-order#columns-of-a-subquery)
@@ -1117,7 +820,8 @@ error or a result you don't expect, see [Segment order](/docs/query/segment-orde
 
 ## Functions
 
-These functions work on every database. Each one links to its details, which are grouped into
+These functions work on every database. Each one links to its details on the
+[Functions page](/docs/query/functions), which groups them into
 <span id="aggregate-functions"></span>[aggregate functions](/docs/query/functions#aggregate-functions),
 <span id="string-functions"></span>[string functions](/docs/query/functions#string-functions) and
 <span id="other-functions"></span>[other functions](/docs/query/functions#other-functions).

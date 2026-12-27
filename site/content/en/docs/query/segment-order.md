@@ -151,12 +151,12 @@ See [#1616](https://github.com/neilotoole/sq/issues/1616) and the
 
 ## Joins after a subquery
 
-A [join](/docs/query#joins) that follows `unique` or a row range joins a table to their rows. `sq`
+A [join](/docs/query/joins) that follows `unique` or a row range joins a table to their rows. `sq`
 doesn't look up the joined table's columns, so it can't tell which side has a column that's
 written without its table. In the segments that share that join's `SELECT`:
 
 - An unqualified input column, such as `.n`, comes from the rows before the join.
-- A column of the joined table names its table, or its [table alias](/docs/query#table-aliases), as
+- A column of the joined table names its table, or its [table alias](/docs/query/joins#table-aliases), as
   in `.c.first_name`.
 
 ```shell
@@ -339,7 +339,7 @@ Queries with `unique` or a row range have additional limitations.
 - **Sorting.** If a second `unique` drops a sort key, the rows can come back in
   any order. A later range or `rownum()` that needs the key reports an error.
   See [sorting](#sorting) and [#1619](https://github.com/neilotoole/sq/issues/1619).
-- **Cross-source joins.** Put a [cross-source join](/docs/query#cross-source-joins) before
+- **Cross-source joins.** Put a [cross-source join](/docs/query/joins#cross-source-joins) before
   any step that requires a subquery.
 - **Joined columns.** After `unique` or a range, qualify columns from the joined table.
   After repeated `unique` steps, a filter can also report a column from the left
