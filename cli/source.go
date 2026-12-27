@@ -58,13 +58,13 @@ func stdinHasInput(fi os.FileInfo) bool {
 	return os.ModeNamedPipe&fi.Mode() > 0 || fi.Size() > 0
 }
 
-// stdinIsScript returns true if cmd is like "sq sql --file -", which reads a SQL
+// stdinIsScript returns true if cmd is like "sq sql --script -", which reads a SQL
 // script from stdin, so stdin isn't a data source.
 func stdinIsScript(cmd *cobra.Command) bool {
 	if cmd == nil || cmd.Name() != "sql" {
 		return false
 	}
-	fpath, err := cmd.Flags().GetString(flag.SQLFile)
+	fpath, err := cmd.Flags().GetString(flag.SQLScript)
 	return err == nil && isStdinScript(fpath)
 }
 

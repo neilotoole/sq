@@ -29,9 +29,9 @@ func newSQLCmd() *cobra.Command {
 source's SQL dialect. Use flag --src=@HANDLE to specify an alternative
 source.
 
-Use --file to execute a SQL script, which can have any number of statements.
+Use --script to execute a SQL script, which can have any number of statements.
 If a statement fails, the script stops. Changes that it has committed are kept.
-Only SQLite, DuckDB, Postgres and MySQL (or MariaDB) support --file.`,
+Only SQLite, DuckDB, Postgres and MySQL (or MariaDB) support --script.`,
 		RunE: execSQL,
 		Example: `  # Select from active source
   $ sq sql 'SELECT * FROM actor'
@@ -43,10 +43,10 @@ Only SQLite, DuckDB, Postgres and MySQL (or MariaDB) support --file.`,
   $ sq sql --src=@sakila_pg 'DROP TABLE actor'
 
   # Execute a SQL script
-  $ sq sql --file schema.sql
+  $ sq sql --script schema.sql
 
   # Execute a SQL script from stdin
-  $ sq sql --src=@sakila --file - < schema.sql
+  $ sq sql --src=@sakila --script - < schema.sql
 
   # Select from active source and write results to @sakila_ms.actor
   $ sq sql 'SELECT * FROM actor' --insert=@sakila_ms.actor`,
@@ -54,7 +54,7 @@ Only SQLite, DuckDB, Postgres and MySQL (or MariaDB) support --file.`,
 
 	addQueryCmdFlags(cmd)
 
-	cmd.Flags().String(flag.SQLFile, "", flag.SQLFileUsage)
+	cmd.Flags().String(flag.SQLScript, "", flag.SQLScriptUsage)
 	cmd.Flags().Bool(flag.SQLReadOnly, false, flag.SQLReadOnlyUsage)
 	cmd.Flags().Bool(flag.SQLReadOnlyAlias, false, flag.SQLReadOnlyAliasUsage)
 
@@ -78,7 +78,7 @@ Only SQLite, DuckDB, Postgres and MySQL (or MariaDB) support --file.`,
 }
 
 func execSQL(cmd *cobra.Command, args []string) error {
-	if cmdFlagChanged(cmd, flag.SQLFile) {
+	if cmdFlagChanged(cmd, flag.SQLScript) {
 		return execSQLScript(cmd, args)
 	}
 

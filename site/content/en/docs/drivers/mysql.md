@@ -28,12 +28,12 @@ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila'
 
 ## SQL scripts
 
-Use [`sq sql --file`](/docs/cmd/sql#sql-scripts) to run a SQL script, such as a dump from
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script, such as a dump from
 [`mysqldump`](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html) or
 [`mariadb-dump`](https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump):
 
 ```shell
-$ sq sql --src @sakila/my --file sakila.sql
+$ sq sql --src @sakila/my --script sakila.sql
 ```
 
 As in the databases' own clients, use `DELIMITER` around a statement with semicolons in its body,
@@ -53,7 +53,7 @@ END//
 DELIMITER ;
 CALL report();
 
-$ sq sql --src @sakila/my --file people.sql
+$ sq sql --src @sakila/my --script people.sql
 id  name
 1   Alice
 2   Bob

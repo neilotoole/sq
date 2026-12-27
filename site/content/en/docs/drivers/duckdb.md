@@ -99,10 +99,10 @@ already cached; only the statically linked extensions remain usable.
 
 ## SQL scripts
 
-Use [`sq sql --file`](/docs/cmd/sql#sql-scripts) to run a SQL script:
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script:
 
 ```shell
-$ sq sql --src @sakila/duck --file schema.sql
+$ sq sql --src @sakila/duck --script schema.sql
 ```
 
 DuckDB is slow at running many small `INSERT` statements: 10,000 of them can take several seconds.

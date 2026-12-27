@@ -10,7 +10,7 @@ import (
 )
 
 // Scripter is an optional interface implemented by a SQL driver that can run SQL
-// scripts, for "sq sql --file".
+// scripts, for "sq sql --script".
 type Scripter interface {
 	// ScriptSupport returns what's specific to the driver's database.
 	ScriptSupport() ScriptSupport
