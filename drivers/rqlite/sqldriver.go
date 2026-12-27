@@ -133,10 +133,21 @@ func (s *sqStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (dr
 // reports zero rows affected: before rqlite v10.9.1, the server's count is
 // SQLite's changes() value, which only DML updates, so for other statements
 // it carries the row count of an earlier INSERT, UPDATE or DELETE, possibly
-// another client's (gh1592, gh1661). The count is the only thing changed;
-// the statement executes as the server sees it.
+// another client's (gh1592, gh1661). The count is the only result
+// adjustment. A single VACUUM runs without the transaction wrapper, because
+// SQLite rejects it within a transaction (gh1662).
 func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	res, err := s.Stmt.ExecContext(ctx, args)
+	var res driver.Result
+	var err error
+	if isVacuum(s.query) {
+		err = withoutTransaction(ctx, s.Conn, func() error {
+			var execErr error
+			res, execErr = s.Stmt.ExecContext(ctx, args)
+			return execErr
+		})
+	} else {
+		res, err = s.Stmt.ExecContext(ctx, args)
+	}
 	if err != nil {
 		return res, err
 	}
