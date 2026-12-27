@@ -356,6 +356,18 @@ type InsertConnPreparer interface {
 	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
 }
 
+// TableQualifier is an optional interface implemented by a SQLDriver whose
+// database can't always tell if X in X.TABLE is a schema or a catalog. For
+// example, DuckDB takes it to be either.
+type TableQualifier interface {
+	// QualifyTable returns the name to use for tbl in a query. The catalog and
+	// schema of tbl, if any, are the overrides of the source. The driver must be
+	// that of the source's Grip, because it may need to know the name of the
+	// database. The driver that Provider returns doesn't, and returns tbl
+	// unchanged.
+	QualifyTable(tbl tablefq.T) tablefq.T
+}
+
 // BackingGripper is an optional interface implemented by the Grip of a document
 // source, such as CSV. The document is ingested into a database, which has a
 // Grip of its own.
@@ -596,10 +608,13 @@ func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *sourc
 	// Name the table as a query against src does. A dialect without
 	// catalogs leaves the catalog out. With a catalog override and no schema
 	// override, that's catalog.table, unless the driver connects to the
-	// catalog, where the name is unqualified (sq#1840).
+	// catalog, where the name is unqualified (sq#1840), or is a TableQualifier.
 	tbl := tablefq.T{Schema: src.Schema, Table: tblName}
 	if dia := drvr.Dialect(); dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
 		tbl.Catalog = src.Catalog
+	}
+	if q, ok := drvr.(TableQualifier); ok {
+		tbl = q.QualifyTable(tbl)
 	}
 	query := "SELECT * FROM " + tbl.Render(drvr.Dialect().Enquote) + " WHERE 1=0"
 	rows, err := db.QueryContext(ctx, query)
