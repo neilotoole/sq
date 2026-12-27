@@ -31,3 +31,9 @@ sq add -p 'postgres://user@localhost/dbname?search_path=customer'
 ```
 
 See [Postgres search_path](https://www.postgresql.org/docs/current/ddl-schemas.html#DDL-SCHEMAS-PATH).
+
+## SQL scripts
+
+Run a script with `sq sql --src @pg --file schema.sql`. It can be a plain-text `pg_dump` file, including
+the data of `COPY ... FROM STDIN`. Remove `psql` commands such as `\connect` first. `COPY ... TO STDOUT`
+is an error: use a query.

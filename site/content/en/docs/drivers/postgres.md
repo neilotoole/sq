@@ -39,6 +39,43 @@ With `--src.schema CATALOG.`, `sq` ignores the location's `search_path` (even in
 uses the target database's default search path unless `PGOPTIONS` overrides it.
 With `--src.schema CATALOG.SCHEMA`, `sq` puts `SCHEMA` first in the existing search path.
 
+## SQL scripts
+
+Use [`sq sql --file`](/docs/cmd/sql#sql-scripts) to run a SQL script, such as a plain-text dump from
+[`pg_dump`](https://www.postgresql.org/docs/current/app-pgdump.html):
+
+```shell
+$ sq sql --src @sakila_pg --file sakila.sql
+```
+
+The script can have the data for a `COPY ... FROM STDIN` statement, as those dumps do. The data starts
+on the line after the statement, and ends with a line that's only `\.`:
+
+```shell
+$ cat people.sql
+CREATE TABLE person (id INT, name TEXT);
+COPY person (id, name) FROM STDIN WITH (FORMAT csv);
+1,Alice
+2,Bob
+\.
+SELECT * FROM person;
+
+$ sq sql --src @sakila_pg --file people.sql
+id  name
+1   Alice
+2   Bob
+3 statements executed, 2 rows affected
+```
+
+For many rows, `COPY` is much faster than an `INSERT` for each row, because `sq` sends each statement
+separately.
+
+- `COPY ... TO STDOUT` is an error. Use a query instead.
+- [`psql` commands](https://www.postgresql.org/docs/current/app-psql.html#APP-PSQL-META-COMMANDS),
+  such as `\connect` and `\copy`, are an error. The exceptions are `\restrict` and `\unrestrict`, which
+  recent versions of `pg_dump` write. `sq` skips those.
+- The setting `standard_conforming_strings` must be `on`, which is the default.
+
 ## UUID
 
 A `UUID` column is reported as kind `uuid`, and its values are read as lowercase text. When `sq`

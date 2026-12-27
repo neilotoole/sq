@@ -4,7 +4,7 @@ source.
 
 Use --file to execute a SQL script, which can have any number of statements.
 If a statement fails, the script stops. Changes that it has committed are kept.
-Only SQLite and DuckDB support --file.
+Only SQLite, DuckDB and Postgres support --file.
 
 Usage:
   sq sql [QUERY|STMT]

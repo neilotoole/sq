@@ -455,11 +455,15 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   statement.
 - **Script**: How to split a SQL script into statements, for `sq sql --file`. Leave it nil if the
   driver doesn't support scripts, and `--file` is then an error. SQLite uses `sqlsplit.SQLite()`,
-  and DuckDB uses `sqlsplit.DuckDB()`. For another dialect, add its rules and tests to
+  DuckDB uses `sqlsplit.DuckDB()`, and Postgres uses `sqlsplit.Postgres()`. For another dialect, add
+  its rules and tests to
   `libsq/core/sqlsplit`, including a `sqlsplit.BlockTracker` if any statement has semicolons in its
   body, as SQLite's `CREATE TRIGGER` does. Implement `driver.OpenTxDetector` too, so that a script
-  that leaves a transaction open is an error. If the database's own library can split a script, use
-  it to test the rules, as `TestSplitter_MatchesDuckDB` does.
+  that leaves a transaction open is an error. If the rules have `CopyData`, for statements such as
+  `COPY t FROM STDIN` whose data is in the script, implement `driver.CopyInExecer`. If queries in a
+  script need options for the `database/sql` driver, implement `driver.ScriptQueryArger`. If the
+  database, or its own library, can split a script, use it to test the rules, as
+  `TestSplitter_MatchesDuckDB` and `TestSplitter_MatchesPostgres` do.
 - **NoResultColumns**: For a driver with `Script`, the names of the column that the database returns
   for a statement that turns out to have no result, such as DuckDB's `PRAGMA threads=2`. Leave it
   empty if the database returns no columns for those.

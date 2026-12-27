@@ -48,8 +48,9 @@ sakila         pg_catalog            pg_statistic_ext_data                  BASE
 ## SQL scripts
 
 Use `--file` to run a SQL script, such as one that creates and fills a database. It can be of any
-length. [SQLite](/docs/drivers/sqlite) and [DuckDB](/docs/drivers/duckdb) support this so far. The
-script must be in the source's own SQL dialect.
+length. [SQLite](/docs/drivers/sqlite), [DuckDB](/docs/drivers/duckdb) and
+[Postgres](/docs/drivers/postgres#sql-scripts) support this so far. The script must be in the
+source's own SQL dialect.
 
 ```shell
 $ sq add --driver sqlite3 hello.db
@@ -115,7 +116,8 @@ whose rows can't be written, such as when the disk is full.
 nothing, begin the script with `BEGIN;` and end it with `COMMIT;`. Then a failure undoes everything.
 A script that begins a transaction but never commits it is an error, and its changes are undone.
 
-A script holds SQL only. Commands of the `sqlite3` and `duckdb` shells, such as `.mode`, are an error.
+A script holds SQL only. Commands of the database's own shell, such as `.mode` in `sqlite3` and
+`duckdb`, or `\connect` in `psql`, are an error.
 
 ## Reference
 

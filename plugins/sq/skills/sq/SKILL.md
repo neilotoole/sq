@@ -98,8 +98,8 @@ sq sql --src @pg 'SELECT COUNT(*) AS n FROM film'
 sq sql --src @pg --insert @local.recent 'SELECT * FROM rental WHERE rental_date > now() - interval '"'"'7 days'"'"''
 ```
 
-Pass exactly one statement as the argument. To run a SQL script on SQLite or DuckDB (no other database
-supports this yet), use `--file`:
+Pass exactly one statement as the argument. To run a SQL script on SQLite, DuckDB or Postgres (no other
+database supports this yet), use `--file`:
 
 ```shell
 sq sql --src @local --file schema.sql
