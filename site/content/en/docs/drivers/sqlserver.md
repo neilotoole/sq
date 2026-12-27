@@ -86,8 +86,11 @@ dbo
 ```
 
 So in native SQL, a table name without a schema refers to the user's default schema, and then to
-`dbo`, whatever `--src.schema` says. The same goes for the table that `--insert`, `sq tbl copy`,
-`sq tbl truncate` or `sq tbl drop` changes. In native SQL, include the schema, as in `sales.actor`.
+`dbo`, whatever `--src.schema` says. In native SQL, include the schema, as in `sales.actor`.
+
+`--insert` and the `sq tbl` commands add the schema you set to their statements, so they change the
+table in that schema. This applies to `--src.schema`, which `sq tbl` doesn't have, and to the
+source's `schema` field.
 
 ### UUID
 
