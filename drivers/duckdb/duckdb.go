@@ -185,7 +185,7 @@ func (d *driveri) connInput(ctx context.Context, src *source.Source, mode driver
 		// of entry point. Only explicit RO conflicts: implicit RO lets
 		// the location win (see ApplyReadOnlyToLocation).
 		if mode == driver.ModeReadOnlyExplicit {
-			if conflict, ok := d.DetectReadOnlyConflict(loc); ok {
+			if conflict, ok := d.DetectReadOnlyConflict(src.Location); ok {
 				return "", errz.Errorf(
 					"duckdb: cannot open %s read-only: its location sets %s", src.Handle, conflict,
 				)

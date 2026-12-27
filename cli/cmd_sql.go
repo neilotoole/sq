@@ -185,7 +185,7 @@ func checkReadOnlyConflict(ru *run.Run, src *source.Source) error {
 	if !ok {
 		return nil
 	}
-	if conflict, has := detector.DetectReadOnlyConflict(src.Location.Reveal()); has {
+	if conflict, has := detector.DetectReadOnlyConflict(src.Location); has {
 		return errz.Errorf("sql: --%s conflicts with %s in %s",
 			flag.SQLReadOnly, conflict, src.Handle)
 	}
@@ -273,7 +273,7 @@ func checkReadOnlyEscape(grip driver.Grip, stmt string) error {
 	if bg, ok := grip.(driver.BackingGripper); ok {
 		dbSrc = bg.BackingGrip().Source()
 	}
-	escape, err := detector.DetectReadOnlyEscape(dbSrc.Location.Reveal(), stmt)
+	escape, err := detector.DetectReadOnlyEscape(dbSrc.Location, stmt)
 	if err != nil {
 		return err
 	}

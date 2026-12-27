@@ -117,9 +117,11 @@ func TestShortForDriver_Password(t *testing.T) {
 			default:
 				t.Fatalf("no test parser for %s", tc.typ)
 			}
-			for _, literal := range []bool{false, true} {
-				require.Equal(t, tc.want, location.ShortForDriver(tc.loc, tc.typ, literal))
-				require.NotContains(t, location.ShortForDriver(tc.loc, drivertype.None, literal), "synthetic")
+			for _, loc := range []location.Loc{
+				location.Parse(tc.typ, tc.loc), location.ParseLiteral(tc.typ, tc.loc),
+			} {
+				require.Equal(t, tc.want, loc.Short())
+				require.NotContains(t, loc.WithType(drivertype.None).Short(), "synthetic")
 			}
 		})
 	}
@@ -159,7 +161,7 @@ func TestShortForDriver_Template(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, location.ShortForDriver(tc.loc, tc.typ, false))
+			require.Equal(t, tc.want, location.Parse(tc.typ, tc.loc).Short())
 		})
 	}
 }

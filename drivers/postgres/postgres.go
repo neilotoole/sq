@@ -309,7 +309,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	poolCfg.ConnConfig.ConnectTimeout = driver.OptConnOpenTimeout.Get(src.Options)
 
 	connector := stdlib.GetConnector(*poolCfg.ConnConfig, opts...)
-	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || location.HasAmbiguousUserinfo(src.Location.Reveal()) {
+	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || src.Location.Ambiguous() {
 		connector = redactingConnector{connector}
 	}
 	db := sql.OpenDB(connector)
@@ -321,7 +321,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSearchPath, newSearchPath string) {
 	log.Debug("Setting default schema (search_path) on Postgres DB connection",
 		lga.Src, src,
-		lga.Conn, location.RedactLiteral(connString),
+		lga.Conn, location.ParseLiteral(drivertype.Pg, connString).Display(),
 		lga.Catalog, src.Catalog,
 		lga.Schema, src.Schema,
 		lga.Old, oldSearchPath,

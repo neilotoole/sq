@@ -47,7 +47,7 @@ func expandLocation(ctx context.Context, ru *run.Run, handle string, loc locatio
 		return loc, nil
 	}
 
-	// ExtractRefs is what classifies a parse error (strict) from a
+	// Refs is what classifies a parse error (strict) from a
 	// resolver error (lenient): Registry.Expand below collapses both
 	// into an undifferentiated error, so the placeholder syntax is
 	// parsed here first to surface parse errors before the lenient
@@ -77,12 +77,12 @@ func expandLocation(ctx context.Context, ru *run.Run, handle string, loc locatio
 }
 
 // expandSourceLocation expands src.Location in place via expandLocation,
-// unless src's location is already resolved, in which case it is left
-// unchanged. It does NOT check the --expand flag; callers gate on that.
-// This is the single skip+expand site shared by maybeExpandSource and
-// maybeExpandCollection (and, via the former, maybeExpandGroup).
+// which leaves a location that's already resolved unchanged. It does NOT
+// check the --expand flag; callers gate on that. This is the single
+// skip+expand site shared by maybeExpandSource and maybeExpandCollection
+// (and, via the former, maybeExpandGroup).
 func expandSourceLocation(ctx context.Context, ru *run.Run, src *source.Source) error {
-	if src == nil || src.Location.Resolved() {
+	if src == nil {
 		return nil
 	}
 	loc, err := expandLocation(ctx, ru, src.Handle, src.Location)

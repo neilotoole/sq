@@ -81,7 +81,7 @@ func groupContracts() []schemagen.Contract {
 }
 
 func listContracts() []schemagen.Contract {
-	coll := exampleCollection().Record(location.Loc.Reveal)
+	coll := exampleCollection().Record(location.Loc.Display)
 	return []schemagen.Contract{
 		{
 			Title: "sq ls --json",

@@ -9,7 +9,6 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/source"
 )
@@ -122,7 +121,7 @@ func keyringStatusRank(status string) int {
 // which is how sharing becomes visible in the output.
 //
 // Returns an error if any source has a malformed placeholder in its
-// Location. A malformed Location causes ExtractRefs to discard all refs
+// Location. A malformed Location causes Refs to discard all refs
 // from that Location, so continuing silently would produce an incomplete
 // referenced set. For destructive operations such as prune, an incomplete
 // set means live, referenced entries could be misclassified as orphans
@@ -130,7 +129,7 @@ func keyringStatusRank(status string) int {
 func collectKeyringRefs(srcs []*source.Source) ([]output.KeyringRef, error) {
 	var rows []output.KeyringRef
 	for _, src := range srcs {
-		refs, err := secret.ExtractRefs(src.Location.Reveal())
+		refs, err := src.Location.Refs()
 		if err != nil {
 			return nil, errz.Wrapf(err, "source %s has a malformed placeholder in its location", src.Handle)
 		}

@@ -255,11 +255,11 @@ func TestAmbiguousUserinfo(t *testing.T) {
 		"https://alice:pw@example.test:8443/report.csv?contact=team#tail@host",
 		"postgres://alice:1234/PasswordTail#tail@db.test/sakila",
 	} {
-		require.True(t, location.HasAmbiguousUserinfo(loc))
-		require.Equal(t, "xxxxx", location.Short(loc))
-		require.Equal(t, "xxxxx", location.ShortLiteral(loc))
-		require.Equal(t, "xxxxx", location.Redact(loc))
-		require.Equal(t, "xxxxx", location.RedactLiteral(loc))
+		require.True(t, location.Parse(drivertype.None, loc).Ambiguous())
+		require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Short())
+		require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Short())
+		require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Display())
+		require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
 	}
 
 	for _, loc := range []string{
@@ -272,9 +272,9 @@ func TestAmbiguousUserinfo(t *testing.T) {
 		"https://alice:pw@example.test:8443/report.csv?contact=team%40host",
 		"https://alice:pw@example.test:8443/report.csv?contact=team@host",
 	} {
-		require.False(t, location.HasAmbiguousUserinfo(loc), loc)
-		require.NotEqual(t, "xxxxx", location.Short(loc), loc)
-		require.NotEqual(t, "xxxxx", location.Redact(loc), loc)
+		require.False(t, location.Parse(drivertype.None, loc).Ambiguous(), loc)
+		require.NotEqual(t, "xxxxx", location.Parse(drivertype.None, loc).Short(), loc)
+		require.NotEqual(t, "xxxxx", location.Parse(drivertype.None, loc).Display(), loc)
 	}
 }
 
@@ -336,7 +336,7 @@ func TestShort(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			got := location.Short(tc.loc)
+			got := location.Parse(drivertype.None, tc.loc).Short()
 			require.NotContains(t, got, "p_ssW0rd",
 				"Short must not echo passwords")
 			require.NotContains(t, got, "secret",
@@ -736,10 +736,10 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 				tc.wantLiteral = tc.want
 			}
 			t.Run("template", func(t *testing.T) {
-				require.Equal(t, tc.want, location.Short(tc.loc))
+				require.Equal(t, tc.want, location.Parse(drivertype.None, tc.loc).Short())
 			})
 			t.Run("literal", func(t *testing.T) {
-				require.Equal(t, tc.wantLiteral, location.ShortLiteral(tc.loc))
+				require.Equal(t, tc.wantLiteral, location.ParseLiteral(drivertype.None, tc.loc).Short())
 			})
 		})
 	}
@@ -833,7 +833,7 @@ func TestShort_Placeholders(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			got := location.Short(tc.loc)
+			got := location.Parse(drivertype.None, tc.loc).Short()
 			require.NotContains(t, got, "hunter2", "Short must not echo passwords")
 			require.Equal(t, tc.want, got)
 		})
@@ -873,7 +873,7 @@ func TestParseRqliteMalformedRedaction(t *testing.T) {
 }
 
 // TestParseErrorRedaction covers malformed locations whose inline
-// password leaked into ParseFields's error, or past Redact and RedactLiteral,
+// password leaked into ParseFields's error, or past Loc.Display,
 // before #1537's fuzz target found them.
 func TestParseErrorRedaction(t *testing.T) {
 	const password = "s3cretpw"
@@ -908,12 +908,12 @@ func TestParseErrorRedaction(t *testing.T) {
 		"https://db:99999999999999999999/a.csv?/:&token=@s3cretpw",
 	}
 	for _, loc := range locs {
-		t.Run(tu.Name(location.RedactLiteral(loc)), func(t *testing.T) {
+		t.Run(tu.Name(location.ParseLiteral(drivertype.None, loc).Display()), func(t *testing.T) {
 			_, err := location.ParseFields(loc)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), password)
-			require.NotContains(t, location.Redact(loc), password)
-			require.NotContains(t, location.RedactLiteral(loc), password)
+			require.NotContains(t, location.Parse(drivertype.None, loc).Display(), password)
+			require.NotContains(t, location.ParseLiteral(drivertype.None, loc).Display(), password)
 		})
 	}
 }
@@ -1221,12 +1221,12 @@ func TestStripSecrets(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, location.StripSecrets(tc.loc))
+			require.Equal(t, tc.want, location.Parse(drivertype.None, tc.loc).Stripped())
 		})
 	}
 }
 
-// TestRedact_SecretQueryParams verifies that Redact masks the values of
+// TestRedact_SecretQueryParams verifies that Loc.Display masks the values of
 // secret-bearing query parameters (per location.IsSecretQueryParam) with
 // the "xxxxx" display mask, across both file-style (sqlite3/duckdb) and
 // DSN-style locations, while leaving userinfo masking and non-secret
@@ -1310,7 +1310,7 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			want: "sqlite3:///data/app.db?_auth_user=admin&_auth_pass=${keyring:app-db}",
 		},
 		{
-			// rqlites:// is unknown to dburl, so Redact takes the
+			// rqlites:// is unknown to dburl, so Loc.Display takes the
 			// best-effort fallback, which must also keep a value made up
 			// entirely of placeholders.
 			name: "placeholder secret query value kept verbatim in fallback",
@@ -1410,7 +1410,7 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, location.Redact(tc.loc))
+			require.Equal(t, tc.want, location.Parse(drivertype.None, tc.loc).Display())
 		})
 	}
 }
@@ -1497,8 +1497,8 @@ func TestRedact_SchemelessMySQL(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			require.Equal(t, tc.want, location.Redact(tc.loc))
-			require.Equal(t, tc.want, location.RedactLiteral(tc.loc))
+			require.Equal(t, tc.want, location.Parse(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.want, location.ParseLiteral(drivertype.None, tc.loc).Display())
 		})
 	}
 }
@@ -1517,24 +1517,24 @@ func TestRedact_NoFileIO(t *testing.T) {
 	}
 
 	const name = "report.csv"
-	require.Equal(t, name, location.Redact(name))
+	require.Equal(t, name, location.Parse(drivertype.None, name).Display())
 	// SQLite's header made dburl rewrite this relative filename with a scheme.
 	require.NoError(t, os.WriteFile(name, []byte("SQLite format 3\x00"), 0o600))
-	require.Equal(t, name, location.Redact(name))
-	require.Equal(t, name, location.RedactLiteral(name))
+	require.Equal(t, name, location.Parse(drivertype.None, name).Display())
+	require.Equal(t, name, location.ParseLiteral(drivertype.None, name).Display())
 
 	// Building a socket DSN can also stat paths, even with an explicit scheme.
 	const socket = "mysql+unix:///tmp/mysql.sock/app"
-	require.Equal(t, socket, location.Redact(socket))
-	require.Equal(t, socket, location.RedactLiteral(socket))
+	require.Equal(t, socket, location.Parse(drivertype.None, socket).Display())
+	require.Equal(t, socket, location.ParseLiteral(drivertype.None, socket).Display())
 }
 
 func TestRedact_BareSQLitePath(t *testing.T) {
 	const loc = "sqlite3:exports/password=summary.db"
-	require.Equal(t, loc, location.Redact(loc))
-	require.Equal(t, loc, location.RedactLiteral(loc))
+	require.Equal(t, loc, location.Parse(drivertype.None, loc).Display())
+	require.Equal(t, loc, location.ParseLiteral(drivertype.None, loc).Display())
 	require.Equal(t, loc+"?_auth_pass=xxxxx&mode=ro",
-		location.Redact(loc+"?_auth_pass=sample&mode=ro"))
+		location.Parse(drivertype.None, loc+"?_auth_pass=sample&mode=ro").Display())
 }
 
 func TestRedact_RelativeSQLitePath(t *testing.T) {
@@ -1565,8 +1565,8 @@ func TestRedact_RelativeSQLitePath(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			require.Equal(t, tc.want, location.Redact(tc.loc))
-			require.Equal(t, tc.want, location.RedactLiteral(tc.loc))
+			require.Equal(t, tc.want, location.Parse(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.want, location.ParseLiteral(drivertype.None, tc.loc).Display())
 		})
 	}
 }
@@ -1665,8 +1665,8 @@ func TestRedact_LocationForms(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, location.Redact(tc.loc))
-			require.Equal(t, tc.want, location.RedactLiteral(tc.loc))
+			require.Equal(t, tc.want, location.Parse(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.want, location.ParseLiteral(drivertype.None, tc.loc).Display())
 		})
 	}
 }
@@ -1738,46 +1738,47 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 			prefix := base + meta + "&" + key + "="
 			loc := prefix + "SignedCanary%2Bvalue#top"
 			// A '#' doesn't end a secret value: see TestRedactAndStrip_FragmentSecrets.
-			require.Equal(t, prefix+"xxxxx", location.Redact(loc))
-			require.Equal(t, prefix+"xxxxx", location.RedactLiteral(loc))
-			require.Equal(t, prefix, location.StripSecrets(loc))
+			require.Equal(t, prefix+"xxxxx", location.Parse(drivertype.None, loc).Display())
+			require.Equal(t, prefix+"xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
+			require.Equal(t, prefix, location.Parse(drivertype.None, loc).Stripped())
 
 			// The key is also found after a '#', but only in an HTTP URL.
 			frag := base + "part=1#top&" + key + "="
-			require.Equal(t, frag+"xxxxx", location.Redact(frag+"SignedCanary"))
-			require.Equal(t, frag, location.StripSecrets(frag+"SignedCanary"))
+			require.Equal(t, frag+"xxxxx", location.Parse(drivertype.None, frag+"SignedCanary").Display())
+			require.Equal(t, frag, location.Parse(drivertype.None, frag+"SignedCanary").Stripped())
 		})
 	}
 
 	const mixed = "hTtPs://example.test/data.csv?sig=first&sig=second&key=&part=1"
-	require.Equal(t, "hTtPs://example.test/data.csv?sig=xxxxx&sig=xxxxx&key=&part=1", location.Redact(mixed))
+	require.Equal(t, "hTtPs://example.test/data.csv?sig=xxxxx&sig=xxxxx&key=&part=1",
+		location.Parse(drivertype.None, mixed).Display())
 	const ref = base + "sig=${env:SIGNATURE}"
-	require.Equal(t, ref, location.Redact(ref))
-	require.Equal(t, base+"sig=xxxxx", location.RedactLiteral(ref))
-	require.Equal(t, base+"sig=xxxxx", location.Redact(ref+"suffix"))
-	require.Equal(t, "${env:BASE}?sig=xxxxx", location.Redact("${env:BASE}?sig=SignedCanary"))
+	require.Equal(t, ref, location.Parse(drivertype.None, ref).Display())
+	require.Equal(t, base+"sig=xxxxx", location.ParseLiteral(drivertype.None, ref).Display())
+	require.Equal(t, base+"sig=xxxxx", location.Parse(drivertype.None, ref+"suffix").Display())
+	require.Equal(t, "${env:BASE}?sig=xxxxx", location.Parse(drivertype.None, "${env:BASE}?sig=SignedCanary").Display())
 	for _, prefix := range []string{"${env:SCHEME}://example.test/data.csv?", "${env:URL}&"} {
 		loc := prefix + "sig=SignedCanary&part=2"
-		require.Equal(t, prefix+"sig=xxxxx&part=2", location.Redact(loc))
-		require.Equal(t, prefix+"sig=&part=2", location.StripSecrets(loc))
-		require.NotContains(t, location.ShortForDriver(loc, drivertype.CSV, false), "SignedCanary")
-		require.NotContains(t, location.Short(loc), "SignedCanary")
+		require.Equal(t, prefix+"sig=xxxxx&part=2", location.Parse(drivertype.None, loc).Display())
+		require.Equal(t, prefix+"sig=&part=2", location.Parse(drivertype.None, loc).Stripped())
+		require.NotContains(t, location.Parse(drivertype.CSV, loc).Short(), "SignedCanary")
+		require.NotContains(t, location.Parse(drivertype.None, loc).Short(), "SignedCanary")
 	}
 	const origin = "${env:ORIGIN}/data.csv?sig=SignedCanary"
-	require.Equal(t, "${env:ORIGIN}/data.csv?sig=xxxxx", location.Redact(origin))
-	require.Equal(t, "${env:ORIGIN}/data.csv?sig=", location.StripSecrets(origin))
-	require.NotContains(t, location.Short(origin), "SignedCanary")
-	require.Equal(t, "data.csv?sig=xxxxx", location.ShortForDriver(origin, drivertype.CSV, false))
+	require.Equal(t, "${env:ORIGIN}/data.csv?sig=xxxxx", location.Parse(drivertype.None, origin).Display())
+	require.Equal(t, "${env:ORIGIN}/data.csv?sig=", location.Parse(drivertype.None, origin).Stripped())
+	require.NotContains(t, location.Parse(drivertype.None, origin).Short(), "SignedCanary")
+	require.Equal(t, "data.csv?sig=xxxxx", location.Parse(drivertype.CSV, origin).Short())
 	const mysql = "${env:USER}:PasswordCanary?key=tail@tcp(db:3306)/reports"
 	const wantMySQL = "${env:USER}:xxxxx@tcp(db:3306)/reports"
-	require.Equal(t, wantMySQL, location.ShortForDriver(mysql, drivertype.MySQL, false))
-	require.Equal(t, wantMySQL, location.Short(mysql))
+	require.Equal(t, wantMySQL, location.Parse(drivertype.MySQL, mysql).Short())
+	require.Equal(t, wantMySQL, location.Parse(drivertype.None, mysql).Short())
 	for _, db := range []string{
 		"postgres://db.example.test/sakila?key=column",
 		"postgres://db.example.test/sakila?sslmode=require#key=column",
 	} {
-		require.Equal(t, db, location.Redact(db))
-		require.Equal(t, db, location.StripSecrets(db))
+		require.Equal(t, db, location.Parse(drivertype.None, db).Display())
+		require.Equal(t, db, location.Parse(drivertype.None, db).Stripped())
 	}
 }
 
@@ -1925,18 +1926,18 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 			if wantLit == "" {
 				wantLit = tc.wantRedact
 			}
-			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
-			require.Equal(t, wantLit, location.RedactLiteral(tc.loc))
-			require.Equal(t, tc.wantRedact, location.RedactForDiagnostics(tc.loc, false))
-			require.Equal(t, wantLit, location.RedactForDiagnostics(tc.loc, true))
-			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
+			require.Equal(t, tc.wantRedact, location.Parse(drivertype.None, tc.loc).Display())
+			require.Equal(t, wantLit, location.ParseLiteral(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.wantRedact, location.Parse(drivertype.None, tc.loc).String())
+			require.Equal(t, wantLit, location.ParseLiteral(drivertype.None, tc.loc).String())
+			require.Equal(t, tc.wantStrip, location.Parse(drivertype.None, tc.loc).Stripped())
 			if tc.checkShort {
 				wantShortLit := tc.wantShortLiteral
 				if wantShortLit == "" {
 					wantShortLit = tc.wantShort
 				}
-				require.Equal(t, tc.wantShort, location.Short(tc.loc))
-				require.Equal(t, wantShortLit, location.ShortLiteral(tc.loc))
+				require.Equal(t, tc.wantShort, location.Parse(drivertype.None, tc.loc).Short())
+				require.Equal(t, wantShortLit, location.ParseLiteral(drivertype.None, tc.loc).Short())
 			}
 		})
 	}
@@ -1984,15 +1985,15 @@ func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
-			require.Equal(t, tc.wantRedact, location.RedactLiteral(tc.loc))
-			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
+			require.Equal(t, tc.wantRedact, location.Parse(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.wantRedact, location.ParseLiteral(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.wantStrip, location.Parse(drivertype.None, tc.loc).Stripped())
 		})
 	}
 
 	t.Run("hash in username", func(t *testing.T) {
 		const loc = "https://al#ice:s3cret@example.com/data.csv"
-		require.Equal(t, "https://xxxxx:xxxxx@example.com/data.csv", location.Redact(loc))
+		require.Equal(t, "https://xxxxx:xxxxx@example.com/data.csv", location.Parse(drivertype.None, loc).Display())
 	})
 }
 
@@ -2027,12 +2028,12 @@ func TestRedact_ImplausiblePort(t *testing.T) {
 		"foo://alice:hunter2/sakila",
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
-			require.True(t, location.HasAmbiguousUserinfo(loc))
-			require.Equal(t, "xxxxx", location.Redact(loc))
-			require.Equal(t, "xxxxx", location.RedactLiteral(loc))
-			require.Equal(t, "xxxxx", location.Short(loc))
-			require.Equal(t, "xxxxx", location.ShortLiteral(loc))
-			require.Empty(t, location.StripSecrets(loc))
+			require.True(t, location.Parse(drivertype.None, loc).Ambiguous())
+			require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Display())
+			require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
+			require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Short())
+			require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Short())
+			require.Empty(t, location.Parse(drivertype.None, loc).Stripped())
 		})
 	}
 }
@@ -2062,24 +2063,24 @@ func TestRedact_PlausiblePort(t *testing.T) {
 		"file://C:/Users/alice/sakila.db",
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
-			require.False(t, location.HasAmbiguousUserinfo(loc))
-			require.Equal(t, loc, location.Redact(loc))
-			require.NotEqual(t, "xxxxx", location.Short(loc))
-			require.Equal(t, loc, location.StripSecrets(loc))
+			require.False(t, location.Parse(drivertype.None, loc).Ambiguous())
+			require.Equal(t, loc, location.Parse(drivertype.None, loc).Display())
+			require.NotEqual(t, "xxxxx", location.Parse(drivertype.None, loc).Short())
+			require.Equal(t, loc, location.Parse(drivertype.None, loc).Stripped())
 		})
 	}
 }
 
 // TestStripSecrets_AmbiguousUserinfo verifies that shell completion isn't
-// offered any part of a location that Redact masks in full.
+// offered any part of a location that Loc.Display masks in full.
 func TestStripSecrets_AmbiguousUserinfo(t *testing.T) {
 	for _, loc := range []string{
 		"postgres://alice:2024/Winter@db.example/sakila",
 		"postgres://alice:2024/Winter%40db.example/sakila",
 		"postgres://alice:2024/${env:PW}@db.example/sakila",
 	} {
-		require.Equal(t, "xxxxx", location.Redact(loc))
-		require.Empty(t, location.StripSecrets(loc))
+		require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Display())
+		require.Empty(t, location.Parse(drivertype.None, loc).Stripped())
 	}
 }
 
@@ -2151,15 +2152,15 @@ func TestRedact_HTTPUsername(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
-			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
-			require.NotContains(t, location.Short(tc.loc), "t0k")
+			require.Equal(t, tc.wantRedact, location.Parse(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.wantStrip, location.Parse(drivertype.None, tc.loc).Stripped())
+			require.NotContains(t, location.Parse(drivertype.None, tc.loc).Short(), "t0k")
 		})
 	}
 
 	// In a resolved location, text shaped like a placeholder is literal.
 	require.Equal(t, "https://xxxxx:xxxxx@example.com/data.csv",
-		location.RedactLiteral("https://${env:TOKEN}@example.com/data.csv"))
+		location.ParseLiteral(drivertype.None, "https://${env:TOKEN}@example.com/data.csv").Display())
 }
 
 // TestRedact_ParamWithoutValue verifies that a URL param with no '=' is
@@ -2225,9 +2226,9 @@ func TestRedact_ParamWithoutValue(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
-			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
-			require.NotContains(t, location.Short(tc.loc), "s3cret")
+			require.Equal(t, tc.wantRedact, location.Parse(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.wantStrip, location.Parse(drivertype.None, tc.loc).Stripped())
+			require.NotContains(t, location.Parse(drivertype.None, tc.loc).Short(), "s3cret")
 		})
 	}
 }
@@ -2277,7 +2278,7 @@ func TestRedact_ParamWithUserinfo(t *testing.T) {
 		},
 		{
 			loc:        "sqlserver://db:1433?user id=me@corp",
-			wantRedact: "xxxxx", // See HasAmbiguousUserinfo.
+			wantRedact: "xxxxx", // See Loc.Ambiguous.
 		},
 		{
 			loc:        "sqlserver://db?user id=me@corp",
@@ -2292,9 +2293,9 @@ func TestRedact_ParamWithUserinfo(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
-			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
-			require.NotContains(t, location.Short(tc.loc), "s3")
+			require.Equal(t, tc.wantRedact, location.Parse(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.wantStrip, location.Parse(drivertype.None, tc.loc).Stripped())
+			require.NotContains(t, location.Parse(drivertype.None, tc.loc).Short(), "s3")
 		})
 	}
 }

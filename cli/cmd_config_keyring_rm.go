@@ -7,7 +7,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 )
 
@@ -56,7 +55,7 @@ func completeKeyringPath(cmd *cobra.Command, args []string, toComplete string) (
 	}
 	seen := make(map[string]struct{})
 	for _, src := range ru.Config.Collection.Sources() {
-		refs, err := secret.ExtractRefs(src.Location.Reveal())
+		refs, err := src.Location.Refs()
 		if err != nil {
 			continue
 		}

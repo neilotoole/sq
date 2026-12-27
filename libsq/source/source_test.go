@@ -219,7 +219,7 @@ func TestSource_Location_Short(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := location.Short(tc.loc)
+			got := location.Parse(drivertype.None, tc.loc).Short()
 			t.Logf("%s  -->  %s", tc.loc, got)
 			require.Equal(t, tc.want, got)
 		})
@@ -930,20 +930,19 @@ func TestSource_Location_Display_Placeholders(t *testing.T) {
 
 // TestSource_Location_Display_BareDollarBraceFallsThrough verifies that a
 // bare "${" substring without a well-formed placeholder does NOT short-
-// circuit through the placeholder-aware path; it falls through to
-// location.Redact via the standard branch.
+// circuit through the placeholder-aware path: its secrets are still masked.
 func TestSource_Location_Display_BareDollarBraceFallsThrough(t *testing.T) {
-	// Unclosed ${: ExtractRefs returns an error; Display must
-	// fall through to location.Redact (not return the location verbatim).
-	// We construct a URL that location.Redact CAN handle (so we get an
-	// observable masking), with the malformed ${ in the query string:
+	// Unclosed ${: ExtractRefs returns an error; Display must still mask the
+	// secrets (not return the location verbatim). We construct a URL that
+	// parses (so we get an observable masking), with the malformed ${ in the
+	// query string:
 	loc := "postgres://alice:hunter2@db/sakila?note=open${brace"
 	src := &source.Source{Handle: "@h", Location: location.Parse("postgres", loc)}
 	got := src.Location.Display()
 	require.NotContains(t, got, "hunter2",
 		"inline password must be masked even when ${ substring is malformed")
 	require.Contains(t, got, "${brace",
-		"the malformed ${ should be passed through unchanged by location.Redact")
+		"the malformed ${ should be passed through unchanged by Display")
 }
 
 func TestTarget(t *testing.T) {

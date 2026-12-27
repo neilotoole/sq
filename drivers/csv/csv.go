@@ -15,7 +15,6 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -160,7 +159,7 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	md.Location = g.src.Location
 	md.Driver = g.src.Type()
 
-	md.Name, err = location.Filename(g.src.Location.Reveal())
+	md.Name, err = g.src.Location.Filename()
 	if err != nil {
 		return nil, err
 	}

@@ -49,10 +49,10 @@ func exampleSourceGroup() *source.Group {
 // exampleRecord returns src as sq writes it. The example locations have no
 // secrets to mask.
 func exampleRecord(src *source.Source) *source.Record {
-	return src.Record(location.Loc.Reveal)
+	return src.Record(location.Loc.Display)
 }
 
 // exampleGroupRecord returns g as sq writes it.
 func exampleGroupRecord(g *source.Group) *source.GroupRecord {
-	return g.Record(location.Loc.Reveal)
+	return g.Record(location.Loc.Display)
 }

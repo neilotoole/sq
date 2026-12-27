@@ -72,7 +72,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -701,12 +700,12 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// placeholder. The same locationWithDefaultPort call runs at Open
 	// time on the resolved location, so the default port is still applied.
 	//
-	// Use secret.ExtractRefs rather than a "${"-substring scan: a literal
+	// Use Location.Refs rather than a "${"-substring scan: a literal
 	// "${" or escaped "$${...}" in src.Location is not actually a
 	// placeholder and shouldn't suppress the port-application path. A
 	// malformed-placeholder error here surfaces as ValidateSource's
 	// error rather than producing a confusing url.Parse failure later.
-	refs, err := secret.ExtractRefs(src.Location.Reveal())
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errw(err)
 	}

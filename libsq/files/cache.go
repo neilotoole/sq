@@ -111,7 +111,7 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 	}
 
 	var sum checksum.Checksum
-	if location.TypeOf(src.Location.Reveal()) == location.TypeHTTP {
+	if src.Location.Kind() == location.TypeHTTP {
 		var ok bool
 		if sum, ok, err = fs.ingestedDownloadChecksum(src, ingestFilePath); err != nil {
 			return err
@@ -218,7 +218,7 @@ func (fs *Files) CachedBackingSourceFor(ctx context.Context, src *source.Source)
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
-	switch location.TypeOf(src.Location.Reveal()) {
+	switch src.Location.Kind() {
 	case location.TypeFile:
 		return fs.cachedBackingSourceForFile(ctx, src)
 	case location.TypeHTTP:
@@ -244,7 +244,7 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
-	switch location.TypeOf(src.Location.Reveal()) {
+	switch src.Location.Kind() {
 	case location.TypeFile:
 		return fs.cachedBackingSourceForFile(ctx, src)
 	case location.TypeHTTP:

@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/golden"
 	"github.com/neilotoole/sq/testh/loccorpus"
 )
 
 // TestLocation_Golden records what each function of the package that reads a
-// location returns, for each location of the corpus.
+// location returns, for each location of the corpus. An entry that's named
+// after a function which is now a method of Loc keeps its name.
 func TestLocation_Golden(t *testing.T) {
 	loccorpus.Setup(t)
 
@@ -30,20 +30,21 @@ func locationRecord(c loccorpus.Case) string {
 	}
 
 	loc := c.Location
+	tmpl, literal := location.Parse(c.Type, loc), location.ParseLiteral(c.Type, loc)
 	add("location", loc)
-	add("Redact", location.Redact(loc))
-	add("RedactLiteral", location.RedactLiteral(loc))
-	add("RedactForDiagnostics", location.RedactForDiagnostics(loc, false))
-	add("RedactForDiagnostics literal", location.RedactForDiagnostics(loc, true))
-	add("ShortForDriver", location.ShortForDriver(loc, c.Type, false))
-	add("ShortForDriver literal", location.ShortForDriver(loc, c.Type, true))
-	add("StripSecrets", location.StripSecrets(loc))
-	add("HasAmbiguousUserinfo", location.HasAmbiguousUserinfo(loc))
-	add("Scheme", location.Scheme(loc))
-	add("TypeOf", location.TypeOf(loc))
+	add("Redact", tmpl.Display())
+	add("RedactLiteral", literal.Display())
+	add("RedactForDiagnostics", tmpl.String())
+	add("RedactForDiagnostics literal", literal.String())
+	add("ShortForDriver", tmpl.Short())
+	add("ShortForDriver literal", literal.Short())
+	add("StripSecrets", tmpl.Stripped())
+	add("HasAmbiguousUserinfo", tmpl.Ambiguous())
+	add("Scheme", tmpl.Scheme())
+	add("TypeOf", tmpl.Kind())
 
-	// Only "error", because the next stage changes its text.
-	name, err := location.Filename(loc)
+	// Only "error": TestLoc_Filename_ErrorOmitsSecret checks its text.
+	name, err := tmpl.Filename()
 	if err != nil {
 		name = "error"
 	}
@@ -55,7 +56,7 @@ func locationRecord(c loccorpus.Case) string {
 	}
 	add("MungeForDriver", munged)
 
-	if refs, err := secret.ExtractRefs(loc); err != nil {
+	if refs, err := tmpl.Refs(); err != nil {
 		add("ExtractRefs", golden.ErrText(err))
 	} else {
 		add("ExtractRefs", fmt.Sprintf("%+v", refs))

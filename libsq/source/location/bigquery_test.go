@@ -113,12 +113,12 @@ func TestBigQueryLocation(t *testing.T) {
 			require.Equal(t, "d", fields.Name)
 			require.Equal(t, tc.loc, fields.DSN)
 
-			require.False(t, location.HasAmbiguousUserinfo(tc.loc))
-			require.Equal(t, tc.short, location.Short(tc.loc))
-			require.Equal(t, tc.short, location.ShortForDriver(tc.loc, drivertype.BigQuery, false))
-			require.Equal(t, tc.loc, location.Redact(tc.loc))
-			require.Equal(t, cmp.Or(tc.redactLiteral, tc.loc), location.RedactLiteral(tc.loc))
-			require.Equal(t, tc.loc, location.StripSecrets(tc.loc))
+			require.False(t, location.Parse(drivertype.None, tc.loc).Ambiguous())
+			require.Equal(t, tc.short, location.Parse(drivertype.None, tc.loc).Short())
+			require.Equal(t, tc.short, location.Parse(drivertype.BigQuery, tc.loc).Short())
+			require.Equal(t, tc.loc, location.Parse(drivertype.None, tc.loc).Display())
+			require.Equal(t, cmp.Or(tc.redactLiteral, tc.loc), location.ParseLiteral(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.loc, location.Parse(drivertype.None, tc.loc).Stripped())
 
 			handle, err := source.SuggestHandle(&source.Collection{}, drivertype.None, tc.loc)
 			require.NoError(t, err)
@@ -141,8 +141,8 @@ func TestBigQueryLocation_Invalid(t *testing.T) {
 		"bigquery://p/d?token=" + secret,
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
-			require.NotContains(t, location.Redact(loc), secret)
-			require.NotContains(t, location.Short(loc), secret)
+			require.NotContains(t, location.Parse(drivertype.None, loc).Display(), secret)
+			require.NotContains(t, location.Parse(drivertype.None, loc).Short(), secret)
 			if _, err := location.ParseFields(loc); err != nil {
 				require.NotContains(t, err.Error(), secret)
 			}
@@ -170,11 +170,11 @@ func TestBigQueryLocation_PasswordLikeProject(t *testing.T) {
 		"bigquery://example.com:my-proj/ter2?credentials_file=/k@.json&x=@p",
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
-			require.True(t, location.HasAmbiguousUserinfo(loc))
-			require.Equal(t, "xxxxx", location.Redact(loc))
-			require.Equal(t, "xxxxx", location.RedactLiteral(loc))
-			require.Equal(t, "xxxxx", location.Short(loc))
-			require.Equal(t, "xxxxx", location.ShortLiteral(loc))
+			require.True(t, location.Parse(drivertype.None, loc).Ambiguous())
+			require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Display())
+			require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
+			require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Short())
+			require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Short())
 
 			handle, err := source.SuggestHandle(&source.Collection{}, drivertype.None, loc)
 			if err == nil {

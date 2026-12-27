@@ -109,7 +109,7 @@ func TestFiles_DriverType(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tu.Name(location.Redact(tc.loc)), func(t *testing.T) {
+		t.Run(tu.Name(location.Parse(drivertype.None, tc.loc).Display()), func(t *testing.T) {
 			ctx := lg.NewContext(context.Background(), lgt.New(t))
 
 			fs, err := files.New(

@@ -259,8 +259,8 @@ var _ driver.ReadOnlyConflictDetector = (*driveri)(nil)
 // READ_ONLY by the driver when the request is explicit (see
 // ApplyReadOnlyToLocation), and READ_ONLY already agrees. The returned
 // descriptor echoes the access_mode value as the user typed it.
-func (d *driveri) DetectReadOnlyConflict(loc string) (conflict string, ok bool) {
-	parts, _ := parseLocation(loc)
+func (d *driveri) DetectReadOnlyConflict(loc location.Loc) (conflict string, ok bool) {
+	parts, _ := parseLocation(loc.Reveal())
 	key, mode, has := accessModeParam(parts.params)
 	if !has || !strings.EqualFold(mode, "READ_WRITE") {
 		return "", false
@@ -282,10 +282,11 @@ func (d *driveri) CanReopenReadOnly(loc string) bool {
 	if parts, _ := parseLocation(loc); parts.hashInPath {
 		return false
 	}
-	if checkAccessMode(&source.Source{Location: location.Parse(drivertype.None, loc)}) != nil {
+	src := &source.Source{Location: location.Parse(drivertype.None, loc)}
+	if checkAccessMode(src) != nil {
 		return false
 	}
-	_, conflict := d.DetectReadOnlyConflict(loc)
+	_, conflict := d.DetectReadOnlyConflict(src.Location)
 	return !conflict
 }
 

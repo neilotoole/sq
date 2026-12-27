@@ -285,7 +285,7 @@ var parseTestCases = []struct {
 
 func TestParse(t *testing.T) {
 	for _, tc := range parseTestCases {
-		t.Run(tu.Name(1, Redact(tc.loc)), func(t *testing.T) {
+		t.Run(tu.Name(1, redact(tc.loc)), func(t *testing.T) {
 			if tc.windows && runtime.GOOS != "windows" {
 				return
 			}
@@ -305,7 +305,7 @@ func TestParse(t *testing.T) {
 }
 
 // TestRedactRaw_EdgeCases exercises redactRaw branches not reached via
-// the well-formed inputs in the external Redact tests: the empty-string
+// the well-formed inputs in the external redact tests: the empty-string
 // fast path and the http parse-error fallback to best-effort redaction.
 func TestRedactRaw_EdgeCases(t *testing.T) {
 	require.Equal(t, "", redactRaw("", nil))
@@ -346,14 +346,14 @@ func TestReplaceSecretQueryValues_UnescapeFallback(t *testing.T) {
 	require.Equal(t, "my%zzkey=plainval", got)
 }
 
-// TestRedact_NoRefsWithDollar covers the Redact branch where loc
+// TestRedact_NoRefsWithDollar covers the redact branch where loc
 // contains "${" but no well-formed placeholder ref, which the
 // table-driven external test doesn't hit.
 func TestRedact_NoRefsWithDollar(t *testing.T) {
 	// loc contains "${" but ExtractRefs finds no well-formed ref (the
-	// brace is unterminated), so Redact takes the redactRaw(loc, nil)
+	// brace is unterminated), so redact takes the redactRaw(loc, nil)
 	// path. The inline password must still be masked.
-	got := Redact("postgres://alice:hunter2@host/db?x=${")
+	got := redact("postgres://alice:hunter2@host/db?x=${")
 	require.NotContains(t, got, "hunter2")
 }
 
@@ -587,42 +587,46 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 	}{
 		{
 			name: "short_postgres",
-			got:  func(*testing.T) string { return Short("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			got: func(*testing.T) string {
+				return shortForDriver("postgres://u:${env:P}@h/"+digits+"${env:DB}", drivertype.None, false)
+			},
 			want: "u@h/" + digits + "${env:DB}",
 		},
 		{
 			name: "short_sqlserver",
-			got:  func(*testing.T) string { return Short("sqlserver://u:${env:P}@h?database=" + digits + "${env:DB}") },
+			got: func(*testing.T) string {
+				return shortForDriver("sqlserver://u:${env:P}@h?database="+digits+"${env:DB}", drivertype.None, false)
+			},
 			want: "u@h/" + digits + "${env:DB}",
 		},
 		{
 			name: "short_databricks",
 			got: func(*testing.T) string {
-				return Short("databricks://token:fake@ws.cloud.databricks.com:443/sql/1.0/warehouses/${env:WH}?catalog=" +
-					digits + "${env:CAT}")
+				return shortForDriver("databricks://token:fake@ws.cloud.databricks.com:443/sql/1.0/warehouses/${env:WH}?catalog="+
+					digits+"${env:CAT}", drivertype.None, false)
 			},
 			want: "ws/" + digits + "${env:CAT}",
 		},
 		{
 			name: "redact_postgres",
-			got:  func(*testing.T) string { return Redact("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			got:  func(*testing.T) string { return redact("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
 			want: "postgres://u:xxxxx@h/" + digits + "${env:DB}",
 		},
 		{
 			name: "redact_postgres_escaped",
-			got:  func(*testing.T) string { return Redact("postgres://u:${env:P}@h/" + escaped + "${env:DB}") },
+			got:  func(*testing.T) string { return redact("postgres://u:${env:P}@h/" + escaped + "${env:DB}") },
 			want: "postgres://u:xxxxx@h/" + escaped + "${env:DB}",
 		},
 		{
 			name: "strip_postgres",
-			got:  func(*testing.T) string { return StripSecrets("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			got:  func(*testing.T) string { return stripSecrets("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
 			want: "postgres://u:${env:P}@h/" + digits + "${env:DB}",
 		},
 		{
 			// Escaping "é" as "%C3%A9" supplies the digit that completes
 			// the first sentinel.
 			name: "redact_escaped_byte_before_digits",
-			got:  func(*testing.T) string { return Redact("postgres://u:${env:P}@h/é999" + digits[4:] + "${env:DB}") },
+			got:  func(*testing.T) string { return redact("postgres://u:${env:P}@h/é999" + digits[4:] + "${env:DB}") },
 			want: "postgres://u:xxxxx@h/%C3%A9999" + digits[4:] + "${env:DB}",
 		},
 		{
@@ -630,7 +634,7 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 			// digit. The placeholders must survive.
 			name: "strip_percent_before_placeholder",
 			got: func(*testing.T) string {
-				return StripSecrets("postgres://u:${env:P}@h/db?application_name=%2${env:HEX}")
+				return stripSecrets("postgres://u:${env:P}@h/db?application_name=%2${env:HEX}")
 			},
 			want: "postgres://u:${env:P}@h/db?application_name=%2${env:HEX}",
 		},
@@ -651,7 +655,7 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 			// whole sentinel, so the salt search mustn't run out.
 			name: "strip_decoded_tails_every_salt",
 			got: func(*testing.T) string {
-				return StripSecrets("postgres://u:${env:P}@h/db?" + decodedTailPairs)
+				return stripSecrets("postgres://u:${env:P}@h/db?" + decodedTailPairs)
 			},
 			want: "postgres://u:${env:P}@h/db?" + decodedTailPairs,
 		},
@@ -705,47 +709,47 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 	}{
 		{
 			name: "short_path",
-			got:  of(Short, "postgres://u:${env:P}@h/db%2${env:X}"),
+			got:  of(shortOf(false), "postgres://u:${env:P}@h/db%2${env:X}"),
 			want: "u@h/db%2${env:X}",
 		},
 		{
 			name: "redact_path",
-			got:  of(Redact, "postgres://u:${env:P}@h/db%2${env:X}"),
+			got:  of(redact, "postgres://u:${env:P}@h/db%2${env:X}"),
 			want: "postgres://u:xxxxx@h/db%2${env:X}",
 		},
 		{
 			name: "strip_path",
-			got:  of(StripSecrets, "postgres://u:${env:P}@h/db%2${env:X}"),
+			got:  of(stripSecrets, "postgres://u:${env:P}@h/db%2${env:X}"),
 			want: "postgres://u:${env:P}@h/db%2${env:X}",
 		},
 		{
 			name: "short_query",
-			got:  of(Short, "sqlserver://u:${env:P}@h?database=db%4${env:X}"),
+			got:  of(shortOf(false), "sqlserver://u:${env:P}@h?database=db%4${env:X}"),
 			want: "u@h/db%4${env:X}",
 		},
 		{
 			name: "redact_query",
-			got:  of(Redact, "postgres://u:${env:P}@h/db?application_name=%${env:X}"),
+			got:  of(redact, "postgres://u:${env:P}@h/db?application_name=%${env:X}"),
 			want: "postgres://u:xxxxx@h/db?application_name=%${env:X}",
 		},
 		{
 			name: "redact_secret_query",
-			got:  of(Redact, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
+			got:  of(redact, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
 			want: "postgres://u:xxxxx@h/db?password=xxxxx",
 		},
 		{
 			name: "strip_secret_query",
-			got:  of(StripSecrets, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
+			got:  of(stripSecrets, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
 			want: "postgres://u:${env:P}@h/db?password=",
 		},
 		{
 			name: "redact_userinfo",
-			got:  of(Redact, "postgres://u:%4${env:P}@h/db"),
+			got:  of(redact, "postgres://u:%4${env:P}@h/db"),
 			want: "postgres://u:xxxxx@h/db",
 		},
 		{
 			name: "strip_userinfo",
-			got:  of(StripSecrets, "postgres://u:%4${env:P}@h/db"),
+			got:  of(stripSecrets, "postgres://u:%4${env:P}@h/db"),
 			want: "postgres://u@h/db",
 		},
 		{
@@ -790,22 +794,22 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		},
 		{
 			name: "redact_escaped_byte_forms_tail",
-			got:  of(Redact, "postgres://u:demo@h/é900000000009999?password=${env:P}"),
+			got:  of(redact, "postgres://u:demo@h/é900000000009999?password=${env:P}"),
 			want: "postgres://u:xxxxx@h/%C3%A9900000000009999?password=${env:P}",
 		},
 		{
 			// Decoding the catalog and escaping "é" again forms a false copy
 			// of the warehouse sentinel, which ends with the start of the
-			// catalog sentinel. Short then falls back to formatting the
+			// catalog sentinel. shortForDriver then falls back to formatting the
 			// location as typed.
 			name: "short_false_sentinel_falls_back",
-			got: of(Short, "databricks://token:demo@h/sql/1.0/warehouses/${env:WH}"+
+			got: of(shortOf(false), "databricks://token:demo@h/sql/1.0/warehouses/${env:WH}"+
 				"?catalog=%C3%A9%39%39%390000000000%4${env:CAT}"),
 			want: "h",
 		},
 		{
 			name: "short_databricks_query",
-			got:  of(Short, "databricks://token:${env:PAT}@"+ws+"/sql/1.0/warehouses/abc?catalog=c%2${env:X}"),
+			got:  of(shortOf(false), "databricks://token:${env:PAT}@"+ws+"/sql/1.0/warehouses/abc?catalog=c%2${env:X}"),
 			want: "ws/c%2${env:X}",
 		},
 	}
@@ -1019,7 +1023,7 @@ func TestPartialEscapeStart(t *testing.T) {
 }
 
 // TestRedact_SentinelCollisionDoesNotMangleQueryParam verifies that
-// Redact's restoration step picks the right occurrence of the sentinel
+// redact's restoration step picks the right occurrence of the sentinel
 // even when loc legitimately contains the default-salt sentinel string.
 // Without the salt-bump in pickSentinelsFrom, the literal nonce in the
 // query parameter would be rewritten as the placeholder text on
@@ -1030,7 +1034,7 @@ func TestRedact_SentinelCollisionDoesNotMangleQueryParam(t *testing.T) {
 	// exactly match the first sentinel.
 	const nonce = "999900000000009999"
 	loc := "postgres://alice:" + placeholder + "@host/db?nonce=" + nonce
-	got := Redact(loc)
+	got := redact(loc)
 	// The query-parameter nonce must survive unchanged — it's a
 	// user-provided value, not a sentinel.
 	require.Contains(t, got, "nonce="+nonce,
@@ -1040,7 +1044,7 @@ func TestRedact_SentinelCollisionDoesNotMangleQueryParam(t *testing.T) {
 // TestRedact_BestEffortFallbackOnMalformed verifies that even when
 // neither secret.ExtractRefs nor the structured DSN parsers can handle
 // the input (because of malformed placeholders, broken ports, or
-// non-URL-shaped DSNs), Redact still masks credentials best-effort.
+// non-URL-shaped DSNs), redact still masks credentials best-effort.
 // Without this fallback, inputs like "postgres://alice:hunter2@host:bad/db"
 // or an ODBC string with "PWD=hunter2" would flow through error
 // messages and log lines verbatim.
@@ -1087,9 +1091,9 @@ func TestRedact_BestEffortFallbackOnMalformed(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Redact(tc.loc)
+			got := redact(tc.loc)
 			require.NotContains(t, got, tc.notLeaked,
-				"Redact must mask %q in malformed inputs; got: %s", tc.notLeaked, got)
+				"redact must mask %q in malformed inputs; got: %s", tc.notLeaked, got)
 		})
 	}
 }
@@ -1247,15 +1251,21 @@ func FuzzParse(f *testing.F) {
 		}
 		for _, secret := range distinctiveSecrets(loc) {
 			require.False(t, leaksPassword(parseErrText, loc, secret), "ParseFields error leaks a secret")
-			require.False(t, leaksPassword(RedactLiteral, loc, secret), "RedactLiteral leaks a secret")
-			require.False(t, leaksPassword(ShortLiteral, loc, secret), "ShortLiteral leaks a secret")
+			require.False(t, leaksPassword(redactLiteral, loc, secret), "redactLiteral leaks a secret")
+			require.False(t, leaksPassword(shortOf(true), loc, secret), "shortForDriver leaks a literal secret")
 			if !strings.Contains(loc, "${") {
-				require.False(t, leaksPassword(Redact, loc, secret), "Redact leaks a secret")
-				require.False(t, leaksPassword(Short, loc, secret), "Short leaks a secret")
-				require.False(t, leaksPassword(StripSecrets, loc, secret), "StripSecrets leaks a secret")
+				require.False(t, leaksPassword(redact, loc, secret), "redact leaks a secret")
+				require.False(t, leaksPassword(shortOf(false), loc, secret), "shortForDriver leaks a secret")
+				require.False(t, leaksPassword(stripSecrets, loc, secret), "stripSecrets leaks a secret")
 			}
 		}
 	})
+}
+
+// shortOf returns shortForDriver for an unknown driver, as a func that
+// leaksPassword takes.
+func shortOf(literal bool) func(loc string) string {
+	return func(loc string) string { return shortForDriver(loc, drivertype.None, literal) }
 }
 
 // leaksPassword reports whether fn's output for loc contains pw because

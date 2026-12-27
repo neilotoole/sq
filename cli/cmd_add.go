@@ -530,7 +530,7 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 		// sq add created always does.
 		neverRead := cmdFlagIsSetTrue(cmd, flag.SkipVerify) && cmdFlagChanged(cmd, flag.AddDriver)
 		if keyringID != "" || !neverRead {
-			if err := requireKeyringEntries(cmd.Context(), src.Location.Reveal()); err != nil {
+			if err := requireKeyringEntries(cmd.Context(), src.Location); err != nil {
 				return err
 			}
 		}
@@ -573,8 +573,8 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 // it since sq add created or verified it. Call requireKeyringEntries with the
 // config lock held: prune takes the lock too, so it can't delete the entry
 // between the check and the save.
-func requireKeyringEntries(ctx context.Context, loc string) error {
-	refs, err := secret.ExtractRefs(loc)
+func requireKeyringEntries(ctx context.Context, loc location.Loc) error {
+	refs, err := loc.Refs()
 	if err != nil {
 		return err
 	}
@@ -603,7 +603,7 @@ func handleForAdd(cmd *cobra.Command, coll *source.Collection, loc string) (stri
 	if err != nil {
 		return "", err
 	}
-	if location.HasAmbiguousUserinfo(loc) {
+	if location.Parse(drivertype.None, loc).Ambiguous() {
 		lg.FromContext(cmd.Context()).Warn("Using a generic handle to avoid including part of a URL password",
 			lga.Handle, handle)
 	}
@@ -878,13 +878,13 @@ func resolveDriverType(
 		if err != nil {
 			return "", errz.Wrapf(err,
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
-				location.RedactForDiagnostics(loc, false), flag.AddDriver, flag.SkipVerify)
+				location.Parse(drivertype.None, loc), flag.AddDriver, flag.SkipVerify)
 		}
 		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
 			// Show a generic error with the redacted template.
-			shown := location.RedactForDiagnostics(loc, false)
+			shown := location.Parse(drivertype.None, loc)
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
@@ -1132,7 +1132,7 @@ func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
 	// composition-aware rewriting of the stored value. Such sources
 	// get the standard connection-error hints instead. This mirrors
 	// ValidateSource, which also skips grammar checks for placeholders.
-	refs, err := secret.ExtractRefs(src.Location.Reveal())
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return err
 	}

@@ -22,7 +22,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -136,7 +135,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	if src.Type() != Type {
 		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
-	refs, err := secret.ExtractRefs(src.Location.Reveal())
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errz.Err(err)
 	}

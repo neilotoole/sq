@@ -24,7 +24,7 @@ func (errProvider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 
 // TestNewSource_LogOmitsSecrets verifies that newSource doesn't log
 // secrets from the unvalidated location, including one under a query
-// key that location.Redact doesn't recognize.
+// key that Loc.Display doesn't recognize.
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
 func TestNewSource_LogOmitsSecrets(t *testing.T) {

@@ -48,7 +48,7 @@ func TestParse_DatabricksMalformedRedaction(t *testing.T) {
 }
 
 func TestRedact_Databricks(t *testing.T) {
-	got := location.Redact(dbxLoc)
+	got := location.Parse(drivertype.None, dbxLoc).Display()
 	require.NotContains(t, got, dbxSecret)
 	require.Contains(t, got, "token:xxxxx@")
 }
@@ -433,7 +433,7 @@ func TestShort_Databricks(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := location.Short(tc.loc)
+			got := location.Parse(drivertype.None, tc.loc).Short()
 			require.NotContains(t, got, dbxSecret)
 			require.Equal(t, tc.want, got)
 		})

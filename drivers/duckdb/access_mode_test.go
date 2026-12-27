@@ -357,7 +357,7 @@ func TestDetectReadOnlyConflict(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotConflict, gotOK := detector.DetectReadOnlyConflict(tc.in)
+			gotConflict, gotOK := detector.DetectReadOnlyConflict(location.Parse(drivertype.DuckDB, tc.in))
 			require.Equal(t, tc.wantOK, gotOK)
 			require.Equal(t, tc.wantConflict, gotConflict)
 		})

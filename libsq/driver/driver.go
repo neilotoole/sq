@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -387,8 +388,8 @@ type ReadOnlyConflictDetector interface {
 	// location that expresses no access preference, or one that is
 	// already compatible with read-only access, returns ok=false.
 	// Implementations must not perform I/O: this is a pure inspection
-	// of the location string.
-	DetectReadOnlyConflict(loc string) (conflict string, ok bool)
+	// of the location's text.
+	DetectReadOnlyConflict(loc location.Loc) (conflict string, ok bool)
 }
 
 // ReadOnlyEscapeDetector is an optional interface implemented by a driver whose
@@ -407,7 +408,7 @@ type ReadOnlyEscapeDetector interface {
 	//
 	// This protects against mistakes. It's no guarantee for SQL that's meant to
 	// get around it.
-	DetectReadOnlyEscape(loc, stmt string) (escape string, err error)
+	DetectReadOnlyEscape(loc location.Loc, stmt string) (escape string, err error)
 }
 
 // ReadOnlyReopener is an optional interface implemented by a driver whose

@@ -11,7 +11,6 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -56,7 +55,7 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	md.Handle = g.src.Handle
 	md.Driver = drivertype.XLSX
 	md.Location = g.src.Location
-	if md.Name, err = location.Filename(g.src.Location.Reveal()); err != nil {
+	if md.Name, err = g.src.Location.Filename(); err != nil {
 		return nil, err
 	}
 	md.FQName = md.Name

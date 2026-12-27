@@ -35,7 +35,6 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -780,11 +779,12 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 // If parseTime is true, the param "parseTime=true" is added. This
 // is because of: https://stackoverflow.com/questions/29341590/how-to-parse-time-from-database/29343013#29343013
 func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
-	if !strings.HasPrefix(src.Location.Reveal(), "mysql://") || len(src.Location.Reveal()) < 10 {
+	loc := src.Location.Reveal()
+	if !strings.HasPrefix(loc, "mysql://") || len(loc) < 10 {
 		return "", errz.Errorf("invalid source location for %s", src.Handle)
 	}
 
-	u, err := dburl.Parse(src.Location.Reveal())
+	u, err := dburl.Parse(loc)
 	if err != nil {
 		return "", errz.Wrapf(errw(httpz.URLErrorReason(err)), "invalid source location for %s", src.Handle)
 	}
@@ -796,7 +796,7 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 
 	myCfg, err := mysql.ParseDSN(driverDSN) // verify
 	if err != nil {
-		if location.HasAmbiguousUserinfo(src.Location.Reveal()) {
+		if src.Location.Ambiguous() {
 			// The error could quote part of a password with an unescaped '/',
 			// '?' or '#' in it.
 			return "", errz.Errorf("invalid source location for %s", src.Handle)

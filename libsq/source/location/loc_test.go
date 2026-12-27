@@ -15,10 +15,8 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
-	"github.com/neilotoole/sq/testh/loccorpus"
 )
 
 func TestLoc_NeverShowsSecret(t *testing.T) {
@@ -168,7 +166,7 @@ func TestLoc_Zero(t *testing.T) {
 	require.Empty(t, loc.Display())
 	require.Empty(t, loc.Stripped())
 	require.Empty(t, loc.Scheme())
-	require.Equal(t, location.Short(""), loc.Short())
+	require.Equal(t, ".", loc.Short())
 	require.Equal(t, location.TypeOf(""), loc.Kind())
 	require.Empty(t, loc.LogValue().String())
 	require.Empty(t, fmt.Sprint(loc))
@@ -204,53 +202,6 @@ func TestLoc_Format(t *testing.T) {
 	require.Equal(t, "%!d(string="+safe+")", fmt.Sprintf("%d", loc))
 }
 
-func TestLoc_MatchesFunctions(t *testing.T) {
-	for _, c := range loccorpus.Cases() {
-		for _, resolved := range []bool{false, true} {
-			loc := location.Parse(c.Type, c.Location)
-			if resolved {
-				loc = location.ParseLiteral(c.Type, c.Location)
-			}
-			msg := []any{"case %s, resolved %v", c.Name, resolved}
-
-			require.Equal(t, c.Type, loc.Type(), msg...)
-			require.Equal(t, resolved, loc.Resolved(), msg...)
-			require.Equal(t, c.Location, loc.Reveal(), msg...)
-			require.Equal(t, strings.TrimSpace(c.Location) == "", loc.Empty(), msg...)
-			require.Equal(t, location.TypeOf(c.Location), loc.Kind(), msg...)
-			require.Equal(t, location.Scheme(c.Location), loc.Scheme(), msg...)
-			require.Equal(t, location.HasAmbiguousUserinfo(c.Location), loc.Ambiguous(), msg...)
-			require.Equal(t, location.RedactForDiagnostics(c.Location, resolved), loc.String(), msg...)
-			require.Equal(t, location.ShortForDriver(c.Location, c.Type, resolved), loc.Short(), msg...)
-
-			display := location.Redact(c.Location)
-			if resolved {
-				display = location.RedactLiteral(c.Location)
-			}
-			require.Equal(t, display, loc.Display(), msg...)
-
-			if !resolved {
-				require.Equal(t, location.StripSecrets(c.Location), loc.Stripped(), msg...)
-			}
-
-			wantName, wantErr := location.Filename(c.Location)
-			name, err := loc.Filename()
-			require.Equal(t, wantName, name, msg...)
-			require.Equal(t, wantErr == nil, err == nil, msg...)
-
-			refs, err := loc.Refs()
-			if resolved {
-				require.NoError(t, err, msg...)
-				require.Empty(t, refs, msg...)
-				continue
-			}
-			wantRefs, wantErr := secret.ExtractRefs(c.Location)
-			require.Equal(t, wantRefs, refs, msg...)
-			require.Equal(t, wantErr == nil, err == nil, msg...)
-		}
-	}
-}
-
 func TestLoc_ResolvedStaysResolved(t *testing.T) {
 	loc := location.ParseLiteral(drivertype.CSV, "/data/${a:b}$$.csv").WithType(drivertype.TSV)
 	require.True(t, loc.Resolved())
@@ -278,7 +229,7 @@ func TestLoc_ResolvedPasswordLikePlaceholder(t *testing.T) {
 }
 
 func TestLoc_Filename_ErrorOmitsSecret(t *testing.T) {
-	// Redact would keep this password, which is literal in resolved text.
+	// In a template, this is a placeholder, so Display would keep it.
 	_, resolvedErr := location.ParseLiteral(drivertype.Pg, "postgres://alice:${a:b}@db/sakila").Filename()
 	require.Error(t, resolvedErr)
 	require.NotContains(t, fmt.Sprintf("%+v", resolvedErr), "a:b")

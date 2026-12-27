@@ -18,7 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/location"
 )
 
-// parseSourceLoc parses a source location string. dburl.Parse is used
+// parseSourceLoc parses a source's location. dburl.Parse is used
 // for schemes dburl knows; rqlite and databricks fall back to net/url
 // since dburl does not recognize them. BigQuery uses
 // location.SplitBigQuery, because net/url rejects a domain-scoped project
@@ -26,12 +26,12 @@ import (
 // is the Path. The returned *dburl.URL wraps the parsed URL so callers can
 // read User/Host/Path/RawQuery uniformly.
 //
-// The location is first passed through location.StripSecrets: every
+// The location's text is taken from location.Loc.Stripped: every
 // field parsed here can end up in shell-completion candidates echoed
 // to the terminal, which must never carry inline passwords or secret
 // query parameter values.
 //
-// A userinfo password surviving StripSecrets is a pure ${scheme:path}
+// A userinfo password surviving Stripped is a pure ${scheme:path}
 // placeholder, whose characters net/url rejects in userinfo. The
 // password is therefore replaced with a benign digit sentinel before
 // parsing so placeholder-password sources still contribute completion
@@ -45,13 +45,14 @@ import (
 // the result is fed into callers' Warn logs. The returned error is
 // a stack-traced sentinel describing the failure category; callers
 // should log the redacted location separately.
-func parseSourceLoc(loc string, typ drivertype.Type) (*dburl.URL, error) {
-	if loc = location.StripSecrets(loc); loc == "" {
+func parseSourceLoc(loc location.Loc) (*dburl.URL, error) {
+	text, typ := loc.Stripped(), loc.Type()
+	if text == "" {
 		return nil, errz.New("parse location: can't tell which part is the password")
 	}
-	loc = sentinelizePlaceholderPassword(loc)
+	text = sentinelizePlaceholderPassword(text)
 	if typ == drivertype.BigQuery {
-		project, dataset, rawQuery, err := location.SplitBigQuery(loc)
+		project, dataset, rawQuery, err := location.SplitBigQuery(text)
 		if err != nil {
 			return nil, errz.Errorf("parse %s location", typ)
 		}
@@ -60,13 +61,13 @@ func parseSourceLoc(loc string, typ drivertype.Type) (*dburl.URL, error) {
 		return &dburl.URL{URL: u, OriginalScheme: scheme}, nil
 	}
 	if typ == drivertype.Rqlite || typ == drivertype.Databricks {
-		u, err := url.Parse(loc)
+		u, err := url.Parse(text)
 		if err != nil {
 			return nil, errz.Errorf("parse %s location", typ)
 		}
 		return &dburl.URL{URL: *u, OriginalScheme: u.Scheme}, nil
 	}
-	du, err := dburl.Parse(loc)
+	du, err := dburl.Parse(text)
 	if err != nil {
 		return nil, errz.New("parse location")
 	}
@@ -77,7 +78,7 @@ func parseSourceLoc(loc string, typ drivertype.Type) (*dburl.URL, error) {
 // placeholder ref in loc's userinfo password with the digit "0".
 // net/url rejects '$', '{', and '}' in userinfo, so a placeholder
 // password such as "postgres://alice:${keyring:pg}@host/db" (which
-// location.StripSecrets keeps verbatim: placeholders are config-
+// location.Loc.Stripped keeps verbatim: placeholders are config-
 // visible text, not secrets) would otherwise fail the parse gate and
 // the source would contribute nothing to completion. The returned
 // value is parse fodder only; callers offer the original text to the
@@ -167,7 +168,7 @@ func (s *locSuggestions) Tails(kind driver.SegmentKind) []string {
 }
 
 // Locations implements driver.Suggestions. Each location is stripped
-// of inline secrets (see location.StripSecrets) before joining the
+// of inline secrets (see location.Loc.Stripped) before joining the
 // candidate pool; locations that don't parse even after stripping are
 // skipped, because stripping can't be verified on a malformed input.
 // The parse gate tolerates a ${scheme:path} placeholder password (see
@@ -180,10 +181,10 @@ func (s *locSuggestions) Locations() []string {
 		if src.Type() != s.typ {
 			return nil
 		}
-		loc := location.StripSecrets(src.Location.Reveal())
-		if _, err := parseSourceLoc(loc, s.typ); err != nil {
+		loc := src.Location.Stripped()
+		if _, err := parseSourceLoc(src.Location.WithText(loc)); err != nil {
 			// Log the handle, not the location: the location failed to
-			// parse, and both Redact and StripSecrets keep a secret under
+			// parse, and both Display and Stripped keep a secret under
 			// a query key they don't recognize (gh1561).
 			s.log.Warn("Parse source location",
 				lga.Handle, src.Handle, lga.Scheme, location.Scheme(loc), lga.Err, err)
@@ -203,10 +204,10 @@ func (s *locSuggestions) usernames() []string {
 		if src.Type() != s.typ {
 			return nil
 		}
-		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)
+		du, err := parseSourceLoc(src.Location)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location.Reveal()), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, src.Location.Scheme(), lga.Err, err)
 			return nil
 		}
 		if du.User != nil {
@@ -227,10 +228,10 @@ func (s *locSuggestions) hosts() []string {
 		if src.Type() != s.typ {
 			return nil
 		}
-		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)
+		du, err := parseSourceLoc(src.Location)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location.Reveal()), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, src.Location.Scheme(), lga.Err, err)
 			return nil
 		}
 		hosts = append(hosts, du.Host)
@@ -247,10 +248,10 @@ func (s *locSuggestions) pathNames() []string {
 		if src.Type() != s.typ {
 			return nil
 		}
-		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)
+		du, err := parseSourceLoc(src.Location)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location.Reveal()), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, src.Location.Scheme(), lga.Err, err)
 			return nil
 		}
 		if s.typ == drivertype.MSSQL && du.RawQuery != "" {
@@ -280,10 +281,10 @@ func (s *locSuggestions) pathFiles() []string {
 		if src.Type() != s.typ {
 			return nil
 		}
-		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)
+		du, err := parseSourceLoc(src.Location)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location.Reveal()), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, src.Location.Scheme(), lga.Err, err)
 			return nil
 		}
 		if du.Path != "" {
@@ -302,10 +303,10 @@ func (s *locSuggestions) hostsWithPathAndQuery() []string {
 		if src.Type() != s.typ {
 			return nil
 		}
-		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)
+		du, err := parseSourceLoc(src.Location)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location.Reveal()), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, src.Location.Scheme(), lga.Err, err)
 			return nil
 		}
 		v := stripSchemeAndUser(du.URL)
@@ -325,10 +326,10 @@ func (s *locSuggestions) pathsWithQueries() []string {
 		if src.Type() != s.typ {
 			return nil
 		}
-		du, err := parseSourceLoc(src.Location.Reveal(), s.typ)
+		du, err := parseSourceLoc(src.Location)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location.Reveal()), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, src.Location.Scheme(), lga.Err, err)
 			return nil
 		}
 		v := du.Path

@@ -286,7 +286,7 @@ func connInput(ctx context.Context, src *source.Source) (string, error) {
 			"Using catalog as database in connection string",
 			lga.Src, src,
 			lga.Catalog, src.Catalog,
-			lga.Conn, location.RedactLiteral(loc),
+			lga.Conn, location.ParseLiteral(drivertype.MSSQL, loc).Display(),
 		)
 	}
 

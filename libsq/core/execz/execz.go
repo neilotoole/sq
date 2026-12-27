@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/termz"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 )
 
@@ -136,7 +137,7 @@ func (c *Cmd) redactedEnv() []string {
 		// Mask every env value: env vars passed to external tools exist
 		// to carry connection material (e.g. PGPASSWORD), so default to
 		// deny. URL-shaped values are masked entirely too, rather than
-		// partially redacted via location.Redact, because that only
+		// partially redacted via location.Loc.Display, because that only
 		// masks the userinfo password and would leak secrets carried in
 		// the query string (e.g. "?sslpassword=..."). Unlike args, env
 		// values don't need to stay informative in logs.
@@ -155,7 +156,7 @@ func (c *Cmd) redactedArgs() []string {
 	args := make([]string, len(c.Args))
 	for i := range c.Args {
 		if location.TypeOf(c.Args[i]).IsURL() {
-			args[i] = location.RedactLiteral(c.Args[i])
+			args[i] = location.ParseLiteral(drivertype.None, c.Args[i]).Display()
 			continue
 		}
 

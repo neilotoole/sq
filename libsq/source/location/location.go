@@ -67,7 +67,7 @@ func isFileDBScheme(scheme string) bool {
 // Filename returns the final component of the file/URL path.
 func Filename(loc string) (string, error) {
 	if IsSQL(loc) {
-		return "", errz.Errorf("location is not a file: %s", RedactForDiagnostics(loc, false))
+		return "", errz.Errorf("location is not a file: %s", redactForDiagnostics(loc, false))
 	}
 
 	fields, err := ParseFields(loc)
@@ -153,11 +153,11 @@ func Scheme(loc string) string {
 // knownSchemes are the URL schemes that Scheme returns.
 var knownSchemes = append([]string{"sqlite", "http", "https"}, dbSchemes...)
 
-// HasAmbiguousUserinfo reports whether a URL's apparent host:port could be
+// isAmbiguous reports whether a URL's apparent host:port could be
 // user:password. An unescaped '/', '?' or '#' in the password can put the
 // rest of it in the name used for the handle, with the '@' somewhere after it.
 // If "@host" is missing altogether, the password is where a port should be.
-func HasAmbiguousUserinfo(loc string) bool {
+func isAmbiguous(loc string) bool {
 	// Before masking, which hides that a BigQuery project is a placeholder.
 	if isUnambiguousBigQuery(loc, nil) {
 		return false
@@ -260,37 +260,27 @@ func hasIPv6Host(authority string) bool {
 	return err == nil && addrPort.Addr().Is6()
 }
 
-// Short returns a short location string. For example, the
-// base name (data.xlsx) for a file, or for a DSN, user@host[:port]/db.
-// A URL with ambiguous userinfo is masked in full.
+// shortForDriver returns a short location string, using the connection string
+// syntax of driver typ. For example, the base name (data.xlsx) for a file, or for
+// a DSN, user@host[:port]/db. A URL with ambiguous userinfo is masked in full.
+// Use drivertype.None if the driver is unknown.
 //
-// Locations consisting of a ${scheme:path} placeholder are returned
-// verbatim. They aren't filesystem paths or URLs and must not be run
-// through filepath.Base/dburl.Parse (which would, for example, slice
+// Set literal for a location that holds literal text rather than a placeholder
+// template, such as a location whose placeholders have already been resolved.
+// Text shaped like a ${scheme:path} placeholder is then treated as literal
+// text, so credentials in it are masked like any others.
+//
+// Otherwise, a location consisting of a ${scheme:path} placeholder is returned
+// verbatim. It isn't a filesystem path or URL and must not be run through
+// filepath.Base/dburl.Parse (which would, for example, slice
 // ${file:/abs/path/pg.dsn} down to "pg.dsn}").
 //
 // A placeholder elsewhere in the location (for example in the password,
-// host or port position) gets the same treatment as Redact: it is
+// host or port position) gets the same treatment as redact: it is
 // swapped for a digit-only sentinel, which every URL parser accepts, and
 // restored afterwards. A placeholder in the password position is dropped
 // along with the password (gh1478).
-func Short(loc string) string {
-	return ShortForDriver(loc, drivertype.None, false)
-}
-
-// ShortLiteral is like Short, but for a location that holds literal text
-// rather than a placeholder template, such as a location whose
-// placeholders have already been resolved. Text shaped like a
-// ${scheme:path} placeholder is treated as literal text, so credentials
-// in it are masked like any others.
-func ShortLiteral(loc string) string {
-	return ShortForDriver(loc, drivertype.None, true)
-}
-
-// ShortForDriver renders a location using the source driver's connection
-// string syntax. Use drivertype.None if the driver is unknown. Set literal
-// for a location whose placeholders have already been resolved.
-func ShortForDriver(loc string, typ drivertype.Type, literal bool) string {
+func shortForDriver(loc string, typ drivertype.Type, literal bool) string {
 	if literal {
 		return short(loc, typ, nil)
 	}
@@ -304,10 +294,10 @@ func ShortForDriver(loc string, typ drivertype.Type, literal bool) string {
 	})
 }
 
-// short implements Short and ShortLiteral. If loc's placeholders have
+// short implements shortForDriver. If loc's placeholders have
 // been swapped for sentinels (see withPlaceholdersPreserved), sentinels
 // holds them, so the best-effort fallback can keep a secret value made
-// up entirely of placeholders, as Redact does.
+// up entirely of placeholders, as redact does.
 func short(loc string, typ drivertype.Type, sentinels []string) string {
 	if hasAmbiguousUserinfo(loc, sentinels) {
 		return "xxxxx"
@@ -441,7 +431,7 @@ func short(loc string, typ drivertype.Type, sentinels []string) string {
 // shortFileName masks credential-shaped text in a file's base name for
 // display. The mask only runs when the name actually contains a
 // credential-shaped byte ('@' or '='), so ordinary filenames skip the
-// regex entirely. This keeps the common Short() path cheap while still
+// regex entirely. This keeps the common short path cheap while still
 // masking a pathological name that embeds userinfo, e.g. "user:pw@x.db".
 func shortFileName(name string) string {
 	if strings.ContainsAny(name, "@=") {
@@ -875,19 +865,19 @@ func isHTTP(s string) (u *url.URL, ok bool) {
 	return u, true
 }
 
-// Redact returns a redacted version of the source location loc, with
+// redact returns a redacted version of the source location loc, with
 // the password component (if any) masked, and the values of
 // secret-bearing query parameters masked with the same "xxxxx"
 // convention. HTTP URLs also mask the username, which can be a token, and
 // signing credentials and API keys beyond the fields recognized by
 // IsSecretQueryParam. A URL with ambiguous userinfo (see
-// HasAmbiguousUserinfo) is masked in full. Otherwise non-secret bytes,
-// including query parameter order and escaping, are preserved. Redact
+// isAmbiguous) is masked in full. Otherwise non-secret bytes,
+// including query parameter order and escaping, are preserved. redact
 // does not access the filesystem.
 //
-// Redact differs from StripSecrets, which removes secrets entirely so
+// redact differs from stripSecrets, which removes secrets entirely so
 // the location remains valid for reuse (e.g. as a shell-completion
-// candidate); Redact output is for display and logging only.
+// candidate); redact output is for display and logging only.
 //
 // If loc contains one or more ${scheme:path} secret-resolver placeholders,
 // each placeholder is temporarily replaced with a digit-only sentinel
@@ -900,31 +890,31 @@ func isHTTP(s string) (u *url.URL, ok bool) {
 // value composed entirely of placeholders likewise passes through
 // verbatim; a mixed literal/placeholder value is masked like any
 // literal secret.
-func Redact(loc string) string {
+func redact(loc string) string {
 	return withPlaceholdersPreserved(loc, redactRaw)
 }
 
-// RedactLiteral is like Redact, but for a location that holds literal
+// redactLiteral is like redact, but for a location that holds literal
 // text rather than a placeholder template, such as a location whose
 // placeholders have already been resolved. Text shaped like a
 // ${scheme:path} placeholder is treated as literal text, so credentials
 // in it are masked like any others.
-func RedactLiteral(loc string) string {
+func redactLiteral(loc string) string {
 	return redactRaw(loc, nil)
 }
 
-// RedactForDiagnostics returns a location suitable for errors and logs.
+// redactForDiagnostics returns a location suitable for errors and logs.
 // An HTTP URL retains at most its scheme, host and port because its path
-// and query can carry credentials. Other locations use Redact or
-// RedactLiteral according to whether loc holds literal bytes.
-func RedactForDiagnostics(loc string, literal bool) string {
+// and query can carry credentials. Other locations use redact or
+// redactLiteral according to whether loc holds literal bytes.
+func redactForDiagnostics(loc string, literal bool) string {
 	if hasHTTPScheme(loc) {
 		return httpz.RedactURLString(loc)
 	}
 	if literal {
-		return RedactLiteral(loc)
+		return redactLiteral(loc)
 	}
-	return Redact(loc)
+	return redact(loc)
 }
 
 // withPlaceholdersPreserved applies fn to loc with each ${scheme:path}
@@ -1195,11 +1185,11 @@ func pickSentinelsFrom(loc string, n, start int) (sentinels []string, salt int, 
 
 // redactRaw is the underlying URL/DSN redactor. It masks the userinfo
 // password and then the values of secret-bearing query parameters.
-// When Redact has swapped the location's ${scheme:path} placeholders for
+// When redact has swapped the location's ${scheme:path} placeholders for
 // sentinels, it passes them here so that a query value composed entirely
 // of sentinels is recognized as a placeholder template, not a literal
 // secret, and left intact. sentinels is nil when loc has no placeholders
-// to preserve, and on Redact's astronomically-unlikely fallback path
+// to preserve, and on redact's astronomically-unlikely fallback path
 // where placeholders remain in loc and are masked like any literal
 // secret.
 func redactRaw(loc string, sentinels []string) string {
@@ -1488,7 +1478,7 @@ var redactRawQueryKey = regexp.MustCompile(`[?&;#]([^=?&;#]+)=`)
 
 // redactBestEffortDisplay applies regex-based credential masking to
 // inputs that the structured parsers (url.ParseRequestURI / dburl.Parse)
-// could not handle, for display, as in Redact and Short. It catches the
+// could not handle, for display, as in redact and short. It catches the
 // URL userinfo "user:pw@" pattern, the common DSN/ODBC "PWD=value" form,
 // and the value of any query parameter that IsSecretQueryParam reports as
 // secret, such as "?sslpassword=value". Other credential-bearing shapes
@@ -1500,7 +1490,7 @@ var redactRawQueryKey = regexp.MustCompile(`[?&;#]([^=?&;#]+)=`)
 // value made up entirely of sentinels is kept, so its placeholders
 // survive.
 //
-// A URL (see hasURLScheme) is read by URL rules, the way Redact's own
+// A URL (see hasURLScheme) is read by URL rules, the way redact's own
 // query masking reads it: the query is split into pairs on '&', each
 // split at its first '='. So "?caption=a?token=b" has only the key
 // "caption". An unencoded '#' does not terminate a secret query value,
@@ -1881,20 +1871,20 @@ func IsSecretQueryParam(key string) bool {
 	}
 }
 
-// StripSecrets returns loc with embedded secrets removed, for use
+// stripSecrets returns loc with embedded secrets removed, for use
 // where the location must remain valid and completable but must not
 // expose secrets, e.g. shell-completion candidates. The userinfo
 // password (if any) is dropped ("scheme://alice:pw@host" becomes
 // "scheme://alice@host"), and the values of secret-bearing query
 // parameters (see IsSecretQueryParam) are emptied
 // ("?_auth_pass=hunter2" becomes "?_auth_pass="). An HTTP URL also loses
-// its username, unless that's a placeholder. For a location that Redact
-// masks in full, StripSecrets returns an empty string, because it can't tell
+// its username, unless that's a placeholder. For a location that redact
+// masks in full, stripSecrets returns an empty string, because it can't tell
 // which part of the location is the password. Otherwise, stripping is purely
 // textual: non-secret portions of loc, including escaping and query
 // parameter order, are preserved byte-for-byte.
 //
-// StripSecrets differs from Redact, which masks secrets with a fixed
+// stripSecrets differs from redact, which masks secrets with a fixed
 // "xxxxx" string for display: a masked location accepted as a
 // completion candidate would silently create a source with a bogus
 // password, so here the secret is removed instead.
@@ -1903,7 +1893,7 @@ func IsSecretQueryParam(key string) bool {
 // stored in config), so a password or query value consisting entirely
 // of placeholders passes through verbatim. Mixed literal/placeholder
 // values are dropped like any literal secret.
-func StripSecrets(loc string) string {
+func stripSecrets(loc string) string {
 	sw, ok := swapSentinels(loc, true)
 	if !ok {
 		// No parseable placeholders, or no non-colliding sentinels found
@@ -1923,7 +1913,7 @@ func StripSecrets(loc string) string {
 	return stripped
 }
 
-// stripSecretsRaw implements StripSecrets on a location whose
+// stripSecretsRaw implements stripSecrets on a location whose
 // ${scheme:path} placeholders (if any) have been replaced with the
 // given sentinels. A password or query value composed entirely of
 // sentinels is a placeholder template, not a literal secret, and is

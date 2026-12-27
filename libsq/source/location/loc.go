@@ -20,6 +20,9 @@ import (
 // A Loc is immutable, and the zero Loc is valid and has no text. Loc isn't
 // comparable with ==: use Equal.
 //
+// Don't embed a Loc in a struct, or call Reveal through an interface. The lint
+// rule that limits which files may call Reveal can't see either of those.
+//
 // A failing require.Equal on a Loc, or on a struct that holds one, prints the
 // raw text in its diff, so tests with real credentials shouldn't compare that
 // way.
@@ -107,13 +110,13 @@ func (l Loc) IsZero() bool {
 
 // Empty returns true if l has no text, or only whitespace.
 func (l Loc) Empty() bool {
-	return strings.TrimSpace(l.Reveal()) == ""
+	return strings.TrimSpace(l.data().text) == ""
 }
 
 // Equal returns true if l and other have the same text. Nothing else is
 // compared.
 func (l Loc) Equal(other Loc) bool {
-	return l.Reveal() == other.Reveal()
+	return l.data().text == other.data().text
 }
 
 // Refs returns the placeholders in l's text, in order. A resolved Loc has none.
@@ -128,18 +131,18 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 
 // Kind returns the kind of location, as TypeOf does.
 func (l Loc) Kind() Type {
-	return TypeOf(l.Reveal())
+	return TypeOf(l.data().text)
 }
 
 // Scheme returns l's URL scheme if sq knows it, as the function Scheme does.
 func (l Loc) Scheme() string {
-	return Scheme(l.Reveal())
+	return Scheme(l.data().text)
 }
 
 // Filename returns the final component of the file or URL path, as the function
 // Filename does. The error doesn't show a secret.
 func (l Loc) Filename() (string, error) {
-	text := l.Reveal()
+	text := l.data().text
 	if IsSQL(text) {
 		// The function's error would treat resolved text as a template.
 		return "", errz.Errorf("location is not a file: %s", l)
@@ -147,16 +150,19 @@ func (l Loc) Filename() (string, error) {
 	return Filename(text)
 }
 
-// Ambiguous returns true if l's apparent host:port could be user:password, as
-// HasAmbiguousUserinfo does.
+// Ambiguous returns true if l's apparent host:port could be user:password. That
+// happens if the password has an unescaped '/', '?' or '#', or if "@host" is
+// missing.
 func (l Loc) Ambiguous() bool {
-	return HasAmbiguousUserinfo(l.Reveal())
+	return isAmbiguous(l.data().text)
 }
 
-// String returns the location for errors and logs, as RedactForDiagnostics does.
+// String returns the location for errors and logs. It's the same as Display,
+// except that an HTTP URL retains at most its scheme, host and port, because its
+// path and query can carry credentials.
 func (l Loc) String() string {
 	d := l.data()
-	return RedactForDiagnostics(d.text, d.resolved)
+	return redactForDiagnostics(d.text, d.resolved)
 }
 
 // Format implements fmt.Formatter. Every verb formats the result of String.
@@ -169,35 +175,43 @@ func (l Loc) LogValue() slog.Value {
 	return slog.StringValue(l.String())
 }
 
-// Display returns the location to show to the user, with secrets masked, as
-// Redact does, or as RedactLiteral does if l is resolved.
+// Display returns the location to show to the user, with each secret masked as
+// "xxxxx". If l is Ambiguous, that's the whole location.
+//
+// A placeholder isn't a secret, so it's kept, except in the password position,
+// or where a secret is part placeholder and part literal text. If l is resolved,
+// text shaped like a placeholder is masked like any other secret.
 func (l Loc) Display() string {
 	d := l.data()
 	if d.resolved {
-		return RedactLiteral(d.text)
+		return redactLiteral(d.text)
 	}
-	return Redact(d.text)
+	return redact(d.text)
 }
 
-// Short returns a short form of the location, as ShortForDriver does.
+// Short returns a short form of the location: the base name of a file, such as
+// data.xlsx, or user@host[:port]/db for a DSN. It never has a password in it. If l
+// is Ambiguous, it's masked in full.
 func (l Loc) Short() string {
 	d := l.data()
-	return ShortForDriver(d.text, d.typ, d.resolved)
+	return shortForDriver(d.text, d.typ, d.resolved)
 }
 
-// Stripped returns the location with its secrets removed, as StripSecrets does.
-// If l is resolved, text shaped like a placeholder is removed like any other
-// secret.
+// Stripped returns the location with its secrets removed instead of masked, so
+// that it's still valid, for example as a shell completion candidate. It's empty
+// if l is Ambiguous. A placeholder that's a whole secret is kept, unless l is
+// resolved: then text shaped like one is removed like any other secret.
 func (l Loc) Stripped() string {
 	d := l.data()
 	if d.resolved {
 		return stripSecretsRaw(d.text, nil)
 	}
-	return StripSecrets(d.text)
+	return stripSecrets(d.text)
 }
 
 // Reveal returns the raw text, including any secret. Use it only where the text
-// itself is needed, such as to connect or to write sq.yml.
+// itself is needed, such as to connect or to write sq.yml. A lint rule in
+// .golangci.yml lists the files that may call it.
 func (l Loc) Reveal() string {
 	return l.data().text
 }

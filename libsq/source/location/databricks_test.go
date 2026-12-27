@@ -349,7 +349,7 @@ func TestClassifyDatabricks(t *testing.T) {
 }
 
 // TestClassifyDatabricks_ORouting verifies that the encoded ?o= suffix the
-// classifier writes into the path survives ParseFields, Short and Redact.
+// classifier writes into the path survives ParseFields, Loc.Short and Loc.Display.
 func TestClassifyDatabricks_ORouting(t *testing.T) {
 	const in = "token:" + dbxPAT + "@" + dbxHost + dbxWH + "?o=7474651956624955&catalog=cat1"
 	const want = dbxCanon + "%3Fo%3D7474651956624955?catalog=cat1"
@@ -367,11 +367,11 @@ func TestClassifyDatabricks_ORouting(t *testing.T) {
 	require.Equal(t, dbxHost, fields.Hostname)
 	require.Equal(t, 443, fields.Port)
 
-	short := location.Short(got)
+	short := location.Parse(drivertype.None, got).Short()
 	require.Equal(t, dbxWorkspace+"/cat1", short)
 	require.NotContains(t, short, "?o=")
 
-	redacted := location.Redact(got)
+	redacted := location.Parse(drivertype.None, got).Display()
 	require.Equal(t, "databricks://token:xxxxx@"+dbxHost+":443"+dbxWH+
 		"%3Fo%3D7474651956624955?catalog=cat1", redacted)
 }
@@ -387,7 +387,7 @@ func TestClassifyDatabricks_JDBCShort(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	short := location.Short(got)
+	short := location.Parse(drivertype.None, got).Short()
 	require.Equal(t, dbxWorkspace+":0443/?schema=a%3Db", short)
 	require.NotContains(t, short, dbxPAT)
 }
@@ -402,7 +402,7 @@ func TestClassifyDatabricks_ORoutingTrailingSlash(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, dbxCanon+"/%3Fo%3D123?catalog=cat1", got)
-	require.Equal(t, dbxWorkspace+"/cat1", location.Short(got))
+	require.Equal(t, dbxWorkspace+"/cat1", location.Parse(drivertype.None, got).Short())
 }
 
 // TestClassifyDatabricks_ORoutingPlaceholder verifies that a placeholder
@@ -413,7 +413,7 @@ func TestClassifyDatabricks_ORoutingPlaceholder(t *testing.T) {
 	got, ok, err := location.ClassifyDatabricks(in, false)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, dbxWorkspace+"/cat1", location.Short(got))
+	require.Equal(t, dbxWorkspace+"/cat1", location.Parse(drivertype.None, got).Short())
 }
 
 func TestDatabricksWithTokenUser(t *testing.T) {
@@ -462,7 +462,7 @@ func TestMungeForDriver_Databricks(t *testing.T) {
 	require.Equal(t, "postgres://localhost/sakila", got)
 }
 
-// TestRedact_PathUserinfo verifies that Redact masks a "user:password@"
+// TestRedact_PathUserinfo verifies that Loc.Display masks a "user:password@"
 // inside a file path, such as a scheme-less DSN that was absolutized.
 func TestRedact_PathUserinfo(t *testing.T) {
 	testCases := []struct {
@@ -486,7 +486,7 @@ func TestRedact_PathUserinfo(t *testing.T) {
 	}
 	for i, tc := range testCases {
 		t.Run(tu.Name(i), func(t *testing.T) {
-			got := location.Redact(tc.in)
+			got := location.Parse(drivertype.None, tc.in).Display()
 			require.Equal(t, tc.want, got)
 			require.NotContains(t, got, dbxPAT)
 		})

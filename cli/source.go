@@ -731,7 +731,7 @@ func newSource(ctx context.Context, dp driver.Provider, typ drivertype.Type, han
 	log := lg.FromContext(ctx)
 
 	// loc isn't validated yet, and may carry credentials under a key that
-	// location.Redact doesn't recognize: log only its scheme (gh1561).
+	// location.Loc.Display doesn't recognize: log only its scheme (gh1561).
 	if opts == nil {
 		log.Debug(
 			"Create new data source",

@@ -212,7 +212,7 @@ func SourceWithBaseOptions(src *source.Source, base options.Options) *source.Sou
 // to be resolved, and a silent passthrough would surface later as a
 // confusing "connection refused" or DSN-parse error from the driver.
 //
-// Detection uses secret.ExtractRefs rather than a `${`-substring scan
+// Detection uses location.Loc.Refs rather than a `${`-substring scan
 // so that literal "${" sequences (e.g. an escaped "$${env:X}" or a
 // password that happens to contain "${") don't trigger resolution.
 //
@@ -242,7 +242,7 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 		// any '$' they contain.
 		return src, nil
 	}
-	refs, err := secret.ExtractRefs(src.Location.Reveal())
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errz.Wrapf(err, "parse placeholders for %s", src.Handle)
 	}
@@ -457,7 +457,7 @@ func (gs *Grips) OpenIngest(ctx context.Context, src *source.Source, allowCache 
 // it: if they disagreed, the ingest could go into the ingest cache while the
 // download isn't kept on disk.
 func downloadCacheEnabled(ctx context.Context, src *source.Source) bool {
-	if location.TypeOf(src.Location.Reveal()) != location.TypeHTTP {
+	if src.Location.Kind() != location.TypeHTTP {
 		return true
 	}
 	return files.OptDownloadCache.Get(options.Merge(options.FromContext(ctx), src.Options))
@@ -472,7 +472,7 @@ func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source,
 ) (Grip, error) {
 	log := lg.FromContext(ctx)
 
-	if location.TypeOf(src.Location.Reveal()) == location.TypeHTTP {
+	if src.Location.Kind() == location.TypeHTTP {
 		// The ingest reads src's download, which is in src's cache dir, and
 		// not in the private dir. Hold the lock of src's cache dir shared
 		// while the ingest reads it, so that clearing the cache doesn't
@@ -587,7 +587,7 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 	// exclusive. With the lock held shared, while another process holds it,
 	// the cache is checked against the download already on disk (see
 	// files.Files.CachedBackingSourceOnDisk).
-	remote := location.TypeOf(src.Location.Reveal()) == location.TypeHTTP
+	remote := src.Location.Kind() == location.TypeHTTP
 	var impl Grip
 	unlock, excl, err := gs.files.CacheLockAcquireIngest(ctx, cacheDir, src.Handle, !remote,
 		func() (ok bool, err error) {

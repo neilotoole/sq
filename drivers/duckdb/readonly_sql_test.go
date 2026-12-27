@@ -13,6 +13,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -369,7 +371,7 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 				query = strings.ReplaceAll(query, "DIR", stringz.SingleQuote(fp("imp")))
 			}
 
-			got, err := detector.DetectReadOnlyEscape(loc, query)
+			got, err := detector.DetectReadOnlyEscape(location.Parse(drivertype.DuckDB, loc), query)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 			if tc.skipExec {
@@ -409,7 +411,7 @@ func TestDetectReadOnlyEscape_Invalid(t *testing.T) {
 	} {
 		// The words at the end are those that make sq ask DuckDB.
 		for _, suffix := range []string{"", " attach", ";import", " access_mode"} {
-			_, err := detector.DetectReadOnlyEscape("duckdb:///x.duckdb", sql+suffix)
+			_, err := detector.DetectReadOnlyEscape(location.Parse(drivertype.DuckDB, "duckdb:///x.duckdb"), sql+suffix)
 			require.NoError(t, err)
 		}
 	}
