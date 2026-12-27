@@ -105,8 +105,7 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 		return errz.Errorf("cannot copy table %s.%s to itself", tblHandles[0].handle, tblHandles[0].tbl)
 	}
 
-	sqlDrvr, ok := tblHandles[0].drvr.(driver.SQLDriver)
-	if !ok {
+	if _, ok := tblHandles[0].drvr.(driver.SQLDriver); !ok {
 		return errz.Errorf("driver type {%s} (%s) doesn't support dropping tables", tblHandles[0].src.Type,
 			tblHandles[0].src.Handle)
 	}
@@ -143,7 +142,9 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 	toTbl := tablefq.New(tblHandles[1].tbl)
 
 	bar := progress.FromContext(ctx).NewWaiter("Copy table")
-	copied, err := sqlDrvr.CopyTable(ctx, db, fromTbl, toTbl, copyData)
+	// Use the grip's driver: unlike the registry's, it applies the source's
+	// schema override if the session can't (SQL Server).
+	copied, err := grip.SQLDriver().CopyTable(ctx, db, fromTbl, toTbl, copyData)
 	bar.Stop()
 	if err != nil {
 		return errz.Wrapf(err, "failed tbl copy %s.%s --> %s.%s",
@@ -301,8 +302,7 @@ func execTblDrop(cmd *cobra.Command, args []string) (err error) {
 	}
 
 	for _, tblH := range tblHandles {
-		sqlDrvr, ok := tblH.drvr.(driver.SQLDriver)
-		if !ok {
+		if _, ok := tblH.drvr.(driver.SQLDriver); !ok {
 			return errz.Errorf("driver type {%s} (%s) doesn't support dropping tables", tblH.src.Type, tblH.src.Handle)
 		}
 
@@ -318,7 +318,8 @@ func execTblDrop(cmd *cobra.Command, args []string) (err error) {
 
 		targetTbl := tablefq.New(tblH.tbl)
 		bar := progress.FromContext(ctx).NewWaiter("Drop table")
-		err = sqlDrvr.DropTable(cmd.Context(), db, targetTbl, false)
+		// As for tbl copy, use the grip's driver, not tblH.drvr.
+		err = grip.SQLDriver().DropTable(cmd.Context(), db, targetTbl, false)
 		bar.Stop()
 		if err != nil {
 			return err

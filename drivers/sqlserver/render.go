@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
 func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
@@ -105,15 +106,16 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive
 	kind.Unknown:  `DEFAULT ''`,
 }
 
-// buildCreateTableStmt builds a CREATE TABLE statement from tblDef.
+// buildCreateTableStmt builds a CREATE TABLE statement from tblDef. The table
+// is named tbl, which may have a schema, rather than tblDef.Name.
 // The implementation is minimal: it honors PKColName (as an inline
 // PRIMARY KEY, which implies NOT NULL) but not FK, etc. The PRIMARY KEY
 // clause is emitted after the DEFAULT / NOT NULL block, mirroring the
 // postgres and oracle builders (#1029).
-func buildCreateTableStmt(tblDef *schema.Table) string {
+func buildCreateTableStmt(tbl tablefq.T, tblDef *schema.Table) string {
 	sb := strings.Builder{}
 	sb.WriteString(`CREATE TABLE `)
-	sb.WriteString(stringz.DoubleQuote(tblDef.Name))
+	sb.WriteString(tblfmt(tbl))
 	sb.WriteString(" (")
 
 	for i, colDef := range tblDef.Cols {
@@ -142,14 +144,14 @@ func buildCreateTableStmt(tblDef *schema.Table) string {
 }
 
 // buildUpdateStmt builds an UPDATE statement string.
-func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
+func buildUpdateStmt(tbl tablefq.T, cols []string, where string) (string, error) {
 	if len(cols) == 0 {
 		return "", errz.Errorf("no columns provided")
 	}
 
 	sb := strings.Builder{}
 	sb.WriteString(`UPDATE `)
-	sb.WriteString(stringz.DoubleQuote(tbl))
+	sb.WriteString(tblfmt(tbl))
 	sb.WriteString(` SET `)
 	for i, col := range cols {
 		if i > 0 {
