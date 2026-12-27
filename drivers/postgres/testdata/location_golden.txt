@@ -4,6 +4,54 @@
 ### pg_hosts_1
 "open: user=\"alice\" password=\"hunter2\" host=\"db1.example\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db1.example\":5432 \"db2.example\":5433 \"db2.example\":5433]\ntimeout: user=\"alice\" password=\"hunter2\" host=\"db1.example\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db1.example\":5432 \"db2.example\":5433 \"db2.example\":5433]\ncatalog: user=\"alice\" password=\"hunter2\" host=\"db1.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db1.example\":5432 \"db2.example\":5433 \"db2.example\":5433]"
 
+### pg_j_1
+"open: user=\"alice\" password=\"$s3cret\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"$s3cret\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"$s3cret\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"
+
+### pg_j_10
+"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+
+### pg_j_11
+"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+
+### pg_j_12
+"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+
+### pg_j_13
+"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+
+### pg_j_14
+"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+
+### pg_j_15
+"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+
+### pg_j_16
+"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+
+### pg_j_2
+"open: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[\"host#x\":5432]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+
+### pg_j_3
+"open: user=\"alice\" password=\"s3cret\" host=\"localhost\" port=5432 database=\"original\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"s3cret\" host=\"localhost\" port=5432 database=\"original\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"s3cret\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
+
+### pg_j_4
+"open: user=\"alice\" password=\"secret\" host=\"localhost\" port=5432 database=\"original\" timeout=0s params=map[\"application_name\":\"sq+catalog override\"] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"secret\" host=\"localhost\" port=5432 database=\"original\" timeout=10s params=map[\"application_name\":\"sq+catalog override\"] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"secret\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[\"application_name\":\"sq+catalog override\"] fallbacks=[\"localhost\":5432]"
+
+### pg_j_5
+"open: user=\"alice\" password=\"secret\" host=\"localhost\" port=5432 database=\"original#archive\" timeout=0s params=map[\"application_name\":\"sq#catalog\"] fallbacks=[]\ntimeout: user=\"alice\" password=\"secret\" host=\"localhost\" port=5432 database=\"original#archive\" timeout=10s params=map[\"application_name\":\"sq#catalog\"] fallbacks=[]\ncatalog: user=\"alice\" password=\"secret\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[\"application_name\":\"sq#catalog\"] fallbacks=[]"
+
+### pg_j_6
+"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+
+### pg_j_7
+"open: user=\"alice\" password=\"s3cret?pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db\":5432]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+
+### pg_j_8
+"open: user=\"alice\" password=\"s3cret#pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db\":5432]\ntimeout: user=\"alice\" password=\"s3cret#pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db\":5432]\ncatalog: user=\"alice\" password=\"s3cret#pa55\" host=\"db\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db\":5432]"
+
+### pg_j_9
+"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+
 ### pg_lit_1
 "open: user=\"pguser\" password=\"\" host=\"p\" port=5432 database=\"d\" timeout=0s params=map[] fallbacks=[\"p\":5432]\ntimeout: user=\"pguser\" password=\"\" host=\"p\" port=5432 database=\"d\" timeout=10s params=map[] fallbacks=[\"p\":5432]\ncatalog: user=\"pguser\" password=\"\" host=\"p\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"p\":5432]"
 

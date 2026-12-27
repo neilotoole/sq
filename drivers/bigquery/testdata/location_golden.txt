@@ -4,6 +4,12 @@
 ### bq_domain_1
 "open: {\"example.com:my-project\" \"sakila\" \"other\" \"/keys/a@b.json\"}\ncatalog: {\"cat\" \"sch\" \"other\" \"/keys/a@b.json\"}"
 
+### bq_j_1
+"open: error: open @bq_j_1: bigquery: invalid location: missing dataset\ncatalog: error: open @bq_j_1: bigquery: invalid location: missing dataset"
+
+### bq_j_2
+"open: error: open @bq_j_2: bigquery: invalid location: unknown param\ncatalog: error: open @bq_j_2: bigquery: invalid location: unknown param"
+
 ### bq_lit_1
 "open: {\"p\" \"d\" \"p\" \"\"}\ncatalog: {\"cat\" \"sch\" \"p\" \"\"}"
 

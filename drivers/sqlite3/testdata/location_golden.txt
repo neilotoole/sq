@@ -13,6 +13,15 @@
 ### sl_fileuri_2
 "rw: file:<tmp>/data/sakila.db?mode=ro&_txlock=immediate\nro: file:<tmp>/data/sakila.db?mode=ro\nro_explicit: file:<tmp>/data/sakila.db?mode=ro\n"
 
+### sl_j_1
+"rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
+
+### sl_j_2
+"rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
+
+### sl_j_3
+"rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
+
 ### sl_lit_1
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
@@ -380,7 +389,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_209
-"rw: file://<tmp><tmp>/s3cret?_txlock=immediate\nro: file://<tmp><tmp>/s3cret?mode=rw\nro_explicit: file://<tmp><tmp>/s3cret?mode=ro\n"
+"rw: file://<tmp>/s3cret?_txlock=immediate\nro: file://<tmp>/s3cret?mode=rw\nro_explicit: file://<tmp>/s3cret?mode=ro\n"
 
 ### sl_lit_21
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -449,13 +458,13 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_27
-"rw: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cdata%5Csakila.db?_txlock=immediate\nro: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cdata%5Csakila.db?mode=rw\nro_explicit: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cdata%5Csakila.db?mode=ro\n"
+"rw: file://<tmp>/%5C%5Cserver%5Cc$%5Cdata%5Csakila.db?_txlock=immediate\nro: file://<tmp>/%5C%5Cserver%5Cc$%5Cdata%5Csakila.db?mode=rw\nro_explicit: file://<tmp>/%5C%5Cserver%5Cc$%5Cdata%5Csakila.db?mode=ro\n"
 
 ### sl_lit_28
-"rw: file://<tmp><tmp>/%5Cq$x%5Csakila.db?_txlock=immediate\nro: file://<tmp><tmp>/%5Cq$x%5Csakila.db?mode=rw\nro_explicit: file://<tmp><tmp>/%5Cq$x%5Csakila.db?mode=ro\n"
+"rw: file://<tmp>/%5Cq$x%5Csakila.db?_txlock=immediate\nro: file://<tmp>/%5Cq$x%5Csakila.db?mode=rw\nro_explicit: file://<tmp>/%5Cq$x%5Csakila.db?mode=ro\n"
 
 ### sl_lit_29
-"rw: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cq$x%5Csakila.db?_txlock=immediate\nro: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cq$x%5Csakila.db?mode=rw\nro_explicit: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cq$x%5Csakila.db?mode=ro\n"
+"rw: file://<tmp>/%5C%5Cserver%5Cc$%5Cq$x%5Csakila.db?_txlock=immediate\nro: file://<tmp>/%5C%5Cserver%5Cc$%5Cq$x%5Csakila.db?mode=rw\nro_explicit: file://<tmp>/%5C%5Cserver%5Cc$%5Cq$x%5Csakila.db?mode=ro\n"
 
 ### sl_lit_3
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"

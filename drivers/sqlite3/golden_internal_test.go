@@ -27,7 +27,10 @@ import (
 func TestConnect_Golden(t *testing.T) {
 	goldenPath, err := filepath.Abs("testdata/location_golden.txt")
 	require.NoError(t, err)
-	dir := tu.TempDir(t)
+	// Resolving symlinks, as in macOS's temp dir, gives the path that sq
+	// gets from the working directory when it makes a relative path absolute.
+	dir, err := filepath.EvalSymlinks(tu.TempDir(t))
+	require.NoError(t, err)
 	t.Chdir(dir)
 
 	got := loccorpus.Connect(t, drivertype.SQLite, driver.ResolveSourceSecrets,
@@ -44,8 +47,8 @@ func TestConnect_Golden(t *testing.T) {
 }
 
 // createFileIn creates the database file that loc names, if it names one, and
-// returns loc, with an absolute path moved into dir. The working directory must
-// be dir. The params of loc don't change.
+// returns loc, with an absolute path that's outside dir moved into it. The
+// working directory must be dir. The params of loc don't change.
 func createFileIn(t *testing.T, dir, loc string) string {
 	t.Helper()
 	dsn, ok := strings.CutPrefix(loc, Prefix)
@@ -64,7 +67,7 @@ func createFileIn(t *testing.T, dir, loc string) string {
 				return loc
 			}
 		}
-		if strings.HasPrefix(path, "/") {
+		if strings.HasPrefix(path, "/") && !strings.HasPrefix(path, dir+"/") {
 			// Insert dir in front of the path, after any "//authority".
 			authority := ""
 			if after, ok := strings.CutPrefix(rest, "//"); ok {
@@ -77,7 +80,7 @@ func createFileIn(t *testing.T, dir, loc string) string {
 		}
 	} else {
 		path, _, _ = strings.Cut(dsn, "?")
-		if strings.HasPrefix(path, "/") {
+		if strings.HasPrefix(path, "/") && !strings.HasPrefix(path, dir+"/") {
 			loc = Prefix + dir + dsn
 			path = dir + path
 		}

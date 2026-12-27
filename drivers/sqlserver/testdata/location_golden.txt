@@ -4,6 +4,9 @@
 ### ms_ado_1
 "dsn: sqlserver://alice:hunter2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hunter2@db.example?database=cat&dial+timeout=10&disableretry=false"
 
+### ms_j_1
+"dsn: error: <cause>\ncatalog: error: <cause>"
+
 ### ms_lit_1
 "dsn: sqlserver://sakila:p_ssW0rd@localhost?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://sakila:p_ssW0rd@localhost?database=cat&dial+timeout=10&disableretry=false"
 
