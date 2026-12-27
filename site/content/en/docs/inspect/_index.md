@@ -238,9 +238,8 @@ $ sq inspect @sakila/pg --markdown -o sakila.md
 $ sq inspect @sakila/pg.actor --markdown -o actor.md
 ```
 
-![sq_inspect_markdown](sq_inspect_md.png)
-
-With `--overview`, the document leaves out the tables and the diagram.
+It looks much like the [HTML](#html) version below. With `--overview`, the document leaves out the
+tables and the diagram.
 
 <span id="--html"></span>
 
