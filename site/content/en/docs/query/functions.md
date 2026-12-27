@@ -11,61 +11,55 @@ tocEndLevel: 4
 url: /docs/query/functions
 ---
 
-`sq` ships a small "standard library" of portable functions that behave
-(more or less) the same whether the backing DB is Postgres, MySQL, etc. For functions specific to a single backend, see
-[proprietary functions](#proprietary-functions).
+These functions work on every database that `sq` supports, and give results that are as alike as
+`sq` can make them. This page notes the differences that remain. To call a function that only your
+database has, see [Proprietary functions](#proprietary-functions).
 
 ## Aggregate functions
 
-`sq` standardizes the result types of aggregate functions where possible.
-The tables below show the result kinds and where drivers differ.
+An aggregate function calculates one value from many rows. Where possible, `sq` returns the same
+type of value on every database:
 
-Result kind by function:
-
-| Function                                           | Result kind        | Notes                                                                                                                                               |
-| -------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`avg`](#avg)                                      | `float`            | On Databricks, directly selected decimal averages return `float`, interval averages return `text`, and expressions around `avg()` use native types. |
-| [`sum`](#sum)                                      | `decimal`          | Precision depends on the input type and driver. See the table below.                                                                                |
-| [`count`](#count), [`count_unique`](#count_unique) | `int`              | Row and value counts are always integers.                                                                                                           |
-| [`max`](#max), [`min`](#min)                       | same as the column | No cast; the result kind is inherited from the operand column.                                                                                      |
+| Function                                           | Result type        | Notes                                                                       |
+| -------------------------------------------------- | ------------------ | --------------------------------------------------------------------------- |
+| [`avg`](#avg)                                      | `float`            | An average of intervals is `text`. Databricks has [other exceptions](#avg). |
+| [`sum`](#sum)                                      | `decimal`          | How exact it is depends on the database. See [`sum`](#sum).                 |
+| [`count`](#count), [`count_unique`](#count_unique) | `int`              |                                                                             |
+| [`max`](#max), [`min`](#min)                       | same as the column | `sq` doesn't convert the result.                                            |
 
 {{< alert icon="👉" >}}
-`avg` generally returns a `float` to preserve fractional results for integer
-inputs. `sum` returns a `decimal` to preserve the precision of exact sums. The
-[current rationale](https://github.com/neilotoole/sq/discussions/845) may still
-change (see below).
+`avg` returns a `float` so that the average of a column of integers can have a fractional part.
+`sum` returns a `decimal` because a float could lose precision.
 {{< /alert >}}
 
 In [JSON](/docs/output/#json) and [YAML](/docs/output/#yaml), a `decimal` is
-rendered as a quoted string by default (so `sum(.actor_id)` is `"20100"`, not a
-bare number), which is precision-safe. Use
-[`--format.decimal=number`](/docs/output/#decimal) to render bare numbers instead.
+a quoted string by default, so `sum(.actor_id)` is `"20100"`. That way, a program that
+reads the output can't lose digits by treating the value as a float. To get a number without quotes,
+use [`--format.decimal=number`](/docs/output/#decimal).
 
-`avg` and `sum` are where backends differ most. To keep the surfaced type
-uniform, `sq` injects a SQL cast, or, where a cast can't help, pins the kind.
-The mechanism and any fidelity caveat vary by driver:
+Databases differ most on `avg` and `sum`. To return the same type everywhere, `sq` adds a cast to
+the SQL on some databases. On others, it runs the function as is, and converts the value that comes
+back. This table shows what `sq` does on each database, and how that affects a sum:
 
-| Driver                                   | `avg`                                         | `sum`                                     | Fidelity notes                                                                                                                               |
-| ---------------------------------------- | --------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`postgres`](/docs/drivers/postgres)     | cast result to `DOUBLE PRECISION`             | cast result to unconstrained `NUMERIC`    | Sum is exact; full scale preserved.                                                                                                          |
-| [`mysql`](/docs/drivers/mysql)           | cast result to `DOUBLE`                       | cast result to `DECIMAL(65, 30)`          | Full scale preserved (MySQL maxima).                                                                                                         |
-| [`sqlite3`](/docs/drivers/sqlite)        | native (float)                                | kind pinned, no SQL cast                  | A sum over a non-integer column is computed in float, so small drift is possible.                                                            |
-| [`rqlite`](/docs/drivers/rqlite)         | native (float)                                | kind pinned, no SQL cast                  | As `sqlite3`, plus a very large integer sum (beyond 2^53) can drift over the HTTP API.                                                       |
-| [`sqlserver`](/docs/drivers/sqlserver)   | cast operand to `FLOAT`                       | cast operand to `DECIMAL(38, 6)`          | Operand cast avoids integer-division truncation and overflow; the sum rounds per row at 6 places.                                            |
-| [`clickhouse`](/docs/drivers/clickhouse) | native (float)                                | cast result to `Nullable(Decimal(38, 6))` | Cut off after 6 fractional places, not rounded; overflows beyond 32 integer digits.                                                          |
-| [`oracle`](/docs/drivers/oracle)         | cast result to `BINARY_DOUBLE`                | cast result to `NUMBER(38, 6)`            | Rounds to 6 fractional places; overflows beyond 32 integer digits. `count`, `count_unique`, and `rownum` are pinned to `int`.                |
-| [`duckdb`](/docs/drivers/duckdb)         | native (float)                                | kind pinned, no SQL cast                  | Native sum over integer (HUGEINT) and decimal columns is lossless; a `DOUBLE` column's sum is computed in float, so small drift is possible. |
-| [`databricks`](/docs/drivers/databricks) | widen projected `DECIMAL` results to `DOUBLE` | cast result to `DECIMAL(38, 6)`           | The sum rounds to 6 fractional places and overflows beyond 32 integer digits.                                                                |
-| [`bigquery`](/docs/drivers/bigquery)     | cast result to `FLOAT64`                      | cast result to `BIGNUMERIC`               | Sum is exact for integer and decimal columns.                                                                                                |
-| [`cassandra`](/docs/drivers/cassandra)   | native (float)                                | kind pinned, no SQL cast                  | As `sqlite3`, which computes it.                                                                                                             |
+| Driver                                   | `avg`                               | `sum`                                     | How exact the sum is                                                                                            |
+| ---------------------------------------- | ----------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| [`postgres`](/docs/drivers/postgres)     | cast result to `DOUBLE PRECISION`   | cast result to `NUMERIC`                  | Exact.                                                                                                          |
+| [`mysql`](/docs/drivers/mysql)           | cast result to `DOUBLE`             | cast result to `DECIMAL(65, 30)`          | Exact, to 30 decimal places.                                                                                    |
+| [`sqlite3`](/docs/drivers/sqlite)        | no cast; already a float            | no cast; `sq` converts the value          | Integers are exact. SQLite adds other numbers as floats, so the sum can be slightly off.                        |
+| [`rqlite`](/docs/drivers/rqlite)         | no cast; already a float            | no cast; `sq` converts the value          | The same as `sqlite3`, but an integer sum above 2^53 can also be slightly off.                                  |
+| [`sqlserver`](/docs/drivers/sqlserver)   | cast each value to `FLOAT`          | cast each value to `DECIMAL(38, 6)`       | Each value is rounded to 6 decimal places before it's added.                                                    |
+| [`clickhouse`](/docs/drivers/clickhouse) | no cast; already a float            | cast result to `Nullable(Decimal(38, 6))` | Cut off after 6 decimal places, not rounded. Fails if the sum has more than 32 digits before the decimal point. |
+| [`oracle`](/docs/drivers/oracle)         | cast result to `BINARY_DOUBLE`      | cast result to `NUMBER(38, 6)`            | Rounded to 6 decimal places. Fails if the sum has more than 32 digits before the decimal point.                 |
+| [`duckdb`](/docs/drivers/duckdb)         | no cast; already a float            | no cast; `sq` converts the value          | Integers and decimals are exact. A sum of a `DOUBLE` column can be slightly off.                                |
+| [`databricks`](/docs/drivers/databricks) | cast a `DECIMAL` result to `DOUBLE` | cast result to `DECIMAL(38, 6)`           | Rounded to 6 decimal places. Fails if the sum has more than 32 digits before the decimal point.                 |
+| [`bigquery`](/docs/drivers/bigquery)     | cast result to `FLOAT64`            | cast result to `BIGNUMERIC`               | Integers and decimals are exact.                                                                                |
+| [`cassandra`](/docs/drivers/cassandra)   | no cast; already a float            | no cast; `sq` converts the value          | The same as `sqlite3`, because `sq` uses SQLite for the calculation.                                            |
 
 {{< alert icon="⚠️" >}}
-How `sq` harmonizes numeric types is still evolving. Proposed changes, including
-config options such as `result.numeric.type`, portable cast functions like
-`decimal(x)`, `int(x)`, and `float(x)`, and normalizing the `/` division
-operator, are under discussion in
-[#845](https://github.com/neilotoole/sq/discussions/845). The details described
-here may change in future versions.
+The types that `avg` and `sum` return may change in a future version. The proposals are in
+[#845](https://github.com/neilotoole/sq/discussions/845). They include a config option for the type,
+functions such as `int(x)` and `decimal(x)` to convert a value, and making division (`/`) work the
+same on every database.
 {{< /alert >}}
 
 ### `avg`
@@ -78,30 +72,21 @@ avg(.actor_id)
 100.5
 ```
 
-For numeric input, `avg` normally returns a `float`. Postgres, MySQL and Oracle cast the result in
-SQL. Averages of day-time and year-month intervals return `text`.
+The average of a column of numbers is a `float`, which holds about 15 to 17 significant digits. The
+average of a column of intervals is `text`.
 
-On Databricks, `sq` converts a `DECIMAL` average to `DOUBLE` in SQL, so that later operations such
-as `unique` use the converted value:
-
-- This applies to an average that you select directly or in parentheses, and to one passed on from
-  an earlier stage.
-- An expression such as `avg(.amount) + 1` keeps its Databricks result type.
-
-Converting a decimal to a float can lose precision beyond roughly 15 to 17
-significant digits. On Databricks, use `_avg(.amount)` to read the native
-decimal result in SLQ, or run native SQL with [`sq sql`](/docs/cmd/sql). The
-database may round the average before returning it.
+On Databricks, the average of a `DECIMAL` column is a `float` only if you select the average by
+itself. If you use it in an expression, such as `avg(.amount) + 1`, the result has the type that
+Databricks gives it. To get the average as a decimal, use Databricks' own function, `_avg(.amount)`.
 
 {{< alert icon="👉" >}}
-On SQL Server, `AVG` over an integer column natively performs integer division
-and truncates (the average of `1` to `200` would be `100`, not `100.5`). `sq`
-casts the operand to a float so `avg` returns the true fractional value.
+In SQL Server's own SQL, the average of a column of integers is an integer, so the average of `1` to
+`200` is `100`. `sq` converts each value to a float first, so `avg` returns `100.5`.
 {{< /alert >}}
 
 ### `count`
 
-The no-arg `count` function returns the total number of rows.
+Without an argument, `count` returns the number of rows.
 
 ```shell
 $ sq '.actor | count'
@@ -123,11 +108,11 @@ count
 200
 ```
 
-With an argument, `count(.x)` returns a count of the number of times
-that `.x` is not null in a group.
+With a column as its argument, `count` returns the number of rows in which that column isn't null.
+With [`group_by`](/docs/query#group_by), it does so for each group.
 
 ```shell
-# count of non-null values in col first_name
+# Count the rows that have a first name
 $ sq '.actor | count(.first_name)'
 ```
 
@@ -141,7 +126,8 @@ quantity
 
 ### `count_unique`
 
-`count_unique` counts the unique non-null values of a column. It takes exactly one column.
+`count_unique` returns the number of different values in a column, ignoring nulls. It takes exactly
+one column.
 
 ```shell
 $ sq '.actor | count_unique(.first_name)'
@@ -157,7 +143,7 @@ SELECT count(DISTINCT "first_name") AS "count_unique(.first_name)" FROM "actor"
 
 ### `max`
 
-`max` returns the maximum value of the column.
+`max` returns the largest value in the column, ignoring nulls.
 
 ```shell
 $ sq '.payment | max(.amount)'
@@ -167,7 +153,7 @@ max(.amount)
 
 ### `min`
 
-`min` returns the minimum non-null value of the column.
+`min` returns the smallest value in the column, ignoring nulls.
 
 ```shell
 $ sq '.payment | min(.amount)'
@@ -177,8 +163,7 @@ min(.amount)
 
 ### `sum`
 
-`sum` returns the sum of all non-null values for the column. If there are no
-input rows, null is returned.
+`sum` adds up the values in the column, ignoring nulls. If there are no rows, the result is null.
 
 ```shell
 # Postgres source
@@ -197,7 +182,7 @@ How exact the sum is depends on the database:
 | Postgres, MySQL, DuckDB, BigQuery | Exact.                                                                                                                          |
 | SQLite, rqlite, Cassandra         | Integers are exact, except above 2^53 on rqlite. Decimals can be slightly off, e.g. `67416.51000000001`.                        |
 | Oracle, ClickHouse, Databricks    | Rounded to 6 decimal places, or cut off there on ClickHouse. Fails if the sum has more than 32 digits before the decimal point. |
-| SQL Server                        | The same, except that each value is rounded before it's added.                                                                  |
+| SQL Server                        | Each value is rounded to 6 decimal places before it's added. Fails if the sum has more than 32 digits before the decimal point. |
 
 A sum of a floating-point column can be slightly off on any database. For how `sq` converts the
 result on each database, see [Aggregate functions](#aggregate-functions).
@@ -209,7 +194,8 @@ inside [`where`](/docs/query#filter-results-where).
 
 On SQL Server, they work only as a condition, in `where`, `having` or a join. You can't select the
 result, or compare it with `true` or `false`
-([#2380](https://github.com/neilotoole/sq/issues/2380)). The same goes for Oracle before 23ai.
+([#2380](https://github.com/neilotoole/sq/issues/2380)). Oracle versions before 23ai have the same
+limits.
 
 | Case-sensitive              | Case-insensitive              | True when                                   |
 | --------------------------- | ----------------------------- | ------------------------------------------- |
@@ -365,11 +351,11 @@ RICHARD     PENN
 
 These are the differences you might see:
 
-- **SQLite, rqlite and Cassandra** ignore case only for the letters A to Z, so `é` doesn't match `É`.
-  `like` is case-insensitive there, the same as `ilike`.
+- **SQLite, rqlite and Cassandra** ignore case only for the letters A to Z, so `é` doesn't match
+  `É`. `like` is case-insensitive there, the same as `ilike`.
 - **ClickHouse** also ignores case only for A to Z, except in `ilike`.
-- **MySQL and MariaDB** can ignore accents too in the case-insensitive functions, so that `e` matches
-  `é`. That depends on the collation.
+- **MySQL and MariaDB** can ignore accents too in the case-insensitive functions, so that `e`
+  matches `é`. That depends on the collation.
 - **Oracle** matches without regard to case if the session sets `NLS_COMP=LINGUISTIC` with a
   case-insensitive `NLS_SORT`. That isn't the default.
 
@@ -377,8 +363,8 @@ These are the differences you might see:
 
 ### `catalog`
 
-`catalog` returns the default [catalog](/docs/concepts#schema--catalog) of the DB connection.
-See also: [`schema`](#schema).
+`catalog` returns the name of the [catalog](/docs/concepts#schema--catalog) that the query uses. See
+also [`schema`](#schema).
 
 ```shell
 # Postgres source
@@ -387,33 +373,27 @@ catalog()
 sakila
 ```
 
-`catalog` honors the `--src.schema` flag, when used in
-the `catalog.schema` form. For example:
+If you set a catalog with `--src.schema catalog.schema`, `catalog` returns that one.
 
 ```shell
-# Override both catalog and schema via the catalog.schema form
+# Use a different catalog and schema
 $ sq --src.schema postgres.information_schema 'catalog(), schema()'
 catalog()  schema()
 postgres   information_schema
 ```
 
-However, not every driver can switch catalog this way. See the
-[driver comparison](/docs/drivers#schema-and-catalog) for which ones can. Some drivers also report a
-placeholder catalog:
+Not every database lets you choose a catalog. The
+[driver comparison](/docs/drivers#schema-and-catalog) shows which ones do. Some databases don't
+have catalogs, so `catalog` returns a fixed name:
 
-- MySQL treats catalog and schema as somewhat
-  [interchangeable](https://dev.mysql.com/doc/connector-odbc/en/connector-odbc-usagenotes-functionality-catalog-schema.html).
-  It's a mess. But, looking into `INFORMATION_SCHEMA.SCHEMATA`, MySQL lists `CATALOG_NAME` as
-  `def` (for `default`). Thus, with a MySQL source, `catalog()` returns the value of
-  `CATALOG_NAME`, i.e. `def`.
-- SQLite doesn't support catalogs at all. Nor does it implement `INFORMATION_SCHEMA`. Rather
-  than return `NULL` or an empty string, `sq`'s SQLite and rqlite drivers choose to implement
-  `catalog()` by returning the string `default`.
+- On MySQL, it returns `def`, the catalog name that MySQL lists for every schema in
+  `INFORMATION_SCHEMA.SCHEMATA`.
+- On SQLite and rqlite, it returns `default`.
 
 ### `schema`
 
-`schema` returns the default [schema](/docs/concepts#schema--catalog) of the DB connection.
-See also: [`catalog`](#catalog).
+`schema` returns the name of the [schema](/docs/concepts#schema--catalog) that the query uses. See
+also [`catalog`](#catalog).
 
 ```shell
 # Postgres source
@@ -450,7 +430,7 @@ default schema that native SQL uses.
 
 ### `rownum`
 
-`rownum` returns the one-indexed row number of the current row.
+`rownum` returns the number of each row in the result, starting from 1.
 
 ```shell
 $ sq '.actor | rownum(), .first_name | order_by(.first_name)'
@@ -460,7 +440,8 @@ rownum()  first_name
 3         AL
 ```
 
-For predictable numbering, use [`order_by`](/docs/query#order_by) with a unique sort key.
+To get the same numbers each time, use [`order_by`](/docs/query#order_by) with columns that no two
+rows share, such as an ID.
 To number just the rows in a [range](/docs/query#row-range), sort before the range and
 put `rownum()` after it.
 
@@ -472,10 +453,10 @@ rn  actor_id
 3   5
 ```
 
-When `rownum()` runs in a [subquery](/docs/query/segment-order#subqueries), an `order_by` in the outer
-query sorts the rows after they've been numbered.
+If `unique` or a range comes after `rownum()`, an `order_by` after that sorts rows that already have
+their numbers. It doesn't number them again.
 
-Keep these limitations in mind when numbering rows.
+`rownum()` has these limitations:
 
 - On MySQL and MariaDB, rows can be numbered before they're sorted, for example in a query with a
   join or `group_by` ([#1631](https://github.com/neilotoole/sq/issues/1631)). If the order matters,
@@ -492,7 +473,7 @@ Keep these limitations in mind when numbering rows.
 - A sort expression such as `_random()` can run twice and give different values
   for numbering and display ([#1756](https://github.com/neilotoole/sq/issues/1756)).
 
-For zero-based row numbers, subtract 1 from `rownum()`.
+To number the rows from 0, subtract 1 from `rownum()`.
 
 ```shell
 $ sq '.actor | rownum()-1, .first_name | order_by(.first_name)'
@@ -515,24 +496,7 @@ index  first_name
 ## Proprietary functions
 
 To call a database-specific function, prefix its name with an underscore. `sq` passes the function
-through to the database. For a Cassandra source, that's SQLite. To call a CQL function, use
-[`sq sql`](/docs/cmd/sql).
-
-Each driver tells `sq` which functions aggregate rows or read a window. For example, the SQLite
-driver recognizes `_group_concat` as an aggregate. In this query, `sq` selects the first three
-actors in a subquery before concatenating their names:
-
-```shell
-$ sq '.actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name):names'
-names
-PENELOPE,NICK,ED
-```
-
-`sq` treats unrecognized functions as scalars. If the driver doesn't recognize
-an aggregate, the database can apply the range to the aggregate result. In
-that case, use [`sq sql`](/docs/cmd/sql) with the range in a subquery.
-
-Here are examples of scalar functions on different databases.
+through to the database. For example:
 
 ```shell
 # SQLite "strftime"
@@ -547,3 +511,20 @@ $ sq '@sakila/postgres.payment | _date_trunc("month", .payment_date)'
 # SQL Server "month"
 $ sq '@sakila/sqlserver.payment | _month(.payment_date)'
 ```
+
+A database's own aggregate functions work too. In this query, SQLite's `_group_concat` joins the
+names of the first three actors:
+
+```shell
+$ sq '.actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name):names'
+names
+PENELOPE,NICK,ED
+```
+
+`sq` has a list of each database's aggregate functions. If a function isn't on the list, `sq`
+doesn't know that it's an aggregate, and a row range before it can be applied too late: the function
+reads the whole table, not just the range. If that happens, write the query in SQL with [`sq
+sql`](/docs/cmd/sql), and put the range in a subquery.
+
+On a Cassandra source, these are SQLite functions, because `sq` uses SQLite for the parts of a query
+that CQL can't do. To call a CQL function, use [`sq sql`](/docs/cmd/sql).
