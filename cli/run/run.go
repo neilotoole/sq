@@ -99,6 +99,12 @@ type Run struct {
 	// the command's pre-run rebuilds the registry.
 	ExtraDriverProviders map[drivertype.Type]driver.Provider
 
+	// ScratchSrcFn returns the source of each scratch DB that sq creates. If nil,
+	// cli.FinishRunInit uses SQLite. sq itself never sets it: tests use it to
+	// have sq use DuckDB. The ingest cache still expects SQLite, so with another
+	// database, a run can't use a document source that an earlier run cached.
+	ScratchSrcFn driver.ScratchSrcFunc
+
 	// SecretRegistry resolves ${scheme:path} placeholders in source Locations
 	// at connect time. Initialized once per run by preRun.
 	SecretRegistry *secret.Registry

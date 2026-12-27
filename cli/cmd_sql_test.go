@@ -1231,11 +1231,9 @@ func TestSQL_ReadOnly_DuckDBAttach(t *testing.T) {
 			tr := testrun.New(th.Context, t, nil).Hush().Add(
 				source.Source{Handle: "@db", Type: drivertype.DuckDB, Location: "duckdb://" + fp("db.duckdb")},
 				source.Source{Handle: "@other", Type: drivertype.DuckDB, Location: "duckdb://" + fp("other.duckdb")},
-				source.Source{Handle: "@scratch", Type: drivertype.DuckDB, Location: "duckdb://" + fp("scratch.duckdb")},
 				source.Source{Handle: "@dest", Type: drivertype.SQLite, Location: "sqlite3://" + fp("dest.db")},
 				source.Source{Handle: "@csv", Type: drivertype.CSV, Location: filepath.Join(dir, "a.csv")},
-			)
-			require.NoError(t, tr.Exec("scratch", "@scratch"))
+			).UseDuckDBScratch()
 			for _, src := range []string{"@db", "@other"} {
 				require.NoError(t, tr.Reset().Exec("sql", "--src="+src, "CREATE TABLE t AS SELECT 1 AS id"))
 			}
@@ -1964,11 +1962,11 @@ SELECT id, printf('%0100d', id) AS s FROM n`))
 	}
 }
 
-// TestCmdInsert_SQLiteScratchSource is like TestCmdInsert_SQLiteSameFile, but
-// the query is of a document source, and the destination is the scratch source
-// that the document is ingested into. So the query reads the destination's file,
+// TestCmdInsert_SQLiteIngestDB is like TestCmdInsert_SQLiteSameFile, but
+// the query is of a document source, and the destination is the database that
+// the document is ingested into. So the query reads the destination's file,
 // although its own source is the document (#2228).
-func TestCmdInsert_SQLiteScratchSource(t *testing.T) {
+func TestCmdInsert_SQLiteIngestDB(t *testing.T) {
 	const wantRows = 5000
 	th := testh.New(t)
 	dir := tu.TempDir(t)
@@ -1988,8 +1986,8 @@ SELECT id, printf('row%0100d', id) AS s FROM n`
 
 	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.JSON, drivertype.XLSX} {
 		for name, args := range map[string][]string{
-			"sql": {"sql", "--src=@doc", "--insert=@scratch.t2", "SELECT * FROM " + source.MonotableName},
-			"slq": {"@doc." + source.MonotableName, "--insert=@scratch.t2"},
+			"sql": {"sql", "--src=@doc", "--insert=@ingest.t2", "SELECT * FROM " + source.MonotableName},
+			"slq": {"@doc." + source.MonotableName, "--insert=@ingest.t2"},
 		} {
 			t.Run(typ.String()+"/"+name, func(t *testing.T) {
 				th := testh.New(t)
@@ -2001,20 +1999,22 @@ SELECT id, printf('row%0100d', id) AS s FROM n`
 					Type:     typ,
 					Location: filepath.Join(dir, "doc."+typ.String()),
 				}
-				scratch := source.Source{
-					Handle: "@scratch",
+				ingestDB := source.Source{
+					Handle: "@ingest",
 					Type:   drivertype.SQLite,
-					Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.db")) +
+					Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "ingest.db")) +
 						"?_cache_size=10&_busy_timeout=10000",
 				}
-				tr := testrun.New(ctx, t, nil).Add(doc, scratch).Hush()
-				require.NoError(t, tr.Exec("scratch", "@scratch"))
+				tr := testrun.New(ctx, t, nil).Add(doc, ingestDB).Hush()
+				tr.Run.ScratchSrcFn = func(context.Context, string) (*source.Source, func() error, error) {
+					return ingestDB.Clone(), func() error { return nil }, nil
+				}
 
 				start := time.Now()
-				require.NoError(t, tr.Reset().Exec(args...))
+				require.NoError(t, tr.Exec(args...))
 				require.Less(t, time.Since(start), 10*time.Second, "insert waited for the busy timeout")
 
-				require.NoError(t, tr.Reset().Exec("sql", "--src=@scratch", "--csv", "--no-header",
+				require.NoError(t, tr.Reset().Exec("sql", "--src=@ingest", "--csv", "--no-header",
 					"SELECT count(*), count(DISTINCT id) FROM t2"))
 				require.Equal(t, fmt.Sprintf("%d,%d\n", wantRows, wantRows), tr.Out.String())
 			})
@@ -2541,104 +2541,57 @@ func TestSQL_DocumentSource_UncachedWritesRejected(t *testing.T) {
 	require.ErrorContains(t, err, "readonly")
 }
 
-// TestSQL_DocumentSource_ScratchSource verifies that a document source
-// ingested into a user's scratch source is protected in the same way, for
-// SQLite and DuckDB (gh2037). A scratch source that can't be closed and then
-// reopened read-only still works, but isn't protected.
-//
-// Each query uses its own run and cache, because a second query of a document
-// source fails if a scratch source is set (gh1798).
-func TestSQL_DocumentSource_ScratchSource(t *testing.T) {
+// TestSQL_DocumentSource_DuckDBScratch verifies that a document source is
+// protected in the same way if it's ingested into DuckDB (gh2037).
+func TestSQL_DocumentSource_DuckDBScratch(t *testing.T) {
 	t.Parallel()
 
-	testCases := []struct {
-		name string
-		typ  drivertype.Type
-		// path is the scratch DB's path. If empty, it's in a temp dir.
-		path    string
-		params  string
-		wantErr string // Error from a write, or empty if it's not refused.
-	}{
-		{name: "sqlite", typ: drivertype.SQLite, wantErr: "readonly"},
-		{name: "duckdb", typ: drivertype.DuckDB, wantErr: "read-only"},
-		{name: "sqlite_auto_vacuum", typ: drivertype.SQLite, params: "?_auto_vacuum=full", wantErr: "readonly"},
-		{name: "sqlite_memory", typ: drivertype.SQLite, params: "?mode=memory"},
-		{name: "duckdb_memory", typ: drivertype.DuckDB, path: ":memory:"},
-		{name: "duckdb_read_write", typ: drivertype.DuckDB, params: "?access_mode=READ_WRITE"},
-	}
+	th := testh.New(t)
+	srcs := documentActorSources(t, th)
+	srcs["xlsx"] = th.Source(sakila.XLSX)
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for name, src := range srcs {
+		tbl := source.MonotableName
+		if src.Type == drivertype.XLSX {
+			tbl = sakila.TblActor
+		}
+		newRun := func(t *testing.T) *testrun.TestRun {
+			t.Helper()
+			return testrun.New(th.Context, t, nil).Hush().Add(*src).UseDuckDBScratch()
+		}
+
+		t.Run(name+"/query", func(t *testing.T) {
 			t.Parallel()
-			th := testh.New(t)
-			srcs := documentActorSources(t, th)
-			srcs["xlsx"] = th.Source(sakila.XLSX)
-
-			newRun := func(t *testing.T, src *source.Source) (tr *testrun.TestRun, scratch source.Source) {
-				t.Helper()
-				path := tc.path
-				if path == "" {
-					path = filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.db"))
-				}
-				scratch = source.Source{
-					Handle:   "@scratch",
-					Type:     tc.typ,
-					Location: string(tc.typ) + "://" + path + tc.params,
-				}
-				tr = testrun.New(th.Context, t, nil).Hush().Add(*src, scratch)
-				require.NoError(t, tr.Exec("scratch", scratch.Handle))
-				return tr.Reset(), scratch
-			}
-
-			t.Run("query", func(t *testing.T) {
-				tr, _ := newRun(t, srcs["csv"])
-				require.Equal(t, "200", documentActorCount(t, tr, srcs["csv"].Handle))
-			})
-
-			if tc.wantErr == "" {
-				return
-			}
-			for name, src := range srcs {
-				tbl := source.MonotableName
-				if src.Type == drivertype.XLSX {
-					tbl = sakila.TblActor
-				}
-				for _, insert := range []bool{false, true} {
-					t.Run(fmt.Sprintf("write/%s/insert=%v", name, insert), func(t *testing.T) {
-						tr, scratch := newRun(t, src)
-						args := []string{"sql", "--src", src.Handle}
-						if insert {
-							dest := source.Source{
-								Handle:   "@dest",
-								Type:     drivertype.SQLite,
-								Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db")),
-							}
-							tr.Add(dest)
-							args = append(args, "--insert", dest.Handle+".t")
-						}
-						err := tr.Exec(append(args,
-							"WITH x AS (SELECT 1) DELETE FROM "+tbl+" RETURNING actor_id")...)
-						require.ErrorContains(t, err, tc.wantErr)
-						tr = tr.Reset()
-						require.Equal(t, "200",
-							documentActorQuery(t, tr, scratch.Handle, "SELECT count(*) FROM "+tbl))
-					})
-				}
-			}
+			require.Equal(t, "200", documentActorQuery(t, newRun(t), src.Handle, "SELECT count(*) FROM "+tbl))
 		})
+		for _, insert := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/write/insert=%v", name, insert), func(t *testing.T) {
+				t.Parallel()
+				tr := newRun(t)
+				args := []string{"sql", "--src", src.Handle}
+				if insert {
+					dest := source.Source{
+						Handle:   "@dest",
+						Type:     drivertype.SQLite,
+						Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db")),
+					}
+					tr.Add(dest)
+					args = append(args, "--insert", dest.Handle+".t")
+				}
+				err := tr.Exec(append(args,
+					"WITH x AS (SELECT 1) DELETE FROM "+tbl+" RETURNING actor_id")...)
+				require.ErrorContains(t, err, "read-only")
+			})
+		}
 	}
 }
 
-// TestSLQ_DocumentSource_DuckDBScratchSource verifies that with a DuckDB file
-// as the scratch source, a document source can be used in a command that also
-// opens that file for writing: a cross-source join, whose join DB is the
-// scratch source, a diff of two document sources, and an insert into the
-// scratch source. DuckDB can't have one file open both read-only and for
-// writing in one process, so the file must not be reopened read-only.
-func TestSLQ_DocumentSource_DuckDBScratchSource(t *testing.T) {
+// TestSLQ_DocumentSource_DuckDBScratch verifies that with DuckDB as the scratch
+// database, a document source can be used in a command that opens several
+// databases: a cross-source join, and a diff of two document sources.
+func TestSLQ_DocumentSource_DuckDBScratch(t *testing.T) {
 	t.Parallel()
 
-	const insertName = "insert"
 	const joinOn = ", .a.actor_id == .b.actor_id) | count"
 	th := testh.New(t)
 	csvSrc, xlsxSrc, sqliteSrc := th.Source(sakila.CSVActor), th.Source(sakila.XLSX), th.Source(sakila.SL3)
@@ -2664,26 +2617,14 @@ func TestSLQ_DocumentSource_DuckDBScratchSource(t *testing.T) {
 			want: "200",
 		},
 		{name: "diff", args: []string{"diff", "--data", "@sakila_xlsx.actor", "@sakila_csv_actor.data"}},
-		{name: insertName, args: []string{"slq", "@sakila_csv_actor.data", "--insert=@scratch.copied"}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			scratch := source.Source{
-				Handle:   "@scratch",
-				Type:     drivertype.DuckDB,
-				Location: "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb")),
-			}
-			tr := testrun.New(th.Context, t, nil).Hush().Add(*csvSrc, *xlsxSrc, *sqliteSrc, scratch)
-			require.NoError(t, tr.Exec("scratch", scratch.Handle))
-			tr = tr.Reset()
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*csvSrc, *xlsxSrc, *sqliteSrc).UseDuckDBScratch()
 			require.NoError(t, tr.Exec(tc.args...))
 			if tc.want != "" {
 				require.Equal(t, tc.want, strings.TrimSpace(tr.OutString()))
-			}
-			if tc.name == insertName {
-				tr = tr.Reset()
-				require.Equal(t, "200", documentActorQuery(t, tr, scratch.Handle, "SELECT count(*) FROM copied"))
 			}
 		})
 	}
