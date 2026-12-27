@@ -53,8 +53,18 @@ and inline plaintext is dumped as-is. Treat the exported file the same as
 ## Redaction
 
 `sq` redacts URL-style passwords in the location of a source when that
-location is printed. Secret-bearing query parameters, such as Postgres's
-`?sslpassword=` or SQLite's `?_auth_pass=`, are masked the same way.
+location is printed. These are masked the same way:
+
+- Secret-bearing query parameters, such as Postgres's `?sslpassword=` or
+  SQLite's `?_auth_pass=`.
+- A query parameter whose value has its own username or password, such as
+  a proxy URL, and one with no value, as in `?hunter2`.
+- The username in an HTTP URL, because it can be an access token.
+
+If `sq` can't tell which part of a location is the password, it masks the
+whole location. For example, `postgres://alice:hunter2/sakila` has no host,
+so the password is where the port should be.
+
 For a source
 
 ```yaml
