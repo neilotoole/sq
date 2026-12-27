@@ -28,7 +28,8 @@ type Stmt struct {
 
 	// Text is the statement as written, from its first token to its last. The
 	// semicolon that ends it is included, if there is one. If something else ends
-	// it, that isn't included. See Rules.DelimiterCommand.
+	// it, that isn't included. See Rules.DelimiterCommand. For an INSERT with data
+	// in the script, it ends with the data. See Rules.InsertData.
 	Text string
 
 	// Verb is the upper-case keyword that says what the statement does, such as
@@ -46,7 +47,8 @@ type Stmt struct {
 
 	// Returning is true if the statement has the word RETURNING outside quotes
 	// and parentheses, other than where it can only be a name, as in "SELECT 1 AS
-	// returning". In MySQL, it can be true for other names too.
+	// returning". In MySQL, it can be true for other names too. With
+	// Rules.InsertData, it's true only for an INSERT that has the clause.
 	Returning bool
 }
 
@@ -64,8 +66,20 @@ type Rules struct {
 	// word, such as a no-break space.
 	ExtraSpace func(r rune) bool
 
+	// ASCIIWords means that a character that isn't ASCII can't be part of a name,
+	// unless it's quoted. So a quote can come right after one.
+	ASCIIWords bool
+
 	// BacktickQuotes means that names can be quoted as in `my table`.
 	BacktickQuotes bool
+
+	// BackslashInBacktick means that between backticks, a backslash escapes the
+	// next character. See BacktickQuotes.
+	BackslashInBacktick bool
+
+	// CurlyQuotes means that strings can be quoted as in ‘my text’, and names as in
+	// “my table”. Nothing in them is an escape.
+	CurlyQuotes bool
 
 	// BracketQuotes means that names can be quoted as in [my table].
 	BracketQuotes bool
@@ -73,6 +87,10 @@ type Rules struct {
 	// DollarQuotes means that strings can be quoted as in $$it's$$ or
 	// $x$it's$x$. Nothing in them is an escape.
 	DollarQuotes bool
+
+	// DollarTagDigits means that the tag of a DollarQuotes string can start with a
+	// digit, as in $1$it's$1$.
+	DollarTagDigits bool
 
 	// EscapeStrings means that in a string such as E'it\'s', a backslash escapes
 	// the next character.
@@ -102,6 +120,21 @@ type Rules struct {
 
 	// HashComments means that "#" starts a comment, as "--" does.
 	HashComments bool
+
+	// HashNeedsSpace means that "#" starts a comment only if a space or a "!"
+	// follows it. See HashComments.
+	HashNeedsSpace bool
+
+	// SlashComments means that "//" starts a comment, as "--" does.
+	SlashComments bool
+
+	// InsertData means that the data of an INSERT can be in the script, as text in
+	// a format that isn't SQL. In "INSERT INTO t FORMAT CSV 1,a", it's what follows
+	// the name of the format, and it ends before the next blank line. It's part of
+	// the statement. The format "Values" is SQL, and ends at a semicolon. An INSERT
+	// that needs data that isn't in the script is an error, because the database
+	// would wait for it.
+	InsertData bool
 
 	// VersionComments means that the content of a comment such as
 	// "/*!40101 SET a = 1 */" is SQL, which the database runs if its version is at
@@ -277,6 +310,7 @@ func (s *Splitter) next() (Stmt, error) {
 	var (
 		stmt    Stmt
 		scan    verbScanner
+		insert  insertScanner
 		tracker BlockTracker
 		end     int // The end of the last token in s.buf.
 	)
@@ -285,6 +319,12 @@ func (s *Splitter) next() (Stmt, error) {
 	}
 	result := func() (Stmt, error) {
 		stmt.Text, stmt.Verb, stmt.Returning = string(s.buf[:end]), scan.verb, scan.returning
+		if s.rules.InsertData {
+			stmt.Returning = insert.returning
+			if err := insert.checkEnd(); err != nil {
+				return Stmt{Line: stmt.Line}, err
+			}
+		}
 		if s.rules.CopyData && scan.copiesStdin {
 			if err := s.startCopyData(stmt.Line); err != nil {
 				return Stmt{Line: stmt.Line}, err
@@ -343,6 +383,16 @@ func (s *Splitter) next() (Stmt, error) {
 			tracker.Token(tok)
 		}
 		scan.token(kind, tok)
+		if !s.rules.InsertData || scan.verb != "INSERT" {
+			continue
+		}
+		if err = s.scanInsert(&insert, kind, tok); err != nil {
+			return Stmt{Line: stmt.Line}, err
+		}
+		if insert.hasData {
+			end = len(s.buf)
+			return result()
+		}
 	}
 }
 
@@ -393,7 +443,7 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 		}
 		s.str = str
 		return tokSpace, nil
-	case c == '#' && s.rules.HashComments:
+	case s.peekLineComment(c):
 		return tokSpace, s.readLine()
 	case c == '-' && s.peekDashComment():
 		if str == strEnded {
@@ -420,7 +470,9 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	case c == '\'', c == '"':
 		return tokOther, s.readQuoted(c, true, s.rules.BackslashEscapes)
 	case c == '`' && s.rules.BacktickQuotes:
-		return tokOther, s.readQuoted(c, true, false)
+		return tokOther, s.readQuoted(c, true, s.rules.BackslashInBacktick)
+	case s.peekCurlyQuote(c):
+		return tokOther, s.readCurlyQuoted()
 	case c == '[' && s.rules.BracketQuotes:
 		return tokOther, s.readQuoted(']', false, false)
 	case (c == 'e' || c == 'E') && s.rules.EscapeStrings && s.peek("'"):
@@ -436,7 +488,7 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 			return tokOther, s.readDollarQuoted(tag)
 		}
 		return tokOther, nil // A parameter, such as $1.
-	case !isWordByte(c):
+	case !s.isWordByte(c):
 		return tokOther, nil
 	default:
 		return tokWord, s.readWord()
@@ -447,7 +499,7 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 func (s *Splitter) readWord() error {
 	for {
 		next, err := s.r.Peek(1)
-		if err != nil || !isWordByte(next[0]) || s.extraSpaceLen() > 0 || s.atDelim() {
+		if err != nil || !s.isWordByte(next[0]) || s.extraSpaceLen() > 0 || s.atDelim() {
 			// The next call to readByte returns err.
 			return nil //nolint:nilerr
 		}
@@ -548,6 +600,19 @@ func (s *Splitter) peekDashComment() bool {
 	}
 	next, _ := s.r.Peek(2) // Only "-" at the end of the script.
 	return len(next) > 0 && next[0] == '-' && (len(next) == 1 || next[1] <= ' ' || next[1] == 0x7f)
+}
+
+// peekLineComment returns true if c, which has been read, starts a comment like
+// "# a" or "// a". See also peekDashComment.
+func (s *Splitter) peekLineComment(c byte) bool {
+	switch c {
+	case '#':
+		return s.rules.HashComments && (!s.rules.HashNeedsSpace || s.peek(" ") || s.peek("!"))
+	case '/':
+		return s.rules.SlashComments && s.peek("/")
+	default:
+		return false
+	}
 }
 
 // readVersionComment reads the start of a comment whose content is SQL, and
@@ -694,6 +759,33 @@ func (s *Splitter) readQuoted(end byte, doubled, backslash bool) error {
 	}
 }
 
+// peekCurlyQuote returns true if c, which has been read, starts an opening curly
+// quote. See Rules.CurlyQuotes.
+func (s *Splitter) peekCurlyQuote(c byte) bool {
+	return s.rules.CurlyQuotes && c == "‘"[0] && (s.peek("‘"[1:]) || s.peek("“"[1:]))
+}
+
+// readCurlyQuoted reads the rest of a string or name in curly quotes. The first
+// byte of its opening quote has been read.
+func (s *Splitter) readCurlyQuoted() error {
+	end := []byte("’")
+	if s.peek("“"[1:]) {
+		end = []byte("”")
+	}
+	for {
+		c, err := s.readByte()
+		if errors.Is(err, io.EOF) {
+			return errz.New("unterminated quote")
+		}
+		if err != nil {
+			return err
+		}
+		if c == end[len(end)-1] && bytes.HasSuffix(s.buf, end) {
+			return nil
+		}
+	}
+}
+
 // peekDollarTag returns the tag of a dollar-quoted string, whose first "$" has
 // been read. The tag of $$a$$ is empty, and that of $x$a$x$ is "x". If what comes
 // next isn't a tag and a "$", ok is false.
@@ -708,7 +800,7 @@ func (s *Splitter) peekDollarTag() (tag string, ok bool) {
 		case c == '$':
 			tag = string(next[:n-1])
 			return tag, s.rules.ExtraSpace == nil || !strings.ContainsFunc(tag, s.rules.ExtraSpace)
-		case !isWordByte(c), n == 1 && c >= '0' && c <= '9':
+		case !s.isWordByte(c), n == 1 && c >= '0' && c <= '9' && !s.rules.DollarTagDigits:
 			return "", false
 		}
 	}
@@ -784,6 +876,11 @@ func (s *Splitter) readBackslashCommand() error {
 // include a vertical tab. See Rules.ExtraSpace.
 func isSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
+}
+
+// isWordByte is like the function of that name, but honors Rules.ASCIIWords.
+func (s *Splitter) isWordByte(c byte) bool {
+	return isWordByte(c) && (c < utf8.RuneSelf || !s.rules.ASCIIWords)
 }
 
 // isWordByte returns true if c can be in an unquoted name, a keyword or a

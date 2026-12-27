@@ -51,6 +51,44 @@ Default ports:
 If the port is omitted, `sq` auto-applies the default port: `9000` for
 non-secure connections, or `9440` when `secure=true` is specified.
 
+## SQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script:
+
+```shell
+$ sq sql --src @sakila/ch --script schema.sql
+```
+
+The script can have the data for an `INSERT` in another
+[format](https://clickhouse.com/docs/interfaces/formats), such as `CSV` or `JSONEachRow`. As in
+ClickHouse's own client, the data ends at a blank line, or at the end of the script, and not at a
+semicolon:
+
+```shell
+$ cat people.sql
+CREATE TABLE person (id Int32, name String) ENGINE = MergeTree ORDER BY id;
+INSERT INTO person FORMAT CSV
+1,Alice
+2,Bob
+
+SELECT * FROM person ORDER BY id;
+
+$ sq sql --src @sakila/ch --script people.sql
+id  name
+1   Alice
+2   Bob
+3 statements executed
+```
+
+- `INSERT ... FROM INFILE`, `INSERT` with `input()`, and `SELECT ... INTO OUTFILE` aren't supported.
+  They need ClickHouse's own client.
+- ClickHouse has no transactions by default. If a statement fails, what ran before it stays.
+- ClickHouse is slow at running many small `INSERT` statements. Put many rows in each one instead.
+- If a statement takes longer than five minutes, `sq` stops waiting for it, and the script fails. To
+  allow more time, add `read_timeout` to the source's location, such as `?read_timeout=1h`.
+- An `ALTER TABLE ... UPDATE` or `ALTER TABLE ... DELETE` can finish after the script has moved on.
+  Add `SETTINGS mutations_sync = 1` to a statement to wait for its changes.
+
 ## Notes
 
 ### Active schema & catalog
