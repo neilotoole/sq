@@ -90,12 +90,11 @@ func runExploreSteps(t *testing.T, src *source.Source, table string, steps ...ex
 			}
 		}
 	}()
-	got, err := explore.Run(ctx, tr.Run, cfg, in, screen)
+	err := explore.Run(ctx, tr.Run, cfg, in, screen)
 	cancel()
 	_ = in.Close()
 	require.NoError(t, <-keyErr)
 	require.NoErrorf(t, err, "%s", screen.buf.String())
-	require.Equal(t, explore.Address(src.Handle, table), got)
 	require.Equal(t, len(steps), screen.step)
 	return screen.buf.String()
 }

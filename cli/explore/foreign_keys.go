@@ -214,7 +214,7 @@ func (m *Model) followForeignKey() tea.Cmd {
 		target.column = cols[0]
 	}
 	// A same-named local table might be unrelated. Keep the origin
-	// selected for preview, copy and quit until we know the key is local.
+	// selected for preview until we know the key is local.
 	if target.incoming != nil && target.table.tableMeta == nil && m.fetcher != nil {
 		tr.pending = &target
 		return m.loadTable(target.table.tableName)
