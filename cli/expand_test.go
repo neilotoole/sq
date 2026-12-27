@@ -365,3 +365,17 @@ func TestMaybeExpandCollection_DebugLogsSwallowedError(t *testing.T) {
 	require.True(t, handler.hasMessage("expand: leaving placeholder verbatim"),
 		"swallowed resolver error must emit a debug log entry")
 }
+
+// TestExpandLocation_Resolved checks that a resolved location isn't expanded
+// again, which would unescape "$$" and resolve placeholder-shaped text.
+func TestExpandLocation_Resolved(t *testing.T) {
+	ru := newTestRun(t, map[string]string{"pw": "secret"})
+
+	for _, text := range []string{"/data/pa$$word.csv", "/data/${keyring:pw}.csv"} {
+		loc := location.ParseLiteral(drivertype.CSV, text)
+		got, err := expandLocation(context.Background(), ru, "@a", loc)
+		require.NoError(t, err)
+		require.True(t, got.Resolved())
+		require.Equal(t, text, got.Reveal())
+	}
+}

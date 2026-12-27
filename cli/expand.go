@@ -38,11 +38,15 @@ import (
 // behind the lenient-resolver fallback. The handle arg is used only for
 // error and log context.
 //
-// The loc arg must not be resolved already: re-resolving a literal would
-// unescape '$$' a second time, corrupting locations (e.g. those escaped by
-// the v0.54.0 config upgrade, or a resolved secret value containing '$$').
+// A loc that's already resolved is returned as it is: its text is literal, so
+// expanding it would unescape "$$" a second time and take placeholder-shaped
+// text for a placeholder.
 func expandLocation(ctx context.Context, ru *run.Run, handle string, loc location.Loc,
 ) (location.Loc, error) {
+	if loc.Resolved() {
+		return loc, nil
+	}
+
 	// ExtractRefs is what classifies a parse error (strict) from a
 	// resolver error (lenient): Registry.Expand below collapses both
 	// into an undifferentiated error, so the placeholder syntax is

@@ -247,9 +247,12 @@ func (s *Source) UnmarshalYAML(unmarshal func(any) error) error {
 // A [location.Loc] can't be decoded, because its type can come after it in the
 // data, so the location is decoded separately.
 func (s *Source) decode(unmarshal func(any) error) error {
-	var loc struct {
+	// A named type, so that a decode error doesn't spell out the struct.
+	type sourceLocation struct {
 		Location *string `json:"location" yaml:"location"`
 	}
+
+	var loc sourceLocation
 	if err := unmarshal(&loc); err != nil {
 		return err
 	}
