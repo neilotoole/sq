@@ -168,13 +168,7 @@ func humanizeError(err error) error {
 		return nil
 	}
 
-	// writeReport is what a canceled --insert wrote, when its message is
-	// kept: see keepCanceledErr. For a SQL script, it's where the script failed.
-	var writeReport string
 	scriptErr, isScriptErr := errors.AsType[*libsq.ScriptError](err)
-	if isScriptErr {
-		writeReport = "sql: " + scriptErr.Report()
-	}
 
 	switch {
 	// Friendlier messages for context errors. These take precedence
@@ -192,12 +186,9 @@ func humanizeError(err error) error {
 	case errors.Is(err, context.Canceled) && keepCanceledErr(err):
 		// A canceled write that may have changed the destination keeps its
 		// message, which says what was written.
-		if pwe, ok := errors.AsType[*libsq.PartialWriteError](err); ok {
-			writeReport = pwe.Report()
-		}
 	case errors.Is(err, context.Canceled) && isScriptErr && scriptErr.Completed() > 0:
 		// The statements that completed may have changed the database.
-		err = errz.New(writeReport + ": canceled")
+		err = errz.New("sql: " + scriptErr.Report() + ": canceled")
 	case errors.Is(err, context.Canceled):
 		err = errz.New("canceled")
 	case errors.Is(err, context.DeadlineExceeded):
@@ -215,13 +206,16 @@ func humanizeError(err error) error {
 
 	// An error anywhere in the chain that implements errz.HumanReadable
 	// supplies its own concise user-facing message, replacing the full
-	// rendered chain (which remains in the log and in verbose output). A
-	// kept write report stays in front of it: the human message replaced
-	// the whole chain, which dropped the counts of rows a canceled --insert
-	// wrote (#1858).
+	// rendered chain (which remains in the log and in verbose output). The
+	// report of a failed --insert stays in front of it, so that the counts of
+	// the rows it wrote aren't lost with the chain (#1858, #2168). For a SQL
+	// script, that's where it failed.
 	if hr, ok := errors.AsType[errz.HumanReadable](err); ok {
-		if writeReport != "" {
-			return errz.New(writeReport + ": " + hr.HumanError())
+		if pwe, ok := errors.AsType[*libsq.PartialWriteError](err); ok {
+			return errz.New(pwe.Report() + ": " + hr.HumanError())
+		}
+		if isScriptErr {
+			return errz.New("sql: " + scriptErr.Report() + ": " + hr.HumanError())
 		}
 		return errz.New(hr.HumanError())
 	}

@@ -1116,6 +1116,11 @@ func FuzzParse(f *testing.F) {
 		"rqlite://alice:s3cretpw?pa55word@host/db",
 		"mysql://alice:s3cretpw#pa55word@host/db",
 		"sqlserver://alice:s3cretpw",
+		"postgres://alice:s3cretpw/sakila",
+		"postgres://alice:s3cretpw:5432/sakila",
+		"https://s3cretpw@host/data.csv",
+		"https://host/data.csv?x=1&s3cretpw",
+		"clickhouse://alice@host/db?http_proxy=http://bob:s3cretpw@proxy:3128",
 	} {
 		f.Add(loc)
 	}
@@ -1148,6 +1153,7 @@ func FuzzParse(f *testing.F) {
 			if !strings.Contains(loc, "${") {
 				require.False(t, leaksPassword(Redact, loc, secret), "Redact leaks a secret")
 				require.False(t, leaksPassword(Short, loc, secret), "Short leaks a secret")
+				require.False(t, leaksPassword(StripSecrets, loc, secret), "StripSecrets leaks a secret")
 			}
 		}
 	})
@@ -1182,8 +1188,10 @@ func leaksPassword(fn func(string) string, loc, pw string) bool {
 }
 
 // distinctiveSecrets returns the secrets in loc, if it is a URL: the
-// password in its userinfo, and the value of each query parameter that
-// IsSecretQueryParam reports as secret. The text before "://" must be a
+// password in its userinfo, the username too if it's an HTTP URL, the text
+// after the first colon if there's no userinfo, the value of each query
+// parameter that IsSecretQueryParam reports as secret, and each parameter
+// that has no value. The text before "://" must be a
 // URL scheme, or empty: otherwise loc is more likely a file path, such
 // as "/a://b:c@d", than a URL.
 //
@@ -1207,16 +1215,35 @@ func distinctiveSecrets(loc string) []string {
 	var candidates []string
 	if at := strings.LastIndexByte(rest, '@'); at >= 0 && !isFileDBScheme(scheme) {
 		if userinfo := rest[:at]; !strings.ContainsAny(userinfo, "/?#") {
-			if _, pw, ok := strings.Cut(userinfo, ":"); ok {
+			username, pw, ok := strings.Cut(userinfo, ":")
+			if ok {
 				candidates = append(candidates, pw)
 			}
+			if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+				candidates = append(candidates, username)
+			}
 		}
+	}
+	// A comma separates hosts, and a bracket or a second colon can be part of an
+	// IPv6 host. BigQuery's domain-scoped projects have a colon.
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	if !strings.ContainsAny(authority, "@,[]") && strings.Count(authority, ":") == 1 &&
+		!isFileDBScheme(scheme) && scheme != "bigquery" {
+		_, port, _ := strings.Cut(authority, ":")
+		candidates = append(candidates, port)
 	}
 	beforeFragment, _, _ := strings.Cut(rest, "#")
 	if _, query, ok := strings.Cut(beforeFragment, "?"); ok {
 		for _, kv := range strings.Split(query, "&") {
 			key, val, ok := strings.Cut(kv, "=")
-			if !ok || strings.Contains(kv, ";") {
+			if strings.Contains(kv, ";") {
+				continue
+			}
+			if !ok {
+				candidates = append(candidates, kv)
 				continue
 			}
 			if unescaped, err := url.QueryUnescape(key); err == nil {

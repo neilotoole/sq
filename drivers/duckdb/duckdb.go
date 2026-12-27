@@ -203,7 +203,9 @@ func schemaInitFn(ctx context.Context, schemaName string) func(sqldriver.ExecerC
 		return nil
 	}
 	log := lg.FromContext(ctx)
-	stmt := "SET schema = " + stringz.SingleQuote(schemaName)
+	// DuckDB parses the string as a possibly qualified name, so the name is
+	// quoted as an identifier too: 'a.b' means schema b of catalog a.
+	stmt := "SET schema = " + stringz.SingleQuote(stringz.DoubleQuote(schemaName))
 	return func(execer sqldriver.ExecerContext) error {
 		if _, err := execer.ExecContext(context.Background(), stmt, nil); err != nil {
 			log.Debug("DuckDB: schema override not applied to connection", lga.Schema, schemaName, lga.Err, err)
