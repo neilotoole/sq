@@ -64,8 +64,9 @@ sq --src.schema=system '.tables | .[0:3]'
 ```
 
 The override, from `--src.schema` or the source's `schema` field, becomes the connection's current
-database. So native SQL, `schema()` and commands that change a table, such as `--insert` and
-`sq tbl truncate`, use it too. If the database doesn't exist, `sq` can't connect.
+database. So native SQL, `schema()` and `--insert` use it too. The `sq tbl` commands don't have a
+`--src.schema` flag, but they use the `schema` field. If the database doesn't exist, `sq` can't
+connect.
 
 ### Table engine
 

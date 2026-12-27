@@ -454,7 +454,7 @@ func TestQuery_func_schema(t *testing.T) {
 			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
 				qc.Collection.Active().Schema = infoSchema
 			},
-			wantSQL:      `SELECT SCHEMA_NAME(SCHEMA_ID(N'information_schema')) AS "schema()"`,
+			wantSQL:      `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'information_schema')), N'information_schema') AS "schema()"`,
 			onlyFor:      []drivertype.Type{drivertype.MSSQL},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
@@ -464,12 +464,24 @@ func TestQuery_func_schema(t *testing.T) {
 			},
 		},
 		{
+			// There's no such schema, so the result is the override as given.
+			name: "sqlserver-alt-missing",
+			in:   `@sakila | schema()`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = "no'schema"
+			},
+			wantSQL:      `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'no''schema')), N'no''schema') AS "schema()"`,
+			onlyFor:      []drivertype.Type{drivertype.MSSQL},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "no'schema")},
+		},
+		{
 			name: "sqlserver-alt-table",
 			in:   `@sakila | .SCHEMATA | schema() | .[0:1]`,
 			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
 				qc.Collection.Active().Schema = "INFORMATION_SCHEMA"
 			},
-			wantSQL: `SELECT SCHEMA_NAME(SCHEMA_ID(N'INFORMATION_SCHEMA')) AS "schema()" ` +
+			wantSQL: `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'INFORMATION_SCHEMA')), N'INFORMATION_SCHEMA') AS "schema()" ` +
 				`FROM "INFORMATION_SCHEMA"."SCHEMATA" ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`,
 			onlyFor:      []drivertype.Type{drivertype.MSSQL},
 			wantRecCount: 1,

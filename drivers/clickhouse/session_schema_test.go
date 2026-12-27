@@ -83,6 +83,8 @@ func TestSchemaOverride_SessionSchema(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(3), affected)
 	var count int
+	require.NoError(t, defaultDB.QueryRowContext(th.Context, "SELECT count() FROM "+quoted+"."+tbl).Scan(&count))
+	require.Zero(t, count)
 	require.NoError(t, defaultDB.QueryRowContext(th.Context, "SELECT count() FROM "+tbl).Scan(&count))
 	require.Equal(t, 3, count, "the table in the default database must not change")
 }

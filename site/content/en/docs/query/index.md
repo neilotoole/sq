@@ -1851,10 +1851,8 @@ $ sq 'schema()'
 dbo
 ```
 
-`schema` honors the `--src.schema` flag, except for [SQL Server](/docs/drivers/sqlserver).
-This is because SQL Server does not permit setting the default
-schema on a per-connection basis (it can only be changed per-user). Thus, `schema()`
-always returns the user's default schema, which is typically `dbo`.
+If you set a schema with `--src.schema`, or with the source's `schema` field, `schema` returns that
+one.
 
 ```shell
 # Postgres source
@@ -1863,12 +1861,15 @@ $ sq --src.schema information_schema 'schema()'
 schema()
 information_schema
 
-# SQL Server doesn't honor --src.schema
+# SQL Server source
 $ sq src @sakila/ms19
 $ sq --src.schema information_schema 'schema()'
 schema()
-dbo
+INFORMATION_SCHEMA
 ```
+
+On [SQL Server](/docs/drivers/sqlserver#native-sql-and-the-default-schema), this doesn't change the
+default schema that native SQL uses.
 
 #### `rownum`
 

@@ -88,8 +88,9 @@ has its own users, schemas and tables. In `sq`:
 
 To use another schema, set the source's `schema` field, or use `--src.schema` for one command. `sq`
 makes it the session's current schema, with `ALTER SESSION SET CURRENT_SCHEMA`. So native SQL,
-`schema()` and commands that change a table, such as `--insert` and `sq tbl truncate`, use it too.
-The user's privileges don't change. If the schema doesn't exist, `sq` can't open the source.
+`schema()` and `--insert` use it too. The `sq tbl` commands don't have a `--src.schema` flag, but
+they use the `schema` field. The user's privileges don't change. If the schema doesn't exist, `sq`
+can't open the source.
 
 To work with another PDB, add a source whose URL names that PDB's service. Oracle SQL can't qualify
 a table name with a catalog, and an ordinary user can't switch PDB within a session.

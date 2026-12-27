@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -59,6 +60,35 @@ func currentSchema(t *testing.T, th *testh.Helper, conn *sql.Conn) string {
 	err := conn.QueryRowContext(th.Context, `SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL`).Scan(&name)
 	require.NoError(t, err)
 	return name
+}
+
+// TestSchemaOverride_Writes verifies that writes to an unqualified table act in
+// the override's schema. The test login can't write to another schema, so the
+// writes must fail, and must not change the login's own table of that name.
+func TestSchemaOverride_Writes(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Ora)
+	tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+
+	override := src.Clone()
+	override.Handle += "_override"
+	override.Schema = "sys"
+	th.Add(override)
+	grip := th.Open(override)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	const noSuchTable = "ORA-00942"
+	_, err = drvr.Truncate(th.Context, override, tbl, false)
+	require.ErrorContains(t, err, noSuchTable)
+	_, err = drvr.PrepareInsertStmt(th.Context, db, tbl, []string{"actor_id"}, 1)
+	require.ErrorContains(t, err, noSuchTable)
+	_, err = drvr.CopyTable(th.Context, db, tablefq.From(tbl), tablefq.From(tbl+"_2"), true)
+	require.ErrorContains(t, err, noSuchTable)
+	require.ErrorContains(t, drvr.DropTable(th.Context, db, tablefq.From(tbl), false), noSuchTable)
+
+	require.Equal(t, int64(sakila.TblActorCount), th.RowCount(src, tbl))
 }
 
 // TestSchemaOverride_MissingSchema verifies that a source whose schema

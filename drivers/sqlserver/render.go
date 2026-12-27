@@ -202,12 +202,14 @@ func replacePlaceholders(input string) string {
 // one, or else the user's default schema. SQL Server can't change a session's
 // default schema, so SCHEMA_NAME() alone would return the user's default, while
 // the query's tables are those of the override. The name is looked up by its
-// ID, so that it has the catalog's spelling, as in the source's metadata.
+// ID, so that it has the catalog's spelling, as in the source's metadata. If
+// there's no such schema, the result is the override as given.
 func renderFuncSchema(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if rc.Schema == "" {
 		return render.RenderFuncDefault(rc, fn)
 	}
-	return "SCHEMA_NAME(SCHEMA_ID(N" + stringz.SingleQuote(rc.Schema) + "))", nil
+	name := "N" + stringz.SingleQuote(rc.Schema)
+	return "COALESCE(SCHEMA_NAME(SCHEMA_ID(" + name + ")), " + name + ")", nil
 }
 
 // renderFuncRowNum renders the rownum() function.
