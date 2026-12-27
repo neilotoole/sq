@@ -439,14 +439,9 @@ func TestIngest_DuckDBDecimal(t *testing.T) {
 	for _, size := range []string{"100", "1"} {
 		t.Run(size, func(t *testing.T) {
 			ctx := t.Context()
-			tr := testrun.New(ctx, t, nil).Hush()
-			db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
-			require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
-			tr = testrun.New(ctx, t, tr).Hush()
-			require.NoError(t, tr.Exec("scratch", "@duck"))
-			run := testrun.New(ctx, t, tr).Hush()
-			require.NoError(t, run.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
-			run = testrun.New(ctx, t, run).Hush().PipeStdin("a,b\n1,1.5\n12345678901234567890123,0.1234567890123456789\n0,1.5\n")
+			tr := testrun.New(ctx, t, nil).Hush().UseDuckDBScratch()
+			require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
+			run := testrun.New(ctx, t, tr).Hush().PipeStdin("a,b\n1,1.5\n12345678901234567890123,0.1234567890123456789\n0,1.5\n")
 			require.NoError(t, run.Exec("--ingest.driver", "csv", "--ingest.header", "--csv", "--header=false",
 				".data | sum(.a), min(.b), max(.b)"))
 			require.Equal(t, [][]string{{"12345678901234567890124", "0.1234567890123456789", "1.5"}}, run.BindCSV())
@@ -1377,12 +1372,7 @@ func TestIngest_LateUUIDDuckDB(t *testing.T) {
 	const uuid = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
 	const input = "id,late,name\n" + uuid + ",,Alice\n," + uuid + ",Bob\n,,Carol\n"
 	ctx := t.Context()
-	tr := testrun.New(ctx, t, nil).Hush()
-	db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
-	require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
-	tr = testrun.New(ctx, t, tr).Hush()
-	require.NoError(t, tr.Exec("scratch", "@duck"))
-	tr = testrun.New(ctx, t, tr).Hush()
+	tr := testrun.New(ctx, t, nil).Hush().UseDuckDBScratch()
 	require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), "1"))
 
 	tr = testrun.New(ctx, t, tr).Hush().PipeStdin(input)

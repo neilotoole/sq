@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
@@ -60,16 +61,12 @@ func TestFuncClassByDriver(t *testing.T) {
 func TestQueryFuncClassScratch(t *testing.T) {
 	th := testh.New(t)
 	coll := th.NewCollection(sakila.SL3, sakila.Duck)
-	// The scratch callback supplies the database even when the collection
-	// has no scratch source. DuckDB's max(x, n) is an aggregate.
+	// The join DB is DuckDB, although both sources aren't. Its max(x, n) is an
+	// aggregate.
 	opens := 0
-	scratch := func(context.Context, string) (*source.Source, func() error, error) {
+	scratch := func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
 		opens++
-		return &source.Source{
-			Type:     drivertype.DuckDB,
-			Handle:   source.ScratchHandle,
-			Location: "duckdb://:memory:",
-		}, nil, nil
+		return duckdb.NewScratchSource(ctx, fpath)
 	}
 	grips := driver.NewGrips(th.Registry(), th.Files(), nil, scratch)
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
@@ -186,12 +183,9 @@ func TestQueryFuncClassCachedSQL(t *testing.T) {
 func TestQueryFuncClassCachedDocument(t *testing.T) {
 	th := testh.New(t)
 	coll := th.NewCollection(sakila.CSVActor)
-	require.NoError(t, coll.Add(&source.Source{Handle: "@work", Type: drivertype.DuckDB, Location: "duckdb://:memory:"}))
-	scratch := func(ctx context.Context, name string) (*source.Source, func() error, error) {
-		if src := coll.Scratch(); src != nil {
-			return src.Clone(), nil, nil
-		}
-		return sqlite3.NewScratchSource(ctx, name)
+	newScratch := sqlite3.NewScratchSource
+	scratch := func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
+		return newScratch(ctx, fpath)
 	}
 	reg := driver.NewRegistry(th.Log())
 	reg.AddProvider(drivertype.SQLite, th.Registry().ProviderFor(drivertype.SQLite))
@@ -201,12 +195,11 @@ func TestQueryFuncClassCachedDocument(t *testing.T) {
 	reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
 	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
 
-	// Ingest into SQLite, then change the configured scratch source.
+	// Ingest into SQLite, then change the type of scratch database.
 	// The cached CSV still runs on SQLite, where total is an aggregate.
 	_, err := th.QuerySLQWithContext(sakila.CSVActor+".data | count", qc)
 	require.NoError(t, err)
-	_, err = coll.SetScratch("@work")
-	require.NoError(t, err)
+	newScratch = duckdb.NewScratchSource
 	fresh, err := grips.OpenEphemeral(th.Context)
 	require.NoError(t, err)
 	require.Equal(t, drivertype.DuckDB, fresh.SQLDriver().Dialect().Type)

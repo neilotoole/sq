@@ -170,7 +170,6 @@ func TestCmdHelp_topic(t *testing.T) {
 		{"config", "keyring"},
 		{"config", "set"},
 		{"slq"},
-		{"scratch"},
 		{"man"},
 		{"x", "progress"},
 	} {
