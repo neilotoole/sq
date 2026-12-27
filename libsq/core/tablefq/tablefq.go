@@ -10,8 +10,8 @@ import (
 )
 
 // T is the name of a table in SQL, of the form CATALOG.SCHEMA.NAME, e.g.
-// "sakila"."public"."actor". A part that's empty is left out of the SQL, and the
-// database finds the table as it normally would.
+// "sakila"."public"."actor". An empty Catalog or Schema is left out of the SQL, and
+// the database finds the table as it normally would.
 //
 // A table's name as the user gave it is a string. For a query of the source that
 // has the table, only driver.Grip.QualifyTable turns that into a T, because it

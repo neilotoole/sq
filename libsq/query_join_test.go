@@ -511,7 +511,8 @@ func TestQuery_join_cross_source_strips_catalog_schema(t *testing.T) {
 	require.NotContains(t, res.SQL, "fake_schema",
 		"join SQL leaked source-side schema into the scratch-DB query: %s", res.SQL)
 
-	// If a copy fails, the error has the copy's name.
+	// The copy's name has neither. If the copy fails, the error has that name:
+	// see TestCopyTask_errorName.
 	names, err := libsq.CopyNames(th.Context, qc,
 		fmt.Sprintf(`%s.actor | join(%s.film_actor, .actor_id) | .first_name`, sakila.Duck, sakila.SL3Whitespace))
 	require.NoError(t, err)

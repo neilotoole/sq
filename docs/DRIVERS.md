@@ -683,9 +683,10 @@ Add the driver's expected SQL to the query tests in `libsq/query_*_test.go` (see
   override too, and the dialect has catalogs.
 - Otherwise it's just the table. Postgres, SQL Server, Databricks and BigQuery connect to the catalog
   override. They would read `catalog.table` as `schema.table`. See
-  [#1840](https://github.com/neilotoole/sq/issues/1840). Postgres, SQL Server and Databricks find the
-  table in the catalog's default schema. BigQuery has no default dataset in that case, so a query of
-  a table needs the schema override too.
+  [#1840](https://github.com/neilotoole/sq/issues/1840). The database then finds the table as it
+  normally would: Postgres in the schemas of the server's `search_path`, SQL Server in the user's
+  default schema, and Databricks in the catalog's default schema. BigQuery has no default dataset in
+  that case, so a query of a table needs the schema override too.
 
 If only the catalog is set, Postgres ignores `search_path` in the location, including assignments in
 `options`, even when the catalog is unchanged. A schema override comes first in the existing search
