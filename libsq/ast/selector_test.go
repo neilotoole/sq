@@ -111,7 +111,7 @@ func TestQuotedSelectorUnescaping(t *testing.T) {
 				tblNodes := insp.FindNodes(typeTblSelectorNode)
 				require.Len(t, tblNodes, 1)
 				tblSel := tblNodes[0].(*TblSelectorNode)
-				require.Equal(t, tc.wantTbl, tblSel.Table().Table)
+				require.Equal(t, tc.wantTbl, tblSel.Table())
 				require.Equal(t, tc.wantHandle, tblSel.Handle())
 				return
 			}

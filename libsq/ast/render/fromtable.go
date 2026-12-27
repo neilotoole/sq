@@ -12,7 +12,7 @@ import (
 //
 // See also Renderer.FromAliasPrefix.
 func doFromTable(rc *Context, tblSel *ast.TblSelectorNode) (string, error) {
-	if tblSel.Table().Table == "" {
+	if tblSel.Table() == "" {
 		return "", errz.Errorf("selector has empty table name: {%s}", tblSel.Text())
 	}
 	tbl, err := namedTable(rc, tblSel)
@@ -39,7 +39,7 @@ func tableAlias(rc *Context, tblSel *ast.TblSelectorNode) string {
 	if tblSel.Alias() == "" && rc.Renderer.FromAliasPrefix == "" {
 		return ""
 	}
-	alias := rc.FromName(tblSel.TblAliasOrName().Table)
+	alias := rc.FromName(tblSel.TblAliasOrName())
 	if rc.Renderer.OmitTableAliasAS {
 		return alias
 	}
@@ -47,10 +47,11 @@ func tableAlias(rc *Context, tblSel *ast.TblSelectorNode) string {
 }
 
 // tableRef renders the name by which a query refers to a table in its FROM
-// clause: the table's alias, or its name, with any schema.
+// clause: the table's alias, or its name, with any schema. SQL doesn't allow an
+// alias to be qualified: given "sales"."actor" AS "a", "sales"."a" is an error.
 func tableRef(rc *Context, tblSel *ast.TblSelectorNode) (string, error) {
 	if tblSel.Alias() != "" || rc.Renderer.FromAliasPrefix != "" {
-		return rc.FromName(tblSel.TblAliasOrName().Table), nil
+		return rc.FromName(tblSel.TblAliasOrName()), nil
 	}
 	name, err := rc.tableName(tblSel)
 	if err != nil {

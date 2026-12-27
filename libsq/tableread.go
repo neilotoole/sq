@@ -110,7 +110,7 @@ func (p *pipeline) loadReads(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		name := grip.QualifyTable(tbl.Table().Table)
+		name := grip.QualifyTable(tbl.Table())
 		planner, ok := grip.SQLDriver().(driver.TableReadPlanner)
 		if !ok {
 			if otherCols[tbl], err = colNames(ctx, grip, name); err != nil {
@@ -411,7 +411,7 @@ func (p *pipeline) planStagedRead(ctx context.Context, qm *queryModel, tbl *ast.
 		if err != nil {
 			return nil, err
 		}
-		fromTbl := grip.QualifyTable(tbl.Table().Table)
+		fromTbl := grip.QualifyTable(tbl.Table())
 		plan, err := driver.PlanTableRead(ctx, grip, &driver.TableRead{Table: fromTbl, Limit: -1})
 		if err != nil {
 			return nil, err
@@ -564,10 +564,10 @@ func (p *pipeline) stageTables(ctx context.Context, qm *queryModel) error {
 		if err != nil {
 			return err
 		}
-		name := tbl.TblAliasOrName().Table
+		name := tbl.TblAliasOrName()
 		read.toTbl = tablefq.New(p.uniqueStagedName(name))
 		p.staged = append(p.staged, read)
-		tbl.SetTable(read.toTbl)
+		tbl.SetTable(read.toTbl.Table)
 		tbl.SetAlias("")
 		if name != read.toTbl.Table {
 			tbl.SetAlias(name)

@@ -159,7 +159,7 @@ func (qm *queryModel) sourceAlias() string {
 	if tbl == nil {
 		return subqueryAlias
 	}
-	return tbl.TblAliasOrName().Table
+	return tbl.TblAliasOrName()
 }
 
 // tableNames returns the names and aliases of the tables that qm, and its
@@ -179,7 +179,7 @@ func (qm *queryModel) tableNames() []string {
 	}
 
 	for _, tbl := range tbls {
-		names = append(names, tbl.Table().Table)
+		names = append(names, tbl.Table())
 		if tbl.Alias() != "" {
 			names = append(names, tbl.Alias())
 		}
@@ -1163,7 +1163,7 @@ func (qm *queryModel) askTakenNames(ctx context.Context, p *pipeline) error {
 		inputs := []inputCol{{name: name}}
 		froms := []string{from}
 		if qm.Inner == nil {
-			inputs[0].tbl = qm.Table.TblAliasOrName().Table
+			inputs[0].tbl = qm.Table.TblAliasOrName()
 		}
 		for _, join := range qm.Joins {
 			tbl := join.Table()
@@ -1171,7 +1171,7 @@ func (qm *queryModel) askTakenNames(ctx context.Context, p *pipeline) error {
 			if err != nil {
 				return err
 			}
-			inputs = append(inputs, inputCol{tbl: tbl.TblAliasOrName().Table, name: name})
+			inputs = append(inputs, inputCol{tbl: tbl.TblAliasOrName(), name: name})
 			froms = append(froms, joinFrom)
 		}
 

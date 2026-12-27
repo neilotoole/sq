@@ -717,7 +717,7 @@ func subqueryScope(qm *queryModel) *render.SubqueryCols {
 		if tbl := join.Table(); tbl.Alias() != "" {
 			delete(sc.Tables, tbl.Alias())
 		} else {
-			delete(sc.Tables, tbl.Table().Table)
+			delete(sc.Tables, tbl.Table())
 		}
 	}
 	return sc
@@ -734,7 +734,7 @@ func subqueryAliasFor(qm *queryModel) string {
 	used := map[string]bool{}
 	for _, join := range qm.Joins {
 		tbl := join.Table()
-		used[strings.ToLower(tbl.Table().Table)] = true
+		used[strings.ToLower(tbl.Table())] = true
 		if tbl.Alias() != "" {
 			used[strings.ToLower(tbl.Alias())] = true
 		}
@@ -812,7 +812,7 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 	sc := subqueryScope(qm)
 	if sc.SelectsJoin && sc.LeftTable != "" {
 		left := qm.Inner.sourceTable()
-		handle, table := left.Handle(), left.Table().Table
+		handle, table := left.Handle(), left.Table()
 		checked := map[string]error{}
 		sc.CheckLeftColumn = func(col string) error {
 			if err, ok := checked[col]; ok {
