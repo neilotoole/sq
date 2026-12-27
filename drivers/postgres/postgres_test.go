@@ -119,7 +119,7 @@ func Test_VerifyDriverDoesNotReportNullability(t *testing.T) {
 
 func TestGetTableColumnNames(t *testing.T) {
 	th, _, _, _, db := testh.NewWith(t, sakila.Pg)
-	colNames, err := postgres.GetTableColumnNames(th.Context, db, sakila.TblActor)
+	colNames, err := postgres.GetTableColumnNames(th.Context, db, "", sakila.TblActor)
 	require.NoError(t, err)
 	require.Equal(t, sakila.TblActorCols(), colNames)
 }
