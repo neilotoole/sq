@@ -40,7 +40,7 @@ func execSQLScript(cmd *cobra.Command, args []string) error {
 	name, script := "<stdin>", ru.Stdin
 	if fpath != stdinScript {
 		var err error
-		if script, err = openScript(fpath); err != nil {
+		if script, err = openScript(ctx, fpath); err != nil {
 			return errz.Wrap(err, "sql")
 		}
 		defer lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseFileReader, script)
@@ -107,9 +107,61 @@ func execSQLScript(cmd *cobra.Command, args []string) error {
 	return w.ScriptExecuted(ctx, src, res.Stmts, res.Affected, time.Since(start))
 }
 
-// openScript opens the file at fpath, which can also be a named pipe.
-func openScript(fpath string) (*os.File, error) {
-	f, err := os.Open(fpath)
+// checkScriptNotOutput returns an error if "sq sql --file" would read its script
+// from the file at outPath, the value of --output. It must be called before that
+// file is created, because that would empty the script.
+func checkScriptNotOutput(ru *run.Run, outPath string) error {
+	if ru.Cmd.Name() != "sql" || !cmdFlagChanged(ru.Cmd, flag.SQLFile) {
+		return nil
+	}
+
+	var script os.FileInfo
+	var err error
+	if fpath, _ := ru.Cmd.Flags().GetString(flag.SQLFile); fpath != stdinScript {
+		script, err = os.Stat(fpath)
+	} else if ru.Stdin != nil {
+		script, err = ru.Stdin.Stat()
+	}
+	if err != nil || script == nil || !script.Mode().IsRegular() {
+		// Creating the output can't harm the script. If the script can't be
+		// read, execSQLScript returns the error.
+		return nil //nolint:nilerr
+	}
+
+	// SameFile also sees through links.
+	if out, err := os.Stat(outPath); err == nil && os.SameFile(script, out) {
+		return errz.Errorf("sql: --%s is the same file as the script", flag.FileOutput)
+	}
+	return nil
+}
+
+// openScript opens the file at fpath, which can also be a named pipe. Opening a
+// pipe blocks until it has a writer, and can't be interrupted. If ctx is done
+// first, openScript returns, and leaves behind the goroutine that opens it.
+func openScript(ctx context.Context, fpath string) (*os.File, error) {
+	type result struct {
+		f   *os.File
+		err error
+	}
+	opened := make(chan result)
+	go func() {
+		f, err := os.Open(fpath)
+		select {
+		case opened <- result{f: f, err: err}:
+		case <-ctx.Done():
+			if err == nil {
+				_ = f.Close()
+			}
+		}
+	}()
+
+	var res result
+	select {
+	case <-ctx.Done():
+		return nil, errz.Err(ctx.Err())
+	case res = <-opened:
+	}
+	f, err := res.f, res.err
 	if err != nil {
 		return nil, errz.Err(err)
 	}

@@ -281,6 +281,91 @@ func TestExecScript_WriterError(t *testing.T) {
 	require.Equal(t, 0, got.Stmts)
 }
 
+// TestExecScript_ReturningWriterError verifies that if the rows of a statement
+// that changes data can't be written, none of its changes are kept.
+func TestExecScript_ReturningWriterError(t *testing.T) {
+	// With many rows, the writer fails before the last one is read.
+	const manyRows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 20000) " +
+		"INSERT INTO t SELECT i FROM n RETURNING a;"
+
+	testCases := []struct {
+		name, script string
+	}{
+		{"few_rows", "INSERT INTO t VALUES (7), (8) RETURNING a;"},
+		{"many_rows", manyRows},
+		{"in_tx", "BEGIN; INSERT INTO t VALUES (7) RETURNING a; COMMIT;"},
+		{"in_savepoint", "SAVEPOINT x; INSERT INTO t VALUES (7) RETURNING a; RELEASE x;"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScriptTest(t)
+			opts := st.opts()
+			opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) {
+				return output.NewRecordWriterAdapter(st.th.Context, &failingRecordSink{}), nil
+			}
+			_, err := libsq.ExecScript(st.th.Context, st.grip,
+				strings.NewReader("CREATE TABLE t(a); INSERT INTO t VALUES (1); "+tc.script), opts)
+			require.ErrorContains(t, err, "disk full")
+			require.Equal(t, int64(1), st.th.RowCount(st.src, "t"))
+		})
+	}
+}
+
+// TestExecScript_ReturningCommitError verifies that a statement fails if its
+// changes can't be committed, although its rows have been written.
+func TestExecScript_ReturningCommitError(t *testing.T) {
+	st := newScriptTest(t)
+	got, err := st.exec("PRAGMA foreign_keys=ON; CREATE TABLE p(id INTEGER PRIMARY KEY);\n" +
+		"CREATE TABLE c(p REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED);\n" +
+		"INSERT INTO c VALUES (1) RETURNING p;")
+	require.EqualError(t, err, "s.sql:3: statement 4 failed (3 completed): FOREIGN KEY constraint failed")
+	require.Equal(t, int64(0), got.Affected)
+	require.Equal(t, int64(0), st.th.RowCount(st.src, "c"))
+}
+
+// TestExecScript_AffectedRollback verifies that ScriptResult.Affected leaves out
+// the rows that the script rolled back.
+func TestExecScript_AffectedRollback(t *testing.T) {
+	// Each ins1 affects one row, and each ins2 two rows.
+	const ins1, ins2 = "INSERT INTO t VALUES (1); ", "INSERT INTO t VALUES (1),(2); "
+
+	testCases := []struct {
+		name   string
+		script string
+		want   int64
+	}{
+		{"rollback", ins1 + "BEGIN; " + ins2 + "ROLLBACK;", 1},
+		{"rollback_returning", "BEGIN; INSERT INTO t VALUES (1) RETURNING a; ROLLBACK; " + ins2, 2},
+		{"named_tx", "BEGIN TRANSACTION x; " + ins2 + "ROLLBACK TRANSACTION x; " + ins1, 1},
+		{"commit", "BEGIN; " + ins1 + "COMMIT; BEGIN; " + ins2 + "ROLLBACK;", 1},
+		{"end", "BEGIN; " + ins1 + "END; BEGIN; " + ins2 + "ROLLBACK;", 1},
+		{"rollback_to", "BEGIN; " + ins1 + "SAVEPOINT x; " + ins2 + "ROLLBACK TO x; " + ins1 + "COMMIT;", 2},
+		{"rollback_to_twice", "SAVEPOINT x; " + ins2 + "ROLLBACK TO x; " + ins2 + "ROLLBACK TO x; RELEASE x; " + ins1, 1},
+		{"same_name", "SAVEPOINT x; " + ins1 + "SAVEPOINT x; " + ins2 + "ROLLBACK TO x; RELEASE x; RELEASE x;", 1},
+		{
+			"release_then_rollback_to_outer",
+			"SAVEPOINT x; " + ins1 + "SAVEPOINT y; " + ins2 + "RELEASE y; ROLLBACK TO x; RELEASE x;", 0,
+		},
+		{"release_outer", "SAVEPOINT x; SAVEPOINT y; " + ins1 + "RELEASE x; BEGIN; " + ins2 + "ROLLBACK;", 1},
+		{"rollback_all", "BEGIN; " + ins1 + "SAVEPOINT x; " + ins2 + "ROLLBACK;", 0},
+		{
+			"quoted_names",
+			`BEGIN; SAVEPOINT "a ""b"; ` + ins2 + `SAVEPOINT "to"; ` + ins1 +
+				"ROLLBACK /* TO x */ TRANSACTION to SAVEPOINT [A \"B] -- x\n; COMMIT;", 0,
+		},
+		{"non_ascii_names", "BEGIN; SAVEPOINT é; " + ins1 + "SAVEPOINT É; " + ins2 + "ROLLBACK TO é; COMMIT;", 0},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScriptTest(t)
+			got, err := st.exec("CREATE TABLE t(a); " + tc.script)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.Affected)
+			require.Equal(t, tc.want, st.th.RowCount(st.src, "t"), "count should match what was kept")
+		})
+	}
+}
+
 // TestExecScript_CancelBetweenStmts cancels after the first statement.
 func TestExecScript_CancelBetweenStmts(t *testing.T) {
 	st := newScriptTest(t)

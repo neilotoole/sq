@@ -179,6 +179,10 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 			return errz.Wrapf(err, "failed to get absolute path for --%s", flag.FileOutput)
 		}
 
+		if err = checkScriptNotOutput(ru, fpath); err != nil {
+			return err
+		}
+
 		// Ensure the parent dir exists
 		err = os.MkdirAll(filepath.Dir(fpath), os.ModePerm)
 		if err != nil {

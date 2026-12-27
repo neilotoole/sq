@@ -257,3 +257,54 @@ func TestCmdSQL_File_Errors(t *testing.T) {
 		require.EqualError(t, tr.Exec("sql", "--file", script), "sql: --file is not supported for postgres")
 	})
 }
+
+// TestCmdSQL_File_OutputIsScript verifies that --output can't overwrite the
+// script before it runs.
+func TestCmdSQL_File_OutputIsScript(t *testing.T) {
+	t.Parallel()
+	const script = "SELECT 1 AS x;"
+	const wantErr = "sql: --output is the same file as the script"
+
+	// Each test case gets the script's path, and another path in the same dir
+	// that doesn't exist.
+	testCases := []struct {
+		name string
+		args func(t *testing.T, fpath, other string) []string
+	}{
+		{"same_path", func(_ *testing.T, fpath, _ string) []string {
+			return []string{"--file", fpath, "-o", fpath}
+		}},
+		{"other_spelling", func(_ *testing.T, fpath, _ string) []string {
+			sep := string(filepath.Separator)
+			return []string{"--file", filepath.Dir(fpath) + sep + "." + sep + filepath.Base(fpath), "-o", fpath}
+		}},
+		{"hard_link", func(t *testing.T, fpath, other string) []string {
+			t.Helper()
+			require.NoError(t, os.Link(fpath, other))
+			return []string{"--file", fpath, "--output", other}
+		}},
+		{"stdin", func(_ *testing.T, fpath, _ string) []string {
+			return []string{"--input", fpath, "--file", "-", "-o", fpath}
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fpath := writeScript(t, script)
+			args := tc.args(t, fpath, filepath.Join(filepath.Dir(fpath), "other.sql"))
+			require.EqualError(t, newScriptRun(t).Exec(append([]string{"sql"}, args...)...), wantErr)
+			got, err := os.ReadFile(fpath)
+			require.NoError(t, err)
+			require.Equal(t, script, string(got))
+		})
+	}
+
+	t.Run("other_file", func(t *testing.T) {
+		t.Parallel()
+		out := writeScript(t, "old content")
+		require.NoError(t, newScriptRun(t).Exec("sql", "--csv", "--file", writeScript(t, script), "-o", out))
+		got, err := os.ReadFile(out)
+		require.NoError(t, err)
+		require.Equal(t, "x\n1\n", string(got))
+	})
+}

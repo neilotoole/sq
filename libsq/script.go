@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -14,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -44,7 +47,8 @@ type ScriptResult struct {
 	// statement that returns no columns has no result.
 	Results int
 
-	// Affected is the total number of rows inserted, updated and deleted. It's
+	// Affected is the total number of rows inserted, updated and deleted, other
+	// than those that the script then rolled back. It's
 	// dialect.RowsAffectedUnsupported if the database doesn't report that.
 	Affected int64
 }
@@ -88,8 +92,9 @@ func (e *ScriptError) Unwrap() error { return e.Cause }
 //
 // All statements run on one connection, so a transaction, temporary table or
 // setting in the script applies to its later statements. The connection isn't
-// used again. ExecScript adds no transaction: if the script fails, what it
-// already committed stays. It's an error if the script leaves a transaction
+// used again. ExecScript doesn't run the script in a transaction: if the script
+// fails, what it already committed stays. But no change is kept from the
+// statement that failed, including if its rows couldn't be written. It's an error if the script leaves a transaction
 // open, because its changes are lost.
 //
 // The returned ScriptResult is valid even if there's an error. If a statement
@@ -178,6 +183,7 @@ type scriptExec struct {
 	grip driver.Grip
 	conn *sql.Conn
 	res  *ScriptResult
+	tx   scriptTx
 	opts ScriptOpts
 	dlct dialect.Dialect
 }
@@ -211,10 +217,14 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 	if err != nil {
 		return err
 	}
-	if changesRows && !x.dlct.IsRowsAffectedUnsupported {
+	if x.dlct.IsRowsAffectedUnsupported {
+		affected = 0
+	}
+	if changesRows {
 		x.res.Affected += max(affected, 0)
 	}
-	return nil
+	x.res.Affected, err = x.tx.executed(stmt, x.dlct.Script, x.res.Affected)
+	return err
 }
 
 // isQuery returns true if stmt can return rows.
@@ -263,19 +273,134 @@ func (x *scriptExec) query(ctx context.Context, stmt string, changesRows bool) (
 		newWriter = func() (RecordWriter, error) { return w, nil }
 	}
 	recw := &scriptRecordWriter{newWriter: newWriter}
-	err = querySQL(ctx, x.grip, x.conn, recw, nil, sqlQuery{text: stmt, inScript: true})
-	written, waitErr := recw.Wait()
-	switch {
-	case err != nil:
-		return written, PreferWriterErr(err, waitErr)
-	case waitErr != nil:
-		// The query can end before its writer fails.
-		return written, waitErr
+	if changesRows && !x.tx.open() {
+		written, err = x.queryInTx(ctx, stmt, recw)
+	} else {
+		// If the script has a transaction open, an error ends the script, and
+		// the transaction with it.
+		written, err = x.queryDB(ctx, x.conn, stmt, recw)
+	}
+	if err != nil {
+		return written, err
 	}
 	if recw.w != nil {
 		x.res.Results++
 	}
 	return written, nil
+}
+
+// queryInTx is like queryDB, but if there's an error, it undoes the changes that
+// stmt made. The database may otherwise keep them if stmt succeeds, but writing
+// its rows fails.
+func (x *scriptExec) queryInTx(ctx context.Context, stmt string, recw RecordWriter) (written int64, err error) {
+	errw := x.grip.SQLDriver().ErrWrapFunc()
+	tx, err := x.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, errw(err)
+	}
+	defer func() { rollbackQueryTx(lg.FromContext(ctx), tx, err) }()
+
+	if written, err = x.queryDB(ctx, tx, stmt, recw); err != nil {
+		return written, err
+	}
+	if err = tx.Commit(); err != nil {
+		if ctx.Err() != nil {
+			return written, ctx.Err()
+		}
+		return written, errw(err)
+	}
+	return written, nil
+}
+
+// queryDB runs stmt against db, and waits for recw to write its records.
+func (x *scriptExec) queryDB(ctx context.Context, db sqlz.DB, stmt string, recw RecordWriter) (
+	written int64, err error,
+) {
+	err = querySQL(ctx, x.grip, db, recw, nil, sqlQuery{text: stmt, inScript: true})
+	written, waitErr := recw.Wait()
+	if err != nil {
+		return written, PreferWriterErr(err, waitErr)
+	}
+	// The query can end before its writer fails.
+	return written, waitErr
+}
+
+// scriptTx follows the transactions and savepoints of a script, to know how many
+// affected rows remain after a rollback.
+type scriptTx struct {
+	// marks are the points that the script can roll back to. The first is the
+	// start of the transaction, whether that's a BEGIN or a SAVEPOINT. It's empty
+	// if there's no transaction.
+	marks []scriptTxMark
+}
+
+type scriptTxMark struct {
+	// name is that of the savepoint. It's empty for a BEGIN.
+	name string
+
+	// affected is ScriptResult.Affected at this point.
+	affected int64
+}
+
+// open returns true if the script has a transaction open.
+func (t *scriptTx) open() bool { return len(t.marks) > 0 }
+
+// executed is called after stmt succeeds. Arg affected is the number of affected
+// rows so far, and the result is how many of those remain after stmt.
+func (t *scriptTx) executed(stmt sqlsplit.Stmt, rules *sqlsplit.Rules, affected int64) (int64, error) {
+	switch stmt.Verb {
+	case "BEGIN":
+		t.marks = append(t.marks, scriptTxMark{affected: affected})
+		return affected, nil
+	case "COMMIT", "END":
+		t.marks = nil
+		return affected, nil
+	case "SAVEPOINT", "RELEASE", "ROLLBACK":
+	default:
+		return affected, nil
+	}
+
+	toks, err := sqlsplit.Tokens(strings.TrimSuffix(stmt.Text, ";"), rules)
+	if err != nil {
+		return affected, err
+	}
+	name := savepointName(toks[len(toks)-1])
+	if stmt.Verb == "SAVEPOINT" {
+		t.marks = append(t.marks, scriptTxMark{name: name, affected: affected})
+		return affected, nil
+	}
+
+	// A name can be used again, and then means the latest savepoint.
+	i := len(t.marks) - 1
+	for i > 0 && t.marks[i].name != name {
+		i--
+	}
+	isTo := func(tok string) bool { return strings.EqualFold(tok, "TO") }
+	switch {
+	case i < 0:
+		// The database would have returned an error.
+	case stmt.Verb == "RELEASE":
+		t.marks = t.marks[:i]
+	case slices.ContainsFunc(toks, isTo):
+		// The savepoint itself remains.
+		affected = t.marks[i].affected
+		t.marks = t.marks[:i+1]
+	default:
+		affected = t.marks[0].affected
+		t.marks = nil
+	}
+	return affected, nil
+}
+
+// savepointName returns the name in tok, in a form that can be compared. The
+// case of ASCII letters doesn't matter, but that of others does.
+func savepointName(tok string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, sqlsplit.Unquote(tok))
 }
 
 var _ RecordWriter = (*scriptRecordWriter)(nil)

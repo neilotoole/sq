@@ -100,6 +100,43 @@ func New(r io.Reader, rules *Rules) *Splitter {
 	return &Splitter{r: bufio.NewReader(r), rules: rules, line: 1}
 }
 
+// Tokens returns the tokens of stmt, which is a [Stmt.Text], other than comments.
+// A quoted token includes its quotes. See [Unquote].
+func Tokens(stmt string, rules *Rules) ([]string, error) {
+	s := New(strings.NewReader(stmt), rules)
+	var toks []string
+	for {
+		start := len(s.buf)
+		kind, err := s.token(len(toks) > 0)
+		if errors.Is(err, io.EOF) {
+			return toks, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if kind != tokSpace {
+			toks = append(toks, string(s.buf[start:]))
+		}
+	}
+}
+
+// Unquote returns the name that tok, a token from [Tokens], stands for. If tok
+// isn't quoted, that's tok itself.
+func Unquote(tok string) string {
+	if len(tok) < 2 {
+		return tok
+	}
+	quote, inner := tok[:1], tok[1:len(tok)-1]
+	switch quote {
+	case "[":
+		return inner
+	case "'", `"`, "`":
+		return strings.ReplaceAll(inner, quote+quote, quote)
+	default:
+		return tok
+	}
+}
+
 // Next returns the next statement, or [io.EOF] if there are no more. On any
 // other error, the returned Stmt has only the Ordinal of the statement that
 // couldn't be read, and the Line where the problem starts, such as that of the

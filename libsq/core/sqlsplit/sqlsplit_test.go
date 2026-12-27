@@ -227,3 +227,30 @@ func TestSplitter_SQLite_Files(t *testing.T) {
 		})
 	}
 }
+
+func TestTokens(t *testing.T) {
+	const stmt = "ROLLBACK/* TO x */TO -- y\n SAVEPOINT \"a \"\"b\";"
+	got, err := sqlsplit.Tokens(stmt, sqlsplit.SQLite())
+	require.NoError(t, err)
+	require.Equal(t, []string{"ROLLBACK", "TO", "SAVEPOINT", `"a ""b"`, ";"}, got)
+
+	_, err = sqlsplit.Tokens("SAVEPOINT 'x", sqlsplit.SQLite())
+	require.EqualError(t, err, "unterminated quote")
+}
+
+func TestUnquote(t *testing.T) {
+	for tok, want := range map[string]string{
+		"":         "",
+		"a":        "a",
+		"ab":       "ab",
+		`"a ""b"`:  `a "b`,
+		"`a``b`":   "a`b",
+		"'it''s'":  "it's",
+		"[a \"b]":  `a "b`,
+		`""`:       "",
+		`"[a]"`:    "[a]",
+		`'"a""b"'`: `"a""b"`,
+	} {
+		require.Equal(t, want, sqlsplit.Unquote(tok), tok)
+	}
+}

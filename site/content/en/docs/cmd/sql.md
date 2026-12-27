@@ -69,7 +69,8 @@ where stdin is an empty pipe, as in some job runners, add `</dev/null`.
 
 ### Results
 
-If a script has queries, their results are printed in order, and the summary goes to stderr.
+If a script has queries, their results are printed in order, and the summary goes to stderr. Rows
+that the script changes and then rolls back aren't counted as affected.
 
 ```shell
 $ cat people.sql
@@ -105,6 +106,9 @@ INSERT INTO persons VALUES ('Dan');
 $ sq sql --file more.sql
 sq: sql: more.sql:2: statement 2 failed (1 completed): no such table: persons
 ```
+
+No change is kept from the statement that fails. That includes a statement with a `RETURNING` clause
+whose rows can't be written, such as when the disk is full.
 
 `sq` doesn't run the script in a transaction, so here Carol is still inserted. To make it all or
 nothing, begin the script with `BEGIN;` and end it with `COMMIT;`. Then a failure undoes everything.
