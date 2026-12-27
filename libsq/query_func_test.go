@@ -609,7 +609,7 @@ func TestQuery_func_catalog(t *testing.T) {
 		{
 			name:         "mysql",
 			in:           `@sakila | catalog()`,
-			wantSQL:      "SELECT (SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1) AS `catalog()`", //nolint:lll
+			wantSQL:      "SELECT COALESCE((SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1), 'def') AS `catalog()`", //nolint:lll
 			onlyFor:      []drivertype.Type{drivertype.MySQL},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
