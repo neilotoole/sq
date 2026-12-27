@@ -52,7 +52,7 @@ The mechanism and any fidelity caveat vary by driver:
 | [`sqlite3`](/docs/drivers/sqlite)        | native (float)                                | kind pinned, no SQL cast                  | A sum over a non-integer column is computed in float, so small drift is possible.                                                            |
 | [`rqlite`](/docs/drivers/rqlite)         | native (float)                                | kind pinned, no SQL cast                  | As `sqlite3`, plus a very large integer sum (beyond 2^53) can drift over the HTTP API.                                                       |
 | [`sqlserver`](/docs/drivers/sqlserver)   | cast operand to `FLOAT`                       | cast operand to `DECIMAL(38, 6)`          | Operand cast avoids integer-division truncation and overflow; the sum rounds per row at 6 places.                                            |
-| [`clickhouse`](/docs/drivers/clickhouse) | native (float)                                | cast result to `Nullable(Decimal(38, 6))` | Rounds to 6 fractional places; overflows beyond 32 integer digits.                                                                           |
+| [`clickhouse`](/docs/drivers/clickhouse) | native (float)                                | cast result to `Nullable(Decimal(38, 6))` | Cut off after 6 fractional places, not rounded; overflows beyond 32 integer digits.                                                          |
 | [`oracle`](/docs/drivers/oracle)         | cast result to `BINARY_DOUBLE`                | cast result to `NUMBER(38, 6)`            | Rounds to 6 fractional places; overflows beyond 32 integer digits. `count`, `count_unique`, and `rownum` are pinned to `int`.                |
 | [`duckdb`](/docs/drivers/duckdb)         | native (float)                                | kind pinned, no SQL cast                  | Native sum over integer (HUGEINT) and decimal columns is lossless; a `DOUBLE` column's sum is computed in float, so small drift is possible. |
 | [`databricks`](/docs/drivers/databricks) | widen projected `DECIMAL` results to `DOUBLE` | cast result to `DECIMAL(38, 6)`           | The sum rounds to 6 fractional places and overflows beyond 32 integer digits.                                                                |
@@ -192,12 +192,12 @@ decimal is a quoted string, so `sum(.actor_id)` is `"20100"` rather than a bare 
 
 How exact the sum is depends on the database:
 
-| Database                          | Sum of an integer or decimal column                                                                      |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Postgres, MySQL, DuckDB, BigQuery | Exact.                                                                                                   |
-| SQLite, rqlite, Cassandra         | Integers are exact, except above 2^53 on rqlite. Decimals can be slightly off, e.g. `67416.51000000001`. |
-| Oracle, ClickHouse, Databricks    | Rounded to 6 decimal places. Fails if the sum has more than 32 digits before the decimal point.          |
-| SQL Server                        | The same, except that each value is rounded before it's added.                                           |
+| Database                          | Sum of an integer or decimal column                                                                                             |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Postgres, MySQL, DuckDB, BigQuery | Exact.                                                                                                                          |
+| SQLite, rqlite, Cassandra         | Integers are exact, except above 2^53 on rqlite. Decimals can be slightly off, e.g. `67416.51000000001`.                        |
+| Oracle, ClickHouse, Databricks    | Rounded to 6 decimal places, or cut off there on ClickHouse. Fails if the sum has more than 32 digits before the decimal point. |
+| SQL Server                        | The same, except that each value is rounded before it's added.                                                                  |
 
 A sum of a floating-point column can be slightly off on any database. For how `sq` converts the
 result on each database, see [Aggregate functions](#aggregate-functions).
@@ -205,9 +205,11 @@ result on each database, see [Aggregate functions](#aggregate-functions).
 ## String functions
 
 These functions test a column against a string and return a boolean, so they're typically used
-inside [`where`](/docs/query#filter-results-where). On SQL Server, that's the only place they work:
-you can't select the result, or compare it with `true` or `false`
-([#2379](https://github.com/neilotoole/sq/issues/2379)).
+inside [`where`](/docs/query#filter-results-where).
+
+On SQL Server, they work only as a condition, in `where`, `having` or a join. You can't select the
+result, or compare it with `true` or `false`
+([#2380](https://github.com/neilotoole/sq/issues/2380)). The same goes for Oracle before 23ai.
 
 | Case-sensitive              | Case-insensitive              | True when                                   |
 | --------------------------- | ----------------------------- | ------------------------------------------- |
@@ -318,10 +320,12 @@ the database unchanged, so the database's own rules apply to other characters:
 
 - On SQL Server, `[...]` is a character class. For example, `like(.col, "[abc]")` matches `a`, `b`
   or `c`. On other databases, it matches the text `[abc]`.
-- On Postgres, MySQL, MariaDB, ClickHouse and BigQuery, a backslash (`\`) is an escape character. On
-  MySQL and MariaDB, that's unless the session sets the `NO_BACKSLASH_ESCAPES` SQL mode.
-- On MySQL and MariaDB, `_` in `like` matches one byte, not one character. A letter such as `É` takes two bytes
-  in UTF-8, so it needs two underscores. `ilike` matches it with one.
+- On Postgres, MySQL, MariaDB, ClickHouse, Databricks and BigQuery, a backslash (`\`) is an escape
+  character. On MySQL and MariaDB, that's unless the session sets the `NO_BACKSLASH_ESCAPES` SQL
+  mode. In a quoted string, `sq` needs two backslashes for each one. For example,
+  `like(.col, "50\\%")` matches the text `50%`.
+- On MySQL and MariaDB, `_` in `like` matches one byte, not one character. A letter such as `É`
+  takes two bytes in UTF-8, so it needs two underscores. `ilike` matches it with one.
 
 #### Column as pattern
 

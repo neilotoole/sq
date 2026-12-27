@@ -14,9 +14,6 @@ url: /docs/query/joins
 Use `join` to combine two or more tables, from one source or from several. For an introduction, see
 [Joins](/docs/query#joins) in the Query Guide.
 
-To join a table to the result of `unique` or a row range, see
-[Joins after a subquery](/docs/query/segment-order#joins-after-a-subquery).
-
 The general form is `join(.table, condition)`. The examples on this page use the
 [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) sample database.
 
@@ -28,7 +25,11 @@ If both tables have a column with the same name, give just the column:
 $ sq '.actor | join(.film_actor, .actor_id)'
 ```
 
-This matches the rows where `actor_id` is equal, like SQL's `USING (actor_id)`.
+This matches the rows where `actor_id` is equal. In SQL, it's:
+
+```sql
+SELECT * FROM "actor" INNER JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id"
+```
 
 If the columns have different names, write a comparison, and name the table of each column:
 
@@ -39,6 +40,19 @@ $ sq '.store
 store_id  first_name  last_name
 1         Mike        Hillyer
 2         Jon         Stephens
+```
+
+With more than two tables, a column on its own is compared with the table just before the join. If
+the column is in an earlier table, write the comparison. Here, `address_id` is in `customer`, not in
+`rental`:
+
+```shell
+$ sq '.customer
+    | join(.rental, .customer_id)
+    | join(.address, .customer.address_id == .address.address_id)
+    | count'
+count
+16044
 ```
 
 The condition can be any [expression](/docs/query#operators). For example, this query matches only
@@ -90,17 +104,21 @@ APOLLO TEEN
 ARGONAUTS TOWN
 ```
 
+On ClickHouse, this finds nothing unless you
+[change a setting](/docs/drivers/clickhouse#outer-joins), because the columns of a row without a
+match aren't null.
+
 Each type has a short name and a longer synonym. `NATURAL JOIN` isn't supported[^1].
 
-| Join type | Synonym            | SQL                | Notes                                                              |
-| --------- | ------------------ | ------------------ | ------------------------------------------------------------------ |
-| `join`    | `inner_join`       | `INNER JOIN`       | <small>A plain SQL `JOIN` is actually an `INNER JOIN`</small>      |
-| `ljoin`   | `left_join`        | `LEFT JOIN`        |                                                                    |
-| `lojoin`  | `left_outer_join`  | `LEFT OUTER JOIN`  |                                                                    |
-| `rjoin`   | `right_join`       | `RIGHT JOIN`       |                                                                    |
-| `rojoin`  | `right_outer_join` | `RIGHT OUTER JOIN` |                                                                    |
-| `fojoin`  | `full_outer_join`  | `FULL OUTER JOIN`  | <small>Not supported in [MySQL](/docs/drivers/mysql)</small>       |
-| `xjoin`   | `cross_join`       | `CROSS JOIN`       | <small>Doesn't take a predicate, e.g. `xjoin(.film_actor)`</small> |
+| Join type | Synonym            | SQL                | Notes                                                                   |
+| --------- | ------------------ | ------------------ | ----------------------------------------------------------------------- |
+| `join`    | `inner_join`       | `INNER JOIN`       | <small>A plain SQL `JOIN` is actually an `INNER JOIN`</small>           |
+| `ljoin`   | `left_join`        | `LEFT JOIN`        |                                                                         |
+| `lojoin`  | `left_outer_join`  | `LEFT OUTER JOIN`  |                                                                         |
+| `rjoin`   | `right_join`       | `RIGHT JOIN`       |                                                                         |
+| `rojoin`  | `right_outer_join` | `RIGHT OUTER JOIN` |                                                                         |
+| `fojoin`  | `full_outer_join`  | `FULL OUTER JOIN`  | <small>Not supported in [MySQL or MariaDB](/docs/drivers/mysql)</small> |
+| `xjoin`   | `cross_join`       | `CROSS JOIN`       | <small>Doesn't take a predicate, e.g. `xjoin(.film_actor)`</small>      |
 
 [^1]: `NATURAL JOIN` is not implemented, for several reasons. It's not universally
     supported (e.g. [SQL Server](/docs/drivers/sqlserver)). It's considered an [anti-pattern](https://stackoverflow.com/a/6039758) by some.
@@ -119,8 +137,22 @@ $ sq '.actor:a
     | .a.first_name, .a.last_name, .f.title'
 ```
 
-An alias also tells apart [tables with the same name](#same-name-tables-across-sources) in different
-sources.
+To join a table to itself, you need aliases. For example, to find actors who share a last name:
+
+```shell
+$ sq '.actor:a
+    | join(.actor:b, .a.last_name == .b.last_name && .a.actor_id < .b.actor_id)
+    | .a.last_name, .a.first_name:first, .b.first_name:second
+    | order_by(.a.last_name, .a.actor_id, .b.actor_id)
+    | .[0:3]'
+last_name  first      second
+AKROYD     CHRISTIAN  KIRSTEN
+AKROYD     CHRISTIAN  DEBBIE
+AKROYD     KIRSTEN    DEBBIE
+```
+
+If tables in different sources have the same name, `sq` can
+[tell them apart](#same-name-tables-across-sources) without aliases.
 
 ## Cross-source joins
 
@@ -241,7 +273,7 @@ There are two scenarios where column name ambiguity can cause trouble: in
 the query, and in the result set.
 
 Both `actor` and `film_actor` have an `actor_id` column. Selecting `.actor_id`
-without naming its table fails. On Postgres, the error looks like this.
+without naming its table fails on most databases. On Postgres, the error looks like this.
 
 ```shell
 $ sq '.actor | join(.film_actor, .actor_id) | .first_name, .actor_id'
@@ -289,3 +321,8 @@ actor_id  first_name  last_name  last_update           actor_id_1  film_id  last
 
 The renaming behavior is configurable via the [`result.column.rename`](/docs/config/#resultcolumnrename)
 option.
+
+## Joins after a subquery
+
+A join that follows `unique` or a row range has extra rules about naming columns. See
+[Joins after a subquery](/docs/query/segment-order#joins-after-a-subquery).

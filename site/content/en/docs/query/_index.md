@@ -265,7 +265,8 @@ actor_id  first_name  last_name  last_update
 
 There's no "not" operator. Use the opposite comparison instead, such as `!=` for `==`, or `>=` for
 `<`. For a [string function](/docs/query/functions#string-functions), compare the result with
-`false`, except on [SQL Server](https://github.com/neilotoole/sq/issues/2379):
+`false`. That doesn't work on [SQL Server](https://github.com/neilotoole/sq/issues/2380), or on
+Oracle before 23ai:
 
 ```shell
 # Count the actors whose first name doesn't contain "ANG".

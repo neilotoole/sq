@@ -213,8 +213,7 @@ Oracle SQL rendering differs from several other SQL drivers:
   the PDB name in multitenant deployments and the database name in non-CDB
   deployments. `schema()` renders as `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`.
 - `avg()` is wrapped in `CAST(... AS BINARY_DOUBLE)`, and `sum()` in `CAST(... AS NUMBER(38, 6))`,
-  so that fractional results read correctly. Without the cast, `sq` would treat them as `int`,
-  because Oracle returns `NUMBER(38, 255)` whatever the operand type. The cost is that a sum is
+  so that they return a `float` and a `decimal`, as on other databases. The cost is that a sum is
   rounded to 6 decimal places, and fails if it has more than 32 digits before the decimal point. For
   an exact sum, use native SQL.
 - Row ranges render using `OFFSET ... FETCH NEXT ... ROWS ONLY`, syntax that
