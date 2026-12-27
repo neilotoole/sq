@@ -44,7 +44,7 @@ func Test_MSSQLDB_DriverIssue196(t *testing.T) {
 
 	// Drop the newly-created table on cleanup
 	t.Cleanup(func() {
-		th.DropTable(src, tablefq.From(actualTblName))
+		th.DropTable(src, tablefq.New(actualTblName))
 	})
 
 	// Build the INSERT statement

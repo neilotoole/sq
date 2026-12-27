@@ -138,7 +138,7 @@ func TestCmdTbl_ReadOnlyCheckedFirst(t *testing.T) {
 		t.Run(cmdName, func(t *testing.T) {
 			th := testh.New(t)
 			duckSrc := th.Source(sakila.Duck)
-			tbl := th.CopyTable(true, duckSrc, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			tbl := th.CopyTable(true, duckSrc, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			tr := useReadOnlyDriver(t, testrun.New(th.Context, t, nil)).Add(*duckSrc, roSrc)
 			err := tr.Exec("tbl", cmdName, duckSrc.Handle+"."+tbl, roSrc.Handle+".actor")

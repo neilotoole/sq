@@ -18,10 +18,8 @@ func quoteString(s string) string {
 }
 
 // tblfmt renders a table reference as a backtick-quoted identifier
-// suitable for use in ClickHouse SQL statements. It accepts either
-// a plain string table name or a [tablefq.T] fully-qualified table
-// reference. When the input includes schema or catalog qualifiers,
-// they are preserved in the output (e.g. "`mydb`.`mytable`").
+// suitable for use in ClickHouse SQL statements. Any schema or catalog
+// qualifiers are preserved in the output (e.g. "`mydb`.`mytable`").
 //
 // ClickHouse uses backtick quoting for identifiers, the same
 // convention as MySQL. Unlike MySQL, ClickHouse also reads backslash
@@ -36,11 +34,10 @@ func quoteString(s string) string {
 //
 // Examples:
 //
-//	tblfmt("actors")                              -> "`actors`"
-//	tblfmt(tablefq.T{Table: "actors"})            -> "`actors`"
+//	tblfmt(tablefq.New("actors"))                 -> "`actors`"
 //	tblfmt(tablefq.T{Schema: "db", Table: "t"})   -> "`db`.`t`"
-func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, enquoteClickHouse)
+func tblfmt(tbl tablefq.T) string {
+	return tbl.Render(enquoteClickHouse)
 }
 
 // enquoteClickHouse backtick-quotes the identifier s for ClickHouse,

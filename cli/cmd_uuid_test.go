@@ -258,7 +258,7 @@ func TestKindUUID_Insert(t *testing.T) {
 				th.BQWritable() // The --insert below writes to the dest.
 			}
 			destTbl := stringz.UniqTableName("test_uuid_insert")
-			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
+			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.New(destTbl)) })
 
 			tr := testrun.New(th.Context, t, nil).Add(*originSrc, *destSrc).Hush()
 			err := tr.Exec("sql", "--src", originSrc.Handle,
@@ -281,7 +281,7 @@ func TestKindUUID_Insert(t *testing.T) {
 		th := testh.New(t)
 		destSrc := th.Source(sakila.Duck)
 		destTbl := stringz.UniqTableName("test_uuid_insert")
-		th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
+		th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.New(destTbl)) })
 
 		tr := testrun.New(th.Context, t, nil).Add(*csvSrc, *destSrc).Hush()
 		err := tr.Exec("sql", "--src", csvSrc.Handle,
@@ -330,7 +330,7 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 				th.BQWritable() // The --insert below writes to the dest.
 			}
 			destTbl := stringz.UniqTableName("test_uuid_insert_empty")
-			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
+			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.New(destTbl)) })
 
 			tr := testrun.New(th.Context, t, nil).Add(*csvSrc, *destSrc).Hush()
 			err := tr.Exec("sql", "--src", csvSrc.Handle,
@@ -464,13 +464,13 @@ func TestKindUUID_CrossSourceJoinDeclaredBinary(t *testing.T) {
 
 	uTbl := stringz.UniqTableName("test_uuid_binary_u")
 	th.ExecSQL(uSrc, fmt.Sprintf("CREATE TABLE %q (uid INTEGER, u UUID COLLATE BINARY)", uTbl))
-	th.Cleanup.Add(func() { th.DropTable(uSrc, tablefq.From(uTbl)) })
+	th.Cleanup.Add(func() { th.DropTable(uSrc, tablefq.New(uTbl)) })
 	th.ExecSQL(uSrc, fmt.Sprintf("INSERT INTO %q (uid, u) VALUES (1, 'local-code')", uTbl))
 
 	sTbl := stringz.UniqTableName("test_uuid_binary_s")
 	for _, src := range []*source.Source{uSrc, otherSrc} {
 		th.ExecSQL(src, fmt.Sprintf("CREATE TABLE %q (sid INTEGER, s TEXT)", sTbl))
-		th.Cleanup.Add(func() { th.DropTable(src, tablefq.From(sTbl)) })
+		th.Cleanup.Add(func() { th.DropTable(src, tablefq.New(sTbl)) })
 		th.ExecSQL(src, fmt.Sprintf("INSERT INTO %q (sid, s) VALUES (10, 'LOCAL-CODE')", sTbl))
 	}
 
@@ -509,12 +509,12 @@ func TestKindUUID_InsertDeclaredUUIDNonUUID(t *testing.T) {
 
 	srcTbl := stringz.UniqTableName("test_uuid_declared")
 	th.ExecSQL(slSrc, fmt.Sprintf("CREATE TABLE %q (id INTEGER, u UUID)", srcTbl))
-	th.Cleanup.Add(func() { th.DropTable(slSrc, tablefq.From(srcTbl)) })
+	th.Cleanup.Add(func() { th.DropTable(slSrc, tablefq.New(srcTbl)) })
 	th.ExecSQL(slSrc, fmt.Sprintf("INSERT INTO %q (id, u) VALUES (1, ?), (2, ?)", srcTbl),
 		uuidCanonical, legacy)
 
 	destTbl := stringz.UniqTableName("test_uuid_declared_dest")
-	th.Cleanup.Add(func() { th.DropTable(duckSrc, tablefq.From(destTbl)) })
+	th.Cleanup.Add(func() { th.DropTable(duckSrc, tablefq.New(destTbl)) })
 	tr := testrun.New(th.Context, t, nil).Add(*slSrc, *duckSrc).Hush()
 	err := tr.Exec("sql", "--src", slSrc.Handle, "--insert", duckSrc.Handle+"."+destTbl,
 		fmt.Sprintf("SELECT id, u FROM %q ORDER BY id", srcTbl))
@@ -522,7 +522,7 @@ func TestKindUUID_InsertDeclaredUUIDNonUUID(t *testing.T) {
 	require.Contains(t, err.Error(), legacy)
 
 	castTbl := stringz.UniqTableName("test_uuid_declared_cast")
-	th.Cleanup.Add(func() { th.DropTable(duckSrc, tablefq.From(castTbl)) })
+	th.Cleanup.Add(func() { th.DropTable(duckSrc, tablefq.New(castTbl)) })
 	tr = testrun.New(th.Context, t, nil).Add(*slSrc, *duckSrc).Hush()
 	err = tr.Exec("sql", "--src", slSrc.Handle, "--insert", duckSrc.Handle+"."+castTbl,
 		fmt.Sprintf("SELECT id, CAST(u AS TEXT) AS u FROM %q ORDER BY id", srcTbl))

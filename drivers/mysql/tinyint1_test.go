@@ -77,7 +77,7 @@ func TestTinyint1As(t *testing.T) {
 			tbl := stringz.UniqTableName("tinyint1_as")
 			th.ExecSQL(src, "CREATE TABLE "+tbl+
 				" (id INT NOT NULL PRIMARY KEY, flag BOOLEAN, t1u TINYINT(1) UNSIGNED, t TINYINT)")
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 			th.ExecSQL(src, "INSERT INTO "+tbl+" VALUES (1, 0, 0, 0), (2, 1, 1, 1), (3, 2, 2, 2), "+
 				"(4, -1, 255, -1), (5, NULL, NULL, NULL)")
 

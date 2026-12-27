@@ -179,14 +179,14 @@ func TestCmdSLQ_Insert_MultipleSchemas(t *testing.T) {
 			// destTbl is an empty actor copy in the current schema; it stands in
 			// for the user's pre-existing destination table. th.CopyTable
 			// registers its own cleanup.
-			destTbl := th.CopyTable(true, destSrc, tablefq.From(sakila.TblActor), tablefq.T{}, false)
+			destTbl := th.CopyTable(true, destSrc, tablefq.New(sakila.TblActor), tablefq.T{}, false)
 
 			// Create a same-named table in another schema to trigger #484: the
 			// name now exists in two schemas at once.
 			otherSchema := "test_schema_" + stringz.Uniq8()
 			require.NoError(t, drvr.CreateSchema(ctx, conn, otherSchema))
 			t.Cleanup(func() { assert.NoError(t, drvr.DropSchema(ctx, conn, otherSchema)) })
-			_, err = drvr.CopyTable(ctx, conn, tablefq.From(sakila.TblActor),
+			_, err = drvr.CopyTable(ctx, conn, tablefq.New(sakila.TblActor),
 				tablefq.T{Schema: otherSchema, Table: destTbl}, false)
 			require.NoError(t, err)
 
@@ -255,7 +255,7 @@ func TestCmdSLQ_Insert(t *testing.T) {
 					tblName := th.CopyTable(
 						true,
 						destSrc,
-						tablefq.From(sakila.TblActor),
+						tablefq.New(sakila.TblActor),
 						tablefq.T{},
 						false,
 					)
@@ -1860,7 +1860,7 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			}
 			_ = th.ExecSQL(dest, "CREATE TABLE "+enquote(tbl)+" ("+strings.Join(colDefs, ", ")+
 				tc.extraDDL+") ENGINE = MergeTree ORDER BY tuple()")
-			t.Cleanup(func() { th.DropTable(dest, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(dest, tablefq.New(tbl)) })
 
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*origin, *dest)
 			err := tr.Exec("slq", "--insert="+dest.Handle+"."+tbl, origin.Handle+tc.query)
