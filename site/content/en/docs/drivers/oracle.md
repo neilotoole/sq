@@ -212,10 +212,10 @@ Oracle SQL rendering differs from several other SQL drivers:
 - `catalog()` renders as `SYS_CONTEXT('USERENV', 'DB_NAME')`, which yields
   the PDB name in multitenant deployments and the database name in non-CDB
   deployments. `schema()` renders as `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`.
-- `avg()` and `sum()` are wrapped in `CAST(... AS BINARY_DOUBLE)`, so that fractional results read
-  correctly. Without the cast, `sq` would treat them as `int`, because Oracle returns `NUMBER(38,
-  255)` whatever the operand type. The cost is that a large integer sum loses precision past about
-  15 to 17 significant digits. For an exact sum, use native SQL.
+- `avg()` is wrapped in `CAST(... AS BINARY_DOUBLE)`, and `sum()` in `CAST(... AS NUMBER(38, 6))`,
+  so that they return a `float` and a `decimal`, as on other databases. The cost is that a sum is
+  rounded to 6 decimal places, and fails if it has more than 32 digits before the decimal point. For
+  an exact sum, use native SQL.
 - Row ranges render using `OFFSET ... FETCH NEXT ... ROWS ONLY`, syntax that
   Oracle added in 12c. When a row range has no explicit sort, `sq` adds an
   Oracle-compatible `ORDER BY` expression before the row range.
@@ -224,6 +224,23 @@ Oracle SQL rendering differs from several other SQL drivers:
   clauses (e.g. `FROM "tbl" AS "alias"` becomes `FROM "tbl" "alias"`).
   Oracle accepts `FROM tbl alias` but rejects `FROM tbl AS alias`. Column
   aliases (e.g. `SELECT col AS alias`) are unaffected.
+
+### Column aliases before 23ai
+
+Before Oracle 23ai, `group_by` and `having` can't refer to an alias defined in the
+same `SELECT`. For example, with `count:n`, use `_count(*)` in the filter.
+
+```shell
+$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)'
+```
+
+For a computed group key such as `.amount + .staff_id:k`, put the calculation in a
+subquery. The range `.[0:]` keeps all rows and makes `k` an input column for the
+outer query. This uses the query's one allowed row range.
+
+```shell
+$ sq '.payment | .amount + .staff_id:k | .[0:] | .k, count:n | group_by(.k)'
+```
 
 ### Type mapping
 

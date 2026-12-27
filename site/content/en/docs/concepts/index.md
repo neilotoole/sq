@@ -183,7 +183,7 @@ Oracle doesn't map cleanly onto this hierarchy: in a multitenant Oracle database
 container database, which holds the pluggable databases that act as catalogs. See the
 [Oracle driver docs](/docs/drivers/oracle#schema-and-catalog).
 
-The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
+The SLQ functions [`schema()`](/docs/query/functions#schema) and [`catalog()`](/docs/query/functions#catalog) return
 the schema and catalog of the source the query runs against. See the docs for details of how each
 driver implements these functions.
 
