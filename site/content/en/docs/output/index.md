@@ -167,6 +167,10 @@ Other commands can return different structures depending on their arguments and 
 For example, [`sq inspect`](/docs/cmd/inspect#json-output) returns an object for a
 table and an array for a list of catalogs.
 
+JSON has no literal for `NaN` or infinity, so `json`, [`jsona`](#jsona) and [`jsonl`](#jsonl) write
+a floating-point `NaN`, `+Inf` or `-Inf` value as `null`, as JavaScript's `JSON.stringify` does. A
+text value such as `"NaN"` is written unchanged.
+
 #### JSON Schema
 
 On supported commands, replace `--json` with `--jsonschema` to see which fields
@@ -192,11 +196,6 @@ validate a result or browse the [catalog](/docs/jsonschema#schema-catalog).
 `jsonl` (`-J`) outputs JSON Lines. This is LF-delimited JSON objects.
 
 ![sq query --jsonl](sq_query_jsonl.png)
-
-JSON has no literal for `NaN` or infinity, so `json`, `jsona` and `jsonl` write a
-floating-point `NaN`, `+Inf` or `-Inf` value as `null`, as JavaScript's `JSON.stringify`
-does. The output always parses as strict JSON. A text value such as `"NaN"` is written
-unchanged.
 
 <a id="tsv" />
 
