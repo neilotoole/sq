@@ -67,8 +67,8 @@ the `stdin` pipe is "anonymous", and `sq` can't do a cache lookup for it. If you
 repeatedly inspect the same `stdin` data, you should probably just [`sq add`](/docs/source#add) it.
 {{< /alert >}}
 
-This output includes the source
-metadata, and the schema structure (tables, columns, etc.).
+By default, `sq inspect` includes tables, views and columns. For the database version and settings
+without the table list, see [`--overview -v`](#source-overview).
 
 For what each field in the `--json` and `--yaml` output means, see the
 [source output reference](/docs/inspect/source).
@@ -286,22 +286,42 @@ The `svg-erd` and `png-erd` diagrams are laid out by Graphviz, so they look diff
 
 ## Source overview
 
-Sometimes you don't need the full schema, but still want to view the source
-metadata. Use the `--overview` (`-O`) mode to see just the top-level metadata.
-This excludes the schema structure, and is also much faster to complete.
+Use `--overview` (`-O`) to skip reading tables and views. This can save time on large schemas.
 
 ![sq inspect overview text](sq_inspect_source_overview_text.png)
 
-Well, that's not a lot of detail. The `--yaml` output is more useful:
+To see the database version and settings together, use **`--overview -v`** with YAML or JSON.
 
-![sq_inspect_overview_yaml](sq_inspect_source_overview_yaml.png)
+| What you want                     | Command                                      |
+| --------------------------------- | -------------------------------------------- |
+| Source details, including version | `sq inspect @sakila_pg --overview --yaml`    |
+| Source details and settings       | `sq inspect @sakila_pg --overview -v --yaml` |
+| Settings alone                    | `sq inspect @sakila_pg --dbprops --yaml`     |
 
-The `--json` format produces similar output.
+Here's an excerpt from `sq inspect @sakila_pg --overview -v --yaml`. The database version
+appears at the top level. The settings appear under
+[`db_properties`](/docs/inspect/source#source-db_properties) when the driver provides them.
+
+```yaml
+# ...
+schema: public
+catalog: sakila
+# ...
+db_version: "18.7"
+# ...
+db_properties:
+  DateStyle: ISO, MDY
+  IntervalStyle: postgres
+  TimeZone: UTC
+  # ...
+```
+
+[Full YAML output](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview-verbose.yaml)
 
 ## Database properties
 
-The `--dbprops` mode displays the underlying database's properties, server config,
-and the like.
+Use `--dbprops` for the database properties alone. To include the database version and other
+source details, use [`--overview -v`](#source-overview) with `--yaml` or `--json`.
 
 ```shell
 $ sq inspect @sakila_pg --dbprops

@@ -31,7 +31,12 @@ output structures. If you parse the results in a script, check the
 | `sq inspect @sales --catalogs` | Array of [catalogs](/docs/inspect/catalogs)            | {{< jsonschema "inspect/inspect--catalogs" >}} |
 | `sq inspect @sales --schemata` | Array of [database schemas](/docs/inspect/schemata)    | {{< jsonschema "inspect/inspect--schemata" >}} |
 
-The preview works offline, even if `@sales` doesn't exist. It skips reading stdin,
+To see the database version and settings together without listing tables or views, run
+`sq inspect @sales --overview -v --json`. In JSON and YAML, `-v` (`--verbose`) adds
+[`db_properties`](/docs/inspect/source#source-db_properties) to the source or overview
+when the driver provides properties. Both JSON Schemas mark this field as optional.
+
+The JSON Schema preview works offline, even if `@sales` doesn't exist. It skips reading stdin,
 resolving credentials and connecting to the source. For example, save the JSON Schema for
 table metadata without color and use [jq](https://jqlang.github.io/jq/) to list the required
 fields.
@@ -40,9 +45,6 @@ fields.
 sq inspect @sales.orders --jsonschema -M > table.schema.json
 jq '.required' table.schema.json
 ```
-
-The JSON Schemas for the source and the overview both mark `db_properties` as optional.
-Use `--verbose` to include database properties when the driver provides them.
 
 ![sq_inspect_source_text_verbose.png](/images/sq_inspect_source_text_verbose.png)
 

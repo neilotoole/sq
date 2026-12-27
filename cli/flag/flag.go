@@ -98,7 +98,7 @@ const (
 
 	InspectOverview      = "overview"
 	InspectOverviewShort = "O"
-	InspectOverviewUsage = "Show metadata only (no schema)"
+	InspectOverviewUsage = "Skip tables and views (-v adds settings in JSON/YAML)"
 
 	PasswordPrompt      = "password"
 	PasswordPromptShort = "p"
@@ -193,7 +193,7 @@ const (
 
 	InspectDBProps      = "dbprops"
 	InspectDBPropsShort = "p"
-	InspectDBPropsUsage = "Show DB properties only"
+	InspectDBPropsUsage = "Show database properties only"
 
 	InspectCatalogs      = "catalogs"
 	InspectCatalogsShort = "C"

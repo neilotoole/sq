@@ -13,6 +13,10 @@ url: /docs/inspect/dbprops
 [`sq inspect @source --dbprops`](/docs/inspect#database-properties) prints the properties of a
 source's database, such as its settings. This page describes that output.
 
+To see the database version alongside these settings, run
+`sq inspect @source --overview -v --yaml` or use `--json` in place of `--yaml`. The
+[overview](/docs/inspect/source#overview) skips tables and views.
+
 The examples use the `--yaml` format. The `--json` format has the same keys and values.
 
 ## Examples

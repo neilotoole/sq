@@ -312,14 +312,17 @@ jq: `.db_properties` · object
 Properties of the database, as name-value pairs. Present in verbose JSON and YAML when the driver
 returns properties. It's the same map that [`--dbprops`](/docs/inspect/dbprops) prints.
 
+Use `--overview -v` to see the database version and settings together without listing tables or views.
+
 ```shell
-$ sq inspect @sakila_pg --yaml --overview --verbose
+$ sq inspect @sakila_pg --overview -v --yaml
 ```
 
 <!-- dprint-ignore -->
 ```yaml
 # ...
-size: 16897727
+db_version: "18.7"
+# ...
 db_properties:
   DateStyle: ISO, MDY
   IntervalStyle: postgres
@@ -338,7 +341,8 @@ user you're connected as, and how big it is, without the detail of every table. 
 
 Most of the work of `sq inspect` is reading each table's metadata. With `--overview`, `sq` skips
 that, so the output has no `tables`, `table_count` or `view_count`. The other fields are the same.
-On a database with many tables, `--overview` returns much faster.
+On a database with many tables, `--overview` returns much faster. To include
+[`db_properties`](#source-db_properties), use `--overview -v` with `--yaml` or `--json`.
 
 ```shell
 $ sq inspect @sakila_pg --yaml --overview

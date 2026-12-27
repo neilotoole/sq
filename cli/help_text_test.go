@@ -272,6 +272,8 @@ func TestCmdHelp_subcommands(t *testing.T) {
 	}
 
 	inspect := run("inspect --help")
+	require.Contains(t, inspect, "--overview -v --yaml")
+	require.Contains(t, run("help inspect examples"), "--overview -v --yaml")
 	require.Contains(t, inspect, "-C, --catalogs")
 	require.NotContains(t, inspect, "--csv")
 	require.Less(t, strings.Index(inspect, "Inspection flags:"), strings.Index(inspect, "Output flags:"))
