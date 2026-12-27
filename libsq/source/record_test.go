@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -100,44 +101,38 @@ func TestGroupRecord_Empty(t *testing.T) {
 	requireEncodes(t, (*source.Group)(nil).Record(location.Loc.Reveal), "null", "null\n")
 }
 
-// persistedFields returns the name and tag of each exported field of T, in
-// order, leaving out the fields that aren't encoded.
-func persistedFields[T any]() []string {
-	var fields []string
-	typ := reflect.TypeFor[T]()
+// requireRecordFields fails if the names of T's fields, in order, aren't those of
+// its record type R, other than recordOnly, or if a field of R has no name to be
+// encoded with.
+func requireRecordFields[T, R any](t *testing.T, recordOnly ...string) {
+	t.Helper()
+	typ, rec := reflect.TypeFor[T](), reflect.TypeFor[R]()
+	var want, got []string
 	for i := range typ.NumField() {
-		f := typ.Field(i)
-		if !f.IsExported() || f.Tag.Get("json") == "-" || f.Tag.Get("yaml") == "-" {
-			continue
-		}
-		fields = append(fields, f.Name+" "+string(f.Tag))
-	}
-	return fields
-}
-
-// TestRecord_Fields fails if a field is added to Source or Group but not to its
-// record, or the other way round, or if a field of Record has no name to be
-// encoded with. Source has no tags, because it's never encoded. The one field
-// that only Record has is Type: a Source holds its type in its Location.
-func TestRecord_Fields(t *testing.T) {
-	src, rec := reflect.TypeFor[source.Source](), reflect.TypeFor[source.Record]()
-	var srcNames, recNames []string
-	for i := range src.NumField() {
-		srcNames = append(srcNames, src.Field(i).Name)
+		want = append(want, typ.Field(i).Name)
 	}
 	for i := range rec.NumField() {
 		f := rec.Field(i)
-		require.NotEmpty(t, f.Tag.Get("json"), f.Name)
-		require.Equal(t, f.Tag.Get("json"), f.Tag.Get("yaml"), f.Name)
-		if f.Name != "Type" {
-			recNames = append(recNames, f.Name)
+		require.NotEmpty(t, f.Tag.Get("json"), "%s.%s", rec, f.Name)
+		require.Equal(t, f.Tag.Get("json"), f.Tag.Get("yaml"), "%s.%s", rec, f.Name)
+		if !slices.Contains(recordOnly, f.Name) {
+			got = append(got, f.Name)
 		}
 	}
-	require.Equal(t, srcNames, recNames)
-	_, ok := rec.FieldByName("Type")
-	require.True(t, ok)
+	require.Equal(t, want, got)
+	for _, name := range recordOnly {
+		_, ok := rec.FieldByName(name)
+		require.True(t, ok, "%s.%s", rec, name)
+	}
+}
 
-	require.Equal(t, persistedFields[source.Group](), persistedFields[source.GroupRecord]())
+// TestRecord_Fields fails if a field is added to Source or Group but not to its
+// record, or the other way round. Source and Group have no tags, because they're
+// never encoded. The one field that only Record has is Type: a Source holds its
+// type in its Location.
+func TestRecord_Fields(t *testing.T) {
+	requireRecordFields[source.Source, source.Record](t, "Type")
+	requireRecordFields[source.Group, source.GroupRecord](t)
 }
 
 // TestSource_Record_RoundTrip fails if a field of Source is lost on the way

@@ -908,16 +908,16 @@ func (c *Collection) tree(fromGroup string) (*Group, error) {
 // directly: encode the result of [Group.Record].
 type Group struct { //nolint:govet // field alignment
 	// Name is the full group path, such as "prod/eu". The root group is "/".
-	Name string `json:"name" yaml:"name"`
+	Name string
 
 	// Active is true if this is the active group in the set.
-	Active bool `json:"active" yaml:"active"`
+	Active bool
 
 	// Sources are the direct members of the group.
-	Sources []*Source `json:"sources,omitempty" yaml:"sources,omitempty"`
+	Sources []*Source
 
 	// Groups lists the immediate subgroups, each with its own sources and subgroups.
-	Groups []*Group `json:"groups,omitempty" yaml:"groups,omitempty"`
+	Groups []*Group
 }
 
 // Counts returns counts for g.
