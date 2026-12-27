@@ -24,10 +24,9 @@ BigQuery bills for the data that a query reads. By default, `sq` limits each que
 
 ## Add source
 
-First, log in with the [`gcloud`](https://cloud.google.com/sdk/docs/install) CLI. This sets up
-Google's
-[application-default credentials](https://cloud.google.com/docs/authentication/application-default-credentials),
-which `sq` uses:
+First, log in with the [`gcloud`](https://cloud.google.com/sdk/docs/install) CLI. `sq` uses this
+login, which Google calls your
+[application-default credentials](https://cloud.google.com/docs/authentication/application-default-credentials):
 
 ```shell
 gcloud auth application-default login
@@ -36,13 +35,16 @@ gcloud auth application-default login
 Then use [`sq add`](/docs/cmd/add) with the name of a project and a dataset:
 
 ```shell
-$ sq add 'bigquery://my-project/sakila'
-@sakila  bigquery  my-project/sakila
+$ sq add 'bigquery://my-project/sakila' --handle @sakila/bq
+@sakila/bq  bigquery  my-project/sakila
 ```
 
-Your login doesn't choose the project or the dataset. If you don't know their names, look in the
-Explorer pane of the [BigQuery console](https://console.cloud.google.com/bigquery), or list them with
-the tools that come with `gcloud`. Those need a login of their own:
+If you don't know the names, look in the Explorer pane of the
+[BigQuery console](https://console.cloud.google.com/bigquery). Once you've added a source,
+`sq inspect --schemata` lists all the datasets in its project.
+
+You can also list projects and datasets with Google's `gcloud` and `bq` commands. They use a
+separate login, which `sq` doesn't need:
 
 ```shell
 gcloud auth login
@@ -50,7 +52,7 @@ gcloud projects list
 bq ls --project_id=my-project
 ```
 
-Once you've added a source, `sq inspect --schemata` lists the other datasets in its project.
+### Public datasets
 
 To query a dataset in someone else's project, such as one of Google's
 [public datasets](https://cloud.google.com/bigquery/public-data), set `billing_project` to your own
@@ -67,12 +69,18 @@ John    4834422
 Robert  4718787
 ```
 
+### Permissions
+
 Your login needs these [roles](https://cloud.google.com/bigquery/docs/access-control), or others
 with the same permissions:
 
-- **To query, insert or copy:** BigQuery Job User on the billing project.
-- **To read:** BigQuery Data Viewer on the dataset.
-- **To write:** BigQuery Data Editor on the dataset.
+| Role                 | ID                          | Grant it on         | Needed to                     |
+| -------------------- | --------------------------- | ------------------- | ----------------------------- |
+| BigQuery Job User    | `roles/bigquery.jobUser`    | The billing project | Run any query, insert or copy |
+| BigQuery Data Viewer | `roles/bigquery.dataViewer` | The dataset         | Read its tables               |
+| BigQuery Data Editor | `roles/bigquery.dataEditor` | The dataset         | Read and write its tables     |
+
+To query a table, you need Job User, and either Data Viewer or Data Editor.
 
 ### Connection string
 
@@ -142,9 +150,23 @@ count
 
 The billing project stays the same.
 
-In `sq sql`, for reads and writes alike, a dataset without a project is in the source's project, not
-in the billing project. If the two differ, the query of a `CREATE VIEW` must name the project of each
-table.
+In `sq sql`, you can also name the dataset in the SQL. If you leave out the project, BigQuery looks
+in the source's project, even if the billing project is a different one. For example,
+`samples.shakespeare` here is in `bigquery-public-data`:
+
+```shell
+$ sq sql --src @usa_names 'SELECT count(*) AS n FROM samples.shakespeare'
+n
+164656
+```
+
+If the source has a separate billing project, a `CREATE VIEW` statement must name the project of
+each table that the view reads:
+
+```shell
+$ sq sql --src @usa_names 'CREATE VIEW `my-project`.sakila.names AS SELECT DISTINCT name FROM `bigquery-public-data`.usa_names.usa_1910_2013'
+0 rows affected
+```
 
 ### Wildcard tables
 
@@ -153,32 +175,44 @@ To query a set of tables, such as `events_20260101` and `events_20260102`, use a
 around the name:
 
 ```shell
-$ sq '@sakila."events_*" | where(._TABLE_SUFFIX == "20260102") | .id'
+$ sq '@sakila/bq."events_*" | where(._TABLE_SUFFIX == "20260102") | .id'
 id
 2
-```
-
-### Generated SQL
-
-You may see these in the output of [`--render-sql`](/docs/cmd/sq#render-sql), in an error message or
-in BigQuery's job history:
-
-- Each table has an alias that starts with `sq_tbl_`.
-- BigQuery doesn't allow a name such as `sum(.number)`, so `sq` encodes it. The results show the
-  usual name.
-
-```shell
-$ sq '@usa_names.usa_1910_2013 | sum(.number)' --render-sql
-SELECT CAST(sum(`number`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2enumberǃ29` FROM `usa_1910_2013` AS `sq_tbl_usa_1910_2013`
 ```
 
 ## Cost
 
 With on-demand pricing, BigQuery
 [bills](https://cloud.google.com/bigquery/docs/best-practices-costs) for all the data in the columns
-that a query reads, and for at least 10 MiB per table. In most tables, a `where` or a row range such
-as `.[0:10]` doesn't make a query cheaper, but selecting fewer columns does. A
-[join with another source](/docs/query/joins#cross-source-joins) reads the whole BigQuery table.
+that a query reads, and for at least 10 MiB per table. So to make a query cheaper, select fewer
+columns. In most tables, a `where` or a row range doesn't help:
+
+| Query                                     | Data billed |
+| ----------------------------------------- | ----------- |
+| `.usa_1910_2013`                          | 164 MiB     |
+| `.usa_1910_2013 \| .[0:10]`               | 164 MiB     |
+| `.usa_1910_2013 \| where(.state == "TX")` | 164 MiB     |
+| `.usa_1910_2013 \| .name`                 | 42 MiB      |
+| `.usa_1910_2013 \| count`                 | None        |
+
+The exception is a [partitioned](https://cloud.google.com/bigquery/docs/partitioned-tables) or
+[clustered](https://cloud.google.com/bigquery/docs/clustered-tables) table. There, a `where` on the
+partitioning or clustering column can make a query much cheaper.
+
+A [join with another source](/docs/query/joins#cross-source-joins) reads the whole BigQuery table.
+
+### Check the size of a query
+
+To see how much data a query would bill, without running it, set the [limit](#limit) to one byte.
+BigQuery refuses the query, which costs nothing, and the error gives the size:
+
+```shell
+$ sq '@usa_names.usa_1910_2013 | .name' --driver.bigquery.max-bytes-billed 1
+sq: SQL query against @usa_names failed: SELECT `name` FROM `usa_1910_2013` AS `sq_tbl_usa_1910_2013`: bigquery: the query needs 44040192 bytes, which is over the limit of 1 bytes billed (driver.bigquery.max-bytes-billed)
+```
+
+That's 42 MiB. If the query runs instead, it bills nothing. For a clustered table, the query may
+bill less than the error says.
 
 ### Limit
 
@@ -188,16 +222,19 @@ running the query, which then costs nothing. To change the limit, set the
 for a source, for all sources, or for one command:
 
 ```shell
-$ sq '@usa_names.usa_1910_2013 | where(.state == "TX") | sum(.number)' --driver.bigquery.max-bytes-billed 10485760
-sq: SQL query against @usa_names failed: SELECT CAST(sum(`number`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2enumberǃ29` FROM `usa_1910_2013` AS `sq_tbl_usa_1910_2013` WHERE `state` = 'TX': bigquery: the query needs 67108864 bytes, which is over the limit of 10485760 bytes billed (driver.bigquery.max-bytes-billed)
-
 # Set the limit to 100 GiB for one source
 $ sq config set --src @usa_names driver.bigquery.max-bytes-billed 107374182400
+
+# Set it for one command
+$ sq '@usa_names.usa_1910_2013 | .name' --driver.bigquery.max-bytes-billed 107374182400
 ```
 
 If the option is `0`, `sq` sends no limit, and the project's own default applies, if it has one.
 
 ### What's free
+
+Google doesn't charge for the first 1 TiB of on-demand queries that a billing account runs each
+month. See [BigQuery pricing](https://cloud.google.com/bigquery/pricing).
 
 `sq add`, `sq ping`, `sq inspect` and shell completion don't run queries, and cost nothing.
 `--insert` is free too, apart from the query that it gets its rows from. So is `sq tbl copy` of a
@@ -214,17 +251,17 @@ query.
 [`sq sql`](/docs/cmd/sql):
 
 ```shell
-$ sq '@usa_names.usa_1910_2013 | group_by(.name) | .name, sum(.number):total | order_by(.total-) | .[0:3]' --insert @sakila.top_names
-3 rows inserted into @sakila.top_names
+$ sq '@usa_names.usa_1910_2013 | group_by(.name) | .name, sum(.number):total | order_by(.total-) | .[0:3]' --insert @sakila/bq.top_names
+3 rows inserted into @sakila/bq.top_names
 
-$ sq tbl copy @sakila.top_names @sakila.top_names_copy
-Copied table: @sakila.top_names --> @sakila.top_names_copy (3 rows copied)
+$ sq tbl copy @sakila/bq.top_names @sakila/bq.top_names_copy
+Copied table: @sakila/bq.top_names --> @sakila/bq.top_names_copy (3 rows copied)
 
-$ sq tbl truncate @sakila.top_names_copy
-Truncated 3 rows from @sakila.top_names_copy
+$ sq tbl truncate @sakila/bq.top_names_copy
+Truncated 3 rows from @sakila/bq.top_names_copy
 
-$ sq tbl drop @sakila.top_names_copy
-Dropped table @sakila.top_names_copy
+$ sq tbl drop @sakila/bq.top_names_copy
+Dropped table @sakila/bq.top_names_copy
 ```
 
 ### Failed inserts
@@ -234,11 +271,11 @@ a number that has more digits than an `INT64`, `NUMERIC` or `BIGNUMERIC` column 
 BigQuery would otherwise round:
 
 ```shell
-$ sq sql --src @sakila 'CREATE TABLE amounts (id INT64, amount NUMERIC(5, 2))'
+$ sq sql --src @sakila/bq 'CREATE TABLE amounts (id INT64, amount NUMERIC(5, 2))'
 0 rows affected
 
-$ sq sql --src @sakila --insert @sakila.amounts 'SELECT 1 AS id, 1.234 AS amount'
-sq: insert @sakila.amounts failed: insert into amounts: 0 rows written: row 1: bigquery: column {amount} of type NUMERIC(5,2): value {1.234} doesn't fit NUMERIC(5,2)
+$ sq sql --src @sakila/bq --insert @sakila/bq.amounts 'SELECT 1 AS id, 1.234 AS amount'
+sq: insert @sakila/bq.amounts failed: insert into amounts: 0 rows written: row 1: bigquery: column {amount} of type NUMERIC(5,2): value {1.234} doesn't fit NUMERIC(5,2)
 ```
 
 - If the error says `0 rows written`, and doesn't mention an unconfirmed batch, nothing was written.
@@ -288,15 +325,15 @@ The columns are:
 $ sq add orders.csv
 @orders  csv  orders.csv
 
-$ sq '@orders.data' --insert @sakila.orders
-2 rows inserted into @sakila.orders
+$ sq '@orders.data' --insert @sakila/bq.orders
+2 rows inserted into @sakila/bq.orders
 
-$ sq '@sakila.orders'
+$ sq '@sakila/bq.orders'
 Order ID  Price ___  Price ____1
 1         9.99       9.25
 2         20         18.5
 
-$ sq inspect @sakila.orders --json | jq -c '.columns[] | [.name, .comment]'
+$ sq inspect @sakila/bq.orders --json | jq -c '.columns[] | [.name, .comment]'
 ["Order ID",null]
 ["Price ___","Price ($)"]
 ["Price ____1","Price (€)"]
@@ -324,7 +361,7 @@ columns. An insert matches columns by name, not by position.
 | `INTERVAL`, `GEOGRAPHY`, `RANGE` | `text`     | BigQuery's own text form.                                   |
 
 ```shell
-$ sq sql --src @sakila --json "SELECT [1, 2] AS arr, STRUCT(1 AS x, 'a' AS y) AS s, INTERVAL 90 MINUTE AS i, ST_GEOGPOINT(-122.4, 37.8) AS g"
+$ sq sql --src @sakila/bq --json "SELECT [1, 2] AS arr, STRUCT(1 AS x, 'a' AS y) AS s, INTERVAL 90 MINUTE AS i, ST_GEOGPOINT(-122.4, 37.8) AS g"
 [
   {
     "arr": "[1, 2]",
@@ -364,9 +401,9 @@ usa_1910_current  table  6311504  state, gender, year, name, number
 
 ## Shell completion
 
-Listing a BigQuery source's tables takes about 0.8 seconds. By default,
-[shell completion](/docs/cmd/completion) gives up after 0.5 seconds, and offers no table names. To
-give it more time:
+By default, [shell completion](/docs/cmd/completion) gives up after 0.5 seconds. Listing a BigQuery
+source's tables usually takes longer than that, so completion offers no table names. To give it more
+time:
 
 ```shell
 $ sq config set shell-completion.timeout 2s
@@ -378,10 +415,8 @@ In `sq`:
 
 - `sq` can't insert into a table that has a `RANGE` column.
 - Large results are slower to read than with tools that use BigQuery's Storage Read API.
-- `sq diff --data` [matches rows](/docs/diff#row-matching) by primary key only if every key column is
-  a non-null integer. As BigQuery doesn't enforce keys, a table with duplicate keys can show
-  differences that aren't there. If the rows of two BigQuery tables can't be matched by key, `sq`
-  sorts them, which can fail if the tables are very large.
+- `sq diff --data` can fail on very large tables, or show differences that aren't there. See
+  [BigQuery tables](/docs/diff#clickhouse-tables) and [row matching](/docs/diff#row-matching).
 
 In BigQuery:
 
@@ -390,10 +425,20 @@ In BigQuery:
 - It can't [update or delete](https://cloud.google.com/bigquery/docs/data-manipulation-language)
   some rows that another tool streamed in recently.
 
+## Generated SQL
+
+You may see these in the output of [`--render-sql`](/docs/cmd/sq#render-sql), in an error message or
+in BigQuery's job history:
+
+- Each table has an alias that starts with `sq_tbl_`.
+- BigQuery doesn't allow a name such as `sum(.number)`, so `sq` encodes it. The results show the
+  usual name.
+
+```shell
+$ sq '@usa_names.usa_1910_2013 | sum(.number)' --render-sql
+SELECT CAST(sum(`number`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2enumberǃ29` FROM `usa_1910_2013` AS `sq_tbl_usa_1910_2013`
+```
+
 ## Tested versions
 
 BigQuery is hosted, and has no version. CI tests the driver against datasets in the `US` region.
-
-## Related
-
-- [#85](https://github.com/neilotoole/sq/issues/85): the BigQuery driver.
