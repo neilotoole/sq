@@ -2,6 +2,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -59,6 +60,33 @@ var _ driver.SQLDriver = (*driveri)(nil)
 // driveri is the postgres implementation of driver.Driver.
 type driveri struct {
 	log *slog.Logger
+
+	// schema is the schema override of the source that the driver was opened
+	// for, or empty. The session's search_path has it first, but then has the
+	// user's own path. So an unqualified name can find a table in public
+	// instead, if the schema doesn't exist or doesn't have that table. Thus
+	// statements name the schema: see qualify. It's set only on the driver that a
+	// grip returns, not on the one that Provider returns.
+	schema string
+}
+
+// withSchema returns a driver like d, but with schma, which may be empty, as its
+// schema override.
+func (d *driveri) withSchema(schma string) *driveri {
+	if schma == d.schema {
+		return d
+	}
+	return &driveri{log: d.log, schema: schma}
+}
+
+// qualify returns tbl with d's schema override, if tbl has no schema and d has
+// an override. Otherwise it returns tbl unchanged, and Postgres finds an
+// unqualified name via the search_path.
+func (d *driveri) qualify(tbl tablefq.T) tablefq.T {
+	if tbl.Schema == "" {
+		tbl.Schema = d.schema
+	}
+	return tbl
 }
 
 // ConnParams implements driver.SQLDriver.
@@ -245,7 +273,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 		return nil, err
 	}
 
-	g := &grip{log: d.log, db: db, src: src, drvr: d}
+	g := &grip{log: d.log, db: db, src: src, drvr: d.withSchema(src.Schema)}
 	g.semver.Prime(ver)
 	return g, nil
 }
@@ -280,7 +308,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 	poolCfg.ConnConfig.ConnectTimeout = driver.OptConnOpenTimeout.Get(src.Options)
 
-	db := stdlib.OpenDB(*poolCfg.ConnConfig, opts...)
+	connector := stdlib.GetConnector(*poolCfg.ConnConfig, opts...)
+	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || location.HasAmbiguousUserinfo(src.Location) {
+		connector = redactingConnector{connector}
+	}
+	db := sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
@@ -338,13 +370,17 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	}
 	defer lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
 
-	affectedQuery := "SELECT COUNT(*) FROM " + idSanitize(tbl)
+	// Use src's override rather than d's: d may be Provider's driver, or that of
+	// another source.
+	tblName := tblfmt(d.withSchema(src.Schema).qualify(tablefq.New(tbl)))
+
+	affectedQuery := "SELECT COUNT(*) FROM " + tblName
 	err = db.QueryRowContext(ctx, affectedQuery).Scan(&affected)
 	if err != nil {
 		return 0, errw(err)
 	}
 
-	truncateQuery := "TRUNCATE TABLE " + idSanitize(tbl) //nolint:gosec // G202: tbl is sanitized
+	truncateQuery := "TRUNCATE TABLE " + tblName //nolint:gosec // G202: tblName is sanitized
 	if reset {
 		// if reset & src.DBVersion >= 8.2
 		truncateQuery += " RESTART IDENTITY" // default is CONTINUE IDENTITY
@@ -382,7 +418,7 @@ func (d *driveri) DropSchema(ctx context.Context, db sqlz.DB, schemaName string)
 
 // CreateTable implements driver.SQLDriver.
 func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-	stmt := buildCreateTableStmt(tblDef)
+	stmt := buildCreateTableStmt(d.qualify(tablefq.New(tblDef.Name)), tblDef)
 
 	_, err := db.ExecContext(ctx, stmt)
 	return errw(err)
@@ -546,21 +582,23 @@ WHERE datistemplate = FALSE AND datallowconn = TRUE AND datname = $1`
 
 // AlterTableRename implements driver.SQLDriver.
 func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName string) error {
-	q := fmt.Sprintf(`ALTER TABLE %s RENAME TO %s`, idSanitize(tbl), idSanitize(newName))
+	q := fmt.Sprintf(`ALTER TABLE %s RENAME TO %s`, tblfmt(d.qualify(tablefq.New(tbl))), idSanitize(newName))
 	_, err := db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "alter table: failed to rename table {%s} to {%s}", tbl, newName)
 }
 
 // AlterTableRenameColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, col, newName string) error {
-	q := fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", idSanitize(tbl), idSanitize(col), idSanitize(newName))
+	q := fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s",
+		tblfmt(d.qualify(tablefq.New(tbl))), idSanitize(col), idSanitize(newName))
 	_, err := db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "alter table: failed to rename column {%s.%s} to {%s}", tbl, col, newName)
 }
 
 // AlterTableAddColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
-	q := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s ", idSanitize(tbl), idSanitize(col)) + dbTypeNameFromKind(knd)
+	q := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s ",
+		tblfmt(d.qualify(tablefq.New(tbl))), idSanitize(col)) + dbTypeNameFromKind(knd)
 
 	_, err := db.ExecContext(ctx, q)
 	if err != nil {
@@ -587,7 +625,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, d.qualify(tablefq.New(destTbl)), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -613,7 +651,7 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	query, err := buildUpdateStmt(destTbl, destColNames, where)
+	query, err := buildUpdateStmt(d.qualify(tablefq.New(destTbl)), destColNames, where)
 	if err != nil {
 		return nil, err
 	}
@@ -645,8 +683,8 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 ) (int64, error) {
 	stmt := fmt.Sprintf(
 		"CREATE TABLE %s AS TABLE %s",
-		tblfmt(toTable),
-		tblfmt(fromTable),
+		tblfmt(d.qualify(toTable)),
+		tblfmt(d.qualify(fromTable)),
 	)
 
 	if !copyData {
@@ -663,15 +701,17 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 
 // TableExists implements driver.SQLDriver.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	// Scope to the current schema via CURRENT_SCHEMA() so a same-named table in
-	// another schema isn't counted (see issue #484). With the table_schema
-	// predicate, the count is 0 or 1, so > 0 means the table exists in the
-	// current schema; don't drop the predicate or the count can exceed 1.
+	// Scope to one schema so a same-named table in another schema isn't counted
+	// (see issue #484). With the table_schema predicate, the count is 0 or 1, so
+	// > 0 means the table exists in that schema; don't drop the predicate or the
+	// count can exceed 1. If the schema override doesn't exist, CURRENT_SCHEMA()
+	// is another schema, so use the override itself. The cast to name truncates
+	// it to 63 bytes, as Postgres does with an identifier in a statement.
 	const query = `SELECT COUNT(*) FROM information_schema.tables
-WHERE table_schema = CURRENT_SCHEMA() AND table_name = $1`
+WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA()) AND table_name = $1`
 
 	var count int64
-	err := db.QueryRowContext(ctx, query, tbl).Scan(&count)
+	err := db.QueryRowContext(ctx, query, tbl, d.schema).Scan(&count)
 	if err != nil {
 		return false, errw(err)
 	}
@@ -695,10 +735,11 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 
 	var args []any
 	q := "SELECT table_name FROM information_schema.tables WHERE table_schema = "
+	schma = cmp.Or(schma, d.schema)
 	if schma == "" {
 		q += "current_schema()"
 	} else {
-		q += "$1"
+		q += "$1::name"
 		args = append(args, schma)
 	}
 	q += tblClause + " ORDER BY table_name"
@@ -721,9 +762,9 @@ func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifEx
 	var stmt string
 
 	if ifExists {
-		stmt = fmt.Sprintf("DROP TABLE IF EXISTS %s RESTRICT", tblfmt(tbl))
+		stmt = fmt.Sprintf("DROP TABLE IF EXISTS %s RESTRICT", tblfmt(d.qualify(tbl)))
 	} else {
-		stmt = fmt.Sprintf("DROP TABLE %s RESTRICT", tblfmt(tbl))
+		stmt = fmt.Sprintf("DROP TABLE %s RESTRICT", tblfmt(d.qualify(tbl)))
 	}
 
 	_, err := db.ExecContext(ctx, stmt)
@@ -747,7 +788,7 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 	// LIMIT 1;
 
 	enquote := d.Dialect().Enquote
-	tblNameQuoted := enquote(tblName)
+	tblNameQuoted := d.qualify(tablefq.New(tblName)).Render(enquote)
 
 	// Always fetch the table's actual column names. The SELECT below
 	// references columns via quoted (case-sensitive) identifiers, but
@@ -756,7 +797,7 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 	// would otherwise generate "ACTOR_ID" against a column stored as
 	// "actor_id" and fail with SQLSTATE 42703. resolveTableColumnsFold
 	// maps each input back to its canonical case.
-	actualColNames, err := getTableColumnNames(ctx, db, tblName)
+	actualColNames, err := getTableColumnNames(ctx, db, d.schema, tblName)
 	if err != nil {
 		return nil, err
 	}
@@ -827,15 +868,16 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 }
 
 // getTableColumnNames consults postgres's information_schema.columns table,
-// returning the names of the table's columns in ordinal order.
-func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]string, error) {
+// returning the names of the table's columns in ordinal order. If schma is empty,
+// it uses the current schema.
+func getTableColumnNames(ctx context.Context, db sqlz.DB, schma, tblName string) ([]string, error) {
 	log := lg.FromContext(ctx)
 	const query = `SELECT column_name FROM information_schema.columns
-	WHERE table_schema = CURRENT_SCHEMA()
+	WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA())
 	AND table_name = $1
 	ORDER BY ordinal_position`
 
-	rows, err := db.QueryContext(ctx, query, tblName)
+	rows, err := db.QueryContext(ctx, query, tblName, schma)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -925,6 +967,20 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 // returned config; this is provided as an option, because the connection
 // timeout is sometimes better handled via [context.WithTimeout].
 func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
+	poolCfg, err := parsePoolConfig(src, includeConnTimeout)
+	if err != nil {
+		return nil, err
+	}
+	// Check only the config that will be used. When parsePoolConfig rewrites
+	// the location, it escapes each '@' in the password.
+	if err = checkHosts(poolCfg.ConnConfig); err != nil {
+		return nil, err
+	}
+	return poolCfg, nil
+}
+
+// parsePoolConfig implements getPoolConfig, without checking the hosts.
+func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
 	poolCfg, err := pgxpool.ParseConfig(src.Location)
 	if err != nil {
 		return nil, configParseError(err)

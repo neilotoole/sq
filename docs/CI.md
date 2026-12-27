@@ -749,8 +749,10 @@ leg per case, so adding a case to the script adds a leg.
 Each case starts from a fresh container and runs `install.sh` as a user would. The cases cover each
 package manager path except paru, an older or newer release already installed, our repo being
 unreachable, and a wrong signing key, and they check that `install.sh` never installs Sequoia, the
-distros' own `sq`, nor replaces it. A case where `install.sh` must fail also checks for the expected
-error, so it can't pass by failing for another reason. See the script for the cases.
+distros' own `sq`, nor replaces it. With apt, yum, apk, pacman and xbps, if Sequoia is installed,
+`install.sh` must stop before it changes anything. A case where `install.sh` must fail also checks
+for the expected error, so it can't pass by failing for another reason. See the script for the
+cases.
 
 The cases install from the real package repos, not this checkout's build, so they also catch
 changes on the repos' side, which is what the weekly run is for. Right after a release, until the
@@ -858,7 +860,7 @@ hang. Each target checks that, plus the function's own invariants:
 | `libsq/ast`             | `FuzzParse`              | SLQ: an AST or an error; the `Inspector` queries libsq runs on a parsed query        |
 | `libsq/ast`             | `FuzzParseCatalogSchema` | `catalog.schema` round-trips when re-quoted                                          |
 | `libsq/ast`             | `FuzzJoinQueryArgs`      | joining query args matches re-lexing the whole query for each arg                    |
-| `libsq/source/location` | `FuzzParse`              | no password or secret query value in `Parse` errors or in redacted output            |
+| `libsq/source/location` | `FuzzParse`              | no password, token or secret param in `Parse` errors, redacted or stripped output    |
 | `libsq/source`          | `FuzzHandle`             | validators agree; specific diagnoses; `ParseTableHandle` output round-trips          |
 | `libsq/source`          | `FuzzSuggestHandle`      | the handle suggested for any location is valid and not taken                         |
 | `libsq/core/secret`     | `FuzzPlaceholders`       | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders      |

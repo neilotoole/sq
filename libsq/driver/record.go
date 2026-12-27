@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/core/templatez"
 	"github.com/neilotoole/sq/libsq/core/uuidz"
 )
@@ -342,8 +343,8 @@ const Comma = ", "
 // driver-specific syntax from drvr. numRows specifies
 // how many rows of values are inserted by each execution of
 // the insert statement (1 row being the prototypical usage).
-func PrepareInsertStmt(ctx context.Context, drvr SQLDriver, db sqlz.Preparer, destTbl string, destCols []string,
-	numRows int,
+func PrepareInsertStmt(ctx context.Context, drvr SQLDriver, db sqlz.Preparer, destTbl tablefq.T,
+	destCols []string, numRows int,
 ) (stmt *sql.Stmt, err error) {
 	query, err := InsertSQL(drvr, destTbl, destCols, numRows)
 	if err != nil {
@@ -357,7 +358,7 @@ func PrepareInsertStmt(ctx context.Context, drvr SQLDriver, db sqlz.Preparer, de
 // InsertSQL returns the INSERT statement that PrepareInsertStmt prepares:
 // an insert of numRows rows of values to destCols in destTbl, using
 // driver-specific syntax from drvr.
-func InsertSQL(drvr SQLDriver, destTbl string, destCols []string, numRows int) (string, error) {
+func InsertSQL(drvr SQLDriver, destTbl tablefq.T, destCols []string, numRows int) (string, error) {
 	const stmtTpl = `INSERT INTO %s (%s) VALUES %s`
 
 	if numRows <= 0 {
@@ -365,7 +366,7 @@ func InsertSQL(drvr SQLDriver, destTbl string, destCols []string, numRows int) (
 	}
 
 	dialect := drvr.Dialect()
-	tblNameQuoted := dialect.Enquote(destTbl)
+	tblNameQuoted := destTbl.Render(dialect.Enquote)
 	colNamesQuoted := langz.Apply(destCols, dialect.Enquote)
 	colsJoined := strings.Join(colNamesQuoted, Comma)
 	placeholders := dialect.Placeholders(len(colNamesQuoted), numRows)

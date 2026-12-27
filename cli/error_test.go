@@ -421,3 +421,42 @@ func TestHumanizeError_CanceledPartialWrite(t *testing.T) {
 		})
 	}
 }
+
+// TestHumanizeError_PartialWriteHumanCause verifies that a failed --insert
+// that wasn't canceled keeps the report of what it wrote when its cause has a
+// human-readable message, which used to replace the report. See #2168.
+func TestHumanizeError_PartialWriteHumanCause(t *testing.T) {
+	const human = "@rq: no node answered (see docs)"
+	cause := errz.WithHuman(errz.New("tried all peers unsuccessfully: dial tcp: refused"), human)
+
+	testCases := []struct {
+		name string
+		pwe  libsq.PartialWriteError
+		want string
+	}{
+		{
+			name: "rows_written",
+			pwe:  libsq.PartialWriteError{Written: 3, Unconfirmed: 2},
+			want: "insert into actor: 3 rows written; 2 rows in an unconfirmed batch: " + human,
+		},
+		{
+			name: "may_have_created",
+			pwe:  libsq.PartialWriteError{MayHaveCreated: true},
+			want: "insert into actor: 0 rows written; " +
+				"the table may have been created by this command: " + human,
+		},
+		{
+			name: "nothing_written",
+			want: "insert into actor: 0 rows written: " + human,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.pwe.Table = "actor"
+			tc.pwe.Cause = cause
+			err := errz.Wrap(errz.Err(&tc.pwe), "insert @rq.actor failed")
+			require.Equal(t, tc.want, cli.HumanizeError(err).Error())
+		})
+	}
+}

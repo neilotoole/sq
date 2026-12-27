@@ -383,7 +383,7 @@ it, and `sq` drops the copy; with `--data=false`, the copy succeeds. A view can'
 
 Databricks has a three-level namespace: `catalog.schema.table`. The location's `catalog` and
 `schema` parameters set the source's catalog and schema; without them, the warehouse's defaults
-apply. SLQ's [`catalog()`](/docs/query#catalog) and [`schema()`](/docs/query#schema) report them,
+apply. SLQ's [`catalog()`](/docs/query/functions#catalog) and [`schema()`](/docs/query/functions#schema) report them,
 and [`--src.schema`](/docs/source#source-override) overrides them for one command:
 
 ```shell

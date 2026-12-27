@@ -1753,12 +1753,7 @@ func TestIngest_DuckDBDecimal(t *testing.T) {
 		for _, size := range []string{"1", "100"} {
 			t.Run(format+"/"+size, func(t *testing.T) {
 				ctx := t.Context()
-				tr := testrun.New(ctx, t, nil).Hush()
-				db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
-				require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
-				tr = testrun.New(ctx, t, tr).Hush()
-				require.NoError(t, tr.Exec("scratch", "@duck"))
-				tr = testrun.New(ctx, t, tr).Hush()
+				tr := testrun.New(ctx, t, nil).Hush().UseDuckDBScratch()
 				require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
 				tr = testrun.New(ctx, t, tr).Hush().PipeStdin(data)
 				require.NoError(t, tr.Exec("--ingest.driver", format, "--csv", "--header=false", ".data"))

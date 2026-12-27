@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 
@@ -15,11 +14,9 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
-	"github.com/neilotoole/sq/testh/tu"
 )
 
 // openRecord captures what fakeDriver.Open observed for one invocation.
@@ -311,9 +308,10 @@ func TestGrips_Open_CacheHitSkipsSecretResolution(t *testing.T) {
 }
 
 // TestGrips_Open_ErrorNotCached verifies that a failed Open does not poison
-// the cache, unless it timed out (see TestGrips_Open_TimeoutRemembered): a later Open for the same cache key retries the driver rather
-// than replaying the earlier error. (The secret layer tests the analogous
-// "failures not cached" property; this pins it for the grip cache.)
+// the cache, unless it timed out (see TestGrips_Open_TimeoutRemembered): a
+// later Open for the same cache key retries the driver rather than replaying
+// the earlier error. (The secret layer tests the analogous "failures not
+// cached" property; this pins it for the grip cache.)
 func TestGrips_Open_ErrorNotCached(t *testing.T) {
 	gs, drvr := newFakeGrips(nil)
 	drvr.failOpens = 1 // fail the first Open, succeed thereafter.
@@ -409,58 +407,4 @@ func TestGrips_Open_TimeoutRemembered(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, drvr.openCount())
 	})
-}
-
-// TestGrips_ScratchSourceSecretsResolved verifies that a configured scratch
-// source ("sq scratch @handle") has the placeholders in its location
-// resolved before the driver opens it, as Open does for any source (gh
-// #1792), and that a placeholder that can't be resolved fails the open.
-func TestGrips_ScratchSourceSecretsResolved(t *testing.T) {
-	ctx := context.Background()
-	noopLock := func(context.Context) (func(), error) { return func() {}, nil }
-	fs, err := files.New(ctx, nil, noopLock, tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, fs.Close()) })
-
-	scratchDir := tu.TempDir(t, "scratch")
-	scratchDSN := "sqlite3://" + filepath.ToSlash(filepath.Join(scratchDir, "scratch.db"))
-	resolver := &captureResolver{value: scratchDSN}
-	reg := secret.NewRegistry()
-	reg.Register("keyring", resolver)
-
-	scratchLoc := "${keyring:scratch_dsn}"
-	scratchSrcFn := func(_ context.Context, _ string) (*source.Source, func() error, error) {
-		return &source.Source{Handle: "@scratch", Type: drivertype.SQLite, Location: scratchLoc}, nil, nil
-	}
-	drvr := &fakeDriver{}
-	gs := driver.NewGrips(&fakeProvider{drvr: drvr}, fs, reg, scratchSrcFn)
-	t.Cleanup(func() { require.NoError(t, gs.Close()) })
-
-	_, err = gs.OpenEphemeral(ctx)
-	require.NoError(t, err)
-	_, err = gs.OpenJoin(ctx, &source.Source{
-		Handle:   "@a",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(scratchDir, "a.db")),
-	})
-	require.NoError(t, err)
-
-	csvPath := filepath.Join(tu.TempDir(t, "csv"), "data.csv")
-	csvSrc := &source.Source{Handle: "@csv", Type: drivertype.CSV, Location: csvPath}
-	require.NoError(t, os.WriteFile(csvSrc.Location, []byte("a\n1\n"), 0o600))
-	ingestGrip, err := gs.OpenIngest(ctx, csvSrc, driver.ModeReadOnly, false,
-		func(context.Context, driver.Grip) error { return nil })
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, ingestGrip.Close()) })
-
-	require.Equal(t, 3, drvr.openCount())
-	for _, open := range drvr.opens {
-		require.Equal(t, scratchDSN, open.loc,
-			"the driver must receive the resolved scratch location")
-	}
-
-	scratchLoc = "${nosuchscheme:scratch_dsn}"
-	_, err = gs.OpenEphemeral(ctx)
-	require.Error(t, err)
-	require.Equal(t, 3, drvr.openCount(), "an unresolvable scratch location must not reach the driver")
 }

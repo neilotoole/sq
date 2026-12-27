@@ -163,6 +163,10 @@ $ sq config theme set personal
 `extends` names the theme to start from, and anything your theme doesn't set comes from it.
 Without `extends`, a theme starts from `default`.
 
+If you start from a theme with one mode only, such as `nord`, put your `styles` inside a `dark`
+section (or `light`, to match the theme). Otherwise, when your terminal is in the other mode, your
+theme gets the rest of its colors from `default` instead.
+
 The elements most often changed are `header`, `key`, `string`, `number`, `null`, `diff.insertion`
 and `diff.deletion`. `sq config theme show -v` lists every element, with its current style.
 
@@ -176,9 +180,8 @@ Keep `sq config theme browse` open to preview your theme while you edit it:
 - Press `e` on your theme to open it in your editor. The preview updates when you close the
   editor. This needs the `$EDITOR` or `$SQ_EDITOR` envar.
 - If you don't have a theme yet, highlight `none yet` under `user` and press `c`. This creates
-  `personal.yml` in the `themes` directory, starting from the theme you use now. To put the example
-  in a file yourself, press `y` to copy it. This needs a terminal that supports
-  [OSC 52](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Operating-System-Commands).
+  `personal.yml` in the `themes` directory, starting from the theme you use now. You can then
+  edit it.
 - Press `d` on your theme to delete its file. The browser asks you to confirm. If you're using the
   theme, `sq` goes back to `default`.
 

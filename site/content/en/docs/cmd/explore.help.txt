@@ -17,12 +17,8 @@ inside a table group to collapse it. Press f to list foreign keys,
 enter to follow one, and b to return. Press ? for all keys or q to
 quit. Browsing leaves the active source unchanged.
 
-With --emit-handle (-q), q prints the selected address to stdout. When
-stdout is redirected, the browser uses the terminal on stderr. Use
-ctrl+c to cancel without printing a selection.
-
-With --no-tui or without a terminal, print the source overview. With
--q in this case, print only the initial address.
+The browser needs an interactive terminal. In scripts, use "sq inspect"
+instead.
 
 Usage:
   sq explore [@HANDLE|@HANDLE.TABLE|.TABLE]
@@ -34,16 +30,7 @@ Examples:
   # Open the actor table.
   $ sq explore @sakila.actor
 
-  # Print the source overview.
-  $ sq explore --no-tui @sakila
-
-  # Export the table you choose.
-  $ table=$(sq explore -q @sakila) && [ -n "$table" ] && sq "$table" --csv > rows.csv
-
 Command flags:
-  -q, --emit-handle        Print only the selected address (e.g. @src.table) on
-                           quit
-      --no-tui             Print the source overview without opening the browser
       --preview-rows N     Max rows fetched for the preview pane (default 100)
       --src.schema SCHEMA  Override the schema or catalog for this query
 

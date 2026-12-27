@@ -471,7 +471,9 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   when the catalog is unchanged. An explicit schema comes first in the existing search path. These
   drivers interpret `catalog.table` as `schema.table`. DuckDB stays connected to the source
   database, so it still needs the catalog in the table name. See
-  [#1840](https://github.com/neilotoole/sq/issues/1840).
+  [#1840](https://github.com/neilotoole/sq/issues/1840). DuckDB can take `X` in `X.table` to be a
+  catalog or a schema, so its driver implements `driver.TableQualifier`, which says which one `X`
+  is: for a catalog-only override, the name is `catalog.main.table`.
 - **MaxBatchValues**: The most placeholders in one batch insert statement, counted as rows ×
   columns: `DefaultNewBatchInsert` divides it by the column count to get the rows per batch.
   ClickHouse's own batch inserter reads it as rows per batch instead. DuckDB's uses the Appender
@@ -744,11 +746,10 @@ Key considerations:
   `driveri` carries its type). Set `driver.Metadata.Monotable` for a format that holds a single
   table, as CSV does and an XLSX workbook doesn't.
 - **Ingest pattern**: `Open` doesn't connect. It hands an ingest func to `Ingester.OpenIngest`,
-  which manages the scratch database (SQLite by default) and the ingest cache, and returns
-  a `Grip` on the scratch database. Pass it the access mode that `Open` was given. After the
-  ingest, the scratch database can be closed and reopened read-only, if its driver implements
-  `driver.ReadOnlyReopener`, so that a query can't change the ingested data. An ingest func must
-  not keep using the `Grip` that it's given after it returns.
+  which manages the scratch database (SQLite) and the ingest cache, and returns a `Grip` on the
+  scratch database. After the ingest, the scratch database is closed and reopened read-only, if
+  its driver implements `driver.ReadOnlyReopener`, so that a query can't change the ingested data.
+  An ingest func must not keep using the `Grip` that it's given after it returns.
   See `Open` in [`csv.go`](../drivers/csv/csv.go) and
   [`csv/ingest.go`](../drivers/csv/ingest.go).
 - **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It

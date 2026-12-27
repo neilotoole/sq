@@ -34,7 +34,7 @@ func TestTypeFieldsViewAndReplay(t *testing.T) {
 		choice `+labels+`,
 		details `+composite+`
 	) ENGINE = Memory`)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 	th.ExecSQL(src, "CREATE VIEW "+view+" AS SELECT id, label, stamp, choice, details FROM "+tbl)
 	t.Cleanup(func() { th.ExecSQL(src, "DROP VIEW IF EXISTS "+view) })
 
@@ -86,7 +86,7 @@ func TestTypeFieldsViewAndReplay(t *testing.T) {
 	}
 	replay := stringz.UniqTableName("type_fields_replayed")
 	th.ExecSQL(src, "CREATE TABLE "+replay+" ("+strings.Join(decls, ", ")+") ENGINE = Memory")
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(replay)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(replay)) })
 	replayMD, err := th.TableMetadata(src, replay)
 	require.NoError(t, err)
 	require.Equal(t, tableMD.Columns, replayMD.Columns)
@@ -110,7 +110,7 @@ func TestTypeFieldsEphemeralDefault(t *testing.T) {
 		seed UInt32 EPHEMERAL 7,
 		derived UInt32 DEFAULT seed + 1
 	) ENGINE = Memory`)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	tableMD, err := th.TableMetadata(src, tbl)
 	require.NoError(t, err)
@@ -138,7 +138,7 @@ func TestTypeFieldsJSON(t *testing.T) {
 	src := th.Source(sakila.CH)
 	tbl := stringz.UniqTableName("type_fields_json")
 	th.ExecSQL(src, "CREATE TABLE "+tbl+" (plain JSON, uint_doc JSON(x UInt8), string_doc JSON(x String)) ENGINE = Memory")
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	serverVer, err := th.Open(src).DBSemver(th.Context)
 	require.NoError(t, err)

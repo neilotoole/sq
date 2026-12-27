@@ -463,7 +463,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tablefq.New(destTbl), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -837,10 +837,9 @@ func doRetry(ctx context.Context, fn func() error) error {
 	return err
 }
 
-// tblfmt formats a table name for use in a query. The arg can be a string,
-// or a tablefq.T.
-func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, stringz.BacktickQuote)
+// tblfmt formats a table name for use in a query.
+func tblfmt(tbl tablefq.T) string {
+	return tbl.Render(stringz.BacktickQuote)
 }
 
 // catalogDef is the only catalog name that MySQL and MariaDB use: the value
@@ -849,12 +848,14 @@ const catalogDef = "def"
 
 const selectCatalog = `SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1`
 
+// doRenderFuncCatalog renders catalog(). As with CurrentCatalog, the result is
+// catalogDef when no database is selected, and so the lookup finds no row.
 func doRenderFuncCatalog(_ *render.Context, fn *ast.FuncNode) (string, error) {
 	if fn.FuncName() != ast.FuncNameCatalog {
 		// Shouldn't happen
 		return "", errz.Errorf("expected %s function, got %q", ast.FuncNameCatalog, fn.FuncName())
 	}
 
-	const frag = `(` + selectCatalog + `)`
+	const frag = `COALESCE((` + selectCatalog + `), '` + catalogDef + `')`
 	return frag, nil
 }

@@ -128,46 +128,6 @@ func TestGrips_OpenIngest_notReopened(t *testing.T) {
 	}
 }
 
-// TestGrips_OpenIngest_userScratchDB verifies that a scratch DB that belongs
-// to the user, and so has no cleanup func, is reopened read-only only for an
-// explicit read-only open, as sq sql uses. A command such as a cross-source
-// join also opens the same DB for writing, and DuckDB can't have one file
-// open both ways in one process.
-func TestGrips_OpenIngest_userScratchDB(t *testing.T) {
-	rw, rox := driver.ModeReadWrite, driver.ModeReadOnlyExplicit
-	for _, tc := range []struct {
-		mode driver.AccessMode
-		want []driver.AccessMode
-	}{
-		{mode: driver.ModeReadWrite, want: []driver.AccessMode{rw}},
-		{mode: driver.ModeReadOnly, want: []driver.AccessMode{rw}},
-		{mode: driver.ModeReadOnlyExplicit, want: []driver.AccessMode{rw, rox}},
-	} {
-		for _, allowCache := range []bool{true, false} {
-			t.Run(tc.mode.String()+"/allowCache="+strconv.FormatBool(allowCache), func(t *testing.T) {
-				var modes []driver.AccessMode
-				drvr := &reopenerDriver{fakeDriver: &fakeDriver{}, canReopen: true}
-				drvr.onOpen = func(mode driver.AccessMode) error {
-					modes = append(modes, mode)
-					return nil
-				}
-				it := newIngestTester(t)
-				scratchSrcFn := newScratchSrcFn(nil)
-				gs := driver.NewGrips(singleProvider{drvr: drvr}, it.fs, nil,
-					func(ctx context.Context, name string) (*source.Source, func() error, error) {
-						src, _, err := scratchSrcFn(ctx, name)
-						return src, nil, err
-					})
-				g, err := gs.OpenIngest(it.ctx, it.src, tc.mode, allowCache,
-					func(context.Context, driver.Grip) error { return nil })
-				require.NoError(t, err)
-				require.Equal(t, tc.want, modes)
-				require.NoError(t, g.Close())
-			})
-		}
-	}
-}
-
 // TestGrips_OpenIngest_reopenFails verifies that if the cache DB can't be
 // reopened, the error is returned and the cache lock is released. The private
 // dir of an uncached ingest is removed, but the ingest cache DB, which is

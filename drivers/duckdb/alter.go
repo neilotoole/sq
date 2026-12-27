@@ -8,34 +8,40 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
+// tblfmt formats tbl for use in a statement.
+func tblfmt(tbl tablefq.T) string {
+	return tbl.Render(stringz.DoubleQuote)
+}
+
 // alterTableRename renames a table.
-func alterTableRename(ctx context.Context, db sqlz.DB, oldName, newName string) error {
+func alterTableRename(ctx context.Context, db sqlz.DB, tbl tablefq.T, newName string) error {
 	q := fmt.Sprintf(`ALTER TABLE %s RENAME TO %s`,
-		stringz.DoubleQuote(oldName), stringz.DoubleQuote(newName))
+		tblfmt(tbl), stringz.DoubleQuote(newName))
 	_, err := db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err),
-		"duckdb: alter table: failed to rename table {%s} to {%s}", oldName, newName)
+		"duckdb: alter table: failed to rename table {%s} to {%s}", tbl.Table, newName)
 }
 
 // alterTableAddColumn adds a column of the given kind to an existing table.
-func alterTableAddColumn(ctx context.Context, db sqlz.DB, tblName, colName string, k kind.Kind) error {
+func alterTableAddColumn(ctx context.Context, db sqlz.DB, tbl tablefq.T, colName string, k kind.Kind) error {
 	dbType := dbTypeNameFromKind(k)
 	q := fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`,
-		stringz.DoubleQuote(tblName), stringz.DoubleQuote(colName), dbType)
+		tblfmt(tbl), stringz.DoubleQuote(colName), dbType)
 	_, err := db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err),
-		"duckdb: alter table: failed to add column {%s} to table {%s}", colName, tblName)
+		"duckdb: alter table: failed to add column {%s} to table {%s}", colName, tbl.Table)
 }
 
 // alterTableRenameColumn renames a column in an existing table.
-func alterTableRenameColumn(ctx context.Context, db sqlz.DB, tblName, oldCol, newCol string) error {
+func alterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl tablefq.T, oldCol, newCol string) error {
 	q := fmt.Sprintf(`ALTER TABLE %s RENAME COLUMN %s TO %s`,
-		stringz.DoubleQuote(tblName), stringz.DoubleQuote(oldCol), stringz.DoubleQuote(newCol))
+		tblfmt(tbl), stringz.DoubleQuote(oldCol), stringz.DoubleQuote(newCol))
 	_, err := db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err),
-		"duckdb: alter table: failed to rename column {%s.%s} to {%s}", tblName, oldCol, newCol)
+		"duckdb: alter table: failed to rename column {%s.%s} to {%s}", tbl.Table, oldCol, newCol)
 }
 
 // alterTableColumnKinds changes column types. Each (column, kind) pair is
@@ -44,7 +50,7 @@ func alterTableRenameColumn(ctx context.Context, db sqlz.DB, tblName, oldCol, ne
 //
 // Note that colNames and kinds must be the same length.
 func alterTableColumnKinds(
-	ctx context.Context, db sqlz.DB, tblName string, colNames []string, kinds []kind.Kind,
+	ctx context.Context, db sqlz.DB, tbl tablefq.T, colNames []string, kinds []kind.Kind,
 ) error {
 	if len(colNames) != len(kinds) {
 		return errz.Errorf("duckdb: alter table: mismatched count of columns (%d) and kinds (%d)",
@@ -53,11 +59,11 @@ func alterTableColumnKinds(
 	for i, col := range colNames {
 		dbType := dbTypeNameFromKind(kinds[i])
 		q := fmt.Sprintf(`ALTER TABLE %s ALTER COLUMN %s SET DATA TYPE %s`,
-			stringz.DoubleQuote(tblName), stringz.DoubleQuote(col), dbType)
+			tblfmt(tbl), stringz.DoubleQuote(col), dbType)
 		if _, err := db.ExecContext(ctx, q); err != nil {
 			return errz.Wrapf(errw(err),
 				"duckdb: alter table: failed to set data type of column {%s.%s} to {%s}",
-				tblName, col, dbType)
+				tbl.Table, col, dbType)
 		}
 	}
 	return nil

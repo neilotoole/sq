@@ -7,6 +7,9 @@ images: []
 weight: 1020
 toc: true
 url: /docs/install
+sidebar_skip: true
+docs_navigation: true
+card_list: false
 ---
 
 Choose your platform. If it isn't listed, see [other ways to install](#other-ways-to-install).
@@ -30,6 +33,13 @@ sudo /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
 On Arch Linux, run it without `sudo`:
 
 ```shell
+/bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+```
+
+On Alpine Linux, run these as root. The first command installs `curl`, which Alpine doesn't include:
+
+```shell
+apk add curl
 /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
 ```
 
@@ -67,7 +77,7 @@ There's also a larger image with database clients. See
 
 ```shell
 $ sq version
-sq v0.58.1
+sq v0.59.0
 ```
 
 Next, follow the [tutorial](/docs/tutorial). If you use an AI coding assistant, you can also
@@ -86,7 +96,7 @@ In a terminal, `sq version` tells you when there's a new version:
 
 ```shell
 $ sq version
-sq v0.57.0    Update available: v0.58.1
+sq v0.58.2    Update available: v0.59.0
 ```
 
 It checks at most once a day, and never when its output is piped. Some installs, such as Docker

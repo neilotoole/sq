@@ -50,9 +50,6 @@ type collData struct {
 	// so that the zero value is useful.
 	ActiveGroup string `yaml:"active.group" json:"active.group"`
 
-	// ScratchSrc is the scratch database handle or an empty string.
-	ScratchSrc string `yaml:"scratch" json:"scratch"`
-
 	// Sources holds the collection's sources.
 	Sources []*Source `yaml:"sources" json:"sources"`
 }
@@ -449,23 +446,6 @@ func (c *Collection) active() *Source {
 	return src
 }
 
-// Scratch returns the scratch source, or nil.
-func (c *Collection) Scratch() *Source {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.data.ScratchSrc == "" {
-		return nil
-	}
-
-	i, src := c.indexOf(c.data.ScratchSrc)
-	if i == -1 {
-		return nil
-	}
-
-	return src
-}
-
 // Get gets the src with handle, or returns an error.
 func (c *Collection) Get(handle string) (*Source, error) {
 	c.mu.Lock()
@@ -544,27 +524,6 @@ func (c *Collection) setActive(handle string, force bool) (*Source, error) {
 	return nil, errz.Errorf(msgUnknownSrc, handle)
 }
 
-// SetScratch sets the scratch src to handle. If handle
-// is empty string, the scratch src is unset, and nil,nil
-// is returned.
-func (c *Collection) SetScratch(handle string) (*Source, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if handle == "" {
-		c.data.ScratchSrc = ""
-		return nil, nil //nolint:nilnil
-	}
-	for _, src := range c.data.Sources {
-		if src != nil && src.Handle == handle {
-			c.data.ScratchSrc = handle
-			return src, nil
-		}
-	}
-
-	return nil, errz.Errorf(msgUnknownSrc, handle)
-}
-
 // Remove removes from the set the src having handle.
 func (c *Collection) Remove(handle string) error {
 	c.mu.Lock()
@@ -619,10 +578,6 @@ func (c *Collection) remove(handle string) error {
 
 	if c.data.ActiveSrc == handle {
 		c.data.ActiveSrc = ""
-	}
-
-	if c.data.ScratchSrc == handle {
-		c.data.ScratchSrc = ""
 	}
 
 	if len(c.data.Sources) == 1 {
@@ -708,7 +663,6 @@ func (c *Collection) Clone() *Collection {
 	data := collData{
 		ActiveGroup: c.data.ActiveGroup,
 		ActiveSrc:   c.data.ActiveSrc,
-		ScratchSrc:  c.data.ScratchSrc,
 		Sources:     make([]*Source, 0, len(c.data.Sources)),
 	}
 

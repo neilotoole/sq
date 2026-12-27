@@ -54,7 +54,7 @@ func openDB(t *testing.T, stmts ...string) *sql.DB {
 func copyWidget(t *testing.T, db *sql.DB) error {
 	t.Helper()
 	ddl, err := sl3shared.BuildCopyTableDDL(context.Background(), db,
-		tablefq.From("widget"), tablefq.From("widget_copy"))
+		tablefq.New("widget"), tablefq.New("widget_copy"))
 	if err != nil {
 		return err
 	}
@@ -313,7 +313,7 @@ func TestBuildCopyTableDDL_TriggerErrors(t *testing.T) {
 			t.Parallel()
 			db := openDB(t, tc.stmts...)
 			_, err := sl3shared.BuildCopyTableDDL(context.Background(), db,
-				tablefq.From("widget"), tablefq.From("widget_copy"))
+				tablefq.New("widget"), tablefq.New("widget_copy"))
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.wantErr)
 			require.Contains(t, err.Error(), "copy triggers of {widget}")
@@ -331,7 +331,7 @@ func TestBuildCopyTableDDL_UnknownFunctionAndCollation(t *testing.T) {
 		`INSERT INTO audit SELECT app_func(widget.id) FROM widget ORDER BY 1 COLLATE app_coll; END`)
 
 	ddl, err := sl3shared.BuildCopyTableDDL(context.Background(), db,
-		tablefq.From("widget"), tablefq.From("widget_copy"))
+		tablefq.New("widget"), tablefq.New("widget_copy"))
 	require.NoError(t, err)
 	require.Len(t, ddl.Companions, 2)
 	require.Equal(t, `CREATE INDEX "widget_ix_widget_copy" ON "widget_copy" (id)`, ddl.Companions[0])
@@ -409,7 +409,7 @@ func TestBuildCopyTableDDL_VirtualTableWithoutModule(t *testing.T) {
 				`CREATE TRIGGER widget_trg AFTER INSERT ON widget BEGIN `+tc.body+`END`,
 			)
 			ddl, err := sl3shared.BuildCopyTableDDL(context.Background(), db,
-				tablefq.From("widget"), tablefq.From("widget_copy"))
+				tablefq.New("widget"), tablefq.New("widget_copy"))
 			require.NoError(t, err)
 			require.Equal(t, tc.wantDDL, ddl.Companions[len(ddl.Companions)-1])
 		})
@@ -440,7 +440,7 @@ func TestBuildCopyTableDDL_NoTriggers(t *testing.T) {
 	t.Parallel()
 	db := openDB(t)
 	ddl, err := sl3shared.BuildCopyTableDDL(context.Background(), db,
-		tablefq.From("WIDGET"), tablefq.T{Schema: "main", Table: "widget_copy"})
+		tablefq.New("WIDGET"), tablefq.T{Schema: "main", Table: "widget_copy"})
 	require.NoError(t, err)
 	require.Equal(t, `CREATE TABLE "main"."widget_copy" (id INTEGER)`, ddl.CreateTable)
 	require.Equal(t, []string{`CREATE INDEX "main"."widget_ix_widget_copy" ON "widget_copy" (id)`},

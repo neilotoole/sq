@@ -178,7 +178,7 @@ With on-demand pricing, BigQuery
 [bills](https://cloud.google.com/bigquery/docs/best-practices-costs) for all the data in the columns
 that a query reads, and for at least 10 MiB per table. In most tables, a `where` or a row range such
 as `.[0:10]` doesn't make a query cheaper, but selecting fewer columns does. A
-[join with another source](/docs/query#cross-source-joins) reads the whole BigQuery table.
+[join with another source](/docs/query/joins#cross-source-joins) reads the whole BigQuery table.
 
 ### Limit
 
