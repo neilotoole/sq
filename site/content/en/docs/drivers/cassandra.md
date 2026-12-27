@@ -19,8 +19,8 @@ The Cassandra driver is in beta. If you find a bug, please open an
 {{< /alert >}}
 
 {{< alert icon="👉" >}}
-By default, `sq` refuses a query that has to read a whole table, unless it returns every row or only
-counts them. See [Full table scans](#full-table-scans).
+By default, `sq` refuses a query that has to read a whole table, unless it returns every row or is
+just a `count` of the table. See [Full table scans](#full-table-scans).
 {{< /alert >}}
 
 ## Add source
@@ -39,9 +39,9 @@ $ sq add 'cassandra://alice@node1/shop?tls=true&tls_ca=/etc/ssl/cassandra-ca.pem
 ```
 
 The default port is `9042`. If you give several hosts, put the port after the last one: in
-`node1,node2,node3:9042`, all three hosts use port `9042`. You can use an IPv6 address, such as
-`[::1]`, only if it's the only host. Leave out the user and password if the cluster doesn't require
-them.
+`node1,node2,node3:9042`, all three hosts use port `9042`. If the ports differ, give each host its
+own, as in `node1:9042,node2:9043`. You can use an IPv6 address, such as `[::1]`, only if it's the
+only host. Leave out the user and password if the cluster doesn't require them.
 
 `sq` connects only to the hosts in the location, as `cqlsh` does. It doesn't look for the cluster's
 other nodes, which may not be reachable from your machine, or may be in another data center.
@@ -73,8 +73,12 @@ cassandra://username:password@host1,host2:port/keyspace?param=value
 
 ## Queries
 
-Filter on the table's partition key, so that Cassandra can go straight to the rows. In the `payment`
-table, that's `customer_id`:
+A Cassandra table's primary key starts with its _partition key_, which decides which nodes store a
+row. Rows with the same partition key form a _partition_. Any other columns in the primary key are
+_clustering columns_, which sort the rows within a partition.
+
+So filter on the partition key, and Cassandra can go straight to the rows. In the `payment` table,
+the partition key is `customer_id`:
 
 ```shell
 $ sq '@sakila/cass.payment | where(.customer_id == 1) | count'
@@ -82,10 +86,10 @@ count
 32
 ```
 
-To find a table's partition key, [inspect the table](#inspect). If the key has several columns,
-filter on all of them.
+To find a table's partition key, [inspect the table](#inspect). If the key has several columns, use
+`==` on each of them, joined with `&&`.
 
-You can ask for several keys with `||`:
+To ask for several values of one column, use `||`:
 
 ```shell
 $ sq '@sakila/cass.actor | where(.actor_id == 1 || .actor_id == 2)'
@@ -94,11 +98,17 @@ actor_id  first_name  last_name  last_update
 2         NICK        WAHLBERG   2006-02-15T04:34:33Z
 ```
 
-In a join, filter each table on its own key:
+If the key has several columns, put the `||` inside the `&&`, as in
+`where(.a == 1 && (.b == 1 || .b == 2))`.
+
+In a `join`, filter each table on its own key:
 
 ```shell
 $ sq '@sakila/cass.actor:a | join(.film_actor:fa, .actor_id) | where(.a.actor_id == 1 && .fa.actor_id == 1)'
 ```
+
+An outer join, such as `ljoin`, can still need a [full table scan](#full-table-scans), even with
+both filters.
 
 Column names are case-sensitive.
 
@@ -106,8 +116,8 @@ Column names are case-sensitive.
 
 Without a filter on the partition key or on an indexed column, Cassandra has to read the whole
 table, on every node. By default, `sq` refuses a query that would do that, unless the query returns
-every row or only counts them. `cqlsh` has a similar rule: it refuses most filters that aren't on
-the key or an index, unless you add `ALLOW FILTERING`.
+every row or is just a `count` of the table. `cqlsh` has a similar rule: it refuses most filters
+that aren't on the key or an index, unless you add `ALLOW FILTERING`.
 
 In these examples, `actor_id` is the partition key of `actor`, and no column is indexed.
 
@@ -118,21 +128,28 @@ These queries run:
 | `.actor`                                              | It returns every row.            |
 | `.actor \| order_by(.last_name)`                      | It returns every row.            |
 | `.actor \| .[0:10]`                                   | Cassandra reads only 10 rows.    |
-| `.actor \| count`                                     | It only counts the rows.         |
+| `.actor \| count`                                     | It's just a count of the table.  |
 | `.actor \| where(.actor_id == 1)`                     | It filters on the partition key. |
 | `.actor \| where(.actor_id == 1 \|\| .actor_id == 2)` | It filters on the partition key. |
 
 These are refused:
 
-| Query                                      | Why                                                |
-| ------------------------------------------ | -------------------------------------------------- |
-| `.actor \| where(.first_name == "TOM")`    | `first_name` isn't the key, and isn't indexed.     |
-| `.actor \| where(.actor_id > 5)`           | Cassandra can't look up a range of partition keys. |
-| `.actor \| order_by(.actor_id) \| .[0:10]` | It has to sort every row to find the first 10.     |
-| `.actor \| .last_name \| unique`           | It has to read every row to find the unique names. |
-| `.actor \| join(.film_actor, .actor_id)`   | Neither table has a filter on its key.             |
+| Query                                            | Why                                                 |
+| ------------------------------------------------ | --------------------------------------------------- |
+| `.actor \| where(.first_name == "TOM")`          | `first_name` isn't the key, and isn't indexed.      |
+| `.actor \| where(.first_name == "TOM") \| count` | It has to read every row to find the ones to count. |
+| `.actor \| where(.actor_id > 5)`                 | Cassandra can't look up a range of partition keys.  |
+| `.actor \| order_by(.actor_id) \| .[0:10]`       | It has to sort every row to find the first 10.      |
+| `.actor \| .last_name \| unique`                 | It has to read every row to find the unique names.  |
+| `.actor \| join(.film_actor, .actor_id)`         | Neither table has a filter on its key.              |
 
-The error says which columns you can filter on:
+An index doesn't help with every filter. For example, a basic index can find `==`, but not `>`. `sq`
+asks Cassandra whether it can use the index, so an index works as it does in `cqlsh`.
+
+`sq` can't filter on a `decimal` partition key, because Cassandra treats `1.5` and `1.50` as
+different keys. Use [`sq sql`](#cql) to look one up.
+
+The error names the partition key:
 
 ```shell
 $ sq '@sakila/cass.actor | where(.first_name == "TOM")'
@@ -170,7 +187,7 @@ The rule doesn't apply to [`sq sql`](#cql), or to Cassandra's virtual tables, su
 CQL has no joins, and it sorts only on a table's clustering columns. So `sq` runs a query in one of
 two ways:
 
-- If CQL can do everything in the query, `sq` sends it as one CQL statement.
+- If `sq` can write the whole query as one CQL statement, Cassandra runs all of it.
 - Otherwise, `sq` reads the rows it needs with CQL, copies them to its local
   [scratch database](/docs/concepts#join-db), and runs the query there. A cross-source join works
   the same way.
@@ -226,10 +243,12 @@ $ sq '@sakila/pg.actor' --insert @sakila/cass.actor_copy
 Cassandra doesn't report how many rows a statement affects, so `sq sql` prints
 `rows affected: unsupported`. The statement still ran.
 
-- **An insert replaces.** In Cassandra, `INSERT` overwrites a row that has the same primary key. If
-  several of the rows that you insert have the same key, the last one wins.
-- **`NULL` erases.** Inserting a `NULL` erases the column's existing value. To keep existing values,
-  leave the column out of the query.
+- **An insert overwrites.** If a row with the same primary key exists, the insert overwrites the
+  columns that you supply, and keeps the others. If several of the rows that you insert have the
+  same key, the last one wins.
+- **`NULL` erases.** Inserting a `NULL` erases the column's existing value. Cassandra also stores a
+  marker for it, called a tombstone, and many of those can slow down later reads. To keep existing
+  values, leave the column out of the query.
 - **No transactions.** If an insert fails, the rows that `sq` already wrote stay in the table. The
   error says how many: `158492 rows written; 64 rows in an unconfirmed batch`. An unconfirmed row is
   one that `sq` sent, but got no answer for. You can run the insert again: each row replaces the one
@@ -278,22 +297,26 @@ to SQLite, which can't handle every Cassandra value.
 The query fails, rather than return a wrong result, if it has to:
 
 - **Sort or compare a `timeuuid`.** Cassandra orders a `timeuuid` by its time, but SQLite would
-  order its text. This affects `order_by`, `<`, `>`, `min` and `max`. Sort on a `timestamp` column
-  instead. `==` and `!=` work. So do `order_by`, `<` and `>` on a clustering column within one partition,
-  if Cassandra can do that part of the query itself.
+  order its text. So `min` and `max` always fail, and `order_by`, `<` and `>` work only if Cassandra
+  can do them. That means a clustering column, with a filter on the partition key. `order_by` also
+  needs that filter to match just one partition. Otherwise, use a `timestamp` column. `==` and `!=`
+  work.
 - **Copy a large number.** SQLite holds about 15 significant digits of a `decimal`, and 64 bits of a
   `varint`.
 - **Copy a `NaN`.** SQLite has no `NaN`.
 
-[`sq diff --data`](/docs/diff) uses the scratch database to sort a table that has an integer primary
-key. If any column of the table has a value that SQLite can't hold, the diff fails.
+[`sq diff --data`](/docs/diff#row-matching) sorts the rows in the scratch database if both tables
+have the same primary key columns, and all of them are integers. The diff then fails if any column
+has a value that SQLite can't hold. With any other key, `sq` compares the rows
+[by position](/docs/diff#matched-by-position). Cassandra doesn't return partitions in key order, so
+a diff with another database can then show differences even if the rows are the same.
 
 Two other values behave differently, without an error:
 
 - **`uuid`, `inet` and collections** are sorted as text, so `10.0.0.1` comes before `9.0.0.1`.
-- **`decimal`** loses its trailing zeros: `1.50` becomes `1.5`. This matters only if you insert the
-  result into a table with a `decimal` partition key. Cassandra treats `1.50` and `1.5` as different
-  keys, but after the copy they're the same, so one row overwrites the other.
+- **`decimal`** loses its trailing zeros: `1.50` becomes `1.5`. This matters if a table has both as
+  partition keys, which Cassandra allows. `unique` returns only one of them. If you insert the
+  copied rows into a table with the same key, one row overwrites the other.
 
 ## Inspect
 
@@ -323,7 +346,8 @@ layout:
 So in `film_actor`, filter on `actor_id`. You can add a filter on `film_id`, such as
 `where(.actor_id == 1 && .film_id > 500)`.
 
-The text output, and `primary_key` in YAML and JSON, mark both kinds of column as the primary key.
+The `PK` column of `sq inspect -v`, and `primary_key` in YAML and JSON, mark both kinds of column,
+but don't tell them apart.
 
 - **Row counts** are unknown, since Cassandra can only count by reading the table: `ROWS` is empty,
   and `row_count` is `-1` in JSON and YAML.
@@ -338,5 +362,5 @@ CI tests the driver against Cassandra 5.0 and 4.1, using the
 [`sakiladb/cassandra`](https://github.com/sakiladb/cassandra) images. Cassandra 3.11 and ScyllaDB
 have been tried by hand, and work.
 
-[DataStax Astra DB](https://www.datastax.com/products/datastax-astra) isn't supported: it requires a
-secure connect bundle.
+DataStax Astra DB isn't supported: it requires a
+[secure connect bundle](https://docs.datastax.com/en/astra-db-serverless/databases/secure-connect-bundle.html).
