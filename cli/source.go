@@ -88,11 +88,12 @@ func checkWritable(dp driver.Provider, src *source.Source) error {
 // named by the --insert flag of ru.Cmd, if the flag is set. The query
 // commands call it before determineSources, which with --src.schema opens
 // the source the flag applies to, so that a read-only destination is
-// refused before any source is opened. The document drivers (CSV, JSON,
-// XLSX, etc.) are read-only: inserting into a document source would change
-// only its ingest cache, not the document. If the flag's value doesn't
-// parse, or names an unknown source, it returns nil: the caller reports that
-// error when it handles the flag.
+// refused before any source is opened. As determineSources hasn't applied
+// --src yet, the check does so for a destination given as @active. The
+// document drivers (CSV, JSON, XLSX, etc.) are read-only: inserting into a
+// document source would change only its ingest cache, not the document. If
+// the flag's value doesn't parse, or names an unknown source, it returns nil:
+// the caller reports that error when it handles the flag.
 func checkInsertDestWritable(ru *run.Run) error {
 	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
 		return nil
@@ -101,6 +102,9 @@ func checkInsertDestWritable(ru *run.Run) error {
 	destHandle, _, err := source.ParseTableHandle(insertTo)
 	if err != nil {
 		return nil //nolint:nilerr // The caller reports the parse error.
+	}
+	if destHandle == source.ActiveHandle && cmdFlagChanged(ru.Cmd, flag.ActiveSrc) {
+		destHandle, _ = ru.Cmd.Flags().GetString(flag.ActiveSrc)
 	}
 	destSrc, err := ru.Config.Collection.Get(destHandle)
 	if err != nil {
