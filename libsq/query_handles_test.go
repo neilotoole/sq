@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq"
-	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh"
@@ -76,80 +75,85 @@ func newActiveContext(t *testing.T, handles ...string) (*testh.Helper, *libsq.Qu
 
 // TestJoin_activeHandle verifies that a join gives the same SQL and results
 // however its tables name the active source: by its own handle, as @active, or
-// not at all. A join that mixed the first two was planned as a cross-source join.
+// not at all. A join that named it as @active and in one of the other ways was
+// planned as a cross-source join.
 func TestJoin_activeHandle(t *testing.T) {
 	// LEFT, MID and RIGHT are replaced with a handle.
-	joins := []string{
-		"LEFT.actor | join(RIGHT.film_actor, .actor_id) | count",
-		"LEFT.actor | .[0:5] | join(RIGHT.film_actor, .actor_id) | count",
-		"LEFT.actor | join(MID.film_actor, .actor_id) | join(RIGHT.film, .film_id) | count",
-	}
+	const (
+		count        = "LEFT.actor | join(RIGHT.film_actor, .actor_id) | count"
+		countMid     = "LEFT.actor | join(MID.film_actor, .actor_id) | join(RIGHT.film, .film_id) | count"
+		countRange   = "LEFT.actor | order_by(.actor_id) | .[0:5] | join(RIGHT.film_actor, .actor_id) | count"
+		countSubJoin = "LEFT.actor | join(MID.film_actor, .actor_id) | order_by(.film_id) | .[0:5] " +
+			"| join(RIGHT.film, .film_id) | count"
+
+		// The join DB is SQLite, which has no bit_xor function.
+		bitXor = "LEFT.actor | join(RIGHT.film_actor, .actor_id) | _bit_xor(.film_id):x"
+		// An aggregate after a row range needs a subquery. That's decided by the
+		// functions of the database that executes the query, which are looked up
+		// before the query is modeled. The first five rows are all of film 1.
+		bitXorRange = "LEFT.actor | join(RIGHT.film_actor, .actor_id) | order_by(.film_id) | .[0:5] " +
+			"| _bit_xor(.film_id):x"
+	)
 
 	testCases := []struct {
-		name    string
-		queries []string
-		// staged is true if the driver plans the reads of its tables, as
-		// Cassandra's does. The queries then execute on a scratch database, whose
+		name  string
+		query string
+		want  int64
+		// planner is true if the source's driver plans the reads of its tables, as
+		// Cassandra's does. The query then executes on a scratch database, whose
 		// handle is random.
-		staged bool
+		planner bool
 	}{
-		{
-			name: "source",
-			queries: append([]string{
-				// The join DB is SQLite, which has no bit_xor function.
-				"LEFT.actor | join(RIGHT.film_actor, .actor_id) | _bit_xor(.film_id):x",
-				// An aggregate after a row range needs a subquery. That's decided by the
-				// functions of the database that executes the query, which are looked up
-				// before the query is modeled.
-				"LEFT.actor | join(RIGHT.film_actor, .actor_id) | order_by(.film_id) | .[0:5] | _bit_xor(.film_id):x",
-			}, joins...),
-		},
-		{
-			name:    "table_read_planner",
-			queries: joins,
-			staged:  true,
-		},
+		{name: "count", query: count, want: sakila.TblFilmActorCount},
+		{name: "count_mid", query: countMid, want: sakila.TblFilmActorCount},
+		{name: "count_range", query: countRange, want: 117},
+		{name: "count_subquery_join", query: countSubJoin, want: 5},
+		{name: "bit_xor", query: bitXor, want: 878},
+		{name: "bit_xor_range", query: bitXorRange, want: 1},
+		{name: "planner_count_range", query: countRange, want: 117, planner: true},
+		{name: "planner_count_subquery_join", query: countSubJoin, want: 5, planner: true},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			th, qc := newActiveContext(t, sakila.Duck)
-			if tc.staged {
+			var th *testh.Helper
+			var qc *libsq.QueryContext
+			if tc.planner {
 				th, qc = newPlannerContext(t, &plannerDriver{})
+			} else {
+				th, qc = newActiveContext(t, sakila.Duck)
 			}
 			active := qc.Collection.ActiveHandle()
 			handles := []string{active, source.ActiveHandle, ""}
+			mids := handles
+			if !strings.Contains(tc.query, "MID") {
+				mids = []string{""}
+			}
 
-			for _, query := range tc.queries {
-				var want *libsq.RenderResult
-				var wantRecs []record.Record
-				for _, left := range handles {
-					for _, mid := range handles {
-						if mid != active && !strings.Contains(query, "MID") {
-							continue
+			// want is the result for the source's own handle.
+			var want *libsq.RenderResult
+			for _, left := range handles {
+				for _, mid := range mids {
+					for _, right := range handles {
+						q := strings.NewReplacer("LEFT", left, "MID", mid, "RIGHT", right).Replace(tc.query)
+						got, err := libsq.SLQ2SQL(th.Context, qc, q)
+						require.NoError(t, err, q)
+						require.Equal(t, []string{active}, got.Inputs, q)
+						if tc.planner {
+							require.True(t, strings.HasPrefix(got.Target, "@join_"), q)
+							got.Target = ""
+						} else {
+							require.Equal(t, active, got.Target, q)
 						}
-						for _, right := range handles {
-							q := strings.NewReplacer("LEFT", left, "MID", mid, "RIGHT", right).Replace(query)
-							got, err := libsq.SLQ2SQL(th.Context, qc, q)
-							require.NoError(t, err, q)
-							if tc.staged {
-								require.True(t, strings.HasPrefix(got.Target, "@join_"), q)
-								got.Target = ""
-							} else {
-								require.Equal(t, active, got.Target, q)
-							}
-							sink, err := th.QuerySLQWithContext(q, qc)
-							require.NoError(t, err, q)
+						if want == nil {
+							want = got
+						}
+						require.Equal(t, want, got, q)
 
-							if want == nil {
-								// The first query uses only the source's own handle.
-								want, wantRecs = got, sink.Recs
-								require.Equal(t, []string{active}, want.Inputs, q)
-								require.Len(t, wantRecs, 1, q)
-							}
-							require.Equal(t, want, got, q)
-							require.Equal(t, wantRecs, sink.Recs, q)
-						}
+						sink, err := th.QuerySLQWithContext(q, qc)
+						require.NoError(t, err, q)
+						require.Len(t, sink.Recs, 1, q)
+						require.EqualValues(t, tc.want, sink.Recs[0][0], q)
 					}
 				}
 			}
