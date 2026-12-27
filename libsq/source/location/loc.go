@@ -140,15 +140,19 @@ func (l Loc) Scheme() string {
 	return Scheme(l.data().text)
 }
 
-// Filename returns the final component of the file or URL path, as the function
-// Filename does. The error doesn't show a secret.
+// Filename returns the final component of the file or URL path. It returns an error
+// if l is a SQL database's location. The error doesn't show a secret.
 func (l Loc) Filename() (string, error) {
 	text := l.data().text
 	if IsSQL(text) {
-		// The function's error would treat resolved text as a template.
 		return "", errz.Errorf("location is not a file: %s", l)
 	}
-	return Filename(text)
+
+	fields, err := ParseFields(text)
+	if err != nil {
+		return "", err
+	}
+	return fields.Name + fields.Ext, nil
 }
 
 // Ambiguous returns true if l's apparent host:port could be user:password. That

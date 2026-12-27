@@ -238,8 +238,4 @@ func TestLoc_Filename_ErrorOmitsSecret(t *testing.T) {
 	_, err := location.Parse(drivertype.Pg, text).Filename()
 	require.Error(t, err)
 	require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
-
-	_, err = location.Filename(text)
-	require.Error(t, err)
-	require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
 }

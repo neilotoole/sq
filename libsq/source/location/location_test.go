@@ -45,7 +45,7 @@ func TestIsSQL(t *testing.T) {
 	}
 }
 
-func TestFilename(t *testing.T) {
+func TestLoc_Filename(t *testing.T) {
 	testCases := []struct {
 		loc     string
 		want    string
@@ -64,7 +64,7 @@ func TestFilename(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			got, err := location.Filename(tc.loc)
+			got, err := location.Parse(drivertype.None, tc.loc).Filename()
 			if tc.wantErr {
 				require.Error(t, err)
 				return

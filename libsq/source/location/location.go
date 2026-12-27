@@ -64,20 +64,6 @@ func isFileDBScheme(scheme string) bool {
 	return fileDBSchemes[scheme]
 }
 
-// Filename returns the final component of the file/URL path.
-func Filename(loc string) (string, error) {
-	if IsSQL(loc) {
-		return "", errz.Errorf("location is not a file: %s", redactForDiagnostics(loc, false))
-	}
-
-	fields, err := ParseFields(loc)
-	if err != nil {
-		return "", err
-	}
-
-	return fields.Name + fields.Ext, nil
-}
-
 // IsSQL returns true if source location loc seems to be
 // a DSN for a SQL driver.
 func IsSQL(loc string) bool {
