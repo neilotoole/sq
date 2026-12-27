@@ -143,9 +143,10 @@ func (n *TblSelectorNode) SetTable(tbl string) {
 	n.tbl = tbl
 }
 
-// Table returns the table name, without punctuation. It's the name that the user
-// gave, or that of the table's copy in a scratch database. It isn't ready for
-// SQL: driver.Grip.QualifyTable returns the name that a query uses.
+// Table returns the table's name, unquoted and unqualified. It's the name that the
+// user gave, or that of the table's copy in a scratch database. It isn't ready
+// for SQL. For a source's own table, driver.Grip.QualifyTable returns the name
+// that a query uses. A copy's name is a tablefq.T with no schema or catalog.
 func (n *TblSelectorNode) Table() string {
 	return n.tbl
 }
