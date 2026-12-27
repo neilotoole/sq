@@ -103,12 +103,39 @@ func requireMatchingProperties(t *testing.T, handle string, want, got map[string
 			slices.Contains([]string{"timestamp", "pseudo_thread_id", "statement_id", "rand_seed1", "rand_seed2"}, name) {
 			continue
 		}
-		if handle == sakila.RQ && name == "module_list" {
-			require.Equal(t, nativeModules(t, value), nativeModules(t, got[name]))
-			continue
+		if handle == sakila.RQ {
+			// Other packages create and drop tables in the shared rqlite
+			// database between requests. Check the counters' types and
+			// compare the entry for a permanent Sakila table.
+			switch name {
+			case "data_version", "schema_version", "page_count", "freelist_count":
+				require.NotNil(t, value, name)
+				require.IsType(t, value, got[name], name)
+				continue
+			case "table_list":
+				require.Equal(t, actorTableEntry(t, value), actorTableEntry(t, got[name]))
+				continue
+			case "module_list":
+				require.Equal(t, nativeModules(t, value), nativeModules(t, got[name]))
+				continue
+			}
 		}
 		require.True(t, reflect.DeepEqual(value, got[name]), "different setting: %s", name)
 	}
+}
+
+func actorTableEntry(t *testing.T, value any) map[string]any {
+	t.Helper()
+	require.IsType(t, []any{}, value)
+	for _, entry := range value.([]any) {
+		require.IsType(t, map[string]any{}, entry)
+		row := entry.(map[string]any)
+		if row["schema"] == "main" && row["name"] == sakila.TblActor {
+			return row
+		}
+	}
+	t.Fatal("main.actor missing from table_list")
+	return nil
 }
 
 func nativeModules(t *testing.T, value any) []string {

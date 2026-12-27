@@ -366,15 +366,20 @@ func execInspect(cmd *cobra.Command, args []string) error {
 		return ru.Writers.Metadata.DBProperties(props)
 	}
 
-	overviewOnly := req.mode == flag.InspectOverview
+	return writeSourceMetadata(ctx, ru, src, grip, fm, req.mode == flag.InspectOverview)
+}
 
+// writeSourceMetadata serves both inspect and the noninteractive explore overview.
+func writeSourceMetadata(ctx context.Context, ru *run.Run, src *source.Source, grip driver.Grip,
+	fm format.Format, overviewOnly bool,
+) error {
 	var properties map[string]any
 	if OptVerbose.Get(src.Options) && isFormat(fm, format.JSON, format.YAML) {
 		// Read settings before metadata queries can change session state. SQLite,
 		// for example, registers some pragma modules on their first use.
-		db, dbErr := grip.DB(ctx)
-		if dbErr != nil {
-			return errz.Wrapf(dbErr, "failed to read %s database properties", src.Handle)
+		db, err := grip.DB(ctx)
+		if err != nil {
+			return errz.Wrapf(err, "failed to read %s database properties", src.Handle)
 		}
 		if properties, err = grip.SQLDriver().DBProperties(ctx, db); err != nil {
 			return errz.Wrapf(err, "failed to read %s database properties", src.Handle)

@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -43,6 +45,24 @@ func TestCmdExplore_NoTUI_PrintsOverview(t *testing.T) {
 	err := tr.Exec("explore", "--no-tui", src.Handle)
 	require.NoError(t, err)
 	require.Contains(t, tr.Out.String(), src.Handle)
+}
+
+func TestCmdExplore_NoTUI_VerboseOverview(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	for _, fm := range []format.Format{format.JSON, format.YAML} {
+		t.Run(fm.String(), func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			tr.Run.Config.Options[cli.OptFormat.Key()] = fm
+			require.NoError(t, tr.Exec("explore", "--no-tui", src.Handle, "-v", "-M"))
+			got := tr.Out.String()
+			require.Contains(t, got, "db_properties")
+
+			tr.Reset()
+			require.NoError(t, tr.Exec("inspect", src.Handle, "--overview", "-v", "--"+fm.String(), "-M"))
+			require.Equal(t, tr.Out.String(), got)
+		})
+	}
 }
 
 func TestCmdExplore_ParseTableHandle(t *testing.T) {

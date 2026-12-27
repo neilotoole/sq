@@ -174,14 +174,5 @@ func runExploreNoTUI(ctx context.Context, ru *run.Run, src *source.Source) error
 	if err != nil {
 		return errz.Wrapf(err, "failed to open %s", src.Handle)
 	}
-	srcMeta, err := grip.SourceMetadata(ctx, true)
-	if err != nil {
-		return errz.Wrapf(err, "failed to read %s source metadata", src.Handle)
-	}
-	// Display the stored location, as in sq inspect.
-	srcMeta.Location, srcMeta.SecretsResolved = src.Location, src.SecretsResolved
-	if !OptVerbose.Get(src.Options) {
-		srcMeta.DBProperties = nil
-	}
-	return ru.Writers.Metadata.SourceMetadata(srcMeta, false)
+	return writeSourceMetadata(ctx, ru, src, grip, getFormat(ru.Cmd, src.Options), true)
 }
