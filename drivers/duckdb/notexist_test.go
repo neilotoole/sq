@@ -187,12 +187,9 @@ CREATE TABLE main.orders (id INTEGER)`)
 }
 
 // TestTableMetadata_CatalogNamedLikeSchema verifies TableMetadata on a
-// database that has a schema of the same name. With only one of a catalog
-// override and a schema override, a query against the source names the table
-// as "clash"."t", which DuckDB can't resolve, whether or not the table exists.
-// So TableMetadata fails too, and not as not found, rather than describing a
-// table the query can't read. With both overrides, TableMetadata describes the
-// table in that schema, row count included.
+// database that has a schema of the same name. DuckDB can't resolve
+// "clash"."t", so sq must say if "clash" is the catalog or the schema override.
+// See #2365.
 func TestTableMetadata_CatalogNamedLikeSchema(t *testing.T) {
 	dbPath := filepath.Join(tu.TempDir(t), "clash.duckdb")
 	rawDB, err := sql.Open("duckdb", dbPath)
@@ -205,11 +202,19 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 	require.NoError(t, rawDB.Close())
 
 	th := testh.New(t)
-	for i, tc := range []struct{ catalog, schema, table string }{
-		{"clash", "", "does_not_exist"},
-		{"clash", "", "t1"},
-		{"", "clash", "orders"},
-		{"", "clash", "does_not_exist"},
+	for i, tc := range []struct {
+		catalog, schema, table string
+		wantFQ                 string // Empty if the table isn't found.
+		wantRows               int64
+	}{
+		{"clash", "", "t1", "main.t1", 0},
+		{"clash", "", "orders", "", 0},
+		{"clash", "", "does_not_exist", "", 0},
+		{"", "clash", "orders", "clash.orders", 2},
+		{"", "clash", "t1", "", 0},
+		{"", "clash", "does_not_exist", "", 0},
+		{"clash", "clash", "orders", "clash.orders", 2},
+		{"clash", "clash", "t1", "", 0},
 	} {
 		src := &source.Source{
 			Handle:   "@clash_" + strconv.Itoa(i),
@@ -220,23 +225,15 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 		}
 		th.Add(src)
 		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, tc.table)
-		require.Error(t, err, "%+v", tc)
-		require.Nil(t, md, "%+v", tc)
-		require.False(t, errz.Has[*driver.NotExistError](err), "%+v: %v", tc, err)
+		if tc.wantFQ == "" {
+			require.Nil(t, md, "%+v", tc)
+			require.True(t, errz.Has[*driver.NotExistError](err), "%+v: %v", tc, err)
+			continue
+		}
+		require.NoError(t, err, "%+v", tc)
+		require.Equal(t, tc.wantFQ, md.FQName)
+		require.Equal(t, tc.wantRows, md.RowCount)
 	}
-
-	src := &source.Source{
-		Handle:   "@clash_both",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dbPath,
-		Catalog:  "clash",
-		Schema:   "clash",
-	}
-	th.Add(src)
-	md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
-	require.NoError(t, err)
-	require.Equal(t, "clash.orders", md.FQName)
-	require.Equal(t, int64(2), md.RowCount)
 }
 
 // TestTableMetadata_CatalogOnly verifies that a missing table is reported as

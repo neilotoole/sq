@@ -919,7 +919,7 @@ func (p *pipeline) buildQueryModel(ctx context.Context, a *ast.AST) (*queryModel
 		lostOrder *ast.OrderByNode
 	)
 	for _, chunk := range chunks {
-		outer, err := buildSingleQueryModel(p.qc, chunk, qm)
+		outer, err := p.buildSingleQueryModel(ctx, chunk, qm)
 		if err != nil {
 			return nil, err
 		}
@@ -1238,7 +1238,7 @@ func (qm *queryModel) keepInnerOrder() {
 
 // buildSingleQueryModel creates a queryModel instance from the AST, treating
 // it as a single query. If inner is non-nil, the query reads from inner.
-func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*queryModel, error) {
+func (p *pipeline) buildSingleQueryModel(ctx context.Context, a *ast.AST, inner *queryModel) (*queryModel, error) {
 	if len(a.Segments()) == 0 {
 		return nil, errz.Errorf("invalid query: no segments")
 	}
@@ -1251,7 +1251,7 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 	)
 
 	qm.Table = insp.FindFirstTableSelector()
-	if err = specifyTableFully(qc, qm.Table); err != nil {
+	if err = p.specifyTableFully(ctx, qm.Table); err != nil {
 		return nil, err
 	}
 
@@ -1271,7 +1271,7 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 			// table's source, not the active source.
 			join.Table().SetHandle(leftTbl.Handle())
 		}
-		if err = specifyTableFully(qc, join.Table()); err != nil {
+		if err = p.specifyTableFully(ctx, join.Table()); err != nil {
 			return nil, err
 		}
 	}
@@ -1350,7 +1350,7 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 
 // specifyTableFully sets the handle, catalog and schema for tbl, if
 // possible. If tbl is nil, this is a no-op.
-func specifyTableFully(qc *QueryContext, tbl *ast.TblSelectorNode) error {
+func (p *pipeline) specifyTableFully(ctx context.Context, tbl *ast.TblSelectorNode) error {
 	if tbl == nil {
 		return nil
 	}
@@ -1358,43 +1358,61 @@ func specifyTableFully(qc *QueryContext, tbl *ast.TblSelectorNode) error {
 	if tbl.Handle() == "" {
 		// It's possible that there's no active source: this
 		// is effectively a no-op in that case.
-		tbl.SetHandle(qc.Collection.ActiveHandle())
+		tbl.SetHandle(p.qc.Collection.ActiveHandle())
+	}
+	if tbl.Handle() == "" {
+		return nil
 	}
 
-	if tbl.Handle() != "" {
-		// Check if the source has catalog and schema overrides set,
-		// and if so, update tbl with those values.
-		src, err := qc.Collection.Get(tbl.Handle())
+	// Check if the source has catalog and schema overrides set,
+	// and if so, update tbl with those values.
+	src, err := p.qc.Collection.Get(tbl.Handle())
+	if err != nil {
+		return err
+	}
+	if src.Catalog == "" && src.Schema == "" {
+		return nil
+	}
+
+	drvr, err := p.qc.Grips.DriverFor(src.Type)
+	if err != nil {
+		return err
+	}
+
+	tfq := tbl.Table()
+	if src.Catalog != "" {
+		// Only some drivers (e.g. Postgres) can qualify a table name
+		// with a catalog. On the others (e.g. MySQL, Oracle) the
+		// catalog would render as part of the name, and the query
+		// would fail or read the wrong table, so it's dropped.
+		//
+		// With a catalog-only override (--src.schema=CATALOG.), let
+		// drivers connected to that catalog resolve the unqualified
+		// name using the connection's default schema lookup. They
+		// would read catalog.table as schema.table. See sq#1840.
+		if sqlDrvr, ok := drvr.(driver.SQLDriver); ok {
+			dia := sqlDrvr.Dialect()
+			if dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
+				tfq.Catalog = src.Catalog
+			}
+		}
+	}
+	if src.Schema != "" {
+		tfq.Schema = src.Schema
+	}
+
+	if _, ok := drvr.(driver.TableQualifier); ok && !p.checkOnly {
+		// Only the grip's driver knows the name of the database. The query
+		// uses the same cached grip later.
+		grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
 		if err != nil {
 			return err
 		}
-
-		tfq := tbl.Table()
-		if src.Catalog != "" {
-			// Only some drivers (e.g. Postgres) can qualify a table name
-			// with a catalog. On the others (e.g. MySQL, Oracle) the
-			// catalog would render as part of the name, and the query
-			// would fail or read the wrong table, so it's dropped.
-			drvr, err := qc.Grips.DriverFor(src.Type)
-			if err != nil {
-				return err
-			}
-			// With a catalog-only override (--src.schema=CATALOG.), let
-			// drivers connected to that catalog resolve the unqualified
-			// name using the connection's default schema lookup. They
-			// would read catalog.table as schema.table. See sq#1840.
-			if sqlDrvr, ok := drvr.(driver.SQLDriver); ok {
-				dia := sqlDrvr.Dialect()
-				if dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
-					tfq.Catalog = src.Catalog
-				}
-			}
+		if q, ok := grip.SQLDriver().(driver.TableQualifier); ok {
+			tfq = q.QualifyTable(tfq)
 		}
-		if src.Schema != "" {
-			tfq.Schema = src.Schema
-		}
-		tbl.SetTable(tfq)
 	}
 
+	tbl.SetTable(tfq)
 	return nil
 }

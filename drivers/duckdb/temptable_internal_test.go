@@ -153,3 +153,47 @@ CREATE TABLE `+stringz.DoubleQuote(tbl)+` (id INTEGER)`)
 	require.NoError(t, conn.QueryRowContext(ctx, "SELECT count(*) FROM "+fq.String()).Scan(&n))
 	require.Equal(t, 1, n)
 }
+
+// TestExists_NameCase verifies that the lookups of a table and a schema ignore
+// case as DuckDB does: only that of ASCII letters. See #2368.
+func TestExists_NameCase(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("duckdb", "")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.ExecContext(ctx, `CREATE SCHEMA "AltÄ"; CREATE TABLE "AltÄ"."MixedÄ" (id INTEGER)`)
+	require.NoError(t, err)
+
+	for name, want := range map[string]bool{"AltÄ": true, "aLTÄ": true, "Altä": false, "Alt": false, "": false} {
+		got, err := schemaExists(ctx, db, name)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "schema %q", name)
+	}
+	for name, want := range map[string]bool{"MixedÄ": true, "mIXEDÄ": true, "Mixedä": false, "Mixed": false} {
+		got, err := tableExists(ctx, db, "AltÄ", name)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "table %q", name)
+
+		// DuckDB agrees.
+		_, err = db.ExecContext(ctx, `SELECT * FROM "aLTÄ".`+stringz.DoubleQuote(name))
+		require.Equal(t, want, err == nil, "query of table %q: %v", name, err)
+	}
+}
+
+func TestQualifyTable(t *testing.T) {
+	d := &driveri{database: "Sales", catalog: "Sales", schema: "x"}
+	for _, tc := range []struct{ in, want tablefq.T }{
+		{tablefq.T{Table: "t"}, tablefq.T{Table: "t"}},
+		{tablefq.T{Schema: "alt", Table: "t"}, tablefq.T{Schema: "alt", Table: "t"}},
+		{tablefq.T{Schema: "sales", Table: "t"}, tablefq.T{Catalog: "Sales", Schema: "sales", Table: "t"}},
+		{tablefq.T{Catalog: "sales", Table: "t"}, tablefq.T{Table: "t"}},
+		{tablefq.T{Catalog: "other", Table: "t"}, tablefq.T{Catalog: "other", Table: "t"}},
+		{
+			tablefq.T{Catalog: "sales", Schema: "sales", Table: "t"},
+			tablefq.T{Catalog: "sales", Schema: "sales", Table: "t"},
+		},
+	} {
+		require.Equal(t, tc.want, d.QualifyTable(tc.in))
+		require.Equal(t, tc.in, (&driveri{}).QualifyTable(tc.in), "the name of the database isn't known")
+	}
+}

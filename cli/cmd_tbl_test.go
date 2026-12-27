@@ -334,6 +334,99 @@ func TestCmdTbl_SchemaOverride_DuckDB(t *testing.T) {
 	requireCount("3", "sales.main.t")
 }
 
+// TestDuckDB_SchemaNamedLikeDatabase verifies queries and writes if a schema has
+// the same name as the database, which DuckDB derives from the file name. DuckDB
+// can't resolve "sales"."t" then. It also verifies that sq ignores the case of
+// names, as DuckDB does. See #2365 and #2368.
+func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
+	th := testh.New(t)
+	dir := tu.TempDir(t)
+	newSrc := func(handle, name string) source.Source {
+		return source.Source{Handle: handle, Type: drivertype.DuckDB, Location: "duckdb://" + filepath.Join(dir, name)}
+	}
+	sales, shop := newSrc("@sales", "sales.duckdb"), newSrc("@shop", "shop.duckdb")
+	run := func(srcs []source.Source, args ...string) (string, error) {
+		t.Helper()
+		tr := testrun.New(th.Context, t, nil).Add(srcs...)
+		if args[0] != "inspect" {
+			args = append(args, "--csv", "--no-header")
+		}
+		err := tr.Exec(args...)
+		return strings.TrimSpace(tr.OutString()), err
+	}
+
+	srcs := []source.Source{sales, shop} // The first is active.
+	for _, args := range [][]string{
+		{"@sales", "CREATE SCHEMA sales"},
+		{"@sales", "CREATE TABLE sales.sales.t (id INTEGER)"},
+		{"@sales", "INSERT INTO sales.sales.t VALUES (1)"},
+		{"@sales", `CREATE TABLE sales.sales."Mixed" (id INTEGER, name TEXT)`},
+		{"@sales", `INSERT INTO sales.sales."Mixed" VALUES (1, 'a')`},
+		{"@sales", "CREATE TABLE sales.main.t (id INTEGER)"},
+		{"@sales", "INSERT INTO sales.main.t VALUES (7)"},
+		{"@shop", "CREATE TABLE t (id INTEGER)"},
+		{"@shop", "INSERT INTO t VALUES (1)"},
+	} {
+		_, err := run(srcs, "sql", "--src", args[0], args[1])
+		require.NoError(t, err, args)
+	}
+
+	for _, tc := range []struct {
+		schema, query, want string
+	}{
+		{"sales", ".t", "1"},
+		{"SALES", ".t", "1"},
+		{"sales.sales", ".t", "1"},
+		{"sales.", ".t", "7"}, // The database, and so its default schema.
+		{"sales", ".t | join(.Mixed, .id) | .name", "a"},
+		{"sales", ".t | join(@shop.t, .id) | .[0:1] | count", "1"},
+		{"sales", ".t | .id | where(.id == 1) | .[0:1]", "1"},
+	} {
+		got, err := run(srcs, "--src.schema", tc.schema, tc.query)
+		require.NoError(t, err, "%+v", tc)
+		require.Equal(t, tc.want, got, "%+v", tc)
+	}
+
+	_, err := run(srcs, "inspect", "@sales.t", "--src.schema", "sales")
+	require.NoError(t, err)
+	_, err = run(srcs, "--src.schema", "sales", ".t", "--insert", "@sales.t2")
+	require.NoError(t, err)
+	_, err = run(srcs, "sql", "--src.schema", "SaLeS", "--insert", "@sales.mIXED", "SELECT 2 AS ID")
+	require.NoError(t, err)
+	got, err := run(srcs, "sql", "SELECT (SELECT count(*) FROM sales.sales.t2), (SELECT sum(id) FROM sales.sales.mixed)")
+	require.NoError(t, err)
+	require.Equal(t, "1,3", got)
+
+	// The saved schema doesn't exist, but it's the name of the database.
+	noSchema, noCatalog := shop, shop
+	noSchema.Schema = "shop"
+	_, err = run([]source.Source{noSchema}, ".t")
+	require.Error(t, err, "the query must not read from main")
+
+	// The saved catalog isn't the source's database.
+	noCatalog.Catalog = "nope"
+	for _, args := range [][]string{
+		{".t"},
+		{"tbl", "truncate", ".t"},
+		{"tbl", "copy", ".t", ".t_copy"},
+		{"tbl", "drop", ".t"},
+		{"sql", "--insert", "@shop.t", "SELECT 2 AS id"},
+		{"sql", "--insert", "@shop.t_new", "SELECT 2 AS id"},
+	} {
+		tr := testrun.New(th.Context, t, nil).Add(noCatalog)
+		require.Error(t, tr.Exec(args...), "%v", args)
+	}
+
+	// The saved catalog is the source's database.
+	noCatalog.Catalog = "shop"
+	_, err = run([]source.Source{noCatalog}, ".t", "--insert", "@shop.t")
+	require.NoError(t, err)
+	got, err = run([]source.Source{shop}, "sql",
+		"SELECT (SELECT count(*) FROM t), (SELECT count(*) FROM duckdb_tables())")
+	require.NoError(t, err)
+	require.Equal(t, "2,1", got)
+}
+
 // requireUnsupported requires that err matches errors.ErrUnsupported, as
 // sq's writes to a read-only source do.
 func requireUnsupported(t *testing.T, err error) {

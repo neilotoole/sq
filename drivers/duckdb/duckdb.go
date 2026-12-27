@@ -62,43 +62,68 @@ var _ driver.SQLDriver = (*driveri)(nil)
 type driveri struct {
 	log *slog.Logger
 
-	// catalog and schema are the names that statements give an unqualified
-	// table: see qualify. They're set, both or neither, if the driver was opened
-	// for a source with a schema override. The session's current schema is the
-	// override too, but if the schema doesn't exist, or doesn't have the table,
-	// DuckDB also looks for an unqualified name in main. They're set only on the
-	// driver that a grip returns, not on the one that Provider returns.
-	catalog string
-	schema  string
+	// database is the name of the source's database, which DuckDB derives from
+	// the name of the file. The fields catalog and schema are the names that
+	// statements give an unqualified table: see qualify. All three are set, or
+	// none, if the driver was opened for a source with a catalog or schema
+	// override. The session's current schema is the override too, but if the
+	// schema doesn't exist, or doesn't have the table, DuckDB also looks for an
+	// unqualified name in main. They're set only on the driver that a grip
+	// returns, not on the one that Provider returns.
+	database string
+	catalog  string
+	schema   string
 }
 
-// forSource returns a driver like d, but with src's schema override, if any. The
-// arg db is a connection to src.
+// defaultSchema is the schema of a source without a schema override.
+const defaultSchema = "main"
+
+// forSource returns a driver like d, but with src's catalog and schema
+// overrides, if any. The arg db is a connection to src.
 func (d *driveri) forSource(ctx context.Context, db sqlz.DB, src *source.Source) (*driveri, error) {
-	d2 := &driveri{log: d.log}
-	if src.Schema == "" {
-		return d2, nil
+	if src.Catalog == "" && src.Schema == "" {
+		return &driveri{log: d.log}, nil
 	}
 
-	// SCHEMA.TABLE isn't enough: it's ambiguous, and an error, if the database
-	// has the same name as the schema, as with schema "sales" in sales.duckdb.
-	catalog := src.Catalog
-	if catalog == "" {
-		var err error
-		if catalog, err = d.CurrentCatalog(ctx, db); err != nil {
-			return nil, err
-		}
+	database, err := d.CurrentCatalog(ctx, db)
+	if err != nil {
+		return nil, err
 	}
-	d2.catalog, d2.schema = catalog, src.Schema
-	return d2, nil
+	return &driveri{
+		log:      d.log,
+		database: database,
+		// If the catalog override isn't the source's database, it doesn't exist,
+		// so a statement that names it fails.
+		catalog: cmp.Or(src.Catalog, database),
+		schema:  cmp.Or(src.Schema, defaultSchema),
+	}, nil
 }
 
 // qualify returns tbl with d's catalog and schema, if tbl has no schema and d
 // has an override. Otherwise it returns tbl unchanged, and DuckDB looks for an
-// unqualified name in the current schema, and then in main.
+// unqualified name in the current schema, and then in main. It's for statements
+// that change a table: for a query, see QualifyTable.
 func (d *driveri) qualify(tbl tablefq.T) tablefq.T {
 	if tbl.Schema == "" && d.schema != "" {
 		tbl.Catalog, tbl.Schema = d.catalog, d.schema
+	}
+	return tbl
+}
+
+var _ driver.TableQualifier = (*driveri)(nil)
+
+// QualifyTable implements driver.TableQualifier. In X.TABLE, DuckDB takes X to
+// be a database or a schema, whichever exists. If both do, as with schema "sales"
+// in sales.duckdb, that's an error. So if X is the name of the database,
+// QualifyTable says which one it is. DuckDB finds an unqualified name in the
+// default schema, because a source without a schema override uses that.
+func (d *driveri) QualifyTable(tbl tablefq.T) tablefq.T {
+	switch {
+	case d.database == "":
+	case tbl.Catalog == "" && identEqualFold(tbl.Schema, d.database):
+		tbl.Catalog = d.database
+	case tbl.Schema == "" && identEqualFold(tbl.Catalog, d.database):
+		tbl.Catalog = ""
 	}
 	return tbl
 }
@@ -924,7 +949,7 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	if err != nil {
 		return nil, err
 	}
-	countName := tablefq.T{Catalog: g.src.Catalog, Schema: g.src.Schema, Table: tblName}.
+	countName := g.drvr.QualifyTable(tablefq.T{Catalog: g.src.Catalog, Schema: g.src.Schema, Table: tblName}).
 		Render(g.drvr.Dialect().Enquote)
 	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, countName)
 	// The lookup searches only non-internal tables and views, so it misses
