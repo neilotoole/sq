@@ -75,7 +75,7 @@ func (p *pipeline) isStaged(handle string) bool {
 	if err != nil {
 		return false
 	}
-	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(handle))
+	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(src))
 	if err != nil {
 		return false
 	}
@@ -133,7 +133,7 @@ func (p *pipeline) openHandle(ctx context.Context, handle string) (driver.Grip, 
 	if err != nil {
 		return nil, err
 	}
-	return p.qc.Grips.Open(ctx, src, p.qc.openModeFor(handle))
+	return p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src))
 }
 
 // colNames returns the names of the columns of tbl, a table of grip's source.
@@ -169,7 +169,7 @@ func (p *pipeline) prepareTableRead(ctx context.Context, qm *queryModel) (bool, 
 	if err != nil || !plan.Complete {
 		return false, err
 	}
-	p.targetGrip, p.targetSQL, p.tableRead = rt.grip, plan.SQL, plan
+	p.target, p.targetSQL, p.tableRead = queryTarget{grip: rt.grip}, plan.SQL, plan
 	return true, nil
 }
 
@@ -399,16 +399,26 @@ func (p *pipeline) stagedTableRead(qm *queryModel, tbl *ast.TblSelectorNode) (*d
 	return read, terms
 }
 
-// planStagedRead plans the read of tbl, if it's one of p.reads. Otherwise it
-// returns nil, and the table is read with SELECT *.
-func (p *pipeline) planStagedRead(ctx context.Context, qm *queryModel, tbl *ast.TblSelectorNode,
-) (*driver.TableReadPlan, error) {
+// planStagedRead plans the read of tbl, a table of the source named by handle,
+// for a query that's executed on the scratch database. The caller sets the
+// result's toTbl.
+func (p *pipeline) planStagedRead(ctx context.Context, qm *queryModel, tbl *ast.TblSelectorNode, handle string,
+) (*plannedRead, error) {
 	rt := p.reads[tbl]
 	if rt == nil {
-		return nil, nil //nolint:nilnil
+		grip, err := p.openHandle(ctx, handle)
+		if err != nil {
+			return nil, err
+		}
+		plan, err := driver.PlanTableRead(ctx, grip, &driver.TableRead{Table: tbl.Table(), Limit: -1})
+		if err != nil {
+			return nil, err
+		}
+		return &plannedRead{fromGrip: grip, fromTbl: tbl.Table(), plan: plan}, nil
 	}
+
 	read, terms := p.stagedTableRead(qm, tbl)
-	plan, err := rt.planner.PlanTableRead(ctx, rt.grip, read)
+	plan, err := driver.PlanTableRead(ctx, rt.grip, read)
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +433,7 @@ func (p *pipeline) planStagedRead(ctx context.Context, qm *queryModel, tbl *ast.
 			p.appliedTerms[term] = true
 		}
 	}
-	return plan, nil
+	return &plannedRead{fromGrip: rt.grip, fromTbl: rt.table, plan: plan, isNative: true}, nil
 }
 
 // renderWhere renders qm's where clause, without the terms that the reads of
@@ -461,7 +471,7 @@ func (p *pipeline) checkScratch() error {
 	if len(p.reads) == 0 {
 		return nil
 	}
-	dia := p.targetGrip.SQLDriver().Dialect()
+	dia := p.target.sqlDriver().Dialect()
 	for m := p.root; m != nil; m = m.Inner {
 		for _, c := range p.clauses(m) {
 			if p.appliedTerms[c.node] {
@@ -521,55 +531,46 @@ func scratchCheck(from, to driver.Grip) func(record.Meta, record.Record) error {
 	}
 }
 
-// stageFrom adds the tasks that copy the rows of the tables that qm reads and
-// joins, all of one source, to the scratch database, and returns the FROM
-// clause that reads them there.
+// stageFrom plans the reads of the tables that qm reads and joins, all of one
+// source, which are loaded into a join DB, and returns the FROM clause that
+// reads them there.
 //
-// On return, pipeline.rc will be set.
-func (p *pipeline) stageFrom(ctx context.Context, qm *queryModel) (fromClause string, fromGrip driver.Grip, err error) {
-	if err = p.openJoin(ctx, &joinClause{leftTbl: qm.Table}); err != nil {
-		return "", nil, err
+// On return, pipeline.rc and pipeline.target will be set.
+func (p *pipeline) stageFrom(ctx context.Context, qm *queryModel) (fromClause string, err error) {
+	if err = p.setJoinTarget(ctx); err != nil {
+		return "", err
 	}
 	p.setTargetContext(ctx)
 	p.useSourceNames(ctx, qm.Table.Handle())
 	if err = p.stageTables(ctx, qm); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if len(qm.Joins) > 0 {
-		fromClause, err = p.rc.Renderer.Join(p.rc, qm.Table, qm.Joins)
-	} else {
-		fromClause, err = p.rc.Renderer.FromTable(p.rc, qm.Table)
+		return p.rc.Renderer.Join(p.rc, qm.Table, qm.Joins)
 	}
-	return fromClause, p.targetGrip, err
+	return p.rc.Renderer.FromTable(p.rc, qm.Table)
 }
 
-// stageTables adds the tasks that copy the rows of the tables that qm itself
-// reads and joins, all of one source, to the scratch database. It renames each
-// table to its copy, whose name no other copy has: a query that joins a table
-// to a subquery of the same table has two copies, which can hold different
-// rows. The table keeps its name in qm, as its alias.
+// stageTables plans the reads of the tables that qm itself reads and joins, all
+// of one source. It renames each table to its copy, whose name no other copy
+// has: a query that joins a table to a subquery of the same table has two
+// copies, which can hold different rows. The table keeps its name in qm, as its
+// alias.
 func (p *pipeline) stageTables(ctx context.Context, qm *queryModel) error {
 	for _, tbl := range qm.levelTables() {
-		plan, err := p.planStagedRead(ctx, qm, tbl)
+		read, err := p.planStagedRead(ctx, qm, tbl, tbl.Handle())
 		if err != nil {
 			return err
 		}
 		name := tbl.TblAliasOrName().Table
-		task := &joinCopyTask{
-			fromGrip: p.reads[tbl].grip,
-			fromTbl:  p.reads[tbl].table,
-			plan:     plan,
-			toGrip:   p.targetGrip,
-			toTbl:    tablefq.New(p.uniqueStagedName(name)),
-		}
-		p.tasks = append(p.tasks, task)
-		tbl.SetTable(task.toTbl)
+		read.toTbl = tablefq.New(p.uniqueStagedName(name))
+		p.staged = append(p.staged, read)
+		tbl.SetTable(read.toTbl)
 		tbl.SetAlias("")
-		if name != task.toTbl.Table {
+		if name != read.toTbl.Table {
 			tbl.SetAlias(name)
 		}
 	}
-	p.tasksSingleWriter = p.targetGrip.SQLDriver().Dialect().SingleWriter
 	return nil
 }
 
@@ -588,15 +589,19 @@ func (p *pipeline) uniqueStagedName(name string) string {
 	return candidate
 }
 
-// setTargetContext sets p.rc to render for p.targetGrip.
+// setTargetContext sets p.rc to render for p.target. A scratch database's version
+// is left empty, as the database doesn't exist yet. The renderers of the engines
+// that sq uses for scratch databases don't need it.
 func (p *pipeline) setTargetContext(ctx context.Context) {
-	drvr := p.targetGrip.SQLDriver()
+	drvr := p.target.sqlDriver()
 	p.rc = &render.Context{
 		Renderer: drvr.Renderer(),
 		Args:     p.qc.Args,
-		Schema:   p.targetGrip.Source().Schema,
+		Schema:   p.target.source().Schema,
 		Dialect:  drvr.Dialect(),
-		DBSemver: dbSemverOf(ctx, p.targetGrip),
+	}
+	if p.target.grip != nil {
+		p.rc.DBSemver = dbSemverOf(ctx, p.target.grip)
 	}
 	for node, val := range p.operands {
 		if p.rc.Operands == nil {
