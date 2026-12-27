@@ -389,6 +389,33 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 	}
 }
 
+// TestFlagActiveSchema_CatalogOnly verifies that --src.schema CATALOG. uses
+// the catalog's default schema even when the source has a saved schema.
+// See https://github.com/neilotoole/sq/issues/2356.
+func TestFlagActiveSchema_CatalogOnly(t *testing.T) {
+	t.Parallel()
+
+	src := source.Source{
+		Handle:   "@shop",
+		Type:     drivertype.DuckDB,
+		Location: "duckdb://" + filepath.Join(tu.TempDir(t), "shop.duckdb"),
+	}
+	tr := testrun.New(t.Context(), t, nil).Hush().Add(src)
+	require.NoError(t, tr.Exec("sql", "CREATE SCHEMA sales"))
+
+	src.Schema = "sales"
+	tr = testrun.New(t.Context(), t, nil).Hush().Add(src)
+	require.NoError(t, tr.Exec("--src.schema", "shop.", "-H", "schema()"))
+	require.Equal(t, "main", tr.OutString())
+
+	require.NoError(t, tr.Reset().Exec("inspect", "@shop", "--schemata", "--src.schema=shop.", "--json"))
+	require.Equal(t, "main", tr.JQ(".[] | select(.active) | .schema"))
+
+	// The override must leave the saved schema intact.
+	require.NoError(t, tr.Reset().Exec("-H", "schema()"))
+	require.Equal(t, "sales", tr.OutString())
+}
+
 // TestFlagActiveSchema_QuerySourceDuckDB verifies that --src.schema changes
 // the schema that a query reads from a source it names, when that source isn't
 // the active source.
