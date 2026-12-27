@@ -7,6 +7,7 @@ import (
 	rand "math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -63,11 +64,12 @@ func (st *scriptTest) exec(script string) (libsq.ScriptResult, error) {
 		strings.NewReader("SET search_path TO "+st.schema+"; "+script), st.opts())
 }
 
-func (st *scriptTest) rowCount(t *testing.T, tbl string) (n int64) {
+// rowCount returns the number of rows in table t.
+func (st *scriptTest) rowCount(t *testing.T) (n int64) {
 	t.Helper()
 	db, err := st.grip.DB(st.th.Context)
 	require.NoError(t, err)
-	require.NoError(t, db.QueryRowContext(st.th.Context, "SELECT count(*) FROM "+st.schema+"."+tbl).Scan(&n))
+	require.NoError(t, db.QueryRowContext(st.th.Context, "SELECT count(*) FROM "+st.schema+".t").Scan(&n))
 	return n
 }
 
@@ -184,6 +186,25 @@ func TestExecScript(t *testing.T) {
 				"ROLLBACK AND CHAIN; INSERT INTO t VALUES (4); ROLLBACK AND NO CHAIN; INSERT INTO t VALUES (5); TABLE t;",
 			libsq.ScriptResult{Stmts: 10, Results: 1, Affected: 5},
 			[]int{2},
+		},
+		{
+			"with_query", "",
+			"CREATE TABLE t(a INT); INSERT INTO t VALUES (1), (2); " +
+				"WITH x AS (SELECT a FROM t) (SELECT a FROM x) ORDER BY a; " +
+				"WITH x AS (SELECT a FROM t) (SELECT a FROM x) UNION ALL SELECT 3; " +
+				"PREPARE i AS INSERT INTO t VALUES (4) RETURNING a; EXECUTE i; " +
+				"INSERT INTO t SELECT 1 AS returning; TABLE t;",
+			libsq.ScriptResult{Stmts: 8, Results: 4, Affected: 3},
+			[]int{2, 3, 1, 4},
+		},
+		{
+			"with_search", "v14.0.0",
+			"WITH RECURSIVE x(a) AS (SELECT 1 UNION ALL SELECT a + 1 FROM x WHERE a < 3) " +
+				"SEARCH DEPTH FIRST BY a SET o SELECT a FROM x ORDER BY o; " +
+				"WITH RECURSIVE x(a) AS (SELECT 1 UNION ALL SELECT a % 3 + 1 FROM x) " +
+				"CYCLE a SET c USING p SELECT a FROM x WHERE NOT c;",
+			libsq.ScriptResult{Stmts: 2, Results: 2},
+			[]int{3, 3},
 		},
 		{
 			"copy", "",
@@ -337,7 +358,7 @@ func TestExecScript_Error(t *testing.T) {
 			// Before Postgres 12, the type is "integer".
 			got := strings.ReplaceAll(err.Error(), "for type integer", "for integer")
 			require.Equal(t, tc.want, got)
-			require.Equal(t, tc.wantRows, st.rowCount(t, "t"))
+			require.Equal(t, tc.wantRows, st.rowCount(t))
 		})
 	}
 }
@@ -356,8 +377,11 @@ func TestExecScript_WriterError(t *testing.T) {
 	t.Parallel()
 
 	for name, stmt := range map[string]string{
-		"returning": "INSERT INTO t SELECT generate_series(1, 20000) RETURNING a",
-		"with":      "WITH x AS (INSERT INTO t SELECT generate_series(1, 20000) RETURNING a) SELECT a FROM x",
+		"returning":   "INSERT INTO t SELECT generate_series(1, 20000) RETURNING a",
+		"with":        "WITH x AS (INSERT INTO t SELECT generate_series(1, 20000) RETURNING a) SELECT a FROM x",
+		"with_parens": "(WITH x AS (INSERT INTO t SELECT generate_series(1, 20000) RETURNING a) SELECT a FROM x)",
+		"execute":     "PREPARE i AS INSERT INTO t SELECT generate_series(1, 20000) RETURNING a; EXECUTE i",
+		"explain":     "EXPLAIN ANALYZE INSERT INTO t SELECT generate_series(1, 20000)",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -369,9 +393,35 @@ func TestExecScript_WriterError(t *testing.T) {
 			_, err := libsq.ExecScript(st.th.Context, st.grip,
 				strings.NewReader("SET search_path TO "+st.schema+"; CREATE TABLE t(a INT); "+stmt), opts)
 			require.ErrorContains(t, err, "disk full")
-			require.Equal(t, int64(0), st.rowCount(t, "t"))
+			require.Equal(t, int64(0), st.rowCount(t))
 		})
 	}
+}
+
+// TestExecScript_CancelCommit cancels while the changes of a statement with a
+// RETURNING clause are committed. The statement must then be reported as
+// completed, because its changes are kept.
+func TestExecScript_CancelCommit(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	st := newScriptTest(t)
+	ctx, cancel := context.WithCancel(st.th.Context)
+	defer cancel()
+	opts := st.opts()
+	opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) {
+		// By then, the commit is waiting for the trigger.
+		time.AfterFunc(time.Second, cancel)
+		return output.NewRecordWriterAdapter(ctx, &testh.RecordSink{}), nil
+	}
+	got, err := libsq.ExecScript(ctx, st.grip, strings.NewReader("SET search_path TO "+st.schema+"; "+
+		"CREATE TABLE t(a INT); CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(2); "+
+		"RETURN NULL; END $$; "+
+		"CREATE CONSTRAINT TRIGGER g AFTER INSERT ON t DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE PROCEDURE f(); "+
+		"INSERT INTO t VALUES (1) RETURNING a; INSERT INTO t VALUES (2);"), opts)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 5, got.Stmts)
+	require.Equal(t, int64(1), st.rowCount(t))
 }
 
 // TestExecScript_CancelCopy verifies that a script can be canceled while it
@@ -392,7 +442,7 @@ func TestExecScript_CancelCopy(t *testing.T) {
 	}()
 	_, err := libsq.ExecScript(ctx, st.grip, pr, st.opts())
 	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, int64(0), st.rowCount(t, "t"))
+	require.Equal(t, int64(0), st.rowCount(t))
 }
 
 // TestSplitter_MatchesPostgres splits scripts made of random pieces, and

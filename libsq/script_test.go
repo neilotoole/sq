@@ -111,6 +111,12 @@ func TestExecScript_Result(t *testing.T) {
 			[][]record.Record{{{int64(2)}}},
 		},
 		{
+			"with_query",
+			"CREATE TABLE q(a); WITH x AS (SELECT 1 AS a) SELECT a FROM x;",
+			libsq.ScriptResult{Stmts: 2, Results: 1},
+			[][]record.Record{{{int64(1)}}},
+		},
+		{
 			// A backslash isn't an escape in SQLite.
 			"backslash_in_insert",
 			`CREATE TABLE t(a,b); INSERT INTO t VALUES ('C:\','x; RETURNING y'); SELECT count(*) FROM t;`,
@@ -410,6 +416,29 @@ func TestExecScript_DuckDB(t *testing.T) {
 			[]int{1},
 		},
 		{
+			// The names of the columns are those that DuckDB uses when there's no result.
+			"prepared_count",
+			"CREATE TABLE t(a INT); PREPARE Q AS SELECT 5 AS Count; EXECUTE q; PREPARE \"r\" AS SELECT 5 AS \"Success\"; " +
+				"EXECUTE r; PREPARE i AS INSERT INTO t VALUES ($1) RETURNING a AS Count; EXECUTE i(5); " +
+				"PREPARE i AS INSERT INTO t VALUES ($1); EXECUTE i(6); " +
+				"WITH x AS (FROM t) (SELECT a FROM x) ORDER BY a;",
+			libsq.ScriptResult{Stmts: 10, Results: 4},
+			[]int{1, 1, 1, 2},
+		},
+		{
+			"copy_return",
+			"COPY (SELECT 1) TO '" + csv + ".3' (RETURN_FILES); COPY (SELECT 1) TO '" + csv + ".4' (FORMAT csv);",
+			libsq.ScriptResult{Stmts: 2, Results: 1},
+			[]int{1},
+		},
+		{
+			// Without the real function, there would seem to be a transaction.
+			"tx_id_macro",
+			"CREATE TABLE t(a INT); CREATE MACRO current_transaction_id() AS 1; INSERT INTO t VALUES (1) RETURNING a; FROM t;",
+			libsq.ScriptResult{Stmts: 4, Results: 2, Affected: 1},
+			[]int{1, 1},
+		},
+		{
 			"session",
 			"CREATE TEMP TABLE t(a INT); SET VARIABLE x = 3; INSERT INTO t VALUES (getvariable('x')); FROM t WHERE a = 3;",
 			libsq.ScriptResult{Stmts: 4, Results: 1, Affected: 1},
@@ -480,17 +509,22 @@ func TestExecScript_DuckDB(t *testing.T) {
 		require.Equal(t, int64(0), st.rowCount(t))
 	})
 
-	t.Run("returning_writer_error", func(t *testing.T) {
-		st := newScriptTestFor(t, drivertype.DuckDB)
-		opts := st.opts()
-		opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) {
-			return output.NewRecordWriterAdapter(st.th.Context, &failingRecordSink{}), nil
-		}
-		_, err := libsq.ExecScript(st.th.Context, st.grip,
-			strings.NewReader("CREATE TABLE t(a INT); INSERT INTO t FROM range(20000) RETURNING a;"), opts)
-		require.ErrorContains(t, err, "disk full")
-		require.Equal(t, int64(0), st.rowCount(t))
-	})
+	for name, stmt := range map[string]string{
+		"returning": "INSERT INTO t FROM range(20000) RETURNING a;",
+		"execute":   "PREPARE i AS INSERT INTO t FROM range(20000) RETURNING a; EXECUTE i;",
+		"explain":   "EXPLAIN ANALYZE INSERT INTO t FROM range(20000);",
+	} {
+		t.Run("writer_error_"+name, func(t *testing.T) {
+			st := newScriptTestFor(t, drivertype.DuckDB)
+			opts := st.opts()
+			opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) {
+				return output.NewRecordWriterAdapter(st.th.Context, &failingRecordSink{}), nil
+			}
+			_, err := libsq.ExecScript(st.th.Context, st.grip, strings.NewReader("CREATE TABLE t(a INT); "+stmt), opts)
+			require.ErrorContains(t, err, "disk full")
+			require.Equal(t, int64(0), st.rowCount(t))
+		})
+	}
 }
 
 // TestExecScript_CancelBetweenStmts cancels after the first statement.
@@ -527,6 +561,49 @@ func TestExecScript_CancelAtEnd(t *testing.T) {
 	got, err := libsq.ExecScript(ctx, st.grip, r, st.opts())
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, 1, got.Stmts)
+	// The error doesn't say that a second statement failed, because there's none.
+	require.EqualError(t, err, "s.sql: 1 statement completed: context canceled")
+}
+
+// TestExecScript_CancelTxState cancels once all statements have run, while
+// DuckDB is asked whether there's a transaction.
+func TestExecScript_CancelTxState(t *testing.T) {
+	st := newScriptTestFor(t, drivertype.DuckDB)
+	ctx, cancel := context.WithCancel(st.th.Context)
+	defer cancel()
+	grip := cancelTxStateGrip{Grip: st.grip, cancel: cancel}
+	got, err := libsq.ExecScript(ctx, grip,
+		strings.NewReader("CREATE TABLE t(a INT); INSERT INTO t VALUES (1);"), st.opts())
+	require.ErrorIs(t, err, context.Canceled)
+	require.EqualError(t, err, "s.sql: 2 statements completed: context canceled")
+	require.Equal(t, 2, got.Stmts)
+	require.Equal(t, int64(1), st.rowCount(t))
+}
+
+// cancelTxStateGrip is a driver.Grip whose driver.ScriptSupport.TxState first
+// calls cancel.
+type cancelTxStateGrip struct {
+	driver.Grip
+	cancel context.CancelFunc
+}
+
+func (g cancelTxStateGrip) SQLDriver() driver.SQLDriver {
+	return cancelTxStateDriver{SQLDriver: g.Grip.SQLDriver(), cancel: g.cancel}
+}
+
+type cancelTxStateDriver struct {
+	driver.SQLDriver
+	cancel context.CancelFunc
+}
+
+func (d cancelTxStateDriver) ScriptSupport() driver.ScriptSupport {
+	support := d.SQLDriver.(driver.Scripter).ScriptSupport()
+	txState := support.TxState
+	support.TxState = func(ctx context.Context, conn *sql.Conn) (driver.TxState, error) {
+		d.cancel()
+		return txState(ctx, conn)
+	}
+	return support
 }
 
 type readerFunc func(p []byte) (int, error)

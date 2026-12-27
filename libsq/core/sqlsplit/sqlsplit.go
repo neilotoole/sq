@@ -33,8 +33,9 @@ type Stmt struct {
 
 	// Verb is the upper-case keyword that says what the statement does, such as
 	// "SELECT". That's its first word, except that for a statement that starts
-	// with a WITH clause, it's the first word after the clause. It's empty if
-	// the statement doesn't start with a word.
+	// with a WITH clause, it's that of the statement after the clause. If that
+	// can't be found, it's "WITH". It's empty if the statement doesn't start with
+	// a word.
 	Verb string
 
 	// Line is the line that the statement's first token is on, from 1.
@@ -44,7 +45,8 @@ type Stmt struct {
 	Ordinal int
 
 	// Returning is true if the statement has the word RETURNING outside quotes
-	// and parentheses.
+	// and parentheses, other than where it can only be a name, as in "SELECT 1 AS
+	// returning".
 	Returning bool
 }
 
@@ -145,6 +147,9 @@ type BlockTracker interface {
 	Construct() string
 }
 
+// errVersionComment is for a Rules.VersionComments comment that doesn't end.
+var errVersionComment = errors.New("unterminated comment")
+
 const (
 	bom     = "\uFEFF"
 	bufSize = 64 * 1024
@@ -177,6 +182,9 @@ type Splitter struct {
 	// line is the current line, from 1.
 	line int
 
+	// versionLine is the line that the last Rules.VersionComments comment starts on.
+	versionLine int
+
 	// ordinal is that of the last statement.
 	ordinal int
 
@@ -197,21 +205,27 @@ func (s *Splitter) Offset() int64 {
 	return s.src.n - int64(s.r.Buffered())
 }
 
-// countReader counts the bytes read from r.
+// countReader counts the bytes read from r. Once r returns an error, countReader
+// always returns it, and doesn't read r again. A Splitter can look ahead without
+// checking for an error, and must then still get it from the next read.
 type countReader struct {
-	r io.Reader
-	n int64
+	r   io.Reader
+	err error
+	n   int64
 }
 
 // Read implements io.Reader.
 func (c *countReader) Read(p []byte) (n int, err error) {
-	n, err = c.r.Read(p)
+	if c.err != nil {
+		return 0, c.err
+	}
+	n, c.err = c.r.Read(p)
 	c.n += int64(n)
-	return n, err
+	return n, c.err
 }
 
 // Tokens returns the tokens of stmt, which is a [Stmt.Text], other than comments.
-// A quoted token includes its quotes. See [Unquote].
+// A quoted token includes its quotes.
 func Tokens(stmt string, rules *Rules) ([]string, error) {
 	s := New(strings.NewReader(stmt), rules)
 	var toks []string
@@ -299,6 +313,9 @@ func (s *Splitter) next() (Stmt, error) {
 				return result()
 			}
 		}
+		if errors.Is(err, errVersionComment) {
+			line = s.versionLine
+		}
 		if err != nil {
 			return Stmt{Line: line}, err
 		}
@@ -363,7 +380,7 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	}
 	c, err := s.readByte()
 	if errors.Is(err, io.EOF) && s.inVersion {
-		return 0, errz.New("unterminated comment")
+		return 0, errz.Err(errVersionComment)
 	}
 	if err != nil {
 		return 0, err
@@ -550,7 +567,7 @@ func (s *Splitter) readVersionComment() (tokenKind, error) {
 		// with one that holds a command for its client, and not SQL.
 		return tokSpace, s.readBlockComment()
 	}
-	s.inVersion = true
+	s.inVersion, s.versionLine = true, s.line
 	return tokVersion, s.readBytes(n + len(version))
 }
 
@@ -776,26 +793,19 @@ func isWordByte(c byte) bool {
 		(c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-// ChangesRowsInWith returns true if a query in the WITH clause of stmt can change
-// rows, as in "WITH x AS (DELETE FROM t RETURNING a) SELECT a FROM x". It can
-// return true for other statements, such as one with a column that's named
-// "delete".
-func ChangesRowsInWith(stmt Stmt, rules *Rules) (bool, error) {
-	if len(stmt.Text) < 4 || !strings.EqualFold(stmt.Text[:4], "WITH") {
-		return false, nil
-	}
+// HasWord returns true if stmt has any of words, which are in upper case,
+// outside quotes and comments. It can be a name there, and not a keyword.
+func HasWord(stmt Stmt, rules *Rules, words ...string) (bool, error) {
 	toks, err := Tokens(stmt.Text, rules)
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(toks, func(tok string) bool {
-		switch strings.ToUpper(tok) {
-		case "INSERT", "UPDATE", "DELETE", "MERGE":
-			return true
-		default:
-			return false
-		}
-	}), nil
+	return slices.ContainsFunc(toks, func(tok string) bool { return isAnyOf(tok, words...) }), nil
+}
+
+// isAnyOf returns true if tok is one of words, which are in upper case.
+func isAnyOf(tok string, words ...string) bool {
+	return slices.Contains(words, strings.ToUpper(tok))
 }
 
 // verbScanner finds Stmt.Verb and Stmt.Returning.
@@ -814,19 +824,44 @@ func (v *verbScanner) token(kind tokenKind, tok string) {
 
 	switch {
 	case tok == "(":
+		if v.verb == "WITH" && v.depth == 0 && v.prev == ")" {
+			// As in "WITH x AS (SELECT 1) (SELECT * FROM x) LIMIT 1". Between the
+			// parentheses of the clause itself, there's always a word or a comma.
+			v.verb = "SELECT"
+		}
 		v.depth++
 	case tok == ")":
 		v.depth--
 	case kind != tokWord || v.depth > 0:
 	case v.prev == "":
 		v.verb = strings.ToUpper(tok)
-	case v.verb == "WITH" && v.prev == ")" && !strings.EqualFold(tok, "AS"):
-		// Each query of a WITH clause is in parentheses, and so is the list of
-		// its columns, but AS follows that.
-		v.verb = strings.ToUpper(tok)
-	case strings.EqualFold(tok, "RETURNING"):
+	case v.verb == "WITH":
+		if v.isVerbAfterWith(tok) {
+			v.verb = strings.ToUpper(tok)
+		}
+	case v.isReturning(tok):
 		v.returning = true
 	case v.verb == "COPY" && strings.EqualFold(v.prev, "FROM") && isStdio(tok):
 		v.copiesStdin = true
 	}
+}
+
+// isVerbAfterWith returns true if tok starts the statement that follows a WITH
+// clause. More than the queries in parentheses can come before it: Postgres has
+// "SEARCH DEPTH FIRST BY a SET b" and "CYCLE a SET b USING c", for example.
+func (v *verbScanner) isVerbAfterWith(tok string) bool {
+	return isAnyOf(tok, "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "VALUES", "TABLE", "FROM",
+		"PIVOT", "UNPIVOT") &&
+		// After these, it's a name.
+		!isAnyOf(v.prev, "WITH", "RECURSIVE", ",", "BY", "SET", "USING", "CYCLE")
+}
+
+// isReturning returns true if tok starts a RETURNING clause. Some databases also
+// allow that word as a name. After what isn't the end of an expression, it is
+// one.
+func (v *verbScanner) isReturning(tok string) bool {
+	return strings.EqualFold(tok, "RETURNING") &&
+		!isAnyOf(v.prev, ".", ",", "=", "<", ">", "+", "-", "/", "%", "|",
+			"AS", "INSERT", "REPLACE", "INTO", "UPDATE", "FROM", "JOIN", "SET", "SELECT", "DISTINCT", "WHERE", "AND",
+			"OR", "NOT", "ON", "BY", "HAVING", "USING", "TABLE")
 }

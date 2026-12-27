@@ -68,9 +68,10 @@ func (s *Splitter) startCopyData(line int) error {
 	if err := s.readRestOfLine(); err != nil {
 		return err
 	}
-	rest := string(bytes.TrimSpace(s.buf[start:]))
+	rest := string(s.buf[start:])
 	s.buf = s.buf[:start]
-	if rest != "" && !strings.HasPrefix(rest, "--") {
+	// There can only be comments, and they have to end on the same line.
+	if toks, err := Tokens(rest, s.rules); err != nil || len(toks) > 0 {
 		return errz.New("text between a COPY statement and its data")
 	}
 	s.copyData = &CopyData{s: s, line: line}

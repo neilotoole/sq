@@ -31,7 +31,12 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 	rules := sqlsplit.Postgres()
 	if stmt.Verb != "COPY" {
-		return driver.DefaultStmtClass(stmt, rules, dialect.DefaultExecModeFor)
+		class := driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor)
+		var err error
+		if class.Query && !class.ChangesRows {
+			class.MayChangeRows, err = driver.QueryMayChangeRows(stmt, rules)
+		}
+		return class, err
 	}
 	intoTable, toStdout, err := sqlsplit.CopyTarget(stmt, rules)
 	if err == nil && toStdout {

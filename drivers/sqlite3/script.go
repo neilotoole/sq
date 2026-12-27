@@ -16,11 +16,10 @@ var _ driver.Scripter = (*driveri)(nil)
 
 // ScriptSupport implements driver.Scripter.
 func (d *driveri) ScriptSupport() driver.ScriptSupport {
-	rules := sqlsplit.SQLite()
 	return driver.ScriptSupport{
-		Rules: rules,
+		Rules: sqlsplit.SQLite(),
 		Classify: func(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
-			return driver.DefaultStmtClass(stmt, rules, dialect.DefaultExecModeFor)
+			return driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor), nil
 		},
 		TxState: txState,
 	}

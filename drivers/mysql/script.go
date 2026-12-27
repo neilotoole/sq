@@ -18,16 +18,31 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 		Rules:    sqlsplit.MySQL(),
 		Classify: classifyStmt,
 		TxState:  txState,
+
+		// START TRANSACTION and COMMIT would release the locks of LOCK TABLES. This
+		// begins a transaction with the next statement, and then commits it.
+		BeginTx:  "SET autocommit = 0",
+		CommitTx: "SET autocommit = 1",
 	}
 }
 
-// classifyStmt implements driver.ScriptSupport.Classify.
+// classifyStmt implements driver.ScriptSupport.Classify. Many kinds of statement
+// can return rows, such as "HANDLER t READ FIRST", "XA RECOVER", and "SET
+// STATEMENT ... FOR SELECT 1" in MariaDB. A statement that returns none can be run
+// as a query too, but the number of rows that it affected is then lost. So only
+// the statements for which that counts aren't queries.
 func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
-	class, err := driver.DefaultStmtClass(stmt, sqlsplit.MySQL(), execModeFor)
-	if stmt.Verb == "LOAD" { // Such as LOAD DATA.
-		class.ChangesRows = true
+	class := driver.DefaultStmtClass(stmt, execModeFor)
+	if stmt.Verb == "LOAD" {
+		// The others are LOAD DATA and LOAD XML.
+		isIndex, err := sqlsplit.HasWord(stmt, sqlsplit.MySQL(), "INDEX")
+		if err != nil {
+			return class, err
+		}
+		class.ChangesRows = !isIndex
 	}
-	return class, err
+	class.Query = class.Query || !class.ChangesRows
+	return class, nil
 }
 
 // execModeFor implements dialect.Dialect.ExecModeFor. Statements such as "CHECK
@@ -44,24 +59,38 @@ func execModeFor(stmt string) (dialect.ExecMode, error) {
 	return dialect.DefaultExecModeFor(stmt)
 }
 
-// txState implements driver.ScriptSupport.TxState. MySQL has no function for this
-// that every user can call, but it refuses to change the characteristics of a
-// transaction that's in progress. This sets what is already the default for the
-// next one.
+// txState implements driver.ScriptSupport.TxState. MariaDB has a variable that
+// says whether there's a transaction. For MySQL, see mysqlTxOpen.
 func txState(ctx context.Context, conn *sql.Conn) (driver.TxState, error) {
+	var open, autocommit bool
+	err := conn.QueryRowContext(ctx, "SELECT @@in_transaction, @@autocommit").Scan(&open, &autocommit)
+	if hasErrCode(err, errNumUnknownSysVar) {
+		if open, err = mysqlTxOpen(ctx, conn); err == nil {
+			err = conn.QueryRowContext(ctx, "SELECT @@autocommit").Scan(&autocommit)
+		}
+	}
+	switch {
+	case err != nil:
+		return driver.TxNone, errw(err)
+	case open:
+		return driver.TxOpen, nil
+	case !autocommit:
+		return driver.TxPending, nil
+	default:
+		return driver.TxNone, nil
+	}
+}
+
+// mysqlTxOpen returns true if conn, which is to MySQL, has a transaction open.
+// MySQL has no function for this that every user can call, but it refuses to
+// change the characteristics of a transaction that's in progress. If there's none,
+// this undoes what the script has set for the next one. That doesn't matter at the
+// end of the script. Before then, TxState is only called for statements that both
+// change and return rows, which MySQL doesn't have.
+func mysqlTxOpen(ctx context.Context, conn *sql.Conn) (bool, error) {
 	_, err := conn.ExecContext(ctx, "SET TRANSACTION READ WRITE")
 	if hasErrCode(err, errNumTxInProgress) {
-		return driver.TxOpen, nil
+		return true, nil
 	}
-	if err != nil {
-		return driver.TxNone, errw(err)
-	}
-	var autocommit bool
-	if err = conn.QueryRowContext(ctx, "SELECT @@autocommit").Scan(&autocommit); err != nil {
-		return driver.TxNone, errw(err)
-	}
-	if !autocommit {
-		return driver.TxPending, nil
-	}
-	return driver.TxNone, nil
+	return false, err
 }

@@ -629,13 +629,18 @@ These are optional, and only some drivers need them:
     use it to test the rules, as `TestSplitter_MatchesDuckDB`, `TestSplitter_MatchesPostgres` and
     `TestSplitter_MatchesMySQL` do.
   - `Classify` says whether a statement returns rows and whether it changes them. Start with
-    `driver.DefaultStmtClass`, and handle only what differs.
+    `driver.DefaultStmtClass`, and handle only what differs. If the database allows a change within a
+    query, as in `WITH x AS (DELETE ... RETURNING a) SELECT a FROM x`, set `MayChangeRows` with
+    `driver.QueryMayChangeRows`.
   - `TxState` asks the database whether a transaction is open, so that a script that leaves one open is
     an error. It's also called in the middle of a script, so it must not disturb the transaction. In
     DuckDB, for example, a `BEGIN` that fails would abort it.
   - `CopyIn` is for rules with `CopyData`, for statements such as Postgres's `COPY t FROM STDIN` whose
     data is in the script. `QueryArgs` is for a `database/sql` driver that needs options for the queries
     of a script. Leave them nil otherwise.
+  - `BeginTx` and `CommitTx` are for a database in which `BEGIN` and `COMMIT` aren't right. A statement
+    that both changes and returns rows gets a transaction of its own, so that its changes can be undone
+    if its rows can't be written. In MySQL, `BEGIN` would release the script's table locks.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.

@@ -481,12 +481,16 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 			return nil
 		}
 		if err = query.more.wait(); err != nil {
+			// The deferred rows.Close could otherwise wait for the rest of the
+			// results.
+			cancelFn()
 			return err
 		}
 		if !rows.NextResultSet() {
 			return errw(rows.Err())
 		}
 		if recw, err = query.more.next(); err != nil {
+			cancelFn()
 			return err
 		}
 	}

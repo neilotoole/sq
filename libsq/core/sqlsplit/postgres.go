@@ -3,8 +3,8 @@ package sqlsplit
 import "strings"
 
 // Postgres returns the rules for Postgres. They're for the default value of
-// standard_conforming_strings, which is on: a backslash is an escape only in an
-// E” string.
+// standard_conforming_strings, which is on: a backslash is an escape only in a
+// string with an E before it.
 func Postgres() *Rules {
 	return &Rules{
 		NewBlock:          func() BlockTracker { return &postgresTracker{} },

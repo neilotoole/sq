@@ -62,6 +62,16 @@ func TestSplitter_MySQL(t *testing.T) {
 	}
 }
 
+// TestSplitter_MySQL_errorLine verifies that the error for a comment that doesn't
+// end has the line that it starts on.
+func TestSplitter_MySQL_errorLine(t *testing.T) {
+	for _, input := range []string{"/*!40101 SET a = 1;\n\n", "SELECT /*! 1\n+ 1\n;\n", "/* a\n\n"} {
+		_, failed, err := splitBothRules(t, "SELECT 1;\n"+input, sqlsplit.MySQL())
+		require.EqualError(t, err, "unterminated comment", input)
+		require.Equal(t, 2, failed.Line, input)
+	}
+}
+
 func TestSplitter_MySQL_delimiter(t *testing.T) {
 	const (
 		proc    = "CREATE PROCEDURE p()\nBEGIN\n  SELECT ';;'; -- ;;\n  SELECT 2;\nEND"
@@ -115,6 +125,8 @@ func TestSplitter_MySQL_verb(t *testing.T) {
 		"WITH x AS (SELECT 1) /*!80000 DELETE */ FROM t;":   "DELETE",
 		"DELIMITER //\nREPLACE INTO t VALUES (1)//":         "REPLACE",
 		"DELETE FROM t WHERE a = 1 /*!100000 RETURNING a*/": "DELETE",
+		"WITH x AS (SELECT 1) (SELECT * FROM x) LIMIT 1;":   "SELECT",
+		"SET STATEMENT max_statement_time=1 FOR SELECT 1;":  "SET",
 	} {
 		stmts, _, err := splitBothRules(t, stmt, sqlsplit.MySQL())
 		require.NoError(t, err, stmt)

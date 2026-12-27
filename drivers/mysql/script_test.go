@@ -8,6 +8,7 @@ import (
 	rand "math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -196,6 +197,35 @@ func TestExecScript(t *testing.T) {
 				"SELECT * FROM t;",
 			libsq.ScriptResult{Stmts: 15, Results: 1, Affected: 5},
 			[]int{3},
+		},
+		{
+			"other_queries", "", "",
+			"ALTER TABLE t PARTITION BY HASH (a) PARTITIONS 2; ALTER TABLE t CHECK PARTITION ALL; XA RECOVER; " +
+				"CREATE TABLE u(a INT); INSERT INTO u VALUES (1), (2); HANDLER u OPEN; HANDLER u READ FIRST LIMIT 5; " +
+				"HANDLER u CLOSE;",
+			libsq.ScriptResult{Stmts: 8, Results: 3, Affected: 2},
+			[]int{1, 0, 2},
+		},
+		{
+			"mariadb_queries", sakila.Maria, "",
+			"SET STATEMENT max_statement_time=60 FOR SELECT 1;\nDELIMITER //\n" +
+				"BEGIN NOT ATOMIC INSERT INTO t VALUES (1); SELECT a FROM t; SELECT 2; END//",
+			libsq.ScriptResult{Stmts: 2, Results: 3},
+			[]int{1, 1, 1},
+		},
+		{
+			"with_query", "", "v10.2.0", // Also not before MySQL 8.
+			"INSERT INTO t VALUES (1), (2); WITH x AS (SELECT a FROM t) (SELECT a FROM x) ORDER BY a; " +
+				"WITH x AS (SELECT a FROM t) SELECT a FROM x FOR UPDATE;",
+			libsq.ScriptResult{Stmts: 3, Results: 2, Affected: 2},
+			[]int{2, 2},
+		},
+		{
+			// It's a reserved word in MariaDB.
+			"returning_as_name", sakila.My, "",
+			"INSERT INTO t SELECT 1 AS returning; CREATE TABLE returning(a INT); INSERT INTO returning VALUES (1), (2);",
+			libsq.ScriptResult{Stmts: 3, Affected: 3},
+			nil,
 		},
 		{
 			"returning", sakila.Maria, "v10.5.0",
@@ -421,6 +451,70 @@ func TestExecScript_WriterError(t *testing.T) {
 					}
 				})
 			}
+		})
+	}
+}
+
+// TestExecScript_WriterErrorIsPrompt verifies that sq doesn't wait for the rest of
+// a procedure if one of its results can't be written.
+func TestExecScript_WriterErrorIsPrompt(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+			st := newScriptTest(t, handle)
+			opts := st.opts()
+			opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) {
+				return output.NewRecordWriterAdapter(st.th.Context, &failingRecordSink{}), nil
+			}
+			start := time.Now()
+			_, err := libsq.ExecScript(st.th.Context, st.grip, strings.NewReader("USE "+st.schema+";\nDELIMITER //\n"+
+				"CREATE PROCEDURE p() BEGIN SELECT 1; SELECT SLEEP(10); END//\nCALL p()//"), opts)
+			require.ErrorContains(t, err, "disk full")
+			require.Less(t, time.Since(start), 7*time.Second)
+		})
+	}
+}
+
+// TestExecScript_MariaDB_ReturningSession verifies that what a script sets for its
+// session applies to a statement with a RETURNING clause, and is still in effect
+// after it.
+func TestExecScript_MariaDB_ReturningSession(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	const (
+		ret      = "INSERT INTO t VALUES (1) RETURNING a; "
+		readOnly = "Error 1792 (25006): Cannot execute statement in a READ ONLY transaction"
+	)
+	testCases := []struct {
+		name     string
+		script   string
+		want     string
+		wantRows int64
+	}{
+		{"read_only_tx", "SET TRANSACTION READ ONLY; " + ret, "statement 5 failed (4 completed): " + readOnly, 0},
+		{
+			"read_only_session", "SET SESSION TRANSACTION READ ONLY; " + ret,
+			"statement 5 failed (4 completed): " + readOnly, 0,
+		},
+		{
+			"locks", "SET completion_type = 1; LOCK TABLES t WRITE; " + ret + "SELECT a FROM u;",
+			"statement 7 failed (6 completed): Error 1100 (HY000): Table 'u' was not locked with LOCK TABLES", 1,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := newScriptTest(t, sakila.Maria)
+			if !st.th.DBSemverAtLeast(sakila.Maria, "v10.5.0") {
+				t.Skip("requires MariaDB 10.5")
+			}
+			_, err := st.exec("CREATE TABLE t(a INT); CREATE TABLE u(a INT); " + tc.script)
+			require.EqualError(t, err, "s.sql:1: "+tc.want)
+			require.Equal(t, tc.wantRows, st.rowCount(t, "t"))
 		})
 	}
 }

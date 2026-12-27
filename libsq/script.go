@@ -1,6 +1,7 @@
 package libsq
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -15,7 +16,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
-	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -28,9 +28,8 @@ type ScriptOpts struct {
 	CheckStmt func(stmt string) error
 
 	// NewRecordWriter returns the writer for the script's nth result, from 1. An
-	// error ends the script. For a statement that changes data and returns rows,
-	// it's called before the statement runs. For others, it's called once the
-	// database has returned the columns, because some have none.
+	// error ends the script. It's called once the database has returned the
+	// columns, because some statements have none.
 	NewRecordWriter func(n int) (RecordWriter, error)
 
 	// Name identifies the script in errors, such as "schema.sql".
@@ -57,8 +56,8 @@ type ScriptResult struct {
 	Affected int64
 }
 
-// ScriptError is the error of a script that failed at one of its statements.
-// The statements before it completed.
+// ScriptError is the error of a script that failed at one of its statements, or
+// that was canceled between them. The statements before it completed.
 type ScriptError struct {
 	// Cause is the error that ended the script.
 	Cause error
@@ -67,7 +66,9 @@ type ScriptError struct {
 	Name string
 
 	// Line is the line that the statement starts on, from 1. If the script
-	// couldn't be split, it's the line where the problem starts.
+	// couldn't be split, it's the line where the problem starts. It's zero if
+	// there's no such statement, because the script was canceled before the next
+	// one was read, or after the last.
 	Line int
 
 	// Stmt is the statement's position in the script, from 1.
@@ -81,6 +82,10 @@ func (e *ScriptError) Error() string {
 
 // Report returns where the script failed, without the cause.
 func (e *ScriptError) Report() string {
+	if e.Line == 0 {
+		n := e.Completed()
+		return fmt.Sprintf("%s: %s completed", e.Name, stringz.Plu(fmt.Sprintf("%d statement(s)", n), n))
+	}
 	return fmt.Sprintf("%s:%d: statement %d failed (%d completed)", e.Name, e.Line, e.Stmt, e.Completed())
 }
 
@@ -97,10 +102,11 @@ func (e *ScriptError) Unwrap() error { return e.Cause }
 // All statements run on one connection, so a transaction, temporary table or
 // setting in the script applies to its later statements. The connection isn't
 // used again. ExecScript doesn't run the script in a transaction: if the script
-// fails, what it already committed stays. But no change is kept from the
-// statement that failed, including if its rows couldn't be written. The exception
-// is what the statement itself committed, as a procedure can. It's an error if
-// the script leaves a transaction open, because its changes are lost.
+// fails, what it already committed stays. If the rows of a statement that changes
+// data can't be written, none of its changes are kept either. The exception is a
+// change that the driver can't know about, such as one by a function that a
+// SELECT calls, or by a procedure. See driver.StmtClass. It's an error if the
+// script leaves a transaction open, because its changes are lost.
 //
 // The returned ScriptResult is valid even if there's an error. If a statement
 // failed, or couldn't be read, the error contains a *ScriptError. The caller is
@@ -147,11 +153,19 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 	}
 	// The script has one progress bar, not one for each statement.
 	stmtCtx := progress.NewContext(ctx, nil)
+	// canceledErr returns the error for when ctx is done, and no statement is
+	// running or next.
+	canceledErr := func() error {
+		return errz.Err(&ScriptError{Cause: ctx.Err(), Name: opts.Name, Stmt: res.Stmts + 1})
+	}
 	splitter := sqlsplit.New(r, support.Rules)
 	for {
 		stmt, stmtErr := splitter.Next()
 		if ctx.Err() != nil {
-			// The end of the input may only be due to the cancellation.
+			if stmtErr != nil {
+				// The end of the input may only be due to the cancellation.
+				return res, canceledErr()
+			}
 			stmtErr = ctx.Err()
 		}
 		if errors.Is(stmtErr, io.EOF) {
@@ -173,6 +187,9 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 	}
 	txState, err := support.TxState(ctx, conn)
 	if err != nil {
+		if ctx.Err() != nil {
+			return res, canceledErr()
+		}
 		return res, err
 	}
 	if txState == driver.TxOpen {
@@ -262,24 +279,18 @@ func (x *scriptExec) copyIn(ctx context.Context, stmt sqlsplit.Stmt) (affected i
 }
 
 // query runs stmt, which is of the given class, and returns the number of records
-// written.
+// written. The database may keep the changes of a statement that succeeds, although
+// its rows can't be written. If there's no transaction that ends with the script,
+// stmt gets its own.
 func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtClass) (written int64, err error) {
 	results := &scriptResults{
 		res:             x.res,
 		noResultColumns: class.NoResultColumns,
 		newWriter:       func() (RecordWriter, error) { return x.opts.NewRecordWriter(x.res.Results + 1) },
 	}
-	if !class.ChangesRows && !class.ChangesRowsInWith {
-		return x.queryDB(ctx, x.conn, stmt, results)
+	if !class.ChangesRows && !class.MayChangeRows {
+		return x.queryDB(ctx, stmt, results)
 	}
-
-	// The database can make all of the changes before it returns a row, so it
-	// would be too late to find out that there's no writer.
-	recw, err := results.newWriter()
-	if err != nil {
-		return 0, err
-	}
-	results.newWriter = func() (RecordWriter, error) { return recw, nil }
 
 	txState, err := x.support.TxState(ctx, x.conn)
 	if err != nil {
@@ -288,47 +299,36 @@ func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtCl
 		}
 		return 0, err
 	}
-	if txState == driver.TxNone {
-		return x.queryInTx(ctx, stmt, results)
+	if txState != driver.TxNone {
+		return x.queryDB(ctx, stmt, results)
 	}
-	// An error ends the script, and the script's transaction with it.
-	return x.queryDB(ctx, x.conn, stmt, results)
-}
 
-// queryInTx is like queryDB, but if there's an error, it undoes the changes that
-// stmt made. The database may otherwise keep them if stmt succeeds, but writing
-// its rows fails.
-func (x *scriptExec) queryInTx(ctx context.Context, stmt string, results *scriptResults) (
-	written int64, err error,
-) {
-	errw := x.grip.SQLDriver().ErrWrapFunc()
-	tx, err := x.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, errw(err)
+	// If there's an error, the connection is closed, and that rolls back. A sql.Tx
+	// would begin the transaction in the same way for each database, and roll back
+	// if ctx is done during the commit, which can be too late.
+	if _, err = x.execStmt(ctx, cmp.Or(x.support.BeginTx, "BEGIN")); err != nil {
+		return 0, err
 	}
-	defer func() { rollbackQueryTx(lg.FromContext(ctx), tx, err) }()
-
-	if written, err = x.queryDB(ctx, tx, stmt, results); err != nil {
+	if written, err = x.queryDB(ctx, stmt, results); err != nil {
 		return written, err
 	}
-	if err = tx.Commit(); err != nil {
-		if ctx.Err() != nil {
-			return written, ctx.Err()
-		}
-		return written, errw(err)
+	if ctx.Err() != nil {
+		return written, ctx.Err()
 	}
-	return written, nil
+	// Canceling the commit would leave it unknown whether the changes are kept.
+	_, err = x.execStmt(context.WithoutCancel(ctx), cmp.Or(x.support.CommitTx, "COMMIT"))
+	return written, err
 }
 
-// queryDB runs stmt against db, and waits until all of its records are written.
-func (x *scriptExec) queryDB(ctx context.Context, db sqlz.DB, stmt string, results *scriptResults) (
+// queryDB runs stmt, and waits until all of its records are written.
+func (x *scriptExec) queryDB(ctx context.Context, stmt string, results *scriptResults) (
 	written int64, err error,
 ) {
 	recw, err := results.next()
 	if err != nil {
 		return 0, err
 	}
-	err = querySQL(ctx, x.grip, db, recw, nil,
+	err = querySQL(ctx, x.grip, x.conn, recw, nil,
 		sqlQuery{text: stmt, args: x.queryArgs, more: results, inScript: true})
 	waitErr := results.wait()
 	if err != nil {

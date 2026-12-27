@@ -83,6 +83,7 @@ func TestSplitter_Postgres(t *testing.T) {
 		"\\restrict a \\\\ SELECT 1;":  `client command "\restrict" is not supported`,
 		"\\restricted a\n":             `client command "\restricted" is not supported`,
 		"COPY t FROM STDIN; SELECT 1;": "text between a COPY statement and its data",
+		"COPY t FROM STDIN; /* a\n */": "text between a COPY statement and its data",
 	} {
 		t.Run(input, func(t *testing.T) {
 			_, _, err := splitBothRules(t, input, sqlsplit.Postgres())
@@ -117,6 +118,7 @@ func TestCopyData(t *testing.T) {
 		},
 		{"crlf", "COPY t FROM STDIN;\r\n1\r\n\\.\rx\r\n", "COPY t FROM STDIN;", "1\r\n\\.\rx\r\n"},
 		{"comment", "COPY t FROM STDIN; -- a;\n1\n", "COPY t FROM STDIN;", "1\n"},
+		{"block_comment", "COPY t FROM STDIN; /* a; /* b */ */ -- c\n1\n", "COPY t FROM STDIN;", "1\n"},
 		{"stdout", "COPY t FROM STDOUT;\n1\n", "COPY t FROM STDOUT;", "1\n"},
 		{"long_line", "COPY t FROM STDIN;\n" + long + long, "COPY t FROM STDIN;", long + long},
 		{"not_utf8", "COPY t FROM STDIN;\n\xff\x00\n", "COPY t FROM STDIN;", "\xff\x00\n"},

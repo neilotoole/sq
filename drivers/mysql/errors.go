@@ -54,6 +54,9 @@ const (
 	// errNumTxInProgress is ER_CANT_CHANGE_TX_CHARACTERISTICS: "Transaction
 	// characteristics can't be changed while a transaction is in progress".
 	errNumTxInProgress = uint16(1568)
+	// errNumUnknownSysVar is ER_UNKNOWN_SYSTEM_VARIABLE: "Unknown system variable
+	// 'X'".
+	errNumUnknownSysVar = uint16(1193)
 	// errNumUnknownColumn is ER_BAD_FIELD_ERROR: "Unknown column 'X' in 'field list'".
 	errNumUnknownColumn = uint16(1054)
 	// errNumUnknownTable is ER_UNKNOWN_TABLE: "Unknown table 'X' in Y". MySQL 5.6

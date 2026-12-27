@@ -40,6 +40,11 @@ type ScriptSupport struct {
 	// with each query that the script runs on conn. They're not parameters of the
 	// query, but options for the driver's database/sql driver.
 	QueryArgs func(conn *sql.Conn) ([]any, error)
+
+	// BeginTx and CommitTx are the statements that begin and commit a transaction.
+	// If empty, they're BEGIN and COMMIT. They're only used if TxState returned
+	// TxNone.
+	BeginTx, CommitTx string
 }
 
 // StmtClass says what a statement of a script does, as far as that matters for
@@ -61,38 +66,42 @@ type StmtClass struct {
 	// rows that it returns that count.
 	ChangesRows bool
 
-	// ChangesRowsInWith is true for a Query with a WITH clause that changes rows, as
-	// in "WITH x AS (DELETE FROM t RETURNING a) SELECT a FROM x". Those rows don't
-	// count as affected.
-	ChangesRowsInWith bool
+	// MayChangeRows is true for a Query that may change rows, although ChangesRows
+	// is false, as in "WITH x AS (DELETE FROM t RETURNING a) SELECT a FROM x". Those
+	// rows don't count as affected. If there's no transaction open, the statement
+	// gets one of its own, so that the changes aren't kept if its result can't be
+	// written. See QueryMayChangeRows.
+	MayChangeRows bool
 }
 
 // DefaultStmtClass returns the StmtClass of stmt, for a database without any
 // special cases. A driver can use it for the statements that aren't special. Arg
-// rules is ScriptSupport.Rules, and execModeFor is dialect.Dialect.ExecModeFor.
-func DefaultStmtClass(stmt sqlsplit.Stmt, rules *sqlsplit.Rules,
-	execModeFor func(string) (dialect.ExecMode, error),
-) (StmtClass, error) {
-	var class StmtClass
+// execModeFor is dialect.Dialect.ExecModeFor.
+func DefaultStmtClass(stmt sqlsplit.Stmt, execModeFor func(string) (dialect.ExecMode, error)) StmtClass {
 	switch stmt.Verb {
 	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE", "TRUNCATE":
-		return StmtClass{ChangesRows: true, Query: stmt.Returning}, nil
-	case "", "PRAGMA", "CALL", "EXECUTE":
+		return StmtClass{ChangesRows: true, Query: stmt.Returning}
+	case "", "WITH", "PRAGMA", "CALL", "EXECUTE":
 		// Without a verb, it's a query such as "(SELECT 1)", or not a statement.
-		class.Query = true
+		return StmtClass{Query: true}
 	default:
 		// The error is for text that isn't a statement.
 		mode, err := execModeFor(stmt.Verb)
-		class.Query = err == nil && mode == dialect.ExecModeQuery
+		return StmtClass{Query: err == nil && mode == dialect.ExecModeQuery}
 	}
+}
 
-	if class.Query {
-		var err error
-		if class.ChangesRowsInWith, err = sqlsplit.ChangesRowsInWith(stmt, rules); err != nil {
-			return StmtClass{}, err
-		}
+// QueryMayChangeRows returns the value of StmtClass.MayChangeRows for stmt, which
+// is a Query without ChangesRows. It's for a database in which a statement that
+// changes rows can be part of a query, or in which EXPLAIN can run it. It can
+// return true for a query that changes nothing. It returns false for a CALL,
+// because a procedure may need to commit, and for a SELECT that calls a function
+// that changes rows, because that can't be known.
+func QueryMayChangeRows(stmt sqlsplit.Stmt, rules *sqlsplit.Rules) (bool, error) {
+	if stmt.Verb == "CALL" {
+		return false, nil
 	}
-	return class, nil
+	return sqlsplit.HasWord(stmt, rules, "INSERT", "UPDATE", "DELETE", "MERGE", "EXECUTE")
 }
 
 // TxState says whether a connection has a transaction open.

@@ -183,6 +183,21 @@ func TestSplitter_Errors(t *testing.T) {
 		require.Equal(t, 2, failed.Line)
 	})
 
+	// The splitter looks ahead for the second dash, and must not lose the error.
+	t.Run("read_error_once", func(t *testing.T) {
+		var failed bool
+		r := io.MultiReader(strings.NewReader("SELECT 1 -"), readerFunc(func([]byte) (int, error) {
+			if failed {
+				return 0, io.EOF
+			}
+			failed = true
+			return 0, os.ErrPermission
+		}))
+		stmts, _, err := split(r)
+		require.ErrorIs(t, err, os.ErrPermission)
+		require.Empty(t, stmts)
+	})
+
 	t.Run("sticky", func(t *testing.T) {
 		sp := sqlsplit.New(strings.NewReader("SELECT 'a"), sqlsplit.SQLite())
 		_, err1 := sp.Next()
@@ -191,6 +206,10 @@ func TestSplitter_Errors(t *testing.T) {
 		require.Equal(t, err1, err2)
 	})
 }
+
+type readerFunc func(p []byte) (int, error)
+
+func (fn readerFunc) Read(p []byte) (int, error) { return fn(p) }
 
 func TestSplitter_VerbReturning(t *testing.T) {
 	testCases := []struct {
@@ -208,6 +227,30 @@ func TestSplitter_VerbReturning(t *testing.T) {
 		{"WITH replace AS (SELECT 1) SELECT * FROM replace", "SELECT", false},
 		{"PRAGMA foreign_keys=OFF", "PRAGMA", false},
 		{"'abc'", "", false},
+
+		// What follows a WITH clause.
+		{"WITH x AS (SELECT 1 AS a) (SELECT a FROM x) ORDER BY a", "SELECT", false},
+		{"WITH x AS (SELECT 1 AS a) (SELECT a FROM x) UNION (SELECT 2)", "SELECT", false},
+		{"WITH x AS (SELECT 1), y AS ((SELECT 1) UNION (SELECT 2)) DELETE FROM t", "DELETE", false},
+		{"WITH x AS MATERIALIZED (SELECT 1) UPDATE t SET a = 1 RETURNING a", "UPDATE", true},
+		{"WITH update AS (SELECT 1), values AS (SELECT 2) TABLE values", "TABLE", false},
+		{"WITH x AS (SELECT 1) FROM x", "FROM", false},
+		{"WITH x AS (SELECT 1) PIVOT x ON a", "PIVOT", false},
+		{"WITH RECURSIVE x(a) AS (SELECT 1) SEARCH DEPTH FIRST BY a, from SET table SELECT a FROM x", "SELECT", false},
+		{"WITH RECURSIVE x(a) AS (SELECT 1) CYCLE a SET merge USING p INSERT INTO t SELECT a FROM x", "INSERT", false},
+		{"WITH RECURSIVE x(a) AS (SELECT 1) CYCLE a RESTRICT SELECT a FROM x", "SELECT", false},
+		{"WITH RECURSIVE x(a) USING KEY (a) AS (SELECT 1) DELETE FROM t", "DELETE", false},
+		{"WITH x AS (SELECT 1) nope", "WITH", false},
+
+		// RETURNING as a name.
+		{"INSERT INTO q SELECT 1 AS returning", "INSERT", false},
+		{"INSERT INTO q SELECT returning FROM t", "INSERT", false},
+		{"INSERT INTO returning VALUES (1)", "INSERT", false},
+		{"INSERT INTO q(a) SELECT t.returning FROM t WHERE 1 = returning", "INSERT", false},
+		{"UPDATE returning SET a = 1, returning = 2", "UPDATE", false},
+		{"DELETE FROM returning RETURNING returning", "DELETE", true},
+		{"INSERT INTO t SELECT * FROM u WHERE a > 'x' RETURNING *", "INSERT", true},
+		{"INSERT INTO t DEFAULT VALUES RETURNING a", "INSERT", true},
 	}
 
 	for _, tc := range testCases {
@@ -249,6 +292,42 @@ func TestTokens(t *testing.T) {
 
 	_, err = sqlsplit.Tokens("SAVEPOINT 'x", sqlsplit.SQLite())
 	require.EqualError(t, err, "unterminated quote")
+}
+
+func TestHasWord(t *testing.T) {
+	for stmt, want := range map[string]bool{
+		"WITH x AS (delete FROM t RETURNING a) SELECT a FROM x": true,
+		"EXPLAIN ANALYZE UPDATE t SET a = 1":                    true,
+		"SELECT 'DELETE', \"UPDATE\", deleted -- DELETE":        false,
+	} {
+		got, err := sqlsplit.HasWord(sqlsplit.Stmt{Text: stmt}, sqlsplit.Postgres(), "UPDATE", "DELETE")
+		require.NoError(t, err, stmt)
+		require.Equal(t, want, got, stmt)
+	}
+	_, err := sqlsplit.HasWord(sqlsplit.Stmt{Text: "SELECT 'a"}, sqlsplit.Postgres(), "SELECT")
+	require.Error(t, err)
+}
+
+func TestCopyTarget(t *testing.T) {
+	testCases := []struct {
+		stmt                string
+		intoTable, toStdout bool
+	}{
+		{"COPY t FROM 'x.csv'", true, false},
+		{`copy s."to" (a, "from") from stdin`, true, false},
+		{"COPY t TO 'x.csv'", false, false},
+		{"COPY (SELECT a FROM t) TO STDOUT", false, true},
+		{"COPY t TO stdin", false, true},
+		{"COPY t TO 'stdout'", false, false},
+		{"COPY FROM DATABASE a TO b", true, false},
+		{"COPY t", false, false},
+	}
+	for _, tc := range testCases {
+		intoTable, toStdout, err := sqlsplit.CopyTarget(sqlsplit.Stmt{Text: tc.stmt}, sqlsplit.Postgres())
+		require.NoError(t, err, tc.stmt)
+		require.Equal(t, tc.intoTable, intoTable, tc.stmt)
+		require.Equal(t, tc.toStdout, toStdout, tc.stmt)
+	}
 }
 
 func TestSplitter_Offset(t *testing.T) {
