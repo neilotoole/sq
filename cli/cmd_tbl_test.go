@@ -42,7 +42,7 @@ func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
 			// an assertion below fails, the table must still be reaped from
 			// the shared container. Helper.DropTable uses ifExists semantics,
 			// so it's a no-op if the table was never created.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(destTbl1)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(destTbl1)) })
 			tr1 := testrun.New(th.Context, t, nil).Add(*src)
 			err := tr1.Exec("tbl", "copy", "--data=false", srcTblHandle, src.Handle+"."+destTbl1)
 			require.NoError(t, err)
@@ -51,7 +51,7 @@ func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
 
 			// --data=true
 			destTbl2 := stringz.UniqTableName(sakila.TblActor)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(destTbl2)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(destTbl2)) })
 			tr2 := testrun.New(th.Context, t, nil).Add(*src)
 			err = tr2.Exec("tbl", "copy", "--data=true", srcTblHandle, src.Handle+"."+destTbl2)
 			require.NoError(t, err)
@@ -80,7 +80,7 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			// dropAfter=true registers an ifExists drop at creation time, so
 			// the table is reaped even if an assertion below fails; it's a
 			// no-op after the "tbl drop" command drops the table.
-			destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
 			require.NoError(t, err) // verify that the table exists
@@ -114,7 +114,7 @@ func TestCmdTblTruncate_Placeholder(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
-	destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+	destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 	t.Setenv("SQ_TEST_SL3_LOC", src.Location)
 
 	tr := testrun.New(th.Context, t, nil)
@@ -151,7 +151,7 @@ func TestCmdTblTruncate(t *testing.T) {
 				th.BQWritable() // The commands below write to the source.
 			}
 
-			destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
 			require.NoError(t, err) // verify that the table exists
