@@ -22,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/core/uuidz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -65,7 +66,7 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn
 		}
 	}
 
-	appender, err := newAppender(conn, destTbl, destMeta.Names())
+	appender, err := newAppender(conn, d.qualify(tablefq.New(destTbl)), destMeta.Names())
 	if err != nil {
 		// For example, a column named twice. If the table can't be written at
 		// all, the INSERT returns DuckDB's usual error.
@@ -96,9 +97,10 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn
 	return driver.NewBatchInsert(recCh, errCh, bi.written, newInsertMungeFunc(destTbl, destMeta)), nil
 }
 
-// newAppender returns an Appender for cols of tbl. DuckDB finds tbl as it does
-// for an unqualified name in SQL. A column that isn't in cols gets its default.
-func newAppender(conn *sql.Conn, tbl string, cols []string) (*duckdbdriver.Appender, error) {
+// newAppender returns an Appender for cols of tbl. DuckDB finds tbl, which may
+// have a catalog and schema, as it does for the same name in SQL. A column that
+// isn't in cols gets its default.
+func newAppender(conn *sql.Conn, tbl tablefq.T, cols []string) (*duckdbdriver.Appender, error) {
 	var appender *duckdbdriver.Appender
 	err := conn.Raw(func(driverConn any) error {
 		c, ok := driverConn.(sqldriver.Conn)
@@ -106,7 +108,7 @@ func newAppender(conn *sql.Conn, tbl string, cols []string) (*duckdbdriver.Appen
 			return errz.Errorf("unexpected DuckDB connection type: %T", driverConn)
 		}
 		var err error
-		appender, err = duckdbdriver.NewAppenderWithColumns(c, "", "", tbl, cols)
+		appender, err = duckdbdriver.NewAppenderWithColumns(c, tbl.Catalog, tbl.Schema, tbl.Table, cols)
 		return err
 	})
 	return appender, errw(err)

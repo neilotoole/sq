@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -63,7 +65,7 @@ type Item struct {
 
 	// DeleteNote, if non-empty, says what else deleting the theme does, such
 	// as "In use (switches to default).". It's shown after the question
-	// that the d key asks.
+	// that the d key asks, with any styles it has.
 	DeleteNote string
 
 	// Active is true for the active theme.
@@ -88,10 +90,6 @@ type Config struct {
 	// Pr styles the browser's own text: the list and the help line.
 	Pr *output.Printing
 
-	// Status describes the terminal, such as "Terminal: dark background,
-	// truecolor". It's shown muted after the key help.
-	Status string
-
 	// Preview returns the body of the preview pane for Items[i]: the theme's
 	// details and, for a usable theme, sq's output styled with it, or for an
 	// Unusable theme, what's wrong and how to fix it. The browser draws the
@@ -111,11 +109,6 @@ type Config struct {
 	// NoUserThemesBody returns the body of NoUserThemes's preview pane, such
 	// as how to add a theme, for a pane width columns wide.
 	NoUserThemesBody func(width int) string
-
-	// Example, if non-nil, returns the text of the example theme that
-	// NoUserThemesBody shows, for the y key, which copies it to the clipboard
-	// while NoUserThemes is highlighted.
-	Example func() string
 
 	// Reload, if non-nil, reads the themes again and returns new Items and
 	// a new Preview: when State changes, and after the c, d and e keys.
@@ -144,12 +137,16 @@ type Config struct {
 
 	// Delete, if non-nil, deletes user theme it, for the d key on an item
 	// with a DeletePath, once the user confirms. It returns what else
-	// changed, such as "sq now uses default", or empty. The browser then
-	// reloads the themes, which needs Reload.
+	// changed, such as "now using default", with any styles, or empty. The
+	// browser then reloads the themes, which needs Reload.
 	Delete func(it Item) (result string, err error)
 
 	// Items are the themes to list.
 	Items []Item
+
+	// NoticeShade is the background color of a notice, such as the result of
+	// a key, in its row above the help line. If it's zero, a notice has none.
+	NoticeShade colorz.Color
 
 	// Mode is the mode, dark or light, that the previews start in. The m key
 	// switches them to the other one.
@@ -187,7 +184,6 @@ type keyMap struct {
 	Choose key.Binding
 	Mode   key.Binding
 	Create key.Binding
-	Copy   key.Binding
 	Edit   key.Binding
 	Delete key.Binding
 	Quit   key.Binding
@@ -202,7 +198,6 @@ func defaultKeys() keyMap {
 		Choose: key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "use theme")),
 		Mode:   key.NewBinding(key.WithKeys("m")), // For its help, see helpKeys.
 		Create: key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "create theme")),
-		Copy:   key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy example")),
 		Edit:   key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit theme")),
 		Delete: key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "delete theme")),
 		Quit:   key.NewBinding(key.WithKeys("q", "esc", "ctrl+c"), key.WithHelp("q", "quit")),
@@ -226,10 +221,9 @@ type model struct {
 	// seenState is from the latest check.
 	loadedState string
 	seenState   string
-	// notice, if set, is the result of a reload, create, copy, edit or delete, or
-	// the question that the d key asks, shown until the next key: in the row
-	// above the help line, or in a window too short for that row, in the help
-	// line instead of the status.
+	// notice, if set, is the result of a reload, create, edit or delete, or the
+	// question that the d key asks, shown until the next key: in the row above
+	// the help line, or in a window too short for that row, in the help line.
 	notice string
 	keys   keyMap
 	cfg    Config
@@ -239,8 +233,6 @@ type model struct {
 	height int
 	// previewWidth is the pane width that previews were built for.
 	previewWidth int
-	// answeredYes is true if the last key was the y that confirmed a delete.
-	answeredYes bool
 	// mode is the mode that the previews show. It's the same for every theme.
 	mode theme.Background
 	// descHeight is the most rows any built-in theme's description wraps to
@@ -320,14 +312,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.checked(string(msg))
 		return m, m.watch()
 	case tea.KeyPressMsg:
-		again := m.answeredYes && msg.String() == "y"
-		m.answeredYes = false
-		if again {
-			// Most likely a double press of the y that confirmed a delete. If
-			// that was the last user theme, the cursor is now on the
-			// placeholder, where y would replace what's on the clipboard.
-			return m, nil
-		}
 		m.notice = ""
 		if m.deleting != nil && msg.String() != "ctrl+c" {
 			m.answerDelete(msg.String() == "y")
@@ -339,8 +323,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.mode = m.otherMode()
 		case key.Matches(msg, m.keys.Create) && m.canCreate():
 			m.create()
-		case key.Matches(msg, m.keys.Copy) && m.canCopy():
-			return m, m.copyExample()
 		case key.Matches(msg, m.keys.Edit) && m.canEdit():
 			return m, m.edit()
 		case key.Matches(msg, m.keys.Delete) && m.canDelete():
@@ -395,26 +377,27 @@ func (m *model) edited(msg editedMsg) {
 		return
 	}
 	if msg.err != nil {
-		m.notice = m.failed("edit theme: " + msg.err.Error())
+		// The editor's error is a sentence, such as "there was a problem with
+		// the editor "vi": exit status 1".
+		m.notice = m.failed(capitalize(msg.err.Error()))
 		return
 	}
 	if !m.highlighted(msg.name) {
 		return
 	}
-	reloaded := m.hint("Reloaded ") + m.file(msg.file)
+	reloaded := "Reloaded " + m.file(msg.file)
 	switch {
 	case m.cfg.Items[m.cursor].Unusable != "":
-		m.notice = m.warned(reloaded + m.hint(": it's broken."))
+		m.notice = m.warned(reloaded + ": it's broken.")
 	case m.cfg.Items[m.cursor].Active:
-		m.notice = m.done(reloaded + m.hint("."))
+		m.notice = m.done(reloaded + ".")
 	case strings.TrimSuffix(msg.file, filepath.Ext(msg.file)) != msg.name:
 		// The file is another theme's, the one this theme extends, so name
 		// the theme that enter uses.
-		m.notice = m.done(reloaded + m.hint(": press ") + m.key("enter") + m.hint(" to use "+
-			stringz.Printable(msg.name)+"."))
+		m.notice = m.done(reloaded + ": press " + m.key("enter") + " to use " + m.name(msg.name) + ".")
 	default:
 		// The theme isn't in use yet: say how to use it.
-		m.notice = m.done(reloaded + m.hint(": press ") + m.key("enter") + m.hint(" to use it."))
+		m.notice = m.done(reloaded + ": press " + m.key("enter") + " to use it.")
 	}
 }
 
@@ -471,7 +454,7 @@ func (editorRun) SetStderr(io.Writer) {}
 func (m *model) create() {
 	name, path, err := m.cfg.Create()
 	if err != nil {
-		m.notice = m.failed("create theme: " + err.Error())
+		m.notice = m.failed("Can't create the theme: " + err.Error())
 		return
 	}
 	if !m.reload(name) || !m.highlighted(name) {
@@ -482,20 +465,11 @@ func (m *model) create() {
 	// The new theme can be used as it is, or edited: the notice offers
 	// both, with the keys for them. The details' Source line shows the
 	// full path, so the file name is enough here.
-	how := m.hint(" to use it, or edit the file to change it.")
+	how := " to use it, or edit the file to change it."
 	if m.canEdit() {
-		how = m.hint(" to use it, or ") + m.key("e") + m.hint(" to edit it.")
+		how = " to use it, or " + m.key("e") + " to edit it."
 	}
-	m.notice = m.done(m.hint("Created ") + m.file(filepath.Base(path)) + m.hint(": press ") + m.key("enter") + how)
-}
-
-// copyExample returns the command that copies the example theme to the
-// clipboard. It uses the terminal's own clipboard support (OSC 52), which
-// also works over SSH. The terminal doesn't say whether it worked, so the
-// notice doesn't promise that it did.
-func (m *model) copyExample() tea.Cmd {
-	m.notice = m.done(m.hint("Copied the example, if your terminal allows it."))
-	return tea.SetClipboard(m.cfg.Example())
+	m.notice = m.done("Created " + m.file(filepath.Base(path)) + ": press " + m.key("enter") + how)
 }
 
 // askDelete asks whether to delete the highlighted theme. answerDelete
@@ -508,9 +482,9 @@ func (m *model) askDelete() {
 	}
 	it := m.cfg.Items[m.cursor]
 	m.deleting = &it
-	m.notice = m.warned(m.hint("Delete ") + m.file(filepath.Base(it.DeletePath)) + m.hint("?"))
+	m.notice = m.warned("Delete " + m.file(filepath.Base(it.DeletePath)) + "?")
 	if it.DeleteNote != "" {
-		m.notice += m.hint(" " + stringz.Printable(it.DeleteNote))
+		m.notice += " " + it.DeleteNote
 	}
 }
 
@@ -523,18 +497,17 @@ func (m *model) answerDelete(yes bool) {
 	if !yes {
 		return
 	}
-	m.answeredYes = true
 	result, err := m.cfg.Delete(it)
 	// Reload even after an error: the file can be gone all the same.
 	reloaded := m.reload("")
 	switch {
 	case err != nil:
-		m.notice = m.failed("delete theme: " + err.Error())
+		m.notice = m.failed("Can't delete " + filepath.Base(it.DeletePath) + ": " + err.Error())
 	case reloaded:
 		if result != "" {
-			result = ": " + stringz.Printable(result)
+			result = ": " + result
 		}
-		m.notice = m.done(m.hint("Deleted ") + m.file(filepath.Base(it.DeletePath)) + m.hint(result+"."))
+		m.notice = m.done("Deleted " + m.file(filepath.Base(it.DeletePath)) + result + ".")
 	}
 }
 
@@ -551,7 +524,7 @@ func (m *model) reload(name string) bool {
 	}
 	items, preview, err := m.cfg.Reload()
 	if err != nil {
-		m.notice = m.failed("reload: " + err.Error())
+		m.notice = m.failed("Can't reload your themes: " + err.Error())
 		return false
 	}
 	if name == "" && m.cursor < len(m.cfg.Items) {
@@ -567,17 +540,18 @@ func (m *model) reload(name string) bool {
 			break
 		}
 	}
-	m.notice = m.done(m.hint(m.reloadedNotice()))
+	m.notice = m.done(m.reloadedNotice())
 	return true
 }
 
 // done, warned and failed return a notice for the row above the help line,
 // with a status mark: a check in the success style for what worked, an
-// exclamation mark in the warning style for what worked but left a
-// problem, and a cross in the error style for what failed. For done and
-// warned, styled is the notice's text, styled with hint, file and key;
-// for failed, text is styled as a whole in the error style. The row is
-// quiet, but apart from the help line's descriptions.
+// exclamation mark in the warning style for a question or for what worked but
+// left a problem, and a cross in the error style for what failed. For done and
+// warned, styled is the notice's text, with its files, themes and keys styled
+// with file, name and key. The rest has the terminal's own text color, to stand
+// out from the help line's descriptions. For failed, text is styled as a whole
+// in the error style.
 func (m *model) done(styled string) string {
 	return m.cfg.Pr.Success.Sprint("✓") + " " + styled
 }
@@ -586,15 +560,15 @@ func (m *model) warned(styled string) string {
 	return m.cfg.Pr.Warning.Sprint("!") + " " + styled
 }
 
-// hint, file and key style the parts of a notice: its text in the quiet
-// hint style; a file name or path like the details' Source line; and a
-// key, such as "e", in bold, as the browser shows keys in its text.
-func (m *model) hint(s string) string {
-	return m.cfg.Pr.Hint.Sprint(s)
+// file, name and key style the parts of a notice: a file name in the location
+// style; a theme's name as in the list; and a key, such as "e", in bold, as the
+// browser shows keys in its text.
+func (m *model) file(s string) string {
+	return m.cfg.Pr.Location.Sprint(stringz.Printable(s))
 }
 
-func (m *model) file(s string) string {
-	return browse.Quiet(m.cfg.Pr, m.cfg.Pr.Location)(stringz.Printable(s))
+func (m *model) name(s string) string {
+	return m.cfg.Pr.Name.Sprint(stringz.Printable(s))
 }
 
 func (m *model) key(s string) string {
@@ -608,6 +582,15 @@ func (m *model) failed(text string) string {
 	// An error can have a line break, from a file name for example, which
 	// would push the help line down a row.
 	return m.cfg.Pr.Error.Sprint("✗ " + stringz.Printable(text))
+}
+
+// capitalize returns s with its first letter in upper case.
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	r, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[size:]
 }
 
 // reloadedNotice says what a reload found: how many themes of your own
@@ -646,13 +629,9 @@ func (m *model) content() string {
 		return "No themes.\n"
 	}
 	frame := browse.Frame{
-		Pr: m.cfg.Pr, Header: "THEMES", Title: m.title(), Width: m.width, Height: m.height,
-		Notice: m.notice, Status: m.cfg.Status, Preview: m.previewView,
+		Pr: m.cfg.Pr, Header: "THEMES", Title: m.title(),
+		Width: m.width, Height: m.height, Notice: m.notice, NoticeShade: m.cfg.NoticeShade, Preview: m.previewView,
 		Keys: m.helpKeys(), ShortHelp: m.shortHelp(),
-	}
-	if m.deleting != nil {
-		// The question's keys are short already, and its y isn't copy.
-		frame.ShortHelp = nil
 	}
 	// Allow the 60-column schema comment in the example, and a column of
 	// padding on each side of it.
@@ -823,7 +802,6 @@ func (m *model) shortHelp() map[string]string {
 		"enter": "use",
 		"m":     m.otherMode().String(),
 		"c":     "create",
-		"y":     "copy",
 		"e":     "edit",
 		"d":     "delete",
 		"q":     "quit",
@@ -849,13 +827,6 @@ func (m *model) canSwitchMode() bool {
 // no user themes is highlighted, and Config has Create and Reload.
 func (m *model) canCreate() bool {
 	return m.cfg.Create != nil && m.cfg.Reload != nil &&
-		m.cursor >= 0 && m.cursor < len(m.cfg.Items) && m.cfg.Items[m.cursor].placeholder
-}
-
-// canCopy returns true if the y key copies the example theme: the placeholder
-// for no user themes is highlighted, and Config has Example.
-func (m *model) canCopy() bool {
-	return m.cfg.Example != nil &&
 		m.cursor >= 0 && m.cursor < len(m.cfg.Items) && m.cfg.Items[m.cursor].placeholder
 }
 
@@ -892,8 +863,8 @@ func (m *model) helpKeys() []key.Binding {
 		}
 	}
 	// Up and down share one entry; j, k, g and G also work, and are
-	// described in the command's help. Enter, m, c, y, e and d are listed only
-	// if they do something for the highlighted item.
+	// described in the command's help. Enter, m, c, e and d are listed only if
+	// they do something for the highlighted item.
 	move := key.NewBinding(key.WithHelp("↑/↓", "up/down"))
 	bindings := []key.Binding{move}
 	if m.canChoose() {
@@ -904,9 +875,6 @@ func (m *model) helpKeys() []key.Binding {
 	}
 	if m.canCreate() {
 		bindings = append(bindings, m.keys.Create)
-	}
-	if m.canCopy() {
-		bindings = append(bindings, m.keys.Copy)
 	}
 	if m.canEdit() {
 		bindings = append(bindings, m.keys.Edit)

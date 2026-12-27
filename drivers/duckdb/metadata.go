@@ -1619,16 +1619,19 @@ func kindFromDBTypeName(name string) kind.Kind {
 }
 
 // tableExists reports whether a table or view named tblName exists
-// in the current schema.
-func tableExists(ctx context.Context, db sqlz.DB, tblName string) (bool, error) {
+// in schema schma of the current database. If schma is empty, it looks in the
+// current schema, and also for a temp table or view, because an unqualified name
+// can refer to one. It ignores other attached databases.
+func tableExists(ctx context.Context, db sqlz.DB, schma, tblName string) (bool, error) {
 	const q = `SELECT COUNT(*) FROM (
-SELECT table_name FROM duckdb_tables() WHERE schema_name = current_schema() AND table_name = ?
+SELECT database_name, schema_name, table_name AS name FROM duckdb_tables()
 UNION ALL
-SELECT view_name FROM duckdb_views() WHERE schema_name = current_schema() AND view_name = ?
-) t`
+SELECT database_name, schema_name, view_name AS name FROM duckdb_views()
+) t WHERE schema_name = COALESCE(NULLIF($1, ''), current_schema()) AND name = $2
+AND (database_name = current_database() OR ($1 = '' AND database_name = 'temp'))`
 
 	var count int
-	err := db.QueryRowContext(ctx, q, tblName, tblName).Scan(&count)
+	err := db.QueryRowContext(ctx, q, schma, tblName).Scan(&count)
 	if err != nil {
 		return false, errw(err)
 	}

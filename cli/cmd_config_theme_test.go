@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -286,6 +287,9 @@ func TestCmdConfigTheme_showDefaultKeys(t *testing.T) {
 // TestCmdConfigTheme_shadowedBuiltin checks that a user theme extending the
 // built-in theme it shadows reports which of the two supplied each style.
 func TestCmdConfigTheme_shadowedBuiltin(t *testing.T) {
+	// The user theme has "styles", so it uses the terminal's mode, and the
+	// built-in nord has dark mode colors only.
+	t.Setenv("COLORFGBG", "")
 	ctx := context.Background()
 	tr := testrun.New(ctx, t, nil).Hush()
 	writeUserTheme(t, tr, "nord", "extends: nord\nstyles:\n  header: { fg: red }\n")
@@ -423,7 +427,7 @@ func TestCmdConfigThemeBrowse_choose(t *testing.T) {
 			require.True(t, ok)
 			dir = strings.Join(strings.Fields(dir), "")
 			require.True(t, strings.HasSuffix(dir, string(filepath.Separator)+"themes"+string(filepath.Separator)), dir)
-			require.Contains(t, body, "Press c to create personal.yml in the theme dir:")
+			require.Contains(t, body, "Press c to create personal.yml, then ")
 			// The example extends the theme in use, here from --theme.
 			require.Regexp(t, `\n +extends: default *\n`, body)
 		})
@@ -459,10 +463,10 @@ func TestCmdConfigThemeBrowse_exampleExtends(t *testing.T) {
 }
 
 // TestCmdConfigThemeBrowse_shade checks the background of the example theme in
-// the browser's pane for no user themes. It's based on the terminal's own
-// background color, if the terminal reports it, or else on whether the terminal
-// is dark or light, but not on the theme in use, which can have colors for the
-// other mode only. A 16-color terminal has none.
+// the browser's pane for no user themes, and of notices. It's based on the
+// terminal's own background color, if the terminal reports it, or else on
+// whether the terminal is dark or light, but not on the theme in use, which can
+// have colors for the other mode only. A 16-color terminal has none.
 func TestCmdConfigThemeBrowse_shade(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
@@ -473,6 +477,7 @@ func TestCmdConfigThemeBrowse_shade(t *testing.T) {
 		tr     *testrun.TestRun
 		answer *termz.Background
 		body   string
+		notice colorz.Color
 	)
 	isTerminal := func(io.Writer) bool {
 		// go test has no terminal for sq to ask. This check is just before the
@@ -484,7 +489,7 @@ func TestCmdConfigThemeBrowse_shade(t *testing.T) {
 	}
 	restore := cli.SetThemeBrowserForTest(isTerminal,
 		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
-			body = cfg.NoUserThemesBody(80)
+			body, notice = cfg.NoUserThemesBody(80), cfg.NoticeShade
 			return "", nil
 		})
 	defer restore()
@@ -511,9 +516,11 @@ func TestCmdConfigThemeBrowse_shade(t *testing.T) {
 		slices.Sort(got)
 		if got = slices.Compact(got); tc.want == "" {
 			require.Empty(t, got, "%+v", tc)
+			require.True(t, notice.IsZero(), "%+v", tc)
 			continue
 		}
 		require.Equal(t, []string{tc.want}, got, "%+v", tc)
+		require.Equal(t, "\x1b["+tc.want+"m", string(colorz.NewStyle(colorz.Spec{Bg: notice}).Seqs().Prefix), "%+v", tc)
 	}
 }
 
@@ -864,17 +871,17 @@ func TestCmdConfigThemeShow_printable(t *testing.T) {
 }
 
 // TestCmdConfigThemeBrowse_create checks the browser's c key end to end:
-// Create writes personal.yml to the config's themes dir, and the themes
-// read again then list it.
+// Create writes personal.yml, as the pane shows it, to the config's themes dir,
+// and the themes read again then list it.
 func TestCmdConfigThemeBrowse_create(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
 	ctx := context.Background()
-	var example string
+	var body string
 	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
 		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
 			require.NotNil(t, cfg.Create)
-			example = cfg.Example()
+			body = ansi.Strip(cfg.NoUserThemesBody(100))
 			name, path, err := cfg.Create()
 			require.NoError(t, err)
 			require.Equal(t, "personal", name)
@@ -899,13 +906,15 @@ func TestCmdConfigThemeBrowse_create(t *testing.T) {
 	first, _, _ := strings.Cut(string(data), "\n")
 	require.Equal(t, "# $schema: https://sq.io/jsonschema/latest/theme.schema.json", first)
 	require.Contains(t, string(data), "extends: default\n")
-	require.Equal(t, example, string(data), "y copies what c creates")
+	oneLine := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	require.True(t, strings.HasSuffix(oneLine(body), ": "+oneLine(string(data))), "the pane shows it all: %s", body)
 }
 
 // TestCmdConfigThemeBrowse_edit checks what the browser's e key opens: a
 // user theme's file, or for a broken theme the file with the problem,
 // which can be a theme it extends; never a built-in theme. Without
-// $SQ_EDITOR or $EDITOR, there's no e key.
+// $SQ_EDITOR or $EDITOR, there's no e key, and the pane for no user themes
+// doesn't mention it.
 func TestCmdConfigThemeBrowse_edit(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
@@ -931,11 +940,13 @@ func TestCmdConfigThemeBrowse_edit(t *testing.T) {
 	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 	require.Nil(t, got.Editor, "no editor is set")
+	require.Contains(t, ansi.Strip(got.NoUserThemesBody(80)), "Press c to create personal.yml, then edit the file:\n")
 
 	t.Setenv("SQ_EDITOR", "nano")
 	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 	require.NotNil(t, got.Editor)
+	require.Contains(t, ansi.Strip(got.NoUserThemesBody(80)), "Press c to create personal.yml, then e to edit it:\n")
 	paths := map[string]string{}
 	for _, it := range got.Items {
 		paths[it.Name] = it.EditPath
@@ -970,26 +981,26 @@ func TestCmdConfigThemeBrowse_delete(t *testing.T) {
 		{
 			name: "in_use", files: map[string]string{"mine.yml": "extends: nord\n"},
 			inUse: "mine", del: "mine", wantTheme: "default",
-			wantNote:   "In use (switches to default).",
-			wantResult: "sq now uses default",
+			wantNote:   "In use (switches to <default>).",
+			wantResult: "now using <default>",
 		},
 		{
 			name: "extended", files: map[string]string{"mine.yml": "extends: nord\n", "child.yml": "extends: mine\n"},
 			inUse: "nord", del: "mine", wantTheme: "nord",
-			wantNote: "Breaks child.",
+			wantNote: "Breaks <child>.",
 		},
 		{
 			name: "replaces_builtin", files: map[string]string{"nord.yml": "extends: gruvbox\n"},
 			inUse: "nord", del: "nord", wantTheme: "nord",
-			wantNote:   "It will be replaced by the built-in nord.",
-			wantResult: "replaced by the built-in nord",
+			wantNote:   "It will be replaced by the built-in <nord>.",
+			wantResult: "replaced by the built-in <nord>",
 		},
 		{
 			name:  "yaml_too",
 			files: map[string]string{"mine.yml": "extends: gruvbox\n", "mine.yaml": "extends: nord\n"},
 			inUse: "mine", del: "mine", wantTheme: "mine",
-			wantNote:   "It will be replaced by mine.yaml.",
-			wantResult: "replaced by mine.yaml",
+			wantNote:   "It will be replaced by <mine.yaml>.",
+			wantResult: "replaced by <mine.yaml>",
 		},
 		{
 			name: "parent_broken", files: map[string]string{"child.yml": "extends: mine\n", "mine.yml": "styles: [\n"},
@@ -1011,9 +1022,13 @@ func TestCmdConfigThemeBrowse_delete(t *testing.T) {
 
 			restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
 				func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+					// Themes have the style of names in the list, and files their own.
+					name, file := cfg.Pr.Name.Sprint, cfg.Pr.Location.Sprint
+					styled := strings.NewReplacer("<default>", name("default"), "<child>", name("child"),
+						"<nord>", name("nord"), "<mine.yaml>", file("mine.yaml"))
 					i := slices.IndexFunc(cfg.Items, func(it themebrowse.Item) bool { return it.Name == tc.del })
 					require.GreaterOrEqual(t, i, 0)
-					require.Equal(t, tc.wantNote, cfg.Items[i].DeleteNote)
+					require.Equal(t, styled.Replace(tc.wantNote), cfg.Items[i].DeleteNote)
 					for _, it := range cfg.Items {
 						require.Equal(t, it.User, it.DeletePath != "", it.Name)
 					}
@@ -1034,7 +1049,7 @@ func TestCmdConfigThemeBrowse_delete(t *testing.T) {
 
 					result, err := cfg.Delete(cfg.Items[i])
 					require.NoError(t, err)
-					require.Equal(t, tc.wantResult, result)
+					require.Equal(t, styled.Replace(tc.wantResult), result)
 					require.NotEqual(t, cfg.LoadedState, cfg.State())
 
 					items, _, err := cfg.Reload()
@@ -1096,7 +1111,8 @@ func TestCmdConfigThemeBrowse_deleteFails(t *testing.T) {
 		name string
 		// prepare makes the delete fail.
 		prepare func(t *testing.T, cfgPath, themePath string)
-		wantErr string
+		// check checks the error, which the browser shows on one row.
+		check func(t *testing.T, err error, themePath string)
 	}{
 		{
 			name: "save",
@@ -1109,7 +1125,10 @@ func TestCmdConfigThemeBrowse_deleteFails(t *testing.T) {
 				require.NotEqual(t, string(data), changed)
 				require.NoError(t, os.WriteFile(cfgPath, []byte(changed), 0o600))
 			},
-			wantErr: "reset theme option",
+			check: func(t *testing.T, err error, _ string) {
+				t.Helper()
+				require.ErrorContains(t, err, "reset theme option")
+			},
 		},
 		{
 			name: "remove",
@@ -1120,7 +1139,14 @@ func TestCmdConfigThemeBrowse_deleteFails(t *testing.T) {
 				require.NoError(t, os.Mkdir(themePath, 0o700))
 				require.NoError(t, os.WriteFile(filepath.Join(themePath, "x"), nil, 0o600))
 			},
-			wantErr: "mine.yml",
+			check: func(t *testing.T, err error, themePath string) {
+				t.Helper()
+				// Only the reason, such as "directory not empty": the browser's
+				// text names the file, and the preview pane shows its path.
+				_, reason, ok := strings.Cut(os.Remove(themePath).Error(), themePath+": ")
+				require.True(t, ok)
+				require.EqualError(t, err, reason)
+			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1137,7 +1163,7 @@ func TestCmdConfigThemeBrowse_deleteFails(t *testing.T) {
 					require.GreaterOrEqual(t, i, 0)
 					tc.prepare(t, store.Path, cfg.Items[i].DeletePath)
 					_, err := cfg.Delete(cfg.Items[i])
-					require.ErrorContains(t, err, tc.wantErr)
+					tc.check(t, err, cfg.Items[i].DeletePath)
 					_, err = os.Stat(cfg.Items[i].DeletePath)
 					require.NoError(t, err, "it isn't deleted")
 					return "", nil
@@ -1151,6 +1177,38 @@ func TestCmdConfigThemeBrowse_deleteFails(t *testing.T) {
 			require.Contains(t, string(data), "theme: mine")
 		})
 	}
+}
+
+// TestCmdConfigThemeBrowse_dirFails checks the errors from creating a theme and
+// from reading the themes again when the themes dir can't be used. They don't
+// have the dir's path, which would push the reason off the end of the browser's
+// notice.
+func TestCmdConfigThemeBrowse_dirFails(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
+	store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
+	require.True(t, ok)
+	dir := filepath.Join(filepath.Dir(store.Path), "themes")
+
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			// The dir doesn't exist yet. Put a file in its place.
+			require.NoError(t, os.WriteFile(dir, nil, 0o600))
+			_, reason, ok := strings.Cut(os.MkdirAll(dir, 0o700).Error(), dir+": ")
+			require.True(t, ok)
+			_, _, err := cfg.Create()
+			require.EqualError(t, err, reason)
+			if runtime.GOOS != "windows" {
+				// On Windows, Go reports this as a missing dir, which isn't an error.
+				_, _, err = cfg.Reload()
+				require.EqualError(t, err, "read themes dir: "+reason)
+			}
+			return "", nil
+		})
+	defer restore()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
 }
 
 // TestCmdConfigThemeBrowse_configChanged checks that a reload picks up a theme
@@ -1171,7 +1229,7 @@ func TestCmdConfigThemeBrowse_configChanged(t *testing.T) {
 			for _, it := range items {
 				require.Equal(t, it.Name == "mine", it.Active, it.Name)
 				if it.Name == "mine" {
-					require.Equal(t, "In use (switches to default).", it.DeleteNote)
+					require.Equal(t, "In use (switches to default).", ansi.Strip(it.DeleteNote))
 				}
 			}
 			return "", nil
