@@ -702,12 +702,12 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 		cfg.DBName = src.Schema
 	}
 
-	connector, err := mysql.NewConnector(cfg)
+	impl, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, false, errw(err)
 	}
 
-	db = sql.OpenDB(connector)
+	db = sql.OpenDB(&connector{Connector: impl})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, tinyInt1IsBool, nil
 }
