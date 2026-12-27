@@ -145,9 +145,6 @@ type CollectionRecord struct {
 	// so that the zero value is useful.
 	ActiveGroup string `yaml:"active.group" json:"active.group"`
 
-	// ScratchSrc is the scratch database handle or an empty string.
-	ScratchSrc string `yaml:"scratch" json:"scratch"`
-
 	// Sources holds the collection's sources.
 	Sources []*Record `yaml:"sources" json:"sources"`
 }

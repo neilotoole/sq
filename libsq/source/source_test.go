@@ -1078,26 +1078,6 @@ func TestCollection_Get(t *testing.T) {
 	})
 }
 
-func TestCollection_Scratch(t *testing.T) {
-	coll := &source.Collection{}
-
-	// Initially no scratch source
-	require.Nil(t, coll.Scratch())
-
-	// Add a source and set it as scratch
-	src := newSource("@scratch_db")
-	require.NoError(t, coll.Add(src))
-
-	got, err := coll.SetScratch(src.Handle)
-	require.NoError(t, err)
-	require.Equal(t, src, got)
-	require.Equal(t, src, coll.Scratch())
-
-	// Setting non-existent source as scratch should fail
-	_, err = coll.SetScratch("@nonexistent")
-	require.Error(t, err)
-}
-
 func TestCollection_Remove(t *testing.T) {
 	coll := &source.Collection{}
 	src := newSource("@sakila")
@@ -1239,15 +1219,12 @@ func TestCollection_MarshalJSON(t *testing.T) {
 	require.NoError(t, coll.Add(src2))
 	_, err = coll.SetActive(src1.Handle, false)
 	require.NoError(t, err)
-	_, err = coll.SetScratch("@src1")
-	require.NoError(t, err)
 
 	data, err = json.Marshal(coll.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 	require.Contains(t, string(data), "@src1")
 	require.Contains(t, string(data), "@prod/src2")
 	require.Contains(t, string(data), `"active.source":"@src1"`)
-	require.Contains(t, string(data), `"scratch":"@src1"`)
 }
 
 func TestCollection_UnmarshalJSON(t *testing.T) {
@@ -1258,8 +1235,6 @@ func TestCollection_UnmarshalJSON(t *testing.T) {
 	require.NoError(t, original.Add(src1))
 	require.NoError(t, original.Add(src2))
 	_, err := original.SetActive(src1.Handle, false)
-	require.NoError(t, err)
-	_, err = original.SetScratch("@src1")
 	require.NoError(t, err)
 
 	data, err := json.Marshal(original.Record(location.Loc.Reveal))
@@ -1275,9 +1250,6 @@ func TestCollection_UnmarshalJSON(t *testing.T) {
 	activeSrc := restored.Active()
 	require.NotNil(t, activeSrc)
 	require.Equal(t, "@src1", activeSrc.Handle)
-	scratch := restored.Scratch()
-	require.NotNil(t, scratch)
-	require.Equal(t, "@src1", scratch.Handle)
 
 	// Verify sources were restored
 	restoredSrc1, err := restored.Get("@src1")
@@ -1830,31 +1802,6 @@ func TestCollection_active_staleActiveSrc(t *testing.T) {
 	require.Nil(t, coll.Active())
 }
 
-// TestCollection_Scratch_branches covers Scratch including the
-// stale-handle branch.
-func TestCollection_Scratch_branches(t *testing.T) {
-	coll := &source.Collection{}
-	// No scratch set.
-	require.Nil(t, coll.Scratch())
-
-	addSrc(t, coll, "@src1")
-	_, err := coll.SetScratch("@src1")
-	require.NoError(t, err)
-	require.NotNil(t, coll.Scratch())
-
-	// Remove the source; scratch handle becomes stale.
-	require.NoError(t, coll.Remove("@src1"))
-	require.Nil(t, coll.Scratch())
-
-	// A scratch handle pointing at a non-existent source (e.g. from a
-	// hand-edited or stale config) yields nil.
-	stale := &source.Collection{}
-	err = stale.UnmarshalJSON([]byte(`{"scratch":"@ghost","sources":[` +
-		`{"handle":"@real","driver":"sqlite3","location":"/tmp/a.db"}]}`))
-	require.NoError(t, err)
-	require.Nil(t, stale.Scratch())
-}
-
 // TestCollection_get_branches covers get's special cases.
 func TestCollection_get_branches(t *testing.T) {
 	coll := &source.Collection{}
@@ -1930,26 +1877,6 @@ func TestCollection_setActive_branches(t *testing.T) {
 		_, err := coll.SetActive("@ghost", false)
 		require.Error(t, err)
 	})
-}
-
-// TestCollection_SetScratch_branches covers SetScratch paths.
-func TestCollection_SetScratch_branches(t *testing.T) {
-	coll := &source.Collection{}
-	addSrc(t, coll, "@src1")
-
-	// Unset.
-	got, err := coll.SetScratch("")
-	require.NoError(t, err)
-	require.Nil(t, got)
-
-	// Unknown.
-	_, err = coll.SetScratch("@ghost")
-	require.Error(t, err)
-
-	// Valid.
-	got, err = coll.SetScratch("@src1")
-	require.NoError(t, err)
-	require.NotNil(t, got)
 }
 
 // TestCollection_RemoveGroup_branches covers RemoveGroup paths.

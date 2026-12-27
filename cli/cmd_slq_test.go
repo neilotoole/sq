@@ -901,12 +901,9 @@ func TestCmdSLQ_FlagActiveSchema(t *testing.T) {
 		altCatalog string
 
 		// expectSchemaFuncValue is the value we expect
-		// the SLQ "schema()" func to return. Generally one would
-		// expect this to be the same as the value supplied
-		// to --src.schema, but for SQL Server, the SLQ "schema()"
-		// func does not honor --src.schema. This is a limitation in
-		// SQL Server itself; it's not possible to change the default
-		// schema for a connection.
+		// the SLQ "schema()" func to return. This is the schema
+		// supplied to --src.schema, but SQL Server returns the
+		// name as it's spelled in the catalog.
 		expectSchemaFuncValue string
 	}{
 		{
@@ -921,7 +918,7 @@ func TestCmdSLQ_FlagActiveSchema(t *testing.T) {
 			defaultCatalog:        "sakila",
 			defaultSchema:         "dbo",
 			altCatalog:            "model",
-			expectSchemaFuncValue: "dbo",
+			expectSchemaFuncValue: "INFORMATION_SCHEMA",
 		},
 		{
 			handle:                sakila.My,
@@ -1035,10 +1032,8 @@ See: https://github.com/neilotoole/sq/issues/437`,
 				require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 			}
 
-			// Note that for SQL Server, the SLQ "schema()"
-			// func does not honor --src.schema. This is a limitation in
-			// SQL Server itself; it's not possible to change the default
-			// schema for a connection.
+			// The SLQ "schema()" func returns the schema supplied to --src.schema:
+			// see expectSchemaFuncValue.
 			require.NoError(t, tr.Reset().Exec("-H",
 				"--src.schema", "information_schema",
 				"schema()"))

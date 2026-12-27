@@ -66,8 +66,8 @@ func requireEncodes(t *testing.T, v any, wantJSON, wantYAML string) {
 
 func TestCollectionRecord_Empty(t *testing.T) {
 	const (
-		wantYAML = "active.source: \"\"\nactive.group: \"\"\nscratch: \"\"\nsources: []\n"
-		prefix   = `{"active.source":"","active.group":"","scratch":"","sources":`
+		wantYAML = "active.source: \"\"\nactive.group: \"\"\nsources: []\n"
+		prefix   = `{"active.source":"","active.group":"","sources":`
 	)
 
 	// A new collection has a nil slice.

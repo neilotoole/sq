@@ -64,7 +64,6 @@ type Model struct {
 	focusedSrc                      *source.Source
 	overviewErr, namesErr, tableErr error
 	focusedTbl                      string
-	finalHandle                     string
 	notice                          string
 	loads                           loadProgress
 	keys                            keyMap
@@ -279,13 +278,12 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 	k := m.keys
 	if msg.String() == "ctrl+c" {
-		m.finalHandle = ""
 		return tea.Quit
 	}
 	if m.tooSmall() {
 		// The resize prompt takes precedence over filter and search input.
 		if key.Matches(msg, k.Quit) {
-			return m.acceptSelection()
+			return tea.Quit
 		}
 		return nil
 	}
@@ -301,15 +299,12 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		m.preview.editFind(m.cfg.Pr, msg)
 		return nil
 	case key.Matches(msg, k.Quit):
-		return m.acceptSelection()
+		return tea.Quit
 	case m.preview != nil && m.preview.mode == previewCopy:
 		m.copyPreview(msg)
 		return nil
 	case key.Matches(msg, k.Help) || m.help:
 		m.help = !m.help
-		return nil
-	case key.Matches(msg, k.Copy):
-		m.copyCurrentAddress()
 		return nil
 	case m.focused != paneSources && m.preview == nil && key.Matches(msg, k.FK):
 		m.showForeignKeys()
@@ -376,11 +371,6 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return m.syncTable()
 	}
 	return nil
-}
-
-func (m *Model) acceptSelection() tea.Cmd {
-	m.finalHandle = m.currentAddress()
-	return tea.Quit
 }
 
 func (m *Model) focus(next paneID) tea.Cmd {
@@ -529,14 +519,6 @@ func (m *Model) currentAddress() string {
 	return Address(m.focusedSrc.Handle, m.focusedTbl)
 }
 
-func (m *Model) copyCurrentAddress() {
-	addr := m.currentAddress()
-	if addr == "" {
-		return
-	}
-	m.copyText(addr, m.cfg.Pr.Handle.Sprint(stringz.Printable(addr)))
-}
-
 func (m *Model) copyText(text, description string) {
 	pr := m.cfg.Pr
 	if err := m.copyFn(text); err != nil {
@@ -575,11 +557,11 @@ func (m *Model) startPreview() tea.Cmd {
 	})
 }
 
-// Run runs the browser until the user quits. A cancellation returns no address.
-func Run(ctx context.Context, ru *run.Run, cfg Config, in io.Reader, out io.Writer) (string, error) {
+// Run runs the browser until the user quits.
+func Run(ctx context.Context, ru *run.Run, cfg Config, in io.Reader, out io.Writer) error {
 	m, err := NewModel(cfg)
 	if err != nil {
-		return "", err
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() {
@@ -599,10 +581,10 @@ func Run(ctx context.Context, ru *run.Run, cfg Config, in io.Reader, out io.Writ
 	m.sendFn = p.Send
 	_, err = p.Run()
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
-		return "", errz.Err(ctx.Err())
+		return errz.Err(ctx.Err())
 	}
 	if err != nil {
-		return "", errz.Wrap(err, "explore")
+		return errz.Wrap(err, "explore")
 	}
-	return m.finalHandle, nil
+	return nil
 }

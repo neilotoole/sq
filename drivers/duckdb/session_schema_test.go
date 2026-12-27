@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -106,4 +107,37 @@ func TestSchemaOverride_MissingSchema(t *testing.T) {
 	gotSchema, err := grip.SQLDriver().CurrentSchema(th.Context, db)
 	require.NoError(t, err)
 	require.Equal(t, "main", gotSchema)
+}
+
+// TestSchemaOverride_SpecialChars verifies that a schema override whose name
+// has a character that's special in a qualified name, a quoted identifier or a
+// string literal is the session's current schema. See #2168.
+func TestSchemaOverride_SpecialChars(t *testing.T) {
+	for _, schemaName := range []string{"a.b", `a"b`, "a'b", "a b", "main.t"} {
+		t.Run(schemaName, func(t *testing.T) {
+			dbPath := filepath.Join(tu.TempDir(t), "special_chars.duckdb")
+			rawDB, err := sql.Open("duckdb", dbPath)
+			require.NoError(t, err)
+			_, err = rawDB.ExecContext(context.Background(), `CREATE SCHEMA `+stringz.DoubleQuote(schemaName))
+			require.NoError(t, err)
+			require.NoError(t, rawDB.Close())
+
+			th := testh.New(t)
+			src := &source.Source{
+				Handle:   "@special_chars",
+				Type:     drivertype.DuckDB,
+				Location: "duckdb://" + dbPath,
+				Schema:   schemaName,
+			}
+			th.Add(src)
+
+			grip, err := th.Grips().Open(th.Context, src, driver.ModeReadOnly)
+			require.NoError(t, err)
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			gotSchema, err := grip.SQLDriver().CurrentSchema(th.Context, db)
+			require.NoError(t, err)
+			require.Equal(t, schemaName, gotSchema)
+		})
+	}
 }
