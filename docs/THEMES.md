@@ -267,6 +267,8 @@ the mode they show.
 - `sq config theme show <name>` lists every element's style and where it comes from, and prints
   sample output. Add `--mode light` or `--mode dark` to see the other mode.
 - `sq config theme browse` previews every theme, and updates the preview when a theme file changes.
+  Press `m` to switch the previews between dark and light mode, or add `--mode light` or
+  `--mode dark` to choose the mode it starts in.
 - `sq --theme <name> …` uses a theme for one command.
 - `sq config theme ls -v` shows the background and color depth `sq` detected.
 

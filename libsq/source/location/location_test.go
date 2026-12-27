@@ -315,7 +315,7 @@ func TestShort(t *testing.T) {
 		{loc: "rqlite://localhost:4001", want: "localhost:4001"},
 		{loc: "rqlite://sakila:p_ssW0rd@localhost:4001?level=strong", want: "sakila@localhost:4001"},
 		// rqlite that fails url.ParseRequestURI: best-effort redaction, no leak.
-		{loc: "rqlite://alice:secret@[::1", want: "rqlite://alice:xxxxx@[::1"},
+		{loc: "rqlite://alice:secret@[::1", want: "xxxxx"},
 		// HTTP URL with no usable path component: fall back to hostname.
 		{loc: "https://acme.com", want: "acme.com"},
 		{loc: "https://acme.com/", want: "acme.com"},
@@ -1848,14 +1848,14 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 		{
 			name:       "credential param after multiple hashes",
 			loc:        "postgres://alice@db.example.com/sales?foo#x#token=ab#cd",
-			wantRedact: "postgres://alice@db.example.com/sales?foo#x%23token=xxxxx",
-			wantStrip:  "postgres://alice@db.example.com/sales?foo#x#token=",
+			wantRedact: "postgres://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
+			wantStrip:  "postgres://alice@db.example.com/sales?#x#token=",
 		},
 		{
 			name:       "credential param after non-secret param and second hash",
 			loc:        "postgres://alice@db.example.com/sales?foo#bar=1#token=s3cret",
-			wantRedact: "postgres://alice@db.example.com/sales?foo#bar=1%23token=xxxxx",
-			wantStrip:  "postgres://alice@db.example.com/sales?foo#bar=1#token=",
+			wantRedact: "postgres://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
+			wantStrip:  "postgres://alice@db.example.com/sales?#bar=1#token=",
 		},
 		{
 			name:       "sqlite3 auth_pass containing hash",
@@ -1952,8 +1952,8 @@ func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
 	}{
 		{
 			loc:        "https://alice:pw@example.com/data.csv#password=ab#cd",
-			wantRedact: "https://alice:xxxxx@example.com/data.csv#password=xxxxx",
-			wantStrip:  "https://alice@example.com/data.csv#password=",
+			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv#password=xxxxx",
+			wantStrip:  "https://example.com/data.csv#password=",
 		},
 		{
 			loc:        "https://example.com/data.csv#x&sig=s3cret",
@@ -1992,6 +1992,309 @@ func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
 
 	t.Run("hash in username", func(t *testing.T) {
 		const loc = "https://al#ice:s3cret@example.com/data.csv"
-		require.Equal(t, "https://al#ice:xxxxx@example.com/data.csv", location.Redact(loc))
+		require.Equal(t, "https://xxxxx:xxxxx@example.com/data.csv", location.Redact(loc))
 	})
+}
+
+// TestRedact_ImplausiblePort verifies that a URL is masked in full, and
+// offers nothing to shell completion, if the text in its port position isn't
+// a port. That text is likely a password whose "@host" is missing, or comes
+// from a placeholder.
+func TestRedact_ImplausiblePort(t *testing.T) {
+	for _, loc := range []string{
+		"postgres://alice:hunter2/sakila",
+		"postgres://alice:hunter2",
+		"postgres://alice:hunter2?sslmode=disable",
+		"postgres://alice:hunter2#frag",
+		"postgres://alice:hunter2:5432/sakila",
+		"postgres://alice:2024:5432/sakila",
+		"postgres://alice:hunter2${env:HOST}",
+		"postgres://alice:2024${env:HOST}",
+		"postgres://alice:${env:PW}2024/sakila",
+		"postgres://alice:${env:PW}${env:HOST}/sakila",
+		"postgres://bob:pw@alice:hunter2/sakila",
+		"postgres://h1:5432,alice:hunter2/sakila",
+		"postgres://[::1]:hunter2/sakila",
+		"postgres://[::1]hunter2/sakila",
+		"postgres://[::1:hunter2/sakila",
+		"mysql://alice:hunter2/sakila",
+		"sqlserver://alice:hunter2?database=sakila",
+		"clickhouse://alice:hunter2/sakila",
+		"rqlite://alice:hunter2",
+		"databricks://token:hunter2/sql/1.0/warehouses/abc",
+		"bigquery://alice:hunter2/sakila",
+		"https://alice:hunter2/data.csv",
+		"foo://alice:hunter2/sakila",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			require.True(t, location.HasAmbiguousUserinfo(loc))
+			require.Equal(t, "xxxxx", location.Redact(loc))
+			require.Equal(t, "xxxxx", location.RedactLiteral(loc))
+			require.Equal(t, "xxxxx", location.Short(loc))
+			require.Equal(t, "xxxxx", location.ShortLiteral(loc))
+			require.Empty(t, location.StripSecrets(loc))
+		})
+	}
+}
+
+// TestRedact_PlausiblePort verifies that locations similar to those in
+// TestRedact_ImplausiblePort are still shown.
+func TestRedact_PlausiblePort(t *testing.T) {
+	for _, loc := range []string{
+		"postgres://alice@db/sakila",
+		"postgres://alice@db:5432/sakila",
+		"postgres://alice@db:/sakila",
+		"postgres://alice@db:${env:PORT}/sakila",
+		"postgres://db:${env:PORT}/sakila",
+		"postgres://${env:HOST}:${env:PORT}/sakila",
+		"postgres://${env:HOSTPORT}/sakila",
+		"postgres://alice@db1:5432,db2:5433/sakila",
+		"postgres://alice@db1,db2:5433/sakila",
+		"postgres://alice@[::1]/sakila",
+		"postgres://alice@[::1]:5432/sakila",
+		"postgres://alice@[::1]:${env:PORT}/sakila",
+		"postgres://alice@2001:db8::/sakila",
+		"postgres:///sakila?host=/var/run",
+		"bigquery://example.com:my-proj/sakila",
+		"bigquery://${env:DOMAIN}:my-proj/sakila",
+		"duckdb://:memory:",
+		"sqlite3://C:/Users/alice/sakila.db",
+		"file://C:/Users/alice/sakila.db",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			require.False(t, location.HasAmbiguousUserinfo(loc))
+			require.Equal(t, loc, location.Redact(loc))
+			require.NotEqual(t, "xxxxx", location.Short(loc))
+			require.Equal(t, loc, location.StripSecrets(loc))
+		})
+	}
+}
+
+// TestStripSecrets_AmbiguousUserinfo verifies that shell completion isn't
+// offered any part of a location that Redact masks in full.
+func TestStripSecrets_AmbiguousUserinfo(t *testing.T) {
+	for _, loc := range []string{
+		"postgres://alice:2024/Winter@db.example/sakila",
+		"postgres://alice:2024/Winter%40db.example/sakila",
+		"postgres://alice:2024/${env:PW}@db.example/sakila",
+	} {
+		require.Equal(t, "xxxxx", location.Redact(loc))
+		require.Empty(t, location.StripSecrets(loc))
+	}
+}
+
+// TestRedact_HTTPUsername verifies that the username of an HTTP URL is
+// masked, since servers such as GitHub accept a token there.
+func TestRedact_HTTPUsername(t *testing.T) {
+	testCases := []struct {
+		loc        string
+		wantRedact string
+		wantStrip  string
+	}{
+		{
+			loc:        "https://t0ken@example.com/data.csv",
+			wantRedact: "https://xxxxx@example.com/data.csv",
+			wantStrip:  "https://example.com/data.csv",
+		},
+		{
+			loc:        "HTTPS://t0ken@example.com/data.csv",
+			wantRedact: "HTTPS://xxxxx@example.com/data.csv",
+			wantStrip:  "HTTPS://example.com/data.csv",
+		},
+		{
+			loc:        "https://t0ken:@example.com/data.csv",
+			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv",
+			wantStrip:  "https://example.com/data.csv",
+		},
+		{
+			loc:        "https://t0ken:x-oauth-basic@example.com/data.csv?a=1",
+			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv?a=1",
+			wantStrip:  "https://example.com/data.csv?a=1",
+		},
+		{
+			loc:        "https://t0ken%40corp@example.com/data.csv",
+			wantRedact: "https://xxxxx@example.com/data.csv",
+			wantStrip:  "https://example.com/data.csv",
+		},
+		{
+			loc:        "https://t0k@en@example.com/data.csv",
+			wantRedact: "https://xxxxx@example.com/data.csv",
+			wantStrip:  "https://example.com/data.csv",
+		},
+		{
+			loc:        "https://${env:TOKEN}@example.com/data.csv",
+			wantRedact: "https://${env:TOKEN}@example.com/data.csv",
+			wantStrip:  "https://${env:TOKEN}@example.com/data.csv",
+		},
+		{
+			loc:        "https://${env:USR}:${env:PW}@example.com/data.csv",
+			wantRedact: "https://${env:USR}:xxxxx@example.com/data.csv",
+			wantStrip:  "https://${env:USR}:${env:PW}@example.com/data.csv",
+		},
+		{
+			loc:        "https://t0k${env:TOKEN}@example.com/data.csv",
+			wantRedact: "https://xxxxx@example.com/data.csv",
+			wantStrip:  "https://example.com/data.csv",
+		},
+		{
+			// An '@' in the path or query isn't userinfo.
+			loc:        "https://example.com/@alice/data.csv?by=@bob",
+			wantRedact: "https://example.com/@alice/data.csv?by=@bob",
+			wantStrip:  "https://example.com/@alice/data.csv?by=@bob",
+		},
+		{
+			// The username of a database is shown.
+			loc:        "postgres://alice@example.com/sakila",
+			wantRedact: "postgres://alice@example.com/sakila",
+			wantStrip:  "postgres://alice@example.com/sakila",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
+			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
+			require.NotContains(t, location.Short(tc.loc), "t0k")
+		})
+	}
+
+	// In a resolved location, text shaped like a placeholder is literal.
+	require.Equal(t, "https://xxxxx:xxxxx@example.com/data.csv",
+		location.RedactLiteral("https://${env:TOKEN}@example.com/data.csv"))
+}
+
+// TestRedact_ParamWithoutValue verifies that a URL param with no '=' is
+// masked, since the whole of it can be a token.
+func TestRedact_ParamWithoutValue(t *testing.T) {
+	testCases := []struct {
+		loc        string
+		wantRedact string
+		wantStrip  string
+	}{
+		{
+			loc:        "https://example.com/data.csv?s3cret",
+			wantRedact: "https://example.com/data.csv?xxxxx",
+			wantStrip:  "https://example.com/data.csv?",
+		},
+		{
+			loc:        "https://example.com/data.csv?a=1&s3cret&b=2",
+			wantRedact: "https://example.com/data.csv?a=1&xxxxx&b=2",
+			wantStrip:  "https://example.com/data.csv?a=1&&b=2",
+		},
+		{
+			loc:        "https://example.com/data.csv?s3cret#top",
+			wantRedact: "https://example.com/data.csv?xxxxx#top",
+			wantStrip:  "https://example.com/data.csv?#top",
+		},
+		{
+			loc:        "https://example.com/data.csv?s3cret#token=s3cret",
+			wantRedact: "https://example.com/data.csv?xxxxx#token=xxxxx",
+			wantStrip:  "https://example.com/data.csv?#token=",
+		},
+		{
+			loc:        "clickhouse://alice@db:9000/sakila?s3cret",
+			wantRedact: "clickhouse://alice@db:9000/sakila?xxxxx",
+			wantStrip:  "clickhouse://alice@db:9000/sakila?",
+		},
+		{
+			// The rest of a password that has an unescaped '&' in it.
+			loc:        "sqlserver://db?user id=sa&password=ab&s3cret",
+			wantRedact: "sqlserver://db?user id=sa&password=xxxxx&xxxxx",
+			wantStrip:  "sqlserver://db?user id=sa&password=&",
+		},
+		{
+			loc:        "https://example.com/data.csv?${env:PARAMS}",
+			wantRedact: "https://example.com/data.csv?${env:PARAMS}",
+			wantStrip:  "https://example.com/data.csv?${env:PARAMS}",
+		},
+		{
+			loc:        "https://example.com/data.csv?${env:PARAMS}s3cret",
+			wantRedact: "https://example.com/data.csv?xxxxx",
+			wantStrip:  "https://example.com/data.csv?",
+		},
+		{
+			loc:        "https://example.com/data.csv?a=1&",
+			wantRedact: "https://example.com/data.csv?a=1&",
+			wantStrip:  "https://example.com/data.csv?a=1&",
+		},
+		{
+			// A '?' can be part of a file's name.
+			loc:        "/data/what?now.csv",
+			wantRedact: "/data/what?now.csv",
+			wantStrip:  "/data/what?now.csv",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
+			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
+			require.NotContains(t, location.Short(tc.loc), "s3cret")
+		})
+	}
+}
+
+// TestRedact_ParamWithUserinfo verifies that a param is masked if its value
+// is a URL, or part of one, that has its own credentials.
+func TestRedact_ParamWithUserinfo(t *testing.T) {
+	testCases := []struct {
+		loc        string
+		wantRedact string
+		wantStrip  string
+	}{
+		{
+			loc:        "clickhouse://alice@db:9000/sakila?http_proxy=http%3A%2F%2Fbob%3As3cret%40proxy%3A3128",
+			wantRedact: "clickhouse://alice@db:9000/sakila?http_proxy=xxxxx",
+			wantStrip:  "clickhouse://alice@db:9000/sakila?http_proxy=",
+		},
+		{
+			loc:        "clickhouse://alice@db:9000/sakila?http_proxy=http://bob:s3cret@proxy:3128&secure=true",
+			wantRedact: "clickhouse://alice@db:9000/sakila?http_proxy=xxxxx&secure=true",
+			wantStrip:  "clickhouse://alice@db:9000/sakila?http_proxy=&secure=true",
+		},
+		{
+			loc:        "clickhouse://alice@db:9000/sakila?http_proxy=http://bob:s3cret/proxy",
+			wantRedact: "clickhouse://alice@db:9000/sakila?http_proxy=xxxxx",
+			wantStrip:  "clickhouse://alice@db:9000/sakila?http_proxy=",
+		},
+		{
+			loc:        "clickhouse://alice@db:9000/sakila?http_proxy=${env:PROXY}",
+			wantRedact: "clickhouse://alice@db:9000/sakila?http_proxy=${env:PROXY}",
+			wantStrip:  "clickhouse://alice@db:9000/sakila?http_proxy=${env:PROXY}",
+		},
+		{
+			loc:        "https://example.com/get?from=https%3a%2f%2fs3cret%40other.com%2fdata.csv",
+			wantRedact: "https://example.com/get?from=xxxxx",
+			wantStrip:  "https://example.com/get?from=",
+		},
+		{
+			loc:        "https://example.com/get?from=https://bob:s3#cret@other.com/data.csv",
+			wantRedact: "https://example.com/get?from=xxxxx",
+			wantStrip:  "https://example.com/get?from=",
+		},
+		{
+			loc:        "https://example.com/get?from=https://other.com:8443/data.csv",
+			wantRedact: "https://example.com/get?from=https://other.com:8443/data.csv",
+			wantStrip:  "https://example.com/get?from=https://other.com:8443/data.csv",
+		},
+		{
+			loc:        "sqlserver://db:1433?user id=me@corp",
+			wantRedact: "xxxxx", // See HasAmbiguousUserinfo.
+		},
+		{
+			loc:        "sqlserver://db?user id=me@corp",
+			wantRedact: "sqlserver://db?user id=me@corp",
+			wantStrip:  "sqlserver://db?user id=me@corp",
+		},
+		{
+			loc:        "bigquery://p/d?credentials_file=C:/Users/a@b.com/k.json",
+			wantRedact: "bigquery://p/d?credentials_file=C:/Users/a@b.com/k.json",
+			wantStrip:  "bigquery://p/d?credentials_file=C:/Users/a@b.com/k.json",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
+			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
+			require.NotContains(t, location.Short(tc.loc), "s3")
+		})
+	}
 }

@@ -6,32 +6,6 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
-## Unreleased
-
-### Added
-
-- [`sq inspect`](https://sq.io/docs/inspect) reports `db_dialect` when the dialect belongs to a
-  different product. On rqlite, it gives the SQLite version. ([#1796])
-
-### Changed
-
-- `sq inspect --dbprops` reads non-obsolete ClickHouse session settings, Oracle initialization
-  parameters (with a fallback for restricted logins), and rqlite's SQLite pragmas. The old identity
-  values are available in the source overview. On ClickHouse, the `database` key is present when
-  the server exposes it as a setting. On rqlite, `db_version` now describes the server and the
-  SQLite version is in `db_dialect`. See the
-  [inspect output changelog](https://sq.io/docs/inspect/changelog/#unreleased). ([#1796])
-- DuckDB properties use the declared types for numbers and booleans, and mask password, secret,
-  and token settings. ([#1796])
-
-### Fixed
-
-- Verbose JSON and YAML source inspection use the same properties as `--dbprops`, including on
-  DuckDB and rqlite. SQLite's `compile_options` and `module_list` include every value, and
-  `pragma_list` is omitted. ([#1796])
-- [`sq diff --overview`](https://sq.io/docs/diff) compares catalogs and includes the dialect when
-  present. ([#1796])
-
 ## [v0.59.0] - 2026-12-24
 
 Highlights include a new [Cassandra driver](https://sq.io/docs/drivers/cassandra) (beta), much
@@ -2296,7 +2270,6 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1747]: https://github.com/neilotoole/sq/pull/1747
 [#1784]: https://github.com/neilotoole/sq/pull/1784
 [#1794]: https://github.com/neilotoole/sq/pull/1794
-[#1796]: https://github.com/neilotoole/sq/issues/1796
 [#1815]: https://github.com/neilotoole/sq/pull/1815
 [#1830]: https://github.com/neilotoole/sq/pull/1830
 [#1839]: https://github.com/neilotoole/sq/pull/1839

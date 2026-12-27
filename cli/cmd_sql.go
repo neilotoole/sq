@@ -211,6 +211,11 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	if err != nil {
 		return err
 	}
+	if srcMode == driver.ModeReadOnlyExplicit {
+		if err = checkReadOnlyEscape(grip, stmt); err != nil {
+			return err
+		}
+	}
 
 	// Detect if this is a query (SELECT) or statement (CREATE, INSERT, etc.)
 	execMode, err := grip.SQLDriver().Dialect().ExecModeFor(stmt)
@@ -252,6 +257,30 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	}
 	_, err = recw.Wait() // Stop for the writer to finish processing
 	return err
+}
+
+// checkReadOnlyEscape returns an error if stmt could write to a database, although
+// grip was opened with driver.ModeReadOnlyExplicit. See
+// driver.ReadOnlyEscapeDetector.
+func checkReadOnlyEscape(grip driver.Grip, stmt string) error {
+	detector, ok := grip.SQLDriver().(driver.ReadOnlyEscapeDetector)
+	if !ok {
+		return nil
+	}
+
+	// The data of a document source is in another database.
+	dbSrc := grip.Source()
+	if bg, ok := grip.(driver.BackingGripper); ok {
+		dbSrc = bg.BackingGrip().Source()
+	}
+	escape, err := detector.DetectReadOnlyEscape(dbSrc.Location, stmt)
+	if err != nil {
+		return err
+	}
+	if escape != "" {
+		return errz.Errorf("sql: %s is opened read-only, but the SQL %s", grip.Source().Handle, escape)
+	}
+	return nil
 }
 
 // checkDocumentSourceStmt returns an error if src is a document source (CSV,
@@ -347,6 +376,11 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	if err != nil {
 		return err
 	}
+	if srcMode == driver.ModeReadOnlyExplicit {
+		if err = checkReadOnlyEscape(fromGrip, args[0]); err != nil {
+			return err
+		}
+	}
 
 	// Refuse statements such as DELETE before they run, since they could change
 	// the source but return nothing to insert. ExecModeFor alone isn't enough,
@@ -371,12 +405,8 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	queryErr := libsq.QuerySQL(ctx, fromGrip, nil, inserter, nil, args[0])
 	affected, waitErr := inserter.Wait() // Stop for the writer to finish processing
 	elapsed := time.Since(start)
-	if queryErr != nil {
-		return errz.Wrapf(joinWriterErr(queryErr, waitErr), "insert to {%s} failed",
-			source.Target(destSrc, destTbl))
-	}
-	if waitErr != nil {
-		return errz.Wrapf(waitErr, "insert %s.%s failed", destSrc.Handle, destTbl)
+	if err := joinWriterErr(queryErr, waitErr); err != nil {
+		return errz.Wrapf(err, "insert %s.%s failed", destSrc.Handle, destTbl)
 	}
 
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),

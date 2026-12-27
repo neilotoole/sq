@@ -38,18 +38,41 @@ func isRead(cql string) bool {
 	return len(words) > 0 && words[0] == "SELECT"
 }
 
-// countsTable returns true if cql is a SELECT that counts rows, and may have to
-// read a whole table to do so: it has no WHERE, or it says ALLOW FILTERING.
-func countsTable(cql string) bool {
+// aggregatesTable returns true if cql is a SELECT that calls one of CQL's
+// aggregate functions, and may have to read a whole table to do so: it has no
+// WHERE, or it says ALLOW FILTERING. That excludes one with GROUP BY, which
+// returns its groups in pages.
+func aggregatesTable(cql string) bool {
 	words := keywords(cql)
-	return isRead(cql) && slices.Contains(words, "COUNT") &&
-		(!slices.Contains(words, "WHERE") || slices.Contains(words, "FILTERING"))
+	if !isRead(cql) || hasGroupBy(words) ||
+		(slices.Contains(words, "WHERE") && !slices.Contains(words, "FILTERING")) {
+		return false
+	}
+	for i, word := range words[1:] {
+		// A column can have the name of a function.
+		if word == "(" && slices.Contains([]string{"COUNT", "MIN", "MAX", "SUM", "AVG"}, words[i]) {
+			return true
+		}
+	}
+	return false
 }
 
-// keywords returns the unquoted words of cql, in upper case. It skips comments,
-// strings and quoted names.
+// hasGroupBy returns true if words, from keywords, has a GROUP BY. GROUP alone
+// can be the name of a table or a column.
+func hasGroupBy(words []string) bool {
+	for i, word := range words {
+		if word == "BY" && i > 0 && words[i-1] == "GROUP" {
+			return true
+		}
+	}
+	return false
+}
+
+// keywords returns the unquoted words of cql, in upper case, each followed by
+// "(" if that comes next in cql. It skips comments, strings and quoted names.
 func keywords(cql string) []string {
 	var words []string
+	var afterWord bool // Only spaces and comments since the last word.
 	// skip returns the text after the first end in s, or "".
 	skip := func(s, end string) string {
 		_, rest, _ := strings.Cut(s, end)
@@ -65,6 +88,7 @@ func keywords(cql string) []string {
 			cql = skip(cql[2:], "$$")
 		case cql[0] == '\'', cql[0] == '"':
 			// A doubled quote reads as two strings, which is as good.
+			afterWord = false
 			cql = skip(cql[1:], cql[:1])
 		case isWordByte(cql[0]):
 			n := 1
@@ -73,7 +97,12 @@ func keywords(cql string) []string {
 			}
 			words = append(words, strings.ToUpper(cql[:n]))
 			cql = cql[n:]
+			afterWord = true
 		default:
+			if afterWord && cql[0] == '(' {
+				words = append(words, "(")
+			}
+			afterWord = afterWord && strings.IndexByte(" \t\r\n", cql[0]) >= 0
 			cql = cql[1:]
 		}
 	}

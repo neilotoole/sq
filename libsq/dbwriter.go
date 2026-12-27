@@ -111,7 +111,7 @@ func DBWriterCreateTableIfNotExistsHook(destTblName string) DBWriterPreWriteHook
 	}
 
 	write := func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
-		destTblDef := schema.NewTable(destTblName, recMeta.Names(), recMeta.Kinds())
+		destTblDef := schema.NewTable(destTblName, writerColNames(recMeta), recMeta.Kinds())
 
 		// A failed create may still have created the table, e.g. when the
 		// statement's status is lost. It didn't if the driver's classifier
@@ -368,7 +368,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		tx,
 		w.destGrip.Source(),
 		w.destTbl,
-		recMeta.Names(),
+		writerColNames(recMeta),
 	)
 	if err != nil {
 		w.rollback(ctx, tx, err)
@@ -508,7 +508,7 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 		conn,
 		w.destGrip.Source(),
 		w.destTbl,
-		recMeta.Names(),
+		writerColNames(recMeta),
 	)
 	if err != nil {
 		w.endFailure(ctx, err)
@@ -871,4 +871,22 @@ func (w *DBWriter) doInsert(ctx context.Context, conn *sql.Conn, db sqlz.DB, rec
 	case w.bi.RecordCh <- rec:
 		return nil
 	}
+}
+
+// writerColNames returns the column names to use when creating a destination
+// table or inserting records via DBWriter. When recMeta contains duplicate
+// column names (e.g. from a join), SQL does not permit duplicate columns, so
+// the deduplicated munged names are used. Otherwise, the original column names
+// are preserved so that output-only rename options (such as
+// result.column.rename) do not alter internal ingest or copy table schemas.
+func writerColNames(recMeta record.Meta) []string {
+	names := recMeta.Names()
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if _, dup := seen[name]; dup {
+			return recMeta.MungedNames()
+		}
+		seen[name] = struct{}{}
+	}
+	return names
 }

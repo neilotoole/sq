@@ -75,17 +75,17 @@ func TestNoUserThemes(t *testing.T) {
 			"the guide is above the theme dir")
 		require.Contains(t, plain, "\nPress c to create personal.yml in the theme dir:\n")
 		// The example is exactly as saved, including the editor directive,
-		// with two empty rows between it and the text that introduces it.
-		indent := "  "
+		// with two empty rows between it and the text that introduces it. Its
+		// block on the shade also has an empty row at the top and bottom.
+		indent, edge := "  ", ""
 		if color {
-			indent = " " // There's room for one column of padding.
+			indent, edge = " ", "\n" // There's room for one column of padding.
 		}
 		indented := indent + strings.ReplaceAll(strings.TrimSuffix(example, "\n"), "\n", "\n"+indent)
 		require.Contains(t, indented, indent+"# $schema: https://sq.io/jsonschema/latest/theme.schema.json\n"+indent+"title:")
-		require.True(t, strings.HasSuffix(plain, " in the theme dir:\n\n\n"+indented+"\n\n"), "%s", plain)
-		// An 80x24 terminal has 18 rows for the pane. Leave one for a theme
-		// dir that wraps.
-		require.LessOrEqual(t, strings.Count(body, "\n")+1, 17)
+		require.True(t, strings.HasSuffix(plain, " in the theme dir:\n\n\n"+edge+indented+"\n"+edge), "%s", plain)
+		// An 80x24 terminal has 18 rows for the pane.
+		require.LessOrEqual(t, strings.Count(body, "\n")+1, 18)
 		// No line is wider than the theme browser shows in full at 80
 		// columns (TestModel_starterPreview in package themebrowse).
 		for _, line := range strings.Split(body, "\n") {
@@ -100,10 +100,10 @@ func TestNoUserThemes(t *testing.T) {
 				pr.String.Sprint(" Personal"), "the example has YAML colors, but its keys aren't bold")
 			require.Contains(t, body, pr.Muted.Sprint("# $schema: https://sq.io/jsonschema/latest/theme.schema.json"))
 
-			// The example and the empty row below it are a block on the
-			// shade, as wide as the pane here.
+			// The example and the empty rows above and below it are a block
+			// on the shade, as wide as the pane here.
 			bg := string(colorz.NewStyle(colorz.Spec{Bg: shade}).Seqs().Prefix)
-			require.Equal(t, strings.Count(example, "\n")+1, strings.Count(body, bg))
+			require.Equal(t, strings.Count(example, "\n")+2, strings.Count(body, bg))
 			_, block, ok := strings.Cut(body, "\n\n\n"+bg)
 			require.True(t, ok, "it's below two blank rows")
 			for _, line := range strings.Split(bg+block, "\n") {
@@ -122,7 +122,8 @@ func TestNoUserThemes(t *testing.T) {
 
 // TestNoUserThemes_shade checks that the example's block has two columns of
 // padding on each side in a wide enough pane, or one if there's no room for
-// two. Without a shade, the example is only indented.
+// two, and an empty row at the top. Without a shade, the example is only
+// indented.
 func TestNoUserThemes_shade(t *testing.T) {
 	t.Parallel()
 	pr := output.NewPrinting()
@@ -147,6 +148,7 @@ func TestNoUserThemes_shade(t *testing.T) {
 		first := tc.pad + directive
 		if tc.shaded {
 			first += tc.pad
+			first = strings.Repeat(" ", len(first)) + "\n" + first
 		}
 		require.Contains(t, ansi.Strip(body), " dir:\n\n\n"+first+"\n", "%+v", tc)
 	}

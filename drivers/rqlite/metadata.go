@@ -1087,7 +1087,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		Driver:   drivertype.Rqlite,
 		DBDriver: dbDrvr,
 		Location: src.Location,
-		Catalog:  "default",
+		Catalog:  defaultCatalog,
 	}
 
 	const q = `SELECT sqlite_version(), (SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)`

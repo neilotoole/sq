@@ -36,7 +36,8 @@ tokyonight  built-in  separate
 
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
 the themes next to a preview of `sq`'s output in the highlighted one: a table, JSON, SQL and a
-diff. Press `enter` to use the highlighted theme, or `q` to quit without changing anything.
+diff. Press `m` to switch the preview between dark and light mode, `enter` to use the highlighted
+theme, or `q` to quit without changing anything.
 
 ![sq config theme browse, with the github theme highlighted: the theme list on the left, and on the right the theme's details and a table, JSON, SQL and diff in its colors](sq_config_theme_browse.png)
 
@@ -94,6 +95,16 @@ one, or your terminal is slow to answer, set the [`theme.mode`](/docs/config#the
 ```shell
 $ sq config set theme.mode light
 ```
+
+To see a theme's colors for the other mode, press `m` in
+[`sq config theme browse`](/docs/cmd/config-theme-browse), or use the `--mode` flag of
+[`sq config theme show`](/docs/cmd/config-theme-show):
+
+```shell
+$ sq config theme show github --mode light
+```
+
+Your terminal's background stays the same, so some of those colors can be hard to read.
 
 `default` uses the same colors in dark and light mode, as `jq` does, and leaves the rest to your
 terminal's palette. For colors chosen for light mode, use `contrast`, or one of the themes with
@@ -161,6 +172,7 @@ Keep `sq config theme browse` open to preview your theme while you edit it:
 
 - The preview updates when you save the theme file. If the file has an error, the browser shows
   what's wrong.
+- Press `m` to switch between your theme's dark and light mode colors.
 - Press `e` on your theme to open it in your editor. The preview updates when you close the
   editor. This needs the `$EDITOR` or `$SQ_EDITOR` envar.
 - If you don't have a theme yet, highlight `none yet` under `user` and press `c`. This creates

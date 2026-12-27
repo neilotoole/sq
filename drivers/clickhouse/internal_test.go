@@ -626,6 +626,38 @@ func TestCompareBatchColumns(t *testing.T) {
 	require.Error(t, compareBatchColumns("t", []string{`col\q`, "plain", "extra"}, want))
 }
 
+// TestSettingsListBreak covers the first assignment match and the keyword
+// boundary check in clickhouse-go's extractInsertQueryComponents.
+func TestSettingsListBreak(t *testing.T) {
+	testCases := []struct {
+		name string
+		tbl  string
+		cols []string
+		want int
+	}{
+		{name: "bare", cols: []string{"settings", "x SETTINGS k"}, want: -1},
+		{name: "mixed_case", cols: []string{"a", "x SeTTings k_2 = 1"}, want: 1},
+		{name: "right_paren", cols: []string{"x()SETTINGS k="}, want: 0},
+		{name: "vtab_before", cols: []string{"x\vSETTINGS k=1"}, want: 0},
+		{name: "vtab_after", cols: []string{"x SETTINGS\vk=1"}, want: -1},
+		{name: "semicolon", cols: []string{"x;SETTINGS\tk=1"}, want: 0},
+		{name: "part_of_word", cols: []string{"mysettings k=1", "x settings k=1"}, want: 1},
+		{name: "dot", cols: []string{"x.settings k=1"}, want: -1},
+		{name: "first_match", cols: []string{"SETTINGS k=1", "x SETTINGS k=1"}, want: -1},
+		{name: "table_match", tbl: "SETTINGS k=1", cols: []string{"x SETTINGS k=1"}, want: -1},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			quoted := make([]string, len(tc.cols))
+			for i, col := range tc.cols {
+				quoted[i] = enquoteClickHouse(col)
+			}
+			require.Equal(t, tc.want, settingsListBreak(enquoteClickHouse(tc.tbl), quoted))
+		})
+	}
+}
+
 // TestParenListBreak verifies which column lists parenListBreak accepts, and
 // which name it blames for the others. The integration cases in cli's
 // TestCmdSLQ_Insert_ClickHouseEscapedColumnNames check the same names against
