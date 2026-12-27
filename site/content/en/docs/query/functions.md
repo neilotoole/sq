@@ -1,5 +1,5 @@
 ---
-title: Functions
+title: Query functions
 linkTitle: Functions
 description: The functions you can use in sq queries
 lead: ""
@@ -205,7 +205,9 @@ result on each database, see [Aggregate functions](#aggregate-functions).
 ## String functions
 
 These functions test a column against a string and return a boolean, so they're typically used
-inside [`where`](/docs/query#filter-results-where).
+inside [`where`](/docs/query#filter-results-where). On SQL Server, that's the only place they work:
+you can't select the result, or compare it with `true` or `false`
+([#2379](https://github.com/neilotoole/sq/issues/2379)).
 
 | Case-sensitive              | Case-insensitive              | True when                                   |
 | --------------------------- | ----------------------------- | ------------------------------------------- |
@@ -216,6 +218,11 @@ inside [`where`](/docs/query#filter-results-where).
 
 The first three rows look for the exact text you give, which must be a quoted string. `sq` escapes
 any `%`, `_` or other wildcard in it. An empty string matches every row where the column isn't null.
+
+None of these functions accepts a [variable](/docs/query#predefined-variables) set with `--arg`.
+
+Accents and letters outside A to Z can give different results on different databases. See
+[case sensitivity by database](#case-sensitivity-by-database).
 
 ### `contains`
 
@@ -289,7 +296,8 @@ WILL        WILSON
 ### `like`
 
 `like(col, pattern)` matches a pattern in which `%` stands for any text, and `_` for any single
-character. Matching is case-sensitive, except on SQLite, rqlite and Cassandra sources.
+character. Matching is case-sensitive, except on SQLite, rqlite and Cassandra sources, and in some
+[Oracle sessions](#case-sensitivity-by-database).
 
 ```shell
 $ sq '.actor | where(like(.last_name, "PEN%")) | .first_name, .last_name'
@@ -310,8 +318,10 @@ the database unchanged, so the database's own rules apply to other characters:
 
 - On SQL Server, `[...]` is a character class. For example, `like(.col, "[abc]")` matches `a`, `b`
   or `c`. On other databases, it matches the text `[abc]`.
-- On MySQL, a backslash (`\`) is an escape character, unless the session sets the
-  `NO_BACKSLASH_ESCAPES` SQL mode.
+- On Postgres, MySQL, MariaDB, ClickHouse and BigQuery, a backslash (`\`) is an escape character. On
+  MySQL and MariaDB, that's unless the session sets the `NO_BACKSLASH_ESCAPES` SQL mode.
+- On MySQL and MariaDB, `_` in `like` matches one byte, not one character. A letter such as `É` takes two bytes
+  in UTF-8, so it needs two underscores. `ilike` matches it with one.
 
 #### Column as pattern
 
@@ -337,20 +347,25 @@ RICHARD     PENN
 
 ### Case sensitivity by database
 
-`sq` picks the SQL that gives the same result on each database:
+`sq` uses different SQL on each database, to make the results as alike as it can:
 
 | Database                  | Case-sensitive                                     | Case-insensitive                                                      |
 | ------------------------- | -------------------------------------------------- | --------------------------------------------------------------------- |
 | Postgres, DuckDB          | `LIKE`                                             | `ILIKE`                                                               |
-| MySQL                     | `LIKE BINARY`                                      | `LIKE` on `LOWER()` of both                                           |
+| MySQL, MariaDB            | `LIKE BINARY`                                      | `LIKE` on `LOWER()` of both                                           |
 | SQL Server                | `LIKE` with `COLLATE Latin1_General_BIN2`          | `LIKE` with `COLLATE Latin1_General_CI_AS`                            |
 | Oracle, Databricks        | `LIKE`                                             | `LIKE` on `LOWER()` of both                                           |
 | ClickHouse                | `position()`, `startsWith()`, `endsWith()`, `LIKE` | `positionCaseInsensitive()`, the others on `lower()` of both, `ILIKE` |
 | BigQuery                  | `STRPOS()`, `STARTS_WITH()`, `ENDS_WITH()`, `LIKE` | The same, on `LOWER()` of both                                        |
 | SQLite, rqlite, Cassandra | `instr()`, `substr()`                              | `LIKE`                                                                |
 
-- **SQLite, rqlite and Cassandra** ignore case only for the letters A to Z. `like` is
-  case-insensitive there, the same as `ilike`.
+These are the differences you might see:
+
+- **SQLite, rqlite and Cassandra** ignore case only for the letters A to Z, so `é` doesn't match `É`.
+  `like` is case-insensitive there, the same as `ilike`.
+- **ClickHouse** also ignores case only for A to Z, except in `ilike`.
+- **MySQL and MariaDB** can ignore accents too in the case-insensitive functions, so that `e` matches
+  `é`. That depends on the collation.
 - **Oracle** matches without regard to case if the session sets `NLS_COMP=LINGUISTIC` with a
   case-insensitive `NLS_SORT`. That isn't the default.
 
@@ -458,9 +473,18 @@ query sorts the rows after they've been numbered.
 
 Keep these limitations in mind when numbering rows.
 
-- On MySQL and MariaDB, rows can be numbered before they're sorted if the query also uses `group_by`,
-  or if the server is older than MySQL 8.0.2 or MariaDB 10.2. To number the sorted rows, put a range
-  such as `.[0:]` between `order_by` and `rownum()`.
+- On MySQL and MariaDB, rows can be numbered before they're sorted, for example in a query with a
+  join or `group_by` ([#1631](https://github.com/neilotoole/sq/issues/1631)). If the order matters,
+  use the database's `row_number()` function with [`sq sql`](/docs/cmd/sql). It needs MySQL 8.0 or
+  MariaDB 10.2:
+
+  ```shell
+  $ sq sql 'SELECT row_number() OVER (ORDER BY actor_id) AS rn, first_name FROM actor ORDER BY rn LIMIT 2'
+  rn  first_name
+  1   PENELOPE
+  2   NICK
+  ```
+
 - A sort expression such as `_random()` can run twice and give different values
   for numbering and display ([#1756](https://github.com/neilotoole/sq/issues/1756)).
 

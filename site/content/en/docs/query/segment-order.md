@@ -1,5 +1,5 @@
 ---
-title: Segment order
+title: Query segment order
 linkTitle: Segment order
 description: How the order of segments affects the result of an sq query
 lead: ""

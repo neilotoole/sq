@@ -69,7 +69,7 @@ To see the SQL that `sq` generates for a query, without executing it, add the
 
 [Cassandra](/docs/drivers/cassandra#queries) doesn't use SQL. `sq` sends it CQL, and runs what CQL
 can't do in SQLite. By default, `sq` refuses a query, such as a join, that has to read a whole
-table.
+table, unless the query returns every row or only counts them.
 
 ### Multiline queries and comments
 
@@ -264,7 +264,15 @@ actor_id  first_name  last_name  last_update
 ```
 
 There's no "not" operator. Use the opposite comparison instead, such as `!=` for `==`, or `>=` for
-`<`.
+`<`. For a [string function](/docs/query/functions#string-functions), compare the result with
+`false`, except on [SQL Server](https://github.com/neilotoole/sq/issues/2379):
+
+```shell
+# Count the actors whose first name doesn't contain "ANG".
+$ sq '.actor | where(contains(.first_name, "ANG") == false) | count'
+count
+197
+```
 
 ### Null values
 
@@ -310,17 +318,20 @@ ACADEMY DINOSAUR  1.98
 ACE GOLDFINGER    9.98
 ```
 
-| Operator | Description                         |
-| -------- | ----------------------------------- |
-| `+`      | Add                                 |
-| `-`      | Subtract                            |
-| `*`      | Multiply                            |
-| `/`      | Divide                              |
-| `%`      | Remainder (not supported on Oracle) |
+| Operator | Description                           |
+| -------- | ------------------------------------- |
+| `+`      | Add                                   |
+| `-`      | Subtract                              |
+| `*`      | Multiply                              |
+| `/`      | Divide                                |
+| `%`      | Remainder (not on Oracle or BigQuery) |
 
 Dividing one integer by another depends on the database. For example, `7/2` is `3` on SQLite,
 Postgres and SQL Server, but `3.5` on MySQL, ClickHouse and Oracle. To keep the fraction on any of
 them, write one of the numbers as a decimal, as in `7/2.0`.
+
+For a remainder on Oracle or BigQuery, call the database's own `mod` function, as in
+`_mod(.actor_id, 100)`. See [proprietary functions](/docs/query/functions#proprietary-functions).
 
 ### Parentheses
 
@@ -736,7 +747,7 @@ FROM actor a
 The most terse `sq` query to express this is:
 
 ```shell
-$ sq '.actor | join(.film_actor, .actor_id) | join(.film, .film_id) | .first_name, .last_name, .title'
+$ sq '.actor | join(.film_actor, .actor_id) | join(.film, .film_id) | .first_name, .last_name, .title | .[0:3]'
 first_name  last_name  title
 PENELOPE    GUINESS    ACADEMY DINOSAUR
 PENELOPE    GUINESS    ANACONDA CONFESSIONS
@@ -871,7 +882,7 @@ $ sq '.film:f | xjoin(.language:l) | .f.title, .l.name'
 
 ### Cross-source joins
 
-`sq` can join across two or more data sources. Given three sources:
+<span id="join"></span>`sq` can join across two or more data sources. Given three sources:
 
 - `@sakila/pg12` (Postgres)
 - `@sakila/my8` (MySQL)
@@ -1106,28 +1117,30 @@ error or a result you don't expect, see [Segment order](/docs/query/segment-orde
 
 ## Functions
 
-These functions work on every database. Each one links to its details on the
-[Functions](/docs/query/functions) page.
+These functions work on every database. Each one links to its details, which are grouped into
+<span id="aggregate-functions"></span>[aggregate functions](/docs/query/functions#aggregate-functions),
+<span id="string-functions"></span>[string functions](/docs/query/functions#string-functions) and
+<span id="other-functions"></span>[other functions](/docs/query/functions#other-functions).
 
-| Function                                                                                                               | Result                                              |
-| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| <span id="aggregate-functions"></span><span id="avg"></span>[`avg(.x)`](/docs/query/functions#avg)                     | Average of the values                               |
-| <span id="count"></span>[`count`](/docs/query/functions#count), [`count(.x)`](/docs/query/functions#count)             | Number of rows, or of values that aren't null       |
-| <span id="count_unique"></span>[`count_unique(.x)`](/docs/query/functions#count_unique)                                | Number of distinct values                           |
-| <span id="max"></span>[`max(.x)`](/docs/query/functions#max)                                                           | Largest value                                       |
-| <span id="min"></span>[`min(.x)`](/docs/query/functions#min)                                                           | Smallest value                                      |
-| <span id="sum"></span>[`sum(.x)`](/docs/query/functions#sum)                                                           | Total of the values                                 |
-| <span id="string-functions"></span><span id="contains"></span>[`contains(.x, "text")`](/docs/query/functions#contains) | True if the column contains the text                |
-| <span id="icontains"></span>[`icontains(.x, "text")`](/docs/query/functions#icontains)                                 | The same, ignoring case                             |
-| <span id="startswith"></span>[`startswith(.x, "text")`](/docs/query/functions#startswith)                              | True if the column starts with the text             |
-| <span id="istartswith"></span>[`istartswith(.x, "text")`](/docs/query/functions#istartswith)                           | The same, ignoring case                             |
-| <span id="endswith"></span>[`endswith(.x, "text")`](/docs/query/functions#endswith)                                    | True if the column ends with the text               |
-| <span id="iendswith"></span>[`iendswith(.x, "text")`](/docs/query/functions#iendswith)                                 | The same, ignoring case                             |
-| <span id="like"></span><span id="column-as-pattern"></span>[`like(.x, "te%")`](/docs/query/functions#like)             | True if the column matches a pattern with wildcards |
-| <span id="ilike"></span>[`ilike(.x, "te%")`](/docs/query/functions#ilike)                                              | The same, ignoring case                             |
-| <span id="other-functions"></span><span id="catalog"></span>[`catalog()`](/docs/query/functions#catalog)               | The default catalog of the connection               |
-| <span id="schema"></span>[`schema()`](/docs/query/functions#schema)                                                    | The default schema of the connection                |
-| <span id="rownum"></span>[`rownum()`](/docs/query/functions#rownum)                                                    | Row number, starting at 1                           |
+| Function                                                                                                   | Result                                                                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <span id="avg"></span>[`avg(.x)`](/docs/query/functions#avg)                                               | Average of the values                                                                                                                                           |
+| <span id="count"></span>[`count`](/docs/query/functions#count), [`count(.x)`](/docs/query/functions#count) | Number of rows, or of values that aren't null                                                                                                                   |
+| <span id="count_unique"></span>[`count_unique(.x)`](/docs/query/functions#count_unique)                    | Number of distinct values                                                                                                                                       |
+| <span id="max"></span>[`max(.x)`](/docs/query/functions#max)                                               | Largest value                                                                                                                                                   |
+| <span id="min"></span>[`min(.x)`](/docs/query/functions#min)                                               | Smallest value                                                                                                                                                  |
+| <span id="sum"></span>[`sum(.x)`](/docs/query/functions#sum)                                               | Total of the values                                                                                                                                             |
+| <span id="contains"></span>[`contains(.x, "text")`](/docs/query/functions#contains)                        | True if the column contains the text                                                                                                                            |
+| <span id="icontains"></span>[`icontains(.x, "text")`](/docs/query/functions#icontains)                     | The same, ignoring case                                                                                                                                         |
+| <span id="startswith"></span>[`startswith(.x, "text")`](/docs/query/functions#startswith)                  | True if the column starts with the text                                                                                                                         |
+| <span id="istartswith"></span>[`istartswith(.x, "text")`](/docs/query/functions#istartswith)               | The same, ignoring case                                                                                                                                         |
+| <span id="endswith"></span>[`endswith(.x, "text")`](/docs/query/functions#endswith)                        | True if the column ends with the text                                                                                                                           |
+| <span id="iendswith"></span>[`iendswith(.x, "text")`](/docs/query/functions#iendswith)                     | The same, ignoring case                                                                                                                                         |
+| <span id="like"></span>[`like(.x, "te%")`](/docs/query/functions#like)                                     | <span id="column-as-pattern"></span>True if the column matches a pattern with wildcards. The pattern can be [a column](/docs/query/functions#column-as-pattern) |
+| <span id="ilike"></span>[`ilike(.x, "te%")`](/docs/query/functions#ilike)                                  | The same, ignoring case                                                                                                                                         |
+| <span id="catalog"></span>[`catalog()`](/docs/query/functions#catalog)                                     | The default catalog of the connection                                                                                                                           |
+| <span id="schema"></span>[`schema()`](/docs/query/functions#schema)                                        | The default schema of the connection                                                                                                                            |
+| <span id="rownum"></span>[`rownum()`](/docs/query/functions#rownum)                                        | Row number, starting at 1                                                                                                                                       |
 
 <span id="proprietary-functions"></span>To call a function that's specific to one database, such as SQLite's
 `strftime`, prefix its name with an underscore. See [proprietary functions](/docs/query/functions#proprietary-functions).

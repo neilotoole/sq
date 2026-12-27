@@ -212,10 +212,11 @@ Oracle SQL rendering differs from several other SQL drivers:
 - `catalog()` renders as `SYS_CONTEXT('USERENV', 'DB_NAME')`, which yields
   the PDB name in multitenant deployments and the database name in non-CDB
   deployments. `schema()` renders as `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`.
-- `avg()` and `sum()` are wrapped in `CAST(... AS BINARY_DOUBLE)`, so that fractional results read
-  correctly. Without the cast, `sq` would treat them as `int`, because Oracle returns `NUMBER(38,
-  255)` whatever the operand type. The cost is that a large integer sum loses precision past about
-  15 to 17 significant digits. For an exact sum, use native SQL.
+- `avg()` is wrapped in `CAST(... AS BINARY_DOUBLE)`, and `sum()` in `CAST(... AS NUMBER(38, 6))`,
+  so that fractional results read correctly. Without the cast, `sq` would treat them as `int`,
+  because Oracle returns `NUMBER(38, 255)` whatever the operand type. The cost is that a sum is
+  rounded to 6 decimal places, and fails if it has more than 32 digits before the decimal point. For
+  an exact sum, use native SQL.
 - Row ranges render using `OFFSET ... FETCH NEXT ... ROWS ONLY`, syntax that
   Oracle added in 12c. When a row range has no explicit sort, `sq` adds an
   Oracle-compatible `ORDER BY` expression before the row range.
