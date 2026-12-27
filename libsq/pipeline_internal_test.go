@@ -2,6 +2,9 @@ package libsq
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,7 +16,9 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -88,6 +93,88 @@ func TestRunConcurrently(t *testing.T) {
 
 	require.NoError(t, runConcurrently(t.Context(), fns))
 	require.Greater(t, peak.Load(), int32(1))
+}
+
+var errCopyStub = errors.New("stub read")
+
+type copyStubDriver struct {
+	driver.SQLDriver
+	singleWriter bool
+}
+
+func (d *copyStubDriver) ErrWrapFunc() func(error) error {
+	return func(err error) error { return err }
+}
+
+func (d *copyStubDriver) Dialect() dialect.Dialect {
+	return dialect.Dialect{SingleWriter: d.singleWriter}
+}
+
+// copyStubGrip is a grip whose reads all fail, once two of them are in flight or
+// wait has passed. It can also be the scratch database that they're copied to.
+type copyStubGrip struct {
+	driver.Grip
+	src          *source.Source
+	drvr         copyStubDriver
+	twoInFlight  chan struct{}
+	wait         time.Duration
+	active, peak atomic.Int32
+}
+
+func (g *copyStubGrip) Source() *source.Source      { return g.src }
+func (g *copyStubGrip) SQLDriver() driver.SQLDriver { return &g.drvr }
+
+func (g *copyStubGrip) DB(context.Context) (*sql.DB, error) {
+	defer g.active.Add(-1)
+	if recordPeak(&g.active, &g.peak) == 2 {
+		close(g.twoInFlight)
+	}
+	select {
+	case <-g.twoInFlight:
+	case <-time.After(g.wait):
+	}
+	return nil, errCopyStub
+}
+
+// TestCopyReads_singleWriter verifies that copyReads doesn't write to a
+// single-writer scratch DB concurrently, which fails with "database is locked"
+// (gh975), and that it does for a multi-writer one. Both reads are of the same
+// source. The fan-in, for a single writer, reads a source's tables one at a time,
+// but the concurrent path overlaps them.
+func TestCopyReads_singleWriter(t *testing.T) {
+	testCases := []struct {
+		name         string
+		wait         time.Duration
+		singleWriter bool
+		wantPeak     int32
+	}{
+		// The first read waits this long for a second one that must not start.
+		{name: "single", singleWriter: true, wait: 200 * time.Millisecond, wantPeak: 1},
+		// The reads don't wait, unless the second one fails to start.
+		{name: "multi", singleWriter: false, wait: 10 * time.Second, wantPeak: 2},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			from := &copyStubGrip{
+				src:         &source.Source{Handle: "@from"},
+				twoInFlight: make(chan struct{}),
+				wait:        tc.wait,
+			}
+			to := &copyStubGrip{
+				src:  &source.Source{Handle: "@join"},
+				drvr: copyStubDriver{singleWriter: tc.singleWriter},
+			}
+			reads := make([]*plannedRead, 2)
+			for i := range reads {
+				tbl := tablefq.New(fmt.Sprintf("tbl%d", i))
+				reads[i] = &plannedRead{fromGrip: from, plan: &driver.TableReadPlan{}, fromTbl: tbl, toTbl: tbl}
+			}
+
+			require.ErrorIs(t, copyReads(t.Context(), to, reads), errCopyStub)
+			require.Equal(t, tc.wantPeak, from.peak.Load())
+		})
+	}
 }
 
 // TestPipeline_clauseRefs_unresolvedGroupKey checks a group_by name that could

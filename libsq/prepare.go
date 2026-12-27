@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 // subqueryAlias is the alias of a subquery that has no table, such as one
@@ -67,9 +68,11 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 			return "", err
 		}
 	default:
-		if frags.From, p.target.grip, err = p.prepareFromTable(ctx, qm.Table); err != nil {
+		var grip driver.Grip
+		if frags.From, grip, err = p.prepareFromTable(ctx, qm.Table); err != nil {
 			return "", err
 		}
+		p.target = queryTarget{grip: grip}
 	}
 
 	p.rc.Fragments = frags
@@ -883,7 +886,7 @@ func (p *pipeline) checkTableColumn(ctx context.Context, handle string, tbl tabl
 	if err != nil {
 		return err
 	}
-	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
+	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src))
 	if err != nil {
 		return err
 	}

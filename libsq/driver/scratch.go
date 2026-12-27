@@ -19,7 +19,7 @@ import (
 // database, whose file is at path fpath. It doesn't create the file: opening
 // the source does. The source's location has no secret placeholders. The caller
 // is responsible for invoking cleanFn, which deletes the file, once it has
-// opened the source.
+// opened the source. A ScratchSrcFunc must be safe for concurrent use.
 type ScratchSrcFunc func(ctx context.Context, fpath string) (src *source.Source, cleanFn func() error, err error)
 
 // ScratchRole is what a [Scratch] database is for.

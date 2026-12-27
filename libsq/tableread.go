@@ -75,7 +75,7 @@ func (p *pipeline) isStaged(handle string) bool {
 	if err != nil {
 		return false
 	}
-	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(handle))
+	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(src))
 	if err != nil {
 		return false
 	}
@@ -133,7 +133,7 @@ func (p *pipeline) openHandle(ctx context.Context, handle string) (driver.Grip, 
 	if err != nil {
 		return nil, err
 	}
-	return p.qc.Grips.Open(ctx, src, p.qc.openModeFor(handle))
+	return p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src))
 }
 
 // colNames returns the names of the columns of tbl, a table of grip's source.

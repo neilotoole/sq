@@ -91,11 +91,11 @@ type QueryContext struct {
 }
 
 // openModeFor returns the access mode the pipeline should use when opening
-// the source with the given handle: ModeReadWrite for the WriteHandle
-// (insert destination) source so it reuses the already-open read-write
-// grip, otherwise AccessMode.
-func (qc *QueryContext) openModeFor(handle string) driver.AccessMode {
-	if qc.WriteHandle != "" && handle == qc.WriteHandle {
+// src: ModeReadWrite for the WriteHandle (insert destination) source so it
+// reuses the already-open read-write grip, otherwise AccessMode. It takes the
+// source, and not a handle from the query, because that can be "@active".
+func (qc *QueryContext) openModeFor(src *source.Source) driver.AccessMode {
+	if qc.WriteHandle != "" && src.Handle == qc.WriteHandle {
 		return driver.ModeReadWrite
 	}
 	return qc.AccessMode
@@ -193,7 +193,7 @@ type RenderResult struct {
 
 	// Target is the handle of the source that the SQL targets. For
 	// cross-source queries this is the synthetic join DB handle,
-	// generated as "@join_<uniq>" (see libsq/driver/grips.go). For
+	// generated as "@join_<uniq>" (see driver.Grips.NewScratch). For
 	// queries with no active source this is the scratch source's handle. A
 	// query on one source whose driver is a driver.TableReadPlanner can also
 	// target the join DB: Inputs then holds the source.

@@ -505,8 +505,8 @@ renders the SQL and returns a [`queryPlan`](../libsq/exec_plan.go), which has th
 
 Planning creates no scratch database and reads no rows, though opening a document source can ingest
 it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the plan. `ExecSLQ` executes the
-plan: it creates the scratch database, copies the rows of each read to it, and executes the final
-query.
+plan. If the target is a source, that's only the final query. If it's a scratch database, `ExecSLQ`
+first creates the database and copies the rows of each read to it.
 
 [GRAMMAR.md](./GRAMMAR.md#how-slq-becomes-sql) covers the path from SLQ text to a typed
 [`ast.AST`](../libsq/ast/ast.go): a list of segments, each holding nodes such as

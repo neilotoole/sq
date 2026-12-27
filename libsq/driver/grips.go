@@ -283,12 +283,9 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 	return clone, nil
 }
 
+// doOpen opens src. It doesn't look for a cached Grip, or cache the new one: see
+// [Grips.Open].
 func (gs *Grips) doOpen(ctx context.Context, src *source.Source, mode AccessMode) (Grip, error) {
-	grip, ok := gs.grips[newGripCacheKey(src, mode)]
-	if ok {
-		return grip, nil
-	}
-
 	// The opened grip retains its source. Snapshot its settings so later
 	// changes to the caller's source do not affect the cached grip.
 	src, err := ResolveSourceSecrets(ctx, gs.secretReg, src.Clone())
@@ -305,12 +302,7 @@ func (gs *Grips) doOpen(ctx context.Context, src *source.Source, mode AccessMode
 	o := options.Merge(baseOptions, src.Options)
 
 	ctx = options.NewContext(ctx, o)
-	grip, err = drvr.Open(ctx, src, mode)
-	if err != nil {
-		return nil, err
-	}
-
-	return grip, nil
+	return drvr.Open(ctx, src, mode)
 }
 
 // openNewCacheGrip opens a new, empty cache DB in cacheDir, the cache dir

@@ -46,26 +46,37 @@ func TestQueryPlan_scratch(t *testing.T) {
 				// closed is the number of scratch databases that were closed.
 				closed int
 			)
-			grips := driver.NewGrips(th.Registry(), th.Files(), nil,
-				func(ctx context.Context, name string) (*source.Source, func() error, error) {
-					fpath = name
-					src, clnup, err := sqlite3.NewScratchSource(ctx, name)
-					return src, func() error {
-						closed++
-						for _, db := range srcDBs {
-							require.NoError(t, db.PingContext(ctx), "a source was closed before the scratch db")
-						}
-						return clnup()
-					}, err
-				})
-			qc := &libsq.QueryContext{Collection: coll, Grips: grips, AccessMode: driver.ModeReadOnly}
+			newGrips := func() *driver.Grips {
+				grips := driver.NewGrips(th.Registry(), th.Files(), nil,
+					func(ctx context.Context, name string) (*source.Source, func() error, error) {
+						fpath = name
+						src, clnup, err := sqlite3.NewScratchSource(ctx, name)
+						return src, func() error {
+							closed++
+							for _, db := range srcDBs {
+								require.NoError(t, db.PingContext(ctx), "a source was closed before the scratch db")
+							}
+							return clnup()
+						}, err
+					})
+				t.Cleanup(func() { _ = grips.Close() })
+				return grips
+			}
 
+			grips := newGrips()
+			qc := &libsq.QueryContext{Collection: coll, Grips: grips, AccessMode: driver.ModeReadOnly}
 			res, err := libsq.SLQ2SQL(th.Context, qc, tc.query)
 			require.NoError(t, err)
 			require.NotEmpty(t, res.SQL)
 			require.NotEmpty(t, fpath)
 			require.NoDirExists(t, filepath.Dir(fpath), "rendering must not create a scratch db")
+			require.NoError(t, grips.Close())
+			require.Zero(t, closed)
 
+			// Execute with new grips. The ones above already have the sources open, which
+			// would hide a scratch database that's opened too early.
+			grips = newGrips()
+			qc.Grips = grips
 			sink, err := th.QuerySLQWithContext(tc.query, qc)
 			require.NoError(t, err)
 			require.Len(t, sink.Recs, tc.wantRecs)

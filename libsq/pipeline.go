@@ -257,7 +257,7 @@ func (p *pipeline) queryDriver(ctx context.Context, a *ast.AST) (driver.SQLDrive
 	}
 	// Preparation uses the same cached grip. Its driver can outlive a
 	// change to the source behind a handle or to a document's scratch DB.
-	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
+	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src))
 	if err != nil {
 		return nil, err
 	}
@@ -290,8 +290,12 @@ func (p *pipeline) setNoTableTarget(ctx context.Context, a *ast.AST) error {
 		return p.setScratchTarget(ctx, driver.ScratchEphemeral)
 	}
 
-	p.target.grip, err = p.openHandle(ctx, src.Handle)
-	return err
+	grip, err := p.openHandle(ctx, src.Handle)
+	if err != nil {
+		return err
+	}
+	p.target = queryTarget{grip: grip}
+	return nil
 }
 
 // setJoinTarget sets p.target to a join DB, for a cross-source join, or for a
@@ -346,7 +350,7 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 		return "", nil, err
 	}
 
-	fromGrip, err = p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
+	fromGrip, err = p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src))
 	if err != nil {
 		return "", nil, err
 	}
@@ -449,7 +453,7 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 		return "", err
 	}
 
-	fromGrip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
+	fromGrip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src))
 	if err != nil {
 		return "", err
 	}

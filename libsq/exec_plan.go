@@ -81,7 +81,7 @@ func (qt queryTarget) sqlDriver() driver.SQLDriver {
 	return qt.grip.SQLDriver()
 }
 
-// open returns a grip on the database. It creates a scratch database.
+// open returns a grip on the database. If it's a scratch database, open creates it.
 func (qt queryTarget) open(ctx context.Context) (driver.Grip, error) {
 	if qt.scratch != nil {
 		return qt.scratch.Open(ctx)
