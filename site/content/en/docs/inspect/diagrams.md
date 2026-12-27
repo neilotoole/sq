@@ -19,7 +19,8 @@ $ sq inspect @sakila/pg -f png-erd -o sakila.png
 
 ![sq inspect schema ERD image](/images/sq_inspect_erd.png)
 
-To draw one table and the tables it's related to, name the table:
+To draw one table, add its name. The diagram shows that table's columns, and just the names of the
+tables that it's related to:
 
 ```shell
 $ sq inspect @sakila/pg.actor -f png-erd -o actor.png
@@ -38,8 +39,11 @@ Use `--format` (`-f`) to choose the format. There are no shorter flags for these
 If you want a full document instead of just the diagram, use [Markdown](/docs/inspect#markdown) or
 [HTML](/docs/inspect#html). Both include a Mermaid diagram.
 
-These formats draw the tables of a source, or one table. They don't work with `--overview`,
-`--catalogs`, `--schemata` or `--dbprops`.
+These formats draw a whole source or one table. They don't work with `--overview`, `--catalogs`,
+`--schemata` or `--dbprops`.
+
+If a foreign key points to a table in another schema, the diagram leaves it out. The
+[JSON and YAML output](/docs/inspect/table#foreign-keys) includes it.
 
 ## SVG and PNG
 
@@ -47,8 +51,8 @@ These formats draw the tables of a source, or one table. They don't work with `-
 [Graphviz](https://graphviz.org), built in. So you don't need to install anything, and it works
 offline.
 
-Each box is a table, with its columns, their types, and `PK` or `FK` for keys. Each line is a
-foreign key.
+Each box is a table or a view, with its columns, their types, and `PK` or `FK` for keys. Each line is
+a foreign key. Views don't have foreign keys, so nothing connects to them.
 
 ```shell
 $ sq inspect @sakila/pg -f svg-erd -o sakila.svg
@@ -76,8 +80,8 @@ erDiagram
 
 In a Markdown file, put the code in a `mermaid` code block. GitHub and GitLab then show the diagram:
 
+````markdown
 ```mermaid
-%% sq inspect @sakila/pg.actor -f mermaid-erd
 erDiagram
     actor {
         int actor_id PK
@@ -87,3 +91,4 @@ erDiagram
     }
     actor ||--o{ film_actor : "film_actor_actor_id_fkey"
 ```
+````

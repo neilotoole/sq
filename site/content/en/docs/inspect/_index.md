@@ -45,7 +45,8 @@ $ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila/pg
 ## Inspect a source {#inspect-source}
 
 Give `sq inspect` a source's handle to see details of the source, and a list of its tables and
-views. Without a handle, it inspects the [active source](/docs/source#active-source).
+views. Without a handle, it inspects [piped data](#inspect-piped-data), if there is any, or else the
+[active source](/docs/source#active-source).
 
 ```shell
 $ sq inspect @sakila/pg
@@ -169,7 +170,7 @@ one to suit what you want to do:
 
 ### YAML {#yaml}
 
-YAML has all the details that `sq` knows, and is easy enough to read:
+YAML shows much more than text does, and is easy enough to read:
 
 ```shell
 $ sq inspect @sakila/pg --yaml
@@ -197,6 +198,8 @@ tables:
     default_value: nextval('public.actor_actor_id_seq'::regclass)
   ...
 ```
+
+To include the [database properties](#database-properties) in YAML or JSON, add `--verbose`.
 
 <span id="--json"></span>
 
@@ -332,8 +335,8 @@ $ sq inspect @sakila/pg --schemata --yaml
   active: true
 ```
 
-To list the schemas in another catalog, use [`--src.schema`](/docs/source#source-override) with the
-catalog's name and a dot:
+On some databases, such as Postgres and SQL Server, you can also list the schemas in another catalog.
+Use [`--src.schema`](/docs/source#source-override) with the catalog's name and a dot:
 
 ```shell
 $ sq inspect @sakila/pg --schemata --src.schema postgres.
@@ -360,6 +363,8 @@ sql_sizing                             table  23     sizing_id, sizing_name, sup
 ...
 ```
 
+Files such as CSV and Excel don't have schemas, so `--src.schema` doesn't work with them.
+
 ## Inspect piped data
 
 You can pipe data to `sq inspect`, to see what's in it without adding a source:
@@ -379,12 +384,15 @@ NAME  TYPE   ROWS  COLS
 data  table  2     name, score
 ```
 
-The piped data is a source called `@stdin`, with a table called `data`. To inspect just the table,
-use `@stdin.data` or `.data`:
+The piped data is a source called `@stdin`. For CSV and JSON, its table is called `data`. To inspect
+just the table, use `@stdin.data` or `.data`:
 
 ```shell
 $ cat actor.csv | sq inspect .data
 ```
+
+Excel and database files keep their own table names. For example, an Excel file has a table for each
+sheet.
 
 If you want to inspect the same data more than once, [add it as a source](/docs/source#add) instead.
 `sq` can [cache](/docs/source#ingest) the data from a file, but not from a pipe.
@@ -393,9 +401,11 @@ If you want to inspect the same data more than once, [add it as a source](/docs/
 
 The `fk` field of a table lists its foreign keys in two groups:
 
-- `outgoing`: the table's own foreign keys, which point to other tables.
-- `incoming`: other tables' foreign keys, which point to this table. If you delete a row, these are
-  the tables that could be affected.
+- `outgoing`: the foreign keys that this table declares.
+- `incoming`: the foreign keys that point to this table. If you delete a row, the tables that declare
+  them could be affected.
+
+If a table has a foreign key that points to itself, the key is in both lists.
 
 For example, this lists every foreign key in the source:
 
@@ -422,6 +432,9 @@ $ sq inspect -j @sakila/pg | jq -r '
   | select((.columns | length) > 1)
   | "\(.table)(\(.columns | join(","))) -> \(.ref_table)(\(.ref_columns | join(",")))"'
 ```
+
+Sakila doesn't have any, so this prints nothing for `@sakila/pg`. The same check works for
+`.unique_constraints[]` and `.indexes[]`, which also have `columns`.
 
 Not every database reports the same details. See
 [Foreign keys](/docs/inspect/table#foreign-keys) in the table reference.
@@ -470,19 +483,22 @@ separately. It has no constraint of its own.
 ## Layout
 
 The `layout` field shows how the database arranges a table's rows: the order it keeps them in, and
-how it splits them into partitions. Only ClickHouse and Cassandra report it so far.
+how it splits them into partitions. Only ClickHouse and Cassandra report it so far, and it's only in
+the JSON and YAML output.
 
-For example, a ClickHouse table called `events` is sorted by `user_id` and then by day. With `jq`:
+For example, suppose that a ClickHouse source, `@sakila/ch`, has a table called `visits`, sorted by
+`user_id` and then by day. The table isn't part of Sakila: the
+[table reference](/docs/inspect/table#layout) shows how to create it. With `jq`:
 
 ```shell
 # The sort order, one key position per line.
-$ sq inspect -j @sakila/ch.events | jq -r '.layout.sort_order[] | "\(.column // .expr) \(.direction)"'
+$ sq inspect -j @sakila/ch.visits | jq -r '.layout.sort_order[] | "\(.column // .expr) \(.direction)"'
 user_id asc
 toDate(ts) asc
 
 # The partitioned tables in a source.
 $ sq inspect -j @sakila/ch | jq -r '.tables[] | select(.layout.partitioning) | .name'
-events
+visits
 ```
 
 See [Layout](/docs/inspect/table#layout) in the table reference for this table's full layout, and

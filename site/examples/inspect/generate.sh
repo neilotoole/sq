@@ -21,13 +21,14 @@
 # It adds the sources under the handles the docs use (@sakila/pg and so on),
 # so the "handle" field in each file matches the command on the page.
 #
-# Two things in the output are specific to the machine that runs this, and
+# Three things in the output are specific to the machine that runs this, and
 # are replaced before writing:
 #
 #   - The temporary directory that holds the CSV and SQLite fixtures, which
 #     appears in their locations, becomes /path/to.
 #   - The SQL Server container's hostname, which is a random container ID,
 #     becomes <hostname>.
+#   - The SQL Server process ID becomes 1.
 
 set -euo pipefail
 
@@ -95,6 +96,7 @@ gen() {
   } | sed -E \
     -e "s|$work|/path/to|g" \
     -e 's/^(ComputerNamePhysicalNetBIOS|MachineName|ServerName): .*/\1: <hostname>/' \
+    -e 's/^ProcessID: .*/ProcessID: 1/' \
     >"$here/$name.yaml"
   printf '%s\n' "$name.yaml"
 }

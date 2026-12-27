@@ -699,8 +699,8 @@ For `jq` examples, see [Foreign keys](/docs/inspect#foreign-key-relationships) i
 - **ClickHouse and Cassandra** don't have foreign keys, so there's no `fk`.
 - **`on_delete` and `on_update`:** Oracle reports only `on_delete`. DuckDB reports neither.
 - **References to other schemas:** these appear in `outgoing`, with `ref_schema`. But `incoming` has
-  only the foreign keys that are declared in the schema you're inspecting. DuckDB doesn't say which
-  schema the referenced table is in, so there's no `ref_schema`.
+  only the foreign keys that are declared in the schema you're inspecting. DuckDB doesn't allow
+  foreign keys between schemas.
 - **BigQuery** reports `incoming` only when you inspect the whole source, not one table.
 
 ## Unique constraints
@@ -850,10 +850,11 @@ indexes:
 Full output: [`table-sakila_pg-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-film.yaml)
 
 Databases differ in which indexes they report. Postgres, MySQL, SQL Server and SQLite include the
-indexes that back the primary key and unique constraints. Oracle leaves out the indexes it names
-itself, and DuckDB reports only indexes made with `CREATE INDEX`. For
-those databases, use [`primary_key`](#column-primary_key) and
-[`unique_constraints`](#unique-constraints) instead. For a `jq` example, see
+indexes that back the primary key and unique constraints. But a SQLite `INTEGER PRIMARY KEY` column
+doesn't have an index. Oracle leaves out the indexes it names itself, and DuckDB reports only indexes
+made with `CREATE INDEX`. To find primary keys and unique constraints on any database, use
+[`primary_key`](#column-primary_key) and [`unique_constraints`](#unique-constraints) instead. For a
+`jq` example, see
 [Unique constraints and indexes](/docs/inspect#unique-constraints-and-indexes) in the guide.
 
 ## Layout
@@ -903,15 +904,15 @@ layout:
 Full output: [`table-sakila_ch-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_ch-film.yaml)
 
 In ClickHouse, a MergeTree table's sorting key (its `ORDER BY`) gives `sort_order`, and its
-partition key gives `partitioning`. For example:
+partition key gives `partitioning`. For example, create a table that isn't part of Sakila:
 
 ```sql
-CREATE TABLE events (ts DateTime, user_id UInt64, event String)
+CREATE TABLE visits (ts DateTime, user_id UInt64, event String)
 ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (user_id, toDate(ts));
 ```
 
 ```shell
-$ sq inspect @sakila/ch.events --yaml
+$ sq inspect @sakila/ch.visits --yaml
 ```
 
 ```yaml
