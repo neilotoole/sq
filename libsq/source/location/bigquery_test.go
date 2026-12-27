@@ -105,7 +105,7 @@ func TestBigQueryLocation(t *testing.T) {
 			require.True(t, location.IsSQL(tc.loc))
 			require.Equal(t, location.Type(location.TypeSQL), location.TypeOf(tc.loc))
 
-			fields, err := location.Parse(tc.loc)
+			fields, err := location.ParseFields(tc.loc)
 			require.NoError(t, err)
 			require.Equal(t, drivertype.BigQuery, fields.DriverType)
 			require.Equal(t, "bigquery", fields.Scheme)
@@ -143,7 +143,7 @@ func TestBigQueryLocation_Invalid(t *testing.T) {
 		t.Run(tu.Name(loc), func(t *testing.T) {
 			require.NotContains(t, location.Redact(loc), secret)
 			require.NotContains(t, location.Short(loc), secret)
-			if _, err := location.Parse(loc); err != nil {
+			if _, err := location.ParseFields(loc); err != nil {
 				require.NotContains(t, err.Error(), secret)
 			}
 		})

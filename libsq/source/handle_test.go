@@ -216,7 +216,7 @@ func TestSuggestHandle_FromPlaceholder(t *testing.T) {
 		//
 		// Composition Locations (placeholders embedded inside a
 		// literal URL, e.g. postgres://...:${env:PW}@host/db) are
-		// also not covered here: location.Parse rejects them with
+		// also not covered here: location.ParseFields rejects them with
 		// "invalid userinfo" — a pre-existing limitation independent
 		// of this branch. Users with composition Locations need to
 		// pass --handle today.

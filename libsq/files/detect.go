@@ -47,7 +47,7 @@ func (fs *Files) AddDriverDetectors(detectFns ...TypeDetectFunc) {
 func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype.Type, error) {
 	// Both loc and a handle inferred from it may contain credentials.
 	log := lg.FromContext(ctx).With(lga.Scheme, location.Scheme(loc))
-	fields, err := location.Parse(loc)
+	fields, err := location.ParseFields(loc)
 	if err != nil {
 		return drivertype.None, err
 	}

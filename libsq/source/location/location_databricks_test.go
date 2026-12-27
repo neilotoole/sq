@@ -15,7 +15,7 @@ const (
 )
 
 func TestParse_Databricks(t *testing.T) {
-	fields, err := location.Parse(dbxLoc)
+	fields, err := location.ParseFields(dbxLoc)
 	require.NoError(t, err)
 	require.Equal(t, "databricks", fields.Scheme)
 	require.Equal(t, drivertype.Databricks, fields.DriverType)
@@ -28,21 +28,21 @@ func TestParse_Databricks(t *testing.T) {
 }
 
 func TestParse_DatabricksRawSemicolonCatalog(t *testing.T) {
-	fields, err := location.Parse("databricks://token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
+	fields, err := location.ParseFields("databricks://token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
 		"/sql/1.0/warehouses/0123456789abcdef?catalog=qa;east&schema=s")
 	require.NoError(t, err)
 	require.Equal(t, "qa;east", fields.Name)
 }
 
 func TestParse_DatabricksEscapedCatalogKey(t *testing.T) {
-	fields, err := location.Parse("databricks://token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
+	fields, err := location.ParseFields("databricks://token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
 		"/sql/1.0/warehouses/0123456789abcdef?%63atalog=qa;east&%73chema=a=b")
 	require.NoError(t, err)
 	require.Equal(t, "qa;east", fields.Name)
 }
 
 func TestParse_DatabricksMalformedRedaction(t *testing.T) {
-	_, err := location.Parse("databricks://token:dapiSECRET@ho st/x")
+	_, err := location.ParseFields("databricks://token:dapiSECRET@ho st/x")
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), dbxSecret)
 }

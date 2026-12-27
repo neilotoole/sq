@@ -58,7 +58,7 @@ func TestFilename(t *testing.T) {
 		// SQL locations are not files.
 		{loc: "postgres://sakila:p_ssW0rd@localhost/sakila", wantErr: true},
 		{loc: "sqlite3:///path/to/sakila.db", wantErr: true},
-		// Malformed scheme that fails Parse.
+		// Malformed scheme that fails ParseFields.
 		{loc: "sqlite3:/path/to/sakila.db", wantErr: true},
 	}
 
@@ -103,7 +103,7 @@ func TestParse_HTTPInvalidPortOmitsCredentials(t *testing.T) {
 	const sig = "SqRemoteCanary1816"
 	const oversizedPort = "999999999999999999999999"
 	loc := "hTtPs://example.test:" + oversizedPort + "/data.csv?sig=" + sig
-	_, err := location.Parse(loc)
+	_, err := location.ParseFields(loc)
 	require.ErrorIs(t, err, strconv.ErrRange)
 	require.ErrorContains(t, err, "invalid HTTP port")
 	require.NotContains(t, err.Error(), oversizedPort)
@@ -841,7 +841,7 @@ func TestShort_Placeholders(t *testing.T) {
 }
 
 func TestParseUnknownSchemeRedaction(t *testing.T) {
-	// Parse must not echo inline passwords in error messages for
+	// ParseFields must not echo inline passwords in error messages for
 	// unknown schemes. rqlites:// is used as a representative case
 	// (it was once special-cased; now it flows through generic paths).
 	cases := []struct {
@@ -853,12 +853,12 @@ func TestParseUnknownSchemeRedaction(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			_, err := location.Parse(tc.loc)
+			_, err := location.ParseFields(tc.loc)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), tc.password,
-				"Parse must not echo inline passwords on unknown schemes")
+				"ParseFields must not echo inline passwords on unknown schemes")
 			require.Contains(t, err.Error(), "xxxxx",
-				"Parse should mask the location")
+				"ParseFields should mask the location")
 		})
 	}
 }
@@ -866,14 +866,14 @@ func TestParseUnknownSchemeRedaction(t *testing.T) {
 func TestParseRqliteMalformedRedaction(t *testing.T) {
 	// Malformed IPv6 bracket: url.ParseRequestURI rejects it, and the
 	// error must not echo the inline password.
-	_, err := location.Parse("rqlite://alice:secret@[::1")
+	_, err := location.ParseFields("rqlite://alice:secret@[::1")
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "secret")
 	require.Contains(t, err.Error(), "xxxxx")
 }
 
 // TestParseErrorRedaction covers malformed locations whose inline
-// password leaked into Parse's error, or past Redact and RedactLiteral,
+// password leaked into ParseFields's error, or past Redact and RedactLiteral,
 // before #1537's fuzz target found them.
 func TestParseErrorRedaction(t *testing.T) {
 	const password = "s3cretpw"
@@ -909,7 +909,7 @@ func TestParseErrorRedaction(t *testing.T) {
 	}
 	for _, loc := range locs {
 		t.Run(tu.Name(location.RedactLiteral(loc)), func(t *testing.T) {
-			_, err := location.Parse(loc)
+			_, err := location.ParseFields(loc)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), password)
 			require.NotContains(t, location.Redact(loc), password)
@@ -918,7 +918,7 @@ func TestParseErrorRedaction(t *testing.T) {
 	}
 }
 
-// TestParse_ErrorOmitsLocation verifies that a Parse error shows no part of
+// TestParse_ErrorOmitsLocation verifies that a ParseFields error shows no part of
 // the location other than its scheme. A password with an unescaped '/', '?'
 // or '#' in it, or with no '@' after it, can end up in the host, port, path,
 // query or fragment, so masking only the userinfo isn't enough.
@@ -944,7 +944,7 @@ func TestParse_ErrorOmitsLocation(t *testing.T) {
 		for _, rest := range rests {
 			loc := scheme + "://" + rest
 			t.Run(tu.Name(loc), func(t *testing.T) {
-				_, err := location.Parse(loc)
+				_, err := location.ParseFields(loc)
 				require.Error(t, err)
 				for _, s := range []string{"s3cret", "pa55", "%zz", "9999", "alice", "sakila"} {
 					require.NotContains(t, err.Error(), s)
@@ -963,7 +963,7 @@ func TestParse_ErrorOmitsLocation(t *testing.T) {
 		"file://alice/s3cret@db/sakila",
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
-			_, err := location.Parse(loc)
+			_, err := location.ParseFields(loc)
 			require.Error(t, err)
 			for _, s := range []string{"s3cret", "pa55", "%zz", "sakila"} {
 				require.NotContains(t, err.Error(), s)
@@ -972,7 +972,7 @@ func TestParse_ErrorOmitsLocation(t *testing.T) {
 	}
 }
 
-// TestParse_ErrorReason verifies that a Parse error, which doesn't show the
+// TestParse_ErrorReason verifies that a ParseFields error, which doesn't show the
 // location, still says what's wrong with it.
 func TestParse_ErrorReason(t *testing.T) {
 	testCases := []struct {
@@ -993,7 +993,7 @@ func TestParse_ErrorReason(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			_, err := location.Parse(tc.loc)
+			_, err := location.ParseFields(tc.loc)
 			require.EqualError(t, err, tc.want)
 		})
 	}

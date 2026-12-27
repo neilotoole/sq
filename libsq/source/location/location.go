@@ -56,7 +56,7 @@ var fileDBSchemes = map[string]bool{
 // isFileDBScheme reports whether scheme is a file-based DB driver scheme
 // whose bare "scheme:path" form isFpath must treat as a DSN, not a file
 // path. Matching is case-sensitive, consistent with the rest of the
-// location pipeline: IsSQL, Parse, and munging all compare scheme
+// location pipeline: IsSQL, ParseFields, and munging all compare scheme
 // prefixes case-sensitively, so an off-case spelling like "SQLITE3:" is
 // not a DSN sq recognizes and must be left as an ordinary filename (which
 // isFpath then absolutizes).
@@ -67,10 +67,10 @@ func isFileDBScheme(scheme string) bool {
 // Filename returns the final component of the file/URL path.
 func Filename(loc string) (string, error) {
 	if IsSQL(loc) {
-		return "", errz.Errorf("location is not a file: %s", loc)
+		return "", errz.Errorf("location is not a file: %s", RedactForDiagnostics(loc, false))
 	}
 
-	fields, err := Parse(loc)
+	fields, err := ParseFields(loc)
 	if err != nil {
 		return "", err
 	}
@@ -491,10 +491,10 @@ type Fields struct {
 	Port int
 }
 
-// Parse parses a location string, returning a Fields instance representing
+// ParseFields parses a location string, returning a Fields instance representing
 // the decomposition of the location. On return the Fields.DriverType field
 // may not be set: further processing may be required.
-func Parse(loc string) (*Fields, error) {
+func ParseFields(loc string) (*Fields, error) {
 	fields := &Fields{Loc: loc}
 
 	if !strings.Contains(loc, "://") {
@@ -652,7 +652,7 @@ func Parse(loc string) (*Fields, error) {
 	return fields, nil
 }
 
-// parseError returns the error for a loc that Parse can't parse because of
+// parseError returns the error for a loc that ParseFields can't parse because of
 // err. It shows the reason, but no part of loc other than a scheme that sq
 // knows.
 //

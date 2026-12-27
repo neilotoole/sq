@@ -349,7 +349,7 @@ func TestClassifyDatabricks(t *testing.T) {
 }
 
 // TestClassifyDatabricks_ORouting verifies that the encoded ?o= suffix the
-// classifier writes into the path survives Parse, Short and Redact.
+// classifier writes into the path survives ParseFields, Short and Redact.
 func TestClassifyDatabricks_ORouting(t *testing.T) {
 	const in = "token:" + dbxPAT + "@" + dbxHost + dbxWH + "?o=7474651956624955&catalog=cat1"
 	const want = dbxCanon + "%3Fo%3D7474651956624955?catalog=cat1"
@@ -359,7 +359,7 @@ func TestClassifyDatabricks_ORouting(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, want, got)
 
-	fields, err := location.Parse(got)
+	fields, err := location.ParseFields(got)
 	require.NoError(t, err)
 	require.Equal(t, drivertype.Databricks, fields.DriverType)
 	require.Equal(t, got, fields.DSN)

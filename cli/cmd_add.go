@@ -920,18 +920,18 @@ func resolveDriverType(
 // driverTypeFromResolved infers a driver type from a placeholder's
 // resolved value WITHOUT leaking the value into logs or error
 // messages. URL-shaped DSNs (postgres://..., mysql://..., etc.)
-// are classified via location.Parse alone: DriverType is set by
+// are classified via location.ParseFields alone: DriverType is set by
 // scheme without any logging-side-effect path. Other resolved values
 // fall through to Files.DetectType.
 //
 // Errors returned to callers must be generic; in particular,
-// callers must NOT wrap them with the resolved string. location.Parse's
+// callers must NOT wrap them with the resolved string. location.ParseFields's
 // own errors may include the bad string, so they're swallowed here.
 func driverTypeFromResolved(
 	ctx context.Context, ru *run.Run, handle, resolved string,
 ) (drivertype.Type, error) {
 	// A Databricks location in a non-canonical form, such as a JDBC URL,
-	// is recognized before Parse and DetectType, which don't know those
+	// is recognized before ParseFields and DetectType, which don't know those
 	// forms. The classifier's errors never include the location.
 	if !ioz.IsPathToRegularFile(resolved) {
 		_, ok, err := location.ClassifyDatabricks(resolved, false)
@@ -943,7 +943,7 @@ func driverTypeFromResolved(
 		}
 	}
 
-	fields, err := location.Parse(resolved)
+	fields, err := location.ParseFields(resolved)
 	if err != nil {
 		// Don't propagate err: it may contain the resolved DSN.
 		return drivertype.None, errz.New("could not parse resolved location")

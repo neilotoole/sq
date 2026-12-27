@@ -291,7 +291,7 @@ func TestParse(t *testing.T) {
 			}
 
 			tc.want.Loc = tc.loc // set this here rather than verbosely in the setup
-			got, gotErr := Parse(tc.loc)
+			got, gotErr := ParseFields(tc.loc)
 			if tc.wantErr {
 				require.Error(t, gotErr)
 				require.Nil(t, got)
@@ -401,7 +401,7 @@ func TestIsFpath(t *testing.T) {
 		{loc: "sqlite:sakila.db", wantOK: false},
 		{loc: `sqlite3:C:\db`, wantOK: false},
 		{loc: "duckdb:foo.duckdb", wantOK: false},
-		// Scheme matching is case-sensitive, consistent with Parse and
+		// Scheme matching is case-sensitive, consistent with ParseFields and
 		// munging: an off-case "SQLITE3:" is not a DSN sq recognizes, so
 		// it stays a path and is absolutized (otherwise isFpath would
 		// disagree with the rest of the pipeline and skip absolutizing a
@@ -1094,9 +1094,77 @@ func TestRedact_BestEffortFallbackOnMalformed(t *testing.T) {
 	}
 }
 
-// FuzzParse checks Parse on arbitrary input: it returns fields or an
+// secretPositions are locations with "%s" in each position where FuzzParse
+// looks for a secret. FuzzParse is seeded with them, and FuzzLoc fills them.
+var secretPositions = []string{
+	// The password in the userinfo.
+	"postgres://alice:%s@host/db",
+	"rqlite://alice:%s@host",
+	"mysqlx://:%s@host:33060",
+	"https://alice:%s@host/data.csv",
+	// The username of an HTTP URL.
+	"https://%s@host/data.csv",
+	// The text after the first colon, if there's no userinfo.
+	"postgres://alice:%s",
+	"sqlserver://alice:%s",
+	"postgres://alice:%s/sakila",
+	// The value of a secret query param.
+	"postgres://alice@host/db?sslpassword=%s",
+	"postgres://alice@host/db?sslmode=require&password=%s",
+	"sqlite3:///data/sakila.db?_auth_pass=%s",
+	"https://host/data.csv?api_key=%s&x=1",
+	// A query param that has no value.
+	"https://host/data.csv?x=1&%s",
+}
+
+// FuzzLoc checks that, with a password in any of secretPositions, a Loc's
+// String, Display, Short and Stripped don't contain it, whether the text is a
+// template or resolved.
+func FuzzLoc(f *testing.F) {
+	for _, pw := range []string{"hunterhunter", "password", "postgres", "Zzzzzzzzzz"} {
+		f.Add(pw)
+	}
+
+	f.Fuzz(func(t *testing.T, input string) {
+		// Map each byte to a letter, so that no input is wasted.
+		const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+		b := []byte(input)
+		for i, c := range b {
+			if !strings.ContainsRune(letters, rune(c)) {
+				b[i] = letters[int(c)%len(letters)]
+			}
+		}
+		pw := string(b)
+		if len(pw) < 8 {
+			t.Skip("password is too short")
+		}
+
+		// Output can contain pw's text for other reasons: a password of
+		// "postgres" matches a scheme, for example. So it's a leak only if it
+		// goes away when another password is in the position.
+		other := strings.Repeat("z", len(pw))
+		if other == pw {
+			other = strings.Repeat("y", len(pw))
+		}
+
+		for _, position := range secretPositions {
+			loc, otherLoc := fmt.Sprintf(position, pw), fmt.Sprintf(position, other)
+			for _, parse := range []func(drivertype.Type, string) Loc{Parse, ParseLiteral} {
+				for name, fn := range map[string]func(Loc) string{
+					"String": Loc.String, "Display": Loc.Display, "Short": Loc.Short, "Stripped": Loc.Stripped,
+				} {
+					got := fn(parse(drivertype.None, loc))
+					leaks := strings.Contains(got, pw) && !strings.Contains(fn(parse(drivertype.None, otherLoc)), pw)
+					require.False(t, leaks, "%s leaks the password in %s: %s", name, position, got)
+				}
+			}
+		}
+	})
+}
+
+// FuzzParse checks ParseFields on arbitrary input: it returns fields or an
 // error, never both and never neither, and it doesn't panic. When loc
-// carries a URL password or a secret query value, neither Parse's error
+// carries a URL password or a secret query value, neither ParseFields's error
 // nor the redacted or short forms of loc may contain it.
 func FuzzParse(f *testing.F) {
 	for _, tc := range parseTestCases {
@@ -1124,30 +1192,33 @@ func FuzzParse(f *testing.F) {
 	} {
 		f.Add(loc)
 	}
+	for _, position := range secretPositions {
+		f.Add(fmt.Sprintf(position, "s3cretpw"))
+	}
 
 	f.Fuzz(func(t *testing.T, loc string) {
-		fields, err := Parse(loc)
+		fields, err := ParseFields(loc)
 		require.Equal(t, err == nil, fields != nil)
 		if fields != nil {
 			require.Equal(t, loc, fields.Loc)
 		}
 
 		parseErrText := func(loc string) string {
-			if _, err := Parse(loc); err != nil {
+			if _, err := ParseFields(loc); err != nil {
 				return err.Error()
 			}
 			return ""
 		}
-		// Parse's error must show nothing after the scheme, because a
+		// ParseFields's error must show nothing after the scheme, because a
 		// malformed location can have its password anywhere.
 		if _, rest, ok := strings.Cut(loc, "://"); ok {
 			parts := strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune(":/?#@&=", r) })
 			for _, part := range distinctive(loc, parts) {
-				require.False(t, leaksPassword(parseErrText, loc, part), "Parse error shows part of the location")
+				require.False(t, leaksPassword(parseErrText, loc, part), "ParseFields error shows part of the location")
 			}
 		}
 		for _, secret := range distinctiveSecrets(loc) {
-			require.False(t, leaksPassword(parseErrText, loc, secret), "Parse error leaks a secret")
+			require.False(t, leaksPassword(parseErrText, loc, secret), "ParseFields error leaks a secret")
 			require.False(t, leaksPassword(RedactLiteral, loc, secret), "RedactLiteral leaks a secret")
 			require.False(t, leaksPassword(ShortLiteral, loc, secret), "ShortLiteral leaks a secret")
 			if !strings.Contains(loc, "${") {

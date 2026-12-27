@@ -61,7 +61,7 @@ func locationRecord(c loccorpus.Case) string {
 		add("ExtractRefs", fmt.Sprintf("%+v", refs))
 	}
 
-	if fields, err := location.Parse(loc); err != nil {
+	if fields, err := location.ParseFields(loc); err != nil {
 		add("Parse", golden.ErrText(err))
 	} else {
 		add("Parse", fmt.Sprintf("%+v", *fields))
