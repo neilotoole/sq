@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -25,7 +26,8 @@ type Stmt struct {
 	CopyData *CopyData
 
 	// Text is the statement as written, from its first token to its last. The
-	// semicolon that ends it is included, if there is one.
+	// semicolon that ends it is included, if there is one. If something else ends
+	// it, that isn't included. See Rules.DelimiterCommand.
 	Text string
 
 	// Verb is the upper-case keyword that says what the statement does, such as
@@ -47,7 +49,7 @@ type Stmt struct {
 
 // Rules describes how a SQL dialect is split. In every dialect, comments are
 // written "-- x" and "/* x */", and ' and " are quotes that are escaped by
-// doubling them.
+// doubling them. BackslashEscapes adds another way.
 type Rules struct {
 	// NewBlock returns a new tracker for one statement. If nil, every
 	// semicolon outside quotes and comments ends a statement.
@@ -73,6 +75,10 @@ type Rules struct {
 	// the next character.
 	EscapeStrings bool
 
+	// BackslashEscapes means that between ' or " quotes, a backslash escapes the
+	// next character.
+	BackslashEscapes bool
+
 	// ContinuedStrings means that if two strings have only whitespace and "--"
 	// comments between them, with at least one newline, they're one string. A
 	// backslash is then an escape in the second if it is in the first. See
@@ -86,6 +92,24 @@ type Rules struct {
 	// CREndsComment means that a carriage return ends a "--" comment, as a
 	// newline does.
 	CREndsComment bool
+
+	// DashNeedsSpace means that "--" starts a comment only if whitespace, or
+	// another control character, follows it. So "5--1" is a subtraction.
+	DashNeedsSpace bool
+
+	// HashComments means that "#" starts a comment, as "--" does.
+	HashComments bool
+
+	// VersionComments means that the content of a comment such as
+	// "/*!40101 SET a = 1 */" is SQL, which the database runs if its version is at
+	// least 4.1.1. MariaDB also has "/*M!".
+	VersionComments bool
+
+	// DelimiterCommand means that the database's own client has the command
+	// "DELIMITER x", on a line of its own, after which x ends a statement, and not
+	// a semicolon. It isn't part of any statement. A script uses it for
+	// statements that have semicolons in their body.
+	DelimiterCommand bool
 
 	// DotCommands means that a statement can't start with a dot, but that the
 	// database's own client has commands that do, such as ".mode csv". They're
@@ -135,6 +159,10 @@ type Splitter struct {
 	// copyData is that of the last statement, if any.
 	copyData *CopyData
 
+	// delim is what ends a statement if a DELIMITER command has changed that, or
+	// else empty. See Rules.DelimiterCommand.
+	delim string
+
 	// err is the error that ended the script, if any.
 	err error
 
@@ -150,6 +178,9 @@ type Splitter struct {
 
 	// ordinal is that of the last statement.
 	ordinal int
+
+	// inVersion is true inside a comment such as "/*!40101 SET a = 1 */".
+	inVersion bool
 }
 
 // New returns a Splitter that reads from r.
@@ -192,7 +223,7 @@ func Tokens(stmt string, rules *Rules) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if kind != tokSpace {
+		if kind != tokSpace && kind != tokVersion {
 			toks = append(toks, string(s.buf[start:]))
 		}
 	}
@@ -289,9 +320,12 @@ func (s *Splitter) next() (Stmt, error) {
 		}
 
 		tok := string(s.buf[start:])
-		isEnd := tok == ";" && (tracker == nil || tracker.Ends())
+		isEnd := kind == tokDelim || (tok == ";" && s.delim == "" && !s.inVersion && (tracker == nil || tracker.Ends()))
 		if kind == tokSpace || (!started && isEnd) {
 			continue
+		}
+		if kind == tokDelim {
+			return result()
 		}
 
 		if !started {
@@ -300,6 +334,9 @@ func (s *Splitter) next() (Stmt, error) {
 		end = len(s.buf)
 		if isEnd {
 			return result()
+		}
+		if kind == tokVersion {
+			continue
 		}
 		if tracker != nil {
 			tracker.Token(tok)
@@ -313,7 +350,9 @@ type tokenKind int
 const (
 	tokSpace tokenKind = iota // Whitespace, or a comment.
 	tokWord
-	tokOther // A quoted token, or any other single byte.
+	tokOther   // A quoted token, or any other single byte.
+	tokVersion // The "/*!40101" or "*/" of a Rules.VersionComments comment.
+	tokDelim   // Splitter.delim.
 )
 
 // stringState is the type of Splitter.str.
@@ -335,7 +374,13 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 		s.str = str
 		return tokSpace, s.readBytes(n)
 	}
+	if s.atDelim() {
+		return tokDelim, s.readBytes(len(s.delim))
+	}
 	c, err := s.readByte()
+	if errors.Is(err, io.EOF) && s.inVersion {
+		return 0, errz.New("unterminated comment")
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -347,25 +392,33 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 		}
 		s.str = str
 		return tokSpace, nil
-	case c == '-' && s.peek("-"):
+	case c == '#' && s.rules.HashComments:
+		return tokSpace, s.readLine()
+	case c == '-' && s.peekDashComment():
 		if str == strEnded {
 			str = strContinues // The comment ends with a newline.
 		}
 		s.str = str
 		return tokSpace, s.readLine()
 	case c == '/' && s.peek("*"):
+		if s.rules.VersionComments && (s.peek("*!") || s.peek("*M!")) {
+			return s.readVersionComment()
+		}
 		return tokSpace, s.readBlockComment()
+	case c == '*' && s.inVersion && s.peek("/"):
+		s.inVersion = false
+		return tokVersion, s.readBytes(1)
+	case !started && s.isClientCommand(c):
+		return tokSpace, s.readClientCommand(c)
 	case !started && c == bom[0] && s.peek(bom[1:]):
 		_, _ = s.r.Discard(len(bom) - 1)
 		return tokSpace, nil
-	case !started && c == '.' && s.rules.DotCommands:
-		return 0, s.dotCommandErr()
-	case !started && c == '\\' && s.rules.BackslashCommands:
-		return tokSpace, s.readBackslashCommand()
 	case c == '\'' && str == strContinues:
 		s.str = strEnded
 		return tokOther, s.readQuoted(c, true, true)
-	case c == '\'', c == '"', c == '`' && s.rules.BacktickQuotes:
+	case c == '\'', c == '"':
+		return tokOther, s.readQuoted(c, true, s.rules.BackslashEscapes)
+	case c == '`' && s.rules.BacktickQuotes:
 		return tokOther, s.readQuoted(c, true, false)
 	case c == '[' && s.rules.BracketQuotes:
 		return tokOther, s.readQuoted(']', false, false)
@@ -384,17 +437,50 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 		return tokOther, nil // A parameter, such as $1.
 	case !isWordByte(c):
 		return tokOther, nil
+	default:
+		return tokWord, s.readWord()
 	}
+}
 
+// readWord reads the rest of a word, whose first byte has been read.
+func (s *Splitter) readWord() error {
 	for {
 		next, err := s.r.Peek(1)
-		if err != nil || !isWordByte(next[0]) || s.extraSpaceLen() > 0 {
+		if err != nil || !isWordByte(next[0]) || s.extraSpaceLen() > 0 || s.atDelim() {
 			// The next call to readByte returns err.
-			return tokWord, nil //nolint:nilerr
+			return nil //nolint:nilerr
 		}
 		if _, err = s.readByte(); err != nil {
-			return 0, err
+			return err
 		}
+	}
+}
+
+// isClientCommand returns true if c, which has been read and starts a statement,
+// is instead the start of a command for the database's own client.
+func (s *Splitter) isClientCommand(c byte) bool {
+	switch c {
+	case '.':
+		return s.rules.DotCommands
+	case '\\':
+		return s.rules.BackslashCommands
+	case 'd', 'D':
+		return s.rules.DelimiterCommand && s.peekDelimiterCommand()
+	default:
+		return false
+	}
+}
+
+// readClientCommand reads the rest of a command that starts with c. The error is
+// for one that's not supported.
+func (s *Splitter) readClientCommand(c byte) error {
+	switch c {
+	case '.':
+		return s.dotCommandErr()
+	case '\\':
+		return s.readBackslashCommand()
+	default:
+		return s.readDelimiterCommand()
 	}
 }
 
@@ -449,7 +535,79 @@ func (s *Splitter) peek(want string) bool {
 	return string(got) == want
 }
 
-// readLine reads the rest of a "--" comment.
+// atDelim returns true if s.delim is set, and comes next.
+func (s *Splitter) atDelim() bool {
+	return s.delim != "" && s.peek(s.delim)
+}
+
+// peekDashComment returns true if the "-" that has been read starts a comment.
+func (s *Splitter) peekDashComment() bool {
+	if !s.rules.DashNeedsSpace {
+		return s.peek("-")
+	}
+	next, _ := s.r.Peek(2) // Only "-" at the end of the script.
+	return len(next) > 0 && next[0] == '-' && (len(next) == 1 || next[1] <= ' ' || next[1] == 0x7f)
+}
+
+// readVersionComment reads the start of a comment whose content is SQL, and
+// whose "/" has been read. See Rules.VersionComments.
+func (s *Splitter) readVersionComment() (tokenKind, error) {
+	n := len("*!")
+	if s.peek("*M") {
+		n++
+	}
+	// The version is five or six digits. What follows one can be a digit too.
+	const maxLen = 6
+	next, _ := s.r.Peek(n + maxLen)
+	version := next[min(n, len(next)):]
+	version = version[:len(version)-len(bytes.TrimLeft(version, "0123456789"))]
+	if string(version) == "999999" {
+		// No database has this version, so it's a comment. MariaDB's dumps start
+		// with one that holds a command for its client, and not SQL.
+		return tokSpace, s.readBlockComment()
+	}
+	s.inVersion = true
+	return tokVersion, s.readBytes(n + len(version))
+}
+
+const delimiterCommand = "DELIMITER"
+
+// peekDelimiterCommand returns true if the "D" that has been read starts a
+// DELIMITER command.
+func (s *Splitter) peekDelimiterCommand() bool {
+	next, _ := s.r.Peek(len(delimiterCommand)) // Without the first letter, but with what follows.
+	word := len(delimiterCommand) - 1
+	return len(next) >= word && strings.EqualFold(string(next[:word]), delimiterCommand[1:]) &&
+		(len(next) == word || isSpace(next[word]))
+}
+
+// readDelimiterCommand reads the rest of a DELIMITER command, whose first letter
+// has been read. The delimiter can be in quotes. The client ignores what follows
+// it on the line.
+func (s *Splitter) readDelimiterCommand() error {
+	start := len(s.buf) + len(delimiterCommand) - 1
+	if err := s.readRestOfLine(); err != nil {
+		return err
+	}
+	arg := strings.TrimSpace(string(s.buf[start:]))
+	if arg != "" && strings.ContainsRune("'\"`", rune(arg[0])) {
+		arg, _, _ = strings.Cut(arg[1:], arg[:1])
+	} else if i := strings.IndexFunc(arg, unicode.IsSpace); i >= 0 {
+		arg = arg[:i]
+	}
+	switch {
+	case arg == "":
+		return errz.New("DELIMITER command without a delimiter")
+	case strings.Contains(arg, `\`):
+		return errz.New("DELIMITER command with a backslash in the delimiter")
+	case arg == ";":
+		arg = ""
+	}
+	s.delim = arg
+	return nil
+}
+
+// readLine reads the rest of a "--" or "#" comment.
 func (s *Splitter) readLine() error {
 	return s.readTo(func(c byte) bool { return c == '\n' || (c == '\r' && s.rules.CREndsComment) })
 }

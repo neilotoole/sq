@@ -126,6 +126,43 @@ func skipGap(s string) string {
 	}
 }
 
+// FuzzSplitter_MySQL is like FuzzSplitter, for the rules of MySQL.
+func FuzzSplitter_MySQL(f *testing.F) {
+	for _, seed := range []string{
+		`SELECT 'a\';b', "c\";d", ` + "`e\\`;SELECT 5--1;",
+		"SELECT 1 -- a;\n; # b;\n/* c;\n */ SELECT 2;--",
+		"/*!40101 SET a = 1; */;/*M!999999\\- x */ SELECT /*!80000 2 */;",
+		"DELIMITER //\nSELECT 1; SELECT 2//SELECT 3\n//\ndelimiter ;\nSELECT 4;",
+		"DELIMITER GO\r\nSELECT 1 AS xGO\nDELIMITER ';;'\nSELECT 2;;",
+		"DELIMITER\n", "DELIMITER \\", "/*! SELECT 1", "SELECT 'a", "SELECT 1 /* a",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		// A DELIMITER command changes how the rest is read, so this checks only
+		// the order of the statements, and not what lies between them.
+		sp := sqlsplit.New(strings.NewReader(input), sqlsplit.MySQL())
+		rest := input
+		for {
+			stmt, err := sp.Next()
+			if err != nil {
+				return
+			}
+			if stmt.Text == "" {
+				t.Fatal("empty statement")
+			}
+			_, after, ok := strings.Cut(rest, stmt.Text)
+			if !ok {
+				t.Fatalf("statement %q isn't in the rest of the input", stmt.Text)
+			}
+			rest = after
+			if got := int64(len(input) - len(rest)); got > sp.Offset() {
+				t.Fatalf("statement %q ends at %d, but the offset is %d", stmt.Text, got, sp.Offset())
+			}
+		}
+	})
+}
+
 // skipDuckDBGap is like skipGap, for DuckDB.
 func skipDuckDBGap(s string) string {
 	const spaces = " \t\r\n\f\v;\u00a0\u202f\u205f\u2060\u3000\ufeff" +
