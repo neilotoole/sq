@@ -127,7 +127,9 @@ sq: sql: more.sql:2: statement 2 failed (1 completed): no such table: persons
 `sq` runs the script's statements as written, and adds no transactions, so here Carol is still
 inserted. To make it all or nothing, begin the script with `BEGIN;` and end it with `COMMIT;`. Then a
 failure undoes everything. A script that begins a transaction but never commits it is an error, and
-its changes are undone. MySQL and MariaDB [commit at some statements](/docs/drivers/mysql#sql-scripts), such as `CREATE TABLE`, even within a transaction.
+its changes are undone. MySQL and MariaDB
+[commit at some statements](/docs/drivers/mysql#sql-scripts), such as `CREATE TABLE`, even within a
+transaction.
 
 If the database reports an error, it has usually undone all of the statement's changes. There are
 exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.
