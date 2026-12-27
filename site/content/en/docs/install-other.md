@@ -139,10 +139,25 @@ It supports these package managers:
 [latest release](https://github.com/neilotoole/sq/releases/latest). You can view its source on
 [GitHub](https://github.com/neilotoole/sq/blob/master/install.sh).
 
-### The other `sq` package {#sequoia}
+## Other programs named `sq` {#sequoia}
 
-Debian, Ubuntu and Fedora have their own `sq` package: the [Sequoia](https://sequoia-pgp.org/)
-OpenPGP tool. If it's already installed, `install.sh` stops with an error rather than replace it.
+Two other programs install a command called `sq`: [Sequoia](https://sequoia-pgp.org/), an OpenPGP
+tool, and [Squirrel](http://www.squirrel-lang.org/), a programming language. To check which one you
+have, run `sq version`. This project's `sq` prints its version, such as `sq v0.59.0`. Sequoia also
+mentions `sequoia-openpgp`, and Squirrel prints an error.
+
+If one of them is already installed, neither `install.sh` nor Homebrew replaces it. They stop with
+an error instead. To switch to this project's `sq`, remove the other program, then run the
+[install command](/docs/install) again:
+
+| Platform       | Remove the other `sq`                                          |
+| -------------- | -------------------------------------------------------------- |
+| Homebrew       | `brew unlink sequoia-sq`, or `brew unlink squirrel-lang`       |
+| Debian, Ubuntu | `sudo apt remove sq`                                           |
+| Fedora         | `sudo dnf remove sequoia-sq`                                   |
+| Alpine         | `apk del sequoia-sq`, or `apk del sq sequoia-sq` if that fails |
+
+To keep both, [download a binary](#binaries) of this project's `sq`, and give it a different name.
 
 ## Homebrew and Scoop notes
 
