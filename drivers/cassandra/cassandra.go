@@ -136,7 +136,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	if src.Type != Type {
 		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
 	}
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := secret.ExtractRefs(src.Location.Reveal())
 	if err != nil {
 		return nil, errz.Err(err)
 	}
@@ -144,7 +144,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 		// The location is checked when it's opened, with its secrets.
 		return src, nil
 	}
-	_, err = clusterConfig(src.Location, src.Schema)
+	_, err = clusterConfig(src.Location.Reveal(), src.Schema)
 	return src, err
 }
 
@@ -166,7 +166,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 
 // connInput returns the config that doOpen builds its gocql connector from.
 func connInput(src *source.Source) (*gocql.ClusterConfig, error) {
-	return clusterConfig(src.Location, src.Schema)
+	return clusterConfig(src.Location.Reveal(), src.Schema)
 }
 
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {

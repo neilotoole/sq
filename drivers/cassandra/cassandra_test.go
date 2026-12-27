@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -483,7 +484,7 @@ func createSQLite(t *testing.T, th *testh.Helper, stmts ...string) *source.Sourc
 	src := &source.Source{
 		Handle:   "@" + stringz.UniqSuffix("origin"),
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "origin.db")),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "origin.db"))),
 	}
 	for _, stmt := range stmts {
 		th.ExecSQL(src, stmt)
@@ -495,7 +496,7 @@ func createSQLite(t *testing.T, th *testh.Helper, stmts ...string) *source.Sourc
 func TestOpen_errors(t *testing.T) {
 	t.Parallel()
 	th := testh.New(t)
-	loc, err := url.Parse(th.Source(sakila.Cass).Location)
+	loc, err := url.Parse(th.Source(sakila.Cass).Location.Reveal())
 	require.NoError(t, err)
 
 	badKeyspace, badPass := *loc, *loc
@@ -509,7 +510,9 @@ func TestOpen_errors(t *testing.T) {
 		{loc: badPass, wantErr: "incorrect"},
 	} {
 		_, err = th.Grips().Open(th.Context, &source.Source{
-			Handle: "@bad_" + stringz.Uniq8(), Type: drivertype.Cassandra, Location: tc.loc.String(),
+			Handle:   "@bad_" + stringz.Uniq8(),
+			Type:     drivertype.Cassandra,
+			Location: location.Parse(drivertype.Cassandra, tc.loc.String()),
 		}, driver.ModeReadOnly)
 		require.ErrorContains(t, err, tc.wantErr)
 		require.NotContains(t, err.Error(), "wr0ng")
@@ -894,7 +897,7 @@ func TestRefuse(t *testing.T) {
 // beginning.
 func TestRetry(t *testing.T) {
 	t.Parallel()
-	loc := testh.New(t).Source(sakila.Cass).Location
+	loc := testh.New(t).Source(sakila.Cass).Location.Reveal()
 	const once, always = 1, 6
 	for _, tc := range []struct {
 		query string

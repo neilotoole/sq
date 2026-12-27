@@ -25,7 +25,7 @@ func connectRecord(src *source.Source) string {
 		return golden.ErrText(err)
 	}
 	// doOpen reads this from the location too.
-	tinyInt1IsBool, err := tinyInt1Bool(src.Location, nil)
+	tinyInt1IsBool, err := tinyInt1Bool(src.Location.Reveal(), nil)
 	if err != nil {
 		return "dsn: " + dsn + "\ntinyInt1IsBool: " + golden.ErrText(err)
 	}

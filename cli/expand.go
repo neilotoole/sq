@@ -11,8 +11,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // This file implements the --expand flag's location expansion. The
@@ -27,31 +27,36 @@ import (
 // where the redact step is the writer impls' pr.Redact handling.
 
 // expandLocation returns loc with ${scheme:path} placeholders expanded
-// via ru.SecretRegistry, with lenient fallback: a resolver error is
-// swallowed (logged at debug level) and loc is returned verbatim with
-// resolved=false. Context cancellation propagates as an error (a
-// partial expansion under user-driven cancellation is not a "this
-// source's keyring is offline" situation), as does a placeholder parse
-// error: parse errors are user config bugs (e.g. "${env}" missing the
-// colon) and must surface so the user can fix them; swallowing them
-// silently would hide a config break behind the lenient-resolver
-// fallback. The handle arg is used only for error and log context.
-func expandLocation(ctx context.Context, ru *run.Run, handle, loc string,
-) (expanded string, resolved bool, err error) {
+// via ru.SecretRegistry. The result is resolved (see location.Loc.Resolved),
+// with lenient fallback: a resolver error is swallowed (logged at debug
+// level) and loc is returned unchanged, still a template. Context
+// cancellation propagates as an error (a partial expansion under
+// user-driven cancellation is not a "this source's keyring is offline"
+// situation), as does a placeholder parse error: parse errors are user
+// config bugs (e.g. "${env}" missing the colon) and must surface so the
+// user can fix them; swallowing them silently would hide a config break
+// behind the lenient-resolver fallback. The handle arg is used only for
+// error and log context.
+//
+// The loc arg must not be resolved already: re-resolving a literal would
+// unescape '$$' a second time, corrupting locations (e.g. those escaped by
+// the v0.54.0 config upgrade, or a resolved secret value containing '$$').
+func expandLocation(ctx context.Context, ru *run.Run, handle string, loc location.Loc,
+) (location.Loc, error) {
 	// ExtractRefs is what classifies a parse error (strict) from a
 	// resolver error (lenient): Registry.Expand below collapses both
 	// into an undifferentiated error, so the placeholder syntax is
 	// parsed here first to surface parse errors before the lenient
 	// resolver branch can swallow them. The re-parse inside Expand is
 	// the accepted cost of that classification; do not drop this call.
-	if _, parseErr := secret.ExtractRefs(loc); parseErr != nil {
-		return "", false, errz.Wrapf(parseErr, "expand %s", handle)
+	if _, parseErr := loc.Refs(); parseErr != nil {
+		return location.Loc{}, errz.Wrapf(parseErr, "expand %s", handle)
 	}
 
-	expanded, expandErr := ru.SecretRegistry.Expand(ctx, loc)
+	expanded, expandErr := ru.SecretRegistry.Expand(ctx, loc.Reveal())
 	if expandErr != nil {
 		if errors.Is(expandErr, context.Canceled) || errors.Is(expandErr, context.DeadlineExceeded) {
-			return "", false, errz.Err(expandErr)
+			return location.Loc{}, errz.Err(expandErr)
 		}
 		// Lenient resolver failure: keep the placeholder verbatim and
 		// log at debug level. The verbatim placeholder may itself be
@@ -62,32 +67,25 @@ func expandLocation(ctx context.Context, ru *run.Run, handle, loc string,
 		lg.FromContext(ctx).Debug("expand: leaving placeholder verbatim",
 			lga.Src, handle,
 			lga.Err, expandErr)
-		return loc, false, nil
+		return loc, nil
 	}
-	return expanded, true, nil
+	return location.ParseLiteral(loc.Type(), expanded), nil
 }
 
 // expandSourceLocation expands src.Location in place via expandLocation,
-// unless src is already a resolved literal (Source.SecretsResolved), in
-// which case it is left unchanged: re-resolving a literal would unescape
-// '$$' a second time, corrupting locations (e.g. those escaped by the
-// v0.54.0 config upgrade, or a resolved secret value containing '$$').
-// It does NOT check the --expand flag; callers gate on that. This is the
-// single skip+expand site shared by maybeExpandSource and
+// unless src's location is already resolved, in which case it is left
+// unchanged. It does NOT check the --expand flag; callers gate on that.
+// This is the single skip+expand site shared by maybeExpandSource and
 // maybeExpandCollection (and, via the former, maybeExpandGroup).
 func expandSourceLocation(ctx context.Context, ru *run.Run, src *source.Source) error {
-	if src == nil || src.SecretsResolved {
+	if src == nil || src.Location.Resolved() {
 		return nil
 	}
-	loc, resolved, err := expandLocation(ctx, ru, src.Handle, src.Location)
+	loc, err := expandLocation(ctx, ru, src.Handle, src.Location)
 	if err != nil {
 		return err
 	}
 	src.Location = loc
-	// Resolved bytes are literal: mark so re-resolution is a no-op (the
-	// lenient branch keeps the template, so resolved is false and the
-	// marker stays unset); see Source.SecretsResolved.
-	src.SecretsResolved = resolved
 	return nil
 }
 
@@ -118,12 +116,12 @@ func maybeExpandCollection(ctx context.Context, ru *run.Run, cmd *cobra.Command,
 // maybeExpandCollection. Same semantics: --expand unset returns input
 // verbatim; --expand set returns a cloned source with the location
 // expanded, lenient on resolver error, propagating parse errors and
-// context cancellation. A source already carrying a resolved literal
-// location (Source.SecretsResolved) is returned unchanged.
+// context cancellation. A source whose location is already resolved is
+// returned unchanged.
 func maybeExpandSource(ctx context.Context, ru *run.Run, cmd *cobra.Command,
 	src *source.Source,
 ) (*source.Source, error) {
-	if !cmdFlagIsSetTrue(cmd, flag.Expand) || src == nil || src.SecretsResolved {
+	if !cmdFlagIsSetTrue(cmd, flag.Expand) || src == nil || src.Location.Resolved() {
 		return src, nil
 	}
 

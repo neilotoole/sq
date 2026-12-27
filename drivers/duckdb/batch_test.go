@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -493,7 +494,11 @@ func TestBatchInsert_Cancel(t *testing.T) {
 func BenchmarkBatchInsert(b *testing.B) {
 	const numRows = 20000
 	th := testh.New(b)
-	src := &source.Source{Handle: "@bench", Type: drivertype.DuckDB, Location: "duckdb://" + tu.TempDir(b) + "/b.duckdb"}
+	src := &source.Source{
+		Handle:   "@bench",
+		Type:     drivertype.DuckDB,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+tu.TempDir(b)+"/b.duckdb"),
+	}
 	th.Add(src)
 	conn, drvr := openBatchTestConn(b, th, src)
 	mustExec(b, conn, "CREATE TABLE t (id BIGINT, d DECIMAL(38,9), s VARCHAR, ts TIMESTAMP)")

@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // queryLabelOf returns the sq_query_id label of the latest query, which is a
@@ -215,7 +216,9 @@ func TestDatasetProject(t *testing.T) {
 			f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("job1", schema, "", rawRowOf("1")) })
 			f.handle(routeResults, func(r *fakeReq) fakeResp { return resultPage(r.ID, schema, "", rawRowOf("1")) })
 
-			src := &source.Source{Handle: "@bq", Type: Type, Location: tc.loc, Catalog: tc.catalog, Schema: tc.schema}
+			src := &source.Source{
+				Handle: "@bq", Type: Type, Location: location.Parse(Type, tc.loc), Catalog: tc.catalog, Schema: tc.schema,
+			}
 			cfg, err := newTestDriver(f).configFor(t.Context(), src)
 			require.NoError(t, err)
 			db, _ := openFake(t, f, cfg)
@@ -1106,14 +1109,14 @@ func TestExec_NeverRan(t *testing.T) {
 
 func TestJobLocation(t *testing.T) {
 	// BigQuery finds a job outside the US and EU only by its location.
-	const location = "asia-south1"
+	const jobLoc = "asia-south1"
 	row := rawRowOf("-0-1 0 0:0:0")
 	schema := schemaOf(col("iv", "INTERVAL"))
 
 	newDB := func(t *testing.T) (*fakeBQ, *sql.DB) {
 		t.Helper()
 		f := newFakeBQ(t)
-		f.location = location
+		f.location = jobLoc
 		f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("mine", schema, "page2", row) })
 		handleExec(t, f, 1)
 		db, _ := openFake(t, f, testConfig())
@@ -1137,7 +1140,7 @@ func TestJobLocation(t *testing.T) {
 		_, err := db.ExecContext(ctx, "DELETE FROM a WHERE TRUE")
 		require.ErrorIs(t, err, context.Canceled)
 		require.Len(t, f.canceled(), 1)
-		require.Equal(t, location, f.requests(routeCancel)[0].Query.Get("location"))
+		require.Equal(t, jobLoc, f.requests(routeCancel)[0].Query.Get("location"))
 	})
 
 	t.Run("raw_read_and_cancel", func(t *testing.T) {
@@ -1159,7 +1162,7 @@ func TestJobLocation(t *testing.T) {
 		require.ErrorIs(t, rows.Err(), context.Canceled)
 		_ = rows.Close()
 		require.Equal(t, []string{"mine"}, f.canceled())
-		require.Equal(t, location, f.requests(routeCancel)[0].Query.Get("location"))
+		require.Equal(t, jobLoc, f.requests(routeCancel)[0].Query.Get("location"))
 	})
 }
 

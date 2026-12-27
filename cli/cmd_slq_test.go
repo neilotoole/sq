@@ -32,6 +32,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -1050,7 +1051,7 @@ func TestCmdSLQ_FlagActiveSchema_PostgresQueryDatabase(t *testing.T) {
 		t.Run(param, func(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(sakila.Pg).Clone()
-			_, uri, ok := strings.Cut(src.Location, "://")
+			_, uri, ok := strings.Cut(src.Location.Reveal(), "://")
 			require.True(t, ok, "PostgreSQL Sakila fixture requires a connection URL")
 			// Skip userinfo before looking for a query delimiter. pgx
 			// accepts a literal ? in userinfo before the first @.
@@ -1066,10 +1067,9 @@ func TestCmdSLQ_FlagActiveSchema_PostgresQueryDatabase(t *testing.T) {
 			}
 			// pgx uses the last database setting. Escape literal hashes
 			// so the location redactor sees them as part of the value.
-			loc := strings.ReplaceAll(src.Location, "#", "%23") + sep + param + "=sakila"
+			loc := strings.ReplaceAll(src.Location.Reveal(), "#", "%23") + sep + param + "=sakila"
 			t.Setenv(fixtureEnv, loc)
-			src.Location = "${env:" + fixtureEnv + "}"
-			src.SecretsResolved = false
+			src.Location = location.Parse(src.Type, "${env:"+fixtureEnv+"}")
 			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
 
 			require.NoError(t, tr.Exec("--csv", "-H", ".actor | count"))
@@ -1517,7 +1517,7 @@ func TestSLQ_DuckDB_DoesNotModifyMtime(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.Duck)
-	path := strings.TrimPrefix(src.Location, "duckdb://")
+	path := strings.TrimPrefix(src.Location.Reveal(), "duckdb://")
 
 	statBefore, err := os.Stat(path)
 	require.NoError(t, err)
@@ -1575,7 +1575,7 @@ func TestSLQ_DuckDB_SrcSchema_DoesNotModifyMtime(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.Duck)
-	path := strings.TrimPrefix(src.Location, "duckdb://")
+	path := strings.TrimPrefix(src.Location.Reveal(), "duckdb://")
 
 	statBefore, err := os.Stat(path)
 	require.NoError(t, err)
@@ -1599,7 +1599,7 @@ func TestSLQ_DuckDB_RenderSQL_DoesNotModifyMtime(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.Duck)
-	path := strings.TrimPrefix(src.Location, "duckdb://")
+	path := strings.TrimPrefix(src.Location.Reveal(), "duckdb://")
 
 	statBefore, err := os.Stat(path)
 	require.NoError(t, err)
@@ -1620,7 +1620,7 @@ func TestCmdSLQ_Print_ReadOnly(t *testing.T) {
 	tu.SkipReadOnlyFileUnenforceable(t)
 	th := testh.New(t)
 	src := th.Source(sakila.Duck)
-	path := strings.TrimPrefix(src.Location, "duckdb://")
+	path := strings.TrimPrefix(src.Location.Reveal(), "duckdb://")
 
 	require.NoError(t, os.Chmod(path, 0o444))
 	t.Cleanup(func() { _ = os.Chmod(path, 0o644) }) // let TempDir cleanup remove it
@@ -1642,7 +1642,7 @@ func TestCmdSLQ_Insert_FromReadOnlySource(t *testing.T) {
 	src := th.Source(sakila.Duck)
 	dest := th.Source(sakila.SL3)
 
-	srcPath := strings.TrimPrefix(src.Location, "duckdb://")
+	srcPath := strings.TrimPrefix(src.Location.Reveal(), "duckdb://")
 	require.NoError(t, os.Chmod(srcPath, 0o444))
 	t.Cleanup(func() { _ = os.Chmod(srcPath, 0o644) })
 
@@ -2076,7 +2076,7 @@ func TestCmdSLQ_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
 			dest := source.Source{
 				Handle:   "@dest_" + stringz.Uniq8(),
 				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.ToSlash(path),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(path)),
 			}
 
 			tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
@@ -2100,7 +2100,7 @@ func TestCmdSLQ_Insert_SelfMissingFile(t *testing.T) {
 	src := source.Source{
 		Handle:   "@new_" + stringz.Uniq8(),
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(path),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(path)),
 	}
 
 	tr := testrun.New(th.Context, t, nil).Add(src).Hush()

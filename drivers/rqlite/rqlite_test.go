@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -1589,7 +1590,7 @@ func TestConsistencyLevels_Smoke(t *testing.T) {
 		t.Run(level, func(t *testing.T) {
 			t.Parallel()
 
-			u, err := url.Parse(base.Location)
+			u, err := url.Parse(base.Location.Reveal())
 			require.NoError(t, err)
 			q := u.Query()
 			q.Set("level", level)
@@ -1598,7 +1599,7 @@ func TestConsistencyLevels_Smoke(t *testing.T) {
 			src := &source.Source{
 				Handle:   base.Handle + "_" + level,
 				Type:     base.Type,
-				Location: u.String(),
+				Location: location.Parse(base.Type, u.String()),
 				Options:  base.Options,
 			}
 
@@ -1657,7 +1658,7 @@ func TestOpen_DefaultsPort(t *testing.T) {
 	th := testh.New(t)
 	base := th.Source(sakila.RQ)
 
-	u, err := url.Parse(base.Location)
+	u, err := url.Parse(base.Location.Reveal())
 	require.NoError(t, err)
 	// Strip the port: rebuild Host without the ":4001" suffix.
 	u.Host = u.Hostname()
@@ -1668,7 +1669,7 @@ func TestOpen_DefaultsPort(t *testing.T) {
 	src := &source.Source{
 		Handle:   base.Handle + "_noport",
 		Type:     base.Type,
-		Location: noPortLoc,
+		Location: location.Parse(base.Type, noPortLoc),
 		Options:  base.Options,
 	}
 

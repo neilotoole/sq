@@ -11,6 +11,8 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 const (
@@ -197,7 +199,7 @@ func TestBuildDSN_ForwardsOnlyAllowlisted(t *testing.T) {
 func TestValidateSource_Placeholders(t *testing.T) {
 	d := &driveri{}
 	validate := func(loc string) error {
-		_, err := d.ValidateSource(&source.Source{Handle: "@x", Type: Type, Location: loc})
+		_, err := d.ValidateSource(&source.Source{Handle: "@x", Type: Type, Location: location.Parse(Type, loc)})
 		return err
 	}
 
@@ -338,7 +340,7 @@ func TestSrcDSN_AnsiModeLayers(t *testing.T) {
 			if tc.global != nil {
 				ctx = options.NewContext(ctx, tc.global)
 			}
-			src := &source.Source{Handle: "@dbx", Location: base + tc.query, Options: tc.srcOpts}
+			src := &source.Source{Handle: "@dbx", Location: location.Parse(drivertype.None, base+tc.query), Options: tc.srcOpts}
 			dsn, err := srcDSN(ctx, src)
 			require.NoError(t, err)
 			require.Equal(t, []string{tc.want}, dsnQuery(t, dsn)["ansi_mode"])

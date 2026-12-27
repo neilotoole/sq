@@ -150,14 +150,14 @@ func exportExpandConfig(ctx context.Context, ru *run.Run, cfg *config.Config) (*
 	}
 
 	for _, src := range clone.Collection.Sources() {
-		resolved, err := ru.SecretRegistry.Expand(ctx, src.Location)
+		resolved, err := ru.SecretRegistry.Expand(ctx, src.Location.Reveal())
 		if err != nil {
 			return nil, errz.Wrapf(err, "config export: %s", src.Handle)
 		}
 		// The export is itself a config (a template), so re-escape the
 		// resolved literal: import then round-trips byte-identically.
 		// See the "Templates vs literals" section of package secret.
-		src.Location = secret.Escape(resolved)
+		src.Location = src.Location.WithText(secret.Escape(resolved))
 	}
 
 	return clone, nil

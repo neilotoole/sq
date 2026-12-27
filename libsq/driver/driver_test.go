@@ -1299,7 +1299,7 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 
 			// Always-populated fields.
 			require.NotEmpty(t, md.Handle, "Handle")
-			require.NotEmpty(t, md.Location, "Location")
+			require.NotEmpty(t, md.Location.Reveal(), "Location")
 			require.NotEmpty(t, md.Driver, "Driver")
 			require.NotEmpty(t, md.DBDriver, "DBDriver")
 			require.NotEmpty(t, md.Name, "Name")

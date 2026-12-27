@@ -64,7 +64,7 @@ func (d *details) problem(err error) {
 func (d *details) source(m *Model) {
 	s := m.focusedSrc
 	d.field("Driver", string(s.Type), d.pr.Name)
-	d.field("Location", s.RedactedLocation(), d.pr.Location)
+	d.field("Location", s.Location.Display(), d.pr.Location)
 	if m.namesErr != nil {
 		d.problem(m.namesErr)
 		return

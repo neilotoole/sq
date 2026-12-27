@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -257,7 +258,7 @@ func TestGetDelimiter(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			src := &source.Source{Handle: "@data", Type: tc.typ, Options: tc.opts}
+			src := &source.Source{Handle: "@data", Type: tc.typ, Location: location.Parse(tc.typ, ""), Options: tc.opts}
 			got, err := getDelimiter(src)
 			if tc.wantErr {
 				require.Error(t, err)

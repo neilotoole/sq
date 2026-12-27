@@ -68,7 +68,7 @@ func (r *Record) Source() *Source {
 	return &Source{
 		Handle:   r.Handle,
 		Type:     r.Type,
-		Location: r.Location,
+		Location: location.Parse(r.Type, r.Location),
 		Catalog:  r.Catalog,
 		Schema:   r.Schema,
 		Options:  r.Options.Clone(),
@@ -101,17 +101,10 @@ func (s *Source) Record(text func(location.Loc) string) *Record {
 		return nil
 	}
 
-	var loc location.Loc
-	if s.SecretsResolved {
-		loc = location.ParseLiteral(s.Type, s.Location)
-	} else {
-		loc = location.Parse(s.Type, s.Location)
-	}
-
 	return &Record{
 		Handle:   s.Handle,
 		Type:     s.Type,
-		Location: text(loc),
+		Location: text(s.Location),
 		Catalog:  s.Catalog,
 		Schema:   s.Schema,
 		Options:  s.Options.Clone(),

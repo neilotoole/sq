@@ -10,7 +10,11 @@ import (
 )
 
 func exampleAddedSource() *source.Source {
-	return &source.Source{Handle: "@sakila", Type: drivertype.SQLite, Location: "sqlite3:///home/alex/sakila.db"}
+	return &source.Source{
+		Handle:   "@sakila",
+		Type:     drivertype.SQLite,
+		Location: location.Parse(drivertype.SQLite, "sqlite3:///home/alex/sakila.db"),
+	}
 }
 
 func exampleMovedGroup() *source.Group {

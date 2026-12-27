@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -89,7 +90,7 @@ func checkPingOutputCSV(t *testing.T, h *testrun.TestRun, srcs ...source.Source)
 // When redaction is on (the default), a placeholder in the password
 // position is masked just like an inline password: the output shows
 // "xxxxx", not the resolved secret. That is the correct behavior: the
-// ping writer applies RedactedLocation before serializing, so neither
+// ping writer applies Loc.Display before serializing, so neither
 // the resolved plaintext nor the raw placeholder leaks.
 func TestCmdPing_KeyringPlaceholder_NoLeakInJSON(t *testing.T) {
 	gokeyring.MockInit()
@@ -100,7 +101,7 @@ func TestCmdPing_KeyringPlaceholder_NoLeakInJSON(t *testing.T) {
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@px_leak",
 		Type:     drivertype.Pg,
-		Location: "postgres://alice:${keyring:@px_leak/password}@127.0.0.1:1/sakila",
+		Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:@px_leak/password}@127.0.0.1:1/sakila"),
 	}))
 
 	// Ping will fail at the connect step; we don't care about success,
@@ -128,7 +129,7 @@ func newEscapedDollarCSVRun(t *testing.T, handle string) (tr *testrun.TestRun, f
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   handle,
 		Type:     drivertype.CSV,
-		Location: secret.Escape(fpath),
+		Location: location.Parse(drivertype.CSV, secret.Escape(fpath)),
 	}))
 	return tr, fpath
 }
@@ -161,7 +162,7 @@ func TestCmdPing_KeyringMissing_DoesNotPanic(t *testing.T) {
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@px_missing",
 		Type:     drivertype.Pg,
-		Location: "postgres://alice:${keyring:@px_missing/password}@127.0.0.1:1/sakila",
+		Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:@px_missing/password}@127.0.0.1:1/sakila"),
 	}))
 
 	// Must not panic; should return an error.

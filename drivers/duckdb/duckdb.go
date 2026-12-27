@@ -167,7 +167,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 // connInput checks that src can be opened with mode, and returns the DSN that
 // doOpen passes to duckdb-go.
 func (d *driveri) connInput(ctx context.Context, src *source.Source, mode driver.AccessMode) (string, error) {
-	loc := src.Location
+	loc := src.Location.Reveal()
 	if err := checkAccessMode(src); err != nil {
 		return "", err
 	}
@@ -302,9 +302,9 @@ func PathFromLocation(src *source.Source) (string, error) {
 	if src.Type != drivertype.DuckDB {
 		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.DuckDB, src.Type)
 	}
-	p := filePathFromLocation(src.Location)
+	p := filePathFromLocation(src.Location.Reveal())
 	if p == "" {
-		return "", errz.Errorf("duckdb source has no file path: %s", src.RedactedLocation())
+		return "", errz.Errorf("duckdb source has no file path: %s", src.Location.Display())
 	}
 	return p, nil
 }

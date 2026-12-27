@@ -111,7 +111,7 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 	}
 
 	var sum checksum.Checksum
-	if location.TypeOf(src.Location) == location.TypeHTTP {
+	if location.TypeOf(src.Location.Reveal()) == location.TypeHTTP {
 		var ok bool
 		if sum, ok, err = fs.ingestedDownloadChecksum(src, ingestFilePath); err != nil {
 			return err
@@ -218,7 +218,7 @@ func (fs *Files) CachedBackingSourceFor(ctx context.Context, src *source.Source)
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
-	switch location.TypeOf(src.Location) {
+	switch location.TypeOf(src.Location.Reveal()) {
 	case location.TypeFile:
 		return fs.cachedBackingSourceForFile(ctx, src)
 	case location.TypeHTTP:
@@ -244,7 +244,7 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
-	switch location.TypeOf(src.Location) {
+	switch location.TypeOf(src.Location.Reveal()) {
 	case location.TypeFile:
 		return fs.cachedBackingSourceForFile(ctx, src)
 	case location.TypeHTTP:
@@ -374,12 +374,10 @@ func (fs *Files) cachedBackingSourceForFile(ctx context.Context, src *source.Sou
 	}
 
 	backingSrc := &source.Source{
-		Handle:   src.Handle + "_cached",
-		Location: "sqlite3://" + cacheDBPath,
+		Handle: src.Handle + "_cached",
+		// The path isn't a template, even if it looks like it has a placeholder.
+		Location: location.ParseLiteral(drivertype.SQLite, "sqlite3://"+cacheDBPath),
 		Type:     drivertype.SQLite,
-		// The cache path is an internally constructed literal, not a
-		// placeholder template: mark it so resolution is a no-op.
-		SecretsResolved: true,
 	}
 
 	lg.FromContext(ctx).Debug("Found cached backing source DB", lga.Src, src, "backing_src", backingSrc)
@@ -489,7 +487,7 @@ func (fs *Files) sourceHash(src *source.Source) string {
 	buf := bytes.Buffer{}
 	buf.WriteString(src.Handle)
 	buf.WriteString(string(src.Type))
-	buf.WriteString(src.Location)
+	buf.WriteString(src.Location.Reveal())
 	buf.WriteString(src.Catalog)
 	buf.WriteString(src.Schema)
 

@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -81,7 +82,9 @@ func TestQueryFuncClassScratch(t *testing.T) {
 func TestQueryFuncClassUnavailableActiveDriver(t *testing.T) {
 	th := testh.New(t)
 	coll := &source.Collection{}
-	require.NoError(t, coll.Add(&source.Source{Handle: "@missing", Type: "missing", Location: "missing://db"}))
+	require.NoError(t, coll.Add(&source.Source{
+		Handle: "@missing", Type: "missing", Location: location.Parse("missing", "missing://db"),
+	}))
 	_, err := coll.SetActive("@missing", false)
 	require.NoError(t, err)
 	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}

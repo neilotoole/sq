@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -38,7 +39,7 @@ func TestBQSakila(t *testing.T) {
 
 	drvr, err := (&bigquery.Provider{Log: slog.New(slog.DiscardHandler)}).DriverFor(bigquery.Type)
 	require.NoError(t, err)
-	src := &source.Source{Handle: "@sakila_bq", Type: bigquery.Type, Location: loc}
+	src := &source.Source{Handle: "@sakila_bq", Type: bigquery.Type, Location: location.Parse(bigquery.Type, loc)}
 	grip, err := drvr.Open(ctx, src, driver.ModeReadOnly)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, grip.Close()) })
@@ -95,7 +96,7 @@ func TestLive_DatasetProject(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			grip, err := drvr.Open(ctx, &source.Source{
-				Handle: "@public", Type: bigquery.Type, Location: tc.loc + "?" + params.Encode(),
+				Handle: "@public", Type: bigquery.Type, Location: location.Parse(bigquery.Type, tc.loc+"?"+params.Encode()),
 				Catalog: tc.catalog, Schema: tc.schema,
 			}, driver.ModeReadOnly)
 			require.NoError(t, err)

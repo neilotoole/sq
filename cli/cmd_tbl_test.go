@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -115,13 +116,13 @@ func TestCmdTblTruncate_Placeholder(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
 	destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
-	t.Setenv("SQ_TEST_SL3_LOC", src.Location)
+	t.Setenv("SQ_TEST_SL3_LOC", src.Location.Reveal())
 
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   handle,
 		Type:     drivertype.SQLite,
-		Location: "${env:SQ_TEST_SL3_LOC}",
+		Location: location.Parse(drivertype.SQLite, "${env:SQ_TEST_SL3_LOC}"),
 	})
 
 	err := tr.Exec("tbl", "truncate", handle+"."+destTblName)
@@ -272,7 +273,7 @@ func TestCmdTbl_SchemaOverride_DuckDB(t *testing.T) {
 	src := source.Source{
 		Handle:   "@duck",
 		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + filepath.Join(tu.TempDir(t), "sales.duckdb"),
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(tu.TempDir(t), "sales.duckdb")),
 	}
 	run := func(schma string, args ...string) (string, error) {
 		t.Helper()

@@ -273,7 +273,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 // connInput returns the connection string that doOpen passes to go-mssqldb.
 func connInput(ctx context.Context, src *source.Source) (string, error) {
 	log := lg.FromContext(ctx)
-	loc := src.Location
+	loc := src.Location.Reveal()
 	cfg, err := msdsn.Parse(loc)
 	if err != nil {
 		return "", errw(err)

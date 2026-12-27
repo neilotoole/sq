@@ -696,7 +696,7 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 		Handle: source.StdinHandle,
 		// Location has to be @stdin initially for Files.NewReader to work.
 		// We set Location to the temp file path below.
-		Location: source.StdinHandle,
+		Location: location.Parse(typ, source.StdinHandle),
 		Type:     typ,
 	}
 
@@ -719,10 +719,8 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 	if typ == drivertype.DuckDB {
 		scheme = "duckdb://"
 	}
-	src.Location = scheme + tmpFile.Name()
-	// The temp path is an internally constructed literal, not a
-	// placeholder template: mark it so resolution is a no-op.
-	src.SecretsResolved = true
+	// The path isn't a template, even if it looks like it has a placeholder.
+	src.Location = location.ParseLiteral(src.Type, scheme+tmpFile.Name())
 	return src, nil
 }
 
@@ -761,7 +759,7 @@ func newSource(ctx context.Context, dp driver.Provider, typ drivertype.Type, han
 		return nil, err
 	}
 
-	src := &source.Source{Handle: handle, Location: loc, Type: typ, Options: opts}
+	src := &source.Source{Handle: handle, Location: location.Parse(typ, loc), Type: typ, Options: opts}
 
 	canonicalSrc, err := drvr.ValidateSource(src)
 	if err != nil {

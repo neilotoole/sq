@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -48,9 +49,10 @@ func newReadOnlySource(t *testing.T) (source.Source, *atomic.Int64) {
 	}()
 
 	return source.Source{
-		Handle:   "@ro",
-		Type:     testh.ReadOnlyType,
-		Location: "postgres://sakila:" + readOnlyTestPassword + "@" + ln.Addr().String() + "/sakila",
+		Handle: "@ro",
+		Type:   testh.ReadOnlyType,
+		Location: location.Parse(testh.ReadOnlyType,
+			"postgres://sakila:"+readOnlyTestPassword+"@"+ln.Addr().String()+"/sakila"),
 	}, conns
 }
 

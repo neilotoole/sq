@@ -9,10 +9,11 @@ import (
 
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func toolSrc() *source.Source {
-	return &source.Source{Handle: "@h", Type: drivertype.Pg, Location: pgLoc}
+	return &source.Source{Handle: "@h", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, pgLoc)}
 }
 
 func TestDumpCatalogCmd(t *testing.T) {
@@ -50,9 +51,9 @@ func TestDumpCatalogCmd_RedactsResolvedPassword(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := toolSrc()
-			src.Location = "postgres://alice@localhost:5432/original?dbname=original&" + tc.key + "=" + tc.password
+			src.Location = location.ParseLiteral(src.Type,
+				"postgres://alice@localhost:5432/original?dbname=original&"+tc.key+"="+tc.password)
 			src.Catalog = "selected"
-			src.SecretsResolved = true
 
 			cmd, err := DumpCatalogCmd(src, &ToolParams{})
 			require.NoError(t, err)
@@ -121,6 +122,8 @@ func TestExecCmd(t *testing.T) {
 	require.Error(t, err)
 
 	// A malformed location surfaces the getPoolConfig error.
-	_, err = ExecCmd(&source.Source{Handle: "@h", Type: drivertype.Pg, Location: "://bad"}, &ExecToolParams{})
+	_, err = ExecCmd(&source.Source{
+		Handle: "@h", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "://bad"),
+	}, &ExecToolParams{})
 	require.Error(t, err)
 }

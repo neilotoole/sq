@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -23,7 +24,7 @@ func TestExtension_fts5(t *testing.T) {
 	src := th.Add(&source.Source{
 		Handle:   "@fts",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.MustAbsFilepath("testdata", "sakila_fts5.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.MustAbsFilepath("testdata", "sakila_fts5.db")),
 	})
 
 	srcMeta, err := th.SourceMetadata(src)

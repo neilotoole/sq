@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -68,7 +69,7 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@data",
 				Type:     drivertype.TSV,
-				Location: "/tmp/data.tsv",
+				Location: location.Parse(drivertype.TSV, "/tmp/data.tsv"),
 				Catalog:  tc.catalog,
 				Schema:   tc.schema,
 				Options:  tc.opts.Clone(),
@@ -111,7 +112,7 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, src.Handle, src2.Handle)
 			require.Equal(t, src.Type, src2.Type)
-			require.Equal(t, src.Location, src2.Location)
+			require.Equal(t, src.Location.Reveal(), src2.Location.Reveal())
 			require.Equal(t, tc.wantCatalog, src2.Catalog)
 			require.Equal(t, tc.wantSchema, src2.Schema)
 
@@ -138,7 +139,7 @@ func TestSourceEditableText_MisplacedOptions(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@data",
 		Type:     drivertype.CSV,
-		Location: "/tmp/data.csv",
+		Location: location.Parse(drivertype.CSV, "/tmp/data.csv"),
 		Options: options.Options{
 			mysql.OptTinyint1As.Key():    "int",
 			OptFormat.Key():              "json",
@@ -246,8 +247,10 @@ func TestCheckEditedSourceOptions(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			shown := &source.Source{Handle: "@data", Type: drivertype.CSV, Options: tc.shown}
-			after := &source.Source{Handle: "@renamed", Type: tc.typ, Options: tc.after}
+			shown := &source.Source{
+				Handle: "@data", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, ""), Options: tc.shown,
+			}
+			after := &source.Source{Handle: "@renamed", Type: tc.typ, Location: location.Parse(tc.typ, ""), Options: tc.after}
 			err := checkEditedSourceOptions(reg, "@data", shown, after)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
@@ -310,7 +313,7 @@ func TestApplySourceEdit(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@data",
 				Type:     drivertype.CSV,
-				Location: "/tmp/data.csv",
+				Location: location.Parse(drivertype.CSV, "/tmp/data.csv"),
 				Options:  options.Options{mysql.OptTinyint1As.Key(): "int"},
 			}
 			require.NoError(t, cfg.Collection.Add(src))

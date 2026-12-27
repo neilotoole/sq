@@ -17,7 +17,9 @@ import (
 )
 
 func TestEncodeDirectly_Error(t *testing.T) {
-	src := &source.Source{Handle: "@a", Type: drivertype.Pg, Location: "postgres://u:hunter2@h/d"}
+	src := &source.Source{
+		Handle: "@a", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
+	}
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(src))
 	group := &source.Group{Sources: []*source.Source{src}}
@@ -49,7 +51,7 @@ sources:
 	srcs := coll.Sources()
 	require.Len(t, srcs, 2)
 	require.Equal(t, drivertype.Pg, srcs[0].Type)
-	require.Equal(t, "postgres://u@h/d", srcs[0].Location)
+	require.Equal(t, "postgres://u@h/d", srcs[0].Location.Reveal())
 	require.Equal(t, drivertype.None, srcs[1].Type)
 }
 
@@ -114,20 +116,31 @@ func persistedFields[T any]() []string {
 }
 
 // TestRecord_Fields fails if a field is added to Source or Group but not to its
-// record, or the other way round.
+// record, or the other way round, or if a field of Record has no name to be
+// encoded with. Source has no tags, because it's never encoded.
 func TestRecord_Fields(t *testing.T) {
-	require.Equal(t, persistedFields[source.Source](), persistedFields[source.Record]())
+	src, rec := reflect.TypeFor[source.Source](), reflect.TypeFor[source.Record]()
+	require.Equal(t, src.NumField(), rec.NumField())
+	for i := range rec.NumField() {
+		f := rec.Field(i)
+		require.Equal(t, src.Field(i).Name, f.Name)
+		require.NotEmpty(t, f.Tag.Get("json"), f.Name)
+		require.Equal(t, f.Tag.Get("json"), f.Tag.Get("yaml"), f.Name)
+	}
+
 	require.Equal(t, persistedFields[source.Group](), persistedFields[source.GroupRecord]())
 }
 
-// TestSource_Record_RoundTrip fails if a persisted field of Source is lost on
-// the way through a Record.
+// TestSource_Record_RoundTrip fails if a field of Source is lost on the way
+// through a Record.
 func TestSource_Record_RoundTrip(t *testing.T) {
 	src := &source.Source{}
 	val := reflect.ValueOf(src).Elem()
 	for i := range val.NumField() {
 		f := val.Type().Field(i)
-		if !f.IsExported() || f.Tag.Get("json") == "-" || f.Tag.Get("yaml") == "-" {
+		if f.Type == reflect.TypeFor[location.Loc]() {
+			// The record's Source takes the location's type from Type.
+			src.Location = location.Parse(src.Type, "x_"+f.Name)
 			continue
 		}
 
@@ -155,7 +168,7 @@ func TestRecord_LogValue_String(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "postgres://u:hunter2@h/d",
+		Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
 		Catalog:  "cat",
 		Schema:   "sch",
 	}

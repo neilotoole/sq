@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -37,7 +38,7 @@ func TestSchemaOverride_SessionSchema(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@session_schema",
 		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dbPath,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 		Schema:   "alt",
 	}
 	th.Add(src)
@@ -77,7 +78,7 @@ func TestSchemaOverride_NoOverride(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@no_schema_override",
 		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + filepath.Join(tu.TempDir(t), "no_override.duckdb"),
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(tu.TempDir(t), "no_override.duckdb")),
 	}
 	th.Add(src)
 
@@ -99,7 +100,7 @@ func TestSchemaOverride_MissingSchema(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@missing_schema_override",
 		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + filepath.Join(tu.TempDir(t), "missing_schema.duckdb"),
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(tu.TempDir(t), "missing_schema.duckdb")),
 		Schema:   "no_such_schema",
 	}
 	th.Add(src)
@@ -130,7 +131,7 @@ func TestSchemaOverride_SpecialChars(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@special_chars",
 				Type:     drivertype.DuckDB,
-				Location: "duckdb://" + dbPath,
+				Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 				Schema:   schemaName,
 			}
 			th.Add(src)
@@ -168,7 +169,7 @@ func TestSchemaOverride_Writes(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@schema_writes",
 				Type:     drivertype.DuckDB,
-				Location: "duckdb://" + filepath.Join(tu.TempDir(t), "sales.duckdb"),
+				Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(tu.TempDir(t), "sales.duckdb")),
 			}
 			execDuckDB(t, src,
 				"CREATE SCHEMA "+stringz.DoubleQuote(tc.schema),
@@ -282,7 +283,7 @@ func TestSchemaOverride_WritesMissing(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@schema_writes_missing",
 				Type:     drivertype.DuckDB,
-				Location: "duckdb://" + filepath.Join(tu.TempDir(t), "missing.duckdb"),
+				Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(tu.TempDir(t), "missing.duckdb")),
 				Schema:   name,
 			}
 			execDuckDB(t, src, "CREATE SCHEMA empty", "CREATE TABLE t (id INTEGER)", "INSERT INTO t VALUES (1), (2)")
@@ -333,7 +334,7 @@ func TestSchemaOverride_WritesMissing(t *testing.T) {
 // execDuckDB executes stmts on src's database file, which must not be open.
 func execDuckDB(t *testing.T, src *source.Source, stmts ...string) {
 	t.Helper()
-	db, err := sql.Open("duckdb", strings.TrimPrefix(src.Location, "duckdb://"))
+	db, err := sql.Open("duckdb", strings.TrimPrefix(src.Location.Reveal(), "duckdb://"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, db.Close()) }()
 	for _, stmt := range stmts {

@@ -330,7 +330,7 @@ func TestDetectReadOnlyEscape(t *testing.T) {
 		t.Helper()
 		ctx := context.Background()
 		src := testh.MakeDuckDBSource("@src", "")
-		src.Location = loc
+		src.Location = src.Location.WithText(loc)
 		grip, err := drvr.Open(ctx, src, mode)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, grip.Close()) }()

@@ -36,7 +36,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 
 	md := &metadata.Source{
 		Handle:   src.Handle,
-		Location: src.RedactedLocation(),
+		Location: src.Location,
 		Driver:   src.Type,
 		DBDriver: Type,
 		Catalog:  sess.catalog,

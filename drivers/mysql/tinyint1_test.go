@@ -90,12 +90,12 @@ func TestTinyint1As(t *testing.T) {
 						s.Options = options.Merge(s.Options, options.Options{optKey: tc.perSource})
 					}
 					if tc.locParam != "" {
-						u, err := url.Parse(s.Location)
+						u, err := url.Parse(s.Location.Reveal())
 						require.NoError(t, err)
 						q := u.Query()
 						q.Set("tinyInt1IsBool", tc.locParam)
 						u.RawQuery = q.Encode()
-						s.Location = u.String()
+						s.Location = s.Location.WithText(u.String())
 					}
 
 					tr := testrun.New(th.Context, t, nil).Hush().Add(s)

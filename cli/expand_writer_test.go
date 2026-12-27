@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -145,12 +146,12 @@ func TestExpandSourceWriter_Source_FlagSet_Expands(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 	require.NoError(t, ew.Source(nil, src))
 	require.Len(t, rec.gotSrcs, 1)
-	require.Equal(t, "postgres://alice:hunter2@db/sakila", rec.gotSrcs[0].Location)
-	require.Equal(t, "${keyring:abc}", src.Location, "input must not be mutated")
+	require.Equal(t, "postgres://alice:hunter2@db/sakila", rec.gotSrcs[0].Location.Reveal())
+	require.Equal(t, "${keyring:abc}", src.Location.Reveal(), "input must not be mutated")
 }
 
 func TestExpandSourceWriter_Source_FlagUnset_PassThrough(t *testing.T) {
@@ -162,7 +163,7 @@ func TestExpandSourceWriter_Source_FlagUnset_PassThrough(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 	require.NoError(t, ew.Source(nil, src))
 	require.Len(t, rec.gotSrcs, 1)
@@ -179,7 +180,7 @@ func TestExpandSourceWriter_ParseErrorPropagates(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@bad",
 		Type:     drivertype.Pg,
-		Location: "${malformed", // Unclosed brace: parse error.
+		Location: location.Parse(drivertype.Pg, "${malformed"), // Unclosed brace: parse error.
 	}
 	err := ew.Source(nil, src)
 	require.Error(t, err, "malformed placeholder must surface as an error")
@@ -199,15 +200,15 @@ func TestExpandSourceWriter_Collection_Expands(t *testing.T) {
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 
 	require.NoError(t, ew.Collection(coll))
 	require.NotNil(t, rec.gotColl)
 	require.NotSame(t, coll, rec.gotColl, "must clone when --expand is set")
 	require.Equal(t, "postgres://alice:hunter2@db/sakila",
-		rec.gotColl.Sources()[0].Location)
-	require.Equal(t, "${keyring:abc}", coll.Sources()[0].Location,
+		rec.gotColl.Sources()[0].Location.Reveal())
+	require.Equal(t, "${keyring:abc}", coll.Sources()[0].Location.Reveal(),
 		"input must not be mutated")
 }
 
@@ -223,13 +224,13 @@ func TestExpandSourceWriter_Group_ExpandsNestedSources(t *testing.T) {
 	group := &source.Group{
 		Name: "/",
 		Sources: []*source.Source{
-			{Handle: "@a", Type: drivertype.Pg, Location: "${keyring:abc}"},
+			{Handle: "@a", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "${keyring:abc}")},
 		},
 		Groups: []*source.Group{
 			{
 				Name: "prod",
 				Sources: []*source.Source{
-					{Handle: "@prod/b", Type: drivertype.MySQL, Location: "${keyring:def}"},
+					{Handle: "@prod/b", Type: drivertype.MySQL, Location: location.Parse(drivertype.MySQL, "${keyring:def}")},
 				},
 			},
 		},
@@ -239,13 +240,13 @@ func TestExpandSourceWriter_Group_ExpandsNestedSources(t *testing.T) {
 	require.NotNil(t, rec.gotGroup)
 	require.NotSame(t, group, rec.gotGroup)
 	require.Equal(t, "postgres://alice:hunter2@db/sakila",
-		rec.gotGroup.Sources[0].Location)
+		rec.gotGroup.Sources[0].Location.Reveal())
 	require.Equal(t, "mysql://bob:opensesame@db/sakila",
-		rec.gotGroup.Groups[0].Sources[0].Location,
+		rec.gotGroup.Groups[0].Sources[0].Location.Reveal(),
 		"subgroup sources must expand too")
-	require.Equal(t, "${keyring:abc}", group.Sources[0].Location,
+	require.Equal(t, "${keyring:abc}", group.Sources[0].Location.Reveal(),
 		"input must not be mutated")
-	require.Equal(t, "${keyring:def}", group.Groups[0].Sources[0].Location,
+	require.Equal(t, "${keyring:def}", group.Groups[0].Sources[0].Location.Reveal(),
 		"input subgroup must not be mutated")
 }
 
@@ -269,16 +270,16 @@ func TestExpandPingWriter_OpenCachesForResult(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 
 	require.NoError(t, ew.Open([]*source.Source{src}))
 	require.Len(t, rec.gotOpen, 1)
-	require.Equal(t, "postgres://alice:hunter2@db/sakila", rec.gotOpen[0].Location)
+	require.Equal(t, "postgres://alice:hunter2@db/sakila", rec.gotOpen[0].Location.Reveal())
 
 	require.NoError(t, ew.Result(src, time.Millisecond, nil))
 	require.Len(t, rec.gotResult, 1)
-	require.Equal(t, "postgres://alice:hunter2@db/sakila", rec.gotResult[0].Location)
+	require.Equal(t, "postgres://alice:hunter2@db/sakila", rec.gotResult[0].Location.Reveal())
 
 	require.Equal(t, int64(1), counting.count.Load(),
 		"resolver must be invoked exactly once per source (Open caches for Result)")
@@ -294,32 +295,31 @@ func TestExpandMetadataWriter_SourceMetadata_Expands(t *testing.T) {
 
 	srcMeta := &metadata.Source{
 		Handle:   "@a",
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.None, "${keyring:abc}"),
 	}
 	require.NoError(t, ew.SourceMetadata(srcMeta, true))
 	require.NotNil(t, rec.gotSrcMeta)
-	require.Equal(t, "postgres://alice:hunter2@db/sakila", rec.gotSrcMeta.Location)
-	require.Equal(t, "${keyring:abc}", srcMeta.Location,
+	require.Equal(t, "postgres://alice:hunter2@db/sakila", rec.gotSrcMeta.Location.Reveal())
+	require.Equal(t, "${keyring:abc}", srcMeta.Location.Reveal(),
 		"input must not be mutated")
 }
 
-// TestExpandMetadataWriter_SecretsResolved_Skipped verifies the metadata
+// TestExpandMetadataWriter_Resolved_Skipped verifies the metadata
 // decorator skips expansion for an already-resolved location, matching
 // the source/group/collection paths, so a literal '$$' is not
 // double-unescaped.
-func TestExpandMetadataWriter_SecretsResolved_Skipped(t *testing.T) {
+func TestExpandMetadataWriter_Resolved_Skipped(t *testing.T) {
 	cmd, ru := newExpanderCmd(t, true, nil)
 
 	rec := &recordingMetadataWriter{}
 	ew := &expandMetadataWriter{w: rec, cmd: cmd, ru: ru}
 
 	srcMeta := &metadata.Source{
-		Handle:          "@a",
-		Location:        "postgres://b:pa$$wd@h/db",
-		SecretsResolved: true,
+		Handle:   "@a",
+		Location: location.ParseLiteral(drivertype.None, "postgres://b:pa$$wd@h/db"),
 	}
 	require.NoError(t, ew.SourceMetadata(srcMeta, true))
 	require.NotNil(t, rec.gotSrcMeta)
-	require.Equal(t, "postgres://b:pa$$wd@h/db", rec.gotSrcMeta.Location,
+	require.Equal(t, "postgres://b:pa$$wd@h/db", rec.gotSrcMeta.Location.Reveal(),
 		"already-resolved location must not be re-unescaped")
 }

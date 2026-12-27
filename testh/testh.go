@@ -455,11 +455,11 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 
 		if h.readOnly {
 			// One read-only copy per process; see OptReadOnly.
-			src.Location = sqlite3.Prefix + sharedFixtureCopy(t, srcPath) + "?_query_only=true"
+			src.Location = src.Location.WithText(sqlite3.Prefix + sharedFixtureCopy(t, srcPath) + "?_query_only=true")
 		} else {
 			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
 			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-			src.Location = sqlite3.Prefix + dstPath
+			src.Location = src.Location.WithText(sqlite3.Prefix + dstPath)
 		}
 
 		// Write the copy's location back to the Helper's own collection
@@ -476,7 +476,6 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		// the query via h.Source before handing the collection to
 		// libsq.ExecSLQ, so no reader can observe a torn write.
 		collSrc.Location = src.Location
-		collSrc.SecretsResolved = src.SecretsResolved
 	}
 
 	if src.Type == drivertype.DuckDB {
@@ -493,17 +492,16 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		if err == nil {
 			if h.readOnly {
 				// One read-only copy per process; see OptReadOnly.
-				src.Location = duckdb.Prefix + sharedFixtureCopy(t, srcPath) + "?access_mode=READ_ONLY"
+				src.Location = src.Location.WithText(duckdb.Prefix + sharedFixtureCopy(t, srcPath) + "?access_mode=READ_ONLY")
 			} else {
 				dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
 				require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-				src.Location = duckdb.Prefix + dstPath
+				src.Location = src.Location.WithText(duckdb.Prefix + dstPath)
 			}
 
 			// Write back to the collection entry, as in the SQLite branch
 			// above.
 			collSrc.Location = src.Location
-			collSrc.SecretsResolved = src.SecretsResolved
 		}
 	}
 
@@ -526,9 +524,8 @@ func (h *Helper) loadDBXFixture(src, collSrc *source.Source) {
 	catalog, schma, err := dbxfixture.Ensure(h.Context)
 	require.NoError(h.T, dbxfixture.Redact(err))
 
-	src.Location = "databricks://" + cfg.DriverDSN(catalog, schma)
+	src.Location = src.Location.WithText("databricks://" + cfg.DriverDSN(catalog, schma))
 	collSrc.Location = src.Location
-	collSrc.SecretsResolved = src.SecretsResolved
 	h.dbxCatalog = catalog
 }
 
@@ -567,7 +564,7 @@ func dbxNotWritable(src *source.Source, ensured string) string {
 	if catalog == "" {
 		// Not dbxfixture.ParseLocation, which refuses a run catalog in the
 		// location. The url.Parse error isn't shown: it holds the location.
-		u, err := url.Parse(src.Location)
+		u, err := url.Parse(src.Location.Reveal())
 		if err != nil {
 			return fmt.Sprintf("source %s: invalid location", sakila.DBX)
 		}
@@ -600,9 +597,8 @@ func (h *Helper) loadBQFixture(src, collSrc *source.Source) {
 	loc, err := bqfixture.Ensure(h.Context)
 	require.NoError(h.T, err)
 
-	src.Location = loc
+	src.Location = src.Location.WithText(loc)
 	collSrc.Location = src.Location
-	collSrc.SecretsResolved = src.SecretsResolved
 	h.bqLocation = loc
 }
 
@@ -638,7 +634,7 @@ func (h *Helper) BQWritable() {
 // source, or empty if it may. The dataset that src connects to must be a run
 // dataset, and the one at ensured, the location that bqfixture.Ensure returned.
 func bqNotWritable(src *source.Source, ensured string) string {
-	project, dataset, _, err := location.SplitBigQuery(src.Location)
+	project, dataset, _, err := location.SplitBigQuery(src.Location.Reveal())
 	ensuredProject, ensuredDataset, _, ensuredErr := location.SplitBigQuery(ensured)
 	if err != nil || ensuredErr != nil {
 		return fmt.Sprintf("source %s: invalid location", sakila.BQ)
@@ -1854,7 +1850,7 @@ func NewActorSource(tb testing.TB, handle string) *source.Source {
 	return &source.Source{
 		Handle:   handle,
 		Type:     drivertype.CSV,
-		Location: loc,
+		Location: location.Parse(drivertype.CSV, loc),
 	}
 }
 
@@ -1875,7 +1871,7 @@ func NewSakilaSource(tb testing.TB, handle string) *source.Source {
 	return &source.Source{
 		Handle:   handle,
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + loc,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+loc),
 	}
 }
 
@@ -1893,7 +1889,7 @@ func MakeDuckDBSource(handle, path string) *source.Source {
 	return &source.Source{
 		Handle:   handle,
 		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + path,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+path),
 	}
 }
 

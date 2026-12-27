@@ -106,7 +106,7 @@ func TestCmdAdd_DatabricksForms(t *testing.T) {
 			src, err := tr.Run.Config.Collection.Get(tc.wantHandle)
 			require.NoError(t, err)
 			require.Equal(t, drivertype.Databricks, src.Type)
-			require.Equal(t, tc.wantLoc, src.Location)
+			require.Equal(t, tc.wantLoc, src.Location.Reveal())
 		})
 	}
 }
@@ -183,7 +183,7 @@ func TestCmdAdd_DatabricksPlaceholderHandle(t *testing.T) {
 			src, err := tr.Run.Config.Collection.Get(tc.wantHandle)
 			require.NoError(t, err)
 			require.Equal(t, drivertype.Databricks, src.Type)
-			require.Equal(t, tc.wantLoc, src.Location)
+			require.Equal(t, tc.wantLoc, src.Location.Reveal())
 		})
 	}
 }
@@ -242,7 +242,7 @@ func TestCmdAdd_DatabricksPrecedence(t *testing.T) {
 		src, err := tr.Run.Config.Collection.Get("@file")
 		require.NoError(t, err)
 		require.Equal(t, drivertype.CSV, src.Type)
-		require.Equal(t, abs, src.Location)
+		require.Equal(t, abs, src.Location.Reveal())
 
 		// An explicit --driver databricks wins over the existing file.
 		tr = testrun.New(ctx, t, tr)
@@ -254,7 +254,7 @@ func TestCmdAdd_DatabricksPrecedence(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, drivertype.Databricks, src.Type)
 		require.Equal(t, "databricks://token:"+dbxTestPAT+"@"+dbxTestHost+":443/sql/1.0/warehouses/abc.csv",
-			src.Location)
+			src.Location.Reveal())
 	})
 
 	t.Run("driver_databricks_strict", func(t *testing.T) {
@@ -278,7 +278,7 @@ func TestCmdAdd_DatabricksPrecedence(t *testing.T) {
 		src, err := tr.Run.Config.Collection.Get("@pg")
 		require.NoError(t, err)
 		require.Equal(t, drivertype.Pg, src.Type)
-		require.Equal(t, in, src.Location)
+		require.Equal(t, in, src.Location.Reveal())
 	})
 
 	t.Run("invalid_form", func(t *testing.T) {
@@ -313,7 +313,7 @@ func TestCmdAdd_DatabricksPasswordPrompt(t *testing.T) {
 			src, err := tr.Run.Config.Collection.Get("@dbx")
 			require.NoError(t, err)
 			require.Equal(t, drivertype.Databricks, src.Type)
-			require.Equal(t, dbxTestCanon, src.Location)
+			require.Equal(t, dbxTestCanon, src.Location.Reveal())
 		})
 	}
 
@@ -374,7 +374,7 @@ func TestCmdAdd_DatabricksPasswordPrompt(t *testing.T) {
 		requireNoDBXSecret(t, tr)
 		src, err := tr.Run.Config.Collection.Get("@dbx")
 		require.NoError(t, err)
-		got, err := gokeyring.Get("sq", extractKeyringID(t, src.Location))
+		got, err := gokeyring.Get("sq", extractKeyringID(t, src.Location.Reveal()))
 		require.NoError(t, err)
 		require.Equal(t, dbxTestCanon, got)
 	})

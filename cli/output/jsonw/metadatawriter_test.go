@@ -8,6 +8,8 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/jsonw"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -42,4 +44,32 @@ func TestJSON_UnknownRowCount(t *testing.T) {
 	pr.EnableColor(false)
 	require.NoError(t, jsonw.NewMetadataWriter(buf, pr).TableMetadata(tbl))
 	require.Contains(t, buf.String(), `"row_count": -1`)
+}
+
+// TestMetadataWriter_ResolvedLocation checks that text shaped like a placeholder
+// is masked in a resolved location, where it's part of the password.
+func TestMetadataWriter_ResolvedLocation(t *testing.T) {
+	const loc = "postgres://alice@db/sakila?password=${a:b}"
+	for _, tc := range []struct {
+		name   string
+		loc    location.Loc
+		redact bool
+		want   string
+	}{
+		{"resolved", location.ParseLiteral(drivertype.Pg, loc), true, "password=xxxxx"},
+		{"resolved_reveal", location.ParseLiteral(drivertype.Pg, loc), false, "password=${a:b}"},
+		{"template", location.Parse(drivertype.Pg, loc), true, "password=${a:b}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := &bytes.Buffer{}
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			pr.Redact = tc.redact
+			md := &metadata.Source{Location: tc.loc}
+			require.NoError(t, jsonw.NewMetadataWriter(buf, pr).SourceMetadata(md, true))
+			require.Contains(t, buf.String(), tc.want+`"`)
+			_, err := md.Location.MarshalText()
+			require.Error(t, err, "the writer must change only its copy")
+		})
+	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -42,7 +43,7 @@ func TestExplore_Rows(t *testing.T) {
 func TestExplore_ReloadCSV(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "towns.csv")
 	require.NoError(t, os.WriteFile(path, []byte("id,city\n1,Atlanta\n2,Boulder\n"), 0o600))
-	src := &source.Source{Handle: "@towns", Location: path, Type: drivertype.CSV}
+	src := &source.Source{Handle: "@towns", Location: location.Parse(drivertype.CSV, path), Type: drivertype.CSV}
 	runExploreSteps(t, src, source.MonotableName,
 		exploreStep{want: "city", key: "R", before: func() error {
 			return os.WriteFile(path, []byte("id,population,city\n1,200,Salem\n2,300,Denver\n"), 0o600)

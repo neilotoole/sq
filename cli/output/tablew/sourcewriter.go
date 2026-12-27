@@ -44,7 +44,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 			row := []string{
 				src.Handle,
 				string(src.Type),
-				src.ShortLocation(),
+				src.Location.Short(),
 			}
 
 			if coll.Active() != nil && coll.Active().Handle == src.Handle {
@@ -66,15 +66,11 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 	// "HANDLE", "ACTIVE", "DRIVER", "LOCATION", "OPTIONS"
 	var rows [][]string
 	for _, src := range items {
-		loc := src.Location
-		if pr.Redact {
-			loc = src.RedactedLocation()
-		}
 		row := []string{
 			src.Handle,
 			"",
 			string(src.Type),
-			loc,
+			pr.LocText()(src.Location),
 			renderSrcOptions(pr, src),
 		}
 
@@ -139,7 +135,7 @@ func (w *sourceWriter) doSource(coll *source.Collection, src *source.Source) err
 		row := []string{
 			src.Handle,
 			string(src.Type),
-			src.ShortLocation(),
+			src.Location.Short(),
 		}
 		rows = append(rows, row)
 
@@ -155,15 +151,11 @@ func (w *sourceWriter) doSource(coll *source.Collection, src *source.Source) err
 		return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
 	}
 
-	loc := src.Location
-	if w.tbl.pr.Redact {
-		loc = src.RedactedLocation()
-	}
 	var rows [][]string
 	row := []string{
 		src.Handle,
 		string(src.Type),
-		loc,
+		w.tbl.pr.LocText()(src.Location),
 		renderSrcOptions(w.tbl.pr, src),
 	}
 	rows = append(rows, row)

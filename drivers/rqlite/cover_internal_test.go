@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // TestProvider_DriverFor verifies the Provider returns a driver for the
@@ -551,7 +552,7 @@ func TestTruncatePing_DoOpenError(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@rq",
 		Type:     drivertype.Rqlite,
-		Location: "rqlite://",
+		Location: location.Parse(drivertype.Rqlite, "rqlite://"),
 	}
 
 	_, err := d.Truncate(ctx, src, "t", true)
@@ -593,7 +594,7 @@ func TestPing_RewrittenURLErrorOmitsPassword(t *testing.T) {
 		"rqlite://alice:s3cret:12/x@127.0.0.1:1",
 		"rqlite://alice:s3cret:4001",
 	} {
-		src := &source.Source{Handle: "@rq", Type: drivertype.Rqlite, Location: loc}
+		src := &source.Source{Handle: "@rq", Type: drivertype.Rqlite, Location: location.Parse(drivertype.Rqlite, loc)}
 		err := d.Ping(context.Background(), src, driver.ModeReadWrite)
 		require.ErrorContains(t, err, "invalid port")
 		require.NotContains(t, err.Error(), "s3cret")

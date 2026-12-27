@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -36,7 +37,7 @@ func newImplTestDB(t *testing.T) (*sql.DB, *testh.Helper, *source.Source) {
 	src := &source.Source{
 		Handle:   "@impl_test",
 		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dbPath,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 	}
 	th.Add(src)
 	return db, th, src
@@ -62,7 +63,9 @@ func TestValidateSource(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, src, got)
 
-	bad := &source.Source{Handle: "@bad", Type: drivertype.SQLite, Location: "sqlite3:///x.db"}
+	bad := &source.Source{
+		Handle: "@bad", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, "sqlite3:///x.db"),
+	}
 	_, err = drvr.ValidateSource(bad)
 	require.Error(t, err)
 }

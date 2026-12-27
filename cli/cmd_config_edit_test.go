@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -46,7 +47,7 @@ func TestCmdConfigEdit_SchemaDirective(t *testing.T) {
 			tr := testrun.New(t.Context(), t, nil).Hush().Add(source.Source{
 				Handle:   "@data",
 				Type:     drivertype.CSV,
-				Location: filepath.Join(dir, "data.csv"),
+				Location: location.Parse(drivertype.CSV, filepath.Join(dir, "data.csv")),
 			})
 			store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
 			require.True(t, ok)
@@ -113,7 +114,7 @@ func TestCmdConfigEditSource_KeepsPassword(t *testing.T) {
 			tr := testrun.New(t.Context(), t, nil).Hush().Add(source.Source{
 				Handle:   "@pg",
 				Type:     drivertype.Pg,
-				Location: loc,
+				Location: location.Parse(drivertype.Pg, loc),
 			})
 			store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
 			require.True(t, ok)

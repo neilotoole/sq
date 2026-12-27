@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -351,7 +352,7 @@ func newCacheWithBadSrc(t *testing.T) *mdcache.Cache {
 	bad := &source.Source{
 		Handle:   "@bad",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3:/missing-prefix/foo.db",
+		Location: location.Parse(drivertype.SQLite, "sqlite3:/missing-prefix/foo.db"),
 	}
 	require.NoError(t, coll.Add(bad))
 	c := mdcache.New(th.Log(), coll, th.Grips())
@@ -393,7 +394,7 @@ func newCacheWithCorruptSrc(t *testing.T) *mdcache.Cache {
 	bad := &source.Source{
 		Handle:   "@corrupt",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + p,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+p),
 	}
 	require.NoError(t, coll.Add(bad))
 	c := mdcache.New(th.Log(), coll, th.Grips())
@@ -468,7 +469,7 @@ func TestCache_SourceMeta_brokenView(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@broken_view",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "broken_view.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "broken_view.db")),
 	}
 	for _, stmt := range []string{
 		"CREATE TABLE gone (v INTEGER)",
@@ -579,9 +580,10 @@ func newFakeRqliteSrc(t *testing.T, handle string, catalogFn http.HandlerFunc) *
 	t.Cleanup(server.Close)
 
 	return &source.Source{
-		Handle:   handle,
-		Type:     drivertype.Rqlite,
-		Location: "rqlite://" + server.Listener.Addr().String() + "?disableClusterDiscovery=true",
+		Handle: handle,
+		Type:   drivertype.Rqlite,
+		Location: location.Parse(drivertype.Rqlite,
+			"rqlite://"+server.Listener.Addr().String()+"?disableClusterDiscovery=true"),
 	}
 }
 
@@ -599,7 +601,7 @@ func TestCache_TableMetaPair_failureDoesNotCancelPeer(t *testing.T) {
 	bad := &source.Source{
 		Handle:   "@bad",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3:/missing-prefix/foo.db",
+		Location: location.Parse(drivertype.SQLite, "sqlite3:/missing-prefix/foo.db"),
 	}
 	require.NoError(t, coll.Add(bad))
 	c := mdcache.New(th.Log(), coll, th.Grips())

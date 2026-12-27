@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -276,7 +277,7 @@ func TestKindUUID_Insert(t *testing.T) {
 		csvPath := filepath.Join(tu.TempDir(t), "uuid.csv")
 		csvData := "id,u,n\n1," + strings.ToUpper(uuidCanonical) + ",\n"
 		require.NoError(t, os.WriteFile(csvPath, []byte(csvData), 0o600))
-		csvSrc := &source.Source{Handle: "@uuid_csv", Type: drivertype.CSV, Location: csvPath}
+		csvSrc := &source.Source{Handle: "@uuid_csv", Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, csvPath)}
 
 		th := testh.New(t)
 		destSrc := th.Source(sakila.Duck)
@@ -313,7 +314,7 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 			csvSrc := &source.Source{
 				Handle:   "@uuid_empty_csv",
 				Type:     drivertype.CSV,
-				Location: csvPath,
+				Location: location.Parse(drivertype.CSV, csvPath),
 				Options: options.Options{
 					csv.OptEmptyAsNull.Key():     false,
 					driver.OptIngestHeader.Key(): true,

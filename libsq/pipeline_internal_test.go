@@ -15,6 +15,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 type versionProbeGrip struct {
@@ -136,7 +138,7 @@ func TestPipeline_clauseRefs_unresolvedGroupKey(t *testing.T) {
 	a, err := ast.Parse(lg.Discard(), "@sakila.payment | .staff_id:amount, count:n | group_by(.amount)")
 	require.NoError(t, err)
 	coll := &source.Collection{}
-	require.NoError(t, coll.Add(&source.Source{Handle: "@sakila", Location: "x"}))
+	require.NoError(t, coll.Add(&source.Source{Handle: "@sakila", Location: location.Parse(drivertype.None, "x")}))
 	p := &pipeline{qc: &QueryContext{Collection: coll}, rc: &render.Context{}}
 	qm, err := buildSingleQueryModel(p.qc, a, nil)
 	require.NoError(t, err)

@@ -130,7 +130,7 @@ func keyringStatusRank(status string) int {
 func collectKeyringRefs(srcs []*source.Source) ([]output.KeyringRef, error) {
 	var rows []output.KeyringRef
 	for _, src := range srcs {
-		refs, err := secret.ExtractRefs(src.Location)
+		refs, err := secret.ExtractRefs(src.Location.Reveal())
 		if err != nil {
 			return nil, errz.Wrapf(err, "source %s has a malformed placeholder in its location", src.Handle)
 		}

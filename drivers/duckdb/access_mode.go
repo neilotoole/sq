@@ -11,6 +11,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // accessModeKey is the DuckDB DSN query-string key controlling open mode.
@@ -72,11 +74,11 @@ func parseLocation(loc string) (parts locationParts, ok bool) {
 // memory, because then there's nothing to protect. An unknown value, such as
 // READONLY, counts as READ_ONLY: DuckDB refuses it if it isn't ignored.
 func checkAccessMode(src *source.Source) error {
-	if filePathFromLocation(src.Location) == "" {
+	if filePathFromLocation(src.Location.Reveal()) == "" {
 		return nil
 	}
 
-	parts, _ := parseLocation(src.Location)
+	parts, _ := parseLocation(src.Location.Reveal())
 	for _, param := range strings.FieldsFunc(parts.ignored, func(r rune) bool {
 		return strings.ContainsRune("&;#?", r)
 	}) {
@@ -213,7 +215,7 @@ func ApplyReadOnlyToLocation(loc string, explicit bool) (out string, changed boo
 // the location sets access_mode=READ_ONLY. For ModeReadOnly, which is only a
 // preference, checkReadOnlyPath returns nil, and the file is opened for writing.
 func checkReadOnlyPath(src *source.Source, mode driver.AccessMode) error {
-	parts, _ := parseLocation(src.Location)
+	parts, _ := parseLocation(src.Location.Reveal())
 	if !parts.hashInPath {
 		return nil
 	}
@@ -229,10 +231,10 @@ func checkReadOnlyPath(src *source.Source, mode driver.AccessMode) error {
 // location. This one asks DuckDB, in case that's wrong. It does nothing for an
 // in-memory database, which can't be read-only.
 func checkOpenedReadOnly(ctx context.Context, src *source.Source, db *sql.DB, mode driver.AccessMode) error {
-	if filePathFromLocation(src.Location) == "" {
+	if filePathFromLocation(src.Location.Reveal()) == "" {
 		return nil
 	}
-	accessMode, _ := ExplicitAccessMode(src.Location)
+	accessMode, _ := ExplicitAccessMode(src.Location.Reveal())
 	if mode != driver.ModeReadOnlyExplicit && !strings.EqualFold(accessMode, "READ_ONLY") {
 		return nil
 	}
@@ -280,7 +282,7 @@ func (d *driveri) CanReopenReadOnly(loc string) bool {
 	if parts, _ := parseLocation(loc); parts.hashInPath {
 		return false
 	}
-	if checkAccessMode(&source.Source{Location: loc}) != nil {
+	if checkAccessMode(&source.Source{Location: location.Parse(drivertype.None, loc)}) != nil {
 		return false
 	}
 	_, conflict := d.DetectReadOnlyConflict(loc)

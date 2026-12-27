@@ -56,7 +56,7 @@ func completeKeyringPath(cmd *cobra.Command, args []string, toComplete string) (
 	}
 	seen := make(map[string]struct{})
 	for _, src := range ru.Config.Collection.Sources() {
-		refs, err := secret.ExtractRefs(src.Location)
+		refs, err := secret.ExtractRefs(src.Location.Reveal())
 		if err != nil {
 			continue
 		}

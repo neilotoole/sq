@@ -24,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -288,7 +289,7 @@ func TestPingWriter_Result(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@test",
 		Type:     drivertype.SQLite,
-		Location: "test://",
+		Location: location.Parse(drivertype.SQLite, "test://"),
 	}
 
 	t.Run("success", func(t *testing.T) {
@@ -409,7 +410,7 @@ func TestConfigWriter_DurationOpt(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@duration_test",
 			Type:     drivertype.SQLite,
-			Location: "test://",
+			Location: location.Parse(drivertype.SQLite, "test://"),
 			Options:  o,
 		}
 
@@ -457,7 +458,7 @@ func TestPingWriter_Result_RedactsLocation(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@redact_test",
 		Type:     drivertype.Pg,
-		Location: plainLoc,
+		Location: location.Parse(drivertype.Pg, plainLoc),
 	}
 
 	t.Run("redact_on", func(t *testing.T) {
@@ -476,7 +477,7 @@ func TestPingWriter_Result_RedactsLocation(t *testing.T) {
 			"redacted location must appear in output")
 
 		// The caller's src must not be mutated.
-		require.Equal(t, plainLoc, src.Location,
+		require.Equal(t, plainLoc, src.Location.Reveal(),
 			"caller's source Location must not be mutated")
 	})
 
@@ -560,7 +561,7 @@ func TestPingWriter_SourceFields(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 
-	src := &source.Source{Handle: "@a", Type: drivertype.Pg, Location: "postgres://u:hunter2@h/d"}
+	src := &source.Source{Handle: "@a", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d")}
 	require.NoError(t, jsonw.NewPingWriter(buf, pr).Result(src, time.Second, nil))
 	require.Equal(t, `{
   "handle": "@a",

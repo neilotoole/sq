@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -436,12 +437,14 @@ func TestDriver_BadSource(t *testing.T) {
 	t.Parallel()
 
 	th := testh.New(t)
-	drvr := th.SQLDriverFor(&source.Source{Type: drivertype.MySQL, Location: "mysql://x"})
+	drvr := th.SQLDriverFor(&source.Source{
+		Type: drivertype.MySQL, Location: location.Parse(drivertype.MySQL, "mysql://x"),
+	})
 
 	badSrc := &source.Source{
 		Handle:   "@bad",
 		Type:     drivertype.MySQL,
-		Location: "mysql://", // too short to yield a DSN
+		Location: location.Parse(drivertype.MySQL, "mysql://"), // too short to yield a DSN
 	}
 
 	_, err := drvr.Open(th.Context, badSrc, driver.ModeReadWrite)

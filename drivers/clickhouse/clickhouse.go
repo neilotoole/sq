@@ -145,7 +145,7 @@ func locationWithDatabase(loc, dbName string) (string, error) {
 // Anything that opens a connection must use this location: otherwise, it would
 // read or write tables in another database than src's other connections.
 func connLocation(src *source.Source) (loc string, portAdded int, err error) {
-	if loc, portAdded, err = locationWithDefaultPort(src.Location); err != nil {
+	if loc, portAdded, err = locationWithDefaultPort(src.Location.Reveal()); err != nil {
 		return "", 0, err
 	}
 	if src.Schema != "" {
@@ -706,7 +706,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// placeholder and shouldn't suppress the port-application path. A
 	// malformed-placeholder error here surfaces as ValidateSource's
 	// error rather than producing a confusing url.Parse failure later.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := secret.ExtractRefs(src.Location.Reveal())
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -716,7 +716,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 
 	// Apply default port if not specified. Unlike some other database drivers
 	// (e.g. pgx for Postgres), clickhouse-go does not apply a default port.
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+	loc, portAdded, err := locationWithDefaultPort(src.Location.Reveal())
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -728,7 +728,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 			lga.Default, portAdded,
 		)
 		src = src.Clone()
-		src.Location = loc
+		src.Location = src.Location.WithText(loc)
 	}
 
 	return src, nil

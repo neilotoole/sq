@@ -22,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret/env"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/golden"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -245,7 +246,7 @@ func Connect(tb testing.TB, typ drivertype.Type, resolve ResolveFunc,
 		if c.Type != typ {
 			continue
 		}
-		src := &source.Source{Handle: "@" + c.Name, Type: c.Type, Location: c.Location}
+		src := &source.Source{Handle: "@" + c.Name, Type: c.Type, Location: location.Parse(c.Type, c.Location)}
 		src, err := resolve(context.Background(), reg, src)
 		if err != nil {
 			got[c.Name] = golden.ErrText(err)

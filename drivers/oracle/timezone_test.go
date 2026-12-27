@@ -47,10 +47,10 @@ func TestZonelessTimes(t *testing.T) {
 			if tc.param != "" {
 				src.Handle += "_" + tc.name
 				sep := "?"
-				if strings.Contains(src.Location, "?") {
+				if strings.Contains(src.Location.Reveal(), "?") {
 					sep = "&"
 				}
-				src.Location += sep + tc.param
+				src.Location = src.Location.WithText(src.Location.Reveal() + sep + tc.param)
 			}
 			db := th.OpenDB(src)
 
@@ -110,17 +110,17 @@ func TestOpen_DoesNotQueryServerZone(t *testing.T) {
 			src.Handle += "_" + tc.name
 			traceFile := filepath.Join(tu.TempDir(t), "trace.log")
 
-			u, err := url.Parse(src.Location)
+			u, err := url.Parse(src.Location.Reveal())
 			require.NoError(t, err)
 			q := u.Query()
 			q.Set("TRACE FILE", traceFile)
 			u.RawQuery = q.Encode()
-			src.Location = u.String()
+			src.Location = src.Location.WithText(u.String())
 
 			var db *sql.DB
 			var closer io.Closer
 			if tc.direct {
-				db, err = sql.Open("oracle", src.Location)
+				db, err = sql.Open("oracle", src.Location.Reveal())
 				require.NoError(t, err)
 				closer = db
 			} else {

@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -47,13 +48,13 @@ func rtScratch(t *testing.T) (*testh.Helper, *source.Source, sqlz.DB) {
 // param k set to v. The location is never logged.
 func withLocationParam(t *testing.T, src *source.Source, k, v string) *source.Source {
 	t.Helper()
-	u, err := url.Parse(src.Location)
+	u, err := url.Parse(src.Location.Reveal())
 	require.NoError(t, dbxfixture.Redact(err))
 	q := u.Query()
 	q.Set(k, v)
 	u.RawQuery = q.Encode()
 	src = src.Clone()
-	src.Location = u.String()
+	src.Location = src.Location.WithText(u.String())
 	return src
 }
 
@@ -144,7 +145,9 @@ c_ntz TIMESTAMP, c_ts_str TIMESTAMPTZ)`)
 	require.NoError(t, stmt.Close())
 	require.NoError(t, tx.Commit())
 
-	return source.Source{Handle: "@duck_rt", Type: drivertype.DuckDB, Location: "duckdb://" + path}
+	return source.Source{
+		Handle: "@duck_rt", Type: drivertype.DuckDB, Location: location.Parse(drivertype.DuckDB, "duckdb://"+path),
+	}
 }
 
 // scalarDDL returns the statement that creates TestRoundTrip_InsertScalars'
@@ -427,12 +430,9 @@ func TestRoundTrip_TblCommands(t *testing.T) {
 	)
 
 	const envar = "SQ_TEST_DBX_RT_LOCATION"
-	t.Setenv(envar, src.Location)
+	t.Setenv(envar, src.Location.Reveal())
 	phSrc := src.Clone()
-	phSrc.Location = "${env:" + envar + "}"
-	// The clone of the grip's source is marked resolved, as a stored
-	// placeholder location isn't.
-	phSrc.SecretsResolved = false
+	phSrc.Location = location.Parse(phSrc.Type, "${env:"+envar+"}")
 
 	tr := testrun.New(ctx, t, nil).Add(*phSrc)
 	require.NoError(t, dbxfixture.Redact(tr.Exec("tbl", "copy", rtHandle+".tc", rtHandle+".tc2")))

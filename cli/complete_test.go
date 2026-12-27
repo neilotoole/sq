@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -1101,7 +1102,7 @@ func TestCompleteOptValue_csvDelim(t *testing.T) {
 	xtr := testrun.New(context.Background(), t, nil).Add(source.Source{
 		Handle:   "@xlsx",
 		Type:     drivertype.XLSX,
-		Location: proj.Abs(sakila.PathXLSX),
+		Location: location.Parse(drivertype.XLSX, proj.Abs(sakila.PathXLSX)),
 	})
 	got := testComplete(t, xtr, "config", "set", "--"+flag.ConfigSrc, "@xlsx", "driver.csv.delim", "")
 	require.Empty(t, got.values)
@@ -1119,7 +1120,7 @@ func TestCompleteOptValue_csvDelim(t *testing.T) {
 		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
 			Handle:   "@data",
 			Type:     typ,
-			Location: proj.Abs(sakila.PathCSVActor),
+			Location: location.Parse(typ, proj.Abs(sakila.PathCSVActor)),
 		})
 		got := testComplete(t, tr, "config", "set", "--"+flag.ConfigSrc, "@data", "driver.csv.delim", "")
 		require.Equal(t, full.values, got.values, typ)
@@ -1140,7 +1141,7 @@ func TestCompleteOptValue_tinyint1As(t *testing.T) {
 		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
 			Handle:   "@my",
 			Type:     drivertype.MySQL,
-			Location: "mysql://sakila:p_ssW0rd@localhost:3306/sakila",
+			Location: location.Parse(drivertype.MySQL, "mysql://sakila:p_ssW0rd@localhost:3306/sakila"),
 		})
 		got := testComplete(t, tr, args...)
 		require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result,

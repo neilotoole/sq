@@ -5,21 +5,29 @@ import (
 	"encoding/json"
 	"log/slog"
 	"maps"
+	"reflect"
 	"sort"
+	"sync"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
-// Source holds metadata for a source.
+var _ slog.LogValuer = (*Source)(nil)
+
+// Source holds metadata for a source. To encode it, first choose how the
+// location is written, with [location.Loc.MarshalAs]: otherwise, encoding it is
+// an error.
 type Source struct { //nolint:govet // field alignment
 	// Handle is the source handle.
 	Handle string `json:"handle" yaml:"handle"`
 
 	// Location is a connection string, path or URL. It may contain redacted
 	// credentials or unresolved placeholders.
-	Location string `json:"location" yaml:"location"`
+	Location location.Loc `json:"location" yaml:"location"`
 
 	// Name is the database name or base filename, such as "sakila".
 	Name string `json:"name" yaml:"name"`
@@ -75,13 +83,6 @@ type Source struct { //nolint:govet // field alignment
 	// DBProperties contains driver-specific settings in verbose output, when available.
 	// Values may be scalars, objects or arrays.
 	DBProperties map[string]any `json:"db_properties,omitempty" yaml:"db_properties,omitempty"`
-
-	// SecretsResolved indicates that Location holds resolved literal
-	// bytes rather than a placeholder template, mirroring
-	// [source.Source.SecretsResolved]. The metadata cache and the CLI
-	// inspect path carry it over from the source whose Location is used,
-	// for redaction and to prevent re-expansion. Never persisted or serialized.
-	SecretsResolved bool `json:"-" yaml:"-"`
 }
 
 // Table returns the named table, or nil.
@@ -129,22 +130,21 @@ func (s *Source) Clone() *Source {
 	}
 
 	s2 := &Source{
-		Handle:          s.Handle,
-		Location:        s.Location,
-		Name:            s.Name,
-		FQName:          s.FQName,
-		Schema:          s.Schema,
-		Catalog:         s.Catalog,
-		Driver:          s.Driver,
-		DBDriver:        s.DBDriver,
-		DBProduct:       s.DBProduct,
-		DBVersion:       s.DBVersion,
-		DBSemver:        s.DBSemver,
-		User:            s.User,
-		Size:            clonePtr(s.Size),
-		TableCount:      s.TableCount,
-		ViewCount:       s.ViewCount,
-		SecretsResolved: s.SecretsResolved,
+		Handle:     s.Handle,
+		Location:   s.Location,
+		Name:       s.Name,
+		FQName:     s.FQName,
+		Schema:     s.Schema,
+		Catalog:    s.Catalog,
+		Driver:     s.Driver,
+		DBDriver:   s.DBDriver,
+		DBProduct:  s.DBProduct,
+		DBVersion:  s.DBVersion,
+		DBSemver:   s.DBSemver,
+		User:       s.User,
+		Size:       clonePtr(s.Size),
+		TableCount: s.TableCount,
+		ViewCount:  s.ViewCount,
 	}
 
 	if s.DBProperties != nil {
@@ -207,11 +207,75 @@ func (s *Source) RecomputeTableCounts() {
 	}
 }
 
-// String returns a log/debug friendly representation.
+// String returns a log/debug friendly representation, with the location
+// redacted.
 func (s *Source) String() string {
-	bytes, _ := json.Marshal(s)
+	if s == nil {
+		return "null"
+	}
+
+	s2 := *s
+	s2.Location = s.Location.MarshalAs(s.Location.String())
+	bytes, _ := json.Marshal(&s2)
 	return string(bytes)
 }
+
+// LogValue implements slog.LogValuer. The location is redacted.
+func (s *Source) LogValue() slog.Value {
+	if s == nil {
+		return slog.Value{}
+	}
+
+	return slog.GroupValue(
+		slog.String(lga.Handle, s.Handle),
+		slog.String(lga.Driver, string(s.Driver)),
+		slog.String(lga.Loc, s.Location.String()),
+	)
+}
+
+// UnmarshalJSON implements json.Unmarshaler. The location's type is s.Driver.
+func (s *Source) UnmarshalJSON(b []byte) error {
+	return s.decode(func(v any) error { return json.Unmarshal(b, v) })
+}
+
+// UnmarshalYAML implements yaml.Unmarshaler. The location's type is s.Driver.
+func (s *Source) UnmarshalYAML(unmarshal func(any) error) error {
+	return s.decode(unmarshal)
+}
+
+// decode decodes s with unmarshal, which decodes the same data into any value.
+// A [location.Loc] can't be decoded, because its type can come after it in the
+// data, so the location is decoded separately.
+func (s *Source) decode(unmarshal func(any) error) error {
+	var loc struct {
+		Location *string `json:"location" yaml:"location"`
+	}
+	if err := unmarshal(&loc); err != nil {
+		return err
+	}
+
+	rest := reflect.ValueOf(s).Convert(reflect.PointerTo(sourceWithoutLocation())).Interface()
+	if err := unmarshal(rest); err != nil {
+		return err
+	}
+
+	if loc.Location != nil {
+		s.Location = location.Parse(s.Driver, *loc.Location)
+	}
+	return nil
+}
+
+// sourceWithoutLocation returns a type that a [Source] can be converted to. It
+// has the same fields, but decoders ignore Location, and it has no methods.
+var sourceWithoutLocation = sync.OnceValue(func() reflect.Type {
+	fields := reflect.VisibleFields(reflect.TypeFor[Source]())
+	for i := range fields {
+		if fields[i].Name == "Location" {
+			fields[i].Tag = `json:"-" yaml:"-"`
+		}
+	}
+	return reflect.StructOf(fields)
+})
 
 // Table models table (or view) metadata.
 type Table struct { //nolint:govet // field alignment

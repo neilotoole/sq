@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -125,7 +126,7 @@ func (p *proxy) close() {
 // cassURL returns the location of sakila.Cass.
 func cassURL(t *testing.T, th *testh.Helper) *url.URL {
 	t.Helper()
-	loc, err := url.Parse(th.Source(sakila.Cass).Location)
+	loc, err := url.Parse(th.Source(sakila.Cass).Location.Reveal())
 	require.NoError(t, err)
 	return loc
 }
@@ -136,7 +137,9 @@ func openHosts(th *testh.Helper, loc *url.URL, hosts, params string) (driver.Gri
 	u := *loc
 	u.Host, u.RawQuery = hosts, params
 	return th.Grips().Open(th.Context, &source.Source{
-		Handle: "@proxied_" + stringz.Uniq8(), Type: drivertype.Cassandra, Location: u.String(),
+		Handle:   "@proxied_" + stringz.Uniq8(),
+		Type:     drivertype.Cassandra,
+		Location: location.Parse(drivertype.Cassandra, u.String()),
 	}, driver.ModeReadOnly)
 }
 

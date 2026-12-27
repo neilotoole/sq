@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -270,7 +271,7 @@ func TestDoOpen_HonorsReadOnlyContext(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@test_ro",
 		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + tmp,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+tmp),
 	}
 
 	ctx := context.Background()
@@ -294,7 +295,7 @@ func TestPing_ReadOnly_MissingFile(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@test_ping_ro",
 		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + tmp,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+tmp),
 	}
 
 	prov := &duckdb.Provider{}

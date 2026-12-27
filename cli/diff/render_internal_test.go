@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -24,13 +26,13 @@ func TestRenderSourceMeta2YAML_LocationRedaction(t *testing.T) {
 	const loc = "postgres://alice@localhost/db?password=${env:SYNTHETIC_PASSWORD}"
 
 	t.Run("template", func(t *testing.T) {
-		got, err := renderSourceMeta2YAML(&metadata.Source{Location: loc})
+		got, err := renderSourceMeta2YAML(&metadata.Source{Location: location.Parse(drivertype.None, loc)})
 		require.NoError(t, err)
 		require.Contains(t, got, "location: "+loc+"\n")
 	})
 
 	t.Run("resolved", func(t *testing.T) {
-		got, err := renderSourceMeta2YAML(&metadata.Source{Location: loc, SecretsResolved: true})
+		got, err := renderSourceMeta2YAML(&metadata.Source{Location: location.ParseLiteral(drivertype.None, loc)})
 		require.NoError(t, err)
 		require.Contains(t, got, "location: postgres://alice@localhost/db?password=xxxxx\n")
 		require.NotContains(t, got, "SYNTHETIC_PASSWORD")

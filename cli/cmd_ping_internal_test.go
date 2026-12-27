@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // pingGoroutineLives reports whether pingSource's spawned send goroutine
@@ -73,9 +74,10 @@ func TestPingSource_TimeoutDoesNotLeakGoroutine(t *testing.T) {
 	}
 	dp := fakePingProvider{drvr: drvr}
 	src := &source.Source{
-		Handle:   "@p",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3:///tmp/sq_ping_leak_test.db", // No placeholders: ResolveSourceSecrets is a no-op.
+		Handle: "@p",
+		Type:   drivertype.SQLite,
+		// No placeholders: ResolveSourceSecrets is a no-op.
+		Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/sq_ping_leak_test.db"),
 	}
 	resultCh := make(chan pingResult, 1)
 
@@ -131,7 +133,9 @@ func TestPingSource_Duration(t *testing.T) {
 					return ctx.Err()
 				},
 			}
-			src := &source.Source{Handle: "@p", Type: drivertype.SQLite, Location: "sqlite3:///p.db"}
+			src := &source.Source{
+				Handle: "@p", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, "sqlite3:///p.db"),
+			}
 
 			// pingSource can get the timeout from ctx or from the driver, so
 			// run it repeatedly.

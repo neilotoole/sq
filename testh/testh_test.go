@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -134,13 +135,13 @@ func TestHelper_Files(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@test_" + stringz.Uniq8(),
 		Type:     drivertype.CSV,
-		Location: proj.Abs(fpath),
+		Location: location.Parse(drivertype.CSV, proj.Abs(fpath)),
 	}
 
 	th := testh.New(t)
 	fs := th.Files()
 
-	typ, err := fs.DetectType(th.Context, src.Handle, src.Location)
+	typ, err := fs.DetectType(th.Context, src.Handle, src.Location.Reveal())
 	require.NoError(t, err)
 	require.Equal(t, src.Type, typ)
 
@@ -328,7 +329,7 @@ func TestHelper_QuerySLQ_UsesFixtureCopy(t *testing.T) {
 			// the probe, and the assertions below then fail rather than
 			// passing vacuously.
 			probe := src.Clone()
-			probe.Location = tc.prefix + tc.origPath
+			probe.Location = probe.Location.WithText(tc.prefix + tc.origPath)
 			grip, err := th.Grips().Open(th.Context, probe, driver.ModeReadWrite)
 			require.NoError(t, err)
 			gotPath, err := tc.pathFn(grip.Source())

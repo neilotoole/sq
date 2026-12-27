@@ -680,7 +680,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 		return nil, false, errw(err)
 	}
 
-	tinyInt1IsBool, err = tinyInt1Bool(src.Location, options.Merge(options.FromContext(ctx), src.Options))
+	tinyInt1IsBool, err = tinyInt1Bool(src.Location.Reveal(), options.Merge(options.FromContext(ctx), src.Options))
 	if err != nil {
 		return nil, false, err
 	}
@@ -780,11 +780,11 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 // If parseTime is true, the param "parseTime=true" is added. This
 // is because of: https://stackoverflow.com/questions/29341590/how-to-parse-time-from-database/29343013#29343013
 func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
-	if !strings.HasPrefix(src.Location, "mysql://") || len(src.Location) < 10 {
+	if !strings.HasPrefix(src.Location.Reveal(), "mysql://") || len(src.Location.Reveal()) < 10 {
 		return "", errz.Errorf("invalid source location for %s", src.Handle)
 	}
 
-	u, err := dburl.Parse(src.Location)
+	u, err := dburl.Parse(src.Location.Reveal())
 	if err != nil {
 		return "", errz.Wrapf(errw(httpz.URLErrorReason(err)), "invalid source location for %s", src.Handle)
 	}
@@ -796,14 +796,14 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 
 	myCfg, err := mysql.ParseDSN(driverDSN) // verify
 	if err != nil {
-		if location.HasAmbiguousUserinfo(src.Location) {
+		if location.HasAmbiguousUserinfo(src.Location.Reveal()) {
 			// The error could quote part of a password with an unescaped '/',
 			// '?' or '#' in it.
 			return "", errz.Errorf("invalid source location for %s", src.Handle)
 		}
 		// The location is a valid URL, so its password can be masked, and the
 		// rest of it shows which parameter has an invalid value.
-		return "", errz.Wrapf(errw(err), "invalid source location %s", src.RedactedLocation())
+		return "", errz.Wrapf(errw(err), "invalid source location %s", src.Location.Display())
 	}
 
 	myCfg.ParseTime = parseTime

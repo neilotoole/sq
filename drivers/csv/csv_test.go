@@ -32,6 +32,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
@@ -114,7 +115,7 @@ func TestSakila_query(t *testing.T) {
 					src := th.Add(&source.Source{
 						Handle:   "@" + tc.file,
 						Type:     drvr,
-						Location: filepath.Join("testdata", "sakila-"+drvr.String(), tc.file+"."+drvr.String()),
+						Location: location.Parse(drvr, filepath.Join("testdata", "sakila-"+drvr.String(), tc.file+"."+drvr.String())),
 					})
 
 					sink, err := th.QuerySLQ(src.Handle+".data", nil)
@@ -1112,7 +1113,7 @@ func TestIngest_Kind_Timestamp(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
 				Type:     drivertype.TSV,
-				Location: filepath.Join("testdata", tc.file+".tsv"),
+				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)
 
@@ -1175,7 +1176,7 @@ func TestIngest_Kind_Date(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
 				Type:     drivertype.TSV,
-				Location: filepath.Join("testdata", tc.file+".tsv"),
+				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)
 
@@ -1226,7 +1227,7 @@ func TestIngest_Kind_Time(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
 				Type:     drivertype.TSV,
-				Location: filepath.Join("testdata", tc.file+".tsv"),
+				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)
 
@@ -1480,9 +1481,9 @@ func TestIngest_Kind_UUID_StaleCache(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, oldDB.Close())
 
-	sum, err := checksum.ForFile(src.Location)
+	sum, err := checksum.ForFile(src.Location.Reveal())
 	require.NoError(t, err)
-	require.NoError(t, checksum.WriteFile(filepath.Join(leafDir, "checksums.txt"), sum, src.Location))
+	require.NoError(t, checksum.WriteFile(filepath.Join(leafDir, "checksums.txt"), sum, src.Location.Reveal()))
 
 	require.Equal(t, kind.UUID, inspectColKind(t, tr, handle, "id"))
 

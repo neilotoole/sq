@@ -62,64 +62,24 @@ func IsReservedHandle(handle string) bool {
 var _ slog.LogValuer = (*Source)(nil)
 
 // Source describes a data source. It can't be encoded directly: encode the
-// result of [Source.Record].
-type Source struct { //nolint:govet
-	// Note: We disable the govet linter because it wants to reorder
-	// the fields to save a few bytes. However, for the purposes of
-	// outputting Source to config files, we prefer this order.
-	// We could probably implement a customer marshaler if struct
-	// alignment becomes an issue.
+// result of [Source.Record]. Its fields, apart from Location, are documented
+// on [Record], which has the same fields in the same order.
+type Source struct { //nolint:govet // fields are in Record's order
+	Handle string
+	Type   drivertype.Type
 
-	// Handle identifies the source in sq commands, for example "@sakila".
-	Handle string `yaml:"handle" json:"handle"`
-
-	// Type identifies the configured driver, for example "postgres" or "csv".
-	Type drivertype.Type `yaml:"driver" json:"driver"`
-
-	// Location is a connection URI or file path and may contain secret placeholders.
+	// Location is a connection URI or file path. Printing or logging it shows no
+	// secret.
 	//
-	// At connect time,
-	// ${scheme:path} refs are resolved via the secret registry and
-	// "$$" escapes are reduced to a literal "$"; see the
-	// libsq/core/secret package doc for the template-vs-literal rules.
-	// Code that hands the location to anything external (a driver, a
-	// subprocess, a hash) must use the resolved form from
-	// driver.ResolveSourceSecrets, not these raw template bytes.
-	Location string `yaml:"location" json:"location"`
+	// It's either a template, as in sq.yml, or resolved: see
+	// [location.Loc.Resolved]. Code that hands the location to anything external
+	// (a driver, a subprocess, a hash) must use the resolved source from
+	// driver.ResolveSourceSecrets, not the template.
+	Location location.Loc
 
-	// Catalog overrides the database name used in table references.
-	//
-	// For example, if the SLQ table selector is "actor", the query
-	// might be rendered as 'SELECT * FROM actor'. But if Catalog is
-	// set to "sakila" and Schema to "dbo", then that same query would
-	// be rendered as 'SELECT * FROM sakila.dbo.actor'.
-	//
-	// Note that although Source.Catalog is not exposed to the end user,
-	// this field is used by the SQL renderer to construct table references,
-	// especially for SQL Server. Because SQL Server doesn't permit setting the
-	// default schema on a per-connection basis, we construct a fully-qualified
-	// table reference using the catalog and schema, e.g. "sakila.dbo.actor".
-	//
-	// See also: Source.Schema.
-	Catalog string `yaml:"catalog,omitempty" json:"catalog,omitempty"`
-
-	// Schema overrides the schema name used in table references.
-	//
-	// See also: Source.Catalog.
-	Schema string `yaml:"schema,omitempty" json:"schema,omitempty"`
-
-	// Options contains settings specific to this source. Omitted when empty.
-	Options options.Options `yaml:"options,omitempty" json:"options,omitempty"`
-
-	// SecretsResolved indicates that Location holds resolved literal
-	// bytes rather than a placeholder template: ${scheme:path} refs
-	// have been substituted and "$$" escapes reduced to "$". It is set
-	// by resolution (driver.ResolveSourceSecrets, and the CLI --expand
-	// machinery) so that feeding an already-resolved source back into
-	// resolution is a no-op, instead of a second reinterpretation of
-	// the literal bytes that would silently corrupt any '$' they
-	// contain. Never persisted or serialized.
-	SecretsResolved bool `yaml:"-" json:"-"`
+	Catalog string
+	Schema  string
+	Options options.Options
 }
 
 // MarshalJSON implements json.Marshaler. It always returns an error: encode the
@@ -143,7 +103,7 @@ func (s *Source) LogValue() slog.Value {
 	attrs := make([]slog.Attr, 3, 5)
 	attrs[0] = slog.String(lga.Handle, s.Handle)
 	attrs[1] = slog.String(lga.Driver, string(s.Type))
-	attrs[2] = slog.String(lga.Loc, location.RedactForDiagnostics(s.Location, s.SecretsResolved))
+	attrs[2] = slog.String(lga.Loc, s.Location.String())
 	if s.Catalog != "" {
 		attrs = append(attrs, slog.String(lga.Catalog, s.Catalog))
 	}
@@ -166,18 +126,7 @@ func (s *Source) String() string {
 	if s == nil {
 		return "<nil>"
 	}
-	return fmt.Sprintf("%s|%s|%s", s.Handle, s.Type, location.RedactForDiagnostics(s.Location, s.SecretsResolved))
-}
-
-// ShortLocation returns a short location string. For example, the
-// base name (data.xlsx) for a file or for a DSN, user@host[:port]/db.
-// If s.SecretsResolved is true, s.Location is treated as literal text
-// (see location.ShortLiteral), else as a template (see location.Short).
-func (s *Source) ShortLocation() string {
-	if s == nil {
-		return ""
-	}
-	return location.ShortForDriver(s.Location, s.Type, s.SecretsResolved)
+	return fmt.Sprintf("%s|%s|%s", s.Handle, s.Type, s.Location)
 }
 
 // Group returns the source's group. If s is in the root group,
@@ -205,22 +154,6 @@ func groupFromHandle(h string) string {
 	return h[0:i]
 }
 
-// RedactedLocation returns s.Location, with the password component
-// masked. The underlying location.Redact handles ${scheme:path} secret
-// placeholders correctly (placeholders in non-password positions are
-// preserved; the inline password is still masked). If s.SecretsResolved
-// is true, s.Location is treated as literal text instead (see
-// location.RedactLiteral).
-func (s *Source) RedactedLocation() string {
-	if s == nil {
-		return ""
-	}
-	if s.SecretsResolved {
-		return location.RedactLiteral(s.Location)
-	}
-	return location.Redact(s.Location)
-}
-
 // Clone returns a deep copy of s. If s is nil, nil is returned.
 func (s *Source) Clone() *Source {
 	if s == nil {
@@ -228,13 +161,12 @@ func (s *Source) Clone() *Source {
 	}
 
 	return &Source{
-		Handle:          s.Handle,
-		Type:            s.Type,
-		Location:        s.Location,
-		Catalog:         s.Catalog,
-		Schema:          s.Schema,
-		Options:         s.Options.Clone(),
-		SecretsResolved: s.SecretsResolved,
+		Handle:   s.Handle,
+		Type:     s.Type,
+		Location: s.Location,
+		Catalog:  s.Catalog,
+		Schema:   s.Schema,
+		Options:  s.Options.Clone(),
 	}
 }
 
@@ -258,7 +190,7 @@ func validSource(s *Source) error {
 		return err
 	}
 
-	if strings.TrimSpace(s.Location) == "" {
+	if s.Location.Empty() {
 		return errz.Errorf("%s: location is empty", s.Handle)
 	}
 

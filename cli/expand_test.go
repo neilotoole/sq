@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // stubResolver returns canned values keyed by path. Missing path
@@ -71,7 +72,7 @@ func TestMaybeExpandCollection_FlagUnset_ReturnsInputUnchanged(t *testing.T) {
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 
 	got, err := maybeExpandCollection(context.Background(), ru, cmd, coll)
@@ -89,14 +90,14 @@ func TestMaybeExpandCollection_FlagSet_ExpandsKeyring(t *testing.T) {
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 
 	got, err := maybeExpandCollection(context.Background(), ru, cmd, coll)
 	require.NoError(t, err)
 	require.NotSame(t, coll, got, "must clone when --expand is set")
-	require.Equal(t, "postgres://alice:hunter2@db/sakila", got.Sources()[0].Location)
-	require.Equal(t, "${keyring:abc}", coll.Sources()[0].Location,
+	require.Equal(t, "postgres://alice:hunter2@db/sakila", got.Sources()[0].Location.Reveal())
+	require.Equal(t, "${keyring:abc}", coll.Sources()[0].Location.Reveal(),
 		"input must not be mutated")
 }
 
@@ -111,21 +112,21 @@ func TestMaybeExpandCollection_FlagSet_LenientOnResolverError(t *testing.T) {
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@missing",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@ok",
 		Type:     drivertype.Pg,
-		Location: "${keyring:def}",
+		Location: location.Parse(drivertype.Pg, "${keyring:def}"),
 	}))
 
 	got, err := maybeExpandCollection(context.Background(), ru, cmd, coll)
 	require.NoError(t, err, "per-source resolver error must be swallowed")
 
 	srcs := got.Sources()
-	require.Equal(t, "${keyring:abc}", srcs[0].Location,
+	require.Equal(t, "${keyring:abc}", srcs[0].Location.Reveal(),
 		"unresolvable placeholder must be left verbatim")
-	require.Equal(t, "postgres://b:pw@h/db", srcs[1].Location,
+	require.Equal(t, "postgres://b:pw@h/db", srcs[1].Location.Reveal(),
 		"resolvable placeholder must still expand")
 }
 
@@ -139,7 +140,7 @@ func TestMaybeExpandCollection_ContextCanceled_Propagates(t *testing.T) {
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -157,7 +158,7 @@ func TestMaybeExpandSource_FlagUnset_ReturnsInputUnchanged(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 
 	got, err := maybeExpandSource(context.Background(), ru, cmd, src)
@@ -174,14 +175,14 @@ func TestMaybeExpandSource_FlagSet_Expands(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 
 	got, err := maybeExpandSource(context.Background(), ru, cmd, src)
 	require.NoError(t, err)
 	require.NotSame(t, src, got, "must clone")
-	require.Equal(t, "postgres://alice:hunter2@db/sakila", got.Location)
-	require.Equal(t, "${keyring:abc}", src.Location, "input must not be mutated")
+	require.Equal(t, "postgres://alice:hunter2@db/sakila", got.Location.Reveal())
+	require.Equal(t, "${keyring:abc}", src.Location.Reveal(), "input must not be mutated")
 }
 
 // TestMaybeExpandSource_ZeroRefs_AgreesWithConnect verifies that the
@@ -196,16 +197,16 @@ func TestMaybeExpandSource_ZeroRefs_AgreesWithConnect(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "postgres://alice:pa$$wd@db/sakila",
+		Location: location.Parse(drivertype.Pg, "postgres://alice:pa$$wd@db/sakila"),
 	}
 
 	got, err := maybeExpandSource(context.Background(), ru, cmd, src)
 	require.NoError(t, err)
-	require.Equal(t, "postgres://alice:pa$wd@db/sakila", got.Location)
+	require.Equal(t, "postgres://alice:pa$wd@db/sakila", got.Location.Reveal())
 
 	resolved, err := driver.ResolveSourceSecrets(context.Background(), nil, src)
 	require.NoError(t, err)
-	require.Equal(t, resolved.Location, got.Location,
+	require.Equal(t, resolved.Location.Reveal(), got.Location.Reveal(),
 		"display expansion and connect-time resolution must agree")
 }
 
@@ -216,12 +217,12 @@ func TestMaybeExpandSource_FlagSet_LenientOnResolverError(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@a",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}
 
 	got, err := maybeExpandSource(context.Background(), ru, cmd, src)
 	require.NoError(t, err)
-	require.Equal(t, "${keyring:abc}", got.Location,
+	require.Equal(t, "${keyring:abc}", got.Location.Reveal(),
 		"unresolvable placeholder must be left verbatim")
 }
 
@@ -233,7 +234,7 @@ func TestMaybeExpandCollection_ParseErrorPropagates(t *testing.T) {
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@bad",
 		Type:     drivertype.Pg,
-		Location: "${malformed", // unclosed brace: parse error.
+		Location: location.Parse(drivertype.Pg, "${malformed"), // unclosed brace: parse error.
 	}))
 
 	_, err := maybeExpandCollection(context.Background(), ru, cmd, coll)
@@ -249,7 +250,7 @@ func TestMaybeExpandSource_ParseErrorPropagates(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@bad",
 		Type:     drivertype.Pg,
-		Location: "${malformed", // unclosed brace: parse error.
+		Location: location.Parse(drivertype.Pg, "${malformed"), // unclosed brace: parse error.
 	}
 
 	_, err := maybeExpandSource(context.Background(), ru, cmd, src)
@@ -258,31 +259,30 @@ func TestMaybeExpandSource_ParseErrorPropagates(t *testing.T) {
 		"error message must include the source handle")
 }
 
-// TestMaybeExpandSource_SecretsResolved_Skipped verifies that a source
+// TestMaybeExpandSource_Resolved_Skipped verifies that a source
 // already carrying a resolved literal location is returned unchanged,
 // so a literal '$$' is not unescaped a second time.
-func TestMaybeExpandSource_SecretsResolved_Skipped(t *testing.T) {
+func TestMaybeExpandSource_Resolved_Skipped(t *testing.T) {
 	ru := newTestRun(t, nil)
 	cmd := newCmdWithExpand(t, true)
 
 	src := &source.Source{
-		Handle:          "@a",
-		Type:            drivertype.Pg,
-		Location:        "postgres://alice:pa$$wd@db/sakila",
-		SecretsResolved: true,
+		Handle:   "@a",
+		Type:     drivertype.Pg,
+		Location: location.ParseLiteral(drivertype.Pg, "postgres://alice:pa$$wd@db/sakila"),
 	}
 
 	got, err := maybeExpandSource(context.Background(), ru, cmd, src)
 	require.NoError(t, err)
 	require.Same(t, src, got, "an already-resolved source must be returned unchanged")
-	require.Equal(t, "postgres://alice:pa$$wd@db/sakila", got.Location,
+	require.Equal(t, "postgres://alice:pa$$wd@db/sakila", got.Location.Reveal(),
 		"resolved literal must not be re-unescaped")
 }
 
-// TestMaybeExpandCollection_SecretsResolved_Skipped verifies that an
+// TestMaybeExpandCollection_Resolved_Skipped verifies that an
 // already-resolved source in a collection is left untouched by --expand
 // while other sources still expand.
-func TestMaybeExpandCollection_SecretsResolved_Skipped(t *testing.T) {
+func TestMaybeExpandCollection_Resolved_Skipped(t *testing.T) {
 	ru := newTestRun(t, map[string]string{
 		"abc": "postgres://alice:hunter2@db/sakila",
 	})
@@ -290,23 +290,22 @@ func TestMaybeExpandCollection_SecretsResolved_Skipped(t *testing.T) {
 
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(&source.Source{
-		Handle:          "@resolved",
-		Type:            drivertype.Pg,
-		Location:        "postgres://b:pa$$wd@h/db",
-		SecretsResolved: true,
+		Handle:   "@resolved",
+		Type:     drivertype.Pg,
+		Location: location.ParseLiteral(drivertype.Pg, "postgres://b:pa$$wd@h/db"),
 	}))
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@template",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 
 	got, err := maybeExpandCollection(context.Background(), ru, cmd, coll)
 	require.NoError(t, err)
 	srcs := got.Sources()
-	require.Equal(t, "postgres://b:pa$$wd@h/db", srcs[0].Location,
+	require.Equal(t, "postgres://b:pa$$wd@h/db", srcs[0].Location.Reveal(),
 		"already-resolved source must not be re-unescaped")
-	require.Equal(t, "postgres://alice:hunter2@db/sakila", srcs[1].Location,
+	require.Equal(t, "postgres://alice:hunter2@db/sakila", srcs[1].Location.Reveal(),
 		"template source must still expand")
 }
 
@@ -354,7 +353,7 @@ func TestMaybeExpandCollection_DebugLogsSwallowedError(t *testing.T) {
 	require.NoError(t, coll.Add(&source.Source{
 		Handle:   "@missing",
 		Type:     drivertype.Pg,
-		Location: "${keyring:abc}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc}"),
 	}))
 
 	handler := &captureHandler{}

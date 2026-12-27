@@ -14,13 +14,16 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // TestOpeningPing exercises driver.OpeningPing against a real (in-memory
 // SQLite) database/sql pool. See issue #1013.
 func TestOpeningPing(t *testing.T) {
 	ctx := context.Background()
-	src := &source.Source{Handle: "@ping_test", Type: drivertype.SQLite, Location: "sqlite3://:memory:"}
+	src := &source.Source{
+		Handle: "@ping_test", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, "sqlite3://:memory:"),
+	}
 
 	openDB := func(t *testing.T) *sql.DB {
 		t.Helper()

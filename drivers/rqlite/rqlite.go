@@ -182,7 +182,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 // connInput returns the URL that doOpen passes to gorqlite, and the options that
 // it parses out of src's location.
 func connInput(ctx context.Context, src *source.Source) (string, dsnOpts, error) {
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+	loc, portAdded, err := locationWithDefaultPort(src.Location.Reveal())
 	if err != nil {
 		return "", dsnOpts{}, err
 	}
@@ -326,7 +326,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// check. A malformed-placeholder error here surfaces as
 	// ValidateSource's error rather than producing a confusing
 	// parse failure later.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := secret.ExtractRefs(src.Location.Reveal())
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -337,7 +337,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// Reuse the dsnFromLocation parser, which performs the full
 	// grammar + contradiction validation. We discard the dsn and
 	// opts because we only want the error side-effect.
-	if _, _, err := dsnFromLocation(src.Location); err != nil {
+	if _, _, err := dsnFromLocation(src.Location.Reveal()); err != nil {
 		return nil, err
 	}
 	return src, nil

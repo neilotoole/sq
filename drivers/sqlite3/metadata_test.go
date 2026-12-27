@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -508,7 +509,7 @@ func TestIndexes_ExpressionArity(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@idx_arity_sl3",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "idx_arity.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "idx_arity.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -550,7 +551,7 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@inspect_ddl_sl3",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "inspect_ddl.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "inspect_ddl.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -676,7 +677,7 @@ func TestInspect_DefaultReplay(t *testing.T) {
 			src := th.Add(&source.Source{
 				Handle:   "@default_replay",
 				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + tu.TempFile(t, "default_replay.db"),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "default_replay.db")),
 			})
 			grip := th.Open(src)
 			ctx := th.Context
@@ -721,7 +722,7 @@ func TestInspect_CommentedTypeReplay(t *testing.T) {
 				src = th.Add(&source.Source{
 					Handle:   "@commented_types",
 					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + tu.TempFile(t, "commented_types.db"),
+					Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "commented_types.db")),
 				})
 			} else {
 				src = th.Source(handle)
@@ -792,7 +793,7 @@ func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@tblcase_sl3",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "tblcase.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "tblcase.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -854,7 +855,7 @@ func TestTableTriggers_CaseInsensitiveTableName(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@trgcase_sl3",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "trgcase.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "trgcase.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -925,7 +926,7 @@ func TestTableMetadata_ProblematicTableNames(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@tblnames_sl3",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "tblnames.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "tblnames.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -992,7 +993,7 @@ func TestTableMetadata_ForeignKeys_CaseInsensitiveRefTable(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@fkcase_sl3",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "fkcase.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "fkcase.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -1056,7 +1057,7 @@ func TestColumnNullable_RowidAlias(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@rowid_alias_sl3",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "rowid_alias.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "rowid_alias.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -1143,7 +1144,7 @@ func TestListTableNames_SqlitePrefix(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@sqlite_prefix_sl3",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "sqlite_prefix.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "sqlite_prefix.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -1209,7 +1210,7 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@untyped_max_open_one_sl3",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "untyped_max_open_one.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "untyped_max_open_one.db")),
 		Options: options.Options{
 			driver.OptConnMaxOpen.Key(): 1,
 		},

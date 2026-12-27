@@ -18,6 +18,8 @@ import (
 	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/cli/output/yamlw"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/golden"
 	"github.com/neilotoole/sq/testh/loccorpus"
@@ -90,6 +92,12 @@ func metadataRenderers() []metadataRenderer {
 	for _, redact := range []bool{true, false} {
 		for _, resolved := range []bool{false, true} {
 			suffix := fmt.Sprintf(" redact=%v resolved=%v", redact, resolved)
+			newLoc := func(loc string) location.Loc {
+				if resolved {
+					return location.ParseLiteral(drivertype.None, loc)
+				}
+				return location.Parse(drivertype.None, loc)
+			}
 			for _, w := range writers {
 				for _, showSchema := range w.showSchemas {
 					renderers = append(renderers, metadataRenderer{
@@ -98,9 +106,8 @@ func metadataRenderers() []metadataRenderer {
 							t.Helper()
 							buf := &bytes.Buffer{}
 							md := &metadata.Source{
-								Handle:          "@h",
-								Location:        loc,
-								SecretsResolved: resolved,
+								Handle:   "@h",
+								Location: newLoc(loc),
 								// Mermaid draws nothing for a source with no columns.
 								Tables: []*metadata.Table{{
 									Name:    "actor",
@@ -119,7 +126,7 @@ func metadataRenderers() []metadataRenderer {
 				render: func(t *testing.T, loc string) string {
 					t.Helper()
 					buf := &bytes.Buffer{}
-					src := &source.Source{Handle: "@h", Location: loc, SecretsResolved: resolved}
+					src := &source.Source{Handle: "@h", Location: newLoc(loc)}
 					w := jsonw.NewPingWriter(buf, newPrinting(redact))
 					require.NoError(t, w.Result(src, 1500*time.Millisecond, nil))
 					return buf.String()

@@ -29,6 +29,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -1461,7 +1462,7 @@ func TestStore_Save_EncodeError(t *testing.T) {
 
 	cfg := config.New()
 	require.NoError(t, cfg.Collection.Add(&source.Source{
-		Handle: "@pg", Type: drivertype.Pg, Location: "postgres://u:hunter2@h/d",
+		Handle: "@pg", Type: drivertype.Pg, Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
 	}))
 
 	noColl := config.New()

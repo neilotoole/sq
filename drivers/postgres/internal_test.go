@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -34,9 +35,8 @@ var (
 func TestLogSearchPathChange_RedactsLiteralPassword(t *testing.T) {
 	const password = "${env:SYNTHETIC_PG_PASSWORD}"
 	src := &source.Source{
-		Location:        "postgres://alice@localhost/db?password=" + password,
-		Schema:          "reports",
-		SecretsResolved: true,
+		Location: location.ParseLiteral(drivertype.None, "postgres://alice@localhost/db?password="+password),
+		Schema:   "reports",
 	}
 	poolCfg, err := getPoolConfig(src, false)
 	require.NoError(t, err)
@@ -65,7 +65,7 @@ func TestGetPoolConfig_ParseError(t *testing.T) {
 		{"invalid URL", base + "/db%xx", "invalid PostgreSQL connection string"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &source.Source{Handle: "@test", Location: tc.loc, SecretsResolved: true}
+			src := &source.Source{Handle: "@test", Location: location.ParseLiteral(drivertype.None, tc.loc)}
 			_, err := getPoolConfig(src, false)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "SYNTHETIC_SUFFIX")
@@ -106,7 +106,7 @@ func TestGetPoolConfig_HostWithAt(t *testing.T) {
 		{"postgres://alice:synthetic@/db?host=/var/run/a@b", ""},
 	} {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			src := &source.Source{Handle: "@test", Location: tc.loc, SecretsResolved: true}
+			src := &source.Source{Handle: "@test", Location: location.ParseLiteral(drivertype.None, tc.loc)}
 			_, err := getPoolConfig(src, false)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
@@ -143,7 +143,7 @@ func TestPing_ErrorOmitsPassword(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			drvr := &driveri{log: lgt.New(t)}
 			src := &source.Source{
-				Handle: "@test", Type: drivertype.Pg, Location: tc.loc, SecretsResolved: true,
+				Handle: "@test", Type: drivertype.Pg, Location: location.ParseLiteral(drivertype.Pg, tc.loc),
 			}
 
 			err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
@@ -166,7 +166,9 @@ func TestPing_ErrorOmitsPassword(t *testing.T) {
 func TestPing_ErrorNamesHost(t *testing.T) {
 	drvr := &driveri{log: lgt.New(t)}
 	src := &source.Source{
-		Handle: "@test", Type: drivertype.Pg, Location: "postgres://alice:synthetic@127.0.0.1:1/db",
+		Handle:   "@test",
+		Type:     drivertype.Pg,
+		Location: location.Parse(drivertype.Pg, "postgres://alice:synthetic@127.0.0.1:1/db"),
 	}
 	err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
 	require.ErrorContains(t, err, "127.0.0.1:1")
@@ -203,7 +205,9 @@ func TestRedactConnectError(t *testing.T) {
 
 func TestGetPoolConfig_InvalidSSLModeEnvar(t *testing.T) {
 	t.Setenv("PGSSLMODE", "SYNTHETIC_SSL_MODE")
-	_, err := getPoolConfig(&source.Source{Location: "postgres://alice@localhost/db"}, false)
+	_, err := getPoolConfig(&source.Source{
+		Location: location.Parse(drivertype.None, "postgres://alice@localhost/db"),
+	}, false)
 	require.ErrorContains(t, err, "sslmode")
 	require.NotContains(t, fmt.Sprintf("%+v", err), "SYNTHETIC_SSL_MODE")
 	require.Nil(t, errors.Unwrap(err))

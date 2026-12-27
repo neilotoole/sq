@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // newRqliteMockHandler returns a handler that satisfies gorqlite's cluster
@@ -128,7 +129,7 @@ func TestDoOpen_Insecure(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@rq_insecure",
 			Type:     drivertype.Rqlite,
-			Location: "rqlite://" + host + "?tls=true&insecure=true",
+			Location: location.Parse(drivertype.Rqlite, "rqlite://"+host+"?tls=true&insecure=true"),
 		}
 		db, err := d.doOpen(ctx, src)
 		require.NoError(t, err)
@@ -140,7 +141,7 @@ func TestDoOpen_Insecure(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@rq_verify",
 			Type:     drivertype.Rqlite,
-			Location: "rqlite://" + host + "?tls=true",
+			Location: location.Parse(drivertype.Rqlite, "rqlite://"+host+"?tls=true"),
 		}
 		db, err := d.doOpen(ctx, src)
 		require.NoError(t, err) // The DB connects lazily.
@@ -229,7 +230,7 @@ func TestDoOpen_Timeouts(t *testing.T) {
 				src := &source.Source{
 					Handle:   "@rq",
 					Type:     drivertype.Rqlite,
-					Location: "rqlite://" + host + "?" + params,
+					Location: location.Parse(drivertype.Rqlite, "rqlite://"+host+"?"+params),
 					Options:  options.Options{},
 				}
 				if tc.openTimeout != 0 {

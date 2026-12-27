@@ -530,7 +530,7 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 		// sq add created always does.
 		neverRead := cmdFlagIsSetTrue(cmd, flag.SkipVerify) && cmdFlagChanged(cmd, flag.AddDriver)
 		if keyringID != "" || !neverRead {
-			if err := requireKeyringEntries(cmd.Context(), src.Location); err != nil {
+			if err := requireKeyringEntries(cmd.Context(), src.Location.Reveal()); err != nil {
 				return err
 			}
 		}
@@ -781,7 +781,7 @@ func checkPathEscape(typedPath string) error {
 // for other driver types and for non-file forms (e.g. duckdb
 // ":memory:").
 func fileDBPath(typ drivertype.Type, loc string) (string, bool) {
-	src := &source.Source{Type: typ, Location: loc}
+	src := &source.Source{Type: typ, Location: location.Parse(typ, loc)}
 	if typ == drivertype.SQLite {
 		p, err := sqlite3.PathFromLocation(src)
 		return p, err == nil
@@ -1031,7 +1031,8 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 		if drvr, err = ru.DriverRegistry.DriverFor(typ); err != nil {
 			return loc, "", err
 		}
-		if _, err = drvr.ValidateSource(&source.Source{Type: typ, Location: loc}); err != nil {
+		probe := &source.Source{Type: typ, Location: location.Parse(typ, loc)}
+		if _, err = drvr.ValidateSource(probe); err != nil {
 			return loc, "", err
 		}
 	}
@@ -1130,7 +1131,7 @@ func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
 	// composition-aware rewriting of the stored value. Such sources
 	// get the standard connection-error hints instead. This mirrors
 	// ValidateSource, which also skips grammar checks for placeholders.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := secret.ExtractRefs(src.Location.Reveal())
 	if err != nil {
 		return err
 	}
@@ -1157,13 +1158,13 @@ func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
 		return nil
 	}
 
-	mergedLoc, err := location.MergeQuery(src.Location, params)
+	mergedLoc, err := location.MergeQuery(src.Location.Reveal(), params)
 	if err != nil {
 		return err
 	}
-	src.Location = mergedLoc
+	src.Location = src.Location.WithText(mergedLoc)
 	lg.FromContext(ctx).Debug("Conn param detection rewrote location",
-		lga.Src, src.Handle, lga.Loc, src.RedactedLocation())
+		lga.Src, src.Handle, lga.Loc, src.Location.Display())
 	return nil
 }
 

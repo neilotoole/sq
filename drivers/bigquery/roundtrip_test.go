@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -48,7 +49,9 @@ func (l *liveDB) newSQLite(stmts ...string) *source.Source {
 	l.t.Helper()
 	path := filepath.Join(tu.TempDir(l.t), "roundtrip.db")
 	require.NoError(l.t, os.WriteFile(path, nil, 0o600))
-	src := &source.Source{Handle: "@rt_sl3", Type: drivertype.SQLite, Location: "sqlite3://" + path}
+	src := &source.Source{
+		Handle: "@rt_sl3", Type: drivertype.SQLite, Location: location.Parse(drivertype.SQLite, "sqlite3://"+path),
+	}
 	for _, stmt := range stmts {
 		l.th.ExecSQL(src, stmt)
 	}
@@ -63,7 +66,7 @@ func (l *liveDB) newCSV(lines ...string) source.Source {
 	return source.Source{
 		Handle:   "@rt_csv",
 		Type:     drivertype.CSV,
-		Location: path,
+		Location: location.Parse(drivertype.CSV, path),
 		Options:  options.Options{driver.OptIngestHeader.Key(): true},
 	}
 }

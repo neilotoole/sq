@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -60,9 +61,10 @@ func TestExecTableDiff_HunkWriteFailureDoesNotHang(t *testing.T) {
 			// pairs than the buffer holds.
 			newSrc := func(handle string, shift int) *source.Source {
 				src := &source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+					Handle: handle,
+					Type:   drivertype.SQLite,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
 				th.ExecSQL(src, tc.ddl)
 				th.ExecSQL(src, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 5000)
@@ -127,7 +129,7 @@ func TestExecTableDiff_LateQueryErrorReported(t *testing.T) {
 		src := &source.Source{
 			Handle:   handle,
 			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 		}
 		for _, stmt := range stmts {
 			th.ExecSQL(src, stmt)
@@ -302,9 +304,10 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 
 			newSrc := func(handle string, stmts []string) *source.Source {
 				src := &source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+					Handle: handle,
+					Type:   drivertype.SQLite,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
 				for _, stmt := range stmts {
 					th.ExecSQL(src, stmt)
@@ -379,7 +382,7 @@ func TestExecTableDiff_NoStopQueryErrorWhileHunkWriterBlocked(t *testing.T) {
 		src := &source.Source{
 			Handle:   handle,
 			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 		}
 		for _, stmt := range stmts {
 			th.ExecSQL(src, stmt)
@@ -431,7 +434,7 @@ func TestResultColumns(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@result_cols",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "result_cols.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "result_cols.db")),
 	}
 	th.ExecSQL(src, "CREATE TABLE no_rows (b INTEGER, a TEXT)")
 	th.ExecSQL(src, "CREATE TABLE has_rows (b INTEGER, a TEXT, c REAL)")

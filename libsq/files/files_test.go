@@ -189,7 +189,7 @@ func TestFiles_NewReader(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@test_" + stringz.Uniq8(),
 		Type:     drivertype.CSV,
-		Location: proj.Abs(fpath),
+		Location: location.Parse(drivertype.CSV, proj.Abs(fpath)),
 	}
 
 	fs, err := files.New(
@@ -427,7 +427,7 @@ func TestFiles_Filesize(t *testing.T) {
 
 	gotSize, err := fs.Filesize(th.Context, &source.Source{
 		Handle:   stringz.UniqSuffix("@h"),
-		Location: f.Name(),
+		Location: location.Parse(drivertype.None, f.Name()),
 	})
 	require.NoError(t, err)
 	require.Equal(t, wantSize, gotSize)
@@ -437,7 +437,7 @@ func TestFiles_Filesize(t *testing.T) {
 	// Verify that this works with @stdin as well
 	require.NoError(t, fs.AddStdin(th.Context, f2))
 
-	stdinSrc := &source.Source{Handle: "@stdin", Location: "@stdin"}
+	stdinSrc := &source.Source{Handle: "@stdin", Location: location.Parse(drivertype.None, "@stdin")}
 
 	// Files.Filesize will block until the stream is fully read.
 	r, err := fs.NewReader(th.Context, stdinSrc, false)
@@ -474,7 +474,7 @@ func TestFiles_TwoPassReaderCancel(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			const head = "a,b\n"
 			parent, fs := newTestFiles(t)
-			src := &source.Source{Type: drivertype.CSV}
+			src := &source.Source{Type: drivertype.CSV, Location: location.Parse(drivertype.CSV, "")}
 			var release func()
 			if name == "stdin" {
 				in, out, err := os.Pipe()
@@ -483,11 +483,13 @@ func TestFiles_TwoPassReaderCancel(t *testing.T) {
 				require.NoError(t, fs.AddStdin(parent, in))
 				_, err = io.WriteString(out, head)
 				require.NoError(t, err)
-				src.Handle, src.Location = source.StdinHandle, source.StdinHandle
+				src.Handle = source.StdinHandle
+				src.Location = src.Location.WithText(source.StdinHandle)
 				release = func() { _ = out.Close() }
 			} else {
 				server, unblock := newBlockingCSVServer(t, head, "1,2\n")
-				src.Handle, src.Location = "@remote", server.URL
+				src.Handle = "@remote"
+				src.Location = src.Location.WithText(server.URL)
 				release = unblock
 			}
 			// The download may already be running under a different context.
@@ -518,7 +520,7 @@ func TestFiles_TwoPassReaderCancel(t *testing.T) {
 // context passed to AddStdin must interrupt a read that is waiting for input,
 // even if the reader has a different context (gh2310).
 func TestFiles_StdinCancel(t *testing.T) {
-	src := &source.Source{Handle: source.StdinHandle, Location: source.StdinHandle}
+	src := &source.Source{Handle: source.StdinHandle, Location: location.Parse(drivertype.None, source.StdinHandle)}
 
 	for _, ingesting := range []bool{false, true} {
 		t.Run(fmt.Sprintf("ingesting_%v", ingesting), func(t *testing.T) {
