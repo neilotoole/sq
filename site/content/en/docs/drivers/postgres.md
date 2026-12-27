@@ -75,6 +75,9 @@ id  name
 3 statements executed, 2 rows affected
 ```
 
+The setting `standard_conforming_strings` must be `on`, which is the default. `sq` doesn't check this.
+If it's `off`, `sq` can find the wrong end of a string with a backslash in it.
+
 For many rows, `COPY` is much faster than an `INSERT` for each row, because `sq` sends each statement
 separately.
 

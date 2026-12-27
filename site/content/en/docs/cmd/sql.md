@@ -95,8 +95,8 @@ n
 With `--json`, each result is an array of its own, and `jq` reads one after the other. With `--html`
 and `--xml`, each result is a document of its own. An `--xlsx` file can hold only one result.
 
-If you pipe the output to a command that exits early, such as `head`, the script stops too, and the
-rest of its statements don't run.
+If you pipe the output to a command that exits early, such as `head`, the script stops when it next
+has output to write. Statements without output still run until then.
 
 ### Progress
 
@@ -124,8 +124,13 @@ $ sq sql --file more.sql
 sq: sql: more.sql:2: statement 2 failed (1 completed): no such table: persons
 ```
 
-No change is kept from the statement that fails. That includes a statement with a `RETURNING` clause
-whose rows can't be written, such as when the disk is full.
+If a statement changes data and returns rows, as with a `RETURNING` clause, and its rows can't be
+written, such as when the disk is full, its changes are undone. `sq` can't undo what it can't know
+about: a change by a function that a `SELECT` calls, by a procedure, or by a prepared statement in
+MariaDB.
+
+If the database itself reports an error, it has usually undone all of the statement's changes. There
+are exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.
 
 `sq` doesn't run the script in a transaction, so here Carol is still inserted. To make it all or
 nothing, begin the script with `BEGIN;` and end it with `COMMIT;`. Then a failure undoes everything.
