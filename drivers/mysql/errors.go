@@ -51,6 +51,9 @@ const (
 	// exceeded a resource limit, such as its own MAX_USER_CONNECTIONS, or
 	// MAX_QUERIES_PER_HOUR.
 	errNumUserLimitReached = uint16(1226)
+	// errNumTxInProgress is ER_CANT_CHANGE_TX_CHARACTERISTICS: "Transaction
+	// characteristics can't be changed while a transaction is in progress".
+	errNumTxInProgress = uint16(1568)
 	// errNumUnknownColumn is ER_BAD_FIELD_ERROR: "Unknown column 'X' in 'field list'".
 	errNumUnknownColumn = uint16(1054)
 	// errNumUnknownTable is ER_UNKNOWN_TABLE: "Unknown table 'X' in Y". MySQL 5.6

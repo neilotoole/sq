@@ -98,8 +98,9 @@ func (e *ScriptError) Unwrap() error { return e.Cause }
 // setting in the script applies to its later statements. The connection isn't
 // used again. ExecScript doesn't run the script in a transaction: if the script
 // fails, what it already committed stays. But no change is kept from the
-// statement that failed, including if its rows couldn't be written. It's an error if the script leaves a transaction
-// open, because its changes are lost.
+// statement that failed, including if its rows couldn't be written. The exception
+// is what the statement itself committed, as a procedure can. It's an error if
+// the script leaves a transaction open, because its changes are lost.
 //
 // The returned ScriptResult is valid even if there's an error. If a statement
 // failed, or couldn't be read, the error contains a *ScriptError. The caller is
@@ -218,7 +219,7 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 	var changesRows bool
 	var err error
 	switch stmt.Verb {
-	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE", "TRUNCATE":
+	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE", "TRUNCATE", "LOAD":
 		changesRows = true
 	case "COPY":
 		var toStdout bool
@@ -249,7 +250,7 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 	if changesRows {
 		x.res.Affected += max(affected, 0)
 	}
-	x.res.Affected, err = x.tx.executed(stmt, x.dlct.Script, x.res.Affected)
+	x.res.Affected, err = x.tx.executed(stmt, x.dlct, x.res.Affected)
 	return err
 }
 
@@ -316,9 +317,14 @@ func (x *scriptExec) isQuery(stmt sqlsplit.Stmt, changesRows bool) bool {
 		// Without a verb, it's a query such as "(SELECT 1)", or not a statement.
 		return true
 	}
+	text := stmt.Text
+	if strings.HasPrefix(text, "/*") {
+		// It's a statement in a comment, such as "/*!80000 SELECT 1 */".
+		text = stmt.Verb
+	}
 	// The error is for text that isn't a statement. The database's own error for
 	// that is better.
-	mode, err := x.dlct.ExecModeFor(stmt.Text)
+	mode, err := x.dlct.ExecModeFor(text)
 	return err == nil && mode == dialect.ExecModeQuery
 }
 
@@ -373,30 +379,24 @@ func (x *scriptExec) query(ctx context.Context, stmt sqlsplit.Stmt, changesRows 
 		}
 		newWriter = func() (RecordWriter, error) { return w, nil }
 	}
-	recw := &scriptRecordWriter{newWriter: newWriter}
+	results := &scriptResults{res: x.res, newWriter: newWriter}
 	if mayHaveNoResult(stmt) {
-		recw.noResultColumns = x.dlct.NoResultColumns
+		results.noResultColumns = x.dlct.NoResultColumns
 	}
 	if changesRows && !x.tx.open() {
-		written, err = x.queryInTx(ctx, stmt.Text, recw)
-	} else {
-		// If the script has a transaction open, an error ends the script, and
-		// the transaction with it.
-		written, err = x.queryDB(ctx, x.conn, stmt.Text, recw)
+		return x.queryInTx(ctx, stmt.Text, results)
 	}
-	if err != nil {
-		return written, err
-	}
-	if recw.w != nil {
-		x.res.Results++
-	}
-	return written, nil
+	// If the script has a transaction open, an error ends the script, and the
+	// transaction with it.
+	return x.queryDB(ctx, x.conn, stmt.Text, results)
 }
 
 // queryInTx is like queryDB, but if there's an error, it undoes the changes that
 // stmt made. The database may otherwise keep them if stmt succeeds, but writing
 // its rows fails.
-func (x *scriptExec) queryInTx(ctx context.Context, stmt string, recw RecordWriter) (written int64, err error) {
+func (x *scriptExec) queryInTx(ctx context.Context, stmt string, results *scriptResults) (
+	written int64, err error,
+) {
 	errw := x.grip.SQLDriver().ErrWrapFunc()
 	tx, err := x.conn.BeginTx(ctx, nil)
 	if err != nil {
@@ -404,7 +404,7 @@ func (x *scriptExec) queryInTx(ctx context.Context, stmt string, recw RecordWrit
 	}
 	defer func() { rollbackQueryTx(lg.FromContext(ctx), tx, err) }()
 
-	if written, err = x.queryDB(ctx, tx, stmt, recw); err != nil {
+	if written, err = x.queryDB(ctx, tx, stmt, results); err != nil {
 		return written, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -416,17 +416,62 @@ func (x *scriptExec) queryInTx(ctx context.Context, stmt string, recw RecordWrit
 	return written, nil
 }
 
-// queryDB runs stmt against db, and waits for recw to write its records.
-func (x *scriptExec) queryDB(ctx context.Context, db sqlz.DB, stmt string, recw RecordWriter) (
+// queryDB runs stmt against db, and waits until all of its records are written.
+func (x *scriptExec) queryDB(ctx context.Context, db sqlz.DB, stmt string, results *scriptResults) (
 	written int64, err error,
 ) {
-	err = querySQL(ctx, x.grip, db, recw, nil, sqlQuery{text: stmt, args: x.queryArgs, inScript: true})
-	written, waitErr := recw.Wait()
+	recw, err := results.next()
 	if err != nil {
-		return written, PreferWriterErr(err, waitErr)
+		return 0, err
 	}
-	// The query can end before its writer fails.
-	return written, waitErr
+	err = querySQL(ctx, x.grip, db, recw, nil,
+		sqlQuery{text: stmt, args: x.queryArgs, more: results, inScript: true})
+	waitErr := results.wait()
+	if err != nil {
+		return results.written, PreferWriterErr(err, waitErr)
+	}
+	return results.written, waitErr
+}
+
+var _ moreResults = (*scriptResults)(nil)
+
+// scriptResults has the results of one statement of a script. There can be
+// several: a MySQL procedure returns one for each of its queries.
+type scriptResults struct {
+	// res is that of the script.
+	res *ScriptResult
+
+	// recw is for the current result. It's nil if wait has been called.
+	recw *scriptRecordWriter
+
+	// newWriter and noResultColumns are for each scriptRecordWriter.
+	newWriter       func() (RecordWriter, error)
+	noResultColumns []string
+
+	// written is the number of records written.
+	written int64
+}
+
+// next implements moreResults. It's also called for the first result.
+func (r *scriptResults) next() (RecordWriter, error) {
+	r.recw = &scriptRecordWriter{newWriter: r.newWriter, noResultColumns: r.noResultColumns}
+	return r.recw, nil
+}
+
+// wait implements moreResults. If it's called again before next, it does
+// nothing.
+func (r *scriptResults) wait() error {
+	recw := r.recw
+	if recw == nil {
+		return nil
+	}
+	r.recw = nil
+	written, err := recw.Wait()
+	r.written += written
+	if err == nil && recw.w != nil {
+		r.res.Results++
+	}
+	return err
 }
 
 // scriptTx follows the transactions and savepoints of a script, to know how many
@@ -436,6 +481,10 @@ type scriptTx struct {
 	// start of the transaction, whether that's a BEGIN or a SAVEPOINT. It's empty
 	// if there's no transaction.
 	marks []scriptTxMark
+
+	// noAutocommit is true after "SET autocommit = 0", in a database that has
+	// that. See dialect.Dialect.ImplicitCommit.
+	noAutocommit bool
 }
 
 type scriptTxMark struct {
@@ -449,53 +498,88 @@ type scriptTxMark struct {
 // open returns true if the script has a transaction open.
 func (t *scriptTx) open() bool { return len(t.marks) > 0 }
 
+// begin records that a transaction begins. Arg affected is the number of
+// affected rows so far.
+func (t *scriptTx) begin(affected int64) {
+	t.marks = append(t.marks, scriptTxMark{affected: affected})
+}
+
+// end records that the transaction, if any, has ended. If chain is true, another
+// begins. Arg affected is the number of affected rows that remain.
+func (t *scriptTx) end(affected int64, chain bool) {
+	t.marks = nil
+	if chain || t.noAutocommit {
+		t.begin(affected)
+	}
+}
+
 // executed is called after stmt succeeds. Arg affected is the number of affected
 // rows so far, and the result is how many of those remain after stmt.
-func (t *scriptTx) executed(stmt sqlsplit.Stmt, rules *sqlsplit.Rules, affected int64) (int64, error) {
+func (t *scriptTx) executed(stmt sqlsplit.Stmt, dlct dialect.Dialect, affected int64) (int64, error) {
+	implicit := len(dlct.ImplicitCommit) > 0
 	switch stmt.Verb {
 	case "BEGIN", "START":
-		t.marks = append(t.marks, scriptTxMark{affected: affected})
+		if implicit {
+			t.marks = nil
+		}
+		t.begin(affected)
 		return affected, nil
 	case "COMMIT", "END", "ABORT", "SAVEPOINT", "RELEASE", "ROLLBACK", "PREPARE":
+	case "SET":
+		if !implicit {
+			return affected, nil
+		}
 	default:
-		return affected, nil
+		if !slices.Contains(dlct.ImplicitCommit, stmt.Verb) {
+			return affected, nil
+		}
 	}
 
-	toks, err := sqlsplit.Tokens(strings.TrimSuffix(stmt.Text, ";"), rules)
+	toks, err := sqlsplit.Tokens(strings.TrimSuffix(stmt.Text, ";"), dlct.Script)
 	if err != nil {
 		return affected, err
 	}
 	last := toks[len(toks)-1]
 	// "COMMIT AND CHAIN" begins another transaction, but "COMMIT AND NO CHAIN"
 	// doesn't.
-	chains := len(toks) > 2 && strings.EqualFold(last, "CHAIN") && strings.EqualFold(toks[len(toks)-2], "AND")
-	end := func(affected int64) (int64, error) {
-		t.marks = nil
-		if chains {
-			t.marks = []scriptTxMark{{affected: affected}}
-		}
-		return affected, nil
-	}
+	and := slices.IndexFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "AND") })
+	chain := and > 0 && and+1 < len(toks) && strings.EqualFold(toks[and+1], "CHAIN")
 	name := savepointName(last)
 	switch stmt.Verb {
+	case "SET":
+		if off, ok := setsAutocommit(toks); ok {
+			t.setAutocommit(!off, affected)
+		}
+		return affected, nil
 	case "PREPARE":
 		// "PREPARE TRANSACTION 'x'" ends the transaction, but "PREPARE x AS SELECT
 		// 1" is for a prepared statement.
 		if len(toks) == 3 && strings.EqualFold(toks[1], "TRANSACTION") {
-			return end(affected)
+			t.end(affected, false)
 		}
 		return affected, nil
 	case "COMMIT", "END":
-		return end(affected)
+		t.end(affected, chain)
+		return affected, nil
 	case "ABORT":
 		if t.open() {
 			affected = t.marks[0].affected
 		}
-		return end(affected)
-	case "SAVEPOINT":
-		t.marks = append(t.marks, scriptTxMark{name: name, affected: affected})
+		t.end(affected, chain)
 		return affected, nil
+	case "SAVEPOINT":
+		if t.open() || !implicit {
+			t.marks = append(t.marks, scriptTxMark{name: name, affected: affected})
+		}
+		return affected, nil
+	case "RELEASE", "ROLLBACK":
 	default:
+		// It's in ImplicitCommit. "CREATE TEMPORARY TABLE" doesn't commit.
+		isTemp := func(tok string) bool { return strings.EqualFold(tok, "TEMPORARY") }
+		if !slices.ContainsFunc(toks[:min(len(toks), 4)], isTemp) {
+			t.end(affected, false)
+		}
+		return affected, nil
 	}
 
 	// A name can be used again, and then means the latest savepoint.
@@ -514,9 +598,46 @@ func (t *scriptTx) executed(stmt sqlsplit.Stmt, rules *sqlsplit.Rules, affected 
 		affected = t.marks[i].affected
 		t.marks = t.marks[:i+1]
 	default:
-		return end(t.marks[0].affected)
+		affected = t.marks[0].affected
+		t.end(affected, chain)
 	}
 	return affected, nil
+}
+
+// setAutocommit records that the script has turned autocommit on or off. If it
+// was off, turning it on commits the open transaction. Otherwise, a transaction
+// that's open remains so.
+func (t *scriptTx) setAutocommit(on bool, affected int64) {
+	wasOff := t.noAutocommit
+	t.noAutocommit = !on
+	if (on && wasOff) || !t.open() {
+		t.end(affected, false)
+	}
+}
+
+// setsAutocommit returns ok as true if toks, the tokens of a SET statement, are
+// like "SET autocommit = 0", which turns autocommit off. It can also be one of
+// several variables. A global or user variable doesn't count.
+func setsAutocommit(toks []string) (off, ok bool) {
+	for i, tok := range toks {
+		if !strings.EqualFold(tok, "autocommit") {
+			continue
+		}
+		before, rest := strings.ToUpper(strings.Join(toks[:i], " ")), toks[i+1:]
+		if strings.HasSuffix(before, "GLOBAL") || strings.HasSuffix(before, "GLOBAL .") ||
+			(strings.HasSuffix(before, "@") && !strings.HasSuffix(before, "@ @")) {
+			continue
+		}
+		if len(rest) > 0 && rest[0] == ":" {
+			rest = rest[1:]
+		}
+		if len(rest) < 2 || rest[0] != "=" {
+			continue
+		}
+		val := strings.ToUpper(sqlsplit.Unquote(rest[1]))
+		off, ok = val == "0" || val == "OFF" || val == "FALSE", true
+	}
+	return off, ok
 }
 
 // savepointName returns the name in tok, in a form that can be compared. The

@@ -76,6 +76,13 @@ type Dialect struct {
 	// such a statement, leave this empty.
 	NoResultColumns []string
 
+	// ImplicitCommit has the upper-case verbs of the statements that commit the
+	// open transaction, if there is one, such as "CREATE" in MySQL. It's for a
+	// driver with Script. If it isn't empty, a SAVEPOINT outside a transaction
+	// has no effect, and "SET autocommit = 0" means that there's always a
+	// transaction.
+	ImplicitCommit []string
+
 	// ClassifyFunc identifies proprietary calls before query planning.
 	// The name is lower-case without the leading underscore. The argument
 	// count distinguishes overloads such as SQLite's max(x) and max(x,y).

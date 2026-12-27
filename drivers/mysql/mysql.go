@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -146,7 +147,9 @@ func (d *driveri) Dialect() dialect.Dialect {
 		IntBool:        true,
 		MaxBatchValues: 250,
 		Ops:            dialect.DefaultOps(),
-		ExecModeFor:    dialect.DefaultExecModeFor,
+		ExecModeFor:    execModeFor,
+		Script:         sqlsplit.MySQL(),
+		ImplicitCommit: implicitCommit(),
 		Joins:          lo.Without(jointype.All(), jointype.FullOuter),
 		Catalog:        false,
 	}

@@ -326,9 +326,9 @@ func TestCmdSQL_File_Errors(t *testing.T) {
 		t.Parallel()
 		// The source can't be opened, so the check must come first.
 		tr := testrun.New(testh.New(t).Context, t, nil).Add(source.Source{
-			Handle: "@nope", Type: drivertype.MySQL, Location: "mysql://u:p@localhost:1/nope",
+			Handle: "@nope", Type: drivertype.MSSQL, Location: "sqlserver://u:p@localhost:1?database=nope",
 		})
-		require.EqualError(t, tr.Exec("sql", "--file", script), "sql: --file is not supported for mysql")
+		require.EqualError(t, tr.Exec("sql", "--file", script), "sql: --file is not supported for sqlserver")
 	})
 }
 
