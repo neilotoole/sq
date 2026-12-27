@@ -614,9 +614,9 @@ These are optional, and only some drivers need them:
   exclusive. Leave either bound empty if it doesn't apply. Oracle uses `Renderer.QueryError` to
   check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
   error code alone is ambiguous.
-- **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --file` run SQL scripts. Without
-  it, `--file` is an error. SQLite, DuckDB, Postgres and MySQL implement it, in the `script.go` of
-  each.
+- **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
+  Without it, `--script` is an error. SQLite, DuckDB, Postgres and MySQL implement it, in the
+  `script.go` of each.
 
   `sq` runs a script as written. It sends the script's statements in order, on one connection,
   without changing them, and sends nothing of its own until the last one has completed. In

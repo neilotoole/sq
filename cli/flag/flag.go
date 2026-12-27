@@ -130,9 +130,9 @@ const (
 	SQLExec      = "exec"
 	SQLExecUsage = "Execute the SQL as a statement (as opposed to query)"
 
-	// SQLFile has no shorthand, because "sq sql" has -f for --format.
-	SQLFile      = "file"
-	SQLFileUsage = `Execute the SQL script in FILE, or stdin if "-"`
+	// SQLScript names the SQL script that "sq sql" runs.
+	SQLScript      = "script"
+	SQLScriptUsage = `Execute the SQL script in FILE, or stdin if "-"`
 
 	SQLQuery      = "query"
 	SQLQueryUsage = "Execute the SQL as a query (as opposed to statement)"

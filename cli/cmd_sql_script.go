@@ -19,24 +19,24 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
-// isStdinScript returns true if fpath, the value of --file, means stdin.
+// isStdinScript returns true if fpath, the value of --script, means stdin.
 func isStdinScript(fpath string) bool {
 	return fpath == "-" || fpath == "/dev/stdin"
 }
 
-// execSQLScript implements "sq sql --file".
+// execSQLScript implements "sq sql --script".
 func execSQLScript(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
 
-	fpath, _ := cmd.Flags().GetString(flag.SQLFile)
+	fpath, _ := cmd.Flags().GetString(flag.SQLScript)
 	switch {
 	case len(args) > 0:
-		return errz.Errorf("sql: --%s can't be used with a SQL argument", flag.SQLFile)
+		return errz.Errorf("sql: --%s can't be used with a SQL argument", flag.SQLScript)
 	case fpath == "":
-		return errz.Errorf("sql: invalid --%s value: empty", flag.SQLFile)
+		return errz.Errorf("sql: invalid --%s value: empty", flag.SQLScript)
 	case cmdFlagChanged(cmd, flag.Insert):
-		return errz.Errorf("sql: --%s can't be used with --%s", flag.SQLFile, flag.Insert)
+		return errz.Errorf("sql: --%s can't be used with --%s", flag.SQLScript, flag.Insert)
 	}
 
 	name, script := "<stdin>", ru.Stdin
@@ -110,17 +110,17 @@ func execSQLScript(cmd *cobra.Command, args []string) error {
 	return w.ScriptExecuted(ctx, src, res.Stmts, res.Affected, time.Since(start))
 }
 
-// checkScriptNotOutput returns an error if "sq sql --file" would read its script
+// checkScriptNotOutput returns an error if "sq sql --script" would read its script
 // from the file at outPath, the value of --output. It must be called before that
 // file is created, because that would empty the script.
 func checkScriptNotOutput(ru *run.Run, outPath string) error {
-	if ru.Cmd.Name() != "sql" || !cmdFlagChanged(ru.Cmd, flag.SQLFile) {
+	if ru.Cmd.Name() != "sql" || !cmdFlagChanged(ru.Cmd, flag.SQLScript) {
 		return nil
 	}
 
 	var script os.FileInfo
 	var err error
-	if fpath, _ := ru.Cmd.Flags().GetString(flag.SQLFile); !isStdinScript(fpath) {
+	if fpath, _ := ru.Cmd.Flags().GetString(flag.SQLScript); !isStdinScript(fpath) {
 		script, err = statScript(fpath)
 	} else if ru.Stdin != nil {
 		script, err = ru.Stdin.Stat()
@@ -216,7 +216,7 @@ func scriptSize(f *os.File) int64 {
 // checkScriptDialect returns an error if drvr can't run SQL scripts.
 func checkScriptDialect(drvr driver.SQLDriver) error {
 	if _, ok := drvr.(driver.Scripter); !ok {
-		return errz.Errorf("sql: --%s is not supported for %s", flag.SQLFile, drvr.Dialect().Type)
+		return errz.Errorf("sql: --%s is not supported for %s", flag.SQLScript, drvr.Dialect().Type)
 	}
 	return nil
 }

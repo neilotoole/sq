@@ -116,7 +116,7 @@ func TestPeekActiveSrc_Script(t *testing.T) {
 
 	for fpath, want := range map[string]*source.Source{"-": src, "/dev/stdin": src, "x.sql": nil} {
 		cmd := newSQLCmd()
-		require.NoError(t, cmd.Flags().Set(flag.SQLFile, fpath))
+		require.NoError(t, cmd.Flags().Set(flag.SQLScript, fpath))
 		got := peekActiveSrc(&run.Run{Cmd: cmd, Stdin: pr, Config: &config.Config{Collection: coll}})
 		require.Equal(t, want, got, fpath)
 	}

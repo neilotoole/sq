@@ -140,7 +140,7 @@ func shortExamples(cmd *cobra.Command) string {
 		return `  $ sq sql 'SELECT * FROM actor LIMIT 5'
   $ sq sql --src=@pg1 'SELECT count(*) FROM actor'
   $ sq sql -C 'SELECT * FROM actor' -o actor.csv
-  $ sq sql --file schema.sql`
+  $ sq sql --script schema.sql`
 	case "diff":
 		return `  $ sq diff @prod @staging
   $ sq diff @prod.actor @staging.actor

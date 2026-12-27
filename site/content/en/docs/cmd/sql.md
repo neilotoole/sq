@@ -47,7 +47,7 @@ sakila         pg_catalog            pg_statistic_ext_data                  BASE
 
 ## SQL scripts
 
-Use `--file` to run a SQL script, such as one that creates and fills a database. It can be of any
+Use `--script` to run a SQL script, such as one that creates and fills a database. It can be of any
 length. [SQLite](/docs/drivers/sqlite), [DuckDB](/docs/drivers/duckdb),
 [Postgres](/docs/drivers/postgres#sql-scripts) and
 [MySQL and MariaDB](/docs/drivers/mysql#sql-scripts) support this so far. The script must be in the
@@ -57,18 +57,18 @@ source's own SQL dialect.
 $ sq add --driver sqlite3 hello.db
 @hello  sqlite3  hello.db
 
-$ sq sql --file schema.sql
+$ sq sql --script schema.sql
 79 statements executed, 0 rows affected
 ```
 
-With `--file -`, `sq` reads the script from stdin:
+With `--script -`, `sq` reads the script from stdin:
 
 ```shell
-$ sq sql --src @hello --file - < schema.sql
+$ sq sql --src @hello --script - < schema.sql
 ```
 
-Without `--file -`, input on stdin is a [data source](/docs/query#stdin), and not SQL. If `sq` runs
-where stdin is an empty pipe, as in some job runners, add `</dev/null`.
+Without `--script -`, input on stdin is a [data source](/docs/query#stdin), and not SQL. If `sq`
+runs where stdin is an empty pipe, as in some job runners, add `</dev/null`.
 
 ### Results
 
@@ -84,7 +84,7 @@ INSERT INTO person VALUES ('Alice'), ('Bob');
 SELECT * FROM person;
 SELECT count(*) AS n FROM person;
 
-$ sq sql --file people.sql
+$ sq sql --script people.sql
 name
 Alice
 Bob
@@ -121,7 +121,7 @@ $ cat more.sql
 INSERT INTO person VALUES ('Carol');
 INSERT INTO persons VALUES ('Dan');
 
-$ sq sql --file more.sql
+$ sq sql --script more.sql
 sq: sql: more.sql:2: statement 2 failed (1 completed): no such table: persons
 ```
 
