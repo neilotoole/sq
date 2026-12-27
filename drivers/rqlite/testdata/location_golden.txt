@@ -11,10 +11,10 @@
 "error: rqlite: location must start with \"rqlite://\""
 
 ### rq_lit_101
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_102
-"error"
+"error: rqlite: parse location: invalid URL escape \"xxxxx\""
 
 ### rq_lit_103
 "error: rqlite: location is missing host"
@@ -65,16 +65,16 @@
 "dsn: http://user@[::1]:4001\ntls=false insecure=false"
 
 ### rq_lit_118
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_119
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_12
 "error: rqlite: location must start with \"rqlite://\""
 
 ### rq_lit_120
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_121
 "dsn: http://localhost:4001?disableClusterDiscovery=true\ntls=false insecure=false"
@@ -86,13 +86,13 @@
 "dsn: http://sakila:s3cret@localhost:4001\ntls=false insecure=false"
 
 ### rq_lit_124
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_125
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_126
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_127
 "dsn: http://LOCALHOST:4001\ntls=false insecure=false"
@@ -101,34 +101,34 @@
 "dsn: http://localhost:4001?disableClusterDiscovery=TRUE\ntls=false insecure=false"
 
 ### rq_lit_129
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_13
 "dsn: http://sakila:p_ssW0rd@localhost:4001\ntls=false insecure=false"
 
 ### rq_lit_130
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_131
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_132
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_133
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_134
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_135
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_136
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_137
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_138
 "error: rqlite: location is missing host"
@@ -146,22 +146,22 @@
 "dsn: http://sakila:p_ssW0rd@localhost:4001?level=strong\ntls=false insecure=false"
 
 ### rq_lit_17
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_18
 "error: rqlite: location must start with \"rqlite://\""
 
 ### rq_lit_19
-"error"
+"error: resolve secrets for @rq_lit_19: resolve ${keyring:demo}: unknown secret scheme"
 
 ### rq_lit_2
 "dsn: http://server:4001\ntls=false insecure=false"
 
 ### rq_lit_20
-"error"
+"error: resolve secrets for @rq_lit_20: resolve ${keyring:demo}: unknown secret scheme"
 
 ### rq_lit_21
-"error"
+"error: resolve secrets for @rq_lit_21: resolve ${keyring:demo}: unknown secret scheme"
 
 ### rq_lit_22
 "dsn: http://alice:s3cret@localhost:4001\ntls=false insecure=false"
@@ -173,7 +173,7 @@
 "dsn: http://alice:1234#s3cret@db/sakila\ntls=false insecure=false"
 
 ### rq_lit_25
-"error"
+"error: rqlite: parse location: invalid port \"xxxxx\" after host"
 
 ### rq_lit_26
 "dsn: http://host:4001\ntls=false insecure=false"
@@ -188,7 +188,7 @@
 "dsn: https://host:4001?level=strong\ntls=true insecure=false"
 
 ### rq_lit_3
-"error"
+"error: rqlite: parse location: invalid port \"xxxxx\" after host"
 
 ### rq_lit_30
 "dsn: http://host:4001\ntls=false insecure=false"
@@ -200,7 +200,7 @@
 "dsn: https://alice:pw@host:4001\ntls=true insecure=false"
 
 ### rq_lit_33
-"error"
+"error: rqlite: parse location: invalid port \"xxxxx\" after host"
 
 ### rq_lit_34
 "dsn: http://alice:hunter2@localhost:4001/mydb?auth_token=abc\ntls=false insecure=false"
@@ -209,7 +209,7 @@
 "error: rqlite: location must start with \"rqlite://\""
 
 ### rq_lit_36
-"error"
+"error: resolve secrets for @rq_lit_36: resolve ${keyring:demo}: unknown secret scheme"
 
 ### rq_lit_37
 "error: rqlite: location must start with \"rqlite://\""
@@ -221,7 +221,7 @@
 "error: rqlite: location must start with \"rqlite://\""
 
 ### rq_lit_4
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_40
 "error: rqlite: location must start with \"rqlite://\""
@@ -254,7 +254,7 @@
 "error: rqlite: location must start with \"rqlite://\""
 
 ### rq_lit_5
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_50
 "error: rqlite: location must start with \"rqlite://\""
@@ -263,7 +263,7 @@
 "error: rqlite: location must start with \"rqlite://\""
 
 ### rq_lit_52
-"error"
+"error: resolve secrets for @rq_lit_52: resolve ${keyring:demo}: unknown secret scheme"
 
 ### rq_lit_53
 "dsn: http://localhost:4001/mydb#auth_token=s3cret\ntls=false insecure=false"
@@ -272,7 +272,7 @@
 "dsn: http://localhost:4001/mydb#auth_token=\ntls=false insecure=false"
 
 ### rq_lit_55
-"error"
+"error: rqlite: parse location: invalid port \"xxxxx\" after host"
 
 ### rq_lit_56
 "error: rqlite: location is missing host"
@@ -299,7 +299,7 @@
 "error: rqlite: location must start with \"rqlite://\""
 
 ### rq_lit_63
-"error"
+"error: rqlite: parse location: invalid port \"xxxxx\" after host"
 
 ### rq_lit_64
 "error: rqlite: location must start with \"rqlite://\""
@@ -311,7 +311,7 @@
 "dsn: http://alice:s3cret:4001\ntls=false insecure=false"
 
 ### rq_lit_67
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_68
 "error: rqlite: location is missing host"
@@ -320,7 +320,7 @@
 "error: rqlite: location must start with \"rqlite://\""
 
 ### rq_lit_7
-"error"
+"error: rqlite: parse location: <cause>"
 
 ### rq_lit_70
 "error: rqlite: location must start with \"rqlite://\""
@@ -353,7 +353,7 @@
 "error: rqlite: tls must be \"true\" or \"false\", got \"maybe\""
 
 ### rq_lit_8
-"error"
+"error: rqlite: parse location: invalid port \"xxxxx\" after host"
 
 ### rq_lit_80
 "error: rqlite: tls must be \"true\" or \"false\", got \"\""
@@ -392,25 +392,25 @@
 "error: rqlite: location must start with \"rqlite://\""
 
 ### rq_lit_91
-"error"
+"error: rqlite: parse location: invalid port \"xxxxx\" after host"
 
 ### rq_lit_92
-"error"
+"error: rqlite: parse location: invalid port \"xxxxx\" after host"
 
 ### rq_lit_93
-"error"
+"error: rqlite: parse location: invalid port \"xxxxx\" after host"
 
 ### rq_lit_94
-"error"
+"error: rqlite: parse location: invalid port \"xxxxx\" after host"
 
 ### rq_lit_95
-"error"
+"error: rqlite: parse location: invalid URL escape \"xxxxx\""
 
 ### rq_lit_96
 "error: rqlite: insecure has no effect without tls=true; either add tls=true or remove insecure"
 
 ### rq_lit_97
-"error"
+"error: resolve secrets for @rq_lit_97: resolve ${keyring:abc123}: unknown secret scheme"
 
 ### rq_lit_98
 "error: rqlite: location must start with \"rqlite://\""

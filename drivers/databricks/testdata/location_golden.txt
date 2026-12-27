@@ -218,7 +218,7 @@
 "dsn: error: databricks: location has no personal access token\ncatalog: error: databricks: location has no personal access token"
 
 ### dbx_lit_72
-"error"
+"error: resolve secrets for @dbx_lit_72: resolve ${keyring:abcdefghjk}: unknown secret scheme"
 
 ### dbx_lit_73
 "dsn: token:dapiSECRET@h:443/sql/1.0/warehouses/abc?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@h:443/sql/1.0/warehouses/abc?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"

@@ -35,7 +35,7 @@
 "dsn: sqlserver://:@localhost?dial+timeout=10&disableretry=false\ncatalog: sqlserver://:@localhost?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_lit_19
-"error"
+"error: resolve secrets for @ms_lit_19: resolve ${file:/run/secrets/token}: unknown secret scheme"
 
 ### ms_lit_2
 "dsn: sqlserver://sakila:p_ssW0rd@server:1433?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://sakila:p_ssW0rd@server:1433?database=cat&dial+timeout=10&disableretry=false"
@@ -56,10 +56,10 @@
 "dsn: sqlserver://sq:s3cret@localhost?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://sq:s3cret@localhost?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_lit_25
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_lit_26
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_lit_27
 "dsn: sqlserver://alice:@db?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:@db?database=cat&dial+timeout=10&disableretry=false"
@@ -68,10 +68,10 @@
 "dsn: sqlserver://:@alice:1234?dial+timeout=10&disableretry=false\ncatalog: sqlserver://:@alice:1234?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_lit_29
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_lit_3
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_lit_30
 "dsn: sqlserver://alice:@server:1433?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:@server:1433?database=cat&dial+timeout=10&disableretry=false"
@@ -89,7 +89,7 @@
 "dsn: sqlserver://:@db;password=?dial+timeout=10&disableretry=false\ncatalog: sqlserver://:@db;password=?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_lit_35
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_lit_36
 "dsn: sqlserver://sa:ab@db?dial+timeout=10&disableretry=false\ncatalog: sqlserver://sa:ab@db?database=cat&dial+timeout=10&disableretry=false"
@@ -149,19 +149,19 @@
 "error: parse placeholders for @ms_lit_6: unclosed ${...} at offset 55"
 
 ### ms_lit_7
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_lit_8
 "dsn: sqlserver://sq:p_ssW0rd@localhost?database=sqtest&dial+timeout=10&disableretry=false\ncatalog: sqlserver://sq:p_ssW0rd@localhost?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_lit_9
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_odbc_1
 "dsn: sqlserver://alice:hunter;2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hunter;2@db.example?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_pw_1
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_pw_10
 "dsn: sqlserver://u:a%3Ab@h:1/d?dial+timeout=10&disableretry=false\ncatalog: sqlserver://u:a%3Ab@h:1/d?database=cat&dial+timeout=10&disableretry=false"
@@ -176,25 +176,25 @@
 "dsn: sqlserver://u:a&b@h:1/d?dial+timeout=10&disableretry=false\ncatalog: sqlserver://u:a&b@h:1/d?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_pw_2
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_pw_3
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_pw_4
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_pw_5
 "dsn: sqlserver://u:a%40b@h:1/d?dial+timeout=10&disableretry=false\ncatalog: sqlserver://u:a%40b@h:1/d?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_pw_6
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_pw_7
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_pw_8
-"dsn: error\ncatalog: error"
+"dsn: error: <cause>\ncatalog: error: <cause>"
 
 ### ms_pw_9
 "dsn: sqlserver://:@u:12/b@h:1/d?dial+timeout=10&disableretry=false\ncatalog: sqlserver://:@u:12/b@h:1/d?database=cat&dial+timeout=10&disableretry=false"

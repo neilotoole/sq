@@ -42,6 +42,7 @@ func poolConfigRecord(src *source.Source, includeConnTimeout bool) string {
 		fallbacks[i] = fmt.Sprintf("%q:%d", fb.Host, fb.Port)
 	}
 	// fmt prints a map in the order of its keys.
-	return fmt.Sprintf("user=%q password=%q host=%q port=%d database=%q params=%q fallbacks=%v",
-		cfg.User, cfg.Password, cfg.Host, cfg.Port, cfg.Database, cfg.RuntimeParams, fallbacks)
+	return fmt.Sprintf("user=%q password=%q host=%q port=%d database=%q timeout=%v params=%q fallbacks=%v",
+		cfg.User, cfg.Password, cfg.Host, cfg.Port, cfg.Database, cfg.ConnectTimeout,
+		cfg.RuntimeParams, fallbacks)
 }

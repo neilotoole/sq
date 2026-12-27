@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	gocql "github.com/apache/cassandra-gocql-driver/v2"
+
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -30,6 +32,14 @@ func clusterRecord(src *source.Source) string {
 	if err != nil {
 		return golden.ErrText(err)
 	}
-	return fmt.Sprintf("hosts=%q port=%d keyspace=%q auth=%+v tls=%v",
-		cfg.Hosts, cfg.Port, cfg.Keyspace, cfg.Authenticator, cfg.SslOpts != nil)
+	auth := "none"
+	switch a := cfg.Authenticator.(type) {
+	case nil:
+	case gocql.PasswordAuthenticator:
+		auth = fmt.Sprintf("user=%q password=%q", a.Username, a.Password)
+	default:
+		auth = fmt.Sprintf("%T", a)
+	}
+	return fmt.Sprintf("hosts=%q port=%d keyspace=%q auth=(%s) tls=%v",
+		cfg.Hosts, cfg.Port, cfg.Keyspace, auth, cfg.SslOpts != nil)
 }

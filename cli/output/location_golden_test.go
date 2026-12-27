@@ -62,18 +62,21 @@ type metadataRenderer struct {
 // metadataRenderers returns a renderer for each writer, with redaction on and
 // off, and for a location that's a template and one that's resolved.
 func metadataRenderers() []metadataRenderer {
+	// The table writer has its own code for each value of showSchema, and
+	// mermaid draws only the schema.
 	writers := []struct {
-		name string
-		fn   func(out io.Writer, pr *output.Printing) output.MetadataWriter
+		name        string
+		fn          func(out io.Writer, pr *output.Printing) output.MetadataWriter
+		showSchemas []bool
 	}{
-		{"table", tablew.NewMetadataWriter},
-		{"markdown", markdownw.NewMetadataWriter},
+		{"table", tablew.NewMetadataWriter, []bool{false, true}},
+		{"markdown", markdownw.NewMetadataWriter, []bool{false}},
 		{"html", func(out io.Writer, pr *output.Printing) output.MetadataWriter {
 			return htmlw.NewMetadataWriter(out, pr, false)
-		}},
-		{"json", jsonw.NewMetadataWriter},
-		{"yaml", yamlw.NewMetadataWriter},
-		{"mermaid", mermaidw.NewMetadataWriter},
+		}, []bool{false}},
+		{"json", jsonw.NewMetadataWriter, []bool{false}},
+		{"yaml", yamlw.NewMetadataWriter, []bool{false}},
+		{"mermaid", mermaidw.NewMetadataWriter, []bool{true}},
 	}
 
 	newPrinting := func(redact bool) *output.Printing {
@@ -88,13 +91,7 @@ func metadataRenderers() []metadataRenderer {
 		for _, resolved := range []bool{false, true} {
 			suffix := fmt.Sprintf(" redact=%v resolved=%v", redact, resolved)
 			for _, w := range writers {
-				// The table writer has its own code for each value.
-				for _, showSchema := range []bool{false, true} {
-					// Mermaid draws only the schema.
-					if w.name == "mermaid" && !showSchema {
-						continue
-					}
-
+				for _, showSchema := range w.showSchemas {
 					renderers = append(renderers, metadataRenderer{
 						name: fmt.Sprintf("%s%s schema=%v", w.name, suffix, showSchema),
 						render: func(t *testing.T, loc string) string {

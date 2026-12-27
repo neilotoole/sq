@@ -5,7 +5,7 @@
 "dsn: sakila:p_ssW0rd@tcp(localhost:3306)/sakila?parseTime=true\ntinyInt1IsBool: true"
 
 ### my_lit_10
-"error"
+"error: resolve secrets for @my_lit_10: resolve ${file:/run/secrets/db_pw}: unknown secret scheme"
 
 ### my_lit_11
 "error: invalid source location for @my_lit_11"
@@ -86,7 +86,7 @@
 "error: invalid source location for @my_lit_34"
 
 ### my_lit_35
-"error"
+"error: invalid source location for @my_lit_35: invalid port \"xxxxx\" after host"
 
 ### my_lit_36
 "error: invalid source location for @my_lit_36"
@@ -134,28 +134,28 @@
 "dsn: sakila:p_ssW0rd@tcp(localhost:3306)/sqtest?allowCleartextPasswords=true&allowOldPasswords=true&parseTime=true\ntinyInt1IsBool: true"
 
 ### my_lit_5
-"error"
+"error: invalid source location for @my_lit_5: invalid port \"xxxxx\" after host"
 
 ### my_lit_50
 "error: invalid source location for @my_lit_50"
 
 ### my_lit_51
-"error"
+"error: invalid source location for @my_lit_51: invalid port \"xxxxx\" after host"
 
 ### my_lit_52
-"error"
+"error: invalid source location for @my_lit_52: <cause>"
 
 ### my_lit_53
-"error"
+"error: invalid source location for @my_lit_53: invalid port \"xxxxx\" after host"
 
 ### my_lit_54
-"error"
+"error: invalid source location for @my_lit_54: invalid port \"xxxxx\" after host"
 
 ### my_lit_55
-"error"
+"error: invalid source location for @my_lit_55: invalid URL escape \"xxxxx\""
 
 ### my_lit_56
-"error"
+"error: invalid source location mysql://alice:xxxxx@db/sakila?parseTime=maybe: <cause>"
 
 ### my_lit_57
 "error: invalid source location for @my_lit_57"
@@ -164,10 +164,10 @@
 "error: invalid source location for @my_lit_58"
 
 ### my_lit_59
-"error"
+"error: invalid source location mysql://sakila:xxxxx@localhost:3306/sakila?tinyInt1IsBool=: <cause>"
 
 ### my_lit_6
-"error"
+"error: invalid source location for @my_lit_6: invalid port \"xxxxx\" after host"
 
 ### my_lit_7
 "dsn: sakila:p_ssW0rd@tcp(localhost:3306)/sakila?parseTime=true\ntinyInt1IsBool: true"
@@ -179,7 +179,7 @@
 "error: invalid source location for @my_lit_9"
 
 ### my_pw_1
-"error"
+"error: invalid source location for @my_pw_1: invalid port \"xxxxx\" after host"
 
 ### my_pw_10
 "dsn: u:a:b@tcp(h:1)/d?parseTime=true\ntinyInt1IsBool: true"
@@ -194,25 +194,25 @@
 "dsn: u:a&b@tcp(h:1)/d?parseTime=true\ntinyInt1IsBool: true"
 
 ### my_pw_2
-"error"
+"error: invalid source location for @my_pw_2: invalid port \"xxxxx\" after host"
 
 ### my_pw_3
-"error"
+"error: invalid source location for @my_pw_3: <cause>"
 
 ### my_pw_4
-"error"
+"error: invalid source location for @my_pw_4: <cause>"
 
 ### my_pw_5
 "dsn: u:a@b@tcp(h:1)/d?parseTime=true\ntinyInt1IsBool: true"
 
 ### my_pw_6
-"error"
+"error: invalid source location for @my_pw_6: invalid port \"xxxxx\" after host"
 
 ### my_pw_7
-"error"
+"error: invalid source location for @my_pw_7: invalid URL escape \"xxxxx\""
 
 ### my_pw_8
-"error"
+"error: invalid source location for @my_pw_8: <cause>"
 
 ### my_pw_9
 "error: invalid source location for @my_pw_9"

@@ -56,7 +56,7 @@ func TestLocation_Golden(t *testing.T) {
 	exec := func(from *testrun.TestRun, args ...string) {
 		tr := testrun.New(t.Context(), t, from).Hush()
 		require.NoError(t, tr.Exec(args...), "sq %s", strings.Join(args, " "))
-		got["sq "+strings.Join(args, " ")] = tr.Out.String()
+		got["sq "+strings.Join(args, " ")] = withoutVersion(tr.Out.String())
 	}
 
 	for _, args := range goldenListingArgSet {
@@ -81,14 +81,20 @@ func TestLocation_Golden(t *testing.T) {
 	require.True(t, ok)
 	data, err := os.ReadFile(store.Path)
 	require.NoError(t, err)
-	saved := goldenSchemaLineRx.ReplaceAllString(string(data), "# $$schema: <schema>")
-	got["saved sq.yml"] = goldenConfigVersRx.ReplaceAllString(saved, "config.version: <version>")
+	got["saved sq.yml"] = withoutVersion(string(data))
 
 	for _, c := range cases {
 		got["add "+c.Name] = addLocationRecord(t, c)
 	}
 
 	golden.Check(t, "testdata/location_golden.txt", got)
+}
+
+// withoutVersion returns out with the lines of a config that name the version
+// of sq replaced.
+func withoutVersion(out string) string {
+	out = goldenSchemaLineRx.ReplaceAllString(out, "# $$schema: <schema>")
+	return goldenConfigVersRx.ReplaceAllString(out, "config.version: <version>")
 }
 
 // canExpand reports whether reg can resolve every placeholder of loc. Arg reg

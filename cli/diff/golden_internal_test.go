@@ -12,12 +12,16 @@ import (
 )
 
 // TestSourceMeta_Golden records the YAML that "sq diff" compares for a source,
-// for each location of the corpus, as a template and as resolved text.
+// for each core location of the corpus, as a template and as resolved text.
 func TestSourceMeta_Golden(t *testing.T) {
 	reg := loccorpus.Setup(t)
 
 	got := map[string]string{}
 	for _, c := range loccorpus.Cases() {
+		if !c.Core {
+			continue
+		}
+
 		template, err := renderSourceMeta2YAML(&metadata.Source{Location: c.Location})
 		if err != nil {
 			template = golden.ErrText(err)

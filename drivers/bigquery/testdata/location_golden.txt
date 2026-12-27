@@ -50,7 +50,7 @@
 "open: {\"p\" \"d\" \"p\" \"/Users/a@b.com/k.json\"}\ncatalog: {\"cat\" \"sch\" \"p\" \"/Users/a@b.com/k.json\"}"
 
 ### bq_lit_23
-"error"
+"error: resolve secrets for @bq_lit_23: resolve ${file:/a&b@c}: unknown secret scheme"
 
 ### bq_lit_24
 "open: {\"my-project\" \"d\" \"my-project\" \"/keys/sa.json\"}\ncatalog: {\"cat\" \"sch\" \"my-project\" \"/keys/sa.json\"}"
@@ -104,7 +104,7 @@
 "open: {\"neil.o:hun\" \"ter2\" \"a@b\" \"\"}\ncatalog: {\"cat\" \"sch\" \"a@b\" \"\"}"
 
 ### bq_lit_4
-"error"
+"error: resolve secrets for @bq_lit_4: resolve ${file:/dir/ds}: unknown secret scheme"
 
 ### bq_lit_40
 "open: error: open @bq_lit_40: bigquery: invalid location: unknown param\ncatalog: error: open @bq_lit_40: bigquery: invalid location: unknown param"
@@ -146,7 +146,7 @@
 "open: error: open @bq_lit_51: bigquery: location doesn't start with \"bigquery://\"\ncatalog: error: open @bq_lit_51: bigquery: location doesn't start with \"bigquery://\""
 
 ### bq_lit_52
-"error"
+"error: resolve secrets for @bq_lit_52: resolve ${keyring:abc}: unknown secret scheme"
 
 ### bq_lit_53
 "open: error: open @bq_lit_53: bigquery: invalid location: unknown param\ncatalog: error: open @bq_lit_53: bigquery: invalid location: unknown param"
@@ -212,7 +212,7 @@
 "open: error: open @bq_lit_71: bigquery: invalid location: invalid project\ncatalog: error: open @bq_lit_71: bigquery: invalid location: invalid project"
 
 ### bq_lit_72
-"error"
+"error: resolve secrets for @bq_lit_72: resolve ${file:/a&b%zz}: unknown secret scheme"
 
 ### bq_lit_73
 "open: error: open @bq_lit_73: bigquery: invalid location: invalid project\ncatalog: error: open @bq_lit_73: bigquery: invalid location: invalid project"
@@ -254,16 +254,16 @@
 "open: error: open @bq_lit_84: bigquery: location doesn't start with \"bigquery://\"\ncatalog: error: open @bq_lit_84: bigquery: location doesn't start with \"bigquery://\""
 
 ### bq_lit_85
-"error"
+"error: resolve secrets for @bq_lit_85: resolve ${file:/a?b}: unknown secret scheme"
 
 ### bq_lit_86
-"error"
+"error: resolve secrets for @bq_lit_86: resolve ${file:/a&b}: unknown secret scheme"
 
 ### bq_lit_87
-"error"
+"error: resolve secrets for @bq_lit_87: resolve ${file:/a?b}: unknown secret scheme"
 
 ### bq_lit_88
-"error"
+"error: resolve secrets for @bq_lit_88: resolve ${file:/a?b}: unknown secret scheme"
 
 ### bq_lit_89
 "open: error: open @bq_lit_89: bigquery: invalid location: invalid project\ncatalog: error: open @bq_lit_89: bigquery: invalid location: invalid project"

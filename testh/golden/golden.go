@@ -11,14 +11,16 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/user"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/secret"
 )
 
 // update regenerates a golden file instead of asserting against it:
@@ -32,9 +34,8 @@ const maxReported = 10
 // Check compares got, which maps a case name to its result, with the golden
 // file at path. With flag -update, it writes got to path instead.
 //
-// In the results, the working directory is replaced with "<cwd>" and the home
-// directory with "<home>", so that the file doesn't depend on where, or by
-// whom, the test is run.
+// In the results, the working directory is replaced with "<cwd>", so that the
+// file doesn't depend on where the test is run.
 //
 // Each case is stored as a "### name" header followed by the Go-quoted result,
 // so that a changed ANSI escape or control character shows up as readable text.
@@ -75,8 +76,11 @@ func Check(t *testing.T, path string, got map[string]string) {
 			t.Errorf("case %q missing from %s; rerun with -update", name, path)
 			continue
 		}
-		t.Errorf("output changed for %q in %s; if intentional, rerun with -update\nwant: %q\ngot:  %q",
-			name, path, wantCase, clean[name])
+		detail := fmt.Sprintf("want: %q\ngot:  %q", wantCase, clean[name])
+		if strings.Contains(wantCase, "\n") || strings.Contains(clean[name], "\n") {
+			detail = "lines that differ (-want +got):\n" + lineDiff(wantCase, clean[name])
+		}
+		t.Errorf("output changed for %q in %s; if intentional, rerun with -update\n%s", name, path, detail)
 	}
 	if changed > maxReported {
 		t.Errorf("%d cases differ from %s; %d are shown", changed, path, maxReported)
@@ -89,10 +93,13 @@ func Check(t *testing.T, path string, got map[string]string) {
 	}
 }
 
-// ErrText returns what a golden file records for err. For an error that sq
-// created, that's its text. For one that comes from a library, it's only
-// "error", so that updating the library doesn't break a test. It returns ""
-// if err is nil.
+// ErrText returns what a golden file records for err. It returns "" if err is
+// nil.
+//
+// What sq says is recorded as it is, including its sentinels. The text of an
+// error from a library, or from the standard library, is replaced with
+// "<cause>", so that updating the library doesn't break a test, while the
+// context that sq adds, which can show a location, is still compared.
 func ErrText(err error) string {
 	if err == nil {
 		return ""
@@ -103,45 +110,92 @@ func ErrText(err error) string {
 		root = next
 	}
 
-	// The type of an error that package errz creates, which it doesn't export.
-	if fmt.Sprintf("%T", root) != "*errz.errz" {
-		return "error"
+	msg := err.Error()
+	if isSQError(root) {
+		return "error: " + msg
 	}
-	return "error: " + err.Error()
+
+	// The cause is at the end of the message, or, if it's empty, follows it.
+	cause := root.Error()
+	if i := strings.LastIndex(msg, cause); i >= 0 {
+		msg = msg[:i] + "<cause>" + msg[i+len(cause):]
+	}
+	return "error: " + msg
 }
 
-// pathReplacer returns a replacer for the working directory and the home
-// directory, in the forms that they can take in a result.
+// sqSentinels are the errors that sq creates with errors.New, whose type
+// doesn't show that they're sq's, and which a location can lead to.
+var sqSentinels = []error{secret.ErrNotFound, secret.ErrUnknownScheme}
+
+// isSQError reports whether sq created err.
+func isSQError(err error) bool {
+	if slices.Contains(sqSentinels, err) {
+		return true
+	}
+
+	typ := reflect.TypeOf(err)
+	if typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	return strings.HasPrefix(typ.PkgPath(), "github.com/neilotoole/sq/")
+}
+
+// pathReplacer returns a replacer for the working directory, in the forms that
+// it can take in a result.
 func pathReplacer(t *testing.T) *strings.Replacer {
 	t.Helper()
 
+	dir, err := os.Getwd()
+	require.NoError(t, err)
+	dirs := []string{dir}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != dir {
+		dirs = append(dirs, resolved)
+	}
+
 	var pairs []string
-	add := func(dir, repl string) {
-		if len(dir) < 2 {
-			return
-		}
-		dirs := []string{dir}
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != dir {
-			dirs = append(dirs, resolved)
-		}
-		for _, d := range dirs {
-			pairs = append(pairs, d, repl,
-				(&url.URL{Path: d}).EscapedPath(), repl,
-				url.QueryEscape(d), repl)
+	for _, d := range dirs {
+		pairs = append(pairs, d, "<cwd>",
+			(&url.URL{Path: d}).EscapedPath(), "<cwd>",
+			url.QueryEscape(d), "<cwd>")
+	}
+	return strings.NewReplacer(pairs...)
+}
+
+// lineDiff returns the lines that differ between want and got, numbered and
+// quoted: those of want with "-", and those of got with "+".
+func lineDiff(want, got string) string {
+	a, b := strings.Split(want, "\n"), strings.Split(got, "\n")
+
+	// common[i][j] is the length of the longest common subsequence of a[i:] and
+	// b[j:].
+	common := make([][]int, len(a)+1)
+	for i := range common {
+		common[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				common[i][j] = common[i+1][j+1] + 1
+			} else {
+				common[i][j] = max(common[i+1][j], common[i][j+1])
+			}
 		}
 	}
 
-	// The working directory goes first, because it can be in the home directory.
-	cwd, err := os.Getwd()
-	require.NoError(t, err)
-	add(cwd, "<cwd>")
-	if home, err := os.UserHomeDir(); err == nil {
-		add(home, "<home>")
+	var sb strings.Builder
+	for i, j := 0, 0; i < len(a) || j < len(b); {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			i, j = i+1, j+1
+		case j >= len(b) || (i < len(a) && common[i+1][j] >= common[i][j+1]):
+			fmt.Fprintf(&sb, "-%d: %q\n", i+1, a[i])
+			i++
+		default:
+			fmt.Fprintf(&sb, "+%d: %q\n", j+1, b[j])
+			j++
+		}
 	}
-	if u, err := user.Current(); err == nil {
-		add(u.HomeDir, "<home>")
-	}
-	return strings.NewReplacer(pairs...)
+	return sb.String()
 }
 
 // write writes cases to path, in the order of names.

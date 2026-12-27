@@ -11,7 +11,7 @@
 "oracle://sakila:p%40ss%2FW%250rd+&x@host:1522/SAKILA?PREFETCH_ROWS=7&SERVER+LOCATION=UTC&TRACE+FILE=a%26b.log"
 
 ### or_lit_12
-"error"
+"error: invalid source location for @or_lit_12: invalid URL escape \"xxxxx\""
 
 ### or_lit_13
 "oracle://sakila:p_ssW0rd@host:1521/SAKILA?SERVER+LOCATION=UTC"
@@ -20,19 +20,19 @@
 "oracle://u:p@localhost:1521/x?SERVER+LOCATION=UTC"
 
 ### or_lit_15
-"error"
+"error: invalid source location for @or_lit_15: invalid port \"xxxxx\" after host"
 
 ### or_lit_16
-"error"
+"error: invalid source location for @or_lit_16: <cause>"
 
 ### or_lit_17
-"error"
+"error: invalid source location for @or_lit_17: invalid port \"xxxxx\" after host"
 
 ### or_lit_18
-"error"
+"error: invalid source location for @or_lit_18: invalid port \"xxxxx\" after host"
 
 ### or_lit_19
-"error"
+"error: invalid source location for @or_lit_19: invalid URL escape \"xxxxx\""
 
 ### or_lit_2
 "oracle://sakila:p_ssW0rd@localhost:1521/sakila?SERVER+LOCATION=UTC"
@@ -62,7 +62,7 @@
 "tcp://alice:hunter2@db.example:1521/ORCLPDB1?SERVER+LOCATION=UTC"
 
 ### or_pw_1
-"error"
+"error: invalid source location for @or_pw_1: invalid port \"xxxxx\" after host"
 
 ### or_pw_10
 "oracle://u:a%3Ab@h:1/d?SERVER+LOCATION=UTC"
@@ -77,25 +77,25 @@
 "oracle://u:a&b@h:1/d?SERVER+LOCATION=UTC"
 
 ### or_pw_2
-"error"
+"error: invalid source location for @or_pw_2: invalid port \"xxxxx\" after host"
 
 ### or_pw_3
-"error"
+"error: invalid source location for @or_pw_3: <cause>"
 
 ### or_pw_4
-"error"
+"error: invalid source location for @or_pw_4: <cause>"
 
 ### or_pw_5
 "oracle://u:a%40b@h:1/d?SERVER+LOCATION=UTC"
 
 ### or_pw_6
-"error"
+"error: invalid source location for @or_pw_6: invalid port \"xxxxx\" after host"
 
 ### or_pw_7
-"error"
+"error: invalid source location for @or_pw_7: invalid URL escape \"xxxxx\""
 
 ### or_pw_8
-"error"
+"error: invalid source location for @or_pw_8: <cause>"
 
 ### or_pw_9
 "oracle://u:12/b@h:1/d?SERVER+LOCATION=UTC"

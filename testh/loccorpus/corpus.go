@@ -48,6 +48,7 @@ type Case struct {
 // Cases returns the corpus.
 func Cases() []Case {
 	var cases []Case
+	names := map[string]bool{}
 	for line := range strings.Lines(corpus) {
 		line = strings.TrimSuffix(line, "\n")
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -62,6 +63,11 @@ func Cases() []Case {
 		if err != nil {
 			panic("loccorpus: malformed location: " + line)
 		}
+
+		if names[fields[0]] {
+			panic("loccorpus: duplicate name: " + fields[0])
+		}
+		names[fields[0]] = true
 
 		typ := drivertype.Type(fields[1])
 		if typ == "-" {

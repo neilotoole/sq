@@ -2,19 +2,19 @@
 # Each case is the exact writer output, Go-quoted so ANSI escapes stay readable.
 
 ### ca_hosts_1
-"open: hosts=[\"h1.example:9042\" \"h2.example:9042\"] port=9042 keyspace=\"sakila\" auth={Username:alice Password:hunter2 AllowedAuthenticators:[]} tls=false\nschema: hosts=[\"h1.example:9042\" \"h2.example:9042\"] port=9042 keyspace=\"sch\" auth={Username:alice Password:hunter2 AllowedAuthenticators:[]} tls=false"
+"open: hosts=[\"h1.example:9042\" \"h2.example:9042\"] port=9042 keyspace=\"sakila\" auth=(user=\"alice\" password=\"hunter2\") tls=false\nschema: hosts=[\"h1.example:9042\" \"h2.example:9042\"] port=9042 keyspace=\"sch\" auth=(user=\"alice\" password=\"hunter2\") tls=false"
 
 ### ca_lit_1
-"open: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"sakila\" auth={Username:sakila Password:p_ssW0rd AllowedAuthenticators:[]} tls=false\nschema: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"sch\" auth={Username:sakila Password:p_ssW0rd AllowedAuthenticators:[]} tls=false"
+"open: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"sakila\" auth=(user=\"sakila\" password=\"p_ssW0rd\") tls=false\nschema: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"sch\" auth=(user=\"sakila\" password=\"p_ssW0rd\") tls=false"
 
 ### ca_lit_10
-"open: hosts=[\"h1:9999\" \"h2:9999\"] port=9042 keyspace=\"ks\" auth={Username:alice Password:p@ss AllowedAuthenticators:[]} tls=false\nschema: hosts=[\"h1:9999\" \"h2:9999\"] port=9042 keyspace=\"sch\" auth={Username:alice Password:p@ss AllowedAuthenticators:[]} tls=false"
+"open: hosts=[\"h1:9999\" \"h2:9999\"] port=9042 keyspace=\"ks\" auth=(user=\"alice\" password=\"p@ss\") tls=false\nschema: hosts=[\"h1:9999\" \"h2:9999\"] port=9042 keyspace=\"sch\" auth=(user=\"alice\" password=\"p@ss\") tls=false"
 
 ### ca_lit_11
-"open: hosts=[\"localhost:9042\"] port=9042 keyspace=\"\" auth=<nil> tls=true\nschema: hosts=[\"localhost:9042\"] port=9042 keyspace=\"sch\" auth=<nil> tls=true"
+"open: hosts=[\"localhost:9042\"] port=9042 keyspace=\"\" auth=(none) tls=true\nschema: hosts=[\"localhost:9042\"] port=9042 keyspace=\"sch\" auth=(none) tls=true"
 
 ### ca_lit_12
-"open: hosts=[\"[::1]:9042\"] port=9042 keyspace=\"alternator_my-tbl.v2\" auth=<nil> tls=true\nschema: hosts=[\"[::1]:9042\"] port=9042 keyspace=\"sch\" auth=<nil> tls=true"
+"open: hosts=[\"[::1]:9042\"] port=9042 keyspace=\"alternator_my-tbl.v2\" auth=(none) tls=true\nschema: hosts=[\"[::1]:9042\"] port=9042 keyspace=\"sch\" auth=(none) tls=true"
 
 ### ca_lit_13
 "open: error: cassandra: invalid location: missing host\nschema: error: cassandra: invalid location: missing host"
@@ -38,7 +38,7 @@
 "open: error: cassandra: invalid location: malformed URL\nschema: error: cassandra: invalid location: malformed URL"
 
 ### ca_lit_2
-"open: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"sakila\" auth={Username:sakila Password:p_ssW0rd AllowedAuthenticators:[]} tls=false\nschema: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"sch\" auth={Username:sakila Password:p_ssW0rd AllowedAuthenticators:[]} tls=false"
+"open: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"sakila\" auth=(user=\"sakila\" password=\"p_ssW0rd\") tls=false\nschema: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"sch\" auth=(user=\"sakila\" password=\"p_ssW0rd\") tls=false"
 
 ### ca_lit_20
 "open: error: cassandra: invalid location: malformed URL\nschema: error: cassandra: invalid location: malformed URL"
@@ -71,7 +71,7 @@
 "open: error: cassandra: invalid location: param {timeout}: must not be negative\nschema: error: cassandra: invalid location: param {timeout}: must not be negative"
 
 ### ca_lit_3
-"open: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"ks\" auth={Username:sakila Password:p_ssW0rd AllowedAuthenticators:[]} tls=false\nschema: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"sch\" auth={Username:sakila Password:p_ssW0rd AllowedAuthenticators:[]} tls=false"
+"open: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"ks\" auth=(user=\"sakila\" password=\"p_ssW0rd\") tls=false\nschema: hosts=[\"h1:9042\" \"h2:9042\"] port=9042 keyspace=\"sch\" auth=(user=\"sakila\" password=\"p_ssW0rd\") tls=false"
 
 ### ca_lit_30
 "open: error: cassandra: invalid location: unknown param {consistancy}\nschema: error: cassandra: invalid location: unknown param {consistancy}"
@@ -83,7 +83,7 @@
 "open: error: cassandra: invalid location: params {tls_cert} and {tls_key} require each other\nschema: error: cassandra: invalid location: params {tls_cert} and {tls_key} require each other"
 
 ### ca_lit_4
-"open: hosts=[\"localhost:9042\"] port=9042 keyspace=\"ks\" auth=<nil> tls=false\nschema: hosts=[\"localhost:9042\"] port=9042 keyspace=\"sch\" auth=<nil> tls=false"
+"open: hosts=[\"localhost:9042\"] port=9042 keyspace=\"ks\" auth=(none) tls=false\nschema: hosts=[\"localhost:9042\"] port=9042 keyspace=\"sch\" auth=(none) tls=false"
 
 ### ca_lit_5
 "open: error: cassandra: invalid location: scheme must be {cassandra}\nschema: error: cassandra: invalid location: scheme must be {cassandra}"
@@ -92,7 +92,7 @@
 "open: error: cassandra: invalid location: scheme must be {cassandra}\nschema: error: cassandra: invalid location: scheme must be {cassandra}"
 
 ### ca_lit_7
-"open: hosts=[\"node1.test:9042\"] port=9042 keyspace=\"ks\" auth=<nil> tls=false\nschema: hosts=[\"node1.test:9042\"] port=9042 keyspace=\"sch\" auth=<nil> tls=false"
+"open: hosts=[\"node1.test:9042\"] port=9042 keyspace=\"ks\" auth=(none) tls=false\nschema: hosts=[\"node1.test:9042\"] port=9042 keyspace=\"sch\" auth=(none) tls=false"
 
 ### ca_lit_8
 "open: error: cassandra: invalid location: missing host\nschema: error: cassandra: invalid location: missing host"
@@ -101,14 +101,14 @@
 "open: error: cassandra: invalid location: scheme must be {cassandra}\nschema: error: cassandra: invalid location: scheme must be {cassandra}"
 
 ### ca_tmpl_pw_1
-"open: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sakila\" auth={Username:alice Password:s3cret AllowedAuthenticators:[]} tls=false\nschema: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sch\" auth={Username:alice Password:s3cret AllowedAuthenticators:[]} tls=false"
+"open: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sakila\" auth=(user=\"alice\" password=\"s3cret\") tls=false\nschema: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sch\" auth=(user=\"alice\" password=\"s3cret\") tls=false"
 
 ### ca_tmpl_whole_1
-"open: hosts=[\"h1.example:9042\" \"h2.example:9042\"] port=9042 keyspace=\"sakila\" auth={Username:alice Password:s3cret AllowedAuthenticators:[]} tls=false\nschema: hosts=[\"h1.example:9042\" \"h2.example:9042\"] port=9042 keyspace=\"sch\" auth={Username:alice Password:s3cret AllowedAuthenticators:[]} tls=false"
+"open: hosts=[\"h1.example:9042\" \"h2.example:9042\"] port=9042 keyspace=\"sakila\" auth=(user=\"alice\" password=\"s3cret\") tls=false\nschema: hosts=[\"h1.example:9042\" \"h2.example:9042\"] port=9042 keyspace=\"sch\" auth=(user=\"alice\" password=\"s3cret\") tls=false"
 
 ### ca_url_params_1
-"open: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sakila\" auth={Username:alice Password:hunter2 AllowedAuthenticators:[]} tls=true\nschema: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sch\" auth={Username:alice Password:hunter2 AllowedAuthenticators:[]} tls=true"
+"open: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sakila\" auth=(user=\"alice\" password=\"hunter2\") tls=true\nschema: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sch\" auth=(user=\"alice\" password=\"hunter2\") tls=true"
 
 ### ca_val_ref_1
-"open: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sakila\" auth={Username:alice Password:pa${a:b}word AllowedAuthenticators:[]} tls=false\nschema: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sch\" auth={Username:alice Password:pa${a:b}word AllowedAuthenticators:[]} tls=false"
+"open: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sakila\" auth=(user=\"alice\" password=\"pa${a:b}word\") tls=false\nschema: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sch\" auth=(user=\"alice\" password=\"pa${a:b}word\") tls=false"
 

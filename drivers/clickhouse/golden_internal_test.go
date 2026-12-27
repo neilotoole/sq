@@ -2,6 +2,7 @@ package clickhouse
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/neilotoole/sq/libsq/driver"
@@ -11,8 +12,9 @@ import (
 	"github.com/neilotoole/sq/testh/loccorpus"
 )
 
-// TestConnect_Golden records the location that clickhouse-go gets for each
-// ClickHouse location of the corpus.
+// TestConnect_Golden records, for each ClickHouse location of the corpus, the
+// location that clickhouse-go gets, and the options of the native connection
+// for batch inserts.
 func TestConnect_Golden(t *testing.T) {
 	got := loccorpus.Connect(t, drivertype.ClickHouse, driver.ResolveSourceSecrets, connectRecord)
 	golden.Check(t, "testdata/location_golden.txt", got)
@@ -22,7 +24,15 @@ func TestConnect_Golden(t *testing.T) {
 func connectRecord(src *source.Source) string {
 	loc, err := connInput(context.Background(), src)
 	if err != nil {
-		return golden.ErrText(err)
+		loc = golden.ErrText(err)
 	}
-	return loc
+
+	var batch string
+	if opts, err := batchOptions(src); err != nil {
+		batch = golden.ErrText(err)
+	} else {
+		batch = fmt.Sprintf("addr=%q database=%q user=%q password=%q",
+			opts.Addr, opts.Auth.Database, opts.Auth.Username, opts.Auth.Password)
+	}
+	return "open: " + loc + "\nbatch: " + batch
 }

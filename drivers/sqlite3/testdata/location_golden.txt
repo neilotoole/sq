@@ -2,7 +2,7 @@
 # Each case is the exact writer output, Go-quoted so ANSI escapes stay readable.
 
 ### sl_auth_1
-"rw: file:///data/sakila.db?_auth_user=alice&_auth_pass=hunter2&_txlock=immediate\nro: error: @sl_auth_1: database file does not exist\nro_explicit: error: @sl_auth_1: database file does not exist\n"
+"rw: file://<tmp>/data/sakila.db?_auth_user=alice&_auth_pass=hunter2&_txlock=immediate\nro: file://<tmp>/data/sakila.db?_auth_user=alice&_auth_pass=hunter2&mode=rw\nro_explicit: file://<tmp>/data/sakila.db?_auth_user=alice&_auth_pass=hunter2&mode=ro\n"
 
 ### sl_bare_scheme_1
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -11,7 +11,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_fileuri_2
-"rw: error: @sl_fileuri_2: database file does not exist\nro: error: @sl_fileuri_2: database file does not exist\nro_explicit: error: @sl_fileuri_2: database file does not exist\n"
+"rw: file:<tmp>/data/sakila.db?mode=ro&_txlock=immediate\nro: file:<tmp>/data/sakila.db?mode=ro\nro_explicit: file:<tmp>/data/sakila.db?mode=ro\n"
 
 ### sl_lit_1
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -50,7 +50,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_11
-"rw: file:path/to/sakila.db?_txlock=immediate\nro: error: @sl_lit_11: database file does not exist\nro_explicit: error: @sl_lit_11: database file does not exist\n"
+"rw: file:path/to/sakila.db?_txlock=immediate\nro: file:path/to/sakila.db?mode=rw\nro_explicit: file:path/to/sakila.db?mode=ro\n"
 
 ### sl_lit_110
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -116,7 +116,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_13
-"rw: file:///path/to/sakila.db?_txlock=immediate\nro: error: @sl_lit_13: database file does not exist\nro_explicit: error: @sl_lit_13: database file does not exist\n"
+"rw: file://<tmp>/path/to/sakila.db?_txlock=immediate\nro: file://<tmp>/path/to/sakila.db?mode=rw\nro_explicit: file://<tmp>/path/to/sakila.db?mode=ro\n"
 
 ### sl_lit_130
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -152,19 +152,19 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_140
-"rw: file:///d/x.db?_txlock=immediate\nro: error: @sl_lit_140: database file does not exist\nro_explicit: error: @sl_lit_140: database file does not exist\n"
+"rw: file://<tmp>/d/x.db?_txlock=immediate\nro: file://<tmp>/d/x.db?mode=rw\nro_explicit: file://<tmp>/d/x.db?mode=ro\n"
 
 ### sl_lit_141
-"rw: file:///d/x.db?mode=rwc&_txlock=immediate\nro: error: @sl_lit_141: database file does not exist\nro_explicit: error: @sl_lit_141: database file does not exist\n"
+"rw: file://<tmp>/d/x.db?mode=rwc&_txlock=immediate\nro: file://<tmp>/d/x.db?mode=rwc\nro_explicit: file://<tmp>/d/x.db?mode=rwc&mode=ro\n"
 
 ### sl_lit_142
-"rw: file:///d/x.db?mode=memory&mode=rwc&_txlock=immediate\nro: error: @sl_lit_142: database file does not exist\nro_explicit: error: @sl_lit_142: database file does not exist\n"
+"rw: file://<tmp>/d/x.db?mode=memory&mode=rwc&_txlock=immediate\nro: file://<tmp>/d/x.db?mode=memory&mode=rwc\nro_explicit: file://<tmp>/d/x.db?mode=memory&mode=rwc&mode=ro\n"
 
 ### sl_lit_143
-"rw: file:///d/100%25/x%231.db?_txlock=immediate\nro: error: @sl_lit_143: database file does not exist\nro_explicit: error: @sl_lit_143: database file does not exist\n"
+"rw: file://<tmp>/d/100%25/x%231.db?_txlock=immediate\nro: file://<tmp>/d/100%25/x%231.db?mode=rw\nro_explicit: file://<tmp>/d/100%25/x%231.db?mode=ro\n"
 
 ### sl_lit_144
-"rw: file:/d/x.db?cache=shared&_txlock=immediate\nro: error: @sl_lit_144: database file does not exist\nro_explicit: error: @sl_lit_144: database file does not exist\n"
+"rw: file:<tmp>/d/x.db?cache=shared&_txlock=immediate\nro: file:<tmp>/d/x.db?cache=shared&mode=rw\nro_explicit: file:<tmp>/d/x.db?cache=private&mode=ro\n"
 
 ### sl_lit_145
 "rw: error: @sl_lit_145: missing SQLite database path\nro: error: @sl_lit_145: missing SQLite database path\nro_explicit: error: @sl_lit_145: missing SQLite database path\n"
@@ -194,31 +194,31 @@
 "rw: file:x?mode=memory&cache=shared\nro: file:x?mode=memory&cache=shared\nro_explicit: file:x?mode=memory&cache=private\n"
 
 ### sl_lit_153
-"rw: file:///d/x.db?vfs=memdb&_txlock=immediate\nro: error: @sl_lit_153: database file does not exist\nro_explicit: error: @sl_lit_153: database file does not exist\n"
+"rw: file://<tmp>/d/x.db?vfs=memdb&_txlock=immediate\nro: file://<tmp>/d/x.db?vfs=memdb&mode=rw\nro_explicit: file://<tmp>/d/x.db?vfs=memdb&mode=ro\n"
 
 ### sl_lit_154
 "rw: file:x?mode=memory#frag\nro: file:x?mode=memory#frag\nro_explicit: file:x?mode=memory#frag\n"
 
 ### sl_lit_155
-"rw: file:x?vfs=memdb&_txlock=immediate#frag\nro: error: @sl_lit_155: database file does not exist\nro_explicit: error: @sl_lit_155: database file does not exist\n"
+"rw: file:x?vfs=memdb&_txlock=immediate#frag\nro: file:x?vfs=memdb&mode=rw#frag\nro_explicit: file:x?vfs=memdb&mode=ro#frag\n"
 
 ### sl_lit_156
-"rw: file:/d/x.db?mode=rwc&_txlock=immediate#frag\nro: error: @sl_lit_156: database file does not exist\nro_explicit: error: @sl_lit_156: database file does not exist\n"
+"rw: file:<tmp>/d/x.db?mode=rwc&_txlock=immediate#frag\nro: file:<tmp>/d/x.db?mode=rwc#frag\nro_explicit: file:<tmp>/d/x.db?mode=rwc&mode=ro#frag\n"
 
 ### sl_lit_157
-"rw: file:///d/x.db?mode=memory#frag\nro: file:///d/x.db?mode=memory#frag\nro_explicit: file:///d/x.db?mode=memory#frag\n"
+"rw: file://<tmp>/d/x.db?mode=memory#frag\nro: file://<tmp>/d/x.db?mode=memory#frag\nro_explicit: file://<tmp>/d/x.db?mode=memory#frag\n"
 
 ### sl_lit_158
-"rw: file:///d/x.db?vfs=memdb&_txlock=immediate#frag\nro: error: @sl_lit_158: database file does not exist\nro_explicit: error: @sl_lit_158: database file does not exist\n"
+"rw: file://<tmp>/d/x.db?vfs=memdb&_txlock=immediate#frag\nro: file://<tmp>/d/x.db?vfs=memdb&mode=rw#frag\nro_explicit: file://<tmp>/d/x.db?vfs=memdb&mode=ro#frag\n"
 
 ### sl_lit_159
-"rw: file:///d/x.db?mode=rwc&_txlock=immediate#frag\nro: error: @sl_lit_159: database file does not exist\nro_explicit: error: @sl_lit_159: database file does not exist\n"
+"rw: file://<tmp>/d/x.db?mode=rwc&_txlock=immediate#frag\nro: file://<tmp>/d/x.db?mode=rwc#frag\nro_explicit: file://<tmp>/d/x.db?mode=rwc&mode=ro#frag\n"
 
 ### sl_lit_16
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_160
-"rw: file:///d/x%231.db?mode=memory\nro: file:///d/x%231.db?mode=memory\nro_explicit: file:///d/x%231.db?mode=memory\n"
+"rw: file://<tmp>/d/x%231.db?mode=memory\nro: file://<tmp>/d/x%231.db?mode=memory\nro_explicit: file://<tmp>/d/x%231.db?mode=memory\n"
 
 ### sl_lit_161
 "rw: error: @sl_lit_161: invalid SQLite query parameters\nro: error: @sl_lit_161: invalid SQLite query parameters\nro_explicit: error: @sl_lit_161: invalid SQLite query parameters\n"
@@ -272,13 +272,13 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_177
-"rw: file:///test.db?_txlock=immediate\nro: error: @sl_lit_177: database file does not exist\nro_explicit: error: @sl_lit_177: database file does not exist\n"
+"rw: file://<tmp>/test.db?_txlock=immediate\nro: file://<tmp>/test.db?mode=rw\nro_explicit: file://<tmp>/test.db?mode=ro\n"
 
 ### sl_lit_178
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_179
-"rw: file:C:/dir/sakila.db?_txlock=immediate\nro: error: @sl_lit_179: database file does not exist\nro_explicit: error: @sl_lit_179: database file does not exist\n"
+"rw: file:C:/dir/sakila.db?_txlock=immediate\nro: file:C:/dir/sakila.db?mode=rw\nro_explicit: file:C:/dir/sakila.db?mode=ro\n"
 
 ### sl_lit_18
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -287,19 +287,19 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_181
-"rw: error: @sl_lit_181: database file does not exist\nro: error: @sl_lit_181: database file does not exist\nro_explicit: error: @sl_lit_181: database file does not exist\n"
+"rw: file://<tmp>/test.db?mode=ro&_txlock=immediate\nro: file://<tmp>/test.db?mode=ro\nro_explicit: file://<tmp>/test.db?mode=ro\n"
 
 ### sl_lit_182
-"rw: error: @sl_lit_182: database file does not exist\nro: error: @sl_lit_182: database file does not exist\nro_explicit: error: @sl_lit_182: database file does not exist\n"
+"rw: file://<tmp>/test.db?cache=shared&mode=rw&_txlock=immediate\nro: file://<tmp>/test.db?cache=shared&mode=rw\nro_explicit: file://<tmp>/test.db?cache=private&mode=rw&mode=ro\n"
 
 ### sl_lit_183
-"rw: error: @sl_lit_183: database file does not exist\nro: error: @sl_lit_183: database file does not exist\nro_explicit: error: @sl_lit_183: database file does not exist\n"
+"rw: file://<tmp>/test.db?immutable=1&_txlock=immediate\nro: file://<tmp>/test.db?immutable=1&mode=rw\nro_explicit: file://<tmp>/test.db?immutable=1&mode=ro\n"
 
 ### sl_lit_184
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_185
-"rw: file:sakila.db?_txlock=immediate\nro: error: @sl_lit_185: database file does not exist\nro_explicit: error: @sl_lit_185: database file does not exist\n"
+"rw: file:sakila.db?_txlock=immediate\nro: file:sakila.db?mode=rw\nro_explicit: file:sakila.db?mode=ro\n"
 
 ### sl_lit_186
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -308,7 +308,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_188
-"rw: error: @sl_lit_188: database file does not exist\nro: error: @sl_lit_188: database file does not exist\nro_explicit: error: @sl_lit_188: database file does not exist\n"
+"rw: file://<tmp>/path/to/sakila.db?mode=ro&_txlock=immediate\nro: file://<tmp>/path/to/sakila.db?mode=ro\nro_explicit: file://<tmp>/path/to/sakila.db?mode=ro\n"
 
 ### sl_lit_189
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -317,7 +317,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_190
-"rw: error: @sl_lit_190: database file does not exist\nro: error: @sl_lit_190: database file does not exist\nro_explicit: error: @sl_lit_190: database file does not exist\n"
+"rw: file://<tmp>/path/to/sakila.db?cache=shared&mode=rw&_txlock=immediate\nro: file://<tmp>/path/to/sakila.db?cache=shared&mode=rw\nro_explicit: file://<tmp>/path/to/sakila.db?cache=private&mode=rw&mode=ro\n"
 
 ### sl_lit_191
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -329,13 +329,13 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_194
-"rw: file:C:/Users/neil/work/sq/drivers/sqlite3/testdata/sakila.db?_txlock=immediate\nro: error: @sl_lit_194: database file does not exist\nro_explicit: error: @sl_lit_194: database file does not exist\n"
+"rw: file:C:/Users/neil/work/sq/drivers/sqlite3/testdata/sakila.db?_txlock=immediate\nro: file:C:/Users/neil/work/sq/drivers/sqlite3/testdata/sakila.db?mode=rw\nro_explicit: file:C:/Users/neil/work/sq/drivers/sqlite3/testdata/sakila.db?mode=ro\n"
 
 ### sl_lit_195
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_196
-"rw: file:///data/sakila.db?_txlock=immediate\nro: error: @sl_lit_196: database file does not exist\nro_explicit: error: @sl_lit_196: database file does not exist\n"
+"rw: file://<tmp>/data/sakila.db?_txlock=immediate\nro: file://<tmp>/data/sakila.db?mode=rw\nro_explicit: file://<tmp>/data/sakila.db?mode=ro\n"
 
 ### sl_lit_197
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -347,7 +347,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_2
-"rw: file:///data/alice:?_txlock=immediate\nro: error: @sl_lit_2: database file does not exist\nro_explicit: error: @sl_lit_2: database file does not exist\n"
+"rw: file://<tmp>/data/alice:?_txlock=immediate\nro: file://<tmp>/data/alice:?mode=rw\nro_explicit: file://<tmp>/data/alice:?mode=ro\n"
 
 ### sl_lit_20
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -380,7 +380,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_209
-"rw: file://<cwd>/s3cret?_txlock=immediate\nro: error: @sl_lit_209: database file does not exist\nro_explicit: error: @sl_lit_209: database file does not exist\n"
+"rw: file://<tmp><tmp>/s3cret?_txlock=immediate\nro: file://<tmp><tmp>/s3cret?mode=rw\nro_explicit: file://<tmp><tmp>/s3cret?mode=ro\n"
 
 ### sl_lit_21
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -422,19 +422,19 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_221
-"rw: file:///foo.db?_txlock=immediate\nro: error: @sl_lit_221: database file does not exist\nro_explicit: error: @sl_lit_221: database file does not exist\n"
+"rw: file://<tmp>/foo.db?_txlock=immediate\nro: file://<tmp>/foo.db?mode=rw\nro_explicit: file://<tmp>/foo.db?mode=ro\n"
 
 ### sl_lit_222
-"rw: file:///f.db?access_mode=READ_ONLY&_txlock=immediate\nro: error: @sl_lit_222: database file does not exist\nro_explicit: error: @sl_lit_222: database file does not exist\n"
+"rw: file://<tmp>/f.db?access_mode=READ_ONLY&_txlock=immediate\nro: file://<tmp>/f.db?access_mode=READ_ONLY&mode=rw\nro_explicit: file://<tmp>/f.db?access_mode=READ_ONLY&mode=ro\n"
 
 ### sl_lit_223
-"rw: file:///f.db?access_mode=READ_WRITE&_txlock=immediate\nro: error: @sl_lit_223: database file does not exist\nro_explicit: error: @sl_lit_223: database file does not exist\n"
+"rw: file://<tmp>/f.db?access_mode=READ_WRITE&_txlock=immediate\nro: file://<tmp>/f.db?access_mode=READ_WRITE&mode=rw\nro_explicit: file://<tmp>/f.db?access_mode=READ_WRITE&mode=ro\n"
 
 ### sl_lit_224
-"rw: file:///x.db?_txlock=immediate\nro: error: @sl_lit_224: database file does not exist\nro_explicit: error: @sl_lit_224: database file does not exist\n"
+"rw: file://<tmp>/x.db?_txlock=immediate\nro: file://<tmp>/x.db?mode=rw\nro_explicit: file://<tmp>/x.db?mode=ro\n"
 
 ### sl_lit_225
-"rw: file:x?_txlock=immediate\nro: error: @sl_lit_225: database file does not exist\nro_explicit: error: @sl_lit_225: database file does not exist\n"
+"rw: file:x?_txlock=immediate\nro: file:x?mode=rw\nro_explicit: file:x?mode=ro\n"
 
 ### sl_lit_23
 "error: parse placeholders for @sl_lit_23: unclosed ${...} at offset 6"
@@ -449,13 +449,13 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_27
-"rw: file://<cwd>/%5C%5Cserver%5Cc$%5Cdata%5Csakila.db?_txlock=immediate\nro: error: @sl_lit_27: database file does not exist\nro_explicit: error: @sl_lit_27: database file does not exist\n"
+"rw: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cdata%5Csakila.db?_txlock=immediate\nro: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cdata%5Csakila.db?mode=rw\nro_explicit: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cdata%5Csakila.db?mode=ro\n"
 
 ### sl_lit_28
-"rw: file://<cwd>/%5Cq$x%5Csakila.db?_txlock=immediate\nro: error: @sl_lit_28: database file does not exist\nro_explicit: error: @sl_lit_28: database file does not exist\n"
+"rw: file://<tmp><tmp>/%5Cq$x%5Csakila.db?_txlock=immediate\nro: file://<tmp><tmp>/%5Cq$x%5Csakila.db?mode=rw\nro_explicit: file://<tmp><tmp>/%5Cq$x%5Csakila.db?mode=ro\n"
 
 ### sl_lit_29
-"rw: file://<cwd>/%5C%5Cserver%5Cc$%5Cq$x%5Csakila.db?_txlock=immediate\nro: error: @sl_lit_29: database file does not exist\nro_explicit: error: @sl_lit_29: database file does not exist\n"
+"rw: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cq$x%5Csakila.db?_txlock=immediate\nro: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cq$x%5Csakila.db?mode=rw\nro_explicit: file://<tmp><tmp>/%5C%5Cserver%5Cc$%5Cq$x%5Csakila.db?mode=ro\n"
 
 ### sl_lit_3
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -470,55 +470,55 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_33
-"rw: file:///path/to/sqlite.db?_txlock=immediate\nro: error: @sl_lit_33: database file does not exist\nro_explicit: error: @sl_lit_33: database file does not exist\n"
+"rw: file://<tmp>/path/to/sqlite.db?_txlock=immediate\nro: file://<tmp>/path/to/sqlite.db?mode=rw\nro_explicit: file://<tmp>/path/to/sqlite.db?mode=ro\n"
 
 ### sl_lit_34
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_35
-"rw: file:///path/to/app.db?_auth_pass=p_ssW0rd&_txlock=immediate\nro: error: @sl_lit_35: database file does not exist\nro_explicit: error: @sl_lit_35: database file does not exist\n"
+"rw: file://<tmp>/path/to/app.db?_auth_pass=p_ssW0rd&_txlock=immediate\nro: file://<tmp>/path/to/app.db?_auth_pass=p_ssW0rd&mode=rw\nro_explicit: file://<tmp>/path/to/app.db?_auth_pass=p_ssW0rd&mode=ro\n"
 
 ### sl_lit_36
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_37
-"rw: file:///data/user:p_ssW0rd@host.db?_txlock=immediate\nro: error: @sl_lit_37: database file does not exist\nro_explicit: error: @sl_lit_37: database file does not exist\n"
+"rw: file://<tmp>/data/user:p_ssW0rd@host.db?_txlock=immediate\nro: file://<tmp>/data/user:p_ssW0rd@host.db?mode=rw\nro_explicit: file://<tmp>/data/user:p_ssW0rd@host.db?mode=ro\n"
 
 ### sl_lit_38
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_39
-"error"
+"error: resolve secrets for @sl_lit_39: resolve ${keyring:app_pw}: unknown secret scheme"
 
 ### sl_lit_4
-"rw: file:///path/to/sakila.sqlite?_txlock=immediate\nro: error: @sl_lit_4: database file does not exist\nro_explicit: error: @sl_lit_4: database file does not exist\n"
+"rw: file://<tmp>/path/to/sakila.sqlite?_txlock=immediate\nro: file://<tmp>/path/to/sakila.sqlite?mode=rw\nro_explicit: file://<tmp>/path/to/sakila.sqlite?mode=ro\n"
 
 ### sl_lit_40
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_41
-"rw: file:///data/app.db?_auth_pass=hunter2&_txlock=immediate#frag\nro: error: @sl_lit_41: database file does not exist\nro_explicit: error: @sl_lit_41: database file does not exist\n"
+"rw: file://<tmp>/data/app.db?_auth_pass=hunter2&_txlock=immediate#frag\nro: file://<tmp>/data/app.db?_auth_pass=hunter2&mode=rw#frag\nro_explicit: file://<tmp>/data/app.db?_auth_pass=hunter2&mode=ro#frag\n"
 
 ### sl_lit_42
-"rw: file:///data/app.db?_auth_pass=&_txlock=immediate\nro: error: @sl_lit_42: database file does not exist\nro_explicit: error: @sl_lit_42: database file does not exist\n"
+"rw: file://<tmp>/data/app.db?_auth_pass=&_txlock=immediate\nro: file://<tmp>/data/app.db?_auth_pass=&mode=rw\nro_explicit: file://<tmp>/data/app.db?_auth_pass=&mode=ro\n"
 
 ### sl_lit_43
-"rw: error: @sl_lit_43: database file does not exist\nro: error: @sl_lit_43: database file does not exist\nro_explicit: error: @sl_lit_43: database file does not exist\n"
+"rw: file://<tmp>/data/app.db?_auth_pass=hunter2&mode=ro&_txlock=immediate#frag\nro: file://<tmp>/data/app.db?_auth_pass=hunter2&mode=ro#frag\nro_explicit: file://<tmp>/data/app.db?_auth_pass=hunter2&mode=ro#frag\n"
 
 ### sl_lit_44
-"rw: error: @sl_lit_44: database file does not exist\nro: error: @sl_lit_44: database file does not exist\nro_explicit: error: @sl_lit_44: database file does not exist\n"
+"rw: file://<tmp>/data/app.db?_auth_pass=&mode=ro&_txlock=immediate#frag\nro: file://<tmp>/data/app.db?_auth_pass=&mode=ro#frag\nro_explicit: file://<tmp>/data/app.db?_auth_pass=&mode=ro#frag\n"
 
 ### sl_lit_45
-"rw: file:///data/app.db?_auth_user=admin&_auth_pass=hunter2&_txlock=immediate\nro: error: @sl_lit_45: database file does not exist\nro_explicit: error: @sl_lit_45: database file does not exist\n"
+"rw: file://<tmp>/data/app.db?_auth_user=admin&_auth_pass=hunter2&_txlock=immediate\nro: file://<tmp>/data/app.db?_auth_user=admin&_auth_pass=hunter2&mode=rw\nro_explicit: file://<tmp>/data/app.db?_auth_user=admin&_auth_pass=hunter2&mode=ro\n"
 
 ### sl_lit_46
-"rw: file:///data/app.db?_auth_user=admin&_auth_pass=&_txlock=immediate\nro: error: @sl_lit_46: database file does not exist\nro_explicit: error: @sl_lit_46: database file does not exist\n"
+"rw: file://<tmp>/data/app.db?_auth_user=admin&_auth_pass=&_txlock=immediate\nro: file://<tmp>/data/app.db?_auth_user=admin&_auth_pass=&mode=rw\nro_explicit: file://<tmp>/data/app.db?_auth_user=admin&_auth_pass=&mode=ro\n"
 
 ### sl_lit_47
-"error"
+"error: resolve secrets for @sl_lit_47: resolve ${keyring:app-db}: unknown secret scheme"
 
 ### sl_lit_48
-"rw: file:///data/app.db?_auth_pass=abcs3cret&_txlock=immediate\nro: error: @sl_lit_48: database file does not exist\nro_explicit: error: @sl_lit_48: database file does not exist\n"
+"rw: file://<tmp>/data/app.db?_auth_pass=abcs3cret&_txlock=immediate\nro: file://<tmp>/data/app.db?_auth_pass=abcs3cret&mode=rw\nro_explicit: file://<tmp>/data/app.db?_auth_pass=abcs3cret&mode=ro\n"
 
 ### sl_lit_49
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -530,7 +530,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_51
-"rw: error: @sl_lit_51: database file does not exist\nro: error: @sl_lit_51: database file does not exist\nro_explicit: error: @sl_lit_51: database file does not exist\n"
+"rw: file://<tmp>/data/app.db?cache=private&mode=ro&_txlock=immediate\nro: file://<tmp>/data/app.db?cache=private&mode=ro\nro_explicit: file://<tmp>/data/app.db?cache=private&mode=ro\n"
 
 ### sl_lit_52
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -557,7 +557,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_6
-"rw: file:C:%5Cpath%5Cto%5Csakila.sqlite?_txlock=immediate\nro: error: @sl_lit_6: database file does not exist\nro_explicit: error: @sl_lit_6: database file does not exist\n"
+"rw: file:C:%5Cpath%5Cto%5Csakila.sqlite?_txlock=immediate\nro: file:C:%5Cpath%5Cto%5Csakila.sqlite?mode=rw\nro_explicit: file:C:%5Cpath%5Cto%5Csakila.sqlite?mode=ro\n"
 
 ### sl_lit_60
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -572,7 +572,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_64
-"rw: file:///C:/data/sakila.db?_txlock=immediate\nro: error: @sl_lit_64: database file does not exist\nro_explicit: error: @sl_lit_64: database file does not exist\n"
+"rw: file://<tmp>/C:/data/sakila.db?_txlock=immediate\nro: file://<tmp>/C:/data/sakila.db?mode=rw\nro_explicit: file://<tmp>/C:/data/sakila.db?mode=ro\n"
 
 ### sl_lit_65
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -581,16 +581,16 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_67
-"rw: file:///data/app.db?_auth_pass=ab&_txlock=immediate#cd\nro: error: @sl_lit_67: database file does not exist\nro_explicit: error: @sl_lit_67: database file does not exist\n"
+"rw: file://<tmp>/data/app.db?_auth_pass=ab&_txlock=immediate#cd\nro: file://<tmp>/data/app.db?_auth_pass=ab&mode=rw#cd\nro_explicit: file://<tmp>/data/app.db?_auth_pass=ab&mode=ro#cd\n"
 
 ### sl_lit_68
-"rw: file:C:/Users/alice/sakila.db?_txlock=immediate\nro: error: @sl_lit_68: database file does not exist\nro_explicit: error: @sl_lit_68: database file does not exist\n"
+"rw: file:C:/Users/alice/sakila.db?_txlock=immediate\nro: file:C:/Users/alice/sakila.db?mode=rw\nro_explicit: file:C:/Users/alice/sakila.db?mode=ro\n"
 
 ### sl_lit_69
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_7
-"rw: file:C:%5Cpath%5Cto%5Csakila.sqlite?param=val&_txlock=immediate\nro: error: @sl_lit_7: database file does not exist\nro_explicit: error: @sl_lit_7: database file does not exist\n"
+"rw: file:C:%5Cpath%5Cto%5Csakila.sqlite?param=val&_txlock=immediate\nro: file:C:%5Cpath%5Cto%5Csakila.sqlite?param=val&mode=rw\nro_explicit: file:C:%5Cpath%5Cto%5Csakila.sqlite?param=val&mode=ro\n"
 
 ### sl_lit_70
 "rw: error: @sl_lit_70: missing SQLite database path\nro: error: @sl_lit_70: missing SQLite database path\nro_explicit: error: @sl_lit_70: missing SQLite database path\n"
@@ -599,19 +599,19 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_72
-"rw: file:///data/sakila.db?_txlock=immediate\nro: error: @sl_lit_72: database file does not exist\nro_explicit: error: @sl_lit_72: database file does not exist\n"
+"rw: file://<tmp>/data/sakila.db?_txlock=immediate\nro: file://<tmp>/data/sakila.db?mode=rw\nro_explicit: file://<tmp>/data/sakila.db?mode=ro\n"
 
 ### sl_lit_73
-"rw: file:///var/db/sakila.db?_txlock=immediate\nro: error: @sl_lit_73: database file does not exist\nro_explicit: error: @sl_lit_73: database file does not exist\n"
+"rw: file://<tmp>/var/db/sakila.db?_txlock=immediate\nro: file://<tmp>/var/db/sakila.db?mode=rw\nro_explicit: file://<tmp>/var/db/sakila.db?mode=ro\n"
 
 ### sl_lit_74
-"error"
+"error: resolve secrets for @sl_lit_74: resolve ${keyring:sakila/key}: unknown secret scheme"
 
 ### sl_lit_75
-"rw: file:///var/db/q$%7Benv:X%7D.db?_txlock=immediate\nro: error: @sl_lit_75: database file does not exist\nro_explicit: error: @sl_lit_75: database file does not exist\n"
+"rw: file://<tmp>/var/db/q$%7Benv:X%7D.db?_txlock=immediate\nro: file://<tmp>/var/db/q$%7Benv:X%7D.db?mode=rw\nro_explicit: file://<tmp>/var/db/q$%7Benv:X%7D.db?mode=ro\n"
 
 ### sl_lit_76
-"rw: file:///q$%7Benv:X%7D.db?_txlock=immediate\nro: error: @sl_lit_76: database file does not exist\nro_explicit: error: @sl_lit_76: database file does not exist\n"
+"rw: file://<tmp>/q$%7Benv:X%7D.db?_txlock=immediate\nro: file://<tmp>/q$%7Benv:X%7D.db?mode=rw\nro_explicit: file://<tmp>/q$%7Benv:X%7D.db?mode=ro\n"
 
 ### sl_lit_77
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -620,10 +620,10 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_79
-"rw: file:foo.db?_txlock=immediate\nro: error: @sl_lit_79: database file does not exist\nro_explicit: error: @sl_lit_79: database file does not exist\n"
+"rw: file:foo.db?_txlock=immediate\nro: file:foo.db?mode=rw\nro_explicit: file:foo.db?mode=ro\n"
 
 ### sl_lit_8
-"rw: file:///path/to/sakila?_txlock=immediate\nro: error: @sl_lit_8: database file does not exist\nro_explicit: error: @sl_lit_8: database file does not exist\n"
+"rw: file://<tmp>/path/to/sakila?_txlock=immediate\nro: file://<tmp>/path/to/sakila?mode=rw\nro_explicit: file://<tmp>/path/to/sakila?mode=ro\n"
 
 ### sl_lit_80
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -656,7 +656,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_9
-"rw: file:///path/to/sakila.db?_auth_pass=hunter2&_txlock=immediate\nro: error: @sl_lit_9: database file does not exist\nro_explicit: error: @sl_lit_9: database file does not exist\n"
+"rw: file://<tmp>/path/to/sakila.db?_auth_pass=hunter2&_txlock=immediate\nro: file://<tmp>/path/to/sakila.db?_auth_pass=hunter2&mode=rw\nro_explicit: file://<tmp>/path/to/sakila.db?_auth_pass=hunter2&mode=ro\n"
 
 ### sl_lit_90
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -698,7 +698,7 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_path_1
-"rw: file:///data/sakila.db?_txlock=immediate\nro: error: @sl_path_1: database file does not exist\nro_explicit: error: @sl_path_1: database file does not exist\n"
+"rw: file://<tmp>/data/sakila.db?_txlock=immediate\nro: file://<tmp>/data/sakila.db?mode=rw\nro_explicit: file://<tmp>/data/sakila.db?mode=ro\n"
 
 ### sl_relative_1
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -707,11 +707,11 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_tmpl_param_1
-"rw: file:///data/sakila.db?_auth_pass=s3cret&_txlock=immediate\nro: error: @sl_tmpl_param_1: database file does not exist\nro_explicit: error: @sl_tmpl_param_1: database file does not exist\n"
+"rw: file://<tmp>/data/sakila.db?_auth_pass=s3cret&_txlock=immediate\nro: file://<tmp>/data/sakila.db?_auth_pass=s3cret&mode=rw\nro_explicit: file://<tmp>/data/sakila.db?_auth_pass=s3cret&mode=ro\n"
 
 ### sl_tmpl_path_1
-"rw: file:///data/sakila.db?_txlock=immediate\nro: error: @sl_tmpl_path_1: database file does not exist\nro_explicit: error: @sl_tmpl_path_1: database file does not exist\n"
+"rw: file://<tmp>/data/sakila.db?_txlock=immediate\nro: file://<tmp>/data/sakila.db?mode=rw\nro_explicit: file://<tmp>/data/sakila.db?mode=ro\n"
 
 ### sl_val_ref_1
-"rw: file:///data/sakila.db?_auth_pass=pa${a:b}word&_txlock=immediate\nro: error: @sl_val_ref_1: database file does not exist\nro_explicit: error: @sl_val_ref_1: database file does not exist\n"
+"rw: file://<tmp>/data/sakila.db?_auth_pass=pa${a:b}word&_txlock=immediate\nro: file://<tmp>/data/sakila.db?_auth_pass=pa${a:b}word&mode=rw\nro_explicit: file://<tmp>/data/sakila.db?_auth_pass=pa${a:b}word&mode=ro\n"
 

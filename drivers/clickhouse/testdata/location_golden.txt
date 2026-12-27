@@ -2,167 +2,167 @@
 # Each case is the exact writer output, Go-quoted so ANSI escapes stay readable.
 
 ### ch_http_1
-"http://alice:hunter2@db.example:8123/sakila"
+"open: http://alice:hunter2@db.example:8123/sakila\nbatch: addr=[\"db.example:8123\"] database=\"sakila\" user=\"alice\" password=\"hunter2\""
 
 ### ch_https_1
-"https://alice:hunter2@db.example:9000/sakila"
+"open: https://alice:hunter2@db.example:9000/sakila\nbatch: error: parse clickhouse DSN for batch insert: <cause>"
 
 ### ch_lit_1
-"clickhouse://sakila:p_ssW0rd@server:9000/sakila"
+"open: clickhouse://sakila:p_ssW0rd@server:9000/sakila\nbatch: addr=[\"server:9000\"] database=\"sakila\" user=\"sakila\" password=\"p_ssW0rd\""
 
 ### ch_lit_10
-"clickhouse://alice@db:9000/sakila?s3cret"
+"open: clickhouse://alice@db:9000/sakila?s3cret\nbatch: addr=[\"db:9000\"] database=\"sakila\" user=\"alice\" password=\"\""
 
 ### ch_lit_11
-"clickhouse://alice@db:9000/sakila?"
+"open: clickhouse://alice@db:9000/sakila?\nbatch: addr=[\"db:9000\"] database=\"sakila\" user=\"alice\" password=\"\""
 
 ### ch_lit_12
-"clickhouse://alice@db:9000/sakila?http_proxy=http%3A%2F%2Fbob%3As3cret%40proxy%3A3128"
+"open: clickhouse://alice@db:9000/sakila?http_proxy=http%3A%2F%2Fbob%3As3cret%40proxy%3A3128\nbatch: addr=[\"db:9000\"] database=\"sakila\" user=\"alice\" password=\"\""
 
 ### ch_lit_13
-"clickhouse://alice@db:9000/sakila?http_proxy="
+"open: clickhouse://alice@db:9000/sakila?http_proxy=\nbatch: addr=[\"db:9000\"] database=\"sakila\" user=\"alice\" password=\"\""
 
 ### ch_lit_14
-"clickhouse://alice@db:9000/sakila?http_proxy=http://bob:s3cret@proxy:3128&secure=true"
+"open: clickhouse://alice@db:9000/sakila?http_proxy=http://bob:s3cret@proxy:3128&secure=true\nbatch: addr=[\"db:9000\"] database=\"sakila\" user=\"alice\" password=\"\""
 
 ### ch_lit_15
-"clickhouse://alice@db:9000/sakila?http_proxy=&secure=true"
+"open: clickhouse://alice@db:9000/sakila?http_proxy=&secure=true\nbatch: addr=[\"db:9000\"] database=\"sakila\" user=\"alice\" password=\"\""
 
 ### ch_lit_16
-"clickhouse://alice@db:9000/sakila?http_proxy=http://bob:s3cret/proxy"
+"open: clickhouse://alice@db:9000/sakila?http_proxy=http://bob:s3cret/proxy\nbatch: error: parse clickhouse DSN for batch insert: clickhouse [dsn parse]: http_proxy: parse \"http://bob:s3cret/proxy\": <cause>"
 
 ### ch_lit_17
-"clickhouse://alice@db:9000/sakila?http_proxy=http://bob:s3cret@proxy.example:3128"
+"open: clickhouse://alice@db:9000/sakila?http_proxy=http://bob:s3cret@proxy.example:3128\nbatch: addr=[\"db:9000\"] database=\"sakila\" user=\"alice\" password=\"\""
 
 ### ch_lit_18
-"error"
+"open: error: parse clickhouse location: parse \"xxxxx\": invalid port \"xxxxx\" after host\nbatch: error: parse clickhouse location: parse \"xxxxx\": invalid port \"xxxxx\" after host"
 
 ### ch_lit_19
-"clickhouse://:9000"
+"open: clickhouse://:9000\nbatch: addr=[\":9000\"] database=\"\" user=\"\" password=\"\""
 
 ### ch_lit_2
-"clickhouse://sakila:p_ssW0rd@localhost:9000/sakila"
+"open: clickhouse://sakila:p_ssW0rd@localhost:9000/sakila\nbatch: addr=[\"localhost:9000\"] database=\"sakila\" user=\"sakila\" password=\"p_ssW0rd\""
 
 ### ch_lit_20
 "error: parse placeholders for @ch_lit_20: in placeholder at offset 19: invalid scheme"
 
 ### ch_lit_21
-"clickhouse://user:pass@localhost:9000/mydb"
+"open: clickhouse://user:pass@localhost:9000/mydb\nbatch: addr=[\"localhost:9000\"] database=\"mydb\" user=\"user\" password=\"pass\""
 
 ### ch_lit_22
-"clickhouse://user:pass@localhost:9000/mydb"
+"open: clickhouse://user:pass@localhost:9000/mydb\nbatch: addr=[\"localhost:9000\"] database=\"mydb\" user=\"user\" password=\"pass\""
 
 ### ch_lit_23
-"clickhouse://user:pass@localhost:9440/mydb?secure=true"
+"open: clickhouse://user:pass@localhost:9440/mydb?secure=true\nbatch: addr=[\"localhost:9440\"] database=\"mydb\" user=\"user\" password=\"pass\""
 
 ### ch_lit_24
-"clickhouse://user:pass@localhost:9440/mydb?secure=true"
+"open: clickhouse://user:pass@localhost:9440/mydb?secure=true\nbatch: addr=[\"localhost:9440\"] database=\"mydb\" user=\"user\" password=\"pass\""
 
 ### ch_lit_25
-"clickhouse://user:pass@localhost:19000/mydb"
+"open: clickhouse://user:pass@localhost:19000/mydb\nbatch: addr=[\"localhost:19000\"] database=\"mydb\" user=\"user\" password=\"pass\""
 
 ### ch_lit_26
-"clickhouse://user:pass@localhost:9000?database=mydb"
+"open: clickhouse://user:pass@localhost:9000?database=mydb\nbatch: addr=[\"localhost:9000\"] database=\"mydb\" user=\"user\" password=\"pass\""
 
 ### ch_lit_27
-"clickhouse://user:pass@localhost:9000?database=mydb"
+"open: clickhouse://user:pass@localhost:9000?database=mydb\nbatch: addr=[\"localhost:9000\"] database=\"mydb\" user=\"user\" password=\"pass\""
 
 ### ch_lit_28
-"clickhouse://user:pass@localhost:9000/mydb?secure=false"
+"open: clickhouse://user:pass@localhost:9000/mydb?secure=false\nbatch: addr=[\"localhost:9000\"] database=\"mydb\" user=\"user\" password=\"pass\""
 
 ### ch_lit_29
-"clickhouse://user:pass@localhost:9000/mydb?secure=false"
+"open: clickhouse://user:pass@localhost:9000/mydb?secure=false\nbatch: addr=[\"localhost:9000\"] database=\"mydb\" user=\"user\" password=\"pass\""
 
 ### ch_lit_3
-"clickhouse://sakila:p_ssW0rd@localhost:9000/sakila"
+"open: clickhouse://sakila:p_ssW0rd@localhost:9000/sakila\nbatch: addr=[\"localhost:9000\"] database=\"sakila\" user=\"sakila\" password=\"p_ssW0rd\""
 
 ### ch_lit_30
-"clickhouse://user:pass@localhost:9440/mydb?compress=true&secure=true"
+"open: clickhouse://user:pass@localhost:9440/mydb?compress=true&secure=true\nbatch: addr=[\"localhost:9440\"] database=\"mydb\" user=\"user\" password=\"pass\""
 
 ### ch_lit_31
-"clickhouse://user:pass@localhost:9440/mydb?compress=true&secure=true"
+"open: clickhouse://user:pass@localhost:9440/mydb?compress=true&secure=true\nbatch: addr=[\"localhost:9440\"] database=\"mydb\" user=\"user\" password=\"pass\""
 
 ### ch_lit_4
-"clickhouse://sakila:p_ssW0rd@localhost:9000?database=mydb"
+"open: clickhouse://sakila:p_ssW0rd@localhost:9000?database=mydb\nbatch: addr=[\"localhost:9000\"] database=\"mydb\" user=\"sakila\" password=\"p_ssW0rd\""
 
 ### ch_lit_5
-"clickhouse://sakila:p_ssW0rd@localhost:9000/?database=mydb"
+"open: clickhouse://sakila:p_ssW0rd@localhost:9000/?database=mydb\nbatch: addr=[\"localhost:9000\"] database=\"mydb\" user=\"sakila\" password=\"p_ssW0rd\""
 
 ### ch_lit_6
-"clickhouse://alice@host:9000/db?http_proxy=http://bob:s3cretpw@proxy:3128"
+"open: clickhouse://alice@host:9000/db?http_proxy=http://bob:s3cretpw@proxy:3128\nbatch: addr=[\"host:9000\"] database=\"db\" user=\"alice\" password=\"\""
 
 ### ch_lit_7
-"clickhouse://sakila:s3cret@localhost:9000?database=sakila"
+"open: clickhouse://sakila:s3cret@localhost:9000?database=sakila\nbatch: addr=[\"localhost:9000\"] database=\"sakila\" user=\"sakila\" password=\"s3cret\""
 
 ### ch_lit_8
-"clickhouse://alice:9000"
+"open: clickhouse://alice:9000\nbatch: addr=[\"alice:9000\"] database=\"\" user=\"\" password=\"\""
 
 ### ch_lit_9
-"error"
+"open: error: parse clickhouse location: parse \"xxxxx\": invalid port \"xxxxx\" after host\nbatch: error: parse clickhouse location: parse \"xxxxx\": invalid port \"xxxxx\" after host"
 
 ### ch_other_scheme_1
-"tcp://alice:hunter2@db.example:9000/sakila"
+"open: tcp://alice:hunter2@db.example:9000/sakila\nbatch: addr=[\"db.example:9000\"] database=\"sakila\" user=\"alice\" password=\"hunter2\""
 
 ### ch_params_1
-"clickhouse://db.example:9000/sakila?username=alice&password=hunter2"
+"open: clickhouse://db.example:9000/sakila?username=alice&password=hunter2\nbatch: addr=[\"db.example:9000\"] database=\"sakila\" user=\"alice\" password=\"hunter2\""
 
 ### ch_proxy_1
-"clickhouse://alice:hunter2@db.example:9000/sakila?http_proxy=http%3A%2F%2Fbob%3As3cret%40proxy%3A3128"
+"open: clickhouse://alice:hunter2@db.example:9000/sakila?http_proxy=http%3A%2F%2Fbob%3As3cret%40proxy%3A3128\nbatch: addr=[\"db.example:9000\"] database=\"sakila\" user=\"alice\" password=\"hunter2\""
 
 ### ch_pw_1
-"error"
+"open: error: parse clickhouse location: parse \"xxxxx\": invalid port \"xxxxx\" after host\nbatch: error: parse clickhouse location: parse \"xxxxx\": invalid port \"xxxxx\" after host"
 
 ### ch_pw_10
-"clickhouse://u:a:b@h:1/d"
+"open: clickhouse://u:a:b@h:1/d\nbatch: addr=[\"h:1\"] database=\"d\" user=\"u\" password=\"a:b\""
 
 ### ch_pw_11
-"clickhouse://u:a+b@h:1/d"
+"open: clickhouse://u:a+b@h:1/d\nbatch: addr=[\"h:1\"] database=\"d\" user=\"u\" password=\"a+b\""
 
 ### ch_pw_12
-"clickhouse://u:a;b@h:1/d"
+"open: clickhouse://u:a;b@h:1/d\nbatch: addr=[\"h:1\"] database=\"d\" user=\"u\" password=\"a;b\""
 
 ### ch_pw_13
-"clickhouse://u:a&b@h:1/d"
+"open: clickhouse://u:a&b@h:1/d\nbatch: addr=[\"h:1\"] database=\"d\" user=\"u\" password=\"a&b\""
 
 ### ch_pw_2
-"error"
+"open: error: parse clickhouse location: parse \"xxxxx\": invalid port \"xxxxx\" after host\nbatch: error: parse clickhouse location: parse \"xxxxx\": invalid port \"xxxxx\" after host"
 
 ### ch_pw_3
-"error"
+"open: error: parse clickhouse location: parse \"xxxxx\": <cause>\nbatch: error: parse clickhouse location: parse \"xxxxx\": <cause>"
 
 ### ch_pw_4
-"error"
+"open: error: parse clickhouse location: parse \"xxxxx\": <cause>\nbatch: error: parse clickhouse location: parse \"xxxxx\": <cause>"
 
 ### ch_pw_5
-"clickhouse://u:a@b@h:1/d"
+"open: clickhouse://u:a@b@h:1/d\nbatch: addr=[\"h:1\"] database=\"d\" user=\"u\" password=\"a@b\""
 
 ### ch_pw_6
-"error"
+"open: error: parse clickhouse location: parse \"xxxxx\": invalid port \"xxxxx\" after host\nbatch: error: parse clickhouse location: parse \"xxxxx\": invalid port \"xxxxx\" after host"
 
 ### ch_pw_7
-"error"
+"open: error: parse clickhouse location: parse \"xxxxx\": invalid URL escape \"xxxxx\"\nbatch: error: parse clickhouse location: parse \"xxxxx\": invalid URL escape \"xxxxx\""
 
 ### ch_pw_8
-"error"
+"open: error: parse clickhouse location: parse \"xxxxx\": <cause>\nbatch: error: parse clickhouse location: parse \"xxxxx\": <cause>"
 
 ### ch_pw_9
-"clickhouse://u:12/b@h:1/d"
+"open: clickhouse://u:12/b@h:1/d\nbatch: addr=[\"u:12\"] database=\"b@h:1/d\" user=\"\" password=\"\""
 
 ### ch_spec_1
-"clickhouse://u@h:9000/db?http_proxy=http%3A%2F%2Fbob%3Ahunter2%40proxy%3A1"
+"open: clickhouse://u@h:9000/db?http_proxy=http%3A%2F%2Fbob%3Ahunter2%40proxy%3A1\nbatch: addr=[\"h:9000\"] database=\"db\" user=\"u\" password=\"\""
 
 ### ch_tmpl_pw_1
-"clickhouse://alice:s3cret@db.example:9000/sakila"
+"open: clickhouse://alice:s3cret@db.example:9000/sakila\nbatch: addr=[\"db.example:9000\"] database=\"sakila\" user=\"alice\" password=\"s3cret\""
 
 ### ch_tmpl_whole_1
-"clickhouse://alice:s3cret@db.example:9000/sakila"
+"open: clickhouse://alice:s3cret@db.example:9000/sakila\nbatch: addr=[\"db.example:9000\"] database=\"sakila\" user=\"alice\" password=\"s3cret\""
 
 ### ch_url_1
-"clickhouse://alice:hunter2@db.example:9000/sakila"
+"open: clickhouse://alice:hunter2@db.example:9000/sakila\nbatch: addr=[\"db.example:9000\"] database=\"sakila\" user=\"alice\" password=\"hunter2\""
 
 ### ch_url_noport_1
-"clickhouse://alice:hunter2@db.example:9440/sakila?secure=true"
+"open: clickhouse://alice:hunter2@db.example:9440/sakila?secure=true\nbatch: addr=[\"db.example:9440\"] database=\"sakila\" user=\"alice\" password=\"hunter2\""
 
 ### ch_val_ref_1
-"clickhouse://alice:pa$%7Ba%3Ab%7Dword@db.example:9000/sakila?password=pa${a:b}word"
+"open: clickhouse://alice:pa$%7Ba%3Ab%7Dword@db.example:9000/sakila?password=pa${a:b}word\nbatch: addr=[\"db.example:9000\"] database=\"sakila\" user=\"alice\" password=\"pa${a:b}word\""
 
