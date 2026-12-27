@@ -5,9 +5,8 @@
 <table class="jsonschema-catalog">
   <thead>
     <tr>
-      <th scope="col">Preview command</th>
-      <th scope="col">Describes</th>
-      <th scope="col" class="text-nowrap">JSON Schema</th>
+      <th scope="col">Command</th>
+      <th scope="col">JSON Schema</th>
     </tr>
   </thead>
   <tbody>
@@ -24,10 +23,12 @@
         {{- end }}
         {{- $preview = printf "%s --jsonschema" (strings.TrimSuffix " --json" .name) }}
       {{- end }}
+      {{- /* Link only the first sentence of the description. */}}
+      {{- $description := strings.TrimSuffix "." .description | replaceRE `\bsq(\.yml)?\b` "`$0`" }}
+      {{- $sentences := split $description ". " }}
       <tr>
         <td><code>{{ $preview }}</code></td>
-        <td>{{ .description | replaceRE `\bsq\b` "`sq`" | markdownify }}</td>
-        <td><a href="{{ $path }}" aria-label="JSON Schema for {{ .name }}">JSON Schema</a></td>
+        <td><a href="{{ $path }}">{{ index $sentences 0 | markdownify }}</a>{{ with after 1 $sentences }}. {{ delimit . ". " | markdownify }}.{{ end }}</td>
       </tr>
     {{- else }}
       {{- errorf "%s: empty JSON Schema catalog" .Position }}

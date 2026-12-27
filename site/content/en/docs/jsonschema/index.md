@@ -25,8 +25,8 @@ results in your terminal. They help when you want to:
 - **Write a color theme.** [Get suggestions](#theme-files) in your editor as you type.
 
 {{< alert icon="👉" >}}
-JSON Schema support in `sq` is new. See the [commands covered so far](#schema-catalog), and
-expect the list to grow.
+JSON Schema support in `sq` is new, and doesn't cover every command. In particular, the results of a
+query don't have a JSON Schema yet. See the [commands covered so far](#schema-catalog).
 {{< /alert >}}
 
 ## How a JSON Schema helps
@@ -52,10 +52,10 @@ couldn't tell you that. The {{< jsonschema "inspect/inspect--table" >}} for
 [table metadata](/docs/inspect/table) does: `columns` is required, but `indexes` is optional.
 Knowing that, you'd write `.indexes[]?.name`, which skips a missing field.
 
-## Preview a command
+## Print a command's JSON Schema {#preview-a-command}
 
-On supported commands, replace `--json` with `--jsonschema` to print the JSON Schema
-instead of the output.
+On [supported commands](#schema-catalog), replace `--json` with `--jsonschema` to print the JSON
+Schema instead of the output.
 
 {{< alert icon="👉" >}}
 **The command itself doesn't run.** `sq` only checks its arguments and flags, then prints the
@@ -70,10 +70,19 @@ This works offline, even if you haven't added `@tutorial_db`, because `sq` doesn
 configuration or connect to a source.
 
 The `required` list names the fields that are always present. Any other field can be missing.
+This is the list for the table itself:
 
 ```shell
 $ jq -c '.required' table.schema.json
 ["columns","name","row_count"]
+```
+
+Each object inside the output, such as a column or an index, has its own `required` list.
+You'll find those under `$defs`. For example, this is the list for an index:
+
+```shell
+$ jq -c '."$defs".Index.required' table.schema.json
+["columns","name","table","unique"]
 ```
 
 The arguments and flags determine which JSON Schema you get. These two describe the output
@@ -108,20 +117,29 @@ $ sq inspect @tutorial_db.actor --json | jq -r '.columns[].name'
 A validator checks JSON output against a JSON Schema. If a script depends on `sq`, save the
 JSON Schema it was written for. After you upgrade `sq`, check the new output against that copy.
 
-This example checks the list of drivers with the
-[Sourcemeta JSON Schema CLI](https://github.com/sourcemeta/jsonschema). It doesn't need a source.
+This example uses the [Sourcemeta JSON Schema CLI](https://github.com/sourcemeta/jsonschema), which
+you can install with `brew install sourcemeta/apps/jsonschema` or
+`npm install --global @sourcemeta/jsonschema`. It checks the output for the `actor` table
+against the JSON Schema that you [saved earlier](#preview-a-command).
 
 ```shell
-# Save the JSON Schema once
-$ sq driver ls --jsonschema > drivers.schema.json
-
-# Check the output, for example in a CI job
-$ sq driver ls --json > drivers.json
-$ jsonschema validate drivers.schema.json drivers.json
+$ sq inspect @tutorial_db.actor --json > actor.json
+$ jsonschema validate table.schema.json actor.json
 ```
 
-The validator exits with status zero if the output matches. A failure can also mean that a
-newer `sq` added a field, so check what changed before you edit your script.
+If the output matches, the validator exits with status zero. If not, it exits with a different
+status and says what's wrong. For example, this is the start of what it prints if you check the
+output of `sq` v0.59.0 against the JSON Schema from v0.57.0:
+
+```text
+fail: actor.json
+error: Schema validation failure
+  The object value was not expected to define the property "type_params"
+    at instance location "/columns/1/type_params" (line 24, column 7)
+```
+
+Here, the newer `sq` added a field, `type_params`, which most scripts can ignore. So a failure
+doesn't always mean that your script is broken. Look at what changed, then save the new JSON Schema.
 
 You can use any [validator](https://json-schema.org/tools) that supports
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
@@ -161,47 +179,29 @@ $ sq inspect @missing --json --error.format=json
 All commands share one [JSON Schema for errors](/docs/cmd/jsonschema-error), which you can print
 with `sq jsonschema error`. A mistake in the flags themselves can still produce a plain text error.
 
-## Discover supported commands
-
-The [catalog](#schema-catalog) below lists every JSON Schema. To list the supported commands in
-your installed version, read [`sq help --json`](/docs/cmd/help#machine-readable-help). Commands with
-a `modes` entry support `--jsonschema`.
-
-```shell
-$ sq help --json | jq -r '.commands | to_entries[] | select(.value.modes) | .key'
-```
-
-Each entry under `modes` gives the JSON Schema's URL and any argument or flag that selects
-that output.
-
-```shell
-$ sq help inspect --json | jq '.commands.inspect.modes'
-```
-
 ## Revisions and compatibility
 
-The JSON Schemas are published together as a numbered revision. The first, `rev1`, shipped with
-`sq` v0.57.0. A published revision never changes, so you can rely on its URLs in a script.
-Several releases can share a revision. A patch release can introduce a new revision, too.
-
-To find the revision for your installation, use
-[`sq version -v`](/docs/cmd/version#json-schema-revision), or read it as JSON.
+When you upgrade `sq`, check whether the JSON Schemas changed. They're published together as a
+numbered revision, and this command prints the one that your version uses:
 
 ```shell
-$ sq version --json | jq '.jsonschema'
+$ sq version --json | jq -r '.jsonschema.revision'
+rev4
 ```
 
-If the revision changes when you upgrade `sq`, check the fields that your script uses. For
-`sq inspect`, the [output changelog](/docs/inspect/changelog) lists what changed and how to
-update a script. It also covers changes that a JSON Schema can't show, such as how drivers
-quote SQL defaults.
+If the revision is the same as before the upgrade, so are the JSON Schemas. If it's different, check
+the fields that your script uses. For `sq inspect`, the
+[output changelog](/docs/inspect/changelog) lists what changed and how to update a script. It also
+covers changes that a JSON Schema can't show, such as how drivers quote SQL defaults.
 
-The [revision history](/jsonschema/revisions.json) lists the first release of each
-revision and links to the complete archives for offline use.
+A published revision never changes, so you can rely on its URLs in a script. The
+[revision history](/jsonschema/revisions.json) shows which release introduced each revision, and
+links to an archive of its JSON Schemas for offline use.
 
 ## JSON Schema catalog {#schema-catalog}
 
-The links below open the JSON Schemas for this version of the documentation. If you're
-using a different version of `sq`, run the preview commands instead.
+The links below open the JSON Schemas for the latest version of `sq`. If you're using a different
+version, run the commands instead. To list the commands that your version supports, use
+[`sq help --json`](/docs/cmd/help#finding-an-output-schema).
 
 {{< jsonschema-catalog >}}
