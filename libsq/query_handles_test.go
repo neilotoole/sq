@@ -162,14 +162,16 @@ func TestJoin_activeHandle(t *testing.T) {
 }
 
 // TestJoin_activeHandle_crossSource verifies that a join of the active source,
-// named as @active, with another source is still a cross-source join, whichever
-// is first.
+// named as @active, with another source is still a cross-source join, wherever
+// the other source is in the query.
 func TestJoin_activeHandle_crossSource(t *testing.T) {
 	th, qc := newActiveContext(t, sakila.Duck, sakila.SL3)
 
 	for _, query := range []string{
 		"@active.actor | join(" + sakila.SL3 + ".film_actor, .actor_id) | count",
 		sakila.SL3 + ".actor | join(@active.film_actor, .actor_id) | count",
+		// Only the last table is from another source.
+		"@active.actor | join(" + sakila.Duck + ".film_actor, .actor_id) | join(" + sakila.SL3 + ".film, .film_id) | count",
 	} {
 		t.Run(query, func(t *testing.T) {
 			res, err := libsq.SLQ2SQL(th.Context, qc, query)
