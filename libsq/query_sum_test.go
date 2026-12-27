@@ -52,7 +52,7 @@ func TestQuery_sum_floatColumn(t *testing.T) {
 			tblName := stringz.UniqTableName("sum_float")
 			tblDef := schema.NewTable(tblName, []string{"col_float"}, []kind.Kind{kind.Float})
 			require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 			// PrepareInsertStmt needs a single connection.
 			conn, err := db.Conn(th.Context)
@@ -98,7 +98,7 @@ func TestQuery_sum_floatColumn_DuckDBDrift(t *testing.T) {
 	tblName := stringz.UniqTableName("sum_drift")
 	tblDef := schema.NewTable(tblName, []string{"col_float"}, []kind.Kind{kind.Float})
 	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	conn, err := db.Conn(th.Context)
 	require.NoError(t, err)

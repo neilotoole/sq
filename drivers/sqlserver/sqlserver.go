@@ -981,10 +981,9 @@ func setIdentityInsert(ctx context.Context, db sqlz.DB, tbl tablefq.T, on bool) 
 	return errz.Wrapf(errw(err), "failed to SET IDENTITY INSERT %s %s", tblfmt(tbl), mode)
 }
 
-// tblfmt formats a table name for use in a query. The arg can be a string,
-// or a tablefq.T.
-func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, stringz.DoubleQuote)
+// tblfmt formats a table name for use in a query.
+func tblfmt(tbl tablefq.T) string {
+	return tbl.Render(stringz.DoubleQuote)
 }
 
 // nstring returns s as an NVARCHAR string literal. In a literal without the N

@@ -235,7 +235,7 @@ func TestToNullableScanType(t *testing.T) {
 }
 
 func TestTblfmt(t *testing.T) {
-	require.Equal(t, `"actor"`, tblfmt("actor"))
+	require.Equal(t, `"actor"`, tblfmt(tablefq.New("actor")))
 }
 
 func TestGetPoolConfig(t *testing.T) {

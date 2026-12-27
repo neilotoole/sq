@@ -66,29 +66,3 @@ func (t T) Render(quoteFn func(s string) string) string {
 func New(tbl string) T {
 	return T{Table: tbl}
 }
-
-// From converts t, which is either a string (just the table name) or an
-// existing [T], into a [T]. It is the common way to obtain a [T] and also
-// unifies the [Any] constraint for generic callers such as [Format]. For an
-// explicit table-only constructor, see [New].
-func From[X Any](t X) T {
-	if tfq, ok := any(t).(T); ok {
-		return tfq
-	}
-	// Per the Any constraint, if t is not a T it must be a string.
-	return New(any(t).(string))
-}
-
-// Format renders tbl, which may be a string or a [T], using quoteFn. It is a
-// convenience wrapper over [From] and [T.Render] for generic callers (e.g. a
-// driver's table-name formatter that accepts either a bare name or a [T]).
-func Format[X Any](tbl X, quoteFn func(s string) string) string {
-	return From(tbl).Render(quoteFn)
-}
-
-// Any is a type constraint for a table name, which can be a string (just
-// the table name without catalog or schema) or a fully-qualified T. It is
-// used by [From] and [Format].
-type Any interface {
-	string | T
-}

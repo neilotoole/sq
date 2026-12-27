@@ -399,7 +399,7 @@ func createTable(tb testing.TB, th *testh.Helper, src *source.Source, serverVer 
 	}
 	setupDone = true
 	exec(tbl.Create)
-	tb.Cleanup(func() { th.DropTable(src, tablefq.From(tbl.Name)) })
+	tb.Cleanup(func() { th.DropTable(src, tablefq.New(tbl.Name)) })
 }
 
 // TableToken stands for a test table's name in an expected default_value or

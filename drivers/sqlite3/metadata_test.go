@@ -418,7 +418,7 @@ func BenchmarkDatabase_SourceMetadata(b *testing.B) {
 	b.StopTimer()
 
 	for _, tblName := range tblNames {
-		require.NoError(b, drvr.DropTable(th.Context, db, tablefq.From(tblName), true))
+		require.NoError(b, drvr.DropTable(th.Context, db, tablefq.New(tblName), true))
 	}
 }
 
@@ -478,7 +478,7 @@ func BenchmarkGetTblRowCounts(b *testing.B) {
 	}
 
 	for _, tblName := range tblNames {
-		require.NoError(b, drvr.DropTable(th.Context, db, tablefq.From(tblName), true))
+		require.NoError(b, drvr.DropTable(th.Context, db, tablefq.New(tblName), true))
 	}
 }
 

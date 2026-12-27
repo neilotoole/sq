@@ -57,7 +57,7 @@ func TestQueryEmptyTable(t *testing.T) {
 	src := th.Source(sakila.SL3)
 
 	// Get an empty table by copying an existing one
-	tblName := th.CopyTable(true, src, tablefq.From(sakila.TblFilm), tablefq.T{}, false)
+	tblName := th.CopyTable(true, src, tablefq.New(sakila.TblFilm), tablefq.T{}, false)
 	require.Equal(t, int64(0), th.RowCount(src, tblName))
 
 	sink, err := th.QuerySQL(src, nil, "SELECT * FROM "+tblName)
@@ -95,7 +95,7 @@ func TestExhibitDriverColumnTypesBehavior(t *testing.T) {
 
 	// Create the table
 	th.ExecSQL(src, createStmt)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	// 1. Demonstrate that ColumnType.ScanType now correctly returns
 	//    a valid value when rows.ColumnTypes is invoked prior to the first
@@ -197,7 +197,7 @@ func TestDriver_CreateTable_NotNullDefault(t *testing.T) {
 
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	th.InsertDefaultRow(src, tblName)
 
@@ -1178,7 +1178,7 @@ func TestDriveri_CopyTable_SingleQuotedTableName(t *testing.T) {
 	require.NoError(t, err)
 
 	copied, err := drvr.CopyTable(th.Context, db,
-		tablefq.From("actor"), tablefq.From("actor_copy"), true)
+		tablefq.New("actor"), tablefq.New("actor_copy"), true)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), copied)
 
@@ -2022,7 +2022,7 @@ func TestDriveri_CopyTable_CopiesIndexesAndTriggers(t *testing.T) {
 	}
 
 	copied, err := drvr.CopyTable(th.Context, db,
-		tablefq.From("src"), tablefq.From("dst"), true)
+		tablefq.New("src"), tablefq.New("dst"), true)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), copied)
 
@@ -2111,7 +2111,7 @@ func TestDriveri_CopyTable_TriggerBodySelfRef(t *testing.T) {
 	}
 
 	_, err = drvr.CopyTable(th.Context, db,
-		tablefq.From("src"), tablefq.From("dst"), true)
+		tablefq.New("src"), tablefq.New("dst"), true)
 	require.NoError(t, err)
 
 	var trgSQL string
@@ -2156,7 +2156,7 @@ func TestDriveri_CopyTable_NoCompanions_StructureOnly(t *testing.T) {
 	require.NoError(t, err)
 
 	copied, err := drvr.CopyTable(th.Context, db,
-		tablefq.From("src"), tablefq.From("dst"), false)
+		tablefq.New("src"), tablefq.New("dst"), false)
 	require.NoError(t, err)
 	require.Equal(t, int64(0), copied)
 
@@ -2304,7 +2304,7 @@ func TestDriveri_CopyTable_CaseInsensitiveName(t *testing.T) {
 
 	for _, tc := range testCases {
 		copied, err := drvr.CopyTable(th.Context, db,
-			tablefq.From(tc.from), tablefq.From(tc.to), true)
+			tablefq.New(tc.from), tablefq.New(tc.to), true)
 		require.NoError(t, err, tc.from)
 		require.Equal(t, int64(1), copied, tc.from)
 
@@ -2353,7 +2353,7 @@ func TestDriveri_CopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget"), tablefq.From("dst"), true)
+	_, err = drvr.CopyTable(th.Context, db, tablefq.New("widget"), tablefq.New("dst"), true)
 	require.NoError(t, err)
 
 	// The first statement reads other through its alias. The others read
@@ -2403,7 +2403,7 @@ func TestDriveri_CopyTable_TriggerDestNameCaptured(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget"), tablefq.From("dst"), true)
+	_, err = drvr.CopyTable(th.Context, db, tablefq.New("widget"), tablefq.New("dst"), true)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "a CTE or alias named {dst} would hide the copied table")
 
@@ -2450,7 +2450,7 @@ func TestDriveri_CopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget_k"), tablefq.From("dst"), true)
+	_, err = drvr.CopyTable(th.Context, db, tablefq.New("widget_k"), tablefq.New("dst"), true)
 	require.NoError(t, err)
 
 	// The copy's FK still references the Kelvin table, not the copy itself.

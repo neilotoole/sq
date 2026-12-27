@@ -1049,7 +1049,15 @@ func (qm *queryModel) openInput(ctx context.Context, p *pipeline) (from string, 
 	if p.isStaged(tbl.Handle()) {
 		return "", nil, nil
 	}
-	return p.prepareFromTable(ctx, tbl)
+	if from, grip, err = p.prepareFromTable(ctx, tbl); err != nil {
+		return "", nil, err
+	}
+	for m := qm; m != nil; m = m.Inner {
+		for _, join := range m.Joins {
+			qualifyTables(grip, join.Table())
+		}
+	}
+	return from, grip, nil
 }
 
 // inputHasCol asks the database whether qm's input has a column of the name:
@@ -1199,7 +1207,7 @@ func (p *pipeline) resultColsFirst(qm *queryModel) bool {
 	if err != nil {
 		return false
 	}
-	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(handle))
+	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(src))
 	if err != nil {
 		return false
 	}

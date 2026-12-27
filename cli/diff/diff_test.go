@@ -1534,7 +1534,7 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 			for tbl, orderBy := range map[string]string{left: tc.left, right: tc.right} {
 				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String"+tc.cols+
 					") ENGINE = MergeTree ORDER BY "+orderBy)
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 			}
 
 			insert := "INSERT INTO `%s` (id, v) SELECT number, toString(number %% 1000) FROM numbers(%d)"
@@ -1593,7 +1593,7 @@ func TestDiff_Data_StableRead_ClickHouse_SortFails(t *testing.T) {
 	right := stringz.UniqTableName("sq1598_right")
 	for _, tbl := range []string{left, right} {
 		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
-		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 		th.ExecSQL(src, "INSERT INTO `"+tbl+"` SELECT number, toString(number) FROM numbers(1000)")
 	}
 
@@ -1644,7 +1644,7 @@ func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
 			right := stringz.UniqTableName("sq1598_right")
 			for tbl, cols := range map[string]string{left: "id UInt32, v String", right: tc.rightCols} {
 				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` ("+cols+") ENGINE = MergeTree ORDER BY tuple()")
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 			}
 			// The same rows, in a different order, each insert its own part,
 			// and the right table has one more row.
@@ -1876,7 +1876,7 @@ func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 			right := stringz.UniqTableName("sq1598_right")
 			for tbl, cols := range map[string]string{left: tc.left, right: tc.right} {
 				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` ("+cols+") ENGINE = "+tc.engine)
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 			}
 
 			allRows := strings.Join(tc.rows, ", ")
@@ -1921,7 +1921,7 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 	missing := stringz.UniqTableName("sq1598_missing")
 	for _, tbl := range []string{left, right, empty1, empty2} {
 		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
-		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 	}
 	// The same rows, each insert its own part, in the opposite order.
 	rows := []string{"(1,'a')", "(2,'b')", "(3,'c')", "(4,'d')"}
@@ -2099,7 +2099,7 @@ func TestDiff_Data_StableRead_ClickHouse_Materialized(t *testing.T) {
 			for tbl, rows := range map[string]string{left: tc.left, right: tc.right} {
 				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, m UInt32 MATERIALIZED id"+tc.cols+")"+
 					" ENGINE = MergeTree ORDER BY "+tc.orderBy)
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 				th.ExecSQL(src, "INSERT INTO `"+tbl+"` (id, m) SETTINGS insert_allow_materialized_columns = 1"+
 					" VALUES "+rows)
 			}
@@ -2152,10 +2152,10 @@ func TestDiff_Data_StableRead_ClickHouse_ResultColumnOrder(t *testing.T) {
 			right := stringz.UniqTableName("sq1598_right")
 			th.ExecSQL(src, "CREATE TABLE `"+left+"` (a UInt8 ALIAS 3 - b, b UInt8)"+
 				" ENGINE = MergeTree ORDER BY "+orderBy)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(left)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(left)) })
 			th.ExecSQL(src, "CREATE TABLE `"+right+"` (b UInt8, a UInt8)"+
 				" ENGINE = MergeTree ORDER BY "+orderBy)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(right)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(right)) })
 			th.ExecSQL(src, "INSERT INTO `"+left+"` (b) VALUES (1), (2)")
 			th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES (1, 2), (2, 1)")
 
@@ -2180,7 +2180,7 @@ func TestDiff_Data_StableRead_ClickHouse_ResultColumnsFail(t *testing.T) {
 	right := stringz.UniqTableName("sq1598_right")
 	for _, tbl := range []string{base, right} {
 		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
-		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 		th.ExecSQL(src, "INSERT INTO `"+tbl+"` VALUES (1, 'a'), (2, 'b')")
 	}
 	th.ExecSQL(src, "CREATE VIEW `"+broken+"` AS SELECT id, v FROM `"+base+"`")
@@ -2219,9 +2219,9 @@ func TestDiff_Data_StableRead_Postgres(t *testing.T) {
 
 	th.ExecSQL(src, `CREATE TABLE "`+left+`" AS
 SELECT g AS id, repeat('x', 100) || g AS v FROM generate_series(1, 400000) g`)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(left)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(left)) })
 	th.ExecSQL(src, `CREATE TABLE "`+right+`" AS SELECT * FROM "`+left+`"`)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(right)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(right)) })
 
 	// The table must exceed the synchronized scan threshold.
 	var tblBytes, thresholdBytes int64
@@ -2253,7 +2253,7 @@ func TestDiff_Data_StableRead_Postgres_LockingView(t *testing.T) {
 	view := stringz.UniqTableName("sq1598_view")
 
 	th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 	th.ExecSQL(src, `INSERT INTO "`+tbl+`" VALUES (1,'a'),(2,'b')`)
 	th.ExecSQL(src, `CREATE VIEW "`+view+`" AS SELECT * FROM "`+tbl+`" FOR SHARE`)
 	t.Cleanup(func() { th.ExecSQL(src, `DROP VIEW IF EXISTS "`+view+`"`) })
@@ -2274,7 +2274,7 @@ func TestDiff_Data_StableRead_Postgres_Note(t *testing.T) {
 	right := stringz.UniqTableName("sq1598_right")
 	for _, tbl := range []string{left, right} {
 		th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
-		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 	}
 	th.ExecSQL(src, `INSERT INTO "`+left+`" VALUES (1,'a'),(2,'b'),(3,'c')`)
 	th.ExecSQL(src, `INSERT INTO "`+right+`" VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d')`)

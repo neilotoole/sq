@@ -180,14 +180,14 @@ func TestCmdSLQ_Insert_MultipleSchemas(t *testing.T) {
 			// destTbl is an empty actor copy in the current schema; it stands in
 			// for the user's pre-existing destination table. th.CopyTable
 			// registers its own cleanup.
-			destTbl := th.CopyTable(true, destSrc, tablefq.From(sakila.TblActor), tablefq.T{}, false)
+			destTbl := th.CopyTable(true, destSrc, tablefq.New(sakila.TblActor), tablefq.T{}, false)
 
 			// Create a same-named table in another schema to trigger #484: the
 			// name now exists in two schemas at once.
 			otherSchema := "test_schema_" + stringz.Uniq8()
 			require.NoError(t, drvr.CreateSchema(ctx, conn, otherSchema))
 			t.Cleanup(func() { assert.NoError(t, drvr.DropSchema(ctx, conn, otherSchema)) })
-			_, err = drvr.CopyTable(ctx, conn, tablefq.From(sakila.TblActor),
+			_, err = drvr.CopyTable(ctx, conn, tablefq.New(sakila.TblActor),
 				tablefq.T{Schema: otherSchema, Table: destTbl}, false)
 			require.NoError(t, err)
 
@@ -256,7 +256,7 @@ func TestCmdSLQ_Insert(t *testing.T) {
 					tblName := th.CopyTable(
 						true,
 						destSrc,
-						tablefq.From(sakila.TblActor),
+						tablefq.New(sakila.TblActor),
 						tablefq.T{},
 						false,
 					)
@@ -1860,7 +1860,7 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			}
 			_ = th.ExecSQL(dest, "CREATE TABLE "+enquote(tbl)+" ("+strings.Join(colDefs, ", ")+
 				tc.extraDDL+") ENGINE = MergeTree ORDER BY tuple()")
-			t.Cleanup(func() { th.DropTable(dest, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(dest, tablefq.New(tbl)) })
 
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*origin, *dest)
 			err := tr.Exec("slq", "--insert="+dest.Handle+"."+tbl, origin.Handle+tc.query)
@@ -2115,22 +2115,33 @@ func TestCmdSLQ_Insert_SelfMissingFile(t *testing.T) {
 // of the same source still works with the pre-insert query check. DuckDB
 // rejects a read-only and a read-write connection to the same file, so the
 // DuckDB case also fails if the check opens the source read-only and leaves
-// that connection cached when the insert opens it read-write (#779).
+// that connection cached when the insert opens it read-write (#779). The same
+// goes for a query that names the source as @active.
 func TestCmdSLQ_Insert_Self(t *testing.T) {
+	const (
+		single = ".actor | .[0:1]"
+		cross  = ".actor | join(" + sakila.CSVActor + ".data, .actor_id) | .actor.actor_id | .[0:1]"
+	)
+
 	for _, handle := range []string{sakila.SL3, sakila.Duck} {
-		t.Run(handle, func(t *testing.T) {
-			th := testh.New(t)
-			src := th.Source(handle)
-			destTbl := stringz.UniqSuffix("copy")
+		for _, queryHandle := range []string{handle, source.ActiveHandle} {
+			for name, query := range map[string]string{"single": single, "cross": cross} {
+				t.Run(tu.Name(handle, queryHandle, name), func(t *testing.T) {
+					th := testh.New(t)
+					src := th.Source(handle)
+					destTbl := stringz.UniqSuffix("copy")
 
-			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
-			err := tr.Exec("slq", "--insert="+src.Handle+"."+destTbl, src.Handle+".actor | .[0:1]")
-			require.NoError(t, err)
+					tr := testrun.New(th.Context, t, nil).Add(*src, *th.Source(sakila.CSVActor)).Hush()
+					require.NoError(t, tr.Exec("src", src.Handle))
+					err := tr.Reset().Exec("slq", "--insert="+src.Handle+"."+destTbl, queryHandle+query)
+					require.NoError(t, err)
 
-			sink, err := th.QuerySQL(src, nil, "select * from "+destTbl)
-			require.NoError(t, err)
-			require.Len(t, sink.Recs, 1)
-		})
+					sink, err := th.QuerySQL(src, nil, "select * from "+destTbl)
+					require.NoError(t, err)
+					require.Len(t, sink.Recs, 1)
+				})
+			}
+		}
 	}
 }
 

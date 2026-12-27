@@ -39,7 +39,7 @@ func TestExecRowsAffected(t *testing.T) {
 	tblB := stringz.UniqTableName("rows_affected_b")
 	t.Cleanup(func() {
 		for _, tbl := range []string{tblA, tblB} {
-			_ = grip.SQLDriver().DropTable(th.Context, db, tablefq.From(tbl), true)
+			_ = grip.SQLDriver().DropTable(th.Context, db, tablefq.New(tbl), true)
 		}
 	})
 

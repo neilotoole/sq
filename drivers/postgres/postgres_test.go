@@ -85,7 +85,7 @@ func Test_VerifyDriverDoesNotReportNullability(t *testing.T) {
 	_, err := db.ExecContext(th.Context, "CREATE TABLE "+actualTblName+
 		" (col_int integer NOT NULL, col_int_n integer, col_text text NOT NULL, col_text_n text)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(actualTblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(actualTblName)) })
 	_, err = db.ExecContext(th.Context, "INSERT INTO "+actualTblName+" VALUES (1, NULL, 'alfa', NULL)")
 	require.NoError(t, err)
 
@@ -140,7 +140,7 @@ func TestDriver_CreateTable_NotNullDefault(t *testing.T) {
 
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	th.InsertDefaultRow(src, tblName)
 

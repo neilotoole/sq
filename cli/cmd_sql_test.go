@@ -199,7 +199,7 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			// test case fails before the drop_table case can execute.
 			// SQLDriver.DropTable uses ifExists=true, so this is a no-op
 			// when drop_table runs successfully.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			cfg, ok := driverCfgs[handle]
 			if !ok {
@@ -350,7 +350,7 @@ func TestCmdSQL_ExecMode_WithDML(t *testing.T) {
 				}
 
 				tbl := stringz.UniqTableName("test_exec_type")
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 				tr := testrun.New(th.Context, t, nil).Add(*src)
 				execSQL := func(sql string) {
 					t.Helper()
@@ -639,7 +639,7 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 			// Register cleanup before any DDL runs, so the table is dropped
 			// even if an early require.NoError aborts the test. DropTable
 			// uses ifExists=true under the hood.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From("test_edge_cases")) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New("test_edge_cases")) })
 
 			cfg, ok := driverCfgs[handle]
 			if !ok {
@@ -736,7 +736,7 @@ func TestCmdSQL_Insert(t *testing.T) {
 
 					// To avoid dirtying the destination table, we make a copy
 					// of it (without data).
-					destTbl := th.CopyTable(true, destSrc, tablefq.From(sakila.TblActor), tablefq.T{}, false)
+					destTbl := th.CopyTable(true, destSrc, tablefq.New(sakila.TblActor), tablefq.T{}, false)
 
 					tr := testrun.New(th.Context, t, nil).Add(*originSrc)
 					if destSrc.Handle != originSrc.Handle {

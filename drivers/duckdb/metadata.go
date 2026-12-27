@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -49,11 +50,12 @@ WHERE catalog_name = current_database()
 AND schema_name NOT IN ('information_schema', 'pg_catalog')
 ORDER BY schema_name`
 
-	// stmtSchemaExists checks whether a named schema exists in the current catalog.
-	stmtSchemaExists = `SELECT COUNT(schema_name)
+	// stmtSchemaExists returns the schemas in the current catalog that may have
+	// the given name: see hasNameFold.
+	stmtSchemaExists = `SELECT schema_name
 FROM information_schema.schemata
 WHERE catalog_name = current_database()
-AND schema_name = ?`
+AND lower(schema_name) = lower(?)`
 
 	// stmtTables lists user tables and views in a given schema. DuckDB
 	// exposes tables and views in separate catalog functions (duckdb_tables
@@ -1494,13 +1496,23 @@ func schemaExists(ctx context.Context, db sqlz.DB, schemaName string) (bool, err
 		return false, nil
 	}
 
-	var count int
-	err := db.QueryRowContext(ctx, stmtSchemaExists, schemaName).Scan(&count)
+	return hasNameFold(ctx, db, schemaName, stmtSchemaExists, schemaName)
+}
+
+// hasNameFold reports whether query, which selects one text column, returns a
+// name that identifies the same thing as name: see identEqualFold. SQL lower()
+// isn't the same, because it also changes letters that aren't ASCII. But query
+// can use it to return fewer rows.
+func hasNameFold(ctx context.Context, db sqlz.DB, name, query string, args ...any) (bool, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return false, errw(err)
 	}
-
-	return count > 0, nil
+	names, err := sqlz.RowsScanColumn[string](ctx, rows)
+	if err != nil {
+		return false, errw(err)
+	}
+	return slices.ContainsFunc(names, func(s string) bool { return identEqualFold(s, name) }), nil
 }
 
 // buildTableNamesQuery constructs the SQL query for ListTableNames.
@@ -1623,20 +1635,14 @@ func kindFromDBTypeName(name string) kind.Kind {
 // current schema, and also for a temp table or view, because an unqualified name
 // can refer to one. It ignores other attached databases.
 func tableExists(ctx context.Context, db sqlz.DB, schma, tblName string) (bool, error) {
-	const q = `SELECT COUNT(*) FROM (
+	const q = `SELECT name FROM (
 SELECT database_name, schema_name, table_name AS name FROM duckdb_tables()
 UNION ALL
 SELECT database_name, schema_name, view_name AS name FROM duckdb_views()
-) t WHERE schema_name = COALESCE(NULLIF($1, ''), current_schema()) AND name = $2
+) t WHERE schema_name = COALESCE(NULLIF($1, ''), current_schema()) AND lower(name) = lower($2)
 AND (database_name = current_database() OR ($1 = '' AND database_name = 'temp'))`
 
-	var count int
-	err := db.QueryRowContext(ctx, q, schma, tblName).Scan(&count)
-	if err != nil {
-		return false, errw(err)
-	}
-
-	return count > 0, nil
+	return hasNameFold(ctx, db, tblName, q, schma, tblName)
 }
 
 // semverRx matches a leading dotted-numeric version token (up to three parts).

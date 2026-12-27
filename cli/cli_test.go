@@ -288,7 +288,7 @@ func TestCreateTable_bytes(t *testing.T) {
 			data := []any{fixt.GopherFilename, fBytes}
 
 			require.Equal(t, int64(1), th.CreateTable(true, src, tblDef, data))
-			th.DropTable(src, tablefq.From(tblDef.Name))
+			th.DropTable(src, tablefq.New(tblDef.Name))
 		})
 	}
 }
@@ -339,7 +339,7 @@ func TestOutputRaw(t *testing.T) {
 			// Create the table and insert data
 			insertRow := []any{fixt.GopherFilename, wantBytes}
 			require.Equal(t, int64(1), th.CreateTable(true, src, tblDef, insertRow))
-			defer th.DropTable(src, tablefq.From(tblDef.Name))
+			defer th.DropTable(src, tablefq.New(tblDef.Name))
 
 			// 1. Query and check that libsq is returning bytes correctly.
 			query := fmt.Sprintf("SELECT col_bytes FROM %s WHERE col_name = '%s'",

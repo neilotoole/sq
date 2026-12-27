@@ -73,7 +73,7 @@ func TestTypeMapping(t *testing.T) {
 	tblDef := schema.NewTable(tblName, colNames, colKinds)
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	// Build insert statement
 	var colParts, placeholderParts []string
@@ -150,7 +150,7 @@ func TestTypeMapping_ClickHouseSpecific(t *testing.T) {
 
 	// Register the drop before creating the table, so that it runs even if
 	// an assertion below fails. DropTable is if-exists.
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 	affected := th.ExecSQL(src, createStmt)
 	require.Equal(t, int64(0), affected)
 
@@ -230,7 +230,7 @@ func TestTypeMapping_Nullable(t *testing.T) {
 
 	// Register the drop before creating the table, so that it runs even if
 	// an assertion below fails. DropTable is if-exists.
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 	affected := th.ExecSQL(src, createStmt)
 	require.Equal(t, int64(0), affected)
 

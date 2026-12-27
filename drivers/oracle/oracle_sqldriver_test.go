@@ -42,7 +42,7 @@ func newOracleTable(t *testing.T, th *testh.Helper, s *sakilaSource, prefix stri
 		},
 	}
 	require.NoError(t, s.drvr.CreateTable(th.Context, s.db, tblDef))
-	t.Cleanup(func() { th.DropTable(s.src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(s.src, tablefq.New(tblName)) })
 	return tblName
 }
 
@@ -102,8 +102,8 @@ func TestDriver_CopyTable(t *testing.T) {
 	t.Run("schema_only", func(t *testing.T) {
 		t.Parallel()
 		dst := strings.ToUpper(stringz.UniqTableName("copydst_s"))
-		t.Cleanup(func() { th.DropTable(s.src, tablefq.From(dst)) })
-		affected, err := s.drvr.CopyTable(th.Context, s.db, tablefq.From(src), tablefq.From(dst), false)
+		t.Cleanup(func() { th.DropTable(s.src, tablefq.New(dst)) })
+		affected, err := s.drvr.CopyTable(th.Context, s.db, tablefq.New(src), tablefq.New(dst), false)
 		require.NoError(t, err)
 		require.Equal(t, int64(0), affected)
 		require.Equal(t, int64(0), th.RowCount(s.src, dst), "structure copied, no rows")
@@ -112,8 +112,8 @@ func TestDriver_CopyTable(t *testing.T) {
 	t.Run("with_data", func(t *testing.T) {
 		t.Parallel()
 		dst := strings.ToUpper(stringz.UniqTableName("copydst_d"))
-		t.Cleanup(func() { th.DropTable(s.src, tablefq.From(dst)) })
-		_, err := s.drvr.CopyTable(th.Context, s.db, tablefq.From(src), tablefq.From(dst), true)
+		t.Cleanup(func() { th.DropTable(s.src, tablefq.New(dst)) })
+		_, err := s.drvr.CopyTable(th.Context, s.db, tablefq.New(src), tablefq.New(dst), true)
 		require.NoError(t, err)
 		require.Equal(t, int64(2), th.RowCount(s.src, dst), "all rows copied")
 	})
@@ -142,7 +142,7 @@ func TestDriver_AlterTable(t *testing.T) {
 
 	newName := strings.ToUpper(stringz.UniqTableName("alter_renamed"))
 	require.NoError(t, s.drvr.AlterTableRename(th.Context, s.db, tbl, newName))
-	t.Cleanup(func() { th.DropTable(s.src, tablefq.From(newName)) })
+	t.Cleanup(func() { th.DropTable(s.src, tablefq.New(newName)) })
 
 	exists, err := s.drvr.TableExists(th.Context, s.db, newName)
 	require.NoError(t, err)
@@ -328,10 +328,10 @@ func TestDriver_DropTable_IfExists(t *testing.T) {
 	th, s := requireOracle(t)
 
 	missing := strings.ToUpper(stringz.UniqTableName("nope"))
-	require.NoError(t, s.drvr.DropTable(th.Context, s.db, tablefq.From(missing), true),
+	require.NoError(t, s.drvr.DropTable(th.Context, s.db, tablefq.New(missing), true),
 		"dropping a missing table with ifExists=true must be a no-op")
 
-	err := s.drvr.DropTable(th.Context, s.db, tablefq.From(missing), false)
+	err := s.drvr.DropTable(th.Context, s.db, tablefq.New(missing), false)
 	require.Error(t, err, "dropping a missing table with ifExists=false must error")
 }
 
@@ -516,7 +516,7 @@ func TestDriver_ErrorPaths(t *testing.T) {
 
 	// ifExists=true but the error is "database closed", not ORA-00942, so it
 	// must still propagate rather than be swallowed.
-	require.Error(t, s.drvr.DropTable(ctx, closedDB, tablefq.From("ACTOR"), true))
+	require.Error(t, s.drvr.DropTable(ctx, closedDB, tablefq.New("ACTOR"), true))
 
 	require.Error(t, s.drvr.AlterTableAddColumn(ctx, closedDB, "ACTOR", "C", kind.Int))
 	require.Error(t, s.drvr.AlterTableRename(ctx, closedDB, "ACTOR", "ACTOR2"))
@@ -528,7 +528,7 @@ func TestDriver_ErrorPaths(t *testing.T) {
 	_, err = s.drvr.PrepareUpdateStmt(ctx, closedDB, "ACTOR", []string{"FIRST_NAME"}, "ACTOR_ID = ?")
 	require.Error(t, err)
 
-	_, err = s.drvr.CopyTable(ctx, closedDB, tablefq.From("ACTOR"), tablefq.From("ACTOR_COPY"), true)
+	_, err = s.drvr.CopyTable(ctx, closedDB, tablefq.New("ACTOR"), tablefq.New("ACTOR_COPY"), true)
 	require.Error(t, err)
 }
 

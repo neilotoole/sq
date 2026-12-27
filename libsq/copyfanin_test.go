@@ -35,7 +35,7 @@ func TestWriteCopyTable_readFailureRollsBack(t *testing.T) {
 	require.NotEmpty(t, qsink.Recs)
 
 	// A fresh single-writer SQLite join DB as the copy destination.
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 
 	buf := libsq.NewCopyBuffer(1024)
@@ -94,7 +94,7 @@ func TestExecuteCopyTasksFanIn_sameSourceNoDeadlock(t *testing.T) {
 	require.NoError(t, err)
 	srcDB.SetMaxOpenConns(1)
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 
 	// Two large same-source tables, each with far more rows than the record
@@ -141,7 +141,7 @@ func TestWriteCopyTable_writerErrorReported(t *testing.T) {
 	srcGrip := th.Open(src)
 	sink, err := th.QuerySQL(src, nil, "SELECT * FROM actor LIMIT 5")
 	require.NoError(t, err)
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 
 	for i := range 50 {

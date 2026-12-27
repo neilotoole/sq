@@ -41,7 +41,7 @@ func TestInspect_CheckConstraints_SQLServer(t *testing.T) {
 		CONSTRAINT `+checkName+` CHECK (age >= 0)
 	)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, tblName)
 	require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestInspect_Triggers_SQLServer(t *testing.T) {
 	require.NoError(t, err)
 	// Trigger is dropped automatically when its parent table is dropped;
 	// no separate trigger cleanup is needed.
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	_, err = db.ExecContext(th.Context, `CREATE TRIGGER `+trigName+`
 ON `+tblName+` AFTER INSERT
@@ -363,7 +363,7 @@ func TestInspect_ViewInsteadOfTrigger_SQLServer(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		`CREATE TABLE `+baseTbl+` (id INT NOT NULL PRIMARY KEY)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(baseTbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(baseTbl)) })
 
 	_, err = db.ExecContext(th.Context,
 		`CREATE VIEW `+viewName+` AS SELECT id FROM `+baseTbl)
@@ -409,7 +409,7 @@ func TestInspect_ViewDefinition_SQLServer(t *testing.T) {
 	require.NoError(t, err)
 	// Register base-table cleanup FIRST so that LIFO ordering drops
 	// the view (registered second) before the base table.
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(baseTbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(baseTbl)) })
 
 	_, err = db.ExecContext(th.Context,
 		`CREATE VIEW `+viewName+` AS SELECT id, val FROM `+baseTbl)
@@ -448,12 +448,12 @@ func TestForeignKey_CompositeOrdering_SQLServer(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (b, a))")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		"CREATE TABLE "+child+" (x INT NOT NULL, y INT NOT NULL, "+
 			"FOREIGN KEY (x, y) REFERENCES "+parent+" (b, a))")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)
@@ -484,13 +484,13 @@ func TestForeignKey_OnDeleteOnUpdate_SQLServer(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (id INT NOT NULL PRIMARY KEY)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		"CREATE TABLE "+child+" (parent_id INT, "+
 			"FOREIGN KEY (parent_id) REFERENCES "+parent+
 			" (id) ON DELETE CASCADE ON UPDATE SET NULL)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)
@@ -523,12 +523,12 @@ func TestForeignKey_SameCatalog_SQLServer(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (id INT NOT NULL PRIMARY KEY)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		"CREATE TABLE "+child+" (parent_id INT, "+
 			"FOREIGN KEY (parent_id) REFERENCES "+parent+" (id))")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)
