@@ -682,6 +682,18 @@
 ### pg_lit_99
 "open: user=\"alice\" password=\"pw\" host=\"host\" port=5432 database=\"db#frag\" timeout=0s params=map[] fallbacks=[\"host\":5432]\ntimeout: user=\"alice\" password=\"pw\" host=\"host\" port=5432 database=\"db#frag\" timeout=10s params=map[] fallbacks=[\"host\":5432]\ncatalog: user=\"alice\" password=\"pw\" host=\"host\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"host\":5432]"
 
+### pg_p_1
+"open: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[\"passwd\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[\"passwd\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[\"passwd\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]"
+
+### pg_p_2
+"open: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[\"sslpasswd\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[\"sslpasswd\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[\"sslpasswd\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]"
+
+### pg_p_3
+"open: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[\"secret\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[\"secret\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[\"secret\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]"
+
+### pg_p_4
+"open: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[\"client_secret\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[\"client_secret\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[\"client_secret\":\"SENTINEL\"] fallbacks=[\"db.example\":5432]"
+
 ### pg_pw_1
 "open: user=\"u\" password=\"a#b\" host=\"h\" port=1 database=\"d\" timeout=0s params=map[] fallbacks=[\"h\":1]\ntimeout: user=\"u\" password=\"a#b\" host=\"h\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"h\":1]\ncatalog: user=\"u\" password=\"a#b\" host=\"h\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":1]"
 

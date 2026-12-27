@@ -163,6 +163,9 @@
 ### ms_odbc_1
 "dsn: sqlserver://alice:hunter;2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hunter;2@db.example?database=cat&dial+timeout=10&disableretry=false"
 
+### ms_p_1
+"dsn: sqlserver://alice:@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:@db.example?database=cat&dial+timeout=10&disableretry=false"
+
 ### ms_pw_1
 "dsn: error: <cause>\ncatalog: error: <cause>"
 
