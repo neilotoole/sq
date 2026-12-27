@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -75,4 +77,79 @@ CREATE VIEW main.attachcase AS SELECT 1 AS id`)
 	require.NoError(t, err)
 	require.Equal(t, "VIEW", md.DBTableType)
 	require.Equal(t, int64(1), md.RowCount)
+}
+
+// TestTableExists_OtherDatabase verifies that a table in another attached
+// database doesn't count, or else --insert doesn't create its table. A temp
+// table counts for an unqualified name only.
+func TestTableExists_OtherDatabase(t *testing.T) {
+	ctx := context.Background()
+	dir := tu.TempDir(t)
+	db, err := sql.Open("duckdb", filepath.Join(dir, "a.duckdb"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	_, err = conn.ExecContext(ctx, `ATTACH `+stringz.SingleQuote(filepath.Join(dir, "b.duckdb"))+` AS b;
+CREATE TABLE b.main.only_b (id INTEGER);
+CREATE VIEW b.main.view_b AS SELECT 1 AS id;
+CREATE TABLE t (id INTEGER);
+CREATE VIEW v AS SELECT 1 AS id;
+CREATE TEMP TABLE only_temp (id INTEGER)`)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		schma, tbl string
+		want       bool
+	}{
+		{"", "t", true},
+		{"main", "t", true},
+		{"", "v", true},
+		{"main", "v", true},
+		{"", "only_b", false},
+		{"main", "only_b", false},
+		{"", "view_b", false},
+		{"", "only_temp", true},
+		{"main", "only_temp", false},
+	} {
+		got, err := tableExists(ctx, conn, tc.schma, tc.tbl)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got, "%+v", tc)
+	}
+}
+
+// TestNewAppender_Qualified verifies that the Appender finds a table by its full
+// name, and not one of the same name in the current schema. If it can't, then
+// NewBatchInsert uses INSERT, which is much slower.
+func TestNewAppender_Qualified(t *testing.T) {
+	ctx := context.Background()
+	const catalog, schma, tbl = `d"b.x`, `s"c.h'?`, `t"b.l`
+	db, err := sql.Open("duckdb", "")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	fq := tablefq.T{Catalog: catalog, Schema: schma, Table: tbl}
+	_, err = conn.ExecContext(ctx, `ATTACH ':memory:' AS `+stringz.DoubleQuote(catalog)+`;
+CREATE SCHEMA `+tablefq.T{Schema: catalog, Table: schma}.String()+`;
+CREATE TABLE `+fq.String()+` (id INTEGER);
+CREATE TABLE `+stringz.DoubleQuote(tbl)+` (id INTEGER)`)
+	require.NoError(t, err)
+
+	appender, err := newAppender(conn, fq, []string{"id"})
+	require.NoError(t, err)
+	require.NoError(t, conn.Raw(func(any) error {
+		if err := appender.AppendRow(int32(1)); err != nil {
+			return err
+		}
+		return appender.Close()
+	}))
+
+	var n int
+	require.NoError(t, conn.QueryRowContext(ctx, "SELECT count(*) FROM "+fq.String()).Scan(&n))
+	require.Equal(t, 1, n)
 }
