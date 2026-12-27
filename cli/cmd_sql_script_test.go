@@ -137,6 +137,13 @@ func TestCmdSQL_File_Stdin(t *testing.T) {
 		require.Equal(t, "2 statements executed, 2 rows affected\n", tr.Out.String())
 	})
 
+	t.Run("dev_stdin", func(t *testing.T) {
+		t.Parallel()
+		tr := newScriptRun(t).PipeStdin(script)
+		require.NoError(t, tr.Exec("sql", "--file", "/dev/stdin"))
+		require.Equal(t, "2 statements executed, 2 rows affected\n", tr.Out.String())
+	})
+
 	t.Run("src_flag", func(t *testing.T) {
 		t.Parallel()
 		tr := newScriptRun(t).PipeStdin(script)

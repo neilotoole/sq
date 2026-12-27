@@ -78,6 +78,9 @@ id  name
 The setting `standard_conforming_strings` must be `on`, which is the default. `sq` doesn't check this.
 If it's `off`, `sq` can find the wrong end of a string with a backslash in it.
 
+If you stop `sq` with `Ctrl-C`, the server can still finish the statement that's running, and keep its
+changes. The rest of the script doesn't run.
+
 For many rows, `COPY` is much faster than an `INSERT` for each row, because `sq` sends each statement
 separately.
 

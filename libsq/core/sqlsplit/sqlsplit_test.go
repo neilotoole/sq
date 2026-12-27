@@ -240,17 +240,29 @@ func TestSplitter_VerbReturning(t *testing.T) {
 		{"WITH RECURSIVE x(a) AS (SELECT 1) CYCLE a SET merge USING p INSERT INTO t SELECT a FROM x", "INSERT", false},
 		{"WITH RECURSIVE x(a) AS (SELECT 1) CYCLE a RESTRICT SELECT a FROM x", "SELECT", false},
 		{"WITH RECURSIVE x(a) USING KEY (a) AS (SELECT 1) DELETE FROM t", "DELETE", false},
+		{"WITH RECURSIVE delete AS (SELECT 1) SELECT 1", "SELECT", false},
+		{"WITH RECURSIVE x(a) AS (SELECT 1) SEARCH DEPTH FIRST BY delete SET o SELECT a FROM x", "SELECT", false},
+		{"WITH RECURSIVE x(a) AS (SELECT 1) CYCLE delete SET o USING update SELECT a FROM x", "SELECT", false},
+		{"WITH x AS (SELECT 1) MERGE INTO t USING x ON true WHEN MATCHED THEN DELETE", "MERGE", false},
+		{"WITH x AS (SELECT 1) REPLACE INTO t SELECT * FROM x", "REPLACE", false},
+		{"WITH x AS (SELECT 1) VALUES (1)", "VALUES", false},
+		{"WITH x AS (SELECT 1) UNPIVOT x ON a", "UNPIVOT", false},
 		{"WITH x AS (SELECT 1) nope", "WITH", false},
 
 		// RETURNING as a name.
 		{"INSERT INTO q SELECT 1 AS returning", "INSERT", false},
-		{"INSERT INTO q SELECT returning FROM t", "INSERT", false},
 		{"INSERT INTO returning VALUES (1)", "INSERT", false},
-		{"INSERT INTO q(a) SELECT t.returning FROM t WHERE 1 = returning", "INSERT", false},
-		{"UPDATE returning SET a = 1, returning = 2", "UPDATE", false},
+		{"INSERT INTO q(a) SELECT t.returning FROM t", "INSERT", false},
 		{"DELETE FROM returning RETURNING returning", "DELETE", true},
 		{"INSERT INTO t SELECT * FROM u WHERE a > 'x' RETURNING *", "INSERT", true},
 		{"INSERT INTO t DEFAULT VALUES RETURNING a", "INSERT", true},
+
+		// A RETURNING clause after a word that's usually a keyword.
+		{"MERGE INTO t USING u USING (a) WHEN MATCHED THEN UPDATE RETURNING *", "MERGE", true},
+		{"MERGE INTO t USING u USING (a) WHEN NOT MATCHED THEN INSERT RETURNING *", "MERGE", true},
+		{"UPDATE t SET a = 1 WHERE a = by RETURNING a", "UPDATE", true},
+		{"UPDATE t SET a = 1 WHERE replace RETURNING a", "UPDATE", true},
+		{"DELETE FROM t WHERE a > t.set RETURNING a", "DELETE", true},
 	}
 
 	for _, tc := range testCases {

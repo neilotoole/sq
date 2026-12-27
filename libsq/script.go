@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -94,6 +95,22 @@ func (e *ScriptError) Completed() int { return e.Stmt - 1 }
 
 // Unwrap returns Cause.
 func (e *ScriptError) Unwrap() error { return e.Cause }
+
+// CommitCanceledError is the cause of a ScriptError if the script was canceled
+// while the changes of the statement were being committed, so that it's not known
+// whether they're kept.
+type CommitCanceledError struct {
+	// Err is the error of the context.
+	Err error
+}
+
+// Error implements error.
+func (e *CommitCanceledError) Error() string {
+	return "canceled during commit: changes may have been kept"
+}
+
+// Unwrap returns Err.
+func (e *CommitCanceledError) Unwrap() error { return e.Err }
 
 // ExecScript runs the statements of the SQL script in r, in order, against
 // grip, and stops at the first error. The driver of grip must implement
@@ -315,9 +332,33 @@ func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtCl
 	if ctx.Err() != nil {
 		return written, ctx.Err()
 	}
-	// Canceling the commit would leave it unknown whether the changes are kept.
-	_, err = x.execStmt(context.WithoutCancel(ctx), cmp.Or(x.support.CommitTx, "COMMIT"))
-	return written, err
+	return written, x.commit(ctx)
+}
+
+// commitGrace is how long a commit can take after its context is canceled. It must
+// be well below the time that sq has to shut down. See shutdownTimeout in main.go.
+const commitGrace = time.Second
+
+// commit commits the transaction that query began. Canceling a commit leaves it
+// unknown whether the changes are kept, so if ctx is done, commit first waits for
+// commitGrace. If it then has to cancel, it returns a *CommitCanceledError.
+func (x *scriptExec) commit(ctx context.Context) error {
+	commitCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-commitCtx.Done():
+		case <-time.After(commitGrace):
+			cancel()
+		}
+	})
+	defer stop()
+
+	_, err := x.execStmt(commitCtx, cmp.Or(x.support.CommitTx, "COMMIT"))
+	if err != nil && commitCtx.Err() != nil {
+		return errz.Err(&CommitCanceledError{Err: ctx.Err()})
+	}
+	return err
 }
 
 // queryDB runs stmt, and waits until all of its records are written.

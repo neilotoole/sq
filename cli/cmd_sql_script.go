@@ -19,8 +19,10 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
-// stdinScript is the value of --file that means stdin.
-const stdinScript = "-"
+// isStdinScript returns true if fpath, the value of --file, means stdin.
+func isStdinScript(fpath string) bool {
+	return fpath == "-" || fpath == "/dev/stdin"
+}
 
 // execSQLScript implements "sq sql --file".
 func execSQLScript(cmd *cobra.Command, args []string) error {
@@ -38,7 +40,7 @@ func execSQLScript(cmd *cobra.Command, args []string) error {
 	}
 
 	name, script := "<stdin>", ru.Stdin
-	if fpath != stdinScript {
+	if !isStdinScript(fpath) {
 		var err error
 		if script, err = openScript(ctx, fpath); err != nil {
 			return errz.Wrap(err, "sql")
@@ -118,7 +120,7 @@ func checkScriptNotOutput(ru *run.Run, outPath string) error {
 
 	var script os.FileInfo
 	var err error
-	if fpath, _ := ru.Cmd.Flags().GetString(flag.SQLFile); fpath != stdinScript {
+	if fpath, _ := ru.Cmd.Flags().GetString(flag.SQLFile); !isStdinScript(fpath) {
 		script, err = statScript(fpath)
 	} else if ru.Stdin != nil {
 		script, err = ru.Stdin.Stat()
@@ -136,7 +138,7 @@ func checkScriptNotOutput(ru *run.Run, outPath string) error {
 	return nil
 }
 
-// statScript is like os.Stat, but for a path such as /dev/stdin that refers to a
+// statScript is like os.Stat, but for a path such as /dev/fd/3 that refers to a
 // regular file that's already open, it describes that file. On macOS, os.Stat
 // returns something that isn't the same file.
 func statScript(fpath string) (os.FileInfo, error) {

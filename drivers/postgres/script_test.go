@@ -399,12 +399,36 @@ func TestExecScript_WriterError(t *testing.T) {
 }
 
 // TestExecScript_CancelCommit cancels while the changes of a statement with a
-// RETURNING clause are committed. The statement must then be reported as
-// completed, because its changes are kept.
+// RETURNING clause are committed. If the commit then ends soon, the statement must
+// be reported as completed, because its changes are kept. Otherwise, the error must
+// say that they may have been.
 func TestExecScript_CancelCommit(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
 
+	t.Run("completes", func(t *testing.T) {
+		t.Parallel()
+		st, got, err := cancelCommit(t, "1.4")
+		require.EqualError(t, err, "s.sql:1: statement 6 failed (5 completed): context canceled")
+		require.Equal(t, 5, got.Stmts)
+		require.Equal(t, int64(1), st.rowCount(t))
+	})
+	t.Run("too_slow", func(t *testing.T) {
+		t.Parallel()
+		start := time.Now()
+		_, got, err := cancelCommit(t, "20")
+		require.EqualError(t, err,
+			"s.sql:1: statement 5 failed (4 completed): canceled during commit: changes may have been kept")
+		require.Equal(t, 4, got.Stmts)
+		require.Less(t, time.Since(start), 10*time.Second)
+	})
+}
+
+// cancelCommit runs a script whose fifth statement has a commit that takes the
+// given number of seconds, and cancels it one second after the statement has
+// returned its first row.
+func cancelCommit(t *testing.T, seconds string) (*scriptTest, libsq.ScriptResult, error) {
+	t.Helper()
 	st := newScriptTest(t)
 	ctx, cancel := context.WithCancel(st.th.Context)
 	defer cancel()
@@ -415,13 +439,13 @@ func TestExecScript_CancelCommit(t *testing.T) {
 		return output.NewRecordWriterAdapter(ctx, &testh.RecordSink{}), nil
 	}
 	got, err := libsq.ExecScript(ctx, st.grip, strings.NewReader("SET search_path TO "+st.schema+"; "+
-		"CREATE TABLE t(a INT); CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(2); "+
+		"CREATE TABLE t(a INT); CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql "+
+		"AS $$ BEGIN PERFORM pg_sleep("+seconds+"); "+
 		"RETURN NULL; END $$; "+
 		"CREATE CONSTRAINT TRIGGER g AFTER INSERT ON t DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE PROCEDURE f(); "+
 		"INSERT INTO t VALUES (1) RETURNING a; INSERT INTO t VALUES (2);"), opts)
 	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, 5, got.Stmts)
-	require.Equal(t, int64(1), st.rowCount(t))
+	return st, got, err
 }
 
 // TestExecScript_CancelCopy verifies that a script can be canceled while it

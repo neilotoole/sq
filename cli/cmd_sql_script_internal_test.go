@@ -113,12 +113,22 @@ func TestPeekActiveSrc_Script(t *testing.T) {
 	_, err = coll.SetActive(src.Handle, false)
 	require.NoError(t, err)
 
-	for fpath, want := range map[string]*source.Source{stdinScript: src, "x.sql": nil} {
+	for fpath, want := range map[string]*source.Source{"-": src, "/dev/stdin": src, "x.sql": nil} {
 		cmd := newSQLCmd()
 		require.NoError(t, cmd.Flags().Set(flag.SQLFile, fpath))
 		got := peekActiveSrc(&run.Run{Cmd: cmd, Stdin: pr, Config: &config.Config{Collection: coll}})
 		require.Equal(t, want, got, fpath)
 	}
+}
+
+// TestHumanizeError_ScriptCommit verifies that the user is told if a statement's
+// changes may have been kept, even if it was the first statement.
+func TestHumanizeError_ScriptCommit(t *testing.T) {
+	err := errz.Wrap(errz.Err(&libsq.ScriptError{
+		Name: "x.sql", Line: 7, Stmt: 1, Cause: errz.Err(&libsq.CommitCanceledError{Err: context.Canceled}),
+	}), "sql")
+	require.EqualError(t, humanizeError(err),
+		"sql: x.sql:7: statement 1 failed (0 completed): canceled during commit: changes may have been kept")
 }
 
 func TestScriptSize(t *testing.T) {

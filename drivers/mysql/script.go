@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
@@ -31,18 +32,55 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 // STATEMENT ... FOR SELECT 1" in MariaDB. A statement that returns none can be run
 // as a query too, but the number of rows that it affected is then lost. So only
 // the statements for which that counts aren't queries.
-func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
-	class := driver.DefaultStmtClass(stmt, execModeFor)
-	if stmt.Verb == "LOAD" {
+func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
+	class = driver.DefaultStmtClass(stmt, execModeFor)
+	switch stmt.Verb {
+	case "LOAD":
 		// The others are LOAD DATA and LOAD XML.
-		isIndex, err := sqlsplit.HasWord(stmt, sqlsplit.MySQL(), "INDEX")
-		if err != nil {
-			return class, err
-		}
+		var isIndex bool
+		isIndex, err = sqlsplit.HasWord(stmt, sqlsplit.MySQL(), "INDEX")
 		class.ChangesRows = !isIndex
+	case "SET":
+		inner, ok, innerErr := setStatementFor(stmt)
+		if innerErr != nil || ok {
+			return inner, innerErr
+		}
+	case "ANALYZE":
+		class.MayChangeRows, err = analyzeMayChangeRows(stmt)
+	default:
 	}
 	class.Query = class.Query || !class.ChangesRows
-	return class, nil
+	return class, err
+}
+
+// setStatementFor returns the class of the statement that stmt runs, if stmt is
+// like "SET STATEMENT max_statement_time=1 FOR DELETE FROM t", which MariaDB has.
+// Otherwise, ok is false.
+func setStatementFor(stmt sqlsplit.Stmt) (class driver.StmtClass, ok bool, err error) {
+	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.MySQL())
+	if err != nil || len(toks) < 2 || !strings.EqualFold(toks[1], "STATEMENT") {
+		return class, false, err
+	}
+	i := slices.IndexFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "FOR") })
+	if i < 0 {
+		return class, false, nil
+	}
+	inner, err := sqlsplit.New(strings.NewReader(strings.Join(toks[i+1:], " ")), sqlsplit.MySQL()).Next()
+	if err != nil {
+		return class, false, nil //nolint:nilerr // The database's error is better.
+	}
+	class, err = classifyStmt(inner)
+	return class, true, err
+}
+
+// analyzeMayChangeRows returns true if stmt is like "ANALYZE DELETE FROM t", which
+// runs the DELETE in MariaDB. It's not for "ANALYZE TABLE t UPDATE HISTOGRAM ON a".
+func analyzeMayChangeRows(stmt sqlsplit.Stmt) (bool, error) {
+	isTable, err := sqlsplit.HasWord(stmt, sqlsplit.MySQL(), "TABLE", "TABLES")
+	if err != nil || isTable {
+		return false, err
+	}
+	return sqlsplit.HasWord(stmt, sqlsplit.MySQL(), "INSERT", "UPDATE", "DELETE", "REPLACE")
 }
 
 // execModeFor implements dialect.Dialect.ExecModeFor. Statements such as "CHECK

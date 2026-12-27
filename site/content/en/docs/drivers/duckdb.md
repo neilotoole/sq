@@ -109,6 +109,8 @@ DuckDB is slow at running many small `INSERT` statements: 10,000 of them can tak
 If a script has that many, it's much faster to insert many rows with each one, or to use
 `COPY ... FROM`.
 
+The rows that `COPY ... TO` returns with the option `RETURN_STATS` aren't printed.
+
 ## Connection parameters
 
 Pass parameters as URL query strings after the file path:

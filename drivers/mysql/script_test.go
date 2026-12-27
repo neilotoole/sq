@@ -208,9 +208,10 @@ func TestExecScript(t *testing.T) {
 		},
 		{
 			"mariadb_queries", sakila.Maria, "",
-			"SET STATEMENT max_statement_time=60 FOR SELECT 1;\nDELIMITER //\n" +
-				"BEGIN NOT ATOMIC INSERT INTO t VALUES (1); SELECT a FROM t; SELECT 2; END//",
-			libsq.ScriptResult{Stmts: 2, Results: 3},
+			"SET STATEMENT max_statement_time=60 FOR SELECT 1; " +
+				"SET STATEMENT max_statement_time=60 FOR INSERT INTO t VALUES (1);\nDELIMITER //\n" +
+				"BEGIN NOT ATOMIC UPDATE t SET a = 2; SELECT a FROM t; SELECT 2; END//",
+			libsq.ScriptResult{Stmts: 3, Results: 3, Affected: 1},
 			[]int{1, 1, 1},
 		},
 		{
@@ -422,17 +423,25 @@ func TestExecScript_WriterError(t *testing.T) {
 				"procedure": {proc, 2},
 			}
 			if handle == sakila.Maria {
-				testCases["returning"] = struct {
-					script string
-					failAt int
-				}{"INSERT INTO t WITH RECURSIVE x AS (SELECT 1 AS a UNION ALL SELECT a + 1 FROM x WHERE a < 900) " +
-					"SELECT x.a FROM x, x AS y WHERE y.a < 20 RETURNING a;", 1}
+				const returning = "INSERT INTO t WITH RECURSIVE x AS (SELECT 1 AS a UNION ALL SELECT a + 1 FROM x WHERE a < 900) " +
+					"SELECT x.a FROM x, x AS y WHERE y.a < 20 RETURNING a;"
+				for name, script := range map[string]string{
+					"returning":               returning,
+					"returning_set_statement": "SET STATEMENT max_statement_time=60 FOR " + returning,
+					"returning_analyze":       "ANALYZE FORMAT=JSON INSERT INTO t VALUES (1);",
+				} {
+					testCases[name] = struct {
+						script string
+						failAt int
+					}{script, 1}
+				}
 			}
 			for name, tc := range testCases {
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
 					st := newScriptTest(t, handle)
-					if name == "returning" && !st.th.DBSemverAtLeast(handle, "v10.5.0") {
+					returning := strings.HasPrefix(name, "returning")
+					if returning && !st.th.DBSemverAtLeast(handle, "v10.5.0") {
 						t.Skip("requires MariaDB 10.5")
 					}
 					opts := st.opts()
@@ -446,7 +455,7 @@ func TestExecScript_WriterError(t *testing.T) {
 					_, err := libsq.ExecScript(st.th.Context, st.grip,
 						strings.NewReader("USE "+st.schema+"; CREATE TABLE t(a INT); "+tc.script), opts)
 					require.ErrorContains(t, err, "disk full")
-					if name == "returning" {
+					if returning {
 						require.Equal(t, int64(0), st.rowCount(t, "t"))
 					}
 				})

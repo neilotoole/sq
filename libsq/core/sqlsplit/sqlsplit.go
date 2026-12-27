@@ -46,7 +46,7 @@ type Stmt struct {
 
 	// Returning is true if the statement has the word RETURNING outside quotes
 	// and parentheses, other than where it can only be a name, as in "SELECT 1 AS
-	// returning".
+	// returning". In MySQL, it can be true for other names too.
 	Returning bool
 }
 
@@ -856,12 +856,11 @@ func (v *verbScanner) isVerbAfterWith(tok string) bool {
 		!isAnyOf(v.prev, "WITH", "RECURSIVE", ",", "BY", "SET", "USING", "CYCLE")
 }
 
-// isReturning returns true if tok starts a RETURNING clause. Some databases also
-// allow that word as a name. After what isn't the end of an expression, it is
-// one.
+// isReturning returns true if tok starts a RETURNING clause, and false if it can
+// only be a name. After most other words, it could be either: a column can be named
+// "by", and DuckDB has "WHEN MATCHED THEN UPDATE RETURNING a". It's then taken for a
+// clause, because otherwise its rows would be lost. Only MySQL, which has no such
+// clause, allows the name there.
 func (v *verbScanner) isReturning(tok string) bool {
-	return strings.EqualFold(tok, "RETURNING") &&
-		!isAnyOf(v.prev, ".", ",", "=", "<", ">", "+", "-", "/", "%", "|",
-			"AS", "INSERT", "REPLACE", "INTO", "UPDATE", "FROM", "JOIN", "SET", "SELECT", "DISTINCT", "WHERE", "AND",
-			"OR", "NOT", "ON", "BY", "HAVING", "USING", "TABLE")
+	return strings.EqualFold(tok, "RETURNING") && !isAnyOf(v.prev, ".", "AS", "INTO", "FROM")
 }

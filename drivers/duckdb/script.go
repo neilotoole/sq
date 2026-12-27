@@ -47,7 +47,7 @@ func (c *stmtClassifier) prepare(stmt sqlsplit.Stmt) error {
 	if err != nil {
 		return err
 	}
-	// It's like "PREPARE p AS SELECT 1", or "PREPARE p(INT) AS SELECT 1".
+	// It's like "PREPARE p AS SELECT 1".
 	i := slices.IndexFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "AS") })
 	if i < 2 {
 		return nil // Not valid.
@@ -92,7 +92,11 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 		if class.ChangesRows, _, err = sqlsplit.CopyTarget(stmt, rules); err != nil || class.ChangesRows {
 			return class, err
 		}
-		class.Query, err = sqlsplit.HasWord(stmt, rules, "RETURN_FILES", "RETURN_STATS")
+		// It can also be the name of a column, or be set to false. Then there's only
+		// a "Count". The rows of RETURN_STATS aren't printed, because sq can't read
+		// one of the columns, which is a VARIANT.
+		class.NoResultColumns = noResultColumns
+		class.Query, err = sqlsplit.HasWord(stmt, rules, "RETURN_FILES")
 		return class, err
 	case "CALL", "PRAGMA":
 		class.NoResultColumns = noResultColumns

@@ -427,8 +427,11 @@ func TestExecScript_DuckDB(t *testing.T) {
 		},
 		{
 			"copy_return",
-			"COPY (SELECT 1) TO '" + csv + ".3' (RETURN_FILES); COPY (SELECT 1) TO '" + csv + ".4' (FORMAT csv);",
-			libsq.ScriptResult{Stmts: 2, Results: 1},
+			"COPY (SELECT 1) TO '" + csv + ".3' (RETURN_FILES); COPY (SELECT 1) TO '" + csv + ".4' (FORMAT csv); " +
+				"COPY (SELECT 1) TO '" + csv + ".5' (RETURN_FILES false); " +
+				"COPY (SELECT 1 AS return_files) TO '" + csv + ".6'; " +
+				"COPY (SELECT 1) TO '" + csv + ".7' (FORMAT parquet, RETURN_STATS);",
+			libsq.ScriptResult{Stmts: 5, Results: 1},
 			[]int{1},
 		},
 		{
@@ -457,6 +460,14 @@ func TestExecScript_DuckDB(t *testing.T) {
 				"MERGE INTO t USING (VALUES (1)) u(a) ON t.a = u.a WHEN MATCHED THEN DELETE RETURNING t.a;",
 			libsq.ScriptResult{Stmts: 4, Results: 1, Affected: 3},
 			[]int{1},
+		},
+		{
+			"merge_short",
+			"CREATE TABLE t(a INT, b INT); INSERT INTO t VALUES (1, 1); " +
+				"MERGE INTO t USING (SELECT 1 AS a, 2 AS b) u USING (a) WHEN MATCHED THEN UPDATE RETURNING *; " +
+				"MERGE INTO t USING (SELECT 3 AS a, 2 AS b) u USING (a) WHEN NOT MATCHED THEN INSERT RETURNING *;",
+			libsq.ScriptResult{Stmts: 4, Results: 2, Affected: 3},
+			[]int{1, 1},
 		},
 		{
 			// A COPY to a file, and a CREATE TABLE AS, report a count too.
