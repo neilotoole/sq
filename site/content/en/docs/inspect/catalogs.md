@@ -5,7 +5,7 @@ description: The fields of sq inspect --catalogs output
 lead: ""
 draft: false
 images: []
-weight: 1224
+weight: 1225
 toc: true
 url: /docs/inspect/catalogs
 ---
@@ -22,7 +22,7 @@ Here are the catalogs in the Postgres
 [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) database:
 
 ```shell
-$ sq inspect @sakila_pg --catalogs --yaml
+$ sq inspect @sakila/pg --catalogs --yaml
 ```
 
 `sq` produces output similar to this, but without the comments:

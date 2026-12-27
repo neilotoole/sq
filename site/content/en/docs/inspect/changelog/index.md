@@ -2,7 +2,7 @@
 title: Inspect output changelog
 linkTitle: Output changelog
 description: Changes to sq inspect output by release, and how to update your scripts.
-weight: 1226
+weight: 1227
 preview_revision: rev4
 toc: true
 url: /docs/inspect/changelog
