@@ -39,6 +39,14 @@ With `--src.schema CATALOG.`, `sq` ignores the location's `search_path` (even in
 uses the target database's default search path unless `PGOPTIONS` overrides it.
 With `--src.schema CATALOG.SCHEMA`, `sq` puts `SCHEMA` first in the existing search path.
 
+So in native SQL, a table name without a schema can still refer to a table in another schema of the
+search path, such as `public`, if `SCHEMA` doesn't have that table. SLQ queries, `--insert` and the
+`sq tbl` commands use only `SCHEMA`. `sq tbl` doesn't have the `--src.schema` flag, but it uses the
+source's `schema` field.
+
+If the schema doesn't exist, `sq` rejects `--src.schema`. It doesn't check the `schema` field, so
+native SQL then uses the rest of the search path.
+
 ## SQL scripts
 
 Use [`sq sql --file`](/docs/cmd/sql#sql-scripts) to run a SQL script, such as a plain-text dump from

@@ -241,9 +241,11 @@ func TestReplacePlaceholders(t *testing.T) {
 	}
 
 	for input, want := range testCases {
-		got := replacePlaceholders(input)
+		got := replacePlaceholders(input, 1)
 		require.Equal(t, want, got)
 	}
+
+	require.Equal(t, "$3, $4", replacePlaceholders("?, ?", 3))
 }
 
 func Test_idSanitize(t *testing.T) {

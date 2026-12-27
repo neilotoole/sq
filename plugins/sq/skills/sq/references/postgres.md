@@ -30,6 +30,10 @@ Default schema is `public`. To use another schema, add **`search_path`** to the 
 sq add -p 'postgres://user@localhost/dbname?search_path=customer'
 ```
 
+**`--src.schema`** puts a schema first in the search path, so in native SQL an unqualified name can
+still refer to a table in `public`. SLQ, **`--insert`** and **`sq tbl`** use only the schema that is
+set (`sq tbl` uses the source's `schema` field).
+
 See [Postgres search_path](https://www.postgresql.org/docs/current/ddl-schemas.html#DDL-SCHEMAS-PATH).
 
 ## SQL scripts
