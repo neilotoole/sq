@@ -41,7 +41,7 @@ var _ driver.ReadOnlyEscapeDetector = (*driveri)(nil)
 // option READ_WRITE for the database with the metadata, and ATTACH then uses it.
 // The secret can be from an earlier session.
 func (d *driveri) DetectReadOnlyEscape(loc location.Loc, stmt string) (escape string, err error) {
-	writable := !d.CanReopenReadOnly(loc.Reveal())
+	writable := !d.CanReopenReadOnly(loc)
 	stmts := splitSQL(stmt)
 	attaches, known := 0, true
 	for _, toks := range stmts {

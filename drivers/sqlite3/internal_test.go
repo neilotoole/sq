@@ -610,7 +610,7 @@ func TestCanReopenReadOnly(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.loc, func(t *testing.T) {
-			require.Equal(t, tc.want, (&driveri{}).CanReopenReadOnly(tc.loc))
+			require.Equal(t, tc.want, (&driveri{}).CanReopenReadOnly(location.Parse(drivertype.SQLite, tc.loc)))
 		})
 	}
 }

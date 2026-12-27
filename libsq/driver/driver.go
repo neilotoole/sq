@@ -435,8 +435,8 @@ type ReadOnlyReopener interface {
 	// returns false for an in-memory database, whose data is discarded when
 	// it's closed, for a location that demands write access, and for an
 	// invalid location. Implementations must not perform I/O: this is a pure
-	// inspection of the location string.
-	CanReopenReadOnly(loc string) bool
+	// inspection of the location's text.
+	CanReopenReadOnly(loc location.Loc) bool
 }
 
 // Metadata holds driver metadata.

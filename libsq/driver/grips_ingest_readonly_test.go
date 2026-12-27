@@ -26,7 +26,7 @@ type reopenerDriver struct {
 	canReopen bool
 }
 
-func (d *reopenerDriver) CanReopenReadOnly(string) bool { return d.canReopen }
+func (d *reopenerDriver) CanReopenReadOnly(location.Loc) bool { return d.canReopen }
 
 func (d *reopenerDriver) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	if d.onOpen != nil {

@@ -214,7 +214,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		queryOnly: mode == driver.ModeReadOnlyExplicit,
 	})
 	driver.ConfigureDB(ctx, db, src.Options)
-	if !d.CanReopenReadOnly(src.Location.Reveal()) {
+	if !d.CanReopenReadOnly(src.Location) {
 		// SQLite deletes an in-memory or temporary database when its
 		// connection closes. So, whatever the pool options, the pool must keep
 		// one connection open, or the data is lost between queries.
@@ -1575,8 +1575,8 @@ var _ driver.ReadOnlyReopener = (*driveri)(nil)
 // CanReopenReadOnly implements driver.ReadOnlyReopener. It returns false for
 // an in-memory database, and for an empty path, which is a temporary database
 // that SQLite deletes when it's closed.
-func (d *driveri) CanReopenReadOnly(loc string) bool {
-	dsn, err := dsnFromLocation(loc)
+func (d *driveri) CanReopenReadOnly(loc location.Loc) bool {
+	dsn, err := dsnFromLocation(loc.Reveal())
 	if err != nil {
 		return false
 	}

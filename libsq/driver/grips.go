@@ -624,7 +624,7 @@ func (gs *Grips) reopenReadOnly(ctx context.Context, grip Grip) (Grip, error) {
 		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseDB, grip)
 		return nil, err
 	}
-	if r, ok := drvr.(ReadOnlyReopener); !ok || !r.CanReopenReadOnly(src.Location.Reveal()) {
+	if r, ok := drvr.(ReadOnlyReopener); !ok || !r.CanReopenReadOnly(src.Location) {
 		return grip, nil
 	}
 

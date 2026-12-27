@@ -11,7 +11,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
-	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 )
 
@@ -275,18 +274,18 @@ var _ driver.ReadOnlyReopener = (*driveri)(nil)
 // an in-memory database, for a location that sets access_mode=READ_WRITE, and
 // for a file path that contains "#" (see checkReadOnlyPath). It also returns
 // false if checkAccessMode refuses loc.
-func (d *driveri) CanReopenReadOnly(loc string) bool {
-	if filePathFromLocation(loc) == "" {
+func (d *driveri) CanReopenReadOnly(loc location.Loc) bool {
+	text := loc.Reveal()
+	if filePathFromLocation(text) == "" {
 		return false
 	}
-	if parts, _ := parseLocation(loc); parts.hashInPath {
+	if parts, _ := parseLocation(text); parts.hashInPath {
 		return false
 	}
-	src := &source.Source{Location: location.Parse(drivertype.None, loc)}
-	if checkAccessMode(src) != nil {
+	if checkAccessMode(&source.Source{Location: loc}) != nil {
 		return false
 	}
-	_, conflict := d.DetectReadOnlyConflict(src.Location)
+	_, conflict := d.DetectReadOnlyConflict(loc)
 	return !conflict
 }
 
