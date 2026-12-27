@@ -1199,7 +1199,7 @@ func (p *pipeline) resultColsFirst(qm *queryModel) bool {
 	if err != nil {
 		return false
 	}
-	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(handle))
+	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(src))
 	if err != nil {
 		return false
 	}

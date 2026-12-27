@@ -28,7 +28,7 @@ import (
 // different sources overlap, which is where the cross-source win comes from.
 //
 // It is used when the join DB is single-writer (SQLite); a multi-writer joindb
-// uses the concurrent fused path instead (see pipeline.executeTasks).
+// uses the concurrent fused path instead (see copyReads).
 func executeCopyTasksFanIn(ctx context.Context, tasks []*joinCopyTask) error {
 	buffers := make([]*copyBuffer, len(tasks))
 	for i := range tasks {
