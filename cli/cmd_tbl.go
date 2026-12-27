@@ -142,8 +142,8 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 	toTbl := tablefq.New(tblHandles[1].tbl)
 
 	bar := progress.FromContext(ctx).NewWaiter("Copy table")
-	// Use the grip's driver: unlike the registry's, it applies the source's
-	// schema override if the session can't (SQL Server).
+	// Use the grip's driver: unlike the registry's, it can name the source's
+	// schema override in its statements.
 	copied, err := grip.SQLDriver().CopyTable(ctx, db, fromTbl, toTbl, copyData)
 	bar.Stop()
 	if err != nil {

@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
@@ -167,7 +169,7 @@ func TestCmdTblTruncate(t *testing.T) {
 
 // TestCmdTbl_SchemaOverride verifies that the commands that change a table use
 // the source's schema, not the default schema, if both have a table of that
-// name. See #2352.
+// name, or if only the default schema does. See #2352 and #2355.
 func TestCmdTbl_SchemaOverride(t *testing.T) {
 	t.Parallel()
 
@@ -243,18 +245,91 @@ func TestCmdTbl_SchemaOverride(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, exists, "the copy must not be in the default schema")
 
-			if handle != sakila.MS {
-				return
-			}
+			// The schema doesn't have the table now, so sq doesn't find it, and
+			// --insert creates it.
+			require.Error(t, run(override, "tbl", "truncate", tblH))
+			require.Error(t, run(override, "tbl", "copy", tblH, handle+"."+tblCopy+"2"))
+			require.Error(t, run(override, "tbl", "drop", tblH))
+			require.NoError(t, run(override, "sql", "--src", handle, "--insert", tblH, "SELECT 9 AS id"))
+			require.Equal(t, 1, count(inOverride))
 
-			// On SQL Server, a schema that doesn't exist is an error.
+			// A schema that doesn't exist is an error.
 			override.Schema = "no_such_schema"
 			require.Error(t, run(override, "tbl", "truncate", tblH))
+			require.Error(t, run(override, "tbl", "copy", tblH, handle+"."+tblCopy+"2"))
 			require.Error(t, run(override, "tbl", "drop", tblH))
 			require.Error(t, run(override, "sql", "--src", handle, "--insert", tblH, "SELECT 9 AS id"))
 			require.Equal(t, 3, count(inDefault))
 		})
 	}
+}
+
+// TestCmdTbl_SchemaOverride_DuckDB is like TestCmdTbl_SchemaOverride, but for
+// DuckDB. The database has the same name as the schema, and so SCHEMA.TABLE is
+// ambiguous. See #2355.
+func TestCmdTbl_SchemaOverride_DuckDB(t *testing.T) {
+	th := testh.New(t)
+	src := source.Source{
+		Handle:   "@duck",
+		Type:     drivertype.DuckDB,
+		Location: "duckdb://" + filepath.Join(tu.TempDir(t), "sales.duckdb"),
+	}
+	run := func(schma string, args ...string) (string, error) {
+		t.Helper()
+		src := src
+		src.Schema = schma
+		tr := testrun.New(th.Context, t, nil).Add(src)
+		err := tr.Exec(args...)
+		return strings.TrimSpace(tr.OutString()), err
+	}
+	requireOK := func(schma string, args ...string) {
+		t.Helper()
+		_, err := run(schma, args...)
+		require.NoError(t, err)
+	}
+	requireCount := func(want, tbl string) {
+		t.Helper()
+		got, err := run("", "sql", "--csv", "--no-header", "SELECT count(*) FROM "+tbl)
+		require.NoError(t, err)
+		require.Equal(t, want, got, tbl)
+	}
+
+	for _, stmt := range []string{
+		"CREATE SCHEMA sales",
+		"CREATE TABLE sales.sales.t (id INTEGER)",
+		"CREATE TABLE sales.main.t (id INTEGER)",
+		"INSERT INTO sales.sales.t VALUES (1), (2)",
+		"INSERT INTO sales.main.t VALUES (1), (2), (3)",
+	} {
+		requireOK("", "sql", stmt)
+	}
+
+	requireOK("sales", "sql", "--insert", "@duck.t", "SELECT 9 AS id")
+	requireCount("3", "sales.sales.t")
+	requireOK("sales", "sql", "--insert", "@duck.t_new", "SELECT 9 AS id")
+	requireCount("1", "sales.sales.t_new")
+	requireOK("sales", "tbl", "copy", "@duck.t", "@duck.t_copy")
+	requireCount("3", "sales.sales.t_copy")
+	requireOK("sales", "tbl", "truncate", "@duck.t")
+	requireCount("0", "sales.sales.t")
+	requireOK("sales", "tbl", "drop", "@duck.t")
+
+	// Now only main has the table.
+	for _, schma := range []string{"sales", "no_such_schema"} {
+		for _, args := range [][]string{
+			{"tbl", "truncate", "@duck.t"},
+			{"tbl", "copy", "@duck.t", "@duck.t_copy2"},
+			{"tbl", "drop", "@duck.t"},
+		} {
+			_, err := run(schma, args...)
+			require.Error(t, err, "%s: %v", schma, args)
+		}
+	}
+	_, err := run("no_such_schema", "sql", "--insert", "@duck.t", "SELECT 9 AS id")
+	require.Error(t, err)
+	requireOK("sales", "sql", "--insert", "@duck.t", "SELECT 9 AS id")
+	requireCount("1", "sales.sales.t")
+	requireCount("3", "sales.main.t")
 }
 
 // requireUnsupported requires that err matches errors.ErrUnsupported, as

@@ -219,7 +219,7 @@ func TestDriver_AlterTable_QuotedIdentifiers(t *testing.T) {
 	weirdCol2 := `c"ol2`
 	require.NoError(t, drvr.AlterTableRenameColumn(ctx, db, tblName, weirdCol, weirdCol2))
 
-	cols, err := postgres.GetTableColumnNames(ctx, db, tblName)
+	cols, err := postgres.GetTableColumnNames(ctx, db, "", tblName)
 	require.NoError(t, err)
 	require.Contains(t, cols, weirdCol2)
 	require.NotContains(t, cols, weirdCol)

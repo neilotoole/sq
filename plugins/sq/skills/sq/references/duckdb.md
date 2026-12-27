@@ -51,5 +51,8 @@ either; use `sq --xlsx` output to write Excel files.
   read-write. `sq sql` opens it read-write unless you pass `--readonly` (`--ro`). Only one
   process can hold a file open read-write. See
   [Read-only access](https://sq.io/docs/drivers/duckdb/#read-only-access-by-default).
+- **Schema:** the default is `main`. With **`--src.schema`**, or the source's `schema` field, SLQ,
+  **`--insert`** and **`sq tbl`** use only that schema. In native SQL, an unqualified name can still
+  refer to a table in `main`.
 - Composite types (`LIST`, `STRUCT`, `MAP`) are stringified as text today; see driver docs
   for type-mapping detail.

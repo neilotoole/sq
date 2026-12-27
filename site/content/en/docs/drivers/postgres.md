@@ -39,6 +39,11 @@ With `--src.schema CATALOG.`, `sq` ignores the location's `search_path` (even in
 uses the target database's default search path unless `PGOPTIONS` overrides it.
 With `--src.schema CATALOG.SCHEMA`, `sq` puts `SCHEMA` first in the existing search path.
 
+So in native SQL, a table name without a schema can still refer to a table in another schema of the
+search path, such as `public`, if `SCHEMA` doesn't exist or doesn't have that table. SLQ queries,
+`--insert` and the `sq tbl` commands use only `SCHEMA`. `sq tbl` doesn't have the `--src.schema`
+flag, but it uses the source's `schema` field.
+
 ## UUID
 
 A `UUID` column is reported as kind `uuid`, and its values are read as lowercase text. When `sq`
