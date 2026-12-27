@@ -38,14 +38,14 @@ and load automatically on first use (needs network once per DuckDB version; cach
 You can query remote or local files directly, e.g. `read_parquet('file.parquet')` or
 `read_csv_auto('https://example.com/data.csv')`. Extensions outside that list (`spatial`, community
 extensions) need explicit `INSTALL`/`LOAD`: put those and the statements that need them in a SQL
-script, and run it with `sq sql --file`. Don't pass them as the `sq sql` argument, which is for a
+script, and run it with `sq sql --script`. Don't pass them as the `sq sql` argument, which is for a
 single statement: the rows of a query after the `LOAD` aren't printed. `COPY ... TO 'x.xlsx'` is not
 autoloaded either; use `sq --xlsx` output to write Excel files. `enable_external_access=false`
 disables autoload of all non-static extensions.
 
 ## SQL scripts
 
-Run a script with `sq sql --src @local --file schema.sql`. DuckDB is slow at many small
+Run a script with `sq sql --src @local --script schema.sql`. DuckDB is slow at many small
 `INSERT` statements, so prefer many rows per `INSERT`, or `COPY ... FROM`.
 
 ## Notes

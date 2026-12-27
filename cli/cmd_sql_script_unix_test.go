@@ -14,9 +14,9 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestCmdSQL_File_CancelOpen verifies that sq can be canceled while it opens a
+// TestCmdSQL_Script_CancelOpen verifies that sq can be canceled while it opens a
 // named pipe that has no writer.
-func TestCmdSQL_File_CancelOpen(t *testing.T) {
+func TestCmdSQL_Script_CancelOpen(t *testing.T) {
 	t.Parallel()
 	fpath := filepath.Join(tu.TempDir(t), "x.sql")
 	require.NoError(t, syscall.Mkfifo(fpath, 0o600))
@@ -26,7 +26,7 @@ func TestCmdSQL_File_CancelOpen(t *testing.T) {
 	tr.Context = ctx
 
 	done := make(chan error, 1)
-	go func() { done <- tr.Exec("sql", "--file", fpath) }()
+	go func() { done <- tr.Exec("sql", "--script", fpath) }()
 	select {
 	case err := <-done:
 		require.ErrorIs(t, err, context.DeadlineExceeded)

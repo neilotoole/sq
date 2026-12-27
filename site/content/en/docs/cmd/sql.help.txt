@@ -2,9 +2,9 @@ Execute a SQL query or statement against the active source using the
 source's SQL dialect. Use flag --src=@HANDLE to specify an alternative
 source.
 
-Use --file to execute a SQL script, which can have any number of statements.
+Use --script to execute a SQL script, which can have any number of statements.
 If a statement fails, the script stops. Changes that it has committed are kept.
-Only SQLite, DuckDB, Postgres and MySQL (or MariaDB) support --file.
+Only SQLite, DuckDB, Postgres and MySQL (or MariaDB) support --script.
 
 Usage:
   sq sql [QUERY|STMT]
@@ -20,10 +20,10 @@ Examples:
   $ sq sql --src=@sakila_pg 'DROP TABLE actor'
 
   # Execute a SQL script
-  $ sq sql --file schema.sql
+  $ sq sql --script schema.sql
 
   # Execute a SQL script from stdin
-  $ sq sql --src=@sakila --file - < schema.sql
+  $ sq sql --src=@sakila --script - < schema.sql
 
   # Select from active source and write results to @sakila_ms.actor
   $ sq sql 'SELECT * FROM actor' --insert=@sakila_ms.actor
@@ -32,7 +32,7 @@ Query flags:
       --insert @HANDLE.TABLE  Insert results, creating the table if needed
       --src @HANDLE           Override active source for this query
       --src.schema SCHEMA     Override the schema or catalog for this query
-      --file FILE             Execute the SQL script in FILE, or stdin if "-"
+      --script FILE           Execute the SQL script in FILE, or stdin if "-"
       --readonly              Open sources read-only, if the driver supports it
       --ro                    Alias for --readonly
 
