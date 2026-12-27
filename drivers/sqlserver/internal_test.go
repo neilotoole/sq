@@ -12,6 +12,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -305,4 +306,19 @@ func TestParseSemver(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// Test_buildUpdateStmt verifies that only the placeholders of the WHERE clause
+// are replaced, and not a question mark in a name.
+func Test_buildUpdateStmt(t *testing.T) {
+	got, err := buildUpdateStmt(tablefq.T{Schema: "s?", Table: "t?"}, []string{"a?", "b"}, "c = ? AND d = ?")
+	require.NoError(t, err)
+	require.Equal(t, `UPDATE "s?"."t?" SET "a?" = @p1, "b" = @p2 WHERE c = @p3 AND d = @p4`, got)
+
+	got, err = buildUpdateStmt(tablefq.New("t"), []string{"a"}, "")
+	require.NoError(t, err)
+	require.Equal(t, `UPDATE "t" SET "a" = @p1`, got)
+
+	_, err = buildUpdateStmt(tablefq.New("t"), nil, "")
+	require.Error(t, err)
 }
