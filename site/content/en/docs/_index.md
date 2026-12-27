@@ -43,20 +43,23 @@ A [source](/docs/source) is a database or file that `sq` knows by name. Adding o
 location, and doesn't copy or change your data:
 
 ```shell
-$ sq add ./sakila.db
-@sakila  sqlite3  sakila.db
+$ sq add ./sakila.db --handle @sakila/sl3
+@sakila/sl3  sqlite3  sakila.db
 
-$ sq add ./film.csv --handle @films
-@films  csv  film.csv
+$ sq add ./film.csv
+@film  csv  film.csv
 ```
 
-`@sakila` and `@films` are _handles_, the names you use for these sources in other commands. The
-first source you add becomes the active source, which `sq` uses if you don't name one.
+`@sakila/sl3` and `@film` are _handles_, the names you use for these sources in other commands. The
+part before the slash is a [group](/docs/source#groups), which keeps related sources together. If
+you don't choose a handle, `sq` makes one from the file name, as it did for `@film`.
+
+The first source you add becomes the active source, which `sq` uses if you don't name one.
 
 ### Query with SQL
 
 If you prefer SQL, use [`sq sql`](/docs/cmd/sql). This counts the films with each rating in the
-active source, `@sakila`:
+active source, `@sakila/sl3`:
 
 ```shell
 $ sq sql 'SELECT rating, COUNT(*) AS films FROM film GROUP BY rating ORDER BY films DESC'
@@ -73,9 +76,9 @@ G       178
 The actors are in the database, and the film titles are in the CSV file:
 
 ```shell
-$ sq '@sakila.actor
+$ sq '@sakila/sl3.actor
   | join(.film_actor, .actor_id)
-  | join(@films.data, .film_id)
+  | join(@film.data, .film_id)
   | .first_name, .last_name, .title
   | .[0:3]'
 first_name  last_name  title
@@ -89,8 +92,8 @@ PENELOPE    GUINESS    ANGELS LIFE
 Copy the `address` sheet of an Excel workbook to a new database table:
 
 ```shell
-$ sq @excel.address --insert @sakila.offices
-603 rows inserted into @sakila.offices
+$ sq @excel.address --insert @sakila/sl3.offices
+603 rows inserted into @sakila/sl3.offices
 ```
 
 ### Compare two databases
