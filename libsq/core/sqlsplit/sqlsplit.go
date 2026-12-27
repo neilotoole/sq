@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -47,11 +48,33 @@ type Rules struct {
 	// semicolon outside quotes and comments ends a statement.
 	NewBlock func() BlockTracker
 
+	// ExtraSpace returns true if r is whitespace, for a character other than a
+	// space, tab, newline, carriage return or form feed, which always are. It
+	// can be nil. It matters for a character that would otherwise be part of a
+	// word, such as a no-break space.
+	ExtraSpace func(r rune) bool
+
 	// BacktickQuotes means that names can be quoted as in `my table`.
 	BacktickQuotes bool
 
 	// BracketQuotes means that names can be quoted as in [my table].
 	BracketQuotes bool
+
+	// DollarQuotes means that strings can be quoted as in $$it's$$ or
+	// $x$it's$x$. Nothing in them is an escape.
+	DollarQuotes bool
+
+	// EscapeStrings means that in a string such as E'it\'s', a backslash escapes
+	// the next character.
+	EscapeStrings bool
+
+	// NestedComments means that a comment such as "/* a /* b */ c */" is one
+	// comment.
+	NestedComments bool
+
+	// CREndsComment means that a carriage return ends a "--" comment, as a
+	// newline does.
+	CREndsComment bool
 
 	// DotCommands means that a statement can't start with a dot, but that the
 	// database's own client has commands that do, such as ".mode csv". They're
@@ -227,6 +250,9 @@ const (
 // token of the current statement has been read. The error is io.EOF only if
 // there's nothing left to read.
 func (s *Splitter) token(started bool) (tokenKind, error) {
+	if n := s.extraSpaceLen(); n > 0 {
+		return tokSpace, s.readBytes(n)
+	}
 	c, err := s.readByte()
 	if err != nil {
 		return 0, err
@@ -245,16 +271,26 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	case !started && c == '.' && s.rules.DotCommands:
 		return 0, s.dotCommandErr()
 	case c == '\'', c == '"', c == '`' && s.rules.BacktickQuotes:
-		return tokOther, s.readQuoted(c, true)
+		return tokOther, s.readQuoted(c, true, false)
 	case c == '[' && s.rules.BracketQuotes:
-		return tokOther, s.readQuoted(']', false)
+		return tokOther, s.readQuoted(']', false, false)
+	case (c == 'e' || c == 'E') && s.rules.EscapeStrings && s.peek("'"):
+		if _, err = s.readByte(); err != nil {
+			return 0, err
+		}
+		return tokOther, s.readQuoted('\'', true, true)
+	case c == '$' && s.rules.DollarQuotes:
+		if tag, ok := s.peekDollarTag(); ok {
+			return tokOther, s.readDollarQuoted(tag)
+		}
+		return tokOther, nil // A parameter, such as $1.
 	case !isWordByte(c):
 		return tokOther, nil
 	}
 
 	for {
 		next, err := s.r.Peek(1)
-		if err != nil || !isWordByte(next[0]) {
+		if err != nil || !isWordByte(next[0]) || s.extraSpaceLen() > 0 {
 			// The next call to readByte returns err.
 			return tokWord, nil //nolint:nilerr
 		}
@@ -283,17 +319,43 @@ func (s *Splitter) readByte() (byte, error) {
 	return c, nil
 }
 
+// readBytes reads n bytes, and appends them to s.buf.
+func (s *Splitter) readBytes(n int) error {
+	for range n {
+		if _, err := s.readByte(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// extraSpaceLen returns the length of the character that comes next, if it's in
+// Rules.ExtraSpace, or else 0.
+func (s *Splitter) extraSpaceLen() int {
+	if s.rules.ExtraSpace == nil {
+		return 0
+	}
+	if next, err := s.r.Peek(1); err != nil || (next[0] >= ' ' && next[0] < utf8.RuneSelf) {
+		return 0
+	}
+	next, _ := s.r.Peek(utf8.UTFMax) // It can be shorter, at the end of the script.
+	if r, n := utf8.DecodeRune(next); s.rules.ExtraSpace(r) {
+		return n
+	}
+	return 0
+}
+
 // peek returns true if want comes next.
 func (s *Splitter) peek(want string) bool {
 	got, _ := s.r.Peek(len(want))
 	return string(got) == want
 }
 
-// readLine reads to the end of the line, or of the script.
+// readLine reads the rest of a "--" comment.
 func (s *Splitter) readLine() error {
 	for {
 		c, err := s.readByte()
-		if errors.Is(err, io.EOF) || (err == nil && c == '\n') {
+		if errors.Is(err, io.EOF) || (err == nil && (c == '\n' || (c == '\r' && s.rules.CREndsComment))) {
 			return nil
 		}
 		if err != nil {
@@ -304,7 +366,11 @@ func (s *Splitter) readLine() error {
 
 // readBlockComment reads the rest of a comment, whose "/" has been read.
 func (s *Splitter) readBlockComment() error {
-	start := len(s.buf) + 1 // After the "*", so that "/*/" isn't a comment.
+	if _, err := s.readByte(); err != nil { // The "*".
+		return err
+	}
+	depth := 1
+	var prev byte // The previous byte, unless it was part of a "/*" or "*/".
 	for {
 		c, err := s.readByte()
 		if errors.Is(err, io.EOF) {
@@ -313,16 +379,25 @@ func (s *Splitter) readBlockComment() error {
 		if err != nil {
 			return err
 		}
-		if c == '/' && bytes.HasSuffix(s.buf[start:], []byte("*/")) {
-			return nil
+		switch {
+		case prev == '*' && c == '/':
+			if depth--; depth == 0 {
+				return nil
+			}
+			c = 0
+		case prev == '/' && c == '*' && s.rules.NestedComments:
+			depth++
+			c = 0
 		}
+		prev = c
 	}
 }
 
 // readQuoted reads the rest of a string or quoted name, whose opening quote has
 // been read. Arg end is the closing quote. If doubled is true, two of them in a
-// row are an escaped quote.
-func (s *Splitter) readQuoted(end byte, doubled bool) error {
+// row are an escaped quote. If backslash is true, a backslash escapes any
+// character.
+func (s *Splitter) readQuoted(end byte, doubled, backslash bool) error {
 	for {
 		c, err := s.readByte()
 		if errors.Is(err, io.EOF) {
@@ -330,6 +405,13 @@ func (s *Splitter) readQuoted(end byte, doubled bool) error {
 		}
 		if err != nil {
 			return err
+		}
+		if c == '\\' && backslash {
+			// At the end of the script, the next read returns io.EOF too.
+			if _, err = s.readByte(); err != nil && !errors.Is(err, io.EOF) {
+				return err
+			}
+			continue
 		}
 		if c != end {
 			continue
@@ -339,6 +421,47 @@ func (s *Splitter) readQuoted(end byte, doubled bool) error {
 		}
 		if _, err = s.readByte(); err != nil {
 			return err
+		}
+	}
+}
+
+// peekDollarTag returns the tag of a dollar-quoted string, whose first "$" has
+// been read. The tag of $$a$$ is empty, and that of $x$a$x$ is "x". If what comes
+// next isn't a tag and a "$", ok is false.
+func (s *Splitter) peekDollarTag() (tag string, ok bool) {
+	for n := 1; ; n++ {
+		next, err := s.r.Peek(n)
+		if err != nil {
+			return "", false
+		}
+		c := next[n-1]
+		switch {
+		case c == '$':
+			tag = string(next[:n-1])
+			return tag, s.rules.ExtraSpace == nil || !strings.ContainsFunc(tag, s.rules.ExtraSpace)
+		case !isWordByte(c), n == 1 && c >= '0' && c <= '9':
+			return "", false
+		}
+	}
+}
+
+// readDollarQuoted reads the rest of a dollar-quoted string, whose first "$" has
+// been read.
+func (s *Splitter) readDollarQuoted(tag string) error {
+	if err := s.readBytes(len(tag) + 1); err != nil {
+		return err
+	}
+	start, end := len(s.buf), []byte("$"+tag+"$")
+	for {
+		c, err := s.readByte()
+		if errors.Is(err, io.EOF) {
+			return errz.New("unterminated quote")
+		}
+		if err != nil {
+			return err
+		}
+		if c == '$' && bytes.HasSuffix(s.buf[start:], end) {
+			return nil
 		}
 	}
 }
@@ -358,8 +481,8 @@ func (s *Splitter) dotCommandErr() error {
 	return errz.Errorf("client command %q is not supported", name)
 }
 
-// isSpace returns true for what databases treat as whitespace. That doesn't
-// include a vertical tab.
+// isSpace returns true for what all databases treat as whitespace. That doesn't
+// include a vertical tab. See Rules.ExtraSpace.
 func isSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
 }

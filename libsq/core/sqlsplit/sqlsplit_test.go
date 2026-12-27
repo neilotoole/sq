@@ -15,10 +15,15 @@ import (
 
 const bom = "\uFEFF"
 
-// split returns the statements in r. If Next fails, it also returns the
-// failed statement, and the error.
+// split calls splitRules with the rules for SQLite.
 func split(r io.Reader) (stmts []sqlsplit.Stmt, failed sqlsplit.Stmt, err error) {
-	sp := sqlsplit.New(r, sqlsplit.SQLite())
+	return splitRules(r, sqlsplit.SQLite())
+}
+
+// splitRules returns the statements in r. If Next fails, it also returns the
+// failed statement, and the error.
+func splitRules(r io.Reader, rules *sqlsplit.Rules) (stmts []sqlsplit.Stmt, failed sqlsplit.Stmt, err error) {
+	sp := sqlsplit.New(r, rules)
 	for {
 		stmt, err := sp.Next()
 		switch {
@@ -31,12 +36,20 @@ func split(r io.Reader) (stmts []sqlsplit.Stmt, failed sqlsplit.Stmt, err error)
 	}
 }
 
-// splitBoth calls split for input, both with a normal reader and with one that
-// returns a byte at a time, and requires that the results are the same.
+// splitBoth calls splitBothRules with the rules for SQLite.
 func splitBoth(t *testing.T, input string) (stmts []sqlsplit.Stmt, failed sqlsplit.Stmt, err error) {
 	t.Helper()
-	stmts, failed, err = split(strings.NewReader(input))
-	stmts2, failed2, err2 := split(iotest.OneByteReader(strings.NewReader(input)))
+	return splitBothRules(t, input, sqlsplit.SQLite())
+}
+
+// splitBothRules calls splitRules for input, both with a normal reader and with one that
+// returns a byte at a time, and requires that the results are the same.
+func splitBothRules(t *testing.T, input string, rules *sqlsplit.Rules) (
+	stmts []sqlsplit.Stmt, failed sqlsplit.Stmt, err error,
+) {
+	t.Helper()
+	stmts, failed, err = splitRules(strings.NewReader(input), rules)
+	stmts2, failed2, err2 := splitRules(iotest.OneByteReader(strings.NewReader(input)), rules)
 	require.Equal(t, stmts, stmts2)
 	require.Equal(t, failed, failed2)
 	if err != nil {
