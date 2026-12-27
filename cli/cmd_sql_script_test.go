@@ -337,7 +337,7 @@ func TestCmdSQL_File_Errors(t *testing.T) {
 		{
 			"open_tx",
 			[]string{"--file", writeScript(t, "BEGIN; CREATE TABLE t(a);")},
-			"sql: x.sql: transaction not committed: its changes were rolled back",
+			"sql: x.sql: transaction not committed",
 		},
 	}
 

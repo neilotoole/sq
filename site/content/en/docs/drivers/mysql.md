@@ -68,6 +68,8 @@ n
   script starts with `BEGIN;`.
 - If a procedure fails after it has changed something, that change is kept, unless the script has a
   transaction open.
+- After `SET autocommit = 0`, even a query can begin a transaction. If the script ends with that
+  transaction open, it's an error, although what the script committed before is kept.
 - Other commands of the `mysql` client, such as `source` and `\G`, are an error.
 - The `sql_mode` can't include `NO_BACKSLASH_ESCAPES`. It's not in the default. `sq` doesn't check
   this, and can then find the wrong end of a string with a backslash in it.

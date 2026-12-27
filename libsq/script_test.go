@@ -214,7 +214,7 @@ func TestExecScript_Error(t *testing.T) {
 		{"empty", "-- nothing", "s.sql: no SQL statements", 0},
 		{
 			"open_tx", "CREATE TABLE t(a); BEGIN; INSERT INTO t VALUES (1);",
-			"s.sql: transaction not committed: its changes were rolled back", 3,
+			"s.sql: transaction not committed", 3,
 		},
 	}
 
@@ -648,7 +648,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 		t.Run("open_tx_"+name, func(t *testing.T) {
 			st := newScriptTestFor(t, drivertype.DuckDB)
 			_, err := st.exec(script)
-			require.EqualError(t, err, "s.sql: transaction not committed: its changes were rolled back")
+			require.EqualError(t, err, "s.sql: transaction not committed")
 			require.Equal(t, int64(0), st.rowCount(t))
 		})
 	}
@@ -696,7 +696,7 @@ func TestExecScript_CancelBetweenStmts(t *testing.T) {
 	require.Equal(t, 1, got.Stmts)
 	var scriptErr *libsq.ScriptError
 	require.ErrorAs(t, err, &scriptErr)
-	require.Equal(t, "s.sql:1: statement 2 failed (1 completed)", scriptErr.Report())
+	require.Equal(t, "s.sql:1: statement 2 interrupted (1 completed)", scriptErr.Report())
 }
 
 // TestExecScript_CancelAtEnd verifies that a script canceled while it waits for
@@ -761,6 +761,18 @@ func (d txOpenDriver) ScriptSupport() driver.ScriptSupport {
 	support := d.SQLDriver.(driver.Scripter).ScriptSupport()
 	support.TxOpen = d.txOpen
 	return support
+}
+
+// TestExecScript_TxOpenError verifies that the error says how much of the script
+// ran if it's not known whether it left a transaction open.
+func TestExecScript_TxOpenError(t *testing.T) {
+	st := newScriptTest(t)
+	grip := txOpenGrip{
+		Grip:   st.grip,
+		txOpen: func(context.Context, *sql.Conn) (bool, error) { return false, errors.New("connection lost") },
+	}
+	_, err := libsq.ExecScript(st.th.Context, grip, strings.NewReader("CREATE TABLE t(a); SELECT 1;"), st.opts())
+	require.EqualError(t, err, "s.sql: 2 statements completed: connection lost")
 }
 
 type readerFunc func(p []byte) (int, error)

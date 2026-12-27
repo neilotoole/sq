@@ -64,3 +64,24 @@ func TestExecModeFor(t *testing.T) {
 		require.Equal(t, want, got, stmt)
 	}
 }
+
+func TestIsRelease(t *testing.T) {
+	for stmt, want := range map[string]bool{
+		"COMMIT RELEASE":                     true,
+		"commit work and no chain release":   true,
+		"ROLLBACK /* a */ RELEASE":           true,
+		"COMMIT":                             false,
+		"COMMIT NO RELEASE":                  false,
+		"COMMIT AND CHAIN NO RELEASE":        false,
+		"ROLLBACK TO release":                false,
+		"ROLLBACK WORK TO SAVEPOINT release": false,
+		"RELEASE SAVEPOINT s":                false,
+		"SELECT 'COMMIT RELEASE'":            false,
+	} {
+		s, err := sqlsplit.New(strings.NewReader(stmt), sqlsplit.MySQL()).Next()
+		require.NoError(t, err, stmt)
+		got, err := isRelease(s)
+		require.NoError(t, err, stmt)
+		require.Equal(t, want, got, stmt)
+	}
+}

@@ -17,11 +17,40 @@ var _ driver.Scripter = (*driveri)(nil)
 
 // ScriptSupport implements driver.Scripter.
 func (d *driveri) ScriptSupport() driver.ScriptSupport {
+	// released is true if the last statement closed the connection.
+	var released bool
 	return driver.ScriptSupport{
-		Rules:    sqlsplit.MySQL(),
-		Classify: classifyStmt,
-		TxOpen:   txOpen,
+		Rules: sqlsplit.MySQL(),
+		Classify: func(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
+			if released, err = isRelease(stmt); err != nil {
+				return class, err
+			}
+			return classifyStmt(stmt)
+		},
+		TxOpen: func(ctx context.Context, conn *sql.Conn) (bool, error) {
+			if released {
+				return false, nil
+			}
+			return txOpen(ctx, conn)
+		},
 	}
+}
+
+// isRelease returns true if stmt is like "COMMIT RELEASE", which ends the
+// transaction, and then makes the server close the connection.
+func isRelease(stmt sqlsplit.Stmt) (bool, error) {
+	if stmt.Verb != "COMMIT" && stmt.Verb != "ROLLBACK" {
+		return false, nil
+	}
+	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.MySQL())
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "RELEASE") })
+	// "ROLLBACK TO release" is about a savepoint.
+	return i > 0 && !strings.EqualFold(toks[i-1], "NO") && !slices.ContainsFunc(toks[:i], func(tok string) bool {
+		return strings.EqualFold(tok, "TO")
+	}), nil
 }
 
 // classifyStmt implements driver.ScriptSupport.Classify. Many kinds of statement

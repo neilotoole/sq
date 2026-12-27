@@ -67,7 +67,7 @@ type ScriptError struct {
 	// Line is the line that the statement starts on, from 1. If the script
 	// couldn't be split, it's the line where the problem starts. It's zero if
 	// there's no such statement, because the script was canceled before the next
-	// one was read, or after the last.
+	// one was read, or because the error came after the last.
 	Line int
 
 	// Stmt is the statement's position in the script, from 1.
@@ -79,13 +79,19 @@ func (e *ScriptError) Error() string {
 	return e.Report() + ": " + e.Cause.Error()
 }
 
-// Report returns where the script failed, without the cause.
+// Report returns where the script failed, without the cause. If it was canceled, it
+// doesn't say that the statement failed, because the database may have completed it
+// and kept its changes.
 func (e *ScriptError) Report() string {
 	if e.Line == 0 {
 		n := e.Completed()
 		return fmt.Sprintf("%s: %s completed", e.Name, stringz.Plu(fmt.Sprintf("%d statement(s)", n), n))
 	}
-	return fmt.Sprintf("%s:%d: statement %d failed (%d completed)", e.Name, e.Line, e.Stmt, e.Completed())
+	outcome := "failed"
+	if errors.Is(e.Cause, context.Canceled) {
+		outcome = "interrupted"
+	}
+	return fmt.Sprintf("%s:%d: statement %d %s (%d completed)", e.Name, e.Line, e.Stmt, outcome, e.Completed())
 }
 
 // Completed returns the number of statements that completed.
@@ -154,10 +160,9 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 	}
 	// The script has one progress bar, not one for each statement.
 	stmtCtx := progress.NewContext(ctx, nil)
-	// canceledErr returns the error for when ctx is done, and no statement is
-	// running or next.
-	canceledErr := func() error {
-		return errz.Err(&ScriptError{Cause: ctx.Err(), Name: opts.Name, Stmt: res.Stmts + 1})
+	// betweenErr returns the error for when no statement is running or next.
+	betweenErr := func(cause error) error {
+		return errz.Err(&ScriptError{Cause: cause, Name: opts.Name, Stmt: res.Stmts + 1})
 	}
 	splitter := sqlsplit.New(r, support.Rules)
 	for {
@@ -165,7 +170,7 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 		if ctx.Err() != nil {
 			if stmtErr != nil {
 				// The end of the input may only be due to the cancellation.
-				return res, canceledErr()
+				return res, betweenErr(ctx.Err())
 			}
 			stmtErr = ctx.Err()
 		}
@@ -189,12 +194,12 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 	txOpen, err := support.TxOpen(ctx, conn)
 	if err != nil {
 		if ctx.Err() != nil {
-			return res, canceledErr()
+			err = ctx.Err()
 		}
-		return res, err
+		return res, betweenErr(err)
 	}
 	if txOpen {
-		return res, errz.Errorf("%s: transaction not committed: its changes were rolled back", opts.Name)
+		return res, errz.Errorf("%s: transaction not committed", opts.Name)
 	}
 	return res, nil
 }

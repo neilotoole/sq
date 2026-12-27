@@ -328,11 +328,11 @@ func TestExecScript_Error(t *testing.T) {
 			"not_a_statement", "(nope);",
 			`s.sql:2: statement 3 failed (2 completed): ERROR: syntax error at or near "nope" (SQLSTATE 42601)`, 0,
 		},
-		{"open_tx", "BEGIN; INSERT INTO t VALUES (1);", "s.sql: transaction not committed: its changes were rolled back", 0},
+		{"open_tx", "BEGIN; INSERT INTO t VALUES (1);", "s.sql: transaction not committed", 0},
 		{
 			"open_chained_tx", "BEGIN; INSERT INTO t VALUES (1); COMMIT; BEGIN; ROLLBACK WORK; " +
 				"START TRANSACTION; INSERT INTO t VALUES (1);",
-			"s.sql: transaction not committed: its changes were rolled back", 1,
+			"s.sql: transaction not committed", 1,
 		},
 		{
 			"copy_bad_data", "\nCOPY t FROM STDIN;\n1\nx\n\\.\nINSERT INTO t VALUES (1);",

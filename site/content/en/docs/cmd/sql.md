@@ -136,8 +136,9 @@ If the database reports an error, it has usually undone all of the statement's c
 exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.
 
 A statement with a `RETURNING` clause both changes data and returns rows. If `sq` can't write those
-rows, such as when the disk is full, the changes can still be kept. If you need the rows, put the
-statement between `BEGIN;` and `COMMIT;`, so that its changes are then undone.
+rows, such as when the disk is full, or you stop it with `Ctrl-C` before it has, the changes can
+still be kept. If you need the rows, put the statement between `BEGIN;` and `COMMIT;`, so that its
+changes are then undone.
 
 A script holds SQL only. Commands of the database's own shell, such as `.mode` in `sqlite3` and
 `duckdb`, `\connect` in `psql`, or `source` in `mysql`, are an error. The exception is `DELIMITER`

@@ -160,6 +160,12 @@ func TestExecScript(t *testing.T) {
 			[]int{1},
 		},
 		{
+			"commit_release", "", "",
+			"BEGIN; INSERT INTO t VALUES (1); COMMIT RELEASE;",
+			libsq.ScriptResult{Stmts: 3, Affected: 1},
+			nil,
+		},
+		{
 			"savepoint_without_tx", "", "",
 			"SAVEPOINT s; INSERT INTO t VALUES (1); ROLLBACK; SELECT * FROM t;",
 			libsq.ScriptResult{Stmts: 4, Results: 1, Affected: 1},
@@ -355,7 +361,7 @@ func TestExecScript_Error(t *testing.T) {
 
 	const (
 		create = "CREATE TABLE t(a INT);\n"
-		openTx = "s.sql: transaction not committed: its changes were rolled back"
+		openTx = "s.sql: transaction not committed"
 	)
 	testCases := []struct {
 		name        string
@@ -378,6 +384,16 @@ func TestExecScript_Error(t *testing.T) {
 		},
 		{"open_tx", "BEGIN; INSERT INTO t VALUES (1);", openTx, 0, 0},
 		{"open_tx_autocommit", "SET autocommit = 0; INSERT INTO t VALUES (1);", openTx, 0, 0},
+		{
+			// The server closes the connection, and rolls back.
+			"lost_connection", "BEGIN; INSERT INTO t VALUES (1); KILL CONNECTION_ID();",
+			"s.sql:2: statement 5 failed (4 completed): ", 0, 0,
+		},
+		{
+			// The same, but sq only notices after the last statement.
+			"completion_type", "SET completion_type = 2; BEGIN; INSERT INTO t VALUES (1); COMMIT;",
+			"s.sql: 6 statements completed: ", 1, 0,
+		},
 		{"open_tx_query", "SET autocommit = 0; SELECT a FROM t;", openTx, 0, 1},
 		{
 			// The procedure's first result is written, and then it fails.
