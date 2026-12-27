@@ -30,7 +30,14 @@ type JoinCopyTask = joinCopyTask
 func NewJoinCopyTask(fromGrip driver.Grip, fromTbl tablefq.T,
 	toGrip driver.Grip, toTbl tablefq.T,
 ) *JoinCopyTask {
-	return &joinCopyTask{fromGrip: fromGrip, fromTbl: fromTbl, toGrip: toGrip, toTbl: toTbl}
+	plan, err := driver.PlanTableRead(context.Background(), fromGrip, &driver.TableRead{Table: fromTbl, Limit: -1})
+	if err != nil {
+		panic(err) // Only a driver.TableReadPlanner can return an error.
+	}
+	return &joinCopyTask{
+		plannedRead: &plannedRead{fromGrip: fromGrip, plan: plan, fromTbl: fromTbl, toTbl: toTbl},
+		toGrip:      toGrip,
+	}
 }
 
 // WriteCopyTable is exported for testing.
@@ -57,6 +64,6 @@ func ExecutePipeline(ctx context.Context, grip driver.Grip, qc *QueryContext,
 ) (retErr error) {
 	var session querySession
 	defer func() { session.close(lg.FromContext(ctx), retErr) }()
-	p := &pipeline{qc: qc, targetGrip: grip, targetSQL: query, session: &session}
-	return p.execute(ctx, recw)
+	plan := &queryPlan{qc: qc, target: queryTarget{grip: grip}, query: sqlQuery{text: query}}
+	return plan.execute(ctx, &session, recw)
 }

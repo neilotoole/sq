@@ -163,6 +163,10 @@ $ sq config theme set personal
 `extends` names the theme to start from, and anything your theme doesn't set comes from it.
 Without `extends`, a theme starts from `default`.
 
+If you start from a theme with one mode only, such as `nord`, put your `styles` inside a `dark`
+section (or `light`, to match the theme). Otherwise, when your terminal is in the other mode, your
+theme gets the rest of its colors from `default` instead.
+
 The elements most often changed are `header`, `key`, `string`, `number`, `null`, `diff.insertion`
 and `diff.deletion`. `sq config theme show -v` lists every element, with its current style.
 
