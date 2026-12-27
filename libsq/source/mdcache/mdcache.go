@@ -180,14 +180,9 @@ func (c *Cache) fetchDBProps(ctx context.Context, handle string) (map[string]any
 		return nil, err
 	}
 
-	dbProps, err := drvr.DBProperties(ctx, db)
-	if err != nil {
-		if errz.Has[*driver.NotExistError](err) {
-			return nil, nil //nolint:nilnil
-		}
-		return nil, err
-	}
-	return dbProps, nil
+	// Drivers handle unsupported settings. A failed lookup must reach diff,
+	// or it would compare the source as if it had no properties.
+	return drvr.DBProperties(ctx, db)
 }
 
 func (c *Cache) fetchTableNames(ctx context.Context, handle string) ([]string, error) {

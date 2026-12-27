@@ -67,7 +67,9 @@ func read(ctx context.Context, db sqlz.DB, name string, errw func(error) error,
 	skipQueryError func(error) bool,
 ) (any, bool, error) {
 	table := "pragma_" + name
-	query := "SELECT * FROM " + stringz.DoubleQuote(table)
+	// Call the function explicitly. A bare name can read application rows
+	// from a table or view with the same name.
+	query := "SELECT * FROM " + stringz.DoubleQuote(table) + "()"
 	if name == "module_list" {
 		// SQLite does not enumerate modules in a stable order across connections.
 		query += " ORDER BY 1"
@@ -134,7 +136,7 @@ func read(ctx context.Context, db sqlz.DB, name string, errw func(error) error,
 }
 
 func listNames(ctx context.Context, db sqlz.DB, errw func(error) error) ([]string, error) {
-	rows, err := db.QueryContext(ctx, "SELECT name FROM pragma_pragma_list ORDER BY name")
+	rows, err := db.QueryContext(ctx, "SELECT name FROM pragma_pragma_list() ORDER BY name")
 	if err != nil {
 		return nil, errw(err)
 	}

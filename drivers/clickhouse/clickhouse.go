@@ -76,6 +76,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -759,6 +760,10 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 }
 
 func convertSetting(typ, value string) any {
+	// Settings such as format_avro_schema_registry_url can include credentials.
+	if dbprops.IsSecretURL(value) {
+		return stringz.Redacted
+	}
 	switch typ {
 	case "Bool":
 		switch value {

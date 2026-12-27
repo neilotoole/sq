@@ -85,10 +85,13 @@ These changes affect `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbp
   instead of reading a single string. ([#2357])
 - ☢️ SQLite `--dbprops` now omits `pragma_list`. Use the keys of the properties object to list
   the pragmas returned. ([#2357])
+- ☢️ SQLite `--dbprops` now fails if a table or view hides a pragma function it calls. Before,
+  it could print rows from that object. Use `--overview` without `-v` to skip properties. ([#2357])
 - ☢️ DuckDB `--dbprops` now returns numbers and booleans where it previously returned strings.
   Update type checks and remove string conversions for those settings. ([#2357])
 - ☢️ DuckDB `--dbprops` now masks [recognized credentials](/docs/inspect/dbprops) with `xxxxx`.
   Read credentials from your original configuration. ([#2357])
+- ClickHouse `--dbprops` now masks URLs containing recognized credentials with `xxxxx`. ([#2357])
 
 ### Catalogs output
 

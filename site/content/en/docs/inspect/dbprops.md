@@ -52,6 +52,10 @@ SQLite reports its pragmas. `compile_options` and `module_list` are lists, even 
 one value. rqlite reads its pragmas through its query API. The `table_list` pragma lists tables
 and views, even in `--overview -v` output.
 
+On SQLite and rqlite, a table or view named after a pragma function, such as
+`pragma_table_list`, can hide that function. In that case, reading database properties fails.
+You can still use `--overview` without `-v` for source metadata.
+
 ```shell
 $ sq inspect @sakila_sl3 --dbprops --yaml
 ```
@@ -114,8 +118,11 @@ numbers, booleans, lists, maps or null.
 In verbose JSON or YAML, the same map appears as
 [`db_properties`](/docs/inspect/source#source-db_properties) in the source and overview output.
 When the driver has no properties, `--dbprops` prints `{}` and verbose source output omits the field.
-DuckDB masks recognized nonempty credentials with `xxxxx`. These include `password`, names ending
+
+ClickHouse and DuckDB mask a URL with `xxxxx` when `sq` recognizes credentials in it. Examples
+include ClickHouse's `format_avro_schema_registry_url` and DuckDB's `custom_extension_repository`.
+
+DuckDB also masks recognized nonempty credentials. These include `password`, names ending
 in `_password`, `_secret` or `_token`, and the settings `s3_secret_access_key` and
-`azure_storage_connection_string`. DuckDB also masks the entire `http_proxy` and `azure_http_proxy`
-URLs because they can contain passwords. If `sq` recognizes credentials in another URL setting,
-such as an extension repository, it masks that URL too.
+`azure_storage_connection_string`. DuckDB always masks nonempty `http_proxy` and `azure_http_proxy`
+URLs because they can contain passwords.

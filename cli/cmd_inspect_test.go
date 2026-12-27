@@ -170,7 +170,7 @@ func TestCmdInspect_DBPropertiesOnlyWhenRequested(t *testing.T) {
 	th := testh.New(t)
 	src := source.Source{Handle: "@badprops", Type: drivertype.SQLite, Location: "sqlite3://" + tu.TempFile(t, "props.db")}
 	db := th.OpenDB(&src)
-	_, err := db.ExecContext(th.Context, "CREATE VIEW pragma_pragma_list AS SELECT name FROM missing")
+	_, err := db.ExecContext(th.Context, "CREATE TABLE pragma_pragma_list(name)")
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		flags   []string
@@ -186,7 +186,7 @@ func TestCmdInspect_DBPropertiesOnlyWhenRequested(t *testing.T) {
 		tr := testrun.New(th.Context, t, nil).Hush().Add(src)
 		err = tr.Exec(append([]string{"inspect", src.Handle, "-M"}, tc.flags...)...)
 		if tc.wantErr {
-			require.ErrorContains(t, err, "no such table: main.missing", "%v", tc.flags)
+			require.ErrorContains(t, err, "'pragma_pragma_list' is not a function", "%v", tc.flags)
 		} else {
 			require.NoError(t, err, "%v", tc.flags)
 		}

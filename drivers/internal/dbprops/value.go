@@ -4,7 +4,16 @@ package dbprops
 import (
 	"math"
 	"strconv"
+	"strings"
+
+	"github.com/neilotoole/sq/libsq/source/location"
 )
+
+// IsSecretURL reports whether a setting contains a URL that needs redaction.
+// Drivers mask the entire setting, including the path and query.
+func IsSecretURL(value string) bool {
+	return strings.Contains(value, "://") && location.RedactLiteral(value) != value
+}
 
 // Integer returns the value as an int64, a uint64, or the original string.
 func Integer(value string) any {

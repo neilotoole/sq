@@ -50,11 +50,11 @@ type Source struct { //nolint:govet // field alignment
 
 	// DBSemver is the database version in semantic version form, such as
 	// "v8.0.36". Omitted when the version cannot be parsed.
-	// When DBDialect is present, use its Semver to generate SQL.
+	// When db_dialect is present, use db_dialect.semver for SQL features.
 	DBSemver string `json:"db_semver,omitempty" yaml:"db_semver,omitempty"`
 
 	// DBDialect describes the SQL dialect when it belongs to a different
-	// product from the server. Its Semver is the version used to generate SQL.
+	// product from the server, such as SQLite on rqlite.
 	DBDialect *Dialect `json:"db_dialect,omitempty" yaml:"db_dialect,omitempty"`
 
 	// User is the username, if applicable.
@@ -78,8 +78,7 @@ type Source struct { //nolint:govet // field alignment
 	Tables []*Table `json:"tables" yaml:"tables"`
 
 	// DBProperties contains driver-specific settings in verbose output, when available.
-	// Inspect loads it through SQLDriver.DBProperties. Values may be scalars,
-	// objects or arrays.
+	// Values may be scalars, objects or arrays.
 	DBProperties map[string]any `json:"db_properties,omitempty" yaml:"db_properties,omitempty"`
 
 	// SecretsResolved indicates that Location holds resolved literal
@@ -96,7 +95,7 @@ type Dialect struct {
 	Name string `json:"name" yaml:"name"`
 	// Version is the reported dialect version.
 	Version string `json:"version,omitempty" yaml:"version,omitempty"`
-	// Semver is the canonical semantic version of Version, when available.
+	// Semver is the dialect version in semantic version form, when available.
 	Semver string `json:"semver,omitempty" yaml:"semver,omitempty"`
 }
 

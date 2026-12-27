@@ -489,6 +489,25 @@ func TestCache_SourceMeta_brokenView(t *testing.T) {
 	require.Contains(t, err.Error(), "gone")
 }
 
+// A failed properties query on both sides must not make sq diff report equality.
+func TestCache_DBPropertiesPair_notExist(t *testing.T) {
+	th := testh.New(t)
+	missing := func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"error":"no such table: main.missing"}]}`))
+	}
+	left := newFakeRqliteSrc(t, "@left", missing)
+	right := newFakeRqliteSrc(t, "@right", missing)
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(left))
+	require.NoError(t, coll.Add(right))
+	c := mdcache.New(th.Log(), coll, th.Grips())
+	t.Cleanup(func() { _ = c.Close() })
+
+	_, _, err := c.DBPropertiesPair(th.Context, left, right)
+	require.ErrorAs(t, err, new(*driver.NotExistError))
+	require.ErrorContains(t, err, "main.missing")
+}
+
 // TestCache_TableNames_notExist verifies that TableNames returns an error, not
 // an empty list, when listing the source's tables fails as not found. An empty
 // list would present every table in the source as absent, so that sq diff
@@ -558,9 +577,8 @@ func TestCache_TableNamesPair_failsFast(t *testing.T) {
 }
 
 // newFakeRqliteSrc returns an rqlite source with handle, pointed at a local
-// fake rqlite server. The server answers a catalog query (one on
-// sqlite_master) with catalogFn, and any other query, such as the ping, with a
-// single row.
+// fake rqlite server. The server answers catalog and pragma discovery
+// queries with catalogFn and other queries, such as the ping, with a single row.
 func newFakeRqliteSrc(t *testing.T, handle string, catalogFn http.HandlerFunc) *source.Source {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -570,7 +588,8 @@ func newFakeRqliteSrc(t *testing.T, handle string, catalogFn http.HandlerFunc) *
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
-		if strings.Contains(r.URL.RawQuery+string(body), "sqlite_master") {
+		query := r.URL.RawQuery + string(body)
+		if strings.Contains(query, "sqlite_master") || strings.Contains(query, "pragma_pragma_list") {
 			catalogFn(w, r)
 			return
 		}

@@ -26,6 +26,10 @@ func TestConvertSetting(t *testing.T) {
 		{"Double", "-inf", "-inf"},
 		{"MaxThreads", "auto(10)", "auto(10)"},
 		{"UInt64Auto", "8", "8"},
+		{"URI", "https://user:synthetic@example.invalid/registry", "xxxxx"},
+		{"String", "https://example.invalid/registry?token=synthetic", "xxxxx"},
+		{"URI", "https://example.invalid/registry", "https://example.invalid/registry"},
+		{"URI", "", ""},
 	} {
 		t.Run(tc.typ+"/"+tc.value, func(t *testing.T) {
 			require.Equal(t, tc.want, convertSetting(tc.typ, tc.value))

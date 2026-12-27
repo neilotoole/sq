@@ -42,6 +42,30 @@ func TestProperties(t *testing.T) {
 	}
 }
 
+// An application table or view can have the same name as a pragma function.
+// Neither discovery nor an individual read should return its rows.
+func TestProperties_ShadowedPragma(t *testing.T) {
+	for _, tc := range []struct {
+		name, ddl string
+	}{
+		{"discovery", "CREATE VIEW pragma_pragma_list AS SELECT 'page_size' AS name"},
+		{"setting", "CREATE TABLE pragma_table_list (label TEXT); INSERT INTO pragma_table_list VALUES ('application row')"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := sql.Open("sqlite3", ":memory:")
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+			_, err = db.ExecContext(t.Context(), tc.ddl)
+			require.NoError(t, err)
+			d, err := (&sqlite3.Provider{}).DriverFor(drivertype.SQLite)
+			require.NoError(t, err)
+			props, err := pragma.Properties(t.Context(), db, d.(driver.SQLDriver).ErrWrapFunc(), nil)
+			require.ErrorContains(t, err, "is not a function")
+			require.Nil(t, props)
+		})
+	}
+}
+
 func TestRead(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
 	require.NoError(t, err)

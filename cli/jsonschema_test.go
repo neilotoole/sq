@@ -15,6 +15,8 @@ import (
 
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/config"
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/jsonw"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
@@ -175,14 +177,13 @@ func TestJSONSchema(t *testing.T) {
 		v.validate(t, "inspect/inspect--source", tr.Out.Bytes())
 	})
 	t.Run("empty-properties", func(t *testing.T) {
-		th := testh.New(t)
-		src := source.Source{Handle: "@empty", Type: drivertype.SQLite, Location: "sqlite3://" + tu.TempFile(t, "empty.db")}
-		_, err := th.OpenDB(&src).ExecContext(th.Context, "CREATE TABLE pragma_pragma_list(name)")
-		require.NoError(t, err)
-		tr := testrun.New(th.Context, t, nil).Hush().Add(src)
-		require.NoError(t, tr.Exec("inspect", src.Handle, "--dbprops", "-jM"))
-		require.JSONEq(t, "{}", tr.Out.String())
-		v.validate(t, "inspect/inspect--dbprops", tr.Out.Bytes())
+		var buf bytes.Buffer
+		pr := output.NewPrinting()
+		pr.EnableColor(false)
+		w := jsonw.NewMetadataWriter(&buf, pr)
+		require.NoError(t, w.DBProperties(map[string]any{}))
+		require.JSONEq(t, "{}", buf.String())
+		v.validate(t, "inspect/inspect--dbprops", buf.Bytes())
 	})
 	t.Run("zero-columns", func(t *testing.T) { checkZeroColumns(t, v) })
 }

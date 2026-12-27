@@ -866,7 +866,7 @@ func settingValue(name, inputType string, val sql.NullString) any {
 	}
 	// A setting such as custom_extension_repository can contain a URL
 	// with credentials even when the setting name itself is innocuous.
-	if strings.Contains(val.String, "://") && location.RedactLiteral(val.String) != val.String {
+	if dbprops.IsSecretURL(val.String) {
 		return stringz.Redacted
 	}
 	switch inputType {

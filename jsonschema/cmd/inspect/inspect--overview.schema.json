@@ -37,7 +37,7 @@
       "minLength": 1
     },
     "db_dialect": {
-      "description": "db_dialect describes the SQL dialect when it belongs to a different product from the server. Its Semver is the version used to generate SQL.",
+      "description": "db_dialect describes the SQL dialect when it belongs to a different product from the server, such as SQLite on rqlite.",
       "$ref": "#/$defs/Dialect"
     },
     "db_driver": {
@@ -53,7 +53,7 @@
       "type": "string"
     },
     "db_properties": {
-      "description": "db_properties contains driver-specific settings in verbose output, when available. Inspect loads it through SQLDriver.DBProperties. Values may be scalars, objects or arrays.",
+      "description": "db_properties contains driver-specific settings in verbose output, when available. Values may be scalars, objects or arrays.",
       "examples": [
         {
           "max_connections": 100,
@@ -64,7 +64,7 @@
       "minProperties": 1
     },
     "db_semver": {
-      "description": "db_semver is the database version in semantic version form, such as \"v8.0.36\". Omitted when the version cannot be parsed. When DBDialect is present, use its Semver to generate SQL.",
+      "description": "db_semver is the database version in semantic version form, such as \"v8.0.36\". Omitted when the version cannot be parsed. When db_dialect is present, use db_dialect.semver for SQL features.",
       "type": "string",
       "minLength": 1
     },
@@ -132,7 +132,7 @@
           "type": "string"
         },
         "semver": {
-          "description": "semver is the canonical semantic version of Version, when available.",
+          "description": "semver is the dialect version in semantic version form, when available.",
           "type": "string",
           "minLength": 1
         },
