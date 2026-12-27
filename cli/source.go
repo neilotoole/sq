@@ -624,7 +624,8 @@ func readsStdin(reg *driver.Registry, typ drivertype.Type) bool {
 // is, that pipe is inspected, and if it has recognizable input, a new source
 // instance with handle @stdin is constructed and returned. If stdin is neither
 // a pipe nor a redirect of a non-empty file (see stdinHasInput), then
-// (nil,nil) is returned, as it is if stdin is a SQL script. An empty pipe is read, and fails type detection.
+// (nil,nil) is returned, as it is if stdin is a SQL script. An empty pipe is
+// read, and fails type detection.
 //
 // There's special handling for a SQLite db on stdin: the input is copied to
 // a temp file, and a Source returned with handle @stdin, but with the location

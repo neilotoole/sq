@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -198,6 +199,9 @@ func TestCmdSQL_File_Results(t *testing.T) {
 	}{
 		{"--csv", "x\n1\nz\n2\n", "3 statements executed, 0 rows affected\n"},
 		{"--text", "x\n1\nz\n2\n", "3 statements executed, 0 rows affected\n"},
+		{"--tsv", "x\n1\nz\n2\n", "3 statements executed, 0 rows affected\n"},
+		{"--raw", "12", "3 statements executed, 0 rows affected\n"},
+		{"--jsona", "[1]\n[2]\n", "3 statements executed, 0 rows affected\n"},
 		{"--jsonl", "{\"x\": 1}\n{\"z\": 2}\n", "3 statements executed, 0 rows affected\n"},
 		{"--yaml", "- x: 1\n---\n- z: 2\n", "3 statements executed, 0 rows affected\n"},
 		{
@@ -221,11 +225,36 @@ func TestCmdSQL_File_Results(t *testing.T) {
 	}
 }
 
+// TestCmdSQL_File_ResultDocs has the formats in which each result is a document
+// of its own.
+func TestCmdSQL_File_ResultDocs(t *testing.T) {
+	t.Parallel()
+	for format, start := range map[string]string{"--html": "<!doctype html>\n", "--xml": "<?xml version=\"1.0\"?>\n"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+			var want strings.Builder
+			for _, query := range []string{"SELECT 1 AS x;", "SELECT 2 AS z;"} {
+				tr := newScriptRun(t)
+				require.NoError(t, tr.Exec("sql", format, query))
+				require.True(t, strings.HasPrefix(tr.Out.String(), start), tr.Out.String())
+				want.WriteString(strings.TrimSuffix(tr.Out.String(), "\n") + "\n")
+			}
+			tr := newScriptRun(t)
+			require.NoError(t, tr.Exec("sql", format, "--file", writeScript(t, "SELECT 1 AS x; SELECT 2 AS z;")))
+			require.Equal(t, want.String(), tr.Out.String())
+			require.Equal(t, "2 statements executed, 0 rows affected\n", tr.ErrOut.String())
+		})
+	}
+}
+
 // TestCmdSQL_File_OutputFails verifies that the script stops if its output can't
 // be written, as when it's piped to head, and doesn't go on to change data.
 func TestCmdSQL_File_OutputFails(t *testing.T) {
 	t.Parallel()
-	for _, format := range []string{"--text", "--csv", "--json", "--yaml", "--markdown", "--html", "--xml", "--raw"} {
+	for _, format := range []string{
+		"--text", "--csv", "--tsv", "--json", "--jsona", "--jsonl", "--yaml", "--markdown", "--html", "--xml", "--raw",
+		"--xlsx",
+	} {
 		t.Run(format, func(t *testing.T) {
 			t.Parallel()
 			tr := newScriptRun(t)
@@ -289,7 +318,7 @@ func TestCmdSQL_File_Errors(t *testing.T) {
 		want string
 	}{
 		{"arg", []string{"--file", script, "SELECT 1"}, "sql: --file can't be used with a SQL argument"},
-		{"empty_name", []string{"--file", ""}, "sql: --file is empty"},
+		{"empty_name", []string{"--file", ""}, "sql: invalid --file value: empty"},
 		{"insert", []string{"--file", script, "--insert", "@new.t"}, "sql: --file can't be used with --insert"},
 		{"dir", []string{"--file", dir}, "sql: " + dir + " is a directory"},
 		{"no_stmts", []string{"--file", writeScript(t, "-- none")}, "sql: x.sql: no SQL statements"},
@@ -379,6 +408,19 @@ func TestCmdSQL_File_OutputIsScript(t *testing.T) {
 			require.Equal(t, script, string(got))
 		})
 	}
+
+	t.Run("dev_fd", func(t *testing.T) {
+		t.Parallel()
+		tu.SkipWindows(t, "Windows has no /dev/fd")
+		fpath := writeScript(t, script)
+		f, err := os.Open(fpath)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = f.Close() })
+		require.EqualError(t, newScriptRun(t).Exec("sql", "--file", fmt.Sprintf("/dev/fd/%d", f.Fd()), "-o", fpath), wantErr)
+		got, err := os.ReadFile(fpath)
+		require.NoError(t, err)
+		require.Equal(t, script, string(got))
+	})
 
 	t.Run("other_file", func(t *testing.T) {
 		t.Parallel()

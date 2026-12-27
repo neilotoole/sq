@@ -32,7 +32,7 @@ func execSQLScript(cmd *cobra.Command, args []string) error {
 	case len(args) > 0:
 		return errz.Errorf("sql: --%s can't be used with a SQL argument", flag.SQLFile)
 	case fpath == "":
-		return errz.Errorf("sql: --%s is empty", flag.SQLFile)
+		return errz.Errorf("sql: invalid --%s value: empty", flag.SQLFile)
 	case cmdFlagChanged(cmd, flag.Insert):
 		return errz.Errorf("sql: --%s can't be used with --%s", flag.SQLFile, flag.Insert)
 	}
@@ -119,7 +119,7 @@ func checkScriptNotOutput(ru *run.Run, outPath string) error {
 	var script os.FileInfo
 	var err error
 	if fpath, _ := ru.Cmd.Flags().GetString(flag.SQLFile); fpath != stdinScript {
-		script, err = os.Stat(fpath)
+		script, err = statScript(fpath)
 	} else if ru.Stdin != nil {
 		script, err = ru.Stdin.Stat()
 	}
@@ -134,6 +134,22 @@ func checkScriptNotOutput(ru *run.Run, outPath string) error {
 		return errz.Errorf("sql: --%s is the same file as the script", flag.FileOutput)
 	}
 	return nil
+}
+
+// statScript is like os.Stat, but for a path such as /dev/stdin that refers to a
+// regular file that's already open, it describes that file. On macOS, os.Stat
+// returns something that isn't the same file.
+func statScript(fpath string) (os.FileInfo, error) {
+	fi, err := os.Stat(fpath)
+	if err != nil || !fi.Mode().IsRegular() {
+		return fi, err // Opening a named pipe could block.
+	}
+	f, err := os.Open(fpath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return f.Stat()
 }
 
 // openScript opens the file at fpath, which can also be a named pipe. Opening a

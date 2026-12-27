@@ -77,13 +77,18 @@ func TestHumanizeError_Script(t *testing.T) {
 	}{
 		{"canceled", 3, context.Canceled, "sql: x.sql:7: statement 3 failed (2 completed): canceled"},
 		{"canceled_first_stmt", 1, context.Canceled, "canceled"},
+		{"canceled_between_stmts", 2, context.Canceled, "sql: x.sql: 1 statement completed: canceled"},
 		{"human", 1, humanTestError{errors.New("raw")}, "sql: x.sql:7: statement 1 failed (0 completed): human"},
 		{"other", 1, errors.New("raw"), "sql: x.sql:7: statement 1 failed (0 completed): raw"},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := errz.Wrap(errz.Err(&libsq.ScriptError{Name: "x.sql", Line: 7, Stmt: tc.stmt, Cause: tc.cause}), "sql")
+			line := 7
+			if tc.name == "canceled_between_stmts" {
+				line = 0
+			}
+			err := errz.Wrap(errz.Err(&libsq.ScriptError{Name: "x.sql", Line: line, Stmt: tc.stmt, Cause: tc.cause}), "sql")
 			require.EqualError(t, humanizeError(err), tc.want)
 		})
 	}
