@@ -36,8 +36,9 @@ Use [`sq sql --file`](/docs/cmd/sql#sql-scripts) to run a SQL script, such as a 
 $ sq sql --src @sakila_my --file sakila.sql
 ```
 
-As in the databases' own clients, use `DELIMITER` around a statement with semicolons in its body, such
-as `CREATE PROCEDURE` or `CREATE TRIGGER`. If a procedure returns several results, they're all printed:
+As in the databases' own clients, use `DELIMITER` around a statement with semicolons in its body,
+such as `CREATE PROCEDURE` or `CREATE TRIGGER`. If a procedure returns several results, they're all
+printed:
 
 ```shell
 $ cat people.sql
@@ -63,8 +64,8 @@ n
 
 - MySQL and MariaDB commit the open transaction at
   [some statements](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html), such as
-  `CREATE TABLE`. If the script then fails, what came before that statement is kept, even if the script
-  starts with `BEGIN;`.
+  `CREATE TABLE`. If the script then fails, what came before that statement is kept, even if the
+  script starts with `BEGIN;`.
 - If a procedure fails after it has changed something, that change is kept, unless the script has a
   transaction open.
 - Other commands of the `mysql` client, such as `source` and `\G`, are an error.

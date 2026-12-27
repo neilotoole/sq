@@ -48,11 +48,11 @@ sq add 'mysql://user:${env:MYSQL_PASSWORD}@localhost/dbname'
 
 ## SQL scripts
 
-Run a script with `sq sql --src @my --file schema.sql`. It can be a `mysqldump` or `mariadb-dump` file.
-Put `DELIMITER //` before a statement with semicolons in its body, such as `CREATE PROCEDURE`, and
-`DELIMITER ;` after it. Statements such as `CREATE TABLE` commit the open transaction, so `BEGIN;` can't
-make a script with those all or nothing. If `sq` is interrupted, the server still finishes the
-statement that's running.
+Run a script with `sq sql --src @my --file schema.sql`. It can be a `mysqldump` or `mariadb-dump`
+file. Put `DELIMITER //` before a statement with semicolons in its body, such as `CREATE PROCEDURE`,
+and `DELIMITER ;` after it. Statements such as `CREATE TABLE` commit the open transaction, so
+`BEGIN;` can't make a script with those all or nothing. If `sq` is interrupted, the server still
+finishes the statement that's running.
 
 ## Schema
 

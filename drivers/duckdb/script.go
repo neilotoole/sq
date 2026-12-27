@@ -96,7 +96,10 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 		class.NoResultColumns = noResultColumns
 		class.Query, err = copyReturnsFiles(stmt)
 		return class, err
-	case "CALL", "PRAGMA":
+	case "CALL":
+		// A "Count" is from a macro, and not from DuckDB.
+		class.NoResultColumns = noResultColumns[:1]
+	case "PRAGMA":
 		class.NoResultColumns = noResultColumns
 	default:
 	}

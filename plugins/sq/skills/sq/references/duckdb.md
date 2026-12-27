@@ -32,17 +32,16 @@ full list.
 
 ## Extensions
 
-`json`, `parquet`, `icu`, `autocomplete`, `tpch`, `tpcds` and DuckDB's core functions are
-statically linked. `httpfs`, `excel`, `fts`, `inet` and the other extensions in DuckDB's autoload
-list install and load automatically on first use (needs network once per DuckDB version; cached
-in `~/.duckdb`). You can query remote or local files directly, e.g. `read_parquet('file.parquet')`
-or `read_csv_auto('https://example.com/data.csv')`. Extensions outside that list (`spatial`,
-community extensions) need explicit `INSTALL`/`LOAD`: put those and the statements that need them in
-a SQL script, and run it with `sq sql --file`. Don't pass them as the `sq sql` argument, which is for
-a single statement: the rows of a query after the `LOAD` aren't printed.
-`COPY ... TO 'x.xlsx'` is not autoloaded
-either; use `sq --xlsx` output to write Excel files.
-`enable_external_access=false` disables autoload of all non-static extensions.
+`json`, `parquet`, `icu`, `autocomplete`, `tpch`, `tpcds` and DuckDB's core functions are statically
+linked. `httpfs`, `excel`, `fts`, `inet` and the other extensions in DuckDB's autoload list install
+and load automatically on first use (needs network once per DuckDB version; cached in `~/.duckdb`).
+You can query remote or local files directly, e.g. `read_parquet('file.parquet')` or
+`read_csv_auto('https://example.com/data.csv')`. Extensions outside that list (`spatial`, community
+extensions) need explicit `INSTALL`/`LOAD`: put those and the statements that need them in a SQL
+script, and run it with `sq sql --file`. Don't pass them as the `sq sql` argument, which is for a
+single statement: the rows of a query after the `LOAD` aren't printed. `COPY ... TO 'x.xlsx'` is not
+autoloaded either; use `sq --xlsx` output to write Excel files. `enable_external_access=false`
+disables autoload of all non-static extensions.
 
 ## SQL scripts
 

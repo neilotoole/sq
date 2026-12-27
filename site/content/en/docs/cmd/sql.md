@@ -73,8 +73,9 @@ where stdin is an empty pipe, as in some job runners, add `</dev/null`.
 ### Results
 
 If a script has queries, their results are printed in order, and the summary goes to stderr. The
-number of affected rows is the total for all statements, including any rows that the script then rolls
-back.
+number of affected rows is the total that the statements report, including any rows that the script
+then rolls back. Rows that a procedure, an `EXECUTE` statement or the `WITH` clause of a query
+changes aren't counted.
 
 ```shell
 $ cat people.sql
@@ -125,9 +126,9 @@ sq: sql: more.sql:2: statement 2 failed (1 completed): no such table: persons
 ```
 
 `sq` runs the script's statements as written, and adds no transactions, so here Carol is still
-inserted. To make it all or nothing, begin the script with `BEGIN;` and end it with `COMMIT;`. Then a
-failure undoes everything. A script that begins a transaction but never commits it is an error, and
-its changes are undone. MySQL and MariaDB
+inserted. To make it all or nothing, begin the script with `BEGIN;` and end it with `COMMIT;`. Then
+a failure undoes everything. A script that begins a transaction but never commits it is an error,
+and its changes are undone. MySQL and MariaDB
 [commit at some statements](/docs/drivers/mysql#sql-scripts), such as `CREATE TABLE`, even within a
 transaction.
 
@@ -139,8 +140,8 @@ rows, such as when the disk is full, the changes can still be kept. If you need 
 statement between `BEGIN;` and `COMMIT;`, so that its changes are then undone.
 
 A script holds SQL only. Commands of the database's own shell, such as `.mode` in `sqlite3` and
-`duckdb`, `\connect` in `psql`, or `source` in `mysql`, are an error. The exception is `DELIMITER` in a
-script for MySQL or MariaDB.
+`duckdb`, `\connect` in `psql`, or `source` in `mysql`, are an error. The exception is `DELIMITER`
+in a script for MySQL or MariaDB.
 
 ## Reference
 

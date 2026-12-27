@@ -8,6 +8,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
 func TestClassifyStmt(t *testing.T) {
@@ -35,6 +36,30 @@ func TestClassifyStmt(t *testing.T) {
 		s, err := sqlsplit.New(strings.NewReader(stmt), sqlsplit.MySQL()).Next()
 		require.NoError(t, err, stmt)
 		got, err := classifyStmt(s)
+		require.NoError(t, err, stmt)
+		require.Equal(t, want, got, stmt)
+	}
+}
+
+func TestExecModeFor(t *testing.T) {
+	for stmt, want := range map[string]dialect.ExecMode{
+		"CHECK TABLE t":                                dialect.ExecModeQuery,
+		"-- a\n/*!40000 REPAIR TABLE t */; -- b":       dialect.ExecModeQuery,
+		"help 'select'":                                dialect.ExecModeQuery,
+		"ANALYZE TABLE t":                              dialect.ExecModeQuery,
+		"analyze local table t":                        dialect.ExecModeQuery,
+		"ANALYZE NO_WRITE_TO_BINLOG TABLES t, u":       dialect.ExecModeQuery,
+		"SELECT 1":                                     dialect.ExecModeQuery,
+		"ANALYZE":                                      dialect.ExecModeExec,
+		"ANALYZE SELECT * FROM t":                      dialect.ExecModeExec,
+		"ANALYZE INSERT INTO t TABLE u":                dialect.ExecModeExec,
+		"ANALYZE FORMAT=JSON DELETE FROM t":            dialect.ExecModeExec,
+		"ANALYZE TABLE t; INSERT INTO nope VALUES (1)": dialect.ExecModeExec,
+		"CHECK TABLE t;\nINSERT INTO t VALUES ('a":     dialect.ExecModeExec,
+		"/*!40000 CHECK TABLE t */; DELETE FROM t;":    dialect.ExecModeExec,
+		"INSERT INTO t VALUES ('CHECK TABLE t')":       dialect.ExecModeExec,
+	} {
+		got, err := execModeFor(stmt)
 		require.NoError(t, err, stmt)
 		require.Equal(t, want, got, stmt)
 	}

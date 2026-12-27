@@ -570,6 +570,12 @@ func TestExecScript_DuckDB(t *testing.T) {
 			[]int{0},
 		},
 		{
+			"call_macro",
+			"CREATE MACRO m() AS TABLE SELECT count(*) AS \"Count\" FROM range(3); CALL m(); CALL enable_logging();",
+			libsq.ScriptResult{Stmts: 3, Results: 1},
+			[]int{1},
+		},
+		{
 			"session",
 			"CREATE TEMP TABLE t(a INT); SET VARIABLE x = 3; INSERT INTO t VALUES (getvariable('x')); FROM t WHERE a = 3;",
 			libsq.ScriptResult{Stmts: 4, Results: 1, Affected: 1},

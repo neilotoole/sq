@@ -3,6 +3,8 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"io"
 	"slices"
 	"strings"
 
@@ -80,15 +82,38 @@ func setStatementFor(stmt sqlsplit.Stmt) (class driver.StmtClass, ok bool, err e
 // execModeFor implements dialect.Dialect.ExecModeFor. Statements such as "CHECK
 // TABLE t" return rows. That's also how they report an error.
 func execModeFor(stmt string) (dialect.ExecMode, error) {
-	first, err := sqlsplit.New(strings.NewReader(stmt), sqlsplit.MySQL()).Next()
-	if err == nil {
-		switch first.Verb {
-		case "ANALYZE", "CACHE", "CHECK", "CHECKSUM", "HELP", "OPTIMIZE", "REPAIR":
-			return dialect.ExecModeQuery, nil
-		default:
-		}
+	if isReportStmt(stmt) {
+		return dialect.ExecModeQuery, nil
 	}
 	return dialect.DefaultExecModeFor(stmt)
+}
+
+// isReportStmt returns true if stmt is a single statement like "CHECK TABLE t".
+// With multiStatements=true in the location, there can be more, and an error of a
+// later one is lost if they're run as a query.
+func isReportStmt(stmt string) bool {
+	sp := sqlsplit.New(strings.NewReader(stmt), sqlsplit.MySQL())
+	first, err := sp.Next()
+	if err != nil {
+		return false
+	}
+	if _, err = sp.Next(); !errors.Is(err, io.EOF) {
+		return false
+	}
+
+	switch first.Verb {
+	case "CACHE", "CHECK", "CHECKSUM", "HELP", "OPTIMIZE", "REPAIR":
+		return true
+	case "ANALYZE":
+		// In MariaDB, "ANALYZE DELETE FROM t" runs the DELETE, and then returns columns
+		// that can't be read (#1388), so that it would seem to have failed.
+		toks, err := sqlsplit.Tokens(first.Text, sqlsplit.MySQL())
+		return err == nil && slices.ContainsFunc(toks[1:min(len(toks), 3)], func(tok string) bool {
+			return strings.EqualFold(tok, "TABLE") || strings.EqualFold(tok, "TABLES")
+		})
+	default:
+		return false
+	}
 }
 
 // txOpen implements driver.ScriptSupport.TxOpen. MariaDB has a variable that says
