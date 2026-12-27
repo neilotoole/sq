@@ -1,15 +1,45 @@
+{{- /*
+  Lists the commands that have a JSON Schema. The parameters name the outputs to show in the table,
+  such as "sq ls". The commands that aren't in the table are listed below it, from the catalog.
+*/ -}}
 {{- $revision := trim (resources.Get "jsonschema/REVISION").Content "\r\n" -}}
 {{- $base := printf "/jsonschema/%s/" $revision -}}
 {{- $catalog := (resources.Get "jsonschema/schemacatalog.json").Content | transform.Unmarshal -}}
+{{- $rows := dict }}
+{{- $other := slice }}
+{{- $pages := slice }}
+{{- range $catalog.schemas }}
+  {{- if not (hasPrefix .url (printf "https://sq.io%s" $base)) }}
+    {{- errorf "%s: unexpected schema URL %q for %s" $.Position .url $revision }}
+  {{- end }}
+  {{- $path := (urls.Parse .url).Path }}
+  {{- /* The JSON Schemas for sq.yml, errors and themes don't describe a command's output. */}}
+  {{- if hasPrefix $path (print $base "cmd/") }}
+    {{- if not (hasSuffix .name " --json") }}
+      {{- errorf "%s: cannot derive a command from %q" $.Position .name }}
+    {{- end }}
+    {{- $command := strings.TrimSuffix " --json" .name }}
+    {{- /* For example, ".../inspect--table.schema.json" belongs to the page for "inspect". */}}
+    {{- $page := index (split (strings.TrimSuffix ".schema.json" (path.Base $path)) "--") 0 }}
+    {{- if in $.Params $command }}
+      {{- $rows = merge $rows (dict $command (dict "path" $path "description" .description)) }}
+      {{- $pages = $pages | append $page }}
+    {{- else }}
+      {{- $other = $other | append $page }}
+    {{- end }}
+  {{- end }}
+{{- else }}
+  {{- errorf "%s: empty JSON Schema catalog" .Position }}
+{{- end }}
 {{- /* The revision is "dev" if the JSON Schemas have changed since the last release. */}}
 <p>
-  The links below open the JSON Schemas for the
+  The links in this table open the JSON Schemas for the
   {{ if eq $revision "dev" -}}
     next version of <code>sq</code>, which isn’t released yet.
   {{- else -}}
     latest version of <code>sq</code> (revision <code>{{ $revision }}</code>).
   {{- end }}
-  You can also download <a href="{{ $base }}schemacatalog.json">this catalog as JSON</a>.
+  You can also download <a href="{{ $base }}schemacatalog.json">the full catalog as JSON</a>.
 </p>
 <p>
   If you’re using a different version, run the commands instead.
@@ -24,28 +54,39 @@
     </tr>
   </thead>
   <tbody>
-    {{- range $catalog.schemas }}
-      {{- if not (hasPrefix .url (printf "https://sq.io%s" $base)) }}
-        {{- errorf "%s: unexpected schema URL %q for %s" $.Position .url $revision }}
+    {{- range $command := .Params }}
+      {{- with index $rows $command }}
+        {{- /* Link only the first sentence of the description. */}}
+        {{- $description := strings.TrimSuffix "." .description | replaceRE `\bsq(\.yml)?\b` "`$0`" }}
+        {{- $sentences := split $description ". " }}
+        <tr>
+          <td><code>{{ $command }} --jsonschema</code></td>
+          <td><a href="{{ .path }}">{{ index $sentences 0 | markdownify }}</a>{{ with after 1 $sentences }}. {{ delimit . ". " | markdownify }}.{{ end }}</td>
+        </tr>
+      {{- else }}
+        {{- errorf "%s: %q isn't in the JSON Schema catalog" $.Position $command }}
       {{- end }}
-      {{- /* Show safe previews even for commands that change configuration. */}}
-      {{- $preview := .name }}
-      {{- $path := (urls.Parse .url).Path }}
-      {{- if hasPrefix $path (print $base "cmd/") }}
-        {{- if not (hasSuffix .name " --json") }}
-          {{- errorf "%s: cannot derive a preview command from %q" $.Position .name }}
-        {{- end }}
-        {{- $preview = printf "%s --jsonschema" (strings.TrimSuffix " --json" .name) }}
-      {{- end }}
-      {{- /* Link only the first sentence of the description. */}}
-      {{- $description := strings.TrimSuffix "." .description | replaceRE `\bsq(\.yml)?\b` "`$0`" }}
-      {{- $sentences := split $description ". " }}
-      <tr>
-        <td><code>{{ $preview }}</code></td>
-        <td><a href="{{ $path }}">{{ index $sentences 0 | markdownify }}</a>{{ with after 1 $sentences }}. {{ delimit . ". " | markdownify }}.{{ end }}</td>
-      </tr>
-    {{- else }}
-      {{- errorf "%s: empty JSON Schema catalog" .Position }}
     {{- end }}
   </tbody>
 </table>
+{{- /* Link to the command pages. Commands in the table can have more outputs than it shows. */}}
+{{- $otherLinks := slice }}
+{{- $moreLinks := slice }}
+{{- range $page := uniq $other }}
+  {{- with site.GetPage (printf "/docs/cmd/%s" $page) }}
+    {{- $link := printf `<a href="%s"><code>%s</code></a>` .RelPermalink .Title }}
+    {{- if in $pages $page }}
+      {{- $moreLinks = $moreLinks | append $link }}
+    {{- else }}
+      {{- $otherLinks = $otherLinks | append $link }}
+    {{- end }}
+  {{- else }}
+    {{- errorf "%s: no page for the command %q" $.Position $page }}
+  {{- end }}
+{{- end }}
+{{- with $otherLinks }}
+<p>These commands also support <code>--jsonschema</code>: {{ delimit . ", " " and " | safeHTML }}.</p>
+{{- end }}
+{{- with $moreLinks }}
+<p>With some flags, {{ delimit . ", " " and " | safeHTML }} can have a different JSON Schema. See their pages for details.</p>
+{{- end }}

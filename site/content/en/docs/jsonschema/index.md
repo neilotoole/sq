@@ -229,6 +229,8 @@ you can save a local copy of the JSON Schema for
 [`sq.yml`](/docs/cmd/jsonschema-config#use-the-schema-offline) or for
 [themes](/docs/cmd/jsonschema-theme#use-the-schema-offline).
 
-## JSON Schema catalog {#schema-catalog}
+## Supported commands {#schema-catalog}
 
-{{< jsonschema-catalog >}}
+{{< jsonschema-catalog
+"sq inspect @src" "sq inspect @src.table" "sq ls" "sq src"
+"sq driver ls" "sq config ls" "sq version" >}}

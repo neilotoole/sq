@@ -300,12 +300,13 @@ the schema's canonical path. Give the shortcode a path under `jsonschema/cmd/` a
 argument. A missing schema or invalid canonical `$id` fails the Hugo build.
 
 The [JSON Schema guide](content/en/docs/jsonschema/index.md) uses
-`{{< jsonschema-catalog >}}` to build its table from `jsonschema/schemacatalog.json`.
+`{{< jsonschema-catalog "sq ls" "sq src" >}}` to list the commands in
+`jsonschema/schemacatalog.json`. The parameters choose the rows of the table. The shortcode links to
+the pages of the other commands below it, so a newly supported command appears without an edit.
 The shortcode also writes the text above the table, which depends on whether
 `jsonschema/REVISION` is a published revision or `dev`.
-For command outputs the shortcode replaces the trailing `--json` in the catalog name
-with `--jsonschema` so readers can print the JSON Schema without running the command.
-Shared schemas such as `sq jsonschema error` already have a command that prints the schema.
+For each row, the shortcode replaces the trailing `--json` in the catalog name with
+`--jsonschema`, so readers can print the JSON Schema without running the command.
 
 ### Publishing JSON Schemas
 
