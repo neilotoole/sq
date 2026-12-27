@@ -200,9 +200,10 @@ func (l Loc) Display() string {
 
 // Short returns a short form of the location: the base name of a file, such as
 // data.xlsx, or user@host[:port]/db for a database URL, which leaves out the
-// password. Any other form, such as a keyword connection string, isn't shortened,
-// only masked. As with Display, the masking can miss part of a quoted password in
-// a SQL Server string. If l is Ambiguous, it's masked in full.
+// password. For Databricks it's host/catalog[.schema], and for BigQuery it's
+// project/dataset. Any other form, such as a keyword connection string, isn't
+// shortened, only masked. As with Display, the masking can miss part of a quoted
+// password in a SQL Server string. If l is Ambiguous, it's masked in full.
 func (l Loc) Short() string {
 	d := l.data()
 	return shortForDriver(d.text, d.typ, d.resolved)
