@@ -225,6 +225,23 @@ Oracle SQL rendering differs from several other SQL drivers:
   Oracle accepts `FROM tbl alias` but rejects `FROM tbl AS alias`. Column
   aliases (e.g. `SELECT col AS alias`) are unaffected.
 
+### Column aliases before 23ai
+
+Before Oracle 23ai, `group_by` and `having` can't refer to an alias defined in the
+same `SELECT`. For example, with `count:n`, use `_count(*)` in the filter.
+
+```shell
+$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)'
+```
+
+For a computed group key such as `.amount + .staff_id:k`, put the calculation in a
+subquery. The range `.[0:]` keeps all rows and makes `k` an input column for the
+outer query. This uses the query's one allowed row range.
+
+```shell
+$ sq '.payment | .amount + .staff_id:k | .[0:] | .k, count:n | group_by(.k)'
+```
+
 ### Type mapping
 
 Common Oracle types map to `sq` kinds as follows:

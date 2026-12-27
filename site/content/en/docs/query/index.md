@@ -19,10 +19,6 @@ or [XLSX](/docs/drivers/xlsx). For those document
 sources, `sq` loads the source data into an [ingest database](/docs/source#ingest),
 and executes the query against that database.
 
-[Cassandra](/docs/drivers/cassandra#queries) is different. `sq` sends it CQL, and runs what CQL
-can't do in SQLite. By default, `sq` refuses a query, such as a `count` or a join, that has to read
-a whole table.
-
 {{< alert icon="👉" >}}
 You can always bypass `sq`'s query language
 and execute database-native SQL queries using the [`sq sql`](/docs/cmd/sql) command.
@@ -65,6 +61,10 @@ LIMIT 3 OFFSET 0
 To see the SQL that `sq` generates for a query, without executing it, add the
 [`--render-sql`](/docs/cmd/sq#render-sql) flag.
 {{< /alert >}}
+
+[Cassandra](/docs/drivers/cassandra#queries) doesn't use SQL. `sq` sends it CQL, and runs what CQL
+can't do in SQLite. By default, `sq` refuses a query, such as a join, that has to read a whole
+table.
 
 ### Multiline queries and comments
 
@@ -258,6 +258,25 @@ actor_id  first_name  last_name  last_update
 105       SIDNEY      CROWE      2006-02-15T04:34:33Z
 ```
 
+There's no "not" operator. Use the opposite comparison instead, such as `!=` for `==`, or `>=` for
+`<`.
+
+### Null values
+
+Compare with `null` to find rows where a column has no value, or `!= null` for rows where it has one.
+For example, these rentals haven't been returned:
+
+```shell
+$ sq '.rental | where(.return_date == null) | .rental_id, .customer_id, .return_date | order_by(.rental_id) | .[0:2]'
+rental_id  customer_id  return_date
+11496      155          NULL
+11541      335          NULL
+```
+
+`sq` renders the comparison as SQL `IS NULL` or `IS NOT NULL`.
+
+### Boolean values
+
 For boolean and boolean-like (`bit`, `int`) columns, you can compare using `true` and `false` literals.
 
 ```shell
@@ -269,6 +288,36 @@ $ sq '.people | where(.is_alive == true)'
 name         is_alive
 Kaiser Soze  true
 ```
+
+### Arithmetic
+
+You can use arithmetic in a filter, or to compute a column:
+
+```shell
+$ sq '.actor | where(.actor_id % 100 == 0) | .actor_id, .first_name'
+actor_id  first_name
+100       SPENCER
+200       THORA
+
+$ sq '.film | .title, .rental_rate * 2:double_rate | .[0:2]'
+title             double_rate
+ACADEMY DINOSAUR  1.98
+ACE GOLDFINGER    9.98
+```
+
+| Operator | Description                         |
+| -------- | ----------------------------------- |
+| `+`      | Add                                 |
+| `-`      | Subtract                            |
+| `*`      | Multiply                            |
+| `/`      | Divide                              |
+| `%`      | Remainder (not supported on Oracle) |
+
+Dividing one integer by another depends on the database. For example, `7/2` is `3` on SQLite,
+Postgres and SQL Server, but `3.5` on MySQL, ClickHouse and Oracle. To keep the fraction on any of
+them, write one of the numbers as a decimal, as in `7/2.0`.
+
+### Parentheses
 
 Use parentheses to group expressions.
 
@@ -380,22 +429,8 @@ GROUP BY "customer_id" HAVING sum("amount") > 180 AND sum("amount") < 195
 ORDER BY "customer_id"
 ```
 
-#### Oracle before 23ai
-
-On older Oracle versions, `group_by` and `having` can't refer to an alias defined in the
-same `SELECT`. For example, with `count:n`, use `_count(*)` in the filter.
-
-```shell
-$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)'
-```
-
-For a computed group key such as `.amount + .staff_id:k`, put the calculation in a
-subquery. The range `.[0:]` keeps all rows and makes `k` an input column for the
-outer query. This uses the query's one allowed row range.
-
-```shell
-$ sq '.payment | .amount + .staff_id:k | .[0:] | .k, count:n | group_by(.k)'
-```
+On Oracle before 23ai, `group_by` and `having`
+[can't use a column alias](/docs/drivers/oracle#column-aliases-before-23ai).
 
 ### `order_by`
 
@@ -659,8 +694,10 @@ sq --arg first 'Elvis "The King"' '.actor | where(.first_name == $first)'
 It's common to combine `sq --arg` with shell variables:
 
 ```shell
-$ PASSWD=`cat password.txt`
-$ sq --arg pw "$PASSWD" '.secrets | where(.password == $pw)'
+$ LAST_NAME=MIRANDA
+$ sq --arg last "$LAST_NAME" '.actor | where(.last_name == $last)'
+actor_id  first_name  last_name  last_update
+42        TOM         MIRANDA    2006-02-15T04:34:33Z
 ```
 
 Note that you can supply multiple variables:
@@ -695,9 +732,11 @@ The most terse `sq` query to express this is:
 
 ```shell
 $ sq '.actor | join(.film_actor, .actor_id) | join(.film, .film_id) | .first_name, .last_name, .title'
+first_name  last_name  title
+PENELOPE    GUINESS    ACADEMY DINOSAUR
+PENELOPE    GUINESS    ANACONDA CONFESSIONS
+PENELOPE    GUINESS    ANGELS LIFE
 ```
-
-![sq join actor film_actor film using](sq_query_join_actor_film_actor_film_using.png)
 
 The general form of a join is:
 
@@ -915,16 +954,19 @@ the first occurrence keeps its bare name, and subsequent ones get a
 numeric-suffixed alias (`actor`, `actor_2`, `actor_3`, ...).
 
 ```shell
-$ sq '@src1.actor | join(@src2.actor, .actor_id) | .first_name'
+$ sq '@src1.actor | join(@src2.actor, .actor_id) | .actor.first_name'
 ```
 
-The rendered SQL against the join DB is well-formed:
+`sq` runs this SQL in the join DB:
 
 ```sql
-SELECT "first_name"
+SELECT "actor"."first_name"
 FROM "actor"
 INNER JOIN "actor_2" ON "actor"."actor_id" = "actor_2"."actor_id"
 ```
+
+Both tables have a `first_name` column, so the query has to say which one it means. Here, `.actor`
+is the table from `@src1`. See [ambiguous columns](#ambiguous-columns).
 
 The same applies when both names differ only in case. `sq` treats
 `Actor` and `actor` as colliding because the join DB (SQLite) compares
@@ -997,7 +1039,7 @@ when executing a `SELECT * FROM tbl1 JOIN tbl2`: note the `actor_id_1` and
 `last_update_1` columns.
 
 ```shell
- $ sq '.actor | join(.film_actor, .actor_id) | .[0:2]'
+$ sq '.actor | join(.film_actor, .actor_id) | .[0:1]'
 actor_id  first_name  last_name  last_update           actor_id_1  film_id  last_update_1
 1         PENELOPE    GUINESS    2006-02-15T04:34:33Z  1           1        2006-02-15T05:05:03Z
 ```
@@ -1556,6 +1598,7 @@ min(.amount)
 input rows, null is returned.
 
 ```shell
+# Postgres source
 $ sq '.payment | sum(.amount)'
 sum(.amount)
 67416.51
@@ -1592,7 +1635,11 @@ Matching is always case-sensitive, regardless of the backend's default
 collation. See also: [`startswith`](#startswith), [`endswith`](#endswith).
 
 ```shell
-$ sq '.actor | where(contains(.first_name, "AN"))'
+$ sq '.actor | where(contains(.first_name, "ANG")) | .first_name, .last_name'
+first_name  last_name
+ANGELA      HUDSON
+ANGELINA    ASTAIRE
+ANGELA      WITHERSPOON
 ```
 
 The second argument must be a quoted string literal. `sq` automatically escapes any `%`, `_` or `|`
@@ -1635,7 +1682,10 @@ substring, **case-insensitively**. The case-sensitive counterpart is
 being bound).
 
 ```shell
-$ sq '.actor | where(icontains(.first_name, "angela"))'
+$ sq '.actor | where(icontains(.first_name, "angela")) | .first_name, .last_name'
+first_name  last_name
+ANGELA      HUDSON
+ANGELA      WITHERSPOON
 ```
 
 Per-driver implementation:
@@ -1651,7 +1701,7 @@ Per-driver implementation:
 - **ClickHouse:** native `positionCaseInsensitive()`.
 
 An empty pattern matches every non-NULL row, consistent across
-drivers — same as [`contains`](#contains).
+drivers, the same as [`contains`](#contains).
 
 #### `startswith`
 
@@ -1660,7 +1710,10 @@ always case-sensitive. See [`contains`](#contains) for the per-driver
 mechanism and escaping notes.
 
 ```shell
-$ sq '.actor | where(startswith(.last_name, "Mc"))'
+$ sq '.actor | where(startswith(.last_name, "MCC")) | .first_name, .last_name'
+first_name  last_name
+MICHELLE    MCCONAUGHEY
+CARY        MCCONAUGHEY
 ```
 
 For case-insensitive matching, use [`istartswith`](#istartswith). For
@@ -1675,7 +1728,10 @@ significant), use [`like`](#like) / [`ilike`](#ilike).
 behavior.
 
 ```shell
-$ sq '.actor | where(istartswith(.last_name, "mc"))'
+$ sq '.actor | where(istartswith(.last_name, "mcc")) | .first_name, .last_name'
+first_name  last_name
+MICHELLE    MCCONAUGHEY
+CARY        MCCONAUGHEY
 ```
 
 Per-driver implementation mirrors [`icontains`](#icontains); on
@@ -1689,7 +1745,10 @@ case-sensitive. See [`contains`](#contains) for the per-driver mechanism
 and escaping notes.
 
 ```shell
-$ sq '.actor | where(endswith(.last_name, "son"))'
+$ sq '.actor | where(endswith(.last_name, "LSON")) | .first_name, .last_name'
+first_name  last_name
+BETTE       NICHOLSON
+WILL        WILSON
 ```
 
 For case-insensitive matching, use [`iendswith`](#iendswith). For
@@ -1704,7 +1763,10 @@ significant), use [`like`](#like) / [`ilike`](#ilike).
 behavior.
 
 ```shell
-$ sq '.actor | where(iendswith(.last_name, "son"))'
+$ sq '.actor | where(iendswith(.last_name, "lson")) | .first_name, .last_name'
+first_name  last_name
+BETTE       NICHOLSON
+WILL        WILSON
 ```
 
 Per-driver implementation mirrors [`icontains`](#icontains); on
@@ -1717,18 +1779,25 @@ matches every non-NULL row.
 matches any sequence and `_` matches any single character. Unlike
 [`contains`](#contains) and friends, wildcards in `pattern` are
 **not** auto-escaped: the user controls them. `pattern` may be either
-a quoted string literal or a column selector — see [Column as pattern](#column-as-pattern) below.
+a quoted string literal or a column selector. See [Column as pattern](#column-as-pattern) below.
 
 ```shell
-$ sq '.actor | where(like(.first_name, "Pen%"))'
-$ sq '.actor | where(like(.last_name, "Mc_"))'
+$ sq '.actor | where(like(.last_name, "PEN%")) | .first_name, .last_name'
+first_name  last_name
+GARY        PENN
+RICHARD     PENN
+
+$ sq '.actor | where(like(.last_name, "W__D")) | .first_name, .last_name'
+first_name  last_name
+UMA         WOOD
+FAY         WOOD
 ```
 
 Matching is case-sensitive on Postgres, DuckDB, MySQL (`LIKE BINARY`),
 SQL Server (`COLLATE Latin1_General_BIN2`), and ClickHouse. **Oracle** is
 case-sensitive under its default `NLS_COMP=BINARY` setting; sessions that
 set `NLS_COMP=LINGUISTIC` with a case-insensitive `NLS_SORT` get
-case-insensitive matching — same caveat as [`contains`](#contains).
+case-insensitive matching, the same caveat as [`contains`](#contains).
 
 **SQL Server character classes:** On SQL Server, `LIKE` treats `[...]` as a character class, and
 `like` and `ilike` pass the pattern through unchanged. So `like(.col, "[abc]")` matches a single
@@ -1749,7 +1818,7 @@ the pattern.
 Each database's own escape rules still apply. For example, a backslash (`\`) in a pattern is an
 escape on MySQL, unless the session sets the `NO_BACKSLASH_ESCAPES` SQL mode.
 
-An empty pattern matches only empty strings (`col = ''`) — not every
+An empty pattern matches only empty strings (`col = ''`), not every
 non-NULL row, in contrast with [`contains`](#contains) `(.col, "")`.
 That difference is intentional and matches standard SQL `LIKE`
 semantics.
@@ -1784,7 +1853,11 @@ auto-escaped. As with `like`, `pattern` may be either a quoted string
 literal or a column selector.
 
 ```shell
-$ sq '.actor | where(ilike(.first_name, "pen%"))'
+$ sq '.actor | where(ilike(.last_name, "pen%")) | .first_name, .last_name'
+first_name  last_name
+GARY        PENN
+RICHARD     PENN
+
 $ sq '.actor | where(ilike(.first_name, .last_name))'
 ```
 
@@ -1809,6 +1882,7 @@ See also: [`schema`](#schema).
 ```shell
 # Postgres source
 $ sq 'catalog()'
+catalog()
 sakila
 ```
 
@@ -1843,11 +1917,13 @@ See also: [`catalog`](#catalog).
 ```shell
 # Postgres source
 $ sq 'schema()'
+schema()
 public
 
 # Switch to SQL Server source
 $ sq src @sakila/ms19
 $ sq 'schema()'
+schema()
 dbo
 ```
 
@@ -1900,8 +1976,9 @@ query sorts the rows after they've been numbered.
 
 Keep these limitations in mind when numbering rows.
 
-- On MySQL and MariaDB, numbering can happen before sorting
-  ([#1652](https://github.com/neilotoole/sq/issues/1652)).
+- On MySQL and MariaDB, rows can be numbered before they're sorted if the query also uses `group_by`,
+  or if the server is older than MySQL 8.0.2 or MariaDB 10.2. To number the sorted rows, put a range
+  such as `.[0:]` between `order_by` and `rownum()`.
 - A sort expression such as `_random()` can run twice and give different values
   for numbering and display ([#1756](https://github.com/neilotoole/sq/issues/1756)).
 
@@ -1949,14 +2026,14 @@ Here are examples of scalar functions on different databases.
 
 ```shell
 # SQLite "strftime"
-$ sq '@sakila | .payment | _strftime("%m", .payment_date)'
+$ sq '@sakila/sqlite.payment | _strftime("%m", .payment_date)'
 
 # MySQL "date_format"
-$ sq '@sakila/mysql | .payment | _date_format(.payment_date, "%m")'
+$ sq '@sakila/mysql.payment | _date_format(.payment_date, "%m")'
 
-# Postgres "date_trunc" func
-$ sq '@sakila/postgres | .payment | _date_trunc("month", .payment_date)'
+# Postgres "date_trunc"
+$ sq '@sakila/postgres.payment | _date_trunc("month", .payment_date)'
 
-# SQL Server "month" func
-$ sq '@sakila | .payment | _month(.payment_date)'
+# SQL Server "month"
+$ sq '@sakila/sqlserver.payment | _month(.payment_date)'
 ```
