@@ -100,6 +100,29 @@ func checkHandles(qc *QueryContext, a *ast.AST) error {
 	return nil
 }
 
+// useSourceHandles sets the handle of each table in a that has one to the handle
+// of its source. A query can name the active source as "@active" or by its own
+// handle. Planning compares the handles of tables to tell if they're from the
+// same source, so each source must have only one.
+func useSourceHandles(qc *QueryContext, a *ast.AST) error {
+	tbls := ast.FindNodes[*ast.TblSelectorNode](a)
+	for _, join := range ast.FindNodes[*ast.JoinNode](a) {
+		// A join's table isn't a child node, so FindNodes doesn't return it.
+		tbls = append(tbls, join.Table())
+	}
+	for _, tbl := range tbls {
+		if tbl == nil || tbl.Handle() == "" {
+			continue
+		}
+		src, err := qc.Collection.Get(tbl.Handle())
+		if err != nil {
+			return err
+		}
+		tbl.SetHandle(src.Handle)
+	}
+	return nil
+}
+
 // newQueryPlan parses query, and returns the plan to execute it. The session arg
 // is nil if the plan is only rendered.
 func newQueryPlan(ctx context.Context, qc *QueryContext, query string, session *querySession) (*queryPlan, error) {
@@ -111,6 +134,9 @@ func newQueryPlan(ctx context.Context, qc *QueryContext, query string, session *
 	}
 
 	if err = checkHandles(qc, a); err != nil {
+		return nil, err
+	}
+	if err = useSourceHandles(qc, a); err != nil {
 		return nil, err
 	}
 
@@ -355,6 +381,8 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 		return "", nil, err
 	}
 
+	qualifyTables(fromGrip, tblSel)
+
 	rndr := fromGrip.SQLDriver().Renderer()
 	p.rc = &render.Context{
 		Renderer: rndr,
@@ -370,6 +398,24 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 	}
 
 	return fromClause, fromGrip, nil
+}
+
+// qualifyTables changes the names of tbls, which are tables of grip's source, to
+// those that a query of that source uses: see driver.TableQualifier. Call it
+// before rendering a name. The source has to be open, so specifyTableFully
+// can't do this: a query that isn't valid shouldn't open a source.
+func qualifyTables(grip driver.Grip, tbls ...*ast.TblSelectorNode) {
+	for _, tbl := range tbls {
+		tbl.SetTable(qualifiedName(grip, tbl.Table()))
+	}
+}
+
+// qualifiedName returns the name that a query of grip's source uses for tbl.
+func qualifiedName(grip driver.Grip, tbl tablefq.T) tablefq.T {
+	if q, ok := grip.SQLDriver().(driver.TableQualifier); ok {
+		return q.QualifyTable(tbl)
+	}
+	return tbl
 }
 
 // tableDBSemver keeps the version used when checking a group key, even
@@ -457,6 +503,8 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 	if err != nil {
 		return "", err
 	}
+
+	qualifyTables(fromGrip, jc.tables()...)
 
 	rndr := fromGrip.SQLDriver().Renderer()
 	p.rc = &render.Context{
