@@ -33,7 +33,7 @@ Use [`sq sql --file`](/docs/cmd/sql#sql-scripts) to run a SQL script, such as a 
 [`mariadb-dump`](https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump):
 
 ```shell
-$ sq sql --src @sakila_my --file sakila.sql
+$ sq sql --src @sakila/my --file sakila.sql
 ```
 
 As in the databases' own clients, use `DELIMITER` around a statement with semicolons in its body,
@@ -53,7 +53,7 @@ END//
 DELIMITER ;
 CALL report();
 
-$ sq sql --src @sakila_my --file people.sql
+$ sq sql --src @sakila/my --file people.sql
 id  name
 1   Alice
 2   Bob

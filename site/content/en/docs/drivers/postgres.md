@@ -53,7 +53,7 @@ Use [`sq sql --file`](/docs/cmd/sql#sql-scripts) to run a SQL script, such as a 
 [`pg_dump`](https://www.postgresql.org/docs/current/app-pgdump.html):
 
 ```shell
-$ sq sql --src @sakila_pg --file sakila.sql
+$ sq sql --src @sakila/pg --file sakila.sql
 ```
 
 The script can have the data for a `COPY ... FROM STDIN` statement, as those dumps do. The data
@@ -68,7 +68,7 @@ COPY person (id, name) FROM STDIN WITH (FORMAT csv);
 \.
 SELECT * FROM person;
 
-$ sq sql --src @sakila_pg --file people.sql
+$ sq sql --src @sakila/pg --file people.sql
 id  name
 1   Alice
 2   Bob
