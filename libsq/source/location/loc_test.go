@@ -86,6 +86,61 @@ func TestLoc_Marshal(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestLoc_Omit checks that omitempty and omitzero leave out only a Loc that has
+// nothing to encode. goccy, which writes sq.yml, would otherwise drop every Loc,
+// because it sees no exported field.
+func TestLoc_Omit(t *testing.T) {
+	type omitEmpty struct {
+		Loc location.Loc `json:"loc,omitempty" yaml:"loc,omitempty"`
+	}
+	type omitZero struct {
+		Loc location.Loc `json:"loc,omitzero" yaml:"loc,omitzero"` //nolint:revive // goccy knows omitzero.
+	}
+
+	loc := location.Parse(drivertype.Pg, "postgres://alice:hunter2@db/sakila")
+	chosen := loc.MarshalAs(loc.Display())
+	require.False(t, loc.IsZero())
+	require.False(t, location.Loc{}.MarshalAs("").IsZero())
+	require.True(t, location.Loc{}.IsZero())
+
+	encoders := map[string]func(any) ([]byte, error){"json": json.Marshal, "yaml": ioz.MarshalYAML}
+	for name, marshal := range encoders {
+		for _, val := range []any{omitEmpty{loc}, omitZero{loc}} {
+			b, err := marshal(val)
+			require.Error(t, err, "%s: %T: %s", name, val, b)
+		}
+		for _, val := range []any{omitEmpty{chosen}, omitZero{chosen}} {
+			b, err := marshal(val)
+			require.NoError(t, err, "%s: %T", name, val)
+			require.Contains(t, string(b), "postgres://alice:xxxxx@db/sakila", "%s: %T", name, val)
+		}
+	}
+
+	for _, val := range []any{omitEmpty{}, omitZero{}} {
+		b, err := ioz.MarshalYAML(val)
+		require.NoError(t, err, "%T", val)
+		require.Equal(t, "{}\n", string(b), "%T", val)
+	}
+	b, err := json.Marshal(omitZero{})
+	require.NoError(t, err)
+	require.Equal(t, "{}", string(b))
+	// encoding/json's omitempty never leaves out a struct, so the zero Loc is
+	// encoded, which fails.
+	_, err = json.Marshal(omitEmpty{})
+	require.Error(t, err)
+}
+
+func TestLoc_Stripped_Resolved(t *testing.T) {
+	for text, want := range map[string]string{
+		"postgres://alice:${a:b}@db/sakila":                          "postgres://alice@db/sakila",
+		"postgres://alice:hunter2@db/sakila":                         "postgres://alice@db/sakila",
+		"postgres://alice@db/sakila?password=${a:b}&sslmode=require": "postgres://alice@db/sakila?password=&sslmode=require",
+		"/data/${a:b}$$.csv":                                         "/data/${a:b}$$.csv",
+	} {
+		require.Equal(t, want, location.ParseLiteral(drivertype.Pg, text).Stripped(), text)
+	}
+}
+
 func TestLoc_Equal(t *testing.T) {
 	a, b := location.Parse(drivertype.Pg, "x"), location.Parse(drivertype.Pg, "x")
 	require.False(t, reflect.TypeFor[location.Loc]().Comparable()) // == would compare pointers
@@ -223,6 +278,11 @@ func TestLoc_ResolvedPasswordLikePlaceholder(t *testing.T) {
 }
 
 func TestLoc_Filename_ErrorOmitsSecret(t *testing.T) {
+	// Redact would keep this password, which is literal in resolved text.
+	_, resolvedErr := location.ParseLiteral(drivertype.Pg, "postgres://alice:${a:b}@db/sakila").Filename()
+	require.Error(t, resolvedErr)
+	require.NotContains(t, fmt.Sprintf("%+v", resolvedErr), "a:b")
+
 	const text = "postgres://alice:hunter2@db/sakila"
 	_, err := location.Parse(drivertype.Pg, text).Filename()
 	require.Error(t, err)

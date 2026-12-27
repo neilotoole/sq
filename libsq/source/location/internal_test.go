@@ -1117,9 +1117,21 @@ var secretPositions = []string{
 	"https://host/data.csv?x=1&%s",
 }
 
+// dsnPositions are scheme-less DSNs with "%s" in the password position. Only
+// Short reads them by their driver type, so FuzzLoc checks only Short.
+var dsnPositions = []struct {
+	typ      drivertype.Type
+	position string
+}{
+	{drivertype.Pg, "host=db user=alice password=%s dbname=sakila"},
+	{drivertype.MSSQL, "server=db;user id=alice;password=%s;database=sakila"},
+	{drivertype.MySQL, "alice:%s@tcp(db:3306)/sakila"},
+}
+
 // FuzzLoc checks that, with a password in any of secretPositions, a Loc's
 // String, Display, Short and Stripped don't contain it, whether the text is a
-// template or resolved.
+// template or resolved. Short also mustn't contain the password of any of
+// dsnPositions.
 func FuzzLoc(f *testing.F) {
 	for _, pw := range []string{"hunterhunter", "password", "postgres", "Zzzzzzzzzz"} {
 		f.Add(pw)
@@ -1147,17 +1159,33 @@ func FuzzLoc(f *testing.F) {
 			other = strings.Repeat("y", len(pw))
 		}
 
-		for _, position := range secretPositions {
+		parsers := []func(drivertype.Type, string) Loc{Parse, ParseLiteral}
+		check := func(name string, fn func(Loc) string, typ drivertype.Type, position string) {
 			loc, otherLoc := fmt.Sprintf(position, pw), fmt.Sprintf(position, other)
-			for _, parse := range []func(drivertype.Type, string) Loc{Parse, ParseLiteral} {
-				for name, fn := range map[string]func(Loc) string{
-					"String": Loc.String, "Display": Loc.Display, "Short": Loc.Short, "Stripped": Loc.Stripped,
-				} {
-					got := fn(parse(drivertype.None, loc))
-					leaks := strings.Contains(got, pw) && !strings.Contains(fn(parse(drivertype.None, otherLoc)), pw)
-					require.False(t, leaks, "%s leaks the password in %s: %s", name, position, got)
-				}
+			for _, parse := range parsers {
+				got := fn(parse(typ, loc))
+				leaks := strings.Contains(got, pw) && !strings.Contains(fn(parse(typ, otherLoc)), pw)
+				require.False(t, leaks, "%s leaks the password in %s as %q: %s", name, position, typ, got)
 			}
+		}
+
+		// Short depends on the type, and these have different rules. The others
+		// don't read it.
+		types := []drivertype.Type{
+			drivertype.None, drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.CSV,
+		}
+		for _, position := range secretPositions {
+			for name, fn := range map[string]func(Loc) string{
+				"String": Loc.String, "Display": Loc.Display, "Stripped": Loc.Stripped,
+			} {
+				check(name, fn, drivertype.None, position)
+			}
+			for _, typ := range types {
+				check("Short", Loc.Short, typ, position)
+			}
+		}
+		for _, dsn := range dsnPositions {
+			check("Short", Loc.Short, dsn.typ, dsn.position)
 		}
 	})
 }

@@ -19,6 +19,10 @@ import (
 //
 // A Loc is immutable, and the zero Loc is valid and has no text. Loc isn't
 // comparable with ==: use Equal.
+//
+// A failing require.Equal on a Loc, or on a struct that holds one, prints the
+// raw text in its diff, so tests with real credentials shouldn't compare that
+// way.
 type Loc struct {
 	_ [0]func() // makes Loc non-comparable: use Equal
 	// Two pointers, because fmt ignores Loc's methods if it's in an unexported field, and then
@@ -92,6 +96,13 @@ func (l Loc) WithText(text string) Loc {
 // template.
 func (l Loc) Resolved() bool {
 	return l.data().resolved
+}
+
+// IsZero returns true if l is the zero Loc, which has nothing to encode. It's
+// here for omitempty and omitzero: without it, goccy, which writes sq.yml, sees
+// a struct with no exported field and silently leaves every Loc out.
+func (l Loc) IsZero() bool {
+	return l.p == nil
 }
 
 // Empty returns true if l has no text, or only whitespace.
