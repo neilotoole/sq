@@ -7,7 +7,10 @@ import (
 
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
 	"github.com/neilotoole/sq/testh/tu"
@@ -99,11 +102,19 @@ func TestSLQ2SQL_source_catalog(t *testing.T) {
 func TestQuery_documentSourceSchema(t *testing.T) {
 	t.Parallel()
 
+	jsonActor := &source.Source{
+		Handle:   "@json_actor",
+		Type:     drivertype.JSON,
+		Location: proj.Abs("drivers/json/testdata/actor.json"),
+	}
+
 	for _, tc := range []struct {
+		src         *source.Source // If nil, handle is that of a test source.
 		handle, tbl string
 		wantRecs    int
 	}{
 		{handle: sakila.CSVActor, tbl: "data", wantRecs: sakila.TblActorCount},
+		{handle: jsonActor.Handle, src: jsonActor, tbl: "data", wantRecs: sakila.TblActorCount},
 		{handle: sakila.XLSX, tbl: sakila.TblActor, wantRecs: sakila.TblActorCount},
 		{handle: testsrc.PplUD, tbl: "person", wantRecs: 3},
 	} {
@@ -111,7 +122,11 @@ func TestQuery_documentSourceSchema(t *testing.T) {
 			t.Parallel()
 
 			th := testh.New(t)
-			src := th.Source(tc.handle).Clone()
+			src := tc.src
+			if src == nil {
+				src = th.Source(tc.handle)
+			}
+			src = src.Clone()
 			src.Handle += "_schema"
 			src.Catalog, src.Schema = "nope_catalog", "nope_schema"
 			th.Add(src)

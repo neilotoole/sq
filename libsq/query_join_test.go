@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/jointype"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -509,6 +510,15 @@ func TestQuery_join_cross_source_strips_catalog_schema(t *testing.T) {
 		"join SQL leaked source-side catalog into the scratch-DB query: %s", res.SQL)
 	require.NotContains(t, res.SQL, "fake_schema",
 		"join SQL leaked source-side schema into the scratch-DB query: %s", res.SQL)
+
+	// If a copy fails, the error has the copy's name.
+	names, err := libsq.CopyNames(th.Context, qc,
+		fmt.Sprintf(`%s.actor | join(%s.film_actor, .actor_id) | .first_name`, sakila.Duck, sakila.SL3Whitespace))
+	require.NoError(t, err)
+	require.Equal(t, map[tablefq.T]tablefq.T{
+		{Catalog: "fake_catalog", Schema: "fake_schema", Table: "actor"}: tablefq.New("actor"),
+		tablefq.New("film_actor"): tablefq.New("film_actor"),
+	}, names)
 }
 
 // TestQuery_join_schemaRead verifies that sq reads a table from the schema of the

@@ -47,8 +47,8 @@ type Grip interface {
 	// name contains a dot, not the table "actor" in the schema "main".
 	//
 	// QualifyTable is only for queries. Don't give its result to a method of
-	// SQLDriver that changes a table, such as DropTable: that adds the overrides
-	// itself, to a name from tablefq.New.
+	// SQLDriver that changes a table, such as DropTable. Pass that a name from
+	// tablefq.New: the driver adds any overrides that it has to.
 	//
 	// QualifyTable doesn't check that the table exists. It does no I/O, so it's
 	// cheap to call repeatedly. A driver that needs a fact from the database reads
@@ -76,8 +76,8 @@ type Grip interface {
 //
 // It leaves out the catalog if the dialect has none. That's also so if there's a
 // catalog override and no schema override: the driver connects to that catalog,
-// which finds the unqualified name in its default schema. The name CATALOG.TABLE
-// would be read as SCHEMA.TABLE (sq#1840).
+// and the database finds the unqualified name as it normally would, if it can.
+// The name CATALOG.TABLE would be read as SCHEMA.TABLE (sq#1840).
 func DefaultQualifyTable(src *source.Source, dia dialect.Dialect, tblName string) tablefq.T {
 	tbl := tablefq.T{Schema: src.Schema, Table: tblName}
 	if dia.Catalog && src.Schema != "" {

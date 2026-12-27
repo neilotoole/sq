@@ -13,10 +13,11 @@ import (
 // "sakila"."public"."actor". A part that's empty is left out of the SQL, and the
 // database finds the table as it normally would.
 //
-// A table's name as the user gave it is a string. For a query, only
-// driver.Grip.QualifyTable turns that into a T, because it knows the source's
-// overrides. To change a table, pass the T from [New] to the driver of the open
-// source, which adds the overrides.
+// A table's name as the user gave it is a string. For a query of the source that
+// has the table, only driver.Grip.QualifyTable turns that into a T, because it
+// knows the source's overrides. For a table's copy in a scratch database, use
+// [New]. To change a table, also pass the T from [New] to the driver of the open
+// source, which adds any overrides that it has to.
 //
 // T is comparable: because all fields are strings, two T values can be
 // compared with ==, and T can be used as a map key.

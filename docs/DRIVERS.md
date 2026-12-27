@@ -657,8 +657,10 @@ Add the driver's expected SQL to the query tests in `libsq/query_*_test.go` (see
 - With a schema override, the name is `schema.table`, or `catalog.schema.table` if there's a catalog
   override too, and the dialect has catalogs.
 - Otherwise it's just the table. Postgres, SQL Server, Databricks and BigQuery connect to the catalog
-  override, and find the table in its default schema. They would read `catalog.table` as
-  `schema.table`. See [#1840](https://github.com/neilotoole/sq/issues/1840).
+  override. They would read `catalog.table` as `schema.table`. See
+  [#1840](https://github.com/neilotoole/sq/issues/1840). Postgres, SQL Server and Databricks find the
+  table in the catalog's default schema. BigQuery has no default dataset in that case, so a query of
+  a table needs the schema override too.
 
 If only the catalog is set, Postgres ignores `search_path` in the location, including assignments in
 `options`, even when the catalog is unchanged. A schema override comes first in the existing search
@@ -668,8 +670,13 @@ DuckDB has its own rule. It stays connected to the source's database, so it need
 name. It can take `X` in `X.table` to be a catalog or a schema, so the name says which one `X` is: for a
 catalog override alone, it's `catalog.main.table`.
 
+A document driver, such as CSV, must return the name from the `Grip` of the database that the document
+is ingested into. The document source's own overrides don't apply there, so don't call
+`driver.DefaultQualifyTable` with it.
+
 The name is only for queries. A driver's methods that change a table, such as `DropTable`, get a plain
-name, and find the table in the source's schema themselves.
+name. If the table's schema has to be in the SQL, the driver adds it, as Postgres, SQL Server and DuckDB
+do.
 
 #### Engines without SQL
 

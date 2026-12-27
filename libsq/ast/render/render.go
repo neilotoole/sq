@@ -25,8 +25,9 @@ type Context struct {
 	Args map[string]string
 
 	// TableNames holds the name of each table in the query's SQL. The table's node
-	// has only the name that the user gave. Rendering a table that isn't here is an
-	// error.
+	// has no schema or catalog: its name is the one that the user gave, or that of
+	// the table's copy in a scratch database. Rendering a table that isn't here is
+	// an error.
 	TableNames map[*ast.TblSelectorNode]tablefq.T
 
 	// Schema is the schema override of the source that the query is rendered
