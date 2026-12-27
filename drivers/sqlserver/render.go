@@ -198,6 +198,18 @@ func replacePlaceholders(input string) string {
 	return sb.String()
 }
 
+// renderFuncSchema renders schema(): the source's schema override if it has
+// one, or else the user's default schema. SQL Server can't change a session's
+// default schema, so SCHEMA_NAME() alone would return the user's default, while
+// the query's tables are those of the override. The name is looked up by its
+// ID, so that it has the catalog's spelling, as in the source's metadata.
+func renderFuncSchema(rc *render.Context, fn *ast.FuncNode) (string, error) {
+	if rc.Schema == "" {
+		return render.RenderFuncDefault(rc, fn)
+	}
+	return "SCHEMA_NAME(SCHEMA_ID(N" + stringz.SingleQuote(rc.Schema) + "))", nil
+}
+
 // renderFuncRowNum renders the rownum() function.
 func renderFuncRowNum(rc *render.Context, _ *ast.FuncNode) (string, error) {
 	// SQL Server requires an ORDER BY clause in window functions. Without

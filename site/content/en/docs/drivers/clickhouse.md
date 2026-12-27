@@ -63,6 +63,10 @@ When executing a `sq` query, you can use `--src.schema` to specify the active sc
 sq --src.schema=system '.tables | .[0:3]'
 ```
 
+The override, from `--src.schema` or the source's `schema` field, becomes the connection's current
+database. So native SQL, `schema()` and commands that change a table, such as `--insert` and
+`sq tbl truncate`, use it too. If the database doesn't exist, `sq` can't connect.
+
 ### Table engine
 
 When `sq` creates tables (e.g., via `--insert` or `tbl copy`), it uses the
@@ -165,13 +169,13 @@ and the `system.tables` catalog.
 
 #### Source-level fields
 
-| Field                       | Source                                                          |
-| --------------------------- | --------------------------------------------------------------- |
-| `name`, `schema`, `catalog` | Schema override or `currentDatabase()`                          |
-| `user`                      | `currentUser()`                                                 |
-| `db_product`                | `"ClickHouse " + version()`                                     |
-| `db_version`                | `version()`                                                     |
-| `size`                      | `SELECT SUM(total_bytes) FROM system.tables WHERE database = ?` |
+| Field                       | Source                                                            |
+| --------------------------- | ----------------------------------------------------------------- |
+| `name`, `schema`, `catalog` | `currentDatabase()`, which is the schema override if there is one |
+| `user`                      | `currentUser()`                                                   |
+| `db_product`                | `"ClickHouse " + version()`                                       |
+| `db_version`                | `version()`                                                       |
+| `size`                      | `SELECT SUM(total_bytes) FROM system.tables WHERE database = ?`   |
 
 #### Per-table fields
 

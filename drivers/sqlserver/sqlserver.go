@@ -180,6 +180,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.PreRender = append(r.PreRender, preRender)
 
 	r.FunctionNames[ast.FuncNameSchema] = "SCHEMA_NAME"
+	r.FunctionOverrides[ast.FuncNameSchema] = renderFuncSchema
 	r.FunctionNames[ast.FuncNameCatalog] = "DB_NAME"
 	// SQL Server computes AVG over an integer column using integer division,
 	// truncating the fractional part (e.g. the average of 1..200 returns 100,

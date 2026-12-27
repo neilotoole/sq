@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/sijms/go-ora/v2" // Registers database/sql driver name "oracle".
+	goora "github.com/sijms/go-ora/v2" // Registers database/sql driver name "oracle".
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -248,7 +248,9 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-// doOpen opens a connection to the Oracle database.
+// doOpen opens a connection to the Oracle database. If src has a schema
+// override, it's the current schema of every connection, as on Postgres and
+// MySQL: see schemaConnector.
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
@@ -262,8 +264,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("oracle", dsn)
-	if err != nil {
+
+	var db *sql.DB
+	if src.Schema != "" {
+		db = sql.OpenDB(&schemaConnector{Connector: goora.NewConnector(dsn), schema: src.Schema})
+	} else if db, err = sql.Open("oracle", dsn); err != nil {
 		return nil, errw(err)
 	}
 	driver.ConfigureDB(ctx, db, src.Options)
@@ -443,10 +448,12 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 	return strings.EqualFold(catalog, current), nil
 }
 
-// TableExists implements driver.SQLDriver.
+// TableExists implements driver.SQLDriver. It looks in the current schema,
+// which isn't the login's own if the source has a schema override.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT COUNT(*) FROM user_objects
-WHERE object_name = :1
+	const query = `SELECT COUNT(*) FROM all_objects
+WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+  AND object_name = :1
   AND object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')`
 
 	var count int
@@ -647,11 +654,12 @@ func (d *driveri) TableColumnTypes(
 	return colTypes, errw(err)
 }
 
-// getTableColumnNames returns the column names for a table.
+// getTableColumnNames returns the column names for a table in the current
+// schema.
 func (d *driveri) getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]string, error) {
 	const query = `SELECT column_name
-FROM user_tab_columns
-WHERE table_name = :1
+FROM all_tab_columns
+WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = :1
 ORDER BY column_id`
 
 	rows, err := db.QueryContext(ctx, query, strings.ToUpper(tblName))

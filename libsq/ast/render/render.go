@@ -23,6 +23,10 @@ type Context struct {
 	// substituted into the query. It may be empty or nil.
 	Args map[string]string
 
+	// Schema is the schema override of the source that the query is rendered
+	// for. It's empty if there's no override.
+	Schema string
+
 	// Operands, if non-nil, maps a literal, or an argument, that's an operand of
 	// an expression to the SQL that it's rendered as in place of its own.
 	Operands map[ast.Node]string

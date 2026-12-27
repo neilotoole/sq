@@ -124,6 +124,38 @@ func locationWithDefaultPort(loc string) (string, int, error) {
 	return u.String(), port, nil
 }
 
+// locationWithDatabase returns loc with its database set to dbName. It sets the
+// "database" param, which clickhouse-go prefers to a database in loc's path.
+func locationWithDatabase(loc, dbName string) (string, error) {
+	u, err := url.Parse(loc)
+	if err != nil {
+		// Both the URL and the underlying parse error can quote credentials.
+		return "", errz.Wrap(httpz.RedactURLError(err), "parse clickhouse location")
+	}
+
+	q := u.Query()
+	q.Set("database", dbName)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+// connLocation returns the location that src's connections are opened with, and
+// the default port that it added, or zero. If src has a schema override, it's
+// the location's database, so it's the current database of every connection.
+// Anything that opens a connection must use this location: otherwise, it would
+// read or write tables in another database than src's other connections.
+func connLocation(src *source.Source) (loc string, portAdded int, err error) {
+	if loc, portAdded, err = locationWithDefaultPort(src.Location); err != nil {
+		return "", 0, err
+	}
+	if src.Schema != "" {
+		if loc, err = locationWithDatabase(loc, src.Schema); err != nil {
+			return "", 0, err
+		}
+	}
+	return loc, portAdded, nil
+}
+
 // Provider is the ClickHouse implementation of driver.Provider.
 // It serves as a factory for creating ClickHouse driver instances.
 //
@@ -608,7 +640,10 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 }
 
 // doOpen creates the underlying sql.DB connection to ClickHouse.
-// It handles default port application and connection pool configuration.
+// It handles default port application and connection pool configuration. If src
+// has a schema override, it's the current database of every connection, as on
+// Postgres and MySQL. ClickHouse refuses the connection if there's no such
+// database.
 //
 // This is an internal helper used by both Open (for normal connections)
 // and other methods that need temporary connections (e.g., Ping, Truncate).
@@ -620,7 +655,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	// that may have been added before ValidateSource applied the default port.
 	// Unlike some other database drivers (e.g. pgx for Postgres), clickhouse-go
 	// does not apply a default port automatically.
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+	loc, portAdded, err := connLocation(src)
 	if err != nil {
 		return nil, err
 	}
