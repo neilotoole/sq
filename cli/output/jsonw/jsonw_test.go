@@ -552,3 +552,22 @@ func TestJSONRoundtrip(t *testing.T) {
 		})
 	}
 }
+
+// TestPingWriter_SourceFields verifies the fields that the ping writer writes,
+// which come from the embedded source.Record.
+func TestPingWriter_SourceFields(t *testing.T) {
+	buf := &bytes.Buffer{}
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+
+	src := &source.Source{Handle: "@a", Type: drivertype.Pg, Location: "postgres://u:hunter2@h/d"}
+	require.NoError(t, jsonw.NewPingWriter(buf, pr).Result(src, time.Second, nil))
+	require.Equal(t, `{
+  "handle": "@a",
+  "driver": "postgres",
+  "location": "postgres://u:xxxxx@h/d",
+  "pong": true,
+  "duration": "1s"
+}
+`, buf.String())
+}

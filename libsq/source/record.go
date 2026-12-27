@@ -1,6 +1,8 @@
 package source
 
 import (
+	"log/slog"
+
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -71,6 +73,24 @@ func (r *Record) Source() *Source {
 		Schema:   r.Schema,
 		Options:  r.Options.Clone(),
 	}
+}
+
+// LogValue implements slog.LogValuer. The location is redacted, as
+// [Source.LogValue] does, so that logging a record doesn't show a password.
+func (r *Record) LogValue() slog.Value {
+	if r == nil {
+		return slog.Value{}
+	}
+	return r.Source().LogValue()
+}
+
+// String returns a log/debug-friendly representation, with the location
+// redacted.
+func (r *Record) String() string {
+	if r == nil {
+		return "<nil>"
+	}
+	return r.Source().String()
 }
 
 // Record returns s as a [Record], which can be encoded, writing the location with

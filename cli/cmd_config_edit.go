@@ -232,11 +232,14 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *op
 // is only whitespace, which DuckDB allows, can't be set this way: an edit
 // clears it. A name with other characters is kept as is, spaces included.
 func parseEditedSource(text []byte) (*source.Source, error) {
-	rec := &source.Record{}
+	// A decode error names the type, as in "Source.Handle", so decode into a
+	// type that's named Source.
+	type Source source.Record
+	rec := &Source{}
 	if err := ioz.UnmarshallYAML(text, rec); err != nil {
 		return nil, err
 	}
-	src := rec.Source()
+	src := (*source.Record)(rec).Source()
 
 	if strings.TrimSpace(src.Catalog) == "" {
 		src.Catalog = ""

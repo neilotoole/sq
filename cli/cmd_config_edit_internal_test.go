@@ -345,3 +345,10 @@ func TestApplySourceEdit(t *testing.T) {
 		})
 	}
 }
+
+// TestParseEditedSource_TypeError verifies that the error for a field of the
+// wrong type names the field as one of a Source, which is what the user edited.
+func TestParseEditedSource_TypeError(t *testing.T) {
+	_, err := parseEditedSource([]byte("handle: [x]\n"))
+	require.ErrorContains(t, err, "into Go struct field Source.Handle of type string")
+}

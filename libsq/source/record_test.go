@@ -1,7 +1,11 @@
 package source_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"log/slog"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -92,4 +96,81 @@ func TestGroupRecord_Empty(t *testing.T) {
 	require.NotNil(t, empty.Record(location.Loc.Reveal).Sources)
 	require.NotNil(t, empty.Record(location.Loc.Reveal).Groups)
 	requireEncodes(t, (*source.Group)(nil).Record(location.Loc.Reveal), "null", "null\n")
+}
+
+// persistedFields returns the name and tag of each exported field of T, in
+// order, leaving out the fields that aren't encoded.
+func persistedFields[T any]() []string {
+	var fields []string
+	typ := reflect.TypeFor[T]()
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		if !f.IsExported() || f.Tag.Get("json") == "-" || f.Tag.Get("yaml") == "-" {
+			continue
+		}
+		fields = append(fields, f.Name+" "+string(f.Tag))
+	}
+	return fields
+}
+
+// TestRecord_Fields fails if a field is added to Source or Group but not to its
+// record, or the other way round.
+func TestRecord_Fields(t *testing.T) {
+	require.Equal(t, persistedFields[source.Source](), persistedFields[source.Record]())
+	require.Equal(t, persistedFields[source.Group](), persistedFields[source.GroupRecord]())
+}
+
+// TestSource_Record_RoundTrip fails if a persisted field of Source is lost on
+// the way through a Record.
+func TestSource_Record_RoundTrip(t *testing.T) {
+	src := &source.Source{}
+	val := reflect.ValueOf(src).Elem()
+	for i := range val.NumField() {
+		f := val.Type().Field(i)
+		if !f.IsExported() || f.Tag.Get("json") == "-" || f.Tag.Get("yaml") == "-" {
+			continue
+		}
+
+		switch field := val.Field(i); field.Kind() { //nolint:exhaustive // Other kinds fail.
+		case reflect.String:
+			field.SetString("x_" + f.Name)
+		case reflect.Map:
+			m := reflect.MakeMap(field.Type())
+			m.SetMapIndex(reflect.ValueOf("x_key"), reflect.ValueOf("x_value"))
+			field.Set(m)
+		default:
+			require.Failf(t, "unhandled field", "set a non-zero value for %s, of kind %s", f.Name, field.Kind())
+		}
+		require.False(t, val.Field(i).IsZero(), f.Name)
+	}
+
+	require.Equal(t, src, src.Record(location.Loc.Reveal).Source())
+}
+
+func TestRecord_LogValue_String(t *testing.T) {
+	var nilRec *source.Record
+	require.Equal(t, "<nil>", nilRec.String())
+	require.True(t, nilRec.LogValue().Equal(slog.Value{}))
+
+	src := &source.Source{
+		Handle:   "@a",
+		Type:     drivertype.Pg,
+		Location: "postgres://u:hunter2@h/d",
+		Catalog:  "cat",
+		Schema:   "sch",
+	}
+	rec := src.Record(location.Loc.Reveal)
+
+	const want = "@a|postgres|postgres://u:xxxxx@h/d"
+	require.Equal(t, want, rec.String())
+	for _, verb := range []string{"%s", "%v", "%+v"} {
+		require.Equal(t, want, fmt.Sprintf(verb, rec), verb)
+	}
+
+	require.True(t, rec.LogValue().Equal(src.LogValue()))
+
+	buf := &bytes.Buffer{}
+	slog.New(slog.NewJSONHandler(buf, nil)).Info("msg", "src", rec)
+	require.Contains(t, buf.String(), "postgres://u:xxxxx@h/d")
+	require.NotContains(t, buf.String(), "hunter2")
 }
