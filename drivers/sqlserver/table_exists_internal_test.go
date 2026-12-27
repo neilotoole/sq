@@ -53,7 +53,9 @@ func (fakeTableExistsConn) Begin() (driver.Tx, error) {
 	return nil, errors.New("fakeTableExistsConn: Begin isn't supported")
 }
 
-func (fakeTableExistsConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+func (fakeTableExistsConn) QueryContext(
+	_ context.Context, query string, args []driver.NamedValue,
+) (driver.Rows, error) {
 	if len(args) != 1 {
 		return nil, errors.New("fakeTableExistsConn: expected one arg")
 	}

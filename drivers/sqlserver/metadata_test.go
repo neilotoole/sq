@@ -202,8 +202,11 @@ func TestInspect_UnreadableView_SQLServer(t *testing.T) {
 
 	th, src, _, _, db := testh.NewWith(t, sakila.MS)
 	tblName := stringz.UniqTableName("gh2286_vw")
-	partial, denied, user := tblName+"_partial", tblName+"_denied", tblName+"_user"
-	otherDB, dmv := tblName+"_otherdb", tblName+"_dmv"
+	user := tblName + "_user"
+	// The unique suffix must come last, so that a test of another package that
+	// counts the views leaves these out.
+	partial, denied := stringz.UniqTableName("gh2286_partial"), stringz.UniqTableName("gh2286_denied")
+	otherDB, dmv := stringz.UniqTableName("gh2286_otherdb"), stringz.UniqTableName("gh2286_dmv")
 	views := []string{partial, denied, otherDB, dmv}
 
 	t.Cleanup(func() {
