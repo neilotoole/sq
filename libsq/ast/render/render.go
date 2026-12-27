@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
@@ -22,6 +23,11 @@ type Context struct {
 	// The args map contains predefined variables that are
 	// substituted into the query. It may be empty or nil.
 	Args map[string]string
+
+	// TableNames holds the name of each table in the query's SQL. The table's node
+	// has only the name that the user gave. Rendering a table that isn't here is an
+	// error.
+	TableNames map[*ast.TblSelectorNode]tablefq.T
 
 	// Schema is the schema override of the source that the query is rendered
 	// for. It's empty if there's no override.
@@ -117,6 +123,15 @@ type Context struct {
 
 	// Dialect is the driver dialect.
 	Dialect dialect.Dialect
+}
+
+// tableName returns the name of tblSel in the query's SQL.
+func (rc *Context) tableName(tblSel *ast.TblSelectorNode) (tablefq.T, error) {
+	name, ok := rc.TableNames[tblSel]
+	if !ok {
+		return tablefq.T{}, errz.Errorf("table has no name in SQL: {%s}", tblSel.Text())
+	}
+	return name, nil
 }
 
 // GroupClause records the byte range [Start, End) of a rendered clause
@@ -802,8 +817,6 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 			}
 		}
 		return d.Enquote(colName), nil
-	case *ast.TblSelectorNode:
-		return node.Table().Render(d.Enquote), nil
 	default:
 		return "", errz.Errorf(
 			"expected selector node type, but got %T: %s",
