@@ -86,18 +86,15 @@ func TestJoin_activeHandle(t *testing.T) {
 	}
 
 	testCases := []struct {
-		name       string
-		newContext func(t *testing.T) (*testh.Helper, *libsq.QueryContext)
-		queries    []string
-		// staged is true if the queries execute on a scratch database, whose
+		name    string
+		queries []string
+		// staged is true if the driver plans the reads of its tables, as
+		// Cassandra's does. The queries then execute on a scratch database, whose
 		// handle is random.
 		staged bool
 	}{
 		{
 			name: "source",
-			newContext: func(t *testing.T) (*testh.Helper, *libsq.QueryContext) {
-				return newActiveContext(t, sakila.Duck)
-			},
 			queries: append([]string{
 				// The join DB is SQLite, which has no bit_xor function.
 				"LEFT.actor | join(RIGHT.film_actor, .actor_id) | _bit_xor(.film_id):x",
@@ -108,11 +105,7 @@ func TestJoin_activeHandle(t *testing.T) {
 			}, joins...),
 		},
 		{
-			// The driver plans the reads of its tables, as Cassandra's does.
-			name: "table_read_planner",
-			newContext: func(t *testing.T) (*testh.Helper, *libsq.QueryContext) {
-				return newPlannerContext(t, &plannerDriver{})
-			},
+			name:    "table_read_planner",
 			queries: joins,
 			staged:  true,
 		},
@@ -120,7 +113,10 @@ func TestJoin_activeHandle(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			th, qc := tc.newContext(t)
+			th, qc := newActiveContext(t, sakila.Duck)
+			if tc.staged {
+				th, qc = newPlannerContext(t, &plannerDriver{})
+			}
 			active := qc.Collection.ActiveHandle()
 			handles := []string{active, source.ActiveHandle, ""}
 
