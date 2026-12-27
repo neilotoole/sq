@@ -25,10 +25,11 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestLocationSecrets checks that no command shows a source's password in its
-// output or in the debug log, for every SQL driver that has one. Each source is
-// at a port that nothing listens on, or is a file that doesn't exist, so that the
-// drivers' errors are checked too.
+// TestLocationSecrets checks that "sq ls -v", "sq inspect", "sq ping" and "sq sql"
+// don't show a source's password in their output or in the debug log, for every
+// SQL driver that has one. Each source is at a port that nothing listens on, or is
+// a file that doesn't exist, so all of them but ls fail. That covers the drivers'
+// errors, but not the output or log of a command that connects.
 func TestLocationSecrets(t *testing.T) { //nolint:tparallel // MockInit changes global state.
 	const password = "hunter2pass"
 	// Port 1 is reserved, and nothing listens on it.
@@ -42,7 +43,7 @@ func TestLocationSecrets(t *testing.T) { //nolint:tparallel // MockInit changes 
 	missingDir := filepath.ToSlash(filepath.Join(tu.TempDir(t), "missing"))
 	testCases := map[drivertype.Type]struct { //nolint:exhaustive // Checked below.
 		loc     string
-		wantErr string // Matches the errors of the commands that connect.
+		wantErr string // Matches the error of inspect, ping and sql.
 	}{
 		drivertype.SQLite: {
 			sqlite3.Prefix + missingDir + "/x.db?password=" + password,
@@ -69,6 +70,7 @@ func TestLocationSecrets(t *testing.T) { //nolint:tparallel // MockInit changes 
 		}
 		tc, ok := testCases[md.Type]
 		require.True(t, ok, "add a location with a password for driver %s", md.Type)
+		delete(testCases, md.Type)
 
 		for _, cmd := range [][]string{{"ls", "-v"}, {"inspect"}, {"ping"}, {"sql", "SELECT 1"}} {
 			for _, asJSON := range []bool{false, true} {
@@ -79,10 +81,10 @@ func TestLocationSecrets(t *testing.T) { //nolint:tparallel // MockInit changes 
 					require.NoError(t, err)
 					t.Cleanup(func() { _ = logFile.Close() })
 
-					args, opts := cmd, options.Options{
-						// Databricks retries a refused connection until the timeout.
-						driver.OptConnOpenTimeout.Key(): 500 * time.Millisecond,
-						cli.OptPingCmdTimeout.Key():     2 * time.Second,
+					args, opts := cmd, options.Options{driver.OptConnOpenTimeout.Key(): 500 * time.Millisecond}
+					if md.Type == drivertype.Databricks {
+						// Its ping ignores conn.open-timeout, and retries until this one.
+						opts[cli.OptPingCmdTimeout.Key()] = 500 * time.Millisecond
 					}
 					logHandler := devlog.NewHandler(logFile, slog.LevelDebug)
 					if asJSON {
@@ -119,4 +121,6 @@ func TestLocationSecrets(t *testing.T) { //nolint:tparallel // MockInit changes 
 			}
 		}
 	}
+
+	require.Empty(t, testCases, "no such SQL driver in the registry")
 }

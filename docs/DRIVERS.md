@@ -99,7 +99,8 @@ past drivers shipped without some of them. Work through the list.
 4. **Locations**. `source.Source.Location` is a
    [`location.Loc`](../libsq/source/location/loc.go), which hides the location's secrets however
    it's printed, logged or encoded. Get its raw text from `src.Location.Reveal()`, and only to
-   connect. Pass `src.Location` itself to logs and errors. Parsing is in
+   connect. Pass `src.Location` itself to logs and errors. Lint allows `Reveal` everywhere in
+   `drivers/`, so a review has to check where the text goes. Parsing is in
    [`location.go`](../libsq/source/location/location.go):
    - Add the URL scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`. Add a scheme to
      `fileDBSchemes` only if its bare `scheme:path` form names a database file.
@@ -124,18 +125,21 @@ past drivers shipped without some of them. Work through the list.
      changes the location before passing it on, such as its scheme, mask the library's parse error
      too.
    - Add each form of location that the driver accepts to
-     [`corpus.txt`](../testh/loccorpus/corpus.txt), and a `TestConnect_Golden` that records what
-     the driver passes to its library, as in
+     [`corpus.txt`](../testh/loccorpus/corpus.txt). For a SQL driver, also add a
+     `TestConnect_Golden` that records what the driver passes to its library, as in
      [`drivers/oracle`](../drivers/oracle/golden_internal_test.go). Then update the golden files
-     with the command below, and check that every masked form in the new entries hides the password:
+     with the command below, leaving out `./drivers/{driver}` for a document driver, and check that
+     every masked form in the new entries hides the password:
 
      ```bash
      go test -run Golden ./drivers/{driver} ./libsq/source/location ./libsq/files ./cli \
        ./cli/output ./cli/diff -update
      ```
-   - Add a location with a password to `TestLocationSecrets` in
+   - For a SQL driver, add a location with a password to `TestLocationSecrets` in
      [`cli/location_secrets_test.go`](../cli/location_secrets_test.go), which fails until you do.
-     It checks that no command prints or logs the password.
+     It checks that `sq ls -v`, `sq inspect`, `sq ping` and `sq sql` don't print or log the
+     password. The last three always fail there, so check their output after a successful
+     connection yourself.
 5. **Shell completion**: implement `ConnParams` and `LocationShape`, which `driver.SQLDriver`
    declares; add a `TestDriverShape_{Driver}` to
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
