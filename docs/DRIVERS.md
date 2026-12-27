@@ -441,11 +441,12 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   BigQuery), `$1` numbered (DuckDB, Postgres), `@p1` (SQL Server), or `:1` (Oracle).
 - **ExecModeFor**: Decides whether `sq sql` runs a statement as a query or as an exec. It must be
   set: `sq sql` calls it with no nil check. Most drivers use `dialect.DefaultExecModeFor`, which
-  classifies a statement such as `WITH ... DELETE` by what follows the `WITH` clause. Databricks
-  has its own (`execModeFor` in `drivers/databricks/exec.go`), which sends statements that return
-  rows on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query mode,
-  classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE` by its
-  literal statement. Cassandra's sends a conditional write, such as `INSERT ... IF NOT EXISTS`, to
+  classifies a statement such as `WITH ... DELETE` by what follows the `WITH` clause. Databricks has
+  its own (`execModeFor` in `drivers/databricks/exec.go`), which sends statements that return rows
+  on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query mode, classifies a
+  statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE` by its literal
+  statement. MySQL's sends statements such as `CHECK TABLE` to query mode, because they report
+  problems as rows. Cassandra's sends a conditional write, such as `INSERT ... IF NOT EXISTS`, to
   query mode, because it returns a row. BigQuery's sends several statements to query mode, because
   the last one may return rows.
 - **RowKeywords**: `sq sql --insert` refuses input before running it if every statement is one such
@@ -621,6 +622,30 @@ These are optional, and only some drivers need them:
   exclusive. Leave either bound empty if it doesn't apply. Oracle uses `Renderer.QueryError` to
   check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
   error code alone is ambiguous.
+- **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --file` run SQL scripts. Without
+  it, `--file` is an error. SQLite, DuckDB, Postgres and MySQL implement it, in the `script.go` of
+  each.
+
+  `sq` runs a script as written. It sends the script's statements in order, on one connection,
+  without changing them, and sends nothing of its own until the last one has completed. In
+  particular, it never begins or commits a transaction: only the script does. Anything else must be
+  an option that's off by default. If something goes wrong, such as a transaction that's left open,
+  `sq` reports it and doesn't try to repair it. What isn't SQL, such as the `DELIMITER` command of
+  MySQL's client, isn't sent. `TestExecScript_SendsOnlyScript` checks what `libsq.ExecScript` sends.
+
+  The one method of `driver.Scripter` returns a `driver.ScriptSupport`:
+  - `Rules` say how to split a script into statements. For another dialect, add its rules and tests
+    to `libsq/core/sqlsplit`, including a `sqlsplit.BlockTracker` if any statement has semicolons in
+    its body, as SQLite's `CREATE TRIGGER` does. If the database, or its own library, can split a
+    script, use it to test the rules, as `TestSplitter_MatchesDuckDB`,
+    `TestSplitter_MatchesPostgres` and `TestSplitter_MatchesMySQL` do.
+  - `Classify` says whether a statement returns rows and whether it changes them. Start with
+    `driver.DefaultStmtClass`, and handle only what differs.
+  - `TxOpen` asks the database whether a transaction is open, so that a script that leaves one open
+    is an error. It's called after the last statement.
+  - `CopyIn` is for rules with `CopyData`, for statements such as Postgres's `COPY t FROM STDIN`
+    whose data is in the script. `QueryArgs` is for a `database/sql` driver that needs options for
+    the queries of a script. Leave them nil otherwise.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.

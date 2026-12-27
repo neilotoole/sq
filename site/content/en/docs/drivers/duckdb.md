@@ -61,7 +61,16 @@ DuckDB's extension directory (`~/.duckdb` by default), so it needs network acces
 version.
 
 Extensions outside that list, such as `spatial` and community extensions, need an explicit `INSTALL`
-and `LOAD`. `sq sql` doesn't support this, because it's designed for a single statement. A `LOAD`
+and `LOAD`. Do that in a [SQL script](/docs/cmd/sql#sql-scripts), ahead of the statements that need
+the extension:
+
+```sql
+INSTALL spatial;
+LOAD spatial;
+SELECT ST_AsText(ST_Point(1, 2)) AS point;
+```
+
+An argument to `sq sql` can't do this, because it's designed for a single statement. A `LOAD`
 followed by another statement in the same call can run, but `sq` doesn't print the rows of a query
 after the `LOAD`. `--insert` does write them.
 
@@ -77,8 +86,8 @@ SELECT * FROM read_parquet('s3://bucket/key.parquet');
 ```
 
 DuckDB does not autoload `excel` for `COPY ... TO 'file.xlsx'`, so that
-statement is not supported through `sq sql`. To write Excel files, use `sq`'s
-own [`--xlsx`](/docs/output#xlsx) output instead:
+statement works only in a SQL script that has `INSTALL excel` and `LOAD excel`
+first. It's simpler to use `sq`'s own [`--xlsx`](/docs/output#xlsx) output:
 
 ```shell
 $ sq --xlsx .actor > actor.xlsx
@@ -87,6 +96,20 @@ $ sq --xlsx .actor > actor.xlsx
 Setting the `enable_external_access=false` connection parameter disables
 automatic install and load of every non-static extension, even one that is
 already cached; only the statically linked extensions remain usable.
+
+## SQL scripts
+
+Use [`sq sql --file`](/docs/cmd/sql#sql-scripts) to run a SQL script:
+
+```shell
+$ sq sql --src @sakila/duck --file schema.sql
+```
+
+DuckDB is slow at running many small `INSERT` statements: 10,000 of them can take several seconds.
+If a script has that many, it's much faster to insert many rows with each one, or to use
+`COPY ... FROM`.
+
+The rows that `COPY ... TO` returns with the option `RETURN_STATS` aren't printed.
 
 ## Connection parameters
 
