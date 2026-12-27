@@ -11,6 +11,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestIsVacuum(t *testing.T) {
+	for _, input := range []string{
+		"VACUUM", "vacuum;", ";VACUUM;;", "VaCuUm main", `VACUUM "main"`,
+		"VACUUM INTO 'a;b.db'", "-- lead\n/* comment */ VACUUM; -- tail",
+	} {
+		t.Run(input, func(t *testing.T) {
+			require.True(t, isVacuum(input))
+		})
+	}
+	for _, input := range []string{
+		"", ";", "-- VACUUM", "SELECT 'VACUUM'", "VACUUMED", `"VACUUM" main`,
+		"EXPLAIN VACUUM", "VACUUM; INSERT INTO t VALUES (1)",
+		"INSERT INTO t VALUES (1); VACUUM", "VACUUM; VACUUM",
+	} {
+		t.Run(input, func(t *testing.T) {
+			require.False(t, isVacuum(input))
+		})
+	}
+}
+
 // TestVacuumTransactionWrapper verifies the actual HTTP transaction flag and
 // its restoration on a reused database/sql connection, including error paths.
 func TestVacuumTransactionWrapper(t *testing.T) {

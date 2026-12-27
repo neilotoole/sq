@@ -13,7 +13,6 @@ import (
 	"github.com/rqlite/gorqlite"
 	"github.com/rqlite/gorqlite/stdlib"
 
-	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 )
@@ -140,9 +139,7 @@ func (s *sqStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (dr
 func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
 	var res driver.Result
 	var err error
-	// VACUUM cannot run inside rqlite's transaction wrapper (gh1662).
-	// Parse the full input so a multi-statement batch never loses atomicity.
-	if firstSQLKeyword(s.query) == "VACUUM" && sqlparser.IsVacuumStmt(s.query) {
+	if isVacuum(s.query) {
 		err = withoutTransaction(ctx, s.Conn, func() error {
 			var execErr error
 			res, execErr = s.Stmt.ExecContext(ctx, args)

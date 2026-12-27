@@ -1,38 +1,22 @@
 package rqlite
 
-import (
-	"strings"
-	"unicode"
-)
-
-// firstSQLKeyword returns the first keyword after whitespace and SQL comments,
-// in upper case. It's a cheap check before parsing a statement as VACUUM.
-func firstSQLKeyword(sql string) string {
-	rest := sql
-	for {
-		rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
+// isVacuum reports whether sql is exactly one VACUUM statement, apart from
+// comments and extra semicolons. It's false if there's another statement too,
+// even a second VACUUM.
+func isVacuum(sql string) bool {
+	var vacuum, ended bool
+	for tok := range sqlTokens(sql) {
 		switch {
-		case strings.HasPrefix(rest, "--"):
-			i := strings.IndexByte(rest, '\n')
-			if i < 0 {
-				return ""
+		case tok == ";":
+			ended = vacuum
+		case ended:
+			return false
+		case !vacuum:
+			if tok != "VACUUM" {
+				return false
 			}
-			rest = rest[i+1:]
-		case strings.HasPrefix(rest, "/*"):
-			i := strings.Index(rest[2:], "*/")
-			if i < 0 {
-				return ""
-			}
-			// Skip the opener, the body up to the closer, and the closer.
-			rest = rest[2+i+2:]
-		default:
-			word := rest
-			if i := strings.IndexFunc(rest, func(r rune) bool {
-				return !unicode.IsLetter(r) && r != '_'
-			}); i >= 0 {
-				word = rest[:i]
-			}
-			return strings.ToUpper(word)
+			vacuum = true
 		}
 	}
+	return vacuum
 }
