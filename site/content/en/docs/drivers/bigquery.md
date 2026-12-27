@@ -41,7 +41,7 @@ $ sq add 'bigquery://my-project/sakila' --handle @sakila/bq
 
 If you don't know the names, look in the Explorer pane of the
 [BigQuery console](https://console.cloud.google.com/bigquery). Once you've added a source,
-`sq inspect --schemata` lists all the datasets in its project.
+`sq inspect --schemata` lists the datasets in its project that you have access to.
 
 You can also list projects and datasets with Google's `gcloud` and `bq` commands. They use a
 separate login, which `sq` doesn't need:
@@ -74,13 +74,17 @@ Robert  4718787
 Your login needs these [roles](https://cloud.google.com/bigquery/docs/access-control), or others
 with the same permissions:
 
-| Role                 | ID                          | Grant it on         | Needed to                     |
-| -------------------- | --------------------------- | ------------------- | ----------------------------- |
-| BigQuery Job User    | `roles/bigquery.jobUser`    | The billing project | Run any query, insert or copy |
-| BigQuery Data Viewer | `roles/bigquery.dataViewer` | The dataset         | Read its tables               |
-| BigQuery Data Editor | `roles/bigquery.dataEditor` | The dataset         | Read and write its tables     |
+| Role                 | ID                          | Grant it on         | Needed to                               |
+| -------------------- | --------------------------- | ------------------- | --------------------------------------- |
+| BigQuery Job User    | `roles/bigquery.jobUser`    | The billing project | Run queries, and write with `sq`        |
+| BigQuery Data Viewer | `roles/bigquery.dataViewer` | The dataset         | Read its tables                         |
+| BigQuery Data Editor | `roles/bigquery.dataEditor` | The dataset         | Read, write, create and drop its tables |
 
-To query a table, you need Job User, and either Data Viewer or Data Editor.
+To query a table, you need Job User, and either Data Viewer or Data Editor. For a public dataset,
+you need only Job User on your own project.
+
+`sq add` and `sq inspect` work without Job User, and don't check the billing project. If there's a
+mistake in `billing_project`, you find out when you run a query.
 
 ### Connection string
 
@@ -119,7 +123,8 @@ sq: ping @work: open @work with credentials file {/etc/no-such-key.json}: no suc
   [placeholder](/docs/secrets), such as `${env:KEY_FILE}`.
 
 Without `credentials_file`, Google's client uses the file that the envar
-`GOOGLE_APPLICATION_CREDENTIALS` names, or else your application-default login. That's Google's
+`GOOGLE_APPLICATION_CREDENTIALS` names, or else your application-default login. If there's no
+login, and `sq` is running on Google Cloud, it uses the machine's service account. That's Google's
 standard behavior: see
 [How Application Default Credentials works](https://cloud.google.com/docs/authentication/application-default-credentials).
 
@@ -150,9 +155,9 @@ count
 
 The billing project stays the same.
 
-In `sq sql`, you can also name the dataset in the SQL. If you leave out the project, BigQuery looks
-in the source's project, even if the billing project is a different one. For example,
-`samples.shakespeare` here is in `bigquery-public-data`:
+In `sq sql`, you can also name the dataset in the SQL. If you leave out the project, BigQuery uses
+the source's project, for reads and writes alike, even if the billing project is a different one.
+For example, `samples.shakespeare` here is in `bigquery-public-data`:
 
 ```shell
 $ sq sql --src @usa_names 'SELECT count(*) AS n FROM samples.shakespeare'
@@ -160,8 +165,8 @@ n
 164656
 ```
 
-If the source has a separate billing project, a `CREATE VIEW` statement must name the project of
-each table that the view reads:
+So to create something in your own project from `@usa_names`, name your project. A `CREATE VIEW`
+statement must also name the project of each table that the view reads:
 
 ```shell
 $ sq sql --src @usa_names 'CREATE VIEW `my-project`.sakila.names AS SELECT DISTINCT name FROM `bigquery-public-data`.usa_names.usa_1910_2013'
@@ -195,31 +200,50 @@ columns. In most tables, a `where` or a row range doesn't help:
 | `.usa_1910_2013 \| .name`                 | 42 MiB      |
 | `.usa_1910_2013 \| count`                 | None        |
 
-The exception is a [partitioned](https://cloud.google.com/bigquery/docs/partitioned-tables) or
-[clustered](https://cloud.google.com/bigquery/docs/clustered-tables) table. There, a `where` on the
-partitioning or clustering column can make a query much cheaper.
+There are some exceptions:
 
-A [join with another source](/docs/query/joins#cross-source-joins) reads the whole BigQuery table.
+- **[Partitioned](https://cloud.google.com/bigquery/docs/partitioned-tables) tables:** a `where` on
+  the partitioning column can make a query much cheaper.
+- **[Clustered](https://cloud.google.com/bigquery/docs/clustered-tables) tables:** a `where` on the
+  clustering column can help, and so can a row range.
+- **[Wildcard tables](#wildcard-tables):** a `where` on `_TABLE_SUFFIX` limits which tables are
+  read.
+
+Two commands always read whole tables:
+
+- **A [join with another source](/docs/query/joins#cross-source-joins)** reads every column of each
+  BigQuery table, whatever you select or filter.
+- **[`sq diff --data`](/docs/diff#--data)** reads both tables, even if it stops after a few
+  differences.
 
 ### Check the size of a query
 
-To see how much data a query would bill, without running it, set the [limit](#limit) to one byte.
-BigQuery refuses the query, which costs nothing, and the error gives the size:
+To see how much data a query would bill, set the [limit](#limit) to one byte. BigQuery refuses the
+query, which costs nothing, and the error gives the size:
 
 ```shell
 $ sq '@usa_names.usa_1910_2013 | .name' --driver.bigquery.max-bytes-billed 1
 sq: SQL query against @usa_names failed: SELECT `name` FROM `usa_1910_2013` AS `sq_tbl_usa_1910_2013`: bigquery: the query needs 44040192 bytes, which is over the limit of 1 bytes billed (driver.bigquery.max-bytes-billed)
 ```
 
-That's 42 MiB. If the query runs instead, it bills nothing. For a clustered table, the query may
-bill less than the error says.
+That's 42 MiB. For a clustered table, the query may bill less than the error says.
+
+Use this only for a single query that reads data. The limit doesn't stop anything that BigQuery
+wouldn't bill for. For example, a query with a cached result still runs, and with `--insert`, its
+rows are inserted. `DROP TABLE` still drops the table.
 
 ### Limit
 
-By default, BigQuery refuses a query from `sq` that would bill more than 10 GiB. It does so before
-running the query, which then costs nothing. To change the limit, set the
+By default, `sq` sets a limit of 10 GiB. Before it runs a query, BigQuery estimates how much the
+query would bill, and refuses it if that's over the limit. A refused query costs nothing. For a
+clustered table, the estimate can be too high.
+
+The limit applies to each query that `sq` sends. A join with another source sends one query for
+each BigQuery table.
+
+To change the limit, set the
 [`driver.bigquery.max-bytes-billed`](/docs/config#driverbigquerymax-bytes-billed) option, in bytes,
-for a source, for all sources, or for one command:
+for a source or for all sources. With `sq` and `sq sql`, you can also set it for one command:
 
 ```shell
 # Set the limit to 100 GiB for one source
@@ -266,9 +290,9 @@ Dropped table @sakila/bq.top_names_copy
 
 ### Failed inserts
 
-An `--insert` is a single load job, so BigQuery writes all of the rows or none of them. `sq` refuses
-a number that has more digits than an `INT64`, `NUMERIC` or `BIGNUMERIC` column can hold, which
-BigQuery would otherwise round:
+An `--insert` is a single load job, so BigQuery writes all of the rows or none of them. `sq`
+refuses a number that an `INT64`, `NUMERIC` or `BIGNUMERIC` column can't hold exactly, rather than
+let BigQuery round it:
 
 ```shell
 $ sq sql --src @sakila/bq 'CREATE TABLE amounts (id INT64, amount NUMERIC(5, 2))'
@@ -415,7 +439,8 @@ In `sq`:
 
 - `sq` can't insert into a table that has a `RANGE` column.
 - Large results are slower to read than with tools that use BigQuery's Storage Read API.
-- `sq diff --data` can fail on very large tables, or show differences that aren't there. See
+- `sq diff --data` can show differences that aren't there if a table has duplicate primary keys,
+  which BigQuery allows. If `sq` has to sort the rows, the diff can fail on very large tables. See
   [BigQuery tables](/docs/diff#clickhouse-tables) and [row matching](/docs/diff#row-matching).
 
 In BigQuery:
