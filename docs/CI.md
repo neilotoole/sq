@@ -749,7 +749,8 @@ leg per case, so adding a case to the script adds a leg.
 Each case starts from a fresh container and runs `install.sh` as a user would. The cases cover each
 package manager path except paru, an older or newer release already installed, our repo being
 unreachable, and a wrong signing key, and they check that `install.sh` never installs Sequoia, the
-distros' own `sq`, nor replaces it. A case where `install.sh` must fail also checks for the expected
+distros' own `sq`, nor replaces it. If Sequoia is installed, `install.sh` must stop before it
+changes anything. A case where `install.sh` must fail also checks for the expected
 error, so it can't pass by failing for another reason. See the script for the cases.
 
 The cases install from the real package repos, not this checkout's build, so they also catch

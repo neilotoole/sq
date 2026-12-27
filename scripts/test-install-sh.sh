@@ -47,9 +47,12 @@ cases=(
   yum-repo-down
   yum-wrong-key
   apk-alpine
+  apk-other-sq
   pacman-arch
+  pacman-other-sq
   yay-arch
   xbps-void
+  xbps-other-sq
   nix
   brew-linux
 )
@@ -140,7 +143,7 @@ docker_args=()
 sq_want=any
 
 # A different "sq" is a Sequoia package (an OpenPGP tool): Debian and Ubuntu
-# call it sq, Fedora sequoia-sq. Each scenario sets image and script.
+# call it sq, the others sequoia-sq. Each scenario sets image and script.
 case "$test_case" in
   apt-ubuntu | apt-ubuntu-22.04 | apt-debian)
     case "$test_case" in
@@ -257,9 +260,10 @@ ok "$(rpm -q sq) installed"
     script='
 dnf install -y -q sequoia-sq > /dev/null
 before=$(rpm -q sequoia-sq)
-install_must_fail "conflicts with file from package sequoia-sq"
+install_must_fail "A different sq package is installed: sequoia-sq"
 [ "$(rpm -q sequoia-sq)" = "$before" ] || fail "sequoia-sq changed"
-ok "$before kept"
+[ ! -e /etc/yum.repos.d/sq.repo ] || fail "sq.repo was written"
+ok "$before kept, yum config unchanged"
 '
     ;;
   yum-repo-down)
@@ -298,11 +302,34 @@ ok "no sq package installed"
     sq_want=latest
     script='install_twice'
     ;;
+  apk-other-sq)
+    # /etc/apk/world lists the packages that apk was asked to install. A failed
+    # install of sq used to stay there, which made every later apk command fail.
+    image=alpine:latest
+    script='
+apk add -q sequoia-sq
+before=$(cat /etc/apk/world)
+install_must_fail "A different sq package is installed: sequoia-sq"
+[ "$(cat /etc/apk/world)" = "$before" ] || fail "/etc/apk/world changed"
+apk info --who-owns /usr/bin/sq | grep -q sequoia-sq || fail "sequoia-sq changed"
+ok "sequoia-sq kept, /etc/apk/world unchanged"
+'
+    ;;
   pacman-arch)
     image=archlinux:latest
     sq_want=latest
     script="$arch_user"'
 install_twice
+'
+    ;;
+  pacman-other-sq)
+    image=archlinux:latest
+    script="$arch_user"'
+pacman -S --noconfirm sequoia-sq > /dev/null
+before=$(pacman -Q sequoia-sq)
+install_must_fail "A different sq package is installed: sequoia-sq"
+[ "$(pacman -Q sequoia-sq)" = "$before" ] || fail "sequoia-sq changed"
+ok "$before kept"
 '
     ;;
   yay-arch)
@@ -320,6 +347,17 @@ install_twice
   xbps-void)
     image=ghcr.io/void-linux/void-glibc:latest
     script='install_twice'
+    ;;
+  xbps-other-sq)
+    image=ghcr.io/void-linux/void-glibc:latest
+    script='
+xbps-install -Syu xbps > /dev/null
+xbps-install -y sequoia-sq > /dev/null
+before=$(xbps-query -p pkgver sequoia-sq)
+install_must_fail "A different sq package is installed: sequoia-sq"
+[ "$(xbps-query -p pkgver sequoia-sq)" = "$before" ] || fail "sequoia-sq changed"
+ok "$before kept"
+'
     ;;
   nix)
     # A classic Nix install, with a nixpkgs channel and a nix-env profile, so
