@@ -138,8 +138,9 @@ past drivers shipped without some of them. Work through the list.
    - For a SQL driver, add a location with a password to `TestLocationSecrets` in
      [`cli/location_secrets_test.go`](../cli/location_secrets_test.go), which fails until you do.
      It checks that `sq ls -v`, `sq inspect`, `sq ping` and `sq sql` don't print or log the
-     password. The last three always fail there, so check their output after a successful
-     connection yourself.
+     password. The last three always fail there. `TestLocationSecrets_Connected` checks the same
+     commands after a successful connection, but only for SQLite and DuckDB. If your driver can
+     run without a server, add it there. Otherwise, check the output and the debug log yourself.
 5. **Shell completion**: implement `ConnParams` and `LocationShape`, which `driver.SQLDriver`
    declares; add a `TestDriverShape_{Driver}` to
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
