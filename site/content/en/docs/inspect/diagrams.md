@@ -34,7 +34,7 @@ Use `--format` (`-f`) to choose the format. There are no shorter flags for these
 | ------------------------- | -------------------------------------- | -------------------------------------------------- |
 | [`svg-erd`](#svg-and-png) | An SVG image                           | Docs and web pages, because it's sharp at any size |
 | [`png-erd`](#svg-and-png) | A PNG image                            | A README, ticket or chat message                   |
-| [`mermaid-erd`](#mermaid) | [Mermaid](https://mermaid.js.org) code | Markdown files, and diagrams that you want to edit |
+| [`mermaid-erd`](#mermaid) | [Mermaid](https://mermaid.js.org) text | Markdown files, and diagrams that you want to edit |
 
 If you want a full document instead of just the diagram, use [Markdown](/docs/inspect#markdown) or
 [HTML](/docs/inspect#html). Both include a Mermaid diagram.
@@ -62,9 +62,9 @@ $ sq inspect @sakila/pg -f svg-erd -o sakila.svg
 
 ## Mermaid
 
-`mermaid-erd` prints the code for the diagram. You can paste it into a Markdown file, or into the
-[Mermaid live editor](https://mermaid.live). The layout is different from the SVG and PNG images,
-because Mermaid draws it instead of Graphviz.
+[Mermaid](https://mermaid.js.org) is a text format for diagrams. With `mermaid-erd`, you can paste
+the output into a Markdown file, or into the [Mermaid live editor](https://mermaid.live). The layout
+is different from the SVG and PNG images, because Mermaid draws it instead of Graphviz.
 
 ```shell
 $ sq inspect @sakila/pg.actor -f mermaid-erd
@@ -78,17 +78,18 @@ erDiagram
     actor ||--o{ film_actor : "film_actor_actor_id_fkey"
 ```
 
-In a Markdown file, put the code in a `mermaid` code block. GitHub and GitLab then show the diagram:
+In a Markdown file, put the text in a `mermaid` code block:
 
 ````markdown
 ```mermaid
 erDiagram
     actor {
         int actor_id PK
-        text first_name
-        text last_name
-        datetime last_update
-    }
-    actor ||--o{ film_actor : "film_actor_actor_id_fkey"
+        ...
 ```
 ````
+
+Many tools, such as GitHub and Notion, can render Mermaid diagrams natively. Here's the `actor`
+diagram:
+
+{{< figure src="/images/sq_inspect_erd_actor.png" width="291" height="447" alt="A diagram of the actor table and its columns, with a line to film_actor" >}}

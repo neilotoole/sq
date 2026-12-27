@@ -275,7 +275,7 @@ $ sq config set format.html.embed-assets true
 ### Diagrams {#diagrams}
 
 <span id="mermaid-erd"></span><span id="svg-erd"></span><span id="png-erd"></span>`sq` can also draw
-the diagram on its own, as an SVG or PNG image, or as Mermaid code:
+the diagram on its own, as an SVG or PNG image, or as Mermaid text:
 
 ```shell
 $ sq inspect @sakila/pg -f svg-erd -o sakila.svg
