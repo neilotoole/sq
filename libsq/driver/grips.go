@@ -1,11 +1,8 @@
 package driver
 
 import (
-	"bytes"
 	"context"
-	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -13,24 +10,16 @@ import (
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
-	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
-	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 )
-
-// ScratchSrcFunc is a function that returns the source of a new scratch
-// database, whose file is at path fpath. The source's location has no secret
-// placeholders. The caller is responsible for invoking cleanFn, which deletes
-// the file.
-type ScratchSrcFunc func(ctx context.Context, fpath string) (src *source.Source, cleanFn func() error, err error)
 
 // Grips provides a mechanism for getting Grip instances.
 // Note that at this time instances returned by Open are cached
@@ -114,6 +103,11 @@ func (gs *Grips) Open(ctx context.Context, src *source.Source, mode AccessMode) 
 	src = SourceWithBaseOptions(src, options.FromContext(ctx))
 
 	key := newGripCacheKey(src, mode)
+	if g, ok := gs.grips[key]; ok {
+		// It's already on gs.clnup. Adding it again would close it before the grips
+		// that were opened since, such as that of a scratch DB that reads from it.
+		return g, nil
+	}
 	g, err := gs.doOpen(ctx, src, mode)
 	if err != nil {
 		return nil, err
@@ -317,58 +311,6 @@ func (gs *Grips) doOpen(ctx context.Context, src *source.Source, mode AccessMode
 	}
 
 	return grip, nil
-}
-
-// OpenEphemeral returns an ephemeral scratch Grip instance. It is not
-// necessary for the caller to close the returned Grip as its Close method
-// will be invoked by Grips.Close.
-func (gs *Grips) OpenEphemeral(ctx context.Context) (Grip, error) {
-	const msgCloseDB = "Close ephemeral db"
-	gs.mu.Lock()
-	defer gs.mu.Unlock()
-	log := lg.FromContext(ctx)
-
-	dir := filepath.Join(gs.files.TempDir(), fmt.Sprintf("ephemeraldb_%s_%d", stringz.Uniq8(), os.Getpid()))
-	if err := ioz.RequireDir(dir); err != nil {
-		return nil, err
-	}
-
-	clnup := cleanup.New()
-	clnup.AddE(func() error {
-		return errz.Wrap(os.RemoveAll(dir), "remove ephemeral db dir")
-	})
-
-	fp := filepath.Join(dir, "ephemeral.sqlite.db")
-	src, cleanFn, err := gs.scratchSrcFn(ctx, fp)
-	if err != nil {
-		// if err is non-nil, cleanFn is guaranteed to be nil, but the
-		// dir made above must still go.
-		lg.WarnIfFuncError(log, msgCloseDB, clnup.Run)
-		return nil, err
-	}
-	src.Handle = "@ephemeral_" + stringz.Uniq8()
-
-	clnup.AddE(cleanFn)
-	drvr, err := gs.drvrs.DriverFor(src.Type)
-	if err != nil {
-		lg.WarnIfFuncError(log, msgCloseDB, clnup.Run)
-		return nil, err
-	}
-
-	var grip Grip
-	if grip, err = drvr.Open(ctx, src, ModeReadWrite); err != nil {
-		lg.WarnIfFuncError(log, msgCloseDB, clnup.Run)
-		return nil, err
-	}
-
-	g := &cleanOnCloseGrip{
-		Grip:  grip,
-		clnup: clnup,
-	}
-	gs.clnup.AddC(g)
-	log.Info("Opened ephemeral db", lga.Src, g.Source())
-	gs.grips[newGripCacheKey(g.Source(), ModeReadWrite)] = g
-	return g, nil
 }
 
 // openNewCacheGrip opens a new, empty cache DB in cacheDir, the cache dir
@@ -757,75 +699,6 @@ func (gs *Grips) openCachedGripFor(ctx context.Context, src *source.Source, fetc
 	}
 
 	return backingGrip, true, nil
-}
-
-// OpenJoin opens an appropriate Grip for use as a work DB for joining across sources.
-//
-// REVISIT: There is much work to be done on this method. Ultimately OpenJoin
-// should be able to inspect the join srcs and use heuristics to determine
-// the best location for the join to occur (to minimize copying of data for
-// the join etc.).
-func (gs *Grips) OpenJoin(ctx context.Context, srcs ...*source.Source) (Grip, error) {
-	const msgCloseJoinDB = "Close join db"
-	gs.mu.Lock()
-	defer gs.mu.Unlock()
-
-	log := lg.FromContext(ctx)
-
-	var buf bytes.Buffer
-	for _, src := range srcs {
-		buf.WriteString(src.Handle)
-	}
-
-	sum := checksum.Sum(buf.Bytes())
-	dir := filepath.Join(gs.files.TempDir(), fmt.Sprintf("joindb_%s_%s_%d", sum, stringz.Uniq8(), os.Getpid()))
-	if err := ioz.RequireDir(dir); err != nil {
-		return nil, err
-	}
-
-	clnup := cleanup.New()
-	clnup.AddE(func() error {
-		err := errz.Wrap(os.RemoveAll(dir), "remove join db dir")
-		if err != nil {
-			lg.FromContext(ctx).Warn("Failed to remove join db dir", lga.Path, dir, lga.Err, err)
-			return err
-		}
-
-		lg.FromContext(ctx).Debug("Removed join db dir", lga.Path, dir)
-		return nil
-	})
-
-	fp := filepath.Join(dir, "join.sqlite.db")
-	joinSrc, cleanFn, err := gs.scratchSrcFn(ctx, fp)
-	if err != nil {
-		// if err is non-nil, cleanFn is guaranteed to be nil, but the
-		// dir made above must still go.
-		lg.WarnIfFuncError(log, msgCloseJoinDB, clnup.Run)
-		return nil, err
-	}
-	joinSrc.Handle = "@join_" + stringz.Uniq8()
-
-	clnup.AddE(cleanFn)
-	drvr, err := gs.drvrs.DriverFor(joinSrc.Type)
-	if err != nil {
-		lg.WarnIfFuncError(log, msgCloseJoinDB, clnup.Run)
-		return nil, err
-	}
-
-	log.Debug("Opening join db", lga.Path, fp)
-	var grip Grip
-	if grip, err = drvr.Open(ctx, joinSrc, ModeReadWrite); err != nil {
-		lg.WarnIfFuncError(log, msgCloseJoinDB, clnup.Run)
-		return nil, err
-	}
-
-	g := &cleanOnCloseGrip{
-		Grip:  grip,
-		clnup: clnup,
-	}
-	gs.clnup.AddC(g)
-	gs.grips[newGripCacheKey(g.Source(), ModeReadWrite)] = g
-	return g, nil
 }
 
 // Reset closes all open grips and clears the cache. Subsequent calls to

@@ -20,10 +20,9 @@ import (
 const subqueryAlias = "sq_subquery"
 
 // prepare prepares the pipeline to execute queryModel.
-// When this method returns, targetGrip and targetSQL will be set,
-// as will any tasks (which may be empty). The tasks must be executed
-// against targetGrip before targetSQL is executed (the pipeline.execute
-// method does this work).
+// When this method returns, target and targetSQL will be set, as will
+// staged (which may be empty): the reads to load into target before
+// targetSQL is executed. The queryPlan.execute method does that work.
 func (p *pipeline) prepare(ctx context.Context, qm *queryModel) error {
 	err := p.loadReads(ctx)
 	if err != nil {
@@ -49,7 +48,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 
 	frags := &render.Fragments{}
 
-	// After this switch, p.rc will be set.
+	// After this switch, p.rc and p.target will be set.
 	switch {
 	case qm.Inner != nil:
 		if frags.From, inner, err = p.renderFromSubquery(ctx, qm); err != nil {
@@ -60,15 +59,15 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 			return "", err
 		}
 	case len(qm.Joins) > 0:
-		if frags.From, p.targetGrip, err = p.prepareFromJoin(ctx, qm); err != nil {
+		if frags.From, err = p.prepareFromJoin(ctx, qm); err != nil {
 			return "", err
 		}
 	case p.reads[qm.Table] != nil:
-		if frags.From, p.targetGrip, err = p.stageFrom(ctx, qm); err != nil {
+		if frags.From, err = p.stageFrom(ctx, qm); err != nil {
 			return "", err
 		}
 	default:
-		if frags.From, p.targetGrip, err = p.prepareFromTable(ctx, qm.Table); err != nil {
+		if frags.From, p.target.grip, err = p.prepareFromTable(ctx, qm.Table); err != nil {
 			return "", err
 		}
 	}
