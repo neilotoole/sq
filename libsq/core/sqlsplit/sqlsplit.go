@@ -19,6 +19,11 @@ import (
 
 // Stmt is one statement of a script.
 type Stmt struct {
+	// CopyData is the data that follows the statement in the script, if it's one
+	// such as "COPY t FROM STDIN", or else nil. See Rules.CopyData. It must be
+	// read before the next call to Next, which skips what's left of it.
+	CopyData *CopyData
+
 	// Text is the statement as written, from its first token to its last. The
 	// semicolon that ends it is included, if there is one.
 	Text string
@@ -68,6 +73,12 @@ type Rules struct {
 	// the next character.
 	EscapeStrings bool
 
+	// ContinuedStrings means that if two strings have only whitespace and "--"
+	// comments between them, with at least one newline, they're one string. A
+	// backslash is then an escape in the second if it is in the first. See
+	// EscapeStrings.
+	ContinuedStrings bool
+
 	// NestedComments means that a comment such as "/* a /* b */ c */" is one
 	// comment.
 	NestedComments bool
@@ -80,6 +91,18 @@ type Rules struct {
 	// database's own client has commands that do, such as ".mode csv". They're
 	// not SQL, and are an error.
 	DotCommands bool
+
+	// BackslashCommands means that a statement can't start with a backslash, but
+	// that the database's own client has commands that do, such as "\connect".
+	// They're an error, other than "\restrict" and "\unrestrict". Postgres's
+	// pg_dump writes those to limit which other commands the client accepts, so
+	// they're skipped.
+	BackslashCommands bool
+
+	// CopyData means that a statement such as "COPY t FROM STDIN" is followed by
+	// its data. The data starts on the next line, and ends before a line that's
+	// only "\.".
+	CopyData bool
 }
 
 // BlockTracker finds the end of a statement that has semicolons in its body.
@@ -97,7 +120,10 @@ type BlockTracker interface {
 	Construct() string
 }
 
-const bom = "\uFEFF"
+const (
+	bom     = "\uFEFF"
+	bufSize = 64 * 1024
+)
 
 // Splitter reads the statements of a script. It holds only one statement in
 // memory at a time.
@@ -105,11 +131,18 @@ type Splitter struct {
 	r     *bufio.Reader
 	rules *Rules
 
+	// copyData is that of the last statement, if any.
+	copyData *CopyData
+
 	// err is the error that ended the script, if any.
 	err error
 
 	// buf holds the current statement.
 	buf []byte
+
+	// str is what the next token has to do with an E'' string before it. See
+	// Rules.ContinuedStrings.
+	str stringState
 
 	// line is the current line, from 1.
 	line int
@@ -120,7 +153,7 @@ type Splitter struct {
 
 // New returns a Splitter that reads from r.
 func New(r io.Reader, rules *Rules) *Splitter {
-	return &Splitter{r: bufio.NewReader(r), rules: rules, line: 1}
+	return &Splitter{r: bufio.NewReaderSize(r, bufSize), rules: rules, line: 1}
 }
 
 // Tokens returns the tokens of stmt, which is a [Stmt.Text], other than comments.
@@ -170,6 +203,15 @@ func (s *Splitter) Next() (Stmt, error) {
 		return Stmt{Line: s.line, Ordinal: s.ordinal}, s.err
 	}
 
+	if s.copyData != nil {
+		_, err := io.Copy(io.Discard, s.copyData)
+		if err != nil {
+			s.err, s.line = err, s.copyData.line
+			return Stmt{Line: s.line, Ordinal: s.ordinal}, err
+		}
+		s.copyData = nil
+	}
+
 	s.buf = s.buf[:0]
 	s.ordinal++
 	stmt, err := s.next()
@@ -190,9 +232,15 @@ func (s *Splitter) next() (Stmt, error) {
 	if s.rules.NewBlock != nil {
 		tracker = s.rules.NewBlock()
 	}
-	result := func() Stmt {
+	result := func() (Stmt, error) {
 		stmt.Text, stmt.Verb, stmt.Returning = string(s.buf[:end]), scan.verb, scan.returning
-		return stmt
+		if s.rules.CopyData && scan.copiesStdin {
+			if err := s.startCopyData(stmt.Line); err != nil {
+				return Stmt{Line: stmt.Line}, err
+			}
+			stmt.CopyData = s.copyData
+		}
+		return stmt, nil
 	}
 
 	for {
@@ -211,7 +259,7 @@ func (s *Splitter) next() (Stmt, error) {
 			case tracker != nil && !tracker.Ends():
 				return Stmt{Line: stmt.Line}, errz.Errorf("unterminated %s", tracker.Construct())
 			default:
-				return result(), nil
+				return result()
 			}
 		}
 		if err != nil {
@@ -229,7 +277,7 @@ func (s *Splitter) next() (Stmt, error) {
 		}
 		end = len(s.buf)
 		if isEnd {
-			return result(), nil
+			return result()
 		}
 		if tracker != nil {
 			tracker.Token(tok)
@@ -246,11 +294,23 @@ const (
 	tokOther // A quoted token, or any other single byte.
 )
 
+// stringState is the type of Splitter.str.
+type stringState int
+
+const (
+	strNone      stringState = iota // No E'' string ended just before.
+	strEnded                        // One did, on the same line.
+	strContinues                    // One did, on an earlier line, so a string is part of it.
+)
+
 // token reads one token, and appends it to s.buf. Arg started is false if no
 // token of the current statement has been read. The error is io.EOF only if
 // there's nothing left to read.
 func (s *Splitter) token(started bool) (tokenKind, error) {
+	str := s.str
+	s.str = strNone
 	if n := s.extraSpaceLen(); n > 0 {
+		s.str = str
 		return tokSpace, s.readBytes(n)
 	}
 	c, err := s.readByte()
@@ -260,8 +320,16 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 
 	switch {
 	case isSpace(c):
+		if str == strEnded && (c == '\n' || c == '\r') {
+			str = strContinues
+		}
+		s.str = str
 		return tokSpace, nil
 	case c == '-' && s.peek("-"):
+		if str == strEnded {
+			str = strContinues // The comment ends with a newline.
+		}
+		s.str = str
 		return tokSpace, s.readLine()
 	case c == '/' && s.peek("*"):
 		return tokSpace, s.readBlockComment()
@@ -270,6 +338,11 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 		return tokSpace, nil
 	case !started && c == '.' && s.rules.DotCommands:
 		return 0, s.dotCommandErr()
+	case !started && c == '\\' && s.rules.BackslashCommands:
+		return tokSpace, s.readBackslashCommand()
+	case c == '\'' && str == strContinues:
+		s.str = strEnded
+		return tokOther, s.readQuoted(c, true, true)
 	case c == '\'', c == '"', c == '`' && s.rules.BacktickQuotes:
 		return tokOther, s.readQuoted(c, true, false)
 	case c == '[' && s.rules.BracketQuotes:
@@ -277,6 +350,9 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	case (c == 'e' || c == 'E') && s.rules.EscapeStrings && s.peek("'"):
 		if _, err = s.readByte(); err != nil {
 			return 0, err
+		}
+		if s.rules.ContinuedStrings {
+			s.str = strEnded
 		}
 		return tokOther, s.readQuoted('\'', true, true)
 	case c == '$' && s.rules.DollarQuotes:
@@ -353,9 +429,21 @@ func (s *Splitter) peek(want string) bool {
 
 // readLine reads the rest of a "--" comment.
 func (s *Splitter) readLine() error {
+	return s.readTo(func(c byte) bool { return c == '\n' || (c == '\r' && s.rules.CREndsComment) })
+}
+
+// readRestOfLine reads up to the next newline, and appends what it reads to
+// s.buf.
+func (s *Splitter) readRestOfLine() error {
+	return s.readTo(func(c byte) bool { return c == '\n' })
+}
+
+// readTo reads up to the first byte for which isEnd returns true, or else to the
+// end of the script.
+func (s *Splitter) readTo(isEnd func(c byte) bool) error {
 	for {
 		c, err := s.readByte()
-		if errors.Is(err, io.EOF) || (err == nil && (c == '\n' || (c == '\r' && s.rules.CREndsComment))) {
+		if errors.Is(err, io.EOF) || (err == nil && isEnd(c)) {
 			return nil
 		}
 		if err != nil {
@@ -481,6 +569,36 @@ func (s *Splitter) dotCommandErr() error {
 	return errz.Errorf("client command %q is not supported", name)
 }
 
+// readBackslashCommand reads the rest of the line of a client command, whose
+// backslash has been read. It returns an error unless the command can be
+// skipped.
+func (s *Splitter) readBackslashCommand() error {
+	const maxLen = 20 // Longer than any command's name.
+	name := `\`
+	for len(name) < maxLen {
+		next, err := s.r.Peek(1)
+		if err != nil || isSpace(next[0]) || (len(name) > 1 && !isWordByte(next[0])) {
+			break
+		}
+		if _, err = s.readByte(); err != nil {
+			return err
+		}
+		name += string(rune(next[0]))
+	}
+	if name == `\restrict` || name == `\unrestrict` {
+		start := len(s.buf)
+		if err := s.readRestOfLine(); err != nil {
+			return err
+		}
+		// Another command, or SQL, can follow a backslash.
+		if !bytes.ContainsRune(s.buf[start:], '\\') {
+			return nil
+		}
+	}
+	// %q would double the backslash.
+	return errz.Errorf(`client command "%s" is not supported`, name)
+}
+
 // isSpace returns true for what all databases treat as whitespace. That doesn't
 // include a vertical tab. See Rules.ExtraSpace.
 func isSpace(c byte) bool {
@@ -500,6 +618,9 @@ type verbScanner struct {
 	prev      string // The previous token.
 	depth     int    // Depth of nested parentheses.
 	returning bool
+
+	// copiesStdin is true for a statement such as "COPY t FROM STDIN".
+	copiesStdin bool
 }
 
 func (v *verbScanner) token(kind tokenKind, tok string) {
@@ -519,5 +640,7 @@ func (v *verbScanner) token(kind tokenKind, tok string) {
 		v.verb = strings.ToUpper(tok)
 	case strings.EqualFold(tok, "RETURNING"):
 		v.returning = true
+	case v.verb == "COPY" && strings.EqualFold(v.prev, "FROM") && IsStdio(tok):
+		v.copiesStdin = true
 	}
 }

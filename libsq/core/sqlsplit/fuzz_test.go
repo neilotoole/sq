@@ -41,6 +41,23 @@ func FuzzSplitter_DuckDB(f *testing.F) {
 	fuzzSplitter(f, sqlsplit.DuckDB(), skipDuckDBGap)
 }
 
+// FuzzSplitter_Postgres is like FuzzSplitter, for the rules of Postgres.
+func FuzzSplitter_Postgres(f *testing.F) {
+	for _, seed := range []string{
+		"SELECT $$a;b$$; SELECT $x$a;$$b$x$, $1;",
+		"SELECT E'a\\'' -- b;\n ';\\'c'; SELECT 'a\\'; SELECT 2",
+		"/* a; /* b; */ c; */ SELECT 1 -- a;\r;\v SELECT 2;",
+		"CREATE OR REPLACE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT CASE WHEN true THEN 1 END; SELECT 2; END; SELECT 3;",
+		"CREATE RULE r AS ON INSERT TO t DO (SELECT 1; SELECT 2); SELECT 3;",
+		"\\restrict abc\nCOPY t FROM stdin;\na;b\n\\N\n\\.\n\nSELECT 1;\n\\unrestrict abc\n",
+		"COPY t (a) FROM STDIN WITH (FORMAT csv); -- a\r\n1\r\n\\.\r\nSELECT 1", "COPY t FROM STDIN;\n\\.",
+		"COPY t FROM STDIN;\na", "COPY t FROM STDIN; SELECT 1;", "\\connect a", "\\restrict a \\ SELECT 1;",
+	} {
+		f.Add(seed)
+	}
+	fuzzSplitter(f, sqlsplit.Postgres(), skipPostgresGap)
+}
+
 func fuzzSplitter(f *testing.F, rules *sqlsplit.Rules, skipGap func(string) string) {
 	f.Helper()
 	f.Fuzz(func(t *testing.T, input string) {
@@ -66,6 +83,23 @@ func fuzzSplitter(f *testing.F, rules *sqlsplit.Rules, skipGap func(string) stri
 			var ok bool
 			if rest, ok = strings.CutPrefix(skipGap(rest), stmt.Text); !ok {
 				t.Fatalf("statement %q isn't what comes next in the input", stmt.Text)
+			}
+			if stmt.CopyData == nil {
+				continue
+			}
+
+			_, rest, _ = strings.Cut(rest, "\n")
+			data, err := io.ReadAll(stmt.CopyData)
+			if err != nil {
+				return
+			}
+			if rest, ok = strings.CutPrefix(rest, string(data)); !ok {
+				t.Fatalf("data %q isn't what comes next in the input", data)
+			}
+			var end string
+			end, rest, _ = strings.Cut(rest, "\n")
+			if strings.TrimSuffix(end, "\r") != `\.` {
+				t.Fatalf("data %q ends before %q", data, end)
 			}
 		}
 	})
@@ -94,10 +128,28 @@ func skipGap(s string) string {
 
 // skipDuckDBGap is like skipGap, for DuckDB.
 func skipDuckDBGap(s string) string {
+	const spaces = " \t\r\n\f\v;\u00a0\u202f\u205f\u2060\u3000\ufeff" +
+		"\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b"
+	return skipNestedGap(s, func(s string) string { return strings.TrimLeft(s, spaces) })
+}
+
+// skipPostgresGap is like skipGap, for Postgres.
+func skipPostgresGap(s string) string {
+	return skipNestedGap(s, func(s string) string {
+		s = strings.TrimPrefix(strings.TrimLeft(s, " \t\r\n\f\v;"), bom)
+		if strings.HasPrefix(s, `\restrict`) || strings.HasPrefix(s, `\unrestrict`) {
+			_, s, _ = strings.Cut(s, "\n")
+		}
+		return s
+	})
+}
+
+// skipNestedGap is like skipGap, for a database with nested comments, in which a
+// carriage return ends a "--" comment. Arg trim removes the rest.
+func skipNestedGap(s string, trim func(string) string) string {
 	for {
 		before := len(s)
-		s = strings.TrimLeft(s, " \t\r\n\f\v;\u00a0\u202f\u205f\u2060\u3000\ufeff"+
-			"\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b")
+		s = trim(s)
 		if strings.HasPrefix(s, "--") {
 			s = s[max(strings.IndexAny(s+"\n", "\r\n"), 0):]
 		}
