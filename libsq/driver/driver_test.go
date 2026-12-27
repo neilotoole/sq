@@ -1772,6 +1772,7 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 	// against the source does, with the overrides. With each override below, a
 	// missing table is a NotExistError: one that names the current schema, in
 	// any case, or a schema that doesn't exist, or a catalog override alone.
+	// ClickHouse and Oracle don't open a source whose schema doesn't exist.
 	// On DuckDB, an override that makes the table's two-part name ambiguous is
 	// an exception, tested in the DuckDB driver.
 	for _, h := range []string{sakila.Duck, sakila.CH, sakila.Ora, sakila.MS} {
@@ -1804,6 +1805,17 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 				src2.Handle = src.Handle + "_override_" + strconv.Itoa(i)
 				src2.Schema = override
 				th.Add(src2)
+
+				exists, err := grip.SQLDriver().SchemaExists(th.Context, db, override)
+				require.NoError(t, err)
+				if !exists && (h == sakila.CH || h == sakila.Ora) {
+					// These apply the override to the connection, as MySQL
+					// does, so the source can't be opened. See #1744.
+					_, err = th.Grips().Open(th.Context, src2, driver.ModeReadOnly)
+					require.Error(t, err)
+					continue
+				}
+
 				_, err = open(src2).TableMetadata(th.Context, tbl)
 				require.Error(t, err)
 				require.True(t, errz.Has[*driver.NotExistError](err),

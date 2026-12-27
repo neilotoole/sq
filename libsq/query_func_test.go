@@ -447,20 +447,45 @@ func TestQuery_func_schema(t *testing.T) {
 			},
 		},
 		{
-			name: "sqlserver-alt-no-change",
 			// SQL Server doesn't support changing the schema on a per-connection
-			// basis. So we expect the default schema to be returned.
-			in: `@sakila | schema()`,
+			// basis. So the override is rendered in the query. See #1744.
+			name: "sqlserver-alt",
+			in:   `@sakila | schema()`,
 			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
 				qc.Collection.Active().Schema = infoSchema
 			},
-			wantSQL:      `SELECT SCHEMA_NAME() AS "schema()"`,
+			wantSQL:      `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'information_schema')), N'information_schema') AS "schema()"`,
 			onlyFor:      []drivertype.Type{drivertype.MSSQL},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
 				assertSinkColName(0, "schema()"),
-				assertSinkColValue(0, "dbo"),
+				// The catalog's spelling, not the override's.
+				assertSinkColValue(0, "INFORMATION_SCHEMA"),
 			},
+		},
+		{
+			// There's no such schema, so the result is the override as given.
+			name: "sqlserver-alt-missing",
+			in:   `@sakila | schema()`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = "no'schema"
+			},
+			wantSQL:      `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'no''schema')), N'no''schema') AS "schema()"`,
+			onlyFor:      []drivertype.Type{drivertype.MSSQL},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "no'schema")},
+		},
+		{
+			name: "sqlserver-alt-table",
+			in:   `@sakila | .SCHEMATA | schema() | .[0:1]`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = "INFORMATION_SCHEMA"
+			},
+			wantSQL: `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'INFORMATION_SCHEMA')), N'INFORMATION_SCHEMA') AS "schema()" ` +
+				`FROM "INFORMATION_SCHEMA"."SCHEMATA" ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`,
+			onlyFor:      []drivertype.Type{drivertype.MSSQL},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "INFORMATION_SCHEMA")},
 		},
 		{
 			name:         "postgres-default",
@@ -533,6 +558,28 @@ func TestQuery_func_schema(t *testing.T) {
 				assertSinkColName(0, "schema()"),
 				assertSinkColValue(0, "sakila"),
 			},
+		},
+		{
+			name: "clickhouse-alt",
+			in:   `@sakila | schema()`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = infoSchema
+			},
+			wantSQL:      "SELECT currentDatabase() AS `schema()`",
+			onlyFor:      []drivertype.Type{drivertype.ClickHouse},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, infoSchema)},
+		},
+		{
+			name: "oracle-alt",
+			in:   `@sakila | .DUAL | schema()`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = "sys"
+			},
+			wantSQL:      `SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS "schema()" FROM "SYS"."DUAL"`,
+			onlyFor:      []drivertype.Type{drivertype.Oracle},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "SYS")},
 		},
 		{
 			name:         "oracle-default",

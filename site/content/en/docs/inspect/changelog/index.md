@@ -78,6 +78,33 @@ loads them into SQLite. If a script uses the error to detect a source without ca
 `db_driver` in the `--overview` output instead. It's `rqlite` for rqlite, and `sqlite3` for the
 others. Don't check for a catalog named `default`: other databases can have a catalog with that name.
 
+### Schema overrides on Oracle and ClickHouse
+
+A schema that you set with `--src.schema`, or with the source's `schema` field, now applies to the
+connection too, not only to the tables that `sq` lists. So the database properties name that schema,
+and on ClickHouse, `--catalogs` marks it as `active`. In this example, `@ch` connects to the
+`sakila` database, and the server also has an `alt` database:
+
+```shell
+$ sq inspect @ch --src.schema alt --dbprops --json | jq -r '.database'
+# v0.59.0
+sakila
+# Unreleased
+alt
+
+$ sq inspect @ch --src.schema alt --catalogs --json | jq -r '.[] | select(.active).catalog'
+# v0.59.0
+sakila
+# Unreleased
+alt
+```
+
+On Oracle, the property is `current_schema`.
+
+If the `schema` field names a schema that doesn't exist, `sq inspect` now returns an error on these
+databases. Before, it described a schema without tables. Fix the source's `schema` field, or remove
+it.
+
 ## v0.59.0 {#v0-59-0}
 
 Upgrading from `v0.58.2`
