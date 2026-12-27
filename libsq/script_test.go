@@ -44,7 +44,7 @@ func newScriptTestFor(t *testing.T, typ drivertype.Type) *scriptTest {
 	src := th.Add(&source.Source{
 		Handle:   "@script",
 		Type:     typ,
-		Location: typ.String() + "://" + filepath.Join(tu.TempDir(t), "script.db"),
+		Location: typ.String() + "://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "script.db")),
 	})
 	return &scriptTest{th: th, src: src, grip: th.Open(src)}
 }
@@ -66,6 +66,16 @@ func (st *scriptTest) opts() libsq.ScriptOpts {
 
 func (st *scriptTest) exec(script string) (libsq.ScriptResult, error) {
 	return libsq.ExecScript(st.th.Context, st.grip, strings.NewReader(script), st.opts())
+}
+
+// rowCount returns the number of rows in tbl. Unlike testh.Helper.RowCount, it
+// doesn't open the source again, which fails for DuckDB on Windows.
+func (st *scriptTest) rowCount(t *testing.T, tbl string) (n int64) {
+	t.Helper()
+	db, err := st.grip.DB(st.th.Context)
+	require.NoError(t, err)
+	require.NoError(t, db.QueryRowContext(st.th.Context, "SELECT count(*) FROM "+tbl).Scan(&n))
+	return n
 }
 
 func TestExecScript_Result(t *testing.T) {
@@ -465,7 +475,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 			st := newScriptTestFor(t, drivertype.DuckDB)
 			_, err := st.exec(script)
 			require.EqualError(t, err, "s.sql: transaction not committed: its changes were rolled back")
-			require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
+			require.Equal(t, int64(0), st.rowCount(t, "t"))
 		})
 	}
 
@@ -474,7 +484,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 		_, err := st.exec("CREATE TABLE t(a INT);\nBEGIN;\nINSERT INTO t VALUES (1);\nINSERT INTO nope VALUES (1);")
 		require.ErrorContains(t, err, "s.sql:4: statement 4 failed (3 completed): ")
 		require.ErrorContains(t, err, "nope")
-		require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
+		require.Equal(t, int64(0), st.rowCount(t, "t"))
 	})
 
 	t.Run("returning_writer_error", func(t *testing.T) {
@@ -486,7 +496,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 		_, err := libsq.ExecScript(st.th.Context, st.grip,
 			strings.NewReader("CREATE TABLE t(a INT); INSERT INTO t FROM range(20000) RETURNING a;"), opts)
 		require.ErrorContains(t, err, "disk full")
-		require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
+		require.Equal(t, int64(0), st.rowCount(t, "t"))
 	})
 }
 

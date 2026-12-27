@@ -37,7 +37,7 @@ func newDuckScriptRun(t *testing.T) *testrun.TestRun {
 	return testrun.New(testh.New(t).Context, t, nil).Add(source.Source{
 		Handle:   "@new",
 		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + filepath.Join(tu.TempDir(t), "new.duckdb"),
+		Location: "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "new.duckdb")),
 	})
 }
 
@@ -358,7 +358,7 @@ func TestCmdSQL_File_OutputIsScript(t *testing.T) {
 			return []string{"--file", fpath, "--output", other}
 		}},
 		{"stdin", func(_ *testing.T, fpath, _ string) []string {
-			return []string{"--input", fpath, "--file", "-", "-o", fpath}
+			return []string{"--file", "-", "-o", fpath}
 		}},
 	}
 	for _, tc := range testCases {
@@ -366,7 +366,14 @@ func TestCmdSQL_File_OutputIsScript(t *testing.T) {
 			t.Parallel()
 			fpath := writeScript(t, script)
 			args := tc.args(t, fpath, filepath.Join(filepath.Dir(fpath), "other.sql"))
-			require.EqualError(t, newScriptRun(t).Exec(append([]string{"sql"}, args...)...), wantErr)
+			tr := newScriptRun(t)
+			if tc.name == "stdin" {
+				f, err := os.Open(fpath)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = f.Close() }) // Windows can't delete an open file.
+				tr.Run.Stdin = f
+			}
+			require.EqualError(t, tr.Exec(append([]string{"sql"}, args...)...), wantErr)
 			got, err := os.ReadFile(fpath)
 			require.NoError(t, err)
 			require.Equal(t, script, string(got))
