@@ -872,6 +872,14 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 		if err = p.stageTables(ctx, qm); err != nil {
 			return "", nil, err
 		}
+	} else {
+		var grip driver.Grip
+		if grip, err = p.openHandle(ctx, leftTbl.Handle()); err != nil {
+			return "", nil, err
+		}
+		for _, join := range qm.Joins {
+			qualifyTables(grip, join.Table())
+		}
 	}
 
 	from, err := p.rc.Renderer.Join(p.rc, leftTbl, qm.Joins)
@@ -898,6 +906,7 @@ func (p *pipeline) checkTableColumn(ctx context.Context, handle string, tbl tabl
 	} else if db, err = grip.DB(ctx); err != nil {
 		return err
 	}
+	tbl = qualifiedName(grip, tbl)
 	enquote := grip.SQLDriver().Dialect().Enquote
 	query := "SELECT sq_left." + enquote(col) + " FROM (SELECT * FROM " + tbl.Render(enquote) + ") sq_left WHERE 1 = 0"
 	rows, err := db.QueryContext(ctx, query)

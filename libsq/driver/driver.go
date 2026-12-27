@@ -608,7 +608,7 @@ func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *sourc
 	// Name the table as a query against src does. A dialect without
 	// catalogs leaves the catalog out. With a catalog override and no schema
 	// override, that's catalog.table, unless the driver connects to the
-	// catalog, where the name is unqualified (sq#1840).
+	// catalog, where the name is unqualified (sq#1840), or is a TableQualifier.
 	tbl := tablefq.T{Schema: src.Schema, Table: tblName}
 	if dia := drvr.Dialect(); dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
 		tbl.Catalog = src.Catalog

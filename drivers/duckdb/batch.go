@@ -66,7 +66,11 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn
 		}
 	}
 
-	appender, err := newAppender(conn, d.qualify(tablefq.New(destTbl)), destMeta.Names())
+	tbl, err := d.qualify(tablefq.New(destTbl))
+	if err != nil {
+		return nil, err
+	}
+	appender, err := newAppender(conn, tbl, destMeta.Names())
 	if err != nil {
 		// For example, a column named twice. If the table can't be written at
 		// all, the INSERT returns DuckDB's usual error.

@@ -186,8 +186,14 @@ func TestQualifyTable(t *testing.T) {
 		{tablefq.T{Table: "t"}, tablefq.T{Table: "t"}},
 		{tablefq.T{Schema: "alt", Table: "t"}, tablefq.T{Schema: "alt", Table: "t"}},
 		{tablefq.T{Schema: "sales", Table: "t"}, tablefq.T{Catalog: "Sales", Schema: "sales", Table: "t"}},
-		{tablefq.T{Catalog: "sales", Table: "t"}, tablefq.T{Table: "t"}},
-		{tablefq.T{Catalog: "other", Table: "t"}, tablefq.T{Catalog: "other", Table: "t"}},
+		{tablefq.T{Schema: "TEMP", Table: "t"}, tablefq.T{Catalog: "Sales", Schema: "TEMP", Table: "t"}},
+		{tablefq.T{Schema: "system", Table: "t"}, tablefq.T{Catalog: "Sales", Schema: "system", Table: "t"}},
+		{
+			tablefq.T{Schema: "information_schema", Table: "tables"},
+			tablefq.T{Schema: "information_schema", Table: "tables"},
+		},
+		{tablefq.T{Catalog: "sales", Table: "t"}, tablefq.T{Catalog: "sales", Schema: "main", Table: "t"}},
+		{tablefq.T{Catalog: "other", Table: "t"}, tablefq.T{Catalog: "other", Schema: "main", Table: "t"}},
 		{
 			tablefq.T{Catalog: "sales", Schema: "sales", Table: "t"},
 			tablefq.T{Catalog: "sales", Schema: "sales", Table: "t"},

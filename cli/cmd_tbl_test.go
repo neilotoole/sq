@@ -364,6 +364,13 @@ func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
 		{"@sales", `INSERT INTO sales.sales."Mixed" VALUES (1, 'a')`},
 		{"@sales", "CREATE TABLE sales.main.t (id INTEGER)"},
 		{"@sales", "INSERT INTO sales.main.t VALUES (7)"},
+		// Every DuckDB connection has databases of these names.
+		{"@sales", "CREATE SCHEMA sales.temp"},
+		{"@sales", "CREATE TABLE sales.temp.t (id INTEGER)"},
+		{"@sales", "INSERT INTO sales.temp.t VALUES (4)"},
+		{"@sales", "CREATE SCHEMA sales.system"},
+		{"@sales", "CREATE TABLE sales.system.t (id INTEGER)"},
+		{"@sales", "INSERT INTO sales.system.t VALUES (5)"},
 		{"@shop", "CREATE TABLE t (id INTEGER)"},
 		{"@shop", "INSERT INTO t VALUES (1)"},
 	} {
@@ -378,7 +385,11 @@ func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
 		{"SALES", ".t", "1"},
 		{"sales.sales", ".t", "1"},
 		{"sales.", ".t", "7"}, // The database, and so its default schema.
+		{"temp", ".t", "4"},
+		{"System", ".t", "5"},
 		{"sales", ".t | join(.Mixed, .id) | .name", "a"},
+		{"sales", ".t | .[0:1] | join(.Mixed, .id) | .Mixed.name", "a"},
+		{"sales", ".t | join(.Mixed, .id) | unique | .t.id", "1"},
 		{"sales", ".t | join(@shop.t, .id) | .[0:1] | count", "1"},
 		{"sales", ".t | .id | where(.id == 1) | .[0:1]", "1"},
 	} {
@@ -387,8 +398,13 @@ func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
 		require.Equal(t, tc.want, got, "%+v", tc)
 	}
 
-	_, err := run(srcs, "inspect", "@sales.t", "--src.schema", "sales")
-	require.NoError(t, err)
+	// The catalog has only the tables of its default schema.
+	_, err := run(srcs, "--src.schema", "sales.", ".pg_tables")
+	require.Error(t, err)
+	for _, schma := range []string{"sales", "temp", "system"} {
+		_, err = run(srcs, "inspect", "@sales.t", "--src.schema", schma)
+		require.NoError(t, err, schma)
+	}
 	_, err = run(srcs, "--src.schema", "sales", ".t", "--insert", "@sales.t2")
 	require.NoError(t, err)
 	_, err = run(srcs, "sql", "--src.schema", "SaLeS", "--insert", "@sales.mIXED", "SELECT 2 AS ID")
@@ -396,6 +412,13 @@ func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
 	got, err := run(srcs, "sql", "SELECT (SELECT count(*) FROM sales.sales.t2), (SELECT sum(id) FROM sales.sales.mixed)")
 	require.NoError(t, err)
 	require.Equal(t, "1,3", got)
+
+	// DuckDB finds this schema only without the name of the database.
+	infoSchema := sales
+	infoSchema.Schema = "information_schema"
+	got, err = run([]source.Source{infoSchema}, `.schemata | where(.schema_name == "sales") | count`)
+	require.NoError(t, err)
+	require.Equal(t, "1", got)
 
 	// The saved schema doesn't exist, but it's the name of the database.
 	noSchema, noCatalog := shop, shop
@@ -417,7 +440,19 @@ func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
 		require.Error(t, tr.Exec(args...), "%v", args)
 	}
 
+	// It's a database that the query attaches, so naming it would work.
+	_, err = run([]source.Source{noCatalog}, "sql", "--insert", "@shop.t",
+		"ATTACH '"+filepath.ToSlash(filepath.Join(dir, "sales.duckdb"))+"' AS nope; SELECT 2 AS id")
+	require.ErrorContains(t, err, "catalog {nope} isn't the source's database {shop}")
+
+	// It's the name of a schema, which DuckDB would read from.
+	noCatalog = sales
+	noCatalog.Catalog = "temp"
+	_, err = run([]source.Source{noCatalog}, ".t")
+	require.Error(t, err)
+
 	// The saved catalog is the source's database.
+	noCatalog = shop
 	noCatalog.Catalog = "shop"
 	_, err = run([]source.Source{noCatalog}, ".t", "--insert", "@shop.t")
 	require.NoError(t, err)
@@ -425,6 +460,19 @@ func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
 		"SELECT (SELECT count(*) FROM t), (SELECT count(*) FROM duckdb_tables())")
 	require.NoError(t, err)
 	require.Equal(t, "2,1", got)
+
+	// A query that isn't valid doesn't open the source, which would create the
+	// file.
+	missing := newSrc("@missing", "missing.duckdb?access_mode=READ_WRITE")
+	missing.Schema = "alt"
+	for _, query := range []string{
+		"@missing.t | where(.id > 0) | where(.id < 10)",
+		"@missing.t:a | join(@shop.t:a, .id)",
+	} {
+		_, err = run([]source.Source{missing, shop}, query)
+		require.Error(t, err, query)
+		require.NoFileExists(t, filepath.Join(dir, "missing.duckdb"), query)
+	}
 }
 
 // requireUnsupported requires that err matches errors.ErrUnsupported, as

@@ -187,7 +187,7 @@ func TestPipeline_clauseRefs_unresolvedGroupKey(t *testing.T) {
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(&source.Source{Handle: "@sakila", Location: "x"}))
 	p := &pipeline{qc: &QueryContext{Collection: coll}, rc: &render.Context{}}
-	qm, err := p.buildSingleQueryModel(t.Context(), a, nil)
+	qm, err := buildSingleQueryModel(p.qc, a, nil)
 	require.NoError(t, err)
 
 	_, err = p.clauseRefs(qm, false, clauseGroupBy)
