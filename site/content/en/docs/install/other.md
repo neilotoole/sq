@@ -154,7 +154,7 @@ an error instead. To switch to this project's `sq`, remove the other program, th
 | -------------- | -------------------------------------------------------------- |
 | Homebrew       | `brew unlink sequoia-sq`, or `brew unlink squirrel-lang`       |
 | Debian, Ubuntu | `sudo apt remove sq`                                           |
-| Fedora         | `sudo dnf remove sequoia-sq`                                   |
+| Fedora         | `sudo dnf remove sequoia-sq`, or `sudo dnf remove squirrel`    |
 | Alpine         | `apk del sequoia-sq`, or `apk del sq sequoia-sq` if that fails |
 
 To keep both, [download a binary](#binaries) of this project's `sq`, and give it a different name.
