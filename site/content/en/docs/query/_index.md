@@ -67,9 +67,9 @@ To see the SQL that `sq` generates for a query, without executing it, add the
 [`--render-sql`](/docs/cmd/sq#render-sql) flag.
 {{< /alert >}}
 
-[Cassandra](/docs/drivers/cassandra#queries) doesn't use SQL. `sq` sends it CQL, and runs what CQL
-can't do in SQLite. By default, `sq` refuses a query, such as a join, that has to read a whole
-table, unless the query returns every row or only counts them.
+[Cassandra](/docs/drivers/cassandra#queries) doesn't use SQL. `sq` sends it CQL, and uses SQLite for
+the parts of a query that CQL can't do. By default, `sq` refuses a query, such as a join, that has
+to read a whole table, unless the query returns every row or only counts them.
 
 ### Multiline queries and comments
 
@@ -95,8 +95,8 @@ is treated as ordinary text.
 
 ## Shorthand
 
-For a single-table query, you can concatenate the handle and table name.
-In this example, we list all the rows of the `actor` table.
+You can write the handle and the table name together, as one segment. Both of these queries list all
+the rows of the `actor` table:
 
 ```shell
 # Longhand
@@ -106,8 +106,8 @@ $ sq '@sakila_pg | .actor'
 $ sq '@sakila_pg.actor'
 ```
 
-If the query only has a single segment and doesn't contain any shell delimiters
-or control chars, you can omit the quotes:
+If the query doesn't contain spaces or characters that are special to your shell, such as `|` or
+`(`, you can omit the quotes:
 
 ```shell
 $ sq @sakila_pg.actor
@@ -169,12 +169,12 @@ $ cat actor.csv | sq '.data | .first_name, .last_name | .[0:3]'
 ```
 
 Use the `@stdin` handle, as in `@stdin.data`, if you set a different active source with
-[`--src`](/docs/source#source-override), or if the leftmost table in a [join](#cross-source-joins)
+[`--src`](/docs/source#source-override), or if the first table in a [join](#cross-source-joins)
 comes from another source.
 
-Like a query without a handle, [`--src.schema`](/docs/source#source-override) applies to the active
-source. So when a SQLite or DuckDB database is piped in, `--src.schema` applies to `@stdin`, unless
-you give `--src`, or the query reads another source instead.
+When you pipe in a SQLite or DuckDB database, [`--src.schema`](/docs/source#source-override) sets the
+schema of `@stdin`. If you also use `--src`, or the query reads another source instead, it sets the
+schema of that source.
 
 `sq` detects the format of the piped data. If it can't, or it gets the format wrong, specify the
 driver with `--ingest.driver`. The driver must be one that reads files: a document driver such as
@@ -202,7 +202,7 @@ bob    Oslo
 
 ## Filter results (`where`)
 
-Use the `where()` mechanism to filter results.
+Use `where` to keep only the rows that match a condition.
 
 ```shell
 $ sq '.actor | .first_name, .last_name | where(.first_name == "TOM")'
@@ -211,15 +211,15 @@ TOM         MCKELLEN
 TOM         MIRANDA
 ```
 
-Ultimately a filter is translated into a SQL `WHERE` clause such as:
+`sq` translates it into a SQL `WHERE` clause:
 
 ```sql
 SELECT "first_name", "last_name" FROM "actor" WHERE "first_name" = 'TOM'
 ```
 
-Use `&&` to require both conditions in a single `where`. Two `where` segments
-in one SQL `SELECT` cause an error. See [segment order](#segment-order) for how
-`where` interacts with a row range.
+To filter on more than one condition, combine them in a single `where` with
+[`&&` or `||`](#operators). A second `where` is an error, unless it comes after `unique` or a row
+range. See [segment order](#segment-order).
 
 {{< alert icon="👉" >}}
 For interoperability with jq, you can use the
@@ -253,7 +253,7 @@ actor_id  first_name  last_name  last_update
 | `>`      | Greater than             |
 | `>=`     | Greater than or equal to |
 
-You can use boolean operators (`&&`, `||`) to combine expressions.
+To combine conditions, use `&&` (and) or `||` (or).
 
 ```shell
 $ sq '.actor | where(.actor_id <= 2 || .actor_id == 105)'
@@ -349,14 +349,13 @@ actor_id  first_name  last_name  last_update
 
 ## Grouping and sorting
 
-These constructs shape the result set after filtering. Like
-[`where`](#filter-results-where), each maps to a SQL clause: `group_by` and
-`having` to `GROUP BY` / `HAVING`, `order_by` to `ORDER BY`, and `unique` to
-`DISTINCT`.
+These segments work on the rows that are left after [`where`](#filter-results-where). Each one
+becomes the SQL clause with the same name, except that `unique` becomes `DISTINCT`.
 
 ### `group_by`
 
-Use `group_by` to [group](https://en.wikipedia.org/wiki/Group_by_(SQL)) results.
+Use `group_by` to [group](https://en.wikipedia.org/wiki/Group_by_(SQL)) rows, for example to get the
+total that each customer has paid:
 
 ```shell
 $ sq '.payment | .customer_id, sum(.amount) | group_by(.customer_id)'
@@ -368,7 +367,7 @@ This translates into:
 SELECT "customer_id", sum("amount") AS "sum(.amount)" FROM "payment" GROUP BY "customer_id"
 ```
 
-You can use multiple terms in `group_by`:
+You can group by more than one column:
 
 ```shell
 $ sq '.payment | .customer_id, .staff_id, sum(.amount) | group_by(.customer_id, .staff_id)'
@@ -423,8 +422,8 @@ $ sq '.payment | .customer_id, sum(.amount) | gb(.customer_id)'
 
 ### `having`
 
-Use `having` to filter results after grouping. It must always be preceded
-by [`group_by`](#group_by).
+Use `having` to filter the groups, for example by their total. It must come after
+[`group_by`](#group_by).
 
 ```shell
 $ sq '.payment
@@ -451,7 +450,7 @@ ORDER BY "customer_id"
 
 ### `order_by`
 
-Use `order_by` to sort results.
+Use `order_by` to sort the rows, in ascending order unless you say otherwise.
 
 ```shell
 $ sq '.actor | order_by(.first_name)'
@@ -466,8 +465,7 @@ This translates to:
 SELECT * FROM "actor" ORDER BY "first_name"
 ```
 
-Change the sort order by appending `+` (ascending) or `-` (descending)
-to the column selector:
+To choose the order, write `+` (ascending) or `-` (descending) after the column:
 
 ```shell
 $ sq '.actor | order_by(.first_name+, .last_name-)'
@@ -578,7 +576,7 @@ sq: syntax error at line 1, col 22: unexpected whitespace before ':'
                        ~
 ```
 
-This works for any type of column expression, including functions.
+You can also give an alias to the result of a function or a calculation.
 
 ```shell
 $ sq '.actor | count():quantity'
@@ -606,10 +604,9 @@ PENELOPE
 NICK
 ```
 
-An SLQ keyword, such as `count`, `sum` or `where`, works as a bare alias, as in
-`sum(.amount):sum`.
-An [argument](#predefined-variables) reference such as `$x` can't be used as
-an alias, however.
+An alias can be the same as an SLQ keyword, such as `count`, `sum` or `where`, and doesn't need
+quotes. For example, `sum(.amount):sum` works. An alias can't be a
+[variable](#predefined-variables), such as `$x`.
 
 ## Whitespace names
 
@@ -622,7 +619,7 @@ $ sq '."film actor" | .actor_id'
 
 ## Select literal
 
-You can select a literal as a column value:
+You can add a column that has the same fixed value in every row:
 
 ```shell
 # Postgres source
@@ -632,7 +629,7 @@ PENELOPE    X  GUINESS
 NICK        X  WAHLBERG
 ```
 
-You may want to alias the literal column:
+The column is named after its value, so you may want to give it an alias:
 
 ```shell
 $ sq '.actor | .first_name, "X":middle_name, .last_name'
@@ -660,7 +657,7 @@ such as immediately after a new install, `sq` falls back to using
 a temporary DB, typically SQLite.
 {{< /alert >}}
 
-Calculator mode is probably better with `--no-header` (`-H`).
+To print just the answer, without the column name, add `--no-header` (`-H`):
 
 ```shell
 $ sq -H 1 + 2 + 3
@@ -742,7 +739,8 @@ PENELOPE    GUINESS    ANACONDA CONFESSIONS
 PENELOPE    GUINESS    ANGELS LIFE
 ```
 
-Here, `.actor_id` is a column that both tables have. If the columns have different names, write a
+Each `join` names a column that links two tables: `actor_id` is in both `actor` and `film_actor`, and
+`film_id` is in both `film_actor` and `film`. If the linking columns have different names, write a
 comparison instead:
 
 ```shell
@@ -754,8 +752,8 @@ store_id  first_name  last_name
 2         Jon         Stephens
 ```
 
-If both tables have a column that you select or filter on, name the table too, as in
-`.actor.actor_id`. Otherwise, the column is <span id="ambiguous-columns"></span>[ambiguous](/docs/query/joins#ambiguous-columns).
+If you select or filter on a column that's in more than one of the tables, say which table you mean,
+as in `.actor.actor_id`. Otherwise, the column is <span id="ambiguous-columns"></span>[ambiguous](/docs/query/joins#ambiguous-columns).
 
 ### Cross-source joins
 
@@ -774,8 +772,8 @@ PENELOPE    GUINESS    23
 PENELOPE    GUINESS    25
 ```
 
-`sq` copies both tables to a temporary database to join them, so this is best suited to smaller
-tables.
+`sq` copies both tables to a temporary database to join them, so cross-source joins are best
+suited to smaller tables.
 
 ### More about joins
 
@@ -808,13 +806,13 @@ actor_id  first_name  last_name     last_update
 5         JOHNNY      LOLLOBRIGIDA  2006-02-15T04:34:33Z
 ```
 
-Other segments follow the order of the SQL clauses. If a query with `unique` or a range gives an
-error or a result you don't expect, see the [Segment order page](/docs/query/segment-order), which
-covers:
+Where you put the other segments usually makes no difference: the database filters rows first, then
+groups them, then sorts them. If a query with `unique` or a range gives an error or a result you
+don't expect, see the [Segment order page](/docs/query/segment-order), which covers:
 
-- <span id="subqueries"></span><span id="columns-of-a-subquery"></span>[Subqueries](/docs/query/segment-order#subqueries), and
+- <span id="subqueries"></span><span id="columns-of-a-subquery"></span>How `sq` uses [subqueries](/docs/query/segment-order#subqueries), and
   [which columns they pass on](/docs/query/segment-order#columns-of-a-subquery)
-- <span id="consecutive-column-selections"></span>[Consecutive column selections](/docs/query/segment-order#consecutive-column-selections)
+- <span id="consecutive-column-selections"></span>Selecting columns [more than once](/docs/query/segment-order#consecutive-column-selections)
 - <span id="joins-after-a-subquery"></span>[Joins after a subquery](/docs/query/segment-order#joins-after-a-subquery)
 - <span id="sorting"></span>[Sorting](/docs/query/segment-order#sorting)
 - <span id="limitations"></span>[Limitations](/docs/query/segment-order#limitations)
@@ -848,4 +846,4 @@ These functions work on every database. Each one links to its details on the
 | <span id="rownum"></span>[`rownum()`](/docs/query/functions#rownum)                                        | Row number, starting at 1                                                                                                                                       |
 
 <span id="proprietary-functions"></span>To call a function that's specific to one database, such as SQLite's
-`strftime`, prefix its name with an underscore. See [proprietary functions](/docs/query/functions#proprietary-functions).
+`strftime`, write an underscore before its name. See [proprietary functions](/docs/query/functions#proprietary-functions).

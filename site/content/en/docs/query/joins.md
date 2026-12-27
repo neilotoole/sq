@@ -88,8 +88,12 @@ $ sq '.film:f | xjoin(.language:l) | .f.title, .l.name'
 
 ## Join types
 
-`join` returns only the rows that match. Use another type to keep rows without a match. For example,
-a left join finds the films that aren't in the inventory:
+`join` is an inner join: it returns only the rows that have a match in both tables. To also keep
+rows without a match, use an outer join. `ljoin` keeps every row of the left table (the one before
+the join), `rjoin` every row of the right table, and `fojoin` every row of both.
+
+For example, this query uses `ljoin` to keep every film, and then `where` to pick out the ones that
+aren't in the inventory:
 
 ```shell
 $ sq '.film
