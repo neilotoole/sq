@@ -231,9 +231,4 @@ you can save a local copy of the JSON Schema for
 
 ## JSON Schema catalog {#schema-catalog}
 
-The links below open the JSON Schemas for the latest version of `sq`. If you're using a different
-version, run the commands instead. <span id="discover-supported-commands"></span>To list the
-commands that your version supports, use
-[`sq help --json`](/docs/cmd/help#finding-an-output-schema).
-
 {{< jsonschema-catalog >}}

@@ -1,7 +1,21 @@
 {{- $revision := trim (resources.Get "jsonschema/REVISION").Content "\r\n" -}}
 {{- $base := printf "/jsonschema/%s/" $revision -}}
 {{- $catalog := (resources.Get "jsonschema/schemacatalog.json").Content | transform.Unmarshal -}}
-<p>Download the <a href="{{ $base }}schemacatalog.json">catalog for <code>{{ $revision }}</code></a> as JSON.</p>
+{{- /* The revision is "dev" if the JSON Schemas have changed since the last release. */}}
+<p>
+  The links below open the JSON Schemas for the
+  {{ if eq $revision "dev" -}}
+    next version of <code>sq</code>, which isn’t released yet.
+  {{- else -}}
+    latest version of <code>sq</code> (revision <code>{{ $revision }}</code>).
+  {{- end }}
+  You can also download <a href="{{ $base }}schemacatalog.json">this catalog as JSON</a>.
+</p>
+<p>
+  If you’re using a different version, run the commands instead.
+  <span id="discover-supported-commands"></span>To list the commands that your version supports, use
+  <a href="/docs/cmd/help#finding-an-output-schema"><code>sq help --json</code></a>.
+</p>
 <table class="jsonschema-catalog">
   <thead>
     <tr>
