@@ -959,48 +959,33 @@ func TestTarget(t *testing.T) {
 	})
 }
 
-func TestRedactSources(t *testing.T) {
-	t.Run("empty_slice", func(t *testing.T) {
-		got := source.RedactSources()
-		require.Empty(t, got)
-	})
+func TestSource_Record(t *testing.T) {
+	var nilSrc *source.Source
+	require.Nil(t, nilSrc.Record(location.Loc.Display))
 
-	t.Run("nil_elements", func(t *testing.T) {
-		got := source.RedactSources(nil, nil)
-		require.Len(t, got, 2)
-		require.Nil(t, got[0])
-		require.Nil(t, got[1])
-	})
+	var nilRec *source.Record
+	require.Nil(t, nilRec.Source())
 
-	t.Run("mixed", func(t *testing.T) {
-		src1 := &source.Source{
-			Handle:   "@db1",
-			Location: "postgres://user:secret@localhost/db1",
-		}
-		src2 := &source.Source{
-			Handle:   "@db2",
-			Location: "/path/to/file.db",
-		}
+	src := &source.Source{
+		Handle:   "@db1",
+		Type:     drivertype.Pg,
+		Location: "postgres://user:secret@localhost/db1",
+		Catalog:  "cat",
+		Schema:   "sch",
+		Options:  options.Options{"conn.max-open": 1},
+	}
 
-		got := source.RedactSources(src1, nil, src2)
-		require.Len(t, got, 3)
+	require.Equal(t, "postgres://user:xxxxx@localhost/db1", src.Record(location.Loc.Display).Location)
+	require.Equal(t, src, src.Record(location.Loc.Reveal).Source())
+	require.Contains(t, src.Location, "secret")
 
-		// Verify src1 is cloned and redacted
-		require.NotSame(t, src1, got[0])
-		require.Equal(t, src1.Handle, got[0].Handle)
-		require.Contains(t, got[0].Location, "xxxxx")
-		require.NotContains(t, got[0].Location, "secret")
-
-		// Verify nil is preserved
-		require.Nil(t, got[1])
-
-		// Verify src2 is cloned (no password to redact)
-		require.NotSame(t, src2, got[2])
-		require.Equal(t, src2.Location, got[2].Location)
-
-		// Verify original sources are not modified
-		require.Contains(t, src1.Location, "secret")
-	})
+	// A resolved location is literal, so text shaped like a placeholder is a
+	// password, and is masked.
+	src.Location = "postgres://user@localhost/db1?password=${env:PW}"
+	require.Equal(t, src.Location, src.Record(location.Loc.Display).Location)
+	src.SecretsResolved = true
+	require.Equal(t, "postgres://user@localhost/db1?password=xxxxx", src.Record(location.Loc.Display).Location)
+	require.Equal(t, src.Location, src.Record(location.Loc.Reveal).Location)
 }
 
 func TestReservedHandles(t *testing.T) {
@@ -1229,15 +1214,21 @@ func TestCollection_String(t *testing.T) {
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(newSource("@sakila")))
 
+	require.NoError(t, coll.Add(&source.Source{
+		Handle: "@pg", Type: drivertype.Pg, Location: "postgres://u:hunter2@h/d",
+	}))
+
 	s := coll.String()
-	require.NotEmpty(t, s)
+	require.Contains(t, s, "@sakila")
+	require.Contains(t, s, "@pg")
+	require.NotContains(t, s, "hunter2")
 }
 
 func TestCollection_MarshalJSON(t *testing.T) {
 	coll := &source.Collection{}
 
 	// Empty collection
-	data, err := json.Marshal(coll)
+	data, err := json.Marshal(coll.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 	require.NotNil(t, data)
 
@@ -1251,7 +1242,7 @@ func TestCollection_MarshalJSON(t *testing.T) {
 	_, err = coll.SetScratch("@src1")
 	require.NoError(t, err)
 
-	data, err = json.Marshal(coll)
+	data, err = json.Marshal(coll.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 	require.Contains(t, string(data), "@src1")
 	require.Contains(t, string(data), "@prod/src2")
@@ -1271,7 +1262,7 @@ func TestCollection_UnmarshalJSON(t *testing.T) {
 	_, err = original.SetScratch("@src1")
 	require.NoError(t, err)
 
-	data, err := json.Marshal(original)
+	data, err := json.Marshal(original.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 
 	// Unmarshal into new collection
@@ -1300,7 +1291,7 @@ func TestCollection_MarshalYAML(t *testing.T) {
 	coll := &source.Collection{}
 
 	// Empty collection
-	data, err := yaml.Marshal(coll)
+	data, err := yaml.Marshal(coll.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 	require.NotNil(t, data)
 
@@ -1312,7 +1303,7 @@ func TestCollection_MarshalYAML(t *testing.T) {
 	_, err = coll.SetActive(src1.Handle, false)
 	require.NoError(t, err)
 
-	data, err = yaml.Marshal(coll)
+	data, err = yaml.Marshal(coll.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 	require.Contains(t, string(data), "@src1")
 	require.Contains(t, string(data), "@prod/src2")
@@ -1329,7 +1320,7 @@ func TestCollection_UnmarshalYAML(t *testing.T) {
 	_, err := original.SetActive(src1.Handle, false)
 	require.NoError(t, err)
 
-	data, err := yaml.Marshal(original)
+	data, err := yaml.Marshal(original.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 
 	// Unmarshal into new collection
@@ -1440,43 +1431,36 @@ func TestGroup_AllGroups(t *testing.T) {
 	require.Len(t, groups, 4) // root, sub1, sub1/nested, sub2
 }
 
-func TestRedactGroup(t *testing.T) {
-	// nil group - should not panic
-	source.RedactGroup(nil)
-
-	// Group with sources containing passwords
-	src := &source.Source{
-		Handle:   "@db",
-		Type:     drivertype.Pg,
-		Location: "postgres://user:secret_password@localhost/db",
-	}
+func TestGroup_Record(t *testing.T) {
+	var nilGroup *source.Group
+	require.Nil(t, nilGroup.Record(location.Loc.Display))
 
 	g := &source.Group{
-		Name:    "prod",
-		Sources: []*source.Source{src},
+		Name: "prod",
+		Sources: []*source.Source{
+			{Handle: "@db", Type: drivertype.Pg, Location: "postgres://user:secret_password@localhost/db"},
+		},
 		Groups: []*source.Group{
 			{
 				Name: "prod/sub",
 				Sources: []*source.Source{
-					{
-						Handle:   "@db2",
-						Type:     drivertype.MySQL,
-						Location: "mysql://user:another_secret@localhost/db",
-					},
+					{Handle: "@db2", Type: drivertype.MySQL, Location: "mysql://user:another_secret@localhost/db"},
 				},
 			},
 		},
 	}
 
-	// Verify original location has password
+	rec := g.Record(location.Loc.Display)
+	require.Equal(t, "postgres://user:xxxxx@localhost/db", rec.Sources[0].Location)
+	require.Equal(t, "mysql://user:xxxxx@localhost/db", rec.Groups[0].Sources[0].Location)
+
+	rec = g.Record(location.Loc.Reveal)
+	require.Equal(t, g.Sources[0].Location, rec.Sources[0].Location)
+	require.Equal(t, g.Groups[0].Sources[0].Location, rec.Groups[0].Sources[0].Location)
+
+	// The record doesn't share anything with the group.
 	require.Contains(t, g.Sources[0].Location, "secret_password")
 	require.Contains(t, g.Groups[0].Sources[0].Location, "another_secret")
-
-	source.RedactGroup(g)
-
-	// Verify locations are redacted
-	require.NotContains(t, g.Sources[0].Location, "secret_password")
-	require.NotContains(t, g.Groups[0].Sources[0].Location, "another_secret")
 }
 
 func TestVerifyIntegrity(t *testing.T) {
@@ -1559,15 +1543,27 @@ func addSrc(t *testing.T, coll *source.Collection, handle string) {
 	require.NoError(t, coll.Add(newSource(handle)))
 }
 
-// TestCollection_Data exercises Collection.Data, including the nil
+// TestCollection_Record exercises Collection.Record, including the nil
 // receiver guard.
-func TestCollection_Data(t *testing.T) {
+func TestCollection_Record(t *testing.T) {
 	var nilColl *source.Collection
-	require.Nil(t, nilColl.Data())
+	require.Nil(t, nilColl.Record(location.Loc.Reveal))
 
 	coll := &source.Collection{}
-	addSrc(t, coll, "@src1")
-	require.NotNil(t, coll.Data())
+	src := newSource("@src1")
+	src.Options = options.Options{"conn.max-open": 1}
+	require.NoError(t, coll.Add(src))
+
+	rec := coll.Record(location.Loc.Reveal)
+	require.Len(t, rec.Sources, 1)
+
+	// Modifying the record leaves the collection as it was.
+	rec.Sources[0].Location = "changed"
+	rec.Sources[0].Options["conn.max-open"] = 2
+	rec.Sources[0] = nil
+	require.NotEqual(t, "changed", src.Location)
+	require.Equal(t, 1, src.Options["conn.max-open"])
+	require.Len(t, coll.Sources(), 1)
 }
 
 // TestCollection_Add_errPaths covers the error branches of Add.

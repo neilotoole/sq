@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func newConfigEditCmd() *cobra.Command {
@@ -168,14 +169,15 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *options.Registry,
 	verbose bool,
 ) ([]byte, error) {
-	tmpSrc := src.Clone()
-	tmpSrc.Options = nil
+	// The edited text is saved, so it must hold the location as it is.
+	rec := src.Record(location.Loc.Reveal)
+	rec.Options = nil
 
 	// Catalog and Schema are tagged omitempty, so they're not rendered
 	// when empty. Catalog, Schema and Options are the last fields of
-	// source.Source that are written to YAML, so the commented-out lines
+	// source.Record that are written to YAML, so the commented-out lines
 	// for the empty fields go at the end of the header.
-	header, err := ioz.MarshalYAML(tmpSrc)
+	header, err := ioz.MarshalYAML(rec)
 	if err != nil {
 		return nil, err
 	}
@@ -183,10 +185,10 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *op
 	sb := strings.Builder{}
 	sb.WriteString(config.SchemaDirectivePrefix + buildinfo.ConfigSchemaURL() + "#/$defs/Source\n")
 	sb.Write(header)
-	if tmpSrc.Catalog == "" {
+	if rec.Catalog == "" {
 		sb.WriteString("#catalog: \n")
 	}
-	if tmpSrc.Schema == "" {
+	if rec.Schema == "" {
 		sb.WriteString("#schema: \n")
 	}
 	sb.WriteString("options:\n")
@@ -230,10 +232,11 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *op
 // is only whitespace, which DuckDB allows, can't be set this way: an edit
 // clears it. A name with other characters is kept as is, spaces included.
 func parseEditedSource(text []byte) (*source.Source, error) {
-	src := &source.Source{}
-	if err := ioz.UnmarshallYAML(text, src); err != nil {
+	rec := &source.Record{}
+	if err := ioz.UnmarshallYAML(text, rec); err != nil {
 		return nil, err
 	}
+	src := rec.Source()
 
 	if strings.TrimSpace(src.Catalog) == "" {
 		src.Catalog = ""

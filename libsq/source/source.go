@@ -61,7 +61,8 @@ func IsReservedHandle(handle string) bool {
 
 var _ slog.LogValuer = (*Source)(nil)
 
-// Source describes a data source.
+// Source describes a data source. It can't be encoded directly: encode the
+// result of [Source.Record].
 type Source struct { //nolint:govet
 	// Note: We disable the govet linter because it wants to reorder
 	// the fields to save a few bytes. However, for the purposes of
@@ -119,6 +120,18 @@ type Source struct { //nolint:govet
 	// the literal bytes that would silently corrupt any '$' they
 	// contain. Never persisted or serialized.
 	SecretsResolved bool `yaml:"-" json:"-"`
+}
+
+// MarshalJSON implements json.Marshaler. It always returns an error: encode the
+// result of [Source.Record] instead, which chooses how the location is written.
+func (s Source) MarshalJSON() ([]byte, error) {
+	return nil, errz.New("source: a Source is encoded through its Record")
+}
+
+// MarshalYAML implements yaml.Marshaler. It always returns an error: encode the
+// result of [Source.Record] instead, which chooses how the location is written.
+func (s Source) MarshalYAML() (any, error) {
+	return nil, errz.New("source: a Source is encoded through its Record")
 }
 
 // LogValue implements slog.LogValuer.
@@ -223,23 +236,6 @@ func (s *Source) Clone() *Source {
 		Options:         s.Options.Clone(),
 		SecretsResolved: s.SecretsResolved,
 	}
-}
-
-// RedactSources returns a new slice, where each element
-// is a clone of the input *Source with its location field
-// redacted. This is useful for printing.
-func RedactSources(srcs ...*Source) []*Source {
-	a := make([]*Source, len(srcs))
-	for i := range a {
-		if srcs[i] == nil {
-			continue
-		}
-
-		a[i] = srcs[i].Clone()
-		a[i].Location = a[i].RedactedLocation()
-	}
-
-	return a
 }
 
 // Target returns @handle.tbl. This is often used in log messages.

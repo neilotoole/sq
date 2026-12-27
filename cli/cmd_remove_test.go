@@ -52,7 +52,7 @@ func TestCmdRemoveOutput(t *testing.T) {
 					check := func(handles ...string) {
 						t.Helper()
 						require.NotContains(t, tr.Out.String(), "example_password")
-						var rows []source.Source
+						var rows []source.Record
 						if format == "--json" {
 							require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &rows))
 						} else {

@@ -417,7 +417,7 @@ func TestConfigWriter_DurationOpt(t *testing.T) {
 		pr := output.NewPrinting()
 		pr.EnableColor(false)
 
-		require.NoError(t, jsonw.WriteJSON(&buf, pr, src))
+		require.NoError(t, jsonw.WriteJSON(&buf, pr, src.Record(pr.LocText())))
 
 		var got map[string]any
 		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))

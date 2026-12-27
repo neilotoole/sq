@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/timez"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // Printing describes color and pretty-printing options.
@@ -437,6 +438,16 @@ func (pr *Printing) SetTheme(p *theme.Palette) {
 	}
 	pr.applyPalette(p)
 	pr.enableStyles(!pr.monochrome)
+}
+
+// LocText returns the function that writes a source location for output:
+// location.Loc.Display, which masks secrets, if pr.Redact is true, and otherwise
+// location.Loc.Reveal.
+func (pr *Printing) LocText() func(location.Loc) string {
+	if pr.Redact {
+		return location.Loc.Display
+	}
+	return location.Loc.Reveal
 }
 
 // Theme returns the resolved theme pr's styles are built from.

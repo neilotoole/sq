@@ -6,6 +6,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func exampleAddedSource() *source.Source {
@@ -40,4 +41,15 @@ func exampleSourceGroup() *source.Group {
 	g, err := exampleCollection().Tree(source.RootGroup)
 	panicOn(err)
 	return g
+}
+
+// exampleRecord returns src as sq writes it. The example locations have no
+// secrets to mask.
+func exampleRecord(src *source.Source) *source.Record {
+	return src.Record(location.Loc.Reveal)
+}
+
+// exampleGroupRecord returns g as sq writes it.
+func exampleGroupRecord(g *source.Group) *source.GroupRecord {
+	return g.Record(location.Loc.Reveal)
 }

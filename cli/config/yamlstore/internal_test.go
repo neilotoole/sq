@@ -3,6 +3,7 @@ package yamlstore
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,9 +23,12 @@ import (
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -1447,4 +1451,39 @@ collection:
 	require.NoError(t, err)
 	require.Contains(t, string(data), "ingest.sample-size: 0", "the saved config keeps the value")
 	require.Contains(t, string(data), "conn.max-idle-time: 5 minutes", "the saved config keeps the value")
+}
+
+// TestStore_Save_EncodeError verifies that a config can't be encoded other than
+// through its record, which would write a file without the sources, and that a
+// save that fails to encode leaves the file as it was.
+func TestStore_Save_EncodeError(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+
+	cfg := config.New()
+	require.NoError(t, cfg.Collection.Add(&source.Source{
+		Handle: "@pg", Type: drivertype.Pg, Location: "postgres://u:hunter2@h/d",
+	}))
+
+	noColl := config.New()
+	noColl.Collection = nil
+	for _, v := range []any{cfg, *cfg, noColl, *noColl} {
+		_, err := json.Marshal(v)
+		require.Error(t, err)
+		_, err = ioz.MarshalYAML(v)
+		require.Error(t, err)
+	}
+
+	store := &Store{Path: filepath.Join(tu.TempDir(t), "sq.yml"), OptionsRegistry: &options.Registry{}}
+	require.NoError(t, store.save(ctx, cfg, false))
+	before, err := os.ReadFile(store.Path)
+	require.NoError(t, err)
+	require.Contains(t, string(before), "postgres://u:hunter2@h/d")
+
+	// A channel can't be encoded. The options aren't validated, so that the
+	// value reaches the encoder.
+	cfg.Options["unencodable"] = make(chan int)
+	require.Error(t, store.save(ctx, cfg, false))
+	after, err := os.ReadFile(store.Path)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after))
 }

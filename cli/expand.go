@@ -137,8 +137,8 @@ func maybeExpandSource(ctx context.Context, ru *run.Run, cmd *cobra.Command,
 // maybeExpandGroup is the source.Group variant of maybeExpandSource.
 // When --expand is set on cmd, it returns a clone of g whose sources
 // (recursively, including subgroups) have been expanded via
-// maybeExpandSource. Mirrors source.RedactGroup, which performs the
-// same walk for the redaction step.
+// maybeExpandSource. source.Group.Record walks the group the same way
+// when a writer encodes it.
 func maybeExpandGroup(ctx context.Context, ru *run.Run, cmd *cobra.Command,
 	g *source.Group,
 ) (*source.Group, error) {
