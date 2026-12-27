@@ -7,6 +7,9 @@ images: []
 weight: 1020
 toc: true
 url: /docs/install
+sidebar_skip: true
+docs_navigation: true
+card_list: false
 ---
 
 Choose your platform. If it isn't listed, see [other ways to install](#other-ways-to-install).
