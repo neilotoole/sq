@@ -39,7 +39,8 @@ $ sq inspect @sakila_rq --overview --json | jq -c '{db_version, db_dialect}'
 
 SQLite's `compile_options` and `module_list` are arrays. Iterate over them with `[]`. Use the keys
 of the settings map in place of `pragma_list`. DuckDB reports numeric and boolean settings in their
-declared types and masks nonempty secret values. For example, `allocator_background_threads` now
+declared types and [masks recognized credentials](/docs/inspect/dbprops), including the full
+`http_proxy` URL. For example, `allocator_background_threads` now
 returns `false` as a boolean. It previously returned the string `"false"`.
 
 Verbose JSON and YAML use the same property map as `--dbprops`. This adds the map to DuckDB and

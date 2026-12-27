@@ -6,14 +6,15 @@ By default, source inspection includes tables and views. This can take
 time for large schemas. To limit the output, choose one of these flags
 when inspecting a source.
 
-  --overview   Show source metadata without listing tables or views.
+  --overview   Skip detailed metadata for each table and view.
   --dbprops    Show only the database properties.
   --catalogs   List the catalogs available through the source.
   --schemata   List the schemas in the source's active catalog.
 
-In JSON and YAML, -v (--verbose) adds db_properties to the source metadata
-when available. Use --overview -v to see the database version and settings
-together without listing tables or views. In text output, -v shows more detail.
+In JSON and YAML, -v (--verbose) adds db_properties when available.
+Use --overview -v to see the database version and settings together.
+SQLite and rqlite settings can include a table_list pragma that lists
+tables and views. In text output, -v shows more detail.
 
 Use --jsonschema to preview the JSON output structure without connecting
 to the source. The source need not exist.
@@ -55,7 +56,7 @@ Examples:
   # Write the HTML schema doc to a file instead of stdout.
   $ sq inspect --html @pg1 -o pg1-schema.html
 
-  # Show source metadata without tables or views.
+  # Show source metadata without per-table details.
   $ sq inspect @pg1 --overview
 
   # Include the database settings in the overview (YAML or JSON).
@@ -83,7 +84,8 @@ Examples:
   $ cat data.xlsx | sq inspect
 
 Inspection flags:
-  -O, --overview           Skip tables and views (-v adds settings in JSON/YAML)
+  -O, --overview           Skip per-table details (-v adds settings in
+                           JSON/YAML)
   -p, --dbprops            Show database properties only
   -C, --catalogs           List catalogs only
   -S, --schemata           List schemas (in current catalog) only

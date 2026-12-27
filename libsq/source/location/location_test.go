@@ -1095,6 +1095,10 @@ func TestIsSecretQueryParam(t *testing.T) {
 		{key: "clientSecret", want: true},
 		{key: "accessToken", want: true},
 		{key: "OAuth2Secret", want: true},
+		{key: "http_proxy", want: true},
+		{key: "azure_http_proxy", want: true},
+		{key: "s3_secret_access_key", want: true},
+		{key: "AZURE_STORAGE_CONNECTION_STRING", want: true},
 		// Non-secrets, including near-misses.
 		{key: "clientId", want: false},
 		{key: "clientID", want: false},

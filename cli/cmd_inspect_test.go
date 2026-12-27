@@ -153,6 +153,19 @@ func nativeModules(t *testing.T, value any) []string {
 	return names
 }
 
+func TestCmdInspect_DuckDBRepository(t *testing.T) {
+	path := filepath.Join(tu.TempDir(t), "repo.duckdb")
+	require.NoError(t, ioz.CopyFile(path, proj.Abs("drivers/duckdb/testdata/empty.duckdb"), true))
+	src := testh.MakeDuckDBSource("@repo", path)
+	src.Location += "?custom_extension_repository=https%3A%2F%2Fsample%3Asynthetic%40example.invalid%2Frepo"
+	tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+	require.NoError(t, tr.Exec("inspect", src.Handle, "--overview", "-v", "--json", "-M"))
+	require.NotContains(t, tr.OutString(), "synthetic")
+	var md metadata.Source
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &md))
+	require.Equal(t, stringz.Redacted, md.DBProperties["custom_extension_repository"])
+}
+
 func TestCmdInspect_DBPropertiesOnlyWhenRequested(t *testing.T) {
 	th := testh.New(t)
 	src := source.Source{Handle: "@badprops", Type: drivertype.SQLite, Location: "sqlite3://" + tu.TempFile(t, "props.db")}

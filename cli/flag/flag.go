@@ -98,7 +98,7 @@ const (
 
 	InspectOverview      = "overview"
 	InspectOverviewShort = "O"
-	InspectOverviewUsage = "Skip tables and views (-v adds settings in JSON/YAML)"
+	InspectOverviewUsage = "Skip per-table details (-v adds settings in JSON/YAML)"
 
 	PasswordPrompt      = "password"
 	PasswordPromptShort = "p"

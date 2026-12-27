@@ -15,7 +15,7 @@ source's database, such as its settings. This page describes that output.
 
 To see the database version alongside these settings, run
 `sq inspect @source --overview -v --yaml` or use `--json` in place of `--yaml`. The
-[overview](/docs/inspect/source#overview) skips tables and views.
+[overview](/docs/inspect/source#overview) skips detailed metadata for each table and view.
 
 The examples use the `--yaml` format. The `--json` format has the same keys and values.
 
@@ -49,7 +49,8 @@ Full output: [`dbprops-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/ma
 ### SQLite
 
 SQLite reports its pragmas. `compile_options` and `module_list` are lists, even when they have
-one value. rqlite reads its pragmas through its query API.
+one value. rqlite reads its pragmas through its query API. The `table_list` pragma lists tables
+and views, even in `--overview -v` output.
 
 ```shell
 $ sq inspect @sakila_sl3 --dbprops --yaml
@@ -113,4 +114,8 @@ numbers, booleans, lists, maps or null.
 In verbose JSON or YAML, the same map appears as
 [`db_properties`](/docs/inspect/source#source-db_properties) in the source and overview output.
 When the driver has no properties, `--dbprops` prints `{}` and verbose source output omits the field.
-DuckDB masks nonempty values for `password` and names ending in `_password`, `_secret`, or `_token`.
+DuckDB masks recognized nonempty credentials with `xxxxx`. These include `password`, names ending
+in `_password`, `_secret` or `_token`, and the settings `s3_secret_access_key` and
+`azure_storage_connection_string`. DuckDB also masks the entire `http_proxy` and `azure_http_proxy`
+URLs because they can contain passwords. If `sq` recognizes credentials in another URL setting,
+such as an extension repository, it masks that URL too.

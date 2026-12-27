@@ -14,6 +14,14 @@ func TestSettingValue(t *testing.T) {
 		want             any
 	}{
 		{"password", "VARCHAR", "synthetic", "xxxxx"},
+		{"http_proxy", "VARCHAR", "http://proxy.invalid:3128", "xxxxx"},
+		{"http_proxy", "VARCHAR", "", ""},
+		{"azure_http_proxy", "VARCHAR", "http://proxy.invalid:3128", "xxxxx"},
+		{"s3_secret_access_key", "VARCHAR", "synthetic", "xxxxx"},
+		{"azure_storage_connection_string", "VARCHAR", "synthetic", "xxxxx"},
+		{"custom_extension_repository", "VARCHAR", "https://sample@example.invalid/repo", "xxxxx"},
+		{"autoinstall_extension_repository", "VARCHAR", "https://example.invalid/repo?token=sample", "xxxxx"},
+		{"custom_extension_repository", "VARCHAR", "https://example.invalid/repo", "https://example.invalid/repo"},
 		{"http_proxy_password", "VARCHAR", "", ""},
 		{"some_secret", "VARCHAR", "synthetic", "xxxxx"},
 		{"some_token", "VARCHAR", "synthetic", "xxxxx"},

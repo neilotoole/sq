@@ -2,6 +2,7 @@ package rqlite
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
@@ -77,6 +79,33 @@ func TestFetchServerVersion(t *testing.T) {
 		_, err := fetchServerVersion(ctx, &source.Source{Location: "rqlite://localhost"})
 		require.ErrorIs(t, err, context.Canceled)
 	})
+}
+
+// TestOverviewVersionProbe distinguishes a canceled inspection from an
+// unavailable version endpoint. Only the former should fail the overview.
+func TestOverviewVersionProbe(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cause := errz.New("stop inspection")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		cancel(cause)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	src := &source.Source{Location: "rqlite://" + strings.TrimPrefix(srv.URL, "http://")}
+	md, err := getSourceMetadata(ctx, src, db, true)
+	srv.Close()
+	require.ErrorIs(t, err, cause)
+	require.Nil(t, md)
+
+	md, err = getSourceMetadata(t.Context(), src, db, true)
+	require.NoError(t, err)
+	require.Empty(t, md.DBVersion)
+	require.NotNil(t, md.DBDialect)
+	require.NotEmpty(t, md.DBDialect.Version)
 }
 
 func TestSetSourceVersions(t *testing.T) {

@@ -37,14 +37,15 @@ By default, source inspection includes tables and views. This can take
 time for large schemas. To limit the output, choose one of these flags
 when inspecting a source.
 
-  --overview   Show source metadata without listing tables or views.
+  --overview   Skip detailed metadata for each table and view.
   --dbprops    Show only the database properties.
   --catalogs   List the catalogs available through the source.
   --schemata   List the schemas in the source's active catalog.
 
-In JSON and YAML, -v (--verbose) adds db_properties to the source metadata
-when available. Use --overview -v to see the database version and settings
-together without listing tables or views. In text output, -v shows more detail.
+In JSON and YAML, -v (--verbose) adds db_properties when available.
+Use --overview -v to see the database version and settings together.
+SQLite and rqlite settings can include a table_list pragma that lists
+tables and views. In text output, -v shows more detail.
 
 Use --jsonschema to preview the JSON output structure without connecting
 to the source. The source need not exist.
@@ -81,7 +82,7 @@ Use --html with --output to save a standalone page.`,
   # Write the HTML schema doc to a file instead of stdout.
   $ sq inspect --html @pg1 -o pg1-schema.html
 
-  # Show source metadata without tables or views.
+  # Show source metadata without per-table details.
   $ sq inspect @pg1 --overview
 
   # Include the database settings in the overview (YAML or JSON).
@@ -142,7 +143,7 @@ Use --html with --output to save a standalone page.`,
 	cmd.Flags().BoolP(flag.InspectSchemata, flag.InspectSchemataShort, false, flag.InspectSchemataUsage)
 
 	setFlagDescription(cmd, OptFormat.Flag().Name, "Choose a format for metadata or a schema diagram.")
-	setFlagDescription(cmd, flag.InspectOverview, "Omit the tables, table count and view count from the source metadata. "+
+	setFlagDescription(cmd, flag.InspectOverview, "Omit the top-level tables, table_count and view_count fields. "+
 		"Use --overview -v with JSON or YAML to include db_properties when available.")
 	setFlagDescription(cmd, flag.InspectDBProps, "Return the underlying database's driver-specific properties.")
 	setFlagDescription(cmd, flag.InspectCatalogs, "List the catalogs available through the source.")

@@ -3,6 +3,7 @@ package tablew
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -12,6 +13,15 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
+
+func TestMetadataWriter_DBPropertiesUint64(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	var buf bytes.Buffer
+	w := NewMetadataWriter(&buf, pr)
+	require.NoError(t, w.DBProperties(map[string]any{"limit": uint64(math.MaxUint64)}))
+	require.Contains(t, buf.String(), pr.NumberInt.Sprint("18446744073709551615"))
+}
 
 func TestMetadataWriter_CatalogColorReset(t *testing.T) {
 	pr := output.NewPrinting()

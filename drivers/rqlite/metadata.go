@@ -1096,6 +1096,9 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		return nil, errw(err)
 	}
 	serverVersion, err := fetchServerVersion(ctx, src)
+	if cause := context.Cause(ctx); cause != nil {
+		return nil, errz.Err(cause)
+	}
 	if err != nil {
 		lg.FromContext(ctx).Debug("Cannot read rqlite server version", lga.Src, src.Handle, lga.Err, err)
 	}

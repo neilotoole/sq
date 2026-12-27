@@ -1838,14 +1838,7 @@ func isHTTPBase(base string, sentinels []string) bool {
 
 // isSecretURLParam also recognizes signed HTTP request credentials. Scope
 // these names to HTTP so a database parameter such as key stays readable.
-//
-// The value of ClickHouse's http_proxy is a URL that can have a password. If
-// the password has an unescaped delimiter in it, or "@host" is missing,
-// hasEmbeddedUserinfo doesn't find it.
 func isSecretURLParam(key string, httpURL bool) bool {
-	if strings.EqualFold(key, "http_proxy") {
-		return true
-	}
 	if httpURL {
 		switch strings.ToLower(key) {
 		case "key", "api-key", "x-api-key", "subscription-key", "sig", "signature", "security-token",
@@ -1868,7 +1861,12 @@ func isSecretURLParam(key string, httpURL bool) bool {
 func IsSecretQueryParam(key string) bool {
 	k := strings.ToLower(key)
 	switch k {
+	// ClickHouse and DuckDB accept proxy URLs that may include a password.
+	// Mask the whole value even if the URL has malformed userinfo.
+	case "http_proxy", "azure_http_proxy":
+		return true
 	case "password", "passwd", "pwd", "pw", "secret", "token",
+		"s3_secret_access_key", "azure_storage_connection_string",
 		"apikey", "api_key", "access_token", "auth_token",
 		"clientsecret", "accesstoken", "oauth2secret":
 		return true

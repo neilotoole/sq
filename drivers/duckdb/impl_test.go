@@ -303,8 +303,11 @@ func TestDBProperties(t *testing.T) {
 	defer func() { require.NoError(t, conn.Close()) }()
 	_, err = conn.ExecContext(ctx, "SET http_proxy_password = 'synthetic_value'")
 	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, "SET http_proxy = 'http://proxy.invalid:3128'")
+	require.NoError(t, err)
 	props, err = drvr.DBProperties(ctx, conn)
 	require.NoError(t, err)
+	require.Equal(t, "xxxxx", props["http_proxy"])
 	require.Equal(t, "xxxxx", props["http_proxy_password"])
 }
 

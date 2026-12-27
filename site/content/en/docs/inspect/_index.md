@@ -68,7 +68,7 @@ repeatedly inspect the same `stdin` data, you should probably just [`sq add`](/d
 {{< /alert >}}
 
 By default, `sq inspect` includes tables, views and columns. For the database version and settings
-without the table list, see [`--overview -v`](#source-overview).
+without per-table details, see [`--overview -v`](#source-overview).
 
 For what each field in the `--json` and `--yaml` output means, see the
 [source output reference](/docs/inspect/source).
@@ -286,11 +286,13 @@ The `svg-erd` and `png-erd` diagrams are laid out by Graphviz, so they look diff
 
 ## Source overview
 
-Use `--overview` (`-O`) to skip reading tables and views. This can save time on large schemas.
+Use `--overview` (`-O`) to skip reading detailed metadata for each table and view. This can save
+time on large schemas.
 
 ![sq inspect overview text](sq_inspect_source_overview_text.png)
 
 To see the database version and settings together, use **`--overview -v`** with YAML or JSON.
+SQLite and rqlite can include a list of tables and views in `db_properties.table_list`.
 
 | What you want                     | Command                                      |
 | --------------------------------- | -------------------------------------------- |

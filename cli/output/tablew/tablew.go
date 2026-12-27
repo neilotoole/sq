@@ -80,6 +80,8 @@ func (t *table) renderResultCell(knd kind.Kind, val any) string {
 		return style.Sprint(stringz.FormatFloat(val))
 	case int64:
 		return style.Sprint(strconv.FormatInt(val, 10))
+	case uint64:
+		return style.Sprint(strconv.FormatUint(val, 10))
 	case bool:
 		return style.Sprint(strconv.FormatBool(val))
 	case time.Time:
