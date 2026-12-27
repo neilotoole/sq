@@ -541,10 +541,68 @@ func TestCollection_MoveHandleToGroup_conflictsWithExistingSource(t *testing.T) 
 	src2 := newSource("@prod/db")
 	require.NoError(t, coll.Add(src2))
 
-	gotSrc, err := coll.MoveHandleToGroup(src1.Handle, "sakila")
-	// This is effectively no-op
+	gotSrc, err := coll.MoveHandleToGroup(src2.Handle, "sakila")
 	require.Error(t, err, "group 'sakila' should conflict with handle @sakila")
 	require.Nil(t, gotSrc)
+}
+
+// TestCollection_RenameSource_ignoresOwnHandle verifies that a source's
+// current handle doesn't conflict with its new one, because the rename
+// itself removes it. A conflict with any other source is still an error.
+func TestCollection_RenameSource_ignoresOwnHandle(t *testing.T) {
+	testCases := []struct {
+		name      string
+		others    []string
+		oldHandle string
+		newHandle string
+		wantErr   bool
+	}{
+		{name: "into_own_group", oldHandle: "@sakila", newHandle: "@sakila/sqlite"},
+		{name: "into_own_group_nested", oldHandle: "@sakila", newHandle: "@sakila/dev/sqlite"},
+		{name: "out_of_own_group", oldHandle: "@sakila/sqlite", newHandle: "@sakila"},
+		{name: "out_of_own_group_nested", oldHandle: "@sakila/dev/sqlite", newHandle: "@sakila"},
+		{
+			name: "group_has_other_source", others: []string{"@sakila/pg"},
+			oldHandle: "@sakila/sqlite", newHandle: "@sakila", wantErr: true,
+		},
+		{
+			name: "nests_under_other_source", others: []string{"@prod"},
+			oldHandle: "@sakila", newHandle: "@prod/sakila", wantErr: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			coll := &source.Collection{}
+			require.NoError(t, coll.Add(newSource(tc.oldHandle)))
+			for _, handle := range tc.others {
+				require.NoError(t, coll.Add(newSource(handle)))
+			}
+			_, err := coll.SetActive(tc.oldHandle, false)
+			require.NoError(t, err)
+
+			gotSrc, err := coll.RenameSource(tc.oldHandle, tc.newHandle)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.True(t, coll.IsExistingSource(tc.oldHandle), "a failed rename changes nothing")
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, tc.newHandle, gotSrc.Handle)
+			require.Equal(t, tc.newHandle, coll.ActiveHandle())
+			require.False(t, coll.IsExistingSource(tc.oldHandle))
+		})
+	}
+}
+
+func TestCollection_MoveHandleToGroup_ownName(t *testing.T) {
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(newSource("@sakila")))
+
+	gotSrc, err := coll.MoveHandleToGroup("@sakila", "sakila")
+	require.NoError(t, err, "the move itself removes the conflicting handle @sakila")
+	require.Equal(t, "@sakila/sakila", gotSrc.Handle)
 }
 
 func TestCollection_RenameSource(t *testing.T) {
@@ -586,7 +644,7 @@ func TestCollection_RenameSource_conflictsWithExistingGroup(t *testing.T) {
 	require.Error(t, err)
 	require.Nil(t, gotSrc)
 
-	gotSrc, err = coll.RenameSource(src1.Handle, "@prod")
+	gotSrc, err = coll.RenameSource(src2.Handle, "@prod")
 	require.Error(t, err)
 	require.Nil(t, gotSrc)
 }

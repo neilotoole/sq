@@ -272,16 +272,21 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 		return src, nil
 	}
 
-	if c.isExistingHandle(newHandle) {
+	// The rename removes oldHandle, so src itself can't conflict: check
+	// newHandle against the other sources only.
+	others := &Collection{}
+	others.data.Sources = lo.Without(c.data.Sources, src)
+
+	if others.isExistingHandle(newHandle) {
 		return nil, errz.Errorf("conflict: new handle %s already exists", newHandle)
 	}
 
-	if c.isExistingGroup(newHandle[1:]) {
+	if others.isExistingGroup(newHandle[1:]) {
 		return nil, errz.Errorf("conflict: new handle %s conflicts with existing group %q",
 			newHandle, newHandle[1:])
 	}
 
-	if err = c.requireNoAncestorHandle(groupFromHandle(newHandle)); err != nil {
+	if err = others.requireNoAncestorHandle(groupFromHandle(newHandle)); err != nil {
 		return nil, err
 	}
 
@@ -392,12 +397,6 @@ func (c *Collection) MoveHandleToGroup(handle, toGroup string) (*Source, error) 
 
 	if err := ValidGroup(toGroup); err != nil {
 		return nil, err
-	}
-
-	if toGroup != "/" {
-		if err := c.requireNoAncestorHandle(toGroup); err != nil {
-			return nil, err
-		}
 	}
 
 	var newHandle string
