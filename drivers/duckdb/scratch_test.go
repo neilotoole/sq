@@ -3,6 +3,7 @@ package duckdb_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -19,9 +20,13 @@ import (
 // to, and that cleanup deletes its files, whether or not they exist.
 func TestNewScratchSource(t *testing.T) {
 	th := testh.New(t)
-	// The path must not be taken for a secret placeholder.
-	dir := filepath.Join(tu.TempDir(t), "${env:SQ_TEST_NOT_A_SECRET}")
-	require.NoError(t, os.Mkdir(dir, 0o700))
+	dir := tu.TempDir(t)
+	if runtime.GOOS != "windows" {
+		// The path must not be taken for a secret placeholder. A Windows path can't
+		// have one, as it can't have a colon.
+		dir = filepath.Join(dir, "${env:SQ_TEST_NOT_A_SECRET}")
+		require.NoError(t, os.Mkdir(dir, 0o700))
+	}
 	fpath := filepath.Join(dir, "scratch.db")
 
 	src, clnup, err := duckdb.NewScratchSource(th.Context, fpath)
