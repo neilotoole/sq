@@ -1031,7 +1031,8 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 		if drvr, err = ru.DriverRegistry.DriverFor(typ); err != nil {
 			return loc, "", err
 		}
-		probe := &source.Source{Type: typ, Location: location.Parse(typ, loc)}
+		// loc is unescaped already, so it isn't a template.
+		probe := &source.Source{Type: typ, Location: location.ParseLiteral(typ, loc)}
 		if _, err = drvr.ValidateSource(probe); err != nil {
 			return loc, "", err
 		}

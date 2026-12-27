@@ -137,7 +137,7 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 		// Resolve the download once, before the detectors run concurrently.
 		// If the first GET fails there's no stream for them to share, and
 		// each would start a new download into the same directory (gh1797).
-		src := &source.Source{Handle: handle, Location: location.Parse(drivertype.None, loc)}
+		src := &source.Source{Handle: handle, Location: location.ParseLiteral(drivertype.None, loc)}
 		file, stream, dlErr := fs.maybeStartDownload(ctx, src, false)
 		if dlErr != nil {
 			err = errz.Wrap(dlErr, "detect")
@@ -158,7 +158,7 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 		}
 	default:
 		newRdrFn = func(ctx context.Context) (io.ReadCloser, error) {
-			src := &source.Source{Handle: handle, Location: location.Parse(drivertype.None, loc)}
+			src := &source.Source{Handle: handle, Location: location.ParseLiteral(drivertype.None, loc)}
 			return fs.newReader(ctx, src, false)
 		}
 	}

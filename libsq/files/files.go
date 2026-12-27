@@ -581,9 +581,9 @@ func (fs *Files) newReader(ctx context.Context, src *source.Source, finalRdr boo
 	loc := src.Location.Reveal()
 	switch location.TypeOf(loc) {
 	case location.TypeUnknown:
-		return nil, errz.Errorf("unknown source location type: %s", location.Redact(loc))
+		return nil, errz.Errorf("unknown source location type: %s", src.Location.Display())
 	case location.TypeSQL:
-		return nil, errz.Errorf("invalid to read SQL source: %s", location.Redact(loc))
+		return nil, errz.Errorf("invalid to read SQL source: %s", src.Location.Display())
 	case location.TypeFile:
 		return errz.Return(os.Open(loc))
 	case location.TypeStdin:
@@ -748,7 +748,7 @@ func (fs *Files) Ping(ctx context.Context, src *source.Source) error {
 		return nil
 	case location.TypeFile:
 		if _, err := os.Stat(src.Location.Reveal()); err != nil {
-			return errz.Wrapf(err, "ping: failed to stat file source %s: %s", src.Handle, src.Location.Reveal())
+			return errz.Wrapf(err, "ping: failed to stat file source %s: %s", src.Handle, src.Location.Display())
 		}
 		return nil
 
