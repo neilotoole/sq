@@ -182,6 +182,13 @@ func TestExecScript(t *testing.T) {
 			[]int{2},
 		},
 		{
+			// The last COMMIT leaves no transaction open.
+			"autocommit_off_at_end", "", "",
+			"SET autocommit = 0; INSERT INTO t VALUES (1); COMMIT;",
+			libsq.ScriptResult{Stmts: 3, Affected: 1},
+			nil,
+		},
+		{
 			"autocommit", "", "",
 			"SET autocommit = 0; INSERT INTO t VALUES (1); ROLLBACK; INSERT INTO t VALUES (2); COMMIT; " +
 				"INSERT INTO t VALUES (3); SET @@session.autocommit = 1; ROLLBACK; " +
