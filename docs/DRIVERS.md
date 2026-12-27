@@ -96,21 +96,24 @@ past drivers shipped without some of them. Work through the list.
    [`cli/run.go`](../cli/run.go) registers the driver for the CLI, and
    `h.registry.AddProvider(...)` in [`testh/testh.go`](../testh/testh.go) registers it for the
    test harness. Without the second, no test can open the source.
-4. **Location parsing**, in
-   [`libsq/source/location/location.go`](../libsq/source/location/location.go):
+4. **Locations**. `source.Source.Location` is a
+   [`location.Loc`](../libsq/source/location/loc.go), which hides the location's secrets however
+   it's printed, logged or encoded. Get its raw text from `src.Location.Reveal()`, and only to
+   connect. Pass `src.Location` itself to logs and errors. Parsing is in
+   [`location.go`](../libsq/source/location/location.go):
    - Add the URL scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`. Add a scheme to
      `fileDBSchemes` only if its bare `scheme:path` form names a database file.
      Network drivers use `scheme://...`.
-   - For a scheme that [xo/dburl](https://github.com/xo/dburl) knows, add a case to `Parse`'s
+   - For a scheme that [xo/dburl](https://github.com/xo/dburl) knows, add a case to `ParseFields`'
      `switch fields.Scheme` that sets the driver type and database name.
    - For a scheme that dburl doesn't know (as with `rqlite` and `databricks`), dburl can't parse
-     or format the location, so add a bypass in each place it's used: in `Parse`, in `short`
-     (which `Short` calls), and in `parseSourceLoc` in
+     or format the location, so add a bypass in each place it's used: in `ParseFields`, in
+     `short` (which `Loc.Short` uses), and in `parseSourceLoc` in
      [`cli/complete_location_suggestions.go`](../cli/complete_location_suggestions.go). `bigquery`
      has them too: dburl knows the scheme, but can't parse a project such as `example.com:my-proj`.
    - `redactRaw` handles file DB paths separately and uses `net/url` for network URLs,
      including SQL schemes in `dbSchemes` and registered dburl aliases. Check that
-     `Redact` and `RedactLiteral` handle the new driver's location syntax.
+     `Loc.Display` handles the new driver's location syntax.
    - Add any new secret-bearing query parameter to `IsSecretQueryParam`, which drives masking,
      redaction and completion's secret stripping.
    - A parse error must not show any part of the location that could hold a password, and neither
@@ -120,6 +123,19 @@ past drivers shipped without some of them. Work through the list.
      If the driver's library parses the location itself, call `url.Parse` first, and if the driver
      changes the location before passing it on, such as its scheme, mask the library's parse error
      too.
+   - Add each form of location that the driver accepts to
+     [`corpus.txt`](../testh/loccorpus/corpus.txt), and a `TestConnect_Golden` that records what
+     the driver passes to its library, as in
+     [`drivers/oracle`](../drivers/oracle/golden_internal_test.go). Then update the golden files
+     with the command below, and check that every masked form in the new entries hides the password:
+
+     ```bash
+     go test -run Golden ./drivers/{driver} ./libsq/source/location ./libsq/files ./cli \
+       ./cli/output ./cli/diff -update
+     ```
+   - Add a location with a password to `TestLocationSecrets` in
+     [`cli/location_secrets_test.go`](../cli/location_secrets_test.go), which fails until you do.
+     It checks that no command prints or logs the password.
 5. **Shell completion**: implement `ConnParams` and `LocationShape`, which `driver.SQLDriver`
    declares; add a `TestDriverShape_{Driver}` to
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
@@ -594,7 +610,7 @@ or `Schema` ([#652](https://github.com/neilotoole/sq/issues/652),
 
 At `sq add`, `ValidateSource` may receive a location that still holds `${...}` secret
 references, such as `${env:PGPASS}`, or that is one whole reference, such as `${keyring:...}`
-from `sq add --store keyring`. Find references with `secret.ExtractRefs` rather than looking for
+from `sq add --store keyring`. Find references with `src.Location.Refs()` rather than looking for
 `${`, since `$${` is an escape. Then either skip the checks that need the resolved text, as
 ClickHouse and rqlite do, or validate the template with each reference replaced by a stand-in, as
 Databricks and BigQuery do, deferring a whole-location reference to connect time. Otherwise
