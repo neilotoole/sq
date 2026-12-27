@@ -155,7 +155,7 @@ it may be necessary to explicitly tell `sq` to use a header row (or not).
 $ sq add ./actor.csv --ingest.header
 ```
 
-Use `sq add ./actor.csv --jsonschema` to see the JSON Schema for a newly added
+Use `sq add ./actor.csv --jsonschema` to print the {{< jsonschema "add/add" >}} for a newly added
 source. This works without opening the file or changing your configuration.
 
 ## Reference

@@ -5,7 +5,7 @@ description: The fields of sq inspect --dbprops output
 lead: ""
 draft: false
 images: []
-weight: 1223
+weight: 1224
 toc: true
 url: /docs/inspect/dbprops
 ---
@@ -26,7 +26,7 @@ databases.
 Postgres reports its server settings:
 
 ```shell
-$ sq inspect @sakila_pg --dbprops --yaml
+$ sq inspect @sakila/pg --dbprops --yaml
 ```
 
 <!-- dprint-ignore -->
@@ -47,7 +47,7 @@ Full output: [`dbprops-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/ma
 SQLite reports its pragmas. Some values are lists:
 
 ```shell
-$ sq inspect @sakila_sl3 --dbprops --yaml
+$ sq inspect @sakila/sl3 --dbprops --yaml
 ```
 
 <!-- dprint-ignore -->
@@ -75,7 +75,7 @@ SQL Server reports its configuration options and its server properties together,
 both styles appear:
 
 ```shell
-$ sq inspect @sakila_ms --dbprops --yaml
+$ sq inspect @sakila/ms --dbprops --yaml
 ```
 
 <!-- dprint-ignore -->
