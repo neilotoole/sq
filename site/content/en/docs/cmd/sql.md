@@ -96,6 +96,19 @@ and `--xml`, each result is a document of its own. An `--xlsx` file can hold onl
 If you pipe the output to a command that exits early, such as `head`, the script stops too, and the
 rest of its statements don't run.
 
+### Progress
+
+If a script takes more than two seconds, `sq` shows a progress bar in the terminal, with how much of
+the script has run:
+
+```text
+Execute script     ∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙     232.8 MB / 279.8 MB 83.2%   2s
+```
+
+The percentage is of the script's size, and not of the time it takes. A short statement can be slow,
+such as one that creates an index. If the script comes from a pipe, `sq` can't know its size, and
+shows the number of statements instead.
+
 ### Errors and transactions
 
 The script stops at the first statement that fails. The error shows where it is:

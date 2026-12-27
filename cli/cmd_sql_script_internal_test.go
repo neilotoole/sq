@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestCtxReader_Cancel verifies that canceling ctx ends a read that is waiting
@@ -85,4 +87,26 @@ func TestHumanizeError_Script(t *testing.T) {
 			require.EqualError(t, humanizeError(err), tc.want)
 		})
 	}
+}
+
+func TestScriptSize(t *testing.T) {
+	fpath := filepath.Join(tu.TempDir(t), "x.sql")
+	require.NoError(t, os.WriteFile(fpath, []byte("SELECT 1;"), 0o600))
+	f, err := os.Open(fpath)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, f.Close()) }()
+	require.Equal(t, int64(9), scriptSize(f))
+
+	// What has already been read doesn't count, and the position is unchanged.
+	_, err = f.Seek(4, io.SeekStart)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), scriptSize(f))
+	require.Equal(t, int64(5), scriptSize(f))
+
+	pr, pw, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, pr.Close()) }()
+	defer func() { require.NoError(t, pw.Close()) }()
+	require.Equal(t, int64(0), scriptSize(pr))
+	require.Equal(t, int64(0), scriptSize(nil))
 }

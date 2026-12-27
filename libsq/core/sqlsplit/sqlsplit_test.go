@@ -267,3 +267,24 @@ func TestUnquote(t *testing.T) {
 		require.Equal(t, want, sqlsplit.Unquote(tok), tok)
 	}
 }
+
+func TestSplitter_Offset(t *testing.T) {
+	const input = bom + "SELECT 1; -- caf\u00e9\n SELECT 2;\n\n"
+	for name, r := range map[string]io.Reader{
+		"normal": strings.NewReader(input),
+		"slow":   iotest.OneByteReader(strings.NewReader(input)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			sp := sqlsplit.New(r, sqlsplit.SQLite())
+			require.Equal(t, int64(0), sp.Offset())
+			for _, end := range []string{"1;", "2;"} {
+				_, err := sp.Next()
+				require.NoError(t, err)
+				require.Equal(t, int64(strings.Index(input, end)+len(end)), sp.Offset())
+			}
+			_, err := sp.Next()
+			require.ErrorIs(t, err, io.EOF)
+			require.Equal(t, int64(len(input)), sp.Offset())
+		})
+	}
+}

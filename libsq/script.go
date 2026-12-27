@@ -36,6 +36,10 @@ type ScriptOpts struct {
 
 	// Name identifies the script in errors, such as "schema.sql".
 	Name string
+
+	// Size is the size of the script in bytes, or zero if it's not known. With
+	// it, the progress bar shows how much of the script has run.
+	Size int64
 }
 
 // ScriptResult says what a script did.
@@ -122,7 +126,7 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 	}
 	defer func() { closeQueryConn(log, conn, err) }()
 
-	bar := progress.FromContext(ctx).NewUnitCounter("Execute script", "stmt")
+	bar := newScriptBar(ctx, opts.Size)
 	defer bar.Stop()
 
 	x := &scriptExec{
@@ -131,6 +135,7 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 		conn: conn,
 		opts: opts,
 		res:  &res,
+		bar:  bar,
 	}
 	if arger, ok := grip.SQLDriver().(driver.ScriptQueryArger); ok {
 		if x.queryArgs, err = arger.ScriptQueryArgs(conn); err != nil {
@@ -157,7 +162,7 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 			return res, errz.Err(&ScriptError{Cause: stmtErr, Name: opts.Name, Line: stmt.Line, Stmt: stmt.Ordinal})
 		}
 		res.Stmts++
-		bar.Incr(1)
+		bar.stmtDone(splitter.Offset())
 	}
 
 	if res.Stmts == 0 {
@@ -188,6 +193,7 @@ type scriptExec struct {
 	grip driver.Grip
 	conn *sql.Conn
 	res  *ScriptResult
+	bar  *scriptBar
 	tx   scriptTx
 	opts ScriptOpts
 
@@ -336,7 +342,7 @@ func (x *scriptExec) copyIn(ctx context.Context, stmt sqlsplit.Stmt) (affected i
 	if !ok {
 		return 0, errz.Errorf("%s: COPY ... FROM STDIN is not supported", x.dlct.Type)
 	}
-	affected, err = copier.ExecCopyIn(ctx, x.conn, stmt.Text, stmt.CopyData)
+	affected, err = copier.ExecCopyIn(ctx, x.conn, stmt.Text, x.bar.copyReader(stmt.CopyData))
 	if err != nil && ctx.Err() != nil {
 		return 0, ctx.Err()
 	}

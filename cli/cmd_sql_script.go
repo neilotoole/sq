@@ -80,6 +80,7 @@ func execSQLScript(cmd *cobra.Command, args []string) error {
 	start := time.Now()
 	res, err := libsq.ExecScript(ctx, grip, &ctxReader{ctx: ctx, r: script}, libsq.ScriptOpts{
 		Name: name,
+		Size: scriptSize(script),
 		CheckStmt: func(stmt string) error {
 			checkErr := checkDocumentSourceStmt(ru.Grips, src, stmt)
 			if checkErr == nil && mode == driver.ModeReadOnlyExplicit {
@@ -174,6 +175,24 @@ func openScript(ctx context.Context, fpath string) (*os.File, error) {
 		return nil, errz.Err(err)
 	}
 	return f, nil
+}
+
+// scriptSize returns the number of bytes left to read in f, or zero if that isn't
+// known, as for a pipe.
+func scriptSize(f *os.File) int64 {
+	if f == nil {
+		return 0
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return 0
+	}
+	// Whatever opened stdin can have read some of it.
+	pos, err := f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0
+	}
+	return max(fi.Size()-pos, 0)
 }
 
 // checkScriptDialect returns an error if drvr can't run SQL scripts.

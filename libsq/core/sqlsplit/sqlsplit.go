@@ -129,6 +129,7 @@ const (
 // memory at a time.
 type Splitter struct {
 	r     *bufio.Reader
+	src   *countReader // What r reads from.
 	rules *Rules
 
 	// copyData is that of the last statement, if any.
@@ -153,7 +154,28 @@ type Splitter struct {
 
 // New returns a Splitter that reads from r.
 func New(r io.Reader, rules *Rules) *Splitter {
-	return &Splitter{r: bufio.NewReaderSize(r, bufSize), rules: rules, line: 1}
+	src := &countReader{r: r}
+	return &Splitter{r: bufio.NewReaderSize(src, bufSize), src: src, rules: rules, line: 1}
+}
+
+// Offset returns the number of bytes of the script up to the end of what Next
+// last returned, or up to the end of its CopyData once that has been read. It
+// doesn't include what the Splitter has only buffered.
+func (s *Splitter) Offset() int64 {
+	return s.src.n - int64(s.r.Buffered())
+}
+
+// countReader counts the bytes read from r.
+type countReader struct {
+	r io.Reader
+	n int64
+}
+
+// Read implements io.Reader.
+func (c *countReader) Read(p []byte) (n int, err error) {
+	n, err = c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // Tokens returns the tokens of stmt, which is a [Stmt.Text], other than comments.
