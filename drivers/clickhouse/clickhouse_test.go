@@ -116,7 +116,7 @@ func TestQuotedIdentifierBackslash(t *testing.T) {
 	colName := `col\name`
 	tblDef := schema.NewTable(tblName, []string{colName}, []kind.Kind{kind.Int})
 	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	_ = th.ExecSQL(src, "INSERT INTO "+enquote(tblName)+" VALUES (7)")
 
@@ -181,7 +181,7 @@ func TestStableRead_StoredOrder(t *testing.T) {
 
 			tbl := stringz.UniqTableName("sq1598_stored")
 			th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, sign Int8, ver UInt8) ENGINE = "+engineClause)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			const rows = 12
 			want := make([]int64, rows)
@@ -222,7 +222,7 @@ func TestDriver_CreateTable(t *testing.T) {
 
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	// Insert a row
 	insertStmt := "INSERT INTO " + stringz.BacktickQuote(tblName) + " (col_id, col_name, col_value) VALUES (?, ?, ?)"
@@ -258,7 +258,7 @@ func TestDriver_TableColumnTypes(t *testing.T) {
 	tblDef := schema.NewTable(tblName, colNames, colKinds)
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	colTypes, err := drvr.TableColumnTypes(th.Context, db, tblName, nil)
 	require.NoError(t, err)
@@ -292,7 +292,7 @@ func TestDriver_AlterTableColumnKinds(t *testing.T) {
 	tblDef := schema.NewTable(tblName, colNames, colKinds)
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	// Change "val" from Text (String) to Int (Int64).
 	err = drvr.AlterTableColumnKinds(th.Context, db, tblName,
@@ -328,7 +328,7 @@ func TestDriver_PrepareUpdateStmt(t *testing.T) {
 		// Update multiple rows: WHERE actor_id <= 5 matches 5 rows.
 		// ClickHouse RowsAffected() returns 0 for mutations.
 		th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
-		tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+		tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 		destCols := []string{"first_name", "last_name"}
 		whereClause := "actor_id <= 5"
@@ -373,7 +373,7 @@ func TestDriver_PrepareUpdateStmt(t *testing.T) {
 		// WHERE matches no rows: actor_id = 999 does not exist
 		// in the 200-row actor table. No error should be returned.
 		th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
-		tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+		tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 		destCols := []string{"first_name"}
 		whereClause := "actor_id = 999"
@@ -405,7 +405,7 @@ func TestDriver_PrepareUpdateStmt(t *testing.T) {
 		// omits the WHERE clause entirely when where is "".
 		// ClickHouse RowsAffected() returns 0 for mutations.
 		th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
-		tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+		tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 		destCols := []string{"first_name"}
 		wantFirst := "AllUpdated"
@@ -433,7 +433,7 @@ func TestDriver_PrepareUpdateStmt(t *testing.T) {
 		// Update a column to NULL. ClickHouse Nullable columns
 		// should accept nil values via the mutation path.
 		th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
-		tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+		tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 		// The source actor table has first_name as NOT NULL. CopyTable
 		// correctly preserves that constraint. We need to ALTER the column
@@ -497,7 +497,7 @@ func TestDriver_CopyTable(t *testing.T) {
 
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(srcTblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(srcTblName)) })
 
 	// Insert test data
 	insertStmt := "INSERT INTO " + stringz.BacktickQuote(srcTblName) + " (id, name) VALUES (?, ?)"
@@ -505,10 +505,10 @@ func TestDriver_CopyTable(t *testing.T) {
 	// Note: ClickHouse driver may return 0 for affected rows on INSERT
 
 	// Copy table with data
-	_, err = drvr.CopyTable(th.Context, db, tablefq.From(srcTblName), tablefq.From(destTblName), true)
+	_, err = drvr.CopyTable(th.Context, db, tablefq.New(srcTblName), tablefq.New(destTblName), true)
 	require.NoError(t, err)
 	// Note: ClickHouse driver may return 0 for copied rows count
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(destTblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(destTblName)) })
 
 	// Verify destination table has data
 	sink, err := th.QuerySQL(src, nil, "SELECT * FROM "+stringz.BacktickQuote(destTblName))
@@ -539,9 +539,9 @@ func TestDriver_CopyTable_TargetSchema(t *testing.T) {
 	// regresses (or the test fails before its assertions), CopyTable could
 	// create the table in the current database, where DropSchema(otherSchema)
 	// would not reap it; this avoids leaking an orphan table into sakila.
-	t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.From(tblName), true)) })
+	t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.New(tblName), true)) })
 
-	_, err := drvr.CopyTable(ctx, db, tablefq.From(sakila.TblActor),
+	_, err := drvr.CopyTable(ctx, db, tablefq.New(sakila.TblActor),
 		tablefq.T{Schema: otherSchema, Table: tblName}, true)
 	require.NoError(t, err)
 
@@ -584,7 +584,7 @@ func TestCreateTable_PKColName_SortingKey(t *testing.T) {
 	tblDef.PKColName = "id"
 
 	require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-	t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.From(tblName), true)) })
+	t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.New(tblName), true)) })
 
 	var sortingKey string
 	require.NoError(t, db.QueryRowContext(ctx,
@@ -697,7 +697,7 @@ func TestEmptyAggregation(t *testing.T) {
 				_, err := db.ExecContext(ctx,
 					"CREATE TABLE "+tblName+" ENGINE = MergeTree ORDER BY id AS SELECT 1 AS id")
 				require.NoError(t, err)
-				t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.From(tblName), true)) })
+				t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.New(tblName), true)) })
 
 				for _, want := range []int64{1, 0} {
 					affected, err := drvr.Truncate(ctx, tcSrc, tblName, false)

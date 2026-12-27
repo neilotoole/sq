@@ -162,7 +162,7 @@ func (d *fakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, _ *sql.C
 func (d *fakeSQLDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl string,
 	destColNames []string, numRows int,
 ) (*driver.StmtExecer, error) {
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColNames, numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tablefq.New(destTbl), destColNames, numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -682,7 +682,7 @@ ENGINE = MergeTree ORDER BY id`,
 
 			tbl := stringz.UniqTableName("notx_partial")
 			th.ExecSQL(src, fmt.Sprintf(tc.ddl, dl.Enquote(tbl)))
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			ctx, cancel := context.WithCancel(th.Context)
 			t.Cleanup(cancel)

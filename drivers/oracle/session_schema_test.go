@@ -68,7 +68,7 @@ func currentSchema(t *testing.T, th *testh.Helper, conn *sql.Conn) string {
 func TestSchemaOverride_Writes(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.Ora)
-	tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+	tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 	override := src.Clone()
 	override.Handle += "_override"
@@ -84,9 +84,9 @@ func TestSchemaOverride_Writes(t *testing.T) {
 	require.ErrorContains(t, err, noSuchTable)
 	_, err = drvr.PrepareInsertStmt(th.Context, db, tbl, []string{"actor_id"}, 1)
 	require.ErrorContains(t, err, noSuchTable)
-	_, err = drvr.CopyTable(th.Context, db, tablefq.From(tbl), tablefq.From(tbl+"_2"), true)
+	_, err = drvr.CopyTable(th.Context, db, tablefq.New(tbl), tablefq.New(tbl+"_2"), true)
 	require.ErrorContains(t, err, noSuchTable)
-	require.ErrorContains(t, drvr.DropTable(th.Context, db, tablefq.From(tbl), false), noSuchTable)
+	require.ErrorContains(t, drvr.DropTable(th.Context, db, tablefq.New(tbl), false), noSuchTable)
 
 	require.Equal(t, int64(sakila.TblActorCount), th.RowCount(src, tbl))
 }

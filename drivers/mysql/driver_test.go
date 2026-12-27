@@ -167,7 +167,7 @@ func TestDriver_CreateAlterDropTable(t *testing.T) {
 			tblDef.AutoIncrement = true
 
 			require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 			exists, err := drvr.TableExists(ctx, db, tblName)
 			require.NoError(t, err)
@@ -190,14 +190,14 @@ func TestDriver_CreateAlterDropTable(t *testing.T) {
 			// Rename the table.
 			newName := stringz.UniqTableName("review_alter_renamed")
 			require.NoError(t, drvr.AlterTableRename(ctx, db, tblName, newName))
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(newName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(newName)) })
 
 			exists, err = drvr.TableExists(ctx, db, newName)
 			require.NoError(t, err)
 			require.True(t, exists)
 
 			// DropTable with ifExists on a missing table is a no-op.
-			require.NoError(t, drvr.DropTable(ctx, db, tablefq.From("no_such_"+stringz.Uniq8()), true))
+			require.NoError(t, drvr.DropTable(ctx, db, tablefq.New("no_such_"+stringz.Uniq8()), true))
 		})
 	}
 }
@@ -214,8 +214,8 @@ func TestDriver_CopyTableAndTruncate(t *testing.T) {
 			ctx := th.Context
 
 			// Copy with data.
-			dst := tablefq.From(stringz.UniqTableName("review_copy"))
-			affected, err := drvr.CopyTable(ctx, db, tablefq.From(sakila.TblActor), dst, true)
+			dst := tablefq.New(stringz.UniqTableName("review_copy"))
+			affected, err := drvr.CopyTable(ctx, db, tablefq.New(sakila.TblActor), dst, true)
 			require.NoError(t, err)
 			require.Equal(t, int64(sakila.TblActorCount), affected)
 			t.Cleanup(func() { th.DropTable(src, dst) })
@@ -226,8 +226,8 @@ func TestDriver_CopyTableAndTruncate(t *testing.T) {
 			require.Equal(t, int64(sakila.TblActorCount), truncated)
 
 			// Copy without data (schema only).
-			dstEmpty := tablefq.From(stringz.UniqTableName("review_copy_empty"))
-			affected, err = drvr.CopyTable(ctx, db, tablefq.From(sakila.TblActor), dstEmpty, false)
+			dstEmpty := tablefq.New(stringz.UniqTableName("review_copy_empty"))
+			affected, err = drvr.CopyTable(ctx, db, tablefq.New(sakila.TblActor), dstEmpty, false)
 			require.NoError(t, err)
 			require.Zero(t, affected)
 			t.Cleanup(func() { th.DropTable(src, dstEmpty) })
@@ -249,7 +249,7 @@ func TestDriver_PrepareInsertAndUpdateStmt(t *testing.T) {
 			tblName := stringz.UniqTableName("review_prep")
 			tblDef := schema.NewTable(tblName, []string{"id", "name"}, []kind.Kind{kind.Int, kind.Text})
 			require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 			// Insert via prepared statement.
 			insErr := func() error {
@@ -306,7 +306,7 @@ func TestDriver_NewBatchInsert(t *testing.T) {
 			tblName := stringz.UniqTableName("review_batch")
 			tblDef := schema.NewTable(tblName, []string{"id", "name"}, []kind.Kind{kind.Int, kind.Text})
 			require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 			// Batch insert requires a single dedicated connection, not the pool.
 			conn, err := db.Conn(ctx)
@@ -423,8 +423,8 @@ func TestDriver_ClosedDBErrors(t *testing.T) {
 			require.Error(t, drvr.AlterTableAddColumn(ctx, db, sakila.TblActor, "x", kind.Int))
 			require.Error(t, drvr.AlterTableRename(ctx, db, sakila.TblActor, "x"))
 			require.Error(t, drvr.AlterTableRenameColumn(ctx, db, sakila.TblActor, "first_name", "x"))
-			require.Error(t, drvr.DropTable(ctx, db, tablefq.From(sakila.TblActor), false))
-			_, err = drvr.CopyTable(ctx, db, tablefq.From(sakila.TblActor), tablefq.From("x"), true)
+			require.Error(t, drvr.DropTable(ctx, db, tablefq.New(sakila.TblActor), false))
+			_, err = drvr.CopyTable(ctx, db, tablefq.New(sakila.TblActor), tablefq.New("x"), true)
 			require.Error(t, err)
 		})
 	}
