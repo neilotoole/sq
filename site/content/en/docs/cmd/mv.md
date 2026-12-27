@@ -17,13 +17,13 @@ sources guide.
 ## JSON output
 
 The first argument determines what `sq mv --json` returns. Use `--jsonschema` to
-preview either result **without moving or renaming anything**. The sources and groups
-in these examples don't need to exist.
+print the JSON Schema for either result, **without moving or renaming anything**. The sources and
+groups in these examples don't need to exist.
 
-| Preview command                   | Result of the move                               | JSON Schema                        |
-| --------------------------------- | ------------------------------------------------ | ---------------------------------- |
-| `sq mv @pg prod --jsonschema`     | The source with its new handle, `@prod/pg`       | {{< jsonschema "mv/mv--source" >}} |
-| `sq mv staging prod --jsonschema` | The renamed group with its sources and subgroups | {{< jsonschema "mv/mv--group" >}}  |
+| Command                           | JSON Schema                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------------ |
+| `sq mv @pg prod --jsonschema`     | {{< jsonschema "mv/mv--source" "The source with its new handle, `@prod/pg`" >}}      |
+| `sq mv staging prod --jsonschema` | {{< jsonschema "mv/mv--group" "The renamed group with its sources and subgroups" >}} |
 
 A handle such as `@pg` selects a source, even when the destination is a group.
 A group name such as `staging` selects the group tree.
