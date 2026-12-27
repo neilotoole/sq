@@ -79,11 +79,13 @@ couldn't tell you that. The {{< jsonschema "inspect/inspect--table" >}} for
 `columns` is in the `required` list, so it's always there. `indexes` isn't, so it can be missing.
 Knowing that, you'd write `.indexes[]?.name`, which skips a missing field.
 
-The `type` says what kind of value a field holds, and whether it can be null.
+The `type` says what kind of value a field holds, and whether it can be null. If a field has a
+`$ref` instead, its description is in another part of the JSON Schema, under `$defs`.
 
 ## Print a command's JSON Schema {#preview-a-command}
 
-Save the JSON Schema for the `actor` table to a file, to use in the examples below:
+Save the JSON Schema for table metadata to a file, to use in the examples below. It's the same for
+every table, so it doesn't matter which one you name:
 
 ```shell
 $ sq inspect @tutorial_db.actor --jsonschema > table.schema.json
@@ -94,8 +96,9 @@ doesn't read your configuration or connect to a source. So it works offline, eve
 added `@tutorial_db`.
 
 {{< alert icon="👉" >}}
-JSON Schema support in `sq` is new, and doesn't cover every command. In particular, the results of a
-query don't have a JSON Schema yet. See the [commands covered so far](#schema-catalog).
+JSON Schema support in `sq` is new. It needs `sq` v0.57.0 or later, and doesn't cover every command.
+In particular, the results of a query don't have a JSON Schema yet. See the
+[commands covered so far](#schema-catalog).
 {{< /alert >}}
 
 To see which fields of the table are always there, look at its `required` list:
@@ -105,22 +108,24 @@ $ jq -c '.required' table.schema.json
 ["columns","name","row_count"]
 ```
 
-Each object inside the output, such as a column or an index, has its own `required` list. You'll
-find those under `$defs`. For example, this is the list for an index:
+Objects inside the output, such as a column or an index, have their own descriptions under `$defs`.
+For example, this is the `required` list for an index:
 
 ```shell
 $ jq -c '."$defs".Index.required' table.schema.json
 ["columns","name","table","unique"]
 ```
 
+If an object has no `required` list, any of its fields can be missing.
+
 A command can have more than one JSON Schema, because its arguments and flags can change the output.
 For example, `sq inspect` leaves out the tables if you add `--overview`:
 
 ```shell
-$ sq inspect @tutorial_db --jsonschema | jq '.required | contains(["tables"])'
+$ sq inspect @tutorial_db --jsonschema | jq '.properties | has("tables")'
 true
 
-$ sq inspect @tutorial_db --overview --jsonschema | jq '.required | contains(["tables"])'
+$ sq inspect @tutorial_db --overview --jsonschema | jq '.properties | has("tables")'
 false
 ```
 
@@ -130,14 +135,14 @@ Each JSON Schema has a sample of the command's output built in, as `examples[0]`
 work on a filter before you have a database to run the command on:
 
 ```shell
-$ jq -r '.examples[0].columns[].name' table.schema.json
+$ jq -r '.examples[0] | .columns[].name' table.schema.json
 actor_id
 first_name
 last_name
 last_update
 ```
 
-When the filter does what you want, remove `.examples[0]` from it and use it on real output:
+When the filter does what you want, remove `.examples[0] |` from it and use it on real output:
 
 ```shell
 $ sq inspect @tutorial_db.actor --json | jq -r '.columns[].name'
@@ -172,7 +177,11 @@ error: Schema validation failure
 ```
 
 Here, the newer `sq` added a field, `type_params`, which most scripts can ignore. So a failure
-doesn't always mean that your script is broken. Look at what changed, then save the new JSON Schema.
+doesn't always mean that your script is broken. Nor does a pass prove that it works: the output for
+`customer_list` passes too, but it breaks the [script above](#how-a-json-schema-helps).
+
+So look at what changed, and run your script on the new output. When it works, save the new JSON
+Schema.
 
 ## Revisions and compatibility
 

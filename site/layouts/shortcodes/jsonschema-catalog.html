@@ -5,6 +5,9 @@
 {{- $revision := trim (resources.Get "jsonschema/REVISION").Content "\r\n" -}}
 {{- $base := printf "/jsonschema/%s/" $revision -}}
 {{- $catalog := (resources.Get "jsonschema/schemacatalog.json").Content | transform.Unmarshal -}}
+{{- if not .Params }}
+  {{- errorf "%s: jsonschema-catalog expects the outputs to show in the table" .Position }}
+{{- end }}
 {{- $rows := dict }}
 {{- $other := slice }}
 {{- $pages := slice }}
@@ -43,8 +46,9 @@
 </p>
 <p>
   If you’re using a different version, run the commands instead.
-  <span id="discover-supported-commands"></span>To list the commands that your version supports, use
-  <a href="/docs/cmd/help#finding-an-output-schema"><code>sq help --json</code></a>.
+  <span id="discover-supported-commands"></span>To list the commands that support
+  <code>--jsonschema</code> in your version, see
+  <a href="/docs/cmd/help#finding-an-output-schema"><code>sq help</code></a>.
 </p>
 <table class="jsonschema-catalog">
   <thead>
@@ -74,7 +78,7 @@
 {{- $moreLinks := slice }}
 {{- range $page := uniq $other }}
   {{- with site.GetPage (printf "/docs/cmd/%s" $page) }}
-    {{- $link := printf `<a href="%s"><code>%s</code></a>` .RelPermalink .Title }}
+    {{- $link := printf `<a href="%s"><code>%s</code></a>` .RelPermalink (htmlEscape .Title) }}
     {{- if in $pages $page }}
       {{- $moreLinks = $moreLinks | append $link }}
     {{- else }}
@@ -88,5 +92,5 @@
 <p>These commands also support <code>--jsonschema</code>: {{ delimit . ", " " and " | safeHTML }}.</p>
 {{- end }}
 {{- with $moreLinks }}
-<p>With some flags, {{ delimit . ", " " and " | safeHTML }} can have a different JSON Schema. See their pages for details.</p>
+<p>With other arguments or flags, {{ delimit . ", " " and " | safeHTML }} can have a different JSON Schema. See the command pages for details.</p>
 {{- end }}
