@@ -27,6 +27,8 @@ Repeat the command with the same flags after upgrading `sq`. The installer refus
 a modified skill or one installed by another tool. Check [`sq skill status`](/docs/cmd/skill-status)
 before moving a copy aside.
 
+To uninstall the skill, delete the `sq/` directories that `sq skill status` lists.
+
 ## Reference
 
 {{< readfile file="skill-install.help.txt" code="true" lang="text" >}}
