@@ -152,6 +152,13 @@ func TestExecScript(t *testing.T) {
 			[]int{2, 1},
 		},
 		{
+			"returning_after_name", "",
+			"CREATE TABLE t(a INT, \"from\" INT); INSERT INTO t VALUES (1, 5); UPDATE t SET a = a + 1. RETURNING a; " +
+				"DELETE FROM t WHERE 5 = t.from RETURNING a;",
+			libsq.ScriptResult{Stmts: 4, Results: 2, Affected: 3},
+			[]int{1, 1},
+		},
+		{
 			// As in psql, only the rows of the main statement count.
 			"with", "",
 			"CREATE TABLE t(a INT); WITH x AS (INSERT INTO t VALUES (1), (2) RETURNING a) SELECT a FROM x; " +

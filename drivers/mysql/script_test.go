@@ -236,6 +236,13 @@ func TestExecScript(t *testing.T) {
 			libsq.ScriptResult{Stmts: 8, Results: 5, Affected: 5},
 			[]int{2, 1, 1, 1, 2},
 		},
+		{
+			"returning_after_name", sakila.Maria, "v10.5.0",
+			"CREATE TABLE u(a INT, `from` INT); INSERT INTO u VALUES (1, 5); DELETE FROM u WHERE 5 = u.from RETURNING a; " +
+				"SET STATEMENT max_statement_time=SUBSTRING('60' FROM 1 FOR 2)+0 FOR INSERT INTO t VALUES (1);",
+			libsq.ScriptResult{Stmts: 4, Results: 1, Affected: 3},
+			[]int{1},
+		},
 	}
 
 	for _, handle := range handles() {
@@ -428,7 +435,11 @@ func TestExecScript_WriterError(t *testing.T) {
 				for name, script := range map[string]string{
 					"returning":               returning,
 					"returning_set_statement": "SET STATEMENT max_statement_time=60 FOR " + returning,
-					"returning_analyze":       "ANALYZE FORMAT=JSON INSERT INTO t VALUES (1);",
+					"returning_set_value": "SET STATEMENT max_statement_time=SUBSTRING('60' FROM 1 FOR 2)+0 FOR " +
+						"INSERT INTO t VALUES (1) RETURNING a;",
+					"returning_analyze": "ANALYZE FORMAT=JSON INSERT INTO t VALUES (1);",
+					"returning_analyze_tables": "ANALYZE FORMAT=JSON INSERT INTO t " +
+						"SELECT count(*) FROM information_schema.TABLES WHERE table_schema = 'x';",
 				} {
 					testCases[name] = struct {
 						script string

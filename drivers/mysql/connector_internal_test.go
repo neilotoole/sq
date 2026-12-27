@@ -27,6 +27,11 @@ func (c fakeConn) QueryContext(context.Context, string, []sqldriver.NamedValue) 
 	return fakeRows{calls: c.calls}, nil
 }
 
+func (c fakeConn) PrepareContext(context.Context, string) (sqldriver.Stmt, error) {
+	*c.calls = append(*c.calls, "prepare")
+	return nil, sqldriver.ErrBadConn
+}
+
 func (c fakeConn) Close() error {
 	*c.calls = append(*c.calls, "conn")
 	return nil
@@ -52,7 +57,7 @@ func TestConnector_CloseRows(t *testing.T) {
 		wantErr error
 	}{
 		"done":     {want: []string{"rows"}},
-		"canceled": {cancel: true, want: []string{"conn", "rows"}, wantErr: context.Canceled},
+		"canceled": {cancel: true, want: []string{"prepare", "conn", "rows"}, wantErr: context.Canceled},
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {

@@ -815,12 +815,24 @@ type verbScanner struct {
 	depth     int    // Depth of nested parentheses.
 	returning bool
 
+	// afterDot is true if the next token is part of a qualified name: prev is a
+	// dot, and not that of a number, as in "1.".
+	afterDot bool
+
+	// prevIsName is true if prev is part of a qualified name, such as "from" in
+	// "t.from".
+	prevIsName bool
+
 	// copiesStdin is true for a statement such as "COPY t FROM STDIN".
 	copiesStdin bool
 }
 
 func (v *verbScanner) token(kind tokenKind, tok string) {
-	defer func() { v.prev = tok }()
+	defer func() {
+		v.prevIsName = v.afterDot
+		v.afterDot = tok == "." && (v.prev == "" || v.prev[0] < '0' || v.prev[0] > '9')
+		v.prev = tok
+	}()
 
 	switch {
 	case tok == "(":
@@ -862,5 +874,6 @@ func (v *verbScanner) isVerbAfterWith(tok string) bool {
 // clause, because otherwise its rows would be lost. Only MySQL, which has no such
 // clause, allows the name there.
 func (v *verbScanner) isReturning(tok string) bool {
-	return strings.EqualFold(tok, "RETURNING") && !isAnyOf(v.prev, ".", "AS", "INTO", "FROM")
+	return strings.EqualFold(tok, "RETURNING") && !v.afterDot &&
+		(v.prevIsName || !isAnyOf(v.prev, "AS", "INTO", "FROM"))
 }

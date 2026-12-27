@@ -92,11 +92,9 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 		if class.ChangesRows, _, err = sqlsplit.CopyTarget(stmt, rules); err != nil || class.ChangesRows {
 			return class, err
 		}
-		// It can also be the name of a column, or be set to false. Then there's only
-		// a "Count". The rows of RETURN_STATS aren't printed, because sq can't read
-		// one of the columns, which is a VARIANT.
+		// RETURN_FILES can also be set to false. Then there's only a "Count".
 		class.NoResultColumns = noResultColumns
-		class.Query, err = sqlsplit.HasWord(stmt, rules, "RETURN_FILES")
+		class.Query, err = copyReturnsFiles(stmt)
 		return class, err
 	case "CALL", "PRAGMA":
 		class.NoResultColumns = noResultColumns
@@ -106,6 +104,38 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 		class.MayChangeRows, err = driver.QueryMayChangeRows(stmt, rules)
 	}
 	return class, err
+}
+
+// copyReturnsFiles returns true if stmt, a COPY ... TO, has the option
+// RETURN_FILES, and not RETURN_STATS. DuckDB doesn't allow both. The rows of
+// RETURN_STATS aren't printed, because sq can't read one of the columns, which is a
+// VARIANT.
+func copyReturnsFiles(stmt sqlsplit.Stmt) (bool, error) {
+	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.DuckDB())
+	if err != nil {
+		return false, err
+	}
+	// The options come after TO. What's before it can be a query.
+	var depth int
+	var files, stats bool
+	for _, tok := range toks {
+		switch strings.ToUpper(strings.Trim(tok, `"`)) {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		case "TO":
+			if depth == 0 {
+				files, stats = false, false
+			}
+		case "RETURN_FILES":
+			files = true
+		case "RETURN_STATS":
+			stats = true
+		default:
+		}
+	}
+	return files && !stats, nil
 }
 
 // txState implements driver.ScriptSupport.TxState. Outside a transaction, each

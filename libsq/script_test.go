@@ -104,6 +104,12 @@ func TestExecScript_Result(t *testing.T) {
 			[][]record.Record{{{int64(5)}}},
 		},
 		{
+			"returning_after_number",
+			"CREATE TABLE t(a INT); INSERT INTO t VALUES (5); UPDATE t SET a = a + 1. RETURNING a;",
+			libsq.ScriptResult{Stmts: 3, Results: 1, Affected: 2},
+			[][]record.Record{{{int64(6)}}},
+		},
+		{
 			"with",
 			"CREATE TABLE t(a); WITH x AS (SELECT 1 AS a) INSERT INTO t SELECT a FROM x; " +
 				"WITH x AS (SELECT 2 AS a) INSERT INTO t SELECT a FROM x RETURNING a;",
@@ -430,9 +436,12 @@ func TestExecScript_DuckDB(t *testing.T) {
 			"COPY (SELECT 1) TO '" + csv + ".3' (RETURN_FILES); COPY (SELECT 1) TO '" + csv + ".4' (FORMAT csv); " +
 				"COPY (SELECT 1) TO '" + csv + ".5' (RETURN_FILES false); " +
 				"COPY (SELECT 1 AS return_files) TO '" + csv + ".6'; " +
-				"COPY (SELECT 1) TO '" + csv + ".7' (FORMAT parquet, RETURN_STATS);",
-			libsq.ScriptResult{Stmts: 5, Results: 1},
-			[]int{1},
+				"COPY (SELECT 1) TO '" + csv + ".7' (FORMAT parquet, RETURN_STATS); " +
+				"COPY (SELECT 1) TO '" + csv + ".8' (FORMAT parquet, RETURN_FILES false, RETURN_STATS); " +
+				"COPY (SELECT 1 AS return_files) TO '" + csv + ".9' (FORMAT parquet, RETURN_STATS); " +
+				"COPY (SELECT 1 AS return_stats) TO '" + csv + ".10' (\"return_files\" true);",
+			libsq.ScriptResult{Stmts: 8, Results: 2},
+			[]int{1, 1},
 		},
 		{
 			// Without the real function, there would seem to be a transaction.
@@ -452,6 +461,13 @@ func TestExecScript_DuckDB(t *testing.T) {
 			"CREATE TABLE t(a INT); INSERT INTO t VALUES (5), (6) RETURNING a; DELETE FROM t WHERE a = 5 RETURNING a;",
 			libsq.ScriptResult{Stmts: 3, Results: 2, Affected: 3},
 			[]int{2, 1},
+		},
+		{
+			"returning_after_name",
+			"CREATE TABLE t(a INT, \"from\" INT); INSERT INTO t VALUES (1, 5); UPDATE t SET a = a + 1. RETURNING a; " +
+				"DELETE FROM t WHERE 5 = t.from RETURNING a;",
+			libsq.ScriptResult{Stmts: 4, Results: 2, Affected: 3},
+			[]int{1, 1},
 		},
 		{
 			"merge",

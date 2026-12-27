@@ -51,8 +51,9 @@ type cancelConn struct {
 	implConn
 }
 
-// QueryContext implements sqldriver.QueryerContext. A query that has args doesn't
-// get here, because go-sql-driver prepares it.
+// QueryContext implements sqldriver.QueryerContext. Its result isn't wrapped if the
+// query is prepared, which go-sql-driver does if there are args, unless the location
+// has interpolateParams=true.
 func (c *cancelConn) QueryContext(ctx context.Context, query string, args []sqldriver.NamedValue,
 ) (sqldriver.Rows, error) {
 	impl, err := c.implConn.QueryContext(ctx, query, args)
@@ -65,9 +66,11 @@ func (c *cancelConn) QueryContext(ctx context.Context, query string, args []sqld
 	return impl, nil
 }
 
-// implRows has the methods of go-sql-driver's rows that database/sql uses.
+// implRows has the methods of go-sql-driver's rows that database/sql uses. If one
+// is missing here, database/sql can't use it.
 type implRows interface {
 	sqldriver.RowsNextResultSet
+	sqldriver.RowsColumnScanner
 	sqldriver.RowsColumnTypeDatabaseTypeName
 	sqldriver.RowsColumnTypeNullable
 	sqldriver.RowsColumnTypePrecisionScale
@@ -78,17 +81,23 @@ type implRows interface {
 type cancelRows struct {
 	implRows
 	ctx  context.Context //nolint:containedctx // Close has no ctx parameter.
-	conn sqldriver.Conn
+	conn implConn
 }
 
 // Close implements sqldriver.Rows. If the context of the query is done, it first
 // closes the connection, which go-sql-driver should do, but doesn't always. See
 // connector.
+//
+// Closing the connection with its Close method would first send COM_QUIT. The server
+// then doesn't notice that the client is gone, and a procedure that sleeps or waits
+// for a lock carries on. If the context of the previous query is done, any other call
+// with a context closes the connection without that.
 func (r *cancelRows) Close() error {
 	if r.ctx.Err() == nil {
 		return r.implRows.Close()
 	}
-	_ = r.conn.Close()
+	_, _ = r.conn.PrepareContext(r.ctx, "")
+	_ = r.conn.Close() // Does nothing if the connection is closed.
 	_ = r.implRows.Close()
 	return r.ctx.Err()
 }

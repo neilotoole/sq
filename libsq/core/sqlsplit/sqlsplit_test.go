@@ -253,6 +253,10 @@ func TestSplitter_VerbReturning(t *testing.T) {
 		{"INSERT INTO q SELECT 1 AS returning", "INSERT", false},
 		{"INSERT INTO returning VALUES (1)", "INSERT", false},
 		{"INSERT INTO q(a) SELECT t.returning FROM t", "INSERT", false},
+		{"INSERT INTO q(a) SELECT t1.returning FROM t1", "INSERT", false},
+		{`INSERT INTO q(a) SELECT "1".returning FROM "1"`, "INSERT", false},
+		{"INSERT INTO q SELECT 1. AS returning", "INSERT", false},
+		{"INSERT INTO q SELECT t.a AS returning FROM t", "INSERT", false},
 		{"DELETE FROM returning RETURNING returning", "DELETE", true},
 		{"INSERT INTO t SELECT * FROM u WHERE a > 'x' RETURNING *", "INSERT", true},
 		{"INSERT INTO t DEFAULT VALUES RETURNING a", "INSERT", true},
@@ -263,6 +267,14 @@ func TestSplitter_VerbReturning(t *testing.T) {
 		{"UPDATE t SET a = 1 WHERE a = by RETURNING a", "UPDATE", true},
 		{"UPDATE t SET a = 1 WHERE replace RETURNING a", "UPDATE", true},
 		{"DELETE FROM t WHERE a > t.set RETURNING a", "DELETE", true},
+		{"DELETE FROM t WHERE a > t.from RETURNING a", "DELETE", true},
+		{"DELETE FROM t WHERE a > t . into RETURNING a", "DELETE", true},
+		{"DELETE FROM t WHERE a > t.as RETURNING a", "DELETE", true},
+
+		// A RETURNING clause after a number that ends in a dot.
+		{"UPDATE t SET a = a + 1. RETURNING a", "UPDATE", true},
+		{"UPDATE t SET a = a + 1.RETURNING a", "UPDATE", true},
+		{"UPDATE t SET a = 1.5 RETURNING a", "UPDATE", true},
 	}
 
 	for _, tc := range testCases {

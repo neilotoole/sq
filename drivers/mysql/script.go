@@ -61,7 +61,18 @@ func setStatementFor(stmt sqlsplit.Stmt) (class driver.StmtClass, ok bool, err e
 	if err != nil || len(toks) < 2 || !strings.EqualFold(toks[1], "STATEMENT") {
 		return class, false, err
 	}
-	i := slices.IndexFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "FOR") })
+	// A FOR in parentheses is part of a value, as in "SUBSTRING('60' FROM 1 FOR 2)".
+	depth := 0
+	i := slices.IndexFunc(toks, func(tok string) bool {
+		switch tok {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		default:
+		}
+		return depth == 0 && strings.EqualFold(tok, "FOR")
+	})
 	if i < 0 {
 		return class, false, nil
 	}
@@ -76,9 +87,19 @@ func setStatementFor(stmt sqlsplit.Stmt) (class driver.StmtClass, ok bool, err e
 // analyzeMayChangeRows returns true if stmt is like "ANALYZE DELETE FROM t", which
 // runs the DELETE in MariaDB. It's not for "ANALYZE TABLE t UPDATE HISTOGRAM ON a".
 func analyzeMayChangeRows(stmt sqlsplit.Stmt) (bool, error) {
-	isTable, err := sqlsplit.HasWord(stmt, sqlsplit.MySQL(), "TABLE", "TABLES")
-	if err != nil || isTable {
+	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.MySQL())
+	if err != nil {
 		return false, err
+	}
+	for _, tok := range toks[1:] {
+		switch strings.ToUpper(tok) {
+		case "LOCAL", "NO_WRITE_TO_BINLOG":
+			continue
+		case "TABLE", "TABLES":
+			return false, nil
+		default:
+		}
+		break
 	}
 	return sqlsplit.HasWord(stmt, sqlsplit.MySQL(), "INSERT", "UPDATE", "DELETE", "REPLACE")
 }
