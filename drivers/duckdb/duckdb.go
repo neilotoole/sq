@@ -100,7 +100,7 @@ func (d *driveri) forSource(ctx context.Context, db sqlz.DB, src *source.Source)
 // qualify returns tbl with d's catalog and schema, if tbl has no schema and d
 // has an override. Otherwise it returns tbl unchanged, and DuckDB looks for an
 // unqualified name in the current schema, and then in main. It's for statements
-// that change a table: for a query, see QualifyTable.
+// that change a table: for a query, see grip.QualifyTable.
 //
 // It's an error if the catalog override isn't the source's database. A statement
 // that names that catalog usually fails, but not if it's a database that was
@@ -114,27 +114,6 @@ func (d *driveri) qualify(tbl tablefq.T) (tablefq.T, error) {
 	}
 	tbl.Catalog, tbl.Schema = d.catalog, d.schema
 	return tbl, nil
-}
-
-var _ driver.TableQualifier = (*driveri)(nil)
-
-// QualifyTable implements driver.TableQualifier. In X.TABLE, DuckDB takes X to
-// be a database or a schema, whichever exists. If both do, as with schema "sales"
-// in sales.duckdb, that's an error. So QualifyTable says which one X is:
-//
-//   - If X is the catalog override, it adds the default schema.
-//   - If X is the schema override, it adds the name of the source's database, but
-//     only if a database can have the name X. It can't always do so: DuckDB
-//     finds information_schema.tables, but not sales.information_schema.tables.
-func (d *driveri) QualifyTable(tbl tablefq.T) tablefq.T {
-	switch {
-	case d.database == "":
-	case tbl.Schema == "" && tbl.Catalog != "":
-		tbl.Schema = defaultSchema
-	case tbl.Catalog == "" && d.isDatabase(tbl.Schema):
-		tbl.Catalog = d.database
-	}
-	return tbl
 }
 
 // isDatabase reports whether name is that of the source's database, or of one
@@ -970,6 +949,26 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// QualifyTable implements driver.Grip. In X.TABLE, DuckDB takes X to be a
+// database or a schema, whichever exists. If both do, as with schema "sales" in
+// sales.duckdb, that's an error. So QualifyTable says which one X is:
+//
+//   - If X is the catalog override, it adds the default schema.
+//   - If X is the schema override, it adds the name of the source's database, but
+//     only if a database can have the name X. It can't always do so: DuckDB
+//     finds information_schema.tables, but not sales.information_schema.tables.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	tbl := tablefq.T{Catalog: g.src.Catalog, Schema: g.src.Schema, Table: tblName}
+	switch {
+	case tbl.Catalog == "" && tbl.Schema == "":
+	case tbl.Schema == "":
+		tbl.Schema = defaultSchema
+	case tbl.Catalog == "" && g.drvr.isDatabase(tbl.Schema):
+		tbl.Catalog = g.drvr.database
+	}
+	return tbl
+}
+
 // SourceMetadata implements driver.Grip.
 func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
 	return getSourceMetadata(ctx, g.src, g.db, noSchema)
@@ -995,19 +994,18 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 			"table {%s} not found: catalog {%s} isn't the database of %s",
 			tblName, g.src.Catalog, g.src.Handle,
 		), "")
-		return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, notFound)
+		return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.QualifyTable(tblName), notFound)
 	}
 
 	schemaName, err := g.drvr.lookupSchema(ctx, g.db, g.src.Schema)
 	if err != nil {
 		return nil, err
 	}
-	countName := g.drvr.QualifyTable(tablefq.T{Catalog: g.src.Catalog, Schema: g.src.Schema, Table: tblName}).
-		Render(g.drvr.Dialect().Enquote)
-	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, countName)
+	fqName := g.QualifyTable(tblName)
+	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, fqName.Render(g.drvr.Dialect().Enquote))
 	// The lookup searches only non-internal tables and views, so it misses
 	// an internal view such as duckdb_tables, which a query finds.
-	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
+	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, fqName, err)
 }
 
 // lookupSchema resolves a schema override for both table listings and

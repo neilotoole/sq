@@ -11,7 +11,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
-	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
@@ -813,7 +812,7 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 	sc := subqueryScope(qm)
 	if sc.SelectsJoin && sc.LeftTable != "" {
 		left := qm.Inner.sourceTable()
-		handle, table := left.Handle(), left.Table()
+		handle, table := left.Handle(), left.Table().Table
 		checked := map[string]error{}
 		sc.CheckLeftColumn = func(col string) error {
 			if err, ok := checked[col]; ok {
@@ -823,7 +822,7 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 			if rt := p.reads[left]; rt == nil {
 				err = p.checkTableColumn(ctx, handle, table, col)
 			} else if rt.col(col) == nil {
-				err = errz.Errorf("column {%s} not found in {%s.%s}", col, handle, table.Table)
+				err = errz.Errorf("column {%s} not found in {%s.%s}", col, handle, table)
 			}
 			checked[col] = err
 			return err
@@ -878,7 +877,9 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 			return "", nil, err
 		}
 		for _, join := range qm.Joins {
-			qualifyTables(grip, join.Table())
+			if err = p.nameTables(grip, join.Table()); err != nil {
+				return "", nil, err
+			}
 		}
 	}
 
@@ -889,7 +890,7 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 // checkTableColumn binds a qualified column against the columns exposed by
 // SELECT * from its original table. The join subquery exposes columns from
 // both tables under the same alias.
-func (p *pipeline) checkTableColumn(ctx context.Context, handle string, tbl tablefq.T, col string) error {
+func (p *pipeline) checkTableColumn(ctx context.Context, handle, tbl, col string) error {
 	src, err := p.qc.Collection.Get(handle)
 	if err != nil {
 		return err
@@ -906,9 +907,9 @@ func (p *pipeline) checkTableColumn(ctx context.Context, handle string, tbl tabl
 	} else if db, err = grip.DB(ctx); err != nil {
 		return err
 	}
-	tbl = qualifiedName(grip, tbl)
 	enquote := grip.SQLDriver().Dialect().Enquote
-	query := "SELECT sq_left." + enquote(col) + " FROM (SELECT * FROM " + tbl.Render(enquote) + ") sq_left WHERE 1 = 0"
+	from := grip.QualifyTable(tbl).Render(enquote)
+	query := "SELECT sq_left." + enquote(col) + " FROM (SELECT * FROM " + from + ") sq_left WHERE 1 = 0"
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return errz.Err(err)

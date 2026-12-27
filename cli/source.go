@@ -399,7 +399,7 @@ func activeSrcFromFlagsOrConfig(ru *run.Run) (*source.Source, error) {
 //
 // The catalog is checked only if src's driver has Dialect().Catalog. On any
 // other driver (SQLite, rqlite, MySQL, Oracle, etc.) SLQ ignores the catalog
-// (see specifyTableFully in libsq), so a catalog from the source's config
+// (see [driver.DefaultQualifyTable]), so a catalog from the source's config
 // has no effect, and must not make a valid --src.schema fail. The check is
 // skipped there, not rejected: if only the catalog is set, there is nothing
 // to verify, and the source isn't opened.

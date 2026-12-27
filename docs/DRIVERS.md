@@ -247,7 +247,8 @@ and its type mapping is in `values.go` and `ddl.go`.
 
 Most also have:
 
-- **`grip.go`**: Database handle wrapper (`Grip` implementation). DuckDB keeps its grip in
+- **`grip.go`**: Database handle wrapper (`Grip` implementation), including the name that a query
+  uses for a table: see [Table names in queries](#table-names-in-queries). DuckDB keeps its grip in
   `duckdb.go`.
 - **`{driver}_test.go`**: Integration tests using the external test package.
 
@@ -464,17 +465,8 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
 - **Joins**: The join types the engine supports. Every driver uses `jointype.All()` except MySQL,
   which has no full outer join.
 - **Catalog**: Whether the database has catalogs as well as schemas. Postgres, SQL Server, DuckDB,
-  Databricks and BigQuery (whose catalogs are projects) set it.
-- **CatalogConnect**: Postgres, SQL Server, Databricks and BigQuery connect to the catalog selected
-  in the source configuration or by `--src.schema`. Without a schema override, the table stays
-  unqualified so the connection uses the target catalog's default schema lookup. For a catalog-only
-  override, Postgres ignores `search_path` in the location, including assignments in `options`, even
-  when the catalog is unchanged. An explicit schema comes first in the existing search path. These
-  drivers interpret `catalog.table` as `schema.table`. DuckDB stays connected to the source
-  database, so it still needs the catalog in the table name. See
-  [#1840](https://github.com/neilotoole/sq/issues/1840). DuckDB can take `X` in `X.table` to be a
-  catalog or a schema, so its driver implements `driver.TableQualifier`, which says which one `X`
-  is: for a catalog-only override, the name is `catalog.main.table`.
+  Databricks and BigQuery (whose catalogs are projects) set it. See
+  [Table names in queries](#table-names-in-queries).
 - **MaxBatchValues**: The most placeholders in one batch insert statement, counted as rows ×
   columns: `DefaultNewBatchInsert` divides it by the column count to get the rows per batch.
   ClickHouse's own batch inserter reads it as rows per batch instead. DuckDB's uses the Appender
@@ -680,6 +672,37 @@ A driver's renderer ([`libsq/ast/render`](../libsq/ast/render)) often needs over
 
 Add the driver's expected SQL to the query tests in `libsq/query_*_test.go` (see
 [Shared test suites](#shared-test-suites)).
+
+#### Table names in queries
+
+`Grip.QualifyTable` returns the name that a query uses for a table, given the source's `catalog` and
+`schema` overrides, which come from its configuration or `--src.schema`. Most drivers call
+`driver.DefaultQualifyTable`:
+
+- With a schema override, the name is `schema.table`, or `catalog.schema.table` if there's a catalog
+  override too, and the dialect has catalogs.
+- Otherwise it's just the table. Postgres, SQL Server, Databricks and BigQuery connect to the catalog
+  override. They would read `catalog.table` as `schema.table`. See
+  [#1840](https://github.com/neilotoole/sq/issues/1840). The database then finds the table as it
+  normally would: Postgres in the schemas of the server's `search_path`, SQL Server in the user's
+  default schema, and Databricks in the catalog's default schema. BigQuery has no default dataset in
+  that case, so a query of a table needs the schema override too.
+
+If only the catalog is set, Postgres ignores `search_path` in the location, including assignments in
+`options`, even when the catalog is unchanged. A schema override comes first in the existing search
+path.
+
+DuckDB has its own rule. It stays connected to the source's database, so it needs the catalog in the
+name. It can take `X` in `X.table` to be a catalog or a schema, so the name says which one `X` is: for a
+catalog override alone, it's `catalog.main.table`.
+
+A document driver, such as CSV, must return the name from the `Grip` of the database that the document
+is ingested into. The document source's own overrides don't apply there, so don't call
+`driver.DefaultQualifyTable` with it.
+
+The name is only for queries. A driver's methods that change a table, such as `DropTable`, get a plain
+name. If the table's schema has to be in the SQL, the driver adds it, as Postgres, SQL Server and DuckDB
+do.
 
 #### Engines without SQL
 

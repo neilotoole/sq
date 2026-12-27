@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
@@ -88,6 +89,9 @@ func TestRenderQuotedEscapedSelectorsAndAliases(t *testing.T) {
 	insp := ast.NewInspector(parsed)
 	tbls := ast.FindNodes[*ast.TblSelectorNode](parsed)
 	require.Len(t, tbls, 1)
+	_, err = rc.Renderer.FromTable(rc, tbls[0])
+	require.ErrorContains(t, err, "table has no name in SQL")
+	rc.TableNames = map[*ast.TblSelectorNode]tablefq.T{tbls[0]: tbls[0].Table()}
 	fromSQL, err := rc.Renderer.FromTable(rc, tbls[0])
 	require.NoError(t, err)
 	require.Equal(t, `FROM "t""1"`, fromSQL)

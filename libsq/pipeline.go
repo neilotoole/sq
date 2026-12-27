@@ -38,6 +38,11 @@ type pipeline struct {
 	// the final query.
 	rc *render.Context
 
+	// tableNames holds the name that each table has in targetSQL. Set it with
+	// nameTable or nameTables. A read of a table from its source, whose rows
+	// are copied to a scratch database, uses driver.Grip.QualifyTable instead.
+	tableNames map[*ast.TblSelectorNode]tablefq.T
+
 	// session is nil when planning without executing (SLQ2SQL).
 	session *querySession
 
@@ -84,6 +89,11 @@ type pipeline struct {
 
 	// checkOnly stops model validation at the first live metadata lookup.
 	checkOnly bool
+}
+
+// newPipeline returns a pipeline for one query.
+func newPipeline(qc *QueryContext) *pipeline {
+	return &pipeline{qc: qc, tableNames: map[*ast.TblSelectorNode]tablefq.T{}}
 }
 
 // checkHandles returns an error if a source handle in a isn't in
@@ -145,7 +155,8 @@ func newQueryPlan(ctx context.Context, qc *QueryContext, query string, session *
 	local := *qc
 	local.PreExecStmts = slices.Clip(qc.PreExecStmts)
 	local.PostExecStmts = slices.Clip(qc.PostExecStmts)
-	p := &pipeline{qc: &local, session: session}
+	p := newPipeline(&local)
+	p.session = session
 	if err = p.classifyFunctions(ctx, a); err != nil {
 		return nil, err
 	}
@@ -214,7 +225,8 @@ func (p *pipeline) classifyFunctions(ctx context.Context, a *ast.AST) error {
 // can put two filters in separate SELECTs where a scalar would leave
 // them in the same SELECT. Try other classifications only on failure.
 func (p *pipeline) checkInitialPlan(ctx context.Context, a *ast.AST, fns []*ast.FuncNode) error {
-	probe := &pipeline{qc: p.qc, checkOnly: true}
+	probe := newPipeline(p.qc)
+	probe.checkOnly = true
 	check := func() error {
 		_, err := probe.buildQueryModel(ctx, a)
 		if errors.Is(err, errNeedsMetadata) {
@@ -381,15 +393,18 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 		return "", nil, err
 	}
 
-	qualifyTables(fromGrip, tblSel)
+	if err = p.nameTables(fromGrip, tblSel); err != nil {
+		return "", nil, err
+	}
 
 	rndr := fromGrip.SQLDriver().Renderer()
 	p.rc = &render.Context{
-		Renderer: rndr,
-		Args:     p.qc.Args,
-		Schema:   src.Schema,
-		Dialect:  fromGrip.SQLDriver().Dialect(),
-		DBSemver: p.tableDBSemver(ctx, fromGrip),
+		Renderer:   rndr,
+		Args:       p.qc.Args,
+		TableNames: p.tableNames,
+		Schema:     src.Schema,
+		Dialect:    fromGrip.SQLDriver().Dialect(),
+		DBSemver:   p.tableDBSemver(ctx, fromGrip),
 	}
 
 	fromClause, err = rndr.FromTable(p.rc, tblSel)
@@ -400,22 +415,25 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 	return fromClause, fromGrip, nil
 }
 
-// qualifyTables changes the names of tbls, which are tables of grip's source, to
-// those that a query of that source uses: see driver.TableQualifier. Call it
-// before rendering a name. The source has to be open, so specifyTableFully
-// can't do this: a query that isn't valid shouldn't open a source.
-func qualifyTables(grip driver.Grip, tbls ...*ast.TblSelectorNode) {
+// nameTables sets the names of tbls, which are tables of grip's source, for SQL
+// that the source executes.
+func (p *pipeline) nameTables(grip driver.Grip, tbls ...*ast.TblSelectorNode) error {
 	for _, tbl := range tbls {
-		tbl.SetTable(qualifiedName(grip, tbl.Table()))
+		if err := p.nameTable(tbl, grip.QualifyTable(tbl.Table().Table)); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
-// qualifiedName returns the name that a query of grip's source uses for tbl.
-func qualifiedName(grip driver.Grip, tbl tablefq.T) tablefq.T {
-	if q, ok := grip.SQLDriver().(driver.TableQualifier); ok {
-		return q.QualifyTable(tbl)
+// nameTable sets the name that tbl has in p.targetSQL. A table can be named more
+// than once, but not differently: SQL that's already rendered would be wrong.
+func (p *pipeline) nameTable(tbl *ast.TblSelectorNode, name tablefq.T) error {
+	if prev, ok := p.tableNames[tbl]; ok && prev != name {
+		return errz.Errorf("table {%s} is already named %s in SQL: can't name it %s", tbl.Text(), prev, name)
 	}
-	return tbl
+	p.tableNames[tbl] = name
+	return nil
 }
 
 // tableDBSemver keeps the version used when checking a group key, even
@@ -504,15 +522,18 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 		return "", err
 	}
 
-	qualifyTables(fromGrip, jc.tables()...)
+	if err = p.nameTables(fromGrip, jc.tables()...); err != nil {
+		return "", err
+	}
 
 	rndr := fromGrip.SQLDriver().Renderer()
 	p.rc = &render.Context{
-		Renderer: rndr,
-		Args:     p.qc.Args,
-		Schema:   src.Schema,
-		Dialect:  fromGrip.SQLDriver().Dialect(),
-		DBSemver: p.tableDBSemver(ctx, fromGrip),
+		Renderer:   rndr,
+		Args:       p.qc.Args,
+		TableNames: p.tableNames,
+		Schema:     src.Schema,
+		Dialect:    fromGrip.SQLDriver().Dialect(),
+		DBSemver:   p.tableDBSemver(ctx, fromGrip),
 	}
 
 	p.target = queryTarget{grip: fromGrip}
@@ -547,21 +568,12 @@ func (p *pipeline) joinCrossSource(ctx context.Context, qm *queryModel, jc *join
 		if err != nil {
 			return "", err
 		}
-		read.toTbl = tbl.TblAliasOrName()
+		read.toTbl = tablefq.New(tbl.TblAliasOrName().Table)
 		p.staged = append(p.staged, read)
 
 		tbl.SyncTblNameAlias()
-
-		// specifyTableFully populated the AST node's table value with
-		// any Catalog/Schema overrides from the source. Those are
-		// source-side qualifiers and would render as
-		// "catalog"."schema"."table" against the scratch DB, which
-		// only knows the bare table name we copied into it. Normalize
-		// the AST table to scratch-local form before rendering the join
-		// below. The planned read already has the source-qualified
-		// fromTbl, so this doesn't affect the source-side fetch.
-		if t := tbl.Table(); t.Catalog != "" || t.Schema != "" {
-			tbl.SetTable(tablefq.New(t.Table))
+		if err = p.nameTable(tbl, read.toTbl); err != nil {
+			return "", err
 		}
 	}
 
