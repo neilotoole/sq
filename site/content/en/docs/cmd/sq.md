@@ -189,7 +189,7 @@ count
 300
 ```
 
-You can use the `sq` builtin [`schema()`](/docs/query#schema) function to output the active schema:
+You can use the `sq` builtin [`schema()`](/docs/query/functions#schema) function to output the active schema:
 
 ```shell
 $ sq --src.schema=acme 'schema()'
@@ -207,7 +207,7 @@ count
 17
 ```
 
-There's also an equivalent [`catalog()`](/docs/query#catalog) builtin function
+There's also an equivalent [`catalog()`](/docs/query/functions#catalog) builtin function
 that returns the active catalog:
 
 ```shell

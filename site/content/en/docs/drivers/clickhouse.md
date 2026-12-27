@@ -68,6 +68,22 @@ database. So native SQL, `schema()` and `--insert` use it too. The `sq tbl` comm
 `--src.schema` flag, but they use the `schema` field. If the database doesn't exist, `sq` can't
 connect.
 
+### Outer joins
+
+In a [left, right or full join](/docs/query/joins#join-types), some rows have no match in the other
+table. Most databases return null for the other table's columns. By default, ClickHouse returns the
+default value of the column's type instead, such as `0` or an empty string, unless the column's type
+is `Nullable`. So comparing with `null` doesn't find those rows
+([#2384](https://github.com/neilotoole/sq/issues/2384)).
+
+To get nulls, add ClickHouse's
+[`join_use_nulls`](https://clickhouse.com/docs/operations/settings/settings#join_use_nulls) setting
+to the source's location:
+
+```shell
+sq add 'clickhouse://user:password@host:9000/database?join_use_nulls=1' --handle @ch
+```
+
 ### Table engine
 
 When `sq` creates tables (e.g., via `--insert` or `tbl copy`), it uses the
