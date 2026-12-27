@@ -159,7 +159,7 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 		return res, errz.Errorf("%s: no SQL statements", opts.Name)
 	}
 	if detector, ok := grip.SQLDriver().(driver.OpenTxDetector); ok {
-		open, txErr := detector.HasOpenTx(conn)
+		open, txErr := detector.HasOpenTx(ctx, conn)
 		if txErr != nil {
 			return res, txErr
 		}
@@ -201,16 +201,20 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 	// Databases report a count for other statements too, but it can mean
 	// something else. SQLite's is that of the last statement that changed rows.
 	var changesRows bool
+	var err error
 	switch stmt.Verb {
-	case "INSERT", "UPDATE", "DELETE", "REPLACE":
+	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE", "TRUNCATE":
 		changesRows = true
+	case "COPY":
+		if changesRows, err = copiesIntoTable(stmt, x.dlct.Script); err != nil {
+			return err
+		}
 	default:
 	}
 
 	var affected int64
-	var err error
 	if x.isQuery(stmt, changesRows) {
-		affected, err = x.query(ctx, stmt.Text, changesRows)
+		affected, err = x.query(ctx, stmt, changesRows)
 	} else {
 		affected, err = x.execStmt(ctx, stmt.Text)
 	}
@@ -227,14 +231,43 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 	return err
 }
 
+// copiesIntoTable returns true if stmt, which is a COPY, is like "COPY t FROM
+// 'x.csv'". The other kind, "COPY t TO 'x.csv'", changes no rows in the database.
+func copiesIntoTable(stmt sqlsplit.Stmt, rules *sqlsplit.Rules) (bool, error) {
+	toks, err := sqlsplit.Tokens(stmt.Text, rules)
+	if err != nil {
+		return false, err
+	}
+	var depth int
+	for _, tok := range toks {
+		switch {
+		case tok == "(":
+			depth++
+		case tok == ")":
+			depth--
+		case depth > 0:
+		case strings.EqualFold(tok, "FROM"):
+			return true, nil
+		case strings.EqualFold(tok, "TO"):
+			return false, nil
+		}
+	}
+	return false, nil
+}
+
+// mayHaveNoResult returns true if whether stmt returns rows depends on more than
+// its verb. For example, "PRAGMA journal_mode=WAL" does in SQLite, but "PRAGMA
+// foreign_keys=ON" doesn't.
+func mayHaveNoResult(stmt sqlsplit.Stmt) bool {
+	return stmt.Verb == "PRAGMA" || stmt.Verb == "CALL" || stmt.Verb == "EXECUTE"
+}
+
 // isQuery returns true if stmt can return rows.
 func (x *scriptExec) isQuery(stmt sqlsplit.Stmt, changesRows bool) bool {
-	if changesRows && stmt.Returning {
-		return true
+	if changesRows {
+		return stmt.Returning
 	}
-	if stmt.Verb == "PRAGMA" {
-		// Whether a PRAGMA returns rows depends on its name: "PRAGMA
-		// journal_mode=WAL" does, but "PRAGMA foreign_keys=ON" doesn't.
+	if mayHaveNoResult(stmt) {
 		return true
 	}
 	// The error is for text that isn't a statement. The database's own error for
@@ -259,7 +292,7 @@ func (x *scriptExec) execStmt(ctx context.Context, stmt string) (affected int64,
 
 // query runs stmt, and returns the number of records written. Arg changesRows is
 // true if stmt also changes data.
-func (x *scriptExec) query(ctx context.Context, stmt string, changesRows bool) (written int64, err error) {
+func (x *scriptExec) query(ctx context.Context, stmt sqlsplit.Stmt, changesRows bool) (written int64, err error) {
 	newWriter := func() (RecordWriter, error) {
 		return x.opts.NewRecordWriter(x.res.Results + 1)
 	}
@@ -273,12 +306,15 @@ func (x *scriptExec) query(ctx context.Context, stmt string, changesRows bool) (
 		newWriter = func() (RecordWriter, error) { return w, nil }
 	}
 	recw := &scriptRecordWriter{newWriter: newWriter}
+	if mayHaveNoResult(stmt) {
+		recw.noResultColumns = x.dlct.NoResultColumns
+	}
 	if changesRows && !x.tx.open() {
-		written, err = x.queryInTx(ctx, stmt, recw)
+		written, err = x.queryInTx(ctx, stmt.Text, recw)
 	} else {
 		// If the script has a transaction open, an error ends the script, and
 		// the transaction with it.
-		written, err = x.queryDB(ctx, x.conn, stmt, recw)
+		written, err = x.queryDB(ctx, x.conn, stmt.Text, recw)
 	}
 	if err != nil {
 		return written, err
@@ -349,10 +385,16 @@ func (t *scriptTx) open() bool { return len(t.marks) > 0 }
 // rows so far, and the result is how many of those remain after stmt.
 func (t *scriptTx) executed(stmt sqlsplit.Stmt, rules *sqlsplit.Rules, affected int64) (int64, error) {
 	switch stmt.Verb {
-	case "BEGIN":
+	case "BEGIN", "START":
 		t.marks = append(t.marks, scriptTxMark{affected: affected})
 		return affected, nil
 	case "COMMIT", "END":
+		t.marks = nil
+		return affected, nil
+	case "ABORT":
+		if t.open() {
+			affected = t.marks[0].affected
+		}
 		t.marks = nil
 		return affected, nil
 	case "SAVEPOINT", "RELEASE", "ROLLBACK":
@@ -415,13 +457,17 @@ type scriptRecordWriter struct {
 	w RecordWriter
 
 	cancelFn context.CancelFunc
+
+	// noResultColumns is Dialect.NoResultColumns if the statement may have no
+	// result.
+	noResultColumns []string
 }
 
 // Open implements RecordWriter.
 func (r *scriptRecordWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMeta record.Meta) (
 	recCh chan<- record.Record, errCh <-chan error, err error,
 ) {
-	if len(recMeta) == 0 {
+	if len(recMeta) == 0 || (len(recMeta) == 1 && slices.Contains(r.noResultColumns, recMeta[0].Name())) {
 		r.cancelFn = cancelFn
 		discard := make(chan record.Record)
 		go func() {

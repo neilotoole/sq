@@ -417,7 +417,7 @@ type ReadOnlyEscapeDetector interface {
 type OpenTxDetector interface {
 	// HasOpenTx returns true if conn has an open transaction, whether or not it
 	// has changed anything.
-	HasOpenTx(conn *sql.Conn) (bool, error)
+	HasOpenTx(ctx context.Context, conn *sql.Conn) (bool, error)
 }
 
 // ReadOnlyReopener is an optional interface implemented by a driver whose

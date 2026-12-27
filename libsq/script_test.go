@@ -24,7 +24,7 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// scriptTest runs scripts against a new SQLite file.
+// scriptTest runs scripts against a new database file.
 type scriptTest struct {
 	th    *testh.Helper
 	src   *source.Source
@@ -34,11 +34,17 @@ type scriptTest struct {
 
 func newScriptTest(t *testing.T) *scriptTest {
 	t.Helper()
+	return newScriptTestFor(t, drivertype.SQLite)
+}
+
+// newScriptTestFor is like newScriptTest, for a file of driver typ.
+func newScriptTestFor(t *testing.T, typ drivertype.Type) *scriptTest {
+	t.Helper()
 	th := testh.New(t)
 	src := th.Add(&source.Source{
 		Handle:   "@script",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "script.db"),
+		Type:     typ,
+		Location: typ.String() + "://" + filepath.Join(tu.TempDir(t), "script.db"),
 	})
 	return &scriptTest{th: th, src: src, grip: th.Open(src)}
 }
@@ -364,6 +370,124 @@ func TestExecScript_AffectedRollback(t *testing.T) {
 			require.Equal(t, tc.want, st.th.RowCount(st.src, "t"), "count should match what was kept")
 		})
 	}
+}
+
+// TestExecScript_DuckDB has the cases that differ from SQLite.
+func TestExecScript_DuckDB(t *testing.T) {
+	csv := filepath.ToSlash(filepath.Join(tu.TempDir(t), "t.csv"))
+
+	testCases := []struct {
+		name    string
+		script  string
+		want    libsq.ScriptResult
+		results []int // The number of records in each result.
+	}{
+		{
+			"results",
+			"CREATE TABLE t(a INT); INSERT INTO t VALUES (1),(2); FROM t; (SELECT 7); SUMMARIZE t; PIVOT t ON a USING count(*);",
+			libsq.ScriptResult{Stmts: 6, Results: 4, Affected: 2},
+			[]int{2, 1, 1, 1},
+		},
+		{
+			"empty_result",
+			"CREATE TABLE t(a INT); FROM t; SELECT true AS Success WHERE false;",
+			libsq.ScriptResult{Stmts: 3, Results: 2},
+			[]int{0, 0},
+		},
+		{
+			"no_result",
+			"PRAGMA threads=2; PRAGMA enable_object_cache; CALL enable_logging(); SET threads=2; LOAD json; PRAGMA version;",
+			libsq.ScriptResult{Stmts: 6, Results: 1},
+			[]int{1},
+		},
+		{
+			"prepared",
+			"CREATE TABLE t(a INT); PREPARE i AS INSERT INTO t VALUES ($1); PREPARE q AS FROM t; EXECUTE i(5); EXECUTE q;",
+			libsq.ScriptResult{Stmts: 5, Results: 1},
+			[]int{1},
+		},
+		{
+			"session",
+			"CREATE TEMP TABLE t(a INT); SET VARIABLE x = 3; INSERT INTO t VALUES (getvariable('x')); FROM t WHERE a = 3;",
+			libsq.ScriptResult{Stmts: 4, Results: 1, Affected: 1},
+			[]int{1},
+		},
+		{
+			"returning",
+			"CREATE TABLE t(a INT); INSERT INTO t VALUES (5), (6) RETURNING a; DELETE FROM t WHERE a = 5 RETURNING a;",
+			libsq.ScriptResult{Stmts: 3, Results: 2, Affected: 3},
+			[]int{2, 1},
+		},
+		{
+			"merge",
+			"CREATE TABLE t(a INT); INSERT INTO t VALUES (1); " +
+				"MERGE INTO t USING (VALUES (1), (2)) u(a) ON t.a = u.a WHEN NOT MATCHED THEN INSERT; " +
+				"MERGE INTO t USING (VALUES (1)) u(a) ON t.a = u.a WHEN MATCHED THEN DELETE RETURNING t.a;",
+			libsq.ScriptResult{Stmts: 4, Results: 1, Affected: 3},
+			[]int{1},
+		},
+		{
+			// A COPY to a file, and a CREATE TABLE AS, report a count too.
+			"copy_and_truncate",
+			"CREATE TABLE t AS FROM range(3); COPY t TO '" + csv + "'; COPY (SELECT 1 FROM t) TO '" + csv + ".2'; " +
+				"COPY t(range) FROM '" + csv + "'; TRUNCATE t;",
+			libsq.ScriptResult{Stmts: 5, Affected: 9},
+			nil,
+		},
+		{
+			"rollback",
+			"CREATE TABLE t(a INT); START TRANSACTION; INSERT INTO t VALUES (1); ROLLBACK; " +
+				"BEGIN; INSERT INTO t VALUES (1); ABORT; BEGIN; INSERT INTO t VALUES (1), (2) RETURNING a; COMMIT; FROM t;",
+			libsq.ScriptResult{Stmts: 11, Results: 2, Affected: 2},
+			[]int{2, 2},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScriptTestFor(t, drivertype.DuckDB)
+			got, err := st.exec(tc.script)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+			require.Len(t, st.sinks, len(tc.results))
+			for i, sink := range st.sinks {
+				require.Len(t, sink.Recs, tc.results[i], "result %d", i+1)
+			}
+		})
+	}
+
+	for name, script := range map[string]string{
+		"begin":            "CREATE TABLE t(a INT); BEGIN; INSERT INTO t VALUES (1);",
+		"start":            "CREATE TABLE t(a INT); START TRANSACTION; SELECT 1;",
+		"after_other_tx":   "CREATE TABLE t(a INT); BEGIN; COMMIT; BEGIN;",
+		"other_catalog_tx": "CREATE TABLE t(a INT); ATTACH ':memory:' AS m; USE m; BEGIN; CREATE TABLE u(a INT);",
+	} {
+		t.Run("open_tx_"+name, func(t *testing.T) {
+			st := newScriptTestFor(t, drivertype.DuckDB)
+			_, err := st.exec(script)
+			require.EqualError(t, err, "s.sql: transaction not committed: its changes were rolled back")
+			require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
+		})
+	}
+
+	t.Run("fail_in_tx", func(t *testing.T) {
+		st := newScriptTestFor(t, drivertype.DuckDB)
+		_, err := st.exec("CREATE TABLE t(a INT);\nBEGIN;\nINSERT INTO t VALUES (1);\nINSERT INTO nope VALUES (1);")
+		require.ErrorContains(t, err, "s.sql:4: statement 4 failed (3 completed): ")
+		require.ErrorContains(t, err, "nope")
+		require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
+	})
+
+	t.Run("returning_writer_error", func(t *testing.T) {
+		st := newScriptTestFor(t, drivertype.DuckDB)
+		opts := st.opts()
+		opts.NewRecordWriter = func(int) (libsq.RecordWriter, error) {
+			return output.NewRecordWriterAdapter(st.th.Context, &failingRecordSink{}), nil
+		}
+		_, err := libsq.ExecScript(st.th.Context, st.grip,
+			strings.NewReader("CREATE TABLE t(a INT); INSERT INTO t FROM range(20000) RETURNING a;"), opts)
+		require.ErrorContains(t, err, "disk full")
+		require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
+	})
 }
 
 // TestExecScript_CancelBetweenStmts cancels after the first statement.

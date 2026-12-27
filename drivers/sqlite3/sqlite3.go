@@ -385,7 +385,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 var _ driver.OpenTxDetector = (*driveri)(nil)
 
 // HasOpenTx implements driver.OpenTxDetector.
-func (d *driveri) HasOpenTx(conn *sql.Conn) (bool, error) {
+func (d *driveri) HasOpenTx(_ context.Context, conn *sql.Conn) (bool, error) {
 	var open bool
 	err := conn.Raw(func(driverConn any) error {
 		sqliteConn, ok := driverConn.(*msqlite3.SQLiteConn)

@@ -2,13 +2,16 @@ package cli_test
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -25,6 +28,16 @@ func newScriptRun(t *testing.T) *testrun.TestRun {
 		Handle:   "@new",
 		Type:     drivertype.SQLite,
 		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "new.db"),
+	})
+}
+
+// newDuckScriptRun is like newScriptRun, for DuckDB.
+func newDuckScriptRun(t *testing.T) *testrun.TestRun {
+	t.Helper()
+	return testrun.New(testh.New(t).Context, t, nil).Add(source.Source{
+		Handle:   "@new",
+		Type:     drivertype.DuckDB,
+		Location: "duckdb://" + filepath.Join(tu.TempDir(t), "new.duckdb"),
 	})
 }
 
@@ -49,6 +62,67 @@ func TestCmdSQL_File_Sakila(t *testing.T) {
 
 	require.NoError(t, tr.Reset().Exec("sql", "--csv", "--no-header", "SELECT count(*) FROM rental"))
 	require.Equal(t, "16044\n", tr.Out.String())
+}
+
+// TestCmdSQL_File_Sakila_DuckDB creates a Sakila database in DuckDB, and fills
+// the first tables. DuckDB takes about a millisecond for each INSERT, so running
+// the whole data script would take a minute.
+func TestCmdSQL_File_Sakila_DuckDB(t *testing.T) {
+	t.Parallel()
+	const dir = "drivers/duckdb/testdata/"
+	f, err := os.Open(proj.Abs(dir + "duckdb-sakila-insert-data.sql"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+	var stmts []string
+	for sp := sqlsplit.New(f, sqlsplit.DuckDB()); ; {
+		stmt, err := sp.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+		stmts = append(stmts, stmt.Text)
+	}
+	require.Len(t, stmts, 46291)
+	data := strings.Join(stmts[:1000], "\n") + "\nCOMMIT;"
+
+	tr := newDuckScriptRun(t).Hush()
+	require.NoError(t, tr.Exec("sql", "--file", proj.Abs(dir+"duckdb-sakila-schema.sql")))
+	require.Equal(t, "49 statements executed, 0 rows affected\n", tr.Out.String())
+	require.NoError(t, tr.Reset().Exec("sql", "--file", writeScript(t, data)))
+	require.Contains(t, tr.Out.String(), "1001 statements executed, ")
+
+	require.NoError(t, tr.Reset().Exec("sql", "--csv", "--no-header", "SELECT count(*) FROM actor"))
+	require.Equal(t, "200\n", tr.Out.String())
+}
+
+func TestCmdSQL_File_DuckDB(t *testing.T) {
+	t.Parallel()
+
+	t.Run("results", func(t *testing.T) {
+		t.Parallel()
+		tr := newDuckScriptRun(t)
+		require.NoError(t, tr.Exec("sql", "--csv", "--file", writeScript(t,
+			"PRAGMA threads=2; CREATE TABLE t(a TEXT); INSERT INTO t VALUES ($$x;y$$), (E'\\';'); FROM t; SELECT 2 AS z;")))
+		require.Equal(t, "a\nx;y\n';\nz\n2\n", tr.Out.String())
+		require.Equal(t, "5 statements executed, 2 rows affected\n", tr.ErrOut.String())
+	})
+
+	t.Run("readonly", func(t *testing.T) {
+		t.Parallel()
+		tr := newDuckScriptRun(t)
+		require.NoError(t, tr.Exec("sql", "CREATE TABLE t(a INT)"))
+		err := tr.Reset().Exec("sql", "--readonly", "--file", writeScript(t, "FROM t;\nINSERT INTO t VALUES (1);"))
+		require.ErrorContains(t, err, "sql: x.sql:2: statement 2 failed (1 completed): ")
+		require.ErrorContains(t, err, "read-only")
+
+		// These could write although the source is open read-only.
+		other := filepath.ToSlash(filepath.Join(tu.TempDir(t), "other.duckdb"))
+		err = tr.Reset().Exec("sql", "--readonly", "--file",
+			writeScript(t, "SELECT 1;\nATTACH '"+other+"' (READ_WRITE);"))
+		require.ErrorContains(t, err, "sql: x.sql:2: statement 2 failed (1 completed): ")
+		require.ErrorContains(t, err, "attaches a database for writing")
+		require.NoFileExists(t, other)
+	})
 }
 
 func TestCmdSQL_File_Stdin(t *testing.T) {

@@ -1,13 +1,20 @@
 package duckdb
 
 import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
 	"strconv"
 	"strings"
+
+	duckdbdriver "github.com/duckdb/duckdb-go/v2"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -36,10 +43,53 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Enquote:        stringz.DoubleQuote,
 		MaxBatchValues: 1000,
 		Ops:            dialect.DefaultOps(),
-		ExecModeFor:    dialect.DefaultExecModeFor,
-		Joins:          jointype.All(),
-		Catalog:        true,
+		ExecModeFor:    execModeFor,
+		Script:         sqlsplit.DuckDB(),
+		// For example, "PRAGMA threads=2" returns "Success", and an EXECUTE of an
+		// INSERT returns "Count".
+		NoResultColumns: []string{"Success", "Count"},
+		Joins:           jointype.All(),
+		Catalog:         true,
 	}
+}
+
+// execModeFor implements dialect.Dialect.ExecModeFor. It differs from
+// dialect.DefaultExecModeFor for queries that only DuckDB has, such as SUMMARIZE,
+// and for a query in parentheses.
+func execModeFor(stmt string) (dialect.ExecMode, error) {
+	for rest := stmt; rest != ""; {
+		if n := sqlSpaceLen(rest); n > 0 {
+			rest = rest[n:]
+			continue
+		}
+		tok, n := nextSQLToken(rest)
+		if tok.isSymbol("(") || tok.isSymbol(";") {
+			rest = rest[n:]
+			continue
+		}
+		// What follows a WITH clause can be an INSERT, for example.
+		if !tok.isWord("WITH") && slices.ContainsFunc(queryWords, tok.isWord) {
+			return dialect.ExecModeQuery, nil
+		}
+		break
+	}
+	return dialect.DefaultExecModeFor(stmt)
+}
+
+var _ driver.OpenTxDetector = (*driveri)(nil)
+
+// HasOpenTx implements driver.OpenTxDetector. DuckDB has no function for this,
+// but it can't begin a transaction in another.
+func (d *driveri) HasOpenTx(ctx context.Context, conn *sql.Conn) (bool, error) {
+	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
+		var duckErr *duckdbdriver.Error
+		if errors.As(err, &duckErr) && duckErr.Type == duckdbdriver.ErrorTypeTransaction {
+			return true, nil
+		}
+		return false, errw(err)
+	}
+	_, err := conn.ExecContext(ctx, "ROLLBACK")
+	return false, errw(err)
 }
 
 // placeholders generates "$1, $2, ..., $n" style placeholders for n columns

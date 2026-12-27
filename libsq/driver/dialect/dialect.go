@@ -69,6 +69,13 @@ type Dialect struct {
 	// "sq sql --file". Nil means that the dialect doesn't support scripts.
 	Script *sqlsplit.Rules `json:"-"`
 
+	// NoResultColumns are for a database that returns columns even for a
+	// statement that has no result, such as "PRAGMA threads=2" in DuckDB. If a
+	// statement of a script may or may not have a result, and its only column has
+	// one of these names, then it has none. If the database returns no columns for
+	// such a statement, leave this empty.
+	NoResultColumns []string
+
 	// ClassifyFunc identifies proprietary calls before query planning.
 	// The name is lower-case without the leading underscore. The argument
 	// count distinguishes overloads such as SQLite's max(x) and max(x,y).
