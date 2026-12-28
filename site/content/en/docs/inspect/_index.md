@@ -446,7 +446,7 @@ fk:
 # ...
 ```
 
-In both lists, `columns` belong to `table`, and point to `ref_columns` in `ref_table`.
+`ref` is short for "referenced": `ref_table` and `ref_columns` are what the foreign key points to.
 
 <span id="filtering-composites"></span>A foreign key can use more than one column. It's still a single
 entry, with the columns in matching order. For example, if each shipment is for one line of an order:
