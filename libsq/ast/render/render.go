@@ -557,7 +557,8 @@ type Renderer struct {
 	// LogicalNot returns the SQL for the SLQ expression !x. The operand arg is
 	// the rendered x, in parentheses. The isPredicate arg is true if x is a
 	// predicate, such as a comparison, rather than a value, such as a column:
-	// in SQL Server, NOT applies only to a predicate.
+	// in SQL Server, NOT applies only to a predicate. See
+	// LogicalNotValueEqualsZero.
 	LogicalNot func(operand string, isPredicate bool) string
 
 	// Distinct renders the DISTINCT fragment. Returns an

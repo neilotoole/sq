@@ -266,8 +266,8 @@ actor_id  first_name  last_name  last_update
 105       SIDNEY      CROWE      2006-02-15T04:34:33Z
 ```
 
-Use `!` (not) to negate a condition. It applies only to what comes right after it, so put a comparison
-in parentheses:
+Use `!` (not) to negate a condition. It applies only to what comes right after it, so put a
+comparison in parentheses:
 
 ```shell
 # Count the actors whose first name doesn't contain "ANG".
@@ -332,10 +332,14 @@ ACE GOLDFINGER    9.98
 | `*`      | Multiply                              |
 | `/`      | Divide                                |
 | `%`      | Remainder (not on Oracle or BigQuery) |
+| `~`      | Bitwise not, as in `~.actor_id`       |
 
 Dividing one integer by another depends on the database. For example, `7/2` is `3` on SQLite,
 Postgres and SQL Server, but `3.5` on MySQL, ClickHouse and Oracle. To keep the fraction on any of
 them, write one of the numbers as a decimal, as in `7/2.0`.
+
+For a positive number, `~` returns a negative one: `~5` is `-6`. On ClickHouse, the result for an
+unsigned column is unsigned too. For example, `~.actor_id` is `65530` for a `UInt16` value of `5`.
 
 For a remainder on Oracle or BigQuery, call the database's own `mod` function, as in
 `_mod(.actor_id, 100)`. See [proprietary functions](/docs/query/functions#proprietary-functions).

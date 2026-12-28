@@ -518,10 +518,12 @@ Things that have bitten contributors, beyond those covered above:
   them ([#1530](https://github.com/neilotoole/sq/issues/1530)).
 - **Unary operators.** `-x`, `+x`, `~x` and `!x` work on any expression.
   `!x` renders as `NOT (x)`, since only some databases have `!` (MySQL does,
-  as a synonym for `NOT`; Postgres doesn't). SQL Server applies `NOT` only to
-  a predicate, so `!.bit_col` renders as `("bit_col") = 0` there
-  (`Renderer.LogicalNot`). ClickHouse and Oracle have no `~` operator, so
-  `~x` renders as `bitNot(x)` and `-(x)-1` there (`Renderer.BitwiseNot`). The
+  as a synonym for `NOT`; Postgres doesn't). SQL Server, and Oracle before
+  23ai, apply `NOT` only to a predicate, so `!.bit_col` renders as
+  `("bit_col") = 0` on both (`Renderer.LogicalNot`). ClickHouse and Oracle have
+  no `~` operator, so `~x` renders as `bitNot(x)` and `-(x)-1` there
+  (`Renderer.BitwiseNot`). MySQL's `~` returns an unsigned integer, so `~x`
+  renders as `CAST(~(x) AS SIGNED)`, to match the other databases. The
   renderer parenthesizes a unary operand that starts with a sign (`- -x`
   renders `-(-x)`), because Oracle rejects consecutive signs, and `~-x` and
   `-~x` render as `~(-x)` and `-(~x)`, because Postgres reads `~-` and `-~`

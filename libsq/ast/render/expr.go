@@ -187,6 +187,16 @@ func doLogicalNot(operand string, _ bool) string {
 	return "NOT " + operand
 }
 
+// LogicalNotValueEqualsZero is a Renderer.LogicalNot for a database that applies
+// NOT only to a predicate, such as SQL Server, or Oracle before 23ai. A value,
+// such as a bit column, is compared with 0 instead.
+func LogicalNotValueEqualsZero(operand string, isPredicate bool) string {
+	if isPredicate {
+		return doLogicalNot(operand, isPredicate)
+	}
+	return operand + " = 0"
+}
+
 // isPredicate reports whether node renders as a SQL predicate, such as a
 // comparison, rather than as a value, such as a column.
 func isPredicate(node ast.Node) bool {

@@ -472,6 +472,14 @@ func TestQuery_oracle_fractionalNumber(t *testing.T) {
 //nolint:exhaustive
 func TestQuery_expr_unary_not(t *testing.T) {
 	t.Parallel()
+
+	// signedNot is the drivers for which ~x is negative for a positive x.
+	signedNot := []drivertype.Type{
+		drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg, drivertype.MySQL,
+		drivertype.MSSQL, drivertype.Oracle, drivertype.Databricks, drivertype.BigQuery,
+		drivertype.Cassandra,
+	}
+
 	testCases := []queryTestCase{
 		{
 			name:    "logical/comparison",
@@ -500,22 +508,49 @@ func TestQuery_expr_unary_not(t *testing.T) {
 			wantSQL: `SELECT * FROM "actor" WHERE NOT ("is_alive")`,
 			override: driverMap{
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE ("is_alive") = 0`,
+				drivertype.Oracle:     `SELECT * FROM "ACTOR" WHERE ("IS_ALIVE") = 0`,
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE NOT (`is_alive`)",
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE NOT (`is_alive`)",
 			},
 			skipExec: true,
 		},
 		{
-			// The value of ~x depends on x's type: MySQL returns an unsigned
-			// integer, and so does ClickHouse for an unsigned x. ~(~x) is x.
+			name:         "logical/column_exec",
+			in:           `@sakila | .customer | where(!.active)`,
+			wantRecCount: 15,
+		},
+		{
+			// On ClickHouse, ~x is unsigned if x is. ~(~x) is x either way.
 			name:    "bitwise/double",
 			in:      `@sakila | .actor | where(~(~.actor_id) == 100)`,
 			wantSQL: `SELECT * FROM "actor" WHERE (~(~"actor_id")) = 100`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT * FROM `actor` WHERE (~(~`actor_id`)) = 100",
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE (CAST(~((CAST(~(`actor_id`) AS SIGNED))) AS SIGNED)) = 100",
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE (bitNot((bitNot(`actor_id`)))) = 100",
 				drivertype.Oracle:     `SELECT * FROM "ACTOR" WHERE (-((-("ACTOR_ID")-1))-1) = 100`,
 			},
+			wantRecCount: 1,
+		},
+		{
+			// MySQL's own ~ returns an unsigned integer, which never equals
+			// a negative number.
+			name:         "bitwise/negative",
+			in:           `@sakila | .actor | where(~.actor_id == -101)`,
+			onlyFor:      signedNot,
+			wantRecCount: 1,
+		},
+		{
+			// With an unsigned ~, MySQL fails: the sum is out of range.
+			name:         "bitwise/arithmetic",
+			in:           `@sakila | .actor | where(~.actor_id + 2 == 0)`,
+			onlyFor:      signedNot,
+			wantRecCount: 1,
+		},
+		{
+			// In ClickHouse, actor_id is a UInt16.
+			name:         "bitwise/unsigned",
+			in:           `@sakila | .actor | where(~.actor_id == 65434)`,
+			onlyFor:      []drivertype.Type{drivertype.ClickHouse},
 			wantRecCount: 1,
 		},
 	}
