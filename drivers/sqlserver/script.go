@@ -34,7 +34,7 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 				// go-mssqldb would send "?" instead of each invalid byte.
 				return driver.StmtClass{}, errz.Err(errNotUTF8)
 			}
-			return driver.StmtClass{Query: true, ChangesRows: true}, nil
+			return driver.StmtClass{Query: true, ChangesRows: true, QueryArgs: true}, nil
 		},
 		TxOpen:    txOpen,
 		QueryArgs: func(*sql.Conn) ([]any, error) { return []any{batch}, nil },

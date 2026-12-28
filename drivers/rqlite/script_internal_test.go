@@ -23,7 +23,7 @@ func TestClassifyScriptStmt(t *testing.T) {
 
 	for verb, want := range map[string]driver.StmtClass{
 		"INSERT": {ChangesRows: true},
-		"PRAGMA": {Query: true},
+		"PRAGMA": {Query: true, QueryArgs: true},
 		"SELECT": {Query: true},
 		"CREATE": {},
 		"VACUUM": {},
@@ -161,4 +161,23 @@ func TestStmtExec_RequestError(t *testing.T) {
 	db, _, _ = newStmtTestDB(t, `{"results":[{}]}`)
 	_, err = db.ExecContext(t.Context(), "CREATE TABLE t(a)")
 	require.NoError(t, err)
+}
+
+// TestScript_classify_QueryArgs verifies which statements need the /db/request endpoint if
+// they're not in a script. A plain query doesn't, because it would need more permissions.
+func TestScript_classify_QueryArgs(t *testing.T) {
+	for stmt, want := range map[string]bool{
+		"SELECT 1":                      false,
+		"WITH a AS (SELECT 1) SELECT 1": false,
+		"EXPLAIN DELETE FROM t":         false,
+		"DELETE FROM t RETURNING a":     true,
+		"PRAGMA user_version = 1":       true,
+	} {
+		split, err := sqlsplit.New(strings.NewReader(stmt), sqlsplit.SQLite()).Next()
+		require.NoError(t, err)
+		class, err := (&script{}).classify(split)
+		require.NoError(t, err)
+		require.True(t, class.Query)
+		require.Equal(t, want, class.QueryArgs, stmt)
+	}
 }

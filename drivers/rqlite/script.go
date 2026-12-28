@@ -55,5 +55,9 @@ func (s *script) classify(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 			"%s is not supported: rqlite runs each statement in its own transaction", stmt.Verb,
 		)
 	}
-	return driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor), nil
+	class := driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor)
+	// The /db/query endpoint refuses these. For a plain query, it's used if the query isn't
+	// in a script, because /db/request needs more permissions. See unifiedQuery.
+	class.QueryArgs = class.Query && (class.ChangesRows || stmt.Verb == "PRAGMA")
+	return class, nil
 }
