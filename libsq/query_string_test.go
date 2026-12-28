@@ -1292,10 +1292,10 @@ func TestQuery_string_ilike(t *testing.T) {
 }
 
 // TestQuery_string_operand checks that contains, like and the similar functions
-// give the right result on either side of a comparison. Each renders as a
-// comparison itself, so without parentheses, SQLite, rqlite and ClickHouse
-// grouped true = "first_name" LIKE 'AN%' from the left, and returned the wrong
-// rows or an error. SQL Server can't compare the result of one: see #2380.
+// give the right result on either side of a comparison. Most render as a
+// comparison themselves, so without parentheses, SQLite and rqlite grouped
+// true = "first_name" LIKE 'AN%' from the left, and returned the wrong rows.
+// ClickHouse and Oracle returned the wrong rows or an error. SQL Server can't compare the result of one: see #2380.
 func TestQuery_string_operand(t *testing.T) {
 	t.Parallel()
 
@@ -1317,7 +1317,7 @@ func TestQuery_string_operand(t *testing.T) {
 			want  int
 		}{
 			{`true == ` + fn.call, fn.want},
-			{fn.call + ` != true`, sakila.TblActorCount - fn.want},
+			{fn.call + ` < true`, sakila.TblActorCount - fn.want},
 		} {
 			t.Run(tc.where, func(t *testing.T) {
 				execQueryTestCase(t, queryTestCase{

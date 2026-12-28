@@ -241,7 +241,7 @@ func TestRenderComparisonChain(t *testing.T) {
 }
 
 // TestRenderMatchOperand verifies that contains, like and the similar
-// functions render in parentheses if they're an operand. Each renders as a
+// functions render in parentheses if they're an operand. Here, each renders as a
 // comparison, such as "a" LIKE '%x%'. Flat, true = "a" LIKE '%x%' is grouped
 // from the left by some databases, as (true = "a") LIKE '%x%'.
 func TestRenderMatchOperand(t *testing.T) {
@@ -261,8 +261,15 @@ func TestRenderMatchOperand(t *testing.T) {
 		{in: `true == iendswith(.a, "x")`, want: `WHERE true = (LOWER("a") LIKE LOWER('%x') ESCAPE '|')`},
 		{in: `true == like(.a, "x")`, want: `WHERE true = ("a" LIKE 'x')`},
 		{in: `true == ilike(.a, "x")`, want: `WHERE true = (LOWER("a") LIKE LOWER('x'))`},
+		{in: `-contains(.a, "x") == 1`, want: `WHERE -(` + x + `) = 1`},
+		{in: `+contains(.a, "x") == 1`, want: `WHERE +(` + x + `) = 1`},
+		{in: `- -contains(.a, "x") == 1`, want: `WHERE -(-(` + x + `)) = 1`},
+		{in: `~contains(.a, "x") == 1`, want: `WHERE (~(` + x + `)) = 1`},
+		{in: `-~contains(.a, "x") == 1`, want: `WHERE -(~(` + x + `)) = 1`},
 
 		// These need no more parentheses.
+		{in: `-(contains(.a, "x")) == 1`, want: `WHERE -(` + x + `) = 1`},
+		{in: `~(contains(.a, "x")) == 1`, want: `WHERE (~(` + x + `)) = 1`},
 		{in: `true == (contains(.a, "x"))`, want: `WHERE true = (` + x + `)`},
 		{in: `contains(.a, "x") && .b == 1`, want: `WHERE ` + x + ` AND "b" = 1`},
 		{in: `.b == 1 || contains(.a, "x")`, want: `WHERE "b" = 1 OR ` + x},
