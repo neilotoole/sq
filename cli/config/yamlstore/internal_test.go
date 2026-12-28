@@ -93,6 +93,39 @@ func writeTestConfig(t *testing.T, content string) (cfgDir, cfgPath string) {
 	return cfgDir, cfgPath
 }
 
+// TestLoad_configDirIsFile verifies that Load returns an error if the config
+// dir is a file, such as sq.yml itself, instead of using an empty config.
+func TestLoad_configDirIsFile(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	cfgDir, cfgPath := writeTestConfig(t, "config.version: v0.54.0\n")
+	t.Setenv(config.EnvarConfig, "")
+	t.Setenv(config.EnvarConfigDir, "")
+
+	load := func(args ...string) error {
+		_, _, err := Load(ctx, append([]string{"sq"}, args...), &options.Registry{}, nil)
+		return err
+	}
+
+	require.NoError(t, load("--config", cfgDir))
+	require.NoError(t, load("--config", filepath.Join(cfgDir, "nonexistent")))
+	require.EqualError(t, load("--config", cfgPath), "--config must be a directory, not a file: "+cfgPath)
+
+	for _, envar := range []string{config.EnvarConfig, config.EnvarConfigDir} {
+		t.Run(envar, func(t *testing.T) {
+			t.Setenv(envar, cfgPath)
+			require.EqualError(t, load(), envar+" must be a directory, not a file: "+cfgPath)
+			// The flag overrides the envar.
+			require.NoError(t, load("--config", cfgDir))
+		})
+	}
+
+	t.Run("null_device", func(t *testing.T) {
+		// The null device isn't a directory either, but it's a well-known way to
+		// ask for no config.
+		require.NoError(t, load("--config", os.DevNull))
+	})
+}
+
 // requireNoBackupFiles asserts that dir contains no ".bak." files.
 func requireNoBackupFiles(t *testing.T, dir string) {
 	t.Helper()

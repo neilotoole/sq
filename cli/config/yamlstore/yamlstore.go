@@ -493,7 +493,7 @@ func (fs *Store) acquireLock(ctx context.Context, timeout time.Duration) (unlock
 	}
 
 	if err = lock.Lock(ctx, timeout); err != nil {
-		return nil, errz.Wrap(err, "acquire config lock")
+		return nil, config.WrapLockErr(err, lock)
 	}
 
 	return func() {

@@ -33,26 +33,21 @@ func ConfigDir(osArgs []string) (cfgDir string, origin config.Origin, err error)
 }
 
 // Load loads sq config from the default location (~/.config/sq/sq.yml) or
-// the location specified in envars or flags.
+// the location specified in envars or flags. It returns an error if the config
+// dir is a file, as when --config has the path of sq.yml itself.
 func Load(ctx context.Context, osArgs []string, optsReg *options.Registry,
 	upgrades UpgradeRegistry,
 ) (*config.Config, config.Store, error) {
-	var (
-		cfgDir string
-		origin config.Origin
-		ok     bool
-		err    error
-	)
+	cfgDir, origin, err := ConfigDir(osArgs)
+	if err != nil {
+		return nil, nil, err
+	}
 
-	if cfgDir, ok, _ = getConfigDirFromFlag(osArgs); ok {
-		origin = config.OriginFlag
-	} else if cfgDir, ok = getConfigDirFromEnv(); ok {
-		origin = config.OriginEnv
-	} else {
-		origin = config.OriginDefault
-		if cfgDir, err = getDefaultConfigDir(); err != nil {
-			return nil, nil, err
-		}
+	// Without this check, sq.yml wouldn't be found inside the file, and sq would
+	// use an empty config. Allow a special file such as /dev/null, which some
+	// users pass to ask for an empty config.
+	if fi, statErr := os.Stat(cfgDir); statErr == nil && fi.Mode().IsRegular() {
+		return nil, nil, errz.Errorf("%s must be a directory, not a file: %s", configDirSetting(origin), cfgDir)
 	}
 
 	cfgPath := filepath.Join(cfgDir, "sq.yml")
@@ -134,6 +129,22 @@ func getDefaultConfigDir() (string, error) {
 
 	cfgDir := filepath.Join(home, ".config", "sq")
 	return cfgDir, nil
+}
+
+// configDirSetting returns the name of the setting that specifies the config
+// dir, for use in an error message. Arg origin is returned by ConfigDir.
+func configDirSetting(origin config.Origin) string {
+	switch origin {
+	case config.OriginFlag:
+		return "--" + flag.Config
+	case config.OriginEnv:
+		if os.Getenv(config.EnvarConfig) != "" {
+			return config.EnvarConfig
+		}
+		return config.EnvarConfigDir
+	case config.OriginDefault:
+	}
+	return "config dir"
 }
 
 func getConfigDirFromEnv() (string, bool) {

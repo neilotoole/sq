@@ -509,7 +509,7 @@ func pingAddedSource(ctx context.Context, ru *run.Run, drvr driver.Driver, src *
 			return errz.Wrap(err, "failed to get config lock")
 		}
 		timeout := config.OptConfigLockTimeout.Get(options.FromContext(ctx))
-		unlock, err := newProgressLockFunc(lock, "acquire config lock", timeout)(ctx)
+		unlock, err := newProgressLockFunc(lock, "acquire config lock", timeout, config.WrapLockErr)(ctx)
 		if err != nil {
 			return err
 		}

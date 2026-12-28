@@ -3,11 +3,15 @@ package cli_test
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
@@ -17,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestCmdSrcGroup_ConfigLock verifies that sq src @HANDLE and sq group GROUP
@@ -145,4 +150,43 @@ type lockCheckWriter struct {
 func (w *lockCheckWriter) Write(p []byte) (int, error) {
 	require.False(w.tb, w.lock.HeldByProcess())
 	return w.Writer.Write(p)
+}
+
+// TestConfigDir_notWritable verifies that a command that changes config says
+// that the config dir isn't writable, instead of naming the lock file, and that
+// other commands still work.
+func TestConfigDir_notWritable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("dir permissions are not enforced this way on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("dir permissions are not enforced for root")
+	}
+
+	dir := tu.TempDir(t)
+	csvPath := filepath.Join(tu.TempDir(t), "person.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte("uid,name\n1,alice\n"), 0o600))
+	duckPath := filepath.Join(tu.TempDir(t), "new.duckdb")
+	sq := func(args ...string) error {
+		return cli.Execute(t.Context(), nil, io.Discard, io.Discard, append([]string{"--config", dir}, args...))
+	}
+	require.NoError(t, sq("add", csvPath, "--handle", "@person"))
+
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() {
+		require.NoError(t, os.Chmod(dir, 0o700))
+	})
+
+	require.NoError(t, sq("ls"))
+	for _, args := range [][]string{
+		{"config", "set", "format", "json"},
+		{"src", "@person"},
+		{"rm", "@person"},
+		{"add", csvPath, "--handle", "@person2"},
+		{"add", "duckdb://" + duckPath, "--handle", "@duck"},
+	} {
+		t.Run(tu.Name(args[0], args[1]), func(t *testing.T) {
+			require.EqualError(t, sq(args...), "can't save config: directory isn't writable: "+dir)
+		})
+	}
 }
