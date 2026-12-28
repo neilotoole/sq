@@ -156,7 +156,10 @@ Grep `libsq/ast` for `verify*` and `narrow*` when a query parses but fails downs
   `where(...)`, `order_by(...)` or a row range, must be its segment's only one: `.a | unique`, not
   `.a, unique`.
 - **A source or table is named only at the start, or in a join** (`verifySegments`): `.a | @other.b`
-  is an error.
+  is an error. After a bare handle, at least one listed table must be from that source, so
+  `@q | @other.b` is an error too. That check is in `libsq` (`checkStartSource`), because two handles
+  can name the same source, as in `@active | @q.a`.
+- **`having()` must be directly after `group_by()`** (`verifySegments`).
 
 ## Element catalog
 

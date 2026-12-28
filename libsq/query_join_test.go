@@ -784,6 +784,7 @@ var (
 // TestQuery_join_listedTables verifies that a table listed before a join must be
 // one that a join reads. The two can name the same source in different ways: by
 // its handle, as @active, or not at all, which means the leftmost table's source.
+// It also tests that a source in its own segment is that of a table after it.
 func TestQuery_join_listedTables(t *testing.T) {
 	t.Parallel()
 
@@ -802,6 +803,37 @@ func TestQuery_join_listedTables(t *testing.T) {
 		{query: `.actor, .film_actor | join(.film_actor:fa, .actor_id)`},
 		{query: `.actor, .film_actor, .film | join(.film_actor, .actor_id) | join(.film, .film_id)`},
 
+		// A table without an alias can be listed before or after one with an alias.
+		{
+			query: `.actor, .film_actor, .film_actor:x | ` +
+				`join(.film_actor:x, .actor_id) | join(.film_actor:y, .actor.actor_id == .y.actor_id) | .y.film_id`,
+		},
+		{
+			query: `.actor, .film_actor:x, .film_actor | ` +
+				`join(.film_actor:x, .actor_id) | join(.film_actor:y, .actor.actor_id == .y.actor_id) | .y.film_id`,
+		},
+
+		// The source can be in its own segment, and named again.
+		{query: `@sakila_sl3 | .actor, .film_actor | join(.film_actor, .actor_id)`},
+		{query: `@sakila_sl3 | .actor, @sakila_duck.film_actor | join(@sakila_duck.film_actor, .actor_id)`},
+		{query: `@active | @sakila_sl3.actor, @sakila_duck.film_actor | join(@sakila_duck.film_actor, .actor_id)`},
+		{query: `@sakila_duck | .actor, @active.film_actor | join(@sakila_sl3.film_actor, .actor_id)`},
+		{query: `@active | @sakila_sl3.actor`},
+		{query: `@sakila_sl3 | @active.actor`},
+		{query: `@active | @active.actor`},
+		{
+			query:   `@active | @sakila_duck.actor`,
+			wantErr: "invalid query: {@sakila_duck.actor} isn't at the start of the query",
+		},
+		{
+			query:   `@sakila_duck | @active.actor:x | .first_name`,
+			wantErr: "invalid query: {@active.actor:x} isn't at the start of the query",
+		},
+		{
+			query:   `@sakila_sl3 | @sakila_duck.actor | join(@sakila_sl3.film_actor, .actor_id)`,
+			wantErr: "invalid query: {@sakila_duck.actor} isn't at the start of the query",
+		},
+
 		{query: `.actor, .film_actor`, wantErr: "table .film_actor has no matching join"},
 		{query: `.actor, .film | join(.film_actor, .actor_id)`, wantErr: "table .film has no matching join"},
 		{
@@ -810,7 +842,7 @@ func TestQuery_join_listedTables(t *testing.T) {
 		},
 		{
 			query:   `.actor, .film_actor:x | join(.film_actor:y, .actor_id)`,
-			wantErr: "table .film_actor has no matching join",
+			wantErr: "table .film_actor:x has no matching join",
 		},
 		{
 			query:   `.actor, @sakila_duck.film_actor | join(.film_actor, .actor_id)`,

@@ -53,9 +53,9 @@ You can probably guess what's going on above. This query has 5 _segments_:
 | ------------ | -------- | ----------------------- | ------------------------- | --------- |
 | `@sakila/pg` | `.actor` | `where(.actor_id < 10)` | `.first_name, .last_name` | `.[0:3]`  |
 
-A query starts with the source and the table. Each segment after that does one thing. You can list
-columns with commas, as in `.first_name, .last_name`, but a filter, a join, a sort or a row range
-needs its own segment.
+A query on a table names the source and the table first. Each segment after that does one thing. You
+can list columns with commas, as in `.first_name, .last_name`, but a filter, a join, a sort or a row
+range needs its own segment.
 
 Ultimately the SLQ query is translated to a SQL query, which is executed
 against the `@sakila/pg` source (which in this example is a [Postgres](/docs/drivers/postgres)

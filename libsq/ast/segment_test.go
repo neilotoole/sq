@@ -20,29 +20,10 @@ func TestSegment(t *testing.T) {
 	assert.Equal(t, ast.Segments()[0], ast.Segments()[1].Prev())
 	assert.Equal(t, ast.Segments()[1], ast.Segments()[2].Prev())
 
-	ok, err := ast.Segments()[0].uniformChildren()
-	assert.Nil(t, err)
-	assert.True(t, ok)
-
-	typ, err := ast.Segments()[0].ChildType()
-	assert.Nil(t, err)
-	assert.NotNil(t, typ)
-	assert.Equal(t, typeHandleNode.String(), typ.String())
-
-	typ, err = ast.Segments()[1].ChildType()
-	assert.Nil(t, err)
-	assert.NotNil(t, typ)
-	assert.Equal(t, typeTblSelectorNode.String(), typ.String())
-
-	typ, err = ast.Segments()[2].ChildType()
-	assert.Nil(t, err)
-	assert.NotNil(t, typ)
-	assert.Equal(t, typeJoinNode.String(), typ.String())
-
-	typ, err = ast.Segments()[3].ChildType()
-	assert.Nil(t, err)
-	assert.NotNil(t, typ)
-	assert.Equal(t, typeColSelectorNode.String(), typ.String())
+	assert.IsType(t, (*HandleNode)(nil), segs[0].Children()[0])
+	assert.IsType(t, (*TblSelectorNode)(nil), segs[1].Children()[0])
+	assert.IsType(t, (*JoinNode)(nil), segs[2].Children()[0])
+	assert.IsType(t, (*ColSelectorNode)(nil), segs[3].Children()[0])
 }
 
 // TestParse_Segments verifies that a query with an element that sq can't use is
@@ -59,11 +40,19 @@ func TestParse_Segments(t *testing.T) {
 		{input: `@q.a`},
 		{input: `@q | .a`},
 		{input: `@q | @q.a`},
+		// These have two handles that might name the same source. Package libsq
+		// checks that: see checkStartSource.
+		{input: `@active | @q.a`},
+		{input: `@q | @o.a`},
 		{input: `@q | schema(), catalog()`},
 		{input: `@q | count`},
 		{input: `.a, .b | join(.b, .v)`},
 		{input: `@q | .a, .b | join(.b, .v)`},
 		{input: `.a, @o.b | join(@o.b, .v)`},
+		{input: `@q | .a, @o.b | join(@o.b, .v)`},
+		{input: `@q | @q.a, @o.b | join(@o.b, .v)`},
+		{input: `.a | .v, count | .v`},
+		{input: `.a | .v, count | group_by(.v) | having(.v > 1)`},
 		{input: `.a | .v, .a.w, count, sum(.v):s, .v + 1, "x", $x`},
 		{input: `.a | where(.v > 1) | order_by(.v-) | unique | .[0:3]`},
 
@@ -85,6 +74,24 @@ func TestParse_Segments(t *testing.T) {
 		{input: `.a | .v, unique`, wantErr: `{unique} can't share a segment with {.v}`},
 		{input: `.a | join(.b, .v), .a.v`, wantErr: `{.a.v} can't share a segment with {join(.b,.v)}`},
 
+		// The text of an element includes its alias.
+		{input: `@q.a:x, unique`, wantErr: `{unique} can't share a segment with {@q.a:x}`},
+		{input: `.a:"x y", unique`, wantErr: `{unique} can't share a segment with {.a:"x y"}`},
+		{input: `.a | unique, .v:x`, wantErr: `{.v:x} can't share a segment with {unique}`},
+		{input: `.a | unique, count:n`, wantErr: `{count:n} can't share a segment with {unique}`},
+
+		// Having.
+		{
+			input:   `.a | .v, count | group_by(.v), having(.v > 1)`,
+			wantErr: `{having(.v>1)} can't share a segment with {group_by(.v)}`,
+		},
+		{input: `.a | having(.v > 1)`, wantErr: `{having(.v>1)} isn't directly after group_by()`},
+		{input: `having(.v > 1)`, wantErr: `{having(.v>1)} isn't directly after group_by()`},
+		{
+			input:   `.a | group_by(.v) | where(.v > 1) | having(.v > 1)`,
+			wantErr: `{having(.v>1)} isn't directly after group_by()`,
+		},
+
 		// Tables and columns.
 		{input: `.a, count`, wantErr: `{count} can't share a segment with {.a}`},
 		{input: `.a, .v + 1`, wantErr: `{.v+1} can't share a segment with {.a}`},
@@ -97,11 +104,11 @@ func TestParse_Segments(t *testing.T) {
 		{input: `@q, @o | .a`, wantErr: `{@o} can't share a segment with {@q}`},
 		{input: `.a, @o`, wantErr: `{@o} can't share a segment with {.a}`},
 		{input: `@q | @o | .a`, wantErr: `{@o}` + notAtStart},
-		{input: `@q | @o.a`, wantErr: `{@o.a}` + notAtStart},
 		{input: `.a | @o`, wantErr: `{@o}` + notAtStart},
 		{input: `.a | @o.b`, wantErr: `{@o.b}` + notAtStart},
 		{input: `.a | .v, @o.b`, wantErr: `{@o.b}` + notAtStart},
 		{input: `@q.a | @q.a`, wantErr: `{@q.a}` + notAtStart},
+		{input: `@q | .a | @q.b:x`, wantErr: `{@q.b:x}` + notAtStart},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			_, err := Parse(lgt.New(t), tc.input)

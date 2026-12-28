@@ -236,6 +236,18 @@
     "result": "invalid query: {@o.b} isn't at the start of the query"
   },
   {
+    "query": ".a | .v, count | .v",
+    "result": "ok"
+  },
+  {
+    "query": ".a | .v, count | group_by(.v) | having(.v > 1)",
+    "result": "ok"
+  },
+  {
+    "query": ".a | .v, count | group_by(.v), having(.v > 1)",
+    "result": "invalid query: {having(.v>1)} can't share a segment with {group_by(.v)}"
+  },
+  {
     "query": ".a | .v, unique",
     "result": "invalid query: {unique} can't share a segment with {.v}"
   },
@@ -248,12 +260,28 @@
     "result": "invalid query: {@o.b} isn't at the start of the query"
   },
   {
+    "query": ".a | group_by(.v) | where(.v > 1) | having(.v > 1)",
+    "result": "invalid query: {having(.v>1)} isn't directly after group_by()"
+  },
+  {
+    "query": ".a | having(.v > 1)",
+    "result": "invalid query: {having(.v>1)} isn't directly after group_by()"
+  },
+  {
     "query": ".a | join(.b, .v), .a.v",
     "result": "invalid query: {.a.v} can't share a segment with {join(.b,.v)}"
   },
   {
     "query": ".a | unique, .v",
     "result": "invalid query: {.v} can't share a segment with {unique}"
+  },
+  {
+    "query": ".a | unique, .v:x",
+    "result": "invalid query: {.v:x} can't share a segment with {unique}"
+  },
+  {
+    "query": ".a | unique, count:n",
+    "result": "invalid query: {count:n} can't share a segment with {unique}"
   },
   {
     "query": ".a | where(.v > 1) | order_by(.v-) | unique | .[0:3]",
@@ -330,6 +358,10 @@
   {
     "query": ".a, where(.v > 1)",
     "result": "invalid query: {where(.v>1)} can't share a segment with {.a}"
+  },
+  {
+    "query": ".a:\"x y\", unique",
+    "result": "invalid query: {unique} can't share a segment with {.a:\"x y\"}"
   },
   {
     "query": ".actor",
@@ -1469,7 +1501,7 @@
   },
   {
     "query": ".data | _abs(.actor_id) | having(.actor_id > 1)",
-    "result": "expected preceding segment to have child of type {*ast.GroupByNode} but got {*ast.FuncNode}"
+    "result": "invalid query: {having(.actor_id>1)} isn't directly after group_by()"
   },
   {
     "query": ".data | count",
@@ -1633,11 +1665,11 @@
   },
   {
     "query": ".l:w,.x+1:z | .[0:3]",
-    "result": "invalid query: {.x+1:z} can't share a segment with {.l}"
+    "result": "invalid query: {.x+1:z} can't share a segment with {.l:w}"
   },
   {
     "query": ".l:y,count:n | group_by(.l) | .[0:3]",
-    "result": "invalid query: {count:n} can't share a segment with {.l}"
+    "result": "invalid query: {count:n} can't share a segment with {.l:y}"
   },
   {
     "query": ".last_name,.actor_id | order_by(.actor_id-) | .actor.actor_id:actor_id,.first_name | .[0:3]",
@@ -1881,23 +1913,23 @@
   },
   {
     "query": ".s:z,1:c | order_by(.z-)",
-    "result": "invalid query: {1:c} can't share a segment with {.s}"
+    "result": "invalid query: {1:c} can't share a segment with {.s:z}"
   },
   {
     "query": ".s:z,count:n | group_by(.z)",
-    "result": "invalid query: {count:n} can't share a segment with {.s}"
+    "result": "invalid query: {count:n} can't share a segment with {.s:z}"
   },
   {
     "query": ".s:z,count:n | group_by(.z) | having(max(.c)==1)",
-    "result": "invalid query: {count:n} can't share a segment with {.s}"
+    "result": "invalid query: {count:n} can't share a segment with {.s:z}"
   },
   {
     "query": ".s:z,count:n | group_by(.z,.c)",
-    "result": "invalid query: {count:n} can't share a segment with {.s}"
+    "result": "invalid query: {count:n} can't share a segment with {.s:z}"
   },
   {
     "query": ".s:z,count:n | unique",
-    "result": "invalid query: {count:n} can't share a segment with {.s}"
+    "result": "invalid query: {count:n} can't share a segment with {.s:z}"
   },
   {
     "query": ".schemata | .catalog_name | unique",
@@ -1925,15 +1957,15 @@
   },
   {
     "query": ".staff_id, rownum():rn, count:n | group_by(.staff_id) | having(.n > 1)",
-    "result": "invalid query: {rownum()} can't share a segment with {.staff_id}"
+    "result": "invalid query: {rownum():rn} can't share a segment with {.staff_id}"
   },
   {
     "query": ".staff_id, rownum():rn, count:n | group_by(.staff_id) | having(.rn > 1)",
-    "result": "invalid query: {rownum()} can't share a segment with {.staff_id}"
+    "result": "invalid query: {rownum():rn} can't share a segment with {.staff_id}"
   },
   {
     "query": ".staff_id:k, count:n | group_by(.staff_id) | having(sum(.k) > 2 && .k > 0)",
-    "result": "invalid query: {count:n} can't share a segment with {.staff_id}"
+    "result": "invalid query: {count:n} can't share a segment with {.staff_id:k}"
   },
   {
     "query": ".t | where(.a == \"{\\\"x\\\":2}\") | .c",
@@ -2169,6 +2201,10 @@
   },
   {
     "query": "@a.\"t\" | order_by(.\"weird-\")",
+    "result": "ok"
+  },
+  {
+    "query": "@active | @q.a",
     "result": "ok"
   },
   {
@@ -2588,6 +2624,10 @@
     "result": "ok"
   },
   {
+    "query": "@q | .a | @q.b:x",
+    "result": "invalid query: {@q.b:x} isn't at the start of the query"
+  },
+  {
     "query": "@q | .a | count(.v .w)",
     "result": "line 1, col 20: unexpected whitespace before '.w'"
   },
@@ -2617,6 +2657,10 @@
   },
   {
     "query": "@q | .a, .b | join(.b, .v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .a, @o.b | join(@o.b, .v)",
     "result": "ok"
   },
   {
@@ -2689,10 +2733,14 @@
   },
   {
     "query": "@q | @o.a",
-    "result": "invalid query: {@o.a} isn't at the start of the query"
+    "result": "ok"
   },
   {
     "query": "@q | @q.a",
+    "result": "ok"
+  },
+  {
+    "query": "@q | @q.a, @o.b | join(@o.b, .v)",
     "result": "ok"
   },
   {
@@ -3194,6 +3242,10 @@
   {
     "query": "@q.a:t | .v",
     "result": "ok"
+  },
+  {
+    "query": "@q.a:x, unique",
+    "result": "invalid query: {unique} can't share a segment with {@q.a:x}"
   },
   {
     "query": "@q.a; @q.b",

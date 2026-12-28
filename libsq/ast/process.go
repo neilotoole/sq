@@ -33,17 +33,12 @@ func narrowTblSel(_ *Walker, node Node) error {
 		return nodeReplace(sel, tblSel)
 	}
 
-	prevType, err := seg.Prev().ChildType()
-	if err != nil {
-		return err
+	// A handle is always its segment's only element: see verifySegments.
+	prev := seg.Prev().Children()
+	if len(prev) == 0 {
+		return nil
 	}
-
-	if prevType == typeHandleNode {
-		var handleNode *HandleNode
-		if handleNode, ok = seg.Prev().Children()[0].(*HandleNode); !ok {
-			return errorf("syntax error: expected %T, but got %T", handleNode, seg.Prev().Children()[0])
-		}
-
+	if handleNode, ok := prev[0].(*HandleNode); ok {
 		// this means that this selector must be a table selector
 		if tblSel, err = newTblSelector(sel); err != nil {
 			return err

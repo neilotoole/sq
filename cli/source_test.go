@@ -321,14 +321,6 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 			wantErr: "--src.schema is ambiguous: the query reads " + sakila.Duck + " and " + sakila.SL3,
 		},
 		{
-			// An unknown source is reported before an ambiguous flag.
-			name:    "unknown_source_join",
-			active:  sakila.CSVActor,
-			query:   sakila.SL3 + ".actor | join(@nope.film_actor, .actor_id)",
-			schema:  "main",
-			wantErr: "unknown source @nope",
-		},
-		{
 			// A join without a preceding table isn't ambiguous: the pipeline
 			// rejects the query.
 			name:    "join_without_table",

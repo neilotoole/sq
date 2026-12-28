@@ -2,15 +2,10 @@ package ast
 
 import (
 	"fmt"
-	"maps"
-	"reflect"
-	"slices"
-	"strings"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
-	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 // VisitSegment implements slq.SLQVisitor.
@@ -90,42 +85,6 @@ func (s *SegmentNode) setContext(ctx antlr.ParseTree) error {
 		return errorf("expected *parser.SegmentContext, but got %T", ctx)
 	}
 	return s.bn.setContext(segCtx)
-}
-
-// ChildType returns the expected Type of the segment's elements, based
-// on the content of the segment's node's children. The type should be something
-// like SelectorNode|FuncNode.
-func (s *SegmentNode) ChildType() (reflect.Type, error) {
-	if len(s.Children()) == 0 {
-		return nil, nil //nolint:nilnil
-	}
-	_, err := s.uniformChildren()
-	if err != nil {
-		return nil, err
-	}
-
-	return reflect.TypeOf(s.Children()[0]), nil
-}
-
-// uniformChildren returns true if all the nodes of the segment
-// are of a uniform type.
-func (s *SegmentNode) uniformChildren() (bool, error) {
-	if len(s.Children()) == 0 {
-		return true, nil
-	}
-
-	typs := map[string]struct{}{}
-	for _, elem := range s.Children() {
-		typs[reflect.TypeOf(elem).String()] = struct{}{}
-	}
-
-	if len(typs) > 1 {
-		// Sorted, so that the message is the same each time.
-		return false, errz.Errorf("segment [%d] has more than one element node type: [%s]", s.SegIndex(),
-			strings.Join(slices.Sorted(maps.Keys(typs)), ", "))
-	}
-
-	return true, nil
 }
 
 // SegIndex returns the index of this segment.
@@ -217,11 +176,14 @@ const (
 //   - A comma can only separate tables, as in ".a, .b | join(.b, .id)", or
 //     columns. Any other element must be its segment's only one.
 //   - A source or table can only be named at the start of the query, as in
-//     "@src | .tbl", "@src.tbl" or ".tbl", or in a join. Naming the source
-//     again, as in "@src | @src.tbl", is harmless, and is allowed.
+//     "@src | .tbl", "@src.tbl" or ".tbl", or in a join. The source can be
+//     named again, as in "@src | @src.tbl". Only libsq can tell if two handles
+//     name the same source, so it rejects "@src | @other.tbl".
+//   - A having() must be directly after a group_by().
 //
 // It must run before the narrow functions, which need valid segments.
 func verifySegments(a *AST) error {
+	var prev Node // The first element of the previous segment.
 	for i, seg := range a.segs {
 		elems := seg.Children()
 		if len(elems) == 0 {
@@ -230,14 +192,10 @@ func verifySegments(a *AST) error {
 
 		// A selector is a table in the first segment, or in the one after a
 		// handle: see narrowTblSel.
-		var handle string
-		if first := a.segs[0].Children(); i == 1 && len(first) > 0 {
-			if node, ok := first[0].(*HandleNode); ok {
-				handle = node.Handle()
-			}
-		}
+		_, afterHandle := prev.(*HandleNode)
+		tblSeg := i == 0 || afterHandle
 		selKind := elemColumn
-		if i == 0 || handle != "" {
+		if tblSeg {
 			selKind = elemTable
 		}
 
@@ -247,13 +205,17 @@ func verifySegments(a *AST) error {
 			switch elem := elem.(type) {
 			case *HandleNode:
 				if i > 0 {
-					return errorf("invalid query: {%s} isn't at the start of the query", segmentElemText(elem))
+					return errorf(msgNotAtStart, ElementText(elem))
 				}
 			case *TblSelectorNode:
-				if i > 0 && elem.Handle() != handle {
-					return errorf("invalid query: {%s} isn't at the start of the query", segmentElemText(elem))
+				if !tblSeg {
+					return errorf(msgNotAtStart, ElementText(elem))
 				}
 				kind = elemTable
+			case *HavingNode:
+				if _, ok := prev.(*GroupByNode); j == 0 && !ok {
+					return errorf("invalid query: {%s} isn't directly after group_by()", ElementText(elem))
+				}
 			case *SelectorNode:
 				kind = selKind
 			case ResultColumn:
@@ -267,17 +229,26 @@ func verifySegments(a *AST) error {
 			}
 			if kind != firstKind || kind == elemClause {
 				return errorf("invalid query: {%s} can't share a segment with {%s}",
-					segmentElemText(elem), segmentElemText(elems[0]))
+					ElementText(elem), ElementText(elems[0]))
 			}
 		}
+		prev = elems[0]
 	}
 	return nil
 }
 
-// segmentElemText returns the text of an element of a segment.
-func segmentElemText(elem Node) string {
-	if tbl, ok := elem.(*TblSelectorNode); ok {
-		return tbl.Handle() + tbl.Text()
+// msgNotAtStart is the error for a source or table that's named after the start
+// of the query, and not in a join.
+const msgNotAtStart = "invalid query: {%s} isn't at the start of the query"
+
+// ElementText returns the query's text for elem, an element of a segment, without
+// whitespace. Unlike elem.Text, it includes the handle and alias of a table, and
+// the alias of a column.
+func ElementText(elem Node) string {
+	for ctx := antlr.Tree(elem.context()); ctx != nil; ctx = ctx.GetParent() {
+		if ec, ok := ctx.(*slq.ElementContext); ok {
+			return ec.GetText()
+		}
 	}
 	return elem.Text()
 }

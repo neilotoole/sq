@@ -834,6 +834,33 @@ func TestCompleteFlagActiveSchema_querySource(t *testing.T) {
 	}
 }
 
+// TestCompleteFlagActiveSchema_invalidQuery verifies that --src.schema completion
+// offers the schemas of the active source, not of the source that the query names,
+// if the query would fail.
+func TestCompleteFlagActiveSchema_invalidQuery(t *testing.T) {
+	t.Parallel()
+
+	for _, query := range []string{
+		sakila.Duck + ".actor, .film_actor",
+		sakila.Duck + ".actor, unique",
+		"@active | " + sakila.Duck + ".actor",
+	} {
+		t.Run(tu.Name(query), func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			setCompletionTimeout(t, tr)
+			tr.Add(*th.Source(sakila.SL3), *th.Source(sakila.Duck))
+
+			got := testComplete(t, tr, "slq", query, "--"+flag.ActiveSchema, "")
+			require.Contains(t, got.values, "main")
+			// DuckDB offers its catalog. SQLite has none.
+			require.NotContains(t, got.values, "sakila.")
+		})
+	}
+}
+
 func TestComplete_argValue(t *testing.T) {
 	t.Parallel()
 

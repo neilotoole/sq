@@ -22,6 +22,7 @@ var errNeedsMetadata = errors.New("query model requires database metadata")
 
 const (
 	msgNoQuerySource    = "query does not specify source, and no active source"
+	msgTableNotAtStart  = "invalid query: {%s} isn't at the start of the query"
 	msgJoinWithoutTable = "invalid query: join doesn't have a preceding table selector"
 )
 
@@ -106,6 +107,9 @@ func checkSources(qc *QueryContext, a *ast.AST) error {
 	if err := useSourceHandles(qc, a); err != nil {
 		return err
 	}
+	if err := checkStartSource(qc, a); err != nil {
+		return err
+	}
 	return checkListedTables(qc, a)
 }
 
@@ -143,6 +147,33 @@ func useSourceHandles(qc *QueryContext, a *ast.AST) error {
 	return nil
 }
 
+// checkStartSource returns an error if a starts with the handle of a source that
+// none of the tables after it belongs to, as in "@a | @b.tbl". The query would
+// ignore that source.
+//
+// The handles of a's tables must be those of its sources: see useSourceHandles.
+func checkStartSource(qc *QueryContext, a *ast.AST) error {
+	segs := a.Segments()
+	if len(segs) < 2 {
+		return nil
+	}
+	handles := childrenOf[*ast.HandleNode](segs[0])
+	tbls := childrenOf[*ast.TblSelectorNode](segs[1])
+	if len(handles) == 0 || len(tbls) == 0 {
+		return nil
+	}
+	src, err := qc.Collection.Get(handles[0].Handle())
+	if err != nil {
+		return err
+	}
+	for _, tbl := range tbls {
+		if tbl.Handle() == src.Handle {
+			return nil
+		}
+	}
+	return errz.Errorf(msgTableNotAtStart, ast.ElementText(tbls[0]))
+}
+
 // checkListedTables returns an error if a table segment lists a table that the
 // query doesn't read. The query reads the segment's first table. Each of the
 // others must be the table of a join that follows it, as in
@@ -174,13 +205,26 @@ func checkListedTables(qc *QueryContext, a *ast.AST) error {
 				}
 			}
 		}
-		for _, tbl := range tbls[1:] {
+		listed := slices.Clone(tbls[1:])
+		// A table without an alias matches any join of that table. Match those
+		// with an alias first, so that each gets the join with its alias.
+		slices.SortStableFunc(listed, func(a, b *ast.TblSelectorNode) int {
+			switch {
+			case (a.Alias() == "") == (b.Alias() == ""):
+				return 0
+			case a.Alias() != "":
+				return -1
+			default:
+				return 1
+			}
+		})
+		for _, tbl := range listed {
 			match := slices.IndexFunc(joined, func(j *ast.TblSelectorNode) bool {
 				return j.Table() == tbl.Table() && handleOf(j) == handleOf(tbl) &&
 					(tbl.Alias() == "" || tbl.Alias() == j.Alias())
 			})
 			if match < 0 {
-				return errz.Errorf("table %s%s has no matching join", tbl.Handle(), tbl.Text())
+				return errz.Errorf("table %s has no matching join", ast.ElementText(tbl))
 			}
 			// A join reads only one of the listed tables.
 			joined = slices.Delete(joined, match, match+1)
