@@ -17,15 +17,16 @@ a CSV or Excel document.
 A source has three main elements:
 
 - _**driver:**_ a [driver](/docs/drivers) type such as `postgres`, or `csv`.
-- _**handle:**_ such as `@sakila_pg`. A handle always starts with `@`. The handle is used to refer
-  to the data source. A handle can also specify a [group](#groups), e.g. `@prod/sakila`.
+- _**handle:**_ such as `@sakila/pg`. A handle always starts with `@`. The handle is used to refer
+  to the data source. In `@sakila/pg`, `sakila` is a [group](#groups). Groups are optional, and can
+  be nested, as in `@prod/sakila/pg`.
 - _**location:**_ such as `postgres://user:p_ssW0rd@localhost/sakila`. For
   a document source, _location_ may just be a file path, e.g. `/Users/neilotoole/sakila.csv`.
 
 In the `sq.yml` [config](/docs/config) file, these elements manifest as:
 
 ```yaml
-- handle: "@sakila_pg"
+- handle: "@sakila/pg"
   driver: postgres
   location: postgres://user:p_ssW0rd@localhost/sakila
 ```
@@ -66,16 +67,16 @@ see the [docs](/docs/cmd/add) for detail.
 
 ```shell
 # Add a postgres database
-$ sq add postgres://sakila:p_ssW0rd@localhost/sakila
-@sakila_pg  postgres  sakila@localhost/sakila
+$ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila/pg
+@sakila/pg  postgres  sakila@localhost/sakila
 
 # Add a CSV source, specifying the handle.
 $ sq add ./actor.csv --handle @actor
 
 # Add a postgres database, storing the conn string in the OS keyring
 # instead of inline in sq.yml.
-$ sq add --store keyring postgres://sakila:p_ssW0rd@localhost/sakila
-@sakila_pg  postgres  ${keyring:j2k7m3pxtz}
+$ sq add --store keyring postgres://alice:p_ssW0rd@localhost/sales --handle @sales
+@sales  postgres  ${keyring:j2k7m3pxtz}
 ```
 
 ### Location completion
@@ -174,7 +175,7 @@ The _active source_ is the source upon which `sq` acts if no other source is spe
 By default, `sq` requires that the first element of a query be the source handle:
 
 ```shell
-$ sq '@sakila | .actor | .first_name, .last_name'
+$ sq '@sakila/pg | .actor | .first_name, .last_name'
 ```
 
 But if an active source is set, you can omit the handle:
@@ -193,11 +194,11 @@ Use [`sq src`](/docs/cmd/src) to get or set the active source.
 ```shell
 # Get active source
 $ sq src
-@sakila_sl3  sqlite3  sakila.db
+@sakila/sl3
 
 # Set active source
-$ sq src @sakila_pg
-@sakila_pg  postgres  sakila@192.168.50.132/sakila
+$ sq src @sakila/pg
+@sakila/pg
 ```
 
 {{< alert icon="👉" >}}
@@ -215,8 +216,8 @@ the equivalent [`sq group`](/docs/cmd/group) command to get or set the active gr
 Many commands accept a source handle as an argument. If you omit it, `sq` uses the active source.
 
 ```shell
-# Inspect the @sakila_pg source
-$ sq inspect @sakila_pg
+# Inspect the @sakila/pg source
+$ sq inspect @sakila/pg
 
 # Inspect the active source
 $ sq inspect
@@ -229,8 +230,8 @@ a single command.
 # Execute a SQL query against the active source
 $ sq sql 'SELECT * FROM actor'
 
-# Execute a SQL query against the @sakila_pg source
-$ sq sql 'SELECT * FROM actor' --src @sakila_pg
+# Execute a SQL query against the @sakila/pg source
+$ sq sql 'SELECT * FROM actor' --src @sakila/pg
 ```
 
 #### Catalog and schema
@@ -250,21 +251,21 @@ $ sq sql 'SELECT * FROM products' --src.schema inventory.public
 $ sq sql 'SELECT * FROM products' --src.schema inventory.
 
 # Combine --src and --src.schema.
-$ sq sql 'SELECT * FROM products' --src @sakila_pg --src.schema inventory.public
+$ sq sql 'SELECT * FROM products' --src @sakila/pg --src.schema inventory.public
 ```
 
 The trailing period also lets you list the schemas in a catalog other than the default:
 
 ```shell
-# List the schemas in the "inventory" catalog of @sakila_pg.
-$ sq inspect @sakila_pg --schemata --src.schema=inventory.
+# List the schemas in the "inventory" catalog of @sakila/pg.
+$ sq inspect @sakila/pg --schemata --src.schema=inventory.
 ```
 
 `--src.schema` applies to only one source:
 
 | Command                                                       | Applies to                                                 |
 | ------------------------------------------------------------- | ---------------------------------------------------------- |
-| Names a source, with `--src` or as in `sq inspect @sakila_pg` | That source                                                |
+| Names a source, with `--src` or as in `sq inspect @sakila/pg` | That source                                                |
 | A query that reads one source, such as `@other.actor`         | That source                                                |
 | A query that joins sources, including the active source       | The [active source](#active-source)                        |
 | A query that joins sources, but not the active source         | None: `sq` returns an error, because the flag is ambiguous |
@@ -285,10 +286,10 @@ It doesn't do anything destructive to the source itself.
 
 ```shell
 # Remove a single source.
-$ sq rm @sakila_pg
+$ sq rm @sales
 
 # Remove multiple sources at once.
-$ sq rm @sakila_pg @sakila_sqlite
+$ sq rm @sakila/pg @sakila/sl3
 
 # Remove all sources in the "dev" group.
 $ sq rm dev
@@ -330,8 +331,8 @@ $ sq ping
 # Ping all sources.
 $ sq ping /
 
-# Ping @sakila_my, and sources in the "prod" and "staging" groups
-$ sq ping @sakila_my prod staging
+# Ping @sakila/my, and sources in the "prod" and "staging" groups
+$ sq ping @sakila/my prod staging
 ```
 
 ![sq ping](/images/sq_ping_sakila.png)
@@ -542,8 +543,8 @@ $ sq cache clear @active
 # Clear the entire cache
 $ sq cache clear
 
-# Disable the ingest cache for @sakila_csv
-$ sq cache disable @sakila_csv
+# Disable the ingest cache for @actor
+$ sq cache disable @actor
 
 # Disable the ingest cache by default
 $ sq cache disable

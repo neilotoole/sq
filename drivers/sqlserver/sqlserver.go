@@ -167,10 +167,9 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		// T-SQL doesn't require a semicolon between statements, so a SELECT or
 		// EXEC can be the start of another statement in the batch.
-		RowKeywords:    []string{"OUTPUT", "SELECT", "EXEC", "EXECUTE"},
-		Joins:          jointype.All(),
-		Catalog:        true,
-		CatalogConnect: true,
+		RowKeywords: []string{"OUTPUT", "SELECT", "EXEC", "EXECUTE"},
+		Joins:       jointype.All(),
+		Catalog:     true,
 	}
 }
 

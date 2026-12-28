@@ -305,12 +305,13 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 			wantErr: duckNope,
 		},
 		{
-			// @active is named, but the query reads only the table's source.
+			// A query that names one source, and then the table of another, is an
+			// error, as without the flag.
 			name:    "active_handle_unused",
 			active:  sakila.SL3,
 			query:   "@active | " + sakila.Duck + ".actor",
 			schema:  "nope",
-			wantErr: duckNope,
+			wantErr: "invalid query: {@active} isn't used",
 		},
 		{
 			name:    "ambiguous",
@@ -318,14 +319,6 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 			query:   sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id)",
 			schema:  "main",
 			wantErr: "--src.schema is ambiguous: the query reads " + sakila.Duck + " and " + sakila.SL3,
-		},
-		{
-			// An unknown source is reported even if the query doesn't read it.
-			name:    "unknown_source_unread",
-			active:  sakila.CSVActor,
-			query:   "@nope | " + sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id)",
-			schema:  "main",
-			wantErr: "unknown source @nope",
 		},
 		{
 			// A join without a preceding table isn't ambiguous: the pipeline
@@ -341,7 +334,7 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 			// the flag.
 			name:    "unknown_sources_query_order",
 			active:  sakila.SL3,
-			query:   "@zz | @aa.actor",
+			query:   "@zz.actor | join(@aa.film_actor, .actor_id)",
 			schema:  "main",
 			wantErr: "unknown source @zz",
 		},
@@ -442,7 +435,7 @@ func TestFlagActiveSchema_ErrorsMatchWithoutFlag(t *testing.T) {
 			active: sakila.SL3,
 			args:   []string{"@zz.x", "--insert", "@nope.t", "--render-sql"},
 		},
-		{name: "unknown_sources", active: sakila.SL3, args: []string{"@zz | @aa.actor"}},
+		{name: "unknown_sources", active: sakila.SL3, args: []string{"@zz.actor | join(@aa.film_actor, .actor_id)"}},
 		{name: "parse_error_bad_stdin", active: sakila.SL3, stdin: "x\n", args: []string{".actor | join(.x"}},
 		{name: "active_handle_no_active", args: []string{"@active.actor"}},
 		{name: "table_no_active", args: []string{".actor"}},

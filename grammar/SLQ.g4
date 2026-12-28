@@ -103,8 +103,10 @@ query: segment ('|' segment)*;
 
 // segment is a comma-separated list of elements. Most segments contain a
 // single element (e.g. a `where(...)` or an `order_by(...)`). The comma
-// is mainly used for projections — `.first_name, .last_name` — and for
-// listing tables before a join: `.actor, .film | join(...)`.
+// is used for projections, as in `.first_name, .last_name`, and for
+// listing tables before a join, as in `.actor, .film | join(...)`. The
+// grammar allows any elements in a segment, but libsq/ast accepts only
+// those two lists: see verifySegments.
 segment: (element) (',' element)*;
 
 // element is the heart of the parser: each alternative names one kind of

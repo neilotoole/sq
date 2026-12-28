@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -86,6 +87,8 @@ func (g *fakeGrip) DB(_ context.Context) (*sql.DB, error) { return nil, errFakeG
 func (g *fakeGrip) SQLDriver() driver.SQLDriver { return nil }
 
 func (g *fakeGrip) Source() *source.Source { return g.src }
+
+func (g *fakeGrip) QualifyTable(tblName string) tablefq.T { return tablefq.New(tblName) }
 
 func (g *fakeGrip) SourceMetadata(_ context.Context, _ bool) (*metadata.Source, error) {
 	return nil, errFakeGrip

@@ -2478,7 +2478,7 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			name:            "table-after-subquery",
 			in:              `.actor | .[0:5] | count | @sakila.film`,
-			wantErrContains: "can't follow a subquery",
+			wantErrContains: ".film} isn't at the start of the query",
 		},
 		{
 			// The row range takes the sorted rows, and the unique after it doesn't

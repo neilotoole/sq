@@ -181,7 +181,7 @@ func (r *resolver) loneInputCol(name string) (inputCol, bool) {
 	case len(r.qm.Joins) > 0, r.sc != nil && r.sc.Cols != nil, r.sc == nil && r.qm.Table == nil:
 		return inputCol{}, false
 	case r.sc == nil:
-		return inputCol{tbl: r.qm.Table.TblAliasOrName().Table, name: name}, true
+		return inputCol{tbl: r.qm.Table.TblAliasOrName(), name: name}, true
 	default:
 		return inputCol{name: name}, true
 	}
@@ -929,7 +929,7 @@ func (r *resolver) havingByAlias(i int, isInner bool) bool {
 // readsTable returns true if qm reads or joins a table that selectors name
 // as tbl: its alias, or its name if it has no alias.
 func (qm *queryModel) readsTable(tbl string) bool {
-	if qm.Table != nil && qm.Table.TblAliasOrName().Table == tbl {
+	if qm.Table != nil && qm.Table.TblAliasOrName() == tbl {
 		return true
 	}
 	return qm.joinsTable(tbl)
@@ -939,7 +939,7 @@ func (qm *queryModel) readsTable(tbl string) bool {
 // its alias, or its name if it has no alias.
 func (qm *queryModel) joinsTable(tbl string) bool {
 	return slices.ContainsFunc(qm.Joins, func(join *ast.JoinNode) bool {
-		return join.Table().TblAliasOrName().Table == tbl
+		return join.Table().TblAliasOrName() == tbl
 	})
 }
 

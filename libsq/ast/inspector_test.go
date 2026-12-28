@@ -33,7 +33,10 @@ func TestInspector_FindHandles(t *testing.T) {
 	}{
 		{input: "@sakila | .actor", want: []string{"@sakila"}},
 		{input: "@sakila.actor", want: []string{"@sakila"}},
-		{input: "@missing_first.actor | @missing_later", want: []string{"@missing_first", "@missing_later"}},
+		{
+			input: "@missing_first.actor | join(@missing_later.film, .actor_id)",
+			want:  []string{"@missing_first", "@missing_later"},
+		},
 		{input: "@b.actor | join(@a.film_actor, .actor_id)", want: []string{"@b", "@a"}},
 		{input: ".actor | join(@nope.film, .actor_id)", want: []string{"@nope"}},
 		{input: "@sakila | @sakila.actor", want: []string{"@sakila"}},

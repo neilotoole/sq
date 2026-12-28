@@ -1,6 +1,7 @@
 package libsq_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -125,6 +126,38 @@ func TestExecuteCopyTasksFanIn_sameSourceNoDeadlock(t *testing.T) {
 		require.Equal(t, srcN, destN, "table %s copied incompletely", tbl)
 		require.Greater(t, destN, int64(1024),
 			"table %s must exceed the record buffer to exercise backpressure", tbl)
+	}
+}
+
+// TestCopyTask_errorName verifies that the error of a failed write to a scratch
+// database has the name of the copy, and not that of the table in the source.
+// The write fails because the scratch database already has the table.
+func TestCopyTask_errorName(t *testing.T) {
+	for _, tc := range []struct {
+		copyFn func(context.Context, *libsq.JoinCopyTask) error
+		name   string
+	}{
+		{name: "single", copyFn: libsq.ExecuteCopyTask},
+		{name: "fan_in", copyFn: func(ctx context.Context, task *libsq.JoinCopyTask) error {
+			return libsq.ExecuteCopyTasksFanIn(ctx, []*libsq.JoinCopyTask{task})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			destGrip, err := th.Grips().OpenEphemeral(th.Context)
+			require.NoError(t, err)
+			destDB, err := destGrip.DB(th.Context)
+			require.NoError(t, err)
+			_, err = destDB.ExecContext(th.Context, "CREATE TABLE actor_copy (n INTEGER)")
+			require.NoError(t, err)
+
+			fromTbl := tablefq.T{Schema: "main", Table: sakila.TblActor}
+			err = tc.copyFn(th.Context, libsq.NewJoinCopyTask(
+				th.Open(th.Source(sakila.SL3)), fromTbl, destGrip, tablefq.New("actor_copy"),
+			))
+			require.ErrorContains(t, err, fmt.Sprintf(`insert %s."actor_copy" failed`, destGrip.Source().Handle))
+			require.NotContains(t, err.Error(), `"main"`)
+		})
 	}
 }
 

@@ -279,6 +279,20 @@ already matches it.
 
 ## Content Style Guide
 
+### Example handles
+
+Group related example sources under one name, with the database after the slash: `@sakila/pg`,
+`@sakila/my`, `@sakila/sl3`. Use a standalone handle such as `@actor` for an independent file. Don't
+add a source called `@sakila`: `sq` then refuses `@sakila/pg`, because a handle and a group can't
+share a name.
+
+The home page and the `sq explore` page still use older handles, to match their recordings and
+screenshots. So does `sq`'s help text (`cmd/*.help.txt`), which is generated from the Go code: don't
+edit those files by hand.
+
+When you change a handle on a page, change it in all of the page's commands, output and
+screenshots. The `@sakila_*` handles in the Go tests are separate, and stay as they are.
+
 ### Right-hand TOC
 
 Every docs page shows the right-hand "On this page" TOC, so the layout is the same from
