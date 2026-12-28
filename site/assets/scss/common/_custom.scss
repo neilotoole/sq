@@ -380,90 +380,28 @@ body.home {
   padding: 3px 6px;
 }
 
-pre.chroma {
-  .btn.btn-copy {
-    font-size: 0.6rem;
-    font-family: $font-family-monospace;
-    text-transform: uppercase;
-    color: #f8f8fa;
-    background-color: #2f5086;
-    border-color: #2f5086;
-    margin-top: 4px;
-    margin-right: 4px;
-  }
-
-  .btn.btn-copy:hover {
-    color: #f8f8fa;
-    background-color: darken(#2f5086, 10%);
-    border-color: #26406b;
-  }
-
-  .btn.btn-copy:focus-visible {
-    outline: 2px solid #88c0d0;
-    outline-offset: 1px;
-  }
-}
-
-// A touch screen has no mouse to show the copy button, so always show it, as an icon
-// at the end of the first line. A label would cover too much of the code. Some Android
-// browsers say that a touch screen can hover, so check for a coarse pointer too.
-@media screen and (hover: none), screen and (pointer: coarse) {
-  // Leave space after the first line, so that its end can scroll clear of the icon.
-  pre.chroma .line:first-child {
-    width: max-content;
-    min-width: 100%;
-    padding-right: 2.25rem;
-  }
-
-  pre.chroma .btn.btn-copy {
-    &,
-    &:hover,
-    &:focus,
-    &:active {
-      // Center the button on the first line, which is below the code's 1.25rem padding.
-      top: calc(1.25rem + #{$font-size-sm * $line-height-base * 0.5} - 1.375rem);
-      right: 0;
-      width: 2.75rem;
-      height: 2.75rem;
-      margin: 0;
-      padding: 0;
-      opacity: 1;
-      background-color: transparent;
-      border-color: transparent;
-    }
-
-    // Fade out a long first line under the icon.
-    &::before {
-      content: "";
-      position: absolute;
-      z-index: -1;
-      top: 0.625rem;
-      right: 0;
-      width: 4rem;
-      height: 1.5rem;
-      background: linear-gradient(to right, rgba(#2e3440, 0), #2e3440 40%);
-      pointer-events: none;
-    }
-
-    &::after {
-      content: "";
-      height: 1.125rem;
-      background: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23aeb6c4' stroke-width='1.5' stroke-linejoin='round'%3e%3crect x='5.5' y='5.5' width='9' height='9' rx='1.5'/%3e%3cpath d='M3 10.5h-.5a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1V3'/%3e%3c/svg%3e")
-        center / contain no-repeat;
-    }
-
-    &:active::after {
-      opacity: 0.6;
-    }
-
-    &.copied::after {
-      background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a3be8c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='M2.5 8.5l3.5 3.5 7.5-8'/%3e%3c/svg%3e");
-    }
-  }
-}
-
 [data-dark-mode] pre.chroma {
   border: none;
+}
+
+// Fade out a long line at the edges of its block, to show that there's more to scroll
+// to. The fade is as wide as the code's padding, so it only touches lines that run past
+// the padding.
+pre.chroma > code {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 1.5rem,
+    #000 calc(100% - 1.5rem),
+    transparent
+  );
+}
+
+// Make each line as wide as its text. Otherwise, the code's padding doesn't follow the
+// end of a long line, which would stay in the fade even when it's scrolled into view.
+pre.chroma .line {
+  min-width: 100%;
+  width: max-content;
 }
 
 // Nord's comment color (#616e87) is too faint to read on its background: 2.4:1

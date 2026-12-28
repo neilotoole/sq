@@ -61,7 +61,7 @@ require (
 	github.com/h2non/filetype v1.1.3
 	github.com/invopop/jsonschema v0.14.0
 	github.com/itchyny/gojq v0.12.21
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/mattn/go-colorable v0.1.16
 	github.com/mattn/go-runewidth v0.0.34
 	github.com/mattn/go-sqlite3 v1.14.55
@@ -174,7 +174,7 @@ require (
 	github.com/itchyny/timefmt-go v0.1.9 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/puddle/v2 v2.2.3 // indirect
+	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/jeandeaual/go-locale v0.0.0-20250612000132-0ef82f21eade // indirect
 	github.com/kenshaw/rasterm v0.1.17 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
