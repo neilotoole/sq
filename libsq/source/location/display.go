@@ -128,7 +128,7 @@ func (p parsed) hasLogin(pt part) bool {
 // hasPassword returns true if host has a ":" in it that isn't before a port, or in
 // an IPv6 address or the path of a socket.
 func hasPassword(host string) bool {
-	if isPostgresSocket(host) || isIPv6(host) {
+	if isPostgresSocket(host) {
 		return false
 	}
 	addr, after, _ := strings.Cut(strings.TrimPrefix(host, "["), "]")
@@ -171,9 +171,10 @@ func (p parsed) hasMore(pt part) bool {
 }
 
 // hasFields returns true if the value of a field of a keyword string can have other
-// fields in it. For example, pgx reads all of "host=h;password=p" as the host.
+// fields in it. For example, pgx reads all of "host=h;password=p" as the host. In a
+// URL, a value with a "=" in it doesn't parse.
 func (p parsed) hasFields(pt part) bool {
-	return !p.url && strings.Contains(p.shape[pt.start:pt.end], "=")
+	return strings.Contains(p.shape[pt.start:pt.end], "=")
 }
 
 // secrets returns the text to mask, if the whole location isn't masked. Each is a

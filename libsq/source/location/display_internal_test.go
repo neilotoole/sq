@@ -266,6 +266,7 @@ func TestDisplayPostgres_Host(t *testing.T) {
 		{"db:5432,u:hunter2", false},
 		{"/var/run/a:b,u:hunter2", false},
 		{"db:5432:hunter2", false},
+		{"u:hunter2:5432", false},
 		{"db:5432x", false},
 		{"h:1${env:P}", false},
 		{"${env:H}:hunter2", false},
@@ -292,6 +293,7 @@ func TestDisplayPostgres_Host(t *testing.T) {
 		`host=C:\hunter2`:       "host=xxxxx",
 		`dbname=u:\/\/hunter2`:  "dbname=xxxxx",
 		`host='h' user='a\:pw'`: "host='h' user=xxxxx",
+		`user='a' host=h:1\`:    `user='a' host=h:1\`,
 		"User=alice:hunter2":    "User=xxxxx",
 		// The user of a URL isn't a param.
 		"postgres://a%3Ab@h/d": "postgres://a%3Ab@h/d",
