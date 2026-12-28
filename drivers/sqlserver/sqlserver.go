@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/microsoft/go-mssqldb/msdsn"
 
 	"github.com/neilotoole/sq/libsq/ast"
@@ -33,11 +34,6 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
-)
-
-const (
-	// dbDrvr is the backing SQL Server driver impl name.
-	dbDrvr = "sqlserver"
 )
 
 var _ driver.Provider = (*Provider)(nil)
@@ -299,11 +295,12 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		return nil, err
 	}
 
-	db, err := sql.Open(dbDrvr, loc)
+	impl, err := mssql.NewConnector(loc)
 	if err != nil {
 		return nil, errw(err)
 	}
 
+	db := sql.OpenDB(&connector{Connector: impl})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
