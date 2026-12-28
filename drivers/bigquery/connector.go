@@ -21,6 +21,7 @@ import (
 	"google.golang.org/api/option"
 
 	"github.com/neilotoole/sq/cli/buildinfo"
+	"github.com/neilotoole/sq/drivers/bigquery/internal/opentrace"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -129,6 +130,9 @@ type connector struct {
 	// BigQuery sent them, and the labels of any job. It's set with client.
 	rest *bq.Service
 
+	// stepOf names the steps of an open, for the log. Tests replace it.
+	stepOf func(addr string) string
+
 	opts  []option.ClientOption
 	cfg   config
 	waits waits
@@ -142,7 +146,7 @@ var _ sqldriver.Connector = (*connector)(nil)
 // newConnector returns a connector for cfg. It makes no request. The opts are
 // for tests.
 func newConnector(cfg config, opts ...option.ClientOption) *connector {
-	return &connector{cfg: cfg, opts: opts, waits: defaultWaits}
+	return &connector{cfg: cfg, opts: opts, waits: defaultWaits, stepOf: opentrace.StepOf}
 }
 
 // Connect implements driver.Connector.
@@ -179,7 +183,8 @@ func (connectorOnlyDriver) Open(string) (sqldriver.Conn, error) {
 // which checks the login, and gives the location that the client needs. A
 // dataset that doesn't exist isn't an error, because sq opens a source before
 // it checks that the schema exists. The error of a failed open names the
-// source and where the login came from.
+// source and where the login came from. The time that each request took is
+// logged, because the error of a request that stalls doesn't name it.
 func (c *connector) open(ctx context.Context) (*bigquery.Client, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -189,7 +194,9 @@ func (c *connector) open(ctx context.Context) (*bigquery.Client, error) {
 
 	client, rest, err := c.newClients(ctx)
 	if err == nil {
-		client.Location, err = c.checkDataset(ctx, client)
+		traceCtx, trace := opentrace.New(ctx, c.stepOf)
+		client.Location, err = c.checkDataset(traceCtx, client)
+		lg.FromContext(ctx).Debug("Checked BigQuery dataset", logOpenSteps, trace.Summary(err).String())
 	}
 	if err != nil {
 		return nil, errz.Wrapf(errw(err), "open %s with %s", c.cfg.Handle, c.loginSource())
@@ -197,6 +204,10 @@ func (c *connector) open(ctx context.Context) (*bigquery.Client, error) {
 	c.client, c.rest = client, rest
 	return client, nil
 }
+
+// logOpenSteps is the log attribute for the requests of an open. In CI, "bqfixture
+// opens" reads its value from the log.
+const logOpenSteps = "open_steps"
 
 // newClients returns Google's client, and a REST client with the same options.
 func (c *connector) newClients(ctx context.Context) (*bigquery.Client, *bq.Service, error) {

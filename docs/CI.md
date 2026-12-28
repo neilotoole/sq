@@ -528,6 +528,13 @@ BigQuery is hosted only, so it is not part of the container matrix either.
   failed test's name, elapsed time and error text, with URLs, email addresses and tokens redacted.
   The service account's address does appear in the log, because GitHub prints the inputs of the
   sign-in step.
+- **Stalled opens:** opening a source in CI takes four requests in a row: GitHub's ID token, Google's
+  token exchange, the service account's token, and the dataset. They share the 10 seconds of
+  `conn.open-timeout`, and if one stalls, the error is only `context deadline exceeded`.
+  `bqfixture opens` prints each open that failed or took over 3 seconds, with the time (UTC) at which
+  it ended and how long each request took, and then statistics for all the opens. If an open timed
+  out, the last item of its line is what it was waiting for. It prints only times, package paths and
+  fixed names. The values come from `sq`'s debug log, where they're the `open_steps` attribute.
 - **Writing a test:** the account can't tell a dataset that doesn't exist from one that it can't
   read. So a cleanup such as `DROP SCHEMA IF EXISTS`, on a dataset that the test has already
   dropped, passes for the project's owner but fails in CI with "Access Denied".
