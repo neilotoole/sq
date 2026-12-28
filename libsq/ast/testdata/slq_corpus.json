@@ -1396,6 +1396,10 @@
     "result": "ok"
   },
   {
+    "query": ".actor | where(contains(.first_name, $text)) | .first_name, .last_name",
+    "result": "ok"
+  },
+  {
     "query": ".actor | where(contains(.last_name, \"O'B\"))",
     "result": "ok"
   },
@@ -8068,6 +8072,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila/pg | .actor | .first_name, .last_name | .[0:2]",
+    "result": "ok"
+  },
+  {
     "query": "@sakila/pg | .actor | where(.actor_id < 10) | .first_name, .last_name | .[0:3]",
     "result": "ok"
   },
@@ -8080,12 +8088,12 @@
     "result": "ok"
   },
   {
-    "query": "@sakila/pg.actor | .[0:3]",
+    "query": "@sakila/pg.actor | join(@sakila/my.film_actor, .actor_id) | .first_name, .last_name, .film_id | .[0:5]",
     "result": "ok"
   },
   {
-    "query": "@sakila/pg.actor | join(@sakila/my.film_actor, .actor_id) | .first_name, .last_name, .film_id | .[0:5]",
-    "result": "ok"
+    "query": "@sakila/pg.actor || .first_name",
+    "result": "line 1, col 18: unexpected '||'"
   },
   {
     "query": "@sakila/pg12.actor\n| join(@sakila/my8.film_actor, .actor_id)\n| join(.film, .film_id)\n| .first_name, .last_name, .title",
@@ -8097,10 +8105,6 @@
   },
   {
     "query": "@sakila/postgres.payment | _date_trunc(\"month\", .payment_date)",
-    "result": "ok"
-  },
-  {
-    "query": "@sakila/sl3.actor\n  | join(.film_actor, .actor_id)\n  | join(@film.data, .film_id)\n  | .first_name, .last_name, .title\n  | .[0:3]",
     "result": "ok"
   },
   {
@@ -8117,6 +8121,10 @@
   },
   {
     "query": "@sakila_csv_actor.data",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_db.actor\n  | join(.film_actor, .actor_id)\n  | join(@film.data, .film_id)\n  | .first_name, .last_name, .title\n  | .[0:3]",
     "result": "ok"
   },
   {
@@ -8149,6 +8157,10 @@
   },
   {
     "query": "@sakila_pg | .actor | join(@sakila_ms.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_pg.actor | .[0:3]",
     "result": "ok"
   },
   {
