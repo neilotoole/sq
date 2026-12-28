@@ -50,7 +50,7 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
   only if `sq` knows that it's safe to show, as for Postgres's `sslmode`. Any other value, such as
   that of Postgres's `options`, is now `xxxxx`. More locations are now masked in full, and such a URL
   now keeps its scheme, as in `mysql://xxxxx`. Before, it was `xxxxx`. To get the text, add
-  `--reveal`. ([#2426], [#PRNUM])
+  `--reveal`. ([#2426], [#2493])
 - rqlite's [`db_dialect`](/docs/inspect/source#source-db_dialect) now identifies SQLite. For the
   SQLite version, switch from `db_version` to `db_dialect.version`, or from `db_semver` to
   `db_dialect.semver`. ([#2357])
@@ -60,7 +60,7 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
   such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as
   `${a:b}`. Before, the value was shown. To show it, add `--reveal`. On databases other than
   Postgres, SQL Server, MySQL, ClickHouse and Oracle, other expanded text of that shape can be
-  escaped, such as `$%7Ba:b%7D`, or the whole location can be masked as `xxxxx`. ([#2409], [#PRNUM])
+  escaped, such as `$%7Ba:b%7D`, or the whole location can be masked as `xxxxx`. ([#2409], [#2493])
 
 ### Table output
 
@@ -383,3 +383,4 @@ each revision.
 [#2409]: https://github.com/neilotoole/sq/pull/2409
 [#2426]: https://github.com/neilotoole/sq/pull/2426
 [#2474]: https://github.com/neilotoole/sq/pull/2474
+[#2493]: https://github.com/neilotoole/sq/pull/2493
