@@ -55,72 +55,137 @@ pre {
   position: relative;
 }
 
-// The copy button is hidden until the mouse is over its block, or the keyboard focuses
-// it. Hide it with opacity, because the keyboard can't reach an element that has
-// visibility: hidden. On a touch screen, it's always shown: see _custom.scss.
-.btn-copy {
-  opacity: 0;
-  transition: none;
-  position: absolute;
-  right: 0.25rem;
-  top: 0.25rem;
-  z-index: 10;
-  font-family: $font-family-sans-serif;
-  font-size: $font-size-sm;
-  padding: 0.25rem 0.5rem;
-  color: $color-btn-text;
-  background-color: $color-btn-bg;
-  border-color: $color-btn-border;
+// The copy button on a code block, from copy-code-button.js: an icon and a label, at the
+// end of the block's first line. The colors are for the code's own background, which is
+// the same in light and dark mode.
+//
+// It's hidden until the mouse is over its block, or the keyboard focuses it. Hide it with
+// opacity, because the keyboard can't reach an element that has visibility: hidden.
+$copy-line-height: 1.5rem;
+$copy-icon: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linejoin='round'%3e%3crect x='5.5' y='5.5' width='9' height='9' rx='1.5'/%3e%3cpath d='M3 10.5h-.5a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1V3'/%3e%3c/svg%3e");
+$copied-icon: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='M2.5 8.5l3.5 3.5 7.5-8'/%3e%3c/svg%3e");
+
+@mixin copy-button-height($height) {
+  height: $height;
+  // Center it on the first line, which is below the code's 1.25rem padding.
+  top: calc(1.25rem + #{$font-size-sm * $line-height-base * 0.5} - #{$height * 0.5});
 }
 
-.btn-copy:hover {
-  color: $color-btn-text;
-  background-color: lighten($color-btn-bg, 5%);
-  border-color: lighten($color-btn-border, 15%);
+pre.chroma .btn-copy {
+  &,
+  &:hover,
+  &:focus,
+  &:active {
+    @include copy-button-height($copy-line-height);
+
+    position: absolute;
+    right: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0 0.8rem 0 2rem;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    transition: none;
+    opacity: 0;
+    color: #aeb6c4;
+    font-family: $font-family-monospace;
+    font-size: 0.6rem;
+    text-transform: uppercase;
+    // Fade out a long first line under the button.
+    background: linear-gradient(to right, rgba(#2e3440, 0), #2e3440 1.5rem) center / 100%
+      $copy-line-height no-repeat;
+  }
+
+  // The icon has the same color as the label.
+  &::before {
+    content: "";
+    width: 1rem;
+    height: 1rem;
+    background-color: currentColor;
+    mask: $copy-icon center / contain no-repeat;
+  }
+
+  &::after {
+    content: attr(data-label);
+  }
+
+  &:hover {
+    color: #eceff4;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #88c0d0;
+    outline-offset: -1px;
+    border-radius: $border-radius;
+  }
+
+  // Set by copy-code-button.js for a moment after copying.
+  &.copied {
+    color: #a3be8c;
+
+    &::before {
+      mask-image: $copied-icon;
+    }
+
+    &::after {
+      content: "Copied";
+    }
+  }
 }
 
-.btn-copy:focus {
-  color: $color-btn-text;
-  background-color: $color-btn-bg;
-  border-color: lighten($color-btn-border, 15%);
-  box-shadow: none;
+// Leave space after the first line, so that its end can scroll clear of the button.
+pre.chroma .line:first-child {
+  width: max-content;
+  min-width: 100%;
+  padding-right: 6.5rem;
 }
 
-.btn-copy:active,
-.btn-copy.active {
-  color: $color-btn-text;
-  background-color: $color-btn-bg;
-  border-color: lighten($color-btn-border, 15%);
-}
-
-.btn-copy:active:focus,
-.btn-copy.active:focus {
-  box-shadow: none;
-}
-
-pre:hover .btn-copy,
-.btn-copy:focus-visible,
-.btn-copy.copied {
+pre.chroma:hover .btn-copy,
+pre.chroma .btn-copy:focus-visible,
+pre.chroma .btn-copy.copied {
   opacity: 1;
 }
 
-.btn-copy::after {
-  content: attr(data-label);
-  display: block;
-  color: $color-btn-text;
-}
+// A touch screen has no mouse to show the button, so always show it there, but without
+// the label, which would cover too much of the code. Some Android browsers say that a
+// touch screen can hover, so check for a coarse pointer too.
+@media screen and (hover: none), screen and (pointer: coarse) {
+  pre.chroma .line:first-child {
+    padding-right: 2.25rem;
+  }
 
-.btn-copy:hover::after {
-  content: attr(data-label);
-  display: block;
-  color: $color-btn-text;
-}
+  pre.chroma .btn-copy {
+    &,
+    &:hover,
+    &:focus,
+    &:active {
+      @include copy-button-height(2.75rem);
 
-// Set by copy-code-button.js for a moment after copying.
-.btn-copy.copied::after {
-  content: "Copied";
-  display: block;
-  color: $color-btn-text;
+      padding: 0 0.8125rem 0 2rem;
+      opacity: 1;
+    }
+
+    &:hover:not(.copied) {
+      color: #aeb6c4;
+    }
+
+    &:active:not(.copied) {
+      opacity: 0.6;
+    }
+
+    &::before {
+      width: 1.125rem;
+      height: 1.125rem;
+    }
+
+    &::after,
+    &.copied::after {
+      content: none;
+    }
+  }
 }
 
 .collapsible-sidebar {
