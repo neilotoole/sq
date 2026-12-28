@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -481,8 +483,7 @@ func createSQLite(t *testing.T, th *testh.Helper, stmts ...string) *source.Sourc
 	t.Helper()
 	src := &source.Source{
 		Handle:   "@" + stringz.UniqSuffix("origin"),
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "origin.db")),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "origin.db"))),
 	}
 	for _, stmt := range stmts {
 		th.ExecSQL(src, stmt)
@@ -494,7 +495,7 @@ func createSQLite(t *testing.T, th *testh.Helper, stmts ...string) *source.Sourc
 func TestOpen_errors(t *testing.T) {
 	t.Parallel()
 	th := testh.New(t)
-	loc, err := url.Parse(th.Source(sakila.Cass).Location)
+	loc, err := url.Parse(th.Source(sakila.Cass).Location.Reveal())
 	require.NoError(t, err)
 
 	badKeyspace, badPass := *loc, *loc
@@ -508,7 +509,8 @@ func TestOpen_errors(t *testing.T) {
 		{loc: badPass, wantErr: "incorrect"},
 	} {
 		_, err = th.Grips().Open(th.Context, &source.Source{
-			Handle: "@bad_" + stringz.Uniq8(), Type: drivertype.Cassandra, Location: tc.loc.String(),
+			Handle:   "@bad_" + stringz.Uniq8(),
+			Location: location.Parse(drivertype.Cassandra, tc.loc.String()),
 		}, driver.ModeReadOnly)
 		require.ErrorContains(t, err, tc.wantErr)
 		require.NotContains(t, err.Error(), "wr0ng")
@@ -627,7 +629,7 @@ func TestAggregate(t *testing.T) {
 			".id, max(." + tc.col + "):m | .[0:5] | max(.m)",
 			"max(." + tc.col + "):m, .id | group_by(.id) | having(.m == $x)",
 		} {
-			sink, err := th.QuerySLQ(src.Handle+"."+tbl+" | where(.id == 1) | "+query, map[string]string{"x": tc.arg})
+			sink, err := th.QuerySLQ(src.Handle+"."+tbl+" | where(.id == 1) | "+query, map[string]any{"x": tc.arg})
 			require.NoError(t, err, query)
 			require.Len(t, sink.Recs, 1, query)
 			require.Equal(t, tc.kind, sink.RecMeta[0].Kind(), query)
@@ -636,7 +638,7 @@ func TestAggregate(t *testing.T) {
 	}
 
 	sink, err := th.QuerySLQ(src.Handle+"."+tbl+" | .id, max(.db):m | group_by(.id) | having(.m == $x)",
-		map[string]string{"x": "Infinity"})
+		map[string]any{"x": "Infinity"})
 	require.NoError(t, err)
 	require.Len(t, sink.Recs, 1)
 	require.Equal(t, int64(2), sink.Recs[0][0])
@@ -846,12 +848,54 @@ func TestMaterializedView(t *testing.T) {
 	require.Equal(t, `SELECT * FROM "`+keyspace+`"."person_by_name" WHERE "name" = 'a'`, res.SQL)
 }
 
-// TestRetry checks how often a statement is sent if the server gives up on it. A
-// count of a whole table isn't sent again, because it would start from the
+// TestRefuse checks that the error for a query that reads a whole table blames
+// order_by only if the query would run without it.
+func TestRefuse(t *testing.T) {
+	t.Parallel()
+	src := noScan(testh.New(t).Source(sakila.Cass))
+	orderBy := regexp.MustCompile(` \| order_by\([^)]*\)`)
+	const (
+		sorts = "The query has to read every row of actor to sort them, but doesn't return every row. " +
+			"Cassandra sorts only the rows of a partition, and the query has no usable filter on " +
+			"the partition key (actor_id) or an indexed column."
+		filters = "The query has to read every row of actor, but doesn't return every row. " +
+			"It has no usable filter on the partition key (actor_id) or an indexed column."
+	)
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{in: `.actor | order_by(.actor_id) | .[0:3]`, want: sorts},
+		{in: `.actor | order_by(.last_name-) | .[2:3]`, want: sorts},
+		{in: `.actor | .actor_id | unique | order_by(.actor_id) | .[0:3]`, want: sorts},
+		{in: `.actor | order_by(.actor_id) | .[2:]`, want: filters},
+		{in: `.actor | .last_name | unique | order_by(.last_name) | .[0:3]`, want: filters},
+		{in: `.actor | where(.first_name == "TOM") | order_by(.actor_id) | .[0:3]`, want: filters},
+		{in: `.actor | where(.first_name == "TOM")`, want: filters},
+	} {
+		t.Run(tu.Name(tc.in), func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			coll := &source.Collection{}
+			require.NoError(t, coll.Add(src.Clone()))
+			qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+			_, err := libsq.SLQ2SQL(th.Context, qc, src.Handle+orderBy.ReplaceAllString(tc.in, ""))
+			require.Equal(t, tc.want == sorts, err == nil, "without order_by: %v", err)
+			_, err = libsq.SLQ2SQL(th.Context, qc, src.Handle+tc.in)
+			unavailable, ok := errz.As[*driver.FeatureUnavailableError](err)
+			require.True(t, ok, "error: %v", err)
+			_, got, _ := strings.Cut(unavailable.HumanError(), "\n")
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestRetry checks how often a statement is sent if the server gives up on it. An
+// aggregate of a whole table isn't sent again, because it would start from the
 // beginning.
 func TestRetry(t *testing.T) {
 	t.Parallel()
-	loc := testh.New(t).Source(sakila.Cass).Location
+	loc := testh.New(t).Source(sakila.Cass).Location.Reveal()
 	const once, always = 1, 6
 	for _, tc := range []struct {
 		query string
@@ -859,7 +903,9 @@ func TestRetry(t *testing.T) {
 	}{
 		{query: "SELECT count(*) FROM actor", want: once},
 		{query: `SELECT count(*) AS "n" FROM actor WHERE first_name = 'TOM' ALLOW FILTERING`, want: once},
+		{query: "SELECT max(actor_id) FROM actor", want: once},
 		{query: "SELECT count(*) FROM actor WHERE actor_id = 1", want: always},
+		{query: "SELECT actor_id, max(film_id) FROM film_actor GROUP BY actor_id", want: always},
 		{query: `SELECT actor_id AS "count" FROM actor`, want: always},
 	} {
 		for _, code := range []int{cassandra.ErrCodeReadTimeout, cassandra.ErrCodeOverloaded} {

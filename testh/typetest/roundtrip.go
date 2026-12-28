@@ -93,7 +93,7 @@ func createRoundTripTable(t *testing.T, th *testh.Helper, src *source.Source, cf
 
 	create := CreateTable(rtTbl, cfg.RowIDDecl, rtCols, colDecl, cfg.TableSuffix)
 	if _, err = conn.ExecContext(th.Context, create); err == nil {
-		t.Cleanup(func() { th.DropTable(src, tablefq.From(rtTbl)) })
+		t.Cleanup(func() { th.DropTable(src, tablefq.New(rtTbl)) })
 		return rtTbl, true
 	}
 
@@ -107,7 +107,7 @@ func createRoundTripTable(t *testing.T, th *testh.Helper, src *source.Source, cf
 				col.DefaultExpr, roundTripDecl(colDecl, col), colErr)
 			continue
 		}
-		th.DropTable(src, tablefq.From(one))
+		th.DropTable(src, tablefq.New(one))
 	}
 	return "", false
 }

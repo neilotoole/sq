@@ -4,6 +4,8 @@ import (
 	"io"
 	"slices"
 
+	"github.com/samber/lo"
+
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/source"
@@ -29,7 +31,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 		return nil
 	}
 
-	// This is a bit hacky. Basically we want to JSON-print coll.Data().
+	// This is a bit hacky. Basically we want to JSON-print coll's record.
 	// But, we want to do it just for the active group.
 	// So, our hack is that we clone the coll, and remove any
 	// sources that are not in the active group.
@@ -56,19 +58,12 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 		}
 	}
 
-	if w.pr.Redact {
-		srcs = coll.Sources()
-		for i := range srcs {
-			srcs[i].Location = srcs[i].RedactedLocation()
-		}
-	}
-
 	// HACK: we set the activeHandle back, even though that
 	// active source may have been removed (because it is not in
 	// the active group). This whole thing is a mess.
 	_, _ = coll.SetActive(activeHandle, true)
 
-	return writeJSON(w.out, w.pr, coll.Data())
+	return writeJSON(w.out, w.pr, coll.Record(w.pr.LocText()))
 }
 
 // Added implements output.SourceWriter.
@@ -82,11 +77,7 @@ func (w *sourceWriter) Source(_ *source.Collection, src *source.Source) error {
 		return writeJSON(w.out, w.pr, nil)
 	}
 
-	src = src.Clone()
-	if w.pr.Redact {
-		src.Location = src.RedactedLocation()
-	}
-	return writeJSON(w.out, w.pr, src)
+	return writeJSON(w.out, w.pr, src.Record(w.pr.LocText()))
 }
 
 // Moved implements output.SourceWriter.
@@ -96,12 +87,12 @@ func (w *sourceWriter) Moved(coll *source.Collection, _, nu *source.Source) erro
 
 // Removed implements output.SourceWriter.
 func (w *sourceWriter) Removed(srcs ...*source.Source) error {
-	if len(srcs) == 0 {
-		srcs = []*source.Source{}
-	} else if w.pr.Redact {
-		srcs = source.RedactSources(srcs...)
-	}
-	return writeJSON(w.out, w.pr, srcs)
+	text := w.pr.LocText()
+	// With no sources, recs is empty rather than nil, so it's written as [].
+	recs := lo.Map(srcs, func(src *source.Source, _ int) *source.Record {
+		return src.Record(text)
+	})
+	return writeJSON(w.out, w.pr, recs)
 }
 
 // Group implements output.SourceWriter.
@@ -110,10 +101,7 @@ func (w *sourceWriter) Group(group *source.Group) error {
 		return nil
 	}
 
-	if w.pr.Redact {
-		source.RedactGroup(group)
-	}
-	return writeJSON(w.out, w.pr, group)
+	return writeJSON(w.out, w.pr, group.Record(w.pr.LocText()))
 }
 
 // SetActiveGroup implements output.SourceWriter.
@@ -122,16 +110,10 @@ func (w *sourceWriter) SetActiveGroup(group *source.Group) error {
 		return nil
 	}
 
-	if w.pr.Redact {
-		source.RedactGroup(group)
-	}
-	return writeJSON(w.out, w.pr, group)
+	return writeJSON(w.out, w.pr, group.Record(w.pr.LocText()))
 }
 
 // Groups implements output.SourceWriter.
 func (w *sourceWriter) Groups(tree *source.Group) error {
-	if w.pr.Redact {
-		source.RedactGroup(tree)
-	}
-	return writeJSON(w.out, w.pr, tree)
+	return writeJSON(w.out, w.pr, tree.Record(w.pr.LocText()))
 }

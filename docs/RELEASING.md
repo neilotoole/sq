@@ -168,10 +168,31 @@ For each release that changes `sq inspect`, add an entry at the top of the
 [output changelog](../site/content/en/docs/inspect/changelog/index.md). Give it a permanent
 anchor such as `## v0.58.0 {#v0-58-0}`. If PRs have already added changes under
 `## Unreleased {#unreleased}`, change that heading and anchor to the version's instead.
-Link both schema catalogs by revision. Explain how to update scripts, grouping driver examples
-by subject. Check changes that don't affect the schema, including SQL expressions, text headings
-and individual `--dbprops` keys and value types. Keep the field references focused on current
-behavior.
+Link both schema catalogs by revision. Check changes that don't affect the schema, including SQL
+expressions, text headings and individual `--dbprops` keys and value types. Keep the field
+references focused on current behavior.
+
+#### Inspect changelog entry format
+
+The page helps users find the changes that affect their scripts. Keep it short: leave out causes,
+background and changes that users won't notice.
+
+- **Summary.** Start each entry with a short paragraph on the main changes, who they affect and what
+  to check. If the structure of the JSON is the same, say so.
+- **Sections.** Group the changes by the command they affect, in this order: "All commands", "Source
+  output", "Table output", "DB props output", "Catalogs output", "Schemata output" and "Text output".
+  Leave out empty sections. If "Table output" is long, split off "Table output: columns" and group
+  that by database. Only the version headings need permanent anchors.
+- **Opening line.** Start each section with the command that the changes affect, and a link to its
+  field reference. Explain a field here if several bullets depend on it.
+- **Bullets.** Write one bullet per change. Start with the database, then the field or flag. Say what
+  it does now, what it did before if that isn't clear, and what to do about it. End with a link to
+  the PR. Say "now" for new behavior, so it doesn't read as background.
+- **Breaking changes.** Put ☢️ at the start of a bullet if the change can break a script, and list
+  those bullets first in each group.
+- **Examples.** Add a code example only if a sentence can't explain the change.
+
+#### Steps for each release
 
 1. Compare the **previous published binary** with a fresh candidate on the same fixtures.
    With the verified `v0.57.0` binary in `scratch/before/sq`, run these commands from the root.
@@ -189,10 +210,12 @@ behavior.
    It validates each successful `sq inspect` JSON response against that binary's schema.
    Check the saved Oracle catalog error on `v0.57.0` and compare the MySQL and MariaDB
    query results with and without the integer override.
-   Add fixtures for new behavior. Copy short excerpts into the release section, preserving
-   omitted fields, nulls and zeros. Leave raw captures out of Git.
-2. Put the structural comparison below the migration notes. During development you can
-   preview the planned revision with the previous tag and the expected revision number.
+   Add fixtures for new behavior. Use the captures to check each bullet. If an entry needs an
+   example, copy a short excerpt, preserving omitted fields, nulls and zeros. Leave raw captures
+   out of Git.
+2. Include a JSON Schema comparison only if the structure of the JSON changed: a field was added,
+   removed or renamed, or its type or allowed values changed. To find out, run the comparison with
+   the previous tag and the expected revision number.
 
    ```sh
    page=site/content/en/docs/inspect/changelog
@@ -200,7 +223,9 @@ behavior.
      bun site/scripts/inspect-changelog.js --preview rev2 > "$page/v0.58.0.diff.md"
    ```
 
-   Include it with `{{< readfile file="v0.58.0.diff.md" required="true" >}}`.
+   If the file says "No structural changes", delete it, and say in the entry's summary that the
+   structure is the same. Otherwise, include it at the end of the entry, under a "JSON Schema
+   comparison" heading, with `{{< readfile file="v0.58.0.diff.md" required="true" >}}`.
    Use a new filename for each release. Keep past fragments and excerpts unchanged.
    Set `preview_revision: rev2` in the page's front matter and use the planned permanent
    URLs in the Markdown. On a `dev` checkout Hugo links that revision to the development
@@ -217,14 +242,15 @@ behavior.
    diff -u "$page/v0.58.0.diff.md" dist-jsonschema/inspect.diff.md
    ```
 
-   Review any difference. Use the output from the release report for the committed fragment
+   If you left out the comparison, check that `inspect.diff.md` says "No structural changes"
+   instead. Review any difference. Use the output from the release report for the committed fragment
    and check that the two catalog links match the report. A reused revision can have changes
    to values or text output even when the comparison has no tables.
 4. Keep the breaking change summary in `CHANGELOG.md` short and link directly to the release
    section, e.g. `https://sq.io/docs/inspect/changelog/#v0-58-0`. Before tagging, run
    `make -C site ci` and check that the link lands on the right heading in the site preview.
    After publication, open the same link on sq.io and verify both permanent catalog links
-   and the before and after schemas in each table.
+   and the before and after schemas in any comparison tables.
 
 ### First publication and integration
 
@@ -337,9 +363,9 @@ The tag run fails early if the section is missing or uses an
 `[#N]` reference with no link definition at the bottom of `CHANGELOG.md`.
 
 Pushing the tag triggers the release path of the **Main Pipeline**
-([`main.yml`](../.github/workflows/main.yml)): the full suites, every SQL engine at every
-supported version, and Databricks, then the GoReleaser builds, `publish`, the Docker image, and
-the post-publish install checks. When the GitHub release is published, sq.io redeploys. For the
+([`main.yml`](../.github/workflows/main.yml)): the full suites, every SQL engine at every supported
+version, Databricks and BigQuery, then the GoReleaser builds, `publish`, the Docker image, and the
+post-publish install checks. When the GitHub release is published, sq.io redeploys. For the
 job-by-job detail, see [`CI.md`](./CI.md#on-a-release-tag).
 
 ### Release asset names
@@ -459,15 +485,16 @@ A security fix differs in several places, including before step 1 and after step
    gh workflow run main.yml --ref release/v0.56.x
    gh workflow run db-scheduled.yml --ref release/v0.56.x -f mode=all
    gh workflow run db-databricks.yml --ref release/v0.56.x
+   gh workflow run db-bigquery.yml --ref release/v0.56.x
    ```
 
-   Pushing the branch starts no workflows by itself. `--ref` runs the workflows as they are on
-   the release branch, which are the ones the tag will run. A dispatched `main.yml` run is the
-   full suite on every platform but builds and publishes nothing, and `mode=all` tests every
-   container engine at every supported version, as `db-release` does. Neither runs Databricks,
-   which gates the release as `db-release-databricks`, so dispatch `db-databricks.yml` too (skip
-   it if the release tag predates `db-databricks.yml`, as v0.56.0 does). Tag only once every run
-   is green.
+   Pushing the branch starts no workflows by itself. `--ref` runs the workflows as they are on the
+   release branch, which are the ones the tag will run. A dispatched `main.yml` run is the full
+   suite on every platform but builds and publishes nothing, and `mode=all` tests every container
+   engine at every supported version, as `db-release` does. Neither runs Databricks or BigQuery,
+   which gate the release as `db-release-databricks` and `db-release-bigquery`, so dispatch
+   `db-databricks.yml` and `db-bigquery.yml` too (skip either one if the release tag predates it, as
+   v0.56.0 predates both). Tag only once every run is green.
 5. **Tag and push the tag**, which starts the normal [release pipeline](#release-procedure).
    Then delete the remote release branch, if you pushed it; the tag keeps its commits reachable.
 

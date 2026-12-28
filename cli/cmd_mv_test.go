@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -76,8 +77,7 @@ func TestCmdMv_InvalidArgDiagnostics(t *testing.T) {
 			// Seed a source so the mv command has something to operate on.
 			require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 				Handle:   "@sakila",
-				Type:     drivertype.Pg,
-				Location: "postgres://alice:pw@db/sakila",
+				Location: location.Parse(drivertype.Pg, "postgres://alice:pw@db/sakila"),
 			}))
 
 			err := tr.Exec("mv", tc.oldArg, tc.newArg)

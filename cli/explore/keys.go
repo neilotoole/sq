@@ -29,7 +29,6 @@ type keyMap struct {
 	Previous key.Binding
 	CopyData key.Binding
 	Refresh  key.Binding
-	Copy     key.Binding
 	Help     key.Binding
 	Quit     key.Binding
 }
@@ -62,7 +61,6 @@ func defaultKeys() keyMap {
 		Previous: key.NewBinding(key.WithKeys("N"), key.WithHelp("N", "previous")),
 		CopyData: key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy data")),
 		Refresh:  key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "refresh metadata")),
-		Copy:     key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy handle")),
 		Help:     key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "keys")),
 		Quit:     key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "quit")),
 	}

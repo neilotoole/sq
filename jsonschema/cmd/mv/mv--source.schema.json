@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev4/cmd/mv/mv--source.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/cmd/mv/mv--source.schema.json",
   "title": "sq mv @pg @sakila/pg --json",
   "description": "The source with its new handle after a rename or move.",
   "examples": [
@@ -82,6 +82,10 @@
         "download.refresh.ok-on-err": {
           "description": "Continue with stale download if refresh fails",
           "type": "boolean"
+        },
+        "driver.bigquery.max-bytes-billed": {
+          "description": "Max bytes that BigQuery can bill for a query",
+          "type": "integer"
         },
         "driver.cassandra.allow-full-scan": {
           "description": "Allow queries that read a whole Cassandra table",

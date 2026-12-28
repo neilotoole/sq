@@ -13,6 +13,7 @@ import (
 	"github.com/invopop/jsonschema"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // URL returns the canonical identifier for this revision of the schema.
@@ -159,6 +160,10 @@ func (reg definitionRegistry) reflectOutput(r *jsonschema.Reflector, entry Contr
 	// share one local definition, just like registered objects and arrays.
 	stringsByName := jsonschema.Definitions{}
 	r.Mapper = func(t reflect.Type) *jsonschema.Schema {
+		if t == reflect.TypeFor[location.Loc]() {
+			// It's encoded as text.
+			return &jsonschema.Schema{Type: "string"}
+		}
 		def, ok := reg[t]
 		if !ok || t.Kind() != reflect.String {
 			return nil

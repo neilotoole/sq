@@ -120,7 +120,7 @@ func TestRenderLiteralAndArg(t *testing.T) {
 		Renderer:  r,
 		Dialect:   d.Dialect(),
 		Fragments: &render.Fragments{},
-		Args:      map[string]string{"name": `O'B\`},
+		Args:      map[string]any{"name": `O'B\`},
 	}
 	got, err = r.Expr(rc, expr)
 	require.NoError(t, err)

@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -41,8 +42,7 @@ func newAlterTestDB(t *testing.T) (*sql.DB, *testh.Helper, *source.Source) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@alter_test",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dbPath,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 	}
 	th.Add(src)
 
@@ -157,8 +157,7 @@ func TestAlterTruncate_EmbeddedQuoteIdentifier(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@embed_quote_test",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dbPath,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 	}
 	th.Add(src)
 	grip := th.Open(src)

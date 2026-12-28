@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev4/cmd/inspect/inspect--table.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--table.schema.json",
   "title": "sq inspect @src.table --json",
   "description": "Table or view metadata.",
   "examples": [
@@ -175,7 +175,7 @@
       ],
       "properties": {
         "clause": {
-          "description": "clause is the raw, engine-specific CHECK expression text. It is not comparable across engines.",
+          "description": "clause is the raw, engine-specific CHECK expression text. It is not comparable across engines. Empty when the database doesn't let the user see it.",
           "type": "string"
         },
         "name": {
@@ -688,7 +688,7 @@
       ],
       "properties": {
         "definition": {
-          "description": "definition is the original or reconstructed trigger definition in the database dialect.",
+          "description": "definition is the original or reconstructed trigger definition in the database dialect. Omitted when the database doesn't let the user see it.",
           "type": "string",
           "minLength": 1
         },

@@ -30,19 +30,22 @@ usually a local file.
 | [ClickHouse](/docs/drivers/clickhouse) | `26.11`, `26.8`, `26.3`, `25.8` |
 | [Oracle](/docs/drivers/oracle)         | `26ai` (formerly `23ai`), `21c` |
 | [Databricks](/docs/drivers/databricks) | `2026.48` (hosted)              |
+| [BigQuery](/docs/drivers/bigquery)     | No version (hosted)             |
 | [Cassandra](/docs/drivers/cassandra)   | `5.0`, `4.1`                    |
 | [rqlite](/docs/drivers/rqlite)         | `10`                            |
 | [SQLite](/docs/drivers/sqlite)         | `3.54.1` (embedded)             |
 | [DuckDB](/docs/drivers/duckdb)         | `2.0.1` (embedded)              |
 
-The ClickHouse, Databricks and Cassandra drivers are in beta, and the Oracle driver is experimental.
+The ClickHouse, Databricks, BigQuery and Cassandra drivers are in beta, and the Oracle driver is
+experimental.
 
 For a database server, the versions are the ones that CI tests the driver against, using the
 [`sakiladb`](https://github.com/sakiladb) images. Other versions may work, but aren't tested. For a
 major version, such as Postgres 18, CI tests the newest release in that series when its test image
 was built.
 
-Databricks is hosted, so CI tests against a serverless SQL warehouse instead.
+Databricks and BigQuery are hosted, so CI tests against a serverless SQL warehouse, and against
+BigQuery itself, instead.
 
 For SQLite and DuckDB, the version shown is the engine that ships with the current `sq` release.
 [`sq inspect --json`](/docs/inspect) reports it as `db_version`.
@@ -76,6 +79,7 @@ See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In th
 | [Postgres](/docs/drivers/postgres)                                                | `public`                                                                        | Database                                                                                                                      | Yes             |
 | [SQL Server](/docs/drivers/sqlserver)                                             | `dbo`                                                                           | Database                                                                                                                      | Yes             |
 | [Databricks](/docs/drivers/databricks)                                            | `default`                                                                       | [Unity Catalog](https://docs.databricks.com/aws/en/data-governance/unity-catalog/) catalog                                    | Yes             |
+| [BigQuery](/docs/drivers/bigquery)                                                | The dataset named in the location                                               | Google Cloud project                                                                                                          | Yes             |
 | [Cassandra](/docs/drivers/cassandra)                                              | The keyspace named in the location                                              | Cluster                                                                                                                       | No              |
 | [DuckDB](/docs/drivers/duckdb)                                                    | `main`                                                                          | Database (the file, or `memory`)                                                                                              | No              |
 | [Oracle](/docs/drivers/oracle)                                                    | Connected user                                                                  | Pluggable database ([details](/docs/drivers/oracle#schema-and-catalog))                                                       | No              |
@@ -85,7 +89,7 @@ See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In th
 | [rqlite](/docs/drivers/rqlite)                                                    | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
 | [CSV](/docs/drivers/csv), [JSON](/docs/drivers/json), [Excel](/docs/drivers/xlsx) | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
 
-The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
+The SLQ functions [`schema()`](/docs/query/functions#schema) and [`catalog()`](/docs/query/functions#catalog) return
 the schema and catalog of the source the query runs against.
 
 A document source is ingested into an internal SQLite database, so `schema()` and `catalog()`

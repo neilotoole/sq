@@ -124,8 +124,8 @@ headers and content mismatches get no retries.
   `Cache-Control: public, max-age=0, must-revalidate`.
   To check an isolated draft, give its origin with `--url`.
   Use `--nightly` for scheduled verification, where the development snapshot can lag behind
-  `master`. Until the first deployment of the redirect, nightly verification skips the two
-  root paths. Both modes reject redirects on JSON files, including aliases.
+  `master`. Both modes check the two root redirects and reject redirects on JSON files,
+  including aliases.
 
 On a release checkout, pass `--release vX.Y.Z` and `--dev-ref COMMIT` to both commands.
 Use the SHA of the freshly fetched `origin/master` for the development collection.

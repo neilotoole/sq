@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // TestProvider_DriverFor verifies the Provider returns a driver for the
@@ -173,17 +174,23 @@ func TestSchemaCatalogUnsupported(t *testing.T) {
 	require.Error(t, d.CreateSchema(ctx, nil, "x"))
 	require.Error(t, d.DropSchema(ctx, nil, "x"))
 
-	// Catalogs are unsupported; the trio all report it as an error so a
-	// source configured with a catalog gets an accurate diagnostic.
+	// SQLite has no catalogs: the trio report the "default" placeholder, as
+	// --schemata, source metadata and SLQ catalog() do.
 	exists, err := d.CatalogExists(ctx, nil, "x")
-	require.Error(t, err)
+	require.NoError(t, err)
 	require.False(t, exists)
 
-	_, err = d.CurrentCatalog(ctx, nil)
-	require.Error(t, err)
+	exists, err = d.CatalogExists(ctx, nil, "default")
+	require.NoError(t, err)
+	require.True(t, exists)
 
-	_, err = d.ListCatalogs(ctx, nil)
-	require.Error(t, err)
+	current, err := d.CurrentCatalog(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, "default", current)
+
+	catalogs, err := d.ListCatalogs(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"default"}, catalogs)
 }
 
 // TestDBTypeForKind_Panic verifies the unknown-kind panic path.
@@ -544,8 +551,7 @@ func TestTruncatePing_DoOpenError(t *testing.T) {
 	ctx := context.Background()
 	src := &source.Source{
 		Handle:   "@rq",
-		Type:     drivertype.Rqlite,
-		Location: "rqlite://",
+		Location: location.Parse(drivertype.Rqlite, "rqlite://"),
 	}
 
 	_, err := d.Truncate(ctx, src, "t", true)
@@ -587,7 +593,7 @@ func TestPing_RewrittenURLErrorOmitsPassword(t *testing.T) {
 		"rqlite://alice:s3cret:12/x@127.0.0.1:1",
 		"rqlite://alice:s3cret:4001",
 	} {
-		src := &source.Source{Handle: "@rq", Type: drivertype.Rqlite, Location: loc}
+		src := &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, loc)}
 		err := d.Ping(context.Background(), src, driver.ModeReadWrite)
 		require.ErrorContains(t, err, "invalid port")
 		require.NotContains(t, err.Error(), "s3cret")

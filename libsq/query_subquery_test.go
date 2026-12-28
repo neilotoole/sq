@@ -2136,6 +2136,78 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// As above, after a row range, which covers all 16049 payments.
+			name:         "range-order-by-later-aggregate-alias",
+			in:           `@sakila | .payment | .[0:20000] | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id)`,
+			wantRecCount: 599,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "148"), assertSinkCellString(1, 0, "526"), assertSinkCellString(2, 0, "144"),
+			},
+		},
+		{
+			name:         "range-order-by-later-aggregate-alias-having",
+			in:           `@sakila | .payment | .[0:20000] | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | having(.n > 41)`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "148"), assertSinkCellString(1, 0, "526"),
+				assertSinkCellString(2, 0, "144"), assertSinkCellString(3, 0, "236"),
+			},
+		},
+		{
+			// The row range ".[]", which does nothing, doesn't matter.
+			name:         "unique-order-by-all-rows-later-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.n-) | .[] | .customer_id, count:n | group_by(.customer_id)`,
+			wantRecCount: 599,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "46"), assertSinkCellString(1, 1, "45")},
+		},
+		{
+			name:         "unique-order-by-join-later-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.n-) | join(.customer, .customer_id) | .customer.customer_id, count:n | group_by(.customer.customer_id)`,
+			wantRecCount: 599,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "46"), assertSinkCellString(1, 1, "45")},
+		},
+		{
+			// The count's alias is also the name of the group_by's column,
+			// which is what the order_by sorts on.
+			name:         "unique-order-by-group-key-join-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.customer_id-) | join(.customer:c, .customer_id) | .payment.customer_id:id, count:customer_id | group_by(.payment.customer_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "599"), assertSinkCellString(1, 0, "598"), assertSinkCellString(2, 0, "597"),
+			},
+		},
+		{
+			// As above, where the group_by names the column by its alias.
+			name:         "unique-order-by-group-key-alias-join-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.staff_id-) | join(.staff:s, .staff_id) | .payment.staff_id:id, count:staff_id | group_by(.id) | .[0:2]`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7992"),
+				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "8057"),
+			},
+		},
+		{
+			// As above, where the group_by reads the column in a function.
+			name:         "unique-order-by-all-rows-group-key-func-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.staff_id-) | .[] | .staff_id:id, count:staff_id | group_by(_abs(.staff_id)) | .[0:2]`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "7992"), assertSinkCellString(1, 1, "8057")},
+		},
+		{
+			// The order_by sorts the groups, after the join, where a column
+			// needs its table's name.
+			name:            "unique-order-by-join-later-aggregate-alias-bare-col",
+			in:              `@sakila | .payment | unique | order_by(.n-, .customer_id) | join(.customer, .customer_id) | .payment.customer_id, count:n | group_by(.payment.customer_id)`,
+			wantErrContains: "column {.customer_id} doesn't name its table, in a join after unique or a row range",
+		},
+		{
+			// The order_by follows the join, so n could be a column of either.
+			name:            "unique-join-order-by-later-aggregate-alias",
+			in:              `@sakila | .payment | unique | join(.customer, .customer_id) | order_by(.n-) | .payment.customer_id, count:n | group_by(.payment.customer_id)`,
+			wantErrContains: "column {.n} is ambiguous, in a join after unique or a row range",
+		},
+		{
 			name:         "unique-projection-order-by-later-aggregate-alias",
 			in:           `@sakila | .payment | unique | .payment.staff_id | order_by(.n, .staff_id) | .staff_id, count:n | group_by(.payment.staff_id)`,
 			wantRecCount: 2,
@@ -2478,7 +2550,7 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			name:            "table-after-subquery",
 			in:              `.actor | .[0:5] | count | @sakila.film`,
-			wantErrContains: "can't follow a subquery",
+			wantErrContains: ".film} isn't at the start of the query",
 		},
 		{
 			// The row range takes the sorted rows, and the unique after it doesn't
@@ -2756,14 +2828,16 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			// The having names k, the alias of an expression that the query
 			// groups by. The HAVING holds the expression, which reads the
-			// subquery's column. MySQL and MariaDB don't let a HAVING read a
-			// column that isn't a GROUP BY column, so there it names the alias.
+			// subquery's column. MySQL, MariaDB and BigQuery don't let a HAVING
+			// read a column that isn't a GROUP BY column, so there it names the
+			// alias.
 			name:    "unique-group-by-expr-alias-having",
 			in:      `@sakila | .payment | .payment_id, .staff_id | unique | .staff_id+10:k, count:n | group_by(.k) | having(.k*2 > 22) | order_by(.k)`,
 			wantSQL: `SELECT "staff_id"+10 AS "k", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id" FROM "payment") "payment" GROUP BY ("payment"."staff_id"+10) HAVING ("payment"."staff_id"+10)*2 > 22 ORDER BY "k"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT `staff_id`+10 AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY (`payment`.`staff_id`+10) HAVING `k`*2 > 22 ORDER BY `k`",
 				drivertype.ClickHouse: "SELECT `staff_id`+10 AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY (`payment`.`staff_id`+10) HAVING (`payment`.`staff_id`+10)*2 > 22 ORDER BY `k`",
+				drivertype.BigQuery:   "SELECT `staff_id`+10 AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY (`sq_tbl_payment`.`staff_id`+10) HAVING `k`*2 > 22 ORDER BY `k`",
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
@@ -2782,6 +2856,7 @@ func TestQuery_subquery(t *testing.T) {
 				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` GROUP BY (1000-`payment`.`customer_id`) HAVING (1000-`payment`.`customer_id`) > 700 ORDER BY `customer_id` DESC LIMIT 4 OFFSET 0",
 				drivertype.MSSQL:      `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" GROUP BY (1000-"payment"."customer_id") HAVING (1000-"payment"."customer_id") > 700 ORDER BY "customer_id" DESC OFFSET 0 ROWS FETCH NEXT 4 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT 1000-"CUSTOMER_ID" AS "CUSTOMER_ID", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" GROUP BY (1000-"PAYMENT"."CUSTOMER_ID") HAVING (1000-"PAYMENT"."CUSTOMER_ID") > 700 ORDER BY "CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 4 ROWS ONLY`,
+				drivertype.BigQuery:   "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY (1000-`sq_tbl_payment`.`customer_id`) HAVING `customer_id` > 700 ORDER BY `customer_id` DESC LIMIT 4 OFFSET 0",
 			},
 			wantRecCount: 4,
 			sinkFns: []SinkTestFunc{
@@ -4096,6 +4171,7 @@ func TestQuery_subquery(t *testing.T) {
 				drivertype.ClickHouse: "SELECT * FROM (SELECT `staff_id`+10 AS `k`, `staff_id`+20 AS `K_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment`) `payment` GROUP BY (`payment`.`staff_id`+10), (`payment`.`staff_id`+20) HAVING (`payment`.`staff_id`+20) > 21 ORDER BY `k` LIMIT 2 OFFSET 0) `payment` WHERE `payment`.`n` > 0 ORDER BY `payment`.`k`",
 				drivertype.MSSQL:      `SELECT * FROM (SELECT "staff_id"+10 AS "k", "staff_id"+20 AS "K_1", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id", "customer_id" FROM "payment") "payment" GROUP BY ("payment"."staff_id"+10), ("payment"."staff_id"+20) HAVING ("payment"."staff_id"+20) > 21 ORDER BY "k" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "payment" WHERE "payment"."n" > 0 ORDER BY "payment"."k"`,
 				drivertype.Oracle:     `SELECT * FROM (SELECT "STAFF_ID"+10 AS "K", "STAFF_ID"+20 AS "K_1", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "STAFF_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" GROUP BY ("PAYMENT"."STAFF_ID"+10), ("PAYMENT"."STAFF_ID"+20) HAVING ("PAYMENT"."STAFF_ID"+20) > 21 ORDER BY "K" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "PAYMENT" WHERE "PAYMENT"."N" > 0 ORDER BY "PAYMENT"."K"`,
+				drivertype.BigQuery:   "SELECT * FROM (SELECT `staff_id`+10 AS `k`, `staff_id`+20 AS `K_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY (`sq_tbl_payment`.`staff_id`+10), (`sq_tbl_payment`.`staff_id`+20) HAVING `K_1` > 21 ORDER BY `k` LIMIT 2 OFFSET 0) `sq_tbl_payment` WHERE `sq_tbl_payment`.`n` > 0 ORDER BY `sq_tbl_payment`.`k`",
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
@@ -4115,6 +4191,7 @@ func TestQuery_subquery(t *testing.T) {
 				drivertype.ClickHouse: "SELECT * FROM (SELECT `customer_id`, `staff_id`+10 AS `CUSTOMER_ID_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment`) `payment` GROUP BY `payment`.`customer_id`, (`payment`.`staff_id`+10) HAVING (`payment`.`staff_id`+10) > 11 ORDER BY `customer_id` LIMIT 3 OFFSET 0) `payment` WHERE `payment`.`n` > 0 ORDER BY `payment`.`customer_id`",
 				drivertype.MSSQL:      `SELECT * FROM (SELECT "customer_id", "staff_id"+10 AS "CUSTOMER_ID_1", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id", "customer_id" FROM "payment") "payment" GROUP BY "payment"."customer_id", ("payment"."staff_id"+10) HAVING ("payment"."staff_id"+10) > 11 ORDER BY "customer_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "payment" WHERE "payment"."n" > 0 ORDER BY "payment"."customer_id"`,
 				drivertype.Oracle:     `SELECT * FROM (SELECT "CUSTOMER_ID", "STAFF_ID"+10 AS "CUSTOMER_ID_1", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "STAFF_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID", ("PAYMENT"."STAFF_ID"+10) HAVING ("PAYMENT"."STAFF_ID"+10) > 11 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" WHERE "PAYMENT"."N" > 0 ORDER BY "PAYMENT"."CUSTOMER_ID"`,
+				drivertype.BigQuery:   "SELECT * FROM (SELECT `customer_id`, `staff_id`+10 AS `CUSTOMER_ID_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY `sq_tbl_payment`.`customer_id`, (`sq_tbl_payment`.`staff_id`+10) HAVING `CUSTOMER_ID_1` > 11 ORDER BY `customer_id` LIMIT 3 OFFSET 0) `sq_tbl_payment` WHERE `sq_tbl_payment`.`n` > 0 ORDER BY `sq_tbl_payment`.`customer_id`",
 			},
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{

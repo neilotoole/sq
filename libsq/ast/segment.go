@@ -2,15 +2,10 @@ package ast
 
 import (
 	"fmt"
-	"maps"
-	"reflect"
-	"slices"
-	"strings"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
-	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 // VisitSegment implements slq.SLQVisitor.
@@ -92,42 +87,6 @@ func (s *SegmentNode) setContext(ctx antlr.ParseTree) error {
 	return s.bn.setContext(segCtx)
 }
 
-// ChildType returns the expected Type of the segment's elements, based
-// on the content of the segment's node's children. The type should be something
-// like SelectorNode|FuncNode.
-func (s *SegmentNode) ChildType() (reflect.Type, error) {
-	if len(s.Children()) == 0 {
-		return nil, nil //nolint:nilnil
-	}
-	_, err := s.uniformChildren()
-	if err != nil {
-		return nil, err
-	}
-
-	return reflect.TypeOf(s.Children()[0]), nil
-}
-
-// uniformChildren returns true if all the nodes of the segment
-// are of a uniform type.
-func (s *SegmentNode) uniformChildren() (bool, error) {
-	if len(s.Children()) == 0 {
-		return true, nil
-	}
-
-	typs := map[string]struct{}{}
-	for _, elem := range s.Children() {
-		typs[reflect.TypeOf(elem).String()] = struct{}{}
-	}
-
-	if len(typs) > 1 {
-		// Sorted, so that the message is the same each time.
-		return false, errz.Errorf("segment [%d] has more than one element node type: [%s]", s.SegIndex(),
-			strings.Join(slices.Sorted(maps.Keys(typs)), ", "))
-	}
-
-	return true, nil
-}
-
 // SegIndex returns the index of this segment.
 func (s *SegmentNode) SegIndex() int {
 	for i, seg := range s.bn.parent.Children() {
@@ -198,4 +157,125 @@ func (s *SegmentNode) Next() *SegmentNode {
 	}
 
 	return nil
+}
+
+// segmentElemKind is the kind of an element of a segment.
+type segmentElemKind int
+
+const (
+	// elemClause is an element that must be its segment's only one, such as a
+	// handle, where() or a row range.
+	elemClause segmentElemKind = iota
+	elemTable
+	elemColumn
+)
+
+// verifySegments returns an error if an element of a is where a query would
+// ignore it:
+//
+//   - A comma can only separate tables, as in ".a, .b | join(.b, .id)", or
+//     columns. Any other element must be its segment's only one.
+//   - A source or table can only be named at the start of the query, as in
+//     "@src | .tbl", "@src.tbl" or ".tbl", or in a join. The source can be
+//     named again, as in "@src | @src.tbl". Only libsq can tell if two handles
+//     name the same source, so it rejects "@src | @other.tbl".
+//   - A having() must be directly after a group_by().
+//
+// It must run before the narrow functions, which need valid segments.
+func verifySegments(a *AST) error {
+	var prev Node // The first element of the previous segment.
+	for i, seg := range a.segs {
+		if err := verifyAllRows(seg); err != nil {
+			return err
+		}
+		elems := seg.Children()
+		if len(elems) == 0 {
+			prev = nil
+			continue
+		}
+
+		// A selector is a table in the first segment, or in the one after a
+		// handle: see narrowTblSel.
+		_, afterHandle := prev.(*HandleNode)
+		tblSeg := i == 0 || afterHandle
+		selKind := elemColumn
+		if tblSeg {
+			selKind = elemTable
+		}
+
+		var firstKind segmentElemKind
+		for j, elem := range elems {
+			var kind segmentElemKind
+			switch elem := elem.(type) {
+			case *HandleNode:
+				if i > 0 {
+					return errorf(msgNotAtStart, ElementText(elem))
+				}
+			case *TblSelectorNode:
+				if !tblSeg {
+					return errorf(msgNotAtStart, ElementText(elem))
+				}
+				kind = elemTable
+			case *HavingNode:
+				if _, ok := prev.(*GroupByNode); j == 0 && !ok {
+					return errorf("invalid query: {%s} isn't directly after group_by()", ElementText(elem))
+				}
+			case *SelectorNode:
+				kind = selKind
+			case ResultColumn:
+				kind = elemColumn
+			default:
+			}
+
+			if j == 0 {
+				firstKind = kind
+				continue
+			}
+			if kind != firstKind || kind == elemClause {
+				return errorf(msgSharedSegment, ElementText(elem), ElementText(elems[0]))
+			}
+		}
+		prev = elems[0]
+	}
+	return nil
+}
+
+// verifyAllRows returns an error if seg has the row range ".[]" and another
+// element. That range means all rows, so it has no node: see VisitRowRange.
+func verifyAllRows(seg *SegmentNode) error {
+	ctx, ok := seg.context().(*slq.SegmentContext)
+	if !ok {
+		return nil
+	}
+	elems := ctx.AllElement()
+	if len(elems) < 2 {
+		return nil
+	}
+	for i, elem := range elems {
+		if rr := elem.RowRange(); rr == nil || rr.COLON() != nil || len(rr.AllNN()) > 0 {
+			continue
+		}
+		// Name the first element last, as verifySegments does.
+		return errorf(msgSharedSegment, elems[max(i, 1)].GetText(), elems[0].GetText())
+	}
+	return nil
+}
+
+// msgSharedSegment is the error for two elements that can't be in one segment.
+const msgSharedSegment = "invalid query: {%s} can't share a segment with {%s}"
+
+// msgNotAtStart is the error for a source or table that's named after the start
+// of the query, and not in a join.
+const msgNotAtStart = "invalid query: {%s} isn't at the start of the query"
+
+// ElementText returns the query's text for elem, an element of a segment, without
+// whitespace. Unlike elem.Text, it includes the handle and alias of a table, and
+// the alias of a column.
+func ElementText(elem Node) string {
+	for ctx := antlr.Tree(elem.context()); ctx != nil; ctx = ctx.GetParent() {
+		if ec, ok := ctx.(*slq.ElementContext); ok {
+			return ec.GetText()
+		}
+	}
+	return elem.Text()
 }

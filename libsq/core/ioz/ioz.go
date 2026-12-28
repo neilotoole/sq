@@ -83,8 +83,23 @@ func MarshalYAML(v any) ([]byte, error) {
 }
 
 // UnmarshallYAML is our standard mechanism for decoding YAML.
+//
+// If data can't be decoded, the error has the position and nature of the
+// problem, as in "[9:16] int was used where mapping is expected". It omits the
+// YAML library's excerpt of the lines around that position, because in a
+// config file they can include a source's password. The library's error isn't
+// in the returned error's chain, because its text has the excerpt too.
 func UnmarshallYAML(data []byte, v any) error {
-	return errz.Err(yaml.Unmarshal(data, v))
+	err := yaml.Unmarshal(data, v)
+	yamlErr, ok := errors.AsType[yaml.Error](err)
+	if !ok {
+		return errz.Err(err)
+	}
+	if tok := yamlErr.GetToken(); tok != nil && tok.Position == nil {
+		// FormatError needs the position.
+		return errz.New(yamlErr.GetMessage())
+	}
+	return errz.New(yamlErr.FormatError(false, false))
 }
 
 var _ io.Reader = (*delayReader)(nil)

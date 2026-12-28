@@ -20,15 +20,15 @@ as in `sq src @pg`, to make that source active.
 source, JSON and YAML return `null` and text output is empty. If your script checks
 for empty stdout, switch to testing the parsed value.
 
-```sh
-sq src --json | jq -r '.handle // "No active source"'
+```shell
+$ sq src --json | jq -r '.handle // "No active source"'
 ```
 
 The {{< jsonschema "src/src" >}} covers both results. You can try the same filter
 on its two built-in examples without reading or changing your configuration.
 
-```sh
-sq src --jsonschema -M | jq -r '.examples[] | .handle // "No active source"'
+```shell
+$ sq src --jsonschema -M | jq -r '.examples[] | .handle // "No active source"'
 ```
 
 The JSON Schema assumes valid source options. If you edit `sq.yml` by hand, `sq src` can

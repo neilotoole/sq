@@ -23,7 +23,7 @@ func rootFlagHelp(root *cobra.Command) string {
 		title string
 		names []string
 	}{
-		{"Query", []string{flag.ActiveSrc, flag.ActiveSchema, flag.RenderSQL, flag.Arg}},
+		{"Query", []string{flag.ActiveSrc, flag.ActiveSchema, flag.RenderSQL, flag.Arg, flag.ArgJSON}},
 		{"Output format", append([]string{OptFormat.Flag().Name}, flag.OutputFormatFlags...)},
 		{"Output", []string{flag.Header, flag.NoHeader, OptCompact.Flag().Name, flag.FileOutput, flag.Insert}},
 		{"Input", []string{"ingest.", "no-cache"}},
@@ -155,11 +155,11 @@ func showCommandFlag(cmd *cobra.Command, f *pflag.Flag) bool {
 
 var helpPlaceholders = map[string]string{
 	"handle": "@HANDLE", "driver": "TYPE", "store": "MODE", "mode": "MODE", "catalog": "NAME",
-	"command": "SQL", "file": "FILE", "from": "FILE", "agent": "NAME",
+	"command": "SQL", "file": "FILE", "script": "FILE", "from": "FILE", "agent": "NAME",
 	"stop": "N", "unified": "N", "ping.timeout": "DURATION",
 	flag.ExplorePreviewRows: "N",
 	"format":                "NAME", "output": "FILE", "src": "@HANDLE", "src.schema": "SCHEMA",
-	"insert": "@HANDLE.TABLE", "arg": "NAME VALUE", "config": "PATH", "theme": "NAME",
+	"insert": "@HANDLE.TABLE", "arg": "NAME VALUE", "argjson": "NAME VALUE", "config": "PATH", "theme": "NAME",
 	"log.file": "FILE", "log.level": "LEVEL", "log.format": "FORMAT", "error.format": "FORMAT",
 	"debug.pprof": "MODE", "ingest.driver": "DRIVER", "driver.csv.delim": "DELIM", "format.decimal": "TYPE",
 	"driver.csv.text-columns": "COLUMNS", "format.markdown.null": "TEXT", "format.html.null": "TEXT",
@@ -209,6 +209,8 @@ func writeHelpFlags(b *strings.Builder, flags []*pflag.Flag, defaults bool) {
 			desc = "Write output to a file"
 		case flag.Arg:
 			desc = "Set a query variable to a string"
+		case flag.ArgJSON:
+			desc = "Set a query variable to a JSON number, boolean, null or string"
 		case flag.ActiveSchema:
 			desc = "Override the schema or catalog for this query"
 		case flag.IngestDriver:

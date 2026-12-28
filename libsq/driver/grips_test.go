@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 type captureResolver struct {
@@ -31,7 +32,7 @@ func TestGrips_ResolveSourceSecrets(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@sakila",
-		Location: "postgres://alice:${keyring:my_db_pw}@db/sakila",
+		Location: location.Parse(drivertype.None, "postgres://alice:${keyring:my_db_pw}@db/sakila"),
 	}
 
 	resolved, err := driver.ResolveSourceSecrets(ctx, reg, src)
@@ -39,10 +40,10 @@ func TestGrips_ResolveSourceSecrets(t *testing.T) {
 	require.NotSame(t, src, resolved, "must return a clone")
 	require.Equal(t,
 		"postgres://alice:hunter2@db/sakila",
-		resolved.Location)
+		resolved.Location.Reveal())
 	require.Equal(t,
 		"postgres://alice:${keyring:my_db_pw}@db/sakila",
-		src.Location, "original src must be untouched")
+		src.Location.Reveal(), "original src must be untouched")
 }
 
 func TestGrips_ResolveSourceSecrets_NoPlaceholder(t *testing.T) {
@@ -50,7 +51,7 @@ func TestGrips_ResolveSourceSecrets_NoPlaceholder(t *testing.T) {
 	ctx := context.Background()
 	src := &source.Source{
 		Handle:   "@sakila",
-		Location: "postgres://alice:hunter2@db/sakila",
+		Location: location.Parse(drivertype.None, "postgres://alice:hunter2@db/sakila"),
 	}
 	resolved, err := driver.ResolveSourceSecrets(ctx, reg, src)
 	require.NoError(t, err)
@@ -89,12 +90,12 @@ func TestGrips_ResolveSourceSecrets_NoRefs_Unescape(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &source.Source{Handle: "@sakila", Location: tc.loc}
+			src := &source.Source{Handle: "@sakila", Location: location.Parse(drivertype.None, tc.loc)}
 			resolved, err := driver.ResolveSourceSecrets(context.Background(), nil, src)
 			require.NoError(t, err)
 			require.NotSame(t, src, resolved, "must return a clone when location changes")
-			require.Equal(t, tc.want, resolved.Location)
-			require.Equal(t, tc.loc, src.Location, "original src must be untouched")
+			require.Equal(t, tc.want, resolved.Location.Reveal())
+			require.Equal(t, tc.loc, src.Location.Reveal(), "original src must be untouched")
 		})
 	}
 }
@@ -140,12 +141,11 @@ func TestGrips_ResolveSourceSecrets_AgreesWithExpand(t *testing.T) {
 
 			src := &source.Source{
 				Handle:   "@sakila",
-				Type:     drivertype.Pg,
-				Location: tc.loc,
+				Location: location.Parse(drivertype.Pg, tc.loc),
 			}
 			resolved, err := driver.ResolveSourceSecrets(ctx, reg, src)
 			require.NoError(t, err)
-			require.Equal(t, expanded, resolved.Location,
+			require.Equal(t, expanded, resolved.Location.Reveal(),
 				"connect-time bytes must equal Expand output")
 		})
 	}
@@ -163,16 +163,16 @@ func TestGrips_ResolveSourceSecrets_Idempotent(t *testing.T) {
 	t.Run("zero refs escaped literal", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@sakila",
-			Location: "postgres://alice:p$$$$wd@db/sakila",
+			Location: location.Parse(drivertype.None, "postgres://alice:p$$$$wd@db/sakila"),
 		}
 		r1, err := driver.ResolveSourceSecrets(context.Background(), nil, src)
 		require.NoError(t, err)
-		require.Equal(t, "postgres://alice:p$$wd@db/sakila", r1.Location)
+		require.Equal(t, "postgres://alice:p$$wd@db/sakila", r1.Location.Reveal())
 
 		r2, err := driver.ResolveSourceSecrets(context.Background(), nil, r1)
 		require.NoError(t, err)
 		require.Same(t, r1, r2, "second resolution must be a no-op")
-		require.Equal(t, "postgres://alice:p$$wd@db/sakila", r2.Location)
+		require.Equal(t, "postgres://alice:p$$wd@db/sakila", r2.Location.Reveal())
 	})
 
 	t.Run("resolved secret value containing dollars", func(t *testing.T) {
@@ -182,17 +182,17 @@ func TestGrips_ResolveSourceSecrets_Idempotent(t *testing.T) {
 
 		src := &source.Source{
 			Handle:   "@sakila",
-			Location: "postgres://alice:${keyring:my_db_pw}@db/sakila",
+			Location: location.Parse(drivertype.None, "postgres://alice:${keyring:my_db_pw}@db/sakila"),
 		}
 		r1, err := driver.ResolveSourceSecrets(ctx, reg, src)
 		require.NoError(t, err)
-		require.Equal(t, "postgres://alice:p$$wd@db/sakila", r1.Location)
+		require.Equal(t, "postgres://alice:p$$wd@db/sakila", r1.Location.Reveal())
 
 		// Without the marker, this second pass would halve '$$' to '$'.
 		r2, err := driver.ResolveSourceSecrets(ctx, reg, r1)
 		require.NoError(t, err)
 		require.Same(t, r1, r2, "second resolution must be a no-op")
-		require.Equal(t, "postgres://alice:p$$wd@db/sakila", r2.Location)
+		require.Equal(t, "postgres://alice:p$$wd@db/sakila", r2.Location.Reveal())
 	})
 }
 
@@ -281,8 +281,7 @@ func TestGrips_ResolveSourceSecrets_MungeFileDB(t *testing.T) {
 
 			src := &source.Source{
 				Handle:   "@gh798",
-				Type:     tc.typ,
-				Location: "${env:SQ_TEST_GH798_DB_PATH}",
+				Location: location.Parse(tc.typ, "${env:SQ_TEST_GH798_DB_PATH}"),
 			}
 
 			resolved, err := driver.ResolveSourceSecrets(ctx, reg, src)
@@ -292,8 +291,8 @@ func TestGrips_ResolveSourceSecrets_MungeFileDB(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, tc.want, resolved.Location)
-			require.Equal(t, "${env:SQ_TEST_GH798_DB_PATH}", src.Location,
+			require.Equal(t, tc.want, resolved.Location.Reveal())
+			require.Equal(t, "${env:SQ_TEST_GH798_DB_PATH}", src.Location.Reveal(),
 				"stored template must remain untouched")
 		})
 	}
@@ -313,13 +312,12 @@ func TestGrips_ResolveSourceSecrets_MungeFileDB_NoChange(t *testing.T) {
 	t.Run("literal non-canonical location", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@gh798",
-			Type:     drivertype.SQLite,
-			Location: "/data/sakila.db",
+			Location: location.Parse(drivertype.SQLite, "/data/sakila.db"),
 		}
 		resolved, err := driver.ResolveSourceSecrets(context.Background(), nil, src)
 		require.NoError(t, err)
 		require.Same(t, src, resolved, "no change => return input unchanged")
-		require.Equal(t, "/data/sakila.db", resolved.Location,
+		require.Equal(t, "/data/sakila.db", resolved.Location.Reveal(),
 			"location must not be munged")
 	})
 
@@ -332,15 +330,37 @@ func TestGrips_ResolveSourceSecrets_MungeFileDB_NoChange(t *testing.T) {
 
 		src := &source.Source{
 			Handle:   "@gh798",
-			Type:     drivertype.SQLite,
-			Location: tmpl,
+			Location: location.Parse(drivertype.SQLite, tmpl),
 		}
 		resolved, err := driver.ResolveSourceSecrets(ctx, reg, src)
 		require.NoError(t, err)
-		require.Equal(t, tmpl, resolved.Location,
+		require.Equal(t, tmpl, resolved.Location.Reveal(),
 			"placeholder-shaped resolved value must not be munged into a file path")
-		require.True(t, resolved.SecretsResolved)
+		require.True(t, resolved.Location.Resolved())
 	})
+}
+
+// TestResolveSourceSecrets_Once checks that resolved text isn't resolved again,
+// also through a clone. The value looks like it has a placeholder and an escaped
+// "$", so a second time would change it, or fail.
+func TestResolveSourceSecrets_Once(t *testing.T) {
+	const val = "/data/${a:b}$$.csv"
+	t.Setenv("SQ_TEST_RESOLVE_ONCE", val)
+	reg := secret.NewRegistry()
+	reg.Register("env", env.NewResolver())
+
+	src := &source.Source{
+		Handle:   "@a",
+		Location: location.Parse(drivertype.CSV, "${env:SQ_TEST_RESOLVE_ONCE}"),
+	}
+	for range 3 {
+		var err error
+		src, err = driver.ResolveSourceSecrets(context.Background(), reg, src.Clone())
+		require.NoError(t, err)
+		require.Equal(t, val, src.Location.Reveal())
+		require.True(t, src.Location.Resolved())
+		require.Equal(t, drivertype.CSV, src.Location.Type())
+	}
 }
 
 // TestGrips_ResolveSourceSecrets_MungeFileDB_NonFileDriver verifies
@@ -353,19 +373,18 @@ func TestGrips_ResolveSourceSecrets_MungeFileDB_NonFileDriver(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
-		Location: "postgres://alice:${keyring:my_db_pw}@db/sakila",
+		Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:my_db_pw}@db/sakila"),
 	}
 
 	resolved, err := driver.ResolveSourceSecrets(ctx, reg, src)
 	require.NoError(t, err)
-	require.Equal(t, "postgres://alice:hunter2@db/sakila", resolved.Location)
+	require.Equal(t, "postgres://alice:hunter2@db/sakila", resolved.Location.Reveal())
 }
 
 func TestGrips_ResolveSourceSecrets_NoRegistry(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@sakila",
-		Location: "postgres://alice:${keyring:my_db_pw}@db/sakila",
+		Location: location.Parse(drivertype.None, "postgres://alice:${keyring:my_db_pw}@db/sakila"),
 	}
 	// Placeholders present but a nil secret.Registry: must return an
 	// explicit error rather than silently passing the unresolved

@@ -45,7 +45,7 @@ func TestDriver_Truncate(t *testing.T) {
 	tblName := stringz.UniqTableName("truncate_test")
 	tblDef := schema.NewTable(tblName, []string{"name", "val"}, []kind.Kind{kind.Text, kind.Int})
 	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	const wantRows = 3
 	for i := range wantRows {
@@ -148,7 +148,7 @@ func TestDriver_CreateAlterTable(t *testing.T) {
 	tblName := stringz.UniqTableName("alter_test")
 	tblDef := schema.NewTable(tblName, []string{"name", "val"}, []kind.Kind{kind.Text, kind.Int})
 	require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	exists, err := drvr.TableExists(ctx, db, tblName)
 	require.NoError(t, err)
@@ -186,7 +186,7 @@ func TestDriver_CreateAlterTable(t *testing.T) {
 	// Rename the table.
 	newName := stringz.UniqTableName("alter_test_renamed")
 	require.NoError(t, drvr.AlterTableRename(ctx, db, tblName, newName))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(newName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(newName)) })
 
 	exists, err = drvr.TableExists(ctx, db, newName)
 	require.NoError(t, err)
@@ -209,7 +209,7 @@ func TestDriver_AlterTable_QuotedIdentifiers(t *testing.T) {
 	tblName := stringz.UniqTableName(`we"ird`)
 	tblDef := schema.NewTable(tblName, []string{"a"}, []kind.Kind{kind.Int})
 	require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	// Add a column whose name also contains a double-quote.
 	weirdCol := `c"ol`
@@ -219,7 +219,7 @@ func TestDriver_AlterTable_QuotedIdentifiers(t *testing.T) {
 	weirdCol2 := `c"ol2`
 	require.NoError(t, drvr.AlterTableRenameColumn(ctx, db, tblName, weirdCol, weirdCol2))
 
-	cols, err := postgres.GetTableColumnNames(ctx, db, tblName)
+	cols, err := postgres.GetTableColumnNames(ctx, db, "", tblName)
 	require.NoError(t, err)
 	require.Contains(t, cols, weirdCol2)
 	require.NotContains(t, cols, weirdCol)
@@ -227,7 +227,7 @@ func TestDriver_AlterTable_QuotedIdentifiers(t *testing.T) {
 	// Rename the table itself.
 	newTbl := stringz.UniqTableName(`we"ird2`)
 	require.NoError(t, drvr.AlterTableRename(ctx, db, tblName, newTbl))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(newTbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(newTbl)) })
 
 	exists, err := drvr.TableExists(ctx, db, newTbl)
 	require.NoError(t, err)
@@ -244,7 +244,7 @@ func TestDriver_CopyTable(t *testing.T) {
 	fromTbl := stringz.UniqTableName("copy_from")
 	tblDef := schema.NewTable(fromTbl, []string{"name", "val"}, []kind.Kind{kind.Text, kind.Int})
 	require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(fromTbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(fromTbl)) })
 
 	const wantRows = 4
 	for i := range wantRows {
@@ -256,15 +256,15 @@ func TestDriver_CopyTable(t *testing.T) {
 	toTbl := stringz.UniqTableName("copy_to_data")
 	// Register the drop before copying: a copy that fails partway can leave
 	// the destination behind. DropTable is if-exists.
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(toTbl)) })
-	affected, err := drvr.CopyTable(ctx, db, tablefq.From(fromTbl), tablefq.From(toTbl), true)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(toTbl)) })
+	affected, err := drvr.CopyTable(ctx, db, tablefq.New(fromTbl), tablefq.New(toTbl), true)
 	require.NoError(t, err)
 	require.Equal(t, int64(wantRows), affected)
 
 	// Copy without data.
 	toTblEmpty := stringz.UniqTableName("copy_to_empty")
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(toTblEmpty)) })
-	affected, err = drvr.CopyTable(ctx, db, tablefq.From(fromTbl), tablefq.From(toTblEmpty), false)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(toTblEmpty)) })
+	affected, err = drvr.CopyTable(ctx, db, tablefq.New(fromTbl), tablefq.New(toTblEmpty), false)
 	require.NoError(t, err)
 	require.Zero(t, affected)
 
@@ -283,7 +283,7 @@ func TestDriver_PrepareInsertStmt(t *testing.T) {
 	tblName := stringz.UniqTableName("insert_test")
 	tblDef := schema.NewTable(tblName, []string{"name", "val"}, []kind.Kind{kind.Text, kind.Int})
 	require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	conn, err := db.Conn(ctx)
 	require.NoError(t, err)
@@ -314,7 +314,7 @@ func TestDriver_PrepareUpdateStmt(t *testing.T) {
 	tblName := stringz.UniqTableName("update_test")
 	tblDef := schema.NewTable(tblName, []string{"name", "val"}, []kind.Kind{kind.Text, kind.Int})
 	require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	_, err := db.ExecContext(ctx, `INSERT INTO "`+tblName+`" (name, val) VALUES ($1, $2)`, "old", 1)
 	require.NoError(t, err)
@@ -386,11 +386,11 @@ func TestDriver_Metadata_IncomingFK_UniqueConstraint(t *testing.T) {
 	_, err := db.ExecContext(ctx,
 		"CREATE TABLE "+parent+" (id INT PRIMARY KEY, code TEXT UNIQUE)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(ctx,
 		"CREATE TABLE "+child+" (parent_id INT REFERENCES "+parent+" (id))")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(ctx, parent)
 	require.NoError(t, err)
@@ -464,11 +464,11 @@ func TestDriver_ErrorPaths(t *testing.T) {
 		require.Error(t, err)
 	})
 	t.Run("CopyTable", func(t *testing.T) {
-		_, err := drvr.CopyTable(ctx, db, tablefq.From("actor"), tablefq.From("actor_copy"), true)
+		_, err := drvr.CopyTable(ctx, db, tablefq.New("actor"), tablefq.New("actor_copy"), true)
 		require.Error(t, err)
 	})
 	t.Run("DropTable", func(t *testing.T) {
-		require.Error(t, drvr.DropTable(ctx, db, tablefq.From("actor"), false))
+		require.Error(t, drvr.DropTable(ctx, db, tablefq.New("actor"), false))
 	})
 	t.Run("CreateSchema", func(t *testing.T) {
 		require.Error(t, drvr.CreateSchema(ctx, db, "x"))
@@ -528,7 +528,7 @@ func TestDriver_NewBatchInsert(t *testing.T) {
 	tblName := stringz.UniqTableName("batch_test")
 	tblDef := schema.NewTable(tblName, []string{"name", "val"}, []kind.Kind{kind.Text, kind.Int})
 	require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	conn, err := db.Conn(ctx)
 	require.NoError(t, err)
