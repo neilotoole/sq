@@ -224,7 +224,8 @@ NULL             1798028627886443
 ```
 
 `sq sql` doesn't apply the full scan rule. To query a table of another keyspace, qualify the table's
-name, or use `--src.schema`. `USE` has an effect only in a [script](#cql-scripts).
+name, or use `--src.schema`. `USE` applies to the statements after it in the same argument or
+[script](#cql-scripts).
 
 ### CQL scripts
 

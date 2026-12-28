@@ -664,6 +664,9 @@ These are optional, and only some drivers need them:
   error code alone is ambiguous.
 - **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
   Without it, `--script` is an error. Every SQL driver implements it, in its `script.go`.
+  `sq sql` also uses it for its SQL argument. Several statements run as a script does. A single one
+  runs with `libsq.ExecStmt`, which calls neither `Start` nor `TxOpen`. If the argument can't be
+  split, or `Classify` returns an error, `sq` sends it to the database whole.
 
   `sq` runs a script as written. It sends the script's statements in order, on one connection,
   without changing them, and sends nothing of its own until the last one has completed. In
@@ -696,7 +699,14 @@ These are optional, and only some drivers need them:
     whose data is in the script. ClickHouse's `INSERT INTO t FORMAT CSV` doesn't need it: with
     `InsertData`, the data is part of the statement. `QueryArgs` is for a `database/sql` driver
     that needs options for the queries of a script. rqlite's chooses the server's endpoint. Leave them
-    nil otherwise.
+    nil otherwise. For a single statement, `sq` calls `QueryArgs` only if `Classify` sets
+    `StmtClass.QueryArgs`, for a query that doesn't work without the options.
+    `StmtClass.QueryAlone` is for a statement whose rows aren't printed in a script, but are for a
+    single statement, such as Databricks's `SET`.
+  - `IsPartial` is for a dialect where a statement can have semicolons in its body that the rules
+    split at, unless the script says otherwise. MySQL's returns true for the start of a
+    `CREATE PROCEDURE` with a `BEGIN ... END` body, which needs `DELIMITER` in a script. `sq` then
+    sends an SQL argument whole. Leave it nil otherwise.
   - `Affected` is for a database where one query can both change rows and return others. `ErrLine`
     finds the line of an error in a long statement. SQL Server uses both, because its statements are
     batches, and BigQuery because of its `BEGIN ... END` blocks. Leave them nil otherwise.

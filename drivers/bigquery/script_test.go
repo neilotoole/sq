@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -553,5 +554,33 @@ func (g *stmtGen) blockStmt(depth int) string {
 		return fmt.Sprintf("FOR r%d IN (SELECT 1 AS a)", g.labels) + g.gap() + "DO" + body() + "END FOR"
 	default:
 		return start + "REPEAT" + body() + "UNTIL" + cond + "END REPEAT" + end
+	}
+}
+
+// TestLive_ExecStmt runs single statements, which don't get a session.
+func TestLive_ExecStmt(t *testing.T) {
+	l := newLiveDB(t)
+	tbl := l.newTable("exec_stmt")
+	const unknown = dialect.RowsAffectedUnsupported
+
+	for _, tc := range []struct {
+		stmt         string
+		wantResults  int
+		wantAffected int64
+	}{
+		{"CREATE TABLE " + tbl + " (a INT64)", 0, 0},
+		{"INSERT INTO " + tbl + " VALUES (1), (2)", 0, 2},
+		{"-- a\nSELECT a FROM " + tbl + ";", 1, unknown},
+		{"(SELECT 1 AS x)", 1, unknown},
+		{"BEGIN SELECT 1; SELECT 2; END", 1, unknown},
+		{"BEGIN DELETE FROM " + tbl + " WHERE a = 2; END", 0, unknown},
+		{"DELETE FROM " + tbl + " WHERE a = 1", 0, 1},
+	} {
+		start := time.Now()
+		got, _, err := l.th.ExecStmt(l.grip, tc.stmt)
+		require.NoError(t, err, tc.stmt)
+		require.Equal(t, tc.wantResults, got.Results, tc.stmt)
+		require.Equal(t, tc.wantAffected, got.Affected, tc.stmt)
+		t.Logf("%s: %s", time.Since(start).Round(time.Millisecond), tc.stmt)
 	}
 }

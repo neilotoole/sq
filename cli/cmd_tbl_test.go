@@ -442,10 +442,10 @@ func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
 		require.Error(t, tr.Exec(args...), "%v", args)
 	}
 
-	// It's a database that the query attaches, so naming it would work.
+	// It would be a database that the query attaches, but that takes several statements.
 	_, err = run([]source.Source{noCatalog}, "sql", "--insert", "@shop.t",
 		"ATTACH '"+filepath.ToSlash(filepath.Join(dir, "sales.duckdb"))+"' AS nope; SELECT 2 AS id")
-	require.ErrorContains(t, err, "catalog {nope} isn't the source's database {shop}")
+	require.ErrorContains(t, err, "sql: --insert can't be used with several statements")
 
 	// It's the name of a schema, which DuckDB would read from.
 	noCatalog = sales

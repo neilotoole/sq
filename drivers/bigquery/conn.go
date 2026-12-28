@@ -220,7 +220,9 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []sqldriver.N
 		return sqldriver.RowsAffected(c.session.affected), nil
 	}
 	q.JobID = newJobID()
-	st, err := c.connector.waits.runJob(ctx, c.connector.client, q.JobID, q.Run)
+	w := c.connector.waits
+	w.longPoll = c.connector.longPoll
+	st, err := w.runJob(ctx, c.connector.client, q.JobID, q.Run)
 	if err != nil {
 		return nil, err
 	}

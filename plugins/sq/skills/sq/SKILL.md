@@ -98,8 +98,9 @@ sq sql --src @pg 'SELECT COUNT(*) AS n FROM film'
 sq sql --src @pg --insert @local.recent 'SELECT * FROM rental WHERE rental_date > now() - interval '"'"'7 days'"'"''
 ```
 
-Pass exactly one statement as the argument. To run a SQL script, use `--script`, which all of the
-SQL databases support:
+The argument can have several statements. They run as a script does, and every result is printed.
+With `--insert`, it must be a single query. In v0.59.0 and earlier, pass exactly one
+statement. To run a SQL script, use `--script`, which all of the SQL databases support:
 
 ```shell
 sq sql --src @local --script schema.sql
@@ -151,9 +152,10 @@ Check the exit code before you use the output:
 See [Errors](https://sq.io/docs/errors/).
 
 Query results with `-j` are an array of row objects keyed by column name. `--insert` and
-statements run with `sq sql` print an object with `target` and `rows_affected` instead. A script run
-with `sq sql --script` prints an object with `target`, `statements` and `rows_affected`. If the
-script has queries, stdout has one array for each, and that object goes to stderr.
+a single statement run with `sq sql` print an object with `target` and `rows_affected` (-1 if it's
+not known) instead. A script, or an argument with several statements, prints an object with
+`target`, `statements` and `rows_affected`. If it has queries, stdout has one array for each, and
+that object goes to stderr.
 
 From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,
 `ls`, `src`, `add`, `mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`,

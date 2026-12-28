@@ -54,8 +54,8 @@ table, so it can be slow. If it times out, raise `timeout` in the source's locat
 - Column names are case-sensitive.
 - Sorting on a `timeuuid`, or comparing one with `<` or `>`, works only where Cassandra can do it:
   on a clustering column, in the rows of one partition. Otherwise, use a `timestamp` column.
-- `sq sql` sends CQL unchanged, and doesn't refuse scans. `USE` has an effect only in a script:
-  otherwise, use `--src.schema`.
+- `sq sql` sends CQL unchanged, and doesn't refuse scans. `USE` applies to the statements after
+  it in the same argument or script: otherwise, use `--src.schema`.
 
 ## CQL scripts
 

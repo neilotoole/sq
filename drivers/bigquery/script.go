@@ -59,7 +59,12 @@ func (s *script) start(sqlConn *sql.Conn) (end func(ctx context.Context), err er
 }
 
 // affected implements driver.ScriptSupport.Affected.
-func (s *script) affected() int64 { return s.conn.session.affected }
+func (s *script) affected() int64 {
+	if s.conn == nil {
+		return dialect.RowsAffectedUnsupported // Without a session, BigQuery's client doesn't say.
+	}
+	return s.conn.session.affected
+}
 
 // txOpen implements driver.ScriptSupport.TxOpen. Any statement that runs while a
 // transaction is open says so, including the one that ends it. So if the last one says so,
