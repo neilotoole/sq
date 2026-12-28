@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -306,4 +307,22 @@ func TestHumanMessage(t *testing.T) {
 	require.Equal(t, "plain", errz.HumanMessage(errz.New("plain")))
 	err := errz.WithHuman(errz.New("long diagnostic"), "short form")
 	require.Equal(t, "short form", errz.HumanMessage(err))
+}
+
+func TestStackTrace_MapMessage(t *testing.T) {
+	require.Nil(t, (*errz.StackTrace)(nil).MapMessage(strings.ToUpper))
+	require.Empty(t, (*errz.StackTrace)(nil).Message())
+	require.Empty(t, (&errz.StackTrace{}).Message())
+
+	st := errz.LastStack(errz.New("oops"))
+	require.Equal(t, "oops", st.Message())
+
+	got := st.MapMessage(strings.ToUpper)
+	require.Equal(t, "OOPS", got.Message())
+	require.Same(t, st.Error, got.Error)
+	require.Equal(t, st.Frames, got.Frames)
+	require.Equal(t, "oops", st.Message(), "st itself must not change")
+
+	// An empty message isn't the same as no change.
+	require.Empty(t, got.MapMessage(func(string) string { return "" }).Message())
 }

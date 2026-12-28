@@ -94,16 +94,24 @@ func initRun(ctx context.Context, ru *run.Run, args []string, cmd *cobra.Command
 		}
 	}
 
+	// The log masks the secrets that are added to this registry's scrubber. preRun registers the
+	// resolvers.
+	ru.SecretRegistry = secret.NewRegistry()
+	scrubber := ru.SecretRegistry.Scrubber()
+
 	log, logHandler, logCloser, logErr := defaultLogging(ctx, args, ru.Config)
 	ru.Cleanup = cleanup.New()
 	ru.LogCloser = logCloser
 	if logErr != nil {
-		stderrLog, h := stderrLogger()
+		_, h := stderrLogger()
+		h = scrubber.Handler(h)
 		_ = logbuf.Flush(ctx, h)
-		return stderrLog, logErr
+		return slog.New(h), logErr
 	}
 
 	if logHandler != nil {
+		logHandler = scrubber.Handler(logHandler)
+		log = slog.New(logHandler)
 		if err := logbuf.Flush(ctx, logHandler); err != nil {
 			return log, err
 		}
@@ -217,9 +225,13 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 	// Help and embedded skills need writers but no drivers or cache.
 	// --version runs execVersion instead and needs the cache.
 	if cmd.Name() != "help" && (!isSkillCmd(cmd) || cmd.Flags().Changed(flag.Version)) {
-		// Build the secret registry before FinishRunInit constructs ru.Grips,
+		// Set up the secret registry before FinishRunInit constructs ru.Grips,
 		// which captures the registry to resolve placeholders in source Locations.
-		ru.SecretRegistry = secret.NewRegistry()
+		// Don't replace the one from initRun: the log uses its scrubber. There's
+		// none if initRun wasn't called, as in tests.
+		if ru.SecretRegistry == nil {
+			ru.SecretRegistry = secret.NewRegistry()
+		}
 		ru.SecretRegistry.Register("keyring", keyring.NewStore())
 		ru.SecretRegistry.Register("env", env.NewResolver())
 		ru.SecretRegistry.Register("file", file.NewResolver())
