@@ -401,6 +401,8 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		if loc, err = mungeLocationForType(ctx, typ, loc); err != nil {
 			return err
 		}
+		// ValidateSource's error can quote part of loc as it's typed, with "$$" for "$".
+		location.ParseLiteral(typ, loc).RegisterSecrets(ru.SecretRegistry.Scrubber(), nil)
 
 		// The pre-detection escape check covers bare file paths; munged
 		// file-DB locations (sqlite3:///path, duckdb:///path) carry the

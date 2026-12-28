@@ -121,6 +121,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{pg, "postgres://alice@h/d?jit=TRUE&x=Off&y=123", nil, "TRUE Off 123", "TRUE Off 123"},
 		{pg, "postgres://alice@h/d?x=yes&y=no", nil, "yes no", "yes no"},
 		{pg, "postgres://alice@h/d?jit=off", []string{"off"}, "off", "off"},
+		{pg, "postgres://alice@h/d?x=.&options=-c%20a.b%3D-", nil, "127.0.0.1 a-b", "127.0.0.1 a-b"},
 		{pg, "postgres://alice@h/d?application_name=my%20app", []string{" my app "}, "my app", "my app"},
 		{pg, "postgres://alice@h/d?application_name=my%20app", []string{"my%20app"}, "my%20app", "my%20app"},
 		// A safe setting can still have a login in it.
@@ -353,12 +354,64 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			drivertype.MySQL, "mysql://alice:20/-:.@h/d", nil,
 			"[a] b arr[0] 2026-12-28T10:00:00.123", "[a] b arr[0] 2026-12-28T10:00:00.123",
 		},
-		// Not ambiguous, so the password is masked even if it's only punctuation.
+		// Not ambiguous, so the password is masked even if it's only punctuation. The value of any
+		// other placeholder isn't.
 		{drivertype.MySQL, "mysql://alice:!!$$@h/d", nil, "!!$$", "xxxxx"},
+		{drivertype.MySQL, "mysql://alice:!!$$@h/d", []string{"!!$$"}, "!!$$", "xxxxx"},
+		{pg, "postgres://alice:!!$$@h/d", []string{"!!$$"}, "!!$$", "xxxxx"},
+		{drivertype.SQLite, "sqlite3:///x/mydb", []string{"."}, "dial tcp 127.0.0.1:1", "dial tcp 127.0.0.1:1"},
+		// The names of params that sq knows aren't masked.
 		{
 			drivertype.Rqlite, "rqlite://127.0.0.1:1?timeout=Winter9x@h/d", nil,
-			`invalid timeout value "Winter9x@h/d"`, `invalid xxxxx value "xxxxx@xxxxx/xxxxx"`,
+			`invalid timeout value "Winter9x@h/d"`, `invalid timeout value "xxxxx@xxxxx/xxxxx"`,
 		},
+		{
+			drivertype.MSSQL, "sqlserver://h.example:1433?database=sales&user id=me@corp.com", nil,
+			`Login failed for user 'x', column "id" does not exist, me@corp.com sales`,
+			`Login failed for user 'x', column "id" does not exist, xxxxx@xxxxx xxxxx`,
+		},
+		{
+			drivertype.MSSQL, "sqlserver://h.example:1433?User%20ID=me@x9&app+name=y9", nil,
+			"User%20ID app+name me x9 y9", "User%20ID app+name xxxxx xxxxx xxxxx",
+		},
+		{
+			drivertype.MSSQL, "sqlserver://h.example:1433?user id=me@corp.com",
+			[]string{"sqlserver://h.example:1433?user id=me@corp.com"},
+			"user id me", "user id xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=http://bob:a1?uid=x9@proxy", nil,
+			"uid a1 x9", "uid xxxxx xxxxx",
+		},
+		{
+			drivertype.MSSQL, "sqlserver://h.example:1433?USER=a1&userid=b2&uid=c3&username=d4" +
+				"&password=e5&pwd=f6&server=g7&fedauth=h8@h", nil,
+			"USER userid uid username password pwd server fedauth",
+			"USER userid uid username password pwd server fedauth",
+		},
+		{
+			drivertype.ClickHouse, "http://ch.example:8123/default?username=alice&password=p%40ss2024", nil,
+			"Missing columns: 'username', p@ss2024", "Missing columns: 'username', xxxxx",
+		},
+		// A name that sq doesn't know can be part of the password. So can one that isn't
+		// between a "?" or "&" and a "=".
+		{drivertype.MySQL, "mysql://alice:pa?ss=word@h/d", nil, "ss word", "xxxxx xxxxx"},
+		{drivertype.MySQL, "mysql://alice:pa?uid@h/d", nil, "uid", "xxxxx"},
+		{drivertype.MySQL, "mysql://alice:pa/uid=word@h/d", nil, "uid", "xxxxx"},
+		// For Postgres, sq knows the names of its own params only.
+		{pg, "postgres://alice:2024/x?uid=word@h/d", nil, "uid", "xxxxx"},
+		{pg, "postgres://alice@h/d?x=http://u:2024?uid%3Dword@h", nil, "uid", "xxxxx"},
+		// The login in the header of an HTTP request: "alice:p@ss1" and "alice:hunter2".
+		{
+			drivertype.Rqlite, "rqlite://alice:p%40ss1@h", nil,
+			"Authorization: Basic YWxpY2U6cEBzczE=", "Authorization: Basic xxxxx",
+		},
+		{
+			drivertype.CSV, "https://alice:hunter2@h.example/a.csv", nil,
+			"Authorization: Basic YWxpY2U6aHVudGVyMg==", "Authorization: Basic xxxxx",
+		},
+		// "alice:", which has no password.
+		{drivertype.Rqlite, "rqlite://alice@h", nil, "Basic YWxpY2U6", "Basic YWxpY2U6"},
 	}
 
 	for i, tc := range testCases {
@@ -390,7 +443,7 @@ func FuzzRegisterSecrets(f *testing.F) {
 	for i := range templates {
 		for _, pw := range []string{
 			"hunter2", "hun1/ter2", "hun1@ter2", "hun1?x=ter2", "hun1#ter2", "hun1%40ter2", `hun1\ter2`,
-			"0\n00A0", "\u200a00A0",
+			"0\n00A0", "\u200a00A0", "0xxx", "A000:000",
 		} {
 			f.Add(uint8(i), pw)
 		}
@@ -418,7 +471,9 @@ func FuzzRegisterSecrets(f *testing.F) {
 				!strings.ContainsFunc(word, unicode.IsDigit) || strings.Contains(shown, word) {
 				continue
 			}
-			require.NotContains(t, got, word, "%q, shown as %q", text, shown)
+			// Without the masks, whose "x" can be next to the start of the word.
+			require.False(t, secret.HasWord(strings.ReplaceAll(got, "xxxxx", " "), word),
+				"%q is in %q, from %q, shown as %q", word, got, text, shown)
 		}
 	})
 }

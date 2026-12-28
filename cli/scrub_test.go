@@ -210,3 +210,52 @@ exit 3
 		}
 	}
 }
+
+// TestCmdAdd_InvalidLocationScrubbed checks that a secret isn't shown or logged if a
+// driver rejects the location with an error that quotes part of it.
+func TestCmdAdd_InvalidLocationScrubbed(t *testing.T) {
+	for _, tc := range []struct{ name, loc, secret, want string }{
+		{
+			name:   "password in params",
+			loc:    "cassandra://alice:hunter2pass@127.0.0.1:1/ks?hunter2pass",
+			secret: "hunter2pass",
+			want:   "unknown param {xxxxx}",
+		},
+		{
+			// The driver checks the params in random order, so the error can name either.
+			name:   "unescaped ampersand",
+			loc:    "cassandra://alice@127.0.0.1:1/ks?password=hun&ter2pass",
+			secret: "ter2pass",
+			want:   "unknown param {",
+		},
+		{
+			name:   "unescaped question mark",
+			loc:    "cassandra://alice:2024?terBBB/sakila",
+			secret: "terBBB",
+			want:   "unknown param {xxxxx}",
+		},
+		{
+			// The driver quotes the location as it's typed, with "$$" for "$".
+			name:   "dollar",
+			loc:    "cassandra://alice:hunter$$2pass@127.0.0.1:1/ks?hunter$$2pass",
+			secret: "2pass",
+			want:   "unknown param {xxxxx}",
+		},
+		{
+			// The driver's name isn't masked, even if the password is the same.
+			name:   "driver as password",
+			loc:    "cassandra://alice:cassandra@127.0.0.1:1/ks?terBBB",
+			secret: "terBBB",
+			want:   "cassandra: invalid location: unknown param {xxxxx}",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output, logs, err := execPg(t, "postgres://h/d", "add", "--handle", "@c", tc.loc)
+			require.Error(t, err)
+			for _, text := range []string{output, logs} {
+				require.Contains(t, text, tc.want)
+				require.NotContains(t, text, tc.secret)
+			}
+		})
+	}
+}

@@ -1,6 +1,9 @@
 package location
 
 import (
+	"encoding/base64"
+	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,7 +32,7 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	for _, ref := range refValues {
 		// The driver can change the text of l, as when a URL is taken for a file path. Then an
 		// error might not quote the value of the placeholder, but the password in it is the same.
-		for _, v := range append(urlPasswords(ref), ref) {
+		for _, v := range append(urlPasswords(d.typ, ref), ref) {
 			if ambiguous || !isOrdinary(v) && !shown.has(v) {
 				values = append(values, v)
 			}
@@ -56,13 +59,9 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	}
 	if ambiguous {
 		// A piece can be only punctuation, which would be masked in all other text too.
-		values = slices.DeleteFunc(values, func(v string) bool { return !strings.ContainsFunc(v, isAlnum) })
+		values = slices.DeleteFunc(values, isPunctuation)
 	}
 	s.AddExcept(names, values...)
-}
-
-func isAlnum(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
 // shownText is what Display returns for a location, as it is and percent-decoded.
@@ -120,7 +119,7 @@ func (p parsed) secretValues(text string, shown shownText) []string {
 			typed = typed[1 : len(typed)-1]
 		}
 		values = append(values, value, typed)
-		values = append(values, urlPasswords(value)...)
+		values = append(values, urlPasswords(drivertype.Pg, value)...)
 		if pt.key == "options" {
 			values = append(values, optionSecrets(value, shown)...)
 		}
@@ -153,7 +152,7 @@ func optionSecrets(options string, shown shownText) []string {
 				values = append(values, arg)
 			}
 		}
-		values = append(values, urlPasswords(value)...)
+		values = append(values, urlPasswords(drivertype.Pg, value)...)
 	}
 	return values
 }
@@ -164,18 +163,27 @@ func (p parsed) ambiguousSecrets(text string) []string {
 	if p.url {
 		_, text, _ = strings.Cut(text, "://")
 	}
-	values := append([]string{text}, pieces(text)...)
-	values = append(values, pieces(decodeEscapes(text))...)
+	values := append([]string{text}, pieces(drivertype.Pg, text)...)
+	values = append(values, pieces(drivertype.Pg, decodeEscapes(text))...)
 	for _, pt := range p.parts {
-		values = append(values, pieces(p.value(pt))...)
+		values = append(values, pieces(drivertype.Pg, p.value(pt))...)
 	}
 	return values
 }
 
-// pieces returns the words in text, which is all or part of a location. It leaves out an
-// ordinary value, and the name of a param that sq knows.
-func pieces(text string) []string {
+// pieces returns the words in text, which is all or part of a location of driver typ. It leaves
+// out an ordinary value, and the name of a param that sq knows.
+func pieces(typ drivertype.Type, text string) []string {
 	const delims = `/?#@:&=;,'"` + pgSpace
+	if typ != drivertype.Pg {
+		text = paramNameRegex.ReplaceAllStringFunc(text, func(match string) string {
+			name := decodeEscapes(strings.ReplaceAll(match[1:len(match)-1], "+", " "))
+			if slices.Contains(paramNames, strings.ToLower(name)) {
+				return match[:1]
+			}
+			return match
+		})
+	}
 	var words []string
 	for start := 0; start < len(text); {
 		end := indexFrom(text, start, delims)
@@ -189,9 +197,56 @@ func pieces(text string) []string {
 	return words
 }
 
-// isOrdinary returns true if value is empty, a boolean, or a number of up to three digits.
-// Such a value is unlikely to be a secret, and masking it would make other text hard to read.
+// paramNameRegex matches the name of a URL's param, with the characters around it.
+var paramNameRegex = regexp.MustCompile(`[?&][^?&=]*=`)
+
+// paramNames has the names of params, in lower case, for the drivers that have no grammar: what
+// each driver's ConnParams returns, and the common names of the params for a login. An error can
+// quote these. Any other name could be part of a password, as in "alice:pa?ss=word@h".
+var paramNames = []string{
+	// Login.
+	"database", "fedauth", "password", "pwd", "server", "uid", "user", "user id", "userid", "username",
+	// BigQuery.
+	"billing_project", "credentials_file",
+	// Cassandra.
+	"consistency", "page_size", "timeout", "tls", "tls_ca", "tls_cert", "tls_key", "tls_skip_verify",
+	// ClickHouse.
+	"compress", "conn_max_lifetime", "connection_open_strategy", "dial_timeout", "max_idle_conns",
+	"max_open_conns", "secure", "skip_verify",
+	// Databricks.
+	"ansi_mode", "catalog", "enablemetricviewmetadata", "enabletelemetry", "maxdownloadthreads",
+	"maxrows", "query_tags", "schema", "statement_timeout", "telemetry_flush_interval", "timezone",
+	"use_cached_result", "usearrownativedecimal", "useragententry", "usecloudfetch",
+	// DuckDB.
+	"access_mode", "default_null_order", "default_order", "enable_external_access",
+	"enable_object_cache", "memory_limit", "temp_directory", "threads", "wal_autocheckpoint",
+	// MySQL.
+	"allowallfiles", "allowcleartextpasswords", "allowfallbacktoplaintext", "allownativepasswords",
+	"allowoldpasswords", "charset", "checkconnliveness", "clientfoundrows", "collation",
+	"columnswithalias", "connectionattributes", "interpolateparams", "loc", "maxallowedpacket",
+	"multistatements", "parsetime", "readtimeout", "rejectreadonly", "writetimeout",
+	// Oracle.
+	"connection timeout", "server location", "ssl", "trace file", "wallet",
+	// rqlite.
+	"disableclusterdiscovery", "insecure", "level",
+	// SQL Server.
+	"app name", "applicationintent", "certificate", "dial timeout", "encrypt", "failoverpartner",
+	"failoverport", "hostnameincertificate", "keepalive", "log", "packet size", "protocol",
+	"serverspn", "tlsmin", "trustservercertificate", "workstation id",
+	// SQLite.
+	"_auth", "_auth_crypt", "_auth_pass", "_auth_salt", "_auth_user", "_auto_vacuum", "_busy_timeout",
+	"_cache_size", "_case_sensitive_like", "_defer_foreign_keys", "_foreign_keys",
+	"_ignore_check_constraints", "_journal_mode", "_loc", "_locking_mode", "_mutex", "_query_only",
+	"_recursive_triggers", "_secure_delete", "_synchronous", "_txlock", "cache", "immutable", "mode",
+}
+
+// isOrdinary returns true if value is only punctuation, a boolean, or a number of up to three
+// digits, or if it's empty. Such a value is unlikely to be a secret, and masking it would make
+// other text hard to read.
 func isOrdinary(value string) bool {
+	if isPunctuation(value) {
+		return true
+	}
 	if _, err := strconv.ParseBool(value); err == nil {
 		return true
 	}
@@ -203,16 +258,21 @@ func isOrdinary(value string) bool {
 	}
 }
 
-// urlPasswords returns the password in value, if value has a URL in it: as it's typed,
-// percent-decoded, and the pieces of it.
-func urlPasswords(value string) []string {
+// isPunctuation returns true if value has no letter or digit.
+func isPunctuation(value string) bool {
+	return !strings.ContainsFunc(value, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+}
+
+// urlPasswords returns the password in value, which is all or part of a location of driver
+// typ, if value has a URL in it: as it's typed, percent-decoded, and the pieces of it.
+func urlPasswords(typ drivertype.Type, value string) []string {
 	_, rest, _ := strings.Cut(value, "://")
 	at := strings.LastIndexByte(rest, '@')
 	if at < 0 {
 		return nil
 	}
 	_, password, _ := strings.Cut(rest[:at], ":")
-	return append(pieces(password), password, decodeEscapes(password))
+	return append(pieces(typ, password), password, decodeEscapes(password))
 }
 
 // names is like parsed.names, for a driver that has no grammar.
@@ -226,8 +286,8 @@ func (d locData) names() []string {
 
 // maskedSecrets returns the passwords and secret params that Display masks in a URL or a file
 // path, for a driver that has no grammar. Each is as it's typed, and as net/url decodes it.
-// Display also masks the username of an HTTP URL, and the password in a keyword string, but
-// those aren't here yet.
+// The password of a URL is also as HTTP sends it. Display also masks the username of an HTTP
+// URL, and the password in a keyword string, but those aren't here yet.
 func (d locData) maskedSecrets(shown shownText) []string {
 	var values []string
 	logins := redactRawUserinfoSpans(d.text)
@@ -251,8 +311,15 @@ func (d locData) maskedSecrets(shown shownText) []string {
 		for _, typed := range []string{value, beforeHash} {
 			decoded := decodeEscapes(strings.ReplaceAll(typed, "+", " "))
 			values = append(values, typed, decoded)
-			values = append(values, urlPasswords(typed)...)
-			values = append(values, urlPasswords(decoded)...)
+			values = append(values, urlPasswords(d.typ, typed)...)
+			values = append(values, urlPasswords(d.typ, decoded)...)
+		}
+	}
+	// An HTTP client sends the login as base64, which a server or proxy can quote.
+	if u, err := url.Parse(d.text); err == nil {
+		if password, _ := u.User.Password(); password != "" {
+			login := u.User.Username() + ":" + password
+			values = append(values, base64.StdEncoding.EncodeToString([]byte(login)))
 		}
 	}
 	return values
@@ -265,7 +332,7 @@ func (d locData) ambiguousSecrets() []string {
 	var values []string
 	for _, text := range []string{rest, decodeEscapes(rest)} {
 		_, text, _ = strings.Cut(text, ":")
-		values = append(values, pieces(text)...)
+		values = append(values, pieces(d.typ, text)...)
 		if at := max(strings.LastIndexByte(text, '@'), strings.LastIndex(text, "%40")); at >= 0 {
 			values = append(values, text[:at])
 		}
