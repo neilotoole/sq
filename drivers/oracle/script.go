@@ -173,9 +173,12 @@ func (s *script) addCompiled(stmt sqlsplit.Stmt) {
 		return
 	}
 
-	s.compiled = append(s.compiled, obj)
 	next("DEBUG")
-	if isAlter && hasBody && !next("SPECIFICATION") {
+	bodyOnly := isAlter && hasBody && next("BODY")
+	if !bodyOnly {
+		s.compiled = append(s.compiled, obj)
+	}
+	if bodyOnly || isAlter && hasBody && !next("SPECIFICATION") {
 		obj.typ += " BODY"
 		s.compiled = append(s.compiled, obj)
 	}
@@ -197,12 +200,13 @@ func (s *script) check(ctx context.Context, db sqlz.DB) error {
 	if len(s.compiled) == 0 {
 		return nil
 	}
+	const failed = "check for compilation errors"
 	name, userenv := s.startSchemaArgs()
 	rows, err := db.QueryContext(ctx, `SELECT CASE owner WHEN COALESCE(:1, SYS_CONTEXT('USERENV', :2))
   THEN 1 ELSE 0 END, owner, type, name, line, text
 FROM all_errors WHERE attribute = 'ERROR' ORDER BY owner, type, name, sequence`, name, userenv)
 	if err != nil {
-		return errw(err)
+		return errz.Wrap(errw(err), failed)
 	}
 	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
@@ -215,7 +219,7 @@ FROM all_errors WHERE attribute = 'ERROR' ORDER BY owner, type, name, sequence`,
 			text    string
 		)
 		if err = rows.Scan(&isStart, &obj.schema, &obj.typ, &obj.name, &line, &text); err != nil {
-			return errw(err)
+			return errz.Wrap(errw(err), failed)
 		}
 		msg := fmt.Sprintf("line %d: %s", line, strings.TrimSpace(text))
 		for _, o := range []plsqlObject{obj, {typ: obj.typ, name: obj.name}} {
@@ -225,7 +229,7 @@ FROM all_errors WHERE attribute = 'ERROR' ORDER BY owner, type, name, sequence`,
 		}
 	}
 	if err = rows.Err(); err != nil {
-		return errw(err)
+		return errz.Wrap(errw(err), failed)
 	}
 
 	for _, obj := range s.compiled {

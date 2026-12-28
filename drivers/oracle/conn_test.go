@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/neilotoole/sq/drivers/oracle"
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -115,6 +117,8 @@ func TestConn_RunsOnce(t *testing.T) {
 		{"block_end_of_file", "", "DECLARE\n" + exception("3113") + insert, lost},
 		{"call_end_of_file", procedure("3113"), "CALL tbl_p()", lost},
 		{"select", function("1001"), "SELECT tbl_f() FROM dual", "ORA-01001: "},
+		{"select_killed", function("28"), "SELECT tbl_f() FROM dual", "ORA-00028: "},
+		{"select_not_logged_on", function("1012"), "SELECT tbl_f() FROM dual", "ORA-01012: "},
 		{
 			"with", "", "WITH FUNCTION f RETURN NUMBER IS\n" + exception("1012") + autonomous + insert +
 				"\nSELECT f() FROM dual", "ORA-01012: ",
@@ -147,27 +151,93 @@ func TestConn_RunsOnce(t *testing.T) {
 	}
 }
 
-// TestConn_LostWhileIdle verifies what happens to a statement on a connection that
-// was lost since the last one. A SELECT runs again on a new connection.
-func TestConn_LostWhileIdle(t *testing.T) {
+// TestConn_ClosedWhileIdle verifies what happens to a statement on a connection that
+// the server closed after the last one. A SELECT runs again on a new connection.
+func TestConn_ClosedWhileIdle(t *testing.T) {
 	t.Parallel()
 	st := newScriptTest(t)
-	st.db.SetMaxOpenConns(1)
 	_, err := st.db.ExecContext(st.th.Context, "CREATE TABLE "+st.tbl+"(a NUMBER)")
 	require.NoError(t, err)
-	lose := func() {
-		conn, err := st.db.Conn(st.th.Context)
-		require.NoError(t, err)
-		require.NoError(t, conn.Raw(oracle.CloseNetConn))
-		require.NoError(t, conn.Close())
+	db, proxy := openCutProxy(t, st)
+
+	for _, query := range []string{"SELECT 7 FROM dual", "/* a */ SELECT 7 FROM dual", "(SELECT 7 FROM dual)"} {
+		require.NoError(t, db.PingContext(st.th.Context))
+		proxy.closeWrite(t)
+		var got int
+		require.NoError(t, db.QueryRowContext(st.th.Context, query).Scan(&got), query)
+		require.Equal(t, 7, got)
 	}
 
-	lose()
+	require.NoError(t, db.PingContext(st.th.Context))
+	proxy.closeWrite(t)
+	_, err = db.ExecContext(st.th.Context, "INSERT INTO "+st.tbl+" VALUES (1)")
+	require.EqualError(t, err, "connection to the server was lost")
 	require.Zero(t, st.rowCount(t))
-	lose()
-	_, err = st.db.ExecContext(st.th.Context, "INSERT INTO "+st.tbl+" VALUES (1)")
-	require.ErrorContains(t, err, "connection to the server was lost")
-	require.Zero(t, st.rowCount(t))
+	require.NoError(t, db.PingContext(st.th.Context)) // It's a new connection.
+}
+
+// TestConn_ResetWhileRunning verifies that a statement doesn't run again if the
+// connection is reset while it runs, and that the connection isn't used again.
+func TestConn_ResetWhileRunning(t *testing.T) {
+	t.Parallel()
+	for name, stmt := range map[string]string{
+		"select": "SELECT tbl_f() FROM dual",
+		"exec":   "DECLARE\n  n NUMBER;\nBEGIN\n  n := tbl_f();\nEND;",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := newScriptTest(t)
+			for _, setup := range []string{
+				"CREATE TABLE tbl(a NUMBER)",
+				"CREATE FUNCTION tbl_f RETURN NUMBER AS\n  PRAGMA AUTONOMOUS_TRANSACTION;\nBEGIN\n" +
+					"  INSERT INTO tbl VALUES (1);\n  COMMIT;\n  DBMS_SESSION.SLEEP(5);\n  RETURN 1;\nEND;",
+			} {
+				_, err := st.db.ExecContext(st.th.Context, strings.ReplaceAll(setup, "tbl", st.tbl))
+				require.NoError(t, err)
+			}
+			db, proxy := openCutProxy(t, st)
+
+			errCh := make(chan error, 1)
+			go func() {
+				stmt := strings.ReplaceAll(stmt, "tbl", st.tbl)
+				if name == "select" {
+					var n int
+					errCh <- db.QueryRowContext(st.th.Context, stmt).Scan(&n)
+					return
+				}
+				_, err := db.ExecContext(st.th.Context, stmt)
+				errCh <- err
+			}()
+			require.Eventually(t, func() bool { return st.rowCount(t) > 0 }, time.Minute, 50*time.Millisecond)
+			proxy.reset(t)
+			err := <-errCh
+			require.ErrorContains(t, err, "connection to the server was lost: ")
+			require.NotErrorIs(t, err, sqldriver.ErrBadConn)
+			require.NoError(t, db.PingContext(st.th.Context)) // It's a new connection.
+			require.Equal(t, 1, st.rowCount(t))
+		})
+	}
+}
+
+// TestConn_TxAfterError verifies that a transaction can go on after an error that
+// makes go-ora mark the connection as bad, but that the server doesn't end it for.
+func TestConn_TxAfterError(t *testing.T) {
+	t.Parallel()
+	st := newScriptTest(t)
+	_, err := st.db.ExecContext(st.th.Context, "CREATE TABLE "+st.tbl+"(a NUMBER)")
+	require.NoError(t, err)
+	tx, err := st.db.BeginTx(st.th.Context, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	insert := "INSERT INTO " + st.tbl + " VALUES (1)"
+	_, err = tx.ExecContext(st.th.Context, insert)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(st.th.Context, "DECLARE\n  c SYS_REFCURSOR;\nBEGIN\n  CLOSE c;\nEND;")
+	require.ErrorContains(t, err, "ORA-01001: ")
+	_, err = tx.ExecContext(st.th.Context, insert)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	require.Equal(t, 2, st.rowCount(t))
 }
 
 // requireNoLocks requires that no session has uncommitted changes to st.tbl.
@@ -225,13 +295,9 @@ func TestExecScript_ConnLost(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(st.th.Context)
 			defer cancel()
-			src := st.th.Source(sakila.Ora).Clone()
-			loc, err := url.Parse(src.Location.Reveal())
-			require.NoError(t, err)
-			loc.Host = startProxy(t, loc.Host, "LOST", tc.silent, cancel)
-			src.Handle += "_proxy"
-			src.Location = location.Parse(src.Type(), loc.String())
-			st.grip = st.th.Open(st.th.Add(src))
+			st.grip = openProxied(t, st, func(addr string) string {
+				return startProxy(t, addr, "LOST", tc.silent, cancel)
+			})
 
 			start := time.Now()
 			_, err = st.exec(ctx, "INSERT INTO tbl VALUES (2);\n"+tc.script)
@@ -241,6 +307,84 @@ func TestExecScript_ConnLost(t *testing.T) {
 			requireNoLocks(t, st)
 		})
 	}
+}
+
+// openProxied opens the source of st through a proxy. Arg start starts that for the
+// server at addr, and returns its address.
+func openProxied(t *testing.T, st *scriptTest, start func(addr string) string) driver.Grip {
+	t.Helper()
+	src := st.th.Source(sakila.Ora).Clone()
+	loc, err := url.Parse(src.Location.Reveal())
+	require.NoError(t, err)
+	loc.Host = start(loc.Host)
+	src.Handle += "_proxy"
+	src.Location = location.Parse(src.Type(), loc.String())
+	return st.th.Open(st.th.Add(src))
+}
+
+// cutProxy is a proxy for a server, whose current connection to the client can be
+// cut.
+type cutProxy struct {
+	mu     sync.Mutex
+	client *net.TCPConn // The last one.
+}
+
+// openCutProxy opens the source of st through a cutProxy. The returned db has at
+// most one connection.
+func openCutProxy(t *testing.T, st *scriptTest) (*sql.DB, *cutProxy) {
+	t.Helper()
+	p := &cutProxy{}
+	grip := openProxied(t, st, func(addr string) string {
+		lis, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = lis.Close() })
+		go func() {
+			for {
+				client, err := lis.Accept()
+				if err != nil {
+					return
+				}
+				p.mu.Lock()
+				p.client = client.(*net.TCPConn)
+				p.mu.Unlock()
+				go p.serve(client, addr)
+			}
+		}()
+		return lis.Addr().String()
+	})
+	db, err := grip.DB(st.th.Context)
+	require.NoError(t, err)
+	db.SetMaxOpenConns(1)
+	return db, p
+}
+
+func (p *cutProxy) serve(client net.Conn, addr string) {
+	defer func() { _ = client.Close() }()
+	server, err := net.Dial("tcp", addr)
+	if err != nil {
+		return
+	}
+	defer func() { _ = server.Close() }()
+	go func() { _, _ = io.Copy(client, server) }()
+	_, _ = io.Copy(server, client)
+}
+
+// closeWrite closes the connection as a server does, other than that it still takes
+// what the client sends. Otherwise, that could cause a reset.
+func (p *cutProxy) closeWrite(t *testing.T) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	require.NoError(t, p.client.CloseWrite())
+}
+
+// reset resets the connection.
+func (p *cutProxy) reset(t *testing.T) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	require.NoError(t, p.client.SetLinger(0))
+	require.NoError(t, p.client.Close())
 }
 
 // shortenCloseTimeout changes CloseTimeout for t, which must not be parallel.

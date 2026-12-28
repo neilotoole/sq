@@ -17,6 +17,7 @@ import (
 	"github.com/sijms/go-ora/v2/network"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 )
 
 var _ sqldriver.Connector = (*goConnector)(nil)
@@ -50,11 +51,7 @@ func (c *goConnector) connect(ctx context.Context) (*conn, error) {
 	connector.Dialer(d)
 	inner, err := connector.Connect(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			// go-ora closes the network connection, and returns the error of that.
-			return nil, ctx.Err()
-		}
-		return nil, err //nolint:wrapcheck // See above.
+		return nil, connectErr(ctx, err)
 	}
 	oraConn, ok := inner.(*goora.Connection)
 	if !ok {
@@ -62,6 +59,22 @@ func (c *goConnector) connect(ctx context.Context) (*conn, error) {
 		return nil, errz.Errorf("oracle: unexpected type of connection: %T", inner)
 	}
 	return &conn{Connection: oraConn, netConn: d.last}, nil
+}
+
+// connectErr returns the error for the user if go-ora can't connect with ctx, and
+// returns err. When ctx is done, go-ora closes the network connection, and err is
+// then often only about that.
+func connectErr(ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return ctx.Err()
+	}
+	opErr, ok := errors.AsType[*net.OpError](err)
+	isDial := ok && opErr.Op == "dial"
+	_, isOracle := errors.AsType[*network.OracleError](err)
+	if ctx.Err() == nil || isDial || isOracle {
+		return err // As from sql.Open: the caller wraps it.
+	}
+	return errz.New("timeout waiting for the server to respond")
 }
 
 // Driver implements [sqldriver.Connector].
@@ -100,7 +113,8 @@ var closeTimeout = 10 * time.Second
 //
 // go-ora can return only ErrBadConn for a query, although the server ran it.
 // database/sql then runs it again, up to two times. That's wrong for a CALL, for
-// example. So conn returns the reason instead. See callErr.
+// example. So conn returns the reason instead. See callErr. The exception is a
+// SELECT that got no answer from the server. See isRepeatable.
 //
 // If go-ora panics, as it does for a value that it can't read, conn returns an
 // error. It also drops the network connection, because it's not known what the next
@@ -209,9 +223,6 @@ func (c *conn) IsValid() bool { return !c.dropped.Load() && c.Connection.IsValid
 func (c *conn) ExecContext(ctx context.Context, query string, args []sqldriver.NamedValue) (
 	res sqldriver.Result, err error,
 ) {
-	if c.isBad() {
-		return nil, sqldriver.ErrBadConn
-	}
 	stop := c.dropIfStuck(ctx)
 	defer stop()
 	err = c.guard(func() (err error) {
@@ -224,9 +235,6 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []sqldriver.N
 // QueryContext implements [sqldriver.QueryerContext]. It does what go-ora's does,
 // other than its queries with a special meaning, which sq doesn't use.
 func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.NamedValue) (sqldriver.Rows, error) {
-	if c.isBad() {
-		return nil, sqldriver.ErrBadConn
-	}
 	stop := c.dropIfStuck(ctx)
 	r := &rows{ctx: ctx, conn: c, stop: stop, stmt: goora.NewStmt(query, c.Connection)}
 	err := c.guard(func() error {
@@ -242,25 +250,28 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 	})
 	if err != nil {
 		defer stop()
-		cause := c.callErr(ctx, err) // Closing the statement loses the server's error.
+		// Closing the statement loses the server's error.
+		repeatable := c.isRepeatable(query, err)
+		err = c.callErr(ctx, err)
 		_ = c.guard(r.stmt.Close)
-		if c.scriptTx == nil && isConnErr(err) && isSelect(query) &&
-			!hasErrCode(cause, errCodeInvalidCursor) {
-			return nil, repeatableError{cause}
+		if repeatable {
+			return nil, repeatableError{err}
 		}
-		return nil, cause
+		return nil, err
 	}
 	return r, nil
 }
 
-// isBad returns true if go-ora can't send a statement, because the connection
-// is bad already. ErrBadConn is right then: database/sql uses another connection. A
-// script has only one.
-func (c *conn) isBad() bool { return c.scriptTx == nil && !c.IsValid() }
-
-// errCodeInvalidCursor is ORA-01001. go-ora takes it for a bad connection, but it
-// can be as little as a block that closes a cursor that isn't open.
-const errCodeInvalidCursor = 1001
+// isRepeatable returns true if database/sql can run query again on another
+// connection, after go-ora returned err for it. That's for a connection that the
+// server closed while it was idle. If the server sent an error, it can have run the
+// query, and so a function that commits.
+//
+// go-ora can't tell that from a connection that's closed while the query runs. So
+// only a SELECT is repeatable, and a script never is.
+func (c *conn) isRepeatable(query string, err error) bool {
+	return c.scriptTx == nil && isClosedErr(err) && c.lastOracleError() == nil && isSelect(query)
+}
 
 // repeatableError is for a query that database/sql can run again on another
 // connection, because errors.Is says that it's ErrBadConn. If it fails each time,
@@ -273,40 +284,48 @@ func (e repeatableError) Is(target error) bool { return target == sqldriver.ErrB
 // Unwrap implements the interface used by errors.Is and errors.As.
 func (e repeatableError) Unwrap() error { return e.error }
 
-// isSelect returns true if query starts with SELECT. It's false for a WITH clause,
-// which can have a PL/SQL function.
+// isSelect returns true if query starts with SELECT, other than comments and
+// opening parentheses. It's false for a WITH clause, which can have a PL/SQL
+// function.
 func isSelect(query string) bool {
-	const verb = "SELECT"
-	query = strings.TrimSpace(query)
-	return len(query) > len(verb) && strings.EqualFold(query[:len(verb)], verb)
+	toks, _ := sqlsplit.Tokens(query, sqlsplit.Oracle()) // An error is for what comes later.
+	for len(toks) > 0 && toks[0] == "(" {
+		toks = toks[1:]
+	}
+	return len(toks) > 0 && strings.EqualFold(toks[0], "SELECT")
 }
 
-// isConnErr returns true if err, which is from go-ora, says only that there's a
-// problem with the connection.
-func isConnErr(err error) bool {
-	if errors.Is(err, sqldriver.ErrBadConn) || errors.Is(err, io.EOF) {
-		return true
-	}
-	opErr, ok := errors.AsType[*net.OpError](err)
-	return ok && !opErr.Timeout()
+// isClosedErr returns true if err, which is from go-ora, says that the connection is
+// bad, and nothing more. The server can still have sent an error. See
+// conn.lastOracleError.
+func isClosedErr(err error) bool {
+	return errors.Is(err, sqldriver.ErrBadConn) || errors.Is(err, io.EOF)
 }
 
 // callErr returns err, which is from go-ora, unless it says only that the
-// connection is bad. It then returns the reason. Arg ctx is what the statement runs
-// with.
+// connection is bad. It then returns the reason. If the connection is lost, callErr
+// also calls drop, because go-ora can take it for a good one. Arg ctx is what the
+// statement runs with.
 func (c *conn) callErr(ctx context.Context, err error) error {
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
-	case c.dropped.Load() && ctx.Err() != nil:
+	}
+	if c.dropped.Load() && ctx.Err() != nil {
 		return ctx.Err() // It's dropIfStuck that dropped it.
-	case !isConnErr(err):
-		return err
 	}
-	if oraErr := c.lastOracleError(); oraErr != nil {
-		return oraErr
+	const lost = "connection to the server was lost"
+	if isClosedErr(err) {
+		if oraErr := c.lastOracleError(); oraErr != nil {
+			return oraErr
+		}
+		c.drop()
+		return errz.New(lost)
 	}
-	return errz.New("connection to the server was lost")
+	if opErr, ok := errors.AsType[*net.OpError](err); ok && !opErr.Timeout() {
+		c.drop()
+		return errz.Wrap(err, lost)
+	}
+	return err
 }
 
 // lastOracleError returns the server's error for the last call, or nil if there's
