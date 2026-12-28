@@ -18,8 +18,8 @@ Part of the [`sq config theme`](/docs/cmd/config-theme) command group; see
 
 `sq config theme show github --json` describes the theme and its resolved styles.
 Use `--verbose` to include every element and where its style came from.
-If the selected theme is broken, JSON and YAML output leave stdout empty.
-`sq` reports the problem on stderr and exits with status 1.
+If the selected theme is broken, JSON and YAML output leave `stdout` empty.
+`sq` reports the problem on `stderr` and exits with status 1.
 
 Run `sq config theme show --jsonschema` to preview the
 {{< jsonschema "config/config-theme-show" >}} for the result. To check a YAML theme file

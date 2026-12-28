@@ -325,6 +325,8 @@ treat as one command.
 
 The site's copy button copies only the commands.
 
+In prose, put `stdin`, `stdout` and `stderr` in code format.
+
 ### Right-hand TOC
 
 Every docs page shows the right-hand "On this page" TOC, so the layout is the same from

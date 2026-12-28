@@ -82,7 +82,7 @@ To change the colors themselves, choose a [theme](/docs/config/themes).
 
 ### NO_COLOR and FORCE_COLOR
 
-When stdout or stderr is not a terminal, `sq` normally omits ANSI color. Two
+When `stdout` or `stderr` is not a terminal, `sq` normally omits ANSI color. Two
 environment variables override that behavior:
 
 - [`NO_COLOR`](https://no-color.org/): any non-empty value disables color (the
@@ -292,7 +292,7 @@ Option flags, such as `--ingest.header` or `--driver.databricks.ansi-mode`, appl
 sources that the query reads, not to the destination, unless the query reads the destination too.
 To set an option for the destination, use [`sq config set --src`](/docs/config#set).
 
-### Insert from stdin
+### Insert from `stdin`
 
 You can pipe a CSV or JSON file into `sq` and insert it straight into a database table.
 The piped data is the [`@stdin`](/docs/query#stdin) source, and its single table is `.data`.

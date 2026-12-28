@@ -88,6 +88,8 @@ case $? in
 esac
 ```
 
+For other commands, see [Errors](/docs/errors).
+
 ## `--data`
 
 To compare row data, use the `--data` (`-d`) flag.
