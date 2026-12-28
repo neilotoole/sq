@@ -30,6 +30,8 @@ to a query. This release also stops several commands from changing the wrong tab
   on all of `sq`'s SQL databases. (🫡: [@c-nv-s](https://github.com/c-nv-s))
 - **[`--argjson`](https://sq.io/docs/query#numbers-booleans-and-null)** ([#2429]). Pass a number,
   boolean or null to a query, as with jq's `--argjson`. `--arg` always passes a string.
+- **[Variables in row ranges](https://sq.io/docs/query#row-range)** ([#2452]). A row range can use
+  numbers set with `--argjson`, as in `.[0:$n]`.
 - **[`!` and `~` operators](https://sq.io/docs/query#operators)** ([#2328]). SLQ supports logical
   not and bitwise not, as in `where(!(.actor_id > 2))`.
   (🫡: [@devkartikrathi](https://github.com/devkartikrathi))
@@ -100,6 +102,9 @@ to a query. This release also stops several commands from changing the wrong tab
   fail. Without `--insert`, they now print the number of rows affected. Statements such as DuckDB's
   `SUMMARIZE` and MySQL's `CHECK TABLE` now print their rows.
   (🫡: [@Ayham970](https://github.com/Ayham970))
+- **Row ranges** ([#2452]). A range that ends before it starts, such as `.[5:2]`, now returns no
+  rows. Previously it returned too many, or failed. Also fixed `.[0:0]` on SQL Server and `.[100:]`
+  on Databricks.
 - **[Joins](https://sq.io/docs/query/joins) with `@active`** ([#2373]). A join that names the active
   source both as `@active` and by its handle now runs in that source. A self-join written this way
   needs table aliases.
@@ -2551,6 +2556,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2429]: https://github.com/neilotoole/sq/pull/2429
 [#2432]: https://github.com/neilotoole/sq/pull/2432
 [#2436]: https://github.com/neilotoole/sq/pull/2436
+[#2452]: https://github.com/neilotoole/sq/pull/2452
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
