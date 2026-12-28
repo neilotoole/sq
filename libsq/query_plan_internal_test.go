@@ -433,8 +433,137 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
-			// As above, where the unique's columns are known: n can only be
-			// the alias of the projection that follows the order_by.
+			// As above, after a row range. A where can be between them.
+			name: "range-order-by-later-aggregate-alias",
+			in:   `@sakila | .payment | .[0:50] | order_by(.n-) | where(.amount > 1) | .customer_id, count:n | group_by(.customer_id)`,
+			want: []string{
+				`@sakila | .payment | .[0:50]`,
+				`where(.amount>1) | .customer_id,count:n | order_by(.n-) | group_by(.customer_id)`,
+			},
+		},
+		{
+			// The join applies after the unique, and before the grouping.
+			name: "unique-order-by-join-later-aggregate-alias",
+			in:   `@sakila | .payment | unique | order_by(.n-) | join(.customer, .customer_id) | .customer.store_id, count:n | group_by(.customer.store_id)`,
+			want: []string{
+				`@sakila | .payment | unique`,
+				`join(.customer,.customer_id) | .customer.store_id,count:n | order_by(.n-) | group_by(.customer.store_id)`,
+			},
+		},
+		{
+			name: "join-unique-order-by-later-aggregate-alias",
+			in:   `@sakila | .payment | join(.customer, .customer_id) | unique | order_by(.n-) | .store_id, count:n | group_by(.store_id)`,
+			want: []string{
+				`@sakila | .payment | join(.customer,.customer_id) | unique`,
+				`.store_id,count:n | order_by(.n-) | group_by(.store_id)`,
+			},
+		},
+		{
+			// The where before the order_by reads the range's rows.
+			name: "range-where-order-by-later-aggregate-alias",
+			in:   `@sakila | .payment | .[0:50] | where(.amount > 1) | order_by(.n-) | .customer_id, count:n | group_by(.customer_id)`,
+			want: []string{
+				`@sakila | .payment | .[0:50]`,
+				`where(.amount>1) | .customer_id,count:n | order_by(.n-) | group_by(.customer_id)`,
+			},
+		},
+		{
+			// The query groups by customer_id, so the order_by names that
+			// column, not the count's alias: it stays before the join.
+			name: "unique-order-by-group-key-join-aggregate-alias",
+			in:   `@sakila | .payment | unique | order_by(.customer_id-) | join(.customer:c, .customer_id) | .payment.customer_id:id, count:customer_id | group_by(.payment.customer_id) | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | unique | order_by(.customer_id-)`,
+				`join(.customer:c,.customer_id) | .payment.customer_id:id,count:customer_id | group_by(.payment.customer_id) | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the join is before the unique.
+			name: "join-unique-order-by-group-key-aggregate-alias",
+			in:   `@sakila | .payment | join(.customer:c, .customer_id) | unique | order_by(.customer_id-) | count:customer_id | group_by(.customer_id) | unique | .[0:1]`,
+			want: []string{
+				`@sakila | .payment | join(.customer:c,.customer_id) | unique | order_by(.customer_id-)`,
+				`count:customer_id | group_by(.customer_id) | unique | .[0:1]`,
+			},
+		},
+		{
+			// With no join, range or ".[]", the order_by moves even if it names
+			// a grouped column: it still sorts on that column.
+			name: "unique-order-by-group-key-aggregate-alias",
+			in:   `@sakila | .payment | unique | order_by(.customer_id-) | .customer_id:id, count:customer_id | group_by(.customer_id)`,
+			want: []string{
+				`@sakila | .payment | unique`,
+				`.customer_id:id,count:customer_id | order_by(.customer_id-) | group_by(.customer_id)`,
+			},
+		},
+		{
+			// The group_by reads customer_id in a function.
+			name: "range-order-by-group-key-func-aggregate-alias",
+			in:   `@sakila | .payment | .[0:50] | order_by(.customer_id-) | count:customer_id | group_by(_abs(.CUSTOMER_ID))`,
+			want: []string{
+				`@sakila | .payment | .[0:50]`,
+				`order_by(.customer_id-)`,
+				`count:customer_id | group_by(_abs(.CUSTOMER_ID))`,
+			},
+		},
+		{
+			// The having names the aggregate's alias, not a grouped column.
+			name: "range-order-by-later-aggregate-alias-having",
+			in:   `@sakila | .payment | .[0:50] | order_by(.n-) | .customer_id, count:n | group_by(.customer_id) | having(.n > 1)`,
+			want: []string{
+				`@sakila | .payment | .[0:50]`,
+				`.customer_id,count:n | order_by(.n-) | group_by(.customer_id) | having(.n>1)`,
+			},
+		},
+		{
+			// The group_by names customer_id by its alias.
+			name: "unique-order-by-group-key-alias-join-aggregate-alias",
+			in:   `@sakila | .payment | unique | order_by(.customer_id-) | join(.customer:c, .customer_id) | .payment.customer_id:id, count:customer_id | group_by(.id) | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | unique | order_by(.customer_id-)`,
+				`join(.customer:c,.customer_id) | .payment.customer_id:id,count:customer_id | group_by(.id) | .[0:3]`,
+			},
+		},
+		{
+			// The group_by is after a row range that follows the aggregate.
+			name: "unique-order-by-join-aggregate-alias-range-group-key",
+			in:   `@sakila | .payment | unique | order_by(.customer_id-) | join(.customer:c, .customer_id) | count:customer_id | .[0:3] | group_by(.payment.customer_id)`,
+			want: []string{
+				`@sakila | .payment | unique | order_by(.customer_id-)`,
+				`join(.customer:c,.customer_id) | count:customer_id | .[0:3] | group_by(.payment.customer_id)`,
+			},
+		},
+		{
+			// Only the aggregate reads amount, so the order_by names its alias.
+			name: "range-order-by-aggregate-alias-of-its-column",
+			in:   `@sakila | .payment | .[0:50] | order_by(.amount-) | .customer_id, sum(.amount):amount | group_by(.customer_id)`,
+			want: []string{
+				`@sakila | .payment | .[0:50]`,
+				`.customer_id,sum(.amount):amount | order_by(.amount-) | group_by(.customer_id)`,
+			},
+		},
+		{
+			// The order_by doesn't move past ".[]" after a projection: the
+			// where could then only read the columns that it selects.
+			name: "unique-projection-order-by-all-rows-aggregate",
+			in:   `@sakila | .payment | unique | .customer_id, .amount | order_by(.n-) | .[] | where(.payment_id > 0) | group_by(.customer_id) | .customer_id, count:n`,
+			want: []string{
+				`@sakila | .payment | unique`,
+				`.customer_id,.amount | order_by(.n-) | .[] | where(.payment_id>0) | group_by(.customer_id) | .customer_id,count:n`,
+			},
+		},
+		{
+			// The order_by names no alias of the aggregate, so it stays.
+			name: "range-order-by-col-aggregate",
+			in:   `@sakila | .payment | .[0:50] | order_by(.amount) | .customer_id, count:n | group_by(.customer_id)`,
+			want: []string{
+				`@sakila | .payment | .[0:50]`,
+				`order_by(.amount) | .customer_id,count:n | group_by(.customer_id)`,
+			},
+		},
+		{
+			// Where the unique's columns are known, n can only be the alias
+			// of the projection that follows the order_by.
 			name: "unique-order-by-later-aggregate-alias-unique-rownum",
 			in:   `@sakila | .payment | .payment_id, .customer_id | unique | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | unique | rownum():rn, .customer_id`,
 			want: []string{

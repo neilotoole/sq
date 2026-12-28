@@ -35,8 +35,8 @@ type Stmt struct {
 	// Verb is the upper-case keyword that says what the statement does, such as
 	// "SELECT". That's its first word, except that for a statement that starts
 	// with a WITH clause, it's that of the statement after the clause. If that
-	// can't be found, it's "WITH". It's empty if the statement doesn't start with
-	// a word.
+	// can't be found, it's "WITH". See also Rules.ExecuteAs. It's empty if the
+	// statement doesn't start with a word.
 	Verb string
 
 	// Line is the line that the statement's first token is on, from 1.
@@ -148,6 +148,16 @@ type Rules struct {
 	// that needs data that isn't in the script is an error, because the database
 	// would wait for it.
 	InsertData bool
+
+	// OnlyQueryAfterWith means that a WITH clause can only be followed by a query, or
+	// by "INSERT INTO". The clause can have any keyword as a name, as in "WITH 1 AS
+	// update SELECT update", or as a function, as in "WITH replace(a, 'b', 'c') AS d
+	// SELECT d".
+	OnlyQueryAfterWith bool
+
+	// ExecuteAs means that a statement can follow "EXECUTE AS my_user". Stmt.Verb is
+	// then that of the statement.
+	ExecuteAs bool
 
 	// VersionComments means that the content of a comment such as
 	// "/*!40101 SET a = 1 */" is SQL, which the database runs if its version is at
@@ -339,7 +349,7 @@ func (s *Splitter) Next() (Stmt, error) {
 func (s *Splitter) next() (Stmt, error) {
 	var (
 		stmt    Stmt
-		scan    verbScanner
+		scan    = verbScanner{rules: s.rules}
 		insert  insertScanner
 		tracker BlockTracker
 		end     int // The end of the last token in s.buf.
@@ -412,11 +422,11 @@ func (s *Splitter) next() (Stmt, error) {
 		if tracker != nil {
 			tracker.Token(tok)
 		}
-		scan.token(kind, tok)
-		if !s.rules.InsertData || scan.verb != "INSERT" {
+		if !s.rules.InsertData {
+			scan.token(kind, tok)
 			continue
 		}
-		if err = s.scanInsert(&insert, kind, tok); err != nil {
+		if err = s.scanInsert(&scan, &insert, kind, tok); err != nil {
 			return Stmt{Line: stmt.Line}, err
 		}
 		if insert.hasData {
@@ -941,9 +951,17 @@ func isAnyOf(tok string, words ...string) bool {
 
 // verbScanner finds Stmt.Verb and Stmt.Returning.
 type verbScanner struct {
-	verb      string
-	prev      string // The previous token.
-	depth     int    // Depth of nested parentheses.
+	rules *Rules
+	verb  string
+	prev  string // The previous token.
+	prev2 string // The one before prev.
+	depth int    // Depth of nested parentheses.
+
+	// started is true if the statement's first token has been read, other than
+	// those of an "EXECUTE AS my_user" that comes before it.
+	started bool
+
+	// returning is Stmt.Returning.
 	returning bool
 
 	// afterDot is true if the next token is part of a qualified name: prev is a
@@ -958,16 +976,21 @@ type verbScanner struct {
 	copiesStdin bool
 }
 
-func (v *verbScanner) token(kind tokenKind, tok string) {
+// token returns true if tok is the statement's verb.
+func (v *verbScanner) token(kind tokenKind, tok string) (isVerb bool) {
 	defer func() {
+		v.started = true
 		v.prevIsName = v.afterDot
 		v.afterDot = tok == "." && (v.prev == "" || v.prev[0] < '0' || v.prev[0] > '9')
-		v.prev = tok
+		v.prev2, v.prev = v.prev, tok
 	}()
 
+	if v.verb == "EXECUTE" && v.rules.ExecuteAs && v.isAfterUser(kind, tok) {
+		v.verb, v.started = "", false
+	}
 	switch {
 	case tok == "(":
-		if v.verb == "WITH" && v.depth == 0 && v.prev == ")" {
+		if v.verb == "WITH" && v.depth == 0 && v.prev == ")" && !v.rules.OnlyQueryAfterWith {
 			// As in "WITH x AS (SELECT 1) (SELECT * FROM x) LIMIT 1". Between the
 			// parentheses of the clause itself, there's always a word or a comma.
 			v.verb = "SELECT"
@@ -976,22 +999,43 @@ func (v *verbScanner) token(kind tokenKind, tok string) {
 	case tok == ")":
 		v.depth--
 	case kind != tokWord || v.depth > 0:
-	case v.prev == "":
+	case !v.started:
 		v.verb = strings.ToUpper(tok)
+		return true
+	case v.verb == "WITH" && v.rules.OnlyQueryAfterWith:
+		switch {
+		case strings.EqualFold(tok, "INTO") && strings.EqualFold(v.prev, "INSERT"):
+			v.verb = "INSERT"
+		case strings.EqualFold(tok, "SELECT") && !isAnyOf(v.prev, "WITH", "RECURSIVE", ",", "AS"):
+			v.verb = "SELECT"
+			return true
+		}
 	case v.verb == "WITH":
 		if v.isVerbAfterWith(tok) {
 			v.verb = strings.ToUpper(tok)
+			return true
 		}
 	case v.isReturning(tok):
 		v.returning = true
 	case v.verb == "COPY" && strings.EqualFold(v.prev, "FROM") && isStdio(tok):
 		v.copiesStdin = true
 	}
+	return false
+}
+
+// isAfterUser returns true if tok starts the statement that follows a clause such
+// as "EXECUTE AS my_user" or "EXECUTE AS my_user@my_host".
+func (v *verbScanner) isAfterUser(kind tokenKind, tok string) bool {
+	if strings.EqualFold(v.prev, "AS") && strings.EqualFold(v.prev2, "EXECUTE") {
+		return false // It's the name of the user.
+	}
+	return (kind == tokWord || tok == "(") && !strings.EqualFold(v.prev, "EXECUTE") && v.prev != "@"
 }
 
 // isVerbAfterWith returns true if tok starts the statement that follows a WITH
 // clause. More than the queries in parentheses can come before it: Postgres has
-// "SEARCH DEPTH FIRST BY a SET b" and "CYCLE a SET b USING c", for example.
+// "SEARCH DEPTH FIRST BY a SET b" and "CYCLE a SET b USING c", for example. See
+// also Rules.OnlyQueryAfterWith.
 func (v *verbScanner) isVerbAfterWith(tok string) bool {
 	return isAnyOf(tok, "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "VALUES", "TABLE", "FROM",
 		"PIVOT", "UNPIVOT") &&

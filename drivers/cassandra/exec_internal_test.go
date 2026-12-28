@@ -1,7 +1,9 @@
 package cassandra
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -87,4 +89,14 @@ func TestAggregatesTable(t *testing.T) {
 			require.Equal(t, tc.want, aggregatesTable(tc.cql))
 		})
 	}
+}
+
+// TestKeywords_manyComments verifies that the time for a statement with many
+// comments isn't quadratic.
+func TestKeywords_manyComments(t *testing.T) {
+	const n = 100_000
+	start := time.Now()
+	words := keywords("SELECT " + strings.Repeat("a, -- b\n", n) + "c FROM t // d")
+	require.Len(t, words, n+4)
+	require.Less(t, time.Since(start), 2*time.Second)
 }

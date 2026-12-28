@@ -53,7 +53,7 @@ func (s *Splitter) nextBatch() (Stmt, error) {
 // says to run the batch. The error is io.EOF if the script ends without a GO line.
 // The returned Stmt's Line is zero if there's nothing to run.
 func (s *Splitter) readBatch() (stmt Stmt, count int, err error) {
-	var scan verbScanner
+	scan := verbScanner{rules: s.rules}
 	stmt.TextLine = s.line
 	// atStart is true if the line has had only whitespace and comments so far. A comment
 	// can start on an earlier line, and a string can't. That's as in sqlcmd, except that

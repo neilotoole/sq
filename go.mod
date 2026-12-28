@@ -79,7 +79,7 @@ require (
 	github.com/otiai10/copy v1.14.1
 	github.com/pb33f/ordered-map/v2 v2.3.2
 	github.com/pkg/profile v1.7.0
-	github.com/rqlite/gorqlite v0.0.0-20260504155303-50d445fd0ab9
+	github.com/rqlite/gorqlite v0.0.0-20261020015727-7224ce2bd419
 	github.com/rs/zerolog v1.35.1
 	github.com/ryboe/q v1.1.0
 	github.com/samber/lo v1.53.0
