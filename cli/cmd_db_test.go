@@ -66,7 +66,7 @@ func TestCmdDB_Placeholder_Resolved(t *testing.T) {
 // from PGPASSWORD is added to the run's scrubber.
 func TestCmdDB_RegistersLibraryPassword(t *testing.T) {
 	const handle = "@pg"
-	tu.UnsetPostgresEnvars(t)
+	tu.IsolatePostgres(t)
 	t.Setenv("PGPASSWORD", "envSecret9")
 
 	for _, args := range [][]string{

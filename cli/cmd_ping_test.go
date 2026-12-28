@@ -135,7 +135,7 @@ func newEscapedDollarCSVRun(t *testing.T, handle string) (tr *testrun.TestRun, f
 // TestCmdPing_RegistersLibraryPassword checks that the password that pgx gets
 // from PGPASSWORD is added to the run's scrubber.
 func TestCmdPing_RegistersLibraryPassword(t *testing.T) {
-	tu.UnsetPostgresEnvars(t)
+	tu.IsolatePostgres(t)
 	t.Setenv("PGPASSWORD", "envSecret9")
 	tr := testrun.New(t.Context(), t, nil).Hush()
 	tr.Add(source.Source{

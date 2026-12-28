@@ -188,10 +188,8 @@ func Setup(tb testing.TB) *secret.Registry {
 		tb.Skip("the golden files hold Unix paths")
 	}
 
-	// pgx reads these, and the files under the home directory.
-	tu.UnsetPostgresEnvars(tb)
+	tu.IsolatePostgres(tb)
 	dir := tu.TempDir(tb)
-	tb.Setenv("HOME", dir)
 	for _, name := range []string{"PGPASSFILE", "PGSERVICEFILE"} {
 		fpath := filepath.Join(dir, strings.ToLower(name))
 		if err := os.WriteFile(fpath, nil, 0o600); err != nil {
