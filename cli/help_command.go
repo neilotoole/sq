@@ -134,12 +134,14 @@ func shortExamples(cmd *cobra.Command) string {
   $ sq add postgres://user@localhost/sakila -p`
 	case "inspect":
 		return `  $ sq inspect
+  $ sq inspect @pg1 --overview -v --yaml
   $ sq inspect @pg1.actor
   $ sq inspect --html @pg1 -o schema.html`
 	case "sql":
 		return `  $ sq sql 'SELECT * FROM actor LIMIT 5'
   $ sq sql --src=@pg1 'SELECT count(*) FROM actor'
-  $ sq sql -C 'SELECT * FROM actor' -o actor.csv`
+  $ sq sql -C 'SELECT * FROM actor' -o actor.csv
+  $ sq sql --script schema.sql`
 	case "diff":
 		return `  $ sq diff @prod @staging
   $ sq diff @prod.actor @staging.actor

@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // newTestDriver returns a driver whose connections use f. If f is nil, the
@@ -37,7 +38,7 @@ func newTestDriver(f *fakeBQ) *driveri {
 
 // testSource returns the source that testConfig describes.
 func testSource() *source.Source {
-	return &source.Source{Handle: "@bq", Type: Type, Location: "bigquery://proj/ds"}
+	return &source.Source{Handle: "@bq", Location: location.Parse(Type, "bigquery://proj/ds")}
 }
 
 func TestProvider(t *testing.T) {
@@ -59,7 +60,6 @@ func TestDialect(t *testing.T) {
 	require.Equal(t, jointype.All(), d.Joins)
 	require.Equal(t, dialect.TxNone, d.TxSupport)
 	require.True(t, d.Catalog)
-	require.True(t, d.CatalogConnect)
 
 	require.Equal(t, "(?, ?), (?, ?), (?, ?)", d.Placeholders(2, 3))
 	require.Equal(t, "(?)", d.Placeholders(1, 1))
@@ -198,7 +198,11 @@ func TestConfigFor(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := options.NewContext(t.Context(), tc.global)
 			src := &source.Source{
-				Handle: "@bq", Type: Type, Location: tc.loc, Catalog: tc.catalog, Schema: tc.schema, Options: tc.src,
+				Handle:   "@bq",
+				Location: location.Parse(Type, tc.loc),
+				Catalog:  tc.catalog,
+				Schema:   tc.schema,
+				Options:  tc.src,
 			}
 			tc.want.Handle = "@bq"
 			got, err := d.configFor(ctx, src)
@@ -208,7 +212,9 @@ func TestConfigFor(t *testing.T) {
 	}
 
 	// As from a placeholder, whose value isn't known when the source is added.
-	_, err := d.configFor(t.Context(), &source.Source{Handle: "@bq", Type: Type, Location: "bigquery://hunter2"})
+	_, err := d.configFor(t.Context(), &source.Source{
+		Handle: "@bq", Location: location.Parse(Type, "bigquery://hunter2"),
+	})
 	require.ErrorContains(t, err, "@bq")
 	require.NotContains(t, err.Error(), "hunter2")
 }
@@ -230,12 +236,12 @@ func TestValidateSource(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &source.Source{Handle: "@bq", Type: Type, Location: tc.loc}
+			src := &source.Source{Handle: "@bq", Location: location.Parse(Type, tc.loc)}
 			got, err := d.ValidateSource(src)
 			require.NoError(t, err)
-			require.Equal(t, tc.want, got.Location)
+			require.Equal(t, tc.want, got.Location.Reveal())
 			require.Equal(t, "@bq", got.Handle)
-			require.Equal(t, tc.loc, src.Location, "the original source must not change")
+			require.Equal(t, tc.loc, src.Location.Reveal(), "the original source must not change")
 		})
 	}
 
@@ -246,11 +252,13 @@ func TestValidateSource(t *testing.T) {
 		"${env:A}/d",
 		"${env:A",
 	} {
-		_, err = d.ValidateSource(&source.Source{Handle: "@bq", Type: Type, Location: loc})
+		_, err = d.ValidateSource(&source.Source{Handle: "@bq", Location: location.Parse(Type, loc)})
 		require.Error(t, err, loc)
 	}
 
-	_, err = d.ValidateSource(&source.Source{Handle: "@bq", Type: drivertype.Pg, Location: "bigquery://p/d"})
+	_, err = d.ValidateSource(&source.Source{
+		Handle: "@bq", Location: location.Parse(drivertype.Pg, "bigquery://p/d"),
+	})
 	require.Error(t, err)
 }
 
@@ -262,11 +270,11 @@ func TestValidateSource_NoHome(t *testing.T) {
 	d := newTestDriver(nil)
 
 	for _, loc := range []string{"bigquery://p/d", "bigquery://p/d?credentials_file=k.json"} {
-		_, err := d.ValidateSource(&source.Source{Handle: "@bq", Type: Type, Location: loc})
+		_, err := d.ValidateSource(&source.Source{Handle: "@bq", Location: location.Parse(Type, loc)})
 		require.NoError(t, err, loc)
 	}
 	_, err := d.ValidateSource(&source.Source{
-		Handle: "@bq", Type: Type, Location: "bigquery://p/d?credentials_file=~/k.json",
+		Handle: "@bq", Location: location.Parse(Type, "bigquery://p/d?credentials_file=~/k.json"),
 	})
 	require.Error(t, err)
 }

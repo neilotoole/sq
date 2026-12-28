@@ -18,6 +18,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
@@ -33,10 +34,9 @@ func testConfig(t *testing.T) (Config, *int) {
 		{Name: "mine", Unusable: "broken", Problem: "invalid YAML: [2:9] sequence end token ']' not found", User: true},
 	}
 	return Config{
-		Items:  items,
-		Pr:     pr,
-		Status: "Terminal: dark background, 256 colors",
-		Preview: func(i, _ int) string {
+		Items: items,
+		Pr:    pr,
+		Preview: func(i, _ int, _ theme.Background) string {
 			*calls++
 			return "preview of " + items[i].Name + "\nactor_id  first_name"
 		},
@@ -126,14 +126,14 @@ func TestModel_view(t *testing.T) {
 	}
 	require.Len(t, strings.Split(v, "\n"), 12)
 
-	require.NotContains(t, v, "Terminal:", "the status doesn't fit in 70 columns")
-
 	// Previews are cached.
 	m.content()
 	require.Equal(t, 1, *calls)
 
+	// A new width rebuilds the preview.
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 12})
-	require.Contains(t, m.content(), "Terminal: dark background, 256 colors")
+	require.Contains(t, m.content(), "preview of default")
+	require.Equal(t, 2, *calls)
 
 	// A broken theme's preview explains it, so the browser doesn't repeat
 	// its problem.
@@ -141,7 +141,6 @@ func TestModel_view(t *testing.T) {
 	v = m.content()
 	require.Contains(t, v, "preview of mine")
 	require.NotContains(t, v, "invalid YAML")
-	// The resize to 120 columns rebuilt default's preview for the new width.
 	require.Equal(t, 3, *calls)
 }
 
@@ -388,7 +387,7 @@ func TestModel_viewDescription(t *testing.T) {
 // list doesn't fit, and "↓ more" when the preview is cut off.
 func TestModel_moreIndicators(t *testing.T) {
 	cfg, _ := testConfig(t)
-	cfg.Preview = func(int, int) string { return strings.Repeat("line\n", 20) }
+	cfg.Preview = func(int, int, theme.Background) string { return strings.Repeat("line\n", 20) }
 	m := newModel(cfg)
 	// Four list rows: the screen less the blank top row, the header and
 	// blank rows, and the two blank rows and help line at the bottom.
@@ -436,7 +435,7 @@ func TestModel_scrollCounts(t *testing.T) {
 	for i := range 10 {
 		items = append(items, Item{Name: fmt.Sprintf("u%02d", i), User: true})
 	}
-	m := newModel(Config{Items: items, Pr: pr, Preview: func(int, int) string { return "x" }})
+	m := newModel(Config{Items: items, Pr: pr, Preview: func(int, int, theme.Background) string { return "x" }})
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
 
 	check := func() {
@@ -500,7 +499,7 @@ func bigConfig(t *testing.T) Config {
 	for i := range 10 {
 		items = append(items, Item{Name: fmt.Sprintf("u%02d", i), User: true})
 	}
-	return Config{Items: items, Pr: pr, Preview: func(int, int) string { return "preview" }}
+	return Config{Items: items, Pr: pr, Preview: func(int, int, theme.Background) string { return "preview" }}
 }
 
 // leftRows returns the list pane's rows below the header, trimmed.
@@ -629,7 +628,7 @@ func TestModel_noReload(t *testing.T) {
 	require.Nil(t, m.Init())
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
 	require.NotContains(t, m.content(), "reload")
-	require.Contains(t, m.content(), "enter use theme   q quit")
+	require.Contains(t, m.content(), "enter use theme   m light mode   q quit")
 }
 
 // TestModel_reload checks a reload after theme files change: the themes are read again, previews
@@ -638,12 +637,12 @@ func TestModel_noReload(t *testing.T) {
 func TestModel_reload(t *testing.T) {
 	cfg, calls := testConfig(t)
 	var reloadErr error
-	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+	cfg.Reload = func() ([]Item, PreviewFunc, error) {
 		if reloadErr != nil {
 			return nil, nil, reloadErr
 		}
 		items := []Item{{Name: "added"}, {Name: "catppuccin"}, {Name: "default", Active: true}, {Name: "nord"}}
-		return items, func(i, _ int) string { return "new preview of " + items[i].Name }, nil
+		return items, func(i, _ int, _ theme.Background) string { return "new preview of " + items[i].Name }, nil
 	}
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
@@ -664,7 +663,7 @@ func TestModel_reload(t *testing.T) {
 
 	reloadErr = errors.New("permission denied")
 	changeFiles(m)
-	require.Contains(t, m.content(), "reload: permission denied")
+	require.Contains(t, m.content(), "Can't reload your themes: permission denied")
 	require.Len(t, m.cfg.Items, 4, "a failed reload keeps the themes")
 }
 
@@ -702,20 +701,18 @@ func TestModel_noUserThemes(t *testing.T) {
 	require.NotContains(t, m.content(), "none yet")
 }
 
-// TestModel_statusRightAligned checks that the terminal status ends at the
-// right margin, and is dropped when it doesn't fit.
-func TestModel_statusRightAligned(t *testing.T) {
+// TestModel_titleRow checks that the row with the theme's title has nothing
+// else in it, which would look like information about the theme.
+func TestModel_titleRow(t *testing.T) {
 	cfg, _ := testConfig(t)
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 12})
-	lines := strings.Split(m.content(), "\n")
-	help := lines[len(lines)-1]
-	require.True(t, strings.HasSuffix(help, cfg.Status), help)
-	require.Equal(t, 120-2, ansi.StringWidth(help))
-
-	m.Update(tea.WindowSizeMsg{Width: 70, Height: 12})
-	lines = strings.Split(m.content(), "\n")
-	require.NotContains(t, lines[len(lines)-1], "Terminal:")
+	send(m, "g")
+	for _, title := range []string{"Catppuccin", "Default", "nord", "mine"} {
+		row := strings.Split(m.content(), "\n")[1]
+		require.Regexp(t, "^  THEMES +│ +"+title+"$", row)
+		send(m, "j")
+	}
 }
 
 // TestModel_userGroupStyles checks the user subheading (muted and bold) and
@@ -748,7 +745,7 @@ func TestModel_starterPreview(t *testing.T) {
 	}
 	const line = "  # $schema: https://sq.io/jsonschema/latest/theme.schema.json"
 	cfg := Config{
-		Items: items, Pr: pr, Preview: func(int, int) string { return "preview" },
+		Items: items, Pr: pr, Preview: func(int, int, theme.Background) string { return "preview" },
 		NoUserThemes: Item{Name: "none yet", Title: "Your own themes", Description: "Add one."},
 		NoUserThemesBody: func(width int) string {
 			if width < 62 {
@@ -782,19 +779,17 @@ func TestModel_starterPreview(t *testing.T) {
 // columns, in full, in the row above the help line, which keeps its keys.
 func TestModel_reloadErrorShown(t *testing.T) {
 	cfg, _ := testConfig(t)
-	cfg.Reload = func() ([]Item, func(int, int) string, error) {
-		return nil, nil, errors.New("open /home/alice/.config/sq/themes: permission denied")
+	cfg.Reload = func() ([]Item, PreviewFunc, error) {
+		return nil, nil, errors.New("read themes dir: permission denied")
 	}
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 14})
-	require.NotContains(t, m.content(), "Terminal:", "the status doesn't fit at 80 columns")
-	blank := noticeLine(m.content())
-	require.Empty(t, blank, "the row above the help line is blank without a notice")
+	require.Empty(t, noticeLine(m.content()), "the row above the help line is blank without a notice")
 
 	changeFiles(m)
-	require.Equal(t, " ✗ reload: open /home/alice/.config/sq/themes: permission denied", noticeLine(m.content()))
+	require.Equal(t, " ✗ Can't reload your themes: read themes dir: permission denied", noticeLine(m.content()))
 	help := lastLine(m.content())
-	require.Equal(t, " ↑/↓ up/down   enter use theme   q quit", help, "the keys stay")
+	require.Equal(t, " ↑/↓ up/down   enter use theme   m light mode   q quit", help, "the keys stay")
 
 	send(m, "j")
 	require.Empty(t, noticeLine(m.content()), "the notice lasts until the next key")
@@ -806,23 +801,23 @@ func TestModel_reloadErrorShown(t *testing.T) {
 // ones, with the notice cut short if need be.
 func TestModel_noticeShortWindow(t *testing.T) {
 	cfg, _ := testConfig(t)
-	cfg.Reload = func() ([]Item, func(int, int) string, error) {
-		return nil, nil, errors.New("open /home/alice/.config/sq/themes: permission denied")
+	cfg.Reload = func() ([]Item, PreviewFunc, error) {
+		return nil, nil, errors.New("read themes dir: permission denied")
 	}
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 5})
 	changeFiles(m)
 	// The full keys fit at 80, but would leave the notice no room.
 	help := lastLine(m.content())
-	require.Contains(t, help, "enter use   q quit")
-	require.Contains(t, help, "✗ reload: open")
+	require.Contains(t, help, "enter use   m light   q quit")
+	require.Contains(t, help, "✗ Can't reload your")
 	require.True(t, strings.HasSuffix(help, "…"), "the notice is cut short: %q", help)
 	require.LessOrEqual(t, ansi.StringWidth(help), 80-2)
 
 	m.Update(tea.WindowSizeMsg{Width: 160, Height: 5})
 	changeFiles(m)
 	help = lastLine(m.content())
-	require.Contains(t, help, "enter use theme   q quit")
+	require.Contains(t, help, "enter use theme   m light mode   q quit")
 	require.True(t, strings.HasSuffix(help, "permission denied"), help)
 
 	// At height 6 there's a row above the help line for it, and the keys
@@ -831,8 +826,8 @@ func TestModel_noticeShortWindow(t *testing.T) {
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 6})
 		changeFiles(m)
 		require.Len(t, strings.Split(m.content(), "\n"), 6)
-		require.Contains(t, noticeLine(m.content()), "✗ reload: open", width)
-		require.NotContains(t, lastLine(m.content()), "reload: open", width)
+		require.Contains(t, noticeLine(m.content()), "✗ Can't reload your", width)
+		require.NotContains(t, lastLine(m.content()), "Can't reload", width)
 	}
 }
 
@@ -880,7 +875,7 @@ func TestWrapPath(t *testing.T) {
 func TestModel_unusableNoPreview(t *testing.T) {
 	cfg, _ := testConfig(t)
 	cfg.Pr.EnableColor(true)
-	cfg.Preview = func(int, int) string { return "" }
+	cfg.Preview = func(int, int, theme.Background) string { return "" }
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 14})
 	send(m, "G")
@@ -898,7 +893,7 @@ func TestModel_descPadding(t *testing.T) {
 		{Name: "two", Description: strings.Repeat("A longer description that wraps. ", 3)},
 		{Name: "three"},
 	}
-	cfg := Config{Items: items, Pr: pr, Preview: func(int, int) string { return "Source: built-in" }}
+	cfg := Config{Items: items, Pr: pr, Preview: func(int, int, theme.Background) string { return "Source: built-in" }}
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 90, Height: 30})
 
@@ -955,6 +950,73 @@ func TestModel_helpChoose(t *testing.T) {
 	require.Contains(t, help(), "enter use theme")
 }
 
+// TestModel_mode checks the m key: it switches the preview between dark and
+// light mode, starting with Config.Mode, and the help line says which mode it
+// switches to. The mode stays the same on the next theme, in a resized window
+// and after a reload. While the d key is asking, m cancels, like any other key.
+func TestModel_mode(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Items[2].DeletePath = "/x/nord.yml"
+	cfg.Delete = func(Item) (string, error) { return "", nil }
+	built := map[string]int{}
+	cfg.Mode = theme.Light
+	cfg.Preview = func(i, _ int, mode theme.Background) string {
+		text := cfg.Items[i].Name + " in " + mode.String() + " mode"
+		built[text]++
+		return text
+	}
+	cfg.Reload = func() ([]Item, PreviewFunc, error) { return cfg.Items, cfg.Preview, nil }
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
+	require.Contains(t, m.content(), "default in light mode")
+	require.Contains(t, lastLine(m.content()), "enter use theme   m dark mode   q quit")
+
+	send(m, "m")
+	require.Contains(t, m.content(), "default in dark mode")
+	require.Contains(t, lastLine(m.content()), "enter use theme   m light mode   q quit")
+
+	send(m, "m")
+	require.Contains(t, m.content(), "default in light mode")
+	require.Equal(t, 1, built["default in light mode"], "it's kept from the first time")
+
+	send(m, "m", "j")
+	require.Contains(t, m.content(), "nord in dark mode")
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 14})
+	require.Contains(t, m.content(), "nord in dark mode")
+	changeFiles(m)
+	require.Contains(t, m.content(), "nord in dark mode")
+	require.Equal(t, 3, built["nord in dark mode"], "it's built again for the new width, and after the reload")
+
+	send(m, "d")
+	require.NotNil(t, m.deleting)
+	send(m, "m")
+	require.Nil(t, m.deleting)
+	require.Contains(t, m.content(), "nord in dark mode")
+
+	send(m, "enter")
+	require.Equal(t, "nord", m.chosen)
+}
+
+// TestModel_modeNoExamples checks that there's no m key on a broken theme, or
+// on the placeholder for no user themes. Neither has a preview in a theme's
+// colors, so m there would only change the other themes, out of sight.
+func TestModel_modeNoExamples(t *testing.T) {
+	for _, name := range []string{"mine", "none yet"} {
+		cfg, _ := testConfig(t)
+		if name == "none yet" {
+			cfg.Items = cfg.Items[:3]
+			cfg.NoUserThemes = Item{Name: name}
+		}
+		m := newModel(cfg)
+		m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
+		send(m, "G")
+		require.Contains(t, leftRows(m.content()), "▸ "+name)
+		require.Contains(t, lastLine(m.content()), "up/down   q quit")
+		send(m, "m", "g")
+		require.Contains(t, lastLine(m.content()), "m light mode", "still in dark mode after m on %s", name)
+	}
+}
+
 // TestModel_create checks the c key: on the placeholder for no user
 // themes, it creates a theme, reloads, highlights the new theme and shows
 // the notice; elsewhere it does nothing, and it's in the help line only on
@@ -966,7 +1028,7 @@ func TestModel_create(t *testing.T) {
 	cfg.NoUserThemes = Item{Name: "none yet", Title: "Your own themes"}
 	cfg.NoUserThemesBody = func(int) string { return "" }
 	var created bool
-	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+	cfg.Reload = func() ([]Item, PreviewFunc, error) {
 		items := slices.Clone(builtins)
 		if created {
 			items = append(items, Item{Name: "personal", User: true})
@@ -996,11 +1058,11 @@ func TestModel_create(t *testing.T) {
 	require.Equal(t, 0, calls)
 
 	send(m, "G")
-	require.Contains(t, help(), "c create theme")
+	require.Equal(t, " ↑/↓ up/down   c create theme   q quit", help())
 	createErr = errors.New("permission denied")
 	send(m, "c")
 	require.Equal(t, 1, calls)
-	require.Contains(t, noticeLine(m.content()), "create theme: permission denied")
+	require.Equal(t, " ✗ Can't create the theme: permission denied", noticeLine(m.content()))
 	require.True(t, m.cfg.Items[m.cursor].placeholder, "a failure leaves the cursor where it was")
 
 	createErr = nil
@@ -1023,6 +1085,19 @@ func TestModel_create(t *testing.T) {
 	require.Equal(t, " ✓ Reloaded: no themes of your own yet.", noticeLine(m.content()))
 }
 
+// TestModel_deleteHelpNarrow checks that while the d key's question is open,
+// the help line says that y deletes, even in a window so narrow that the help
+// line uses short descriptions.
+func TestModel_deleteHelpNarrow(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+	m.deleting = &cfg.Items[3]
+	for _, width := range []int{80, 30, 20} {
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 20})
+		require.Contains(t, lastLine(m.content()), "y delete", width)
+	}
+}
+
 // TestModel_edit checks the e key: on an item with an EditPath, it runs the
 // editor and, when the editor exits, reloads the themes and stays on the
 // theme; on others it does nothing, and it's in the help line only where
@@ -1031,7 +1106,7 @@ func TestModel_edit(t *testing.T) {
 	cfg, _ := testConfig(t)
 	cfg.Items[3].EditPath = "/x/mine.yml"
 	reloads := 0
-	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+	cfg.Reload = func() ([]Item, PreviewFunc, error) {
 		reloads++
 		return cfg.Items, cfg.Preview, nil
 	}
@@ -1067,9 +1142,9 @@ func TestModel_edit(t *testing.T) {
 	// The reload puts a new theme before the edited one: the cursor stays
 	// on the edited theme.
 	items := append([]Item{{Name: "aardvark"}}, cfg.Items...)
-	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+	cfg.Reload = func() ([]Item, PreviewFunc, error) {
 		reloads++
-		return items, func(i, _ int) string { return "preview of " + items[i].Name }, nil
+		return items, func(i, _ int, _ theme.Background) string { return "preview of " + items[i].Name }, nil
 	}
 	m.cfg.Reload = cfg.Reload
 	m.Update(editedMsg{name: "mine", file: "mine.yml"})
@@ -1088,15 +1163,19 @@ func TestModel_edit(t *testing.T) {
 	m.Update(editedMsg{name: "mine", file: "mine.yml"})
 	require.Equal(t, "✓ Reloaded mine.yml.", strings.TrimSpace(noticeLine(m.content())))
 
-	m.Update(editedMsg{name: "mine", file: "mine.yml", err: errors.New("exit status 1")})
+	// The editor's errors are sentences, so the notice doesn't add to them.
+	m.Update(editedMsg{name: "mine", file: "mine.yml", err: errors.New("there was a problem: exit status 1")})
 	require.Equal(t, 4, reloads)
-	require.Contains(t, noticeLine(m.content()), "edit theme: exit status 1")
+	require.Equal(t, " ✗ There was a problem: exit status 1", noticeLine(m.content()))
 
-	// An error with a line break stays on the notice's row.
+	// An error or a file name with a line break stays on the notice's row.
 	rows := strings.Count(m.content(), "\n")
 	m.Update(editedMsg{name: "mine", file: "mine.yml", err: errors.New("bad\nname")})
 	require.Equal(t, rows, strings.Count(m.content(), "\n"))
-	require.Contains(t, noticeLine(m.content()), "edit theme: bad·name")
+	require.Equal(t, " ✗ Bad·name", noticeLine(m.content()))
+	m.Update(editedMsg{name: "mine", file: "mi\nne.yml"})
+	require.Equal(t, rows, strings.Count(m.content(), "\n"))
+	require.Equal(t, " ✓ Reloaded mi·ne.yml.", noticeLine(m.content()))
 
 	// The file edited was the one mine extends, the one with the problem:
 	// the notice names the theme that enter uses.
@@ -1110,7 +1189,7 @@ func TestModel_edit(t *testing.T) {
 	items = slices.Delete(items, 4, 5)
 	m.Update(editedMsg{name: "mine", file: "mine.yml"})
 	require.NotEqual(t, "mine", m.cfg.Items[m.cursor].Name)
-	require.Equal(t, m.done(m.hint(m.reloadedNotice())), m.notice)
+	require.Equal(t, m.done(m.reloadedNotice()), m.notice)
 	require.NotContains(t, noticeLine(m.content()), "mine.yml")
 
 	// Without an editor, there's no e key.
@@ -1139,29 +1218,31 @@ func TestEditorRun(t *testing.T) {
 
 // TestModel_helpShort checks that when the help line's full descriptions
 // don't fit, all the keys switch to short ones, and that at 80 columns the
-// full ones fit, even with five keys.
+// short ones fit, even with six keys.
 func TestModel_helpShort(t *testing.T) {
 	cfg, _ := testConfig(t)
 	cfg.Items[3] = Item{Name: "mine", User: true, EditPath: "/x/mine.yml", DeletePath: "/x/mine.yml"}
-	cfg.Reload = func() ([]Item, func(int, int) string, error) { return cfg.Items, cfg.Preview, nil }
+	cfg.Reload = func() ([]Item, PreviewFunc, error) { return cfg.Items, cfg.Preview, nil }
 	cfg.Editor = func(string) error { return nil }
 	cfg.Delete = func(Item) (string, error) { return "", nil }
 	m := newModel(cfg)
 	send(m, "G")
 
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
-	require.Equal(t, " ↑/↓ up/down   enter use theme   e edit theme   d delete theme   q quit",
+	m.Update(tea.WindowSizeMsg{Width: 90, Height: 20})
+	require.Equal(t, " ↑/↓ up/down   enter use theme   m light mode   e edit theme   d delete theme   q quit",
 		lastLine(m.content()))
 
-	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
-	require.Equal(t, " ↑/↓   enter use   e edit   d delete   q quit", lastLine(m.content()))
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	require.Equal(t, " ↑/↓   enter use   m light   e edit   d delete   q quit", lastLine(m.content()))
+	send(m, "m")
+	require.Equal(t, " ↑/↓   enter use   m dark   e edit   d delete   q quit", lastLine(m.content()))
 
 	// On the placeholder for no user themes, with the c key.
 	cfg, _ = testConfig(t)
 	cfg.Items = cfg.Items[:3]
 	cfg.NoUserThemes = Item{Name: "none yet"}
 	cfg.NoUserThemesBody = func(int) string { return "" }
-	cfg.Reload = func() ([]Item, func(int, int) string, error) { return cfg.Items, cfg.Preview, nil }
+	cfg.Reload = func() ([]Item, PreviewFunc, error) { return cfg.Items, cfg.Preview, nil }
 	cfg.Create = func() (string, string, error) { return "", "", errors.New("unused") }
 	m = newModel(cfg)
 	send(m, "G")
@@ -1170,13 +1251,14 @@ func TestModel_helpShort(t *testing.T) {
 }
 
 // TestModel_noticeStyle checks a notice's status mark and styles: a check
-// in the success style and the text in the hint style for what worked, and
-// a cross and the text in the error style for what failed.
+// in the success style, or an exclamation mark in the warning style, before text
+// in the terminal's own text color; and a cross and the text in the error style
+// for what failed.
 func TestModel_noticeStyle(t *testing.T) {
 	cfg, _ := testConfig(t)
 	cfg.Pr.EnableColor(true)
 	fail := false
-	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+	cfg.Reload = func() ([]Item, PreviewFunc, error) {
 		if fail {
 			return nil, nil, errors.New("permission denied")
 		}
@@ -1185,23 +1267,88 @@ func TestModel_noticeStyle(t *testing.T) {
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	changeFiles(m)
-	text := "Reloaded your themes: 1, 1 broken."
-	require.Contains(t, m.content(), cfg.Pr.Success.Sprint("✓")+" "+cfg.Pr.Hint.Sprint(text))
-	require.NotEqual(t, cfg.Pr.Hint.Sprint(text), cfg.Pr.Muted.Sprint(text),
-		"the hint style differs from the help line's muted descriptions")
+	require.Contains(t, m.content(), "\n "+cfg.Pr.Success.Sprint("✓")+" Reloaded your themes: 1, 1 broken.\n")
 	// An edited theme that's still broken: what worked, but left a problem.
 	m.Update(editedMsg{name: "mine", file: "mine.yml"})
-	require.Contains(t, m.content(), cfg.Pr.Warning.Sprint("!")+" "+cfg.Pr.Hint.Sprint("Reloaded "))
+	require.Contains(t, m.content(), "\n "+cfg.Pr.Warning.Sprint("!")+" Reloaded "+
+		cfg.Pr.Location.Sprint("mine.yml")+": it's broken.\n")
 	fail = true
 	changeFiles(m)
-	require.Contains(t, m.content(), cfg.Pr.Error.Sprint("✗ reload: permission denied"))
+	require.Contains(t, m.content(), "\n "+cfg.Pr.Error.Sprint("✗ Can't reload your themes: permission denied")+"\n")
+}
+
+// TestModel_noticeNames checks that a theme's name in a notice has the same style
+// as in the list, including in the text from Config.
+func TestModel_noticeNames(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Pr.EnableColor(true)
+	name, file := cfg.Pr.Name.Sprint, cfg.Pr.Location.Sprint
+	cfg.Items[3].DeletePath = "/x/mine.yml"
+	cfg.Items[3].DeleteNote = "In use (switches to " + name("default") + ")."
+	cfg.Reload = func() ([]Item, PreviewFunc, error) { return cfg.Items, cfg.Preview, nil }
+	cfg.Delete = func(Item) (string, error) { return "now using " + name("default"), nil }
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	require.Contains(t, m.content(), "\n  "+name("nord")+" ", "the list's style")
+	send(m, "G")
+	m.cfg.Items[3].Unusable = ""
+
+	m.Update(editedMsg{name: "mine", file: "parent.yml"})
+	require.Contains(t, m.content(),
+		" Reloaded "+file("parent.yml")+": press "+m.key("enter")+" to use "+name("mine")+".\n")
+	send(m, "d")
+	require.Contains(t, m.content(), " Delete "+file("mine.yml")+"? In use (switches to "+name("default")+").\n")
+	send(m, "y")
+	require.Contains(t, m.content(), " Deleted "+file("mine.yml")+": now using "+name("default")+".\n")
+}
+
+// TestModel_noticeShade checks the background of a notice: from the left edge
+// of the window to a column after the text, also if the text is cut. The row has
+// none without a notice, and neither does a notice in the help line, in a window
+// too short for a row of its own.
+func TestModel_noticeShade(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Pr.EnableColor(true)
+	cfg.NoticeShade = colorz.RGBColor(53, 57, 64)
+	const on = "\x1b[48;2;53;57;64m"
+	cfg.Items[3].DeletePath = "/x/mine.yml"
+	cfg.Reload = func() ([]Item, PreviewFunc, error) { return cfg.Items, cfg.Preview, nil }
+	cfg.Delete = func(Item) (string, error) { return "", errors.New("permission denied") }
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	require.NotContains(t, m.content(), on)
+
+	for _, tc := range []struct {
+		width int
+		keys  []string
+		want  string
+	}{
+		{80, []string{"G", "d"}, " ! Delete mine.yml? "},
+		{80, []string{"G", "d", "y"}, " ✗ Can't delete mine.yml: permission denied "},
+		{30, []string{"G", "d", "y"}, " ✗ Can't delete mine.yml: p… "},
+	} {
+		m = newModel(cfg)
+		m.Update(tea.WindowSizeMsg{Width: tc.width, Height: 20})
+		send(m, tc.keys...)
+		lines := strings.Split(m.content(), "\n")
+		row := lines[len(lines)-2]
+		require.Equal(t, tc.want, ansi.Strip(row))
+		require.True(t, strings.HasPrefix(row, on+" "), "%q", row)
+		require.Regexp(t, ` \x1b\[(0|49)m$`, row, "it's on the background to the end")
+		require.NotRegexp(t, `\x1b\[(0|49)m.`, row, "%q", row)
+		require.Equal(t, 1, strings.Count(m.content(), on), "only the notice is")
+	}
+
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 5})
+	require.Contains(t, lastLine(m.content()), "Can't delete mine.yml")
+	require.NotContains(t, m.content(), on)
 }
 
 // TestModel_reloadedNotice checks that a reload's notice says what it
 // found: how many themes of your own, and how many are broken.
 func TestModel_reloadedNotice(t *testing.T) {
 	cfg, _ := testConfig(t)
-	cfg.Reload = func() ([]Item, func(int, int) string, error) { return cfg.Items, cfg.Preview, nil }
+	cfg.Reload = func() ([]Item, PreviewFunc, error) { return cfg.Items, cfg.Preview, nil }
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	changeFiles(m)
@@ -1220,8 +1367,8 @@ func TestModel_reloadedNotice(t *testing.T) {
 
 // TestModel_noticeParts checks the "Created" notice's wording and styles:
 // it offers enter to use the new theme, or e to edit it if there's an
-// editor; its text is in the hint style, the file like the details'
-// Source line, and the keys in bold, as elsewhere in the browser's text.
+// editor; the file is in the location style, and the keys in bold, as elsewhere
+// in the browser's text.
 func TestModel_noticeParts(t *testing.T) {
 	cfg, _ := testConfig(t)
 	cfg.Pr.EnableColor(true)
@@ -1229,7 +1376,7 @@ func TestModel_noticeParts(t *testing.T) {
 	cfg.Items = builtins
 	cfg.NoUserThemes = Item{Name: "none yet"}
 	cfg.NoUserThemesBody = func(int) string { return "" }
-	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+	cfg.Reload = func() ([]Item, PreviewFunc, error) {
 		mine := Item{Name: "personal", User: true, EditPath: "/home/alice/.config/sq/themes/personal.yml"}
 		return append(slices.Clone(builtins), mine), cfg.Preview, nil
 	}
@@ -1241,9 +1388,8 @@ func TestModel_noticeParts(t *testing.T) {
 
 	pr := cfg.Pr
 	bold := colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint
-	want := pr.Success.Sprint("✓") + " " + pr.Hint.Sprint("Created ") + browse.Quiet(pr, pr.Location)("personal.yml") +
-		pr.Hint.Sprint(": press ") + bold("enter") + pr.Hint.Sprint(" to use it, or ") + bold("e") +
-		pr.Hint.Sprint(" to edit it.")
+	want := pr.Success.Sprint("✓") + " Created " + pr.Location.Sprint("personal.yml") + ": press " +
+		bold("enter") + " to use it, or " + bold("e") + " to edit it."
 	require.Contains(t, m.content(), want)
 	require.Equal(t, " ✓ Created personal.yml: press enter to use it, or e to edit it.", noticeLine(m.content()))
 }
@@ -1257,7 +1403,7 @@ func TestModel_watch(t *testing.T) {
 	var reloadErr error
 	cfg.State = func() string { return state }
 	cfg.LoadedState = "a"
-	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+	cfg.Reload = func() ([]Item, PreviewFunc, error) {
 		reloads++
 		return cfg.Items, cfg.Preview, reloadErr
 	}
@@ -1313,8 +1459,8 @@ func TestRun_watch(t *testing.T) {
 	state.Store("a")
 	cfg.State = func() string { return state.Load().(string) }
 	cfg.LoadedState = "a"
-	cfg.Reload = func() ([]Item, func(int, int) string, error) {
-		return cfg.Items, func(int, int) string { return "the new preview" }, nil
+	cfg.Reload = func() ([]Item, PreviewFunc, error) {
+		return cfg.Items, func(int, int, theme.Background) string { return "the new preview" }, nil
 	}
 	tm := teatest.NewTestModel(t, newModel(cfg), teatest.WithInitialTermSize(100, 20))
 	state.Store("b")
@@ -1334,7 +1480,7 @@ func TestModel_delete(t *testing.T) {
 	items[3].DeleteNote = "In use (switches to default). Breaks 2 themes."
 	cfg.NoUserThemes = Item{Name: "none yet"}
 	cfg.NoUserThemesBody = func(int) string { return "" }
-	cfg.Reload = func() ([]Item, func(int, int) string, error) { return items, cfg.Preview, nil }
+	cfg.Reload = func() ([]Item, PreviewFunc, error) { return items, cfg.Preview, nil }
 	var deleted []string
 	var result string
 	var deleteErr error
@@ -1358,7 +1504,7 @@ func TestModel_delete(t *testing.T) {
 	send(m, "d")
 	require.Equal(t, " ! Delete mine.yml? In use (switches to default). Breaks 2 themes.", noticeLine(m.content()),
 		"it fits at 80 columns")
-	require.Contains(t, lastLine(m.content()), " y delete   any other key cancel  ")
+	require.Equal(t, " y delete   any other key cancel", lastLine(m.content()))
 
 	// Any other key cancels, and does nothing else.
 	for _, k := range []string{"q", "esc", "enter", "n", "d", "k"} {
@@ -1381,11 +1527,11 @@ func TestModel_delete(t *testing.T) {
 	deleteErr = errors.New("permission denied")
 	send(m, "d", "y")
 	require.Equal(t, []string{"mine"}, deleted)
-	require.Equal(t, " ✗ delete theme: permission denied", noticeLine(m.content()))
+	require.Equal(t, " ✗ Can't delete mine.yml: permission denied", noticeLine(m.content()))
 
-	deleteErr, result = nil, "sq now uses default"
+	deleteErr, result = nil, "now using default"
 	send(m, "d", "y")
-	require.Equal(t, " ✓ Deleted mine.yml: sq now uses default.", noticeLine(m.content()))
+	require.Equal(t, " ✓ Deleted mine.yml: now using default.", noticeLine(m.content()))
 	require.True(t, m.cfg.Items[m.cursor].placeholder, "mine was the only user theme")
 	require.NotContains(t, lastLine(m.content()), "delete")
 }

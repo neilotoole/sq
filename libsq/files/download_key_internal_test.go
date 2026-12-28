@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -75,7 +76,7 @@ func TestDownloadState_detectTypeCachedDoesNotStaleTypedCache(t *testing.T) {
 	cacheDir := tu.TempDir(t, "cache")
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	loc := srvr.URL + "/data"
-	typedSrc := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: loc}
+	typedSrc := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, loc)}
 
 	// Instance 1: populate typedSrc's download and ingest cache with v1
 	// (no-cache so future checks must revalidate), and populate the type-less
@@ -96,7 +97,7 @@ func TestDownloadState_detectTypeCachedDoesNotStaleTypedCache(t *testing.T) {
 	require.NoError(t, fs1.WriteIngestChecksum(ctx, typedSrc, nil))
 
 	cacheControl.Store("max-age=300")
-	typ, err := fs1.DetectType(ctx, typedSrc.Handle, typedSrc.Location)
+	typ, err := fs1.DetectType(ctx, typedSrc.Handle, typedSrc.Location.Reveal())
 	require.NoError(t, err)
 	require.Equal(t, drivertype.CSV, typ)
 	require.NoError(t, fs1.Close())
@@ -110,7 +111,7 @@ func TestDownloadState_detectTypeCachedDoesNotStaleTypedCache(t *testing.T) {
 	// (populating downloadedFiles for the type-less source).
 	fs2 := newInternalFilesWithCache(t, nil, cacheDir)
 	addTestCSVDetector(fs2)
-	typ, err = fs2.DetectType(ctx, typedSrc.Handle, typedSrc.Location)
+	typ, err = fs2.DetectType(ctx, typedSrc.Handle, typedSrc.Location.Reveal())
 	require.NoError(t, err)
 	require.Equal(t, drivertype.CSV, typ)
 	require.Equal(t, reqsBefore, reqCount.Load(), "type-less DetectType served from disk cache")
@@ -154,9 +155,9 @@ func TestDownloadState_detectTypeStreamDoesNotHijackTypedIngest(t *testing.T) {
 	fs := newInternalFiles(t)
 	addTestCSVDetector(fs)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	typedSrc := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL + "/data"}
+	typedSrc := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL+"/data")}
 
-	typ, err := fs.DetectType(ctx, typedSrc.Handle, typedSrc.Location)
+	typ, err := fs.DetectType(ctx, typedSrc.Handle, typedSrc.Location.Reveal())
 	require.NoError(t, err)
 	require.Equal(t, drivertype.CSV, typ)
 
@@ -209,8 +210,8 @@ func TestDownloadState_sameHandleDifferentLocationsIsolated(t *testing.T) {
 
 	fs := newInternalFiles(t)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	srcA := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL + "/a"}
-	srcB := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL + "/b"}
+	srcA := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL+"/a")}
+	srcB := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL+"/b")}
 
 	// Start reading srcB without sealing, then read and seal srcA.
 	rB, err := fs.NewReader(ctx, srcB, false)
@@ -287,14 +288,12 @@ func TestDownloadState_sameHandleDifferentOptionsIsolated(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	srcA := &source.Source{
 		Handle:   "@remote",
-		Type:     drivertype.CSV,
-		Location: srvr.URL + "/data",
+		Location: location.Parse(drivertype.CSV, srvr.URL+"/data"),
 		Options:  options.Options{optMut.Key(): false},
 	}
 	srcB := &source.Source{
 		Handle:   "@remote",
-		Type:     drivertype.CSV,
-		Location: srvr.URL + "/data",
+		Location: location.Parse(drivertype.CSV, srvr.URL+"/data"),
 		Options:  options.Options{optMut.Key(): true},
 	}
 

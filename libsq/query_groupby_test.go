@@ -63,7 +63,7 @@ func TestOracleGroupAliasHint(t *testing.T) {
 	// Keep the driver error available and don't include bound values.
 	version, err := th.Open(src).DBSemver(th.Context)
 	require.NoError(t, err)
-	_, err = th.QuerySLQ(query+"having(.n > $limit)", map[string]string{"limit": "123456789"})
+	_, err = th.QuerySLQ(query+"having(.n > $limit)", map[string]any{"limit": "123456789"})
 	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
 	require.ErrorIs(t, err, errors.ErrUnsupported)
 	require.ErrorAs(t, err, &fe)
@@ -181,12 +181,12 @@ func TestOracleGroupAliasCharset(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.Ora).Clone()
 	src.Handle = "@win1252"
-	u, err := url.Parse(src.Location)
+	u, err := url.Parse(src.Location.Reveal())
 	require.NoError(t, err)
 	params := u.Query()
 	params.Set("CHARSET", "WE8MSWIN1252")
 	u.RawQuery = params.Encode()
-	src.Location = u.String()
+	src.Location = src.Location.WithText(u.String())
 	th.Add(src)
 
 	// The prefix is 20 bytes shorter on the wire. Oracle's offset for

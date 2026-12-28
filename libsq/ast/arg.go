@@ -6,7 +6,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 )
 
-// ArgNode implements the SQL "DISTINCT" clause.
+// ArgNode is a reference to a query variable, such as $name.
 type ArgNode struct {
 	key string
 	baseNode
