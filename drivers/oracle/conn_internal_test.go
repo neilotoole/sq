@@ -2,7 +2,9 @@ package oracle
 
 import (
 	"context"
+	sqldriver "database/sql/driver"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"reflect"
@@ -54,6 +56,7 @@ func TestConnectErr(t *testing.T) {
 			"no_answer_no_conn", expired, errors.New("attempt to set timeout on closed connection"),
 			"timeout waiting for the server to respond",
 		},
+		{"other", expired, errors.New("open trace.log: permission denied"), "open trace.log: permission denied"},
 		{"oracle", expired, network.NewOracleError(12514), network.NewOracleError(12514).Error()},
 		{"unreachable", expired, dialTimeout, "dial tcp: i/o timeout"},
 		{"refused", t.Context(), refused, refused.Error()},
@@ -61,6 +64,39 @@ func TestConnectErr(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.EqualError(t, connectErr(tc.ctx, tc.err), tc.want)
+		})
+	}
+}
+
+// TestConn_CallErr verifies which errors of go-ora are for a lost connection.
+func TestConn_CallErr(t *testing.T) {
+	const lost = "connection to the server was lost"
+	readErr := func(err error) error { return &net.OpError{Op: "read", Net: "tcp", Err: err} }
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string // Empty for err itself.
+	}{
+		{"bad_conn", sqldriver.ErrBadConn, lost},
+		{"eof", io.EOF, lost},
+		{"unexpected_eof", io.ErrUnexpectedEOF, lost + ": unexpected EOF"},
+		{"reset", readErr(syscall.ECONNRESET), lost + ": " + readErr(syscall.ECONNRESET).Error()},
+		{"tcp_timeout", readErr(syscall.ETIMEDOUT), lost + ": " + readErr(syscall.ETIMEDOUT).Error()},
+		{"deadline", readErr(os.ErrDeadlineExceeded), ""},
+		{"oracle", network.NewOracleError(942), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer func() { _ = server.Close() }()
+			c := &conn{Connection: &goora.Connection{}, netConn: client}
+			err := c.callErr(t.Context(), tc.err)
+			require.NotErrorIs(t, err, sqldriver.ErrBadConn)
+			require.Equal(t, tc.want != "", c.dropped.Load())
+			if tc.want == "" {
+				require.Equal(t, tc.err, err)
+				return
+			}
+			require.EqualError(t, err, tc.want)
 		})
 	}
 }

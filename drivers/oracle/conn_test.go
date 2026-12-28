@@ -189,8 +189,12 @@ func TestConn_ResetWhileRunning(t *testing.T) {
 			st := newScriptTest(t)
 			for _, setup := range []string{
 				"CREATE TABLE tbl(a NUMBER)",
-				"CREATE FUNCTION tbl_f RETURN NUMBER AS\n  PRAGMA AUTONOMOUS_TRANSACTION;\nBEGIN\n" +
-					"  INSERT INTO tbl VALUES (1);\n  COMMIT;\n  DBMS_SESSION.SLEEP(5);\n  RETURN 1;\nEND;",
+				"CREATE TABLE tbl_stop(a NUMBER)",
+				// After the COMMIT, the function waits until tbl_stop has a row.
+				"CREATE FUNCTION tbl_f RETURN NUMBER AS\n  PRAGMA AUTONOMOUS_TRANSACTION;\n  stopped NUMBER;\nBEGIN\n" +
+					"  INSERT INTO tbl VALUES (1);\n  COMMIT;\n  FOR i IN 1..900 LOOP\n" +
+					"    SELECT count(*) INTO stopped FROM tbl_stop;\n    EXIT WHEN stopped > 0;\n" +
+					"    DBMS_SESSION.SLEEP(0.1);\n  END LOOP;\n  RETURN 1;\nEND;",
 			} {
 				_, err := st.db.ExecContext(st.th.Context, strings.ReplaceAll(setup, "tbl", st.tbl))
 				require.NoError(t, err)
@@ -211,6 +215,8 @@ func TestConn_ResetWhileRunning(t *testing.T) {
 			require.Eventually(t, func() bool { return st.rowCount(t) > 0 }, time.Minute, 50*time.Millisecond)
 			proxy.reset(t)
 			err := <-errCh
+			_, stopErr := st.db.ExecContext(st.th.Context, "INSERT INTO "+st.tbl+"_stop VALUES (1)")
+			require.NoError(t, stopErr)
 			require.ErrorContains(t, err, "connection to the server was lost: ")
 			require.NotErrorIs(t, err, sqldriver.ErrBadConn)
 			require.NoError(t, db.PingContext(st.th.Context)) // It's a new connection.
@@ -327,6 +333,7 @@ func openProxied(t *testing.T, st *scriptTest, start func(addr string) string) d
 type cutProxy struct {
 	mu     sync.Mutex
 	client *net.TCPConn // The last one.
+	closed net.Conn     // The last one that closeWrite closed.
 }
 
 // openCutProxy opens the source of st through a cutProxy. The returned db has at
@@ -366,15 +373,31 @@ func (p *cutProxy) serve(client net.Conn, addr string) {
 	}
 	defer func() { _ = server.Close() }()
 	go func() { _, _ = io.Copy(client, server) }()
-	_, _ = io.Copy(server, client)
+	buf := make([]byte, 64*1024)
+	for {
+		n, err := client.Read(buf)
+		if err != nil {
+			return
+		}
+		p.mu.Lock()
+		closed := p.closed == client
+		p.mu.Unlock()
+		if closed {
+			continue
+		}
+		if _, err = server.Write(buf[:n]); err != nil {
+			return
+		}
+	}
 }
 
-// closeWrite closes the connection as a server does, other than that it still takes
-// what the client sends. Otherwise, that could cause a reset.
+// closeWrite closes the connection as a server does, other than that the proxy still
+// reads what the client sends, and discards it. Otherwise, that could cause a reset.
 func (p *cutProxy) closeWrite(t *testing.T) {
 	t.Helper()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.closed = p.client
 	require.NoError(t, p.client.CloseWrite())
 }
 

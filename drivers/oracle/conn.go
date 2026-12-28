@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -68,13 +69,12 @@ func connectErr(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return ctx.Err()
 	}
-	opErr, ok := errors.AsType[*net.OpError](err)
-	isDial := ok && opErr.Op == "dial"
-	_, isOracle := errors.AsType[*network.OracleError](err)
-	if ctx.Err() == nil || isDial || isOracle {
-		return err // As from sql.Open: the caller wraps it.
+	// The second is an error of go-ora, which has no type.
+	isClosed := errors.Is(err, net.ErrClosed) || strings.Contains(err.Error(), "closed connection")
+	if ctx.Err() != nil && isClosed {
+		return errz.New("timeout waiting for the server to respond")
 	}
-	return errz.New("timeout waiting for the server to respond")
+	return err // As from sql.Open: the caller wraps it.
 }
 
 // Driver implements [sqldriver.Connector].
@@ -321,7 +321,10 @@ func (c *conn) callErr(ctx context.Context, err error) error {
 		c.drop()
 		return errz.New(lost)
 	}
-	if opErr, ok := errors.AsType[*net.OpError](err); ok && !opErr.Timeout() {
+	// A deadline is one that go-ora has set. The server can still answer after that.
+	// If TCP gives up, it's another error, although its Timeout method returns true.
+	_, isNet := errors.AsType[*net.OpError](err)
+	if isNet && !errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF) {
 		c.drop()
 		return errz.Wrap(err, lost)
 	}
