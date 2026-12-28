@@ -507,6 +507,15 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// The having names the aggregate's alias, not a grouped column.
+			name: "range-order-by-later-aggregate-alias-having",
+			in:   `@sakila | .payment | .[0:50] | order_by(.n-) | .customer_id, count:n | group_by(.customer_id) | having(.n > 1)`,
+			want: []string{
+				`@sakila | .payment | .[0:50]`,
+				`.customer_id,count:n | order_by(.n-) | group_by(.customer_id) | having(.n>1)`,
+			},
+		},
+		{
 			// The group_by names customer_id by its alias.
 			name: "unique-order-by-group-key-alias-join-aggregate-alias",
 			in:   `@sakila | .payment | unique | order_by(.customer_id-) | join(.customer:c, .customer_id) | .payment.customer_id:id, count:customer_id | group_by(.id) | .[0:3]`,

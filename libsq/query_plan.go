@@ -1007,8 +1007,8 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 // moveAggregateOrder places an order_by on a later aggregate alias after that
 // projection, if the order_by reads the rows of a unique or a row range. It then
 // sorts the groups. Where it's written, it would sort the rows of a subquery that
-// the aggregate reads, and be dropped, because the subquery has no such column: see
-// pipeline.renderModel.
+// the aggregate reads, and be dropped, because a subquery that has no row range
+// doesn't render its order_by: see pipeline.renderModel.
 //
 // It moves the order_by if the columns of those rows aren't known, or if a plain
 // projection selects them, and doesn't expose the alias.
@@ -1098,7 +1098,8 @@ func readsKey(proj *ast.SegmentNode, segs []*ast.SegmentNode, name string) bool 
 		})
 	}
 	for _, seg := range segs {
-		if classifySegment(seg) == segGroup && reads(seg) {
+		// Not a having, which can name the aggregate's alias.
+		if len(ast.FindNodes[*ast.GroupByNode](seg)) > 0 && reads(seg) {
 			return true
 		}
 	}

@@ -2145,6 +2145,15 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			name:         "range-order-by-later-aggregate-alias-having",
+			in:           `@sakila | .payment | .[0:20000] | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | having(.n > 41)`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "148"), assertSinkCellString(1, 0, "526"),
+				assertSinkCellString(2, 0, "144"), assertSinkCellString(3, 0, "236"),
+			},
+		},
+		{
 			// The row range ".[]", which does nothing, doesn't matter.
 			name:         "unique-order-by-all-rows-later-aggregate-alias",
 			in:           `@sakila | .payment | unique | order_by(.n-) | .[] | .customer_id, count:n | group_by(.customer_id)`,
