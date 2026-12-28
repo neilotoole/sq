@@ -47,22 +47,11 @@ error message on `stderr`.
 
 ### Other programs
 
-Some commands run another program. For example, `sq db dump` runs `pg_dump`,
-[`sq config edit`](/docs/cmd/config-edit) runs your editor, and a source with a password in
-[1Password](/docs/secrets#op) runs `op`.
+`sq` sometimes runs another program. For example, [`sq config edit`](/docs/cmd/config-edit) runs
+your editor, and a source with a password in [1Password](/docs/secrets#op) runs `op`.
 
 If the program fails, `sq` normally exits with the program's own code. That can be any number,
 including `2`. If the program can't be found, or something kills it, the code is `1`.
-
-{{< alert icon="👉" >}}
-`sq db exec` runs `psql`, which carries on after an error in a script. So `sq db exec -f` can exit
-with `0` even if a statement failed. To stop at the first error, make this the script's first line:
-
-```sql
-\set ON_ERROR_STOP on
-```
-
-{{< /alert >}}
 
 ## Error messages
 
@@ -130,7 +119,7 @@ $ sq config set error.format json
 
 - `sq` can fail before it knows which format you want, for example because of a mistake in a flag,
   or because it can't read its config. Putting `--error.format=json` before the other flags helps.
-- If `sq` runs [another program](#other-programs), such as `pg_dump`, that program's own messages
+- If `sq` runs [another program](#other-programs), such as your editor, that program's own messages
   come before the JSON.
 
 All commands use the same JSON Schema for errors, which you can print with

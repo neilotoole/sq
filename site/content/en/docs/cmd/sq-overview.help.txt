@@ -29,7 +29,7 @@ Exit codes:
   0    Success, including a query that finds no rows
   1    Error. Also, a failed "sq ping", or a difference found by "sq diff"
   2    Any error in "sq diff"
-  Any  If sq runs a program that fails, such as pg_dump, the program's own code
+  Any  If sq runs a program that fails, such as an editor, that program's code
 
 More help:
   sq help COMMAND           Get help for a command
