@@ -81,8 +81,6 @@ to a query. This release also stops several commands from changing the wrong tab
 - 🔒 **Passwords in output** ([#2332], [#2333], [#2334], [#2406], [#2409], [#2413], [#2426]). Fixed
   some cases where `sq` could show a password or key in its own output or logs. Most are edge cases
   that need a mistyped location or an uncommon setting, so few users are likely to be affected.
-- **`sq db restore catalog --from`** ([#2417]). This command no longer empties and deletes the dump
-  file.
 - **[JSON](https://sq.io/docs/drivers/json)** ([#2298]). Values could be stored in the wrong columns
   for some combinations of field names. `sq` also no longer fails on empty objects, or on valid
   arrays of certain sizes. After upgrading, `sq` re-ingests cached files on first use.
@@ -2541,7 +2539,6 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2412]: https://github.com/neilotoole/sq/pull/2412
 [#2413]: https://github.com/neilotoole/sq/pull/2413
 [#2415]: https://github.com/neilotoole/sq/pull/2415
-[#2417]: https://github.com/neilotoole/sq/pull/2417
 [#2424]: https://github.com/neilotoole/sq/pull/2424
 [#2426]: https://github.com/neilotoole/sq/pull/2426
 [#2429]: https://github.com/neilotoole/sq/pull/2429
