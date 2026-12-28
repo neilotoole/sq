@@ -415,10 +415,10 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.MySQL, "mysql://alice:20/x?sslmode=abc@h/d", nil, "sslmode", "xxxxx"},
 		{pg, "postgres://alice:2024/x?uid=word@h/d", nil, "uid", "xxxxx"},
 		{pg, "postgres://alice@h/d?x=http://u:2024?uid%3Dword@h", nil, "uid", "xxxxx"},
-		// The login in the header of an HTTP request: "alice:p@ss1" and "alice:hunter2".
+		// The login in the header of an HTTP request: "alice:p@?" and "alice:hunter2".
 		{
-			drivertype.Rqlite, "rqlite://alice:p%40ss1@h", nil,
-			"Authorization: Basic YWxpY2U6cEBzczE=", "Authorization: Basic xxxxx",
+			drivertype.Rqlite, "rqlite://alice:p%40%3F@h", nil,
+			"Authorization: Basic YWxpY2U6cEA/", "Authorization: Basic xxxxx",
 		},
 		{
 			drivertype.CSV, "https://alice:hunter2@h.example/a.csv", nil,
@@ -429,6 +429,9 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.ClickHouse, "http://alice@h:8123/d", nil, "Basic YWxpY2U6", "Basic YWxpY2U6"},
 		{drivertype.CSV, "https://alice@h.example/a.csv", nil, "Basic YWxpY2U6", "Basic xxxxx"},
 		{drivertype.None, "HTTPS://alice@h.example/a.csv", nil, "Basic YWxpY2U6", "Basic xxxxx"},
+		// ":", because there's no login.
+		{drivertype.CSV, "https://h.example/a.csv", nil, "Basic Og==", "Basic Og=="},
+		{drivertype.ClickHouse, "http://h:8123/d", nil, "Basic Og==", "Basic Og=="},
 		// The login of a proxy: "bob:p@ss1", and "bob:" with no password.
 		{
 			drivertype.ClickHouse, "http://h:8123/d?http_proxy=http%3A%2F%2Fbob%3Ap%2540ss1%40proxy", nil,
