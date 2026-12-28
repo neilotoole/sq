@@ -404,9 +404,10 @@ pre.chroma {
 }
 
 // Nord's comment color (#616e87) is too faint to read on its background: 2.4:1
-// contrast. This gray has 4.5:1, which is what WCAG AA asks for. It isn't bluish
-// like Nord's, so that it doesn't blend in with field names. These rules are here
-// because generate-syntax-css.sh overwrites _syntax.scss and _syntax-dark.scss.
+// contrast. This tan has 4.6:1, and WCAG AA asks for 4.5:1. It isn't bluish like
+// Nord's, or gray, so that it doesn't blend in with field names or plain output.
+// These rules are here because generate-syntax-css.sh overwrites _syntax.scss and
+// _syntax-dark.scss.
 pre.chroma,
 [data-dark-mode] body pre.chroma {
   .c,
@@ -414,16 +415,61 @@ pre.chroma,
   .cm,
   .c1,
   .cs {
-    color: #9c9c9c;
+    color: #ab9c7c;
   }
 }
 
+// Set a command apart from its output. The $ prompt is Nord's orange, slightly
+// lighter for 4.5:1 contrast, because Nord's own prompt color (#4c566a) is too dark
+// to see. Output without a color of its own is softer than the command. See
+// render-codeblock-shell.html.
+pre.chroma .gp,
+[data-dark-mode] body pre.chroma .gp {
+  color: #d48d77;
+  font-weight: bold;
+  user-select: none;
+}
+
+pre.chroma .language-text,
+pre.chroma .language-yaml,
+pre.chroma .transcript > span[class^="language-"],
+[data-dark-mode] body pre.chroma .language-text,
+[data-dark-mode] body pre.chroma .language-yaml,
+[data-dark-mode] body pre.chroma .transcript > span[class^="language-"] {
+  color: #aeb6c4;
+}
+
+// Draw a faint line between a command and its output. The transcript grows with its
+// longest line, so that the line still reaches the edge when a block scrolls. Don't
+// set the width on the code element: it's what scrolls, and if it grew, the pre
+// would scroll instead, and take the copy button with it.
+pre.chroma .transcript {
+  display: block;
+  min-width: 100%;
+  width: max-content;
+
+  > span[class^="language-"]:not(:first-child) {
+    border-top: 1px solid #434c5e;
+    display: block;
+    margin-top: 0.55em;
+    padding-top: 0.55em;
+  }
+}
+
+// Nord's red (#bf616a) is too dark for the removed lines of a diff: 3:1 contrast.
+// This lighter red has at least 4.5:1.
+pre.chroma .gd,
+[data-dark-mode] body pre.chroma .gd {
+  color: #d98a91;
+}
+
 // Use Nord's brighter blue for field names, to set them apart from comments, and
-// yellow for true, false and null, which Nord colors the same as field names.
-pre.chroma code.language-yaml,
-pre.chroma code.language-json,
-[data-dark-mode] body pre.chroma code.language-yaml,
-[data-dark-mode] body pre.chroma code.language-json {
+// yellow for true, false and null, which Nord colors the same as field names. Make
+// punctuation, which is almost white in Nord, as soft as plain output.
+pre.chroma .language-yaml,
+pre.chroma .language-json,
+[data-dark-mode] body pre.chroma .language-yaml,
+[data-dark-mode] body pre.chroma .language-json {
   .nt {
     color: #88c0d0;
   }
@@ -432,12 +478,23 @@ pre.chroma code.language-json,
     color: #ebcb8b;
     font-weight: normal;
   }
+
+  .p {
+    color: #aeb6c4;
+  }
+}
+
+// In a command's output, "..." stands for lines left out. It isn't valid JSON, but
+// don't color it as an error. See render-codeblock-shell.html.
+pre.chroma .language-shell .err,
+[data-dark-mode] body pre.chroma .language-shell .err {
+  color: inherit;
 }
 
 // Nord doesn't color plain YAML values. Use green, like quoted strings, which is
 // close to how sq colors YAML in a terminal.
-pre.chroma code.language-yaml,
-[data-dark-mode] body pre.chroma code.language-yaml {
+pre.chroma .language-yaml,
+[data-dark-mode] body pre.chroma .language-yaml {
   .l,
   .ld {
     color: #a3be8c;

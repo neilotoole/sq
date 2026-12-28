@@ -520,7 +520,7 @@ The table lists each type by its usual name; `sq` also recognizes the aliases Da
 such as `INTEGER`, `LONG` and `NUMERIC`. A type `sq` doesn't recognize is read as kind
 `unknown`, and `sq` logs a warning.
 
-```shell
+```shell {output=json}
 $ sq sql --src @sakila/dbx --json "SELECT CAST(1.50 AS DECIMAL(10,2)) AS d, X'CAFE' AS b, array(1, 2) AS arr, map('k', 1) AS m, named_struct('x', 1, 'y', 'a') AS s, INTERVAL '1' DAY AS i"
 [
   {
@@ -631,7 +631,7 @@ If the location's `schema` doesn't exist, `sq inspect` fails with a not-found er
 table in another format, could run an expensive query, so its row count is unknown: an empty cell
 in text output, and `-1` in JSON and YAML.
 
-```shell
+```shell {output=json}
 $ sq inspect --json @sakila/dbx.film_list | jq '{name, table_type, row_count}'
 {
   "name": "film_list",

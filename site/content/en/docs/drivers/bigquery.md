@@ -356,7 +356,11 @@ $ sq '@sakila/bq.orders'
 Order ID  Price ___  Price ____1
 1         9.99       9.25
 2         20         18.5
+```
 
+Each renamed column has its original name in its description:
+
+```shell {output=json}
 $ sq inspect @sakila/bq.orders --json | jq -c '.columns[] | [.name, .comment]'
 ["Order ID",null]
 ["Price ___","Price ($)"]
@@ -384,7 +388,7 @@ columns. An insert matches columns by name, not by position.
 | `ARRAY`, `STRUCT`, `JSON`        | `text`     | JSON text.                                                  |
 | `INTERVAL`, `GEOGRAPHY`, `RANGE` | `text`     | BigQuery's own text form.                                   |
 
-```shell
+```shell {output=json}
 $ sq sql --src @sakila/bq --json "SELECT [1, 2] AS arr, STRUCT(1 AS x, 'a' AS y) AS s, INTERVAL 90 MINUTE AS i, ST_GEOGPOINT(-122.4, 37.8) AS g"
 [
   {

@@ -64,28 +64,7 @@ city                        table  600    city_id, city, country_id, last_update
 ```
 
 <span id="--verbose"></span>For more detail, add `--verbose` (`-v`). It lists each column's type,
-and its keys and indexes:
-
-```shell
-$ sq inspect @sakila/pg --verbose
-SOURCE      DRIVER    NAME    FQ NAME        SIZE    TABLES  VIEWS  LOCATION
-@sakila/pg  postgres  sakila  sakila.public  16.1MB  16      7      postgres://sakila:xxxxx@localhost/sakila
-
-NAME                        TYPE   ROWS   COLS  NAME                  TYPE                         PK  AUTO  FK                       INDEXES                                                                         UNIQUE
-actor                       table  200    4     actor_id              integer                      pk
-                                                first_name            character varying(45)
-                                                last_name             character varying(45)                                           idx_actor_last_name
-                                                last_update           timestamp without time zone
-address                     table  603    8     address_id            integer                      pk
-                                                address               character varying(50)
-                                                address2              character varying(50)
-                                                district              character varying(20)
-                                                city_id               smallint                               city(city_id)            idx_fk_city_id
-                                                postal_code           character varying(10)
-                                                phone                 character varying(20)
-                                                last_update           timestamp without time zone
-...
-```
+and its keys and indexes. There's an example in [Inspect a table](#inspect-table).
 
 A large schema can take a few seconds or longer to inspect. If you only need details of the source
 itself, use [`--overview`](#source-overview).
@@ -107,7 +86,7 @@ With `--verbose`:
 The `--json` and `--yaml` formats have the most detail. The
 [table output reference](/docs/inspect/table) describes each field.
 
-```shell
+```shell {output=json}
 $ sq inspect @sakila/pg.actor --json
 {
   "name": "actor",
@@ -135,7 +114,7 @@ $ sq inspect @sakila/pg.actor --json
 Use `--overview` (`-O`) to see details of the source without its tables. It's much faster on a large
 schema. The YAML and JSON formats show more than the text format, such as the database's version:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg --overview --yaml
 handle: "@sakila/pg"
 location: postgres://sakila:xxxxx@localhost/sakila
@@ -174,7 +153,7 @@ one to suit what you want to do:
 
 YAML shows much more than text does, and is easy enough to read:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg --yaml
 handle: "@sakila/pg"
 location: postgres://sakila:xxxxx@localhost/sakila
@@ -310,7 +289,7 @@ source, not for a table.
 Use `--catalogs` to list the [catalogs](/docs/concepts#schema--catalog) in a source. Many databases
 call these "databases". `active` marks the one that the source uses:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg --catalogs --yaml
 - catalog: postgres
 - catalog: sakila
@@ -323,7 +302,7 @@ See the [catalogs reference](/docs/inspect/catalogs) for the fields.
 
 Use `--schemata` to list the [schemas](/docs/concepts#schema--catalog) in the source's catalog:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg --schemata --yaml
 - schema: information_schema
   catalog: sakila
@@ -413,12 +392,8 @@ $ sq inspect @sakila/pg.city -f svg-erd -o city.svg
 In the YAML and JSON output, they're in the table's `fk` field. The comments here aren't part of the
 output:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg.city --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 # ...
 fk:
   # Foreign keys that the city table declares
@@ -478,12 +453,8 @@ A table's unique constraints and indexes are in two more fields. Sakila on Postg
 unique constraints, so this example uses the `rental` table in a
 [MySQL](/docs/drivers/mysql) source, `@sakila/my`:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/my.rental --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 # ...
 unique_constraints:
 - name: rental_date # No two rentals can have the same values in all three columns
@@ -562,12 +533,8 @@ CREATE TABLE visits (ts DateTime, user_id UInt64, event String)
 ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (user_id, toDate(ts));
 ```
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/ch.visits --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 # ...
 layout:
   sort_order: # By user, and then by day
