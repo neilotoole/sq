@@ -1465,6 +1465,91 @@ func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_DetectionMasksPassword checks that if sq add can't tell which driver a location
+// with a placeholder is for, its errors and log don't show any of the password.
+func TestCmdAdd_DetectionMasksPassword(t *testing.T) {
+	t.Setenv("SQ_TEST_ADD_SET", "db")
+
+	for i, tc := range []struct{ loc, want string }{
+		// SQL Server
+		{`server=${env:H};password="hun;ter2"`, "server=${env:H};password=xxxxx"},
+		{`server=${env:H};user id=alice;password="hun;database=ter2;x"`, "server=${env:H};user id=alice;password=xxxxx"},
+		{`server=${env:H};password="hun://ter2;x"`, "server=${env:H};password=xxxxx"},
+		{"server=${env:H};password=hun;ter2", "xxxxx"},
+		{"server=${env:H};password=hun;ter2=x", "xxxxx"},
+		{"server=${env:H};password={hun;database=ter2}", "xxxxx"},
+		{"odbc:server=${env:H};password={hun;ter2}", "odbc:server=${env:H};password=xxxxx"},
+		{`odbc:server=${env:H};password="hun;database=ter2;pwd=x"`, "xxxxx"},
+
+		// Postgres
+		{"host=${env:H} password='hun;ter2' user=alice", "xxxxx"},
+		{"host=${env:H} password='hun ter2' user=alice", "xxxxx"},
+		{"host=${env:H} password=hun;ter2=x user=alice", "xxxxx"},
+		{"host=${env:H} password=hun;database=ter2", "xxxxx"},
+		{`host=${env:H} password=hun\ ter2 user=alice`, "xxxxx"},
+		{"user=${env:H} password=hun;database=ter2", "xxxxx"},
+		{"password='hun;database=ter2;pwd=x' dbname=${env:H}", "xxxxx"},
+
+		// Others
+		{"alice:hun/ter2@tcp(${env:H})/db", "xxxxx"},
+		{"alice:hun=ter2@tcp(${env:H})/db?parseTime=true", "xxxxx"},
+		{"alice/hunter2@${env:H}", "xxxxx"},
+		{"${env:H}?user=alice&password=hun&ter2", "${env:H}xxxxx"},
+		{`${env:H}?user=alice;password="hun;ter2"`, "${env:H}xxxxx"},
+
+		// These have no password, or one that's masked as before.
+		{"${env:H}", "${env:H}"},
+		{"${env:H}/data.xyz", "${env:H}/data.xyz"},
+		{"${env:H}://alice:hunter2@h/d?sslmode=disable", "${env:H}://alice:xxxxx@h/d?sslmode=disable"},
+	} {
+		for envar, wantErr := range map[string]string{
+			"SQ_TEST_ADD_SET":   "could not infer driver from %s: ",
+			"SQ_TEST_ADD_UNSET": "resolve %s (pass --driver",
+		} {
+			loc := strings.ReplaceAll(tc.loc, "env:H", "env:"+envar)
+			t.Run(tu.Name(i, envar), func(t *testing.T) { // The log has the name of the test.
+				var log bytes.Buffer
+				ctx := lg.NewContext(t.Context(),
+					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				tr := testrun.New(ctx, t, nil).Hush()
+				err := tr.Exec("add", "--skip-verify", "--handle", "@h", loc)
+				require.ErrorContains(t, err, fmt.Sprintf(wantErr, strings.ReplaceAll(tc.want, "env:H", "env:"+envar)))
+				for _, got := range []string{tr.Out.String(), tr.ErrOut.String(), log.String(), err.Error()} {
+					require.NotContains(t, got, "hun")
+					require.NotContains(t, got, "ter2")
+				}
+			})
+		}
+	}
+}
+
+// TestCmdAdd_FileDetectionMasksQuotedPassword is like TestCmdAdd_DetectionMasksPassword, but the
+// location has no placeholder, so sq looks for a file with that name.
+func TestCmdAdd_FileDetectionMasksQuotedPassword(t *testing.T) {
+	for i, loc := range []string{
+		`server=db;password="hun;ter2"`,
+		"odbc:server=db;password={hun;ter2}",
+		"host=db password='hun;ter2' user=alice",
+		"alice:hun/ter2@tcp(h)/db",
+		"alice/hunter2@h",
+	} {
+		for _, suffix := range []string{"", "$$"} {
+			t.Run(tu.Name(i, suffix), func(t *testing.T) {
+				var log bytes.Buffer
+				ctx := lg.NewContext(t.Context(),
+					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				tr := testrun.New(ctx, t, nil).Hush()
+				err := tr.Exec("add", "--skip-verify", loc+suffix)
+				require.ErrorIs(t, err, os.ErrNotExist)
+				for _, got := range []string{tr.Out.String(), tr.ErrOut.String(), log.String(), err.Error()} {
+					require.NotContains(t, got, "hun")
+					require.NotContains(t, got, "ter2")
+				}
+			})
+		}
+	}
+}
+
 // newRqliteMockHandlerForCLI returns an HTTP handler that satisfies gorqlite's
 // cluster discovery protocol, suitable for CLI-level seam tests. hostPtr is a
 // pointer to the "host:port" string of the test server resolved at request time

@@ -894,13 +894,13 @@ func resolveDriverType(
 		if err != nil {
 			return "", errz.Wrapf(err,
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
-				location.Parse(drivertype.None, loc), flag.AddDriver, flag.SkipVerify)
+				redactUntyped(loc), flag.AddDriver, flag.SkipVerify)
 		}
 		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
 			// Show a generic error with the redacted template.
-			shown := location.Parse(drivertype.None, loc)
+			shown := redactUntyped(loc)
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
@@ -936,6 +936,51 @@ func resolveDriverType(
 		return "", errz.Errorf("unable to determine driver type: use --%s flag", flag.AddDriver)
 	}
 	return typ, nil
+}
+
+// redactUntyped returns loc as an error can show it if sq doesn't know its driver.
+//
+// With no driver type, the location package can miss part of a quoted password in a keyword
+// string. So this reads such a string as SQL Server's, and masks all of it unless it's clearly one
+// of those: in a Postgres string, the rest of a password can look like another field.
+func redactUntyped(loc string) string {
+	const mask = "xxxxx"
+	withoutRefs := func(s string) string {
+		s, err := secret.ReplaceRefs(s, func(int, secret.Ref) string { return "" })
+		if err != nil {
+			return mask // Can't happen: sq add has checked the placeholders.
+		}
+		return s
+	}
+
+	text := withoutRefs(loc)
+	start, _, _ := strings.Cut(text, "=")
+	// An "@" with no "=" is for a login such as "alice/hunter2@db".
+	if strings.Contains(start, "://") || !strings.ContainsAny(text, "=@") {
+		return location.Parse(drivertype.None, loc).String()
+	}
+
+	fields, odbc := strings.CutPrefix(text, "odbc:")
+	if odbc && strings.ContainsAny(fields, `'"`) || !odbc && strings.ContainsAny(fields, "'{}") {
+		return mask // The quotes of another syntax.
+	}
+	typed := location.Parse(drivertype.MSSQL, loc)
+	shown := typed.String()
+	text = withoutRefs(shown)
+	if text == mask {
+		return shown // This can have a placeholder before the mask.
+	}
+	if typed.Ambiguous() {
+		return mask
+	}
+	for field := range strings.SplitSeq(strings.TrimPrefix(text, "odbc:"), ";") {
+		name, _, _ := strings.Cut(field, "=")
+		name = strings.TrimSpace(name)
+		if name != "" && location.ClassifyParam(drivertype.MSSQL, name) == location.ParamUnlisted {
+			return mask // The name can be part of a password.
+		}
+	}
+	return shown
 }
 
 // driverTypeFromResolved infers a driver type from a placeholder's
