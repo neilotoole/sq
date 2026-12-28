@@ -462,6 +462,10 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 			catalog: "d", user: "u", password: "p@ss", host: "h", tools: true,
 		},
 		{
+			loc:     "postgres://h:5432/d?search_path=/tmp&user=u&password=p@ss",
+			catalog: "d", user: "u", password: "p@ss", host: "h", tools: true,
+		},
+		{
 			loc:     "postgres://localhost:5432?user=alice&password=p@ss",
 			catalog: "x", user: "alice", password: "p@ss", host: "localhost",
 		},
