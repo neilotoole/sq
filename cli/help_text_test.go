@@ -35,6 +35,13 @@ func TestCmdHelp_color(t *testing.T) {
 	}
 
 	pr := output.NewPrinting()
+	// hint returns a default value hint: the value has its type's color,
+	// and the attributes of the hint.
+	hint := func(style *colorz.Style, value string) string {
+		spec := style.Spec()
+		spec.Attrs |= pr.Hint.Spec().Attrs
+		return pr.Hint.Sprint(" (default ") + colorz.NewStyle(spec).Sprint(value) + pr.Hint.Sprint(")")
+	}
 	root := help("help")
 	require.Contains(t, root, pr.Header.Sprint("Commands:"))
 	require.Contains(t, root, pr.Name.Sprint("-j")+", "+pr.Name.Sprint("--json"))
@@ -44,7 +51,17 @@ func TestCmdHelp_color(t *testing.T) {
 	require.Contains(t, full, pr.Muted.Sprint("# Ping a data source.")+"\n  "+
 		pr.Muted.Sprint("$")+" "+pr.Name.Sprint("sq")+" ping @sakila_pg")
 	require.Contains(t, full, pr.Name.Sprint("--format.decimal")+pr.Muted.Sprint(" TYPE"))
-	require.Contains(t, full, "Specify output format"+pr.Hint.Sprint(` (default "text")`))
+	require.Contains(t, full, "Specify output format"+hint(pr.String, `"text"`))
+	// The default is styled the same when it follows wrapped description text.
+	require.Contains(t, full, "values"+hint(pr.String, `"yyyy-mm-dd"`))
+	require.Contains(t, full, "Print header row"+hint(pr.Bool, "true"))
+	require.Contains(t, full, "for a query"+hint(pr.Number, "10737418240"))
+	require.Contains(t, help("help ping --all"), "timeout duration"+hint(pr.Duration, "10s"))
+	for line := range strings.Lines(full) {
+		if strings.Contains(line, "(default ") {
+			require.Regexp(t, `\x1b\[[\d;]*m ?\(default `, line)
+		}
+	}
 	require.Contains(t, help("inspect --help"), pr.Header.Sprint("Inspection flags:"))
 	require.Contains(t, help("inspect --help"), pr.Name.Sprint("--output")+pr.Muted.Sprint(" FILE"))
 	require.Contains(t, help("help inspect --all"), pr.Header.Sprint("Global flags:"))
@@ -93,6 +110,13 @@ func TestCmdHelp_theme(t *testing.T) {
 		require.NoError(t, tr.Exec(strings.Fields(args)...))
 		require.Contains(t, tr.Out.String(), "\x1b[31mUsage:", args)
 	}
+
+	// A default value keeps its own attributes, as well as the hint's.
+	tr := testrun.New(t.Context(), t, nil).Hush().UseColorEnv()
+	writeUserTheme(t, tr, "mine", "styles:\n  number: { fg: red, attrs: [bold] }\n  hint: { attrs: [italic] }\n")
+	tr.Run.Config.Options[cli.OptTheme.Key()] = "mine"
+	require.NoError(t, tr.Exec("help", "--all"))
+	require.Contains(t, tr.Out.String(), "\x1b[1;3;31m10737418240\x1b[")
 
 	for _, args := range []string{"--help", "help", "help --format text", "inspect --jsonschema --help"} {
 		tr := testrun.New(t.Context(), t, nil).Hush().UseColorEnv()
@@ -148,12 +172,13 @@ func TestCmdHelp_overview(t *testing.T) {
 	}
 
 	overview := run()
-	require.LessOrEqual(t, strings.Count(overview, "\n"), 34)
+	require.LessOrEqual(t, strings.Count(overview, "\n"), 35)
 	for line := range strings.Lines(overview) {
 		require.LessOrEqual(t, len(strings.TrimSuffix(line, "\n")), 80, line)
 	}
 	require.Contains(t, overview, "sq [flags] QUERY")
 	require.Contains(t, overview, "sq help --all")
+	require.Contains(t, overview, "sq help --json")
 	require.NotContains(t, overview, "--debug.pprof")
 	require.NotContains(t, overview, "[=true|false]")
 	require.Equal(t, overview, run("--all=false"))
