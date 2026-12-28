@@ -2,12 +2,17 @@
 .blog .content,
 .page .content,
 .error404 .content,
-.docs.list .content,
 .tutorial.list .content,
 .showcase.list .content,
 .categories.list .content,
 .tags.list .content {
   padding-top: 1rem;
+  padding-bottom: 3rem;
+}
+
+// No top padding here: a docs section page must start at the same height as its
+// child pages (.docs.single), or the page jumps when moving between them.
+.docs.list .content {
   padding-bottom: 3rem;
 }
 

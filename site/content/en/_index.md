@@ -14,18 +14,18 @@ as [jq](https://jqlang.github.io/jq/) for databases and documents, facilitating 
 like:
 
 ```shell
-sq '@postgres_db | .actor | .first_name, .last_name | .[0:5]'
+$ sq '@postgres_db | .actor | .first_name, .last_name | .[0:5]'
 ```
 
 ## Installation
 
 {{< tabs name="sq-install" >}}
-{{{< tab name="mac" codelang="shell" >}}brew install sq{{< /tab >}}
+{{{< tab name="mac" codelang="shell" >}}$ brew install sq{{< /tab >}}
 
-{{< tab name="linux" codelang="shell" >}}/bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"{{< /tab >}}}
-{{< tab name="win" codelang="shell">}}scoop install sq{{< /tab >}}}
+{{< tab name="linux" codelang="shell" >}}$ sudo /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"{{< /tab >}}}
+{{< tab name="win" codelang="shell">}}$ scoop install sq{{< /tab >}}}
 
-{{% tab name="more" %}}Install options for `apt`, `yum`, `apk`, `pacman`, `yay` on the [install page](/docs/install).{{% /tab %}}}
+{{% tab name="more" %}}For Docker, Nix, binaries and more, see [other ways to install](/docs/install/other). For Arch or Alpine Linux, see the [install page](/docs/install#linux).{{% /tab %}}}
 {{< /tabs >}}
 
 For help, `sq help` is your starting point. And then see the [docs](/docs).
@@ -67,7 +67,7 @@ Typically the output is piped to jq to select the interesting elements.
 Even easier, just get the metadata for the table you want:
 
 ```shell
-sq inspect @sakila_my.actor -j | jq -r '.columns[] | .name'
+$ sq inspect @sakila_my.actor -j | jq -r '.columns[] | .name'
 ```
 
 ### Execute SQL query against SQL Server, insert results to SQLite
@@ -90,7 +90,7 @@ was tested on macOS.
 If you instead wanted to use `sql` mode:
 
 ```shell
-sq inspect -j | jq -r '.tables[] | .name' | xargs -I % sq sql 'SELECT * FROM %' --csv --output %.csv
+$ sq inspect -j | jq -r '.tables[] | .name' | xargs -I % sq sql 'SELECT * FROM %' --csv --output %.csv
 ```
 
 ### Source commands

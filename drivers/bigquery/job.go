@@ -1,6 +1,7 @@
 package bigquery
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -60,8 +61,17 @@ func newJobID() string { return "sq_" + uuid.NewString() }
 func (w waits) runJob(ctx context.Context, c *bigquery.Client, jobID string,
 	start func(context.Context) (*bigquery.Job, error),
 ) (*bigquery.JobStatus, error) {
+	_, st, err := w.runJobHandle(ctx, c, jobID, c.Location, start)
+	return st, err
+}
+
+// runJobHandle is runJob, but it also returns the job, unless it couldn't be submitted. The
+// location is where the job runs, or empty if BigQuery decides that.
+func (w waits) runJobHandle(ctx context.Context, c *bigquery.Client, jobID, location string,
+	start func(context.Context) (*bigquery.Job, error),
+) (*bigquery.Job, *bigquery.JobStatus, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, newOutcomeError(driver.ExecErrLocal, err)
+		return nil, nil, newOutcomeError(driver.ExecErrLocal, err)
 	}
 	finalCtx, cancel := w.withFinalState(ctx)
 	defer cancel()
@@ -70,30 +80,32 @@ func (w waits) runJob(ctx context.Context, c *bigquery.Client, jobID string,
 	job, err := start(tries.trace(ctx))
 	if err != nil {
 		if errz.Has[*outcomeError](err) {
-			return nil, errz.Err(err)
+			return nil, nil, errz.Err(err)
 		}
 		submitErr := err
 		refused := isRefusal(submitErr) && tries.single()
-		if job, err = w.findSubmitted(finalCtx, c, jobID, refused); err != nil {
+		if job, err = w.findSubmitted(finalCtx, c, jobID, location, refused); err != nil {
 			// Without a location, a lookup finds only jobs in the US and EU, so
 			// "not found" proves nothing.
-			if refused && c.Location != "" && httpCode(err) == http.StatusNotFound {
-				return nil, newOutcomeError(driver.ExecErrRejected, submitErr)
+			if refused && location != "" && httpCode(err) == http.StatusNotFound {
+				return nil, nil, newOutcomeError(driver.ExecErrRejected, submitErr)
 			}
-			return nil, unconfirmed(ctx, jobID, submitErr)
+			return nil, nil, unconfirmed(ctx, jobID, submitErr)
 		}
 	}
-	return w.awaitJob(ctx, finalCtx, job)
+	st, err := w.awaitJob(ctx, finalCtx, job)
+	return job, st, err
 }
 
-// withFinalState returns a context that outlasts ctx by w.finalState. It's for
-// finding out what became of a job after ctx is done.
+// withFinalState returns a context that outlasts ctx by w.afterCancel, or else by
+// w.finalState. It's for finding out what became of a job after ctx is done.
 func (w waits) withFinalState(ctx context.Context) (context.Context, context.CancelFunc) {
+	limit := cmp.Or(w.afterCancel, w.finalState)
 	finalCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, func() {
 		select {
 		case <-finalCtx.Done():
-		case <-time.After(w.finalState):
+		case <-time.After(limit):
 			cancel()
 		}
 	})
@@ -164,13 +176,13 @@ func (a *attempts) single() bool {
 // can exist even so: the response may have been lost, or the client may have
 // submitted the job twice. If refused is true, the job isn't expected to
 // exist, so it's looked for only once. Otherwise, it may take a moment to be
-// visible.
-func (w waits) findSubmitted(ctx context.Context, c *bigquery.Client, jobID string, refused bool,
+// visible. If location is empty, that of c is used.
+func (w waits) findSubmitted(ctx context.Context, c *bigquery.Client, jobID, location string, refused bool,
 ) (*bigquery.Job, error) {
 	ctx, cancel := context.WithTimeout(ctx, w.finalState)
 	defer cancel()
 	for {
-		job, err := c.JobFromID(ctx, jobID)
+		job, err := c.JobFromIDLocation(ctx, jobID, cmp.Or(location, c.Location))
 		if err == nil {
 			return job, nil
 		}
@@ -219,6 +231,10 @@ func (w waits) awaitJob(ctx, finalCtx context.Context, job *bigquery.Job) (*bigq
 func (w waits) pollStatus(ctx context.Context, job *bigquery.Job) (*bigquery.JobStatus, error) {
 	for pause := w.pause; ; pause = min(pause*3/2, w.maxPause) {
 		st, err := w.readStatus(ctx, job)
+		if err == nil && !st.Done() && w.longPoll != nil {
+			w.longPoll(ctx, job)
+			st, err = w.readStatus(ctx, job)
+		}
 		if err != nil || st.Done() {
 			return st, err
 		}

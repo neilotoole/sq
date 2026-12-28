@@ -21,7 +21,7 @@ Use [`sq add`](/docs/cmd/add) to add a source. The location argument should
 start with `sqlserver://`. For example:
 
 ```shell
-sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila' --handle @sakila/ms
+$ sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila' --handle @sakila/ms
 ```
 
 `--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such

@@ -177,9 +177,9 @@ On supported commands, replace `--json` with `--jsonschema` to see which fields
 the result contains and which are required. This works offline without running
 the command.
 
-```sh
-sq inspect @sales.orders --jsonschema
-sq inspect @sales --catalogs --jsonschema
+```shell
+$ sq inspect @sales.orders --jsonschema
+$ sq inspect @sales --catalogs --jsonschema
 ```
 
 See the [JSON Schema guide](/docs/jsonschema) to try a filter on sample output,

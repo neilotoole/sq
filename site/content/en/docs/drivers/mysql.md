@@ -23,7 +23,7 @@ Use [`sq add`](/docs/cmd/add) to add a source. The location argument should star
 with `mysql://`. For example:
 
 ```shell
-sq add 'mysql://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/my
+$ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/my
 ```
 
 `--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such

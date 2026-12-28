@@ -116,7 +116,7 @@ both tables, but whose values differ, is shown as changed.
 For example, if staging is missing actor `2`, only that row is reported, and the rows after it
 still line up:
 
-```shell
+```shell {output=diff}
 $ sq diff @sakila/prod.actor @sakila/staging.actor --data -U1
 --- @sakila/prod.actor
 +++ @sakila/staging.actor
@@ -228,7 +228,7 @@ small changes show. If you've set [`format.datetime`](/docs/config/#formatdateti
 [`format.time`](/docs/config/#formattime), that format is used instead, and a changed row can look
 the same in both tables. `sq diff` still reports the change:
 
-```shell
+```shell {output=diff}
 $ sq config set format.datetime '%Y-%m-%d %H:%M'
 $ sq diff @prod.event @staging.event --data
 --- @prod.event

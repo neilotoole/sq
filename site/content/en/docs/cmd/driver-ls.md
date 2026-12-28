@@ -23,8 +23,8 @@ See the [driver documentation](/docs/drivers) for details about each driver.
 `sq driver ls --json` returns an array with one object per driver. For example,
 use [jq](https://jqlang.github.io/jq/) to list the installed SQL drivers by type.
 
-```sh
-sq driver ls --json | jq -r '.[] | select(.is_sql) | .type'
+```shell
+$ sq driver ls --json | jq -r '.[] | select(.is_sql) | .type'
 ```
 
 Use `sq driver ls --jsonschema` to print the {{< jsonschema "driver/driver-ls" >}}

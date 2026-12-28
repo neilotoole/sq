@@ -103,7 +103,7 @@ In particular, the results of a query don't have a JSON Schema yet. See the
 
 To see which fields of the table are always there, look at its `required` list:
 
-```shell
+```shell {output=json}
 $ jq -c '.required' table.schema.json
 ["columns","name","row_count"]
 ```
@@ -111,7 +111,7 @@ $ jq -c '.required' table.schema.json
 Objects inside the output, such as a column or an index, have their own descriptions under `$defs`.
 For example, this is the `required` list for an index:
 
-```shell
+```shell {output=json}
 $ jq -c '."$defs".Index.required' table.schema.json
 ["columns","name","table","unique"]
 ```
@@ -121,7 +121,7 @@ If an object has no `required` list, any of its fields can be missing.
 A command can have more than one JSON Schema, because its arguments and flags can change the output.
 For example, `sq inspect` leaves out the tables if you add `--overview`:
 
-```shell
+```shell {output=json}
 $ sq inspect @tutorial_db --jsonschema | jq '.properties | has("tables")'
 true
 
@@ -207,7 +207,7 @@ links to an archive of its JSON Schemas for offline use.
 A command's JSON Schema describes a successful result. To get errors as JSON too, use
 `--error.format=json`. `sq` prints them to stderr and exits with a non-zero status.
 
-```shell
+```shell {output=json}
 $ sq inspect @missing --json --error.format=json
 {
   "error": "unknown source @missing"

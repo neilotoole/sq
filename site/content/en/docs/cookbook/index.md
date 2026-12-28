@@ -115,7 +115,7 @@ The above snippet will:
 
 ## Import JSON Array to database
 
-```shell
+```shell {output=json}
 $ wget https://github.com/neilotoole/sq/raw/master/drivers/json/testdata/actor.jsona
 
 $ cat actor.jsona
@@ -123,7 +123,11 @@ $ cat actor.jsona
 [2, "NICK", "WAHLBERG", "2006-02-15T04:34:33Z"]
 [3, "ED", "CHASE", "2006-02-15T04:34:33Z"]
 [...]
+```
 
+Add the file as a source, and import its data:
+
+```shell
 $ sq add actor.jsona --handle @actor_jsona
 @actor_jsona  jsona  actor.jsona
 
@@ -134,7 +138,7 @@ $ sq '@actor_jsona.data | .[0:10]' --insert @sakila/sl3.actor_jsona
 
 ## Import JSON Lines to database
 
-```shell
+```shell {output=json}
 $ wget https://github.com/neilotoole/sq/raw/master/drivers/json/testdata/actor.jsonl
 
 $ cat actor.jsonl
@@ -142,7 +146,11 @@ $ cat actor.jsonl
 {"actor_id": 2, "first_name": "NICK", "last_name": "WAHLBERG", "last_update": "2006-02-15T04:34:33Z"}
 {"actor_id": 3, "first_name": "ED", "last_name": "CHASE", "last_update": "2006-02-15T04:34:33Z"}
 [...]
+```
 
+Add the file as a source, and import its data:
+
+```shell
 $ sq add actor.jsonl --handle @actor_jsonl
 @actor_jsonl  jsonl  actor.jsonl
 

@@ -96,11 +96,8 @@ URL for a file. Always present.
 
 `sq` [redacts](/docs/secrets#redaction) the password, as `xxxxx`. Use `--reveal` to show it:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg --yaml --overview --reveal
-```
-
-```yaml
 handle: "@sakila/pg"
 location: postgres://sakila:p_ssW0rd@localhost:5432/sakila
 # ...
@@ -148,11 +145,8 @@ itself.
 Databases differ in what they call a catalog and a schema. On MySQL, a database is a schema, and
 the catalog is always `def`:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/my --yaml --overview
-```
-
-```yaml
 handle: "@sakila/my"
 location: mysql://sakila:xxxxx@localhost:3306/sakila
 name: sakila
@@ -183,11 +177,8 @@ The driver type of the database that `sq` queries for this source. For a SQL sou
 as [`driver`](#source-driver). For a [document source](/docs/concepts#document-source), such as
 CSV or Excel, it's the database `sq` ingests the data into. Always present.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @actor --yaml
-```
-
-```yaml
 handle: "@actor"
 # ...
 name: actor.csv
@@ -246,12 +237,8 @@ Present when the SQL dialect belongs to a different product from the server. On 
 SQLite version used to run SQL. The flat `db_product`, `db_version`, and `db_semver` fields
 describe rqlite itself.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/rq --overview --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 # ...
 db_product: rqlite v10.9.0
 db_version: v10.9.0
@@ -314,12 +301,8 @@ returns properties. It's the same map that [`--dbprops`](/docs/inspect/dbprops) 
 
 Use `--overview -v` to see the database version and settings together without per-table details.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg --overview -v --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 # ...
 db_version: "18.7"
 # ...
@@ -346,11 +329,8 @@ On a database with many tables, `--overview` returns much faster. To include
 On SQLite and rqlite, the `table_list` pragma can still list tables and views under
 `db_properties.table_list`.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg --yaml --overview
-```
-
-```yaml
 handle: "@sakila/pg"
 location: postgres://sakila:xxxxx@localhost:5432/sakila
 name: sakila

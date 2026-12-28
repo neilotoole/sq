@@ -30,9 +30,7 @@ source's SQL dialect. Use flag --src=@HANDLE to specify an alternative
 source.
 
 Use --script to execute a SQL script, which can have any number of statements.
-If a statement fails, the script stops. Changes that it has committed are kept.
-Only SQLite, rqlite, DuckDB, Postgres, SQL Server, MySQL (or MariaDB),
-ClickHouse, Oracle and Cassandra support --script.`,
+If a statement fails, the script stops. Changes that it has committed are kept.`,
 		RunE: execSQL,
 		Example: `  # Select from active source
   $ sq sql 'SELECT * FROM actor'

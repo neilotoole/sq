@@ -26,9 +26,9 @@ Use `--jsonschema` to try [jq](https://jqlang.github.io/jq/) filters on the buil
 examples without reading your configuration. The first filter prints source handles.
 The second walks the group tree and prints the name of each group, starting at the root.
 
-```sh
-sq ls --jsonschema -M | jq -r '.examples[0].sources[].handle'
-sq ls --group --jsonschema -M | jq -r '.examples[0] | recurse(.groups[]?) | .name'
+```shell
+$ sq ls --jsonschema -M | jq -r '.examples[0].sources[].handle'
+$ sq ls --group --jsonschema -M | jq -r '.examples[0] | recurse(.groups[]?) | .name'
 ```
 
 ## Reference

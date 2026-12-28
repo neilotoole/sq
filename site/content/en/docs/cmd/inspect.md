@@ -43,9 +43,9 @@ resolving credentials and connecting to the source. For example, save the JSON S
 table metadata without color and use [jq](https://jqlang.github.io/jq/) to list the required
 fields.
 
-```sh
-sq inspect @sales.orders --jsonschema -M > table.schema.json
-jq '.required' table.schema.json
+```shell
+$ sq inspect @sales.orders --jsonschema -M > table.schema.json
+$ jq '.required' table.schema.json
 ```
 
 ## Verbose output

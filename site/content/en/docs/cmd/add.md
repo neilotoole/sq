@@ -44,7 +44,7 @@ $ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila/pg
 To add an Oracle data source (experimental):
 
 ```shell
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/ORCLPDB1'
+$ sq add 'oracle://sakila:p_ssW0rd@localhost:1521/ORCLPDB1'
 ```
 
 If you omit `--handle`, `sq` normally generates a handle from the location and the driver type. To
@@ -65,7 +65,7 @@ Use `--active` to make the new source active. If there is no active source,
 To add a document source, you can generally just add the file path:
 
 ```shell
-sq add ~/customers.csv
+$ sq add ~/customers.csv
 ```
 
 ## Password visibility

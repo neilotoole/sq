@@ -79,13 +79,13 @@ SLQ supports comments in both single-line and multiline queries. Use `#` to add 
 at the end of a line or on a line of its own.
 
 ```shell
-sq '@sakila/pg.actor | .[0:2]  # First two actors'
+$ sq '@sakila/pg.actor | .[0:2]  # First two actors'
 ```
 
 For longer queries, you can split the query across multiple lines and annotate individual segments.
 
 ```shell
-sq '@sakila/pg                  # Select the data source
+$ sq '@sakila/pg                # Select the data source
     | .actor                    # Select the table
     | where(.actor_id < 10)     # Keep actors with IDs below 10
     | .first_name, .last_name   # Select the columns to display
@@ -684,10 +684,12 @@ answer
 
 ## Predefined variables
 
-The `--arg` flag passes a value to `sq` as a predefined variable. If you
-run `sq` with `--arg foo bar`, then `$foo` is available in the query and
-has the value `bar`. Note that the value will be treated as a string,
-so `--arg foo 123` will bind `$foo` to `"123"`.
+Use `--arg` to pass a value to a query. For example, `--arg first TOM` sets `$first` to `TOM`. The
+value is always a string, so `--arg id 38` sets `$id` to `"38"`. There's no way yet to pass a number
+or a boolean ([#2423](https://github.com/neilotoole/sq/issues/2423)).
+
+This flag form may look unusual: the name and the value are separate, and you repeat the flag for
+each variable. It's designed to match [jq's `--arg`](https://jqlang.org/manual/#--arg).
 
 ```shell
 $ sq --arg first TOM '.actor | where(.first_name == $first)'
@@ -696,27 +698,25 @@ actor_id  first_name  last_name  last_update
 42        TOM         MIRANDA    2006-02-15T04:34:33Z
 ```
 
-This is particularly useful when dealing with values that contain
-whitespace, shell tokens, long strings, etc..
+`sq` puts the value into the SQL, and escapes any quotes in it. Add
+[`--render-sql`](/docs/cmd/sq#render-sql) to see the SQL without running the query:
 
-```shell
-# Value containing single-quote
-$ sq --arg last "O'Toole" '.actor | where(.last_name == $last)'
-
-# Value containing double-quote
-sq --arg first 'Elvis "The King"' '.actor | where(.first_name == $first)'
+```shell {output=sql}
+$ sq --render-sql --arg last "O'Hara" '.actor | where(.last_name == $last)'
+SELECT * FROM "actor" WHERE "last_name" = 'O''Hara'
 ```
 
-It's common to combine `sq --arg` with shell variables:
+The value can come from a shell variable. Put double quotes around the variable, in case its value
+has a space:
 
 ```shell
-$ LAST_NAME=MIRANDA
-$ sq --arg last "$LAST_NAME" '.actor | where(.last_name == $last)'
-actor_id  first_name  last_name  last_update
-42        TOM         MIRANDA    2006-02-15T04:34:33Z
+$ TITLE='ACADEMY DINOSAUR'
+$ sq --arg title "$TITLE" '.film | where(.title == $title) | .film_id, .title, .rating'
+film_id  title             rating
+1        ACADEMY DINOSAUR  PG
 ```
 
-Note that you can supply multiple variables:
+To pass more than one value, repeat `--arg`:
 
 ```shell
 $ sq --arg first TOM --arg last MIRANDA '.actor | where(.first_name == $first && .last_name == $last)'
