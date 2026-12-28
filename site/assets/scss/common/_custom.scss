@@ -403,6 +403,47 @@ pre.chroma {
   border: none;
 }
 
+// Nord's comment color (#616e87) is too faint to read on its background: 2.4:1
+// contrast. This gray has 4.5:1, which is what WCAG AA asks for. It isn't bluish
+// like Nord's, so that it doesn't blend in with field names. These rules are here
+// because generate-syntax-css.sh overwrites _syntax.scss and _syntax-dark.scss.
+pre.chroma,
+[data-dark-mode] body pre.chroma {
+  .c,
+  .ch,
+  .cm,
+  .c1,
+  .cs {
+    color: #9c9c9c;
+  }
+}
+
+// Use Nord's brighter blue for field names, to set them apart from comments, and
+// yellow for true, false and null, which Nord colors the same as field names.
+pre.chroma code.language-yaml,
+pre.chroma code.language-json,
+[data-dark-mode] body pre.chroma code.language-yaml,
+[data-dark-mode] body pre.chroma code.language-json {
+  .nt {
+    color: #88c0d0;
+  }
+
+  .kc {
+    color: #ebcb8b;
+    font-weight: normal;
+  }
+}
+
+// Nord doesn't color plain YAML values. Use green, like quoted strings, which is
+// close to how sq colors YAML in a terminal.
+pre.chroma code.language-yaml,
+[data-dark-mode] body pre.chroma code.language-yaml {
+  .l,
+  .ld {
+    color: #a3be8c;
+  }
+}
+
 div.tabs-wrapper {
   background-color: transparent;
   margin-bottom: 1em;
@@ -571,6 +612,83 @@ main > ul > li {
 
 [data-dark-mode] .section-nav span.active {
   color: $link-color-dark;
+}
+
+// In the right-hand column, the section nav sits above "On this page", which looks
+// the same but does a different job. Set it apart with a tinted box, and drop the
+// dashed lines. On narrower screens it's a collapsible card instead.
+.docs-toc .section-nav {
+  margin: 1.25rem 0 0.75rem;
+  padding: 1rem 1rem 0.75rem;
+  background-color: mix($gray-100, $gray-200);
+  border-radius: $border-radius;
+
+  h3 {
+    margin-top: 0;
+    padding-top: 0;
+  }
+
+  ul {
+    margin-bottom: 0;
+  }
+
+  li {
+    margin-top: 0.125rem;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  // Tree lines from the section page to each page under it: ::before is the
+  // trunk, and ::after is the branch. On the last page, ::before is both.
+  li li {
+    position: relative;
+    margin-top: 0;
+    padding: 0.0625rem 0 0.0625rem 1.375rem;
+
+    &::before,
+    &::after {
+      content: "";
+      position: absolute;
+      left: 0.3125rem;
+      border: 0 solid $gray-500;
+    }
+
+    &::before {
+      top: 0;
+      height: 100%;
+      border-left-width: 1px;
+    }
+
+    &::after {
+      top: 0.875rem;
+      width: 0.6875rem;
+      border-top-width: 1px;
+    }
+
+    &:last-child::before {
+      width: 0.6875rem;
+      height: 0.875rem;
+      border-bottom-width: 1px;
+      border-bottom-left-radius: 0.25rem;
+    }
+
+    &:last-child::after {
+      display: none;
+    }
+  }
+}
+
+[data-dark-mode] body .docs-toc .section-nav {
+  background-color: lighten($body-bg-dark, 4%);
+
+  li {
+    border-top: 0;
+  }
+
+  li li::before,
+  li li::after {
+    border-color: $gray-600;
+  }
 }
 
 // The "jq: <path> · <type>" line under each field heading on the inspect output pages
