@@ -26,7 +26,7 @@ Use [`sq add`](/docs/cmd/add) to add a source. The location argument should
 start with `clickhouse://`. For example:
 
 ```shell
-sq add 'clickhouse://default:@localhost:9000/sakila' --handle @sakila/ch
+$ sq add 'clickhouse://default:@localhost:9000/sakila' --handle @sakila/ch
 ```
 
 `--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
@@ -35,7 +35,7 @@ as `@sakila`.
 With authentication:
 
 ```shell
-sq add 'clickhouse://user:password@host:9000/database' --handle @ch
+$ sq add 'clickhouse://user:password@host:9000/database' --handle @ch
 ```
 
 ## Connection string format
@@ -104,7 +104,7 @@ ClickHouse "database" maps to `sq`'s [schema and catalog](/docs/concepts/#schema
 When executing a `sq` query, you can use `--src.schema` to specify the active schema.
 
 ```shell
-sq --src.schema=system '.tables | .[0:3]'
+$ sq --src.schema=system '.tables | .[0:3]'
 ```
 
 The override, from `--src.schema` or the source's `schema` field, becomes the connection's current
@@ -125,7 +125,7 @@ To get nulls, add ClickHouse's
 to the source's location:
 
 ```shell
-sq add 'clickhouse://user:password@host:9000/database?join_use_nulls=1' --handle @ch
+$ sq add 'clickhouse://user:password@host:9000/database?join_use_nulls=1' --handle @ch
 ```
 
 ### Table engine

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -44,6 +46,7 @@ type proxy struct {
 	mu       sync.Mutex
 	wg       sync.WaitGroup
 	closed   bool
+	down     bool // See outage.
 }
 
 // newProxy returns a proxy to the host of loc. It uses TLS if tlsCfg is non-nil.
@@ -56,7 +59,7 @@ func newProxy(t *testing.T, loc *url.URL, tlsCfg *tls.Config) *proxy {
 	}
 	p := &proxy{lis: lis, upstream: loc.Host}
 	p.changed = sync.NewCond(&p.mu)
-	p.wg.Go(p.serve)
+	p.wg.Go(func() { p.serve(lis) })
 	t.Cleanup(p.close)
 	return p
 }
@@ -64,10 +67,10 @@ func newProxy(t *testing.T, loc *url.URL, tlsCfg *tls.Config) *proxy {
 // addr returns the "ip:port" of p.
 func (p *proxy) addr() string { return p.lis.Addr().String() }
 
-// serve forwards connections until p is closed.
-func (p *proxy) serve() {
+// serve forwards the connections that lis accepts, until it's closed.
+func (p *proxy) serve(lis net.Listener) {
 	for {
-		client, err := p.lis.Accept()
+		client, err := lis.Accept()
 		if err != nil {
 			return
 		}
@@ -90,11 +93,11 @@ func (p *proxy) serve() {
 }
 
 // add records the two ends of a connection, or closes them and returns false
-// if p is closed.
+// if p is closed or down.
 func (p *proxy) add(client, server net.Conn) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed {
+	if p.closed || p.down {
 		_ = client.Close()
 		_ = server.Close()
 		return false
@@ -156,6 +159,41 @@ func (p *proxy) received(text string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return bytes.Contains(p.requests.Bytes(), []byte(text))
+}
+
+// count returns how many times clients have sent text.
+func (p *proxy) count(text string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return bytes.Count(p.requests.Bytes(), []byte(text))
+}
+
+// drop closes the connections that p has now. It still accepts new ones.
+func (p *proxy) drop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, conn := range p.conns {
+		_ = conn.Close()
+	}
+}
+
+// outage makes p refuse connections for d, and drops the ones that it has.
+func (p *proxy) outage(t *testing.T, d time.Duration) {
+	t.Helper()
+	p.mu.Lock()
+	addr := p.addr()
+	p.down = true
+	_ = p.lis.Close()
+	p.mu.Unlock()
+	p.drop()
+	time.Sleep(d)
+
+	lis, err := net.Listen("tcp", addr)
+	require.NoError(t, err)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.lis, p.down = lis, false
+	p.wg.Go(func() { p.serve(lis) })
 }
 
 // close stops p, and drops its connections, as if the node went down.
@@ -297,6 +335,146 @@ func TestMultipleHosts(t *testing.T) {
 	p2.close()
 	_, err = countActors(th, grip)
 	require.Error(t, err)
+}
+
+// openProxies returns a source with n hosts, which are proxies to the server. The
+// server doesn't know their addresses.
+func openProxies(t *testing.T, n int) (*testh.Helper, driver.Grip, []*proxy) {
+	t.Helper()
+	th := testh.New(t)
+	loc := cassURL(t, th)
+	proxies, addrs := make([]*proxy, n), make([]string, n)
+	for i := range proxies {
+		proxies[i] = newProxy(t, loc, nil)
+		addrs[i] = proxies[i].addr()
+	}
+	grip, err := openHosts(th, loc, strings.Join(addrs, ","), loc.RawQuery)
+	require.NoError(t, err)
+
+	// The source is open as soon as it has a connection to one host.
+	requireAllUsed(t, th, grip, proxies)
+	return th, grip, proxies
+}
+
+// requireAllUsed waits until each of proxies has executed a query. A test can then
+// drop their connections: if gocql loses one while it's opening it, it may keep it,
+// and later statements on it fail.
+func requireAllUsed(t *testing.T, th *testh.Helper, grip driver.Grip, proxies []*proxy) {
+	t.Helper()
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	// gocql sends the text of a statement to each host only once, so it has to be
+	// new.
+	query := queryCountActors + " /* " + stringz.Uniq8() + " */"
+	require.Eventually(t, func() bool {
+		var count int
+		err := db.QueryRowContext(th.Context, query).Scan(&count)
+		return err == nil && !slices.ContainsFunc(proxies, func(p *proxy) bool { return !p.received(query) })
+	}, 30*time.Second, 10*time.Millisecond)
+}
+
+// countAll returns how many times clients have sent text to any of proxies.
+func countAll(proxies []*proxy, text string) (count int) {
+	for _, p := range proxies {
+		count += p.count(text)
+	}
+	return count
+}
+
+// lookupServer is what gocql sends to look up the server that it's connected to.
+// When it has replaced its control connection, it does so once, and again to
+// refresh its hosts.
+const lookupServer = "SELECT * FROM system.local WHERE key='local'"
+
+// TestLostConnections checks that a source still uses all of its hosts after it
+// has lost its connections to them.
+func TestLostConnections(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{1, 3} {
+		t.Run(strconv.Itoa(n)+"-hosts", func(t *testing.T) {
+			t.Parallel()
+			th, grip, proxies := openProxies(t, n)
+
+			// Twice, because the first time, gocql adds the server again, with its own ID.
+			for range 2 {
+				lookups := countAll(proxies, lookupServer)
+				for _, p := range proxies {
+					p.drop()
+				}
+				require.Eventually(t, func() bool {
+					_, err := countActors(th, grip)
+					return err == nil && countAll(proxies, lookupServer) >= lookups+2
+				}, 30*time.Second, 10*time.Millisecond)
+
+				// The refresh continues after its lookup.
+				for start := time.Now(); time.Since(start) < 500*time.Millisecond; time.Sleep(10 * time.Millisecond) {
+					count, err := countActors(th, grip)
+					require.NoError(t, err)
+					require.Equal(t, sakila.TblActorCount, count)
+				}
+
+				requireAllUsed(t, th, grip, proxies)
+			}
+		})
+	}
+}
+
+// TestLostConnections_outage checks that statements succeed once gocql has
+// reconnected, if its hosts refused connections for a while.
+func TestLostConnections_outage(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{1, 3} {
+		t.Run(strconv.Itoa(n)+"-hosts", func(t *testing.T) {
+			t.Parallel()
+			th, grip, proxies := openProxies(t, n)
+
+			for range 2 {
+				// A connection for statements starts with a USE statement.
+				const use = `USE "`
+				lookups, uses := countAll(proxies, lookupServer), countAll(proxies, use)
+				var wg sync.WaitGroup
+				for _, p := range proxies {
+					wg.Go(func() { p.outage(t, 300*time.Millisecond) })
+				}
+				wg.Wait()
+
+				// Don't execute a statement yet, because that would make gocql connect.
+				require.Eventually(t, func() bool {
+					return countAll(proxies, lookupServer) >= lookups+2 && countAll(proxies, use) > uses
+				}, 30*time.Second, 10*time.Millisecond)
+				time.Sleep(500 * time.Millisecond) // For the answer to the USE statement.
+				for range 2 * n {
+					count, err := countActors(th, grip)
+					require.NoError(t, err)
+					require.Equal(t, sakila.TblActorCount, count)
+				}
+				requireAllUsed(t, th, grip, proxies)
+			}
+		})
+	}
+}
+
+// TestLostConnections_schemaChange checks that a schema change at the same time as
+// a refresh neither lets the refresh through nor fails.
+func TestLostConnections_schemaChange(t *testing.T) {
+	t.Parallel()
+	loc := cassURL(t, testh.New(t))
+	p := newProxy(t, loc, nil)
+	loc.Host = p.addr()
+	db, prevented := cassandra.OpenRefreshing(t, loc.String())
+	require.NoError(t, db.PingContext(t.Context()))
+	require.Zero(t, prevented.Load())
+
+	for range 3 {
+		before := prevented.Load()
+		p.drop()
+		require.Eventually(t, func() bool { return prevented.Load() > before }, 30*time.Second, 10*time.Millisecond)
+		require.Eventually(t, func() bool {
+			var count int
+			err := db.QueryRowContext(t.Context(), queryCountActors).Scan(&count)
+			return err == nil && count == sakila.TblActorCount
+		}, 30*time.Second, 10*time.Millisecond)
+	}
 }
 
 // TestUse_silentServer verifies that a USE statement doesn't wait for the

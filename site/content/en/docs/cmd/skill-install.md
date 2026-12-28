@@ -17,10 +17,10 @@ projects, add `--global`.
 
 ```shell
 # Install only in .agents/skills/sq/ for this project
-sq skill install --agent codex
+$ sq skill install --agent codex
 
 # Install only for Claude Code in your home directory
-sq skill install --global --agent claude-code
+$ sq skill install --global --agent claude-code
 ```
 
 Repeat the command with the same flags after upgrading `sq`. The installer refuses to overwrite

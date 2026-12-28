@@ -96,11 +96,8 @@ URL for a file. Always present.
 
 `sq` [redacts](/docs/secrets#redaction) the password, as `xxxxx`. Use `--reveal` to show it:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg --yaml --overview --reveal
-```
-
-```yaml
 handle: "@sakila/pg"
 location: postgres://sakila:p_ssW0rd@localhost:5432/sakila
 # ...
@@ -148,11 +145,8 @@ itself.
 Databases differ in what they call a catalog and a schema. On MySQL, a database is a schema, and
 the catalog is always `def`:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/my --yaml --overview
-```
-
-```yaml
 handle: "@sakila/my"
 location: mysql://sakila:xxxxx@localhost:3306/sakila
 name: sakila
@@ -183,11 +177,8 @@ The driver type of the database that `sq` queries for this source. For a SQL sou
 as [`driver`](#source-driver). For a [document source](/docs/concepts#document-source), such as
 CSV or Excel, it's the database `sq` ingests the data into. Always present.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @actor --yaml
-```
-
-```yaml
 handle: "@actor"
 # ...
 name: actor.csv
@@ -284,12 +275,8 @@ jq: `.db_properties` · object
 Properties of the database, as name-value pairs. Present only with `--verbose`. It's the same map
 that [`--dbprops`](/docs/inspect/dbprops) prints.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg --yaml --overview --verbose
-```
-
-<!-- dprint-ignore -->
-```yaml
 # ...
 size: 16864959
 db_properties:
@@ -312,11 +299,8 @@ Most of the work of `sq inspect` is reading each table's metadata. With `--overv
 that, so the output has no `tables`, `table_count` or `view_count`. The other fields are the same.
 On a database with many tables, `--overview` returns much faster.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg --yaml --overview
-```
-
-```yaml
 handle: "@sakila/pg"
 location: postgres://sakila:xxxxx@localhost:5432/sakila
 name: sakila

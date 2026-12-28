@@ -100,7 +100,7 @@ $ sq @excel.address --insert @sakila/sl3.offices
 
 See how the `category` table differs between two databases:
 
-```shell
+```shell {output=diff}
 $ sq diff @prod.category @staging.category --data
 --- @prod.category
 +++ @staging.category

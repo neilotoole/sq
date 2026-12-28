@@ -14,7 +14,7 @@ It uses [`databricks-sql-go`](https://github.com/databricks/databricks-sql-go), 
 driver, which talks to the warehouse over HTTPS.
 
 {{< alert icon="🐥" >}}
-The Databricks driver is in beta. Databricks has no transactions for `sq` to use, so a write that
+The Databricks driver is in beta. `sq` writes to Databricks without a transaction, so a write that
 fails part-way isn't rolled back: see [Writes](#writes). If you find a bug, please open an
 [issue](https://github.com/neilotoole/sq/issues/new/choose).
 {{< /alert >}}
@@ -379,6 +379,90 @@ An identity column comes with its counter. Copying the rows of a table with a
 `GENERATED ALWAYS AS IDENTITY` column fails, since the warehouse won't take explicit values for
 it, and `sq` drops the copy; with `--data=false`, the copy succeeds. A view can't be copied.
 
+## SQL scripts
+
+[`sq sql --script`](/docs/cmd/sql#sql-scripts) runs a script of any length:
+
+```shell
+$ cat stock.sql
+CREATE TABLE stock (item STRING, qty INT);
+INSERT INTO stock VALUES ('pen', 5), ('ink', 0);
+BEGIN
+  DECLARE missing INT;
+  SET missing = (SELECT count(*) FROM stock WHERE qty = 0);
+  IF missing > 0 THEN
+    UPDATE stock SET qty = 10 WHERE qty = 0;
+  END IF;
+  SELECT missing AS restocked;
+END;
+SELECT * FROM stock ORDER BY item;
+
+$ sq sql --src @sakila/dbx --script stock.sql
+restocked
+1
+item  qty
+ink   10
+pen   5
+4 statements executed, 2 rows affected
+```
+
+The script runs in one session, so temporary views, variables, `USE` and `SET` apply to the
+statements after them.
+
+A [`BEGIN ... END` block](https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-scripting),
+or a `CREATE PROCEDURE` with one, is a single statement. The warehouse returns only the last result
+of a block, and doesn't report how many rows it changed, so the `UPDATE` above isn't counted. If a
+block fails, the changes that it made before that stay, unless it starts with `BEGIN ATOMIC`.
+
+The rows that an `EXECUTE IMMEDIATE` changes are counted if its statement is a string literal, and not
+if it's in a variable.
+
+Each statement is a request to the warehouse, and one that writes typically takes a second or more. A
+script with an `INSERT` for each row is slow, so put many rows in each `INSERT`.
+
+If you stop a script with `Ctrl-C`, `sq` cancels the statement that's running. If that takes longer than
+two seconds, `sq` exits anyway, and the warehouse may still complete the statement.
+
+`PUT`, `GET` and `REMOVE`, which are for files in a volume, are an error.
+
+### Transactions in a script
+
+To make changes all or nothing, put them between `BEGIN TRANSACTION;` and `COMMIT;`. `BEGIN;` alone
+is a syntax error on Databricks.
+
+```shell
+$ cat move.sql
+CREATE OR REPLACE TABLE account (name STRING, amount INT)
+  TBLPROPERTIES ('delta.feature.catalogManaged' = 'supported');
+INSERT INTO account VALUES ('Alice', 50), ('Bob', 50);
+
+BEGIN TRANSACTION;
+UPDATE account SET amount = amount - 20 WHERE name = 'Alice';
+UPDATE account SET amount = amount + 20 WHERE name = 'Bob';
+COMMIT;
+
+$ sq sql --src @sakila/dbx --script move.sql
+6 statements executed, 4 rows affected
+```
+
+Databricks limits what a
+[transaction](https://docs.databricks.com/aws/en/transactions/) can do:
+
+- Each table that it writes to must have the `catalogManaged` table feature. A new table may have it
+  even without the property above.
+- `CREATE TABLE` and other DDL statements aren't allowed in it.
+
+A script that begins a transaction but doesn't end it is an error, and its changes are undone:
+
+```shell
+$ cat open.sql
+BEGIN TRANSACTION;
+INSERT INTO account VALUES ('Carol', 1);
+
+$ sq sql --src @sakila/dbx --script open.sql
+sq: sql: open.sql: transaction not committed
+```
+
 ## Catalogs and schemas
 
 Databricks has a three-level namespace: `catalog.schema.table`. The location's `catalog` and
@@ -436,7 +520,7 @@ The table lists each type by its usual name; `sq` also recognizes the aliases Da
 such as `INTEGER`, `LONG` and `NUMERIC`. A type `sq` doesn't recognize is read as kind
 `unknown`, and `sq` logs a warning.
 
-```shell
+```shell {output=json}
 $ sq sql --src @sakila/dbx --json "SELECT CAST(1.50 AS DECIMAL(10,2)) AS d, X'CAFE' AS b, array(1, 2) AS arr, map('k', 1) AS m, named_struct('x', 1, 'y', 'a') AS s, INTERVAL '1' DAY AS i"
 [
   {
@@ -547,7 +631,7 @@ If the location's `schema` doesn't exist, `sq inspect` fails with a not-found er
 table in another format, could run an expensive query, so its row count is unknown: an empty cell
 in text output, and `-1` in JSON and YAML.
 
-```shell
+```shell {output=json}
 $ sq inspect --json @sakila/dbx.film_list | jq '{name, table_type, row_count}'
 {
   "name": "film_list",
