@@ -18,8 +18,8 @@ import (
 
 // This file handles virtual tables that SQLite can't open, because the
 // table's module or tokenizer isn't available in this build of sq, or because
-// the module rejects the table's declaration. The error is confined to that
-// table's metadata, so that it doesn't fail inspection of the whole source.
+// the module rejects the table's declaration or data. The error is confined to
+// that table's metadata, so that it doesn't fail inspection of the whole source.
 // See: https://github.com/neilotoole/sq/issues/1693
 
 // isVTabClause is a SQL condition that's true for a sqlite_master row that
@@ -121,7 +121,7 @@ func probeVTab(ctx context.Context, db sqlz.DB, schemaName, tblName, ddl string)
 	}
 
 	wrapped := errw(err)
-	if isNotExistFor(wrapped, tblName) || !isGenericSQLiteError(err) {
+	if isNotExistFor(wrapped, tblName) || !isVTabOpenError(err) {
 		return nil, wrapped
 	}
 
@@ -136,11 +136,13 @@ func probeVTab(ctx context.Context, db sqlz.DB, schemaName, tblName, ddl string)
 	}, nil
 }
 
-// isGenericSQLiteError reports whether err is SQLITE_ERROR, the generic code
-// that SQLite returns if it can't open a virtual table, as for "no such
-// module". Codes such as SQLITE_BUSY and SQLITE_IOERR are about the state of
-// the database, not the table.
-func isGenericSQLiteError(err error) bool {
+// isVTabOpenError reports whether err has a code that SQLite returns if it can't
+// open a virtual table. That's either the generic SQLITE_ERROR, as for "no such
+// module", or SQLITE_CORRUPT_VTAB, if the table's own data is damaged. Codes
+// such as SQLITE_BUSY, SQLITE_IOERR and plain SQLITE_CORRUPT are about the
+// state of the database, not the table.
+func isVTabOpenError(err error) bool {
 	var sqliteErr sqlite3.Error
-	return errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrError
+	return errors.As(err, &sqliteErr) &&
+		(sqliteErr.Code == sqlite3.ErrError || sqliteErr.ExtendedCode == sqlite3.ErrCorruptVTab)
 }

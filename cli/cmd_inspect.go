@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/termz"
@@ -310,15 +311,18 @@ func execInspect(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		if err = ru.Writers.Metadata.TableMetadata(tblMeta); err != nil {
-			return err
-		}
+		err = ru.Writers.Metadata.TableMetadata(tblMeta)
 		if tblMeta.Error != "" {
 			// The output has what's known about the table, but the table
-			// itself couldn't be read, so the command fails.
+			// itself couldn't be read, so the command fails. That takes
+			// precedence over a writer error, which may be a consequence: a
+			// diagram has nothing to draw for a table without columns.
+			if err != nil {
+				log.Warn("Failed to write metadata of unreadable table", lga.Table, tblMeta.Name, lga.Err, err)
+			}
 			return errz.Errorf("failed to read %s.%s: %s", src.Handle, tblMeta.Name, tblMeta.Error)
 		}
-		return nil
+		return err
 	case flag.InspectCatalogs:
 		var db *sql.DB
 		if db, err = grip.DB(ctx); err != nil {
@@ -416,12 +420,11 @@ func writeSourceMetadata(ctx context.Context, ru *run.Run, src *source.Source, g
 	srcMeta.Location = src.Location
 	srcMeta.DBProperties = properties
 
-	if err = ru.Writers.Metadata.SourceMetadata(srcMeta, !overviewOnly); err != nil {
-		return err
-	}
-
+	err = ru.Writers.Metadata.SourceMetadata(srcMeta, !overviewOnly)
+	// Write the warnings even if the writer failed: a diagram has nothing to
+	// draw if no table could be read, and the warnings say why.
 	writeTableWarnings(ru, src.Handle, srcMeta.Tables)
-	return nil
+	return err
 }
 
 // writeTableWarnings writes a warning to stderr for each table in tbls that

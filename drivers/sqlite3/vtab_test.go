@@ -106,6 +106,32 @@ func TestMetadata_UnreadableVTab_ForeignKey(t *testing.T) {
 	require.Equal(t, []string{"id"}, plain.FK.Incoming[0].RefColumns)
 }
 
+// TestMetadata_UnreadableVTab_Corrupt tests a virtual table that can't be opened
+// because its own data is damaged, for which SQLite returns
+// SQLITE_CORRUPT_VTAB rather than SQLITE_ERROR.
+func TestMetadata_UnreadableVTab_Corrupt(t *testing.T) {
+	const wantErr = `undersize RTree blobs in "damaged_node"`
+
+	// Damage the table with a separate helper. The connection that creates the
+	// table keeps it open, so only a new connection fails to open it.
+	src := testh.UnreadableVTabSource(t, "@vtab")
+	setup := testh.New(t)
+	setup.Add(src)
+	setup.ExecSQL(src, "CREATE VIRTUAL TABLE damaged USING rtree(id, x0, x1)")
+	setup.ExecSQL(src, "DELETE FROM damaged_node")
+
+	th := testh.New(t)
+	th.Add(src)
+	srcMeta, err := th.SourceMetadata(src)
+	require.NoError(t, err)
+	require.Equal(t, wantErr, srcMeta.Table("damaged").Error)
+	require.Equal(t, int64(2), srcMeta.Table("plain").RowCount)
+
+	tblMeta, err := th.TableMetadata(src, "damaged")
+	require.NoError(t, err)
+	require.Equal(t, srcMeta.Table("damaged"), tblMeta)
+}
+
 // TestMetadata_UnreadableVTab_Canceled verifies that a canceled context is
 // returned as an error, and isn't reported as an unreadable table.
 func TestMetadata_UnreadableVTab_Canceled(t *testing.T) {

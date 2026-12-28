@@ -354,7 +354,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	err := db.QueryRowContext(ctx, query, tblMeta.Name, tblMeta.Name, tblMeta.Name).
 		Scan(&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schema)
 	if err != nil {
-		if isGenericSQLiteError(err) {
+		if isVTabOpenError(err) {
 			// The table may be a virtual table that can't be opened.
 			unreadable, vtabErr := getUnreadableVTab(ctx, db, tblName)
 			if vtabErr != nil {

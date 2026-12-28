@@ -1978,3 +1978,28 @@ func TestCmdInspect_UnreadableVTab_Table(t *testing.T) {
 	require.Empty(t, tr.ErrOut.String())
 	require.NotContains(t, tr.Out.String(), `"error"`)
 }
+
+// TestCmdInspect_UnreadableVTab_NothingToRender verifies that the reason that a
+// table couldn't be read is still reported if the output format fails because
+// the table has no columns to draw.
+func TestCmdInspect_UnreadableVTab_NothingToRender(t *testing.T) {
+	th := testh.New(t)
+	src := testh.UnreadableVTabSource(t, "@vtab")
+	th.ExecSQL(th.Add(src), "DROP TABLE plain")
+
+	for _, fm := range []string{"mermaid-erd", "svg-erd"} {
+		t.Run(fm, func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+			err := tr.Exec("inspect", "@vtab.no_module", "--format", fm)
+			require.EqualError(t, err, "failed to read @vtab.no_module: "+testh.VTabNoModuleErr)
+
+			tr = testrun.New(t.Context(), t, nil).Hush().Add(*src)
+			err = tr.Exec("inspect", "@vtab", "--format", fm)
+			require.ErrorContains(t, err, "nothing to render")
+			require.Contains(t, tr.ErrOut.String(),
+				"sq: warning: failed to read @vtab.no_module: "+testh.VTabNoModuleErr+"\n")
+			require.Contains(t, tr.ErrOut.String(),
+				"sq: warning: failed to read @vtab.no_tokenizer: "+testh.VTabNoTokenizerErr+"\n")
+		})
+	}
+}
