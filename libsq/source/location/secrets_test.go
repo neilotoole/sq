@@ -33,6 +33,17 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		in, want string
 	}{
 		{
+			// A list of hosts, from a placeholder.
+			pg, "postgres://db1.example:5432,db2.example:5433/sakila",
+			[]string{"postgres://db1.example:5432,db2.example:5433/sakila"},
+			"dial db2.example:5433 and db1.example port 5432", "dial db2.example:5433 and db1.example port 5432",
+		},
+		{
+			pg, "postgres://h/d?x=postgres://db1.example:5432,db2.example:5433,[::1]:5434/sakila", nil,
+			"dial db2.example:5433, [::1]:5434 and db1.example port 5432",
+			"dial db2.example:5433, [::1]:5434 and db1.example port 5432",
+		},
+		{
 			pg, "postgres://alice:p%40ss1@db.example/sales", nil,
 			"alice p@ss1 p%40ss1 db.example sales", "alice xxxxx xxxxx db.example sales",
 		},

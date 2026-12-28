@@ -404,12 +404,15 @@ func loginPasswords(typ drivertype.Type, text string, isURL bool) []string {
 		end = indexFrom(text, 0, "/?#")
 	}
 	_, password, _ := strings.Cut(text[:end], ":")
-	isPort := password != "" && strings.Trim(password, "0123456789") == ""
-	if noHost && (strings.HasPrefix(text, "[") || isPort) {
+	if noHost && (strings.HasPrefix(text, "[") || portRegex.MatchString(password)) {
 		return nil // It's an IPv6 address or a port.
 	}
 	return append(pieces(typ, password), password, decodeEscapes(password))
 }
+
+// portRegex matches what follows the first host and its ":" in a URL with no login: a port, and
+// then any other hosts, each with a port, as in "5432,db2:5433".
+var portRegex = regexp.MustCompile(`^\d+(?:,(?:\[[^\[\],]*\]|[^:,\[\]]+):\d+)*$`)
 
 // names is like parsed.names, for a driver that has no grammar.
 func (d locData) names() []string {
