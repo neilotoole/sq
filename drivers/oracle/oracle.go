@@ -4,6 +4,7 @@ package oracle
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -11,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	goora "github.com/sijms/go-ora/v2" // Registers database/sql driver name "oracle".
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -252,11 +251,11 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 func connInput(src *source.Source) (string, error) {
 	// go-ora doesn't parse the location until it connects, and its error for an
 	// invalid URL quotes all of it, including the password.
-	if _, err := url.Parse(src.Location); err != nil {
+	if _, err := url.Parse(src.Location.Reveal()); err != nil {
 		return "", errz.Wrapf(httpz.URLErrorReason(err), "invalid source location for %s", src.Handle)
 	}
 
-	return dsnFromLocation(src.Location)
+	return dsnFromLocation(src.Location.Reveal())
 }
 
 // doOpen opens a connection to the Oracle database. If src has a schema
@@ -270,12 +269,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		return nil, err
 	}
 
-	var db *sql.DB
+	var connector sqldriver.Connector = &goConnector{dsn: dsn}
 	if src.Schema != "" {
-		db = sql.OpenDB(&schemaConnector{Connector: goora.NewConnector(dsn), schema: src.Schema})
-	} else if db, err = sql.Open("oracle", dsn); err != nil {
-		return nil, errw(err)
+		connector = &schemaConnector{goConnector: goConnector{dsn: dsn}, schema: src.Schema}
 	}
+	db := sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
@@ -332,8 +330,8 @@ func dsnFromLocation(loc string) (string, error) {
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Oracle {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Oracle, src.Type)
+	if src.Type() != drivertype.Oracle {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Oracle, src.Type())
 	}
 	return src, nil
 }

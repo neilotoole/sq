@@ -186,7 +186,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 // connInput checks that src can be opened with mode, and returns the DSN that
 // doOpen passes to duckdb-go.
 func (d *driveri) connInput(ctx context.Context, src *source.Source, mode driver.AccessMode) (string, error) {
-	loc := src.Location
+	loc := src.Location.Reveal()
 	if err := checkAccessMode(src); err != nil {
 		return "", err
 	}
@@ -204,7 +204,7 @@ func (d *driveri) connInput(ctx context.Context, src *source.Source, mode driver
 		// of entry point. Only explicit RO conflicts: implicit RO lets
 		// the location win (see ApplyReadOnlyToLocation).
 		if mode == driver.ModeReadOnlyExplicit {
-			if conflict, ok := d.DetectReadOnlyConflict(loc); ok {
+			if conflict, ok := d.DetectReadOnlyConflict(src.Location); ok {
 				return "", errz.Errorf(
 					"duckdb: cannot open %s read-only: its location sets %s", src.Handle, conflict,
 				)
@@ -318,12 +318,12 @@ func filePathFromLocation(loc string) string {
 // source. Returns an error for non-DuckDB sources and for in-memory
 // (":memory:") locations.
 func PathFromLocation(src *source.Source) (string, error) {
-	if src.Type != drivertype.DuckDB {
-		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.DuckDB, src.Type)
+	if src.Type() != drivertype.DuckDB {
+		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.DuckDB, src.Type())
 	}
-	p := filePathFromLocation(src.Location)
+	p := filePathFromLocation(src.Location.Reveal())
 	if p == "" {
-		return "", errz.Errorf("duckdb source has no file path: %s", src.RedactedLocation())
+		return "", errz.Errorf("duckdb source has no file path: %s", src.Location.Display())
 	}
 	return p, nil
 }
@@ -382,8 +382,8 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, mode driver.Acce
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.DuckDB {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.DuckDB, src.Type)
+	if src.Type() != drivertype.DuckDB {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.DuckDB, src.Type())
 	}
 	return src, nil
 }

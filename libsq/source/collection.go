@@ -11,6 +11,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 const (
@@ -23,6 +24,9 @@ const (
 
 // Collection is a set of sources. Typically it is loaded from config
 // at a start of a run. Collection's methods are safe for concurrent use.
+//
+// A Collection holds a mutex, so don't copy one: use [Collection.Clone]. It
+// can't be encoded directly: encode the result of [Collection.Record].
 type Collection struct {
 	// data holds the set's data.
 	data collData
@@ -34,41 +38,18 @@ type Collection struct {
 	mu sync.Mutex
 }
 
-// collData holds Collection data for the purposes of serialization
-// to YAML etc. (we don't want to expose collData's exported
-// fields directly on Collection.)
-//
-// This seemed like a good idea at the time, but probably wasn't.
+// collData holds the data of a [Collection]. Its fields are those of
+// [CollectionRecord], with the sources as *Source.
 type collData struct {
-	// ActiveSrc is the active source handle, or an empty string if none is active.
-	// The active source can be outside the selected group.
-	ActiveSrc string `yaml:"active.source" json:"active.source"`
-
-	// ActiveGroup is the active group path. Both "/" and an empty string indicate the root.
-	//
-	// The "correct" value is "/", but we also support empty string
-	// so that the zero value is useful.
-	ActiveGroup string `yaml:"active.group" json:"active.group"`
-
-	// Sources holds the collection's sources.
-	Sources []*Source `yaml:"sources" json:"sources"`
+	ActiveSrc   string
+	ActiveGroup string
+	Sources     []*Source
 }
 
-// Data returns the internal representation of the set data.
-// This is a filthy hack so that the internal data can be passed
-// directly to sq's colorizing json encoder (it can't handle colorization
-// of values that implement json.Marshaler).
-//
-// There are two long-term solutions here:
-//  1. The color encoder needs to be able to handle json.RawMessage.
-//  2. Refactor source.Collection so that it doesn't have this weird internal
-//     representation.
-//
-// The returned value is a point-in-time snapshot read under the lock,
-// but it shares the underlying Sources backing array with the
-// collection. Callers that need isolation from later mutation must
-// [Collection.Clone] first (as the source writers do).
-func (c *Collection) Data() any {
+// Record returns c as a [CollectionRecord], which can be encoded, writing each
+// location with text. The record is a point-in-time snapshot: changing it doesn't
+// change c. It returns nil if c is nil.
+func (c *Collection) Record(text func(location.Loc) string) *CollectionRecord {
 	if c == nil {
 		return nil
 	}
@@ -76,52 +57,58 @@ func (c *Collection) Data() any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	return c.data
+	return &CollectionRecord{
+		ActiveSrc:   c.data.ActiveSrc,
+		ActiveGroup: c.data.ActiveGroup,
+		Sources:     sourceRecords(c.data.Sources, text),
+	}
 }
 
-// MarshalJSON implements json.Marshaler.
-func (c *Collection) MarshalJSON() ([]byte, error) {
+// decode sets c's data from a [CollectionRecord] that unmarshal fills. As with
+// encoding/json, what the input doesn't have stays as it is, and a null is the
+// same as nothing. An error leaves c unchanged.
+//
+// It drops any nil source entries (a config whose sources list contains a null
+// element decodes to a nil *Record). This keeps the collection's no-nil-entry
+// invariant so readers don't have to.
+func (c *Collection) decode(unmarshal func(any) error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	return json.Marshal(c.data)
+	rec := &CollectionRecord{ActiveSrc: c.data.ActiveSrc, ActiveGroup: c.data.ActiveGroup}
+	if err := unmarshal(rec); err != nil {
+		return err
+	}
+
+	c.data.ActiveSrc, c.data.ActiveGroup = rec.ActiveSrc, rec.ActiveGroup
+	if rec.Sources != nil || c.data.Sources == nil {
+		c.data.Sources = lo.Compact(lo.Map(rec.Sources, func(r *Record, _ int) *Source {
+			return r.Source()
+		}))
+	}
+	return nil
+}
+
+// MarshalJSON implements json.Marshaler. It always returns an error: encode the
+// result of [Collection.Record] instead, which chooses how locations are written.
+func (c *Collection) MarshalJSON() ([]byte, error) {
+	return nil, errz.New("source: a Collection is encoded through its Record")
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (c *Collection) UnmarshalJSON(b []byte) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if err := json.Unmarshal(b, &c.data); err != nil {
-		return err
-	}
-
-	// Drop any nil source entries (a config whose sources list contains
-	// a null element unmarshals to a nil *Source). This keeps the
-	// collection's no-nil-entry invariant so readers don't have to.
-	c.data.Sources = lo.Compact(c.data.Sources)
-	return nil
+	return c.decode(func(v any) error { return json.Unmarshal(b, v) })
 }
 
-// MarshalYAML implements yaml.Marshaler.
+// MarshalYAML implements yaml.Marshaler. It always returns an error: encode the
+// result of [Collection.Record] instead, which chooses how locations are written.
 func (c *Collection) MarshalYAML() (any, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return c.data, nil
+	return nil, errz.New("source: a Collection is encoded through its Record")
 }
 
 // UnmarshalYAML implements yaml.Unmarshaler.
 func (c *Collection) UnmarshalYAML(unmarshal func(any) error) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if err := unmarshal(&c.data); err != nil {
-		return err
-	}
-
-	c.data.Sources = lo.Compact(c.data.Sources)
-	return nil
+	return c.decode(unmarshal)
 }
 
 // Sources returns a new slice containing the set's sources.
@@ -157,7 +144,7 @@ func (c *Collection) Visit(fn func(src *Source) error) error {
 
 // String returns a log/debug friendly representation.
 func (c *Collection) String() string {
-	return stringz.SprintJSON(c)
+	return stringz.SprintJSON(c.Record(location.Loc.String))
 }
 
 // Add adds src to s.
@@ -913,19 +900,20 @@ func (c *Collection) tree(fromGroup string) (*Group, error) {
 	return group, nil
 }
 
-// Group models the hierarchical group structure of a set.
+// Group models the hierarchical group structure of a set. It can't be encoded
+// directly: encode the result of [Group.Record].
 type Group struct { //nolint:govet // field alignment
 	// Name is the full group path, such as "prod/eu". The root group is "/".
-	Name string `json:"name" yaml:"name"`
+	Name string
 
 	// Active is true if this is the active group in the set.
-	Active bool `json:"active" yaml:"active"`
+	Active bool
 
 	// Sources are the direct members of the group.
-	Sources []*Source `json:"sources,omitempty" yaml:"sources,omitempty"`
+	Sources []*Source
 
 	// Groups lists the immediate subgroups, each with its own sources and subgroups.
-	Groups []*Group `json:"groups,omitempty" yaml:"groups,omitempty"`
+	Groups []*Group
 }
 
 // Counts returns counts for g.
@@ -978,21 +966,33 @@ func (g *Group) AllSources() []*Source {
 	return srcs
 }
 
-// RedactGroup modifies g, cloning each descendant Source, and setting
-// the Source.Location field of each contained source to its redacted value.
-func RedactGroup(g *Group) {
+// Record returns g and its descendants as a [GroupRecord], which can be encoded,
+// writing each location with text. It returns nil if g is nil.
+func (g *Group) Record(text func(location.Loc) string) *GroupRecord {
 	if g == nil {
-		return
+		return nil
 	}
 
-	for i := range g.Sources {
-		g.Sources[i] = g.Sources[i].Clone()
-		g.Sources[i].Location = g.Sources[i].RedactedLocation()
+	rec := &GroupRecord{Name: g.Name, Active: g.Active, Sources: sourceRecords(g.Sources, text)}
+	if g.Groups != nil {
+		rec.Groups = make([]*GroupRecord, len(g.Groups))
+		for i := range g.Groups {
+			rec.Groups[i] = g.Groups[i].Record(text)
+		}
 	}
+	return rec
+}
 
-	for i := range g.Groups {
-		RedactGroup(g.Groups[i])
-	}
+// MarshalJSON implements json.Marshaler. It always returns an error: encode the
+// result of [Group.Record] instead, which chooses how locations are written.
+func (g Group) MarshalJSON() ([]byte, error) {
+	return nil, errz.New("source: a Group is encoded through its Record")
+}
+
+// MarshalYAML implements yaml.Marshaler. It always returns an error: encode the
+// result of [Group.Record] instead, which chooses how locations are written.
+func (g Group) MarshalYAML() (any, error) {
+	return nil, errz.New("source: a Group is encoded through its Record")
 }
 
 // AllGroups returns a new flattened slice of Groups containing g

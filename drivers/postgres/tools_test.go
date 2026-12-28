@@ -3,16 +3,21 @@ package postgres
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/execz"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func toolSrc() *source.Source {
-	return &source.Source{Handle: "@h", Type: drivertype.Pg, Location: pgLoc}
+	return &source.Source{Handle: "@h", Location: location.Parse(drivertype.Pg, pgLoc)}
 }
 
 func TestDumpCatalogCmd(t *testing.T) {
@@ -50,9 +55,9 @@ func TestDumpCatalogCmd_RedactsResolvedPassword(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := toolSrc()
-			src.Location = "postgres://alice@localhost:5432/original?dbname=original&" + tc.key + "=" + tc.password
+			src.Location = location.ParseLiteral(src.Type(),
+				"postgres://alice@localhost:5432/original?dbname=original&"+tc.key+"="+tc.password)
 			src.Catalog = "selected"
-			src.SecretsResolved = true
 
 			cmd, err := DumpCatalogCmd(src, &ToolParams{})
 			require.NoError(t, err)
@@ -64,6 +69,41 @@ func TestDumpCatalogCmd_RedactsResolvedPassword(t *testing.T) {
 			require.NotContains(t, logged, tc.password)
 			require.Contains(t, logged, tc.key+"=xxxxx")
 		})
+	}
+}
+
+// TestToolCmd_LogValue checks that logging a tool's command shows no password,
+// and that the tool still gets it.
+func TestToolCmd_LogValue(t *testing.T) {
+	cmdFns := map[string]func(*source.Source) (*execz.Cmd, error){
+		"dump_catalog":    func(src *source.Source) (*execz.Cmd, error) { return DumpCatalogCmd(src, &ToolParams{}) },
+		"restore_catalog": func(src *source.Source) (*execz.Cmd, error) { return RestoreCatalogCmd(src, &ToolParams{}) },
+		"dump_cluster":    func(src *source.Source) (*execz.Cmd, error) { return DumpClusterCmd(src, &ToolParams{}) },
+		"restore_cluster": func(src *source.Source) (*execz.Cmd, error) { return RestoreClusterCmd(src, &ToolParams{}) },
+		"exec":            func(src *source.Source) (*execz.Cmd, error) { return ExecCmd(src, &ExecToolParams{}) },
+	}
+	locs := []string{
+		"postgres://alice:hunter2@localhost:5432/sakila",
+		"postgresql://alice:hunter2@localhost:5432/sakila",
+		"postgresql://localhost/sakila?user=alice&password=hunter2",
+		"host=localhost user=alice password=hunter2 dbname=sakila",
+		"host=localhost user=alice password='hunter2 x' dbname=sakila",
+	}
+	for name, cmdFn := range cmdFns {
+		for _, loc := range locs {
+			t.Run(name+"/"+loc, func(t *testing.T) {
+				src := &source.Source{
+					Handle:   "@h",
+					Location: location.ParseLiteral(drivertype.Pg, loc),
+					// A keyword string works only without a timeout.
+					Options: options.Options{driver.OptConnOpenTimeout.Key(): time.Duration(0)},
+				}
+				cmd, err := cmdFn(src)
+				require.NoError(t, err)
+				require.Contains(t, cmd.String(), "hunter2")
+				require.NotContains(t, cmd.LogValue().String(), "hunter2")
+			})
+		}
 	}
 }
 
@@ -121,6 +161,8 @@ func TestExecCmd(t *testing.T) {
 	require.Error(t, err)
 
 	// A malformed location surfaces the getPoolConfig error.
-	_, err = ExecCmd(&source.Source{Handle: "@h", Type: drivertype.Pg, Location: "://bad"}, &ExecToolParams{})
+	_, err = ExecCmd(&source.Source{
+		Handle: "@h", Location: location.Parse(drivertype.Pg, "://bad"),
+	}, &ExecToolParams{})
 	require.Error(t, err)
 }

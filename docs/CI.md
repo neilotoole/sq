@@ -860,7 +860,8 @@ hang. Each target checks that, plus the function's own invariants:
 | `libsq/ast`             | `FuzzParse`               | SLQ: an AST or an error; the `Inspector` queries libsq runs on a parsed query                 |
 | `libsq/ast`             | `FuzzParseCatalogSchema`  | `catalog.schema` round-trips when re-quoted                                                   |
 | `libsq/ast`             | `FuzzJoinQueryArgs`       | joining query args matches re-lexing the whole query for each arg                             |
-| `libsq/source/location` | `FuzzParse`               | no password, token or secret param in `Parse` errors, redacted or stripped output             |
+| `libsq/source/location` | `FuzzParse`               | no password, token or secret param in `ParseFields` errors, redacted or stripped output       |
+| `libsq/source/location` | `FuzzLoc`                 | no password in a `Loc`'s `String`, `Display`, `Short` or `Stripped`                           |
 | `libsq/source`          | `FuzzHandle`              | validators agree; specific diagnoses; `ParseTableHandle` output round-trips                   |
 | `libsq/source`          | `FuzzSuggestHandle`       | the handle suggested for any location is valid and not taken                                  |
 | `libsq/core/secret`     | `FuzzPlaceholders`        | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders               |
@@ -871,6 +872,8 @@ hang. Each target checks that, plus the function's own invariants:
 | `libsq/core/sqlsplit`   | `FuzzSplitter_MySQL`      | the same, for MySQL and MariaDB, with `DELIMITER`                                             |
 | `libsq/core/sqlsplit`   | `FuzzSplitter_ClickHouse` | the same, for ClickHouse, with the data of `INSERT ... FORMAT`                                |
 | `libsq/core/sqlsplit`   | `FuzzSplitter_Cassandra`  | the same, for Cassandra, with batches                                                         |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Oracle`     | the same, for Oracle, with `/` lines                                                          |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Databricks` | the same, for Databricks                                                                      |
 | `libsq/core/sqlsplit`   | `FuzzSplitter_SQLServer`  | SQL Server scripts, split at `GO` lines: batches come in order, and none can be split further |
 | `libsq/core/stringz`    | `FuzzStringLiteral`       | SLQ string literal encoding round-trips                                                       |
 | `libsq/core/stringz`    | `FuzzParseBool`           | round-trips                                                                                   |

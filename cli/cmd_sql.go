@@ -32,7 +32,7 @@ source.
 Use --script to execute a SQL script, which can have any number of statements.
 If a statement fails, the script stops. Changes that it has committed are kept.
 Only SQLite, rqlite, DuckDB, Postgres, SQL Server, MySQL (or MariaDB),
-ClickHouse and Cassandra support --script.`,
+ClickHouse, Oracle, Databricks and Cassandra support --script.`,
 		RunE: execSQL,
 		Example: `  # Select from active source
   $ sq sql 'SELECT * FROM actor'
@@ -207,7 +207,7 @@ func checkReadOnlyConflict(ru *run.Run, src *source.Source) error {
 	}
 	// A DriverFor error is deliberately not surfaced here: the check is
 	// best-effort, and an unknown driver type gets a proper error elsewhere.
-	drvr, err := ru.DriverRegistry.DriverFor(src.Type)
+	drvr, err := ru.DriverRegistry.DriverFor(src.Type())
 	if err != nil {
 		return nil //nolint:nilerr
 	}
@@ -342,7 +342,7 @@ func checkDocumentSourceStmt(grips *driver.Grips, src *source.Source, stmt strin
 // and would make later query results differ from the document's contents.
 func errDocumentSourceReadOnly(src *source.Source) error {
 	return errz.Errorf("document source %s (%s) is read-only: only queries are supported",
-		src.Handle, src.Type)
+		src.Handle, src.Type())
 }
 
 // execSQLInsert executes the SQL and inserts resulting records
@@ -363,7 +363,7 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 
 	// DuckDB can't open one file read-only for the source and read-write for
 	// the destination. Its own error for that is hard to understand.
-	if readOnlySrc && fromSrc.Handle == destSrc.Handle && fromSrc.Type == drivertype.DuckDB {
+	if readOnlySrc && fromSrc.Handle == destSrc.Handle && fromSrc.Type() == drivertype.DuckDB {
 		return errz.Errorf("sql: --%s can't be used with --%s into the same DuckDB source: %s",
 			flag.SQLReadOnly, flag.Insert, fromSrc.Handle)
 	}

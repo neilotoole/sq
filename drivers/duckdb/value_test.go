@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -46,8 +47,7 @@ func TestRecordMeta_TypeSpectrum(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@type_spectrum",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dbPath,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 	}
 	th.Add(src)
 
@@ -164,8 +164,7 @@ func TestRecordMeta_HugeIntPrecision(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@hugeint_test",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -225,8 +224,7 @@ func TestOpen_Memory(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@mem_e2e",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 
@@ -257,8 +255,7 @@ func TestConcurrentOpen(t *testing.T) {
 	th := testh.New(t)
 	probe := &source.Source{
 		Handle:   "@conc_probe",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + filepath.Join(dir, "probe.duckdb"),
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(dir, "probe.duckdb")),
 	}
 	th.Add(probe)
 	drv := th.DriverFor(probe)
@@ -269,8 +266,7 @@ func TestConcurrentOpen(t *testing.T) {
 		g.Go(func() error {
 			src := &source.Source{
 				Handle:   "@conc",
-				Type:     drivertype.DuckDB,
-				Location: "duckdb://" + filepath.Join(dir, "conc_"+strconv.Itoa(i)+".duckdb"),
+				Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(dir, "conc_"+strconv.Itoa(i)+".duckdb")),
 			}
 			grip, err := drv.Open(th.Context, src, driver.ModeReadWrite)
 			if err != nil {

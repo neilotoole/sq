@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/golden"
 	"github.com/neilotoole/sq/testh/loccorpus"
 )
@@ -110,7 +111,7 @@ func newLocationRun(t *testing.T, cases []loccorpus.Case) *testrun.TestRun {
 	tr := testrun.New(t.Context(), t, nil).Hush()
 	srcs := make([]source.Source, len(cases))
 	for i, c := range cases {
-		srcs[i] = source.Source{Handle: "@" + c.Name, Type: c.Type, Location: c.Location}
+		srcs[i] = source.Source{Handle: "@" + c.Name, Location: location.Parse(c.Type, c.Location)}
 	}
 	tr.Add(srcs...)
 	return tr
@@ -137,5 +138,5 @@ func addLocationRecord(t *testing.T, c loccorpus.Case) string {
 	require.NoError(t, err)
 	src, err := cfg.Collection.Get(handle)
 	require.NoError(t, err)
-	return "location: " + src.Location
+	return "location: " + src.Location.Reveal()
 }

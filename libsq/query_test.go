@@ -380,10 +380,10 @@ func checkQueryResult(t *testing.T, th *testh.Helper, qc *libsq.QueryContext, tc
 	src *source.Source, in string,
 ) {
 	t.Helper()
-	minVer, ok := tc.minDBVersion[src.Type]
+	minVer, ok := tc.minDBVersion[src.Type()]
 	older := ok && !th.DBSemverAtLeast(src.Handle, minVer)
 	if older && tc.wantErrBelowMinVersion == nil {
-		t.Skipf("Skipping execution: %s needs server version %s or later", src.Type, minVer)
+		t.Skipf("Skipping execution: %s needs server version %s or later", src.Type(), minVer)
 	}
 
 	sink, err := th.QuerySLQWithContext(in, qc)
@@ -392,13 +392,13 @@ func checkQueryResult(t *testing.T, th *testh.Helper, qc *libsq.QueryContext, tc
 		require.ErrorAs(t, err, &fe)
 		require.Equal(t, driver.ReasonVersion, fe.Reason)
 		require.Equal(t, src.Handle, fe.Handle)
-		require.Equal(t, src.Type, fe.Driver)
+		require.Equal(t, src.Type(), fe.Driver)
 		require.Equal(t, minVer, fe.MinDBSemver)
 		tc.wantErrBelowMinVersion(t, fe)
 		return
 	}
 	require.NoError(t, err)
-	sink.SrcType = src.Type
+	sink.SrcType = src.Type()
 	require.Equal(t, tc.wantRecCount, len(sink.Recs))
 
 	for _, fn := range tc.sinkFns {
@@ -480,13 +480,13 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 	coll := th.NewCollection(handles...)
 	for _, src := range coll.Sources() {
-		if !runsFor(tc.onlyFor, src.Type) {
+		if !runsFor(tc.onlyFor, src.Type()) {
 			continue
 		}
 
-		t.Run(string(src.Type), func(t *testing.T) {
+		t.Run(string(src.Type()), func(t *testing.T) {
 			t.Helper()
-			if src.Type == drivertype.Cassandra {
+			if src.Type() == drivertype.Cassandra {
 				skipCassandraCase(t, tc)
 			}
 
@@ -500,13 +500,13 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 			t.Logf("QUERY:\n\n%s\n\n", in)
 			want := tc.wantSQL
-			if overrideWant, ok := tc.override.get(src.Type); ok {
+			if overrideWant, ok := tc.override.get(src.Type()); ok {
 				want = overrideWant
 			} else if want != "" && len(testh.ExtractHandlesFromQuery(t, tc.in, false)) <= 1 {
 				// Multi-source queries execute on the scratch database
 				// (SQLite by default), not the source's dialect, so the
 				// Oracle, Databricks and BigQuery transforms don't apply.
-				switch src.Type { //nolint:exhaustive // only types with a transform
+				switch src.Type() { //nolint:exhaustive // only types with a transform
 				case drivertype.Oracle:
 					want = oracleSQL(want)
 				case drivertype.Databricks:
@@ -521,7 +521,7 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 			th := testh.New(t)
 
-			if tc.mysqlAvgVersionSQL && src.Type == drivertype.MySQL &&
+			if tc.mysqlAvgVersionSQL && src.Type() == drivertype.MySQL &&
 				!th.DBSemverAtLeast(src.Handle, "v8.0.17") {
 				want = "" // avg renders (avg(...) + 0e0) below 8.0.17; render is unit-tested elsewhere.
 			}
@@ -554,7 +554,7 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 			// A query on Cassandra renders as CQL, or as the scratch database's SQL
 			// for the part that CQL can't do: see TestTableReadPlanner, and
 			// TestPlan in drivers/cassandra.
-			if want != "" && src.Type != drivertype.Cassandra {
+			if want != "" && src.Type() != drivertype.Cassandra {
 				require.Equal(t, want, gotRes.SQL)
 			}
 

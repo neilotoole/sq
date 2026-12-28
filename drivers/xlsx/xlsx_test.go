@@ -32,6 +32,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
@@ -172,8 +173,7 @@ func TestOpenFileFormats(t *testing.T) {
 			th := testh.New(t)
 			src := th.Add(&source.Source{
 				Handle:   "@excel",
-				Type:     drivertype.XLSX,
-				Location: filepath.Join("testdata", "file_formats", tc.filename),
+				Location: location.Parse(drivertype.XLSX, filepath.Join("testdata", "file_formats", tc.filename)),
 			})
 
 			grip, err := th.Grips().Open(th.Context, src, driver.ModeReadWrite)
@@ -334,8 +334,7 @@ func Test_XLSX_BadDateRecognition(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@xlsx_bad_date",
-		Type:     drivertype.XLSX,
-		Location: proj.Abs("drivers/xlsx/testdata/problem_with_recognizing_date_colA.xlsx"),
+		Location: location.Parse(drivertype.XLSX, proj.Abs("drivers/xlsx/testdata/problem_with_recognizing_date_colA.xlsx")),
 		Options:  options.Options{driver.OptIngestHeader.Key(): true},
 	}
 
@@ -357,8 +356,7 @@ func TestHandleSomeSheetsEmpty(t *testing.T) {
 	th := testh.New(t)
 	src := th.Add(&source.Source{
 		Handle:   "@xlsx_empty_sheets",
-		Type:     drivertype.XLSX,
-		Location: "testdata/some_sheets_empty.xlsx",
+		Location: location.Parse(drivertype.XLSX, "testdata/some_sheets_empty.xlsx"),
 	})
 
 	srcMeta, err := th.SourceMetadata(src)
@@ -572,8 +570,7 @@ func TestDatetime(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@excel/datetime",
-		Type:     drivertype.XLSX,
-		Location: "testdata/datetime.xlsx",
+		Location: location.Parse(drivertype.XLSX, "testdata/datetime.xlsx"),
 	}
 
 	wantNanoUTC := time.Unix(0, fixt.TimestampUnixNano1989).UTC()

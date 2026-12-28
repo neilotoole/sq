@@ -61,7 +61,7 @@ func execSQLScript(cmd *cobra.Command, args []string) error {
 	if ru.Grips.IsSQLSource(src) {
 		// Check this before opening src.
 		var drvr driver.SQLDriver
-		if drvr, err = ru.DriverRegistry.SQLDriverFor(src.Type); err != nil {
+		if drvr, err = ru.DriverRegistry.SQLDriverFor(src.Type()); err != nil {
 			return err
 		}
 		if err = checkScriptDialect(drvr); err != nil {

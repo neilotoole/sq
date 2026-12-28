@@ -1,0 +1,116 @@
+{{- /*
+  render-codeblock-shell.html colors a command and its output separately, in one
+  fenced ```shell block:
+
+    ```shell {output=yaml}
+    $ sq inspect @sakila/pg --overview --yaml
+    handle: "@sakila/pg"
+    ```
+
+  A command starts at a line that begins with "$ ". It continues while a line ends
+  with a backslash, |, || or &&, while a quote is still open, or until a heredoc
+  ends. Blank lines and # comments just above a command belong to it. Everything
+  else is output, so output can't have a line that begins with "$ ", or have only
+  comments before the next command. The output attribute names the output's
+  language. Without it, output is plain text.
+
+  A block without a "$ " line is rendered as usual, all as shell. Other attributes,
+  such as hl_lines, work only on those blocks.
+
+  The output's span has a language-* class, for the color rules in _custom.scss.
+  The code element's data-copy attribute is what copy-code-button.js copies: only
+  the commands, without prompts or comments, so that they can be pasted into a
+  terminal. By default, zsh gives an error for a pasted comment.
+*/ -}}
+{{- $src := .Inner | strings.TrimRight "\n" -}}
+{{- $lang := .Attributes.output | default "text" | lower -}}
+{{- if eq $lang "yml" -}}{{- $lang = "yaml" -}}{{- end -}}
+{{- if not (transform.CanHighlight $lang) -}}
+  {{- errorf "shell code block: no highlighter for output=%q: %s" $lang .Position -}}
+{{- end -}}
+{{- if not (findRE `(?m)^\s*\$ ` $src 1) -}}
+  {{- (transform.HighlightCodeBlock .).Wrapped -}}
+{{- else -}}
+  {{- range $name, $_ := merge .Attributes .Options -}}
+    {{- if ne $name "output" -}}
+      {{- errorf "shell code block: a block with a \"$ \" command can't have the attribute %q: %s" $name $.Position -}}
+    {{- end -}}
+  {{- end -}}
+  {{- /* Find comments, by also matching what can hold a # that doesn't start one:
+        $1 is a closed quote or an escaped character, and $2 is a separator. */ -}}
+  {{- $comment := `((?s:'[^']*'|"(?:\\.|[^"\\])*")|\\[^\n])|\s+#[^\n]*|([;|&(])#[^\n]*` -}}
+  {{- $copy := slice -}}
+  {{- $segs := slice -}}
+  {{- $isCmd := false -}}
+  {{- $buf := slice -}}
+  {{- $above := slice -}}
+  {{- $cmd := "" -}}
+  {{- $open := false -}}
+  {{- $heredoc := "" -}}
+  {{- range $line := split $src "\n" -}}
+    {{- $starts := and (not $open) (findRE `^\s*\$ ` $line 1) -}}
+    {{- if or $open $starts -}}
+      {{- if and $starts (not $isCmd) -}}
+        {{- with $buf -}}
+          {{- $segs = $segs | append (dict "cmd" false "text" (delimit . "\n")) -}}
+        {{- end -}}
+        {{- $buf = slice -}}
+        {{- $isCmd = true -}}
+      {{- end -}}
+      {{- range $above -}}{{- $buf = $buf | append . -}}{{- end -}}
+      {{- $above = slice -}}
+      {{- $buf = $buf | append $line -}}
+      {{- $cmd = cond $open (printf "%s\n%s" $cmd $line) $line -}}
+      {{- if $heredoc -}}
+        {{- $open = ne (trim $line " \t") $heredoc -}}
+        {{- if not $open -}}
+          {{- $copy = $copy | append ($cmd | replaceRE `^\s*\$ ` "") -}}
+          {{- $heredoc = "" -}}
+        {{- end -}}
+      {{- else -}}
+        {{- /* Without closed quotes, escapes and comments, a quote is still open, and
+              a backslash at the end is a continuation. */ -}}
+        {{- $rest := replaceRE $comment "$2" $cmd -}}
+        {{- $open = findRE `['"]|(?:\\|\|\s*|&&\s*)$` $rest 1 -}}
+        {{- with findRESubmatch `(?:^|[^<])<<-?\s*\\?['"]?(\w+)` $line 1 -}}
+          {{- $heredoc = index . 0 1 -}}
+          {{- $open = true -}}
+        {{- end -}}
+        {{- if not $open -}}
+          {{- $copy = $copy | append ($cmd | replaceRE `^\s*\$ ` "" | replaceRE $comment "${1}${2}") -}}
+        {{- end -}}
+      {{- end -}}
+    {{- else if findRE `^\s*(#.*)?$` $line 1 -}}
+      {{- /* Belongs to the next line, whether that's a command or output. */ -}}
+      {{- $above = $above | append $line -}}
+    {{- else -}}
+      {{- if $isCmd -}}
+        {{- $segs = $segs | append (dict "cmd" true "text" (delimit $buf "\n")) -}}
+        {{- $buf = slice -}}
+        {{- $isCmd = false -}}
+      {{- end -}}
+      {{- range $above -}}{{- $buf = $buf | append . -}}{{- end -}}
+      {{- $above = slice -}}
+      {{- $buf = $buf | append $line -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if $open -}}
+    {{- warnf "shell code block: a command isn't finished, for example because of an unclosed quote, so its output is colored as shell: %s" .Position -}}
+    {{- $copy = $copy | append ($cmd | replaceRE `^\s*\$ ` "") -}}
+  {{- end -}}
+  {{- range $above -}}{{- $buf = $buf | append . -}}{{- end -}}
+  {{- $segs = $segs | append (dict "cmd" $isCmd "text" (delimit $buf "\n")) -}}
+
+  {{- $html := "" -}}
+  {{- range $segs -}}
+    {{- $h := transform.Highlight (printf "%s\n" .text) (cond .cmd "shell" $lang) -}}
+    {{- $h = replaceRE `(?s)^.*?<code[^>]*>(.*)</code>.*$` `${1}` $h -}}
+    {{- if .cmd -}}
+      {{- $h = replaceRE `(<span class="cl">(?:<span class="\w+"></span>)*\s*)\$ ` `${1}<span class="gp">$$</span> ` $h -}}
+    {{- else -}}
+      {{- $h = printf `<span class="language-%s">%s</span>` $lang $h -}}
+    {{- end -}}
+    {{- $html = printf "%s%s" $html $h -}}
+  {{- end -}}
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-shell" data-lang="shell" data-copy="{{ delimit $copy "\n" }}"><span class="transcript">{{ $html | safeHTML }}</span></code></pre></div>
+{{- end -}}

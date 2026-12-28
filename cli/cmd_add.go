@@ -434,7 +434,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	drvr, err := ru.DriverRegistry.DriverFor(src.Type)
+	drvr, err := ru.DriverRegistry.DriverFor(src.Type())
 	if err != nil {
 		return err
 	}
@@ -501,7 +501,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 // runs for the same file from failing. The ping only opens a local file, so it
 // doesn't hold up other commands for long.
 func pingAddedSource(ctx context.Context, ru *run.Run, drvr driver.Driver, src *source.Source) error {
-	if src.Type == drivertype.DuckDB {
+	if src.Type() == drivertype.DuckDB {
 		lock, err := ru.ConfigStore.Lockfile()
 		if err != nil {
 			return errz.Wrap(err, "failed to get config lock")
@@ -573,8 +573,8 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 // it since sq add created or verified it. Call requireKeyringEntries with the
 // config lock held: prune takes the lock too, so it can't delete the entry
 // between the check and the save.
-func requireKeyringEntries(ctx context.Context, loc string) error {
-	refs, err := secret.ExtractRefs(loc)
+func requireKeyringEntries(ctx context.Context, loc location.Loc) error {
+	refs, err := loc.Refs()
 	if err != nil {
 		return err
 	}
@@ -603,7 +603,7 @@ func handleForAdd(cmd *cobra.Command, coll *source.Collection, loc string) (stri
 	if err != nil {
 		return "", err
 	}
-	if location.HasAmbiguousUserinfo(loc) {
+	if location.Parse(drivertype.None, loc).Ambiguous() {
 		lg.FromContext(cmd.Context()).Warn("Using a generic handle to avoid including part of a URL password",
 			lga.Handle, handle)
 	}
@@ -781,7 +781,7 @@ func checkPathEscape(typedPath string) error {
 // for other driver types and for non-file forms (e.g. duckdb
 // ":memory:").
 func fileDBPath(typ drivertype.Type, loc string) (string, bool) {
-	src := &source.Source{Type: typ, Location: loc}
+	src := &source.Source{Location: location.Parse(typ, loc)}
 	if typ == drivertype.SQLite {
 		p, err := sqlite3.PathFromLocation(src)
 		return p, err == nil
@@ -878,13 +878,13 @@ func resolveDriverType(
 		if err != nil {
 			return "", errz.Wrapf(err,
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
-				location.RedactForDiagnostics(loc, false), flag.AddDriver, flag.SkipVerify)
+				location.Parse(drivertype.None, loc), flag.AddDriver, flag.SkipVerify)
 		}
 		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
 			// Show a generic error with the redacted template.
-			shown := location.RedactForDiagnostics(loc, false)
+			shown := location.Parse(drivertype.None, loc)
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
@@ -920,18 +920,18 @@ func resolveDriverType(
 // driverTypeFromResolved infers a driver type from a placeholder's
 // resolved value WITHOUT leaking the value into logs or error
 // messages. URL-shaped DSNs (postgres://..., mysql://..., etc.)
-// are classified via location.Parse alone: DriverType is set by
+// are classified via location.ParseFields alone: DriverType is set by
 // scheme without any logging-side-effect path. Other resolved values
 // fall through to Files.DetectType.
 //
 // Errors returned to callers must be generic; in particular,
-// callers must NOT wrap them with the resolved string. location.Parse's
+// callers must NOT wrap them with the resolved string. location.ParseFields's
 // own errors may include the bad string, so they're swallowed here.
 func driverTypeFromResolved(
 	ctx context.Context, ru *run.Run, handle, resolved string,
 ) (drivertype.Type, error) {
 	// A Databricks location in a non-canonical form, such as a JDBC URL,
-	// is recognized before Parse and DetectType, which don't know those
+	// is recognized before ParseFields and DetectType, which don't know those
 	// forms. The classifier's errors never include the location.
 	if !ioz.IsPathToRegularFile(resolved) {
 		_, ok, err := location.ClassifyDatabricks(resolved, false)
@@ -943,7 +943,7 @@ func driverTypeFromResolved(
 		}
 	}
 
-	fields, err := location.Parse(resolved)
+	fields, err := location.ParseFields(resolved)
 	if err != nil {
 		// Don't propagate err: it may contain the resolved DSN.
 		return drivertype.None, errz.New("could not parse resolved location")
@@ -1031,7 +1031,9 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 		if drvr, err = ru.DriverRegistry.DriverFor(typ); err != nil {
 			return loc, "", err
 		}
-		if _, err = drvr.ValidateSource(&source.Source{Type: typ, Location: loc}); err != nil {
+		// loc is unescaped already, so it isn't a template.
+		probe := &source.Source{Location: location.ParseLiteral(typ, loc)}
+		if _, err = drvr.ValidateSource(probe); err != nil {
 			return loc, "", err
 		}
 	}
@@ -1130,7 +1132,7 @@ func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
 	// composition-aware rewriting of the stored value. Such sources
 	// get the standard connection-error hints instead. This mirrors
 	// ValidateSource, which also skips grammar checks for placeholders.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return err
 	}
@@ -1157,13 +1159,13 @@ func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
 		return nil
 	}
 
-	mergedLoc, err := location.MergeQuery(src.Location, params)
+	mergedLoc, err := location.MergeQuery(src.Location.Reveal(), params)
 	if err != nil {
 		return err
 	}
-	src.Location = mergedLoc
+	src.Location = src.Location.WithText(mergedLoc)
 	lg.FromContext(ctx).Debug("Conn param detection rewrote location",
-		lga.Src, src.Handle, lga.Loc, src.RedactedLocation())
+		lga.Src, src.Handle, lga.Loc, src.Location.Display())
 	return nil
 }
 

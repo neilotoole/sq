@@ -589,7 +589,7 @@ func TestSplitter_MatchesMySQL(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(handle).Clone()
 			src.Handle += "_multi"
-			src.Location += "?multiStatements=true"
+			src.Location = src.Location.WithText(src.Location.Reveal() + "?multiStatements=true")
 			db := th.OpenDB(src)
 
 			// Any of the noise can make the script invalid, or put what follows it in

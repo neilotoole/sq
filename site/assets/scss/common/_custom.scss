@@ -403,6 +403,104 @@ pre.chroma {
   border: none;
 }
 
+// Nord's comment color (#616e87) is too faint to read on its background: 2.4:1
+// contrast. This tan has 4.6:1, and WCAG AA asks for 4.5:1. It isn't bluish like
+// Nord's, or gray, so that it doesn't blend in with field names or plain output.
+// These rules are here because generate-syntax-css.sh overwrites _syntax.scss and
+// _syntax-dark.scss.
+pre.chroma,
+[data-dark-mode] body pre.chroma {
+  .c,
+  .ch,
+  .cm,
+  .c1,
+  .cs {
+    color: #ab9c7c;
+  }
+}
+
+// Set a command apart from its output. The $ prompt is Nord's orange, slightly
+// lighter for 4.5:1 contrast, because Nord's own prompt color (#4c566a) is too dark
+// to see. Output without a color of its own is softer than the command. See
+// render-codeblock-shell.html.
+pre.chroma .gp,
+[data-dark-mode] body pre.chroma .gp {
+  color: #d48d77;
+  font-weight: bold;
+  user-select: none;
+}
+
+pre.chroma .language-text,
+pre.chroma .language-yaml,
+pre.chroma .transcript > span[class^="language-"],
+[data-dark-mode] body pre.chroma .language-text,
+[data-dark-mode] body pre.chroma .language-yaml,
+[data-dark-mode] body pre.chroma .transcript > span[class^="language-"] {
+  color: #aeb6c4;
+}
+
+// Draw a faint line between a command and its output. The transcript grows with its
+// longest line, so that the line still reaches the edge when a block scrolls. Don't
+// set the width on the code element: it's what scrolls, and if it grew, the pre
+// would scroll instead, and take the copy button with it.
+pre.chroma .transcript {
+  display: block;
+  min-width: 100%;
+  width: max-content;
+
+  > span[class^="language-"]:not(:first-child) {
+    border-top: 1px solid #434c5e;
+    display: block;
+    margin-top: 0.55em;
+    padding-top: 0.55em;
+  }
+}
+
+// Nord's red (#bf616a) is too dark for the removed lines of a diff: 3:1 contrast.
+// This lighter red has at least 4.5:1.
+pre.chroma .gd,
+[data-dark-mode] body pre.chroma .gd {
+  color: #d98a91;
+}
+
+// Use Nord's brighter blue for field names, to set them apart from comments, and
+// yellow for true, false and null, which Nord colors the same as field names. Make
+// punctuation, which is almost white in Nord, as soft as plain output.
+pre.chroma .language-yaml,
+pre.chroma .language-json,
+[data-dark-mode] body pre.chroma .language-yaml,
+[data-dark-mode] body pre.chroma .language-json {
+  .nt {
+    color: #88c0d0;
+  }
+
+  .kc {
+    color: #ebcb8b;
+    font-weight: normal;
+  }
+
+  .p {
+    color: #aeb6c4;
+  }
+}
+
+// In a command's output, "..." stands for lines left out. It isn't valid JSON, but
+// don't color it as an error. See render-codeblock-shell.html.
+pre.chroma .language-shell .err,
+[data-dark-mode] body pre.chroma .language-shell .err {
+  color: inherit;
+}
+
+// Nord doesn't color plain YAML values. Use green, like quoted strings, which is
+// close to how sq colors YAML in a terminal.
+pre.chroma .language-yaml,
+[data-dark-mode] body pre.chroma .language-yaml {
+  .l,
+  .ld {
+    color: #a3be8c;
+  }
+}
+
 div.tabs-wrapper {
   background-color: transparent;
   margin-bottom: 1em;
@@ -571,6 +669,83 @@ main > ul > li {
 
 [data-dark-mode] .section-nav span.active {
   color: $link-color-dark;
+}
+
+// In the right-hand column, the section nav sits above "On this page", which looks
+// the same but does a different job. Set it apart with a tinted box, and drop the
+// dashed lines. On narrower screens it's a collapsible card instead.
+.docs-toc .section-nav {
+  margin: 1.25rem 0 0.75rem;
+  padding: 1rem 1rem 0.75rem;
+  background-color: mix($gray-100, $gray-200);
+  border-radius: $border-radius;
+
+  h3 {
+    margin-top: 0;
+    padding-top: 0;
+  }
+
+  ul {
+    margin-bottom: 0;
+  }
+
+  li {
+    margin-top: 0.125rem;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  // Tree lines from the section page to each page under it: ::before is the
+  // trunk, and ::after is the branch. On the last page, ::before is both.
+  li li {
+    position: relative;
+    margin-top: 0;
+    padding: 0.0625rem 0 0.0625rem 1.375rem;
+
+    &::before,
+    &::after {
+      content: "";
+      position: absolute;
+      left: 0.3125rem;
+      border: 0 solid $gray-500;
+    }
+
+    &::before {
+      top: 0;
+      height: 100%;
+      border-left-width: 1px;
+    }
+
+    &::after {
+      top: 0.875rem;
+      width: 0.6875rem;
+      border-top-width: 1px;
+    }
+
+    &:last-child::before {
+      width: 0.6875rem;
+      height: 0.875rem;
+      border-bottom-width: 1px;
+      border-bottom-left-radius: 0.25rem;
+    }
+
+    &:last-child::after {
+      display: none;
+    }
+  }
+}
+
+[data-dark-mode] body .docs-toc .section-nav {
+  background-color: lighten($body-bg-dark, 4%);
+
+  li {
+    border-top: 0;
+  }
+
+  li li::before,
+  li li::after {
+    border-color: $gray-600;
+  }
 }
 
 // The "jq: <path> · <type>" line under each field heading on the inspect output pages

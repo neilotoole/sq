@@ -15,6 +15,8 @@ import (
 
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -33,7 +35,7 @@ func TestFiles_InheritedStdin(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	require.NoError(t, fs.AddStdin(ctx, stdin))
-	src := &source.Source{Handle: source.StdinHandle, Location: source.StdinHandle}
+	src := &source.Source{Handle: source.StdinHandle, Location: location.Parse(drivertype.None, source.StdinHandle)}
 	r, err := fs.NewReader(ctx, src, true)
 	require.NoError(t, err)
 	interrupt, closeReader := files.IngestReaderCleanup(ctx, r)
@@ -89,7 +91,7 @@ func testStdinFIFO(t *testing.T, unlink bool) {
 		require.Zero(t, flags&unix.O_NONBLOCK)
 	}
 
-	src := &source.Source{Handle: source.StdinHandle, Location: source.StdinHandle}
+	src := &source.Source{Handle: source.StdinHandle, Location: location.Parse(drivertype.None, source.StdinHandle)}
 	r, err := fs.NewReader(ctx, src, true)
 	require.NoError(t, err)
 	interrupt, closeReader := files.IngestReaderCleanup(ctx, r)
@@ -123,7 +125,7 @@ func TestFiles_StdinReadDeadline(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	require.NoError(t, fs.AddStdin(ctx, stdin))
-	src := &source.Source{Handle: source.StdinHandle, Location: source.StdinHandle}
+	src := &source.Source{Handle: source.StdinHandle, Location: location.Parse(drivertype.None, source.StdinHandle)}
 	r, err := fs.NewReader(ctx, src, true)
 	require.NoError(t, err)
 	_, err = readAllAndClose(t, r)

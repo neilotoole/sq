@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/sakila"
 )
 
@@ -120,7 +121,7 @@ func TestExecScript_LostReply(t *testing.T) {
 	st := newScriptTest(t)
 
 	src := st.th.Source(sakila.MS).Clone()
-	loc, err := url.Parse(src.Location)
+	loc, err := url.Parse(src.Location.Reveal())
 	require.NoError(t, err)
 	port := loc.Port()
 	if port == "" {
@@ -132,7 +133,7 @@ func TestExecScript_LostReply(t *testing.T) {
 	query.Set("encrypt", "disable") // The proxy has to read the batches.
 	loc.RawQuery = query.Encode()
 	src.Handle += "_proxy"
-	src.Location = loc.String()
+	src.Location = location.Parse(src.Type(), loc.String())
 	st.grip = st.th.Open(st.th.Add(src))
 
 	const lost = "connection lost"

@@ -96,21 +96,25 @@ past drivers shipped without some of them. Work through the list.
    [`cli/run.go`](../cli/run.go) registers the driver for the CLI, and
    `h.registry.AddProvider(...)` in [`testh/testh.go`](../testh/testh.go) registers it for the
    test harness. Without the second, no test can open the source.
-4. **Location parsing**, in
-   [`libsq/source/location/location.go`](../libsq/source/location/location.go):
+4. **Locations**. `source.Source.Location` is a
+   [`location.Loc`](../libsq/source/location/loc.go), which hides the location's secrets however
+   it's printed, logged or encoded. Get its raw text from `src.Location.Reveal()`, and only to
+   connect. Pass `src.Location` itself to logs and errors. Lint allows `Reveal` everywhere in
+   `drivers/`, so a review has to check where the text goes. Parsing is in
+   [`location.go`](../libsq/source/location/location.go):
    - Add the URL scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`. Add a scheme to
      `fileDBSchemes` only if its bare `scheme:path` form names a database file.
      Network drivers use `scheme://...`.
-   - For a scheme that [xo/dburl](https://github.com/xo/dburl) knows, add a case to `Parse`'s
+   - For a scheme that [xo/dburl](https://github.com/xo/dburl) knows, add a case to `ParseFields`'
      `switch fields.Scheme` that sets the driver type and database name.
    - For a scheme that dburl doesn't know (as with `rqlite` and `databricks`), dburl can't parse
-     or format the location, so add a bypass in each place it's used: in `Parse`, in `short`
-     (which `Short` calls), and in `parseSourceLoc` in
+     or format the location, so add a bypass in each place it's used: in `ParseFields`, in
+     `short` (which `Loc.Short` uses), and in `parseSourceLoc` in
      [`cli/complete_location_suggestions.go`](../cli/complete_location_suggestions.go). `bigquery`
      has them too: dburl knows the scheme, but can't parse a project such as `example.com:my-proj`.
    - `redactRaw` handles file DB paths separately and uses `net/url` for network URLs,
      including SQL schemes in `dbSchemes` and registered dburl aliases. Check that
-     `Redact` and `RedactLiteral` handle the new driver's location syntax.
+     `Loc.Display` handles the new driver's location syntax.
    - Add any new secret-bearing query parameter to `IsSecretQueryParam`, which drives masking,
      redaction and completion's secret stripping.
    - A parse error must not show any part of the location that could hold a password, and neither
@@ -120,6 +124,23 @@ past drivers shipped without some of them. Work through the list.
      If the driver's library parses the location itself, call `url.Parse` first, and if the driver
      changes the location before passing it on, such as its scheme, mask the library's parse error
      too.
+   - Add each form of location that the driver accepts to
+     [`corpus.txt`](../testh/loccorpus/corpus.txt). For a SQL driver, also add a
+     `TestConnect_Golden` that records what the driver passes to its library, as in
+     [`drivers/oracle`](../drivers/oracle/golden_internal_test.go). Then update the golden files
+     with the command below, leaving out `./drivers/{driver}` for a document driver, and check that
+     every masked form in the new entries hides the password:
+
+     ```bash
+     go test -run Golden ./drivers/{driver} ./libsq/source/location ./libsq/files ./cli \
+       ./cli/output ./cli/diff -update
+     ```
+   - For a SQL driver, add a location with a password to `TestLocationSecrets` in
+     [`cli/location_secrets_test.go`](../cli/location_secrets_test.go), which fails until you do.
+     It checks that `sq ls -v`, `sq inspect`, `sq ping` and `sq sql` don't print or log the
+     password. The last three always fail there. `TestLocationSecrets_Connected` checks the same
+     commands after a successful connection, but only for SQLite and DuckDB. If your driver can
+     run without a server, add it there. Otherwise, check the output and the debug log yourself.
 5. **Shell completion**: implement `ConnParams` and `LocationShape`, which `driver.SQLDriver`
    declares; add a `TestDriverShape_{Driver}` to
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
@@ -589,7 +610,7 @@ or `Schema` ([#652](https://github.com/neilotoole/sq/issues/652),
 
 At `sq add`, `ValidateSource` may receive a location that still holds `${...}` secret
 references, such as `${env:PGPASS}`, or that is one whole reference, such as `${keyring:...}`
-from `sq add --store keyring`. Find references with `secret.ExtractRefs` rather than looking for
+from `sq add --store keyring`. Find references with `src.Location.Refs()` rather than looking for
 `${`, since `$${` is an escape. Then either skip the checks that need the resolved text, as
 ClickHouse and rqlite do, or validate the template with each reference replaced by a stand-in, as
 Databricks and BigQuery do, deferring a whole-location reference to connect time. Otherwise
@@ -616,7 +637,7 @@ These are optional, and only some drivers need them:
   error code alone is ambiguous.
 - **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
   Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, SQL Server, MySQL,
-  ClickHouse and Cassandra implement it, in the `script.go` of each.
+  ClickHouse, Oracle, Databricks and Cassandra implement it, in the `script.go` of each.
 
   `sq` runs a script as written. It sends the script's statements in order, on one connection,
   without changing them, and sends nothing of its own until the last one has completed. In
@@ -633,12 +654,13 @@ These are optional, and only some drivers need them:
     its body, as SQLite's `CREATE TRIGGER` does. If the database, or its own library, can split a
     script, use it to test the rules, as `TestSplitter_MatchesDuckDB`,
     `TestSplitter_MatchesPostgres`, `TestSplitter_MatchesMySQL`, `TestSplitter_MatchesClickHouse`,
-    `TestSplitter_MatchesRqlite`, `TestSplitter_MatchesCassandra` and `TestSplitter_MatchesSQLServer`
-    do.
+    `TestSplitter_MatchesRqlite`, `TestSplitter_MatchesCassandra`, `TestSplitter_MatchesSQLServer`,
+    `TestSplitter_MatchesOracle` and `TestSplitter_MatchesDatabricks` do.
   - `Classify` says whether a statement returns rows and whether it changes them. Start with
     `driver.DefaultStmtClass`, and handle only what differs.
   - `TxOpen` asks the database whether a transaction is open, so that a script that leaves one open
-    is an error. It's called after the last statement. If the database has no transactions, or can't
+    is an error. It's called after the last statement. Databricks has no query for that, but
+    turning auto-commit on fails while a transaction is open. If the database has no transactions, or can't
     keep one open between statements, return false. In the second case, `Classify` returns an error
     for `BEGIN` and the like, as rqlite's does.
   - `CopyIn` is for rules with `CopyData`, for statements such as Postgres's `COPY t FROM STDIN`
@@ -649,6 +671,12 @@ These are optional, and only some drivers need them:
   - `Affected` is for a database where one query can both change rows and return others. `ErrLine`
     finds the line of an error in a long statement. SQL Server uses both, because its statements are
     batches. Leave them nil otherwise.
+  - `Start` prepares the connection, without sending anything, and returns a function that's called
+    when the script has ended. Oracle's turns off the client library's auto-commit, so that a
+    `ROLLBACK` in the script works, and rolls back what the script left open. An Oracle server commits
+    when the client logs off, so the driver's `conn` type also rolls back if the client library or
+    `database/sql` closes the connection before that. `Check` finds a problem that the database didn't
+    report as an error. Oracle's looks for PL/SQL that didn't compile. Leave them nil otherwise.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.

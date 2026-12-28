@@ -158,7 +158,7 @@ func TestQuerySQL_Count(t *testing.T) { //nolint:tparallel
 			case int64:
 				require.Equal(t, int64(sakila.TblActorCount), v)
 			case decimal.Decimal:
-				require.Equal(t, drivertype.Oracle, src.Type)
+				require.Equal(t, drivertype.Oracle, src.Type())
 				// Exact equality (not v.IntPart(), which would truncate and hide a
 				// stray fractional count).
 				require.Equal(t, decimal.NewFromInt(int64(sakila.TblActorCount)), v)

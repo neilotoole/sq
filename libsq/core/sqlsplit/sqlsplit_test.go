@@ -314,8 +314,9 @@ func TestTokens(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"ROLLBACK", "TO", "SAVEPOINT", `"a ""b"`, ";"}, got)
 
-	_, err = sqlsplit.Tokens("SAVEPOINT 'x", sqlsplit.SQLite())
+	got, err = sqlsplit.Tokens("SAVEPOINT 'x", sqlsplit.SQLite())
 	require.EqualError(t, err, "unterminated quote")
+	require.Equal(t, []string{"SAVEPOINT"}, got)
 }
 
 func TestHasWord(t *testing.T) {

@@ -448,18 +448,18 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		h.loadBQFixture(src, collSrc)
 	}
 
-	if src.Type == drivertype.SQLite {
+	if src.Type() == drivertype.SQLite {
 		// This could be easily generalized for CSV/XLSX etc.
 		srcPath, err := sqlite3.PathFromLocation(src)
 		require.NoError(t, err)
 
 		if h.readOnly {
 			// One read-only copy per process; see OptReadOnly.
-			src.Location = sqlite3.Prefix + sharedFixtureCopy(t, srcPath) + "?_query_only=true"
+			src.Location = src.Location.WithText(sqlite3.Prefix + sharedFixtureCopy(t, srcPath) + "?_query_only=true")
 		} else {
 			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
 			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-			src.Location = sqlite3.Prefix + dstPath
+			src.Location = src.Location.WithText(sqlite3.Prefix + dstPath)
 		}
 
 		// Write the copy's location back to the Helper's own collection
@@ -476,10 +476,9 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		// the query via h.Source before handing the collection to
 		// libsq.ExecSLQ, so no reader can observe a torn write.
 		collSrc.Location = src.Location
-		collSrc.SecretsResolved = src.SecretsResolved
 	}
 
-	if src.Type == drivertype.DuckDB {
+	if src.Type() == drivertype.DuckDB {
 		// DuckDB takes a process-exclusive lock on a file opened read-write.
 		// Multiple parallel tests opening the same fixture cause "file in use"
 		// errors on Windows (POSIX is more forgiving). Copy the fixture per
@@ -493,17 +492,16 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		if err == nil {
 			if h.readOnly {
 				// One read-only copy per process; see OptReadOnly.
-				src.Location = duckdb.Prefix + sharedFixtureCopy(t, srcPath) + "?access_mode=READ_ONLY"
+				src.Location = src.Location.WithText(duckdb.Prefix + sharedFixtureCopy(t, srcPath) + "?access_mode=READ_ONLY")
 			} else {
 				dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
 				require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-				src.Location = duckdb.Prefix + dstPath
+				src.Location = src.Location.WithText(duckdb.Prefix + dstPath)
 			}
 
 			// Write back to the collection entry, as in the SQLite branch
 			// above.
 			collSrc.Location = src.Location
-			collSrc.SecretsResolved = src.SecretsResolved
 		}
 	}
 
@@ -526,9 +524,8 @@ func (h *Helper) loadDBXFixture(src, collSrc *source.Source) {
 	catalog, schma, err := dbxfixture.Ensure(h.Context)
 	require.NoError(h.T, dbxfixture.Redact(err))
 
-	src.Location = "databricks://" + cfg.DriverDSN(catalog, schma)
+	src.Location = src.Location.WithText("databricks://" + cfg.DriverDSN(catalog, schma))
 	collSrc.Location = src.Location
-	collSrc.SecretsResolved = src.SecretsResolved
 	h.dbxCatalog = catalog
 }
 
@@ -567,7 +564,7 @@ func dbxNotWritable(src *source.Source, ensured string) string {
 	if catalog == "" {
 		// Not dbxfixture.ParseLocation, which refuses a run catalog in the
 		// location. The url.Parse error isn't shown: it holds the location.
-		u, err := url.Parse(src.Location)
+		u, err := url.Parse(src.Location.Reveal())
 		if err != nil {
 			return fmt.Sprintf("source %s: invalid location", sakila.DBX)
 		}
@@ -600,9 +597,8 @@ func (h *Helper) loadBQFixture(src, collSrc *source.Source) {
 	loc, err := bqfixture.Ensure(h.Context)
 	require.NoError(h.T, err)
 
-	src.Location = loc
+	src.Location = src.Location.WithText(loc)
 	collSrc.Location = src.Location
-	collSrc.SecretsResolved = src.SecretsResolved
 	h.bqLocation = loc
 }
 
@@ -638,7 +634,7 @@ func (h *Helper) BQWritable() {
 // source, or empty if it may. The dataset that src connects to must be a run
 // dataset, and the one at ensured, the location that bqfixture.Ensure returned.
 func bqNotWritable(src *source.Source, ensured string) string {
-	project, dataset, _, err := location.SplitBigQuery(src.Location)
+	project, dataset, _, err := location.SplitBigQuery(src.Location.Reveal())
 	ensuredProject, ensuredDataset, _, ensuredErr := location.SplitBigQuery(ensured)
 	if err != nil || ensuredErr != nil {
 		return fmt.Sprintf("source %s: invalid location", sakila.BQ)
@@ -826,7 +822,7 @@ func (h *Helper) openNew(src *source.Source) driver.Grip {
 // would call FailNow and skip the remaining cleanups.
 func (h *Helper) openNewE(ctx context.Context, src *source.Source) (driver.Grip, error) {
 	h.Log().Debug("openNew", lga.Src, src)
-	drvr, err := h.Registry().DriverFor(src.Type)
+	drvr, err := h.Registry().DriverFor(src.Type())
 	if err != nil {
 		return nil, err
 	}
@@ -836,7 +832,7 @@ func (h *Helper) openNewE(ctx context.Context, src *source.Source) (driver.Grip,
 // SQLDriverFor is a convenience method to get src's driver.SQLDriver.
 func (h *Helper) SQLDriverFor(src *source.Source) driver.SQLDriver {
 	reg := h.Registry()
-	drvr, err := reg.DriverFor(src.Type)
+	drvr, err := reg.DriverFor(src.Type())
 	require.NoError(h.T, err)
 	sqlDrvr, ok := drvr.(driver.SQLDriver)
 	require.True(h.T, ok,
@@ -848,7 +844,7 @@ func (h *Helper) SQLDriverFor(src *source.Source) driver.SQLDriver {
 // DriverFor is a convenience method to get src's driver.Driver.
 func (h *Helper) DriverFor(src *source.Source) driver.Driver {
 	reg := h.Registry()
-	drvr, err := reg.DriverFor(src.Type)
+	drvr, err := reg.DriverFor(src.Type())
 	require.NoError(h.T, err)
 	return drvr
 }
@@ -1175,7 +1171,7 @@ func (h *Helper) InsertDefaultRow(src *source.Source, tbl string) {
 	drvr := h.SQLDriverFor(src)
 	var query string
 
-	if src.Type == drivertype.MySQL {
+	if src.Type() == drivertype.MySQL {
 		// One driver had to be different...
 		// We could push this mysql-specific logic down to the driver impl
 		// but prob not worth the effort just for one driver.
@@ -1206,7 +1202,7 @@ func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) 
 // tables in src. That's so for Cassandra: see drivers/cassandra.
 func (h *Helper) SkipNoTableDDL(src *source.Source) {
 	h.T.Helper()
-	tu.SkipIf(h.T, src.Type == drivertype.Cassandra, "Cassandra: sq can't create, copy, truncate or drop tables")
+	tu.SkipIf(h.T, src.Type() == drivertype.Cassandra, "Cassandra: sq can't create, copy, truncate or drop tables")
 }
 
 // skipUnlessWritable skips the test unless the harness may write to src. A
@@ -1234,7 +1230,7 @@ func (h *Helper) skipUnlessWritable(src *source.Source) {
 // like); there's also the test driver of ReadOnlyProvider.
 func (h *Helper) skipIfReadOnly(src *source.Source) {
 	h.T.Helper()
-	drvr, err := h.Registry().DriverFor(src.Type)
+	drvr, err := h.Registry().DriverFor(src.Type())
 	require.NoError(h.T, err)
 	if drvr.DriverMetadata().ReadOnly {
 		h.T.Skipf("source %s is read-only: sq doesn't write to it", src.Handle)
@@ -1630,12 +1626,12 @@ func (h *Helper) sweepStaleScratchTables(src *source.Source) {
 		return
 	}
 
-	query := staleScratchTableQuery(src.Type)
+	query := staleScratchTableQuery(src.Type())
 	if query == "" {
 		return
 	}
 
-	if src.Type == drivertype.Databricks {
+	if src.Type() == drivertype.Databricks {
 		// As for the tests, only a run catalog is the harness's to write
 		// to. loadSource has already set h.dbxCatalog.
 		h.mu.Lock()
@@ -1853,8 +1849,7 @@ func NewActorSource(tb testing.TB, handle string) *source.Source {
 
 	return &source.Source{
 		Handle:   handle,
-		Type:     drivertype.CSV,
-		Location: loc,
+		Location: location.Parse(drivertype.CSV, loc),
 	}
 }
 
@@ -1874,8 +1869,7 @@ func NewSakilaSource(tb testing.TB, handle string) *source.Source {
 
 	return &source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + loc,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+loc),
 	}
 }
 
@@ -1892,8 +1886,7 @@ func DuckDBType() drivertype.Type {
 func MakeDuckDBSource(handle, path string) *source.Source {
 	return &source.Source{
 		Handle:   handle,
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + path,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+path),
 	}
 }
 

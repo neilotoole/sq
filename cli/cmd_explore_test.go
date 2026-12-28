@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -101,8 +102,8 @@ func TestCmdExplore_TableSelectors(t *testing.T) {
 	cfg := stubExplore(t)
 	th := testh.New(t)
 	src := source.Source{
-		Handle: "@mixed", Type: drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "mixed.db")),
+		Handle:   "@mixed",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "mixed.db"))),
 	}
 	for _, name := range []string{"odd name", "a.b", "007bond"} {
 		th.ExecSQL(&src, `CREATE TABLE "`+name+`" (id INTEGER)`)
@@ -129,8 +130,9 @@ func TestCmdExplore_SchemaCompletion(t *testing.T) {
 	require.Contains(t, testComplete(t, tr, "explore", ".actor", "--src.schema", "").values, "main")
 	// An explicit handle must work even when the active source is offline.
 	offline := source.Source{
-		Handle: "@offline", Type: drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "missing.db")),
+		Handle: "@offline",
+		Location: location.Parse(drivertype.SQLite,
+			"sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "missing.db"))),
 	}
 	tr = testrun.New(th.Context, t, nil).Add(offline, *src)
 	for _, target := range []string{src.Handle, src.Handle + ".actor", src.Handle + `."odd name"`} {

@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -27,8 +28,7 @@ func newScriptRun(t *testing.T) *testrun.TestRun {
 	t.Helper()
 	return testrun.New(testh.New(t).Context, t, nil).Add(source.Source{
 		Handle:   "@new",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "new.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "new.db")),
 	})
 }
 
@@ -36,9 +36,9 @@ func newScriptRun(t *testing.T) *testrun.TestRun {
 func newDuckScriptRun(t *testing.T) *testrun.TestRun {
 	t.Helper()
 	return testrun.New(testh.New(t).Context, t, nil).Add(source.Source{
-		Handle:   "@new",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "new.duckdb")),
+		Handle: "@new",
+		Location: location.Parse(drivertype.DuckDB,
+			"duckdb://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "new.duckdb"))),
 	})
 }
 
@@ -170,7 +170,7 @@ func TestCmdSQL_Script_Stdin(t *testing.T) {
 		// The check applies to the active source, and not to stdin.
 		th := testh.New(t)
 		src := th.Source(sakila.Duck).Clone()
-		src.Location += "?access_mode=READ_WRITE"
+		src.Location = src.Location.WithText(src.Location.Reveal() + "?access_mode=READ_WRITE")
 		tr := testrun.New(th.Context, t, nil).Add(*src).PipeStdin("SELECT 1;")
 		require.ErrorContains(t, tr.Exec("sql", "--readonly", "--script", "-"), "sql: --readonly conflicts with")
 	})
@@ -362,7 +362,7 @@ func TestCmdSQL_Script_Errors(t *testing.T) {
 		t.Parallel()
 		// The source can't be opened, so the check must come first.
 		tr := testrun.New(testh.New(t).Context, t, nil).Add(source.Source{
-			Handle: "@nope", Type: drivertype.BigQuery, Location: "bigquery://nope",
+			Handle: "@nope", Location: location.Parse(drivertype.BigQuery, "bigquery://nope"),
 		})
 		require.EqualError(t, tr.Exec("sql", "--script", script), "sql: --script is not supported for bigquery")
 	})

@@ -6,6 +6,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -44,7 +45,7 @@ func sakilaActor() *metadata.Table {
 func sakilaSource() *metadata.Source {
 	return &metadata.Source{
 		Handle:     "@sakila/pg",
-		Location:   "postgres://sakila@localhost/sakila",
+		Location:   location.Parse(drivertype.Pg, "postgres://sakila@localhost/sakila"),
 		Name:       "sakila",
 		FQName:     "sakila.public",
 		Catalog:    "sakila",

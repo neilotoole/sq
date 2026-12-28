@@ -165,7 +165,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 	logSrc := src
 	if mode.IsReadOnly() {
 		logSrc = src.Clone()
-		logSrc.Location = stringz.Redacted
+		logSrc.Location = logSrc.Location.WithText(stringz.Redacted)
 	}
 	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, logSrc)
 
@@ -186,7 +186,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 
 // connInput returns the DSN that doOpen passes to go-sqlite3.
 func connInput(src *source.Source, mode driver.AccessMode) (string, error) {
-	dsn, err := dsnFromLocation(src.Location)
+	dsn, err := dsnFromLocation(src.Location.Reveal())
 	if err != nil {
 		return "", err
 	}
@@ -338,8 +338,8 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.SQLite {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.SQLite, src.Type)
+	if src.Type() != drivertype.SQLite {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.SQLite, src.Type())
 	}
 	return src, nil
 }
@@ -1065,17 +1065,17 @@ func (d *driveri) PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc
 
 // isSameFile returns true if a and b are SQLite sources for the same file.
 func isSameFile(a, b *source.Source) bool {
-	if a.Type != drivertype.SQLite || b.Type != drivertype.SQLite {
+	if a.Type() != drivertype.SQLite || b.Type() != drivertype.SQLite {
 		return false
 	}
-	if a.Location == b.Location {
+	if a.Location.Equal(b.Location) {
 		return true
 	}
-	aInfo, err := os.Stat(filePathFromLocation(a.Location))
+	aInfo, err := os.Stat(filePathFromLocation(a.Location.Reveal()))
 	if err != nil {
 		return false
 	}
-	bInfo, err := os.Stat(filePathFromLocation(b.Location))
+	bInfo, err := os.Stat(filePathFromLocation(b.Location.Reveal()))
 	return err == nil && os.SameFile(aInfo, bInfo)
 }
 
@@ -1231,12 +1231,9 @@ const scratchConnParams = "?_synchronous=OFF&_journal_mode=MEMORY"
 func NewScratchSource(ctx context.Context, fpath string) (src *source.Source, clnup func() error, err error) {
 	log := lg.FromContext(ctx)
 	src = &source.Source{
-		Type:     drivertype.SQLite,
-		Handle:   source.ScratchHandle,
-		Location: Prefix + fpath + scratchConnParams,
-		// The path is an internally constructed literal, not a
-		// placeholder template: mark it so resolution is a no-op.
-		SecretsResolved: true,
+		Handle: source.ScratchHandle,
+		// The path isn't a template, even if it looks like it has a placeholder.
+		Location: location.ParseLiteral(drivertype.SQLite, Prefix+fpath+scratchConnParams),
 	}
 
 	clnup = func() error {
@@ -1266,17 +1263,17 @@ func NewScratchSource(ctx context.Context, fpath string) (src *source.Source, cl
 // suffix is stripped; callers that need the full DSN should use
 // dsnFromLocation instead.
 func PathFromLocation(src *source.Source) (string, error) {
-	if src.Type != drivertype.SQLite {
-		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.SQLite, src.Type)
+	if src.Type() != drivertype.SQLite {
+		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.SQLite, src.Type())
 	}
 
-	if !strings.HasPrefix(src.Location, Prefix) {
-		return "", errz.Errorf("sqlite3 source location must begin with {%s} but was: %s", Prefix, src.RedactedLocation())
+	if !strings.HasPrefix(src.Location.Reveal(), Prefix) {
+		return "", errz.Errorf("sqlite3 source location must begin with {%s} but was: %s", Prefix, src.Location.Display())
 	}
 
-	loc := filePathFromLocation(src.Location)
+	loc := filePathFromLocation(src.Location.Reveal())
 	if len(loc) < 2 {
-		return "", errz.Errorf("sqlite3 source location is too short: %s", src.RedactedLocation())
+		return "", errz.Errorf("sqlite3 source location is too short: %s", src.Location.Display())
 	}
 
 	return filepath.Clean(loc), nil
@@ -1578,8 +1575,8 @@ var _ driver.ReadOnlyReopener = (*driveri)(nil)
 // CanReopenReadOnly implements driver.ReadOnlyReopener. It returns false for
 // an in-memory database, and for an empty path, which is a temporary database
 // that SQLite deletes when it's closed.
-func (d *driveri) CanReopenReadOnly(loc string) bool {
-	dsn, err := dsnFromLocation(loc)
+func (d *driveri) CanReopenReadOnly(loc location.Loc) bool {
+	dsn, err := dsnFromLocation(loc.Reveal())
 	if err != nil {
 		return false
 	}

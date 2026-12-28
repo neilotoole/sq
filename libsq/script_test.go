@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -44,9 +46,9 @@ func newScriptTestFor(t *testing.T, typ drivertype.Type) *scriptTest {
 	t.Helper()
 	th := testh.New(t)
 	src := th.Add(&source.Source{
-		Handle:   "@script",
-		Type:     typ,
-		Location: typ.String() + "://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "script.db")),
+		Handle: "@script",
+		Location: location.Parse(typ,
+			typ.String()+"://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "script.db"))),
 	})
 	return &scriptTest{th: th, src: src, grip: th.Open(src)}
 }
@@ -237,7 +239,7 @@ func TestExecScript_FailInTx(t *testing.T) {
 
 	require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
 	// Another connection could write only once the script's is closed.
-	db, err := sql.Open("sqlite3", strings.TrimPrefix(st.src.Location, "sqlite3://")+"?_busy_timeout=10")
+	db, err := sql.Open("sqlite3", strings.TrimPrefix(st.src.Location.Reveal(), "sqlite3://")+"?_busy_timeout=10")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	_, err = db.ExecContext(st.th.Context, "INSERT INTO t VALUES (2)")
@@ -365,13 +367,12 @@ func TestExecScript_SendsOnlyScript(t *testing.T) {
 						return output.NewRecordWriterAdapter(st.th.Context, &failingRecordSink{}), nil
 					}
 				}
-				grip := txOpenGrip{
-					Grip: dbGrip{Grip: st.grip, db: recDB},
-					txOpen: func(context.Context, *sql.Conn) (bool, error) {
+				grip := supportGrip{dbGrip{Grip: st.grip, db: recDB}, func(support *driver.ScriptSupport) {
+					support.TxOpen = func(context.Context, *sql.Conn) (bool, error) {
 						rec.add(txOpen)
 						return false, nil
-					},
-				}
+					}
+				}}
 				_, err = libsq.ExecScript(st.th.Context, grip, strings.NewReader(strings.Join(stmts, "\n")), opts)
 				if tc.fails {
 					require.ErrorContains(t, err, "disk full")
@@ -727,13 +728,12 @@ func TestExecScript_CancelTxOpen(t *testing.T) {
 	ctx, cancel := context.WithCancel(st.th.Context)
 	defer cancel()
 	realTxOpen := st.grip.SQLDriver().(driver.Scripter).ScriptSupport().TxOpen
-	grip := txOpenGrip{
-		Grip: st.grip,
-		txOpen: func(ctx context.Context, conn *sql.Conn) (bool, error) {
+	grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
+		support.TxOpen = func(ctx context.Context, conn *sql.Conn) (bool, error) {
 			cancel()
 			return realTxOpen(ctx, conn)
-		},
-	}
+		}
+	}}
 	got, err := libsq.ExecScript(ctx, grip,
 		strings.NewReader("CREATE TABLE t(a INT); INSERT INTO t VALUES (1);"), st.opts())
 	require.ErrorIs(t, err, context.Canceled)
@@ -742,24 +742,24 @@ func TestExecScript_CancelTxOpen(t *testing.T) {
 	require.Equal(t, int64(1), st.rowCount(t))
 }
 
-// txOpenGrip is a driver.Grip whose driver.ScriptSupport.TxOpen is txOpen.
-type txOpenGrip struct {
+// supportGrip is a driver.Grip whose driver.ScriptSupport is changed by edit.
+type supportGrip struct {
 	driver.Grip
-	txOpen func(ctx context.Context, conn *sql.Conn) (bool, error)
+	edit func(support *driver.ScriptSupport)
 }
 
-func (g txOpenGrip) SQLDriver() driver.SQLDriver {
-	return txOpenDriver{SQLDriver: g.Grip.SQLDriver(), txOpen: g.txOpen}
+func (g supportGrip) SQLDriver() driver.SQLDriver {
+	return supportDriver{SQLDriver: g.Grip.SQLDriver(), edit: g.edit}
 }
 
-type txOpenDriver struct {
+type supportDriver struct {
 	driver.SQLDriver
-	txOpen func(ctx context.Context, conn *sql.Conn) (bool, error)
+	edit func(support *driver.ScriptSupport)
 }
 
-func (d txOpenDriver) ScriptSupport() driver.ScriptSupport {
+func (d supportDriver) ScriptSupport() driver.ScriptSupport {
 	support := d.SQLDriver.(driver.Scripter).ScriptSupport()
-	support.TxOpen = d.txOpen
+	d.edit(&support)
 	return support
 }
 
@@ -767,12 +767,68 @@ func (d txOpenDriver) ScriptSupport() driver.ScriptSupport {
 // ran if it's not known whether it left a transaction open.
 func TestExecScript_TxOpenError(t *testing.T) {
 	st := newScriptTest(t)
-	grip := txOpenGrip{
-		Grip:   st.grip,
-		txOpen: func(context.Context, *sql.Conn) (bool, error) { return false, errors.New("connection lost") },
-	}
+	grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
+		support.TxOpen = func(context.Context, *sql.Conn) (bool, error) { return false, errors.New("connection lost") }
+	}}
 	_, err := libsq.ExecScript(st.th.Context, grip, strings.NewReader("CREATE TABLE t(a); SELECT 1;"), st.opts())
 	require.EqualError(t, err, "s.sql: 2 statements completed: connection lost")
+}
+
+// TestExecScript_StartCheck verifies that ScriptSupport.Start comes first, that
+// the function that it returns runs last, with a connection and a context that
+// still work, and that ScriptSupport.Check runs only after a script that has
+// succeeded.
+func TestExecScript_StartCheck(t *testing.T) {
+	const create, insert = "CREATE TABLE t(a);", "INSERT INTO t VALUES (1);"
+	for _, tc := range []struct {
+		name     string
+		script   string
+		startErr error
+		checkErr error
+		wantErr  string
+		want     []string
+	}{
+		{"ok", create + insert, nil, nil, "", []string{"start", "check 1", "end 1"}},
+		{
+			"check_error", create + insert, nil, errors.New("bad"), "s.sql: 2 statements completed: bad",
+			[]string{"start", "check 1", "end 1"},
+		},
+		{"start_error", create, errors.New("bad"), nil, "bad", []string{"start"}},
+		{"stmt_error", create + insert + "nope;", nil, nil, "syntax error", []string{"start", "end 1"}},
+		{"tx_open", create + "BEGIN;" + insert, nil, nil, "transaction not committed", []string{"start", "end 1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScriptTest(t)
+			ctx, cancel := context.WithCancel(st.th.Context)
+			defer cancel()
+			var got []string
+			add := func(ctx context.Context, conn *sql.Conn, event string) {
+				var n int
+				require.NoError(t, conn.QueryRowContext(ctx, "SELECT count(*) FROM t").Scan(&n))
+				got = append(got, fmt.Sprintf("%s %d", event, n))
+			}
+			grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
+				support.Start = func(conn *sql.Conn) (func(context.Context), error) {
+					got = append(got, "start")
+					return func(ctx context.Context) {
+						cancel()
+						add(ctx, conn, "end")
+					}, tc.startErr
+				}
+				support.Check = func(ctx context.Context, conn *sql.Conn) error {
+					add(ctx, conn, "check")
+					return tc.checkErr
+				}
+			}}
+			_, err := libsq.ExecScript(ctx, grip, strings.NewReader(tc.script), st.opts())
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
 }
 
 type readerFunc func(p []byte) (int, error)

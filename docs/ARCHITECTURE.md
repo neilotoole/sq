@@ -58,11 +58,11 @@ classDiagram
 
         class `source.Source` {
             +string Handle
-            +drivertype.Type Type
-            +string Location
+            +Loc Location
             +string Catalog
             +string Schema
             +options.Options Options
+            +Type() Type
         }
 
         class `drivertype.Type` {

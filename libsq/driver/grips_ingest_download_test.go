@@ -114,7 +114,7 @@ func downloadBodyPath(t *testing.T, cacheDir string, src *source.Source) string 
 	_, fs, _ := newDownloadCacheIngester(t, cacheDir, true, nil)
 	srcCacheDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
-	return filepath.Join(srcCacheDir, "download", checksum.Sum([]byte(src.Location)), "main", "body")
+	return filepath.Join(srcCacheDir, "download", checksum.Sum([]byte(src.Location.Reveal())), "main", "body")
 }
 
 // TestGrips_OpenIngest_remoteNoStore verifies that a remote source whose
@@ -559,7 +559,7 @@ func TestGrips_OpenIngest_remoteAfterDetection(t *testing.T) {
 		return drivertype.CSV, 1, nil
 	})
 
-	typ, err := fs.DetectType(ctx, src.Handle, src.Location)
+	typ, err := fs.DetectType(ctx, src.Handle, src.Location.Reveal())
 	require.NoError(t, err)
 	require.Equal(t, drivertype.CSV, typ)
 

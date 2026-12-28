@@ -182,7 +182,7 @@ schema of that source.
 driver with `--ingest.driver`. The driver must be one that reads files: a document driver such as
 `csv` or `json`, or `sqlite3` or `duckdb`.
 
-For example, `sq` doesn't detect a CSV or TSV file with only one or two columns:
+For example, `sq` doesn't detect piped CSV or TSV data that has only one or two columns:
 
 ```shell
 $ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'
@@ -704,7 +704,7 @@ whitespace, shell tokens, long strings, etc..
 $ sq --arg last "O'Toole" '.actor | where(.last_name == $last)'
 
 # Value containing double-quote
-sq --arg first 'Elvis "The King"' '.actor | where(.first_name == $first)'
+$ sq --arg first 'Elvis "The King"' '.actor | where(.first_name == $first)'
 ```
 
 It's common to combine `sq --arg` with shell variables:

@@ -37,9 +37,8 @@
 // convert template -> literal (Unescape only for templates with no refs;
 // use Registry.Expand when refs may be present). Storing template bytes
 // in a literal slot (or vice versa), or converting twice, mangles any
-// '$' the value contains. source.Source.SecretsResolved marks an
-// in-memory source whose Location has already been converted to literal
-// form.
+// '$' the value contains. A location.Loc keeps track of which kind its
+// text is: see its Resolved method.
 package secret
 
 import (

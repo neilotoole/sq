@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // TestDoOpen_schemaConcurrentConns checks that connections that open at the same
@@ -28,10 +29,10 @@ func TestDoOpen_schemaConcurrentConns(t *testing.T) {
 
 	src := &source.Source{
 		Handle: "@pg",
-		Type:   drivertype.Pg,
 		// The simple protocol keeps searchPathServer simple.
-		Location: "postgres://alice@" + srvr.addr + "/db?sslmode=disable&default_query_exec_mode=simple_protocol",
-		Schema:   "reports",
+		Location: location.Parse(drivertype.Pg,
+			"postgres://alice@"+srvr.addr+"/db?sslmode=disable&default_query_exec_mode=simple_protocol"),
+		Schema: "reports",
 	}
 
 	db, err := (&driveri{log: lg.Discard()}).doOpen(t.Context(), src)

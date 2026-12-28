@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -18,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/termz"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 )
 
@@ -48,6 +50,10 @@ type Cmd struct {
 
 	// Args is the set of args to the command.
 	Args []string
+
+	// Locations holds the location of each source that's in Args, resolved, so
+	// that [Cmd.LogValue] can mask its password.
+	Locations []location.Loc
 
 	// Env is the set of environment variables to set for the command.
 	Env []string
@@ -136,7 +142,7 @@ func (c *Cmd) redactedEnv() []string {
 		// Mask every env value: env vars passed to external tools exist
 		// to carry connection material (e.g. PGPASSWORD), so default to
 		// deny. URL-shaped values are masked entirely too, rather than
-		// partially redacted via location.Redact, because that only
+		// partially redacted via location.Loc.Display, because that only
 		// masks the userinfo password and would leak secrets carried in
 		// the query string (e.g. "?sslpassword=..."). Unlike args, env
 		// values don't need to stay informative in logs.
@@ -153,21 +159,40 @@ func (c *Cmd) redactedArgs() []string {
 	}
 
 	args := make([]string, len(c.Args))
-	for i := range c.Args {
-		if location.TypeOf(c.Args[i]).IsURL() {
-			args[i] = location.RedactLiteral(c.Args[i])
-			continue
-		}
-
-		args[i] = c.Args[i]
+	for i, arg := range c.Args {
+		args[i] = c.redactedArg(arg)
 	}
 	return args
+}
+
+// urlPrefix matches the start of a URL.
+var urlPrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
+// redactedArg returns arg with sensitive values masked.
+func (c *Cmd) redactedArg(arg string) string {
+	for _, loc := range c.Locations {
+		if !loc.Equal(location.ParseLiteral(loc.Type(), arg)) {
+			continue
+		}
+		if !urlPrefix.MatchString(arg) {
+			// Mask all of a connection string such as "host=h password='a b'",
+			// because Display can miss part of a quoted password.
+			return stringz.Redacted
+		}
+		return loc.Display()
+	}
+
+	if location.TypeOf(arg).IsURL() {
+		return location.ParseLiteral(drivertype.None, arg).Display()
+	}
+	return arg
 }
 
 var _ slog.LogValuer = (*Cmd)(nil)
 
 // LogValue implements [slog.LogValuer]. It redacts sensitive information
-// (passwords etc.) from URL-like values.
+// (passwords etc.) from c.Env, and from each arg that's in c.Locations or looks
+// like a URL.
 func (c *Cmd) LogValue() slog.Value {
 	if c == nil {
 		return slog.Value{}

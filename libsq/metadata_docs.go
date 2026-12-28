@@ -12,7 +12,7 @@ import (
 // alongside their types so a plain go build keeps field documentation current.
 // Keep this list explicit to exclude tests and unrelated implementation files.
 //
-//go:embed core/sqlz/typeparams.go driver/driver.go source/metadata/layout.go source/metadata/metadata.go source/source.go source/collection.go
+//go:embed core/sqlz/typeparams.go driver/driver.go source/metadata/layout.go source/metadata/metadata.go source/source.go source/collection.go source/record.go
 var metadataSources embed.FS
 
 // MetadataFieldDocs returns a lookup for the Go documentation of fields on
