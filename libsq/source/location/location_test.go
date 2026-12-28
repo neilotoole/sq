@@ -1095,7 +1095,13 @@ func TestIsSecretQueryParam(t *testing.T) {
 		{key: "clientSecret", want: true},
 		{key: "accessToken", want: true},
 		{key: "OAuth2Secret", want: true},
+		{key: "s3_secret_access_key", want: true},
+		{key: "S3_Secret_Access_Key", want: true},
+		{key: "azure_storage_connection_string", want: true},
 		// Non-secrets, including near-misses.
+		{key: "s3_access_key_id", want: false},
+		{key: "s3_region", want: false},
+		{key: "azure_account_name", want: false},
 		{key: "clientId", want: false},
 		{key: "clientID", want: false},
 		{key: "authType", want: false},
@@ -1268,6 +1274,26 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			name: "sqlite3 benign fragment after non-secret query param preserved",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2&mode=ro#frag",
 			want: "sqlite3:///data/app.db?_auth_pass=xxxxx&mode=ro#frag",
+		},
+		{
+			name: "duckdb s3 secret key",
+			loc:  "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=AKIA1&s3_secret_access_key=hunter2",
+			want: "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=AKIA1&s3_secret_access_key=xxxxx",
+		},
+		{
+			name: "duckdb s3 secret key placeholder preserved",
+			loc:  "duckdb:///data/x.duckdb?s3_secret_access_key=${env:S3_SECRET}",
+			want: "duckdb:///data/x.duckdb?s3_secret_access_key=${env:S3_SECRET}",
+		},
+		{
+			name: "duckdb azure connection string",
+			loc:  "duckdb:///data/x.duckdb?azure_storage_connection_string=AccountName%3Dx%3BAccountKey%3Dhunter2&threads=4",
+			want: "duckdb:///data/x.duckdb?azure_storage_connection_string=xxxxx&threads=4",
+		},
+		{
+			name: "duckdb azure connection string unescaped",
+			loc:  "duckdb:///data/x.duckdb?azure_storage_connection_string=AccountName=x;AccountKey=hunter2",
+			want: "duckdb:///data/x.duckdb?azure_storage_connection_string=xxxxx",
 		},
 		{
 			name: "duckdb token query param",
