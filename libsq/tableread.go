@@ -391,7 +391,8 @@ func (p *pipeline) stagedTableRead(qm *queryModel, tbl *ast.TblSelectorNode) (*d
 		read.Limit = 0
 	case rr.Limit > 0 && all && qm.Table == tbl && len(qm.Joins) == 0 &&
 		qm.OrderBy == nil && qm.Distinct == nil && !qm.aggregates():
-		read.Limit = max(rr.Offset, 0) + rr.Limit
+		// The sum can't be more than the largest int.
+		read.Limit = min(max(rr.Offset, 0), math.MaxInt-rr.Limit) + rr.Limit
 	}
 	return read, terms
 }

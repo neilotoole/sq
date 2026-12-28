@@ -500,7 +500,7 @@ handle: HANDLE;
 //
 //     .[]         no range -- select all rows (no LIMIT, no OFFSET)
 //     .[10]       single row at index 10 -- LIMIT 1 OFFSET 10
-//     .[10:15]    rows 10 through 15 -- LIMIT (15-10) OFFSET 10
+//     .[10:15]    rows 10 through 14 -- LIMIT (15-10) OFFSET 10
 //     .[0:15]     first 15 rows -- LIMIT 15 OFFSET 0
 //     .[:15]      same as .[0:15]
 //     .[10:]      from row 10 onwards -- OFFSET 10, no LIMIT

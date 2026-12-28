@@ -2,7 +2,6 @@ package sqlserver
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
@@ -14,6 +13,10 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
+
+// noRows is what renderRange returns for a range that has no rows. SQL Server
+// rejects "FETCH NEXT 0 ROWS", so preRender puts it in the SELECT clause instead.
+const noRows = "TOP (0)"
 
 func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 	if rr == nil {
@@ -32,8 +35,7 @@ func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 	}
 
 	if rr.Limit == 0 {
-		// SQL Server rejects "FETCH NEXT 0 ROWS". Skip every row instead.
-		return fmt.Sprintf("OFFSET %d ROWS", uint64(math.MaxInt64)), nil
+		return noRows, nil
 	}
 
 	offset := max(rr.Offset, 0)
@@ -50,6 +52,13 @@ func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 }
 
 func preRender(_ *render.Context, f *render.Fragments) error {
+	if f.Range == noRows {
+		// For example: SELECT DISTINCT TOP (0) "first_name" FROM "actor"
+		f.Columns = noRows + " " + f.Columns
+		f.Range = ""
+		return nil
+	}
+
 	// SQL Server handles range (OFFSET, LIMIT) a little differently. If the query has a range,
 	// then the ORDER BY clause is required. If ORDER BY is not specified, we use a trick (SELECT 0)
 	// to satisfy SQL Server. For example:

@@ -85,6 +85,19 @@ func TestPlan(t *testing.T) {
 			want: `SELECT * FROM "actor" LIMIT 20 /* sq skips the first 10 rows */`,
 		},
 		{
+			// The offset plus the limit is more than an int.
+			name: "offset-max", in: `.actor | .[99999999999999999999]`,
+			want: refused, wantScan: `SELECT * FROM "actor"`, staged: true,
+		},
+		{
+			name: "offset-max-staged", in: `.actor | .[99999999999999999999] | count`,
+			want: refused, wantScan: `SELECT (int)1 AS "1" FROM "actor"`, staged: true,
+		},
+		{
+			name: "no-rows-backwards", in: `.actor | .[5:2]`,
+			want: `SELECT * FROM "actor" /* sq returns the columns, and no rows */`,
+		},
+		{
 			name: "no-rows", in: `.actor | .[0:0]`,
 			want: `SELECT * FROM "actor" /* sq returns the columns, and no rows */`,
 		},

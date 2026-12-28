@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -58,19 +59,39 @@ func rowRangeArg(args map[string]any, rr *ast.RowRangeNode, arg *ast.ArgNode) (i
 
 // wholeNumber returns the value of s, a JSON number, if it's a whole number of
 // zero or more. If it's larger than an int, wholeNumber returns the largest
-// int, as for a number that's typed into a row range.
+// int, as for a number that's typed into a row range. It works on the digits: a
+// float64 would round 1.00000000000000001 to a whole number.
 func wholeNumber(s string) (num int, ok bool) {
-	if num, err := strconv.Atoi(s); err == nil {
-		return num, num >= 0
+	mantissa, exponent, _ := strings.Cut(strings.ToLower(s), "e")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	whole, negative := strings.CutPrefix(whole, "-")
+
+	// The value is digits, with the decimal point after the first point digits.
+	// Outer zeros are dropped, so point can be negative, or more than len(digits).
+	digits := strings.TrimLeft(whole+fraction, "0")
+	point := len(digits) - len(fraction)
+	digits = strings.TrimRight(digits, "0")
+	if digits == "" {
+		return 0, true
 	}
-	// The error is that s is out of range. Then f is infinite.
-	f, _ := strconv.ParseFloat(s, 64)
-	switch {
-	case f < 0 || f != math.Trunc(f):
+	if exponent != "" {
+		// Atoi returns the nearest int if the exponent is out of range. The
+		// smaller limit keeps the sum from overflowing.
+		const limit = math.MaxInt32 / 2
+		exp, _ := strconv.Atoi(exponent)
+		point += min(max(exp, -limit), limit)
+	}
+	if negative || point < len(digits) {
 		return 0, false
-	case f >= math.MaxInt:
-		return math.MaxInt, true
-	default:
-		return int(f), true
 	}
+
+	const maxDigits = 19 // The largest int has 19 digits.
+	if point > maxDigits {
+		return math.MaxInt, true
+	}
+	val, err := strconv.Atoi(digits + strings.Repeat("0", point-len(digits)))
+	if err != nil {
+		return math.MaxInt, true
+	}
+	return val, true
 }
