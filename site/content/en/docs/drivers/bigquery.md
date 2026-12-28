@@ -463,7 +463,9 @@ your source names no dataset, BigQuery chooses the region from the first stateme
 
 A [`BEGIN ... END` block](https://cloud.google.com/bigquery/docs/reference/standard-sql/procedural-language),
 or an `IF`, `CASE`, `LOOP`, `WHILE`, `REPEAT` or `FOR` statement, is a single statement to `sq`. It
-returns only its last result. If it fails, the changes that it made before that stay.
+returns only the result of its last statement. If that's not a query, but an `INSERT` or a
+`CREATE TABLE`, for example, the block shows no rows, even if there's a query before it. If a block
+fails, the changes that it made before that stay.
 
 `sq` sends the statements one at a time, so some things differ from running the whole script in
 BigQuery's console:
@@ -472,13 +474,19 @@ BigQuery's console:
   of the script would still run.
 - **`@@row_count`** and the other [system variables](https://cloud.google.com/bigquery/docs/reference/system-variables)
   about the previous statement are `NULL`, except within a block.
+- **A syntax error** stops the script only when `sq` gets to that statement. BigQuery's console finds
+  it before anything runs.
 - **`DECLARE`** can be anywhere in the script, and not only at its start.
 
 Each statement takes a second or so, and often two if it writes. A script with an `INSERT` for each
-row is slow, so put many rows in each `INSERT`. BigQuery also
-[limits](https://cloud.google.com/bigquery/quotas) how often a table can be altered. A script with
-more than a few `ALTER TABLE` statements for the same table can fail with
-`too many table update operations for this table`, so put several changes in each.
+row is slow, so put many rows in each `INSERT`.
+
+BigQuery also [limits](https://cloud.google.com/bigquery/quotas) how often a table can be created or
+altered, to about five times in ten seconds. If it refuses a statement for that reason, `sq` waits
+and sends it again, for up to 30 seconds. So 15 `ALTER TABLE` statements for one table take about
+half a minute. It's faster to put several changes in each. `sq` can't send a `BEGIN ... END` block
+again, because part of it has run, so that fails with
+`too many table update operations for this table`.
 
 ### Transactions in a script
 
@@ -520,7 +528,7 @@ has. `sq` doesn't wait that long, so the session may stay open. BigQuery ends it
 without use.
 
 That matters only if a transaction was open: its changes aren't kept, but until the session ends,
-an `UPDATE` of the same table waits. To end the session yourself, find its ID, with your
+an `UPDATE` of the same table waits or fails. To end the session yourself, find its ID, with your
 dataset's region in place of `us`:
 
 ```sql

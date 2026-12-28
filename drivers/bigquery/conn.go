@@ -100,9 +100,6 @@ func (c *conn) newQuery(query string, args []sqldriver.NamedValue) (*bigquery.Qu
 	if cfg.Project != cfg.BillingProject {
 		q.ConnectionProperties = []*bigquery.ConnectionProperty{{Key: propDatasetProject, Value: cfg.Project}}
 	}
-	if c.session != nil {
-		c.session.configure(q)
-	}
 	for _, arg := range args {
 		q.Parameters = append(q.Parameters, bigquery.QueryParameter{Name: arg.Name, Value: arg.Value})
 	}
@@ -185,7 +182,7 @@ func (c *conn) readQuery(ctx context.Context, q *bigquery.Query) (*bigquery.RowI
 
 	job, err := q.Run(ctx)
 	if httpCode(err) == http.StatusConflict {
-		found, findErr := c.connector.waits.findSubmitted(ctx, c.connector.client, q.JobID, false)
+		found, findErr := c.connector.waits.findSubmitted(ctx, c.connector.client, q.JobID, q.Location, false)
 		if findErr != nil {
 			if ctx.Err() == nil {
 				warnMayBeRunning(ctx, q, findErr)

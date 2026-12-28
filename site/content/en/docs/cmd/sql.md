@@ -80,8 +80,8 @@ runs where stdin is an empty pipe, as in some job runners, add `</dev/null`.
 If a script has queries, their results are printed in order, and the summary goes to stderr. The
 number of affected rows is the total that the statements report, including any rows that the script
 then rolls back. Rows that a procedure, an `EXECUTE` statement or the `WITH` clause of a query
-changes aren't counted. On SQL Server, each batch counts as one statement, and rows that a procedure
-changes are counted.
+changes aren't counted, except on SQL Server and BigQuery, where the rows of a procedure or an
+`EXECUTE` are. On SQL Server, each batch counts as one statement.
 
 ```shell
 $ cat people.sql

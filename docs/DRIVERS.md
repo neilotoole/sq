@@ -644,8 +644,9 @@ These are optional, and only some drivers need them:
   an option that's off by default. If something goes wrong, such as a transaction that's left open,
   `sq` reports it and doesn't try to repair it. What isn't SQL, such as the `DELIMITER` command of
   MySQL's client or the `GO` lines of SQL Server's, isn't sent. `TestExecScript_SendsOnlyScript`
-  checks what `libsq.ExecScript` sends. Cassandra's `USE` is an exception: its client library refuses
-  the statement, so the driver opens a new session in that keyspace.
+  checks what `libsq.ExecScript` sends. There are two exceptions. Cassandra's client library refuses
+  `USE`, so the driver opens a new session in that keyspace. If BigQuery refuses a statement before
+  running it, because of a rate limit or the source's default dataset, the driver sends it again.
 
   The one method of `driver.Scripter` returns a `driver.ScriptSupport`:
   - `Rules` say how to split a script into statements. For another dialect, add its rules and tests

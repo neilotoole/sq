@@ -76,8 +76,12 @@ func (s *script) txOpen(ctx context.Context, sqlConn *sql.Conn) (bool, error) {
 
 // classifyStmt implements driver.ScriptSupport.Classify.
 func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
-	switch stmt.Verb {
-	case "INSERT", "UPDATE", "DELETE", "MERGE":
+	verb := stmt.Verb
+	if isLabeled(stmt.Text) {
+		verb = "" // It's the label.
+	}
+	switch verb {
+	case "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE":
 		return driver.StmtClass{ChangesRows: true}, nil
 	case "CREATE":
 		// A procedure can have a RETURN.
@@ -102,20 +106,38 @@ func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 	return driver.StmtClass{}, nil
 }
 
-// hasReturn returns true if stmt has a RETURN statement.
+// hasReturn returns true if stmt has a RETURN statement, other than in a CREATE PROCEDURE.
 func hasReturn(stmt sqlsplit.Stmt) (bool, error) {
 	toks, err := scriptTokens(stmt)
 	if err != nil {
 		return false, err
 	}
-	for i, tok := range toks {
-		// If it isn't between these, it's a name, as in "SELECT 1 AS return;".
-		if tok == "RETURN" && (i+1 == len(toks) || toks[i+1] == ";") &&
-			(i == 0 || slices.Contains([]string{";", "BEGIN", "THEN", "ELSE", "DO", "LOOP", "REPEAT"}, toks[i-1])) {
-			return true, nil
+	for i := 0; i < len(toks); i++ {
+		if !startsStmt(toks, i) {
+			continue
+		}
+		switch toks[i] {
+		case "RETURN":
+			// If nothing ends it here, it's a name, as in "SELECT CASE WHEN a THEN return END;".
+			if i+1 == len(toks) || toks[i+1] == ";" {
+				return true, nil
+			}
+		case "CREATE":
+			// Skip the statement, which can be a CREATE PROCEDURE in a block.
+			block := sqlsplit.BigQuery().NewBlock()
+			for ; i < len(toks) && (toks[i] != ";" || !block.Ends()); i++ {
+				block.Token(toks[i])
+			}
 		}
 	}
 	return false, nil
+}
+
+// startsStmt returns true if toks[i], a token of a statement in upper case, can be the first
+// one of a statement. After THEN and ELSE, it can also be an expression.
+func startsStmt(toks []string, i int) bool {
+	return i == 0 ||
+		slices.Contains([]string{";", ":", "BEGIN", "THEN", "ELSE", "DO", "LOOP", "REPEAT"}, toks[i-1])
 }
 
 // scriptTokens returns the tokens of stmt in upper case.
@@ -124,14 +146,20 @@ func scriptTokens(stmt sqlsplit.Stmt) ([]string, error) {
 }
 
 // errLineRe matches the position in an error of BigQuery, such as "at [3:11]". One in a
-// procedure is different, as in "at [my-project.my_dataset.my_proc:3:11]".
-var errLineRe = regexp.MustCompile(`\bat \[(\d+):\d+\]`)
+// procedure has a name too, as in "at [my-project.my_dataset.my_proc:3:11]".
+var errLineRe = regexp.MustCompile(`\bat \[([^\[\]]*:)?(\d+):\d+\]`)
 
 // scriptErrLine implements driver.ScriptSupport.ErrLine.
 func scriptErrLine(stmt sqlsplit.Stmt, err error) int {
-	m := errLineRe.FindStringSubmatch(err.Error())
-	if m == nil {
+	// BigQuery adds the position to the end. An earlier one can be part of a message that the
+	// script made, as with RAISE.
+	all := errLineRe.FindAllStringSubmatch(err.Error(), -1)
+	if len(all) == 0 {
 		return 0
+	}
+	m := all[len(all)-1]
+	if m[1] != "" || strings.Contains(err.Error(), "failed to parse view") {
+		return 0 // It's a position in the procedure, or in the view.
 	}
 	// The position can be in the string that an EXECUTE IMMEDIATE executes. The error
 	// doesn't say.
@@ -139,7 +167,7 @@ func scriptErrLine(stmt sqlsplit.Stmt, err error) int {
 	if tokErr != nil || slices.Contains(toks, "IMMEDIATE") {
 		return 0
 	}
-	line, err := strconv.Atoi(m[1])
+	line, err := strconv.Atoi(m[2])
 	if err != nil || line < 1 || line > 1+strings.Count(stmt.Text, "\n") {
 		return 0 // It's not a position in the statement.
 	}

@@ -108,8 +108,28 @@ func TestLive_ExecScript(t *testing.T) {
 			wantStmts: 8, wantAffected: 4,
 		}},
 		{scriptCase: scriptCase{
-			name: "not_committed", script: "CREATE TABLE T (a INT64);\nBEGIN TRANSACTION; INSERT INTO T VALUES (1);",
-			wantStmts: 3, wantAffected: 1, wantErr: "s.sql: transaction not committed",
+			// Until its transaction ends, an UPDATE locks the table. An INSERT doesn't.
+			name: "not_committed", script: "CREATE TABLE T (a INT64);\n" +
+				"BEGIN TRANSACTION; INSERT INTO T VALUES (1); UPDATE T SET a = 2 WHERE TRUE;",
+			wantStmts: 4, wantAffected: 2, wantErr: "s.sql: transaction not committed",
+		}},
+		{wantRows: 1, scriptCase: scriptCase{
+			// The source's dataset can't be the default after the SET, even when the session
+			// ends.
+			name: "dataset_project", script: "CREATE TABLE T (a INT64); INSERT INTO T VALUES (1);\n" +
+				"BEGIN TRANSACTION; UPDATE T SET a = 2 WHERE TRUE;\n" +
+				"SET @@dataset_project_id = 'bigquery-public-data'; SELECT 3;",
+			wantStmts: 6, wantAffected: 2, wantResults: []string{"3"}, wantErr: "s.sql: transaction not committed",
+		}},
+		{wantRows: 1, scriptCase: scriptCase{
+			// BigQuery refuses some of these at first.
+			name: "rate_limit", script: "CREATE TABLE T (a INT64); INSERT INTO T VALUES (1);\n" +
+				strings.Repeat("ALTER TABLE T SET OPTIONS (description = 'a');\n", 8),
+			wantStmts: 10, wantAffected: 1,
+		}},
+		{scriptCase: scriptCase{
+			name: "truncate", script: "CREATE TABLE T (a INT64); INSERT INTO T VALUES (1), (2); TRUNCATE TABLE T;",
+			wantStmts: 3, wantAffected: 4,
 		}},
 		{scriptCase: scriptCase{
 			name: "block_begin", script: "CREATE TABLE T (a INT64);\nBEGIN BEGIN TRANSACTION; INSERT INTO T VALUES (1); END;",
@@ -157,7 +177,7 @@ func TestLive_ExecScript(t *testing.T) {
 				}
 				tc.run(l.ctx, t, l.grip, script)
 
-				// An open transaction doesn't keep the table locked.
+				// The script doesn't leave the table locked.
 				_, err := l.db.ExecContext(l.ctx, "UPDATE "+tbl+" SET a = 1 WHERE TRUE")
 				require.NoError(t, err)
 				var n int64
@@ -200,6 +220,14 @@ func TestLive_ExecScript_Session(t *testing.T) {
 			name: "results", script: "(SELECT 'a'); FROM (SELECT 2 AS a) |> WHERE a > 1; BEGIN SELECT 1; SELECT 'x'; END;\n" +
 				"EXECUTE IMMEDIATE 'SELECT \"y;\"'; SELECT 1 AS a FROM (SELECT 1) WHERE FALSE; l: BEGIN SELECT 'z'; END l;",
 			wantStmts: 6, wantResults: []string{"a", "2", "x", "y;", "", "z"},
+		},
+		{
+			name: "labels", script: "insert: BEGIN SELECT 1; END; update: LOOP SELECT 2; BREAK; END LOOP update;",
+			wantStmts: 2, wantResults: []string{"1", "2"},
+		},
+		{
+			name: "raise", script: "BEGIN\n  SELECT 1;\n  RAISE USING MESSAGE = 'bad row at [1:1]';\nEND;",
+			wantErr: "s.sql:3: statement 1 failed (0 completed): bigquery: ",
 		},
 		{
 			name: "no_result", script: "BEGIN END; BEGIN DECLARE a INT64; SET a = 1; END; CREATE TEMP TABLE t (a INT64);\n" +
