@@ -16,24 +16,29 @@ import (
 	"github.com/neilotoole/sq/testh/loccorpus"
 )
 
+// TestLocationErrors checks the error for a location that the library can't parse. If the library
+// did parse one, it would connect to 127.0.0.1:1, which is closed. The locations that it would read
+// another way are in TestConnInput_Errors, which doesn't connect.
 func TestLocationErrors(t *testing.T) {
 	const prefix = "invalid source location for @h"
+	const base = "clickhouse://alice@127.0.0.1:1/sakila"
 	testCases := []loccorpus.ErrorCase{
+		{Location: base + "?http_proxy=http://bob:hunter2/proxy", Want: prefix + ": invalid param {http_proxy}"},
+		{Location: base + "?dial_timeout=7hunter2", Want: prefix + ": invalid param {dial_timeout}"},
+		{Location: "https://a:pw@127.0.0.1:1/d", Want: prefix + ": clickhouse [dsn parse]: https without TLS"},
 		{
-			Location: "clickhouse://alice@127.0.0.1:1/sakila?http_proxy=http://bob:hunter2/proxy",
-			Want:     prefix + ": invalid param {http_proxy}",
-		},
-		{Location: "clickhouse://a@h:1/d?dial_timeout=7hunter2", Want: prefix + ": invalid param {dial_timeout}"},
-		{Location: "clickhouse://a:hunter2/x@h:1/d", Want: prefix + ": invalid port at byte 16"},
-		{Location: "https://a:pw@h:1/d", Want: prefix + ": clickhouse [dsn parse]: https without TLS"},
-		{
-			Location: "http://a:pw@h:1/d?secure=true",
+			Location: "http://a:pw@127.0.0.1:1/d?secure=true",
 			Want:     prefix + ": clickhouse [dsn parse]: http with TLS specify",
 		},
 		{
-			Location: "clickhouse://a:pw@h:1/d?tls_server_name=x",
+			Location: base + "?tls_server_name=x",
 			Want:     prefix + ": clickhouse [dsn parse]: tls_server_name requires secure=true",
 		},
+		{
+			Location: base + "?tls_server_name=",
+			Want:     prefix + ": clickhouse [dsn parse]: tls_server_name must not be empty",
+		},
+		{Location: base + "?block_buffer_size=0", Want: prefix + ": block_buffer_size must be greater than 0"},
 	}
 
 	drvr, err := (&clickhouse.Provider{Log: slog.New(slog.DiscardHandler)}).DriverFor(drivertype.ClickHouse)
@@ -56,9 +61,25 @@ func TestScrubber(t *testing.T) {
 	require.NoError(t, err)
 
 	src := &source.Source{Handle: "@h", Location: location.ParseLiteral(drivertype.ClickHouse,
-		"clickhouse://alice:hunter2@127.0.0.1:1/sakila?http_proxy=http://bob:hunter3@proxy:1")}
+		"clickhouse://alice:hunter2@127.0.0.1:1/sakila?http_proxy=http://bob:hunter3@127.0.0.1:1")}
 	require.Error(t, drvr.Ping(t.Context(), src, driver.ModeReadOnly)) // The port is closed.
 
 	names := "clickhouse alice 127.0.0.1 sakila"
 	require.Equal(t, names+": xxxxx, xxxxx", scrubber.Scrub(names+": hunter2, hunter3"))
+}
+
+// TestScrubber_Schema checks that the database in the location isn't masked, even if it's the same
+// as the password, and the source has a schema override.
+func TestScrubber_Schema(t *testing.T) {
+	scrubber := &secret.Scrubber{}
+	drvr, err := (&clickhouse.Provider{Log: slog.New(slog.DiscardHandler), Scrubber: scrubber}).
+		DriverFor(drivertype.ClickHouse)
+	require.NoError(t, err)
+
+	src := &source.Source{Handle: "@h", Schema: "other", Location: location.ParseLiteral(drivertype.ClickHouse,
+		"clickhouse://alice:sakila@127.0.0.1:1/sakila")}
+	require.Error(t, drvr.Ping(t.Context(), src, driver.ModeReadOnly)) // The port is closed.
+
+	const text = "Database sakila does not exist, or other"
+	require.Equal(t, text, scrubber.Scrub(text))
 }

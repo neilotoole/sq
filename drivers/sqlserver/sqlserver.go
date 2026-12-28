@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 
@@ -302,16 +303,25 @@ func connString(src *source.Source, loc string) (connStr string, cfg msdsn.Confi
 	if cfg, err = msdsn.Parse(loc); err != nil {
 		return "", cfg, errz.Err(err)
 	}
+	connCfg := cfg
 	if src.Catalog != "" {
-		cfg.Database = src.Catalog
+		connCfg.Database = src.Catalog
 	}
-	cfg.DialTimeout = driver.OptConnOpenTimeout.Get(src.Options)
-	return cfg.URL().String(), cfg, nil
+	connCfg.DialTimeout = driver.OptConnOpenTimeout.Get(src.Options)
+	return connCfg.URL().String(), cfg, nil
 }
 
 // locationError returns the error for src if go-mssqldb can't parse its location, or the
 // connection string for it. Arg err is go-mssqldb's error.
 func locationError(src *source.Source, err error) error {
+	// msdsn.Parse also reads this envar, and rejects every location if its value is bad.
+	const epaEnvar = "MSSQL_USE_EPA"
+	if os.Getenv(epaEnvar) != "" {
+		if _, epaErr := msdsn.Parse("sqlserver://localhost"); epaErr != nil {
+			return errz.Errorf("invalid value of envar %s", epaEnvar)
+		}
+	}
+
 	accepts := func(text string) bool {
 		connStr, _, parseErr := connString(src, text)
 		if parseErr == nil {
@@ -320,7 +330,11 @@ func locationError(src *source.Source, err error) error {
 		return parseErr == nil
 	}
 	return driver.LocationError(src, err, accepts,
-		"database must be specified when ApplicationIntent is ReadOnly")
+		"cannot specify both 'certificate' and 'serverCertificate' parameters",
+		"cannot specify both 'serverCertificate' and 'hostnameincertificate' parameters",
+		"database must be specified when ApplicationIntent is ReadOnly",
+		"failed to setup TLS: failed to decode PEM certificate",
+	)
 }
 
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
@@ -329,7 +343,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		return nil, err
 	}
 	d.scrubber.AddExcept(
-		[]string{string(drivertype.MSSQL), cfg.User, cfg.Host, cfg.Instance, cfg.Database},
+		[]string{string(drivertype.MSSQL), cfg.User, cfg.Host, cfg.Instance, cfg.Database, src.Catalog},
 		cfg.Password, cfg.ChangePassword,
 	)
 

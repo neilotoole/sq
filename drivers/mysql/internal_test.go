@@ -2,6 +2,7 @@
 package mysql
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/loccorpus"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -248,4 +250,20 @@ func TestSupportsRenameColumn(t *testing.T) {
 			require.Equal(t, tc.want, supportsRenameColumn(tc.srv))
 		})
 	}
+}
+
+// TestDSNFromLocation_Errors checks the error for a location that the library can't parse, or that it would read
+// with another host or port than it seems to have. It doesn't connect.
+func TestDSNFromLocation_Errors(t *testing.T) {
+	const prefix = "invalid source location for @h"
+	testCases := []loccorpus.ErrorCase{
+		{Location: "mysql://a:hunter2/x@h/d", Want: prefix + ": invalid port at byte 11"},
+		{Location: "mysql://a", Want: prefix},
+	}
+	check := func(t *testing.T, _ context.Context, src *source.Source) error {
+		t.Helper()
+		_, err := dsnFromLocation(src, true)
+		return err
+	}
+	loccorpus.CheckErrors(t, drivertype.MySQL, testCases, check)
 }

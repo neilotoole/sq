@@ -182,7 +182,9 @@ func locationError(src *source.Source, err error) error {
 	return driver.LocationError(src, err, accepts,
 		"clickhouse [dsn parse]: https without TLS",
 		"clickhouse [dsn parse]: http with TLS specify",
+		"clickhouse [dsn parse]: tls_server_name must not be empty",
 		"clickhouse [dsn parse]: tls_server_name requires secure=true",
+		"block_buffer_size must be greater than 0",
 	)
 }
 
@@ -702,9 +704,15 @@ func connInput(ctx context.Context, src *source.Source) (string, *chv2.Options, 
 }
 
 // registerPasswords adds the passwords in opts, for the server and a proxy, to
-// d's scrubber.
-func (d *driveri) registerPasswords(opts *chv2.Options) {
+// d's scrubber. Arg opts is from src's location.
+func (d *driveri) registerPasswords(src *source.Source, opts *chv2.Options) {
 	names := []string{string(Type), opts.Auth.Username, opts.Auth.Database}
+	if src.Schema != "" {
+		// The database in opts is the schema override, not the location's.
+		if _, locOpts, _, err := parseLocation(src.Location.Reveal(), ""); err == nil {
+			names = append(names, locOpts.Auth.Database)
+		}
+	}
 	for _, addr := range opts.Addr {
 		names = append(names, addr)
 		if host, _, err := net.SplitHostPort(addr); err == nil {
@@ -733,7 +741,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	if err != nil {
 		return nil, err
 	}
-	d.registerPasswords(opts)
+	d.registerPasswords(src, opts)
 
 	db, err := sql.Open("clickhouse", loc)
 	if err != nil {

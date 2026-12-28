@@ -260,6 +260,24 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
+// knownParseErrors has the text of go-ora's errors for a location, or for its wallet, that never
+// quote the location, and that say more than the name of the param.
+var knownParseErrors = []string{
+	"LOB FETCH value should be either INLINE/PRE (default) or STREAM/POST",
+	"RC2 Wallet decryption is not supported",
+	"TCPS: Invalid SSL Wallet (Magic)",
+	"TIMEOUT value must be an integer",
+	"empty SID and service name",
+	"empty connection servers",
+	"invalid Wallet header",
+	"invalid Wallet header version",
+	"no address passed in connection string",
+	"starting from v2.7.0 this feature (FAILOVER) is not supported and the driver use database/sql package fail over",
+	"starting from v2.7.0 this feature (RETRY TIME) is not supported and the driver use database/sql package fail over",
+	"wallet data too small",
+	"you should specify server/service if you will use wallet",
+}
+
 // connInput returns the DSN that doOpen passes to go-ora, and the config that go-ora reads from it.
 func connInput(src *source.Source) (string, *configurations.ConnectionConfig, error) {
 	dsn, cfg, err := parseLocation(src.Location.Reveal())
@@ -268,7 +286,7 @@ func connInput(src *source.Source) (string, *configurations.ConnectionConfig, er
 			_, _, parseErr := parseLocation(text)
 			return parseErr == nil
 		}
-		return "", nil, driver.LocationError(src, err, accepts, "empty connection servers")
+		return "", nil, driver.LocationError(src, err, accepts, knownParseErrors...)
 	}
 	return dsn, cfg, nil
 }

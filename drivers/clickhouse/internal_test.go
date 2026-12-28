@@ -42,6 +42,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/loccorpus"
 )
 
 // Exported variables for testing unexported functions from external test packages.
@@ -532,13 +533,13 @@ func TestInvalidLocation_OmitsCredentials(t *testing.T) {
 	src := &source.Source{
 		Handle: "@ch",
 		Location: location.Parse(Type,
-			"clickhouse://alice:ChCanaryPassword@localhost:ChCanaryPort/sakila?sig=ChCanarySignature"),
+			"clickhouse://alice:%zzChCanaryPassword@127.0.0.1:1/sakila?sig=ChCanarySignature"),
 	}
 
 	_, validationErr := d.ValidateSource(src)
 	_, openErr := d.Open(lg.NewContext(context.Background(), log), src, driver.ModeReadOnly)
 	for _, err := range []error{validationErr, openErr} {
-		require.EqualError(t, err, "invalid source location for @ch: invalid port at byte 47")
+		require.EqualError(t, err, "invalid source location for @ch: invalid percent-encoding at byte 20")
 	}
 	for _, msg := range []string{
 		validationErr.Error(), fmt.Sprintf("%+v", validationErr),
@@ -1058,4 +1059,19 @@ func TestLocationWithDatabase(t *testing.T) {
 	_, err := locationWithDatabase("clickhouse://user:secret@local host", "db")
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "secret")
+}
+
+// TestConnInput_Errors checks the error for a location that the library can't parse, or that it would read
+// with another host or port than it seems to have. It doesn't connect.
+func TestConnInput_Errors(t *testing.T) {
+	const prefix = "invalid source location for @h"
+	testCases := []loccorpus.ErrorCase{
+		{Location: "clickhouse://a:hunter2/x@h:1/d", Want: prefix + ": invalid port at byte 16"},
+	}
+	check := func(t *testing.T, ctx context.Context, src *source.Source) error {
+		t.Helper()
+		_, _, err := connInput(ctx, src)
+		return err
+	}
+	loccorpus.CheckErrors(t, Type, testCases, check)
 }

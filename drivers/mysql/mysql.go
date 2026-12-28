@@ -831,16 +831,17 @@ func dsnFromText(loc string, parseTime bool) (string, error) {
 // locationError returns the error for src if its location can't be parsed. Arg err is the error
 // from go-sql-driver, dburl or net/url.
 func locationError(src *source.Source, err error) error {
-	return driver.LocationError(src, err, func(text string) bool {
-		dsn, err := dsnFromText(text, true)
-		if err == nil {
-			_, err = mysql.ParseDSN(dsn)
+	accepts := func(text string) bool {
+		dsn, parseErr := dsnFromText(text, true)
+		if parseErr == nil {
+			_, parseErr = mysql.ParseDSN(dsn)
 		}
-		if err == nil {
-			_, err = tinyInt1Param(text)
-		}
-		return err == nil
-	})
+		return parseErr == nil
+	}
+	return driver.LocationError(src, err, accepts,
+		"interpolateParams cannot be used with unsafe charsets",
+		"invalid DSN: did you forget to escape a param value?",
+	)
 }
 
 // doRetry executes fn, and retries it while it returns a retryable error

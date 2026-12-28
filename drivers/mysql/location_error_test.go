@@ -16,15 +16,25 @@ import (
 	"github.com/neilotoole/sq/testh/loccorpus"
 )
 
+// TestLocationErrors checks the error for a location that the library can't parse. If the library
+// did parse one, it would connect to 127.0.0.1:1, which is closed. The locations that it would read
+// another way are in TestDSNFromLocation_Errors, which doesn't connect.
 func TestLocationErrors(t *testing.T) {
 	const prefix = "invalid source location for @h"
+	const base = "mysql://a:pw@127.0.0.1:1/d"
 	testCases := []loccorpus.ErrorCase{
-		{Location: "mysql://a:pw@h/d?parseTime=hunter2", Want: prefix + ": invalid param {parseTime}"},
-		{Location: "mysql://a:pw@h/d?tinyInt1IsBool=hunter2", Want: prefix + ": invalid param {tinyInt1IsBool}"},
-		{Location: "mysql://a:pw@h/d?tls=hunter2", Want: prefix + ": invalid param {tls}"},
-		{Location: "a:hun/ter2@tcp(h)/d", Want: prefix + ": doesn't start with 'mysql://'"},
-		{Location: "mysql://a:hunter2/x@h/d", Want: prefix + ": invalid port at byte 11"},
-		{Location: "mysql://a", Want: prefix},
+		{Location: base + "?parseTime=hunter2", Want: prefix + ": invalid param {parseTime}"},
+		{Location: base + "?tinyInt1IsBool=hunter2", Want: prefix + ": invalid param {tinyInt1IsBool}"},
+		{Location: base + "?tls=hunter2", Want: prefix + ": invalid param {tls}"},
+		{
+			Location: base + "?charset=gbk&interpolateParams=true",
+			Want:     prefix + ": interpolateParams cannot be used with unsafe charsets",
+		},
+		{
+			Location: base + "/hunter2",
+			Want:     prefix + ": invalid DSN: did you forget to escape a param value?",
+		},
+		{Location: "a:hun/ter2@tcp(127.0.0.1:1)/d", Want: prefix + ": doesn't start with 'mysql://'"},
 	}
 
 	drvr, err := (&mysql.Provider{Log: slog.New(slog.DiscardHandler)}).DriverFor(drivertype.MySQL)
