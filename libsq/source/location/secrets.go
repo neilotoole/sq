@@ -76,6 +76,16 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 		noHosts := locData{typ: p.typ, text: d.text[:hosts] + d.text[p.authority.end:]}
 		values = append(values, noHosts.httpLogins()...)
 	}
+	if d.typ == drivertype.MSSQL {
+		// go-mssqldb changes the case of some values before it quotes them: "encrypt" to lower
+		// case, and the instance to upper case. The instance is secret only if l is ambiguous.
+		for _, v := range values {
+			values = append(values, strings.ToLower(v))
+			if ambiguous {
+				values = append(values, strings.ToUpper(v))
+			}
+		}
+	}
 	if ambiguous {
 		// A piece can be only punctuation, which would be masked in all other text too.
 		values = slices.DeleteFunc(values, isPunctuation)
@@ -214,16 +224,10 @@ func (p parsed) ambiguousURLSecrets(text string) []string {
 			rest = rest[min(end+1, len(rest)):]
 		}
 		values = append(values, ambiguousPieces(p.typ, rest)...)
-		// If the host has brackets, net/url can quote what's between the "]" and the path.
+		// If the host has brackets, net/url can quote what's in them or after them.
 		values = append(values, strings.FieldsFunc(rest, func(r rune) bool {
-			return strings.ContainsRune("/?#@]", r)
+			return strings.ContainsRune("/?#@[]", r)
 		})...)
-	}
-	if p.typ == drivertype.MSSQL {
-		// go-mssqldb changes the instance to upper case, and quotes it.
-		for _, v := range values {
-			values = append(values, strings.ToUpper(v))
-		}
 	}
 	return values
 }
@@ -342,18 +346,37 @@ func isPunctuation(value string) bool {
 }
 
 // urlPasswords returns the password in value, which is all or part of a location of driver
-// typ, if value has a URL in it: as it's typed, percent-decoded, and the pieces of it. If the
-// host is missing, as in "http://alice:hunter2", the password is where a port should be.
+// typ, if value has a URL or a login in it: as it's typed, percent-decoded, and the pieces of
+// it. The URL can have no scheme, as in "//alice:hunter2@h".
 func urlPasswords(typ drivertype.Type, value string) []string {
-	_, rest, _ := strings.Cut(value, "://")
-	end := strings.LastIndexByte(rest, '@')
+	var values []string
+	scheme, rest, ok := strings.Cut(value, "://")
+	if ok {
+		values = loginPasswords(typ, rest, true)
+	}
+	if !ok || strings.HasPrefix(value, "//") || strings.Contains(scheme, "@") {
+		// Value has no scheme. If it has a "://", that's in the password or after the login.
+		rest, ok = strings.CutPrefix(value, "//")
+		values = append(values, loginPasswords(typ, rest, ok)...)
+	}
+	return values
+}
+
+// loginPasswords returns the password of the login that text starts with, as urlPasswords
+// does. If isURL, the host can be missing, as in "alice:hunter2": then the password is where a
+// port should be.
+func loginPasswords(typ drivertype.Type, text string, isURL bool) []string {
+	end := strings.LastIndexByte(text, '@')
 	noHost := end < 0
 	if noHost {
-		end = indexFrom(rest, 0, "/?#")
+		if !isURL {
+			return nil // It can be a host and port, or other text with a ":".
+		}
+		end = indexFrom(text, 0, "/?#")
 	}
-	_, password, _ := strings.Cut(rest[:end], ":")
+	_, password, _ := strings.Cut(text[:end], ":")
 	port, _, _ := strings.Cut(password, ",") // There can be a list of hosts.
-	if noHost && (strings.HasPrefix(rest, "[") || strings.Trim(port, "0123456789") == "") {
+	if noHost && (strings.HasPrefix(text, "[") || strings.Trim(port, "0123456789") == "") {
 		return nil // It's an IPv6 address or a port.
 	}
 	return append(pieces(typ, password), password, decodeEscapes(password))

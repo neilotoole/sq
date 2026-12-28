@@ -404,6 +404,47 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			`parse "mysql://alice:xxxxx": invalid port "xxxxx" after host`,
 		},
 		{
+			drivertype.MySQL, "mysql://alice:pw@[hunter2]/d", nil,
+			`parse "mysql://alice:pw@[hunter2]/d": ParseAddr("hunter2"): unable to parse IP`,
+			`parse "mysql://alice:xxxxx@xxxxx/xxxxx": ParseAddr("xxxxx"): unable to parse IP`,
+		},
+		// go-mssqldb changes the value of "encrypt" to lower case.
+		{
+			drivertype.MSSQL, "sqlserver://alice@h?database=sakila&encrypt=true password=Hunter2x", nil,
+			"invalid encrypt 'true password=hunter2x'", "invalid encrypt 'xxxxx'",
+		},
+		{
+			drivertype.MSSQL, "sqlserver://alice:1?encrypt=Hunter2x@db1", nil,
+			"invalid encrypt 'hunter2x@db1'", "invalid encrypt 'xxxxx@xxxxx'",
+		},
+		{
+			// An error can still name the user.
+			drivertype.MSSQL, "sqlserver://hunter2:Hunter2@h", nil,
+			"login failed for user 'hunter2': Hunter2", "login failed for user 'hunter2': xxxxx",
+		},
+		// A proxy with no scheme.
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//bob:hunter2", nil,
+			`parse "//bob:hunter2": invalid port ":hunter2" after host`,
+			`parse "xxxxx": invalid port ":xxxxx" after host`,
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//bob:hunter2/x", nil,
+			`invalid port ":hunter2" after host`, `invalid port ":xxxxx" after host`,
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//proxy:3128", nil,
+			"dial tcp proxy:3128", "dial tcp proxy:3128",
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?foo=bob:hunter2@p/?u=http://x", nil,
+			"bob hunter2 p", "bob xxxxx p",
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?foo=proxy:3128", nil,
+			"dial tcp proxy:3128 port 3128", "dial tcp xxxxx port 3128",
+		},
+		{
 			// The proxy has no host.
 			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=http://bob:hunter2", nil,
 			`parse "http://bob:hunter2": invalid port ":hunter2" after host`,
@@ -690,6 +731,9 @@ func checkScrubbed(t *testing.T, typ drivertype.Type, text, pw, quoted string) {
 	s := &secret.Scrubber{}
 	loc.RegisterSecrets(s, nil)
 	got, shown := s.Scrub(quoted), loc.Display()
+	if typ == drivertype.MSSQL { // go-mssqldb changes the case of some values before it quotes them.
+		got, shown, pw = strings.ToLower(got), strings.ToLower(shown), strings.ToLower(pw)
+	}
 
 	words := strings.FieldsFunc(pw, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	for _, word := range words {
@@ -739,12 +783,19 @@ func FuzzRegisterSecrets_URL(f *testing.F) {
 		"alice@db.example/sakila?USER=alice;SECRET=PW",
 		"alice@db.example/sakila?PW",
 		"alice@db.example/sakila#PW",
+		// The library changes, or quotes on its own, a value or part of one.
+		"alice@db.example/sakila?encrypt=true password=PW",
+		"alice:1?encrypt=PW@db.example",
+		"alice@db.example/sakila?SECRET=//u:PW",
+		"alice@db.example/sakila?SECRET=//u:PW@h/d",
+		"alice@db.example/sakila?SECRET=u:PW@h/d",
+		"alice@db.example/sakila?http_path=PW",
 	}
 	for i := range schemes {
 		for j := range templates {
 			for _, pw := range []string{
 				"hunter2", "hun1/ter2", "hun1@ter2", "hun1?x=ter2", "hun1#ter2", "hun1%40ter2", `hun1\ter2`,
-				"hun1 ter2", "hun1+ter2", "hun1;ter2", "hun1&ter2=x", "0xxx", "A000:000",
+				"hun1 ter2", "hun1+ter2", "hun1;ter2", "hun1&ter2=x", "0xxx", "A000:000", "Hun1 Ter2",
 			} {
 				f.Add(uint8(i), uint8(j), pw)
 			}
@@ -756,9 +807,12 @@ func FuzzRegisterSecrets_URL(f *testing.F) {
 		if len(pw) > 100 {
 			return
 		}
-		scheme := schemes[int(i)%len(schemes)]
+		scheme, template := schemes[int(i)%len(schemes)], templates[int(j)%len(templates)]
+		if strings.HasSuffix(template, "//u:PW") && strings.Contains(pw, "@") {
+			return // What follows the "@" is the proxy's host, which an error can name.
+		}
 		text := scheme.scheme + strings.NewReplacer("USER", scheme.userParam, "SECRET", scheme.secret, "PW", pw).
-			Replace(templates[int(j)%len(templates)])
+			Replace(template)
 		checkScrubbed(t, scheme.typ, text, pw, quoteValues([]string{text})+quoteURL(scheme.typ, text))
 	})
 }
@@ -774,8 +828,10 @@ func quoteURL(typ drivertype.Type, text string) string {
 			return err.Error()
 		}
 		values = []string{cfg.Host, cfg.User, cfg.Password, cfg.Database, strings.ToUpper(cfg.Instance)}
-		// No error quotes the names of these, which the library changes to lower case.
-		return quoteValues(slices.AppendSeq(values, maps.Values(cfg.Parameters)))
+		for name, value := range cfg.Parameters {
+			values = append(values, name, value)
+		}
+		return quoteValues(values)
 
 	case drivertype.MySQL:
 		u, err := dburl.Parse(text)
@@ -802,7 +858,8 @@ func quoteURL(typ drivertype.Type, text string) string {
 		for name, value := range opts.Settings {
 			values = append(values, name, fmt.Sprint(value))
 		}
-		return quoteValues(values)
+		path := url.URL{Host: "h", Path: opts.HttpUrlPath}
+		return path.String() + "\n" + quoteValues(values)
 
 	default:
 		// The library reads the file that "wallet" names, and "connstr" replaces the rest.

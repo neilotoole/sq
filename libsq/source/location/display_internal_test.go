@@ -476,9 +476,6 @@ func checkSymbols(t *testing.T, typ drivertype.Type, format string) {
 			if noHost && strings.Contains(text, "@") {
 				continue // An ordinary URL: what follows the "@" is the host.
 			}
-			if typ != drivertype.Pg && strings.Contains(text, "alice:Qaa@Qbb?") {
-				continue // Also an ordinary URL: the "@" after the "?" is in a param.
-			}
 			loc := Parse(typ, text)
 			for _, got := range []string{loc.Display(), loc.String(), loc.Short(), loc.Stripped()} {
 				for _, piece := range []string{"Qaa", "Qbb", "Qcc"} {

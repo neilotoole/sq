@@ -104,7 +104,18 @@ var displayURLTests = []struct {
 		"sqlserver://h?database=xxxxx", "h/xxxxx", "sqlserver://h?database=", true,
 	},
 	{drivertype.ClickHouse, "clickhouse://h?database=d", "=", "h/d", "=", false},
-	{drivertype.ClickHouse, "clickhouse://h/a?database=b", "=", "h/a", "=", false},
+	// The library reads the first one, only in lower case, and it replaces the path.
+	{drivertype.ClickHouse, "clickhouse://h:9000/a?database=b", "=", "h:9000/b", "=", false},
+	{drivertype.ClickHouse, "clickhouse://h:9000?database=a&database=b", "=", "h:9000/a", "=", false},
+	{drivertype.ClickHouse, "clickhouse://h:9000?Database=a", "=", "h:9000", "=", false},
+	{drivertype.ClickHouse, "clickhouse://h:9000/a?Database=b", "=", "h:9000/a", "=", false},
+	{drivertype.ClickHouse, "clickhouse://h:9000/a?database=", "=", "h:9000", "=", false},
+	{drivertype.ClickHouse, "clickhouse://h:9000/a?database&database=b", "=", "h:9000", "=", false},
+	{drivertype.ClickHouse, "clickhouse://h:9000/a?database=${env:DB}", "=", "h:9000/${env:DB}", "=", false},
+	{
+		drivertype.ClickHouse, "clickhouse://h:9000/a?database=b;x=1&dat%61base=c",
+		"clickhouse://h:9000/a?xxxxx&dat%61base=c", "h:9000/c", "clickhouse://h:9000/a?&dat%61base=c", false,
+	},
 	{drivertype.MySQL, "mysql://h?database=d", "mysql://h?database=xxxxx", "h", "mysql://h?database=", false},
 
 	// A param with no "=".
@@ -113,6 +124,25 @@ var displayURLTests = []struct {
 		"mysql://h/d?xxxxx&TLS&&xxxxx&tls", "h/d", "mysql://h/d?&TLS&&&tls", false,
 	},
 	{drivertype.MSSQL, "sqlserver://h?Password&user+id&port", "=", "h", "=", false},
+	// It can be the end of the password, if there's an "@" in it.
+	{
+		drivertype.MySQL, "mysql://alice:hun@ter2x?y@h/d",
+		"mysql://xxxxx", "mysql://xxxxx", "", true,
+	},
+	{
+		drivertype.ClickHouse, "clickhouse://alice:hun@ter2x?a=b&y%40h/d",
+		"clickhouse://xxxxx", "clickhouse://xxxxx", "", true,
+	},
+	{
+		drivertype.Oracle, "oracle://alice:hun@ter2x:1/d?a=b;y@h/d",
+		"oracle://xxxxx", "oracle://xxxxx", "", true,
+	},
+	{drivertype.MSSQL, "sqlserver://h?x@y", "sqlserver://xxxxx", "sqlserver://xxxxx", "", true},
+	{drivertype.MSSQL, "sqlserver://h?x%40y", "sqlserver://h?xxxxx", "h", "sqlserver://h?", false},
+	{
+		drivertype.MSSQL, "sqlserver://alice:pw@h?app name=x@y",
+		"sqlserver://alice:xxxxx@h?app name=x@y", "alice@h", "sqlserver://alice@h?app name=x@y", false,
+	},
 	{
 		drivertype.MySQL, "mysql://h/d?tls=%zz&${env:A}${env:B}&${env:A}b",
 		"mysql://h/d?xxxxx&${env:A}${env:B}&xxxxx", "h/d", "mysql://h/d?&${env:A}${env:B}&", false,

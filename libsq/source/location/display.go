@@ -56,17 +56,24 @@ func isNameRune(r rune) bool {
 // what looks like the authority can be the start of a login. For that, there's a ":"
 // before the "@", as in "alice:2024/Winter@h/d". Or, if there's no userinfo, the "/"
 // can be typed for the ":", as in Oracle's "alice/hunter2@h". A fragment counts as part of
-// the path.
+// the path, and so does a param that's masked whole, because either can be the end of a
+// password, as in "alice:hun@ter?2@h/d".
 func (p parsed) hasLateAt() bool {
 	authority, rest := p.shape[p.authority.start:p.authority.end], p.shape[p.authority.end:]
 	path, _, _ := strings.Cut(rest, "?")
 	if p.syntax == syntaxURL {
 		beforeHash, fragment, _ := strings.Cut(rest, "#")
 		path, _, _ = strings.Cut(beforeHash, "?")
-		path += "#" + fragment
+		texts := []string{path, "#", fragment}
+		for _, pt := range p.parts {
+			if pt.bare && pt.class == ParamUnlisted {
+				texts = append(texts, "?", p.shape[pt.start:pt.end])
+			}
+		}
+		path = strings.Join(texts, "")
 	}
 	if p.userinfo {
-		// An "@" in a param is ordinary.
+		// An "@" in the value of a param is ordinary.
 		return strings.Contains(authority, ":") && containsAtSign(path) && !p.everyHost(isIPv6)
 	}
 	if colon := strings.IndexAny(authority, ":\x00"); colon >= 0 { // A placeholder can supply the ":".
@@ -299,9 +306,10 @@ func (p parsed) display(text string) string {
 }
 
 // short returns a URL as "user@host:port/database", with each part as display
-// shows it. If there's no user, there's no "@". If there's no path, the database is from
-// the params, for a driver that has one for it. The path of a SQL Server URL is the instance.
-// For anything other than a URL, it returns the same as display.
+// shows it. If there's no user, there's no "@". The database is the one that the driver's
+// library uses, which can be from a param. The path of a SQL Server URL is the instance, so
+// the database is shown only if there's no path. For anything other than a URL, it returns
+// the same as display.
 func (p parsed) short(text string) string {
 	if !p.isURL() || p.masked() || p.prefix > 0 {
 		return p.display(text)
@@ -330,32 +338,45 @@ func (p parsed) short(text string) string {
 		user += "@"
 	}
 	short := user + text[rest.start:rest.end]
-	readsParam := p.typ == drivertype.MSSQL || p.typ == drivertype.ClickHouse
-	if readsParam && path == "" {
-		if name := p.databaseParam(text); name != "" {
-			return strings.TrimSuffix(short, "/") + "/" + name
+	database, ok := p.databaseParam(text)
+	switch {
+	case !ok:
+	case p.typ == drivertype.ClickHouse:
+		short = strings.TrimSuffix(strings.TrimSuffix(short, path), "/")
+		if database != "" { // If it's empty, the server chooses the database.
+			short += "/" + database
 		}
+	case path == "" && database != "":
+		short = strings.TrimSuffix(short, "/") + "/" + database
 	}
 	return short
 }
 
-// databaseParam returns the value of the last "database" param of a URL, as display shows it.
-// Its key isn't enough to find it: go-mssqldb ignores "initial catalog" in a URL.
-func (p parsed) databaseParam(text string) string {
-	for _, pt := range slices.Backward(p.parts) {
-		if pt.kind != partParam || pt.bare {
+// databaseParam returns the value, as display shows it, of the param that sets the database
+// of a SQL Server or ClickHouse URL, if there is one. For ClickHouse, that's the first param
+// named "database", and it can have no "=". For SQL Server, it's the last one, in upper or
+// lower case. Its key isn't enough to find it: go-mssqldb ignores "initial catalog" in a URL.
+func (p parsed) databaseParam(text string) (database string, ok bool) {
+	for _, pt := range p.parts {
+		if pt.kind != partParam || pt.key != "database" {
 			continue
 		}
-		name, _ := decodeURL(p.shape, span{pt.whole.start, pt.start - len("=")}, true)
+		name, value := span{pt.whole.start, pt.start - len("=")}, text[pt.start:pt.end]
 		switch {
-		case !strings.EqualFold(name, "database"):
+		case pt.bare:
+			name, value = pt.whole, ""
 		case p.isSecret(pt):
-			return "xxxxx"
-		default:
-			return text[pt.start:pt.end]
+			value = "xxxxx"
+		}
+		typed, _ := decodeURL(p.shape, name, true)
+		switch {
+		case p.typ == drivertype.ClickHouse && typed == "database":
+			return value, true
+		case p.typ == drivertype.MSSQL && strings.EqualFold(typed, "database") && !pt.bare:
+			database, ok = value, true
 		}
 	}
-	return ""
+	return database, ok
 }
 
 // stripped returns text, which p was parsed from, without what display masks. It
