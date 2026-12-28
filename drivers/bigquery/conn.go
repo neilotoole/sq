@@ -28,9 +28,12 @@ const queryLabel = "sq_query_id"
 // that runs the job.
 const propDatasetProject = "dataset_project_id"
 
-// conn is a connection. It holds no state of its own.
+// conn is a connection. Other than for a script, it holds no state of its own.
 type conn struct {
 	connector *connector
+
+	// session is the BigQuery session that every statement runs in, or nil.
+	session *session
 }
 
 var (
@@ -97,6 +100,9 @@ func (c *conn) newQuery(query string, args []sqldriver.NamedValue) (*bigquery.Qu
 	if cfg.Project != cfg.BillingProject {
 		q.ConnectionProperties = []*bigquery.ConnectionProperty{{Key: propDatasetProject, Value: cfg.Project}}
 	}
+	if c.session != nil {
+		c.session.configure(q)
+	}
 	for _, arg := range args {
 		q.Parameters = append(q.Parameters, bigquery.QueryParameter{Name: arg.Name, Value: arg.Value})
 	}
@@ -142,6 +148,9 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 	q, err := c.newQuery(query, args)
 	if err != nil {
 		return nil, err
+	}
+	if c.session != nil {
+		return c.session.query(ctx, c.connector, q)
 	}
 	label, sentAt := uuid.NewString(), time.Now()
 	q.Labels = map[string]string{queryLabel: label}
@@ -206,6 +215,12 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []sqldriver.N
 	q, err := c.newQuery(query, args)
 	if err != nil {
 		return nil, newOutcomeError(driver.ExecErrLocal, err)
+	}
+	if c.session != nil {
+		if _, err = c.session.run(ctx, c.connector, q); err != nil {
+			return nil, err
+		}
+		return sqldriver.RowsAffected(c.session.affected), nil
 	}
 	q.JobID = newJobID()
 	st, err := c.connector.waits.runJob(ctx, c.connector.client, q.JobID, q.Run)

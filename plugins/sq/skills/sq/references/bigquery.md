@@ -89,3 +89,14 @@ Any other parameter is an error. The location has no region.
   rounded. A `FLOAT64` column gets the nearest value.
 - **`RANGE`:** `sq` can't insert into a table that has a `RANGE` column.
 - BigQuery limits how often one table can change within a few seconds, and doesn't enforce keys.
+
+## SQL scripts
+
+Run a script with `sq sql --src @bq --script schema.sql`. It runs in one session, so variables and
+temporary tables apply to later statements. A `BEGIN ... END` block, or an `IF` or `LOOP` and the
+like, is one statement. It returns only its last result, and if it fails, its earlier changes stay.
+`RETURN` outside a procedure is an error. For a transaction, use `BEGIN TRANSACTION;` and
+`COMMIT TRANSACTION;`. It can't have DDL, except for temporary tables and functions. One left open
+is an error, and its changes are undone. The bytes-billed limit applies to each statement. Each
+write takes a second or two, so put many rows in each `INSERT`, and several changes in each
+`ALTER TABLE`: BigQuery refuses more than a few alterations of a table within seconds.

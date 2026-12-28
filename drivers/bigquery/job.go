@@ -60,8 +60,16 @@ func newJobID() string { return "sq_" + uuid.NewString() }
 func (w waits) runJob(ctx context.Context, c *bigquery.Client, jobID string,
 	start func(context.Context) (*bigquery.Job, error),
 ) (*bigquery.JobStatus, error) {
+	_, st, err := w.runJobHandle(ctx, c, jobID, start)
+	return st, err
+}
+
+// runJobHandle is runJob, but it also returns the job, unless it couldn't be submitted.
+func (w waits) runJobHandle(ctx context.Context, c *bigquery.Client, jobID string,
+	start func(context.Context) (*bigquery.Job, error),
+) (*bigquery.Job, *bigquery.JobStatus, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, newOutcomeError(driver.ExecErrLocal, err)
+		return nil, nil, newOutcomeError(driver.ExecErrLocal, err)
 	}
 	finalCtx, cancel := w.withFinalState(ctx)
 	defer cancel()
@@ -70,7 +78,7 @@ func (w waits) runJob(ctx context.Context, c *bigquery.Client, jobID string,
 	job, err := start(tries.trace(ctx))
 	if err != nil {
 		if errz.Has[*outcomeError](err) {
-			return nil, errz.Err(err)
+			return nil, nil, errz.Err(err)
 		}
 		submitErr := err
 		refused := isRefusal(submitErr) && tries.single()
@@ -78,12 +86,13 @@ func (w waits) runJob(ctx context.Context, c *bigquery.Client, jobID string,
 			// Without a location, a lookup finds only jobs in the US and EU, so
 			// "not found" proves nothing.
 			if refused && c.Location != "" && httpCode(err) == http.StatusNotFound {
-				return nil, newOutcomeError(driver.ExecErrRejected, submitErr)
+				return nil, nil, newOutcomeError(driver.ExecErrRejected, submitErr)
 			}
-			return nil, unconfirmed(ctx, jobID, submitErr)
+			return nil, nil, unconfirmed(ctx, jobID, submitErr)
 		}
 	}
-	return w.awaitJob(ctx, finalCtx, job)
+	st, err := w.awaitJob(ctx, finalCtx, job)
+	return job, st, err
 }
 
 // withFinalState returns a context that outlasts ctx by w.finalState. It's for
@@ -219,6 +228,10 @@ func (w waits) awaitJob(ctx, finalCtx context.Context, job *bigquery.Job) (*bigq
 func (w waits) pollStatus(ctx context.Context, job *bigquery.Job) (*bigquery.JobStatus, error) {
 	for pause := w.pause; ; pause = min(pause*3/2, w.maxPause) {
 		st, err := w.readStatus(ctx, job)
+		if err == nil && !st.Done() && w.longPoll != nil {
+			w.longPoll(ctx, job)
+			st, err = w.readStatus(ctx, job)
+		}
 		if err != nil || st.Done() {
 			return st, err
 		}

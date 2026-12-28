@@ -636,8 +636,7 @@ These are optional, and only some drivers need them:
   check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
   error code alone is ambiguous.
 - **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
-  Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, SQL Server, MySQL,
-  ClickHouse, Oracle, Databricks and Cassandra implement it, in the `script.go` of each.
+  Without it, `--script` is an error. Every SQL driver implements it, in its `script.go`.
 
   `sq` runs a script as written. It sends the script's statements in order, on one connection,
   without changing them, and sends nothing of its own until the last one has completed. In
@@ -655,14 +654,16 @@ These are optional, and only some drivers need them:
     script, use it to test the rules, as `TestSplitter_MatchesDuckDB`,
     `TestSplitter_MatchesPostgres`, `TestSplitter_MatchesMySQL`, `TestSplitter_MatchesClickHouse`,
     `TestSplitter_MatchesRqlite`, `TestSplitter_MatchesCassandra`, `TestSplitter_MatchesSQLServer`,
-    `TestSplitter_MatchesOracle` and `TestSplitter_MatchesDatabricks` do.
+    `TestSplitter_MatchesOracle`, `TestSplitter_MatchesDatabricks` and
+    `TestSplitter_MatchesBigQuery` do.
   - `Classify` says whether a statement returns rows and whether it changes them. Start with
     `driver.DefaultStmtClass`, and handle only what differs.
   - `TxOpen` asks the database whether a transaction is open, so that a script that leaves one open
-    is an error. It's called after the last statement. Databricks has no query for that, but
-    turning auto-commit on fails while a transaction is open. If the database has no transactions, or can't
-    keep one open between statements, return false. In the second case, `Classify` returns an error
-    for `BEGIN` and the like, as rqlite's does.
+    is an error. It's called after the last statement. Databricks has no query for that, but turning
+    auto-commit on fails while a transaction is open. BigQuery says of each statement whether it ran
+    in a transaction. If the database has no transactions, or can't keep one open between
+    statements, return false. In the second case, `Classify` returns an error for `BEGIN` and the
+    like, as rqlite's does.
   - `CopyIn` is for rules with `CopyData`, for statements such as Postgres's `COPY t FROM STDIN`
     whose data is in the script. ClickHouse's `INSERT INTO t FORMAT CSV` doesn't need it: with
     `InsertData`, the data is part of the statement. `QueryArgs` is for a `database/sql` driver
@@ -670,13 +671,14 @@ These are optional, and only some drivers need them:
     nil otherwise.
   - `Affected` is for a database where one query can both change rows and return others. `ErrLine`
     finds the line of an error in a long statement. SQL Server uses both, because its statements are
-    batches. Leave them nil otherwise.
+    batches, and BigQuery because of its `BEGIN ... END` blocks. Leave them nil otherwise.
   - `Start` prepares the connection, without sending anything, and returns a function that's called
     when the script has ended. Oracle's turns off the client library's auto-commit, so that a
     `ROLLBACK` in the script works, and rolls back what the script left open. An Oracle server commits
     when the client logs off, so the driver's `conn` type also rolls back if the client library or
     `database/sql` closes the connection before that. `Check` finds a problem that the database didn't
-    report as an error. Oracle's looks for PL/SQL that didn't compile. Leave them nil otherwise.
+    report as an error. Oracle's looks for PL/SQL that didn't compile. BigQuery has no connections,
+    so its `Start` makes the script's statements run in a BigQuery session. Leave them nil otherwise.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.

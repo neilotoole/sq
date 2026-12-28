@@ -391,11 +391,12 @@ func routeOf(r *http.Request) (route, id string) {
 
 // testWaits are short, so that tests are fast.
 var testWaits = waits{
-	findQuery:  300 * time.Millisecond,
-	finalState: 300 * time.Millisecond,
-	retry:      300 * time.Millisecond,
-	pause:      5 * time.Millisecond,
-	maxPause:   20 * time.Millisecond,
+	findQuery:   300 * time.Millisecond,
+	finalState:  300 * time.Millisecond,
+	interrupted: 100 * time.Millisecond,
+	retry:       300 * time.Millisecond,
+	pause:       5 * time.Millisecond,
+	maxPause:    20 * time.Millisecond,
 }
 
 // testConfig returns the config for bigquery://proj/ds.
