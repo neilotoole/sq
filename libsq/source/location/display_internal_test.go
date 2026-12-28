@@ -62,6 +62,9 @@ var displayPostgresTests = []struct {
 	{"postgres://localhost:5432?user=alice&password=hun@ter2", "postgres://xxxxx", "=", "", true},
 	{"postgres://h1:1,h2:2?password=hun@ter2", "postgres://xxxxx", "=", "", true},
 	{"postgres://[::1]?password=hun@ter2", "postgres://xxxxx", "=", "", true},
+	{"postgres://h:5432#password=p@ss/d", "postgres://xxxxx", "=", "", true},
+	{"postgres://h:5432#password=p@ss", "postgres://xxxxx", "=", "", true},
+	{"postgres://alice:p#a=b@h/d", "postgres://xxxxx", "=", "", true},
 	{"host=h hunter2", "xxxxx", "=", "", true},
 
 	{"${env:DSN}", "=", "=", "=", false},
@@ -116,6 +119,34 @@ var displayPostgresTests = []struct {
 	{"host=h dbname=postgres://u:hunter2@h/d", "host=h dbname=xxxxx", "=", "host=h dbname=''", true},
 	{"host=u:hunter2@db user=a@b", "host=xxxxx user=a@b", "=", "host='' user=a@b", true},
 
+	// The user or host has a password after it.
+	{"user=alice:hunter2 host=h", "user=xxxxx host=h", "=", "user='' host=h", true},
+	{"host=u:hunter2", "host=xxxxx", "=", "host=''", true},
+	{"host=u:hun ter=2@h", "host=xxxxx ter=xxxxx", "=", "host='' ter=''", true},
+	{
+		"postgres://h/d?user=alice:hunter2",
+		"postgres://h/d?user=xxxxx", "h/d", "postgres://h/d?user=", true,
+	},
+	{
+		"postgres://h/d?host=db,u%3Ahunter2",
+		"postgres://h/d?host=xxxxx", "h/d", "postgres://h/d?host=", true,
+	},
+
+	// Other fields in a value of a keyword string.
+	{"host=h user=a;password=hunter2", "host=h user=xxxxx", "=", "host=h user=''", true},
+	{"host=h dbname=d;password=hunter2", "host=h dbname=xxxxx", "=", "host=h dbname=''", true},
+	{
+		"host=h statement_timeout=5;password=hunter2",
+		"host=h statement_timeout=xxxxx", "=", "host=h statement_timeout=''", true,
+	},
+	{"host=h options='-c search_path=x'", "host=h options=xxxxx", "=", "host=h options=''", false},
+	{"host=h sslpassword=YWJj=", "host=h sslpassword=xxxxx", "=", "host=h sslpassword=''", false},
+	{"host=h foo=u:hunter2@h", "host=h foo=xxxxx", "=", "host=h foo=''", false},
+	{
+		"host=h application_name=https://x",
+		"host=h application_name=xxxxx", "=", "host=h application_name=''", false,
+	},
+
 	// Without the "/", pgx reads another user.
 	{
 		"postgres://h?password=/hunter2&user=a@b",
@@ -155,6 +186,8 @@ func TestDisplayPostgres_Rules(t *testing.T) {
 		{"postgres://localhost?hunter2@h/d", masked},
 		{"postgres://alice:x@password=hunter2/d", masked},
 		{"postgres://alice:p=a?ss@h/d", "postgres://alice:xxxxx@h/d"},
+		{"postgres://alice:p=a#ss@h/d", "postgres://alice:xxxxx@h/d"},
+		{"postgres://alice:p&a=b;c=d@h/d", "postgres://alice:xxxxx@h/d"},
 
 		// A login that's the user, host or database.
 		{"postgres://u%3Ahunter2%40db@h/d", masked},
@@ -204,6 +237,66 @@ func TestDisplayPostgres_Rules(t *testing.T) {
 		{"host=h port='hunter2' PORT=hunter2 port=1x", "host=h port=xxxxx PORT=xxxxx port=xxxxx"},
 	} {
 		require.Equal(t, tc.want, Parse(drivertype.Pg, tc.loc).Display(), tc.loc)
+	}
+}
+
+// TestDisplayPostgres_Host checks which values of a host param or field are shown. A
+// ":" can be before a port, or in an IPv6 address or the path of a socket.
+// Otherwise, a password can follow it.
+func TestDisplayPostgres_Host(t *testing.T) {
+	for _, tc := range []struct {
+		host  string
+		shown bool
+	}{
+		{"db", true},
+		{"db:5432", true},
+		{"db:", true},
+		{"h1:5432,h2", true},
+		{"${env:H}:5432", true},
+		{"h:${env:PORT}", true},
+		{"h:${env:A}${env:B}", true},
+		{"::1", true},
+		{"[::1]", true},
+		{"[::1]:5432,[fe80::1%25en0]", true},
+		{"[${env:H}]:5432", true},
+		{"/var/run/a:b", true},
+		{`C:\\run`, true},
+
+		{"u:hunter2", false},
+		{"db:5432,u:hunter2", false},
+		{"/var/run/a:b,u:hunter2", false},
+		{"db:5432:hunter2", false},
+		{"db:5432x", false},
+		{"h:1${env:P}", false},
+		{"${env:H}:hunter2", false},
+		{"[::1]:hunter2", false},
+		{"[::1]hunter2", false},
+		{"[u:hunter2]", false},
+	} {
+		for _, format := range []string{"host=%s user=a", "host='%s'", "HOST=%s", "postgres://h/d?host=%s"} {
+			text := fmt.Sprintf(format, tc.host)
+			if strings.HasPrefix(format, "postgres://") {
+				text = strings.ReplaceAll(text, `\\`, "%5C")
+			} else {
+				text = strings.ReplaceAll(text, "%25", "%")
+			}
+			loc := Parse(drivertype.Pg, text)
+			require.Equal(t, tc.shown, loc.Display() == text, "%s: %s", text, loc.Display())
+			// pgx doesn't read "HOST" as the host, so its errors don't quote it.
+			require.Equal(t, !tc.shown && format != "HOST=%s", loc.Ambiguous(), text)
+		}
+	}
+
+	for text, want := range map[string]string{
+		// pgx drops the backslashes, so the first isn't a socket path, and the second has "://".
+		`host=C:\hunter2`:       "host=xxxxx",
+		`dbname=u:\/\/hunter2`:  "dbname=xxxxx",
+		`host='h' user='a\:pw'`: "host='h' user=xxxxx",
+		"User=alice:hunter2":    "User=xxxxx",
+		// The user of a URL isn't a param.
+		"postgres://a%3Ab@h/d": "postgres://a%3Ab@h/d",
+	} {
+		require.Equal(t, want, Parse(drivertype.Pg, text).Display())
 	}
 }
 
@@ -271,13 +364,6 @@ func TestDisplayPostgres_Symbols(t *testing.T) {
 		"", ":", "@", "/", "?", "&", "=", "#", "%", "%40", "%3A", ";", "'", " ", "$", "{", "}", ",", `\`,
 		"+", "[", "]", "://",
 	}
-	// pgx ends the user or host before the "@" in these, so there's no login in it.
-	// The start of the password is shown.
-	known := map[string]bool{
-		"host=u:Qaa Qbb=Qcc@h":                    true,
-		"user=u:Qaa Qbb=Qcc@h":                    true,
-		"postgres://h/d?host=u%3AQaa&Qbb=Qcc%40h": true,
-	}
 	for _, position := range postgresPositions {
 		if !position.whole {
 			continue
@@ -285,9 +371,6 @@ func TestDisplayPostgres_Symbols(t *testing.T) {
 		for _, x := range symbols {
 			for _, y := range symbols {
 				text := fmt.Sprintf(position.format, "Qaa"+x+"Qbb"+y+"Qcc")
-				if known[text] {
-					continue
-				}
 				if position.format == "postgres://alice:%s/d" && strings.Contains(text, "@") {
 					continue // An ordinary URL: what follows the "@" is the host.
 				}

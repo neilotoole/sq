@@ -43,12 +43,12 @@ func (p parsed) masked() bool {
 			}
 		case partPassword:
 			// The password of "h:5432?password=p@ss" is "5432?password=p".
-			if _, params, _ := strings.Cut(text, "?"); strings.Contains(params, "=") {
+			if i := strings.IndexAny(text, "?#"); i >= 0 && strings.Contains(text[i:], "=") {
 				return true
 			}
 		case partUser, partHost, partDatabase:
 			// The user of "localhost?password=p@ss" is "localhost?password=p".
-			if strings.Contains(text, "=") || p.hasLogin(pt.span) ||
+			if strings.Contains(text, "=") || p.hasLogin(pt) ||
 				pt.kind == partUser && strings.Contains(text, "?") {
 				return true
 			}
@@ -84,31 +84,66 @@ func (p parsed) hasLateAt() bool {
 		rest = authority[colon:] + rest
 	}
 	return containsAtSign(rest) && slices.ContainsFunc(p.parts, func(pt part) bool {
-		return pt.kind == partHost && !p.isIPv6(pt.span)
+		return pt.kind == partHost && !isIPv6(p.value(pt))
 	})
 }
 
-// isIPv6 returns true if the host at sp is an IPv6 address.
-func (p parsed) isIPv6(sp span) bool {
-	host, _ := decodePostgres(p.shape, sp)
+func isIPv6(host string) bool {
 	addr, err := netip.ParseAddr(host)
 	return err == nil && addr.Is6()
 }
 
-// hasLogin returns true if the text at sp has "://" in it, or a ":" with an "@"
-// after it. In a URL, any of them can be percent-encoded.
-func (p parsed) hasLogin(sp span) bool {
-	text := p.shape[sp.start:sp.end]
+// value returns the value of pt as pgx reads it, with a placeholder's bytes as NUL.
+func (p parsed) value(pt part) string {
 	if p.url {
-		text, _ = decodePostgres(p.shape, sp)
+		value, _ := decodePostgres(p.shape, pt.span)
+		return value
 	}
-	_, after, _ := strings.Cut(text, ":")
-	return strings.Contains(after, "@") || strings.Contains(text, "://")
+	text := p.shape[pt.start:pt.end]
+	if pt.quoted {
+		text = text[1 : len(text)-1]
+	}
+	return unescapePostgres(text)
+}
+
+// hasLogin returns true if the value of pt has "://" in it, or a ":" with an "@"
+// after it. In a param or field, a user or host with a password after it, such as
+// "alice:hunter2", counts too.
+func (p parsed) hasLogin(pt part) bool {
+	value := p.value(pt)
+	_, after, colon := strings.Cut(value, ":")
+	if strings.Contains(after, "@") || strings.Contains(value, "://") {
+		return true
+	}
+	switch strings.ToLower(pt.key) {
+	case "user":
+		return colon
+	case "host":
+		return slices.ContainsFunc(strings.Split(value, ","), hasPassword)
+	default:
+		return false
+	}
+}
+
+// hasPassword returns true if host has a ":" in it that isn't before a port, or in
+// an IPv6 address or the path of a socket.
+func hasPassword(host string) bool {
+	if isPostgresSocket(host) || isIPv6(host) {
+		return false
+	}
+	addr, after, _ := strings.Cut(strings.TrimPrefix(host, "["), "]")
+	if isIPv6(addr) && (after == "" || after[0] == ':') {
+		host = after
+	}
+	_, port, _ := strings.Cut(host, ":")
+	return strings.Trim(port, "0123456789") != "" && !isPlaceholders(port)
 }
 
 // ambiguous returns true if sq can't tell which part of the location is the
-// password, or if a URL has a login in one of the params that pgx quotes when it
-// can't connect: the user, host or database.
+// password, or if there's more than a user, host or database in the param or field
+// for it. pgx quotes those three when it can't connect. A safe field with other
+// fields in it counts too, but others don't, because "=" can be ordinary there, as in
+// "options='-c search_path=x'".
 func (p parsed) ambiguous() bool {
 	if p.masked() || p.hasTail() {
 		return true
@@ -117,10 +152,8 @@ func (p parsed) ambiguous() bool {
 		switch pt.key {
 		case "user", "host", "database":
 			return p.hasMore(pt)
-		case "password":
-			return false
 		default:
-			return !p.url && p.hasMore(pt)
+			return p.hasFields(pt) && ClassifyParam(drivertype.Pg, pt.key) == ParamSafe
 		}
 	})
 }
@@ -132,10 +165,15 @@ func (p parsed) hasTail() bool {
 }
 
 // hasMore returns true if the value of a param or field can have more in it than
-// its name says: a login, or, in a keyword string, other fields. For example, pgx
-// reads all of "host=h;password=p" as the host.
+// its name says: a login, or other fields.
 func (p parsed) hasMore(pt part) bool {
-	return p.hasLogin(pt.span) || !p.url && strings.Contains(p.shape[pt.start:pt.end], "=")
+	return p.hasLogin(pt) || p.hasFields(pt)
+}
+
+// hasFields returns true if the value of a field of a keyword string can have other
+// fields in it. For example, pgx reads all of "host=h;password=p" as the host.
+func (p parsed) hasFields(pt part) bool {
+	return !p.url && strings.Contains(p.shape[pt.start:pt.end], "=")
 }
 
 // secrets returns the text to mask, if the whole location isn't masked. Each is a

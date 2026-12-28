@@ -209,9 +209,9 @@ func (l Loc) LogValue() slog.Value {
 
 // Display returns the location to show to the user, with each secret masked as
 // "xxxxx". If any part of l could be the password, that's the whole location, other
-// than the scheme of a Postgres URL. For Postgres, the value of a param is masked
-// unless ClassifyParam says that it's safe, and so is all that follows a placeholder
-// at the start.
+// than the scheme of a Postgres URL. For Postgres, the value of a param is shown only
+// if ClassifyParam says that it's safe and there's no login in it, and all that
+// follows a placeholder at the start is masked.
 //
 // A placeholder isn't a secret, so it's kept, except in the password position,
 // or where a secret is part placeholder and part literal text. If l is resolved,
@@ -245,15 +245,18 @@ func (l Loc) Short() string {
 	return shortForDriver(d.text, d.typ, d.resolved)
 }
 
-// Stripped returns the location with each secret removed instead of masked, so
-// that it's still valid, for example as a shell completion candidate. It's empty if
-// Display masks all of l, or if l would have another meaning without its secrets. A
+// Stripped returns the location with each secret removed instead of masked, for
+// example as a shell completion candidate. It's empty if Display masks all of l. A
 // placeholder that's a whole secret is kept, unless l is resolved: then text shaped
 // like one is removed like any other secret.
 //
-// For Postgres, it removes what Display masks. For any other driver, it removes only
-// the password and the secret query params of a URL: another form, such as a keyword
-// connection string, keeps its password.
+// For Postgres, it removes what Display masks, which can be more than a secret:
+// "host=db;user=alice" gives "host=”", because pgx reads all of it as the host. It's
+// also empty if Display masks all that follows a placeholder at the start, as in
+// "${env:BASE}/x", or if Display would mask all of the result.
+//
+// For any other driver, it removes only the password and the secret query params of
+// a URL: another form, such as a keyword connection string, keeps its password.
 func (l Loc) Stripped() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {

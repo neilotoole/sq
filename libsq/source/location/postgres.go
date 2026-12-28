@@ -406,6 +406,21 @@ func (p *parsed) parsePostgresKeywords() *syntaxError {
 	return nil
 }
 
+// unescapePostgres returns the value of a field of a keyword string, without its
+// quotes. In it, each backslash escapes the next byte.
+func unescapePostgres(value string) string {
+	var sb strings.Builder
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\\' {
+			i++
+		}
+		if i < len(value) {
+			sb.WriteByte(value[i])
+		}
+	}
+	return sb.String()
+}
+
 // indexFrom returns the offset of the first byte of s, from offset i on, that's in
 // chars, or len(s) if there's none.
 func indexFrom(s string, i int, chars string) int {

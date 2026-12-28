@@ -1158,6 +1158,10 @@ var postgresPositions = []struct {
 	{"host=h dbname=postgres://u:%s@h", true},
 	{"host=u:%s@h", true},
 	{"user=u:%s@h", true},
+	{"host=u:%s", true},
+	{"user=u:%s", true},
+	{"postgres://h/d?host=u:%s", true},
+	{"postgres://h/d?user=u:%s", true},
 }
 
 // FuzzLoc checks that, with a password in any of secretPositions, a Loc's
