@@ -442,11 +442,29 @@ fk:
 `on_delete` says what happens if you delete a row that a foreign key points to. Here, it's
 `RESTRICT`, so you can't delete a city that still has addresses.
 
-<span id="filtering-composites"></span>A foreign key on more than one column is a single entry, with
-all of its columns in `columns`.
-
 In text output, add `--verbose` to see the outgoing foreign keys, in the `FK` column. To see how all
 the tables connect, make a [diagram](/docs/inspect/diagrams).
+
+<span id="filtering-composites"></span>A foreign key can use more than one column. It's still a single
+entry, with the columns listed in order. For example, if each shipment is for one line of an order:
+
+<!-- dprint-ignore -->
+```yaml
+fk:
+  outgoing:
+  - table: shipment
+    columns:
+    - order_id
+    - line_no
+    ref_table: order_item
+    ref_columns:
+    - order_id
+    - line_no
+    # ...
+```
+
+Here, `shipment.order_id` points to `order_item.order_id`, and `shipment.line_no` points to
+`order_item.line_no`.
 
 If a table has no `fk` field, either it has no foreign keys, or the database doesn't have them, as
 with ClickHouse. The [table reference](/docs/inspect/table#foreign-keys) describes each field, and the
