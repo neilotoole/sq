@@ -63,7 +63,7 @@ func TestOracleGroupAliasHint(t *testing.T) {
 	// Keep the driver error available and don't include bound values.
 	version, err := th.Open(src).DBSemver(th.Context)
 	require.NoError(t, err)
-	_, err = th.QuerySLQ(query+"having(.n > $limit)", map[string]string{"limit": "123456789"})
+	_, err = th.QuerySLQ(query+"having(.n > $limit)", map[string]any{"limit": "123456789"})
 	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
 	require.ErrorIs(t, err, errors.ErrUnsupported)
 	require.ErrorAs(t, err, &fe)
@@ -181,12 +181,12 @@ func TestOracleGroupAliasCharset(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.Ora).Clone()
 	src.Handle = "@win1252"
-	u, err := url.Parse(src.Location)
+	u, err := url.Parse(src.Location.Reveal())
 	require.NoError(t, err)
 	params := u.Query()
 	params.Set("CHARSET", "WE8MSWIN1252")
 	u.RawQuery = params.Encode()
-	src.Location = u.String()
+	src.Location = src.Location.WithText(u.String())
 	th.Add(src)
 
 	// The prefix is 20 bytes shorter on the wire. Oracle's offset for
@@ -401,6 +401,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id"`,
 				drivertype.ClickHouse: "SELECT `customer_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
 				drivertype.Databricks: "SELECT `customer_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
+				drivertype.BigQuery:   "SELECT `customer_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id`",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID"`,
 			},
 			wantRecCount: 599,
@@ -415,6 +416,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id"`,
 				drivertype.ClickHouse: "SELECT `customer_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
 				drivertype.Databricks: "SELECT `customer_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`",
+				drivertype.BigQuery:   "SELECT `customer_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id`",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID"`,
 			},
 			wantRecCount: 599,
@@ -429,6 +431,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", "staff_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id", "staff_id"`,
 				drivertype.ClickHouse: "SELECT `customer_id`, `staff_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`, `staff_id`",
 				drivertype.Databricks: "SELECT `customer_id`, `staff_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id`, `staff_id`",
+				drivertype.BigQuery:   "SELECT `customer_id`, `staff_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id`, `staff_id`",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", "STAFF_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID", "STAFF_ID"`,
 			},
 			wantRecCount: 1198,
@@ -450,6 +453,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.MSSQL:      `SELECT "customer_id", sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment" GROUP BY "customer_id" HAVING sum(CAST("amount" AS DECIMAL(38, 6))) > 100`,
 				drivertype.ClickHouse: "SELECT `customer_id`, CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id` HAVING CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) > 100",
 				drivertype.Databricks: "SELECT `customer_id`, CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment` GROUP BY `customer_id` HAVING CAST(sum(`amount`) AS DECIMAL(38, 6)) > 100",
+				drivertype.BigQuery:   "SELECT `customer_id`, CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment` AS `sq_tbl_payment` GROUP BY `customer_id` HAVING CAST(sum(`amount`) AS BIGNUMERIC) > 100",
 				drivertype.Oracle:     `SELECT "CUSTOMER_ID", CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING CAST(sum("AMOUNT") AS NUMBER(38, 6)) > 100`,
 			},
 			wantRecCount: 395,

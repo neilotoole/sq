@@ -115,7 +115,7 @@ func execDBExec(cmd *cobra.Command, args []string) error {
 
 	var execCmd *execz.Cmd
 
-	switch src.Type { //nolint:exhaustive
+	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		params := &postgres.ExecToolParams{
 			Verbose:    OptVerbose.Get(src.Options),
@@ -125,7 +125,7 @@ func execDBExec(cmd *cobra.Command, args []string) error {
 		}
 		execCmd, err = postgres.ExecCmd(src, params)
 	default:
-		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type)
+		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type())
 	}
 
 	if err != nil {
@@ -148,11 +148,11 @@ func execDBExec(cmd *cobra.Command, args []string) error {
 		return errz.Err(err)
 	}
 
-	switch src.Type { //nolint:exhaustive
+	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		lg.FromContext(cmd.Context()).Info("Executing external cmd", lga.Cmd, execCmd.Name)
 		return execz.Exec(cmd.Context(), execCmd)
 	default:
-		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type)
+		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type())
 	}
 }

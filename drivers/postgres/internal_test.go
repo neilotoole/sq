@@ -6,14 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"os"
+	"syscall"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // Export for testing.
@@ -28,9 +35,8 @@ var (
 func TestLogSearchPathChange_RedactsLiteralPassword(t *testing.T) {
 	const password = "${env:SYNTHETIC_PG_PASSWORD}"
 	src := &source.Source{
-		Location:        "postgres://alice@localhost/db?password=" + password,
-		Schema:          "reports",
-		SecretsResolved: true,
+		Location: location.ParseLiteral(drivertype.None, "postgres://alice@localhost/db?password="+password),
+		Schema:   "reports",
 	}
 	poolCfg, err := getPoolConfig(src, false)
 	require.NoError(t, err)
@@ -59,7 +65,7 @@ func TestGetPoolConfig_ParseError(t *testing.T) {
 		{"invalid URL", base + "/db%xx", "invalid PostgreSQL connection string"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &source.Source{Handle: "@test", Location: tc.loc, SecretsResolved: true}
+			src := &source.Source{Handle: "@test", Location: location.ParseLiteral(drivertype.None, tc.loc)}
 			_, err := getPoolConfig(src, false)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "SYNTHETIC_SUFFIX")
@@ -76,9 +82,168 @@ func TestGetPoolConfig_ParseError(t *testing.T) {
 	}
 }
 
+// TestGetPoolConfig_HostWithAt checks that a location is rejected if every host
+// has an '@'. pgx ends the password at the first unescaped '@', so the rest of
+// the password becomes part of the host, which the connection error would show.
+func TestGetPoolConfig_HostWithAt(t *testing.T) {
+	const wantErr = "invalid PostgreSQL connection string: host has an '@' in it"
+
+	for _, tc := range []struct {
+		loc     string
+		wantErr string
+	}{
+		{"postgres://alice:synthetic@SYNTHETIC_SUFFIX@localhost/db", wantErr},
+		{"postgres://alice:synthetic@SYNTHETIC_SUFFIX@localhost:5432/db", wantErr},
+		{"postgres://alice:synthetic@SYNTHETIC_SUFFIX%40localhost/db", wantErr},
+		{"postgres://alice:synthetic@a@SYNTHETIC_SUFFIX,b@c/db", wantErr},
+		{"postgres://alice:synthetic@localhost/db?host=a@SYNTHETIC_SUFFIX", wantErr},
+		{"host=a@SYNTHETIC_SUFFIX user=alice password=synthetic", wantErr},
+
+		// These can connect.
+		{"postgres://alice:synthetic%40SYNTHETIC_SUFFIX@localhost/db", ""},
+		{"postgres://alice:synthetic@SYNTHETIC_SUFFIX@localhost,localhost/db", ""},
+		{"postgres://alice:synthetic@SYNTHETIC_SUFFIX@old/db?host=localhost", ""},
+		{"postgres://alice:synthetic@/db?host=/var/run/a@b", ""},
+	} {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			src := &source.Source{Handle: "@test", Location: location.ParseLiteral(drivertype.None, tc.loc)}
+			_, err := getPoolConfig(src, false)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tc.wantErr)
+			require.NotContains(t, fmt.Sprintf("%+v", err), "SYNTHETIC_SUFFIX")
+		})
+	}
+}
+
+// TestPing_ErrorOmitsPassword checks that a connection error doesn't quote a
+// host, port or database that could be part of a password. Nothing listens on
+// port 1, and names in the "invalid" domain never resolve.
+func TestPing_ErrorOmitsPassword(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		loc  string
+		want string
+	}{
+		{
+			"every host has an @", "postgres://alice:synthetic@SYNTHETIC_SUFFIX@127.0.0.1:1/db",
+			"invalid PostgreSQL connection string: host has an '@' in it",
+		},
+		{
+			"one host has an @", "postgres://alice:synthetic@SYNTHETIC_SUFFIX@127.0.0.1:1,127.0.0.1:1/db",
+			"ping @test: failed to connect to PostgreSQL",
+		},
+		{
+			"slash in password", "postgres://alice.invalid:1/SYNTHETIC_SUFFIX@db.example/sakila",
+			"ping @test: failed to connect to PostgreSQL",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			drvr := &driveri{log: lgt.New(t)}
+			src := &source.Source{
+				Handle: "@test", Location: location.ParseLiteral(drivertype.Pg, tc.loc),
+			}
+
+			err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
+			require.ErrorContains(t, err, tc.want)
+			_, openErr := drvr.Open(t.Context(), src, driver.ModeReadOnly)
+			require.Error(t, openErr)
+
+			for _, err := range []error{err, openErr} {
+				require.NotContains(t, fmt.Sprintf("%+v", err), "SYNTHETIC_SUFFIX")
+				for e := err; e != nil; e = errors.Unwrap(e) {
+					require.NotContains(t, e.Error(), "SYNTHETIC_SUFFIX")
+				}
+			}
+		})
+	}
+}
+
+// TestPing_HidesSuspiciousValue checks that a connection error doesn't quote a
+// value that has more in it than its name says, such as a login. In a keyword string,
+// pgx reads all of "host;user=alice;password=hunter2" as the host.
+func TestPing_HidesSuspiciousValue(t *testing.T) {
+	for _, loc := range []string{
+		"host=127.0.0.1;user=alice;password=hunter2",
+		"host=127.0.0.1 port=1 user=alice;password=hunter2 sslmode=disable",
+		"host=127.0.0.1 port=1 dbname=postgres://alice:hunter2@h/d",
+		"host=127.0.0.1 port=1 user=alice:hunter2",
+		"postgres://alice:x@127.0.0.1:1/d?dbname=postgres://bob:hunter2@h/d",
+		"postgres://alice:x@127.0.0.1:1/d?user=bob%3Ahunter2%40h",
+		"postgres://127.0.0.1:1/d?user=bob%3Ahunter2%40h",
+		"postgres://127.0.0.1:1/d?user=bob:hunter2",
+		"postgres://127.0.0.1:1/d?user=bob;password%3Dhunter2",
+		"postgres://alice%3Ahunter2@127.0.0.1:1/d",
+		"postgres://alice%3Ahunter2:@127.0.0.1:1/d",
+		"postgres://127.0.0.1/hunter2@db?port=1",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			drvr := &driveri{log: lgt.New(t)}
+			src := &source.Source{Handle: "@test", Location: location.ParseLiteral(drivertype.Pg, loc)}
+			err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
+			require.ErrorContains(t, err, "ping @test: failed to connect to PostgreSQL")
+			require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+			for ; err != nil; err = errors.Unwrap(err) {
+				require.NotContains(t, err.Error(), "hunter2")
+			}
+		})
+	}
+}
+
+// TestPing_ErrorNamesHost checks that the error still has its detail if the
+// location isn't ambiguous.
+func TestPing_ErrorNamesHost(t *testing.T) {
+	for _, loc := range []string{
+		"postgres://alice:synthetic@127.0.0.1:1/db",
+		"postgres://IAM%3Aalice:synthetic@127.0.0.1:1/db",
+		"host=127.0.0.1 port=1 dbname=db options='-c search_path=synthetic'",
+		"host=127.0.0.1 port=1 dbname=db sslpassword=synthetic=",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			drvr := &driveri{log: lgt.New(t)}
+			src := &source.Source{Handle: "@test", Location: location.Parse(drivertype.Pg, loc)}
+			err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
+			require.ErrorContains(t, err, "127.0.0.1:1")
+			require.ErrorContains(t, err, "database=db")
+			require.NotContains(t, err.Error(), "synthetic")
+		})
+	}
+}
+
+func TestRedactConnectError(t *testing.T) {
+	const quoted = "SYNTHETIC_SUFFIX"
+	require.NoError(t, redactConnectError(nil))
+
+	// The code is kept, because sq retries if there are too many connections.
+	err := redactConnectError(errz.Err(&pgconn.PgError{
+		Severity: "FATAL", Code: errCodeTooManyConnections, Message: quoted, Detail: quoted, Where: quoted,
+	}))
+	require.True(t, isErrTooManyConnections(err))
+	require.EqualError(t, err, "FATAL: failed to connect (SQLSTATE 53300)")
+	require.NotContains(t, fmt.Sprintf("%+v %#v", err, err), quoted)
+
+	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		err = redactConnectError(fmt.Errorf("%s: %w", quoted, ctxErr))
+		require.ErrorIs(t, err, ctxErr)
+		require.EqualError(t, err, "failed to connect to PostgreSQL: "+ctxErr.Error())
+	}
+
+	err = redactConnectError(errors.Join(
+		&net.DNSError{Err: "no such host", Name: quoted, IsNotFound: true},
+		&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)},
+	))
+	require.EqualError(t, err, "failed to connect to PostgreSQL: no such host, connection refused")
+
+	require.EqualError(t, redactConnectError(errors.New(quoted)), "failed to connect to PostgreSQL")
+}
+
 func TestGetPoolConfig_InvalidSSLModeEnvar(t *testing.T) {
 	t.Setenv("PGSSLMODE", "SYNTHETIC_SSL_MODE")
-	_, err := getPoolConfig(&source.Source{Location: "postgres://alice@localhost/db"}, false)
+	_, err := getPoolConfig(&source.Source{
+		Location: location.Parse(drivertype.None, "postgres://alice@localhost/db"),
+	}, false)
 	require.ErrorContains(t, err, "sslmode")
 	require.NotContains(t, fmt.Sprintf("%+v", err), "SYNTHETIC_SSL_MODE")
 	require.Nil(t, errors.Unwrap(err))
@@ -116,9 +281,11 @@ func TestReplacePlaceholders(t *testing.T) {
 	}
 
 	for input, want := range testCases {
-		got := replacePlaceholders(input)
+		got := replacePlaceholders(input, 1)
 		require.Equal(t, want, got)
 	}
+
+	require.Equal(t, "$3, $4", replacePlaceholders("?, ?", 3))
 }
 
 func Test_idSanitize(t *testing.T) {

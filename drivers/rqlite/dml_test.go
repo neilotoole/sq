@@ -193,9 +193,9 @@ func TestContainsDML(t *testing.T) {
 		// Unicode whitespace outside a quoted name. SQLite reads it as part of
 		// a word, so these fail in SQLite. But rqlite's SQLite driver
 		// (go-sqlite3) trims it from the start of each statement after the
-		// first, and when rqlite rewrites the SQL (as it does for SQL that
-		// calls random()), its parser treats it as whitespace (before v10.6.0,
-		// also inside a word), so these run.
+		// first. And before v10.10.0, rqlite rewrites a write that calls
+		// random(), and its parser treats it as whitespace (before v10.6.0,
+		// also inside a word). So each of these runs on some version of rqlite.
 		{"no-break space at start", "\u00a0INSERT INTO t VALUES (random())", true},
 		{"no-break space after line comment", "VACUUM; -- c\n\u00a0INSERT INTO t VALUES (random())", true},
 		{"ideographic space after block comment", "SELECT 1;/**/\u3000DELETE FROM t WHERE n < random()", true},

@@ -84,6 +84,7 @@ minimum, the following drivers are bundled:
   clickhouse ClickHouse
   oracle     Oracle Database (experimental)
   databricks Databricks (beta)
+  bigquery   Google BigQuery (beta)
   cassandra  Apache Cassandra (beta)
   csv        Comma-Separated Values
   tsv        Tab-Separated Values
@@ -103,6 +104,14 @@ The databricks driver also accepts a Databricks Go driver DSN, with or
 without "https://", and a JDBC URL ("jdbc:databricks://" or "jdbc:spark://")
 with AuthMech=3 or no AuthMech. sq add stores each in "databricks://" form.
 With flag -p, sq prompts for the personal access token.
+
+A bigquery location is a project and a dataset. BigQuery has no user or
+password. Instead, sq logs in with Google's application-default credentials,
+which "gcloud auth application-default login" sets up, or with the credentials
+file, such as a service account key, that parameter "credentials_file" names.
+Queries are billed to the location's project, unless parameter
+"billing_project" names another. By default, BigQuery refuses a query that
+would bill more than 10 GiB: see --driver.bigquery.max-bytes-billed.
 
 If there isn't already an active source, the newly added source becomes the
 active source (but the active group does not change). Otherwise you can
@@ -134,6 +143,15 @@ More examples:
 
   # Add a SQL warehouse on Databricks (beta), prompting for the token
   $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main' -p
+
+  # Add a BigQuery dataset (beta), using your gcloud login
+  $ sq add 'bigquery://my-project/sakila'
+
+  # Add a public BigQuery dataset, billing queries to your own project
+  $ sq add 'bigquery://bigquery-public-data/usa_names?billing_project=my-project'
+
+  # Add a BigQuery dataset, using a service account key
+  $ sq add 'bigquery://my-project/sakila?credentials_file=~/key.json'
 
   # Add a Cassandra source, with two hosts and the keyspace "sakila"
   $ sq add 'cassandra://user@node1,node2:9042/sakila' -p
@@ -177,15 +195,17 @@ Input flags:
       --ingest.header  Ingest data has a header row
 
 Driver flags:
-      --driver.csv.empty-as-null          Treat ingest empty CSV fields as NULL
-                                          (default true)
-      --driver.csv.text-columns COLUMNS   Ingest these CSV columns as text
-      --driver.csv.delim DELIM            Delimiter for ingest CSV data
-                                          (default "comma")
-      --driver.databricks.ansi-mode       Set the Databricks ansi_mode session
-                                          setting (default true)
-      --driver.cassandra.allow-full-scan  Allow queries that read a whole
-                                          Cassandra table
+      --driver.csv.empty-as-null              Treat ingest empty CSV fields as
+                                              NULL (default true)
+      --driver.csv.text-columns COLUMNS       Ingest these CSV columns as text
+      --driver.csv.delim DELIM                Delimiter for ingest CSV data
+                                              (default "comma")
+      --driver.databricks.ansi-mode           Set the Databricks ansi_mode
+                                              session setting (default true)
+      --driver.bigquery.max-bytes-billed INT  Max bytes that BigQuery can bill
+                                              for a query (default 10737418240)
+      --driver.cassandra.allow-full-scan      Allow queries that read a whole
+                                              Cassandra table
 
 Global flags:
       --help                 Show help

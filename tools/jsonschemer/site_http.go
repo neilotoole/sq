@@ -236,11 +236,6 @@ func (p *sitePlan) verify(ctx context.Context, site *siteReader, nightly bool) e
 	if err = parent.Err(); err != nil {
 		return errz.Err(err)
 	}
-	// Nightly runs from master before the first deployment of the redirect.
-	// Enable this check there once the redirect is live (#2083).
-	if nightly {
-		return nil
-	}
 	for _, path := range []string{schemaRoot, publicSchema} {
 		if _, err = site.getPath(parent, path, false); err != nil {
 			return err

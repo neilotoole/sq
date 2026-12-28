@@ -9,6 +9,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -216,7 +217,7 @@ func TestSuggestHandle_FromPlaceholder(t *testing.T) {
 		//
 		// Composition Locations (placeholders embedded inside a
 		// literal URL, e.g. postgres://...:${env:PW}@host/db) are
-		// also not covered here: location.Parse rejects them with
+		// also not covered here: location.ParseFields rejects them with
 		// "invalid userinfo" — a pre-existing limitation independent
 		// of this branch. Users with composition Locations need to
 		// pass --handle today.
@@ -392,8 +393,7 @@ func TestSuggestHandle(t *testing.T) {
 			for i := range tc.taken {
 				err := set.Add(&source.Source{
 					Handle:   tc.taken[i],
-					Type:     drivertype.SQLite,
-					Location: "/tmp/taken.db",
+					Location: location.Parse(drivertype.SQLite, "/tmp/taken.db"),
 				})
 				require.NoError(t, err)
 			}
@@ -419,11 +419,46 @@ func TestSuggestHandle_AmbiguousUserinfo(t *testing.T) {
 	}
 }
 
+// TestSuggestHandle_Postgres checks that the handle has no part of a location that's
+// masked, or that isn't a URL. Only a placeholder's name can be used.
+func TestSuggestHandle_Postgres(t *testing.T) {
+	const canary = "SqHandleCanary1816"
+	for _, tc := range []struct{ loc, want string }{
+		{"postgres://localhost?user=alice&password=x@" + canary, "@source"},
+		{"postgres://alice:x@localhost/sakila?application_name=" + canary, "@sakila"},
+		{"postgres://alice:" + canary + "@localhost:x/sakila", ""},
+		{"postgres://alice%3A" + canary + "@localhost/sakila", "@source"},
+		{"postgres://IAM%3Aalice:" + canary + "@localhost/dev", "@dev"},
+		{"postgres://alice/" + canary + "@db.example:5432/sakila", "@source"},
+
+		{"host=db;user=alice;password=" + canary, "@source"},
+		{"host=db user=alice password=" + canary, "@source"},
+		{"host=db user=alice password=" + canary + " dbname=${env:DB}", "@source"},
+		{"host=db user=alice password=" + canary + " sslrootcert=C:/x", "@source"},
+		{"host=db password=" + canary + " dbname=postgres://h/d", "@source"},
+		{"${env:BASE}/" + canary, "@source"},
+		{"${env:SCHEME}://alice:" + canary + "@h/d", "@source"},
+		{"mysql://alice:x@localhost/" + canary, "@source"},
+
+		{"${env:PG_DSN}", "@pg_dsn"},
+		{"${keyring:abc}", "@h__keyring_abc_"},
+	} {
+		handle, err := source.SuggestHandle(&source.Collection{}, drivertype.Pg, tc.loc)
+		require.Equal(t, tc.want, handle, tc.loc)
+		if tc.want == "" {
+			require.Error(t, err)
+			require.NotContains(t, fmt.Sprintf("%+v", err), canary)
+			continue
+		}
+		require.NoError(t, err)
+	}
+}
+
 func TestSuggestHandle_AmbiguousUserinfoInGroup(t *testing.T) {
 	coll := &source.Collection{}
 	for _, h := range []string{"@prod/source", "@prod/source2/actor"} {
 		require.NoError(t, coll.Add(&source.Source{
-			Handle: h, Type: drivertype.CSV, Location: "/tmp/actor.csv",
+			Handle: h, Location: location.Parse(drivertype.CSV, "/tmp/actor.csv"),
 		}))
 	}
 	require.NoError(t, coll.SetActiveGroup("prod"))
@@ -717,8 +752,7 @@ func FuzzSuggestHandle(f *testing.F) {
 		for _, h := range []string{"@h", "@sakila", "@actor", "@prod/actor"} {
 			require.NoError(t, coll.Add(&source.Source{
 				Handle:   h,
-				Type:     drivertype.SQLite,
-				Location: "/tmp/taken.db",
+				Location: location.Parse(drivertype.SQLite, "/tmp/taken.db"),
 			}))
 		}
 

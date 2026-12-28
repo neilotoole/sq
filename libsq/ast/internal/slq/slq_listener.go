@@ -82,6 +82,9 @@ type SLQListener interface {
 	// EnterRowRange is called when entering the rowRange production.
 	EnterRowRange(c *RowRangeContext)
 
+	// EnterRowRangeBound is called when entering the rowRangeBound production.
+	EnterRowRangeBound(c *RowRangeBoundContext)
+
 	// EnterExprElement is called when entering the exprElement production.
 	EnterExprElement(c *ExprElementContext)
 
@@ -168,6 +171,9 @@ type SLQListener interface {
 
 	// ExitRowRange is called when exiting the rowRange production.
 	ExitRowRange(c *RowRangeContext)
+
+	// ExitRowRangeBound is called when exiting the rowRangeBound production.
+	ExitRowRangeBound(c *RowRangeBoundContext)
 
 	// ExitExprElement is called when exiting the exprElement production.
 	ExitExprElement(c *ExprElementContext)

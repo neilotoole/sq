@@ -102,6 +102,9 @@ func getConfigDirFromFlag(osArgs []string) (dir string, ok bool, err error) {
 	fs.SetOutput(io.Discard)
 
 	_ = fs.String(flag.Config, "", flag.ConfigUsage)
+	// Unless -h is defined, pflag treats it as a request for help, and returns an
+	// error. In sq, it's short for --header.
+	_ = fs.BoolP(flag.Header, flag.HeaderShort, true, flag.HeaderUsage)
 	if err = fs.Parse(osArgs); err != nil {
 		return "", false, errz.Err(err)
 	}

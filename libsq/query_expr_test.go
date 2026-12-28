@@ -45,6 +45,25 @@ func TestQuery_SQLServerPredicateValue(t *testing.T) {
 				` FROM "rental" WHERE "rental_id" = 1`,
 			wantRecCount: 1,
 		},
+		{
+			// The operand of ! stays a predicate, but !x is itself converted.
+			name: "not",
+			in:   `@sakila | .rental | where(!(.rental_id > 1)) | !(.rental_id == 1):n`,
+			wantSQL: `SELECT CAST(CASE WHEN NOT ("rental_id" = 1) THEN 1 ` +
+				`WHEN NOT (NOT ("rental_id" = 1)) THEN 0 END AS bit) AS "n"` +
+				` FROM "rental" WHERE NOT ("rental_id" > 1)`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColKind(0, kind.Bool), assertSinkCellValue(0, 0, false)},
+		},
+		{
+			name: "null variable",
+			in:   `@sakila | .rental | where(.rental_id == 1) | .return_date == $v:n`,
+			args: map[string]any{"v": nil},
+			wantSQL: `SELECT CAST(CASE WHEN "return_date" IS NULL THEN 1 ELSE 0 END AS bit) AS "n"` +
+				` FROM "rental" WHERE "rental_id" = 1`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, false)},
+		},
 	} {
 		tc.onlyFor = []drivertype.Type{drivertype.MSSQL}
 		t.Run(tc.name, func(t *testing.T) { execQueryTestCase(t, tc) })
@@ -502,6 +521,102 @@ func TestQuery_oracle_fractionalNumber(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			execQueryTestCase(t, tc)
+		})
+	}
+}
+
+// TestQuery_expr_unary_not verifies that the unary operators ! and ~ work on
+// each database, including those without a ~ operator. See #1546.
+//
+//nolint:exhaustive
+func TestQuery_expr_unary_not(t *testing.T) {
+	t.Parallel()
+
+	// signedNot is the drivers for which ~x is negative for a positive x.
+	signedNot := []drivertype.Type{
+		drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg, drivertype.MySQL,
+		drivertype.MSSQL, drivertype.Oracle, drivertype.Databricks, drivertype.BigQuery,
+		drivertype.Cassandra,
+	}
+
+	testCases := []queryTestCase{
+		{
+			name:    "logical/comparison",
+			in:      `@sakila | .actor | where(!(.actor_id > 2))`,
+			wantSQL: `SELECT * FROM "actor" WHERE NOT ("actor_id" > 2)`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE NOT (`actor_id` > 2)",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE NOT (`actor_id` > 2)",
+			},
+			wantRecCount: 2,
+		},
+		{
+			name:    "logical/and",
+			in:      `@sakila | .actor | where(.actor_id < 3 && !(.first_name == "NICK"))`,
+			wantSQL: `SELECT * FROM "actor" WHERE "actor_id" < 3 AND NOT ("first_name" = 'NICK')`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `actor_id` < 3 AND NOT (`first_name` = 'NICK')",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE `actor_id` < 3 AND NOT (`first_name` = 'NICK')",
+			},
+			wantRecCount: 1,
+		},
+		{
+			// There's no .actor.is_alive: see TestQuery_expr_where_bool.
+			name:    "logical/column",
+			in:      `@sakila | .actor | where(!.is_alive)`,
+			wantSQL: `SELECT * FROM "actor" WHERE NOT ("is_alive")`,
+			override: driverMap{
+				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE ("is_alive") = 0`,
+				drivertype.Oracle:     `SELECT * FROM "ACTOR" WHERE ("IS_ALIVE") = 0`,
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE NOT (`is_alive`)",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE NOT (`is_alive`)",
+			},
+			skipExec: true,
+		},
+		{
+			name:         "logical/column_exec",
+			in:           `@sakila | .customer | where(!.active)`,
+			wantRecCount: 15,
+		},
+		{
+			// On ClickHouse, ~x is unsigned if x is. ~(~x) is x either way.
+			name:    "bitwise/double",
+			in:      `@sakila | .actor | where(~(~.actor_id) == 100)`,
+			wantSQL: `SELECT * FROM "actor" WHERE (~(~"actor_id")) = 100`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE (CAST(~((CAST(~(`actor_id`) AS SIGNED))) AS SIGNED)) = 100",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE (bitNot((bitNot(`actor_id`)))) = 100",
+				drivertype.Oracle:     `SELECT * FROM "ACTOR" WHERE (-((-("ACTOR_ID")-1))-1) = 100`,
+			},
+			wantRecCount: 1,
+		},
+		{
+			// MySQL's own ~ returns an unsigned integer, which never equals
+			// a negative number.
+			name:         "bitwise/negative",
+			in:           `@sakila | .actor | where(~.actor_id == -101)`,
+			onlyFor:      signedNot,
+			wantRecCount: 1,
+		},
+		{
+			// With an unsigned ~, MySQL fails: the sum is out of range.
+			name:         "bitwise/arithmetic",
+			in:           `@sakila | .actor | where(~.actor_id + 2 == 0)`,
+			onlyFor:      signedNot,
+			wantRecCount: 1,
+		},
+		{
+			// In ClickHouse, actor_id is a UInt16.
+			name:         "bitwise/unsigned",
+			in:           `@sakila | .actor | where(~.actor_id == 65434)`,
+			onlyFor:      []drivertype.Type{drivertype.ClickHouse},
+			wantRecCount: 1,
+		},
+	}
+
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.name), func(t *testing.T) {
 			execQueryTestCase(t, tc)
 		})
 	}

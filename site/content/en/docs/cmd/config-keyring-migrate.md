@@ -47,7 +47,7 @@ $ sq config export --expand -o sq.bak.yml
 Name a single source by handle, or pass `--all` for the whole collection:
 
 ```shell
-$ sq config keyring migrate @sakila
+$ sq config keyring migrate @sakila/pg
 $ sq config keyring migrate --all
 ```
 
@@ -76,7 +76,7 @@ Every run targets either a single source by handle or the whole collection with
 
 ```shell
 # Preview a single source
-$ sq config keyring migrate @sakila --dry-run
+$ sq config keyring migrate @sakila/pg --dry-run
 
 # Preview the whole collection
 $ sq config keyring migrate --all --dry-run
@@ -107,7 +107,7 @@ In scripts, use `--yes` to skip the prompt:
 
 ```shell
 # Migrate one source without prompting
-$ sq config keyring migrate @sakila --yes
+$ sq config keyring migrate @sakila/pg --yes
 
 # Migrate everything without prompting
 $ sq config keyring migrate --all --yes

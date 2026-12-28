@@ -37,26 +37,16 @@ func (p pingWriter) Open(_ []*source.Source) error {
 
 // Result implements output.PingWriter.
 func (p pingWriter) Result(src *source.Source, d time.Duration, err error) error {
-	// Redact Location when Printing instructs us to. The embedded
-	// *source.Source serializes Location verbatim, so without this guard
-	// `sq ping --json --expand` would emit any resolved password in
-	// plaintext. Mirror the pattern from sourcewriter.go: clone, then
-	// redact, so the caller's source is not mutated.
-	if p.pr.Redact {
-		src = src.Clone()
-		src.Location = src.RedactedLocation()
-	}
-
 	// Duration is a string in time.Duration.String form (e.g. "105.4ms"),
 	// not bare int64 nanoseconds: that's the shape sq has always emitted,
 	// and consumers parse it. See https://github.com/neilotoole/sq/issues/791.
 	r := struct { //nolint:govet // field alignment
-		*source.Source
+		*source.Record
 		Pong     bool   `json:"pong"`
 		Duration string `json:"duration"`
 		Error    string `json:"error,omitempty"`
 	}{
-		Source:   src,
+		Record:   src.Record(p.pr.LocText()),
 		Pong:     err == nil,
 		Duration: d.String(),
 	}
