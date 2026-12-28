@@ -261,19 +261,7 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 
 	// The rename removes oldHandle, so src itself can't conflict: check
 	// newHandle against the other sources only.
-	others := &Collection{}
-	others.data.Sources = lo.Without(c.data.Sources, src)
-
-	if others.isExistingHandle(newHandle) {
-		return nil, errz.Errorf("conflict: new handle %s already exists", newHandle)
-	}
-
-	if others.isExistingGroup(newHandle[1:]) {
-		return nil, errz.Errorf("conflict: new handle %s conflicts with existing group %q",
-			newHandle, newHandle[1:])
-	}
-
-	if err = others.requireNoAncestorHandle(groupFromHandle(newHandle)); err != nil {
+	if err = c.without(src).requireNoConflict(newHandle); err != nil {
 		return nil, err
 	}
 
@@ -302,9 +290,35 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 	return src, nil
 }
 
+// without returns a new collection that has c's sources, except srcs. It's for
+// checking a rename of srcs for conflicts: the rename removes their old
+// handles, so those can't conflict.
+func (c *Collection) without(srcs ...*Source) *Collection {
+	others := &Collection{}
+	others.data.Sources = lo.Without(c.data.Sources, srcs...)
+	return others
+}
+
+// requireNoConflict returns an error if a source with handle newHandle can't
+// be in c, because of an existing handle or group.
+func (c *Collection) requireNoConflict(newHandle string) error {
+	if c.isExistingHandle(newHandle) {
+		return errz.Errorf("conflict: new handle %s already exists", newHandle)
+	}
+
+	if c.isExistingGroup(newHandle[1:]) {
+		return errz.Errorf("conflict: new handle %s conflicts with existing group %q",
+			newHandle, newHandle[1:])
+	}
+
+	return c.requireNoAncestorHandle(groupFromHandle(newHandle))
+}
+
 // RenameGroup renames oldGroup to newGroup. Each affected source
 // is returned. This effectively "moves" sources in oldGroup to newGroup,
-// by renaming those sources.
+// by renaming those sources. If the active source is one of them, it
+// remains active. If the active group is oldGroup or below it, the active
+// group is renamed too. If an error is returned, c is unchanged.
 func (c *Collection) RenameGroup(oldGroup, newGroup string) ([]*Source, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -323,47 +337,53 @@ func (c *Collection) RenameGroup(oldGroup, newGroup string) ([]*Source, error) {
 		return nil, err
 	}
 
-	if err := c.requireNoAncestorHandle(newGroup); err != nil {
-		return nil, err
-	}
-
-	if newGroup == "/" {
-		newGroup = ""
-	}
-
-	oldHandles, err := c.handlesInGroup(oldGroup)
+	srcs, err := c.sourcesInGroup(oldGroup, false)
 	if err != nil {
 		return nil, err
 	}
 
-	var affectedSrcs []*Source
+	// The sources move together, so they can't conflict with each other's old
+	// handles: check against the sources outside oldGroup only. Check all of
+	// them before renaming any.
+	others := c.without(srcs...)
+	if err = others.requireNoAncestorHandle(newGroup); err != nil {
+		return nil, err
+	}
 
-	for _, oldHandle := range oldHandles {
-		// oldGroup is always the handle's leading segment after "@"
-		// (oldHandle came from handlesInGroup(oldGroup)), so rewriting
-		// the "@oldGroup" prefix rewrites only the renamed group segment
-		// and preserves any nested subgroup segments.
-		var newHandle string
-		if newGroup == "" {
-			// Renaming to root: drop the "@oldGroup/" prefix entirely.
-			newHandle = "@" + strings.TrimPrefix(oldHandle, "@"+oldGroup+"/")
-		} else {
-			newHandle = strings.Replace(oldHandle, oldGroup, newGroup, 1)
-		}
+	// Each path below oldGroup, whether of a source or a group, begins with
+	// oldPrefix, and only that prefix changes.
+	oldPrefix, newPrefix := oldGroup+"/", newGroup+"/"
+	if newGroup == "/" || newGroup == "" {
+		newPrefix = ""
+	}
 
-		var src *Source
-		if src, err = c.renameSource(oldHandle, newHandle); err != nil {
+	newHandles := make([]string, len(srcs))
+	for i, src := range srcs {
+		newHandles[i] = "@" + newPrefix + strings.TrimPrefix(src.Handle[1:], oldPrefix)
+		if err = ValidNewHandle(newHandles[i]); err != nil {
 			return nil, err
 		}
-
-		affectedSrcs = append(affectedSrcs, src)
+		if err = others.requireNoConflict(newHandles[i]); err != nil {
+			return nil, err
+		}
 	}
 
-	if c.data.ActiveGroup == oldGroup {
-		c.data.ActiveGroup = newGroup
+	activeSrc := c.active()
+	for i, src := range srcs {
+		src.Handle = newHandles[i]
+	}
+	if activeSrc != nil {
+		c.data.ActiveSrc = activeSrc.Handle
 	}
 
-	return affectedSrcs, nil
+	if subgroup, ok := strings.CutPrefix(c.activeGroup()+"/", oldPrefix); ok {
+		c.data.ActiveGroup = strings.TrimSuffix(newPrefix+subgroup, "/")
+		if c.data.ActiveGroup == "" {
+			c.data.ActiveGroup = "/"
+		}
+	}
+
+	return srcs, nil
 }
 
 // MoveHandleToGroup moves renames handle to be in toGroup.
