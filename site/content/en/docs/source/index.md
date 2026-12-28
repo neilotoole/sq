@@ -20,16 +20,20 @@ A source has three main parts:
 - **Driver**: the type of source, such as `postgres` or `csv`. See [drivers](/docs/drivers).
 - **Handle**: the name that you use for the source, such as `@sales_db` or `@sakila/pg`.
 - **Location**: where the source is. For a database, this is usually a URL, such as
-  `postgres://sakila:p_ssW0rd@localhost/sakila`. For a file, it's a path, such as
+  `postgres://alice:hunter2@db.acme.com/sales`. For a file, it's a path, such as
   `/Users/alice/data/actor.csv`, or an HTTP URL.
 
 `sq` stores your sources in its [config file](/docs/config), `sq.yml`:
 
 ```yaml
-- handle: "@sakila/pg"
+- handle: "@sales_db"
   driver: postgres
-  location: postgres://sakila:p_ssW0rd@localhost/sakila
+  location: ${keyring:e7cfd0nwf3}
 ```
+
+Here, the location is in your operating system's keyring, because it contains a password.
+`${keyring:e7cfd0nwf3}` is a placeholder that tells `sq` where to find it. See
+[Passwords](#passwords).
 
 ### Handles
 
@@ -48,19 +52,23 @@ sq: conflict: handle @sakila clashes with existing group "sakila"
 
 ### Passwords
 
-When `sq` prints a location, it hides the password: `postgres://sakila:xxxxx@localhost/sakila`. To
+When `sq` prints a location, it hides the password: `postgres://alice:xxxxx@db.acme.com/sales`. To
 show it, use the `--reveal` flag, or set the [`secrets.reveal`](/docs/config#secretsreveal) option
 to `true`.
 
-You don't have to keep the password in `sq.yml`. The location can have a placeholder instead, and
-`sq` gets the value when it connects. This one reads an envar:
+By default, if you add a source with a password, `sq` saves the password in `sq.yml`. To keep it out
+of the file, use [`sq add --store keyring`](/docs/cmd/add#storing-secrets-in-the-os-keyring). It
+saves the whole location in the keyring, and puts a placeholder in `sq.yml`, as in the
+[example above](#overview). `sq` gets the real location when it connects.
+
+A placeholder can also read from an envar, a file or 1Password, and can be just part of the
+location:
 
 ```yaml
-location: postgres://sakila:${env:SAKILA_PASSWORD}@localhost/sakila
+location: postgres://alice:${env:SALES_PASSWORD}@db.acme.com/sales
 ```
 
-A placeholder can also read from the OS keyring, a file or 1Password. See
-[Secrets](/docs/secrets#placeholders).
+See [Secrets](/docs/secrets#placeholders).
 
 ## Add
 
