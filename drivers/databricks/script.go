@@ -65,9 +65,9 @@ func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 		// access.
 		return driver.StmtClass{}, errz.Errorf("%s is not supported", stmt.Verb)
 	case "SET":
-		// "SET a = 1" returns the setting, which nobody needs for each of them.
+		// "SET a = 1" returns the setting, which nobody needs for each one in a script.
 		assigns, err := isAssignment(stmt)
-		return driver.StmtClass{Query: !assigns}, err
+		return driver.StmtClass{Query: !assigns, QueryAlone: assigns}, err
 	case "EXECUTE":
 		// The statement can also be in a variable, or be put together from parts. It's
 		// then not known, and could be a query.

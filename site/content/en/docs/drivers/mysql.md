@@ -65,6 +65,8 @@ n
 4 statements executed, 2 rows affected
 ```
 
+An argument to `sq sql` that's only one such statement doesn't need `DELIMITER`.
+
 - MySQL and MariaDB commit the open transaction at
   [some statements](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html), such as
   `CREATE TABLE`. If the script then fails, what came before that statement is kept, even if the

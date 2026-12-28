@@ -14,7 +14,7 @@ Examples:
   $ sq config get conn.max-open -yv
 
   # Show the value for a source and where it comes from
-  $ sq config get --src @sakila conn.max-open -v
+  $ sq config get --src @sakila/pg conn.max-open -v
 
 Command flags:
       --src @HANDLE  Config for source

@@ -53,7 +53,7 @@ option is "dark" or "light".`,
   $ sq config theme show github --mode light
 
   # Use a theme for one command
-  $ sq --theme contrast inspect @sakila`,
+  $ sq --theme contrast inspect @sakila/pg`,
 	}
 	markCommandGroup(cmd)
 	return cmd

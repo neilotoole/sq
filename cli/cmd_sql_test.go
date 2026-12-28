@@ -382,107 +382,24 @@ func TestCmdSQL_ExecMode_WithDML(t *testing.T) {
 	}
 }
 
-// TestCmdSQL_MultipleStatements tests the behavior of "sq sql" when the SQL
-// string contains multiple statements.
-//
-// This test is skipped because the behavior varies significantly between
-// database drivers, and sq doesn't currently have a strategy for handling
-// these situations consistently.
-//
-// # Observed Driver Behavior (as of 2026-01)
-//
-// When executing "SELECT * FROM t; SELECT * FROM t":
-//
-//   - PostgreSQL: ERROR - "cannot insert multiple commands into a prepared statement"
-//   - MySQL:      ERROR - driver rejects multiple statements
-//   - SQLite:     NO ERROR - silently executes only the first statement
-//   - SQL Server: NO ERROR - silently executes only the first statement
-//
-// When executing "SELECT * FROM t; INSERT INTO t ...":
-//
-//   - PostgreSQL: ERROR
-//   - MySQL:      ERROR
-//   - SQLite:     NO ERROR - silently executes only the first statement (SELECT)
-//   - SQL Server: ERROR
-//
-// When executing "INSERT ...; INSERT ...":
-//
-//   - All drivers: ERROR
-//
-// # Why This Matters
-//
-// The inconsistent behavior is problematic because:
-//  1. Users may not realize only the first statement executed
-//  2. Silent partial execution can lead to data inconsistencies
-//  3. The behavior depends on which database you're connected to
-//
-// # Future Considerations
-//
-// In a future revision, sq could parse out each statement and execute them
-// sequentially. However, this raises questions about output format - how would
-// sq return multiple result sets (e.g., multiple JSON arrays), or a combination
-// of result sets and "rows affected" output? This is not yet clear.
-//
-// At the very least, this test documents the current inconsistent behavior.
+// TestCmdSQL_MultipleStatements verifies that "sq sql" prints the result of each
+// statement of its argument, on every database. See also TestCmdSQL_Arg.
 func TestCmdSQL_MultipleStatements(t *testing.T) {
-	t.Skipf("Skipping: multiple-statement behavior varies by driver (see doc comment)")
-
 	t.Parallel()
-
-	// Example error from PostgreSQL:
-	//
-	//   $ sq sql "select * from actor; select * from actor"
-	//   sq: SQL query against @sakila/local/pg failed: select * from actor; select * from actor:
-	//       ERROR: cannot insert multiple commands into a prepared statement (SQLSTATE 42601)
-
-	testCases := []struct {
-		name string
-		sql  string
-	}{
-		{
-			name: "two_selects",
-			sql:  "SELECT * FROM actor; SELECT * FROM actor",
-		},
-		{
-			name: "select_and_insert",
-			sql:  "SELECT * FROM actor; INSERT INTO actor (actor_id, first_name, last_name) VALUES (9999, 'Test', 'User')",
-		},
-		{
-			name: "two_inserts",
-			//nolint:lll
-			sql: "INSERT INTO actor (actor_id, first_name, last_name) VALUES (9998, 'A', 'B'); INSERT INTO actor (actor_id, first_name, last_name) VALUES (9999, 'C', 'D')",
-		},
-	}
 
 	for _, handle := range sakila.SQLAll() {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
 
 			th := testh.New(t)
-			src := th.Source(handle)
-			if handle == sakila.DBX {
-				// The statements below write to actor, if the engine runs
-				// them.
-				th.DBXWritable()
-			}
-			if handle == sakila.BQ {
-				// The statements below write to actor, if the engine runs
-				// them.
-				th.BQWritable()
-			}
-			tr := testrun.New(th.Context, t, nil).Hush()
-
-			tr.Add(*src)
-			err := tr.Exec("ping")
-			require.NoError(t, err, "source %s should be available: %s", handle, tr.Out)
-
-			for _, tc := range testCases {
-				t.Run(tc.name, func(t *testing.T) {
-					tr.Reset()
-
-					err := tr.Exec("sql", tc.sql)
-					require.Error(t, err, "expected error for multiple statements: %s", tc.sql)
-				})
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*th.Source(handle))
+			require.NoError(t, tr.Exec("sql", "--csv", "--no-header",
+				"SELECT first_name FROM actor WHERE actor_id = 1; SELECT last_name FROM actor WHERE actor_id = 1;"))
+			require.Equal(t, "PENELOPE\nGUINESS\n", tr.Out.String())
+			if handle == sakila.MS {
+				require.Empty(t, tr.ErrOut.String(), "a batch is one statement")
+			} else {
+				require.Contains(t, tr.ErrOut.String(), "2 statements executed")
 			}
 		})
 	}
@@ -1206,7 +1123,7 @@ func TestSQL_ReadOnly_DuckDBAttach(t *testing.T) {
 		{
 			name: "insert", args: []string{"--src=@db", "--readonly", "--insert=@dest.t"},
 			sql:     "ATTACH 'FILE' AS q (READ_WRITE); INSERT INTO q.t VALUES (2) RETURNING id",
-			wantErr: "sql: @db" + errAttach, want: "1",
+			wantErr: "sql: --insert can't be used with several statements", want: "1",
 		},
 		{
 			name: "import", args: []string{"--src=@db", "--readonly"},
@@ -1605,7 +1522,7 @@ func TestCmdSQL_Insert_NotQuery(t *testing.T) {
 		{
 			name:         "two_deletes",
 			query:        "DELETE FROM data WHERE id = 1; DELETE FROM data",
-			wantErr:      "--insert requires a query",
+			wantErr:      "--insert can't be used with several statements",
 			wantSrcCount: 3,
 		},
 		{
@@ -1633,12 +1550,10 @@ func TestCmdSQL_Insert_NotQuery(t *testing.T) {
 			wantSrcCount: 3,
 		},
 		{
-			// The input starts with a query, so it isn't refused before it
-			// runs. The DELETE has run by the time the error is returned.
 			name:         "select_then_delete",
 			query:        "SELECT id FROM data; DELETE FROM data",
-			wantErr:      "returned no columns",
-			wantSrcCount: 0,
+			wantErr:      "--insert can't be used with several statements",
+			wantSrcCount: 3,
 		},
 	}
 
@@ -1690,25 +1605,25 @@ func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
 		name  string
 		typ   drivertype.Type
 		query string
-		want  int
+		want  int // The number of rows, or -1 if there are several statements, which is an error.
 	}{
 		{
 			name:  "temp_table",
 			typ:   drivertype.SQLite,
 			query: "CREATE TEMP TABLE x AS SELECT id FROM data; SELECT * FROM x",
-			want:  3,
+			want:  -1,
 		},
 		{
 			name:  "bracket_name",
 			typ:   drivertype.SQLite,
 			query: "CREATE TEMP TABLE x AS SELECT id AS [it's] FROM data; SELECT [it's] FROM x",
-			want:  3,
+			want:  -1,
 		},
 		{
 			name:  "delete_then_with",
 			typ:   drivertype.SQLite,
 			query: "DELETE FROM data WHERE id = 1; WITH x AS (SELECT id FROM data) SELECT * FROM x",
-			want:  2,
+			want:  -1,
 		},
 		{name: "delete_returning", typ: drivertype.SQLite, query: "DELETE FROM data WHERE id > 1 RETURNING id", want: 2},
 		{name: "paren_select", typ: drivertype.DuckDB, query: "(SELECT id FROM data)", want: 3},
@@ -1716,11 +1631,11 @@ func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
 			name:  "dollar_quote",
 			typ:   drivertype.DuckDB,
 			query: "CREATE TEMP TABLE x AS SELECT $$it's$$ AS a; SELECT a, 'b' AS b FROM x",
-			want:  1,
+			want:  -1,
 		},
 		{name: "summarize", typ: drivertype.DuckDB, query: "SUMMARIZE data", want: 1},
 		{name: "pivot", typ: drivertype.DuckDB, query: "PIVOT data ON id USING count(*)", want: 1},
-		{name: "set_then_select", typ: drivertype.DuckDB, query: "SET threads = 2; SELECT id FROM data", want: 3},
+		{name: "set_then_select", typ: drivertype.DuckDB, query: "SET threads = 2; SELECT id FROM data", want: -1},
 	}
 
 	for _, tc := range testCases {
@@ -1749,7 +1664,12 @@ func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
 			require.NoError(t, grip.Close())
 
 			tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
-			require.NoError(t, tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out", tc.query))
+			err = tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out", tc.query)
+			if tc.want < 0 {
+				require.EqualError(t, err, "sql: --insert can't be used with several statements")
+				return
+			}
+			require.NoError(t, err)
 
 			tr = testrun.New(th.Context, t, tr)
 			require.NoError(t, tr.Exec(dest.Handle+".out | count", "--no-header", "--text"))
@@ -2458,11 +2378,11 @@ func TestSQL_DocumentSource_MultiStatementWritesRejected(t *testing.T) {
 					tr = tr.Reset()
 					err := tr.Exec(args...)
 					require.Error(t, err, "a trailing write must fail for document sources")
-					wantErr := "readonly"
-					if strings.HasPrefix(stmtName, "query_only") {
+					wantErr := "is read-only: only queries are supported"
+					if stmtName == "query_only_fn_delete" {
 						wantErr = "not authorized"
 					}
-					require.Contains(t, err.Error(), wantErr)
+					require.ErrorContains(t, err, wantErr)
 
 					tr = tr.Reset()
 					require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
@@ -2496,7 +2416,7 @@ func TestSQL_DocumentSource_InsertRejectsWrites(t *testing.T) {
 		{
 			name:    "select_delete",
 			stmt:    "SELECT actor_id FROM data; DELETE FROM data",
-			wantErr: "readonly",
+			wantErr: "can't be used with several statements",
 		},
 	}
 
