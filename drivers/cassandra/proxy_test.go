@@ -350,7 +350,27 @@ func openProxies(t *testing.T, n int) (*testh.Helper, driver.Grip, []*proxy) {
 	}
 	grip, err := openHosts(th, loc, strings.Join(addrs, ","), loc.RawQuery)
 	require.NoError(t, err)
+
+	// The source is open as soon as it has a connection to one host.
+	requireAllUsed(t, th, grip, proxies)
 	return th, grip, proxies
+}
+
+// requireAllUsed waits until each of proxies has executed a query. A test can then
+// drop their connections: if gocql loses one while it's opening it, it may keep it,
+// and later statements on it fail.
+func requireAllUsed(t *testing.T, th *testh.Helper, grip driver.Grip, proxies []*proxy) {
+	t.Helper()
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	// gocql sends the text of a statement to each host only once, so it has to be
+	// new.
+	query := queryCountActors + " /* " + stringz.Uniq8() + " */"
+	require.Eventually(t, func() bool {
+		var count int
+		err := db.QueryRowContext(th.Context, query).Scan(&count)
+		return err == nil && !slices.ContainsFunc(proxies, func(p *proxy) bool { return !p.received(query) })
+	}, 30*time.Second, 10*time.Millisecond)
 }
 
 // countAll returns how many times clients have sent text to any of proxies.
@@ -393,18 +413,7 @@ func TestLostConnections(t *testing.T) {
 					require.Equal(t, sakila.TblActorCount, count)
 				}
 
-				// gocql sends the text of a statement to each host only once, so this one
-				// is new.
-				query := queryCountActors + " /* " + stringz.Uniq8() + " */"
-				require.Eventually(t, func() bool {
-					db, err := grip.DB(th.Context)
-					if err != nil {
-						return false
-					}
-					var count int
-					err = db.QueryRowContext(th.Context, query).Scan(&count)
-					return err == nil && !slices.ContainsFunc(proxies, func(p *proxy) bool { return !p.received(query) })
-				}, 30*time.Second, 10*time.Millisecond)
+				requireAllUsed(t, th, grip, proxies)
 			}
 		})
 	}
@@ -439,6 +448,7 @@ func TestLostConnections_outage(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, sakila.TblActorCount, count)
 				}
+				requireAllUsed(t, th, grip, proxies)
 			}
 		})
 	}
