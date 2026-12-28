@@ -3,10 +3,12 @@ package oracle
 import (
 	"context"
 	"database/sql"
-	sqldriver "database/sql/driver"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	goora "github.com/sijms/go-ora/v2"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -25,52 +27,59 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 	return driver.ScriptSupport{
 		Rules:    sqlsplit.Oracle(),
 		Classify: s.classify,
-		Start:    startScript,
+		Start:    s.start,
 		TxOpen:   scriptTxOpen,
 		Check:    s.check,
 	}
 }
 
-// startScript implements driver.ScriptSupport.Start. In Oracle, a transaction
+// start implements driver.ScriptSupport.Start. In Oracle, a transaction
 // starts with the first change after the last one ended. But go-ora has the server
 // commit each statement, unless it's in a transaction of database/sql. A ROLLBACK
 // in the script would then do nothing. So this uses go-ora's BeginTx, which only
 // turns that off, and sends nothing.
 //
 // When a connection closes, the server commits its transaction. So the returned
-// function rolls back what the script didn't commit, as other databases do.
-func startScript(conn *sql.Conn) (end func(ctx context.Context), err error) {
-	var tx sqldriver.Tx
-	err = conn.Raw(func(driverConn any) error {
-		beginner, ok := driverConn.(sqldriver.ConnBeginTx)
-		if !ok {
+// function rolls back what the script didn't commit, as other databases do. If the
+// connection closes before that, conn.Close does it.
+func (s *script) start(sqlConn *sql.Conn) (end func(ctx context.Context), err error) {
+	var c *conn
+	err = sqlConn.Raw(func(driverConn any) error {
+		var ok bool
+		if c, ok = driverConn.(*conn); !ok {
 			return errz.Errorf("auto-commit can't be turned off for %T", driverConn)
 		}
-		// The context of the script isn't used, so that a canceled one doesn't matter.
-		var txErr error
-		tx, txErr = beginner.BeginTx(context.Background(), sqldriver.TxOptions{})
-		return errw(txErr)
+		s.startSchema = c.schema
+		return c.startScript()
 	})
 	if err != nil {
 		return nil, errz.Err(err)
 	}
 
 	return func(ctx context.Context) {
-		if err := conn.Raw(func(any) error { return tx.Rollback() }); err != nil {
+		err := sqlConn.Raw(func(any) error { return c.endScript() })
+		if err != nil && !errors.Is(err, sql.ErrConnDone) {
 			lg.FromContext(ctx).Warn(lgm.TxRollback, lga.Err, err)
 		}
 	}, nil
 }
 
-// scriptTxOpen implements driver.ScriptSupport.TxOpen.
+// scriptTxOpen implements driver.ScriptSupport.TxOpen. It uses a block, and not a
+// query, because in a session whose ISOLATION_LEVEL is SERIALIZABLE, any query
+// starts a transaction.
 func scriptTxOpen(ctx context.Context, conn *sql.Conn) (bool, error) {
 	var id sql.NullString
-	err := conn.QueryRowContext(ctx, "SELECT DBMS_TRANSACTION.LOCAL_TRANSACTION_ID FROM dual").Scan(&id)
+	_, err := conn.ExecContext(ctx, "BEGIN :1 := DBMS_TRANSACTION.LOCAL_TRANSACTION_ID; END;",
+		goora.Out{Dest: &id, Size: 100})
 	return id.String != "", errw(err)
 }
 
 // script is what ScriptSupport needs to remember about one script.
 type script struct {
+	// startSchema is the current schema that the connection started with, or empty
+	// if it's the server that chose it.
+	startSchema string
+
 	// schema is what the script last set CURRENT_SCHEMA to, if it did.
 	schema string
 
@@ -108,10 +117,8 @@ func (s *script) classify(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 
 // addCompiled adds what stmt compiles to s.compiled, if anything.
 func (s *script) addCompiled(stmt sqlsplit.Stmt) {
-	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.Oracle())
-	if err != nil {
-		return // It has Java or JavaScript in it.
-	}
+	// An error is for Java or JavaScript, which comes after what matters here.
+	toks, _ := sqlsplit.Tokens(stmt.Text, sqlsplit.Oracle())
 	// next returns true if toks starts with words, and skips those.
 	next := func(words ...string) bool {
 		if len(toks) < len(words) || !slices.EqualFunc(toks[:len(words)], words, strings.EqualFold) {
@@ -167,10 +174,20 @@ func (s *script) addCompiled(stmt sqlsplit.Stmt) {
 	}
 
 	s.compiled = append(s.compiled, obj)
-	if isAlter && hasBody {
+	next("DEBUG")
+	if isAlter && hasBody && !next("SPECIFICATION") {
 		obj.typ += " BODY"
 		s.compiled = append(s.compiled, obj)
 	}
+}
+
+// startSchemaArgs says what schema the script started with, for use after its last
+// statement. If name is empty, it's the value of userenv in the USERENV context.
+func (s *script) startSchemaArgs() (name, userenv string) {
+	if s.schema == "" {
+		return "", "CURRENT_SCHEMA"
+	}
+	return s.startSchema, "SESSION_USER"
 }
 
 // check implements driver.ScriptSupport.Check. If PL/SQL doesn't compile, Oracle
@@ -180,13 +197,10 @@ func (s *script) check(ctx context.Context, conn *sql.Conn) error {
 	if len(s.compiled) == 0 {
 		return nil
 	}
-	startSchema := "CURRENT_SCHEMA"
-	if s.schema != "" {
-		startSchema = "SESSION_USER"
-	}
-	rows, err := conn.QueryContext(ctx, `SELECT CASE owner WHEN SYS_CONTEXT('USERENV', '`+startSchema+`')
+	name, userenv := s.startSchemaArgs()
+	rows, err := conn.QueryContext(ctx, `SELECT CASE owner WHEN COALESCE(:1, SYS_CONTEXT('USERENV', :2))
   THEN 1 ELSE 0 END, owner, type, name, line, text
-FROM all_errors WHERE attribute = 'ERROR' ORDER BY owner, type, name, sequence`)
+FROM all_errors WHERE attribute = 'ERROR' ORDER BY owner, type, name, sequence`, name, userenv)
 	if err != nil {
 		return errw(err)
 	}

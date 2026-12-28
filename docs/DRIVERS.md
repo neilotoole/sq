@@ -648,7 +648,9 @@ These are optional, and only some drivers need them:
     nil otherwise.
   - `Start` prepares the connection, without sending anything, and returns a function that's called
     when the script has ended. Oracle's turns off the client library's auto-commit, so that a
-    `ROLLBACK` in the script works, and rolls back what the script left open. `Check` finds a problem
+    `ROLLBACK` in the script works, and rolls back what the script left open. An Oracle server commits
+    when the client logs off, so the driver's `conn` type also rolls back if the client library or
+    `database/sql` closes the connection before that. `Check` finds a problem
     that the database didn't report as an error. Oracle's looks for PL/SQL that didn't compile. Leave
     them nil otherwise.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver

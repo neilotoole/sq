@@ -250,6 +250,10 @@ type Splitter struct {
 
 	// inVersion is true inside a comment such as "/*!40101 SET a = 1 */".
 	inVersion bool
+
+	// lineBlank is true if only spaces, tabs and carriage returns have been read
+	// since the last newline. It's false on the first line.
+	lineBlank bool
 }
 
 // New returns a Splitter that reads from r.
@@ -285,7 +289,8 @@ func (c *countReader) Read(p []byte) (n int, err error) {
 }
 
 // Tokens returns the tokens of stmt, which is a [Stmt.Text], other than comments.
-// A quoted token includes its quotes.
+// A quoted token includes its quotes. If there's an error, it also returns the
+// tokens before that.
 func Tokens(stmt string, rules *Rules) ([]string, error) {
 	s := New(strings.NewReader(stmt), rules)
 	var toks []string
@@ -296,7 +301,7 @@ func Tokens(stmt string, rules *Rules) ([]string, error) {
 			return toks, nil
 		}
 		if err != nil {
-			return nil, err
+			return toks, err
 		}
 		if kind != tokSpace && kind != tokVersion {
 			toks = append(toks, string(s.buf[start:]))
@@ -611,8 +616,13 @@ func (s *Splitter) readByte() (byte, error) {
 	if c == 0 {
 		return 0, errz.New("NUL byte: input is not UTF-8 SQL text")
 	}
-	if c == '\n' {
+	switch c {
+	case '\n':
 		s.line++
+		s.lineBlank = true
+	case ' ', '\t', '\r':
+	default:
+		s.lineBlank = false
 	}
 	s.buf = append(s.buf, c)
 	return c, nil

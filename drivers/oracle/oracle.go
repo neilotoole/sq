@@ -4,6 +4,7 @@ package oracle
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -11,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	goora "github.com/sijms/go-ora/v2" // Registers database/sql driver name "oracle".
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -265,12 +264,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		return nil, err
 	}
 
-	var db *sql.DB
+	var connector sqldriver.Connector = &goConnector{dsn: dsn}
 	if src.Schema != "" {
-		db = sql.OpenDB(&schemaConnector{Connector: goora.NewConnector(dsn), schema: src.Schema})
-	} else if db, err = sql.Open("oracle", dsn); err != nil {
-		return nil, errw(err)
+		connector = &schemaConnector{goConnector: goConnector{dsn: dsn}, schema: src.Schema}
 	}
+	db := sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil

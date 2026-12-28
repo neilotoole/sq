@@ -141,6 +141,24 @@ func TestExecScript(t *testing.T) {
 			[]string{"[[2026;01;02]]"},
 		},
 		{
+			// Then every query starts a transaction, even one of sq's own.
+			"serializable", "ALTER SESSION SET ISOLATION_LEVEL = SERIALIZABLE;\nCREATE PROCEDURE tbl_p AS\n" +
+				"BEGIN\n  NULL;\nEND;\n/\n" + insert + query + "COMMIT;",
+			6, 2, 2,
+			[]string{"[[x;] [y]]"},
+		},
+		{
+			"read_only", "SET TRANSACTION READ ONLY; SELECT 1 AS a FROM dual; COMMIT;", 4, 0, 0,
+			[]string{"[[1]]"},
+		},
+		{
+			// The body still has an error.
+			"compiled_specification", "CREATE PACKAGE tbl_k AS\n  PROCEDURE p;\nEND;\n/\nBEGIN\n" +
+				"  EXECUTE IMMEDIATE 'CREATE PACKAGE BODY tbl_k AS nope; END;';\nEXCEPTION WHEN OTHERS THEN NULL;\nEND;\n/\n" +
+				"ALTER PACKAGE tbl_k COMPILE SPECIFICATION;\nALTER PACKAGE tbl_k COMPILE DEBUG SPECIFICATION;",
+			5, 0, 0, nil,
+		},
+		{
 			// It has errors at first, but not at the end.
 			"compiled_later", "CREATE PROCEDURE tbl_p AS\nBEGIN\n  tbl_p2;\nEND;\n/\n" +
 				"CREATE PROCEDURE tbl_p2 AS\nBEGIN\n  NULL;\nEND;\n/\nALTER PROCEDURE tbl_p COMPILE;",
@@ -194,6 +212,11 @@ func TestExecScript_Error(t *testing.T) {
 		{"not_committed", insert, notCommitted, "", 0, 0},
 		{"not_committed_block", "BEGIN INSERT INTO tbl VALUES (1); END;\n/\n", notCommitted, "", 0, 0},
 		{"not_committed_savepoint", "COMMIT; SAVEPOINT a;", notCommitted, "", 0, 0},
+		{
+			"not_committed_serializable", "ALTER SESSION SET ISOLATION_LEVEL = SERIALIZABLE;\n" + insert,
+			notCommitted, "", 0, 0,
+		},
+		{"not_committed_read_only", "SET TRANSACTION READ ONLY;", notCommitted, "", 0, 0},
 		{"not_committed_partly", insert + "COMMIT; INSERT INTO tbl VALUES (2);", notCommitted, "", 1, 0},
 		{
 			"stmt", insert + "COMMIT;\nINSERT INTO tbl VALUES (2);\n/* a;\n*/ INSERT INTO tbl\nVALUES (1);\nDROP TABLE tbl;",
@@ -225,6 +248,12 @@ func TestExecScript_Error(t *testing.T) {
 			"compile_body", "CREATE PACKAGE tbl_k AS\n  a NUMBER;\nEND;\n/\n" +
 				"CREATE PACKAGE BODY tbl_k AS\n  b nope;\nEND;\n/\nCREATE OR REPLACE FUNCTION tbl_f RETURN nope AS BEGIN\n",
 			"s.sql: 4 statements completed: package body tbl_K has compilation errors: line 2: PLS-00201: ", "NOPE", 0, 0,
+		},
+		{
+			"compile_later_body", "CREATE PACKAGE tbl_k AS\n  a NUMBER;\nEND;\n/\nBEGIN\n" +
+				"  EXECUTE IMMEDIATE 'CREATE PACKAGE BODY tbl_k AS nope; END;';\nEXCEPTION WHEN OTHERS THEN NULL;\nEND;\n/\n" +
+				"ALTER PACKAGE tbl_k COMPILE;",
+			"s.sql: 4 statements completed: package body tbl_K has compilation errors: ", "PLS-", 0, 0,
 		},
 		{
 			"compile_trigger", "CREATE TRIGGER tbl_t BEFORE INSERT ON tbl FOR EACH ROW BEGIN :new.b := 1; END;",

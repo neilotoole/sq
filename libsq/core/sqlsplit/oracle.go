@@ -35,6 +35,9 @@ type oracleTracker struct {
 
 	// afterWith is true if the last two tokens are WITH FUNCTION or WITH PROCEDURE.
 	afterWith bool
+
+	// isCreate is true if the statement starts with CREATE.
+	isCreate bool
 }
 
 // oracleState is what an oracleTracker knows about the statement.
@@ -57,7 +60,7 @@ func (t *oracleTracker) Token(tok string) {
 		case isAnyOf(tok, "BEGIN", "DECLARE", "<"): // As in "<<my_label>>".
 			t.state = oraclePLSQL
 		case isAnyOf(tok, "CREATE"):
-			t.state = oracleCreate
+			t.state, t.isCreate = oracleCreate, true
 		default:
 			t.state = oracleSQL
 		}
@@ -84,7 +87,12 @@ func (t *oracleTracker) Token(tok string) {
 		if t.afterWith && !isAnyOf(tok, "AS", "(") {
 			t.state = oraclePLSQL
 		}
-	case oraclePLSQL, oracleForeign:
+	case oraclePLSQL:
+		// As in "CREATE FUNCTION f RETURN NUMBER AS MLE LANGUAGE JAVASCRIPT {{ ... }}".
+		if t.isCreate && isAnyOf(t.prev, "MLE") && isAnyOf(tok, "LANGUAGE") {
+			t.state = oracleForeign
+		}
+	case oracleForeign:
 		return
 	}
 	t.afterWith = isAnyOf(t.prev, "WITH") && isAnyOf(tok, "FUNCTION", "PROCEDURE")
@@ -110,17 +118,15 @@ func (s *Splitter) atSlashLine(started bool) bool {
 	if !s.rules.SlashLines || !s.peek("/") {
 		return false
 	}
-	if started {
-		// The buffer starts with the first token of the statement.
-		i := bytes.LastIndexByte(s.buf, '\n')
-		if i < 0 || len(bytes.Trim(s.buf[i:], " \t\r\n")) > 0 {
-			return false
-		}
+	if started && !s.lineBlank {
+		return false
 	}
 	for n := 2; ; n++ {
 		next, err := s.r.Peek(n)
 		if err != nil {
-			return len(next) < n // At the end of the script, and not of the buffer.
+			// If it's bufio.ErrBufferFull, what ends the line is unknown. With more
+			// spaces than that, it's an unlikely way to end a statement.
+			return errors.Is(err, io.EOF)
 		}
 		switch next[n-1] {
 		case '\n':

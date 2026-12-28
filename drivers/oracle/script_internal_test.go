@@ -52,6 +52,9 @@ func TestScript_Compiled(t *testing.T) {
 		"CREATE TRIGGER tr BEFORE INSERT ON t":                       {obj("", "TRIGGER", "TR")},
 		"ALTER PROCEDURE hr.p COMPILE":                               {obj("HR", "PROCEDURE", "P")},
 		"ALTER PACKAGE IF EXISTS p COMPILE BODY":                     {obj("", "PACKAGE", "P"), obj("", "PACKAGE BODY", "P")},
+		"ALTER PACKAGE p COMPILE":                                    {obj("", "PACKAGE", "P"), obj("", "PACKAGE BODY", "P")},
+		"ALTER PACKAGE p COMPILE SPECIFICATION":                      {obj("", "PACKAGE", "P")},
+		"ALTER TYPE t COMPILE DEBUG specification REUSE SETTINGS":    {obj("", "TYPE", "T")},
 
 		"ALTER SESSION SET CURRENT_SCHEMA = hr;\nCREATE PROCEDURE p AS": {obj("HR", "PROCEDURE", "P")},
 		"ALTER SESSION SET nls_language = 'a' current_schema=\"Hr\";\nCREATE PROCEDURE b.p AS;\n/\n" +
@@ -65,6 +68,7 @@ func TestScript_Compiled(t *testing.T) {
 		"CREATE":                                 nil,
 		"CREATE PROCEDURE":                       {obj("", "PROCEDURE", "")},
 		"CREATE JAVA SOURCE NAMED a AS // it's":  nil,
+		"CREATE FUNCTION f RETURN VARCHAR2 AS MLE LANGUAGE JAVASCRIPT {{ // it's\n}}": {obj("", "FUNCTION", "F")},
 	} {
 		s := &script{}
 		for _, stmt := range split(t, text) {
@@ -72,6 +76,22 @@ func TestScript_Compiled(t *testing.T) {
 			require.NoError(t, err)
 		}
 		require.Equal(t, want, s.compiled, text)
+	}
+}
+
+func TestScript_StartSchemaArgs(t *testing.T) {
+	for _, tc := range []struct {
+		startSchema, schema   string
+		wantName, wantUserenv string
+	}{
+		{"", "", "", "CURRENT_SCHEMA"},
+		{"HR", "", "", "CURRENT_SCHEMA"},
+		{"", "OE", "", "SESSION_USER"},
+		{"HR", "OE", "HR", "SESSION_USER"},
+	} {
+		name, userenv := (&script{startSchema: tc.startSchema, schema: tc.schema}).startSchemaArgs()
+		require.Equal(t, tc.wantName, name)
+		require.Equal(t, tc.wantUserenv, userenv)
 	}
 }
 

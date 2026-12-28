@@ -1,7 +1,12 @@
 package sqlsplit_test
 
 import (
+	"errors"
+	"io"
+	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -55,6 +60,8 @@ func TestSplitter_Oracle(t *testing.T) {
 			"CREATE TYPE t AS OBJECT (a NUMBER)",
 			"CREATE LIBRARY l AS 'l.so';",
 			"CREATE OR REPLACE AND COMPILE JAVA SOURCE NAMED a AS\npublic class A {\n  // it's; /* \"\n  char c = '\"';\n}",
+			"CREATE FUNCTION f(a VARCHAR2) RETURN VARCHAR2 AS MLE LANGUAGE JAVASCRIPT\n{{\n  return 'a' + \"'\"; // it's;\n}};",
+			"CREATE FUNCTION mle(language NUMBER) RETURN NUMBER AS BEGIN RETURN mle(';\n/\n'); END;",
 			"CREATE MLE MODULE m LANGUAGE JAVASCRIPT AS\nexport const a = `it's;`; // /*",
 			"WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual",
 			"INSERT INTO t WITH PROCEDURE p IS BEGIN NULL; END; SELECT 1 FROM dual",
@@ -75,6 +82,53 @@ func TestSplitter_Oracle(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestSplitter_Oracle_LongLine verifies that the time to split a line doesn't grow
+// with the square of its length. If it did, this would take many minutes.
+func TestSplitter_Oracle_LongLine(t *testing.T) {
+	block := "BEGIN\n  " + strings.Repeat("x := 4/2; ", 400_000) + "\nEND;"
+	r := &deadlineReader{r: strings.NewReader(block + "\n/\nSELECT 1 FROM dual"), end: time.Now().Add(time.Minute)}
+	stmts, _, err := splitRules(r, sqlsplit.Oracle())
+	require.NoError(t, err)
+	require.Len(t, stmts, 2)
+	require.True(t, block == stmts[0].Text)
+}
+
+// deadlineReader reads from r, and fails once it's later than end.
+type deadlineReader struct {
+	r   io.Reader
+	end time.Time
+}
+
+// Read implements io.Reader.
+func (r *deadlineReader) Read(p []byte) (n int, err error) {
+	if time.Now().After(r.end) {
+		return 0, errors.New("too slow")
+	}
+	return r.r.Read(p)
+}
+
+func TestSplitter_Oracle_LongSpace(t *testing.T) {
+	const ahead = 64*1024 - 1 // What the Splitter can look ahead, other than the "/".
+	for _, n := range []int{ahead - 1, ahead, ahead + 1, 3 * ahead} {
+		// It's a division.
+		stmt := "SELECT 4\n/" + strings.Repeat(" ", n) + "2 FROM dual"
+		stmts, _, err := splitBothRules(t, stmt+"\n/\n", sqlsplit.Oracle())
+		require.NoError(t, err)
+		require.Len(t, stmts, 1, n)
+		require.True(t, stmt == stmts[0].Text)
+	}
+
+	stmts, _, err := splitBothRules(t, "BEGIN NULL; END;\n/"+strings.Repeat(" ", ahead-1)+"\nSELECT 1 FROM dual;",
+		sqlsplit.Oracle())
+	require.NoError(t, err)
+	require.Len(t, stmts, 2)
+
+	// The end of the script ends the line too, but an error doesn't.
+	stmts, _, err = splitRules(iotest.TimeoutReader(iotest.OneByteReader(strings.NewReader("/ "))), sqlsplit.Oracle())
+	require.ErrorIs(t, err, iotest.ErrTimeout)
+	require.Empty(t, stmts)
 }
 
 func TestSplitter_Oracle_End(t *testing.T) {

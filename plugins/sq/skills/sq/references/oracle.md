@@ -54,13 +54,15 @@ for `sq add`.
 Run a script with `sq sql --src @or --script schema.sql`. A statement ends at a semicolon, or, if it
 has PL/SQL, at a line with only `/`. Oracle starts a transaction at the first change, so a script
 that changes rows needs a final `COMMIT;`. Without one, the script fails with
-`transaction not committed`, and those changes are undone. That applies to `EXPLAIN PLAN` and
-`SELECT ... FOR UPDATE` too. DDL commits what came before it.
+`transaction not committed`, and those changes are undone. That applies to `EXPLAIN PLAN`,
+`SELECT ... FOR UPDATE`, `LOCK TABLE`, `SET TRANSACTION`, `SET CONSTRAINTS` and queries over a
+database link too. DDL commits what came before it.
 
 SQL\*Plus commands (`SET`, `PROMPT`, `REM`, `@file`, `EXEC`, `SHOW ERRORS`) are an error, and so is
 a `/` after a statement that has already ended. Remove them first. `&name` isn't replaced. If a
 procedure, package or trigger has compilation errors, the script fails after its last statement.
-`DBMS_OUTPUT` isn't shown.
+`DBMS_OUTPUT` isn't shown. A query that starts with `((`, or with a space after the first `(`, fails
+with `ORA-00900`: start it with `SELECT` or `(SELECT`.
 
 ## Behavior notes (summary)
 
@@ -72,6 +74,8 @@ procedure, package or trigger has compilation errors, the script fails after its
   offset) to the location. It affects reads only.
 - `sq tbl` column-kind alteration is not implemented for Oracle yet.
 - Synonyms are not implemented yet.
+- A query that returns a column of an object type, `VARRAY` or nested table is an error. Select its
+  attributes, or use `TABLE()`.
 
 Local dev: `docker run -d -p 1521:1521 sakiladb/oracle:latest` (startup can take several
 minutes).
