@@ -190,6 +190,15 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			pg, "postgres://alice:h%zz/p%2523ss9@h/d", nil,
 			"p%2523ss9 p%23ss9", "xxxxx xxxxx",
 		},
+		// Punctuation on its own isn't masked.
+		{
+			pg, "postgres://alice:20/x9@[::1]:3306/d", nil,
+			"[a] b arr[0] 2026-12-28T10:00:00.123", "[a] b arr[0] 2026-12-28T10:00:00.123",
+		},
+		{
+			pg, "postgres://alice:20/-:.@h/d", nil,
+			"[a] b arr[0] 2026-12-28T10:00:00.123", "[a] b arr[0] 2026-12-28T10:00:00.123",
+		},
 		// pgx rejects this.
 		{pg, "postgres://alice@h/d?hunter2", nil, `"hunter2"`, `"xxxxx"`},
 
@@ -213,6 +222,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			drivertype.MySQL, "mysql://u:p%40hunter2pass!@h.example/d", nil,
 			"p%40hunter2pass! p@hunter2pass!", "xxxxx xxxxx",
 		},
+		{drivertype.MySQL, "mysql://alice:pass9:1@h/d", nil, "pass9:1 1 row", "xxxxx 1 row"},
 		{
 			drivertype.MySQL, "mysql://alice:2024/Winter9x%40db.example/sales", nil,
 			"'Winter9x@db.example/sales'", "'xxxxx@xxxxx/xxxxx'",
@@ -255,6 +265,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			drivertype.CSV, "token:dapi12345678@h/sql/x", nil,
 			"open /me/token:dapi12345678@h/sql/x", "open /me/token:xxxxx@h/sql/x",
 		},
+		{drivertype.CSV, "token:a1b2c3@h/u:d4e5f6@x", nil, "a1b2c3 d4e5f6", "xxxxx xxxxx"},
 		{
 			drivertype.DuckDB, "duckdb:///x/postgres:/u:hunter2pass@h/d", nil,
 			"/x/postgres:/u:hunter2pass@h/d", "/x/postgres:/u:xxxxx@h/d",
@@ -269,6 +280,13 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			[]string{"bigquery://example.com:proj/ds1?credentials_file=/home/me@x/c.json"},
 			"example.com:proj ds1 me", "example.com:proj ds1 me",
 		},
+		// It looks like a login, but Display shows it.
+		{drivertype.SQLite, "sqlite3:exports/batch:2026@team.db", nil, "2026-12-28", "2026-12-28"},
+		{drivertype.CSV, "https://h.example/photos/a:beta@v2/x.csv", nil, "beta", "beta"},
+		{drivertype.CSV, "https://h.example/photos/a:béta@v2/x.csv", nil, "béta", "béta"},
+		{drivertype.CSV, "https://h.example/photos/a:p%40b9@v2/x.csv", nil, "p%40b9", "p%40b9"},
+		// Display shows the same text, but not as the password of a login.
+		{drivertype.MySQL, "mysql://alice:pw9@h/d?x=a:pw9&y=pw9@b", nil, "pw9", "xxxxx"},
 		// An "&" that isn't encoded ends the value, so the rest of it is a param of its own.
 		{
 			drivertype.Oracle, "oracle://alice@h:1521/svc?wallet password=hun1&ter2x", nil,
@@ -278,6 +296,11 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			drivertype.DuckDB, "duckdb:///x/a.duckdb?motherduck_token=hun1&ter2x", nil,
 			"hun1 ter2x", "xxxxx xxxxx",
 		},
+		{drivertype.CSV, "https://h.example/a.csv?hunter2", nil, "hunter2", "xxxxx"},
+		{drivertype.CSV, "https://h.example/a.csv?1", nil, "1 row", "1 row"},
+		{drivertype.Rqlite, "rqlite://127.0.0.1:1?password=123", nil, "123", "xxxxx"},
+		// The "?" is part of a file's name.
+		{drivertype.CSV, "/data/what?me.csv", nil, "me.csv", "me.csv"},
 		// A URL in a param.
 		{
 			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=http://bob:a1/p%41b9@proxy.example", nil,
@@ -321,6 +344,15 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.MySQL, "mysql://alice:1/2?3#4@h/d", nil, "1 2 3 4", "xxxxx xxxxx xxxxx xxxxx"},
 		{drivertype.MySQL, "mysql://alice:20/mysql@h/d", nil, "mysql", "mysql"},
 		{drivertype.MySQL, "mysql://alice:20/x9@h/d?token=a+b9", nil, "a b9", "xxxxx"},
+		{drivertype.MySQL, "mysql://alice:20/é@h/d", nil, "é", "xxxxx"},
+		{
+			drivertype.MySQL, "mysql://alice:20/x9@[::1]:3306/d", nil,
+			"[a] b arr[0] 2026-12-28T10:00:00.123", "[a] b arr[0] 2026-12-28T10:00:00.123",
+		},
+		{
+			drivertype.MySQL, "mysql://alice:20/-:.@h/d", nil,
+			"[a] b arr[0] 2026-12-28T10:00:00.123", "[a] b arr[0] 2026-12-28T10:00:00.123",
+		},
 		{
 			drivertype.Rqlite, "rqlite://127.0.0.1:1?timeout=Winter9x@h/d", nil,
 			`invalid timeout value "Winter9x@h/d"`, `invalid xxxxx value "xxxxx@xxxxx/xxxxx"`,

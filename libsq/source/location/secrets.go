@@ -1,8 +1,10 @@
 package location
 
 import (
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -46,13 +48,21 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	case ambiguous:
 		// Not d.names, because ParseFields can take part of the password for the host or name.
 		names = []string{string(d.typ)}
-		values = append(values, d.maskedSecrets()...)
+		values = append(values, d.maskedSecrets(shown)...)
 		values = append(values, d.ambiguousSecrets()...)
 	default:
 		names = d.names()
-		values = append(values, d.maskedSecrets()...)
+		values = append(values, d.maskedSecrets(shown)...)
+	}
+	if ambiguous {
+		// A piece can be only punctuation, which would be masked in all other text too.
+		values = slices.DeleteFunc(values, func(v string) bool { return !strings.ContainsFunc(v, isAlnum) })
 	}
 	s.AddExcept(names, values...)
+}
+
+func isAlnum(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
 // shownText is what Display returns for a location, as it is and percent-decoded.
@@ -67,6 +77,12 @@ func newShownText(l Loc) shownText {
 func (t shownText) has(v string) bool {
 	v = strings.TrimSpace(v) // As the scrubber does.
 	return secret.HasWord(t[0], v) || secret.HasWord(t[1], v)
+}
+
+// hasLogin returns true if password is in the text as the password of a login.
+func (t shownText) hasLogin(password string) bool {
+	login := ":" + password + "@"
+	return strings.Contains(t[0], login) || strings.Contains(t[1], login)
 }
 
 // names returns the values in p that aren't masked, even if a secret is the same: the
@@ -212,14 +228,24 @@ func (d locData) names() []string {
 // path, for a driver that has no grammar. Each is as it's typed, and as net/url decodes it.
 // Display also masks the username of an HTTP URL, and the password in a keyword string, but
 // those aren't here yet.
-func (d locData) maskedSecrets() []string {
+func (d locData) maskedSecrets(shown shownText) []string {
 	var values []string
-	for _, sp := range redactRawUserinfoSpans(d.text) {
+	logins := redactRawUserinfoSpans(d.text)
+	for _, sp := range logins {
 		password := d.text[sp[0]:sp[1]]
-		values = append(values, password, decodeEscapes(password))
+		// The pattern for a file path also matches the "1" in "mysql://alice:hunter2:1@h".
+		inside := slices.ContainsFunc(logins, func(other [2]int) bool {
+			return other != sp && other[0] <= sp[0] && sp[1] <= other[1]
+		})
+		if !inside && !shown.hasLogin(password) {
+			values = append(values, password, decodeEscapes(password))
+		}
 	}
 	for _, sp := range secretQueryAndFragmentSpans(d.text, nil, hasURLScheme(d.text)) {
 		value := d.text[sp[0]:sp[1]]
+		if d.text[sp[0]-1] != '=' && isOrdinary(value) {
+			continue // A param with no "=", such as "?1".
+		}
 		// To net/url, a "#" ends the value, but another library can take it for part of it.
 		beforeHash, _, _ := strings.Cut(value, "#")
 		for _, typed := range []string{value, beforeHash} {
