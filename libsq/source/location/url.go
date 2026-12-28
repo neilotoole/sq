@@ -134,11 +134,13 @@ func (p *parsed) addURLHost(sp span, needsPort bool) *syntaxError {
 	text := s[host.start:host.end]
 	hasRef := strings.Contains(text, "\x00")
 	inBrackets := strings.HasPrefix(text, "[")
-	// A placeholder can supply any part of an IPv6 address, so that can't be checked.
-	if !inBrackets || !hasRef {
-		if _, err := url.Parse("x://" + strings.ReplaceAll(text, "\x00", "0")); err != nil {
-			return &syntaxError{"invalid host", host.start}
+	if inBrackets && hasRef {
+		// The placeholder can supply any part of the address, so only its end can be checked.
+		if end := strings.IndexByte(text, ']') + 1; end < len(text) {
+			return &syntaxError{problemIPv6, host.start + end}
 		}
+	} else if _, err := url.Parse("x://" + strings.ReplaceAll(text, "\x00", "0")); err != nil {
+		return &syntaxError{"invalid host", host.start}
 	}
 	if needsPort && colon == sp.end && !hasRef {
 		return &syntaxError{"host has no port", host.start}

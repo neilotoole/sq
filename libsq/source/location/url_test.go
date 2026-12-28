@@ -54,9 +54,17 @@ func parseURL(t *testing.T, typ drivertype.Type, text string) (parts, params url
 	if typ == drivertype.ClickHouse {
 		hosts = strings.Split(hosts[0], ",")
 	}
-	require.True(t, slices.ContainsFunc(hosts, hasLargePort) || slices.ContainsFunc(hosts, hasColonInHost) ||
-		typ == drivertype.ClickHouse && slices.ContainsFunc(hosts, hasTextBeforeBracket) ||
-		hasNULInFragment(text), "%s: %q", err, text)
+	problem, _, _ := strings.Cut(err.Error(), " at offset ")
+	var allowed bool
+	switch problem {
+	case "invalid port":
+		allowed = slices.ContainsFunc(hosts, hasLargePort) || slices.ContainsFunc(hosts, hasColonInHost)
+	case "invalid host":
+		allowed = typ == drivertype.ClickHouse && slices.ContainsFunc(hosts, hasTextBeforeBracket)
+	case "NUL isn't allowed":
+		allowed = hasNULInFragment(text)
+	}
+	require.True(t, allowed, "%s: %q", err, text)
 	return nil, nil, false
 }
 
@@ -128,42 +136,43 @@ func FuzzParseURL_MySQL(f *testing.F) {
 
 		// The rest is what GenMysql does in dburl, and what ParseDSN does with the result.
 		host, port, dbName := parts.Get("host"), parts.Get("port"), parts.Get("database")
-		isSocket := host+port == "." || host+port == "" && dbName != ""
-		if splitsDSN(dbName, isSocket) {
-			return
+		user, password := parts.Get("user"), parts.Get("password")
+		if !hasAtInPath(dbName) && !hasColonInUser(user) && !hasPasswordOnly(user, password) {
+			require.Equal(t, user, cfg.User)
+			require.Equal(t, password, cfg.Passwd)
 		}
-		if isSocket {
+
+		if host+port == "." || host+port == "" && dbName != "" { // It's a socket.
+			if hasAtInPath(dbName) {
+				return
+			}
 			if host == "" {
 				dbName = "/" + dbName
 			}
 			require.Equal(t, path.Join(host, dbName), cfg.Addr)
 			require.Empty(t, cfg.DBName) // There's no such socket, so all of it is the path.
-		} else {
-			host = trimBrackets(host)
-			if host == "" {
-				host = "localhost"
-			}
-			if port == "" || port == ":" {
-				port = ":3306"
-			}
-			addr := host + port
-			if _, _, err = net.SplitHostPort(addr); err != nil {
-				addr = net.JoinHostPort(addr, "3306")
-			}
-			require.Equal(t, addr, cfg.Addr)
-
-			dbName, _, _ = strings.Cut(dbName, "?")
-			dbName, err = url.PathUnescape(dbName) // It's decoded twice.
-			require.NoError(t, err)
-			require.Equal(t, dbName, cfg.DBName)
-		}
-
-		user, password := parts.Get("user"), parts.Get("password")
-		if hasColonInUser(user) || hasPasswordOnly(user, password) {
 			return
 		}
-		require.Equal(t, user, cfg.User)
-		require.Equal(t, password, cfg.Passwd)
+		if hasSlashInDatabase(dbName) {
+			return
+		}
+		host = trimBrackets(host)
+		if host == "" {
+			host = "localhost"
+		}
+		if port == "" || port == ":" {
+			port = ":3306"
+		}
+		addr := host + port
+		if _, _, err = net.SplitHostPort(addr); err != nil {
+			addr = net.JoinHostPort(addr, "3306")
+		}
+		require.Equal(t, addr, cfg.Addr)
+
+		dbName, _, _ = strings.Cut(dbName, "?")
+		dbName, err = url.PathUnescape(dbName) // It's decoded twice.
+		require.NoError(t, err)
+		require.Equal(t, dbName, cfg.DBName)
 	})
 }
 
@@ -329,10 +338,16 @@ func hasNULInFragment(text string) bool {
 	return strings.Contains(fragment, "\x00")
 }
 
-// splitsDSN returns true if the path of a MySQL URL has a delimiter in it that changes how
-// go-sql-driver splits the DSN, because dburl doesn't escape the path in it.
-func splitsDSN(dbName string, isSocket bool) bool {
-	return !isSocket && strings.Contains(dbName, "/") || isSocket && strings.Contains(dbName, "@")
+// hasAtInPath returns true if there's an "@" in the path of a MySQL URL. dburl doesn't escape
+// the path in the DSN, so go-sql-driver can take the "@" for the end of the login.
+func hasAtInPath(dbName string) bool {
+	return strings.Contains(dbName, "@")
+}
+
+// hasSlashInDatabase returns true if there's a "/" in the database of a MySQL URL. dburl doesn't
+// escape it in the DSN, so go-sql-driver takes what's before it for part of the address.
+func hasSlashInDatabase(dbName string) bool {
+	return strings.Contains(dbName, "/")
 }
 
 // hasColonInUser returns true if there's a ":" in the user of a MySQL URL, typed as "%3A".
