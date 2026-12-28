@@ -2,9 +2,9 @@ package progress
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
+	runewidth "github.com/mattn/go-runewidth"
 	mpb "github.com/vbauerster/mpb/v8"
 	"github.com/vbauerster/mpb/v8/decor"
 
@@ -201,14 +201,10 @@ func nopWidget(p *Progress, wc decor.WC) decor.Decorator {
 	return colorize(decor.Name("", wc), p.colors.Size) // Shouldn't matter which color we use
 }
 
+// msgWidth returns msg shortened or padded to exactly msgMaxLen terminal
+// columns. It measures with runewidth, as mpb does to align the bars.
 func msgWidth(msg string) string {
-	switch {
-	case len(msg) < msgMaxLen:
-		msg += strings.Repeat(" ", msgMaxLen-len(msg))
-	case len(msg) > msgMaxLen:
-		msg = stringz.Ellipsify(msg, msgMaxLen)
-	}
-	return msg
+	return runewidth.FillRight(stringz.Ellipsify(msg, msgMaxLen), msgMaxLen)
 }
 
 func staticMsgWidget(p *Progress, msg string) decor.Decorator {

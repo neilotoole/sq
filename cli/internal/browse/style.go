@@ -1,11 +1,13 @@
 package browse
 
 import (
+	"math"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
@@ -44,6 +46,35 @@ func Restyle(pr *output.Printing, style *colorz.Style, add, remove colorz.Attr) 
 	spec.Attrs = (spec.Attrs | add) &^ remove
 	st := colorz.NewStyle(spec)
 	return func(s string) string { return st.Sprint(s) }
+}
+
+// Shade returns a background color to mark one row of a dark or light terminal,
+// such as the selected one. Text keeps its colors on it. Shade returns the zero
+// Color if depth is 16 colors: that palette has no shade that's sure to be close
+// to the terminal's background.
+func Shade(bg theme.Background, depth colorz.Depth) colorz.Color {
+	shade := colorz.RGBColor(59, 66, 82)
+	if bg == theme.Light {
+		shade = colorz.RGBColor(230, 236, 244)
+	}
+	return colorz.Spec{Bg: shade}.ForDepth(depth).Bg
+}
+
+// SoftShade returns a background color to set a block of text apart. Shade's
+// color can be too heavy for that. It's also fixed, so how much it stands out
+// depends on the terminal. SoftShade's color is instead term, the terminal's own
+// background color, a little lighter, or a little darker if bg is light. If term
+// is zero, because the terminal didn't report it, SoftShade is the same as Shade.
+func SoftShade(term colorz.Color, bg theme.Background, depth colorz.Depth) colorz.Color {
+	if term.IsZero() {
+		return Shade(bg, depth)
+	}
+	toward := 255.0
+	if bg == theme.Light {
+		toward = 0
+	}
+	mix := func(ch uint8) uint8 { return uint8(math.Round(float64(ch) + 0.06*(toward-float64(ch)))) }
+	return colorz.Spec{Bg: colorz.RGBColor(mix(term.R), mix(term.G), mix(term.B))}.ForDepth(depth).Bg
 }
 
 // WrapPath splits path into lines at most width columns wide, breaking

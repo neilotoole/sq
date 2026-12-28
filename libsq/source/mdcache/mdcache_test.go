@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -350,8 +351,7 @@ func newCacheWithBadSrc(t *testing.T) *mdcache.Cache {
 	coll := &source.Collection{}
 	bad := &source.Source{
 		Handle:   "@bad",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3:/missing-prefix/foo.db",
+		Location: location.Parse(drivertype.SQLite, "sqlite3:/missing-prefix/foo.db"),
 	}
 	require.NoError(t, coll.Add(bad))
 	c := mdcache.New(th.Log(), coll, th.Grips())
@@ -392,8 +392,7 @@ func newCacheWithCorruptSrc(t *testing.T) *mdcache.Cache {
 	coll := &source.Collection{}
 	bad := &source.Source{
 		Handle:   "@corrupt",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + p,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+p),
 	}
 	require.NoError(t, coll.Add(bad))
 	c := mdcache.New(th.Log(), coll, th.Grips())
@@ -467,8 +466,7 @@ func TestCache_SourceMeta_brokenView(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@broken_view",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "broken_view.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "broken_view.db")),
 	}
 	for _, stmt := range []string{
 		"CREATE TABLE gone (v INTEGER)",
@@ -487,6 +485,25 @@ func TestCache_SourceMeta_brokenView(t *testing.T) {
 	require.Error(t, err)
 	require.Nil(t, md)
 	require.Contains(t, err.Error(), "gone")
+}
+
+// A failed properties query on both sides must not make sq diff report equality.
+func TestCache_DBPropertiesPair_notExist(t *testing.T) {
+	th := testh.New(t)
+	missing := func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"error":"no such table: main.missing"}]}`))
+	}
+	left := newFakeRqliteSrc(t, "@left", missing)
+	right := newFakeRqliteSrc(t, "@right", missing)
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(left))
+	require.NoError(t, coll.Add(right))
+	c := mdcache.New(th.Log(), coll, th.Grips())
+	t.Cleanup(func() { _ = c.Close() })
+
+	_, _, err := c.DBPropertiesPair(th.Context, left, right)
+	require.ErrorAs(t, err, new(*driver.NotExistError))
+	require.ErrorContains(t, err, "main.missing")
 }
 
 // TestCache_TableNames_notExist verifies that TableNames returns an error, not
@@ -558,9 +575,8 @@ func TestCache_TableNamesPair_failsFast(t *testing.T) {
 }
 
 // newFakeRqliteSrc returns an rqlite source with handle, pointed at a local
-// fake rqlite server. The server answers a catalog query (one on
-// sqlite_master) with catalogFn, and any other query, such as the ping, with a
-// single row.
+// fake rqlite server. The server answers catalog and pragma discovery
+// queries with catalogFn and other queries, such as the ping, with a single row.
 func newFakeRqliteSrc(t *testing.T, handle string, catalogFn http.HandlerFunc) *source.Source {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -570,7 +586,8 @@ func newFakeRqliteSrc(t *testing.T, handle string, catalogFn http.HandlerFunc) *
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
-		if strings.Contains(r.URL.RawQuery+string(body), "sqlite_master") {
+		query := r.URL.RawQuery + string(body)
+		if strings.Contains(query, "sqlite_master") || strings.Contains(query, "pragma_pragma_list") {
 			catalogFn(w, r)
 			return
 		}
@@ -579,9 +596,9 @@ func newFakeRqliteSrc(t *testing.T, handle string, catalogFn http.HandlerFunc) *
 	t.Cleanup(server.Close)
 
 	return &source.Source{
-		Handle:   handle,
-		Type:     drivertype.Rqlite,
-		Location: "rqlite://" + server.Listener.Addr().String() + "?disableClusterDiscovery=true",
+		Handle: handle,
+		Location: location.Parse(drivertype.Rqlite,
+			"rqlite://"+server.Listener.Addr().String()+"?disableClusterDiscovery=true"),
 	}
 }
 
@@ -598,8 +615,7 @@ func TestCache_TableMetaPair_failureDoesNotCancelPeer(t *testing.T) {
 	coll := th.NewCollection(sakila.SL3)
 	bad := &source.Source{
 		Handle:   "@bad",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3:/missing-prefix/foo.db",
+		Location: location.Parse(drivertype.SQLite, "sqlite3:/missing-prefix/foo.db"),
 	}
 	require.NoError(t, coll.Add(bad))
 	c := mdcache.New(th.Log(), coll, th.Grips())

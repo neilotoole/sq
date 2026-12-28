@@ -7,7 +7,6 @@ options:
 collection:
   active.source: "@prod/pg"
   active.group: prod
-  scratch: ""
   sources:
   - handle: "@prod/pg"
     driver: postgres

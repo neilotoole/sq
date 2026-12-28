@@ -1,9 +1,6 @@
 package cli
 
 import (
-	"context"
-	"fmt"
-
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/explore"
@@ -44,33 +41,21 @@ inside a table group to collapse it. Press f to list foreign keys,
 enter to follow one, and b to return. Press ? for all keys or q to
 quit. Browsing leaves the active source unchanged.
 
-With --emit-handle (-q), q prints the selected address to stdout. When
-stdout is redirected, the browser uses the terminal on stderr. Use
-ctrl+c to cancel without printing a selection.
-
-With --no-tui or without a terminal, print the source overview. With
--q in this case, print only the initial address.`,
+The browser needs an interactive terminal. In scripts, use "sq inspect"
+instead.`,
 		Example: `  # Browse sources.
   $ sq explore
 
   # Open the actor table.
-  $ sq explore @sakila.actor
-
-  # Print the source overview.
-  $ sq explore --no-tui @sakila
-
-  # Export the table you choose.
-  $ table=$(sq explore -q @sakila) && [ -n "$table" ] && sq "$table" --csv > rows.csv`,
+  $ sq explore @sakila.actor`,
 	}
 
-	cmd.Flags().BoolP(flag.ExploreEmitHandle, flag.ExploreEmitHandleShort, false, flag.ExploreEmitHandleUsage)
-	cmd.Flags().Bool(flag.ExploreNoTUI, false, flag.ExploreNoTUIUsage)
 	cmd.Flags().Int(flag.ExplorePreviewRows, 100, flag.ExplorePreviewRowsUsage)
 	cmd.Flags().String(flag.ActiveSchema, "", flag.ActiveSchemaUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.ActiveSchema,
 		activeSchemaCompleter{getSchemaTargetViaQuery}.complete))
 	reg.describe(cmd, []helpArgument{{
-		Name: "target", Description: "Source or table to explore. Omit for piped input or the active source.",
+		Name: "target", Description: "Source or table to explore. Omit for the active source.",
 		Forms: []argumentForm{
 			{Name: "source", Syntax: "@HANDLE", Description: "Browse a source."},
 			{Name: "table", Syntax: "@HANDLE.TABLE", Description: "Select a table in the named source."},
@@ -80,9 +65,21 @@ With --no-tui or without a terminal, print the source overview. With
 	return cmd
 }
 
+// The explore browser's terminal check, and the browser itself. Tests replace
+// them, since go test has no terminal.
+var (
+	exploreIsTerminal = termz.IsTerminal
+	exploreRun        = explore.Run
+)
+
 func execExplore(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
+
+	// Check this first, before reading stdin or connecting to a source.
+	if err := checkExploreTerminal(ru); err != nil {
+		return err
+	}
 
 	var req inspectRequest
 	if len(args) != 0 {
@@ -112,25 +109,10 @@ func execExplore(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	emit, _ := cmd.Flags().GetBool(flag.ExploreEmitHandle)
-	noTUI, _ := cmd.Flags().GetBool(flag.ExploreNoTUI)
 	previewRows, _ := cmd.Flags().GetInt(flag.ExplorePreviewRows)
 
 	if previewRows < 1 {
 		return errz.New("--preview-rows must be positive")
-	}
-
-	// In a command substitution, leave stdout for the selected address.
-	out, pr := ru.Stdout, ru.Writers.PrOut
-	if emit && !termz.IsTerminal(out) {
-		out, pr = ru.Stderr, ru.Writers.PrErr
-	}
-	if noTUI || !termz.IsTerminal(out) || !termz.IsTerminal(ru.Stdin) {
-		if emit {
-			_, err = fmt.Fprintln(ru.Out, explore.Address(src.Handle, req.table))
-			return errz.Err(err)
-		}
-		return runExploreNoTUI(ctx, ru, src)
 	}
 
 	// Collection.Sources returns config-file (insertion) order; sort by
@@ -144,7 +126,7 @@ func execExplore(cmd *cobra.Command, args []string) error {
 		FocusedTable:  req.table,
 		Active:        ru.Config.Collection.Active(),
 		OpenTables:    len(args) > 0,
-		Pr:            pr,
+		Pr:            ru.Writers.PrOut,
 		PreviewRows:   previewRows,
 		Progress:      progressEnabled(src.Options),
 		ProgressDelay: OptProgressDelay.Get(src.Options),
@@ -157,31 +139,17 @@ func execExplore(cmd *cobra.Command, args []string) error {
 		ctx = progress.NewContext(ctx, nil)
 	}
 
-	finalHandle, err := explore.Run(ctx, ru, cfg, ru.Stdin, out)
-	if err != nil {
-		return err
-	}
-	if emit && finalHandle != "" {
-		_, err = fmt.Fprintln(ru.Out, finalHandle)
-		return errz.Err(err)
-	}
-	return nil
+	return exploreRun(ctx, ru, cfg, ru.Stdin, ru.Stdout)
 }
 
-// runExploreNoTUI prints the same overview as sq inspect --overview.
-func runExploreNoTUI(ctx context.Context, ru *run.Run, src *source.Source) error {
-	grip, err := ru.Grips.Open(ctx, src, driver.ModeReadOnly)
-	if err != nil {
-		return errz.Wrapf(err, "failed to open %s", src.Handle)
+// checkExploreTerminal returns an error if the browser can't run: it needs a
+// terminal for both input and output.
+func checkExploreTerminal(ru *run.Run) error {
+	switch {
+	case !exploreIsTerminal(ru.Stdout):
+		return errz.New("explore: stdout isn't a terminal")
+	case ru.Stdin == nil || !exploreIsTerminal(ru.Stdin):
+		return errz.New("explore: stdin isn't a terminal")
 	}
-	srcMeta, err := grip.SourceMetadata(ctx, true)
-	if err != nil {
-		return errz.Wrapf(err, "failed to read %s source metadata", src.Handle)
-	}
-	// Display the stored location, as in sq inspect.
-	srcMeta.Location, srcMeta.SecretsResolved = src.Location, src.SecretsResolved
-	if !OptVerbose.Get(src.Options) {
-		srcMeta.DBProperties = nil
-	}
-	return ru.Writers.Metadata.SourceMetadata(srcMeta, false)
+	return nil
 }

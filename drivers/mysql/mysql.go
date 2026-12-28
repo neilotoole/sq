@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/samber/lo"
@@ -35,7 +36,6 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -59,7 +59,8 @@ var _ driver.SQLDriver = (*driveri)(nil)
 
 // driveri is the MySQL implementation of driver.Driver.
 type driveri struct {
-	log *slog.Logger
+	log           *slog.Logger
+	retryInterval *time.Duration
 }
 
 // ConnParams implements driver.SQLDriver.
@@ -110,8 +111,17 @@ func (d *driveri) ErrWrapFunc() func(error) error {
 }
 
 // DBProperties implements driver.SQLDriver.
-func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	return getDBProperties(ctx, db)
+func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (props map[string]any, err error) {
+	interval := tuning.OptMaxRetryInterval.Get(options.FromContext(ctx))
+	if d.retryInterval != nil {
+		interval = *d.retryInterval
+	}
+	err = doRetryWithInterval(ctx, interval, func() error {
+		var readErr error
+		props, readErr = getDBProperties(ctx, db)
+		return readErr
+	})
+	return props, err
 }
 
 // DriverMetadata implements driver.Driver.
@@ -146,7 +156,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		IntBool:        true,
 		MaxBatchValues: 250,
 		Ops:            dialect.DefaultOps(),
-		ExecModeFor:    dialect.DefaultExecModeFor,
+		ExecModeFor:    execModeFor,
 		Joins:          lo.Without(jointype.All(), jointype.FullOuter),
 		Catalog:        false,
 	}
@@ -180,7 +190,9 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.FunctionOverrides[ast.FuncNameSum] = render.FuncOverrideCastResult("DECIMAL(65, 30)")
 	r.FunctionOverrides[ast.FuncNameCatalog] = doRenderFuncCatalog
 	r.FunctionOverrides[ast.FuncNameRowNum] = renderFuncRowNum
-	r.RowNumGroupKeyIsAlias = d.rowNumGroupKeyIsAlias
+	r.BitwiseNot = renderBitwiseNot
+	r.RowNumGroupKey = true
+	r.InputHasCol = d.inputHasCol
 	r.FunctionOverrides[ast.FuncNameContains] = renderFuncContainsBinary
 	r.FunctionOverrides[ast.FuncNameStartsWith] = renderFuncStartsWithBinary
 	r.FunctionOverrides[ast.FuncNameEndsWith] = renderFuncEndsWithBinary
@@ -462,7 +474,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tablefq.New(destTbl), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -563,20 +575,20 @@ func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifEx
 	return errw(err)
 }
 
-// rowNumGroupKeyIsAlias checks whether the input has a column named name.
-// Preparing the SELECT lets the server resolve the name without executing
-// the query, including when from is a subquery. Only a missing column lets
-// GROUP BY fall back to the rownum() alias.
-func (d *driveri) rowNumGroupKeyIsAlias(ctx context.Context, db sqlz.Preparer, from, name string) (bool, error) {
+// inputHasCol implements render.Renderer.InputHasCol. Preparing the SELECT
+// lets the server resolve the name without executing the query, including when
+// from is a subquery. Only a missing column lets GROUP BY fall back to the
+// rownum() alias.
+func (d *driveri) inputHasCol(ctx context.Context, db sqlz.DB, from, name string) (bool, error) {
 	query := "SELECT " + d.Dialect().Enquote(name) + " " + from
 	stmt, err := db.PrepareContext(ctx, query)
 	if hasErrCode(err, errNumUnknownColumn) {
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
 		return false, errw(err)
 	}
-	return false, errw(stmt.Close())
+	return true, errw(stmt.Close())
 }
 
 // TableColumnTypes implements driver.SQLDriver.
@@ -679,7 +691,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 		return nil, false, errw(err)
 	}
 
-	tinyInt1IsBool, err = tinyInt1Bool(src.Location, options.Merge(options.FromContext(ctx), src.Options))
+	tinyInt1IsBool, err = tinyInt1Bool(src.Location.Reveal(), options.Merge(options.FromContext(ctx), src.Options))
 	if err != nil {
 		return nil, false, err
 	}
@@ -701,20 +713,20 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 		cfg.DBName = src.Schema
 	}
 
-	connector, err := mysql.NewConnector(cfg)
+	impl, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, false, errw(err)
 	}
 
-	db = sql.OpenDB(connector)
+	db = sql.OpenDB(&connector{Connector: impl})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, tinyInt1IsBool, nil
 }
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.MySQL {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.MySQL, src.Type)
+	if src.Type() != drivertype.MySQL {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.MySQL, src.Type())
 	}
 	return src, nil
 }
@@ -779,11 +791,12 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 // If parseTime is true, the param "parseTime=true" is added. This
 // is because of: https://stackoverflow.com/questions/29341590/how-to-parse-time-from-database/29343013#29343013
 func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
-	if !strings.HasPrefix(src.Location, "mysql://") || len(src.Location) < 10 {
+	loc := src.Location.Reveal()
+	if !strings.HasPrefix(loc, "mysql://") || len(loc) < 10 {
 		return "", errz.Errorf("invalid source location for %s", src.Handle)
 	}
 
-	u, err := dburl.Parse(src.Location)
+	u, err := dburl.Parse(loc)
 	if err != nil {
 		return "", errz.Wrapf(errw(httpz.URLErrorReason(err)), "invalid source location for %s", src.Handle)
 	}
@@ -795,14 +808,14 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 
 	myCfg, err := mysql.ParseDSN(driverDSN) // verify
 	if err != nil {
-		if location.HasAmbiguousUserinfo(src.Location) {
+		if src.Location.Ambiguous() {
 			// The error could quote part of a password with an unescaped '/',
 			// '?' or '#' in it.
 			return "", errz.Errorf("invalid source location for %s", src.Handle)
 		}
 		// The location is a valid URL, so its password can be masked, and the
 		// rest of it shows which parameter has an invalid value.
-		return "", errz.Wrapf(errw(err), "invalid source location %s", src.RedactedLocation())
+		return "", errz.Wrapf(errw(err), "invalid source location %s", src.Location.Display())
 	}
 
 	myCfg.ParseTime = parseTime
@@ -819,7 +832,10 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 // is done, fn's error is returned if it wraps ctx's cause, and otherwise the
 // cause (see causeErr).
 func doRetry(ctx context.Context, fn func() error) error {
-	maxRetryInterval := tuning.OptMaxRetryInterval.Get(options.FromContext(ctx))
+	return doRetryWithInterval(ctx, tuning.OptMaxRetryInterval.Get(options.FromContext(ctx)), fn)
+}
+
+func doRetryWithInterval(ctx context.Context, maxRetryInterval time.Duration, fn func() error) error {
 	err := retry.Do(ctx, maxRetryInterval, fn, isRetryable)
 	if err == nil {
 		return nil
@@ -836,10 +852,9 @@ func doRetry(ctx context.Context, fn func() error) error {
 	return err
 }
 
-// tblfmt formats a table name for use in a query. The arg can be a string,
-// or a tablefq.T.
-func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, stringz.BacktickQuote)
+// tblfmt formats a table name for use in a query.
+func tblfmt(tbl tablefq.T) string {
+	return tbl.Render(stringz.BacktickQuote)
 }
 
 // catalogDef is the only catalog name that MySQL and MariaDB use: the value
@@ -848,12 +863,14 @@ const catalogDef = "def"
 
 const selectCatalog = `SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1`
 
+// doRenderFuncCatalog renders catalog(). As with CurrentCatalog, the result is
+// catalogDef when no database is selected, and so the lookup finds no row.
 func doRenderFuncCatalog(_ *render.Context, fn *ast.FuncNode) (string, error) {
 	if fn.FuncName() != ast.FuncNameCatalog {
 		// Shouldn't happen
 		return "", errz.Errorf("expected %s function, got %q", ast.FuncNameCatalog, fn.FuncName())
 	}
 
-	const frag = `(` + selectCatalog + `)`
+	const frag = `COALESCE((` + selectCatalog + `), '` + catalogDef + `')`
 	return frag, nil
 }

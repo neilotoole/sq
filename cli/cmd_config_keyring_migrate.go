@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 const (
@@ -126,7 +127,7 @@ func execConfigKeyringMigrate(cmd *cobra.Command, args []string) error {
 	}
 
 	if !cmdFlagIsSetTrue(cmd, flagMigrateYes) {
-		ok, err := promptYesNo(ru.Stdin, ru.Out, "Proceed with migration?")
+		ok, err := promptYesNo(ctx, ru.Stdin, ru.Out, "Proceed with migration?")
 		if err != nil {
 			return err
 		}
@@ -158,7 +159,7 @@ func selectMigrateSources(ru *run.Run, args []string) ([]*source.Source, error) 
 func buildMigratePlans(srcs []*source.Source) []migratePlan {
 	out := make([]migratePlan, 0, len(srcs))
 	for _, s := range srcs {
-		out = append(out, migratePlan{src: s, reason: migrateSkipReason(s.Location)})
+		out = append(out, migratePlan{src: s, reason: migrateSkipReason(s.Location.Reveal())})
 	}
 	return out
 }
@@ -203,8 +204,8 @@ func applyMigratePlans(ctx context.Context, ru *run.Run, plans []migratePlan) (
 	// rewritten in memory, so a later failure can roll the whole batch back.
 	type applied struct {
 		src *source.Source
+		old location.Loc
 		id  string
-		old string
 	}
 	var done []applied
 
@@ -257,11 +258,11 @@ func applyMigratePlans(ctx context.Context, ru *run.Run, plans []migratePlan) (
 		// here; storing the template bytes verbatim would hand the
 		// driver a wrong (still-escaped) credential. Safe because
 		// migrateSkipReason guarantees zero placeholder refs.
-		if err = kr.Set(ctx, id, secret.Unescape(p.src.Location)); err != nil {
+		if err = kr.Set(ctx, id, secret.Unescape(p.src.Location.Reveal())); err != nil {
 			return failAll("write keyring for " + p.src.Handle + ": " + err.Error())
 		}
 		done = append(done, applied{src: p.src, id: id, old: p.src.Location})
-		p.src.Location = "${keyring:" + id + "}"
+		p.src.Location = p.src.Location.WithText("${keyring:" + id + "}")
 	}
 
 	if len(done) == 0 {
@@ -280,7 +281,7 @@ func applyMigratePlans(ctx context.Context, ru *run.Run, plans []migratePlan) (
 		rows = append(rows, output.KeyringMigrateRow{
 			Handle:      a.src.Handle,
 			Status:      output.KeyringMigrateStatusMigrated,
-			NewLocation: a.src.Location,
+			NewLocation: a.src.Location.Display(),
 		})
 	}
 	return rows, nil
@@ -346,12 +347,22 @@ func migrateSkipReason(loc string) string {
 // default, returns false. Matching is case-insensitive and trims surrounding
 // whitespace. Any other input is an error (it does not retry), as is EOF with
 // no answer given, so the caller exits non-zero rather than treating it as a
-// silent "no".
-func promptYesNo(in io.Reader, out io.Writer, prompt string) (bool, error) {
+// silent "no". If ctx is canceled, it returns the cancellation error.
+func promptYesNo(ctx context.Context, in io.Reader, out io.Writer, prompt string) (bool, error) {
+	if ctx.Err() != nil {
+		// Don't show the prompt.
+		return false, errz.Err(context.Cause(ctx))
+	}
+
 	fmt.Fprintf(out, "%s [y/N] ", prompt)
-	line, err := bufio.NewReader(in).ReadString('\n')
+	line, err := awaitInput(ctx, func() (string, error) { return bufio.NewReader(in).ReadString('\n') })
+	if ctx.Err() != nil {
+		// End the prompt's line, so that the error is on a line of its own.
+		fmt.Fprintln(out)
+		return false, errz.Err(context.Cause(ctx))
+	}
 	if err != nil && !errors.Is(err, io.EOF) {
-		return false, errz.Err(err)
+		return false, err
 	}
 
 	resp := strings.TrimSpace(line)

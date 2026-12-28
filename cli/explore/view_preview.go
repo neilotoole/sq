@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/cli/output/theme"
@@ -49,21 +50,18 @@ type previewGrid struct {
 	rows     [][]string
 }
 
-// Keep the data colors readable on the selected row. On a 16-color
-// terminal the palette has no reliable shade close to the background.
+// Keep the data colors readable on the selected row. A 16-color terminal has
+// no shade for it, so underline the row instead.
 func previewRowStyle(pr *output.Printing) *colorz.Style {
 	if pr.IsMonochrome() {
 		return nil
 	}
 	palette := pr.Theme()
-	if palette.Depth() == colorz.Depth16 {
+	shade := browse.Shade(palette.Background(), palette.Depth())
+	if shade.IsZero() {
 		return colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrUnderline})
 	}
-	bg := colorz.RGBColor(59, 66, 82)
-	if palette.Background() == theme.Light {
-		bg = colorz.RGBColor(230, 236, 244)
-	}
-	return colorz.NewStyle(colorz.Spec{Bg: bg}.ForDepth(palette.Depth()))
+	return colorz.NewStyle(colorz.Spec{Bg: shade})
 }
 
 var typeHints = map[kind.Kind]string{

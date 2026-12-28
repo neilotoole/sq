@@ -45,6 +45,17 @@ func TestDialect_NeverReturnsRows(t *testing.T) {
 			want: true,
 		},
 		{name: "two_deletes", d: std, sql: "DELETE FROM t WHERE id = 1; DELETE FROM u;", want: true},
+		{name: "with_delete", d: std, sql: "WITH x AS (SELECT 1) DELETE FROM t", want: true},
+		{name: "with_replace", d: std, sql: "WITH x AS (SELECT 1 AS n) REPLACE INTO t SELECT n FROM x", want: true},
+		{
+			name: "with_dml_cte_then_insert",
+			d:    std,
+			sql:  "WITH d AS (DELETE FROM t RETURNING *) INSERT INTO u SELECT * FROM d",
+			want: true,
+		},
+		{name: "with_delete_then_delete", d: std, sql: "WITH x AS (SELECT 1) DELETE FROM t; DELETE FROM u", want: true},
+		{name: "delete_then_with_delete", d: std, sql: "DELETE FROM t; WITH x AS (SELECT 1) DELETE FROM u", want: true},
+		{name: "leading_semicolon", d: std, sql: "; DELETE FROM t", want: true},
 		{name: "create_then_insert", d: std, sql: "CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1)", want: true},
 
 		// A semicolon or keyword in a string or a quoted name doesn't count.
@@ -60,7 +71,12 @@ func TestDialect_NeverReturnsRows(t *testing.T) {
 
 		{name: "select", d: std, sql: "SELECT 1", want: false},
 		{name: "paren_select", d: std, sql: "(SELECT 1)", want: false},
-		{name: "with_delete", d: std, sql: "WITH x AS (SELECT 1) DELETE FROM t", want: false},
+		{name: "with_select", d: std, sql: "WITH x AS (SELECT 1) SELECT * FROM x", want: false},
+		{name: "with_delete_returning", d: std, sql: "WITH x AS (SELECT 1) DELETE FROM t RETURNING id", want: false},
+		{name: "with_dml_cte", d: std, sql: "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", want: false},
+		{name: "with_delete_then_select", d: std, sql: "WITH x AS (SELECT 1) DELETE FROM t; SELECT 1", want: false},
+		{name: "delete_then_with_select", d: std, sql: "DELETE FROM t; WITH x AS (SELECT 1) SELECT * FROM x;", want: false},
+		{name: "with_unclosed_paren", d: std, sql: "WITH x AS (SELECT 1 DELETE FROM t", want: false},
 		{name: "returning", d: std, sql: "DELETE FROM t RETURNING id", want: false},
 		{name: "returning_newline", d: std, sql: "delete from t\nreturning*", want: false},
 		{name: "second_statement", d: std, sql: "CREATE TEMP TABLE x AS SELECT 1; SELECT * FROM x", want: false},
@@ -115,6 +131,14 @@ func TestDialect_NeverReturnsRows(t *testing.T) {
 
 		{name: "tsql/delete", d: tsql, sql: "DELETE FROM t", want: true},
 		{name: "tsql/subquery", d: tsql, sql: "DELETE FROM t WHERE id IN (SELECT id FROM u)", want: true},
+		{name: "tsql/with_delete", d: tsql, sql: ";WITH [x] AS (SELECT 1 AS n) DELETE FROM x", want: true},
+		{name: "tsql/with_output", d: tsql, sql: "WITH x AS (SELECT 1 AS n) DELETE FROM x OUTPUT deleted.n", want: false},
+		{
+			name: "tsql/with_no_separator",
+			d:    tsql,
+			sql:  "WITH x AS (SELECT 1 AS n) DELETE FROM x SELECT id FROM t",
+			want: false,
+		},
 		{name: "tsql/output", d: tsql, sql: "DELETE FROM t OUTPUT deleted.id", want: false},
 		{name: "tsql/no_separator", d: tsql, sql: "CREATE TABLE #t (id INT) SELECT id FROM #t", want: false},
 	}

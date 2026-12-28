@@ -249,14 +249,9 @@ func (ew *expandPingWriter) Close() error {
 // location and delegate unchanged.
 //
 // Like the source/group expand paths, an already-resolved location is
-// skipped (re-resolving a literal would unescape '$$' a second time and
-// corrupt it; see maybeExpandSource). metadata.Source.SecretsResolved
-// carries that bit: drivers populate srcMeta.Location from the grip's
-// resolved source but leave SecretsResolved false; execInspect resets
-// the location to the stored template and sets SecretsResolved from the
-// source (cmd_inspect.go). Any future SourceMetadata caller that passes
-// an already-resolved location must set srcMeta.SecretsResolved so this
-// decorator skips it.
+// skipped (see expandLocation). Drivers populate srcMeta.Location from the
+// grip's source, whose location is usually resolved; execInspect resets it
+// to the stored one, which is usually a template (cmd_inspect.go).
 //
 // Note: because expansion happens at write time, a malformed ${...}
 // placeholder under --expand surfaces here (after the source has been
@@ -272,18 +267,14 @@ var _ output.MetadataWriter = (*expandMetadataWriter)(nil)
 
 // SourceMetadata implements output.MetadataWriter.
 func (ew *expandMetadataWriter) SourceMetadata(srcMeta *metadata.Source, showSchema bool) error {
-	if srcMeta != nil && !srcMeta.SecretsResolved && ew.active() {
+	if srcMeta != nil && !srcMeta.Location.Resolved() && ew.active() {
 		ctx, ru := ew.runCtx()
-		loc, resolved, err := expandLocation(ctx, ru, srcMeta.Handle, srcMeta.Location)
+		loc, err := expandLocation(ctx, ru, srcMeta.Handle, srcMeta.Location)
 		if err != nil {
 			return err
 		}
 		clone := *srcMeta
 		clone.Location = loc
-		// Keep the clone self-consistent: a resolved literal location gets
-		// the resolved marker (the lenient branch keeps the template and
-		// leaves resolved false; see expandLocation).
-		clone.SecretsResolved = resolved
 		srcMeta = &clone
 	}
 	return ew.w.SourceMetadata(srcMeta, showSchema)

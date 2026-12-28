@@ -1,18 +1,28 @@
 package postgres
 
 import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/execz"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func toolSrc() *source.Source {
-	return &source.Source{Handle: "@h", Type: drivertype.Pg, Location: pgLoc}
+	return &source.Source{Handle: "@h", Location: location.Parse(drivertype.Pg, pgLoc)}
 }
 
 func TestDumpCatalogCmd(t *testing.T) {
@@ -50,9 +60,9 @@ func TestDumpCatalogCmd_RedactsResolvedPassword(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := toolSrc()
-			src.Location = "postgres://alice@localhost:5432/original?dbname=original&" + tc.key + "=" + tc.password
+			src.Location = location.ParseLiteral(src.Type(),
+				"postgres://alice@localhost:5432/original?dbname=original&"+tc.key+"="+tc.password)
 			src.Catalog = "selected"
-			src.SecretsResolved = true
 
 			cmd, err := DumpCatalogCmd(src, &ToolParams{})
 			require.NoError(t, err)
@@ -67,16 +77,73 @@ func TestDumpCatalogCmd_RedactsResolvedPassword(t *testing.T) {
 	}
 }
 
+// TestToolCmd_LogValue checks that logging a tool's command shows no password,
+// and that the tool still gets it.
+func TestToolCmd_LogValue(t *testing.T) {
+	cmdFns := map[string]func(*source.Source) (*execz.Cmd, error){
+		"dump_catalog":    func(src *source.Source) (*execz.Cmd, error) { return DumpCatalogCmd(src, &ToolParams{}) },
+		"restore_catalog": func(src *source.Source) (*execz.Cmd, error) { return RestoreCatalogCmd(src, &ToolParams{}) },
+		"dump_cluster":    func(src *source.Source) (*execz.Cmd, error) { return DumpClusterCmd(src, &ToolParams{}) },
+		"restore_cluster": func(src *source.Source) (*execz.Cmd, error) { return RestoreClusterCmd(src, &ToolParams{}) },
+		"exec":            func(src *source.Source) (*execz.Cmd, error) { return ExecCmd(src, &ExecToolParams{}) },
+	}
+	locs := []string{
+		"postgres://alice:hunter2@localhost:5432/sakila",
+		"postgresql://alice:hunter2@localhost:5432/sakila",
+		"postgresql://localhost/sakila?user=alice&password=hunter2",
+		"host=localhost user=alice password=hunter2 dbname=sakila",
+		"host=localhost user=alice password='hunter2 x' dbname=sakila",
+	}
+	for name, cmdFn := range cmdFns {
+		for _, loc := range locs {
+			t.Run(name+"/"+loc, func(t *testing.T) {
+				src := &source.Source{
+					Handle:   "@h",
+					Location: location.ParseLiteral(drivertype.Pg, loc),
+					// A keyword string works only without a timeout.
+					Options: options.Options{driver.OptConnOpenTimeout.Key(): time.Duration(0)},
+				}
+				cmd, err := cmdFn(src)
+				require.NoError(t, err)
+				require.Contains(t, cmd.String(), "hunter2")
+				require.NotContains(t, cmd.LogValue().String(), "hunter2")
+			})
+		}
+	}
+}
+
 func TestRestoreCatalogCmd(t *testing.T) {
 	src := toolSrc()
 	cmd, err := RestoreCatalogCmd(src, &ToolParams{Verbose: true, NoOwner: true, File: "in.dump", LongFlags: true})
 	require.NoError(t, err)
 	require.Equal(t, "pg_restore", cmd.Name)
 	require.True(t, cmd.CmdDirPath)
-	require.Equal(t, "in.dump", cmd.UsesOutputFile)
+	require.Empty(t, cmd.UsesOutputFile) // The dump is the input.
 	require.True(t, slices.Contains(cmd.Args, "--no-owner"))
 	require.True(t, slices.Contains(cmd.Args, "--create"))
 	require.Equal(t, "in.dump", cmd.Args[len(cmd.Args)-1])
+}
+
+// TestRestoreCatalogCmd_KeepsDump checks that the dump is still there, and
+// unchanged, after a restore that fails.
+func TestRestoreCatalogCmd_KeepsDump(t *testing.T) {
+	for _, verbose := range []bool{false, true} {
+		t.Run(fmt.Sprintf("verbose_%v", verbose), func(t *testing.T) {
+			dir := tu.TempDir(t)
+			dump := filepath.Join(dir, "sakila.dump")
+			require.NoError(t, os.WriteFile(dump, []byte("the only backup"), 0o600))
+
+			cmd, err := RestoreCatalogCmd(toolSrc(), &ToolParams{File: dump, Verbose: verbose})
+			require.NoError(t, err)
+			cmd.Name = filepath.Join(dir, "no-such-tool") // So that it fails.
+			cmd.Stdout, cmd.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
+			require.Error(t, execz.Exec(t.Context(), cmd))
+
+			got, err := os.ReadFile(dump)
+			require.NoError(t, err)
+			require.Equal(t, "the only backup", string(got))
+		})
+	}
 }
 
 func TestDumpClusterCmd(t *testing.T) {
@@ -121,6 +188,8 @@ func TestExecCmd(t *testing.T) {
 	require.Error(t, err)
 
 	// A malformed location surfaces the getPoolConfig error.
-	_, err = ExecCmd(&source.Source{Handle: "@h", Type: drivertype.Pg, Location: "://bad"}, &ExecToolParams{})
+	_, err = ExecCmd(&source.Source{
+		Handle: "@h", Location: location.Parse(drivertype.Pg, "://bad"),
+	}, &ExecToolParams{})
 	require.Error(t, err)
 }

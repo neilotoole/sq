@@ -16,3 +16,9 @@ var GetSourceMetadata = getSourceMetadata
 
 // FormatColumnType exposes the rebuild rule to the column-type harness.
 var FormatColumnType = formatColumnType
+
+// CloseTimeout exposes closeTimeout.
+var CloseTimeout = &closeTimeout
+
+// ConnSchema returns the schema of a connection of the driver.
+func ConnSchema(driverConn any) string { return driverConn.(*conn).schema }
