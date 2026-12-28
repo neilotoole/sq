@@ -256,12 +256,11 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	if err != nil {
 		return errz.Wrap(err, "sql")
 	}
-	if arg.several {
-		return runScript(ctx, ru, fromSrc, grip, srcMode, strings.NewReader(input), libsq.ScriptOpts{Name: sqlArgName})
-	}
-
 	if arg.unsplit {
 		return execSQLUnsplit(ctx, ru, fromSrc, grip, input)
+	}
+	if arg.several {
+		return runScript(ctx, ru, fromSrc, grip, srcMode, strings.NewReader(input), libsq.ScriptOpts{Name: sqlArgName})
 	}
 
 	start := time.Now()
@@ -290,7 +289,8 @@ type sqlArg struct {
 	// several is true if there's more than one statement.
 	several bool
 
-	// unsplit is true if it's not known what statements there are.
+	// unsplit is true if it's not known what statements there are. There can be several
+	// even so, if it's only the later ones that aren't known.
 	unsplit bool
 }
 
@@ -308,7 +308,7 @@ func splitSQLArg(drvr driver.SQLDriver, input string) (arg sqlArg, err error) {
 	// Check all of it before any of it runs.
 	for stmt := arg.stmt; err == nil; {
 		if support.IsPartial != nil && support.IsPartial(stmt) {
-			return sqlArg{unsplit: true}, nil
+			return sqlArg{several: arg.several, unsplit: true}, nil
 		}
 		if stmt, err = splitter.Next(); err == nil {
 			arg.several = true

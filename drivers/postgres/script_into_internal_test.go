@@ -21,6 +21,8 @@ func TestClassifyStmt_SelectInto(t *testing.T) {
 		`SELECT "into" FROM t`:                         true,
 		"SELECT 'into' /* into */":                     true,
 		"WITH q AS (INSERT INTO t VALUES (1)) TABLE q": true,
+		"SELECT xmlelement(name into, 'x')":            true,
+		"SELECT xmlpi(name into) INTO t":               false,
 	} {
 		stmt, err := sqlsplit.New(strings.NewReader(text), sqlsplit.Postgres()).Next()
 		require.NoError(t, err)

@@ -52,9 +52,17 @@ func isSelectInto(stmt sqlsplit.Stmt) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	depth := 0
 	for i, tok := range toks {
-		// After one of these, it's a name.
-		if strings.EqualFold(tok, "INTO") && toks[i-1] != "." && !strings.EqualFold(toks[i-1], "AS") {
+		switch {
+		case tok == "(":
+			depth++
+		case tok == ")":
+			depth--
+		case depth > 0 || !strings.EqualFold(tok, "INTO"):
+			// In parentheses, INTO can only be a name, as in "xmlelement(name into)".
+		case toks[i-1] != "." && !strings.EqualFold(toks[i-1], "AS"):
+			// After one of those, it would be a name too.
 			return true, nil
 		}
 	}

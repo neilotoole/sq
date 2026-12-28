@@ -64,7 +64,8 @@ type ScriptSupport struct {
 
 	// Affected, if non-nil, returns the number of rows that the last query changed.
 	// It's for a database in which one query can both change rows and return others.
-	// It's called once the query has completed.
+	// It's called once the query has completed. Without Start, it can return
+	// dialect.RowsAffectedUnsupported, if the number isn't known.
 	Affected func() int64
 
 	// ErrLine, if non-nil, returns the line of the script where stmt failed with err,
