@@ -137,6 +137,10 @@ type (
 	jsonErr struct{ s string }
 	// jsonPanic panics when it's encoded as JSON.
 	jsonPanic struct{ s string }
+	// nilPanicError is an error that panics if it's nil. Don't use a type that dereferences the nil
+	// pointer instead: on Windows, recovering from that can crash the test binary, because of a Go
+	// bug (https://github.com/golang/go/issues/81238).
+	nilPanicError struct{}
 	// lazy is a slog.LogValuer.
 	lazy struct{ v any }
 	// fickle is a slog.LogValuer that returns another value the second time.
@@ -150,6 +154,13 @@ func (j *jsonErr) MarshalJSON() ([]byte, error) { return nil, errors.New("bad " 
 func (j *jsonPanic) String() string { return "jsonPanic" }
 
 func (j *jsonPanic) MarshalJSON() ([]byte, error) { panic("bad " + j.s) }
+
+func (e *nilPanicError) Error() string {
+	if e == nil {
+		panic("nil error")
+	}
+	return "nilPanicError"
+}
 
 func (l lazy) LogValue() slog.Value { return slog.AnyValue(l.v) }
 
@@ -211,7 +222,7 @@ func TestScrubber_Handler_Values(t *testing.T) {
 // without the scrubber.
 func TestScrubber_Handler_Unchanged(t *testing.T) {
 	err := errz.Wrap(errors.New("bad"), "open")
-	var nilPgErr *pgconn.PgError
+	var nilErr *nilPanicError
 	var nilResp *http.Response
 
 	argLists := append(handlerArgs(),
@@ -222,7 +233,7 @@ func TestScrubber_Handler_Unchanged(t *testing.T) {
 		[]any{"nil_stacks", []*errz.StackTrace(nil), "nil_resp", nilResp},
 		[]any{"errs", []error{errors.New("a"), nil}, "nested", nested{&inner{"a<b", "c"}}},
 		[]any{"", nil, slog.Group("empty"), slog.Group("", "inline", 1), "lazy", lazy{slog.GroupValue()}},
-		[]any{"bad", &jsonErr{"a"}, "panics", &jsonPanic{"a"}, "nil_err", error(nilPgErr)},
+		[]any{"bad", &jsonErr{"a"}, "panics", &jsonPanic{"a"}, "nil_err", error(nilErr)},
 		[]any{"resp", &http.Response{StatusCode: http.StatusOK}},
 	)
 	recordOnly := [][]any{{"stack", errz.Stacks(err)}, {"stack", errz.LastStack(err)}}
