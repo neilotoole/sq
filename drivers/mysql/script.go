@@ -76,6 +76,12 @@ func isPartial(stmt sqlsplit.Stmt) bool {
 func routineBody(toks []string) (body []string, ok bool) {
 	switch toks[0] {
 	case "CREATE", "ALTER":
+	case "SET":
+		i := setStatementForIndex(toks)
+		if i < 0 {
+			return nil, false
+		}
+		return routineBody(toks[i+1:])
 	case "BEGIN":
 		// Without a routine, MariaDB has "BEGIN NOT ATOMIC". Otherwise, it's a transaction.
 		return toks, len(toks) > 1 && toks[1] == "NOT"
@@ -85,16 +91,24 @@ func routineBody(toks []string) (body []string, ok bool) {
 		return nil, false
 	}
 
+	hasDefiner := false
 	for i, tok := range toks {
 		switch tok {
+		case "DEFINER":
+			// It can be like "CURRENT_USER()" or "user@localhost".
+			hasDefiner = true
 		case "PROCEDURE", "FUNCTION", "TRIGGER":
 			return toks[i+1:], true
 		case "EVENT":
 			// It has a DO in front of its body.
 			do := slices.Index(toks, "DO")
 			return toks[do+1:], do > 0
-		case "DATABASE", "INDEX", "ROLE", "SCHEMA", "SEQUENCE", "SERVER", "TABLE", "TABLESPACE", "USER", "VIEW", "(":
+		case "VIEW":
 			return nil, false // What follows can be a name, such as "event".
+		case "DATABASE", "INDEX", "ROLE", "SCHEMA", "SEQUENCE", "SERVER", "TABLE", "TABLESPACE", "USER", "(":
+			if !hasDefiner {
+				return nil, false // As above.
+			}
 		}
 	}
 	return nil, false
@@ -173,21 +187,10 @@ func analyzeIsQuery(stmt sqlsplit.Stmt) (bool, error) {
 // Otherwise, ok is false.
 func setStatementFor(stmt sqlsplit.Stmt) (class driver.StmtClass, ok bool, err error) {
 	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.MySQL())
-	if err != nil || len(toks) < 2 || !strings.EqualFold(toks[1], "STATEMENT") {
+	if err != nil {
 		return class, false, err
 	}
-	// A FOR in parentheses is part of a value, as in "SUBSTRING('60' FROM 1 FOR 2)".
-	depth := 0
-	i := slices.IndexFunc(toks, func(tok string) bool {
-		switch tok {
-		case "(":
-			depth++
-		case ")":
-			depth--
-		default:
-		}
-		return depth == 0 && strings.EqualFold(tok, "FOR")
-	})
+	i := setStatementForIndex(toks)
 	if i < 0 {
 		return class, false, nil
 	}
@@ -197,6 +200,26 @@ func setStatementFor(stmt sqlsplit.Stmt) (class driver.StmtClass, ok bool, err e
 	}
 	class, err = classifyStmt(inner)
 	return class, true, err
+}
+
+// setStatementForIndex returns the index of the FOR in toks, which are those of a
+// statement whose verb is SET, or -1 if it's not a SET STATEMENT.
+func setStatementForIndex(toks []string) int {
+	if len(toks) < 2 || !strings.EqualFold(toks[1], "STATEMENT") {
+		return -1
+	}
+	// A FOR in parentheses is part of a value, as in "SUBSTRING('60' FROM 1 FOR 2)".
+	depth := 0
+	return slices.IndexFunc(toks, func(tok string) bool {
+		switch tok {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		default:
+		}
+		return depth == 0 && strings.EqualFold(tok, "FOR")
+	})
 }
 
 // execModeFor implements dialect.Dialect.ExecModeFor. Statements such as "CHECK

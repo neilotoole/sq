@@ -1098,13 +1098,13 @@ func (h *Helper) QuerySQL(src *source.Source, db sqlz.DB, query string, args ...
 	return sink, nil
 }
 
-// ExecStmt runs sql, which has one statement, with libsq.ExecStmt. It returns a sink for
+// ExecStmt runs text, which has one statement, with libsq.ExecStmt. It returns a sink for
 // each result.
-func (h *Helper) ExecStmt(grip driver.Grip, sql string) (res libsq.StmtResult, sinks []*RecordSink, err error) {
+func (h *Helper) ExecStmt(grip driver.Grip, text string) (res libsq.StmtResult, sinks []*RecordSink, err error) {
 	h.T.Helper()
 	scripter, ok := grip.SQLDriver().(driver.Scripter)
 	require.True(h.T, ok)
-	stmt, err := sqlsplit.New(strings.NewReader(sql), scripter.ScriptSupport().Rules).Next()
+	stmt, err := sqlsplit.New(strings.NewReader(text), scripter.ScriptSupport().Rules).Next()
 	require.NoError(h.T, err)
 
 	res, err = libsq.ExecStmt(h.Context, grip, stmt, func(int) (libsq.RecordWriter, error) {

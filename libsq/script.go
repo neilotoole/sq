@@ -233,8 +233,8 @@ type StmtResult struct {
 	// Results is the number of results. See ScriptResult.Results.
 	Results int
 
-	// Affected is the number of rows that the database reports as affected, or
-	// dialect.RowsAffectedUnsupported.
+	// Affected is the number of rows that the database reports as affected. It's
+	// dialect.RowsAffectedUnsupported if that's not known, although some may be.
 	Affected int64
 }
 
@@ -265,6 +265,8 @@ func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
 	if err != nil {
 		return res, errz.Err(errors.Join(ErrStmtClass, err))
 	}
+	class.Query = class.Query || class.QueryAlone
+	mode, modeErr := dlct.ExecModeFor(stmt.Text)
 
 	db, err := grip.DB(ctx)
 	if err != nil {
@@ -284,6 +286,7 @@ func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
 		res:      &scriptRes,
 		support:  support,
 		noScript: true,
+		isStmt:   modeErr == nil && mode != dialect.ExecModeQuery,
 	}
 	if class.QueryArgs && support.QueryArgs != nil {
 		if x.queryArgs, err = support.QueryArgs(conn); err != nil {
@@ -306,10 +309,30 @@ func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
 		res.Affected, err = ExecSQL(ctx, grip, conn, stmt.Text)
 	}
 	res.Results = scriptRes.Results
-	if dlct.IsRowsAffectedUnsupported && res.Affected == 0 {
+	if err == nil && res.Affected == 0 && (dlct.IsRowsAffectedUnsupported ||
+		(res.Results == 0 && support.Affected == nil && mayChangeUncounted(stmt, class))) {
 		res.Affected = dialect.RowsAffectedUnsupported
 	}
 	return res, err
+}
+
+// mayChangeUncounted returns true if stmt can change rows without a count of them. It
+// can do that by running other code, for example.
+func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
+	if class.ChangesRows {
+		return false
+	}
+	switch stmt.Verb {
+	case "", "SELECT", "WITH", "CALL", "EXECUTE", "DECLARE":
+		return true
+	case "ALTER":
+		return class.Query // For example, it's about a partition in MySQL.
+	case "BEGIN":
+		// Without a semicolon in it, it begins a transaction.
+		return strings.Contains(strings.TrimSuffix(stmt.Text, ";"), ";")
+	default:
+		return false
+	}
 }
 
 // checkStmt is for stmt, which has completed on db without a script. If its result is
@@ -356,6 +379,9 @@ type scriptExec struct {
 
 	// noScript is true if there's one statement, which isn't in a script.
 	noScript bool
+
+	// isStmt is that of sqlQuery.
+	isStmt bool
 }
 
 func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
@@ -440,7 +466,7 @@ func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtCl
 		return 0, err
 	}
 	err = querySQL(ctx, x.grip, x.conn, recw, nil,
-		sqlQuery{text: stmt, args: x.queryArgs, more: results, inScript: !x.noScript})
+		sqlQuery{text: stmt, args: x.queryArgs, more: results, inScript: !x.noScript, isStmt: x.isStmt})
 	waitErr := results.wait()
 	if err != nil {
 		return results.written, PreferWriterErr(err, waitErr)

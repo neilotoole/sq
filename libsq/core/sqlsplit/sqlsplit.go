@@ -455,15 +455,8 @@ func (s *Splitter) next() (Stmt, error) {
 		if isEnd && s.rules.SlashLines {
 			kind = tokDelim // The semicolon isn't part of the statement.
 		}
-		if !started && (isEnd || kind == tokSpace) {
-			if isEnd || !isSpaceOrComment(tok) {
-				lead = lead[:0]
-			} else {
-				lead = append(lead, tok...)
-			}
-			continue
-		}
-		if kind == tokSpace {
+		if kind == tokSpace || (!started && isEnd) {
+			lead = appendLead(lead, tok, isEnd) // It's used only if the statement hasn't started.
 			continue
 		}
 		if kind == tokDelim {
@@ -495,6 +488,15 @@ func (s *Splitter) next() (Stmt, error) {
 			return result()
 		}
 	}
+}
+
+// appendLead returns lead, which becomes Stmt.Lead, with tok appended. If tok ends an
+// empty statement, or is a client command, it returns an empty slice.
+func appendLead(lead []byte, tok string, isEnd bool) []byte {
+	if isEnd || !isSpaceOrComment(tok) {
+		return lead[:0]
+	}
+	return append(lead, tok...)
 }
 
 // isSpaceOrComment returns false if tok, whose kind is tokSpace, is a client command,

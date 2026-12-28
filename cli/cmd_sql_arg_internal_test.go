@@ -30,7 +30,10 @@ func TestSplitSQLArg(t *testing.T) {
 	}{
 		{"one", sqlsplit.Postgres(), "SELECT 1;", sqlArg{}, "SELECT 1;"},
 		{"several", sqlsplit.Postgres(), "SELECT 1; SELECT 2", sqlArg{several: true}, "SELECT 1;"},
-		{"second_bad", sqlsplit.Postgres(), "SELECT 1; SELECT '", sqlArg{several: true}, "SELECT 1;"},
+		{"second_bad", sqlsplit.Postgres(), "SELECT 1; SELECT '", sqlArg{unsplit: true}, ""},
+		{"third_bad", sqlsplit.Postgres(), "SELECT 1; SELECT 2; SELECT '", sqlArg{unsplit: true}, ""},
+		{"open_comment", sqlsplit.SQLite(), "SELECT 1; /* a", sqlArg{unsplit: true}, ""},
+		{"copy_no_data", sqlsplit.Postgres(), "COPY t FROM STDIN", sqlArg{unsplit: true}, ""},
 		{"none", sqlsplit.Postgres(), " -- a", sqlArg{unsplit: true}, ""},
 		// With the SQL mode NO_BACKSLASH_ESCAPES, this is valid.
 		{"backslash", sqlsplit.MySQL(), `SELECT 'a\'`, sqlArg{unsplit: true}, ""},
@@ -56,8 +59,10 @@ func TestSplitSQLArg(t *testing.T) {
 		})
 	}
 
-	_, err := splitSQLArg(scripts{support: driver.ScriptSupport{Rules: sqlsplit.ClickHouse()}}, "INSERT INTO t VALUES")
-	require.ErrorIs(t, err, sqlsplit.ErrInsertNoData)
+	for _, input := range []string{"INSERT INTO t VALUES", "SELECT 1; INSERT INTO t VALUES"} {
+		_, err := splitSQLArg(scripts{support: driver.ScriptSupport{Rules: sqlsplit.ClickHouse()}}, input)
+		require.ErrorIs(t, err, sqlsplit.ErrInsertNoData, input)
+	}
 
 	got, err := splitSQLArg(noScripts{}, "SELECT 1; SELECT 2")
 	require.NoError(t, err)

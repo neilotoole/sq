@@ -36,7 +36,8 @@ The SQL can have several statements, except with --insert. They execute in
 order, and all their results are printed. Use --script to execute a SQL script
 from a file or stdin.
 
-If a statement fails, the ones after it don't execute. Changes that it has committed are kept.`,
+If a statement fails, the ones after it don't execute. Changes that are already
+committed are kept.`,
 		RunE: execSQL,
 		Example: `  # Select from active source
   $ sq sql 'SELECT * FROM actor'
@@ -304,17 +305,22 @@ func splitSQLArg(drvr driver.SQLDriver, input string) (arg sqlArg, err error) {
 	support := scripter.ScriptSupport()
 	splitter := sqlsplit.New(strings.NewReader(input), support.Rules)
 	arg.stmt, err = splitter.Next()
+	if err == nil && support.IsPartial != nil && support.IsPartial(arg.stmt) {
+		return sqlArg{unsplit: true}, nil
+	}
+	// Check all of it before any of it runs.
+	for err == nil {
+		if _, err = splitter.Next(); err == nil {
+			arg.several = true
+		}
+	}
 	switch {
 	case errors.Is(err, sqlsplit.ErrInsertNoData):
 		// The database would wait for the data.
-		return arg, err
-	case err != nil:
-		return sqlArg{unsplit: true}, nil
-	case support.IsPartial != nil && support.IsPartial(arg.stmt):
+		return sqlArg{}, err
+	case arg.stmt.Text == "" || !errors.Is(err, io.EOF):
 		return sqlArg{unsplit: true}, nil
 	}
-	_, err = splitter.Next()
-	arg.several = !errors.Is(err, io.EOF)
 	if arg.stmt.CopyData != nil && !arg.several {
 		// Next has read the data.
 		arg.stmt, err = sqlsplit.New(strings.NewReader(input), support.Rules).Next()

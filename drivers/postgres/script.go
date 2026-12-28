@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"io"
+	"strings"
 
 	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -29,6 +30,12 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 
 // classifyStmt implements driver.ScriptSupport.Classify.
 func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
+	if s := stmt.Verb; s == "SELECT" && len(stmt.Text) >= len(s) && strings.EqualFold(stmt.Text[:len(s)], s) {
+		// "SELECT a INTO t FROM u" creates a table. A name can be INTO only in quotes. After
+		// a WITH, which this isn't for, it could be that of an INSERT.
+		isInto, err := sqlsplit.HasWord(stmt, sqlsplit.Postgres(), "INTO")
+		return driver.StmtClass{Query: !isInto}, err
+	}
 	if stmt.Verb != "COPY" {
 		return driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor), nil
 	}

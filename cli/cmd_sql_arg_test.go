@@ -66,7 +66,11 @@ func TestCmdSQL_Arg(t *testing.T) {
 		{"semicolons_in_string", []string{"--csv", "SELECT ';a;' AS a -- ; b\n/* ; */"}, "a\n;a;\n", ""},
 		{"returning", []string{"--csv", "DELETE FROM t WHERE a = 1 RETURNING a"}, "a\n1\n", ""},
 		{"insert", []string{"INSERT INTO t VALUES (2)"}, "1 row affected\n", ""},
-		{"insert_json", []string{"--json", "INSERT INTO t VALUES (2)"}, "{\n  \"target\": \"@new\",\n  \"rows_affected\": 1\n}\n", ""},
+		{
+			"insert_json",
+			[]string{"--json", "INSERT INTO t VALUES (2)"},
+			"{\n  \"target\": \"@new\",\n  \"rows_affected\": 1\n}\n", "",
+		},
 		{
 			"trigger",
 			[]string{"CREATE TRIGGER r AFTER INSERT ON t BEGIN SELECT 1; SELECT 2; END"},

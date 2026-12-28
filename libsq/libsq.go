@@ -403,6 +403,9 @@ type sqlQuery struct {
 	// hideSQL is set when text can contain inlined SLQ arguments.
 	hideSQL bool
 
+	// isStmt is set if the error should say that text is a statement, and not a query.
+	isStmt bool
+
 	// inScript is set for a statement of a script. If it fails to start, the
 	// error is the database's own: ScriptError says which statement it was.
 	inScript bool
@@ -786,6 +789,8 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 		err = errw(err)
 	case query.hideSQL:
 		err = errz.Wrapf(errw(err), "SQL query against %s failed", handle)
+	case query.isStmt:
+		err = errz.Wrapf(errw(err), "SQL stmt against %s failed: %s", handle, query.text)
 	default:
 		err = errz.Wrapf(errw(err), "SQL query against %s failed: %s", handle, query.text)
 	}

@@ -706,7 +706,8 @@ func TestExecStmt(t *testing.T) {
 			// It's one statement, as with a DELIMITER command.
 			db, err := st.grip.DB(st.th.Context)
 			require.NoError(t, err)
-			_, err = db.ExecContext(st.th.Context, "CREATE PROCEDURE "+st.schema+".p() BEGIN SELECT 1; SELECT 2 UNION SELECT 3; END")
+			_, err = db.ExecContext(st.th.Context,
+				"CREATE PROCEDURE "+st.schema+".p() BEGIN SELECT 1; SELECT 2 UNION SELECT 3; END")
 			require.NoError(t, err)
 			got, sinks, err := st.th.ExecStmt(st.grip, "CALL "+st.schema+".p()")
 			require.NoError(t, err)

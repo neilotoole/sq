@@ -527,6 +527,9 @@ func TestExecStmt(t *testing.T) {
 		{"(SELECT a FROM tbl)", 0, []int{2}},
 		{"/*+ SeqScan(t) */ SELECT a FROM tbl;", 0, []int{2}},
 		{"CREATE TABLE tbl2 AS SELECT a FROM tbl", 2, nil},
+		{"SELECT INTO tbl3 FROM tbl", 2, nil},
+		{"SELECT a AS \"into\" INTO tbl4 FROM tbl", 2, nil},
+		{"SELECT a AS \"into\" FROM tbl", 0, []int{2}},
 		{"COPY tbl FROM STDIN;\n7\n8\n\\.\n", 2, nil},
 		{"BEGIN", 0, nil},
 	} {

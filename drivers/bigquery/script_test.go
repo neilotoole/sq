@@ -555,3 +555,29 @@ func (g *stmtGen) blockStmt(depth int) string {
 		return start + "REPEAT" + body() + "UNTIL" + cond + "END REPEAT" + end
 	}
 }
+
+// TestLive_ExecStmt runs single statements, which don't get a session.
+func TestLive_ExecStmt(t *testing.T) {
+	l := newLiveDB(t)
+	tbl := l.newTable("exec_stmt")
+
+	for _, tc := range []struct {
+		stmt         string
+		wantResults  int
+		wantAffected int64
+	}{
+		{"CREATE TABLE " + tbl + " (a INT64)", 0, 0},
+		{"INSERT INTO " + tbl + " VALUES (1), (2)", 0, 2},
+		{"-- a\nSELECT a FROM " + tbl + ";", 1, 0},
+		{"(SELECT 1 AS x)", 1, 0},
+		{"BEGIN SELECT 1; SELECT 2; END", 1, 0},
+		{"DELETE FROM " + tbl + " WHERE a = 1", 0, 1},
+	} {
+		start := time.Now()
+		got, _, err := l.th.ExecStmt(l.grip, tc.stmt)
+		require.NoError(t, err, tc.stmt)
+		require.Equal(t, tc.wantResults, got.Results, tc.stmt)
+		require.Equal(t, tc.wantAffected, got.Affected, tc.stmt)
+		t.Logf("%s: %s", time.Since(start).Round(time.Millisecond), tc.stmt)
+	}
+}

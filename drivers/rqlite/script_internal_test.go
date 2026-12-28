@@ -23,7 +23,6 @@ func TestClassifyScriptStmt(t *testing.T) {
 
 	for verb, want := range map[string]driver.StmtClass{
 		"INSERT": {ChangesRows: true},
-		"PRAGMA": {Query: true, QueryArgs: true},
 		"SELECT": {Query: true},
 		"CREATE": {},
 		"VACUUM": {},
@@ -31,6 +30,20 @@ func TestClassifyScriptStmt(t *testing.T) {
 		got, err := (&script{}).classify(sqlsplit.Stmt{Verb: verb})
 		require.NoError(t, err)
 		require.Equal(t, want, got, verb)
+	}
+
+	// A PRAGMA that doesn't set anything needs only the permission for queries.
+	for text, want := range map[string]bool{
+		"PRAGMA foreign_keys = 1":       true,
+		"PRAGMA foreign_keys":           false,
+		"PRAGMA table_info(t)":          false,
+		"PRAGMA table_info('a=b') -- =": false,
+	} {
+		stmt, err := sqlsplit.New(strings.NewReader(text), sqlsplit.SQLite()).Next()
+		require.NoError(t, err)
+		got, err := (&script{}).classify(stmt)
+		require.NoError(t, err)
+		require.Equal(t, driver.StmtClass{Query: true, QueryArgs: want}, got, text)
 	}
 }
 
