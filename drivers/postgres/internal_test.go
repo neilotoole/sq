@@ -162,13 +162,16 @@ func TestPing_ErrorOmitsPassword(t *testing.T) {
 }
 
 // TestPing_HidesSuspiciousValue checks that a connection error doesn't quote a
-// value of a keyword string that has more than its keyword says in it. pgx reads all
-// of "host;user=alice;password=hunter2" as the host.
+// value that has more in it than its name says, such as a login. In a keyword string,
+// pgx reads all of "host;user=alice;password=hunter2" as the host.
 func TestPing_HidesSuspiciousValue(t *testing.T) {
 	for _, loc := range []string{
 		"host=127.0.0.1;user=alice;password=hunter2",
 		"host=127.0.0.1 port=1 user=alice;password=hunter2 sslmode=disable",
 		"host=127.0.0.1 port=1 dbname=postgres://alice:hunter2@h/d",
+		"postgres://alice:x@127.0.0.1:1/d?dbname=postgres://bob:hunter2@h/d",
+		"postgres://alice:x@127.0.0.1:1/d?user=bob%3Ahunter2%40h",
+		"postgres://127.0.0.1:1/d?user=bob%3Ahunter2%40h",
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
 			drvr := &driveri{log: lgt.New(t)}

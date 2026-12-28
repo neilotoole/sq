@@ -107,13 +107,21 @@ func (p parsed) hasLogin(sp span) bool {
 }
 
 // ambiguous returns true if sq can't tell which part of the location is the
-// password.
+// password, or if a URL has a login in one of the params that pgx quotes when it
+// can't connect: the user, host or database.
 func (p parsed) ambiguous() bool {
 	if p.masked() || p.hasTail() {
 		return true
 	}
-	return !p.url && slices.ContainsFunc(p.parts, func(pt part) bool {
-		return pt.key != "password" && p.hasMore(pt)
+	return slices.ContainsFunc(p.parts, func(pt part) bool {
+		switch pt.key {
+		case "user", "host", "database":
+			return p.hasMore(pt)
+		case "password":
+			return false
+		default:
+			return !p.url && p.hasMore(pt)
+		}
 	})
 }
 

@@ -174,9 +174,10 @@ func (l Loc) Filename() (string, error) {
 }
 
 // Ambiguous returns true if sq can't tell which part of the location is the
-// password. Then don't quote any of it, such as in a driver's error. That happens,
-// for example, if the password has an unescaped '/', '?' or '#', or if "@host" is
-// missing.
+// password, or if there's a login in a part that the driver quotes in its errors.
+// Then don't quote any of it, such as in a driver's error. For example, the password
+// has an unescaped '/', '?' or '#', "@host" is missing, or a Postgres URL has
+// "?dbname=postgres://user:password@host/db".
 func (l Loc) Ambiguous() bool {
 	d := l.data()
 	if p, ok := d.parse(); ok {

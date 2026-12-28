@@ -79,15 +79,39 @@ var displayPostgresTests = []struct {
 	},
 	{"password= user=alice host=h", "password= xxxxx host=h", "=", "password= '' host=h", false},
 
-	// The value of a safe param has a login in it.
+	// The value of a safe param has a login in it. pgx quotes the user, host and
+	// database if it can't connect.
 	{
 		"postgres://h/d?dbname=postgres://u:hunter2@h/d",
-		"postgres://h/d?dbname=xxxxx", "h/d", "postgres://h/d?dbname=", false,
+		"postgres://h/d?dbname=xxxxx", "h/d", "postgres://h/d?dbname=", true,
+	},
+	{
+		"postgres://alice:x@127.0.0.1:1/d?dbname=postgres://bob:hunter2@h/d",
+		"postgres://alice:xxxxx@127.0.0.1:1/d?dbname=xxxxx", "alice@127.0.0.1:1/d",
+		"postgres://alice@127.0.0.1:1/d?dbname=", true,
+	},
+	{
+		"postgres://h/d?d%61tabase=u:hunter2@h",
+		"postgres://h/d?d%61tabase=xxxxx", "h/d", "postgres://h/d?d%61tabase=", true,
 	},
 	{
 		"postgres://h/d?host=u%3Ahunter2%40db",
-		"postgres://h/d?host=xxxxx", "h/d", "postgres://h/d?host=", false,
+		"postgres://h/d?host=xxxxx", "h/d", "postgres://h/d?host=", true,
 	},
+	{
+		"postgres://h/d?user=bob%3Ahunter2%40h",
+		"postgres://h/d?user=xxxxx", "h/d", "postgres://h/d?user=", true,
+	},
+	{"postgres://127.0.0.1:1/d?user=bob%3Ahunter2%40h", "postgres://xxxxx", "=", "", true},
+	{
+		"postgres://h/d?application_name=https://x",
+		"postgres://h/d?application_name=xxxxx", "h/d", "postgres://h/d?application_name=", false,
+	},
+	{
+		"postgres://h/d?password=u:hunter2@h",
+		"postgres://h/d?password=xxxxx", "h/d", "postgres://h/d?password=", false,
+	},
+	{"postgres://h/d?user=a@b", "=", "h/d", "=", false},
 	{"postgres://h/d?application_name=sq@cli&user=a@b", "=", "h/d", "=", false},
 	{"host=h dbname=postgres://u:hunter2@h/d", "host=h dbname=xxxxx", "=", "host=h dbname=''", true},
 	{"host=u:hunter2@db user=a@b", "host=xxxxx user=a@b", "=", "host='' user=a@b", true},
