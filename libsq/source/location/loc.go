@@ -132,6 +132,22 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 	return secret.ExtractRefs(d.text)
 }
 
+// Err returns why l doesn't parse, without quoting it, or nil if it does. It's
+// also nil if sq has no grammar for l's driver.
+//
+// If l isn't resolved, its placeholders can supply what's missing, so an error
+// doesn't mean that it can't be used.
+func (l Loc) Err() error {
+	p, ok := l.data().parse()
+	if !ok || p.err == nil {
+		return nil
+	}
+	if p.err.offset < 0 {
+		return errz.Errorf("invalid %s location: %s", drivertype.Pg, p.err.problem)
+	}
+	return errz.Errorf("invalid %s location: %s at byte %d", drivertype.Pg, p.err.problem, p.err.offset+1)
+}
+
 // Kind returns the kind of location, as KindOf does.
 func (l Loc) Kind() Kind {
 	return KindOf(l.data().text)
