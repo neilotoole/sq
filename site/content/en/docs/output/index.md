@@ -45,10 +45,12 @@ format, set the [`format`](/docs/config#format) option:
 $ sq config set format json
 ```
 
-Queries can use all of these formats. Other commands support only some of them. If you choose a
-format that a command doesn't support, using `--format` or the `format` option, it prints text
-instead. To list a command's formats, use `sq help COMMAND flags`, such as `sq help inspect flags`.
-[`sq inspect`](/docs/inspect) can also print [diagrams](/docs/inspect/diagrams).
+Queries can use all of these formats, but other commands support only some of them. To see which
+ones, use `sq help COMMAND flags`, such as `sq help inspect flags`. [`sq inspect`](/docs/inspect) can also
+print [diagrams](/docs/inspect/diagrams).
+
+If a command doesn't support a format, its flag, such as `--csv`, gives an error. But if you choose
+the format with `--format` or the `format` option, the command prints text instead.
 
 ### text
 
@@ -82,9 +84,6 @@ $ sq '.actor | .[0:2]' --json
 ```
 
 To remove the line breaks and extra spaces, add [`--compact`](#compact).
-
-JSON can't represent `NaN` or infinity, so `json`, `jsonl` and `jsona` print `null` for those
-numbers.
 
 <span id="json-schema"></span>Other commands print different fields. To see which ones, use
 `--jsonschema` instead of `--json`. This doesn't run the command:
@@ -236,6 +235,9 @@ To set the text for `markdown` or `html`, use
 [`--format.markdown.null`](/docs/config#formatmarkdownnull) or
 [`--format.html.null`](/docs/config#formathtmlnull).
 
+JSON can't represent `NaN` or infinity, so `json`, `jsonl` and `jsona` print `null` for those
+numbers too.
+
 ## Write to a file
 
 Use `--output` (`-o`) to write the results to a file:
@@ -257,16 +259,15 @@ $ sq '.actor | .[0:2]' --insert @sakila/pg.actor_import
 2 rows inserted into @sakila/pg.actor_import
 ```
 
+The destination has to be a database. To create a CSV or Excel file, for example, use
+[`--output`](#write-to-a-file).
+
 If the table doesn't exist, `sq` creates it, except on
 [Cassandra](/docs/drivers/cassandra#writes), where you have to create it first.
 
 If the table exists, `sq` adds the rows to it, so running the same command twice can give you
 duplicate rows. The columns are matched by name, and the table must have every column in the
 results.
-
-Option flags, such as `--ingest.header` or `--driver.databricks.ansi-mode`, apply only to the
-sources that the query reads, not to the destination, unless the query reads the destination too.
-To set an option for the destination, use [`sq config set --src`](/docs/config#set).
 
 ### Insert from `stdin`
 
@@ -276,12 +277,12 @@ In these examples, `@sakila/sl3` is a SQLite database.
 
 ```shell
 # Insert a CSV file
-$ cat actor.csv | sq '.data' --insert @sakila/sl3.actor_import
+$ cat actor.csv | sq .data --insert @sakila/sl3.actor_import
 200 rows inserted into @sakila/sl3.actor_import
 
-# Insert a JSON array of objects
-$ echo '[{"first_name":"ALICE","last_name":"SMITH"},{"first_name":"BOB","last_name":"JONES"}]' | sq '.data' --insert @sakila/sl3.person
-2 rows inserted into @sakila/sl3.person
+# Insert JSON
+$ echo '[{"name":"alice","score":90}]' | sq .data --insert @sakila/sl3.score
+1 row inserted into @sakila/sl3.score
 ```
 
 If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
@@ -289,9 +290,15 @@ with `--ingest.driver`. For example, `sq` doesn't detect piped CSV or TSV data t
 two columns:
 
 ```shell
-$ printf 'name,score\nalice,90\nbob,85\n' | sq '.data' --ingest.driver csv --insert @sakila/sl3.score
-2 rows inserted into @sakila/sl3.score
+$ printf 'name,score\nbob,85\n' |
+  sq .data --ingest.driver csv --insert @sakila/sl3.score
+1 row inserted into @sakila/sl3.score
 ```
+
+### Options for the destination
+
+Flags such as `--ingest.header` apply to the source that you're reading from. To set an option for
+the destination, use [`sq config set --src`](/docs/config#set).
 
 <span id="modifiers"></span>
 
@@ -346,8 +353,8 @@ PENELOPE    2006/02/15 04:34:33
 For dates and times on their own, use [`--format.date`](/docs/config#formatdate) and
 [`--format.time`](/docs/config#formattime).
 
-If a timestamp has a time zone, the default format includes it, as in `2026-01-02T03:04:05+05:00`. To
-convert timestamps to UTC, use `--format.datetime RFC3339Z`.
+If a timestamp has a time zone, the default format includes it, as in `2026-01-02T03:04:05+05:00`.
+To convert timestamps to UTC, use `--format.datetime RFC3339Z`.
 
 Excel has its own patterns, such as `yyyy-mm-dd hh:mm`, so `xlsx` has separate options:
 [`--format.excel.datetime`](/docs/config#formatexceldatetime),
