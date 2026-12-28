@@ -5,7 +5,7 @@ source.
 Use --script to execute a SQL script, which can have any number of statements.
 If a statement fails, the script stops. Changes that it has committed are kept.
 Only SQLite, rqlite, DuckDB, Postgres, SQL Server, MySQL (or MariaDB),
-ClickHouse and Cassandra support --script.
+ClickHouse, Oracle and Cassandra support --script.
 
 Usage:
   sq sql [QUERY|STMT]
