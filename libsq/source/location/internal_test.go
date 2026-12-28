@@ -1121,14 +1121,13 @@ var secretPositions = []string{
 	"https://host/data.csv?x=1&%s",
 }
 
-// dsnPositions are scheme-less DSNs with "%s" in the password position. Only
-// Short reads them by their driver type, so FuzzLoc checks only Short.
+// dsnPositions are scheme-less DSNs with "%s" in the password position. For those of
+// SQL Server, see sqlServerPositions.
 var dsnPositions = []struct {
 	typ      drivertype.Type
 	position string
 }{
 	{drivertype.Pg, "host=db user=alice password=%s dbname=sakila"},
-	{drivertype.MSSQL, "server=db;user id=alice;password=%s;database=sakila"},
 	{drivertype.MySQL, "alice:%s@tcp(db:3306)/sakila"},
 }
 
@@ -1205,8 +1204,7 @@ var urlPositions = []struct {
 
 // FuzzLoc checks that, with a password in any of secretPositions, a Loc's
 // String, Display, Short and Stripped don't contain it, whether the text is a
-// template or resolved. Short also mustn't contain the password of any of
-// dsnPositions. For postgresPositions and urlPositions, it checks Err and Format too.
+// template or resolved. For the other positions, it checks Err and Format too.
 //
 // It only tries passwords made of letters. Part of a password that has characters
 // such as ':', '@' or "${" can be shown in some forms of location.
@@ -1262,9 +1260,6 @@ func FuzzLoc(f *testing.F) {
 				check("Short", Loc.Short, typ, position)
 			}
 		}
-		for _, dsn := range dsnPositions {
-			check("Short", Loc.Short, dsn.typ, dsn.position)
-		}
 		checkAll := func(typ drivertype.Type, position string) {
 			for name, fn := range map[string]func(Loc) string{
 				"String": Loc.String, "Display": Loc.Display, "Short": Loc.Short, "Stripped": Loc.Stripped,
@@ -1274,8 +1269,14 @@ func FuzzLoc(f *testing.F) {
 				check(name, fn, typ, position)
 			}
 		}
+		for _, dsn := range dsnPositions {
+			checkAll(dsn.typ, dsn.position)
+		}
 		for _, position := range postgresPositions {
 			checkAll(drivertype.Pg, position.format)
+		}
+		for _, position := range sqlServerPositions {
+			checkAll(drivertype.MSSQL, position.format)
 		}
 		for _, url := range urlPrefixes {
 			for _, position := range urlPositions {

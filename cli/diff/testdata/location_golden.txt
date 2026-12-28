@@ -337,11 +337,20 @@
 ### ms_ado_1
 "template:\nhandle: \"\"\nlocation: server=db.example;user id=alice;password=xxxxx;database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: server=db.example;user id=alice;password=xxxxx;database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
+### ms_ado_2
+"template:\nhandle: \"\"\nlocation: Server=tcp:db.example,1433;Initial Catalog=sakila;User ID=alice;Password=xxxxx;Encrypt=True\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: Server=tcp:db.example,1433;Initial Catalog=sakila;User ID=alice;Password=xxxxx;Encrypt=True\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+
+### ms_ado_3
+"template:\nhandle: \"\"\nlocation: server=db.example;user id=alice;password=xxxxx;ter2\";database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: server=db.example;user id=alice;password=xxxxx;database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+
 ### ms_fragment_1
 "template:\nhandle: \"\"\nlocation: \"sqlserver://alice:xxxxx@db.example?database=sakila&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: \"sqlserver://alice:xxxxx@db.example?database=sakila&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_odbc_1
-"template:\nhandle: \"\"\nlocation: odbc:server=db.example;user id=alice;password=xxxxx;2};database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: odbc:server=db.example;user id=alice;password=xxxxx;2};database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: odbc:server=db.example;user id=alice;password=xxxxx;2};database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: odbc:server=db.example;user id=alice;password=xxxxx;database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+
+### ms_odbc_2
+"template:\nhandle: \"\"\nlocation: odbc:server=db.example;user id=alice;password=xxxxx;t}}er2};database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: odbc:server=db.example;user id=alice;password=xxxxx;database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_1
 "template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"

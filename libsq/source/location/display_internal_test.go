@@ -464,7 +464,7 @@ func checkSymbols(t *testing.T, typ drivertype.Type, format string) {
 	t.Helper()
 	symbols := []string{
 		"", ":", "@", "/", "?", "&", "=", "#", "%", "%40", "%3A", "%2F", "%5C", ";", "'", " ", "$", "{", "}",
-		",", `\`, "+", "[", "]", "://",
+		",", `\`, "+", "[", "]", "://", `"`,
 		// After the "@", what looks like the path of a socket.
 		"@%2F", "@C%3A%5C",
 	}
@@ -479,7 +479,7 @@ func checkSymbols(t *testing.T, typ drivertype.Type, format string) {
 			loc := Parse(typ, text)
 			for _, got := range []string{loc.Display(), loc.String(), loc.Short(), loc.Stripped()} {
 				for _, piece := range []string{"Qaa", "Qbb", "Qcc"} {
-					if strings.Contains(got, piece) && !isParamName(text, piece) {
+					if strings.Contains(got, piece) && !isParamName(typ, text, piece) {
 						t.Errorf("%s %q: %q is shown in %q", typ, text, piece, got)
 					}
 				}
@@ -490,8 +490,11 @@ func checkSymbols(t *testing.T, typ drivertype.Type, format string) {
 
 // isParamName returns true if piece is between a delimiter of params, or of the
 // fields of a keyword string, and "=".
-func isParamName(text, piece string) bool {
-	if Scheme(text) != "" || strings.HasPrefix(text, "//") {
+func isParamName(typ drivertype.Type, text, piece string) bool {
+	switch p, _ := (locData{typ: typ, text: text}).parse(); {
+	case p.isSQLServerKeywords():
+		return strings.Contains(text, ";"+piece+"=")
+	case Scheme(text) != "" || strings.HasPrefix(text, "//"):
 		return strings.Contains(text, "&"+piece+"=")
 	}
 	return strings.Contains(text, " "+piece+"=") || strings.Contains(text, "'"+piece+"=")

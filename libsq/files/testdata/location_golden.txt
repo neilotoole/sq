@@ -2074,6 +2074,12 @@
 ### ms_ado_1
 "sourceHash: 904d2863\ndownload dir: ee5b837b"
 
+### ms_ado_2
+"sourceHash: 8b3f7162\ndownload dir: 38316a50"
+
+### ms_ado_3
+"sourceHash: 24d35638\ndownload dir: f873a1bf"
+
 ### ms_fragment_1
 "sourceHash: 998f936a\ndownload dir: 13181d7c"
 
@@ -2235,6 +2241,9 @@
 
 ### ms_odbc_1
 "sourceHash: 80fad167\ndownload dir: baa3115f"
+
+### ms_odbc_2
+"sourceHash: 2595817a\ndownload dir: 9301a15d"
 
 ### ms_p_1
 "sourceHash: 22c382b\ndownload dir: 94caa1f4"

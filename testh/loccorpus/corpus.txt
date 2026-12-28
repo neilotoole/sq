@@ -1615,3 +1615,6 @@ ms_fragment_1	sqlserver	core	"sqlserver://alice:hunter2@db.example?database=saki
 my_fragment_1	mysql	core	"mysql://alice:hunter2@db.example/sakila?tls=true&app_token=s3cret#t0ken"
 ch_fragment_1	clickhouse	core	"clickhouse://alice:hunter2@db.example:9000/sakila?secure=true&app_token=s3cret#t0ken"
 or_fragment_1	oracle	core	"oracle://alice:hunter2@db.example:1521/ORCLPDB1?SSL=true&app_token=s3cret#t0ken"
+ms_ado_2	sqlserver	core	"Server=tcp:db.example,1433;Initial Catalog=sakila;User ID=alice;Password=hunter2;Encrypt=True"
+ms_ado_3	sqlserver	core	"server=db.example;user id=alice;password=\"hun;ter2\";database=sakila"
+ms_odbc_2	sqlserver	core	"odbc:server=db.example;user id=alice;password={hun;t}}er2};database=sakila"

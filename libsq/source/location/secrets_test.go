@@ -530,6 +530,67 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.ClickHouse, "//alice:hunter2/d", nil, "alice hunter2", "alice xxxxx"},
 		{drivertype.Oracle, "//alice:12?hunter2@h:1/d", nil, "alice hunter2", "alice xxxxx"},
 		{drivertype.ClickHouse, "//alice:p%40ss1@h:1/d?x=y9", nil, "alice p@ss1 p%40ss1 y9 d", "alice xxxxx xxxxx xxxxx d"},
+		// SQL Server's keyword strings. The value of a field can be in quotes or braces.
+		{
+			drivertype.MSSQL, `server=db1;user id=alice;password="hun;ter2";database=d1`, nil,
+			"Login failed for user 'alice': hun;ter2", "Login failed for user 'alice': xxxxx",
+		},
+		{
+			drivertype.MSSQL, `server=db1;password="hun""ter2"`, nil,
+			`password="hun""ter2", hun"ter2`, `password="xxxxx", xxxxx`,
+		},
+		{
+			drivertype.MSSQL, "odbc:server=db1;user id=alice;password={hun;t}}er2};database=d1", nil,
+			"hun;t}er2 hun;t}}er2 alice db1 d1 server odbc", "xxxxx xxxxx alice db1 d1 server odbc",
+		},
+		{
+			drivertype.MSSQL, "server=db1;PWD=hun1;ter2;change password=hun3;foo=hun4;=hun5;wallet;log;x=on", nil,
+			"hun1 ter2 hun3 hun4 hun5 wallet log on", "xxxxx xxxxx xxxxx xxxxx xxxxx xxxxx log on",
+		},
+		{drivertype.MSSQL, "server=db1;password=12", nil, "12", "xxxxx"},
+		// An error can name the user, database, host and instance.
+		{
+			drivertype.MSSQL, `Data Source=tcp:db1\inst1,1433;Initial Catalog=d1;UID=a1;password=db1`,
+			[]string{"db1", "inst1", "d1", "a1"},
+			"db1 inst1 d1 a1", "db1 inst1 d1 a1",
+		},
+		{drivertype.MSSQL, `server=tcp:db1\inst1,1433;password=inst1`, nil, "inst1", "inst1"},
+		{drivertype.MSSQL, "server=db1;user id=a1;password=a1", nil, "a1", "a1"},
+		// The port is masked, so the rest of the field is too. For ODBC, the library reads all of it as
+		// the host and instance, and changes the instance to upper case.
+		{
+			drivertype.MSSQL, "server=db1,hunter2;database=d1", nil,
+			"invalid tcp port 'hunter2': d1", "invalid tcp port 'xxxxx': d1",
+		},
+		{
+			drivertype.MSSQL, `odbc:server=db1\inst1,hunter2`, nil,
+			`no instance matching 'INST1,HUNTER2' returned from host 'db1'`,
+			`no instance matching 'xxxxx,xxxxx' returned from host 'xxxxx'`,
+		},
+		// go-mssqldb changes the value of "encrypt" to lower case.
+		{
+			drivertype.MSSQL, "server=db1;encrypt=true password=Hunter2x", nil,
+			"invalid encrypt 'true password=hunter2x'", "invalid encrypt 'xxxxx'",
+		},
+		{
+			drivertype.MSSQL, "server=db1;encrypt=http://Hunter2x", nil,
+			"invalid encrypt 'http://hunter2x'", "invalid encrypt 'xxxxx'",
+		},
+		// Ambiguous, so each word is masked, other than the names of params that sq knows.
+		{
+			drivertype.MSSQL, "server=db1;user id=alice;pass word=hun1;app name=sq1", nil,
+			"db1 alice pass word hun1 sq1 server user id app name",
+			"xxxxx xxxxx xxxxx xxxxx xxxxx xxxxx server user id app name",
+		},
+		{
+			drivertype.MSSQL, `server=alice:hun1\ter2@db1;password=12`, nil,
+			"no instance matching 'TER2@DB1' returned from host 'alice:hun1' 12",
+			"no instance matching 'xxxxx@xxxxx' returned from host 'xxxxx:xxxxx' xxxxx",
+		},
+		{
+			drivertype.MSSQL, "odbc:server=db1;password={hun1}ter2;database=d1", nil,
+			"odbc hun1 ter2 db1 d1", "odbc xxxxx xxxxx xxxxx xxxxx",
+		},
 		// The value of a secret param is masked even if it's a short number.
 		{
 			drivertype.ClickHouse, "clickhouse://h:1/d?password=12&x=34&username=me@corp", nil,
@@ -756,7 +817,7 @@ func checkScrubbed(t *testing.T, typ drivertype.Type, text, pw, quoted string) {
 }
 
 // FuzzRegisterSecrets_URL is like FuzzRegisterSecrets, for the drivers whose URLs net/url
-// parses.
+// parses, and for the keyword strings of SQL Server.
 func FuzzRegisterSecrets_URL(f *testing.F) {
 	schemes := []struct {
 		typ                       drivertype.Type
@@ -795,11 +856,36 @@ func FuzzRegisterSecrets_URL(f *testing.F) {
 		"alice@db.example/sakila?SECRET=u:PW@h/d",
 		"alice@db.example/sakila?http_path=PW",
 	}
-	for i := range schemes {
-		for j := range templates {
+	keywordTemplates := []string{
+		"server=db.example;user id=alice;password=PW;database=sakila",
+		`Data Source=db.example;UID=alice;PWD="PW";Initial Catalog=sakila`,
+		`server=db.example;password="PW;database=sakila`,
+		"server=db.example;change password=PW",
+		"server=db.example;PW;database=sakila",
+		"server=db.example;app_token=PW;database=sakila",
+		"server=db.example;pass word=PW;database=sakila",
+		"server=db.example;encrypt=true password=PW",
+		"server=db.example;app name=http://u:PW@h/d",
+		"server=alice:PW@db.example;database=sakila",
+		"server=tcp:db.example,PW;database=sakila",
+		`server=db.example\sql,PW,1433;database=sakila`,
+		`server=alice:x\PW;database=sakila`,
+		"server=db.example;user id=alice:PW;database=sakila",
+		"sqlserver:/alice:PW@db.example/sakila",
+		"odbc:server=db.example;user id=alice;password=PW;database=sakila",
+		"odbc:server=db.example;user id=alice;pwd={PW};database=sakila",
+		"odbc:server=db.example;PW;database=sakila",
+		"odbc:server=db.example;app_token={PW};database=sakila",
+		"odbc:server=db.example;app name={x;password=PW};database=sakila",
+		"odbc:server={alice:PW@db.example};database=sakila",
+		`odbc:server=db.example\sql,PW;database=sakila`,
+	}
+	for i := range len(schemes) + 1 {
+		for j := range max(len(templates), len(keywordTemplates)) {
 			for _, pw := range []string{
 				"hunter2", "hun1/ter2", "hun1@ter2", "hun1?x=ter2", "hun1#ter2", "hun1%40ter2", `hun1\ter2`,
 				"hun1 ter2", "hun1+ter2", "hun1;ter2", "hun1&ter2=x", "0xxx", "A000:000", "Hun1 Ter2",
+				`hun1"ter2`, `hun1"";ter2`, "hun1}ter2", "hun1}};ter2", "hun1,ter2",
 			} {
 				f.Add(uint8(i), uint8(j), pw)
 			}
@@ -811,7 +897,13 @@ func FuzzRegisterSecrets_URL(f *testing.F) {
 		if len(pw) > 100 {
 			return
 		}
-		scheme, template := schemes[int(i)%len(schemes)], templates[int(j)%len(templates)]
+		n := int(i) % (len(schemes) + 1)
+		if n == len(schemes) {
+			text := strings.ReplaceAll(keywordTemplates[int(j)%len(keywordTemplates)], "PW", pw)
+			checkScrubbed(t, drivertype.MSSQL, text, pw, quoteValues([]string{text})+quoteURL(drivertype.MSSQL, text))
+			return
+		}
+		scheme, template := schemes[n], templates[int(j)%len(templates)]
 		if strings.HasSuffix(template, "//u:PW") && strings.Contains(pw, "@") {
 			return // What follows the "@" is the proxy's host, which an error can name.
 		}
@@ -821,8 +913,8 @@ func FuzzRegisterSecrets_URL(f *testing.F) {
 	})
 }
 
-// quoteURL returns text that quotes what the library of driver typ reads from text, a URL, or
-// the library's error.
+// quoteURL returns text that quotes what the library of driver typ reads from text, a URL or, for
+// SQL Server, a keyword string, or the library's error.
 func quoteURL(typ drivertype.Type, text string) string {
 	var values []string
 	switch typ { //nolint:exhaustive

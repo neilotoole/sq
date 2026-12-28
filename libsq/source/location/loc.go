@@ -133,8 +133,7 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 }
 
 // Err returns why l doesn't parse, without quoting it, or nil if it does. It's also nil if sq
-// has no grammar for l. It has one for Postgres, MySQL, ClickHouse and Oracle, and for the URLs
-// of SQL Server.
+// has no grammar for l. It has one for Postgres, SQL Server, MySQL, ClickHouse and Oracle.
 //
 // If l isn't resolved, its placeholders can supply what's missing, so an error
 // doesn't mean that it can't be used.
@@ -219,9 +218,8 @@ func (l Loc) LogValue() slog.Value {
 // or where a secret is part placeholder and part literal text. If l is resolved,
 // text shaped like a placeholder is masked like any other secret.
 //
-// The masking can miss part of a quoted password in a SQL Server connection
-// string: password={hunter;2} becomes password=xxxxx;2}. See
-// https://github.com/neilotoole/sq/issues/2359.
+// If l has no driver type, the masking can miss part of a quoted password in a
+// keyword string: password={hunter;2} becomes password=xxxxx;2}.
 func (l Loc) Display() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {
@@ -237,8 +235,7 @@ func (l Loc) Display() string {
 // data.xlsx, or user@host[:port]/db for a database URL, which leaves out the
 // password. For Databricks it's host/catalog[.schema], and for BigQuery it's
 // project/dataset. Any other form, such as a keyword connection string, isn't
-// shortened, only masked. As with Display, the masking can miss part of a quoted
-// password in a SQL Server string. If Display masks all of l, so does Short.
+// shortened, only masked. If Display masks all of l, so does Short.
 func (l Loc) Short() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {
@@ -258,7 +255,7 @@ func (l Loc) Short() string {
 // the start, as in "${env:BASE}/x", or if Display would mask all of the result.
 //
 // Otherwise, it removes only the password and the secret query params of a URL: another
-// form, such as a keyword connection string, keeps its password.
+// form, such as a keyword connection string with no driver type, keeps its password.
 func (l Loc) Stripped() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {

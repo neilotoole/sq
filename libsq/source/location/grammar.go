@@ -18,7 +18,9 @@ const (
 	syntaxNone syntax = iota // no grammar
 	syntaxPostgresURL
 	syntaxPostgresKeywords
-	syntaxURL // read as net/url does
+	syntaxURL  // read as net/url does
+	syntaxADO  // SQL Server's "server=db;password=..."
+	syntaxODBC // SQL Server's "odbc:server=db;password={...}"
 )
 
 // partKind is the kind of a part of a location.
@@ -46,7 +48,7 @@ type part struct {
 	whole  span // for a param or field, all of it, including its name
 	kind   partKind
 	class  ParamClass // for a param or field, from its name
-	quoted bool       // the value is in single quotes
+	quoted bool       // the value is in quotes or braces, whichever the syntax has
 	bare   bool       // a param or field with no "=", or that the library drops. Its span is all of it
 }
 
@@ -85,12 +87,8 @@ func (p parsed) isURL() bool {
 // none. If d has no type, the scheme says which it is.
 func (d locData) grammarType() drivertype.Type {
 	switch d.typ { //nolint:exhaustive
-	case drivertype.Pg, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle:
+	case drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle:
 		return d.typ
-	case drivertype.MSSQL:
-		if strings.HasPrefix(d.text, "sqlserver://") {
-			return d.typ // Any other text is a keyword string, which has no grammar yet.
-		}
 	case drivertype.None:
 		if IsPostgresURL(d.text) {
 			return drivertype.Pg
@@ -115,12 +113,16 @@ func (d locData) parse() (parsed, bool) {
 	switch {
 	case p.typ == drivertype.None:
 		return parsed{}, false
-	case p.typ != drivertype.Pg:
-		p.syntax = syntaxURL
-	case IsPostgresURL(d.text):
+	case p.typ == drivertype.Pg && IsPostgresURL(d.text):
 		p.syntax = syntaxPostgresURL
-	default:
+	case p.typ == drivertype.Pg:
 		p.syntax = syntaxPostgresKeywords
+	case p.typ != drivertype.MSSQL || strings.HasPrefix(d.text, "sqlserver://"):
+		p.syntax = syntaxURL
+	case strings.HasPrefix(d.text, odbcPrefix):
+		p.syntax = syntaxODBC
+	default:
+		p.syntax = syntaxADO
 	}
 
 	if p.err = p.setShape(d.text, d.resolved); p.err != nil || p.prefix > 0 {
@@ -133,6 +135,10 @@ func (d locData) parse() (parsed, bool) {
 		p.err = p.parsePostgresKeywords()
 	case syntaxURL:
 		p.err = p.parseURL(urlGrammars[p.typ])
+	case syntaxADO:
+		p.parseADO()
+	case syntaxODBC:
+		p.err = p.parseODBC()
 	case syntaxNone:
 		// There's no grammar, so it returned above.
 	}
@@ -180,6 +186,17 @@ func (p *parsed) addField(name string, value, whole span, quoted bool) {
 		whole:  whole,
 		quoted: quoted,
 	})
+}
+
+// addBareField adds a param or field that's at sp and has no "=", or that the library drops. Arg
+// name is its name, if it has one.
+func (p *parsed) addBareField(name string, sp span) {
+	p.addField(name, sp, sp, false)
+	pt := &p.parts[len(p.parts)-1]
+	pt.bare = true
+	if pt.class == ParamUnlisted {
+		pt.key = "" // It can be a value, not a name.
+	}
 }
 
 // isPlaceholders returns true if s, which is part of a shape, is one or more

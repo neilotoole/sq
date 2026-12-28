@@ -120,6 +120,8 @@ func (p parsed) value(pt part) string {
 			decoded = decodeEscapes(strings.ReplaceAll(text, "+", " "))
 		}
 		text = decoded
+	case syntaxADO, syntaxODBC:
+		text = unescapeSQLServer(text, pt.quoted)
 	case syntaxNone:
 	}
 	return text
@@ -144,6 +146,10 @@ func (p parsed) hasLogin(pt part) bool {
 	case "user":
 		return colon
 	case "host":
+		if p.isSQLServerKeywords() {
+			host, instance, _ := splitServer(value)
+			return p.hasPassword(host) || strings.Contains(instance, ":")
+		}
 		return slices.ContainsFunc(strings.Split(value, ","), p.hasPassword)
 	default:
 		return false
@@ -265,7 +271,7 @@ func (p parsed) isSecret(pt part) bool {
 	if value == "" || isPlaceholders(value) {
 		return false
 	}
-	return pt.class != ParamSafe || p.hasMore(pt)
+	return pt.class != ParamSafe || p.hasMore(pt) || p.hasBadServerPort(pt)
 }
 
 // isPortList returns true if the text at sp is a placeholder, or has only digits
@@ -388,7 +394,7 @@ func (p parsed) stripped(text string) string {
 	}
 
 	empty := ""
-	if !p.isURL() {
+	if p.syntax == syntaxPostgresKeywords {
 		empty = "''" // Without the quotes, the next field would become the value.
 	}
 	var spans [][2]int

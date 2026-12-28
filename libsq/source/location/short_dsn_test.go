@@ -61,7 +61,7 @@ func TestShortForDriver_Password(t *testing.T) {
 		{
 			"ado double quote", drivertype.MSSQL,
 			`Server=db;App Name="report;Password=preview";Pwd="synthetic"";tail"`,
-			`synthetic";tail`, `Server=db;App Name="report;Password=preview";Pwd=xxxxx`,
+			`synthetic";tail`, `Server=db;App Name=xxxxx;Pwd=xxxxx`,
 		},
 		{
 			"ado brace before encryption setting", drivertype.MSSQL,
@@ -76,7 +76,7 @@ func TestShortForDriver_Password(t *testing.T) {
 		{
 			"odbc braces", drivertype.MSSQL,
 			`odbc:server=db;App Name={report;Password=preview};Password={synthetic}};tail}`,
-			"synthetic};tail", `odbc:server=db;App Name={report;Password=preview};Password=xxxxx`,
+			"synthetic};tail", `odbc:server=db;App Name=xxxxx;Password=xxxxx`,
 		},
 		// sq can't connect with go-sql-driver's own format, so it has no grammar.
 		{

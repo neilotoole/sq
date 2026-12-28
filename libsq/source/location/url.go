@@ -188,12 +188,7 @@ func (p *parsed) addURLParam(sp span) {
 	if dropped {
 		name = "" // In "database=d;password=p", it isn't "database".
 	}
-	p.addField(name, sp, sp, false)
-	pt := &p.parts[len(p.parts)-1]
-	pt.bare = true
-	if pt.class == ParamUnlisted {
-		pt.key = "" // It can be a value, not a name.
-	}
+	p.addBareField(name, sp)
 }
 
 // decodeURL returns the value of the part of a URL at sp. In a param, "+" is a space. Each

@@ -51,8 +51,10 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	switch {
 	case ok && ambiguous:
 		names = []string{string(p.typ)}
-		if p.syntax == syntaxURL {
+		if p.typ != drivertype.Pg {
 			values = append(values, p.secretValues(d.text, shown)...)
+		}
+		if p.syntax == syntaxURL {
 			values = append(values, p.ambiguousURLSecrets(d.text)...)
 		} else {
 			values = append(values, p.ambiguousSecrets(d.text)...)
@@ -78,7 +80,8 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	}
 	if d.typ == drivertype.MSSQL {
 		// go-mssqldb changes the case of some values before it quotes them: "encrypt" to lower
-		// case, and the instance to upper case. The instance is secret only if l is ambiguous.
+		// case, and the instance to upper case. The instance is secret only if l is ambiguous, or
+		// if what follows it isn't a port: see secretValues.
 		for _, v := range values {
 			values = append(values, strings.ToLower(v))
 			if ambiguous {
@@ -121,10 +124,13 @@ func (p parsed) names() []string {
 	for _, pt := range p.parts {
 		value := p.value(pt)
 		switch {
-		case pt.kind == partParam && (pt.bare || pt.class != ParamSafe):
+		case pt.kind == partParam && (pt.bare || pt.class != ParamSafe || p.hasBadServerPort(pt)):
 			// It has no value, or display masks it.
 		case pt.kind == partHost:
 			hosts = append(hosts, value)
+		case pt.key == "host" && p.isSQLServerKeywords():
+			host, instance, _ := splitServer(value)
+			names = append(names, value, host, instance)
 		case pt.key == "host":
 			names = append(names, value)
 			names = append(names, strings.Split(value, ",")...)
@@ -156,6 +162,11 @@ func (p parsed) secretValues(text string, shown shownText) []string {
 			values = append(values, urlPasswords(p.typ, v)...)
 			if pt.bare || pt.kind == partFragment {
 				values = append(values, pieces(p.typ, v)...) // It can have other params in it.
+			}
+			if p.hasBadServerPort(pt) {
+				for _, word := range serverPieces(v) {
+					values = append(values, word, strings.ToUpper(word)) // It can be the instance.
+				}
 			}
 		}
 		if p.typ == drivertype.Pg && pt.key == "options" {
@@ -201,12 +212,28 @@ func (p parsed) ambiguousSecrets(text string) []string {
 	if p.isURL() {
 		_, text, _ = strings.Cut(text, "://")
 	}
-	values := append([]string{text}, pieces(p.typ, text)...)
-	values = append(values, pieces(p.typ, decodeEscapes(text))...)
+	if p.syntax == syntaxODBC {
+		text = strings.TrimPrefix(text, odbcPrefix)
+	}
+	texts := []string{text, decodeEscapes(text)}
 	for _, pt := range p.parts {
-		values = append(values, pieces(p.typ, p.value(pt))...)
+		texts = append(texts, p.value(pt))
+	}
+	values := []string{text}
+	for _, t := range texts {
+		values = append(values, pieces(p.typ, t)...)
+		if p.isSQLServerKeywords() {
+			values = append(values, serverPieces(t)...)
+		}
 	}
 	return values
+}
+
+// serverPieces is like pieces, for all or part of a keyword string of SQL Server. A backslash also
+// ends a word, because it's before the name of an instance, and so does a brace.
+func serverPieces(text string) []string {
+	text = unescapeSQLServer(text, false)
+	return pieces(drivertype.MSSQL, strings.NewReplacer(`\`, "/", "{", "/", "}", "/").Replace(text))
 }
 
 // ambiguousURLSecrets is like ambiguousSecrets, for a URL that isn't Postgres's. It leaves out

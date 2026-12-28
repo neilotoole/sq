@@ -149,3 +149,27 @@ func ParseURL(typ drivertype.Type, text string) (parts, params url.Values, err e
 	}
 	return parts, params, nil
 }
+
+// KeywordFields returns the name and value of each field of l, a keyword string of SQL Server, in
+// order. The value of a field with no "=" is empty. It returns an error if l doesn't parse, or if
+// CheckSpans does.
+func KeywordFields(l Loc) ([][2]string, error) {
+	if err := l.Err(); err != nil {
+		return nil, err
+	}
+	p, _ := l.data().parse()
+	if err := checkSpans(p); err != nil {
+		return nil, err
+	}
+
+	var fields [][2]string
+	for _, pt := range p.parts {
+		name, _, _ := strings.Cut(p.shape[pt.whole.start:pt.whole.end], "=")
+		value := ""
+		if !pt.bare {
+			value = p.value(pt)
+		}
+		fields = append(fields, [2]string{strings.TrimSpace(name), value})
+	}
+	return fields, nil
+}

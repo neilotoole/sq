@@ -4,6 +4,12 @@
 ### ms_ado_1
 "dsn: sqlserver://alice:hunter2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hunter2@db.example?database=cat&dial+timeout=10&disableretry=false"
 
+### ms_ado_2
+"dsn: sqlserver://alice:hunter2@db.example:1433?database=sakila&dial+timeout=10&disableretry=false&encrypt=true&protocol=tcp\ncatalog: sqlserver://alice:hunter2@db.example:1433?database=cat&dial+timeout=10&disableretry=false&encrypt=true&protocol=tcp"
+
+### ms_ado_3
+"dsn: sqlserver://alice:hun;ter2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hun;ter2@db.example?database=cat&dial+timeout=10&disableretry=false"
+
 ### ms_fragment_1
 "dsn: sqlserver://alice:hunter2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hunter2@db.example?database=cat&dial+timeout=10&disableretry=false"
 
@@ -165,6 +171,9 @@
 
 ### ms_odbc_1
 "dsn: sqlserver://alice:hunter;2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hunter;2@db.example?database=cat&dial+timeout=10&disableretry=false"
+
+### ms_odbc_2
+"dsn: sqlserver://alice:hun;t%7Der2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hun;t%7Der2@db.example?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_p_1
 "dsn: sqlserver://alice:@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:@db.example?database=cat&dial+timeout=10&disableretry=false"
