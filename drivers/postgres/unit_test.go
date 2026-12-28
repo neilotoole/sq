@@ -523,17 +523,27 @@ func TestGetPoolConfig_KeywordString(t *testing.T) {
 		"host=h user=alice password=p@ss dbname=sakila",
 		"host=h user=alice password=p@ss dbname=sakila application_name=postgres://x",
 		"host=h user=alice password=a://b?c dbname=sakila",
+		"host=h user=alice password=a://b?c&&e dbname=sakila",
 	} {
 		src := &source.Source{Location: location.ParseLiteral(drivertype.Pg, loc), Catalog: "sakila"}
 		cfg, err := getPoolConfig(src, false)
-		require.NoError(t, err)
+		require.NoError(t, err, loc)
 		require.Equal(t, loc, cfg.ConnString())
 
 		_, err = getPoolConfig(src, true) // Sets the timeout.
-		require.EqualError(t, err, "invalid PostgreSQL connection string")
+		require.EqualError(t, err, "invalid PostgreSQL connection string", loc)
+
+		// The commands of "sq db" pass true. If there's no timeout, nothing changes.
+		src.Options = options.Options{driver.OptConnOpenTimeout.Key(): time.Duration(0)}
+		cfg, err = getPoolConfig(src, true)
+		require.NoError(t, err, loc)
+		require.Equal(t, loc, cfg.ConnString())
+
 		src.Catalog = "other"
-		_, err = getPoolConfig(src, false)
-		require.EqualError(t, err, "invalid PostgreSQL connection string")
+		for _, includeConnTimeout := range []bool{false, true} {
+			_, err = getPoolConfig(src, includeConnTimeout)
+			require.EqualError(t, err, "invalid PostgreSQL connection string", loc)
+		}
 	}
 }
 

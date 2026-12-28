@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -999,13 +998,35 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		return poolCfg, nil
 	}
 
+	edit := func(key, value string) (string, bool) {
+		switch {
+		// pgx gives both spellings of the database param precedence over the path.
+		case setCatalog && (key == "dbname" || key == "database"),
+			setTimeout && key == "connect_timeout",
+			catalogOnly && strings.EqualFold(key, "search_path"):
+			return "", false
+		case catalogOnly && key == "options":
+			return withoutSearchPath(value), true
+		default:
+			return value, true
+		}
+	}
+	var catalog string
+	if setCatalog {
+		catalog = src.Catalog
+	}
+	var add []string
+	if setTimeout {
+		add = append(add, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
+	}
+
 	// pgx reads the text as it is, even if src's location isn't resolved.
 	text := src.Location.Reveal()
 	loc := location.ParseLiteral(drivertype.Pg, text)
 	if isURL(text) && !loc.Ambiguous() {
-		text, err = rewriteURL(loc, src.Catalog, timeout, setCatalog, setTimeout, catalogOnly)
+		text, err = rewriteURL(loc, catalog, edit, add)
 	} else {
-		text, err = rewriteUnparsed(src, timeout, setCatalog, setTimeout, catalogOnly)
+		text, err = rewriteUnparsed(text, catalog, edit, add)
 	}
 	if err != nil {
 		return nil, err
@@ -1024,61 +1045,44 @@ func isURL(text string) bool {
 	return strings.HasPrefix(text, "postgres://") || strings.HasPrefix(text, "postgresql://")
 }
 
-// rewriteURL returns the text of loc, a URL that sq reads as pgx does, with the
-// overrides of parsePoolConfig.
-func rewriteURL(loc location.Loc, catalog string, timeout time.Duration,
-	setCatalog, setTimeout, catalogOnly bool,
+// rewriteURL returns the text of loc, a URL that sq reads as pgx does, with its
+// database changed to catalog, unless that's empty. Its params are changed by edit,
+// and then add is appended: see location.Loc.EditParams.
+func rewriteURL(loc location.Loc, catalog string,
+	edit func(key, value string) (string, bool), add []string,
 ) (string, error) {
 	var err error
-	if setCatalog {
+	if catalog != "" {
 		if loc, err = loc.WithDatabase(catalog); err != nil {
 			return "", err
 		}
 	}
-
-	var add []string
-	if setTimeout {
-		add = append(add, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
-	}
-	loc, err = loc.EditParams(func(key, value string) (string, bool) {
-		switch {
-		// pgx gives both spellings of the database param precedence over the path.
-		case setCatalog && (key == "dbname" || key == "database"),
-			setTimeout && key == "connect_timeout",
-			catalogOnly && strings.EqualFold(key, "search_path"):
-			return "", false
-		case catalogOnly && key == "options":
-			return withoutSearchPath(value), true
-		default:
-			return value, true
-		}
-	}, add...)
-	if err != nil {
+	if loc, err = loc.EditParams(edit, add...); err != nil {
 		return "", err
 	}
 	return loc.Reveal(), nil
 }
 
-// rewriteUnparsed returns the text of src's location with the overrides of
-// parsePoolConfig. It's for a keyword string, and for a URL in which sq can't tell
+// rewriteUnparsed returns text, a location, with the same changes as rewriteURL
+// makes. It's for a keyword string, and for a URL in which sq can't tell
 // what the password is. It parses the location with dburl, which doesn't read it as
 // pgx does. With an override, that lets some URLs connect that don't without one,
 // such as "postgres://u:a@b@h/d" and "postgres://localhost?user=alice&password=p@ss".
 // It can go once sq rejects both of those, and changes keyword strings in another way.
-func rewriteUnparsed(src *source.Source, timeout time.Duration,
-	setCatalog, setTimeout, catalogOnly bool,
+func rewriteUnparsed(text, catalog string,
+	edit func(key, value string) (string, bool), add []string,
 ) (string, error) {
 	var base, query string
-	if setCatalog || setTimeout {
+	if catalog != "" || len(add) > 0 {
 		// pgx reads a literal # as data. Escape it before the generic URL
 		// parser can treat the rest of the connection string as a fragment.
-		u, parseErr := dburl.Parse(strings.ReplaceAll(src.Location.Reveal(), "#", "%23"))
+		u, parseErr := dburl.Parse(strings.ReplaceAll(text, "#", "%23"))
 		if parseErr != nil {
 			return "", configParseError(parseErr)
 		}
 		switch {
-		case setCatalog:
-			u.Path = "/" + src.Catalog
+		case catalog != "":
+			u.Path = "/" + catalog
 		case u.Path == "":
 			// Delimit the authority so an @ in the query stays in its value.
 			u.Path = "/"
@@ -1086,9 +1090,12 @@ func rewriteUnparsed(src *source.Source, timeout time.Duration,
 		query, u.RawQuery, u.ForceQuery = u.RawQuery, "", false
 		base = u.String()
 	} else {
+		if !isURL(text) {
+			return text, nil // A value in it can have a "://" and a "?".
+		}
 		// Only the query can change. Keep the authority exactly as pgx
 		// parsed it, including any literal ? in userinfo.
-		_, rest, _ := strings.Cut(src.Location.Reveal(), "://")
+		_, rest, _ := strings.Cut(text, "://")
 		if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
 			rest = rest[i+1:]
 		}
@@ -1096,10 +1103,10 @@ func rewriteUnparsed(src *source.Source, timeout time.Duration,
 		var found bool
 		hosts, query, found = strings.Cut(rest, "?")
 		if !found {
-			return src.Location.Reveal(), nil
+			return text, nil
 		}
-		base = strings.TrimSuffix(src.Location.Reveal(), "?"+query)
-		if isURL(base) && !strings.Contains(hosts, "/") {
+		base = strings.TrimSuffix(text, "?"+query)
+		if !strings.Contains(hosts, "/") {
 			// pgx reads the text before the first "@" as the login, unless there's a
 			// "/" before it. The only "/" can be in the search_path that's removed
 			// below, so add one before the params.
@@ -1107,33 +1114,27 @@ func rewriteUnparsed(src *source.Source, timeout time.Duration,
 		}
 	}
 
-	// pgx gives both database query spellings precedence over the path.
 	// Filter the raw query to preserve libpq parameter order and escapes.
 	var params []string
 	for param := range strings.SplitSeq(query, "&") {
 		if param == "" {
 			continue
 		}
+		// pgx already validated the escapes. Like libpq, it treats
+		// + literally and requires %20 for spaces.
 		key, value, _ := strings.Cut(param, "=")
 		key, _ = url.PathUnescape(strings.Trim(key, " "))
-		switch {
-		case setCatalog && (key == "dbname" || key == "database"),
-			setTimeout && key == "connect_timeout",
-			catalogOnly && strings.EqualFold(key, "search_path"):
+		value, _ = url.PathUnescape(strings.Trim(value, " "))
+		edited, keep := edit(key, value)
+		if !keep {
 			continue
-		case catalogOnly && key == "options":
-			// pgx already validated the escapes. Like libpq, it treats
-			// + literally and requires %20 for spaces.
-			opts, _ := url.PathUnescape(strings.Trim(value, " "))
-			if cleaned := withoutSearchPath(opts); cleaned != opts {
-				param = "options=" + strings.ReplaceAll(url.QueryEscape(cleaned), "+", "%20")
-			}
+		}
+		if edited != value {
+			param = strings.ReplaceAll(url.QueryEscape(key)+"="+url.QueryEscape(edited), "+", "%20")
 		}
 		params = append(params, param)
 	}
-	if setTimeout {
-		params = append(params, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
-	}
+	params = append(params, add...)
 	if len(params) > 0 {
 		base += "?" + strings.Join(params, "&")
 	}
