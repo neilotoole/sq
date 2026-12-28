@@ -2136,6 +2136,78 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// As above, after a row range, which covers all 16049 payments.
+			name:         "range-order-by-later-aggregate-alias",
+			in:           `@sakila | .payment | .[0:20000] | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id)`,
+			wantRecCount: 599,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "148"), assertSinkCellString(1, 0, "526"), assertSinkCellString(2, 0, "144"),
+			},
+		},
+		{
+			name:         "range-order-by-later-aggregate-alias-having",
+			in:           `@sakila | .payment | .[0:20000] | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | having(.n > 41)`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "148"), assertSinkCellString(1, 0, "526"),
+				assertSinkCellString(2, 0, "144"), assertSinkCellString(3, 0, "236"),
+			},
+		},
+		{
+			// The row range ".[]", which does nothing, doesn't matter.
+			name:         "unique-order-by-all-rows-later-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.n-) | .[] | .customer_id, count:n | group_by(.customer_id)`,
+			wantRecCount: 599,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "46"), assertSinkCellString(1, 1, "45")},
+		},
+		{
+			name:         "unique-order-by-join-later-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.n-) | join(.customer, .customer_id) | .customer.customer_id, count:n | group_by(.customer.customer_id)`,
+			wantRecCount: 599,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "46"), assertSinkCellString(1, 1, "45")},
+		},
+		{
+			// The count's alias is also the name of the group_by's column,
+			// which is what the order_by sorts on.
+			name:         "unique-order-by-group-key-join-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.customer_id-) | join(.customer:c, .customer_id) | .payment.customer_id:id, count:customer_id | group_by(.payment.customer_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "599"), assertSinkCellString(1, 0, "598"), assertSinkCellString(2, 0, "597"),
+			},
+		},
+		{
+			// As above, where the group_by names the column by its alias.
+			name:         "unique-order-by-group-key-alias-join-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.staff_id-) | join(.staff:s, .staff_id) | .payment.staff_id:id, count:staff_id | group_by(.id) | .[0:2]`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7992"),
+				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "8057"),
+			},
+		},
+		{
+			// As above, where the group_by reads the column in a function.
+			name:         "unique-order-by-all-rows-group-key-func-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.staff_id-) | .[] | .staff_id:id, count:staff_id | group_by(_abs(.staff_id)) | .[0:2]`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "7992"), assertSinkCellString(1, 1, "8057")},
+		},
+		{
+			// The order_by sorts the groups, after the join, where a column
+			// needs its table's name.
+			name:            "unique-order-by-join-later-aggregate-alias-bare-col",
+			in:              `@sakila | .payment | unique | order_by(.n-, .customer_id) | join(.customer, .customer_id) | .payment.customer_id, count:n | group_by(.payment.customer_id)`,
+			wantErrContains: "column {.customer_id} doesn't name its table, in a join after unique or a row range",
+		},
+		{
+			// The order_by follows the join, so n could be a column of either.
+			name:            "unique-join-order-by-later-aggregate-alias",
+			in:              `@sakila | .payment | unique | join(.customer, .customer_id) | order_by(.n-) | .payment.customer_id, count:n | group_by(.payment.customer_id)`,
+			wantErrContains: "column {.n} is ambiguous, in a join after unique or a row range",
+		},
+		{
 			name:         "unique-projection-order-by-later-aggregate-alias",
 			in:           `@sakila | .payment | unique | .payment.staff_id | order_by(.n, .staff_id) | .staff_id, count:n | group_by(.payment.staff_id)`,
 			wantRecCount: 2,
