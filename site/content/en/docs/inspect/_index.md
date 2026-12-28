@@ -435,9 +435,14 @@ fk:
 # ...
 ```
 
-- `outgoing`: the foreign keys that this table declares. Here, `city.country_id` points to
-  `country`.
-- `incoming`: the foreign keys that point to this table. Here, `address.city_id` points to `city`.
+Each entry reads from one table to the other: `columns` in `table` point to `ref_columns` in
+`ref_table`. The column names are often the same on both sides, as they are here, but they don't have
+to be. For example, `store.manager_staff_id` points to `staff.staff_id`.
+
+- `outgoing`: the foreign keys that this table declares, so `table` is `city`. Here,
+  `city.country_id` points to `country.country_id`.
+- `incoming`: the foreign keys that point to this table, so `ref_table` is `city`. Here,
+  `address.city_id` points to `city.city_id`.
 
 `on_delete` says what happens if you delete a row that a foreign key points to. Here, it's
 `RESTRICT`, so you can't delete a city that still has addresses.
