@@ -90,6 +90,7 @@ func TestSynonym_Identity(t *testing.T) {
 				tbls = append(tbls, name+"."+schma+"."+tbl)
 			}
 		}
+		inDB("CREATE VIEW own.vw AS SELECT * FROM own." + tblAll)
 	}
 
 	// reset gives every table three rows.
@@ -132,7 +133,8 @@ func TestSynonym_Identity(t *testing.T) {
 		schema string
 		// def is the synonym's definition.
 		def string
-		// want is the table that the synonym refers to.
+		// want is the table that the synonym refers to, or the table of the view that
+		// it refers to.
 		want string
 		// grants are the permissions on the synonym of user limited. If it's empty,
 		// the user is owner.
@@ -156,6 +158,11 @@ func TestSynonym_Identity(t *testing.T) {
 			name: "hidden_table", schema: "syn", def: tblAll, want: db1 + ".syn." + tblAll,
 			grants:    "SELECT, INSERT, DELETE",
 			insertErr: "ERROR 1088", truncateErr: "ERROR 2557", deletes: true,
+		},
+		{
+			// As for the view itself, the view's table isn't used instead.
+			name: "view", schema: "dbo", def: "own.vw", want: db1 + ".own." + tblAll,
+			insertErr: "ERROR 8105", truncateErr: "ERROR 5239", deletes: true,
 		},
 		{
 			// SQL Server doesn't say what the synonym refers to.
