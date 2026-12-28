@@ -10,9 +10,9 @@ url: /docs/cookbook
 
 This cookbook demonstrates how to perform various tasks using `sq`.
 
-- If not otherwise specified, assume the `@sakila_sl3` data source is present.
+- If not otherwise specified, assume the `@sakila/sl3` data source is present.
   Download [`sakila.db`](https://sq.io/testdata/sakila.db) and add it with
-  `sq add ./sakila.db -N @sakila_sl3`.
+  `sq add ./sakila.db --handle @sakila/sl3`.
 - The snippets were created on macOS (using `zsh`).
 - Some of these examples require [jq](https://jqlang.github.io/jq/).
 
@@ -28,10 +28,10 @@ category
 [...]
 ```
 
-List the tables of a named source (`@sakila_sl3` in this example):
+List the tables of a named source (`@sakila/sl3` in this example):
 
 ```shell
-$ sq inspect @sakila_sl3 -j | jq -r '.tables[] | .name'
+$ sq inspect @sakila/sl3 -j | jq -r '.tables[] | .name'
 actor
 address
 category
@@ -40,7 +40,7 @@ category
 
 ## Export all table data to CSV
 
-With `@sakila_sl3` as the active source:
+With `@sakila/sl3` as the active source:
 
 ```shell
 $ sq inspect -j | jq -r '.tables[] | .name' | xargs -I % sq .% --csv --output %.csv
@@ -52,7 +52,7 @@ address.csv  city.csv      customer.csv  film_actor.csv  film_text.csv      lang
 
 The above snippet will:
 
-- invoke `sq inspect` on the active source (`@sakila_sl3`) and output in JSON
+- invoke `sq inspect` on the active source (`@sakila/sl3`) and output in JSON
 - pipe that JSON to jq, and filter for just the table names
 - pipe those table names to `xargs`
 - `xargs` invokes `sq .% --csv --output %.csv` for each table name (e.g. `sq .actor --csv --output actor.csv`)
@@ -72,9 +72,9 @@ $ cat actor.jsona
 $ sq add actor.jsona --handle @actor_jsona
 @actor_jsona  jsona  actor.jsona
 
-# Insert the first 10 rows from that JSONA source into a new table "actor_jsona" in the SQLite source "@sakila_sl3"
-$ sq '@actor_jsona.data | .[0:10]' --insert @sakila_sl3.actor_jsona
-10 rows inserted into @sakila_sl3.actor_jsona
+# Insert the first 10 rows from that JSONA source into a new table "actor_jsona" in the SQLite source "@sakila/sl3"
+$ sq '@actor_jsona.data | .[0:10]' --insert @sakila/sl3.actor_jsona
+10 rows inserted into @sakila/sl3.actor_jsona
 ```
 
 ## Import JSON Lines to database
@@ -91,9 +91,9 @@ $ cat actor.jsonl
 $ sq add actor.jsonl --handle @actor_jsonl
 @actor_jsonl  jsonl  actor.jsonl
 
-# Insert the first 10 rows from that JSONL source into a new table "actor_jsonl" in the SQLite source "@sakila_sl3"
-$ sq '@actor_jsonl.data | .[0:10]' --insert @sakila_sl3.actor_jsonl
-10 rows inserted into @sakila_sl3.actor_jsonl
+# Insert the first 10 rows from that JSONL source into a new table "actor_jsonl" in the SQLite source "@sakila/sl3"
+$ sq '@actor_jsonl.data | .[0:10]' --insert @sakila/sl3.actor_jsonl
+10 rows inserted into @sakila/sl3.actor_jsonl
 ```
 
 ## Access macOS Messages.app DB

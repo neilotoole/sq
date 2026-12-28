@@ -889,7 +889,7 @@ func (h *Helper) CreateTable(dropAfter bool, src *source.Source, tblDef *schema.
 		// Drop via a clone: the test may change src's Schema or Catalog
 		// in place, and the drop must target where the table was created.
 		dropSrc := src.Clone()
-		h.Cleanup.AddE(func() error { return h.dropTableE(dropSrc, tablefq.From(tblDef.Name)) })
+		h.Cleanup.AddE(func() error { return h.dropTableE(dropSrc, tablefq.New(tblDef.Name)) })
 	}
 
 	if len(data) == 0 {
@@ -1717,7 +1717,7 @@ func (h *Helper) doSweepStaleScratchTables(src *source.Source, query string) boo
 	}
 
 	for _, name := range stale {
-		if err = drvr.DropTable(h.Context, db, tablefq.From(name), true); err != nil {
+		if err = drvr.DropTable(h.Context, db, tablefq.New(name), true); err != nil {
 			log.Warn("Scratch table sweep: drop failed", lga.Table, name, lga.Err, err)
 			continue
 		}

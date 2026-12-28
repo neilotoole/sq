@@ -2,6 +2,7 @@ package duckdb
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -38,10 +39,33 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Enquote:        stringz.DoubleQuote,
 		MaxBatchValues: 1000,
 		Ops:            dialect.DefaultOps(),
-		ExecModeFor:    dialect.DefaultExecModeFor,
+		ExecModeFor:    execModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
 	}
+}
+
+// execModeFor implements dialect.Dialect.ExecModeFor. It differs from
+// dialect.DefaultExecModeFor for queries that only DuckDB has, such as SUMMARIZE,
+// and for a query in parentheses.
+func execModeFor(stmt string) (dialect.ExecMode, error) {
+	for rest := stmt; rest != ""; {
+		if n := sqlSpaceLen(rest); n > 0 {
+			rest = rest[n:]
+			continue
+		}
+		tok, n := nextSQLToken(rest)
+		if tok.isSymbol("(") || tok.isSymbol(";") {
+			rest = rest[n:]
+			continue
+		}
+		// What follows a WITH clause can be an INSERT, for example.
+		if !tok.isWord("WITH") && slices.ContainsFunc(queryWords, tok.isWord) {
+			return dialect.ExecModeQuery, nil
+		}
+		break
+	}
+	return dialect.DefaultExecModeFor(stmt)
 }
 
 // placeholders generates "$1, $2, ..., $n" style placeholders for n columns

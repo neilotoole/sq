@@ -18,8 +18,11 @@ Use [`sq add`](/docs/cmd/add) to add a source. The location argument should star
 with `postgres://`. For example:
 
 ```shell
-sq add 'postgres://sakila:p_ssW0rd@localhost/sakila'
+sq add 'postgres://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/pg
 ```
+
+`--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
+as `@sakila`.
 
 ### Non-default schema
 
@@ -38,6 +41,56 @@ Note that the location string should be quoted due to the `?` character.
 With `--src.schema CATALOG.`, `sq` ignores the location's `search_path` (even in `options`) and
 uses the target database's default search path unless `PGOPTIONS` overrides it.
 With `--src.schema CATALOG.SCHEMA`, `sq` puts `SCHEMA` first in the existing search path.
+
+So in native SQL, a table name without a schema can still refer to a table in another schema of the
+search path, such as `public`, if `SCHEMA` doesn't have that table. SLQ queries, `--insert` and the
+`sq tbl` commands use only `SCHEMA`. `sq tbl` doesn't have the `--src.schema` flag, but it uses the
+source's `schema` field.
+
+If the schema doesn't exist, `sq` rejects `--src.schema`. It doesn't check the `schema` field, so
+native SQL then uses the rest of the search path.
+
+## SQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script, such as a plain-text dump
+from [`pg_dump`](https://www.postgresql.org/docs/current/app-pgdump.html):
+
+```shell
+$ sq sql --src @sakila/pg --script sakila.sql
+```
+
+The script can have the data for a `COPY ... FROM STDIN` statement, as those dumps do. The data
+starts on the line after the statement, and ends with a line that's only `\.`:
+
+```shell
+$ cat people.sql
+CREATE TABLE person (id INT, name TEXT);
+COPY person (id, name) FROM STDIN WITH (FORMAT csv);
+1,Alice
+2,Bob
+\.
+SELECT * FROM person;
+
+$ sq sql --src @sakila/pg --script people.sql
+id  name
+1   Alice
+2   Bob
+3 statements executed, 2 rows affected
+```
+
+The setting `standard_conforming_strings` must be `on`, which is the default. `sq` doesn't check
+this. If it's `off`, `sq` can find the wrong end of a string with a backslash in it.
+
+If you stop `sq` with `Ctrl-C`, the server can still finish the statement that's running, and keep
+its changes. The rest of the script doesn't run.
+
+For many rows, `COPY` is much faster than an `INSERT` for each row, because `sq` sends each
+statement separately.
+
+- `COPY ... TO STDOUT` is an error. Use a query instead.
+- [`psql` commands](https://www.postgresql.org/docs/current/app-psql.html#APP-PSQL-META-COMMANDS),
+  such as `\connect` and `\copy`, are an error. The exceptions are `\restrict` and `\unrestrict`,
+  which recent versions of `pg_dump` write. `sq` skips those.
 
 ## UUID
 

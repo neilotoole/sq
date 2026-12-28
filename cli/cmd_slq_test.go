@@ -179,14 +179,14 @@ func TestCmdSLQ_Insert_MultipleSchemas(t *testing.T) {
 			// destTbl is an empty actor copy in the current schema; it stands in
 			// for the user's pre-existing destination table. th.CopyTable
 			// registers its own cleanup.
-			destTbl := th.CopyTable(true, destSrc, tablefq.From(sakila.TblActor), tablefq.T{}, false)
+			destTbl := th.CopyTable(true, destSrc, tablefq.New(sakila.TblActor), tablefq.T{}, false)
 
 			// Create a same-named table in another schema to trigger #484: the
 			// name now exists in two schemas at once.
 			otherSchema := "test_schema_" + stringz.Uniq8()
 			require.NoError(t, drvr.CreateSchema(ctx, conn, otherSchema))
 			t.Cleanup(func() { assert.NoError(t, drvr.DropSchema(ctx, conn, otherSchema)) })
-			_, err = drvr.CopyTable(ctx, conn, tablefq.From(sakila.TblActor),
+			_, err = drvr.CopyTable(ctx, conn, tablefq.New(sakila.TblActor),
 				tablefq.T{Schema: otherSchema, Table: destTbl}, false)
 			require.NoError(t, err)
 
@@ -255,7 +255,7 @@ func TestCmdSLQ_Insert(t *testing.T) {
 					tblName := th.CopyTable(
 						true,
 						destSrc,
-						tablefq.From(sakila.TblActor),
+						tablefq.New(sakila.TblActor),
 						tablefq.T{},
 						false,
 					)
@@ -901,12 +901,9 @@ func TestCmdSLQ_FlagActiveSchema(t *testing.T) {
 		altCatalog string
 
 		// expectSchemaFuncValue is the value we expect
-		// the SLQ "schema()" func to return. Generally one would
-		// expect this to be the same as the value supplied
-		// to --src.schema, but for SQL Server, the SLQ "schema()"
-		// func does not honor --src.schema. This is a limitation in
-		// SQL Server itself; it's not possible to change the default
-		// schema for a connection.
+		// the SLQ "schema()" func to return. This is the schema
+		// supplied to --src.schema, but SQL Server returns the
+		// name as it's spelled in the catalog.
 		expectSchemaFuncValue string
 	}{
 		{
@@ -921,7 +918,7 @@ func TestCmdSLQ_FlagActiveSchema(t *testing.T) {
 			defaultCatalog:        "sakila",
 			defaultSchema:         "dbo",
 			altCatalog:            "model",
-			expectSchemaFuncValue: "dbo",
+			expectSchemaFuncValue: "INFORMATION_SCHEMA",
 		},
 		{
 			handle:                sakila.My,
@@ -1035,10 +1032,8 @@ See: https://github.com/neilotoole/sq/issues/437`,
 				require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 			}
 
-			// Note that for SQL Server, the SLQ "schema()"
-			// func does not honor --src.schema. This is a limitation in
-			// SQL Server itself; it's not possible to change the default
-			// schema for a connection.
+			// The SLQ "schema()" func returns the schema supplied to --src.schema:
+			// see expectSchemaFuncValue.
 			require.NoError(t, tr.Reset().Exec("-H",
 				"--src.schema", "information_schema",
 				"schema()"))
@@ -1690,7 +1685,8 @@ func TestCmdSLQ_FormatDecimal(t *testing.T) {
 // list when all of the table's columns are inserted in table order, and
 // otherwise returns an error. See #1487. The same goes for a name whose
 // parentheses clickhouse-go can't parse, such as col)q, while a name such as
-// count(x) can be listed. See #1501.
+// count(x) can be listed. See #1501. A SETTINGS assignment inside a name
+// can also prevent clickhouse-go from reading the list. See #1533.
 func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 	tu.SkipShort(t, true)
 
@@ -1709,6 +1705,44 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 		// order.
 		want []int64
 	}{
+		{
+			name:     "settings_full",
+			destCols: []string{"x SETTINGS max_threads=1", "plain"},
+			extraDDL: ", m Int64 MATERIALIZED plain * 2",
+			query:    actor1 + `.actor_id:"x SETTINGS max_threads=1", (.actor_id + 100):plain`,
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "settings_partial",
+			destCols: []string{"x settings k = 1", "plain"},
+			extraDDL: " DEFAULT 99",
+			query:    actor1 + `.actor_id:"x settings k = 1"`,
+			wantErr:  `column name "x settings k = 1" can't be used in a partial or reordered column list`,
+		},
+		{
+			name:     "settings_reordered",
+			destCols: []string{"x SETTINGS k=1", "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"x SETTINGS k=1"`,
+			wantErr:  `column name "x SETTINGS k=1" can't be used in a partial or reordered column list`,
+		},
+		{
+			// The first match starts right after a backtick, so clickhouse-go
+			// leaves the entire list alone, including the second match.
+			name:     "settings_at_start_partial",
+			destCols: []string{"SETTINGS k=1", "x SETTINGS k=1", "plain"},
+			extraDDL: " DEFAULT 99",
+			query:    actor1 + `.actor_id:"SETTINGS k=1", (.actor_id + 1):"x SETTINGS k=1"`,
+			want:     []int64{1, 2, 99},
+		},
+		{
+			// The regexp accepts a long s but the driver's fixed-width
+			// keyword check rejects it.
+			name:     "settings_long_s_partial",
+			destCols: []string{"x settingſ k=1", "plain"},
+			extraDDL: " DEFAULT 99",
+			query:    actor1 + `.actor_id:"x settingſ k=1"`,
+			want:     []int64{1, 99},
+		},
 		{
 			name:     "unknown_escape_full",
 			destCols: []string{`col\q`},
@@ -1826,7 +1860,7 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			}
 			_ = th.ExecSQL(dest, "CREATE TABLE "+enquote(tbl)+" ("+strings.Join(colDefs, ", ")+
 				tc.extraDDL+") ENGINE = MergeTree ORDER BY tuple()")
-			t.Cleanup(func() { th.DropTable(dest, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(dest, tablefq.New(tbl)) })
 
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*origin, *dest)
 			err := tr.Exec("slq", "--insert="+dest.Handle+"."+tbl, origin.Handle+tc.query)
@@ -2083,22 +2117,33 @@ func TestCmdSLQ_Insert_SelfMissingFile(t *testing.T) {
 // of the same source still works with the pre-insert query check. DuckDB
 // rejects a read-only and a read-write connection to the same file, so the
 // DuckDB case also fails if the check opens the source read-only and leaves
-// that connection cached when the insert opens it read-write (#779).
+// that connection cached when the insert opens it read-write (#779). The same
+// goes for a query that names the source as @active.
 func TestCmdSLQ_Insert_Self(t *testing.T) {
+	const (
+		single = ".actor | .[0:1]"
+		cross  = ".actor | join(" + sakila.CSVActor + ".data, .actor_id) | .actor.actor_id | .[0:1]"
+	)
+
 	for _, handle := range []string{sakila.SL3, sakila.Duck} {
-		t.Run(handle, func(t *testing.T) {
-			th := testh.New(t)
-			src := th.Source(handle)
-			destTbl := stringz.UniqSuffix("copy")
+		for _, queryHandle := range []string{handle, source.ActiveHandle} {
+			for name, query := range map[string]string{"single": single, "cross": cross} {
+				t.Run(tu.Name(handle, queryHandle, name), func(t *testing.T) {
+					th := testh.New(t)
+					src := th.Source(handle)
+					destTbl := stringz.UniqSuffix("copy")
 
-			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
-			err := tr.Exec("slq", "--insert="+src.Handle+"."+destTbl, src.Handle+".actor | .[0:1]")
-			require.NoError(t, err)
+					tr := testrun.New(th.Context, t, nil).Add(*src, *th.Source(sakila.CSVActor)).Hush()
+					require.NoError(t, tr.Exec("src", src.Handle))
+					err := tr.Reset().Exec("slq", "--insert="+src.Handle+"."+destTbl, queryHandle+query)
+					require.NoError(t, err)
 
-			sink, err := th.QuerySQL(src, nil, "select * from "+destTbl)
-			require.NoError(t, err)
-			require.Len(t, sink.Recs, 1)
-		})
+					sink, err := th.QuerySQL(src, nil, "select * from "+destTbl)
+					require.NoError(t, err)
+					require.Len(t, sink.Recs, 1)
+				})
+			}
+		}
 	}
 }
 

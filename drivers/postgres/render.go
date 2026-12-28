@@ -12,10 +12,9 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
-// tblfmt formats a table name for use in a query. The arg can be a string,
-// or a tablefq.T.
-func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, stringz.DoubleQuote)
+// tblfmt formats a table name for use in a query.
+func tblfmt(tbl tablefq.T) string {
+	return tbl.Render(stringz.DoubleQuote)
 }
 
 func dbTypeNameFromKind(knd kind.Kind) string {
@@ -63,16 +62,17 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive
 	kind.Unknown:  `DEFAULT ''`,
 }
 
-// buildCreateTableStmt builds a CREATE TABLE statement from tblDef.
+// buildCreateTableStmt builds a CREATE TABLE statement from tblDef. The table
+// is named tbl, which may have a schema, rather than tblDef.Name.
 // The implementation is minimal: it honors PKColName (as an inline
 // PRIMARY KEY, which implies NOT NULL) but not FK, etc. The PRIMARY KEY
 // clause is emitted after the DEFAULT / NOT NULL block for cross-driver
 // consistency: Oracle requires DEFAULT before inline constraints, and the
 // sqlserver and oracle builders mirror this function (#1029).
-func buildCreateTableStmt(tblDef *schema.Table) string {
+func buildCreateTableStmt(tbl tablefq.T, tblDef *schema.Table) string {
 	sb := strings.Builder{}
 	sb.WriteString("CREATE TABLE ")
-	sb.WriteString(idSanitize(tblDef.Name))
+	sb.WriteString(tblfmt(tbl))
 	sb.WriteString(" (")
 
 	for i, colDef := range tblDef.Cols {
@@ -101,40 +101,42 @@ func buildCreateTableStmt(tblDef *schema.Table) string {
 }
 
 // buildUpdateStmt builds an UPDATE statement string.
-func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
+func buildUpdateStmt(tbl tablefq.T, cols []string, where string) (string, error) {
 	if len(cols) == 0 {
 		return "", errz.Errorf("no columns provided")
 	}
 
 	sb := strings.Builder{}
 	sb.WriteString("UPDATE ")
-	sb.WriteString(idSanitize(tbl))
+	sb.WriteString(tblfmt(tbl))
 	sb.WriteString(" SET ")
 	for i, col := range cols {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
 		sb.WriteString(idSanitize(col))
-		sb.WriteString(" = ?")
+		sb.WriteString(" = $")
+		sb.WriteString(strconv.Itoa(i + 1))
 	}
 	if where != "" {
 		sb.WriteString(" WHERE ")
-		sb.WriteString(where)
+		// Replace the placeholders of only this clause, because a table or
+		// column name can have a question mark in it.
+		sb.WriteString(replacePlaceholders(where, len(cols)+1))
 	}
 
-	s := replacePlaceholders(sb.String())
-	return s, nil
+	return sb.String(), nil
 }
 
-// replacePlaceholders replaces all instances of the question mark
-// rune in input with $1, $2, $3 placeholders.
-func replacePlaceholders(input string) string {
+// replacePlaceholders replaces each question mark in input with a numbered
+// placeholder, such as $1. The first number is start.
+func replacePlaceholders(input string, start int) string {
 	if input == "" {
 		return input
 	}
 
 	var sb strings.Builder
-	pCount := 1
+	pCount := start
 	var i int
 	for {
 		i = strings.IndexRune(input, '?')

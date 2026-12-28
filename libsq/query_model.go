@@ -159,7 +159,7 @@ func (qm *queryModel) sourceAlias() string {
 	if tbl == nil {
 		return subqueryAlias
 	}
-	return tbl.TblAliasOrName().Table
+	return tbl.TblAliasOrName()
 }
 
 // tableNames returns the names and aliases of the tables that qm, and its
@@ -179,7 +179,7 @@ func (qm *queryModel) tableNames() []string {
 	}
 
 	for _, tbl := range tbls {
-		names = append(names, tbl.Table().Table)
+		names = append(names, tbl.Table())
 		if tbl.Alias() != "" {
 			names = append(names, tbl.Alias())
 		}
@@ -1049,7 +1049,17 @@ func (qm *queryModel) openInput(ctx context.Context, p *pipeline) (from string, 
 	if p.isStaged(tbl.Handle()) {
 		return "", nil, nil
 	}
-	return p.prepareFromTable(ctx, tbl)
+	if from, grip, err = p.prepareFromTable(ctx, tbl); err != nil {
+		return "", nil, err
+	}
+	for m := qm; m != nil; m = m.Inner {
+		for _, join := range m.Joins {
+			if err = p.nameTables(grip, join.Table()); err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	return from, grip, nil
 }
 
 // inputHasCol asks the database whether qm's input has a column of the name:
@@ -1157,7 +1167,7 @@ func (qm *queryModel) askTakenNames(ctx context.Context, p *pipeline) error {
 		inputs := []inputCol{{name: name}}
 		froms := []string{from}
 		if qm.Inner == nil {
-			inputs[0].tbl = qm.Table.TblAliasOrName().Table
+			inputs[0].tbl = qm.Table.TblAliasOrName()
 		}
 		for _, join := range qm.Joins {
 			tbl := join.Table()
@@ -1165,7 +1175,7 @@ func (qm *queryModel) askTakenNames(ctx context.Context, p *pipeline) error {
 			if err != nil {
 				return err
 			}
-			inputs = append(inputs, inputCol{tbl: tbl.TblAliasOrName().Table, name: name})
+			inputs = append(inputs, inputCol{tbl: tbl.TblAliasOrName(), name: name})
 			froms = append(froms, joinFrom)
 		}
 
@@ -1202,7 +1212,7 @@ func (p *pipeline) nameRenderer(qm *queryModel) *render.Renderer {
 	if err != nil {
 		return nil
 	}
-	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(handle))
+	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(src))
 	if err != nil {
 		return nil
 	}
@@ -1257,9 +1267,7 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 	)
 
 	qm.Table = insp.FindFirstTableSelector()
-	if err = specifyTableFully(qc, qm.Table); err != nil {
-		return nil, err
-	}
+	setTableHandle(qc, qm.Table)
 
 	if qm.Joins, err = insp.FindJoins(); err != nil {
 		return nil, err
@@ -1277,9 +1285,7 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 			// table's source, not the active source.
 			join.Table().SetHandle(leftTbl.Handle())
 		}
-		if err = specifyTableFully(qc, join.Table()); err != nil {
-			return nil, err
-		}
+		setTableHandle(qc, join.Table())
 	}
 
 	if qm.Range, err = insp.FindRowRangeNode(); err != nil {
@@ -1354,53 +1360,10 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 	return qm, nil
 }
 
-// specifyTableFully sets the handle, catalog and schema for tbl, if
-// possible. If tbl is nil, this is a no-op.
-func specifyTableFully(qc *QueryContext, tbl *ast.TblSelectorNode) error {
-	if tbl == nil {
-		return nil
-	}
-
-	if tbl.Handle() == "" {
-		// It's possible that there's no active source: this
-		// is effectively a no-op in that case.
+// setTableHandle sets tbl's handle to the active source's, if tbl has none and
+// there's an active source. If tbl is nil, this is a no-op.
+func setTableHandle(qc *QueryContext, tbl *ast.TblSelectorNode) {
+	if tbl != nil && tbl.Handle() == "" {
 		tbl.SetHandle(qc.Collection.ActiveHandle())
 	}
-
-	if tbl.Handle() != "" {
-		// Check if the source has catalog and schema overrides set,
-		// and if so, update tbl with those values.
-		src, err := qc.Collection.Get(tbl.Handle())
-		if err != nil {
-			return err
-		}
-
-		tfq := tbl.Table()
-		if src.Catalog != "" {
-			// Only some drivers (e.g. Postgres) can qualify a table name
-			// with a catalog. On the others (e.g. MySQL, Oracle) the
-			// catalog would render as part of the name, and the query
-			// would fail or read the wrong table, so it's dropped.
-			drvr, err := qc.Grips.DriverFor(src.Type)
-			if err != nil {
-				return err
-			}
-			// With a catalog-only override (--src.schema=CATALOG.), let
-			// drivers connected to that catalog resolve the unqualified
-			// name using the connection's default schema lookup. They
-			// would read catalog.table as schema.table. See sq#1840.
-			if sqlDrvr, ok := drvr.(driver.SQLDriver); ok {
-				dia := sqlDrvr.Dialect()
-				if dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
-					tfq.Catalog = src.Catalog
-				}
-			}
-		}
-		if src.Schema != "" {
-			tfq.Schema = src.Schema
-		}
-		tbl.SetTable(tfq)
-	}
-
-	return nil
 }

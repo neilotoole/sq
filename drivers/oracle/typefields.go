@@ -8,7 +8,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 )
 
-// inspectColumnType reads the type fields from USER_TAB_COLS. DATA_LENGTH is a
+// inspectColumnType reads the type fields from ALL_TAB_COLS. DATA_LENGTH is a
 // storage size for types like NUMBER and DATE, so only use it for types whose
 // declaration takes a byte length.
 func inspectColumnType(dataType string, dataPrecision, dataScale, charLength,

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -554,9 +555,11 @@ func TestLoad_ConnectionDropped(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newLoadFake(t, col("s", "STRING"))
-			started := false
+			// Atomic, because the dropped request has no response that would order the
+			// server's write before the test's read.
+			var started atomic.Bool
 			accept := acceptUploads(f, func(_ *fakeReq, u *fakeUpload) fakeResp {
-				started = true
+				started.Store(true)
 				return respOK(loadJob(u.job.JobReference.JobId, "RUNNING"))
 			})
 			f.handle(routeUpload, func(r *fakeReq) fakeResp {
@@ -578,7 +581,7 @@ func TestLoad_ConnectionDropped(t *testing.T) {
 				require.ErrorContains(t, err, tc.wantErr)
 			}
 			requireCounts(t, bi, tc.wantWritten, 0)
-			require.Equal(t, tc.wantWritten > 0, started, "the report must agree with the server")
+			require.Equal(t, tc.wantWritten > 0, started.Load(), "the report must agree with the server")
 		})
 	}
 }

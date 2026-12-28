@@ -51,6 +51,7 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -121,6 +122,38 @@ func locationWithDefaultPort(loc string) (string, int, error) {
 	// No port specified, add the default port
 	u.Host = u.Hostname() + ":" + strconv.Itoa(port)
 	return u.String(), port, nil
+}
+
+// locationWithDatabase returns loc with its database set to dbName. It sets the
+// "database" param, which clickhouse-go prefers to a database in loc's path.
+func locationWithDatabase(loc, dbName string) (string, error) {
+	u, err := url.Parse(loc)
+	if err != nil {
+		// Both the URL and the underlying parse error can quote credentials.
+		return "", errz.Wrap(httpz.RedactURLError(err), "parse clickhouse location")
+	}
+
+	q := u.Query()
+	q.Set("database", dbName)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+// connLocation returns the location that src's connections are opened with, and
+// the default port that it added, or zero. If src has a schema override, it's
+// the location's database, so it's the current database of every connection.
+// Anything that opens a connection must use this location: otherwise, it would
+// read or write tables in another database than src's other connections.
+func connLocation(src *source.Source) (loc string, portAdded int, err error) {
+	if loc, portAdded, err = locationWithDefaultPort(src.Location); err != nil {
+		return "", 0, err
+	}
+	if src.Schema != "" {
+		if loc, err = locationWithDatabase(loc, src.Schema); err != nil {
+			return "", 0, err
+		}
+	}
+	return loc, portAdded, nil
 }
 
 // Provider is the ClickHouse implementation of driver.Provider.
@@ -245,7 +278,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Type:                      Type,
 		Placeholders:              placeholders,
 		Enquote:                   enquoteClickHouse,
-		ExecModeFor:               dialect.DefaultExecModeFor,
+		ExecModeFor:               execModeFor,
 		MaxBatchValues:            10000,
 		Ops:                       dialect.DefaultOps(),
 		Joins:                     jointype.All(),
@@ -608,7 +641,10 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 }
 
 // doOpen creates the underlying sql.DB connection to ClickHouse.
-// It handles default port application and connection pool configuration.
+// It handles default port application and connection pool configuration. If src
+// has a schema override, it's the current database of every connection, as on
+// Postgres and MySQL. ClickHouse refuses the connection if there's no such
+// database.
 //
 // This is an internal helper used by both Open (for normal connections)
 // and other methods that need temporary connections (e.g., Ping, Truncate).
@@ -620,7 +656,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	// that may have been added before ValidateSource applied the default port.
 	// Unlike some other database drivers (e.g. pgx for Postgres), clickhouse-go
 	// does not apply a default port automatically.
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+	loc, portAdded, err := connLocation(src)
 	if err != nil {
 		return nil, err
 	}
@@ -733,10 +769,12 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	}
 	defer lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
 
-	// Get row count before truncate
+	// Get row count before truncate. If the source sets
+	// empty_result_for_aggregation_by_empty_set, the count of an empty table
+	// returns no row, which leaves affected at zero.
 	affectedQuery := "SELECT COUNT(*) FROM " + enquoteClickHouse(tbl)
 	err = db.QueryRowContext(ctx, affectedQuery).Scan(&affected)
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, errw(err)
 	}
 
@@ -791,15 +829,24 @@ func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Ta
 // TableExists implements driver.SQLDriver. It checks if a table exists in the
 // current database by querying system.tables.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT COUNT(*) FROM system.tables WHERE name = ? AND database = currentDatabase()`
+	return rowExists(ctx, db,
+		`SELECT 1 FROM system.tables WHERE name = ? AND database = currentDatabase() LIMIT 1`, tbl)
+}
 
-	var count int64
-	err := db.QueryRowContext(ctx, query, tbl).Scan(&count)
-	if err != nil {
+// rowExists reports whether query, which must select a single integer, returns
+// a row. The query shouldn't select an aggregate such as COUNT(*): whether that
+// returns a row when nothing matches depends on the source's
+// empty_result_for_aggregation_by_empty_set setting.
+func rowExists(ctx context.Context, db sqlz.DB, query string, args ...any) (bool, error) {
+	var n int64
+	err := db.QueryRowContext(ctx, query, args...).Scan(&n)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
 		return false, errw(err)
 	}
-
-	return count > 0, nil
+	return true, nil
 }
 
 // CatalogExists implements driver.SQLDriver.
@@ -808,15 +855,7 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 		return false, nil
 	}
 
-	const query = `SELECT COUNT(*) FROM system.databases WHERE name = ?`
-
-	var count int64
-	err := db.QueryRowContext(ctx, query, catalog).Scan(&count)
-	if err != nil {
-		return false, errw(err)
-	}
-
-	return count > 0, nil
+	return rowExists(ctx, db, `SELECT 1 FROM system.databases WHERE name = ? LIMIT 1`, catalog)
 }
 
 // CurrentCatalog implements driver.SQLDriver.
@@ -988,14 +1027,7 @@ func (d *driveri) SchemaExists(ctx context.Context, db sqlz.DB, schma string) (b
 		return false, nil
 	}
 
-	const query = `SELECT COUNT(*) FROM system.databases WHERE name = ?`
-	var count int64
-	err := db.QueryRowContext(ctx, query, schma).Scan(&count)
-	if err != nil {
-		return false, errw(err)
-	}
-
-	return count > 0, nil
+	return rowExists(ctx, db, `SELECT 1 FROM system.databases WHERE name = ? LIMIT 1`, schma)
 }
 
 // CopyTable implements driver.SQLDriver. It creates a copy of a table,
@@ -1162,7 +1194,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tablefq.New(destTbl), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}

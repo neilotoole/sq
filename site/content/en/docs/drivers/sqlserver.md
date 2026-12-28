@@ -21,8 +21,11 @@ Use [`sq add`](/docs/cmd/add) to add a source. The location argument should
 start with `sqlserver://`. For example:
 
 ```shell
-sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila'
+sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila' --handle @sakila/ms
 ```
+
+`--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
+as `@sakila`.
 
 ## Notes
 
@@ -35,7 +38,7 @@ When executing a `sq` query, you can use `--src.schema` to specify the active sc
 
 ```shell
 $ sq src
-@sakila/ms19
+@sakila/ms
 
 $ sq --src.schema=INFORMATION_SCHEMA '.TABLES'
 TABLE_CATALOG  TABLE_SCHEMA          TABLE_NAME              TABLE_TYPE
@@ -68,22 +71,29 @@ When inspecting a single table, `sq inspect` looks in the selected schema. Witho
 SQL Server resolves the name in the user's default schema first, then in `dbo`. This determines
 which table `sq` describes when two schemas contain a table with the same name.
 
-#### `schema()` builtin caveat
+#### Native SQL and the default schema
 
 For databases such as [Postgres](/docs/drivers/postgres), `sq` implements `--src.schema` by setting
 the connection's default schema, as well as adding the schema name to the SQL. On SQL Server, the
 default schema is a property of the DB user, and [can't be set per connection](https://stackoverflow.com/questions/48506918/is-it-possible-to-change-the-default-schema).
 
-Most of the time, this makes no difference. The exception is the [SLQ](/docs/concepts#slq) builtin
-`schema()`, which always returns the user's default schema, regardless of `--src.schema`:
+The [SLQ](/docs/concepts#slq) builtin `schema()` returns the schema you set, but SQL Server itself
+still uses the user's default schema:
 
 ```shell
-$ sq -H 'schema()'
-dbo
-
 $ sq -H --src.schema=INFORMATION_SCHEMA 'schema()'
+INFORMATION_SCHEMA
+
+$ sq sql -H --src.schema=INFORMATION_SCHEMA 'SELECT SCHEMA_NAME()'
 dbo
 ```
+
+So in native SQL, a table name without a schema refers to the user's default schema, and then to
+`dbo`, whatever `--src.schema` says. In native SQL, include the schema, as in `sales.actor`.
+
+`--insert` and the `sq tbl` commands add the schema you set to their statements, so they change the
+table in that schema. This applies to `--src.schema`, which `sq tbl` doesn't have, and to the
+source's `schema` field.
 
 ### UUID
 
@@ -112,8 +122,8 @@ views and the `sp_spaceused` system procedure.
 
 #### Per-table fields
 
-| Field                | Source                                                                                                                                 |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `row_count` (tables) | `sp_spaceused 'tbl'`                                                                                                                   |
-| `row_count` (views)  | live `SELECT COUNT_BIG(*)`, or `sp_spaceused` for an indexed view; `-1` if the login can't read the view, or an object it uses is gone |
-| `size`               | `sp_spaceused 'tbl'` (reserved / data / index breakdown)                                                                               |
+| Field                | Source                                                                                                                                                               |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `row_count` (tables) | `sp_spaceused 'tbl'`                                                                                                                                                 |
+| `row_count` (views)  | live `SELECT COUNT_BIG(*)`, or `sp_spaceused` for an indexed view; `-1` if the count fails, such as when the login can't read the view, or an object it uses is gone |
+| `size`               | `sp_spaceused 'tbl'` (reserved / data / index breakdown)                                                                                                             |

@@ -27,10 +27,15 @@ func TestExecModeFor(t *testing.T) {
 		{cql: "UPDATE t SET a = 1 WHERE id = 1 if a = 2", want: query},
 		{cql: "BEGIN BATCH INSERT INTO t (id) VALUES (1) IF NOT EXISTS; APPLY BATCH", want: query},
 
+		{cql: "INSERT INTO t (id) VALUES (1) -- a\r IF NOT EXISTS", want: query},
+		{cql: "BEGIN BATCH DELETE FROM t WHERE id = 1; UPDATE t SET a = 1 WHERE id = 1 IF a = 2; APPLY BATCH;", want: query},
+
 		// These only look conditional.
 		{cql: "CREATE TABLE IF NOT EXISTS t (id int PRIMARY KEY)", want: exec},
 		{cql: `INSERT INTO t ("IF", b, c) VALUES ('it''s IF', $$ IF $$, 1) -- IF`, want: exec},
 		{cql: "DELETE FROM t WHERE iffy = 1", want: exec},
+		{cql: "CREATE FUNCTION f() RETURNS int LANGUAGE java AS $$ if (true) return 1; $$", want: exec},
+		{cql: "BEGIN BATCH INSERT INTO t (id, b) VALUES (1, 'IF'); APPLY BATCH;", want: exec},
 	}
 	for i, tc := range testCases {
 		t.Run(tu.Name(i, tc.cql), func(t *testing.T) {
@@ -44,7 +49,7 @@ func TestExecModeFor(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestCountsTable(t *testing.T) {
+func TestAggregatesTable(t *testing.T) {
 	testCases := []struct {
 		cql  string
 		want bool
@@ -52,7 +57,25 @@ func TestCountsTable(t *testing.T) {
 		{cql: "SELECT count(*) FROM t", want: true},
 		{cql: `select Count(1) AS "n" from "t"`, want: true},
 		{cql: "SELECT count(*) FROM t WHERE a = 1 ALLOW FILTERING", want: true},
+		{cql: "SELECT max(a) FROM t", want: true},
+		{cql: "SELECT id, MIN (a) FROM t", want: true},
+		{cql: "SELECT cast(avg(a) AS int) FROM t", want: true},
+		{cql: "SELECT system.sum(a) FROM t WHERE a > 1 ALLOW FILTERING", want: true},
 		{cql: "SELECT count(*) FROM t WHERE id = 1"},
+		{cql: "SELECT max(a) FROM t WHERE id = 1"},
+		{cql: "SELECT id, max(a) FROM t GROUP BY id"},
+		{cql: "SELECT id, count(*) FROM t GROUP BY id"},
+		{cql: "SELECT group, count(*) FROM t group /* c */\nby group"},
+		{cql: "SELECT count(*) FROM group", want: true},
+		{cql: "SELECT count(*) AS group FROM t", want: true},
+		{cql: "SELECT max(group) FROM t", want: true},
+		{cql: "SELECT count(*) FROM t WHERE group = 1 ALLOW FILTERING", want: true},
+		{cql: "SELECT count /* all */ (*) FROM t", want: true},
+		{cql: "SELECT max -- c\n (a) FROM t", want: true},
+		{cql: "SELECT count FROM t"},
+		{cql: "SELECT ts, min, max, (int)1 FROM t"},
+		{cql: "SELECT a AS max FROM t"},
+		{cql: "SELECT max - (int)1 FROM t"},
 		{cql: "SELECT * FROM t"},
 		{cql: "SELECT * FROM t WHERE a = 1 ALLOW FILTERING"},
 		{cql: `SELECT id AS "count" FROM t -- count`},
@@ -61,7 +84,7 @@ func TestCountsTable(t *testing.T) {
 	}
 	for i, tc := range testCases {
 		t.Run(tu.Name(i, tc.cql), func(t *testing.T) {
-			require.Equal(t, tc.want, countsTable(tc.cql))
+			require.Equal(t, tc.want, aggregatesTable(tc.cql))
 		})
 	}
 }

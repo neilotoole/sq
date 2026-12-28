@@ -1881,6 +1881,88 @@ func TestCompleteAddLocation_History_SecretsStripped(t *testing.T) {
 	}
 }
 
+// TestCompleteAddLocation_History_AmbiguousPassword verifies that completion
+// offers no part of a stored location if sq can't tell which part of it is the
+// password. For @pg1, @pg2 and @rq1, a URL parser takes the password, or the
+// start of it, to be a port or part of the host.
+func TestCompleteAddLocation_History_AmbiguousPassword(t *testing.T) {
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil)
+	tr.Add(
+		source.Source{
+			Handle:   "@pg1",
+			Type:     drivertype.Pg,
+			Location: "postgres://alice:2024/Winter77@db.acme.com/sakila",
+		},
+		source.Source{
+			Handle:   "@pg2",
+			Type:     drivertype.Pg,
+			Location: "postgres://alice:Winter77:5432/sakila",
+		},
+		source.Source{
+			Handle:   "@pg3",
+			Type:     drivertype.Pg,
+			Location: "postgres://alice:Winter77/sakila",
+		},
+		source.Source{
+			Handle:   "@rq1",
+			Type:     drivertype.Rqlite,
+			Location: "rqlite://alice:Winter77:4001",
+		},
+		source.Source{
+			Handle:   "@ch1",
+			Type:     drivertype.ClickHouse,
+			Location: "clickhouse://alice@db.acme.com:9000/sakila?http_proxy=http%3A%2F%2Fbob%3AWinter77%40proxy%3A3128",
+		},
+	)
+
+	testCases := []struct {
+		arg  string
+		want []string
+	}{
+		{
+			arg:  "postgres://",
+			want: []string{"postgres://username"},
+		},
+		{
+			arg: "postgres://alice@",
+			want: []string{
+				"postgres://alice@localhost/",
+				"postgres://alice@localhost?",
+				"postgres://alice@localhost:5432/",
+				"postgres://alice@localhost:5432?",
+			},
+		},
+		{
+			arg: "rqlite://alice@",
+			want: []string{
+				"rqlite://alice@localhost?",
+				"rqlite://alice@localhost:4001?",
+			},
+		},
+		{
+			arg: "clickhouse://alice@",
+			want: []string{
+				"clickhouse://alice@localhost/",
+				"clickhouse://alice@localhost?",
+				"clickhouse://alice@localhost:9000/",
+				"clickhouse://alice@localhost:9000?",
+				"clickhouse://alice@db.acme.com:9000/sakila?http_proxy=",
+				"clickhouse://alice@db.acme.com:9000/",
+				"clickhouse://alice@db.acme.com:9000?",
+			},
+		},
+	}
+
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.arg), func(t *testing.T) {
+			got := testComplete(t, tr, "add", tc.arg)
+			require.Equal(t, stdDirective, got.result, got.directives)
+			require.Equal(t, tc.want, got.values)
+		})
+	}
+}
+
 // TestParseLoc_stage is no more: the legacy parsedLoc / plocStage
 // parser was replaced by driver.LocationShape + driver.Walk. Stage
 // detection is now covered by TestWalk in libsq/driver.

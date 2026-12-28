@@ -13,42 +13,367 @@ section_nav: true
 section_nav_index: Inspect Guide
 ---
 
-[`sq inspect`](/docs/cmd/inspect) inspects metadata (schema/structure, tables, columns) for a source,
-or for an individual table. When used with `--json`, the output of `sq inspect` can
-be fed into other tools such as [jq](https://jqlang.github.io/jq/) to enable complex data pipelines.
+[`sq inspect`](/docs/cmd/inspect) shows what's in a data source: its tables and views, their columns
+and types, and their row counts, keys and indexes. Use it to find your way around a database,
+document its schema, or give a script the details it needs. It works the same way for a database
+and for a file such as a CSV.
 
-This page is a guide to `sq inspect`. For what each field of the output means, see the output
-reference for [source](/docs/inspect/source), [table](/docs/inspect/table),
-[database properties](/docs/inspect/dbprops), [catalogs](/docs/inspect/catalogs) and
-[schemata](/docs/inspect/schemata).
+```shell
+$ sq inspect @sakila/pg.actor
+NAME   TYPE   ROWS  COLS
+actor  table  200   actor_id, first_name, last_name, last_update
+```
 
-Upgrading `sq`? See the [output changelog](/docs/inspect/changelog) for before-and-after
-examples and tips for updating scripts.
+- **What does a field mean?** See the reference for the output of a [source](/docs/inspect/source),
+  a [table](/docs/inspect/table), [database properties](/docs/inspect/dbprops),
+  [catalogs](/docs/inspect/catalogs) or [schemata](/docs/inspect/schemata).
+- **Upgrading `sq`?** The [output changelog](/docs/inspect/changelog) says what changed in each
+  release, and how to update your scripts.
 
-Let's start off with a single source, a Postgres [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) database:
+The examples on this page use a Postgres
+[Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) database. To follow along:
 
 ```shell
 # Start the Postgres container
 $ docker run -d -p 5432:5432 sakiladb/postgres:18
 
 # Add the source
-$ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila_pg
-@sakila_pg  postgres  sakila@localhost/sakila
+$ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila/pg
+@sakila/pg  postgres  sakila@localhost/sakila
 ```
 
-## Inspect source
+## Inspect a source {#inspect-source}
 
-Use `sq inspect @sakila_pg` to inspect the source.
+Give `sq inspect` a source's handle to see details of the source, and a list of its tables and
+views. Without a handle, it inspects [piped data](#inspect-piped-data), if there is any, or else the
+[active source](/docs/source#active-source).
 
-{{< alert icon="👉" >}}
-You can also use `sq inspect` with `stdin`, e.g.:
+```shell
+$ sq inspect @sakila/pg
+SOURCE      DRIVER    NAME    FQ NAME        SIZE    TABLES  VIEWS  LOCATION
+@sakila/pg  postgres  sakila  sakila.public  16.1MB  16      7      postgres://sakila:xxxxx@localhost/sakila
+
+NAME                        TYPE   ROWS   COLS
+actor                       table  200    actor_id, first_name, last_name, last_update
+address                     table  603    address_id, address, address2, district, city_id, postal_code, phone, last_update
+category                    table  16     category_id, name, last_update
+city                        table  600    city_id, city, country_id, last_update
+...
+```
+
+<span id="--verbose"></span>For more detail, add `--verbose` (`-v`). It lists each column's type,
+and its keys and indexes:
+
+```shell
+$ sq inspect @sakila/pg --verbose
+SOURCE      DRIVER    NAME    FQ NAME        SIZE    TABLES  VIEWS  LOCATION
+@sakila/pg  postgres  sakila  sakila.public  16.1MB  16      7      postgres://sakila:xxxxx@localhost/sakila
+
+NAME                        TYPE   ROWS   COLS  NAME                  TYPE                         PK  AUTO  FK                       INDEXES                                                                         UNIQUE
+actor                       table  200    4     actor_id              integer                      pk
+                                                first_name            character varying(45)
+                                                last_name             character varying(45)                                           idx_actor_last_name
+                                                last_update           timestamp without time zone
+address                     table  603    8     address_id            integer                      pk
+                                                address               character varying(50)
+                                                address2              character varying(50)
+                                                district              character varying(20)
+                                                city_id               smallint                               city(city_id)            idx_fk_city_id
+                                                postal_code           character varying(10)
+                                                phone                 character varying(20)
+                                                last_update           timestamp without time zone
+...
+```
+
+A large schema can take a few seconds or longer to inspect. If you only need details of the source
+itself, use [`--overview`](#source-overview).
+
+## Inspect a table {#inspect-table}
+
+To inspect one table or view, add its name to the handle:
+
+```shell
+$ sq inspect @sakila/pg.actor
+NAME   TYPE   ROWS  COLS
+actor  table  200   actor_id, first_name, last_name, last_update
+```
+
+With `--verbose`:
+
+![sq inspect table text verbose](sq_inspect_table_text_verbose.png)
+
+The `--json` and `--yaml` formats have the most detail. The
+[table output reference](/docs/inspect/table) describes each field.
+
+```shell
+$ sq inspect @sakila/pg.actor --json
+{
+  "name": "actor",
+  "name_fq": "sakila.public.actor",
+  "table_type": "table",
+  "table_type_db": "BASE TABLE",
+  "row_count": 200,
+  "size": 73728,
+  "columns": [
+    {
+      "name": "actor_id",
+      "position": 1,
+      "primary_key": true,
+      "base_type": "integer",
+      "column_type": "integer",
+      "kind": "int",
+      "nullable": false,
+      "default_value": "nextval('public.actor_actor_id_seq'::regclass)"
+    },
+    ...
+```
+
+## Source overview
+
+Use `--overview` (`-O`) to see details of the source without its tables. It's much faster on a large
+schema. The YAML and JSON formats show more than the text format, such as the database's version:
+
+```shell
+$ sq inspect @sakila/pg --overview --yaml
+handle: "@sakila/pg"
+location: postgres://sakila:xxxxx@localhost/sakila
+name: sakila
+name_fq: sakila.public
+schema: public
+catalog: sakila
+driver: postgres
+db_driver: postgres
+db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+db_version: "18.7"
+db_semver: v18.7.0
+user: sakila
+size: 16864959
+```
+
+`--overview` works only for a source, not for a table.
+
+## Output formats
+
+<span id="--text-default"></span><span id="text"></span>The default format is text. Choose another
+one to suit what you want to do:
+
+| Format                | Flag                                                         | Good for                                                        |
+| --------------------- | ------------------------------------------------------------ | --------------------------------------------------------------- |
+| Text                  | `--text` (`-t`), the default                                 | A quick look in the terminal                                    |
+| [YAML](#yaml)         | `--yaml` (`-y`)                                              | Reading all the details                                         |
+| [JSON](#json)         | `--json` (`-j`)                                              | Scripts, and tools such as [`jq`](https://jqlang.github.io/jq/) |
+| [Markdown](#markdown) | `--markdown`                                                 | A schema document for a repo or pull request                    |
+| [HTML](#html)         | `--html`                                                     | A schema document to open in a browser                          |
+| [Diagram](#diagrams)  | `--format` (`-f`) with `svg-erd`, `png-erd` or `mermaid-erd` | A picture of the tables and their foreign keys                  |
+
+<span id="--yaml"></span>
+
+### YAML {#yaml}
+
+YAML shows much more than text does, and is easy enough to read:
+
+```shell
+$ sq inspect @sakila/pg --yaml
+handle: "@sakila/pg"
+location: postgres://sakila:xxxxx@localhost/sakila
+name: sakila
+...
+table_count: 16
+view_count: 7
+tables:
+- name: actor
+  name_fq: sakila.public.actor
+  table_type: table
+  table_type_db: BASE TABLE
+  row_count: 200
+  size: 73728
+  columns:
+  - name: actor_id
+    position: 1
+    primary_key: true
+    base_type: integer
+    column_type: integer
+    kind: int
+    nullable: false
+    default_value: nextval('public.actor_actor_id_seq'::regclass)
+  ...
+```
+
+To include the [database properties](#database-properties) in YAML or JSON, add `--verbose`.
+
+<span id="--json"></span>
+
+### JSON {#json}
+
+JSON has the same content as YAML, but is easier to use in a script. For example, use
+[`jq`](https://jqlang.github.io/jq/) to list the names of the tables and views:
+
+```shell
+$ sq inspect @sakila/pg --json | jq -r '.tables[] | .name'
+actor
+actor_info
+address
+category
+city
+...
+```
+
+Before you write a script, see the [JSON Schema guide](/docs/jsonschema). It shows how to find out
+which fields the output can have. There are more examples in the [cookbook](/docs/cookbook).
+
+<span id="--markdown"></span>
+
+### Markdown {#markdown}
+
+`--markdown` produces a document that describes the schema. You can add it to a project's docs or to
+a pull request. It has:
+
+- An overview of the source.
+- The columns, keys, constraints and indexes of each table.
+- A [diagram](#diagrams) of the tables and their foreign keys. GitHub, GitLab and most Markdown
+  viewers show it as a picture.
+
+```shell
+# Document the whole source
+$ sq inspect @sakila/pg --markdown -o sakila.md
+
+# Document just the actor table
+$ sq inspect @sakila/pg.actor --markdown -o actor.md
+```
+
+It looks much like the [HTML](#html) version below. With `--overview`, the document leaves out the
+tables and the diagram.
+
+<span id="--html"></span>
+
+### HTML {#html}
+
+`--html` produces the same document as [Markdown](#markdown), as a web page.
+
+```shell
+$ sq inspect @sakila/pg --html -o sakila.html
+
+# Open it in a browser (macOS)
+$ open sakila.html
+```
+
+[![The top of an HTML schema document, with a table of properties and part of a diagram](sq_inspect_html.png)](/examples/sakila.html)
+
+Open the [**full example**](/examples/sakila.html) to see the rest, and to zoom and pan the diagram.
+
+The page loads [Mermaid](https://mermaid.js.org), which draws the diagram, from the internet. To
+make a larger file that works offline, set `format.html.embed-assets`:
+
+```shell
+# For one command
+$ sq inspect @sakila/pg --html --format.html.embed-assets -o sakila.html
+
+# For all HTML output
+$ sq config set format.html.embed-assets true
+```
+
+### Diagrams {#diagrams}
+
+<span id="mermaid-erd"></span><span id="svg-erd"></span><span id="png-erd"></span>`sq` can also draw
+the diagram on its own, as an SVG or PNG image, or as Mermaid text:
+
+```shell
+$ sq inspect @sakila/pg -f svg-erd -o sakila.svg
+```
+
+![sq inspect schema ERD image](/images/sq_inspect_erd.png)
+
+See the [Diagrams](/docs/inspect/diagrams) page.
+
+## Database properties
+
+Use `--dbprops` to see the database's own settings and properties:
+
+```shell
+$ sq inspect @sakila/pg --dbprops
+KEY                                          VALUE
+DateStyle                                    ISO, MDY
+IntervalStyle                                postgres
+TimeZone                                     UTC
+allow_alter_system                           true
+...
+```
+
+The properties are very different from one database to another. See the
+[database properties reference](/docs/inspect/dbprops) for examples. `--dbprops` works only for a
+source, not for a table.
+
+## Catalogs
+
+Use `--catalogs` to list the [catalogs](/docs/concepts#schema--catalog) in a source. Many databases
+call these "databases". `active` marks the one that the source uses:
+
+```shell
+$ sq inspect @sakila/pg --catalogs --yaml
+- catalog: postgres
+- catalog: sakila
+  active: true
+```
+
+See the [catalogs reference](/docs/inspect/catalogs) for the fields.
+
+## Schemata
+
+Use `--schemata` to list the [schemas](/docs/concepts#schema--catalog) in the source's catalog:
+
+```shell
+$ sq inspect @sakila/pg --schemata --yaml
+- schema: information_schema
+  catalog: sakila
+  owner: sakila
+- schema: pg_catalog
+  catalog: sakila
+  owner: sakila
+- schema: public
+  catalog: sakila
+  owner: sakila
+  active: true
+```
+
+On some databases, such as Postgres and SQL Server, you can also list the schemas in another catalog.
+Use [`--src.schema`](/docs/source#source-override) with the catalog's name and a dot:
+
+```shell
+$ sq inspect @sakila/pg --schemata --src.schema postgres.
+```
+
+See the [schemata reference](/docs/inspect/schemata) for the fields.
+
+## Inspect another schema {#override-active-schema}
+
+`sq inspect` shows the tables in the source's active [schema](/docs/concepts#schema--catalog). To
+see the ones in another schema, use [`--src.schema`](/docs/source#source-override). For example,
+this inspects Postgres's `information_schema`:
+
+```shell
+$ sq inspect @sakila/pg --src.schema sakila.information_schema
+SOURCE      DRIVER    NAME    FQ NAME                    SIZE    TABLES  VIEWS  LOCATION
+@sakila/pg  postgres  sakila  sakila.information_schema  16.1MB  4       65     postgres://sakila:xxxxx@localhost/sakila
+
+NAME                                   TYPE   ROWS   COLS
+sql_features                           table  755    feature_id, feature_name, sub_feature_id, sub_feature_name, is_supported, is_verified_by, comments
+sql_implementation_info                table  12     implementation_info_id, implementation_info_name, integer_value, character_value, comments
+sql_parts                              table  11     feature_id, feature_name, is_supported, is_verified_by, comments
+sql_sizing                             table  23     sizing_id, sizing_name, supported_value, comments
+...
+```
+
+Files such as CSV and Excel don't have schemas, so `--src.schema` doesn't work with them.
+
+## Inspect piped data
+
+You can pipe data to `sq inspect`, to see what's in it without adding a source:
 
 ```shell
 $ cat actor.csv | sq inspect
 ```
 
-If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
-with `--ingest.driver`:
+If `sq` can't tell what kind of data it is, or gets it wrong, name the driver:
 
 ```shell
 $ printf 'name,score\nalice,90\nbob,85\n' | sq inspect --ingest.driver csv
@@ -59,350 +384,33 @@ NAME  TYPE   ROWS  COLS
 data  table  2     name, score
 ```
 
-The piped data is the source `@stdin`, which is also the active source, so you can name it or one
-of its tables, as in a query: `cat actor.csv | sq inspect @stdin.data`, or `.data`.
-
-Note that `stdin` sources can't take advantage of [ingest caching](/docs/source#ingest), because
-the `stdin` pipe is "anonymous", and `sq` can't do a cache lookup for it. If you're going to
-repeatedly inspect the same `stdin` data, you should probably just [`sq add`](/docs/source#add) it.
-{{< /alert >}}
-
-This output includes the source
-metadata, and the schema structure (tables, columns, etc.).
-
-For what each field in the `--json` and `--yaml` output means, see the
-[source output reference](/docs/inspect/source).
-
-## Output formats
-
-<a id="--text-default"></a>
-
-### `text`
+The piped data is a source called `@stdin`. For CSV and JSON, its table is called `data`. To inspect
+just the table, use `@stdin.data` or `.data`:
 
 ```shell
-$ sq inspect @sakila_pg
+$ cat actor.csv | sq inspect .data
 ```
 
-![sq inspect source text](sq_inspect_source_text.png)
+Excel and database files keep their own table names. For example, an Excel file has a table for each
+sheet.
 
-<a id="--verbose"></a>
+If you want to inspect the same data more than once, [add it as a source](/docs/source#add) instead.
+`sq` can [cache](/docs/source#ingest) the data from a file, but not from a pipe.
 
-To see more detail, use the `--verbose` (`-v`) flag with the `text` format.
+## Foreign keys {#foreign-key-relationships}
 
-![sq inspect source verbose](sq_inspect_source_text_verbose.png)
+The `fk` field of a table lists its foreign keys in two groups:
 
-<a id="--yaml"></a>
+- `outgoing`: the foreign keys that this table declares.
+- `incoming`: the foreign keys that point to this table. If you delete a row, the tables that declare
+  them could be affected.
 
-### `yaml`
+If a table has a foreign key that points to itself, the key is in both lists.
 
-The `yaml` format (`--yaml` / `-y`) renders the full output, and is reasonably
-human-readable.
-
-![sq inspect source yaml](sq_inspect_source_yaml.png)
-
-{{< alert icon="⚠️" >}}
-If the schema is large and complex, it can take some time (a few seconds or longer)
-for `sq` to introspect the schema.
-{{< /alert >}}
-
-<a id="--json"></a>
-
-### `json`
-
-The `json` format (`--json` / `-j`) renders the same content as `yaml`, but is more
-suited for use with other tools, such as [jq](https://jqlang.github.io/jq/).
-
-![sq_inspect_source json](sq_inspect_source_json.png)
-
-Here's an example of using `sq` with jq to list all table names:
+For example, this lists every foreign key in the source:
 
 ```shell
-$ sq inspect -j | jq -r '.tables[] | .name'
-```
-
-![sq_inspect_pipe_jq_table_names](sq_inspect_pipe_jq_table_names.png)
-
-See more examples in the [cookbook](/docs/cookbook).
-
-<a id="--markdown"></a>
-
-### `markdown`
-
-The `markdown` format (`--markdown` or `-f markdown`) produces a schema document that you can add to
-project docs or a pull request. It has:
-
-- A source overview
-- The columns, keys, constraints and indexes of each table
-- A [Mermaid](https://mermaid.js.org) entity-relationship diagram, showing every table and its
-  foreign-key relationships
-
-GitHub, GitLab and most Markdown viewers render the diagram inline.
-
-```shell
-# Redirect output to sakila.md
-$ sq inspect @sakila_pg --markdown > sakila.md
-
-# Or just use the -o/--output flag
-$ sq inspect @sakila_pg --markdown -o sakila.md
-
-# Output just for the actor table.
-$ sq inspect @sakila_pg.actor --markdown -o actor.md
-```
-
-![sq_inspect_markdown](sq_inspect_md.png)
-
-<a id="--html"></a>
-
-### `html`
-
-The `html` format (`--html` or `-f html`) produces the same document as [`markdown`](#markdown), but
-as a standalone HTML page that you can open in a browser. [Mermaid](https://mermaid.js.org) renders
-the diagrams in the page.
-
-```shell
-$ sq inspect @sakila_pg --html
-
-# Equivalent, using the generic format flag:
-$ sq inspect @sakila_pg -f html
-
-# Write the document to a file with the --output (-o) flag:
-$ sq inspect @sakila_pg --html -o sakila.html
-
-# Or to open directly in a browser (macOS):
-$ sq inspect @sakila_pg --html > sakila.html && open sakila.html
-```
-
-{{< alert icon="👉" >}}
-See the [**live example**](/examples/sakila.html): the `html` schema document
-for the Postgres [sakila](https://github.com/jOOQ/sakila) sample database.
-Note that you can click on the diagram in your browser to zoom/pan etc.
-{{< /alert >}}
-
-![sq_inspect_html](sq_inspect_html.png)
-
-By default, the page loads Mermaid.js from a CDN. This keeps the file small, but the diagram needs
-internet access to render. For a self-contained page that works offline, set the
-`format.html.embed-assets` option:
-
-```shell
-# Persistently, for all HTML output.
-$ sq config set format.html.embed-assets true
-
-# Or per invocation (overrides config for this run).
-$ sq inspect @sakila_sl3 --html --format.html.embed-assets
-```
-
-As with `markdown`, the `--overview` (`-O`) mode omits the schema and
-diagram, and inspecting a single table
-(`sq inspect @sakila_sl3.film_actor --html`) renders just that table's section.
-
-### `mermaid-erd`
-
-The `mermaid-erd` format outputs only the source of the [Mermaid](https://mermaid.js.org)
-entity-relationship diagram, with no code fence or HTML page around it. It's the same diagram that's
-in the `markdown` and `html` documents. You can paste it into a Markdown file or the [Mermaid live editor](https://mermaid.live), or use it in a docs pipeline.
-
-There's no dedicated flag for this format, so use `--format` (`-f`):
-
-```shell
-# Whole-source ERD.
-$ sq inspect @sakila_pg --format=mermaid-erd
-
-# Just the film_actor table (and its related tables).
-$ sq inspect @sakila_pg.film_actor -f mermaid-erd
-
-# Write the diagram to a file.
-$ sq inspect @sakila_pg -f mermaid-erd -o sakila.mmd
-```
-
-```mermaid
-%% sq inspect @sakila_pg.actor -f mermaid-erd
-erDiagram
-    actor {
-        int actor_id PK
-        text first_name
-        text last_name
-        datetime last_update
-    }
-    actor ||--o{ film_actor : "film_actor_actor_id_fkey"
-```
-
-The format covers only source and single-table schema inspection. Operations with no diagram, such
-as `--overview` (`-O`), `--catalogs` or `--dbprops`, return an error rather than empty output.
-
-### `svg-erd`
-
-The `svg-erd` format renders the entity-relationship diagram as an **SVG image**. It uses an
-embedded [Graphviz](https://graphviz.org) engine, so it needs no external tools, browser or network
-access.
-
-Each table is a box that lists its columns, with their types and `PK`/`FK` markers. Crow's-foot
-lines show the foreign keys.
-
-Select the format with `--format` (`-f`):
-
-```shell
-# Whole-source ERD to a file.
-$ sq inspect @sakila_pg --format=svg-erd -o sakila-schema.svg
-
-# Just the actor table (and its related tables).
-$ sq inspect @sakila_pg.actor -f svg-erd -o actor.svg
-
-# SVG is text, so it can also go to stdout / a pipe.
-$ sq inspect @sakila_pg -f svg-erd > sakila-schema.svg
-```
-
-The rendered diagram looks like this (here the whole [sakila](https://github.com/jOOQ/sakila)
-schema); `png-erd` produces the same image as a PNG:
-
-![sq inspect schema ERD image](sq_inspect_erd.png)
-
-### `png-erd`
-
-The `png-erd` format renders the same diagram as `svg-erd`, but as a **PNG image**. It's handy for
-adding a picture of a schema to a README, ticket or chat message. Like `svg-erd`, it uses the
-embedded Graphviz engine.
-
-PNG is binary, so `png-erd` requires a file target: pass `-o`/`--output` (or
-redirect stdout). Writing it directly to a terminal is refused, to avoid
-corrupting the terminal.
-
-```shell
-$ sq inspect @sakila_pg --format=png-erd -o sakila-schema.png
-
-# Single table.
-$ sq inspect @sakila_pg.actor -f png-erd -o actor.png
-```
-
-Like `mermaid-erd`, both `svg-erd` and `png-erd` cover only source and
-single-table schema inspection; operations with no diagram (`--overview`,
-`--catalogs`, `--dbprops`) return an error.
-
-{{< alert icon="👉" >}}
-The `svg-erd` and `png-erd` diagrams are laid out by Graphviz, so they look different from the
-[Mermaid](https://mermaid.js.org) diagrams in the other formats. For the Mermaid layout, use
-`mermaid-erd`. For a self-contained image file, use `svg-erd` or `png-erd`.
-{{< /alert >}}
-
-## Source overview
-
-Sometimes you don't need the full schema, but still want to view the source
-metadata. Use the `--overview` (`-O`) mode to see just the top-level metadata.
-This excludes the schema structure, and is also much faster to complete.
-
-![sq inspect overview text](sq_inspect_source_overview_text.png)
-
-Well, that's not a lot of detail. The `--yaml` output is more useful:
-
-![sq_inspect_overview_yaml](sq_inspect_source_overview_yaml.png)
-
-The `--json` format produces similar output.
-
-## Database properties
-
-The `--dbprops` mode displays the underlying database's properties, server config,
-and the like.
-
-```shell
-$ sq inspect @sakila_pg --dbprops
-```
-
-![sq_inspect_source_dbprops_pg_text](sq_inspect_source_dbprops_pg_text.png)
-
-Use `--dbprops` with `--yaml` or `--json` to get the properties in machine-readable
-format. Note that while the returned structure is generally a set of key-value
-pairs, the specifics can vary significantly from one driver type to another.
-Here's `--dbprops` from a [SQLite](/docs/drivers/sqlite/) database (in `--yaml` format):
-
-![sq inspect source dbprops sqlite yaml](sq_inspect_source_dbprops_sqlite_yaml.png)
-
-For more about the output, see the
-[database properties output reference](/docs/inspect/dbprops).
-
-## Catalogs
-
-The `--catalogs` mode lists the [catalogs](/docs/concepts#schema--catalog) (databases)
-available in the source.
-
-![sq inspect source catalogs pg yaml](sq_inspect_source_catalogs_yaml.png)
-
-For what each field means, see the [catalogs output reference](/docs/inspect/catalogs).
-
-## Schemata
-
-Like `--catalogs`, the `--schemata` mode lists the [schemas](/docs/concepts#schema--catalog)
-available in the source.
-
-![sq inspect source schemata pg yaml](sq_inspect_source_schemata_yaml.png)
-
-For what each field in the `--json` and `--yaml` output means, see the
-[schemata output reference](/docs/inspect/schemata).
-
-To list the schemas in a specific catalog, supply `CATALOG.` to the
-[`--src.schema`](/docs/source#source-override) flag:
-
-```shell
-# List the schemas in the "sakila" catalog.
-$ sq inspect @sakila_pg --schemata --src.schema sakila.
-```
-
-## Inspect table
-
-In addition to inspecting a source, you can drill down on a specific table.
-
-```shell
-$ sq inspect @sakila_pg.actor
-```
-
-![sq inspect table text](sq_inspect_table_text.png)
-
-Use `--verbose` mode for more detail:
-
-![sq inspect table text verbose](sq_inspect_table_text_verbose.png)
-
-And, as you might expect, you can also see the output in `--json` and `--yaml` formats.
-
-![sq inspect table json](sq_inspect_table_json.png)
-
-For what each field in the `--json` and `--yaml` output means, see the
-[table output reference](/docs/inspect/table).
-
-{{< alert icon="👉" >}}
-Note that the `--overview` and `--dbprops` flags apply only to inspecting sources,
-not tables.
-{{< /alert >}}
-
-## Foreign-key relationships
-
-`sq inspect` reports foreign-key constraints for any SQL source that supports them (SQLite,
-rqlite, Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks, BigQuery). They're in each table's
-`fk` object. The same foreign key appears twice, once from each side:
-
-- `tables[].fk.outgoing`: constraints declared on this table. They tell you what its rows depend on.
-- `tables[].fk.incoming`: constraints on other tables that reference this one. They tell you what
-  depends on its rows, and so what else would break if you deleted one.
-
-Composite foreign keys are supported by every driver. MySQL and SQL Server report references
-across schemas or catalogs. On Postgres and Oracle, an outgoing key that points to another
-schema includes `ref_schema`. The incoming list only includes keys declared in the selected
-schema, even when you inspect a single table. That's the source's schema override, or the
-session's current schema if there isn't one.
-DuckDB's `duckdb_constraints()` view does not expose the referenced
-table's schema, so a DuckDB FK that crosses schemas is reported as
-same-schema.
-
-BigQuery reports `fk.incoming` only when you inspect the source, not a single table.
-
-The `on_delete` and `on_update` referential actions are surfaced
-where the driver reports them (Oracle exposes `on_delete` only;
-DuckDB's `duckdb_constraints()` view doesn't expose either action, so
-both fields are left empty for DuckDB sources).
-
-For example, to list the foreign keys from child tables to parent tables in the
-[Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) schema:
-
-```shell
-$ sq inspect -j @sakila_pg | jq -r '
+$ sq inspect -j @sakila/pg | jq -r '
   .tables[]
   | .name as $child
   | .fk.outgoing[]?
@@ -414,48 +422,36 @@ customer.store_id -> store.store_id
 ...
 ```
 
-### Filtering composites
-
-A composite constraint (a foreign key, unique constraint or index on more than one column) is a
-single entry. Its `columns` array lists every column, in declaration order. To find the composites,
-filter on the number of columns:
+<span id="filtering-composites"></span>A foreign key on more than one column is a single entry, with
+all of its columns in `columns`. To find only those, check the number of columns:
 
 ```shell
 # Composite foreign keys only
-$ sq inspect -j @sakila_pg | jq -r '
+$ sq inspect -j @sakila/pg | jq -r '
   .tables[] | .fk.outgoing[]?
   | select((.columns | length) > 1)
   | "\(.table)(\(.columns | join(","))) -> \(.ref_table)(\(.ref_columns | join(",")))"'
 ```
 
-The same pattern works for `unique_constraints[]` and `indexes[]`.
+Sakila doesn't have any, so this prints nothing for `@sakila/pg`. The same check works for
+`.unique_constraints[]` and `.indexes[]`, which also have `columns`.
 
-The `--verbose` text output also gains an `FK` column listing the
-referenced table and columns for each FK column.
-
-{{< alert icon="👉" >}}
-ClickHouse and Cassandra have no foreign keys, and so report no FK metadata.
-{{< /alert >}}
+Not every database reports the same details. See
+[Foreign keys](/docs/inspect/table#foreign-keys) in the table reference.
 
 ## Unique constraints and indexes
 
-In addition to foreign keys, each table reports its UNIQUE constraints
-and the physical indexes that back it:
+Two more fields of a table list its unique constraints and its indexes:
 
-- `tables[].unique_constraints`: `UNIQUE` declarations, inline or with `ALTER TABLE ADD CONSTRAINT`.
-  The columns of a composite constraint are in declaration order. Primary keys aren't repeated here:
-  see `columns[].primary_key`.
-- `tables[].indexes`: physical indexes. These include the indexes behind the primary key and unique
-  constraints, and those created with `CREATE INDEX`. Each entry has `unique`, `primary` and a
-  `type` that depends on the driver, such as `BTREE`, `HASH` or `NONCLUSTERED`.
+- `unique_constraints`: the `UNIQUE` constraints. The primary key isn't here: see `primary_key` in
+  each column.
+- `indexes`: the indexes, including the ones that the database made for a primary key or a unique
+  constraint. Oracle and DuckDB [leave out](/docs/inspect/table#indexes) some of these.
 
-DuckDB lists only the indexes created with `CREATE INDEX`. For its primary keys and unique
-constraints, use `columns[].primary_key` and `unique_constraints`.
-
-For example, list non-unique indexes per table:
+For example, this lists the indexes that aren't unique:
 
 ```shell
-$ sq inspect -j @sakila_pg | jq -r '
+$ sq inspect -j @sakila/pg | jq -r '
   .tables[]
   | .name as $t
   | .indexes[]?
@@ -463,16 +459,14 @@ $ sq inspect -j @sakila_pg | jq -r '
   | "\($t).\(.name) (\(.columns | join(","))) [\(.type)]"'
 ```
 
-### How verbose text marks redundant index entries
+### Indexes in verbose text {#how-verbose-text-marks-redundant-index-entries}
 
-The `INDEXES` column of `sq inspect --verbose` text output applies
-two display rules so the column reads cleanly without losing
-information:
+The `INDEXES` column of `--verbose` text is a little different from `indexes` in JSON and YAML, to
+avoid showing the same thing twice:
 
-- **Indexes behind a primary key are left out.** The `PK` column already marks those columns.
-- **Indexes behind a unique constraint are muted.** The name is in parentheses, and in faint italics
-  on a color terminal. The constraint's own name appears under `UNIQUE`. `sq` matches the two by
-  their columns, not by name, so SQLite's generated `sqlite_autoindex_*` indexes are matched too.
+- An index for the primary key isn't shown, because the `PK` column already marks those columns.
+- An index for a unique constraint is in parentheses, because the constraint is in the `UNIQUE`
+  column.
 
 ```text
 NAME     TYPE   ROWS  COLS  NAME        TYPE               PK  AUTO  FK  INDEXES                               UNIQUE
@@ -483,120 +477,29 @@ demo_uc  table  0     5     id          integer            pk
                             nickname    character varying                idx_demo_nickname
 ```
 
-A user-declared `CREATE UNIQUE INDEX` that doesn't back any formal
-constraint (e.g. `idx_solo_unique` above) renders unmuted, alongside
-the parenthesized constraint-backing entry.
-
-These display rules apply only to the verbose text renderer. The
-JSON and YAML formats always emit the full `tables[].indexes` slice
-— every physical index, including PK- and UC-backing ones — so
-tooling consuming the machine-readable forms sees the complete
-picture.
+Here, `idx_solo_unique` isn't in parentheses, because it's a unique index that somebody created
+separately. It has no constraint of its own.
 
 ## Layout
 
-A table's `layout` reports how the database arranges its rows:
+The `layout` field shows how the database arranges a table's rows: the order it keeps them in, and
+how it splits them into partitions. Only ClickHouse and Cassandra report it so far, and it's only in
+the JSON and YAML output.
 
-- `layout.sort_order`: the order the database keeps the rows in, one entry per key position, in
-  key order. Each entry has a `direction`, `asc` or `desc`.
-- `layout.partitioning`: how the table is split into partitions: the partitioning `method`, and
-  the key positions in `keys`.
-
-Each key position has either `column`, for a plain column, or `expr`, for an expression, as the
-database reports it. A table with neither a sort order nor partitioning has no `layout`. The field
-appears in the JSON and YAML output only.
-
-Only ClickHouse and Cassandra report `layout` so far. A MergeTree table's sorting key (its
-`ORDER BY`) gives `sort_order`, and its partition key gives `partitioning`, with the method `value`:
-ClickHouse creates one partition per distinct value of the key. A Cassandra table's partition key
-gives `partitioning`, also with the method `value`. Its clustering columns give `sort_order`, the
-order of the rows within each partition.
-
-If `sq` can't read the directions of a table's sorting key, which is rare, it leaves `sort_order`
-out rather than guess. So a table without `sort_order` can still have a sorting key.
-
-For example, add an `events` table, which isn't part of Sakila, to `@sakila_ch`:
-
-```sql
-CREATE TABLE events (ts DateTime, user_id UInt64, event String)
-ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (user_id, toDate(ts));
-```
-
-Its layout:
-
-```shell
-$ sq inspect -y @sakila_ch.events
-name: events
-name_fq: sakila.events
-table_type: table
-table_type_db: MergeTree
-row_count: 0
-size: 0
-columns:
-- name: ts
-  position: 1
-  primary_key: false
-  base_type: DateTime
-  column_type: DateTime
-  kind: datetime
-  nullable: false
-- name: user_id
-  position: 2
-  primary_key: false
-  base_type: UInt64
-  column_type: UInt64
-  kind: int
-  nullable: false
-- name: event
-  position: 3
-  primary_key: false
-  base_type: String
-  column_type: String
-  kind: text
-  nullable: false
-layout:
-  sort_order:
-  - column: user_id
-    direction: asc
-  - expr: toDate(ts)
-    direction: asc
-  partitioning:
-    method: value
-    keys:
-    - expr: toYYYYMM(ts)
-```
-
-With `jq`, `.column // .expr` gives a key position's column or expression:
+For example, suppose that a ClickHouse source, `@sakila/ch`, has a table called `visits`, sorted by
+`user_id` and then by day. The table isn't part of Sakila: the
+[table reference](/docs/inspect/table#layout) shows how to create it. With `jq`:
 
 ```shell
 # The sort order, one key position per line.
-$ sq inspect -j @sakila_ch.events | jq -r '.layout.sort_order[] | "\(.column // .expr) \(.direction)"'
+$ sq inspect -j @sakila/ch.visits | jq -r '.layout.sort_order[] | "\(.column // .expr) \(.direction)"'
 user_id asc
 toDate(ts) asc
 
 # The partitioned tables in a source.
-$ sq inspect -j @sakila_ch | jq -r '.tables[] | select(.layout.partitioning) | .name'
-events
+$ sq inspect -j @sakila/ch | jq -r '.tables[] | select(.layout.partitioning) | .name'
+visits
 ```
 
-## Override active schema
-
-By default, `sq inspect` uses the active [schema](/docs/concepts#schema--catalog)
-for the source. You can override the active schema (and catalog)
-using the [`--src.schema`](/docs/source#source-override) flag. See the
-[sources](/docs/source#source-override) section for a fuller explanation of `--src.schema`,
-but here's a quick example of
-inspecting Postgres's `information_schema` schema:
-
-```shell
-$ sq inspect @sakila_pg --src.schema sakila.information_schema
-SOURCE      DRIVER    NAME    FQ NAME                    SIZE    TABLES  VIEWS  LOCATION
-@sakila_pg  postgres  sakila  sakila.information_schema  15.8MB  4       65     postgres://sakila:xxxxx@localhost/sakila
-
-NAME                                   TYPE   ROWS   COLS
-sql_features                           table  755    feature_id, feature_name, sub_feature_id, sub_feature_name, is_supported, is_verified_by, comments
-sql_implementation_info                table  12     implementation_info_id, implementation_info_name, integer_value, character_value, comments
-sql_parts                              table  11     feature_id, feature_name, is_supported, is_verified_by, comments
-sql_sizing                             table  23     sizing_id, sizing_name, supported_value, comments
-...
-```
+See [Layout](/docs/inspect/table#layout) in the table reference for this table's full layout, and
+for what each field means.

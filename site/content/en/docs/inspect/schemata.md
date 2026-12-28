@@ -5,7 +5,7 @@ description: The fields of sq inspect --schemata output
 lead: ""
 draft: false
 images: []
-weight: 1225
+weight: 1226
 toc: true
 url: /docs/inspect/schemata
 ---
@@ -22,7 +22,7 @@ Here are the schemas in the Postgres [Sakila](https://github.com/neilotoole/sq/b
 database:
 
 ```shell
-$ sq inspect @sakila_pg --schemata --yaml
+$ sq inspect @sakila/pg --schemata --yaml
 ```
 
 `sq` produces output similar to this, but without the comments:
@@ -83,7 +83,7 @@ The user or role that owns the schema, such as `sakila` or `dbo`. Not present wh
 doesn't report owners, as on MySQL, ClickHouse, Oracle and SQLite.
 
 ```shell
-$ sq inspect @sakila_my --schemata --yaml
+$ sq inspect @sakila/my --schemata --yaml
 ```
 
 ```yaml

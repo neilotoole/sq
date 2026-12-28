@@ -42,7 +42,8 @@ for `sq add`.
 
 ## Schema and catalog
 
-- **Schema** in `sq` is the connected Oracle user (`CURRENT_SCHEMA`).
+- **Schema** in `sq` is the connected Oracle user, or the schema that `--src.schema` or the source's
+  `schema` field names. It's the session's `CURRENT_SCHEMA`, so native SQL and `schema()` follow it.
 - **Catalog** is the database/PDB name (`DB_NAME`); the URL **service name** routes the
   connection but is not the catalog itself.
 - Unquoted identifiers are stored **uppercase** in Oracle; cross-source inserts to

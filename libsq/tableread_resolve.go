@@ -93,7 +93,7 @@ func (p *pipeline) notFound(m *queryModel, sel ast.Node) error {
 	var tbls []string
 	for ; m != nil; m = m.Inner {
 		for _, tbl := range m.levelTables() {
-			tbls = append(tbls, tbl.Handle()+"."+tbl.Table().Table)
+			tbls = append(tbls, tbl.Handle()+"."+tbl.Table())
 		}
 	}
 	return errz.Errorf("column {%s} not found in {%s}", name, strings.Join(lo.Uniq(tbls), ", "))
@@ -252,7 +252,7 @@ func (p *pipeline) joinMatch(m *queryModel, sel ast.Node) colMatch {
 // namesTable returns true if a selector can name tbl as name. SQLite ignores the
 // case of a name, but a driver.TableReadPlanner's names have to match exactly.
 func (p *pipeline) namesTable(name string, tbl *ast.TblSelectorNode) bool {
-	tblName := tbl.TblAliasOrName().Table
+	tblName := tbl.TblAliasOrName()
 	return name == tblName || (p.reads[tbl] == nil && strings.EqualFold(name, tblName))
 }
 
@@ -327,7 +327,7 @@ func (p *pipeline) refMatch(m *queryModel, ref colRef, sel ast.Node) colMatch {
 		}
 		var match colMatch
 		for _, tbl := range m.levelTables() {
-			if tbl.TblAliasOrName().Table == ref.input.tbl {
+			if tbl.TblAliasOrName() == ref.input.tbl {
 				match.addCol(p, tbl, ref.input.name)
 			}
 		}

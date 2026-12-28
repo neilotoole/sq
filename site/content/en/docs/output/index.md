@@ -39,7 +39,7 @@ Available formats:
 ```
 
 Output formats apply to queries (e.g. `sq .actor --json`) and to other commands
-(e.g. `sq inspect @sakila --yaml`). The available formats depend on the command.
+(e.g. `sq inspect @sakila/sl3 --yaml`). The available formats depend on the command.
 Use `sq help COMMAND flags` to see all supported formats, for example `sq help sql flags`.
 
 ## Modifiers
@@ -167,6 +167,10 @@ Other commands can return different structures depending on their arguments and 
 For example, [`sq inspect`](/docs/cmd/inspect#json-output) returns an object for a
 table and an array for a list of catalogs.
 
+JSON has no literal for `NaN` or infinity, so `json`, [`jsona`](#jsona) and [`jsonl`](#jsonl) write
+a floating-point `NaN`, `+Inf` or `-Inf` value as `null`, as JavaScript's `JSON.stringify` does. A
+text value such as `"NaN"` is written unchanged.
+
 #### JSON Schema
 
 On supported commands, replace `--json` with `--jsonschema` to see which fields
@@ -179,7 +183,7 @@ sq inspect @sales --catalogs --jsonschema
 ```
 
 See the [JSON Schema guide](/docs/jsonschema) to try a filter on sample output,
-validate a result or browse the [catalog](/docs/jsonschema#schema-catalog).
+validate a result or see the [supported commands](/docs/jsonschema#schema-catalog).
 
 ### jsona
 
@@ -192,11 +196,6 @@ validate a result or browse the [catalog](/docs/jsonschema#schema-catalog).
 `jsonl` (`-J`) outputs JSON Lines. This is LF-delimited JSON objects.
 
 ![sq query --jsonl](sq_query_jsonl.png)
-
-JSON has no literal for `NaN` or infinity, so `json`, `jsona` and `jsonl` write a
-floating-point `NaN`, `+Inf` or `-Inf` value as `null`, as JavaScript's `JSON.stringify`
-does. The output always parses as strict JSON. A text value such as `"NaN"` is written
-unchanged.
 
 <a id="tsv" />
 
@@ -297,16 +296,16 @@ To set an option for the destination, use [`sq config set --src`](/docs/config#s
 
 You can pipe a CSV or JSON file into `sq` and insert it straight into a database table.
 The piped data is the [`@stdin`](/docs/query#stdin) source, and its single table is `.data`.
-In these examples, `@sakila_sl3` is a SQLite database.
+In these examples, `@sakila/sl3` is a SQLite database.
 
 ```shell
 # Insert a CSV file
-$ cat actor.csv | sq '.data' --insert @sakila_sl3.actor_import
-200 rows inserted into @sakila_sl3.actor_import
+$ cat actor.csv | sq '.data' --insert @sakila/sl3.actor_import
+200 rows inserted into @sakila/sl3.actor_import
 
 # Insert a JSON array of objects
-$ echo '[{"first_name":"ALICE","last_name":"SMITH"},{"first_name":"BOB","last_name":"JONES"}]' | sq '.data' --insert @sakila_sl3.person
-2 rows inserted into @sakila_sl3.person
+$ echo '[{"first_name":"ALICE","last_name":"SMITH"},{"first_name":"BOB","last_name":"JONES"}]' | sq '.data' --insert @sakila/sl3.person
+2 rows inserted into @sakila/sl3.person
 ```
 
 If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
@@ -314,6 +313,6 @@ with `--ingest.driver`.
 For example, `sq` doesn't detect a CSV or TSV file with only one or two columns.
 
 ```shell
-$ printf 'name,score\nalice,90\nbob,85\n' | sq '.data' --ingest.driver csv --insert @sakila_sl3.score
-2 rows inserted into @sakila_sl3.score
+$ printf 'name,score\nalice,90\nbob,85\n' | sq '.data' --ingest.driver csv --insert @sakila/sl3.score
+2 rows inserted into @sakila/sl3.score
 ```

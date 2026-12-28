@@ -156,18 +156,22 @@ var knownSchemes = append([]string{"sqlite", "http", "https"}, dbSchemes...)
 // HasAmbiguousUserinfo reports whether a URL's apparent host:port could be
 // user:password. An unescaped '/', '?' or '#' in the password can put the
 // rest of it in the name used for the handle, with the '@' somewhere after it.
+// If "@host" is missing altogether, the password is where a port should be.
 func HasAmbiguousUserinfo(loc string) bool {
 	// Before masking, which hides that a BigQuery project is a placeholder.
 	if isUnambiguousBigQuery(loc, nil) {
 		return false
 	}
 	// Ignore delimiters inside a password placeholder such as ${file:/dir/pw}.
+	var sentinels []string
 	if strings.Contains(loc, "${") {
-		if masked, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "x" }); err == nil {
-			loc = masked
+		// A URL can't contain a NUL.
+		const sentinel = "\x00"
+		if masked, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return sentinel }); err == nil {
+			loc, sentinels = masked, []string{sentinel}
 		}
 	}
-	return hasAmbiguousUserinfo(loc, nil)
+	return hasAmbiguousUserinfo(loc, sentinels)
 }
 
 // hasAmbiguousUserinfo checks literal text or a template with its placeholders
@@ -185,15 +189,19 @@ func hasAmbiguousUserinfo(loc string, sentinels []string) bool {
 		return false
 	}
 
-	end := strings.IndexAny(rest, "/?#")
-	if end < 0 || !strings.Contains(rest[:end], ":") {
+	authority, tail := rest, ""
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority, tail = rest[:end], rest[end:]
+	}
+	if !strings.Contains(authority, ":") || hasIPv6Host(authority) {
 		return false
 	}
-	authority := rest[:end]
-	if hasIPv6Host(authority) {
-		return false
+	// Other text with "://" in it, such as "jdbc:sqlserver://h:1433;user=sa",
+	// can have more than a port after the colon.
+	isURL := urlSchemePattern.MatchString(scheme) || isOnlySentinels(scheme, sentinels)
+	if isURL && !isFileDBScheme(scheme) && !hasPlausiblePorts(authority, sentinels) {
+		return true
 	}
-	tail := rest[end:]
 	// With userinfo already present, both '@' and '%40' are ordinary
 	// query data. Still check the path and fragment.
 	if strings.Contains(authority, "@") {
@@ -206,6 +214,36 @@ func hasAmbiguousUserinfo(loc string, sentinels []string) bool {
 
 func containsAtSign(s string) bool {
 	return strings.Contains(s, "@") || strings.Contains(s, "%40")
+}
+
+// hasPlausiblePorts reports whether each port in a URL's authority is empty,
+// a number, or a single placeholder. The authority can have several hosts,
+// separated by commas. Anything else after a host's first colon could be a
+// password, as in "alice:hunter2", even if a port follows it. An IPv6 address
+// without brackets isn't valid in a URL, but it isn't a password either.
+func hasPlausiblePorts(authority string, sentinels []string) bool {
+	hosts := authority[strings.LastIndexByte(authority, '@')+1:]
+	for host := range strings.SplitSeq(hosts, ",") {
+		if strings.HasPrefix(host, "[") {
+			_, after, ok := strings.Cut(host, "]")
+			if !ok || (after != "" && after[0] != ':') {
+				return false
+			}
+			host = after
+		} else if addr, err := netip.ParseAddr(host); err == nil && addr.Is6() {
+			continue
+		}
+		_, port, _ := strings.Cut(host, ":")
+		if slices.Contains(sentinels, port) {
+			continue
+		}
+		// A sentinel can be made of digits too.
+		if strings.ContainsFunc(port, func(r rune) bool { return r < '0' || r > '9' }) ||
+			slices.ContainsFunc(sentinels, func(sentinel string) bool { return strings.Contains(port, sentinel) }) {
+			return false
+		}
+	}
+	return true
 }
 
 // A bracketed IPv6 host identifies the host even with userinfo or a port.
@@ -840,9 +878,10 @@ func isHTTP(s string) (u *url.URL, ok bool) {
 // Redact returns a redacted version of the source location loc, with
 // the password component (if any) masked, and the values of
 // secret-bearing query parameters masked with the same "xxxxx"
-// convention. HTTP URLs also mask signing credentials and API keys
-// beyond the fields recognized by IsSecretQueryParam. A URL with ambiguous
-// userinfo is masked in full. Otherwise non-secret bytes,
+// convention. HTTP URLs also mask the username, which can be a token, and
+// signing credentials and API keys beyond the fields recognized by
+// IsSecretQueryParam. A URL with ambiguous userinfo (see
+// HasAmbiguousUserinfo) is masked in full. Otherwise non-secret bytes,
 // including query parameter order and escaping, are preserved. Redact
 // does not access the filesystem.
 //
@@ -1235,7 +1274,40 @@ func redactRaw(loc string, sentinels []string) string {
 		redacted = redactBestEffortDisplay(loc, sentinels)
 	}
 
-	return maskSecretQueryParams(redacted, sentinels)
+	// Check loc itself for a scheme: Redacted turns "db://?x" into "db:?x".
+	spans := secretQueryAndFragmentSpans(redacted, sentinels, hasURLScheme(loc))
+	return maskSpans(redacted, append(spans, httpUsernameSpans(redacted, sentinels)...))
+}
+
+// httpUserinfo returns the offsets of the userinfo in an HTTP URL: the start
+// and end of the username, and the '@' that ends the userinfo. An unescaped
+// '#' before the '@' counts as part of the userinfo.
+func httpUserinfo(loc string) (start, end, at int, ok bool) {
+	if !hasHTTPScheme(loc) {
+		return 0, 0, 0, false
+	}
+	start = strings.Index(loc, "://") + len("://")
+	authority := loc[start:]
+	if i := strings.IndexAny(authority, "/?"); i >= 0 {
+		authority = authority[:i]
+	}
+	i := strings.LastIndexByte(authority, '@')
+	if i < 0 {
+		return 0, 0, 0, false
+	}
+	username, _, _ := strings.Cut(authority[:i], ":")
+	return start, start + len(username), start + i, true
+}
+
+// httpUsernameSpans returns the span of the username in an HTTP URL, unless
+// it's empty or made up entirely of sentinels. Servers such as GitHub accept
+// an access token as the username.
+func httpUsernameSpans(loc string, sentinels []string) [][2]int {
+	start, end, _, ok := httpUserinfo(loc)
+	if !ok || start == end || isOnlySentinels(loc[start:end], sentinels) {
+		return nil
+	}
+	return [][2]int{{start, end}}
 }
 
 // isDBURLDatabaseScheme looks up registered schemes and aliases without
@@ -1264,7 +1336,7 @@ func splitDisplayQuery(loc string, sentinels []string) (base, sep, query string)
 // does not end a secret value, and text after '#' is scanned for
 // credential keys as untrusted input.
 func maskSecretQueryParams(loc string, sentinels []string) string {
-	return maskSpans(loc, secretQueryAndFragmentSpans(loc, sentinels))
+	return maskSpans(loc, secretQueryAndFragmentSpans(loc, sentinels, hasURLScheme(loc)))
 }
 
 // redactRawURLUserinfo masks the password in the userinfo of a
@@ -1328,7 +1400,7 @@ func redactSchemelessDSN(loc string, sentinels []string) (string, bool) {
 func mysqlDSNSpans(loc string, colon, at, dbStart int, sentinels []string) [][2]int {
 	spans := [][2]int{{colon + 1, at}}
 	if base, query, ok := strings.Cut(loc[dbStart:], "?"); ok {
-		spans = append(spans, urlSecretQueryValueSpans(query, dbStart+len(base)+1, sentinels, false)...)
+		spans = append(spans, urlSecretQueryValueSpans(query, dbStart+len(base)+1, sentinels, false, true)...)
 	}
 	return spans
 }
@@ -1463,6 +1535,7 @@ func redactBestEffortDisplay(loc string, sentinels []string) string {
 		return maskSpans(loc, spans)
 	}
 
+	spans = append(spans, httpUsernameSpans(loc, sentinels)...)
 	return maskSpans(loc, append(spans, urlDisplaySpans(loc, sentinels)...))
 }
 
@@ -1480,7 +1553,7 @@ func urlDisplaySpans(loc string, sentinels []string) [][2]int {
 			spans = append(spans, [2]int{m[3], m[1]})
 		}
 	}
-	return append(spans, secretQueryAndFragmentSpans(loc, sentinels)...)
+	return append(spans, secretQueryAndFragmentSpans(loc, sentinels, hasURLScheme(loc))...)
 }
 
 // secretQueryAndFragmentSpans returns the value spans of secret-bearing
@@ -1490,13 +1563,16 @@ func urlDisplaySpans(loc string, sentinels []string) [][2]int {
 // "#cd". Any remaining text after '#' is scanned as untrusted input for
 // secret key=value pairs. The base decides whether the names of signed
 // HTTP request credentials count as secret, on both sides of the '#'.
-func secretQueryAndFragmentSpans(loc string, sentinels []string) [][2]int {
+// Set isURL if loc is a URL and not a file path, in which the text after a
+// '?' can be part of a file's name.
+func secretQueryAndFragmentSpans(loc string, sentinels []string, isURL bool) [][2]int {
 	head, _, hasFrag := strings.Cut(loc, "#")
 	base, sep, _ := splitDisplayQuery(head, sentinels)
 	httpURL := isHTTPBase(base, sentinels)
 	if sep != "" {
 		start := len(base) + len(sep)
-		return urlSecretQueryValueSpans(loc[start:], start, sentinels, httpURL)
+		bareParams := isURL || hasPlaceholderPrefix(base, sentinels)
+		return urlSecretQueryValueSpans(loc[start:], start, sentinels, httpURL, bareParams)
 	}
 	if hasFrag {
 		start := len(head) + 1
@@ -1516,12 +1592,14 @@ func redactKeywordValueSpans(s string, offset int, sentinels []string) [][2]int 
 // query, a URL query without its leading '?', read as
 // replaceSecretQueryValues reads it: pairs split on '&', each split at
 // its first '=', with surrounding spaces removed from the key before
-// unescaping. Empty values and values made up entirely of sentinels are
-// skipped. A '#' inside a secret value is included in the masked span;
-// any text after '#' outside a secret value is scanned by
+// unescaping. A value is also secret if it has credentials of its own (see
+// hasEmbeddedUserinfo). If bareParams is true, so is the whole of a param
+// that has no '=', as in "?hunter2". Empty values and values made up entirely
+// of sentinels are skipped. A '#' inside a secret value is included in the
+// masked span; any text after '#' outside a secret value is scanned by
 // secretFragmentSpans. The offset is the position of query in the
 // string being masked.
-func urlSecretQueryValueSpans(query string, offset int, sentinels []string, httpURL bool) [][2]int {
+func urlSecretQueryValueSpans(query string, offset int, sentinels []string, httpURL, bareParams bool) [][2]int {
 	var spans [][2]int
 	pos := 0
 	for pos < len(query) {
@@ -1534,7 +1612,7 @@ func urlSecretQueryValueSpans(query string, offset int, sentinels []string, http
 		pair := query[pos:end]
 		k, v, ok := strings.Cut(pair, "=")
 		if ok && !strings.Contains(k, "#") {
-			if isSecretURLParam(unescapeQueryKey(k), httpURL) {
+			if isSecretURLParam(unescapeQueryKey(k), httpURL) || hasEmbeddedUserinfo(v) {
 				if v != "" && !isOnlySentinels(v, sentinels) {
 					valStart := offset + pos + len(k) + 1
 					spans = append(spans, [2]int{valStart, valStart + len(v)})
@@ -1545,6 +1623,8 @@ func urlSecretQueryValueSpans(query string, offset int, sentinels []string, http
 				pos = end + 1
 				continue
 			}
+		} else if param, _, _ := strings.Cut(pair, "#"); bareParams && param != "" && !isOnlySentinels(param, sentinels) {
+			spans = append(spans, [2]int{offset + pos, offset + pos + len(param)})
 		}
 		if hashIdx := strings.IndexByte(pair, '#'); hashIdx >= 0 {
 			fragStart := pos + hashIdx + 1
@@ -1553,6 +1633,23 @@ func urlSecretQueryValueSpans(query string, offset int, sentinels []string, http
 		pos = end + 1
 	}
 	return spans
+}
+
+// userinfoUnescaper decodes only the delimiters of a URL's userinfo, so that
+// it works on a value that url.QueryUnescape rejects.
+var userinfoUnescaper = strings.NewReplacer("%3A", ":", "%3a", ":", "%40", "@")
+
+// hasEmbeddedUserinfo reports whether v, the value of a query parameter, has a
+// colon before an '@', escaped or not. That matches a URL that has a
+// username or password, such as "http://bob:hunter2@proxy:3128", and
+// "bob:hunter2@proxy". The colon of a Windows drive doesn't count.
+func hasEmbeddedUserinfo(v string) bool {
+	v = userinfoUnescaper.Replace(v)
+	if windowsDriveRoot.MatchString(v) {
+		v = v[2:]
+	}
+	at := strings.LastIndexByte(v, '@')
+	return at >= 0 && strings.Contains(v[:at], ":")
 }
 
 // secretFragmentSpans returns the value spans of secret-bearing
@@ -1741,7 +1838,14 @@ func isHTTPBase(base string, sentinels []string) bool {
 
 // isSecretURLParam also recognizes signed HTTP request credentials. Scope
 // these names to HTTP so a database parameter such as key stays readable.
+//
+// The value of ClickHouse's http_proxy is a URL that can have a password. If
+// the password has an unescaped delimiter in it, or "@host" is missing,
+// hasEmbeddedUserinfo doesn't find it.
 func isSecretURLParam(key string, httpURL bool) bool {
+	if strings.EqualFold(key, "http_proxy") {
+		return true
+	}
 	if httpURL {
 		switch strings.ToLower(key) {
 		case "key", "api-key", "x-api-key", "subscription-key", "sig", "signature", "security-token",
@@ -1783,7 +1887,10 @@ func IsSecretQueryParam(key string) bool {
 // password (if any) is dropped ("scheme://alice:pw@host" becomes
 // "scheme://alice@host"), and the values of secret-bearing query
 // parameters (see IsSecretQueryParam) are emptied
-// ("?_auth_pass=hunter2" becomes "?_auth_pass="). Stripping is purely
+// ("?_auth_pass=hunter2" becomes "?_auth_pass="). An HTTP URL also loses
+// its username, unless that's a placeholder. For a location that Redact
+// masks in full, StripSecrets returns an empty string, because it can't tell
+// which part of the location is the password. Otherwise, stripping is purely
 // textual: non-secret portions of loc, including escaping and query
 // parameter order, are preserved byte-for-byte.
 //
@@ -1824,8 +1931,14 @@ func StripSecrets(loc string) string {
 // and any remaining text after '#' is scanned for credential keys as
 // untrusted input.
 func stripSecretsRaw(loc string, sentinels []string) string {
+	if hasAmbiguousUserinfo(loc, sentinels) {
+		return ""
+	}
+	if start, _, at, ok := httpUserinfo(loc); ok && len(httpUsernameSpans(loc, sentinels)) > 0 {
+		loc = loc[:start] + loc[at+1:]
+	}
 	loc = stripUserinfoPassword(loc, sentinels)
-	return replaceSpans(loc, secretQueryAndFragmentSpans(loc, sentinels), "")
+	return replaceSpans(loc, secretQueryAndFragmentSpans(loc, sentinels, hasURLScheme(loc)), "")
 }
 
 // stripUserinfoPassword drops the ":password" portion of loc's
@@ -1861,7 +1974,7 @@ func stripUserinfoPassword(loc string, sentinels []string) string {
 // newValue, preserving pair order and the escaping of untouched pairs.
 // Values composed entirely of sentinels are kept, as are empty values.
 func replaceSecretQueryValues(query, newValue string, sentinels []string, httpURL bool) string {
-	return replaceSpans(query, urlSecretQueryValueSpans(query, 0, sentinels, httpURL), newValue)
+	return replaceSpans(query, urlSecretQueryValueSpans(query, 0, sentinels, httpURL, true), newValue)
 }
 
 // unescapeQueryKey trims raw spaces before decoding, as Postgres does.

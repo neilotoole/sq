@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -29,6 +30,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
+	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -1205,15 +1207,20 @@ func filterToAdvertisedParams(ctx context.Context, drvr driver.Driver,
 // readPassword reads piped input silently. Interactive prompts go to stderr
 // so stdout contains only the command result.
 func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
+	if ctx.Err() != nil {
+		// Don't show the prompt.
+		return nil, errz.Err(context.Cause(ctx))
+	}
+
 	stdin := ru.Stdin
 	stat, err := stdin.Stat()
 	if err != nil {
 		return nil, errz.Err(err)
 	}
 	if stat.Mode()&os.ModeCharDevice == 0 {
-		b, err := io.ReadAll(stdin)
-		if err != nil {
-			return nil, errz.Err(err)
+		var b []byte
+		if b, err = awaitInput(ctx, func() ([]byte, error) { return io.ReadAll(stdin) }); err != nil {
+			return nil, err
 		}
 		return bytes.TrimSuffix(b, []byte("\n")), nil
 	}
@@ -1221,21 +1228,76 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 	fmt.Fprintf(ru.ErrOut, "Password: %s ", ru.Writers.PrErr.Hint.Sprint("[ENTER]"))
 	defer fmt.Fprintln(ru.ErrOut)
 
-	// Allow cancellation while waiting for terminal input. The buffered
-	// channel lets the reader exit even if the caller has already returned.
-	type result struct {
-		err      error
-		password []byte
+	fd := int(stdin.Fd())
+	state, err := term.GetState(fd)
+	if err != nil {
+		return nil, errz.Err(err)
 	}
+	echo, err := termz.EchoEnabled(fd)
+	if err != nil {
+		return nil, err
+	}
+	passwd, err := awaitInput(ctx, func() ([]byte, error) { return term.ReadPassword(fd) })
+	if ctx.Err() != nil {
+		restoreTerminal(ctx, fd, state, echo, 100*time.Millisecond)
+		return nil, errz.Err(context.Cause(ctx))
+	}
+	return passwd, err
+}
+
+// restoreTerminal restores the terminal fd to state after a call to
+// term.ReadPassword is abandoned. ReadPassword turns off echo, and turns it on
+// again only when its read returns, which is too late if sq is exiting. The echo
+// arg is true if echo was on before the call to ReadPassword.
+func restoreTerminal(ctx context.Context, fd int, state *term.State, echo bool, maxWait time.Duration) {
+	// ReadPassword runs in another goroutine, and may not have turned off echo
+	// yet. If it did so after the terminal was restored, echo would stay off.
+	// So wait for echo to go off, but no longer than maxWait: that never happens
+	// if ReadPassword didn't start or has already returned. Check echo itself,
+	// not the whole state, because Ctrl-C changes another flag on macOS.
+	//
+	// If echo was already off, it can't show whether ReadPassword has made its
+	// other changes, such as turning on line input. So wait for all of maxWait.
+	for deadline := time.Now().Add(maxWait); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if on, err := termz.EchoEnabled(fd); err != nil || (echo && !on) {
+			break
+		}
+	}
+	lg.WarnIfError(lg.FromContext(ctx), "Restore terminal", term.Restore(fd, state))
+}
+
+// awaitInput returns the result of read, which reads user input from stdin.
+// If ctx is canceled, it returns the cancellation error at once, even if read
+// is still waiting for input. In that case read is left running, so use
+// awaitInput only where cancellation ends the command. If ctx is already
+// canceled, read isn't called.
+func awaitInput[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	var zero T
+	if ctx.Err() != nil {
+		return zero, errz.Err(context.Cause(ctx))
+	}
+
+	type result struct {
+		val T
+		err error
+	}
+	// The channel is buffered so that the goroutine can exit even if
+	// awaitInput has already returned.
 	done := make(chan result, 1)
 	go func() {
-		b, readErr := term.ReadPassword(int(stdin.Fd()))
-		done <- result{err: readErr, password: b}
+		val, err := read()
+		done <- result{val: val, err: err}
 	}()
+
 	select {
 	case <-ctx.Done():
-		return nil, errz.Err(ctx.Err())
+		return zero, errz.Err(context.Cause(ctx))
 	case r := <-done:
-		return r.password, errz.Err(r.err)
+		// If both are ready, select picks one at random. Don't act on
+		// input after a cancellation.
+		if ctx.Err() != nil {
+			return zero, errz.Err(context.Cause(ctx))
+		}
+		return r.val, errz.Err(r.err)
 	}
 }

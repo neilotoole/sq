@@ -44,7 +44,7 @@ sq add 'oracle://user:password@host:1521/service_name'
 For the [Sakila Oracle test image](https://hub.docker.com/repository/docker/sakiladb/oracle/general):
 
 ```shell
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila_ora
+sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila/ora
 ```
 
 ## Connection string format
@@ -86,6 +86,12 @@ has its own users, schemas and tables. In `sq`:
   session's current schema, which defaults to the connected user. `sq` can list schemas, but can't
   create or drop them, because Oracle does that with `CREATE USER` and `DROP USER`.
 
+To use another schema, set the source's `schema` field, or use `--src.schema` for one command. `sq`
+makes it the session's current schema, with `ALTER SESSION SET CURRENT_SCHEMA`. So native SQL,
+`schema()` and `--insert` use it too. The `sq tbl` commands don't have a `--src.schema` flag, but
+they use the `schema` field. The user's privileges don't change. If the schema doesn't exist, `sq`
+can't open the source.
+
 To work with another PDB, add a source whose URL names that PDB's service. Oracle SQL can't qualify
 a table name with a catalog, and an ordinary user can't switch PDB within a session.
 
@@ -105,8 +111,7 @@ destination's stored case (typically lowercase) transparently.
 
 ### Metadata visibility
 
-For `sq inspect`, the source's `schema` field or `--src.schema` selects the owner. If neither
-is set, `sq` uses the session's current schema. The connected user must have access to the
+`sq inspect` describes the session's current schema. The connected user must have access to the
 objects in that schema. A `catalog` field in the source configuration has no effect on Oracle
 table names.
 
@@ -207,10 +212,10 @@ Oracle SQL rendering differs from several other SQL drivers:
 - `catalog()` renders as `SYS_CONTEXT('USERENV', 'DB_NAME')`, which yields
   the PDB name in multitenant deployments and the database name in non-CDB
   deployments. `schema()` renders as `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`.
-- `avg()` and `sum()` are wrapped in `CAST(... AS BINARY_DOUBLE)`, so that fractional results read
-  correctly. Without the cast, `sq` would treat them as `int`, because Oracle returns `NUMBER(38,
-  255)` whatever the operand type. The cost is that a large integer sum loses precision past about
-  15 to 17 significant digits. For an exact sum, use native SQL.
+- `avg()` is wrapped in `CAST(... AS BINARY_DOUBLE)`, and `sum()` in `CAST(... AS NUMBER(38, 6))`,
+  so that they return a `float` and a `decimal`, as on other databases. The cost is that a sum is
+  rounded to 6 decimal places, and fails if it has more than 32 digits before the decimal point. For
+  an exact sum, use native SQL.
 - Row ranges render using `OFFSET ... FETCH NEXT ... ROWS ONLY`, syntax that
   Oracle added in 12c. When a row range has no explicit sort, `sq` adds an
   Oracle-compatible `ORDER BY` expression before the row range.
@@ -219,6 +224,23 @@ Oracle SQL rendering differs from several other SQL drivers:
   clauses (e.g. `FROM "tbl" AS "alias"` becomes `FROM "tbl" "alias"`).
   Oracle accepts `FROM tbl alias` but rejects `FROM tbl AS alias`. Column
   aliases (e.g. `SELECT col AS alias`) are unaffected.
+
+### Column aliases before 23ai
+
+Before Oracle 23ai, `group_by` and `having` can't refer to an alias defined in the
+same `SELECT`. For example, with `count:n`, use `_count(*)` in the filter.
+
+```shell
+$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)'
+```
+
+For a computed group key such as `.amount + .staff_id:k`, put the calculation in a
+subquery. The range `.[0:]` keeps all rows and makes `k` an input column for the
+outer query. This uses the query's one allowed row range.
+
+```shell
+$ sq '.payment | .amount + .staff_id:k | .[0:] | .k, count:n | group_by(.k)'
+```
 
 ### Type mapping
 
@@ -287,12 +309,11 @@ For local development and integration tests, use
 
 ```shell
 docker run -d -p 1521:1521 sakiladb/oracle:latest
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila_ora
 ```
 
 The image uses Oracle Database Free with the Sakila sample schema. Startup can
-take several minutes; wait until the database is accepting connections before
-running `sq ping @sakila_ora` or integration tests.
+take several minutes. Once the database accepts connections, [add it as a source](#add-source), and
+check it with `sq ping @sakila/ora`.
 
 ### Requirements
 

@@ -121,8 +121,8 @@ func isDMLKeyword(word string) bool {
 	}
 }
 
-// sqlTokens yields the tokens of sql that containsDML needs: each word in
-// upper case, and each ";", ",", "(" and ")". A word is a run of ASCII
+// sqlTokens yields the tokens of sql that containsDML and isVacuum need: each
+// word in upper case, and each ";", ",", "(" and ")". A word is a run of ASCII
 // letters, digits, underscores, dollar signs and non-ASCII characters: a
 // keyword or unquoted identifier, or part of a number, so 1.25 yields 1 and
 // 25. It skips whitespace, comments, string literals, quoted identifiers,

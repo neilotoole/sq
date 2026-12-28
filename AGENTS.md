@@ -315,11 +315,12 @@ that affects it.
 | A command's flags, usage or help text (`cli/cmd_*.go`, `cli/flag/`)                                                                                                                  | `bun run gen:cmd-help` in `site/`                                                                           |
 | What `sq inspect` outputs (`libsq/source/metadata/`, `libsq/core/sqlz/typeparams.go`, a driver's metadata code such as `drivers/*/metadata.go`, or `cli/output/*/metadatawriter.go`) | `bun run gen:inspect-examples` in `site/`, then update any `/docs/inspect/*` snippet that no longer matches |
 
-For changes to `sq inspect`, also update the
-[output changelog](site/content/en/docs/inspect/changelog/index.md) with migration advice
-and examples, including changes to values that leave the schema unchanged. Follow the
-[release guide](docs/RELEASING.md#updating-the-inspect-output-changelog) to capture both
-versions and update the new release's comparison. Preserve published entries.
+If a change to `sq inspect` output could affect a user's script, also add a short bullet under
+`Unreleased` in the [output changelog](site/content/en/docs/inspect/changelog/index.md). Include
+changes to values that leave the schema unchanged. Follow the
+[entry format](docs/RELEASING.md#inspect-changelog-entry-format): say what changed and what to do
+about it, and leave the cause and background to the PR. Don't add a JSON Schema comparison, which is
+decided at release. Edit published entries only to correct or clarify them.
 
 Both generators run again before each release. See
 [`docs/RELEASING.md`](./docs/RELEASING.md#release-procedure).

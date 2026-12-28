@@ -1313,7 +1313,7 @@ func (c *planChunk) joinsTable(tbl string) bool {
 			return false
 		}
 		join, ok := seg.Children()[0].(*ast.JoinNode)
-		return ok && join.Table() != nil && strings.EqualFold(join.Table().TblAliasOrName().Table, tbl)
+		return ok && join.Table() != nil && strings.EqualFold(join.Table().TblAliasOrName(), tbl)
 	})
 }
 
