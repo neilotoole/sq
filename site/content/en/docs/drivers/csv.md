@@ -72,7 +72,7 @@ the delimiter. Because the delimiter is often a shell token (e.g. `|`), the `del
 accepts text aliases. For example:
 
 ```shell
-sq add ./actor.csv --driver.csv.delim=pipe
+$ sq add ./actor.csv --driver.csv.delim=pipe
 ```
 
 The aliases are:
@@ -91,7 +91,7 @@ The option also accepts a single ASCII character, other than a double quote, CR 
 if it's a shell token:
 
 ```shell
-sq add ./actor.csv '--driver.csv.delim=|'
+$ sq add ./actor.csv '--driver.csv.delim=|'
 ```
 
 Note:
@@ -173,8 +173,8 @@ ExternalID,Quantity,Item
 Inspect the column kinds, then query the rows to see the values after ingest.
 
 ```shell
-sq inspect --json < inventory.csv
-sq --json '.data' < inventory.csv
+$ sq inspect --json < inventory.csv
+$ sq --json '.data' < inventory.csv
 ```
 
 `sq inspect` reports `int` for both `ExternalID` and `Quantity`. The quantities
@@ -187,15 +187,15 @@ To keep the IDs as they are in the file, name the column in
 `text`, and the kinds of the other columns are still detected.
 
 ```shell
-sq inspect --json --driver.csv.text-columns=ExternalID < inventory.csv
-sq --json --driver.csv.text-columns=ExternalID '.data' < inventory.csv
+$ sq inspect --json --driver.csv.text-columns=ExternalID < inventory.csv
+$ sq --json --driver.csv.text-columns=ExternalID '.data' < inventory.csv
 ```
 
 Now `ExternalID` is `text` and holds all five IDs, while `Quantity` is still `int`. To name
 several columns, separate them with commas. To set the option on a source you've already added:
 
 ```shell
-sq config set --src @inventory driver.csv.text-columns ExternalID
+$ sq config set --src @inventory driver.csv.text-columns ExternalID
 ```
 
 Each name must exactly match a column name, after any `ingest.column.rename`, and can't contain a

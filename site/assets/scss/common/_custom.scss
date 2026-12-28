@@ -439,6 +439,17 @@ pre.chroma .transcript > span[class^="language-"],
   color: #aeb6c4;
 }
 
+// The highlighter colors any word that's also the name of a shell builtin, such as
+// help, set or export, even in "sq help". Make it the same as the rest of the command.
+// Output keeps its colors, because its lines aren't direct children.
+pre.chroma .language-shell,
+[data-dark-mode] body pre.chroma .language-shell {
+  > .line .nb,
+  > .transcript > .line .nb {
+    color: inherit;
+  }
+}
+
 // Draw a faint line between a command and its output. The transcript grows with its
 // longest line, so that the line still reaches the edge when a block scrolls. Don't
 // set the width on the code element: it's what scrolls, and if it grew, the pre

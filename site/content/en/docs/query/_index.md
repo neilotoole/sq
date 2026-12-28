@@ -79,13 +79,13 @@ SLQ supports comments in both single-line and multiline queries. Use `#` to add 
 at the end of a line or on a line of its own.
 
 ```shell
-sq '@sakila/pg.actor | .[0:2]  # First two actors'
+$ sq '@sakila/pg.actor | .[0:2]  # First two actors'
 ```
 
 For longer queries, you can split the query across multiple lines and annotate individual segments.
 
 ```shell
-sq '@sakila/pg                  # Select the data source
+$ sq '@sakila/pg                # Select the data source
     | .actor                    # Select the table
     | where(.actor_id < 10)     # Keep actors with IDs below 10
     | .first_name, .last_name   # Select the columns to display

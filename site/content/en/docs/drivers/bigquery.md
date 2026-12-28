@@ -29,7 +29,7 @@ login, which Google calls your
 [application-default credentials](https://cloud.google.com/docs/authentication/application-default-credentials):
 
 ```shell
-gcloud auth application-default login
+$ gcloud auth application-default login
 ```
 
 Then use [`sq add`](/docs/cmd/add) with the name of a project and a dataset:
@@ -47,9 +47,9 @@ You can also list projects and datasets with Google's `gcloud` and `bq` commands
 separate login, which `sq` doesn't need:
 
 ```shell
-gcloud auth login
-gcloud projects list
-bq ls --project_id=my-project
+$ gcloud auth login
+$ gcloud projects list
+$ bq ls --project_id=my-project
 ```
 
 ### Public datasets
@@ -107,7 +107,7 @@ To use a different login for one source, such as a work account beside a persona
 `credentials_file`:
 
 ```shell
-sq add 'bigquery://my-project/sakila?credentials_file=~/keys/work.json' --handle @work
+$ sq add 'bigquery://my-project/sakila?credentials_file=~/keys/work.json' --handle @work
 ```
 
 The file can be a `gcloud` login, a service account key or a workload identity configuration. If the
