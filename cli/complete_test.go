@@ -1282,3 +1282,11 @@ func TestCompleteFlagIngestDriver(t *testing.T) {
 		})
 	}
 }
+
+// TestComplete_configFlag verifies that the shell offers only directories for
+// --config, because it takes the path of the config dir, not of sq.yml.
+func TestComplete_configFlag(t *testing.T) {
+	got := testComplete(t, nil, "ls", "--"+flag.Config, "")
+	require.Equal(t, cobra.ShellCompDirectiveFilterDirs, got.result)
+	require.Empty(t, got.values)
+}

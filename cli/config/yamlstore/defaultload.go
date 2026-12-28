@@ -34,7 +34,8 @@ func ConfigDir(osArgs []string) (cfgDir string, origin config.Origin, err error)
 
 // Load loads sq config from the default location (~/.config/sq/sq.yml) or
 // the location specified in envars or flags. It returns an error if the config
-// dir is a file, as when --config has the path of sq.yml itself.
+// dir is a regular file, as when --config has the path of sq.yml itself, or is
+// below one.
 func Load(ctx context.Context, osArgs []string, optsReg *options.Registry,
 	upgrades UpgradeRegistry,
 ) (*config.Config, config.Store, error) {
@@ -43,11 +44,8 @@ func Load(ctx context.Context, osArgs []string, optsReg *options.Registry,
 		return nil, nil, err
 	}
 
-	// Without this check, sq.yml wouldn't be found inside the file, and sq would
-	// use an empty config. Allow a special file such as /dev/null, which some
-	// users pass to ask for an empty config.
-	if fi, statErr := os.Stat(cfgDir); statErr == nil && fi.Mode().IsRegular() {
-		return nil, nil, errz.Errorf("%s must be a directory, not a file: %s", configDirSetting(origin), cfgDir)
+	if err = checkConfigDir(cfgDir, origin); err != nil {
+		return nil, nil, err
 	}
 
 	cfgPath := filepath.Join(cfgDir, "sq.yml")
@@ -131,6 +129,36 @@ func getDefaultConfigDir() (string, error) {
 	return cfgDir, nil
 }
 
+// checkConfigDir returns an error if cfgDir is a regular file, or is below one.
+// Without this check, sq.yml wouldn't be found there, and sq would use an empty
+// config. It's fine if cfgDir doesn't exist: sq creates it when it saves config.
+//
+// A special file such as /dev/null isn't an error, because some users pass it to
+// ask for an empty config.
+func checkConfigDir(cfgDir string, origin config.Origin) error {
+	// Store.Path is a clean path, so check the dir that it's in. For example,
+	// os.Stat("sq.yml/") fails, but sq would look for "sq.yml/sq.yml".
+	cfgDir = filepath.Clean(cfgDir)
+
+	for fp := cfgDir; ; fp = filepath.Dir(fp) {
+		fi, err := os.Stat(fp)
+		switch {
+		case err != nil:
+			// It doesn't exist, or can't be accessed. Check its parent.
+		case !fi.Mode().IsRegular():
+			return nil
+		case fp == cfgDir:
+			return errz.Errorf("%s must be a directory, not a file: %s", configDirSetting(origin), cfgDir)
+		default:
+			return errz.Errorf("%s must be a directory: %s: %s is a file", configDirSetting(origin), cfgDir, fp)
+		}
+
+		if fp == filepath.Dir(fp) {
+			return nil
+		}
+	}
+}
+
 // configDirSetting returns the name of the setting that specifies the config
 // dir, for use in an error message. Arg origin is returned by ConfigDir.
 func configDirSetting(origin config.Origin) string {
@@ -144,7 +172,7 @@ func configDirSetting(origin config.Origin) string {
 		return config.EnvarConfigDir
 	case config.OriginDefault:
 	}
-	return "config dir"
+	return "config path"
 }
 
 func getConfigDirFromEnv() (string, bool) {

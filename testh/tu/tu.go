@@ -761,3 +761,20 @@ func GenerateBinaryFile(tb testing.TB, dir string, size int64, clean bool) (fp s
 	tb.Logf("Generated %d bytes random binary file: %s", size, abs)
 	return fp
 }
+
+// MakeDirReadOnly makes dir read-only until test tb ends, so that files can't be
+// created in it. It skips the test on Windows, and for root, because dir
+// permissions don't prevent that there.
+func MakeDirReadOnly(tb testing.TB, dir string) {
+	tb.Helper()
+
+	SkipWindows(tb, "dir permissions are not enforced this way on Windows")
+	if os.Geteuid() == 0 {
+		tb.Skip("dir permissions are not enforced for root")
+	}
+
+	require.NoError(tb, os.Chmod(dir, 0o500)) //nolint:gosec // G302: a dir needs the execute bit.
+	tb.Cleanup(func() {
+		require.NoError(tb, os.Chmod(dir, 0o700)) //nolint:gosec // G302: as above.
+	})
+}

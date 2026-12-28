@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -152,16 +152,12 @@ func (w *lockCheckWriter) Write(p []byte) (int, error) {
 	return w.Writer.Write(p)
 }
 
-// TestConfigDir_notWritable verifies that a command that changes config says
-// that the config dir isn't writable, instead of naming the lock file, and that
-// other commands still work.
+// TestConfigDir_notWritable verifies that a command that needs the config lock
+// says that the config dir isn't writable, instead of naming the lock file, and
+// that other commands still work.
 func TestConfigDir_notWritable(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("dir permissions are not enforced this way on Windows")
-	}
-	if os.Geteuid() == 0 {
-		t.Skip("dir permissions are not enforced for root")
-	}
+	// Don't write to the user's log.
+	t.Setenv(config.EnvarLogEnabled, "false")
 
 	dir := tu.TempDir(t)
 	csvPath := filepath.Join(tu.TempDir(t), "person.csv")
@@ -172,21 +168,49 @@ func TestConfigDir_notWritable(t *testing.T) {
 	}
 	require.NoError(t, sq("add", csvPath, "--handle", "@person"))
 
-	require.NoError(t, os.Chmod(dir, 0o500))
-	t.Cleanup(func() {
-		require.NoError(t, os.Chmod(dir, 0o700))
-	})
+	tu.MakeDirReadOnly(t, dir)
+	notWritable := "config directory isn't writable: " + dir
 
 	require.NoError(t, sq("ls"))
-	for _, args := range [][]string{
-		{"config", "set", "format", "json"},
-		{"src", "@person"},
-		{"rm", "@person"},
-		{"add", csvPath, "--handle", "@person2"},
-		{"add", "duckdb://" + duckPath, "--handle", "@duck"},
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"config_set", []string{"config", "set", "format", "json"}},
+		{"src", []string{"src", "@person"}},
+		{"rm", []string{"rm", "@person"}},
+		{"add_csv", []string{"add", csvPath, "--handle", "@person2"}},
+		{"add_duckdb", []string{"add", "duckdb://" + duckPath, "--handle", "@duck"}},
+		// It takes the lock, but doesn't save config.
+		{"cache_clear", []string{"cache", "clear"}},
 	} {
-		t.Run(tu.Name(args[0], args[1]), func(t *testing.T) {
-			require.EqualError(t, sq(args...), "can't save config: directory isn't writable: "+dir)
+		t.Run(tc.name, func(t *testing.T) {
+			err := sq(tc.args...)
+			require.Equal(t, notWritable, errz.HumanMessage(err))
+			// The log gets the full error.
+			require.ErrorContains(t, err, "config.pid.lock: permission denied")
 		})
 	}
+
+	t.Run("cannot_create", func(t *testing.T) {
+		newDir := filepath.Join(dir, "new")
+		err := cli.Execute(t.Context(), nil, io.Discard, io.Discard,
+			[]string{"--config", newDir, "config", "set", "format", "json"})
+		require.Equal(t, "can't create config directory: "+newDir, errz.HumanMessage(err))
+	})
+}
+
+// TestConfigDir_notWritable_lockFileExists verifies the message if sq can use a
+// lock file that was left in the config dir, but can't write sq.yml.
+func TestConfigDir_notWritable_lockFileExists(t *testing.T) {
+	t.Setenv(config.EnvarLogEnabled, "false")
+
+	dir := tu.TempDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.pid.lock"), nil, 0o600))
+	tu.MakeDirReadOnly(t, dir)
+
+	err := cli.Execute(t.Context(), nil, io.Discard, io.Discard,
+		[]string{"--config", dir, "config", "set", "format", "json"})
+	require.Equal(t, "config directory isn't writable: "+dir, errz.HumanMessage(err))
+	require.ErrorContains(t, err, "failed to save config file: ")
 }
