@@ -152,7 +152,7 @@ func execDBExec(cmd *cobra.Command, args []string) error {
 	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		lg.FromContext(cmd.Context()).Info("Executing external cmd", lga.Cmd, execCmd.Name)
-		return execz.Exec(cmd.Context(), execCmd)
+		return execz.Exec(cmd.Context(), execCmd, ru.SecretRegistry.Scrubber())
 	default:
 		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type())
 	}
