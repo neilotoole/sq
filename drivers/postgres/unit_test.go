@@ -65,6 +65,15 @@ func TestDriver_StaticMetadata(t *testing.T) {
 	require.NotNil(t, d.ErrWrapFunc())
 }
 
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	d := &driveri{log: lg.Discard()}
+	for key := range d.ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.Pg, key), key)
+	}
+}
+
 // TestDriver_Renderer verifies the postgres-specific renderer overrides.
 func TestDriver_Renderer(t *testing.T) {
 	d := &driveri{log: lg.Discard()}

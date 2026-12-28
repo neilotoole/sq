@@ -524,10 +524,10 @@
 "template:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@localhost:5432/sakila?%64bname=original&database=original&application_name=sq+catalog%20override\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@localhost:5432/sakila?%64bname=original&database=original&application_name=sq+catalog%20override\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_j_5
-"template:\nhandle: \"\"\nlocation: \"postgres://alice:xxxxx@localhost:5432/sakila?sslmode=disable&dbname=original#archive&application_name=sq%23catalog\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: \"postgres://alice:xxxxx@localhost:5432/sakila?sslmode=disable&dbname=original#archive&application_name=sq%23catalog\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: \"postgres://alice:xxxxx@localhost:5432/sakila?sslmode=disable&dbname=original#archive&application_name=sq#catalog\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: \"postgres://alice:xxxxx@localhost:5432/sakila?sslmode=disable&dbname=original#archive&application_name=sq#catalog\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_pw_1
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_pw_10
 "template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -542,7 +542,7 @@
 "template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_pw_2
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_pw_3
 "template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -551,40 +551,40 @@
 "template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_pw_5
-"template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_pw_6
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_pw_7
-"template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_pw_8
-"template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_pw_9
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_1
 "template:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_10
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_11
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_12
-"template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@old:1/d?host=h\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@old:1/d?host=h\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_13
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_14
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_15
-"template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@127.0.0.1:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@127.0.0.1:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_16
 "template:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -605,16 +605,16 @@
 "template:\nhandle: \"\"\nlocation: host=h password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: host=h password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_21
-"template:\nhandle: \"\"\nlocation: postgres://localhost?user=alice&password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://localhost?user=alice&password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_22
-"template:\nhandle: \"\"\nlocation: host=db;user=alice;password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: host=db;user=alice;password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: host=db;user=alice;password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: host=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_23
-"template:\nhandle: \"\"\nlocation: \"postgres://alice@h/sakila#password=xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: \"postgres://alice@h/sakila#password=xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_24
-"template:\nhandle: \"\"\nlocation: password=xxxxx host=h\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: password=xxxxx host=h\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: password=xxxxx host=h\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: password= xxxxx host=h\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_3
 "template:\nhandle: \"\"\nlocation: postgres://alice@h/db?${env:PARAMS}\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice@h/db?sslmode=disable&connect_timeout=5\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -623,10 +623,10 @@
 "template:\nhandle: \"\"\nlocation: host=h ${env:AUTH}\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: host=h user=alice password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_5
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example/db\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example/db\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_6
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_7
 "template:\nhandle: \"\"\nlocation: ${env:BASE}/db\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example/db\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -635,10 +635,10 @@
 "template:\nhandle: \"\"\nlocation: ${env:BASE}xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.examplexxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_9
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_tmpl_at_1
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example:5432/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example:5432/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_tmpl_params_1
 "template:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example/sakila?${env:LOC_PARAMS}\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example/sakila?sslmode=disable&application_name=sq\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -659,7 +659,7 @@
 "template:\nhandle: \"\"\nlocation: host=db.example port=5432 user=alice password=xxxxx dbname=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: host=db.example port=5432 user=alice password=xxxxx dbname=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_url_keyword_2
-"template:\nhandle: \"\"\nlocation: host=db.example user=alice password=xxxxx 2' dbname=sakila sslmode=disable\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: host=db.example user=alice password=xxxxx 2' dbname=sakila sslmode=disable\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: host=db.example user=alice password=xxxxx 2' dbname=sakila sslmode=disable\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: host=db.example user=alice password=xxxxx dbname=sakila sslmode=disable\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_url_param_1
 "template:\nhandle: \"\"\nlocation: postgres://db.example/sakila?user=alice&password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://db.example/sakila?user=alice&password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -692,7 +692,7 @@
 "template:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_val_space_2
-"template:\nhandle: \"\"\nlocation: postgres://alice@db.example/sakila?password=${env:LOC_SPACE}\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice@db.example/sakila?password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://alice@db.example/sakila?password=${env:LOC_SPACE}\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### rq_j_1
 "template:\nhandle: \"\"\nlocation: rqlite://:xxxxx@db.example:4001\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: rqlite://:xxxxx@db.example:4001\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"

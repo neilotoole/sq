@@ -1,0 +1,296 @@
+package location
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+)
+
+// displayPostgresTests holds what's shown of each location, as a template. For
+// display, "=" means the location. For short and stripped, it means the same as
+// display.
+var displayPostgresTests = []struct {
+	loc, display, short, stripped string
+	ambiguous                     bool
+}{
+	{
+		"postgres://alice:hunter2@h:5432/sakila",
+		"postgres://alice:xxxxx@h:5432/sakila", "alice@h:5432/sakila", "postgres://alice@h:5432/sakila", false,
+	},
+	{
+		"postgresql://alice:p?s#s@h1,h2:1/d",
+		"postgresql://alice:xxxxx@h1,h2:1/d", "alice@h1,h2:1/d", "postgresql://alice@h1,h2:1/d", false,
+	},
+	{
+		"postgres://alice:@h/d",
+		"postgres://alice:xxxxx@h/d", "alice@h/d", "postgres://alice@h/d", false,
+	},
+	{
+		"postgres://alice:${env:PW}@h/d",
+		"postgres://alice:xxxxx@h/d", "alice@h/d", "postgres://alice:${env:PW}@h/d", false,
+	},
+	{
+		"postgres://${env:U}hunter2@h/d",
+		"postgres://${env:U}xxxxx@h/d", "${env:U}xxxxx@h/d", "postgres://${env:U}@h/d", false,
+	},
+	{"postgres://a%20b@h/d%2Fe", "=", "a%20b@h/d%2Fe", "=", false},
+	{
+		"postgres://pé:hunter2@h/é",
+		"postgres://pé:xxxxx@h/é", "pé@h/é", "postgres://pé@h/é", false,
+	},
+	{
+		"postgres://h/d?SSLMODE=disable&foo=hunter2",
+		"postgres://h/d?SSLMODE=disable&foo=xxxxx", "h/d", "postgres://h/d?SSLMODE=disable&foo=", false,
+	},
+	{
+		"postgres://h/d?foo=&bar=${env:X}&baz=a${env:X}",
+		"postgres://h/d?foo=&bar=${env:X}&baz=xxxxx", "h/d", "postgres://h/d?foo=&bar=${env:X}&baz=", false,
+	},
+
+	// Any part of these can be the password.
+	{"postgres://localhost?user=alice&password=p@ss", "postgres://xxxxx", "=", "", true},
+	{"postgres://alice@h/sakila#password=hunter2", "postgres://xxxxx", "=", "", true},
+	{"postgres://h/d?$$hunter2#user=", "postgres://xxxxx", "=", "", true},
+	{"postgres://alice:hunter2/sakila", "postgres://xxxxx", "=", "", true},
+	{"postgres://alice:2024/Winter@db.example/sakila", "postgres://xxxxx", "=", "", true},
+	{"postgres://alice${env:X}/Winter@h/d", "postgres://xxxxx", "=", "", true},
+	{"postgres://u:hunter2@tail9@h,h2/d", "postgres://xxxxx", "=", "", true},
+	{"postgres://localhost:5432?user=alice&password=hun@ter2", "postgres://xxxxx", "=", "", true},
+	{"postgres://h1:1,h2:2?password=hun@ter2", "postgres://xxxxx", "=", "", true},
+	{"postgres://[::1]?password=hun@ter2", "postgres://xxxxx", "=", "", true},
+	{"host=h hunter2", "xxxxx", "=", "", true},
+
+	{"${env:DSN}", "=", "=", "=", false},
+	{"${env:BASE}/hunter2", "${env:BASE}xxxxx", "=", "", true},
+
+	{
+		"host=h user=alice password='a b' foo=x",
+		"host=h user=alice password=xxxxx foo=xxxxx", "=", "host=h user=alice password='' foo=''", false,
+	},
+	{"password='${env:PW}' host=h ${env:MORE}", "=", "=", "=", false},
+	{"host=db;user=alice;password=hunter2", "host=xxxxx", "=", "host=''", true},
+	{
+		"port=hunter2 port=5432 host=h",
+		"port=xxxxx port=5432 host=h", "=", "port='' port=5432 host=h", false,
+	},
+	{"password= user=alice host=h", "password= xxxxx host=h", "=", "password= '' host=h", false},
+
+	// The value of a safe param has a login in it.
+	{
+		"postgres://h/d?dbname=postgres://u:hunter2@h/d",
+		"postgres://h/d?dbname=xxxxx", "h/d", "postgres://h/d?dbname=", false,
+	},
+	{
+		"postgres://h/d?host=u%3Ahunter2%40db",
+		"postgres://h/d?host=xxxxx", "h/d", "postgres://h/d?host=", false,
+	},
+	{"postgres://h/d?application_name=sq@cli&user=a@b", "=", "h/d", "=", false},
+	{"host=h dbname=postgres://u:hunter2@h/d", "host=h dbname=xxxxx", "=", "host=h dbname=''", true},
+	{"host=u:hunter2@db user=a@b", "host=xxxxx user=a@b", "=", "host='' user=a@b", true},
+
+	// Without the "/", pgx reads another user.
+	{
+		"postgres://h?password=/hunter2&user=a@b",
+		"postgres://h?password=xxxxx&user=a@b", "h", "", false,
+	},
+}
+
+func TestDisplayPostgres(t *testing.T) {
+	or := func(s, same string) string {
+		if s == "=" {
+			return same
+		}
+		return s
+	}
+
+	for _, tc := range displayPostgresTests {
+		t.Run(tc.loc, func(t *testing.T) {
+			display := or(tc.display, tc.loc)
+			loc := Parse(drivertype.Pg, tc.loc)
+			require.Equal(t, display, loc.Display())
+			require.Equal(t, display, loc.String())
+			require.Equal(t, or(tc.short, display), loc.Short())
+			require.Equal(t, or(tc.stripped, display), loc.Stripped())
+			require.Equal(t, tc.ambiguous, loc.Ambiguous())
+			require.Equal(t, loc.Stripped(), loc.WithText(loc.Stripped()).Stripped(), "stripped twice")
+		})
+	}
+}
+
+// TestDisplayPostgres_Rules checks what TestDisplayPostgres doesn't of the rules
+// for masking.
+func TestDisplayPostgres_Rules(t *testing.T) {
+	const masked = "postgres://xxxxx"
+	for _, tc := range []struct{ loc, want string }{
+		// Part of a param can be in the user, password, host or database.
+		{"postgres://localhost&password=hun@ter2/d", masked},
+		{"postgres://localhost?hunter2@h/d", masked},
+		{"postgres://alice:x@password=hunter2/d", masked},
+		{"postgres://alice:p=a?ss@h/d", "postgres://alice:xxxxx@h/d"},
+
+		// A login that's the user, host or database.
+		{"postgres://u%3Ahunter2%40db@h/d", masked},
+		{"postgres://%2Fu%3Ahunter2%40db/d", masked},
+		{"postgres://h/postgres://u:hunter2@h/d", masked},
+		{"postgres://h/u%3A%2F%2Fhunter2", masked},
+
+		// What looks like a host and port can be the user and part of the password.
+		{"postgres://alice:2024/Winter%40db.example/sakila", masked},
+		{"postgres://alice:2024,%2Fhunter2%40db/d", masked},
+		{"postgres://alice:p@h/hunter2@db/d", masked},
+		{"postgres://h:5432/d?user=a@b", masked},
+		{"postgres://${env:H}/d?user=a@b", masked},
+		{"postgres://[alice]:2024/Winter@db/d", masked},
+		{"postgres://[::1],alice:2024/Winter@db/d", masked},
+		{"postgres://h/d?user=a@b", "postgres://h/d?user=a@b"},
+		{"postgres://${env:U}@h/d@e", "postgres://${env:U}@h/d@e"},
+		{"postgres://alice:p@h:5432/d?user=a@b", "postgres://alice:xxxxx@h:5432/d?user=a@b"},
+		{"postgres://[::1]:5432,[fe80::1%25en0]/d?user=a@b", "postgres://[::1]:5432,[fe80::1%25en0]/d?user=a@b"},
+
+		// The name of a param.
+		{"postgres://h/d?a%26hunter2=x", masked},
+		{"postgres://h/d?hunter2é=x", masked},
+		{`host=h hunter2;user=alice`, "xxxxx"},
+		{
+			"postgres://h/d?a_b.c-1=x&p${env:X}=x&ssl%6Dode=require&password=",
+			"postgres://h/d?a_b.c-1=xxxxx&p${env:X}=xxxxx&ssl%6Dode=require&password=",
+		},
+
+		// The first placeholder in the user can supply the ":".
+		{"postgres://alice${env:A}${env:B}@h/d", "postgres://alice${env:A}xxxxx@h/d"},
+		{"postgres://alice${env:A}b:hunter2@h/d", "postgres://alice${env:A}b:xxxxx@h/d"},
+		{"postgres://alice${env:A}@${env:H}b/d", "postgres://alice${env:A}@${env:H}b/d"},
+
+		// Values.
+		{"postgres://h/d?foo= ${env:X} &bar= &sslpassword=x", "postgres://h/d?foo= ${env:X} &bar= &sslpassword=xxxxx"},
+		{"host=h foo='' bar=' ${env:X}' options='-c a.b=1'", "host=h foo='' bar=xxxxx options=xxxxx"},
+		{"host=h application_name='a=b' user=${env:A}b", "host=h application_name=xxxxx user=${env:A}b"},
+		{"host=h password= '' dbname=a%3Ab%40c", "host=h password= '' dbname=a%3Ab%40c"},
+		{"host=h application_name=http://x krbspn=a@b:c", "host=h application_name=xxxxx krbspn=a@b:c"},
+
+		// A port.
+		{"postgres://h?port=1%2C2&port= 3 &port=${env:P}", "postgres://h?port=1%2C2&port= 3 &port=${env:P}"},
+		{"postgres://h?port=${env:A}${env:B}&port=1${env:P}&port=1", "postgres://h?port=xxxxx&port=xxxxx&port=1"},
+		{"host=h port='5432' port='' port='${env:P}' port=", "host=h port='5432' port='' port='${env:P}' port="},
+		{"host=h port='hunter2' PORT=hunter2 port=1x", "host=h port=xxxxx PORT=xxxxx port=xxxxx"},
+	} {
+		require.Equal(t, tc.want, Parse(drivertype.Pg, tc.loc).Display(), tc.loc)
+	}
+}
+
+// TestDisplayPostgres_Short checks what TestDisplayPostgres doesn't of Loc.Short.
+func TestDisplayPostgres_Short(t *testing.T) {
+	for _, tc := range []struct{ loc, want string }{
+		{"postgres://h1:1,h2", "h1:1,h2"},
+		{"postgres://alice@h/", "alice@h/"},
+		{"postgres://:hunter2@h/d", "h/d"},
+		{"postgres://@h/d", "h/d"},
+		{"postgres://", ""},
+		{"postgres://alice@[::1]:5432?sslmode=disable", "alice@[::1]:5432"},
+		{"postgres://${env:A}${env:B}:hunter2@${env:H}:${env:P}/${env:D}", "${env:A}${env:B}@${env:H}:${env:P}/${env:D}"},
+	} {
+		require.Equal(t, tc.want, Parse(drivertype.Pg, tc.loc).Short(), tc.loc)
+	}
+}
+
+// TestDisplayPostgres_Stripped checks what TestDisplayPostgres doesn't of
+// Loc.Stripped.
+func TestDisplayPostgres_Stripped(t *testing.T) {
+	for _, tc := range []struct{ loc, want string }{
+		{"postgres://${env:A}${env:B}@h/d", "postgres://${env:A}${env:B}@h/d"},
+		{"postgres://alice:${env:A}b@h/d", "postgres://alice@h/d"},
+		{"postgres://:hunter2@h/d", "postgres://@h/d"},
+		{"dbname='a'password='b'user=c", "dbname='a'password=''user=c"},
+		{"${env:DSN} ", ""},
+	} {
+		require.Equal(t, tc.want, Parse(drivertype.Pg, tc.loc).Stripped(), tc.loc)
+	}
+}
+
+func TestDisplayPostgres_InvalidUTF8(t *testing.T) {
+	loc := Parse(drivertype.Pg, "postgres://alice:hunter2@h/\xff\xfe")
+	require.Equal(t, "postgres://alice:xxxxx@h/\xff\xfe", loc.Display())
+	require.Equal(t, "alice@h/\xff\xfe", loc.Short())
+	require.Equal(t, "postgres://alice@h/\xff\xfe", loc.Stripped())
+}
+
+// TestDisplayPostgres_Literal checks that "${env:X}" in a resolved location isn't
+// a placeholder.
+func TestDisplayPostgres_Literal(t *testing.T) {
+	loc := ParseLiteral(drivertype.Pg, "postgres://alice:x@h/d?foo=${env:X}")
+	require.Equal(t, "postgres://alice:xxxxx@h/d?foo=xxxxx", loc.Display())
+	require.Equal(t, "postgres://alice@h/d?foo=", loc.Stripped())
+}
+
+// TestDisplayPostgres_NoType checks that the type comes from the scheme if it
+// isn't known.
+func TestDisplayPostgres_NoType(t *testing.T) {
+	loc := Parse(drivertype.None, "postgres://alice:p?s@h/d")
+	require.Equal(t, "postgres://alice:xxxxx@h/d", loc.Display())
+	require.Equal(t, "alice@h/d", loc.Short())
+	require.Equal(t, "postgres://alice@h/d", loc.Stripped())
+	require.True(t, Parse(drivertype.None, "postgresql://alice:hunter2/d").Ambiguous())
+}
+
+// TestDisplayPostgres_Symbols checks that no part of a password is shown if it has
+// symbols in it, other than a part that pgx reads as the name of a param.
+func TestDisplayPostgres_Symbols(t *testing.T) {
+	symbols := []string{
+		"", ":", "@", "/", "?", "&", "=", "#", "%", "%40", "%3A", ";", "'", " ", "$", "{", "}", ",", `\`,
+		"+", "[", "]", "://",
+	}
+	// pgx ends the user or host before the "@" in these, so there's no login in it.
+	// The start of the password is shown.
+	known := map[string]bool{
+		"host=u:Qaa Qbb=Qcc@h":                    true,
+		"user=u:Qaa Qbb=Qcc@h":                    true,
+		"postgres://h/d?host=u%3AQaa&Qbb=Qcc%40h": true,
+	}
+	for _, position := range postgresPositions {
+		if !position.whole {
+			continue
+		}
+		for _, x := range symbols {
+			for _, y := range symbols {
+				text := fmt.Sprintf(position.format, "Qaa"+x+"Qbb"+y+"Qcc")
+				if known[text] {
+					continue
+				}
+				if position.format == "postgres://alice:%s/d" && strings.Contains(text, "@") {
+					continue // An ordinary URL: what follows the "@" is the host.
+				}
+				loc := Parse(drivertype.Pg, text)
+				for _, got := range []string{loc.Display(), loc.String(), loc.Short(), loc.Stripped()} {
+					for _, piece := range []string{"Qaa", "Qbb", "Qcc"} {
+						if strings.Contains(got, piece) && !isParamName(text, piece) {
+							t.Errorf("%q: %q is shown in %q", text, piece, got)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// isParamName returns true if piece is between a delimiter of params, or of the
+// fields of a keyword string, and "=".
+func isParamName(text, piece string) bool {
+	if strings.HasPrefix(text, "postgres://") {
+		return strings.Contains(text, "&"+piece+"=")
+	}
+	return strings.Contains(text, " "+piece+"=") || strings.Contains(text, "'"+piece+"=")
+}
+
+func TestClassifyParam(t *testing.T) {
+	require.Equal(t, ParamSafe, ClassifyParam(drivertype.Pg, "sslmode"))
+	require.Equal(t, ParamSafe, ClassifyParam(drivertype.Pg, "SSLMode"))
+	require.Equal(t, ParamSecret, ClassifyParam(drivertype.Pg, "password"))
+	require.Equal(t, ParamSecret, ClassifyParam(drivertype.Pg, "SSLPASSWORD"))
+	require.Equal(t, ParamUnlisted, ClassifyParam(drivertype.Pg, "options"))
+	require.Equal(t, ParamUnlisted, ClassifyParam(drivertype.Pg, ""))
+	require.Equal(t, ParamUnlisted, ClassifyParam(drivertype.MySQL, "sslmode"))
+}

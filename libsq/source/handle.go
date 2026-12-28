@@ -182,7 +182,7 @@ var handleTypeAliases = map[string]string{
 
 // SuggestHandle suggests a handle based on location and type.
 // If typ is TypeNone, the type will be inferred from loc.
-// If the name could include part of a URL password, use "source".
+// If sq can't tell which part of loc is the password, the name is "source".
 // The active group and uniqueness suffix apply in either case.
 //
 // If the base name (derived from loc) contains illegal handle runes,

@@ -604,7 +604,7 @@ func handleForAdd(cmd *cobra.Command, coll *source.Collection, loc string) (stri
 		return "", err
 	}
 	if location.Parse(drivertype.None, loc).Ambiguous() {
-		lg.FromContext(cmd.Context()).Warn("Using a generic handle to avoid including part of a URL password",
+		lg.FromContext(cmd.Context()).Warn("Using a generic handle: can't tell which part of the location is the password",
 			lga.Handle, handle)
 	}
 	return handle, nil

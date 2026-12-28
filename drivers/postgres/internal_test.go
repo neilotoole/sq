@@ -161,6 +161,28 @@ func TestPing_ErrorOmitsPassword(t *testing.T) {
 	}
 }
 
+// TestPing_HidesSuspiciousValue checks that a connection error doesn't quote a
+// value of a keyword string that has more than its keyword says in it. pgx reads all
+// of "host;user=alice;password=hunter2" as the host.
+func TestPing_HidesSuspiciousValue(t *testing.T) {
+	for _, loc := range []string{
+		"host=127.0.0.1;user=alice;password=hunter2",
+		"host=127.0.0.1 port=1 user=alice;password=hunter2 sslmode=disable",
+		"host=127.0.0.1 port=1 dbname=postgres://alice:hunter2@h/d",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			drvr := &driveri{log: lgt.New(t)}
+			src := &source.Source{Handle: "@test", Location: location.ParseLiteral(drivertype.Pg, loc)}
+			err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
+			require.ErrorContains(t, err, "ping @test: failed to connect to PostgreSQL")
+			require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+			for ; err != nil; err = errors.Unwrap(err) {
+				require.NotContains(t, err.Error(), "hunter2")
+			}
+		})
+	}
+}
+
 // TestPing_ErrorNamesHost checks that the error still has its detail if the
 // location isn't ambiguous.
 func TestPing_ErrorNamesHost(t *testing.T) {

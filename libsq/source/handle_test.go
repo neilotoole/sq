@@ -419,6 +419,28 @@ func TestSuggestHandle_AmbiguousUserinfo(t *testing.T) {
 	}
 }
 
+// TestSuggestHandle_AmbiguousPostgres checks that the handle has no part of a
+// location that's masked, even if the mask is all that's left to make it from.
+func TestSuggestHandle_AmbiguousPostgres(t *testing.T) {
+	const canary = "SqHandleCanary1816"
+	for _, tc := range []struct{ loc, want string }{
+		{"host=db;user=alice;password=" + canary, "@source"},
+		{"postgres://localhost?user=alice&password=x@" + canary, "@source"},
+		{"${env:BASE}/" + canary, "@source"},
+		// It needs a scheme that sq knows.
+		{"${env:SCHEME}://alice:" + canary + "@h/d", ""},
+	} {
+		handle, err := source.SuggestHandle(&source.Collection{}, drivertype.Pg, tc.loc)
+		require.Equal(t, tc.want, handle, tc.loc)
+		if tc.want == "" {
+			require.Error(t, err)
+			require.NotContains(t, fmt.Sprintf("%+v", err), canary)
+			continue
+		}
+		require.NoError(t, err)
+	}
+}
+
 func TestSuggestHandle_AmbiguousUserinfoInGroup(t *testing.T) {
 	coll := &source.Collection{}
 	for _, h := range []string{"@prod/source", "@prod/source2/actor"} {

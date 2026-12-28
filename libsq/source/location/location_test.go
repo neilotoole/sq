@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -245,6 +246,15 @@ func TestWithPassword(t *testing.T) {
 	}
 }
 
+// maskedInFull returns what's shown of loc if all of it is masked. Only a Postgres
+// location keeps its scheme.
+func maskedInFull(loc string) string {
+	if strings.HasPrefix(loc, "postgres://") {
+		return "postgres://xxxxx"
+	}
+	return "xxxxx"
+}
+
 func TestAmbiguousUserinfo(t *testing.T) {
 	for _, loc := range []string{
 		"https://alice:1234/PasswordTail@host.csv",
@@ -255,11 +265,12 @@ func TestAmbiguousUserinfo(t *testing.T) {
 		"https://alice:pw@example.test:8443/report.csv?contact=team#tail@host",
 		"postgres://alice:1234/PasswordTail#tail@db.test/sakila",
 	} {
+		masked := maskedInFull(loc)
 		require.True(t, location.Parse(drivertype.None, loc).Ambiguous())
-		require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Short())
-		require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Short())
-		require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Display())
-		require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
+		require.Equal(t, masked, location.Parse(drivertype.None, loc).Short())
+		require.Equal(t, masked, location.ParseLiteral(drivertype.None, loc).Short())
+		require.Equal(t, masked, location.Parse(drivertype.None, loc).Display())
+		require.Equal(t, masked, location.ParseLiteral(drivertype.None, loc).Display())
 	}
 
 	for _, loc := range []string{
@@ -827,7 +838,7 @@ func TestShort_Placeholders(t *testing.T) {
 		// ("%30" is "0") must not be restored as a placeholder.
 		{
 			loc:  "postgres://alice:hunter2@db/9999%300000000009999?application_name=${env:APP}",
-			want: "alice@db/999900000000009999",
+			want: "alice@db/9999%300000000009999",
 		},
 	}
 
@@ -1686,7 +1697,7 @@ func TestRedact_LocationForms(t *testing.T) {
 		{
 			name: "Postgres scheme alias",
 			loc:  "postgresql://alice:sample@localhost/password=reporting?sslpassword=sample",
-			want: "postgresql://alice:xxxxx@localhost/password=reporting?sslpassword=xxxxx",
+			want: "postgresql://xxxxx",
 		},
 	}
 	for _, tc := range testCases {
@@ -1800,8 +1811,8 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 	require.Equal(t, wantMySQL, location.Parse(drivertype.MySQL, mysql).Short())
 	require.Equal(t, wantMySQL, location.Parse(drivertype.None, mysql).Short())
 	for _, db := range []string{
-		"postgres://db.example.test/sakila?key=column",
-		"postgres://db.example.test/sakila?sslmode=require#key=column",
+		"mysql://db.example.test/sakila?key=column",
+		"mysql://db.example.test/sakila?tls=true#key=column",
 	} {
 		require.Equal(t, db, location.Parse(drivertype.None, db).Display())
 		require.Equal(t, db, location.Parse(drivertype.None, db).Stripped())
@@ -1851,20 +1862,17 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 		{
 			name:       "credential param directly after hash",
 			loc:        "postgres://alice@db.example.com/sales?sslmode=require#password=s3cret",
-			wantRedact: "postgres://alice@db.example.com/sales?sslmode=require#password=xxxxx",
-			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#password=",
+			wantRedact: "postgres://xxxxx",
 		},
 		{
 			name:       "credential param after hash and semicolon",
 			loc:        "postgres://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
-			wantRedact: "postgres://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
-			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
+			wantRedact: "postgres://xxxxx",
 		},
 		{
 			name:       "credential value after hash containing semicolon and question mark",
 			loc:        "postgres://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
-			wantRedact: "postgres://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
-			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantRedact: "postgres://xxxxx",
 		},
 		{
 			name:       "credential param after hash without query",
@@ -1875,14 +1883,12 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 		{
 			name:       "credential param after multiple hashes",
 			loc:        "postgres://alice@db.example.com/sales?foo#x#token=ab#cd",
-			wantRedact: "postgres://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
-			wantStrip:  "postgres://alice@db.example.com/sales?#x#token=",
+			wantRedact: "postgres://xxxxx",
 		},
 		{
 			name:       "credential param after non-secret param and second hash",
 			loc:        "postgres://alice@db.example.com/sales?foo#bar=1#token=s3cret",
-			wantRedact: "postgres://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
-			wantStrip:  "postgres://alice@db.example.com/sales?#bar=1#token=",
+			wantRedact: "postgres://xxxxx",
 		},
 		{
 			name:       "sqlite3 auth_pass containing hash",
@@ -2044,6 +2050,7 @@ func TestRedact_ImplausiblePort(t *testing.T) {
 		"postgres://[::1]:hunter2/sakila",
 		"postgres://[::1]hunter2/sakila",
 		"postgres://[::1:hunter2/sakila",
+		"postgres://alice@2001:db8::/sakila", // pgx needs brackets.
 		"mysql://alice:hunter2/sakila",
 		"sqlserver://alice:hunter2?database=sakila",
 		"clickhouse://alice:hunter2/sakila",
@@ -2055,10 +2062,11 @@ func TestRedact_ImplausiblePort(t *testing.T) {
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
 			require.True(t, location.Parse(drivertype.None, loc).Ambiguous())
-			require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Display())
-			require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
-			require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Short())
-			require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Short())
+			masked := maskedInFull(loc)
+			require.Equal(t, masked, location.Parse(drivertype.None, loc).Display())
+			require.Equal(t, masked, location.ParseLiteral(drivertype.None, loc).Display())
+			require.Equal(t, masked, location.Parse(drivertype.None, loc).Short())
+			require.Equal(t, masked, location.ParseLiteral(drivertype.None, loc).Short())
 			require.Empty(t, location.Parse(drivertype.None, loc).Stripped())
 		})
 	}
@@ -2080,7 +2088,7 @@ func TestRedact_PlausiblePort(t *testing.T) {
 		"postgres://alice@[::1]/sakila",
 		"postgres://alice@[::1]:5432/sakila",
 		"postgres://alice@[::1]:${env:PORT}/sakila",
-		"postgres://alice@2001:db8::/sakila",
+		"mysql://alice@2001:db8::/sakila",
 		"postgres:///sakila?host=/var/run",
 		"bigquery://example.com:my-proj/sakila",
 		"bigquery://${env:DOMAIN}:my-proj/sakila",
@@ -2091,7 +2099,7 @@ func TestRedact_PlausiblePort(t *testing.T) {
 		t.Run(tu.Name(loc), func(t *testing.T) {
 			require.False(t, location.Parse(drivertype.None, loc).Ambiguous())
 			require.Equal(t, loc, location.Parse(drivertype.None, loc).Display())
-			require.NotEqual(t, "xxxxx", location.Parse(drivertype.None, loc).Short())
+			require.NotEqual(t, maskedInFull(loc), location.Parse(drivertype.None, loc).Short())
 			require.Equal(t, loc, location.Parse(drivertype.None, loc).Stripped())
 		})
 	}
@@ -2105,7 +2113,7 @@ func TestStripSecrets_AmbiguousUserinfo(t *testing.T) {
 		"postgres://alice:2024/Winter%40db.example/sakila",
 		"postgres://alice:2024/${env:PW}@db.example/sakila",
 	} {
-		require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Display())
+		require.Equal(t, "postgres://xxxxx", location.Parse(drivertype.None, loc).Display())
 		require.Empty(t, location.Parse(drivertype.None, loc).Stripped())
 	}
 }

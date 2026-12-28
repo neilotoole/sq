@@ -31,7 +31,7 @@ func TestShortForDriver_Password(t *testing.T) {
 		{
 			"pg punctuation", drivertype.Pg,
 			`application_name=report;batch=nightly host=db password=synthetic;tail&more=1`,
-			"synthetic;tail&more=1", `application_name=report;batch=nightly host=db password=xxxxx`,
+			"synthetic;tail&more=1", `application_name=xxxxx host=db password=xxxxx`,
 		},
 		{
 			"pg adjacent", drivertype.Pg,
@@ -135,7 +135,7 @@ func TestShortForDriver_Template(t *testing.T) {
 	}{
 		{
 			"pg leading fragment", drivertype.Pg,
-			`${env:PG_DSN} sslmode=disable`, `${env:PG_DSN} sslmode=disable`,
+			`${env:PG_DSN} sslmode=disable`, `${env:PG_DSN}xxxxx`,
 		},
 		{
 			"pg trailing fragment", drivertype.Pg,
@@ -148,7 +148,7 @@ func TestShortForDriver_Template(t *testing.T) {
 		{
 			"pg URL with query", drivertype.Pg,
 			`${env:DATABASE_URL}?sslmode=require&password=synthetic`,
-			`${env:DATABASE_URL}?sslmode=require&password=xxxxx`,
+			`${env:DATABASE_URL}xxxxx`,
 		},
 		{
 			"odbc fragment", drivertype.MSSQL,

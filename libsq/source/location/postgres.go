@@ -16,6 +16,60 @@ const (
 	problemPort   = "invalid port"
 )
 
+// postgresParams holds the class of each known param, by its name in lower case.
+// Param "options" isn't here, because it can set anything.
+var postgresParams = map[string]ParamClass{
+	"password":    ParamSecret,
+	"sslpassword": ParamSecret,
+
+	"user":                                ParamSafe,
+	"host":                                ParamSafe,
+	"hostaddr":                            ParamSafe,
+	"port":                                ParamSafe,
+	"dbname":                              ParamSafe,
+	"database":                            ParamSafe,
+	"application_name":                    ParamSafe,
+	"fallback_application_name":           ParamSafe,
+	"channel_binding":                     ParamSafe,
+	"client_encoding":                     ParamSafe,
+	"connect_timeout":                     ParamSafe,
+	"datestyle":                           ParamSafe,
+	"default_query_exec_mode":             ParamSafe,
+	"description_cache_capacity":          ParamSafe,
+	"gssencmode":                          ParamSafe,
+	"idle_in_transaction_session_timeout": ParamSafe,
+	"krbspn":                              ParamSafe,
+	"krbsrvname":                          ParamSafe,
+	"lock_timeout":                        ParamSafe,
+	"max_protocol_version":                ParamSafe,
+	"min_protocol_version":                ParamSafe,
+	"passfile":                            ParamSafe,
+	"pool_health_check_period":            ParamSafe,
+	"pool_max_conn_idle_time":             ParamSafe,
+	"pool_max_conn_lifetime":              ParamSafe,
+	"pool_max_conn_lifetime_jitter":       ParamSafe,
+	"pool_max_conns":                      ParamSafe,
+	"pool_min_conns":                      ParamSafe,
+	"pool_min_idle_conns":                 ParamSafe,
+	"pool_ping_timeout":                   ParamSafe,
+	"require_auth":                        ParamSafe,
+	"search_path":                         ParamSafe,
+	"service":                             ParamSafe,
+	"servicefile":                         ParamSafe,
+	"ssl":                                 ParamSafe,
+	"sslcert":                             ParamSafe,
+	"sslcertmode":                         ParamSafe,
+	"sslkey":                              ParamSafe,
+	"sslmode":                             ParamSafe,
+	"sslnegotiation":                      ParamSafe,
+	"sslrootcert":                         ParamSafe,
+	"sslsni":                              ParamSafe,
+	"statement_cache_capacity":            ParamSafe,
+	"statement_timeout":                   ParamSafe,
+	"target_session_attrs":                ParamSafe,
+	"timezone":                            ParamSafe,
+}
+
 // parsePostgresURL sets the parts of p, whose shape is a URL.
 func (p *parsed) parsePostgresURL() *syntaxError {
 	s := p.shape
