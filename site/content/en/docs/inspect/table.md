@@ -673,6 +673,10 @@ Each entry has the same fields, whichever list it's in:
 | `on_delete`   | string           | The action on `DELETE` of a referenced row, such as `CASCADE`, `RESTRICT`, `SET NULL` or `NO ACTION`.      |
 | `on_update`   | string           | The action on `UPDATE` of a referenced row.                                                                |
 
+In SQLite, a foreign key can leave out the referenced columns, as in `REFERENCES film`. `sq` then
+reports the primary key of the referenced table. If that table doesn't exist, has no primary key, or
+is a virtual table, the entry in `ref_columns` is an empty string.
+
 For example, Postgres `film` references `language`, and `film_actor` references `film`:
 
 ```shell {output=yaml}

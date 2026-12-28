@@ -175,7 +175,7 @@ In JSON and YAML, the table has an [`error`](/docs/inspect/table#table-error) fi
 text output, add `--verbose` to see the declaration.
 
 If you inspect the table by name, as in `sq inspect @docs.search`, `sq` prints the same details, but
-the command fails. So does a query on the table.
+the command fails. With `--output`, it doesn't write the file. A query on the table also fails.
 
 [`sq diff`](/docs/diff) compares the declarations and errors of such tables. With `--data`, it fails,
 because it can't read the rows.
