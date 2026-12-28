@@ -8,7 +8,10 @@
     {{ end }}
     {{ with .Inner }}
         {{ if $codelang }}
-            {{ $.Parent.Scratch.Add "tabs" (dict "name" $name "subtitle" $subtitle "content" (highlight . $codelang "") ) }}
+            {{- /* Render it as a fenced block, so that a shell tab gets the same colors and copy
+                   button as any other shell block. See render-codeblock-shell.html. */ -}}
+            {{ $fenced := printf "````%s\n%s\n````" $codelang (trim . "\n") }}
+            {{ $.Parent.Scratch.Add "tabs" (dict "name" $name "subtitle" $subtitle "content" ($.Page.RenderString (dict "display" "block") $fenced) ) }}
         {{ else }}
             {{ $.Parent.Scratch.Add "tabs" (dict "name" $name "subtitle" $subtitle  "content" . ) }}
         {{ end }}

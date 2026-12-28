@@ -24,10 +24,10 @@ more examples or `sq help --all` for the [full reference](/docs/cmd/sq#reference
 For the same views of a specific command, put its name after `help`. For example, the
 following commands show the flags, examples and full reference for [`sq inspect`](/docs/cmd/inspect).
 
-```sh
-sq help inspect flags
-sq help inspect examples
-sq help inspect --all
+```shell
+$ sq help inspect flags
+$ sq help inspect examples
+$ sq help inspect --all
 ```
 
 For nested commands, use the whole path, as in `sq help config theme show --all`.
@@ -45,9 +45,9 @@ the result to that command and its subcommands. For example, use
 [jq](https://jqlang.github.io/jq/) to list the commands, then look up the flags for
 `sq driver ls`.
 
-```sh
-sq help --json | jq -r '.commands | keys[]'
-sq help driver ls --json | jq '.commands["driver ls"].flags | keys'
+```shell
+$ sq help --json | jq -r '.commands | keys[]'
+$ sq help driver ls --json | jq '.commands["driver ls"].flags | keys'
 ```
 
 ## Finding a command's JSON Schema {#finding-an-output-schema}
@@ -57,15 +57,15 @@ lists the possible outputs and their JSON Schema URLs. For example, the first co
 shows which arguments and flags select each [`sq inspect`](/docs/cmd/inspect) output.
 The second prints the JSON Schema for a table's metadata.
 
-```sh
-sq help inspect --json | jq '.commands.inspect.modes'
-sq inspect @sales.orders --jsonschema
+```shell
+$ sq help inspect --json | jq '.commands.inspect.modes'
+$ sq inspect @sales.orders --jsonschema
 ```
 
 To list all the commands that support `--jsonschema`, look for the ones with a `modes` entry.
 
-```sh
-sq help --json | jq -r '.commands | to_entries[] | select(.value.modes) | .key'
+```shell
+$ sq help --json | jq -r '.commands | to_entries[] | select(.value.modes) | .key'
 ```
 
 Use `sq help --jsonschema` for the {{< jsonschema "help/help" >}} of the inventory

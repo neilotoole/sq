@@ -20,8 +20,8 @@ colors and text attributes.
 Save the JSON Schema in your [configuration directory](/docs/cmd/config-location), one level
 above `themes/`. This keeps it out of the list of themes.
 
-```sh
-sq jsonschema theme -M > theme.schema.json
+```shell
+$ sq jsonschema theme -M > theme.schema.json
 ```
 
 Put this comment on the first line of the theme file to use your local copy. The YAML
