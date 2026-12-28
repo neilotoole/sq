@@ -55,15 +55,12 @@ pre {
   position: relative;
 }
 
-@include media-breakpoint-down(md) {
-  .btn-copy {
-    display: none;
-  }
-}
-
+// The copy button is hidden until the mouse is over its block, or the keyboard focuses
+// it. Hide it with opacity, because the keyboard can't reach an element that has
+// visibility: hidden. On a touch screen, it's always shown: see _custom.scss.
 .btn-copy {
-  transition: opacity 0.3s ease-in-out;
-  visibility: hidden !important;
+  opacity: 0;
+  transition: none;
   position: absolute;
   right: 0.25rem;
   top: 0.25rem;
@@ -101,10 +98,10 @@ pre {
   box-shadow: none;
 }
 
-@include media-breakpoint-up(md) {
-  pre:hover .btn-copy {
-    visibility: visible !important;
-  }
+pre:hover .btn-copy,
+.btn-copy:focus-visible,
+.btn-copy.copied {
+  opacity: 1;
 }
 
 .btn-copy::after {
