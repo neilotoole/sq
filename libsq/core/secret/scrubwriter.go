@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
@@ -72,7 +73,10 @@ func (w *scrubWriter) write(s string) error {
 	if s == "" {
 		return nil
 	}
-	_, err := io.WriteString(w.w, s)
+	n, err := io.WriteString(w.w, s)
+	if err == nil && n < len(s) {
+		return errz.Err(io.ErrShortWrite)
+	}
 	return err
 }
 

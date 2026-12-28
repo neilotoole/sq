@@ -156,7 +156,8 @@ func (s *Scrubber) scrubAny(v slog.Value) slog.Value {
 		return s.valueOr(v, textOf(x.Error))
 	default:
 		// The text format writes this, and the JSON format writes the JSON, which can have more: it
-		// follows pointers.
+		// follows pointers. For both formats, this reads all of the value, so a type whose state can
+		// change while it's logged needs a LogValue method.
 		if text := fmt.Sprint(x); s.Scrub(text) != text {
 			return slog.StringValue(s.Scrub(text))
 		}

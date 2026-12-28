@@ -249,3 +249,19 @@ func TestScrubber_Writer_Error(t *testing.T) {
 	require.NoError(t, w.Close())
 	require.Equal(t, " b hunter2", fw.got.String())
 }
+
+// shortWriter writes all but the last byte, and returns no error.
+type shortWriter struct{}
+
+func (shortWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
+
+func TestScrubber_Writer_ShortWrite(t *testing.T) {
+	s := &secret.Scrubber{}
+	s.Add("hunter2pass")
+	w := s.Writer(shortWriter{})
+
+	n, err := io.WriteString(w, "a hunter2")
+	require.ErrorIs(t, err, io.ErrShortWrite)
+	require.Zero(t, n)
+	require.ErrorIs(t, w.Close(), io.ErrShortWrite)
+}

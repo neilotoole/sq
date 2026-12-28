@@ -418,13 +418,13 @@ func TestScrubber_Handler_CallersValues(t *testing.T) {
 			for i := range 20 {
 				wg.Go(func() {
 					s.Add(fmt.Sprintf("another%d", i))
-					log.Info(pw, "g", slog.GroupValue(group...), "strs", strs, "errs", errs,
+					log.Info("logged "+pw, "g", slog.GroupValue(group...), "strs", strs, "errs", errs,
 						"resp", resp, "stack", stacks)
 				})
 			}
 			wg.Wait()
 			require.NotContains(t, buf.String(), "ter2")
-			require.GreaterOrEqual(t, strings.Count(buf.String(), "xxxxx"), 20)
+			require.Equal(t, 20, strings.Count(buf.String(), "logged xxxxx"))
 		})
 	}
 

@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"io"
+	stdlog "log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -35,8 +38,13 @@ func TestInitRun_LogScrubbed(t *testing.T) {
 	for _, logFormat := range []string{"text", "json"} {
 		for _, tc := range testCases {
 			t.Run(logFormat+"/"+tc.args[0], func(t *testing.T) {
-				defaultLog := slog.Default()
-				t.Cleanup(func() { slog.SetDefault(defaultLog) })
+				defaultLog, stdWriter, stdFlags := slog.Default(), stdlog.Writer(), stdlog.Flags()
+				t.Cleanup(func() {
+					slog.SetDefault(defaultLog)
+					// The stdlib log was redirected too, and setting the old default doesn't undo that.
+					stdlog.SetOutput(stdWriter)
+					stdlog.SetFlags(stdFlags)
+				})
 				t.Setenv(config.EnvarConfig, tu.TempDir(t))
 				logFile := filepath.Join(tu.TempDir(t), "sq.log")
 
@@ -47,6 +55,13 @@ func TestInitRun_LogScrubbed(t *testing.T) {
 				t.Cleanup(func() { require.NoError(t, ru.LogCloser()) })
 				reg := ru.SecretRegistry
 				require.NotNil(t, reg)
+
+				// Without this, preRun uses the default temp and cache dirs, and leaves a dir in each.
+				ru.Files, err = files.New(t.Context(), ru.OptionsRegistry,
+					func(context.Context) (func(), error) { return func() {}, nil },
+					tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, ru.Files.Close()) })
 
 				rootCmd, _ := newCommandTree(ru)
 				cmd, _, err := rootCmd.Find(tc.args)

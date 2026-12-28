@@ -353,6 +353,8 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			drivertype.MySQL, "mysql://alice:20/-:.@h/d", nil,
 			"[a] b arr[0] 2026-12-28T10:00:00.123", "[a] b arr[0] 2026-12-28T10:00:00.123",
 		},
+		// Not ambiguous, so the password is masked even if it's only punctuation.
+		{drivertype.MySQL, "mysql://alice:!!$$@h/d", nil, "!!$$", "xxxxx"},
 		{
 			drivertype.Rqlite, "rqlite://127.0.0.1:1?timeout=Winter9x@h/d", nil,
 			`invalid timeout value "Winter9x@h/d"`, `invalid xxxxx value "xxxxx@xxxxx/xxxxx"`,
