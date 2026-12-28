@@ -51,7 +51,7 @@ func TestCmdHelp_color(t *testing.T) {
 	require.Contains(t, full, pr.Muted.Sprint("# Ping a data source.")+"\n  "+
 		pr.Muted.Sprint("$")+" "+pr.Name.Sprint("sq")+" ping @sakila_pg")
 	require.Contains(t, full, pr.Name.Sprint("--format.decimal")+pr.Muted.Sprint(" TYPE"))
-	require.Contains(t, full, pr.Header.Sprint("Exit codes:")+"\n  "+pr.Name.Sprint("0")+"  Success")
+	require.Contains(t, full, pr.Header.Sprint("Exit codes:")+"\n  "+pr.Name.Sprint("0")+"    Success")
 	require.Contains(t, full, "Specify output format"+hint(pr.String, `"text"`))
 	// The default is styled the same when it follows wrapped description text.
 	require.Contains(t, full, "values"+hint(pr.String, `"yyyy-mm-dd"`))
@@ -172,9 +172,15 @@ func TestCmdHelp_overview(t *testing.T) {
 		return tr.Out.String()
 	}
 
-	const exitCodes = "\nExit codes:\n  0  Success"
+	const exitCodes = `
+Exit codes:
+  0    Success, including a query that finds no rows
+  1    Error. Also, a failed "sq ping", or a difference found by "sq diff"
+  2    Any error in "sq diff"
+  Any  If sq runs a program that fails, such as pg_dump, the program's own code
+`
 	overview := run()
-	require.LessOrEqual(t, strings.Count(overview, "\n"), 40)
+	require.LessOrEqual(t, strings.Count(overview, "\n"), 41)
 	for line := range strings.Lines(overview) {
 		require.LessOrEqual(t, len(strings.TrimSuffix(line, "\n")), 80, line)
 	}

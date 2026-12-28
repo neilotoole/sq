@@ -26,9 +26,10 @@ const rootExamples = `Examples:
 `
 
 const exitCodesHelp = `Exit codes:
-  0  Success, including a query that finds no rows
-  1  Error. Also, a failed "sq ping", or a difference found by "sq diff"
-  2  Error in "sq diff"
+  0    Success, including a query that finds no rows
+  1    Error. Also, a failed "sq ping", or a difference found by "sq diff"
+  2    Any error in "sq diff"
+  Any  If sq runs a program that fails, such as pg_dump, the program's own code
 `
 
 const moreHelp = `More help:

@@ -22,23 +22,47 @@ $ echo $?
 
 ## Exit codes
 
-| Code  | Meaning                                                                                           |
-| ----- | ------------------------------------------------------------------------------------------------- |
-| `0`   | The command succeeded. That includes a query that finds no rows.                                  |
-| `1`   | The command failed, or you canceled it. For `sq diff` and `sq ping`, see below.                   |
-| `2`   | Only for [`sq diff`](/docs/diff#exit-status): the comparison itself failed.                       |
-| `141` | The program reading the output stopped early, as in `sq ... \| head`. This isn't used on Windows. |
+| Code  | Meaning                                                                                        |
+| ----- | ---------------------------------------------------------------------------------------------- |
+| `0`   | The command succeeded. That includes a query that finds no rows.                               |
+| `1`   | The command failed, or you canceled it. [`sq diff` and `sq ping`](#diff-and-ping) differ.      |
+| `2`   | Any error in [`sq diff`](#diff-and-ping).                                                      |
+| `141` | The program reading the output stopped before `sq` had finished, as in `sq ... \| head`.       |
+| Any   | If `sq` runs [another program](#other-programs) and it fails, `sq` can use the program's code. |
 
-Two commands also use `1` for a result that isn't an error in the command itself:
+`141` doesn't mean that the query failed, but it can stop a script that uses `pipefail`. On Windows,
+the code is `0` instead.
 
-- [`sq diff`](/docs/diff#exit-status) exits with `1` if it finds a difference.
-- [`sq ping`](/docs/cmd/ping) exits with `1` if any of the sources fail.
+### Diff and ping
 
-Both print the result to `stdout` as usual, and nothing to `stderr`.
+These commands also use `1` for a result:
 
-Some commands run another program. For example, [`sq config edit`](/docs/cmd/config-edit) runs your
-editor, and `sq db dump` can run `pg_dump`. If that program fails, `sq` exits with the program's own
-code, which can be any number.
+- [`sq diff`](/docs/diff#exit-status) exits with `1` if it finds a difference. For any error, such
+  as an unknown flag, it exits with `2`. It does the same if you cancel it.
+- [`sq ping`](/docs/cmd/ping) exits with `1` if any of the sources fail. If you cancel it, it also
+  exits with `1`, but doesn't print a message.
+
+A difference or a failed source is part of the normal output, so it goes to `stdout`, and there's no
+error message on `stderr`.
+
+### Other programs
+
+Some commands run another program. For example, `sq db dump` runs `pg_dump`,
+[`sq config edit`](/docs/cmd/config-edit) runs your editor, and a source with a password in
+[1Password](/docs/secrets#op) runs `op`.
+
+If the program fails, `sq` normally exits with the program's own code. That can be any number,
+including `2`. If the program can't be found, or something kills it, the code is `1`.
+
+{{< alert icon="👉" >}}
+`sq db exec` runs `psql`, which carries on after an error in a script. So `sq db exec -f` can exit
+with `0` even if a statement failed. To stop at the first error, make this the script's first line:
+
+```sql
+\set ON_ERROR_STOP on
+```
+
+{{< /alert >}}
 
 ## Error messages
 
@@ -47,16 +71,19 @@ Results go to `stdout`, and error messages go to `stderr`.
 To find out if a command failed, check its exit code, not whether there's anything on `stderr`. `sq`
 also uses `stderr` for other messages, such as the progress bar.
 
-{{< alert icon="👉" >}}
-Don't use the output of a command that failed. If a query fails partway, `sq` can already have
-printed some of the rows. With `--json`, that incomplete output can still be valid JSON.
-
-If you use `--output` (`-o`) to write to a file, `sq` replaces the file only if the command
-succeeds.
-{{< /alert >}}
-
-To include a stack trace, for example in a bug report, use `--error.stack` (`-E`). See also
+To include a stack trace, for example in a bug report, use `--error.stack` (`-E`). For
+[JSON errors](#json-errors), use `--verbose` (`-v`) instead. See also
 [logging](/docs/config#logging).
+
+### What a failed command leaves behind
+
+- **Output:** don't use it. If a query fails partway, `sq` can already have printed some of the
+  rows. With `--json`, that incomplete output can still be valid JSON. If you use `--output` (`-o`)
+  to write to a file, `sq` replaces the file only if the command succeeds.
+- **Database changes:** a failed command can already have changed the database. For example, if a
+  SQL script fails, the statements before the error have still run. Check before you run it again,
+  or you could add the same rows twice. See
+  [Errors and transactions](/docs/cmd/sql#errors-and-transactions).
 
 ## JSON errors
 
@@ -69,7 +96,7 @@ $ sq --error.format=json inspect @missing
 }
 ```
 
-If the query has a syntax error, `parse_error` says where:
+If the query is in `sq`'s own syntax, and has a syntax error, `parse_error` says where:
 
 ```shell {output=json}
 $ sq --error.format=json '@sakila/pg.actor || .first_name'
@@ -93,26 +120,36 @@ $ sq --error.format=json '@sakila/pg.actor || .first_name'
 
 `--error.format` changes only the errors. To get the results as JSON too, add `--json`.
 
-Put `--error.format=json` first. If there's a mistake in a flag before it, such as a misspelled
-name, the error is plain text. To get JSON errors every time, set the
-[`error.format`](/docs/config#errorformat) option instead:
+To get JSON errors by default, set the [`error.format`](/docs/config#errorformat) option:
 
 ```shell
 $ sq config set error.format json
 ```
+
+`stderr` can still have plain text:
+
+- `sq` can fail before it knows which format you want, for example because of a mistake in a flag,
+  or because it can't read its config. Putting `--error.format=json` before the other flags helps.
+- If `sq` runs [another program](#other-programs), such as `pg_dump`, that program's own messages
+  come before the JSON.
 
 All commands use the same JSON Schema for errors, which you can print with
 [`sq jsonschema error`](/docs/cmd/jsonschema-error).
 
 ## Use in a script
 
-Save `stdout` and `stderr` separately, and check the exit code before you use either:
+Save `stdout` and `stderr` separately, and check the exit code before you use either. This script
+gets the message from a JSON error, or uses the whole text if it isn't JSON. `-M` keeps color codes
+out of the JSON.
 
 ```shell
-if sq --error.format=json '@sakila/pg.actor' --json > actor.json 2> error.json; then
+if sq --error.format=json -M '@sakila/pg.actor' --json > actor.json 2> error.txt; then
   echo "Got $(jq length actor.json) rows"
 else
-  echo "Failed: $(jq -r .error error.json)"
+  code=$?
+  message=$(jq -r .error error.txt 2> /dev/null) || message=$(cat error.txt)
+  echo "Failed: $message" >&2
+  exit $code
 fi
 ```
 
@@ -121,7 +158,9 @@ use `set -o pipefail` to see when `sq` fails:
 
 ```shell
 $ set -o pipefail
-$ sq '@sakila/pg.actr' --json | jq length
+$ sq inspect @missing --json | jq .name
+sq: unknown source @missing
+
 $ echo $?
 1
 ```

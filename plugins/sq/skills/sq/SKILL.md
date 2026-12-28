@@ -132,17 +132,25 @@ JSON.
 
 Check the exit code before you use the output:
 
-| Code  | Meaning                                                                              |
-| ----- | ------------------------------------------------------------------------------------ |
-| `0`   | Success, including a query that finds no rows                                        |
-| `1`   | Error. Also, a failed `sq ping`, or a difference found by `sq diff`                  |
-| `2`   | Error in `sq diff`                                                                   |
-| Other | From a program that `sq` runs, such as `pg_dump`, or `141` if stdout is closed early |
+| Code  | Meaning                                                                                |
+| ----- | -------------------------------------------------------------------------------------- |
+| `0`   | Success, including a query that finds no rows                                          |
+| `1`   | Error. Also, a failed `sq ping`, or a difference found by `sq diff`                    |
+| `2`   | Any error in `sq diff`                                                                 |
+| `141` | Harmless: the reader closed the pipe early, as in `sq ... \| head`                     |
+| Any   | If `sq` runs a program that fails, such as `pg_dump` or `psql`, the program's own code |
 
-An error is an object with an `error` field on stderr. A flag error before `--error.format json` is
-still plain text. A failed `sq ping` and an `sq diff` difference are results, so they go to stdout,
-and stderr is empty. If a query fails partway, stdout can have valid JSON that's missing rows, so
-don't use it. See [Errors](https://sq.io/docs/errors/).
+- An error is an object with an `error` field on stderr. It's still plain text if `sq` fails early,
+  for example on a bad flag or an unreadable config. If `sq` runs another program, such as `pg_dump`,
+  that program's messages come before the JSON.
+- A failed `sq ping` and an `sq diff` difference are results, so they go to stdout, with no error
+  message on stderr.
+- If a query fails partway, stdout can have valid JSON that's missing rows, so don't use it.
+- A failed write or `--script` can already have changed the database. Check before you retry.
+- `sq db exec -f` can exit with `0` even if a statement failed, because `psql` carries on. Start the
+  script with `\set ON_ERROR_STOP on`.
+
+See [Errors](https://sq.io/docs/errors/).
 
 Query results with `-j` are an array of row objects keyed by column name. `--insert` and
 statements run with `sq sql` print an object with `target` and `rows_affected` instead. A script run
