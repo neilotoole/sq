@@ -10,7 +10,7 @@
 // However, this impl uses "btn btn-copy" classes to take advantage
 // of the styling already available in the theme.
 //
-// See also: /assets/scss/_copy-button.scss
+// See also: /assets/scss/components/_buttons.scss
 function createCopyButton(highlightDiv) {
   const chromaDiv = highlightDiv.querySelector("pre.chroma");
   if (!chromaDiv) {
