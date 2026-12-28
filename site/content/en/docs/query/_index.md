@@ -53,7 +53,8 @@ You can probably guess what's going on above. This query has 5 _segments_:
 | ------------ | -------- | ----------------------- | ------------------------- | --------- |
 | `@sakila/pg` | `.actor` | `where(.actor_id < 10)` | `.first_name, .last_name` | `.[0:3]`  |
 
-A query on a table starts with the source and the table. You can leave out the source to use the
+A query on a table starts with the source's [handle](/docs/concepts#handle), such as `@sakila/pg`,
+and then the table, such as `.actor`. You can leave out the handle to use the
 [active source](/docs/source#active-source). Each segment after that does one thing. You can list
 columns with commas, as in `.first_name, .last_name`, but a filter, a join, a sort or a row range
 needs its own segment.
