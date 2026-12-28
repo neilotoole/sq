@@ -63,12 +63,12 @@ one of these reasons:
   [Keep only the password in the keyring](/docs/secrets#keep-only-the-password-in-the-keyring).
 - **`malformed location`**, **`invalid postgres location`** or **`malformed placeholder syntax`:** the
   output also says what's wrong.
-- **`location doesn't have an absolute file path`:** the location of a SQLite or DuckDB source was
-  edited by hand, and wouldn't work from the keyring. It must have the absolute path of the file, as in
-  `sqlite3:///data/sales.db`.
+- **`file path isn't absolute, or has .. in it`:** the location of a SQLite or DuckDB source was edited
+  by hand, and could stop working if it moved to the keyring. It must have the full path of the file,
+  as in `sqlite3:///data/sales.db`.
 
 If a skipped source has a secret, the secret stays in `sq.yml`, so `migrate` always lists the
-source. It lists the others only if you use `-v`.
+source. It lists the others only if you use `-v` or, for JSON output, `--dry-run`.
 
 ## Preview, then confirm
 

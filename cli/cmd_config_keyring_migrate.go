@@ -47,10 +47,11 @@ Sources skipped automatically:
   - Locations with no secret, such as the path of a file
   - Locations that already contain a ${...} placeholder
   - Malformed locations
+  - Locations with a file path that isn't absolute, or has ".." in it
 
 If a skipped source's Location has a secret, the secret stays in sq.yml,
 and the output always lists the source. Other skipped sources are listed
-only with --verbose.
+only with --verbose or, for --json, with --dry-run.
 
 Use --dry-run to preview without making any changes. Use --yes to skip
 the confirmation prompt.`,
@@ -333,10 +334,11 @@ func outputFormatIsJSON(ru *run.Run) bool {
 //     literal text, because a resolved value isn't expanded again.
 //   - No secret in it.
 //   - Malformed location.
-//   - The path of a SQLite or DuckDB file isn't absolute. The path is made
-//     absolute again when the location is read from the keyring, and that
-//     breaks a location such as "sqlite3://file:/data/x.db". sq add doesn't
-//     save one, but sq.yml can be edited by hand.
+//   - The path of a SQLite or DuckDB file isn't absolute, or has ".." in it.
+//     When the location is read from the keyring, sq makes the path absolute
+//     and removes the "..". That breaks "sqlite3://file:/data/x.db", and
+//     "/data/link/../x.db" becomes another file if link is a symlink. sq add
+//     doesn't save such a path, but sq.yml can be edited by hand.
 func migrateSkipReason(loc location.Loc) string {
 	refs, err := loc.Refs()
 	switch {
@@ -359,8 +361,8 @@ func migrateSkipReason(loc location.Loc) string {
 		text := secret.Unescape(loc.Reveal())
 		path, _, _ := strings.Cut(strings.TrimPrefix(text, typ.String()+"://"), "?")
 		munged, mungeErr := location.MungeForDriver(typ, text)
-		if mungeErr != nil || munged != text && !filepath.IsAbs(path) {
-			return "location doesn't have an absolute file path"
+		if mungeErr != nil || munged != text && (!filepath.IsAbs(path) || strings.Contains(path, "..")) {
+			return "file path isn't absolute, or has .. in it"
 		}
 	}
 	return ""

@@ -492,8 +492,7 @@ $ sq config export --output sq-backup.yml
 ```
 
 It doesn't hide passwords: a password that's in `sq.yml` is in the export too. On macOS and Linux,
-if `--output` creates a new file, only your user can read it. A file that's already there keeps its
-permissions.
+only your user can read the exported file, even if the file already existed.
 
 A placeholder stays as it is. The export doesn't have what's in your keyring, so on another
 computer, you'd need to create those keyring entries again:

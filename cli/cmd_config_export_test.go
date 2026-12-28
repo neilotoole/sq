@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -381,4 +382,18 @@ func TestCmdConfigExport_Output_NotRegularFile(t *testing.T) {
 	line, err := bufio.NewReader(f).ReadString('\n')
 	require.NoError(t, err)
 	require.NotEmpty(t, line)
+
+	// Like "-o /dev/stdout >> file", which must not lose what's in the file.
+	fp := filepath.Join(tu.TempDir(t), "out.yml")
+	out, err := os.OpenFile(fp, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, out.Close()) })
+	_, err = out.WriteString("# before\n")
+	require.NoError(t, err)
+	require.NoError(t, testrun.New(testh.New(t).Context, t, nil).
+		Exec("config", "export", "-o", fmt.Sprintf("/dev/fd/%d", out.Fd())))
+	got, err := os.ReadFile(fp)
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(string(got), "# before\n"), string(got))
+	require.Contains(t, string(got), "config.version")
 }

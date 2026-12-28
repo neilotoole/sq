@@ -113,7 +113,7 @@ func execConfigExport(cmd *cobra.Command, _ []string) error {
 	dst, ok := ioz.ReplaceablePath(fpath)
 	if !ok {
 		// It's a pipe, or a device such as /dev/stdout.
-		return errz.Wrap(os.WriteFile(fpath, data, ioz.RWPerms), "config export: write")
+		return errz.Wrap(appendToFile(fpath, data), "config export: write")
 	}
 	if err = checkOutputNotDatabase(dst); err != nil {
 		return err
@@ -132,6 +132,20 @@ func execConfigExport(cmd *cobra.Command, _ []string) error {
 		return errz.Wrap(err, "config export: write")
 	}
 	return nil
+}
+
+// appendToFile writes data to fpath, which must exist. It doesn't truncate it,
+// because on Linux /dev/stdout can be a file that already has other output in it.
+func appendToFile(fpath string, data []byte) error {
+	f, err := os.OpenFile(fpath, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return errz.Err(err)
+	}
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return errz.Err(err)
 }
 
 // exportExpandConfig returns a copy of cfg with every source's Location

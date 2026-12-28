@@ -30,9 +30,13 @@ func (l Loc) HasSecret() bool {
 		if p.err == nil && p.hasTail() {
 			// Display masks all that follows a placeholder at the start, even if it's only the
 			// name of the database, as in "${env:BASE}/sakila". So read the rest as if the
-			// placeholder is the start of a URL or, if a space follows it, of a keyword string.
+			// placeholder is the start of a URL, which can have params already, or of a keyword
+			// string if a space follows it.
 			start := "postgres://h"
-			if strings.ContainsRune(pgSpace, rune(d.text[p.prefix])) {
+			switch next := d.text[p.prefix]; {
+			case next == '&':
+				start = "postgres://h?sslmode=require"
+			case strings.IndexByte(pgSpace, next) >= 0:
 				start = "host=h"
 			}
 			return Parse(drivertype.Pg, start+d.text[p.prefix:]).HasSecret()
@@ -43,41 +47,54 @@ func (l Loc) HasSecret() bool {
 		})
 	}
 
-	mask := redactRaw
-	switch {
-	case d.isFilePath():
-		mask = maskSecretQueryParams
-	case d.typ != drivertype.None && strings.HasPrefix(d.text, "/"):
-		// A server's keyword string that "sq add" took for a path: see isFpath. Display doesn't
-		// mask the password in it.
-		mask = redactBestEffortDisplay
+	mask := d.secretMask()
+	if mask == nil {
+		return false
 	}
 
 	// Look for the mask in the result. Don't compare it with the text, because masking can also
 	// escape parts of a URL.
 	const masked = "xxxxx"
 	text := strings.ReplaceAll(d.text, masked, "yyyyy")
-	text = strings.Replace(text, ":@", "@", 1) // An empty password is masked too.
+	// An empty password is masked too.
+	if before, after, ok := strings.Cut(text, ":@"); ok && !passwordGoesOn(after) {
+		text = before + "@" + after
+	}
 	if d.resolved {
 		return strings.Contains(mask(text, nil), masked)
 	}
 	return strings.Contains(withPlaceholdersPreserved(withoutPasswordRefs(text), mask), masked)
 }
 
-// isFilePath returns true if the text is the path of a file, which can have params after it.
-func (d locData) isFilePath() bool {
-	typ := string(d.typ)
-	switch {
+// secretMask returns the func that masks the text's secrets, for a driver that has no grammar.
+// It's nil if the text is the path of a document, which has no secrets.
+func (d locData) secretMask() func(text string, sentinels []string) string {
+	scheme, _, _ := strings.Cut(d.text, ":")
+	isAbs := filepath.IsAbs(d.text) || strings.HasPrefix(d.text, "/")
+	switch typ := string(d.typ); {
+	case isFileDBScheme(typ), d.typ == drivertype.None && (isFileDBScheme(scheme) || isAbs):
+		return maskSecretQueryParams // It's the path of a file, but it can have params.
 	case d.typ == drivertype.None:
-		scheme, _, _ := strings.Cut(d.text, ":")
-		return isFileDBScheme(scheme) || filepath.IsAbs(d.text) || strings.HasPrefix(d.text, "/")
-	case isFileDBScheme(typ):
-		return true
-	case slices.Contains(dbSchemes, typ):
-		return false
+		return redactRaw
+	case !slices.Contains(dbSchemes, typ) && !hasURLScheme(d.text):
+		return nil
+	case isAbs:
+		// A server's keyword string that "sq add" took for a path: see isFpath. Display doesn't
+		// mask the password in it.
+		return redactBestEffortDisplay
 	default:
-		return !hasURLScheme(d.text)
+		return redactRaw
 	}
+}
+
+// passwordGoesOn returns true if text, which follows the "@" after what could be all of a URL's
+// password, has the end of the password in it. For example, in "alice:@hunter2@h/d", the
+// password is "@hunter2".
+func passwordGoesOn(text string) bool {
+	if end := strings.IndexAny(text, "/?#"); end >= 0 {
+		text = text[:end]
+	}
+	return strings.Contains(text, "@")
 }
 
 // withoutPasswordRefs returns text without the placeholders that are masked because of where
@@ -107,8 +124,8 @@ func withoutPasswordRefs(text string) string {
 		}
 		switch last := len(before) - 1; before[last:] + after[:1] {
 		case ":@":
-			if host, _, _ := strings.Cut(after[1:], "/"); strings.Contains(host, "@") {
-				continue // The password goes on, as in "alice:${env:PW}@hunter2@h".
+			if passwordGoesOn(after[1:]) {
+				continue
 			}
 			out = withoutHTTPUser(out + before[:last])
 			pos = end

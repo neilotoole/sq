@@ -375,8 +375,8 @@ func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 		{
 			name:        "param with a secret",
 			typ:         drivertype.DuckDB,
-			inLocation:  "duckdb:///data/x.duckdb?s3_secret_access_key=hunter2",
-			wantKeyring: "duckdb:///data/x.duckdb?s3_secret_access_key=hunter2",
+			inLocation:  "duckdb://" + absPath("/data/x.duckdb") + "?s3_secret_access_key=hunter2",
+			wantKeyring: "duckdb://" + absPath("/data/x.duckdb") + "?s3_secret_access_key=hunter2",
 		},
 		{
 			name:        "token of a data file",
@@ -441,8 +441,8 @@ func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 		{
 			name:        "percent sign in a path",
 			typ:         drivertype.SQLite,
-			inLocation:  "sqlite3:///data/100%.db?_auth_pass=hunter2",
-			wantKeyring: "sqlite3:///data/100%.db?_auth_pass=hunter2",
+			inLocation:  "sqlite3://" + absPath("/data/100%.db") + "?_auth_pass=hunter2",
+			wantKeyring: "sqlite3://" + absPath("/data/100%.db") + "?_auth_pass=hunter2",
 		},
 		{
 			name:           "valid but not to net/url",
@@ -456,19 +456,26 @@ func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 			name:           "sqlite file uri",
 			typ:            drivertype.SQLite,
 			inLocation:     "sqlite3://file:/data/x.db?mode=ro&_auth_pass=hunter2",
-			wantSkipReason: "doesn't have an absolute file path",
+			wantSkipReason: "file path isn't absolute, or has .. in it",
+		},
+		{
+			// If link is a symlink, /data/link/../x.db isn't /data/x.db.
+			name:           "sqlite parent dir",
+			typ:            drivertype.SQLite,
+			inLocation:     "sqlite3://" + absPath("/data/link/../x.db") + "?_auth_pass=hunter2",
+			wantSkipReason: "file path isn't absolute, or has .. in it",
 		},
 		{
 			name:           "sqlite memory",
 			typ:            drivertype.SQLite,
 			inLocation:     "sqlite3://:memory:?_auth_pass=hunter2",
-			wantSkipReason: "doesn't have an absolute file path",
+			wantSkipReason: "file path isn't absolute, or has .. in it",
 		},
 		{
 			name:           "duckdb without a path",
 			typ:            drivertype.DuckDB,
 			inLocation:     "duckdb://?s3_secret_access_key=hunter2",
-			wantSkipReason: "doesn't have an absolute file path",
+			wantSkipReason: "file path isn't absolute, or has .. in it",
 		},
 		{
 			name:        "duckdb memory",

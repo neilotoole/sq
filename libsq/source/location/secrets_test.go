@@ -641,12 +641,19 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.Pg, "${env:SCHEME}://alice:hunter2@h/d", true},
 		{drivertype.Pg, "${env:BASE} user=alice", false},
 		{drivertype.Pg, "${env:BASE}user=alice", true},
+		{drivertype.Pg, "${env:BASE}&sslmode=require", false},
+		{drivertype.Pg, "${env:BASE}&password=hunter2", true},
 
 		// An empty password isn't a secret.
 		{drivertype.MySQL, "mysql://root:@h/d", false},
 		{drivertype.MySQL, "mysql://root:@${env:H}/d", false},
 		{drivertype.MySQL, "mysql://root:@h/d?token=hunter2", true},
 		{drivertype.MySQL, "mysql://alice:hunter2:@h/d", true},
+		{drivertype.MySQL, "mysql://root:@h/d?x=a@b", false},
+		// The password starts with "@", or is only that.
+		{drivertype.MySQL, "mysql://alice:@hunter2@h/d", true},
+		{drivertype.MSSQL, "sqlserver://alice:@hunter2@h?database=d", true},
+		{drivertype.MySQL, "mysql://alice:@@h/d", true},
 		{drivertype.MSSQL, "server=h;user id=alice;password=;database=d", false},
 		{drivertype.CSV, "https://hunter2:@h/x.csv", true},
 
@@ -659,6 +666,7 @@ func TestLoc_HasSecret(t *testing.T) {
 		// The rest of the password follows the placeholder.
 		{drivertype.MySQL, "mysql://alice:${env:A}@hunter2@h/d", true},
 		{drivertype.MySQL, "alice:${env:PW}@tcp(h:3306)/d", false},
+		{drivertype.MSSQL, "sqlserver://alice:${env:PW}@h?app name=a@b", false},
 
 		// A placeholder in quotes.
 		{drivertype.Pg, "host=h password='${env:PW}'", false},
@@ -675,6 +683,9 @@ func TestLoc_HasSecret(t *testing.T) {
 		// Only the path of a file can have a login in it. A server's keyword string can start
 		// with "/", because "sq add" takes it for a path.
 		{drivertype.CSV, "./data:10@home.csv", false},
+		{drivertype.CSV, "/data/what?token=summary.csv", false},
+		{drivertype.None, "/data/10:30@home.csv", false},
+		{drivertype.None, "sqlite3:x:1@home.db", false},
 		{drivertype.XLSX, `C:\data\10:30@home.xlsx`, false},
 		{drivertype.DuckDB, "./x.duckdb?s3_secret_access_key=hunter2", true},
 		{drivertype.SQLite, "x:1@home.db", false},
@@ -686,6 +697,15 @@ func TestLoc_HasSecret(t *testing.T) {
 			require.Equal(t, tc.want, location.Parse(tc.typ, tc.text).HasSecret())
 		})
 	}
+}
+
+// TestLoc_HasSecret_Resolved verifies that text shaped like a placeholder is a secret if the
+// location is resolved.
+func TestLoc_HasSecret_Resolved(t *testing.T) {
+	const text = "mysql://alice:${env:PW}@h/d"
+	require.False(t, location.Parse(drivertype.MySQL, text).HasSecret())
+	require.True(t, location.ParseLiteral(drivertype.MySQL, text).HasSecret())
+	require.False(t, location.ParseLiteral(drivertype.MySQL, "mysql://alice@h/d").HasSecret())
 }
 
 // TestLoc_HasSecret_Corpus verifies that there's a secret only if Display masks something, and

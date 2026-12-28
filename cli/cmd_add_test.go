@@ -1903,6 +1903,14 @@ func TestCmdAdd_MalformedPlaceholder(t *testing.T) {
 	require.NotContains(t, log.String(), canary)
 }
 
+// absPath returns path, which starts with "/", as an absolute path on this OS.
+func absPath(path string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + path
+	}
+	return path
+}
+
 // TestCmdAdd_StoreKeyring_AnySecret verifies that sq add moves a location to the
 // keyring if it has any secret, and not only a password before the "@" of a URL.
 func TestCmdAdd_StoreKeyring_AnySecret(t *testing.T) {
@@ -1911,12 +1919,13 @@ func TestCmdAdd_StoreKeyring_AnySecret(t *testing.T) {
 		loc string
 	}{
 		{drivertype.Pg, "postgres://localhost/sakila?user=alice&password=hunter2"},
-		{drivertype.DuckDB, "duckdb:///data/x.duckdb?s3_secret_access_key=hunter2"},
+		{drivertype.DuckDB, "duckdb://" + absPath("/data/x.duckdb") + "?s3_secret_access_key=hunter2"},
 		{drivertype.CSV, "https://acme.com/x.csv?token=hunter2"},
+		{drivertype.MySQL, "mysql://alice:@hunter2@localhost/sakila"},
 		// Go's URL parser rejects these, but the drivers accept them.
 		{drivertype.Pg, "postgres://alice:hunt^er{2}@localhost/sakila"},
 		{drivertype.Pg, "postgres://alice:hunter2@h1:5432,h2/sakila"},
-		{drivertype.SQLite, "sqlite3:///data/100%.db?_auth_pass=hunter2"},
+		{drivertype.SQLite, "sqlite3://" + absPath("/data/100%.db") + "?_auth_pass=hunter2"},
 	}
 	for _, tc := range testCases {
 		for _, fromConfig := range []bool{false, true} {
@@ -1971,6 +1980,30 @@ func TestCmdAdd_StoreKeyringConfig_Malformed(t *testing.T) {
 	tr.Run.Config.Options["secrets.store"] = "keyring"
 	err := tr.Exec("add", "mysql://alice:hunter2@db:port/sakila", "--handle", "@h", "--driver", "mysql", "--skip-verify")
 	require.EqualError(t, err, `malformed location: invalid port "xxxxx" after host`)
+	require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+}
+
+// TestCmdAdd_StoreKeyringConfig_ValidatesLocation verifies that the driver checks a
+// location before it goes in the keyring, because it can't check a placeholder.
+func TestCmdAdd_StoreKeyringConfig_ValidatesLocation(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.Run.Config.Options["secrets.store"] = "keyring"
+	err := tr.Exec("add", "rqlite://localhost:4001?tls=bogus&password=hunter2",
+		"--handle", "@h", "--driver", "rqlite", "--skip-verify")
+	require.ErrorContains(t, err, `rqlite: tls must be "true" or "false"`)
+	require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+}
+
+// TestCmdAdd_StoreKeyring_PasswordForFile verifies that sq add doesn't ignore a password
+// that can't be added to the location.
+func TestCmdAdd_StoreKeyring_PasswordForFile(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.PipeStdin("hunter2\n")
+	err := tr.Exec("add", "/data/x.csv", "--handle", "@h", "--driver", "csv", "--skip-verify",
+		"--store", "keyring", "-p")
+	require.EqualError(t, err, "--store keyring requires a URL location")
 	require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
 }
 

@@ -733,7 +733,7 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ dri
 	}
 
 	// Route to keyring only when there's actually a secret to store —
-	// either in the location, or a password supplied via -p —
+	// either in the location, or a password supplied via -p,
 	// OR when the user explicitly asked for it via --store keyring.
 	// Otherwise (config default of keyring + a source with no
 	// credentials, e.g. ./data.csv or postgres://alice@db/sakila),
@@ -1091,18 +1091,16 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 	}
 
 	// The stored location is the bare keyring placeholder, which
-	// ValidateSource can't see into, so validate a Databricks location
-	// here, before it is stored.
-	if typ == drivertype.Databricks {
-		var drvr driver.Driver
-		if drvr, err = ru.DriverRegistry.DriverFor(typ); err != nil {
-			return loc, "", err
-		}
-		// loc is unescaped already, so it isn't a template.
-		probe := &source.Source{Location: location.ParseLiteral(typ, loc)}
-		if _, err = drvr.ValidateSource(probe); err != nil {
-			return loc, "", err
-		}
+	// ValidateSource can't see into, so validate the location here,
+	// before it is stored.
+	drvr, err := ru.DriverRegistry.DriverFor(typ)
+	if err != nil {
+		return loc, "", err
+	}
+	// loc is unescaped already, so it isn't a template.
+	probe := &source.Source{Location: location.ParseLiteral(typ, loc)}
+	if _, err = drvr.ValidateSource(probe); err != nil {
+		return loc, "", err
 	}
 
 	kr := keyring.NewStore()
