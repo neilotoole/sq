@@ -232,6 +232,22 @@
     "result": "line 1, col 3: unexpected '#'"
   },
   {
+    "query": ".a, .b | join(.c, .v)",
+    "result": "table .b has no matching join"
+  },
+  {
+    "query": ".a, .b, .b | join(.b, .v)",
+    "result": "table .b has no matching join"
+  },
+  {
+    "query": ".a, .b, .c | join(.b, .v)",
+    "result": "table .c has no matching join"
+  },
+  {
+    "query": ".a, .b:x | join(.b:y, .v)",
+    "result": "table .b has no matching join"
+  },
+  {
     "query": ".actor",
     "result": "ok"
   },
@@ -1145,63 +1161,63 @@
   },
   {
     "query": ".actor.actor_id:actor_id | .[0:3]",
-    "result": "ok"
+    "result": "table selector .actor.actor_id must have only one name"
   },
   {
     "query": ".actor.actor_id:actor_id,.first_name | order_by(.actor_id-,.fn) | .actor.actor_id:actor_id,.first_name:fn | .[0:3]",
-    "result": "ok"
+    "result": "table selector .actor.actor_id must have only one name"
   },
   {
     "query": ".actor.actor_id:k | order_by(.k-)",
-    "result": "ok"
+    "result": "table selector .actor.actor_id must have only one name"
   },
   {
     "query": ".actor.actor_id:k | order_by(.k-) | join(.customer,.actor.actor_id==.customer.customer_id) | .[0:3]",
-    "result": "ok"
+    "result": "table selector .actor.actor_id must have only one name"
   },
   {
     "query": ".actor.actor_id:k | order_by(.k-) | join(.film_actor,.actor.actor_id==.film_actor.actor_id) | unique | .[0:3]",
-    "result": "ok"
+    "result": "table selector .actor.actor_id must have only one name"
   },
   {
     "query": ".actor.first_name | where(.first_name==\"NICK\"&&.last_name==\"WAHLBERG\")",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".actor.first_name,.actor.actor_id | .[0:3]",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".actor.first_name,.actor.actor_id | order_by(.actor.first_name-,.actor.actor_id) | .[0:3]",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".actor.first_name,.actor.actor_id | order_by(.actor.first_name-,.actor.actor_id) | .[0:3] | .actor.first_name",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".actor.first_name,.actor.actor_id | order_by(.first_name-) | .[0:1]",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".actor.first_name,.actor.actor_id | order_by(.first_name-,.actor_id)",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".actor.first_name,.actor.actor_id | order_by(.first_name-,.actor_id) | .[0:3]",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".actor.first_name,.actor.actor_id | order_by(.first_name-,.actor_id) | .[0:3] | .actor.actor_id",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".actor.first_name:first_name,.actor.actor_id | order_by(.first_name-,.w)",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".actor.first_name:first_name,.actor.actor_id:w | .[0:3]",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".actor:a\n| join(.film_actor:fa, .a.actor_id == .fa.actor_id)\n| join(.film:f, .fa.film_id == .f.film_id)\n| .a.first_name, .a.last_name, .f.title",
@@ -1273,7 +1289,7 @@
   },
   {
     "query": ".amount,.x | unique",
-    "result": "ok"
+    "result": "table .x has no matching join"
   },
   {
     "query": ".b == 1 || .a == null",
@@ -1293,11 +1309,11 @@
   },
   {
     "query": ".customer.customer_id,.payment.customer_id,.payment.payment_id | order_by(.customer_id-,.payment_id)",
-    "result": "ok"
+    "result": "table selector .customer.customer_id must have only one name"
   },
   {
     "query": ".customer.customer_id,.payment.customer_id,.payment.payment_id | order_by(.customer_id-,.payment_id) | .[0:2]",
-    "result": "ok"
+    "result": "table selector .customer.customer_id must have only one name"
   },
   {
     "query": ".customer:c | left_join(.address:a, .address_id) | where(.c.customer_id < 5 && .a.city_id > 300) | .c.customer_id, .a.city_id",
@@ -1485,11 +1501,11 @@
   },
   {
     "query": ".first_name,.actor_id | order_by(.actor_id-)",
-    "result": "ok"
+    "result": "table .actor_id has no matching join"
   },
   {
     "query": ".first_name,.x | unique",
-    "result": "ok"
+    "result": "table .x has no matching join"
   },
   {
     "query": ".first_name:a | unique",
@@ -1513,11 +1529,11 @@
   },
   {
     "query": ".id,.fn | order_by(.actor_id-,.id) | .id,.fn:actor_id | .[0:3]",
-    "result": "ok"
+    "result": "table .fn has no matching join"
   },
   {
     "query": ".id,.fn:actor_id | .[0:3]",
-    "result": "ok"
+    "result": "table .fn has no matching join"
   },
   {
     "query": ".images | .data | .[0]",
@@ -1525,11 +1541,11 @@
   },
   {
     "query": ".l,.x | order_by(.x-) | .x:x,.y | .[0:3]",
-    "result": "ok"
+    "result": "table .x has no matching join"
   },
   {
     "query": ".l,.x | order_by(.x-,.y) | group_by(.x,.y) | .x:x,.y,count:n | .[0:3]",
-    "result": "ok"
+    "result": "table .x has no matching join"
   },
   {
     "query": ".l,count:z | group_by(.l) | .[0:3]",
@@ -1545,7 +1561,7 @@
   },
   {
     "query": ".last_name,.actor_id | order_by(.actor_id-) | .actor.actor_id:actor_id,.first_name | .[0:3]",
-    "result": "ok"
+    "result": "table .actor_id has no matching join"
   },
   {
     "query": ".lb | where(.name == \"\" || .name == \"a\")",
@@ -1741,19 +1757,19 @@
   },
   {
     "query": ".payment.amount | unique",
-    "result": "ok"
+    "result": "table selector .payment.amount must have only one name"
   },
   {
     "query": ".payment.amount | where(.amount>11&&.customer_id<100)",
-    "result": "ok"
+    "result": "table selector .payment.amount must have only one name"
   },
   {
     "query": ".payment.customer_id | order_by(.customer_id) | group_by(.payment.staff_id) | .staff_id:customer_id,count:n",
-    "result": "ok"
+    "result": "table selector .payment.customer_id must have only one name"
   },
   {
     "query": ".payment.customer_id,.payment.payment_id | .[0:2]",
-    "result": "ok"
+    "result": "table selector .payment.customer_id must have only one name"
   },
   {
     "query": ".payment:p | group_by(.customer_id) | order_by(.customer_id-) | rownum():customer_id, count:n",
@@ -1869,99 +1885,99 @@
   },
   {
     "query": ".x,.actor.first_name:z,.l | .[0:3]",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".x,.actor.first_name:z,1000-.x:l | order_by(.z-,.x)",
-    "result": "ok"
+    "result": "table selector .actor.first_name must have only one name"
   },
   {
     "query": ".x,.l | .[0:3]",
-    "result": "ok"
+    "result": "table .l has no matching join"
   },
   {
     "query": ".x,.l:w,.y:z | .[0:3]",
-    "result": "ok"
+    "result": "table .l has no matching join"
   },
   {
     "query": ".x,.l:z | .[0:3]",
-    "result": "ok"
+    "result": "table .l has no matching join"
   },
   {
     "query": ".x,.y | order_by(.X-,.x) | .x:id,.y:X | .[0:3]",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y | order_by(.Z-,.x)",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y | order_by(.x,.y-)",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y | order_by(.x,.z-) | .x:x,.y:z | .[0:3]",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y | order_by(.y-,.x)",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y | order_by(.z-,.x) | 1000-.x:x,.y:z | .[0:3]",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y,.l | order_by(.y-)",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y:z,.l | order_by(.l-) | group_by(.l) | .l,count:z | .[0:3]",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y:z,.l | order_by(.n-,.z)",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y:z,.l | order_by(.z-) | group_by(.z) | .[0:3]",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y:z,.l | order_by(.z-,.w,.x)",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y:z,.l | order_by(.z-,.x)",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y:z,.l:q | order_by(.z-)",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y:z,.l:q | order_by(.z-,.actor.last_name)",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x,.y:z,.l:z | .[0:3]",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x:K_1,.l | .[0:3]",
-    "result": "ok"
+    "result": "table .l has no matching join"
   },
   {
     "query": ".x:K_1,.l | order_by(.K_1-,.l)",
-    "result": "ok"
+    "result": "table .l has no matching join"
   },
   {
     "query": ".x:x,.l:z | .[0:3]",
-    "result": "ok"
+    "result": "table .l has no matching join"
   },
   {
     "query": ".x:x,.y | order_by(.x-) | .y | .[0:3]",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x:y | .[0:3]",
@@ -1969,23 +1985,23 @@
   },
   {
     "query": ".x:y,.y:x | .[0:3]",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".x:y,.y:x | order_by(.x)",
-    "result": "ok"
+    "result": "table .y has no matching join"
   },
   {
     "query": ".y:x,.l | order_by(.x-,.w)",
-    "result": "ok"
+    "result": "table .l has no matching join"
   },
   {
     "query": ".y:x,.l:w | .[0:3]",
-    "result": "ok"
+    "result": "table .l has no matching join"
   },
   {
     "query": ".y:x,.x:y | .[0:3]",
-    "result": "ok"
+    "result": "table .x has no matching join"
   },
   {
     "query": ".z:c | group_by(.c)",
@@ -2520,8 +2536,12 @@
     "result": "line 1, col 8: unexpected '#'"
   },
   {
-    "query": "@q | .a.b",
-    "result": "ok"
+    "query": "@q | .a, .b",
+    "result": "table .b has no matching join"
+  },
+  {
+    "query": "@q | .a.zzz",
+    "result": "table selector .a.zzz must have only one name"
   },
   {
     "query": "@q | .a:t | .v",
@@ -2542,6 +2562,10 @@
   {
     "query": "@q | .first_name​",
     "result": "line 1, col 17: unexpected '​'"
+  },
+  {
+    "query": "@q | .main.a",
+    "result": "table selector .main.a must have only one name"
   },
   {
     "query": "@q | .❤",
@@ -2741,6 +2765,10 @@
   },
   {
     "query": "@q.a | .[ 0 : 1 ]",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .a.b",
     "result": "ok"
   },
   {
@@ -3034,6 +3062,14 @@
   {
     "query": "@q.a#note",
     "result": "line 1, col 5: unexpected '#'"
+  },
+  {
+    "query": "@q.a, .b, @other.c | join(.b, .v) | join(@other.c, .v) | .a.v, .b.v",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a, @other.b | join(.b, .v)",
+    "result": "table .b has no matching join"
   },
   {
     "query": "@q.a:t | .v",

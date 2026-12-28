@@ -147,8 +147,10 @@ Grep `libsq/ast` for `verify*` and `narrow*` when a query parses but fails downs
   `libsq/ast/groupby.go`) and again when the query model is built (`libsq/query_model.go`), not
   by the grammar.
 - **At most one `rowRange`** per query (`verifyRowRange`).
-- The first segment's selector is interpreted as a table selector, not a
-  column selector (`narrowTblSel`).
+- A selector in the first segment or just after a bare handle names a table
+  (`narrowTblSel`). Use one name for the table and put columns in a later segment:
+  `@q | .a | .a.v`, not `@q | .a.v`. Each additional table in a table segment
+  must be the target of a subsequent join, as in `.a, .b | join(.b, .v)`.
 
 ## Element catalog
 
