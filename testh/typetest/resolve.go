@@ -14,7 +14,9 @@ import (
 var caseNameRx = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // Resolve returns the columns for cases on a server at serverVer, a
-// canonical semver such as "v8.0.36". Cases whose MinVer is greater than
+// canonical semver such as "v8.0.36", or empty if the engine has no version
+// (see sakila.Versionless). With no version, a case that has a MinVer or
+// VersionOverrides is an error. Cases whose MinVer is greater than
 // serverVer are excluded. Each remaining case yields one column per variant
 // it creates on serverVer, in case order: the variants of the first matching
 // VersionOverrides entry if it sets Variants, otherwise Case.Variants,
@@ -47,7 +49,7 @@ var caseNameRx = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // another; Setup or Teardown on a case that isn't Identity; and an Identity
 // case's name longer than 20 characters.
 func Resolve(cases []Case, serverVer string) ([]Column, error) {
-	if !semver.IsValid(serverVer) {
+	if serverVer != "" && !semver.IsValid(serverVer) {
 		return nil, errz.Errorf("typetest: invalid server version {%s}: must be a canonical semver",
 			serverVer)
 	}
@@ -58,6 +60,11 @@ func Resolve(cases []Case, serverVer string) ([]Column, error) {
 		c := &cases[i]
 		if err := validateCase(c); err != nil {
 			return nil, err
+		}
+
+		if serverVer == "" && (c.MinVer != "" || len(c.VersionOverrides) > 0) {
+			return nil, errz.Errorf("typetest: case {%s}: depends on the server version, but the server has none",
+				c.Name)
 		}
 
 		if c.MinVer != "" && semver.Compare(serverVer, c.MinVer) < 0 {

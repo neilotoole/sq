@@ -20,6 +20,8 @@ See the [`sq` user documentation](https://sq.io).
 - **[Architecture](./ARCHITECTURE.md)** maps the core types, interfaces and their relationships.
 - **[JSON Schemas](./JSONSCHEMA.md)** covers command output, validation and schema revisions.
 - **[Driver development](./DRIVERS.md)** covers implementing and testing data source drivers.
+- **[Source locations](./LOCATIONS.md)** explains how `sq` reads a source's location, and which
+  parts of it can be shown.
 - **[SLQ grammar](./GRAMMAR.md)** explains the query language, the parser and how to edit the grammar.
 - **[Themes](./THEMES.md)** covers the theme element reference and adding a built-in theme or a
   new themeable element.

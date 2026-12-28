@@ -1,6 +1,7 @@
 package libsq_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func TestWriteCopyTable_readFailureRollsBack(t *testing.T) {
 	require.NotEmpty(t, qsink.Recs)
 
 	// A fresh single-writer SQLite join DB as the copy destination.
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 
 	buf := libsq.NewCopyBuffer(1024)
@@ -94,7 +95,7 @@ func TestExecuteCopyTasksFanIn_sameSourceNoDeadlock(t *testing.T) {
 	require.NoError(t, err)
 	srcDB.SetMaxOpenConns(1)
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 
 	// Two large same-source tables, each with far more rows than the record
@@ -128,6 +129,38 @@ func TestExecuteCopyTasksFanIn_sameSourceNoDeadlock(t *testing.T) {
 	}
 }
 
+// TestCopyTask_errorName verifies that the error of a failed write to a scratch
+// database has the name of the copy, and not that of the table in the source.
+// The write fails because the scratch database already has the table.
+func TestCopyTask_errorName(t *testing.T) {
+	for _, tc := range []struct {
+		copyFn func(context.Context, *libsq.JoinCopyTask) error
+		name   string
+	}{
+		{name: "single", copyFn: libsq.ExecuteCopyTask},
+		{name: "fan_in", copyFn: func(ctx context.Context, task *libsq.JoinCopyTask) error {
+			return libsq.ExecuteCopyTasksFanIn(ctx, []*libsq.JoinCopyTask{task})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			destGrip, err := th.Grips().OpenEphemeral(th.Context)
+			require.NoError(t, err)
+			destDB, err := destGrip.DB(th.Context)
+			require.NoError(t, err)
+			_, err = destDB.ExecContext(th.Context, "CREATE TABLE actor_copy (n INTEGER)")
+			require.NoError(t, err)
+
+			fromTbl := tablefq.T{Schema: "main", Table: sakila.TblActor}
+			err = tc.copyFn(th.Context, libsq.NewJoinCopyTask(
+				th.Open(th.Source(sakila.SL3)), fromTbl, destGrip, tablefq.New("actor_copy"),
+			))
+			require.ErrorContains(t, err, fmt.Sprintf(`insert %s."actor_copy" failed`, destGrip.Source().Handle))
+			require.NotContains(t, err.Error(), `"main"`)
+		})
+	}
+}
+
 // TestWriteCopyTable_writerErrorReported verifies that when the DBWriter fails
 // while the copy is still forwarding records, the writer's error is reported.
 // The DBWriter cancels its ctx when it fails, so forwarding can stop with a
@@ -141,7 +174,7 @@ func TestWriteCopyTable_writerErrorReported(t *testing.T) {
 	srcGrip := th.Open(src)
 	sink, err := th.QuerySQL(src, nil, "SELECT * FROM actor LIMIT 5")
 	require.NoError(t, err)
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 
 	for i := range 50 {

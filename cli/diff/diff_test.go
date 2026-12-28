@@ -22,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -40,7 +41,7 @@ func TestDiff_Data_ReadOnly(t *testing.T) {
 	tu.SkipReadOnlyFileUnenforceable(t)
 	th := testh.New(t)
 	src := th.Source(sakila.Duck)
-	path := strings.TrimPrefix(src.Location, "duckdb://")
+	path := strings.TrimPrefix(src.Location.Reveal(), "duckdb://")
 
 	// th.Source returns a per-test copy, so chmod-ing it is safe.
 	require.NoError(t, os.Chmod(path, 0o444))
@@ -62,13 +63,11 @@ func TestDiff_OverviewRedactsResolvedLocation(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Hush().Add(
 		source.Source{
 			Handle:   "@test_a",
-			Type:     drivertype.SQLite,
-			Location: "${env:SQ_TEST_DIFF_LOCATION}",
+			Location: location.Parse(drivertype.SQLite, "${env:SQ_TEST_DIFF_LOCATION}"),
 		},
 		source.Source{
 			Handle:   "@test_b",
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_b.db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+proj.Abs("cli/diff/testdata/sakila_b.db")),
 		},
 	)
 
@@ -88,13 +87,11 @@ func TestSchemaDiff(t *testing.T) {
 	tr = tr.Add(
 		source.Source{
 			Handle:   "@test_a",
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_a.db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+proj.Abs("cli/diff/testdata/sakila_a.db")),
 		},
 		source.Source{
 			Handle:   "@test_b",
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_b.db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+proj.Abs("cli/diff/testdata/sakila_b.db")),
 		},
 	)
 
@@ -115,13 +112,11 @@ func TestDiff_unsupportedFormat(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Add(
 		source.Source{
 			Handle:   "@test_a",
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_a.db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+proj.Abs("cli/diff/testdata/sakila_a.db")),
 		},
 		source.Source{
 			Handle:   "@test_b",
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_b.db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+proj.Abs("cli/diff/testdata/sakila_b.db")),
 		},
 	)
 
@@ -140,13 +135,11 @@ func TestDiff_usageErrorExitCode(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Add(
 		source.Source{
 			Handle:   "@test_a",
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_a.db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+proj.Abs("cli/diff/testdata/sakila_a.db")),
 		},
 		source.Source{
 			Handle:   "@test_b",
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_b.db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+proj.Abs("cli/diff/testdata/sakila_b.db")),
 		},
 	)
 
@@ -210,8 +203,7 @@ func TestDiff_Data_PKAlignScatteredInserts(t *testing.T) {
 	require.NoError(t, ioz.CopyFile(dstPath, origPath, true))
 	srcB := source.Source{
 		Handle:   "@test_right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + dstPath,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+dstPath),
 	}
 
 	// --unified 0 suppresses context so each diff line is exactly one data row
@@ -343,8 +335,7 @@ func runDiffDefaultContext(t *testing.T, format string, ids []int, intactLeft bo
 	require.NoError(t, ioz.CopyFile(dstPath, origPath, true))
 	srcIntact := source.Source{
 		Handle:   "@test_intact",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + dstPath,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+dstPath),
 	}
 
 	left, right := srcMod.Handle, srcIntact.Handle
@@ -480,8 +471,7 @@ func runDiffChangedAdjacent(t *testing.T, format string,
 	require.NoError(t, ioz.CopyFile(dstPath, origPath, true))
 	srcRight := source.Source{
 		Handle:   "@test_right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + dstPath,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+dstPath),
 	}
 
 	mutate(th, srcLeft, &srcRight)
@@ -531,13 +521,11 @@ func TestDiff_Data_PKAlignDifferentOrdinal(t *testing.T) {
 
 	srcLeft := source.Source{
 		Handle:   "@test_left",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + leftPath,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+leftPath),
 	}
 	srcRight := source.Source{
 		Handle:   "@test_right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + rightPath,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+rightPath),
 	}
 
 	// Left: id at column index 0.
@@ -629,13 +617,11 @@ func TestDiff_Data_PKAlignSpecialCharPK(t *testing.T) {
 
 	srcLeft := source.Source{
 		Handle:   "@test_left",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + leftPath,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+leftPath),
 	}
 	srcRight := source.Source{
 		Handle:   "@test_right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + rightPath,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+rightPath),
 	}
 
 	// Create the table on both sides with a PK column named "my+id".
@@ -701,13 +687,11 @@ func TestDiff_Data_NullablePKFallsBack(t *testing.T) {
 	th := testh.New(t)
 	srcLeft := source.Source{
 		Handle:   "@test_left",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "left.db")),
 	}
 	srcRight := source.Source{
 		Handle:   "@test_right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "right.db")),
 	}
 
 	const createDDL = `CREATE TABLE "items" (id INT PRIMARY KEY, val TEXT)`
@@ -753,13 +737,11 @@ func runSQLiteDiffOpts(t *testing.T, opts map[string]any,
 	th := testh.New(t)
 	srcLeft := source.Source{
 		Handle:   "@test_left",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "left.db")),
 	}
 	srcRight := source.Source{
 		Handle:   "@test_right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "right.db")),
 	}
 	th.ExecSQL(&srcLeft, ddlLeft)
 	th.ExecSQL(&srcRight, ddlRight)
@@ -800,13 +782,11 @@ func TestDiff_Data_NoColorFragments(t *testing.T) {
 			th := testh.New(t)
 			srcLeft := source.Source{
 				Handle:   "@test_left",
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "left.db")),
 			}
 			srcRight := source.Source{
 				Handle:   "@test_right",
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "right.db")),
 			}
 			th.ExecSQL(&srcLeft, ddl)
 			th.ExecSQL(&srcRight, ddl)
@@ -1444,8 +1424,7 @@ func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
 			require.NoError(t, ioz.CopyFile(rightPath, proj.Abs(sakila.PathSL3), true))
 			srcRight := source.Source{
 				Handle:   "@test_right",
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + rightPath,
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+rightPath),
 			}
 			th.ExecSQL(&srcRight, "DELETE FROM actor WHERE actor_id IN (2, 4, 6, 8, 10)")
 
@@ -1556,7 +1535,7 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 			for tbl, orderBy := range map[string]string{left: tc.left, right: tc.right} {
 				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String"+tc.cols+
 					") ENGINE = MergeTree ORDER BY "+orderBy)
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 			}
 
 			insert := "INSERT INTO `%s` (id, v) SELECT number, toString(number %% 1000) FROM numbers(%d)"
@@ -1594,7 +1573,7 @@ func TestDiff_Data_StableRead_DuckDB(t *testing.T) {
 	tbl := stringz.UniqTableName("sq1804_tbl")
 	view := stringz.UniqTableName("sq1804_view")
 
-	db, err := sql.Open("duckdb", strings.TrimPrefix(src.Location, "duckdb://"))
+	db, err := sql.Open("duckdb", strings.TrimPrefix(src.Location.Reveal(), "duckdb://"))
 	require.NoError(t, err)
 	for _, stmt := range []string{
 		"CREATE TABLE " + tbl + " AS SELECT range AS id FROM range(300000)",
@@ -1652,7 +1631,7 @@ func TestDiff_Data_StableRead_ClickHouse_SortFails(t *testing.T) {
 	right := stringz.UniqTableName("sq1598_right")
 	for _, tbl := range []string{left, right} {
 		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
-		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 		th.ExecSQL(src, "INSERT INTO `"+tbl+"` SELECT number, toString(number) FROM numbers(1000)")
 	}
 
@@ -1703,7 +1682,7 @@ func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
 			right := stringz.UniqTableName("sq1598_right")
 			for tbl, cols := range map[string]string{left: "id UInt32, v String", right: tc.rightCols} {
 				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` ("+cols+") ENGINE = MergeTree ORDER BY tuple()")
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 			}
 			// The same rows, in a different order, each insert its own part,
 			// and the right table has one more row.
@@ -1935,7 +1914,7 @@ func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 			right := stringz.UniqTableName("sq1598_right")
 			for tbl, cols := range map[string]string{left: tc.left, right: tc.right} {
 				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` ("+cols+") ENGINE = "+tc.engine)
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 			}
 
 			allRows := strings.Join(tc.rows, ", ")
@@ -1980,7 +1959,7 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 	missing := stringz.UniqTableName("sq1598_missing")
 	for _, tbl := range []string{left, right, empty1, empty2} {
 		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
-		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 	}
 	// The same rows, each insert its own part, in the opposite order.
 	rows := []string{"(1,'a')", "(2,'b')", "(3,'c')", "(4,'d')"}
@@ -2002,7 +1981,7 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 	// check for rows doesn't run the side's read itself.
 	skipping := limited.Clone()
 	skipping.Handle = "@sq1598_offset"
-	skipping.Location += "&offset=1"
+	skipping.Location = skipping.Location.WithText(skipping.Location.Reveal() + "&offset=1")
 
 	testCases := []struct {
 		name        string
@@ -2158,7 +2137,7 @@ func TestDiff_Data_StableRead_ClickHouse_Materialized(t *testing.T) {
 			for tbl, rows := range map[string]string{left: tc.left, right: tc.right} {
 				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, m UInt32 MATERIALIZED id"+tc.cols+")"+
 					" ENGINE = MergeTree ORDER BY "+tc.orderBy)
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 				th.ExecSQL(src, "INSERT INTO `"+tbl+"` (id, m) SETTINGS insert_allow_materialized_columns = 1"+
 					" VALUES "+rows)
 			}
@@ -2181,10 +2160,10 @@ func withDSNParams(src *source.Source, handle, params string) *source.Source {
 	src = src.Clone()
 	src.Handle = handle
 	sep := "?"
-	if strings.Contains(src.Location, "?") {
+	if strings.Contains(src.Location.Reveal(), "?") {
 		sep = "&"
 	}
-	src.Location += sep + params
+	src.Location = src.Location.WithText(src.Location.Reveal() + sep + params)
 	return src
 }
 
@@ -2211,10 +2190,10 @@ func TestDiff_Data_StableRead_ClickHouse_ResultColumnOrder(t *testing.T) {
 			right := stringz.UniqTableName("sq1598_right")
 			th.ExecSQL(src, "CREATE TABLE `"+left+"` (a UInt8 ALIAS 3 - b, b UInt8)"+
 				" ENGINE = MergeTree ORDER BY "+orderBy)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(left)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(left)) })
 			th.ExecSQL(src, "CREATE TABLE `"+right+"` (b UInt8, a UInt8)"+
 				" ENGINE = MergeTree ORDER BY "+orderBy)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(right)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(right)) })
 			th.ExecSQL(src, "INSERT INTO `"+left+"` (b) VALUES (1), (2)")
 			th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES (1, 2), (2, 1)")
 
@@ -2239,7 +2218,7 @@ func TestDiff_Data_StableRead_ClickHouse_ResultColumnsFail(t *testing.T) {
 	right := stringz.UniqTableName("sq1598_right")
 	for _, tbl := range []string{base, right} {
 		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
-		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 		th.ExecSQL(src, "INSERT INTO `"+tbl+"` VALUES (1, 'a'), (2, 'b')")
 	}
 	th.ExecSQL(src, "CREATE VIEW `"+broken+"` AS SELECT id, v FROM `"+base+"`")
@@ -2278,9 +2257,9 @@ func TestDiff_Data_StableRead_Postgres(t *testing.T) {
 
 	th.ExecSQL(src, `CREATE TABLE "`+left+`" AS
 SELECT g AS id, repeat('x', 100) || g AS v FROM generate_series(1, 400000) g`)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(left)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(left)) })
 	th.ExecSQL(src, `CREATE TABLE "`+right+`" AS SELECT * FROM "`+left+`"`)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(right)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(right)) })
 
 	// The table must exceed the synchronized scan threshold.
 	var tblBytes, thresholdBytes int64
@@ -2312,7 +2291,7 @@ func TestDiff_Data_StableRead_Postgres_LockingView(t *testing.T) {
 	view := stringz.UniqTableName("sq1598_view")
 
 	th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 	th.ExecSQL(src, `INSERT INTO "`+tbl+`" VALUES (1,'a'),(2,'b')`)
 	th.ExecSQL(src, `CREATE VIEW "`+view+`" AS SELECT * FROM "`+tbl+`" FOR SHARE`)
 	t.Cleanup(func() { th.ExecSQL(src, `DROP VIEW IF EXISTS "`+view+`"`) })
@@ -2333,7 +2312,7 @@ func TestDiff_Data_StableRead_Postgres_Note(t *testing.T) {
 	right := stringz.UniqTableName("sq1598_right")
 	for _, tbl := range []string{left, right} {
 		th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
-		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 	}
 	th.ExecSQL(src, `INSERT INTO "`+left+`" VALUES (1,'a'),(2,'b'),(3,'c')`)
 	th.ExecSQL(src, `INSERT INTO "`+right+`" VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d')`)
@@ -2456,13 +2435,11 @@ func TestDiff_Data_StopTrailer(t *testing.T) {
 			th := testh.New(t)
 			srcLeft := source.Source{
 				Handle:   "@test_left",
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "left.db")),
 			}
 			srcRight := source.Source{
 				Handle:   "@test_right",
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "right.db")),
 			}
 			th.ExecSQL(&srcLeft, tc.ddl)
 			th.ExecSQL(&srcRight, tc.ddl)
@@ -2581,13 +2558,11 @@ func TestDiff_Data_MissingTable(t *testing.T) {
 			th := testh.New(t)
 			srcLeft := source.Source{
 				Handle:   "@test_left",
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "left.db")),
 			}
 			srcRight := source.Source{
 				Handle:   "@test_right",
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "right.db")),
 			}
 			th.ExecSQL(&srcLeft, sharedDDL)
 			th.ExecSQL(&srcRight, sharedDDL)
@@ -2713,13 +2688,11 @@ func runDiffHunkHeader(t *testing.T, format, tbl string, unified int, leftInsert
 
 	srcLeft := source.Source{
 		Handle:   "@test_left",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + leftPath,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+leftPath),
 	}
 	srcRight := source.Source{
 		Handle:   "@test_right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + rightPath,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+rightPath),
 	}
 
 	ddl := fmt.Sprintf(`CREATE TABLE "%s" ("id" INTEGER PRIMARY KEY, "val" TEXT)`, tbl)
@@ -2782,8 +2755,7 @@ func TestDiff_Data_QuotedTableNames(t *testing.T) {
 	newSrc := func(handle string, val int) source.Source {
 		src := source.Source{
 			Handle:   handle,
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 		}
 		db := th.OpenDB(&src)
 		for _, stmt := range []string{
@@ -2843,9 +2815,9 @@ func TestDiff_Source_ListedNotFound(t *testing.T) {
 
 			newSrc := func(handle string) source.Source {
 				src := source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+					Handle: handle,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
 				for _, stmt := range []string{
 					"CREATE TABLE gone (v INTEGER)",
@@ -2902,9 +2874,9 @@ func TestDiff_Table_MissingBothSides(t *testing.T) {
 
 			newSrc := func(handle string) source.Source {
 				src := source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+					Handle: handle,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
 				th.ExecSQL(&src, "CREATE TABLE t (v INTEGER)")
 				return src
@@ -3006,9 +2978,9 @@ func TestDiff_Table_QueryableWithoutMeta(t *testing.T) {
 
 			newSrc := func(handle, tbl string) source.Source {
 				src := source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+					Handle: handle,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
 				th.ExecSQL(&src, "CREATE TABLE "+tbl+" (v INTEGER)")
 				return src
@@ -3070,9 +3042,9 @@ func TestDiff_Table_ListedNotFound(t *testing.T) {
 
 			newSrc := func(handle string, stmts ...string) source.Source {
 				src := source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+					Handle: handle,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
 				for _, stmt := range stmts {
 					th.ExecSQL(&src, stmt)
@@ -3136,9 +3108,9 @@ func TestDiff_Table_BothListedNoMeta(t *testing.T) {
 
 			newSrc := func(handle string) source.Source {
 				src := source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+					Handle: handle,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
 				for _, stmt := range []string{
 					"CREATE TABLE gone (v INTEGER)",
@@ -3220,7 +3192,7 @@ func TestDiff_Table_MetaErrorNotCanceled(t *testing.T) {
 
 	csvPath := filepath.Join(dir, "x.csv")
 	require.NoError(t, os.WriteFile(csvPath, []byte("a,b\n1,2\n"), 0o600))
-	src := source.Source{Handle: "@meta_err_csv", Type: drivertype.CSV, Location: csvPath}
+	src := source.Source{Handle: "@meta_err_csv", Location: location.Parse(drivertype.CSV, csvPath)}
 
 	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
 	defer cancel()
@@ -3262,9 +3234,9 @@ func TestDiff_Table_ListedMatchIsASCIIOnly(t *testing.T) {
 
 			newSrc := func(handle string, stmts ...string) source.Source {
 				src := source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+					Handle: handle,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
 				for _, stmt := range stmts {
 					th.ExecSQL(&src, stmt)
@@ -3317,8 +3289,7 @@ func TestDiff_Data_SqlitePrefixedTable(t *testing.T) {
 	newSrc := func(handle string, val int) source.Source {
 		src := source.Source{
 			Handle:   handle,
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 		}
 		th.ExecSQL(&src, "CREATE TABLE sqlite1data (v INTEGER)")
 		th.ExecSQL(&src, fmt.Sprintf("INSERT INTO sqlite1data VALUES (%d)", val))

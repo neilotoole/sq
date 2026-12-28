@@ -3,7 +3,9 @@ package yamlstore
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -21,9 +23,13 @@ import (
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -1063,6 +1069,44 @@ func Test_Store_Load_RejectsBrokenConfig(t *testing.T) {
 	}
 }
 
+// Test_Store_Load_BrokenConfigOmitsPassword verifies that the error for a config
+// with invalid YAML doesn't show the lines around the problem, which can have a
+// source's password.
+func Test_Store_Load_BrokenConfigOmitsPassword(t *testing.T) {
+	setBuildVersion(t, "v0.55.0")
+	noop := func(_ context.Context, b []byte) ([]byte, error) { return b, nil }
+
+	const cfgContent = `config.version: v0.34.0
+collection:
+  sources:
+    - handle: "@pg"
+      driver: postgres
+      location: postgres://alice:hunter2@db/sakila
+      %s
+`
+	testCases := []struct {
+		name    string
+		line    string
+		wantErr string
+	}{
+		{"syntax", `catalog: "sakila`, "[7:16]"},
+		{"type", "options: 7", "[7:16]"},
+	}
+
+	for _, tc := range testCases {
+		for _, registry := range []UpgradeRegistry{nil, {"v0.34.0": noop}} {
+			t.Run(tu.Name(tc.name, registry != nil), func(t *testing.T) {
+				_, cfgPath := writeTestConfig(t, fmt.Sprintf(cfgContent, tc.line))
+				store := &Store{Path: cfgPath, OptionsRegistry: &options.Registry{}, UpgradeRegistry: registry}
+
+				_, err := store.Load(lg.NewContext(context.Background(), lgt.New(t)))
+				require.ErrorContains(t, err, tc.wantErr)
+				require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+			})
+		}
+	}
+}
+
 // Test_Store_Load_RepairsDanglingActiveSource verifies doLoad's integrity
 // repair path: a config whose active.source references a missing handle is
 // repaired (active source unset) and persisted, and a re-load then
@@ -1408,4 +1452,39 @@ collection:
 	require.NoError(t, err)
 	require.Contains(t, string(data), "ingest.sample-size: 0", "the saved config keeps the value")
 	require.Contains(t, string(data), "conn.max-idle-time: 5 minutes", "the saved config keeps the value")
+}
+
+// TestStore_Save_EncodeError verifies that a config can't be encoded other than
+// through its record, which would write a file without the sources, and that a
+// save that fails to encode leaves the file as it was.
+func TestStore_Save_EncodeError(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+
+	cfg := config.New()
+	require.NoError(t, cfg.Collection.Add(&source.Source{
+		Handle: "@pg", Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
+	}))
+
+	noColl := config.New()
+	noColl.Collection = nil
+	for _, v := range []any{cfg, *cfg, noColl, *noColl} {
+		_, err := json.Marshal(v)
+		require.Error(t, err)
+		_, err = ioz.MarshalYAML(v)
+		require.Error(t, err)
+	}
+
+	store := &Store{Path: filepath.Join(tu.TempDir(t), "sq.yml"), OptionsRegistry: &options.Registry{}}
+	require.NoError(t, store.save(ctx, cfg, false))
+	before, err := os.ReadFile(store.Path)
+	require.NoError(t, err)
+	require.Contains(t, string(before), "postgres://u:hunter2@h/d")
+
+	// A channel can't be encoded. The options aren't validated, so that the
+	// value reaches the encoder.
+	cfg.Options["unencodable"] = make(chan int)
+	require.Error(t, store.save(ctx, cfg, false))
+	after, err := os.ReadFile(store.Path)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after))
 }

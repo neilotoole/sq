@@ -170,7 +170,6 @@ func TestCmdHelp_topic(t *testing.T) {
 		{"config", "keyring"},
 		{"config", "set"},
 		{"slq"},
-		{"scratch"},
 		{"man"},
 		{"x", "progress"},
 	} {
@@ -289,7 +288,7 @@ func TestCreateTable_bytes(t *testing.T) {
 			data := []any{fixt.GopherFilename, fBytes}
 
 			require.Equal(t, int64(1), th.CreateTable(true, src, tblDef, data))
-			th.DropTable(src, tablefq.From(tblDef.Name))
+			th.DropTable(src, tablefq.New(tblDef.Name))
 		})
 	}
 }
@@ -322,7 +321,7 @@ func TestOutputRaw(t *testing.T) {
 			t.Parallel()
 
 			th, src, _, _, _ := testh.NewWith(t, handle)
-			tu.SkipIf(t, src.Type == drivertype.ClickHouse,
+			tu.SkipIf(t, src.Type() == drivertype.ClickHouse,
 				"ClickHouse: kind.Bytes roundtrips as kind.Text (see drivers/clickhouse/README.md Known Limitation #4)")
 
 			// Sanity check
@@ -340,7 +339,7 @@ func TestOutputRaw(t *testing.T) {
 			// Create the table and insert data
 			insertRow := []any{fixt.GopherFilename, wantBytes}
 			require.Equal(t, int64(1), th.CreateTable(true, src, tblDef, insertRow))
-			defer th.DropTable(src, tablefq.From(tblDef.Name))
+			defer th.DropTable(src, tablefq.New(tblDef.Name))
 
 			// 1. Query and check that libsq is returning bytes correctly.
 			query := fmt.Sprintf("SELECT col_bytes FROM %s WHERE col_name = '%s'",
