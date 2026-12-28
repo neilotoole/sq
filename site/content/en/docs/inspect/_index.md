@@ -486,7 +486,7 @@ $ sq inspect @sakila/my.rental --yaml
 ```yaml
 # ...
 unique_constraints:
-- name: rental_date
+- name: rental_date # No two rentals can have the same values in all three columns
   table: rental
   columns:
   - rental_date
@@ -494,21 +494,21 @@ unique_constraints:
   - customer_id
 # ...
 indexes:
-- name: idx_fk_customer_id
+- name: idx_fk_customer_id # An ordinary index
   table: rental
   columns:
   - customer_id
   unique: false
   type: BTREE
 # ...
-- name: PRIMARY
+- name: PRIMARY # Made by the database for the primary key
   table: rental
   columns:
   - rental_id
   unique: true
   primary: true
   type: BTREE
-- name: rental_date
+- name: rental_date # Made by the database for the unique constraint
   table: rental
   columns:
   - rental_date
@@ -519,14 +519,11 @@ indexes:
 # ...
 ```
 
-- `unique_constraints`: the `UNIQUE` constraints. Here, no two rentals can have the same date,
-  inventory item and customer. The primary key isn't in this list: see `primary_key` in each column.
-- `indexes`: the indexes, including the ones that the database made for a primary key or a unique
-  constraint. Here, those are `PRIMARY` and `rental_date`. Oracle and DuckDB
-  [leave out](/docs/inspect/table#indexes) some of these.
+The primary key isn't in `unique_constraints`: see `primary_key` in each column. On Oracle and DuckDB,
+`indexes` [leaves out](/docs/inspect/table#indexes) some of the indexes that the database made.
 
-`sq` doesn't report these for every database. For ClickHouse, for example, it reports neither. To list
-the indexes in a source that aren't unique, see the
+`sq` doesn't report these fields for every database. For ClickHouse, for example, it reports neither.
+To list the indexes in a source that aren't unique, see the
 [cookbook](/docs/cookbook#list-non-unique-indexes).
 
 ### Indexes in verbose text {#how-verbose-text-marks-redundant-index-entries}
@@ -573,19 +570,16 @@ $ sq inspect @sakila/ch.visits --yaml
 ```yaml
 # ...
 layout:
-  sort_order:
+  sort_order: # By user, and then by day
   - column: user_id
     direction: asc
   - expr: toDate(ts)
     direction: asc
-  partitioning:
+  partitioning: # One partition for each month
     method: value
     keys:
     - expr: toYYYYMM(ts)
 ```
-
-- `sort_order`: the order of the rows. Here, they're sorted by user, and then by day.
-- `partitioning`: how the table is split. Here, there's a partition for each month.
 
 The [table reference](/docs/inspect/table#layout) describes each field. To list the partitioned
 tables in a source, see the [cookbook](/docs/cookbook#list-partitioned-tables).
