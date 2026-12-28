@@ -82,7 +82,11 @@ func keywords(cql string) []string {
 		switch {
 		case strings.HasPrefix(cql, "--"), strings.HasPrefix(cql, "//"):
 			// A carriage return ends a comment too.
-			cql = cql[strings.IndexAny(cql+"\n", "\r\n"):]
+			n := strings.IndexAny(cql, "\r\n")
+			if n < 0 {
+				return words
+			}
+			cql = cql[n:]
 		case strings.HasPrefix(cql, "/*"):
 			cql = skip(cql[2:], "*/")
 		case strings.HasPrefix(cql, "$$"):

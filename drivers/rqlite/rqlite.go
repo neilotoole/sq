@@ -179,10 +179,12 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+// connInput returns the URL that doOpen passes to gorqlite, and the options that
+// it parses out of src's location.
+func connInput(ctx context.Context, src *source.Source) (string, dsnOpts, error) {
 	loc, portAdded, err := locationWithDefaultPort(src.Location)
 	if err != nil {
-		return nil, err
+		return "", dsnOpts{}, err
 	}
 	if portAdded {
 		lg.FromContext(ctx).Debug(
@@ -192,7 +194,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		)
 	}
 
-	dsn, opts, err := dsnFromLocation(loc)
+	return dsnFromLocation(loc)
+}
+
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+	dsn, opts, err := connInput(ctx, src)
 	if err != nil {
 		return nil, err
 	}

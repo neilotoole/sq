@@ -1861,7 +1861,8 @@ func isSecretURLParam(key string, httpURL bool) bool {
 // IsSecretQueryParam reports whether the URL query parameter key
 // conventionally carries a secret value in driver connection strings,
 // e.g. "password" (sqlserver), "sslpassword" (postgres), "_auth_pass"
-// (sqlite3), and the camel-case OAuth keys "clientSecret" and
+// (sqlite3), "s3_secret_access_key" and "azure_storage_connection_string"
+// (duckdb), and the camel-case OAuth keys "clientSecret" and
 // "accessToken" (databricks) and "OAuth2Secret" (JDBC). Matching is
 // case-insensitive. Boolean toggles that merely mention passwords (e.g.
 // mysql's "allowCleartextPasswords") do not match.
@@ -1870,7 +1871,8 @@ func IsSecretQueryParam(key string) bool {
 	switch k {
 	case "password", "passwd", "pwd", "pw", "secret", "token",
 		"apikey", "api_key", "access_token", "auth_token",
-		"clientsecret", "accesstoken", "oauth2secret":
+		"clientsecret", "accesstoken", "oauth2secret",
+		"s3_secret_access_key", "azure_storage_connection_string":
 		return true
 	default:
 		return strings.HasSuffix(k, "password") ||

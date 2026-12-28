@@ -1005,17 +1005,29 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 }
 
 // moveAggregateOrder places an order_by on a later aggregate alias after that
-// projection. The order_by sorts the groups after a bare unique, or after a
-// plain projection that doesn't already expose the alias.
+// projection, if the order_by reads the rows of a unique or a row range. It then
+// sorts the groups. Where it's written, it would sort the rows of a subquery that
+// the aggregate reads, and be dropped, because a subquery that has no row range
+// doesn't render its order_by: see pipeline.renderModel.
+//
+// It moves the order_by if the columns of those rows aren't known, or if a plain
+// projection selects them, and doesn't expose the alias.
 func moveAggregateOrder(chunks []*planChunk, segs []*ast.SegmentNode, i int, kind segKind) ([]*planChunk, bool) {
+	if kind != segOrderBy {
+		return chunks, false
+	}
 	c := chunks[len(chunks)-1]
-	bareUnique := c.has[segUnique] && c.projSeg == nil && c.inputNames == nil
-	plainProjection := c.readsSubquery && c.projPlain && !c.narrowed() && !c.has[segGroup]
-	if kind != segOrderBy || c.has[segRange] || c.has[segJoin] || (!bareUnique && !plainProjection) {
+	// In a join after a unique or a row range, checkJoin decides if the name is
+	// ambiguous.
+	joinsSubquery := c.readsSubquery && c.has[segJoin]
+	unknownCols := (c.narrowed() || c.readsSubquery) && c.projSeg == nil && c.inputNames == nil && !joinsSubquery
+	plainProjection := c.readsSubquery && c.projPlain && !c.narrowed() && !c.has[segGroup] && !c.has[segJoin]
+	if !unknownCols && !plainProjection {
 		return chunks, false
 	}
 	order := segs[i]
-	next := aggregateOrderProjection(order, segs[i+1:], c.projNames)
+	bareUnique := c.has[segUnique] && !c.has[segRange] && !c.has[segJoin]
+	next := aggregateOrderProjection(order, segs[i+1:], c.projNames, unknownCols, unknownCols && !bareUnique)
 	if next < 0 {
 		return chunks, false
 	}
@@ -1029,17 +1041,35 @@ func moveAggregateOrder(chunks []*planChunk, segs []*ast.SegmentNode, i int, kin
 	return chunks, true
 }
 
-// aggregateOrderProjection returns the index of the next projection if order
-// names an aggregate alias that the current projection doesn't expose, or -1.
-func aggregateOrderProjection(order *ast.SegmentNode, following []*ast.SegmentNode, names map[string]bool) int {
+// aggregateOrderProjection returns the index in following of the next projection,
+// if order names an aggregate alias of it that isn't in names, or -1.
+//
+// If the columns of the rows aren't known, that is if unknownCols is true, it also
+// looks past a join, and past the row range ".[]", which does nothing.
+//
+// If keysFirst is true, or if it looks past one of those, it ignores an alias that's
+// also the name of a column that the query groups by: see readsKey. The order_by then
+// names that column, as in
+//
+//	.x | unique | order_by(.a) | join(.y, .k) | .x.a:b, count:a | group_by(.x.a)
+func aggregateOrderProjection(order *ast.SegmentNode, following []*ast.SegmentNode, names map[string]bool,
+	unknownCols, keysFirst bool,
+) int {
 	ob := order.Children()[0].(*ast.OrderByNode)
 	for i, seg := range following {
 		switch classifySegment(seg) {
 		case segWhere, segGroup:
 			continue
+		case segJoin, segOther:
+			// segOther is the row range ".[]".
+			if !unknownCols {
+				return -1
+			}
+			keysFirst = true
 		case segProject:
 			for _, term := range ob.Terms() {
 				if sel, ok := term.Selector().(*ast.ColSelectorNode); ok && !names[strings.ToLower(sel.ColName())] &&
+					(!keysFirst || !readsKey(seg, following, sel.ColName())) &&
 					slices.ContainsFunc(seg.Children(), func(node ast.Node) bool {
 						col, ok := node.(ast.ResultColumn)
 						return ok && col.Alias() == sel.ColName() && aggregates(col)
@@ -1048,11 +1078,35 @@ func aggregateOrderProjection(order *ast.SegmentNode, following []*ast.SegmentNo
 				}
 			}
 			return -1
-		case segOther, segSource, segJoin, segUnique, segOrderBy, segRange:
+		case segSource, segUnique, segOrderBy, segRange:
 			return -1
 		}
 	}
 	return -1
+}
+
+// readsKey returns true if a group_by in segs, or a result column of proj that has no
+// aggregate, reads a column named name. The query then groups by that column, or by
+// an expression that reads it. The group_by can name it by its alias in proj, and can
+// follow a unique or a row range that's after proj.
+func readsKey(proj *ast.SegmentNode, segs []*ast.SegmentNode, name string) bool {
+	reads := func(node ast.Node) bool {
+		return slices.ContainsFunc(ast.FindNodes[*ast.ColSelectorNode](node), func(sel *ast.ColSelectorNode) bool {
+			return strings.EqualFold(sel.ColName(), name)
+		}) || slices.ContainsFunc(ast.FindNodes[*ast.TblColSelectorNode](node), func(sel *ast.TblColSelectorNode) bool {
+			return strings.EqualFold(sel.ColName(), name)
+		})
+	}
+	for _, seg := range segs {
+		// Not a having, which can name the aggregate's alias.
+		if len(ast.FindNodes[*ast.GroupByNode](seg)) > 0 && reads(seg) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(proj.Children(), func(node ast.Node) bool {
+		col, ok := node.(ast.ResultColumn)
+		return ok && !aggregates(col) && reads(col)
+	})
 }
 
 // checkJoin returns an error if c joins a table to the subquery that it

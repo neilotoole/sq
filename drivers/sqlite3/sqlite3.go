@@ -184,6 +184,16 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 	return g, nil
 }
 
+// connInput returns the DSN that doOpen passes to go-sqlite3.
+func connInput(src *source.Source, mode driver.AccessMode) (string, error) {
+	dsn, err := dsnFromLocation(src.Location)
+	if err != nil {
+		return "", err
+	}
+
+	return connDSN(src.Handle, dsn, mode)
+}
+
 // doOpen opens src. SQLite creates a missing database file when it opens
 // it, so for a read-only mode, doOpen returns an error for a missing file
 // instead: a command that only reads doesn't leave an empty database file
@@ -193,12 +203,8 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 // mode=ro, mode=rw or immutable=1. The location's params apply in every mode, so a
 // read-write open of a "?mode=ro" source can't write to it (gh2209).
 func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
-	dsn, err := dsnFromLocation(src.Location)
+	dsn, err := connInput(src, mode)
 	if err != nil {
-		return nil, err
-	}
-
-	if dsn, err = connDSN(src.Handle, dsn, mode); err != nil {
 		return nil, err
 	}
 
