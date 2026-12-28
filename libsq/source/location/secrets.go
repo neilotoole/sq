@@ -376,7 +376,8 @@ func loginPasswords(typ drivertype.Type, text string, isURL bool) []string {
 	}
 	_, password, _ := strings.Cut(text[:end], ":")
 	port, _, _ := strings.Cut(password, ",") // There can be a list of hosts.
-	if noHost && (strings.HasPrefix(text, "[") || strings.Trim(port, "0123456789") == "") {
+	isPort := port != "" && strings.Trim(port, "0123456789") == ""
+	if noHost && (strings.HasPrefix(text, "[") || isPort) {
 		return nil // It's an IPv6 address or a port.
 	}
 	return append(pieces(typ, password), password, decodeEscapes(password))

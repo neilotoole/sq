@@ -433,6 +433,10 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			`invalid port ":hunter2" after host`, `invalid port ":xxxxx" after host`,
 		},
 		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//bob:,hunter2", nil,
+			`invalid port ":,hunter2" after host`, `invalid port ":xxxxx" after host`,
+		},
+		{
 			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//proxy:3128", nil,
 			"dial tcp proxy:3128", "dial tcp proxy:3128",
 		},
