@@ -192,7 +192,7 @@ func newPlannerContext(t *testing.T, drvr *plannerDriver) (*testh.Helper, *libsq
 	reg := driver.NewRegistry(th.Log())
 	reg.AddProvider(drivertype.SQLite, sl3)
 	reg.AddProvider(plannerType, drvr)
-	grips := driver.NewGrips(reg, th.Files(), secret.NewRegistry(), sqlite3.NewScratchSource)
+	grips := driver.NewGrips(reg, th.Files(), secret.NewRegistry(), sqlite3.ScratchEngine{})
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 
 	src := th.Source(sakila.SL3).Clone()

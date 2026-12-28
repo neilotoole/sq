@@ -232,7 +232,7 @@ func (h *Helper) init() {
 		// Helper.Source (for harness helpers that bypass Grips, e.g. the
 		// file-copy logic and openNew).
 		h.secretReg = newSecretRegistry()
-		h.grips = driver.NewGrips(h.registry, h.files, h.secretReg, sqlite3.NewScratchSource)
+		h.grips = driver.NewGrips(h.registry, h.files, h.secretReg, sqlite3.ScratchEngine{})
 		h.Cleanup.AddC(h.grips)
 
 		h.registry.AddProvider(drivertype.SQLite, &sqlite3.Provider{Log: h.Log()})

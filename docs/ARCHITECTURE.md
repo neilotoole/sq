@@ -113,6 +113,7 @@ classDiagram
             +DB(ctx) *sql.DB
             +Source() *Source
             +SQLDriver() SQLDriver
+            +BackingSource() *Source, bool
             +QualifyTable(tblName) tablefq.T
             +SourceMetadata(ctx, noSchema) *metadata.Source
             +Close() error
@@ -482,10 +483,16 @@ The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go) and
   and catalog listing, `RecordMeta`, DDL (`CreateTable`, `AlterTableAddColumn`, `DropTable`, ...)
   and insert and update statements. Document drivers don't implement it.
 - **`Grip`** is an open source: its `*sql.DB`, its `SQLDriver` and its metadata. Its `QualifyTable`
-  decides the name that a query uses for one of the source's tables. `driver.Grips` caches
-  connections by source handle, catalog and schema overrides, and access mode. It also manages the
-  scratch databases that document drivers ingest into (`OpenIngest`), and those that execute
-  queries, such as cross-source joins (`NewScratch`).
+  decides the name that a query uses for one of the source's tables. Its `BackingSource` says which
+  database holds the data, and whether that's open read-only. For a document source, that's the
+  database that the document was ingested into. `driver.Grips` caches connections by source handle,
+  catalog and schema overrides, and access mode. It also manages the scratch databases that document
+  drivers ingest into (`OpenIngest`), and those that execute queries, such as cross-source joins
+  (`NewScratch`).
+- **`ScratchEngine`** is a type of database that sq can use for its scratch databases. It creates
+  the database's file and the tables that rows are copied to, writes a value as SQL, and says
+  whether the database can hold a value exactly. sq uses SQLite's, `sqlite3.ScratchEngine`. DuckDB
+  has one too, which only tests use so far.
 
 Every driver `sq` ships is registered with the `driver.Registry` in `FinishRunInit`, in
 [`cli/run.go`](../cli/run.go), which is the definitive list. SQL drivers' providers take only a
@@ -505,10 +512,20 @@ renders the SQL and returns a [`queryPlan`](../libsq/exec_plan.go), which has th
   (`driver.PlanTableRead`). There are none if the target is a source.
 - **The final query.**
 
-Planning creates no scratch database and reads no rows, though opening a document source can ingest
-it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the plan. `ExecSLQ` executes the
-plan. If the target is a source, that's only the final query. If it's a scratch database, `ExecSLQ`
-first creates the database and copies the rows of each read to it.
+Planning creates no scratch database and doesn't read the rows of the query's tables. It can query a
+source for metadata, such as the names of a table's columns, and opening a document source can
+ingest it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the plan.
+
+`ExecSLQ` executes the plan:
+
+1. If the target is a scratch database, a [`joinEngine`](../libsq/join_engine.go) creates it, with
+   each read available as a table. sq has one engine, `copyEngine`, which copies the rows. The
+   interface leaves room for an engine that attaches a source's file instead.
+2. It executes the statements that have to come before the query on the same connection, if any. Some
+   are the caller's, such as those that start a transaction for `sq diff`. Others are from rendering
+   the query, such as MySQL's that set a variable. If planning needed that connection to check a
+   column, it has already executed the caller's.
+3. It executes the final query, and then any statements that clean up after it.
 
 [GRAMMAR.md](./GRAMMAR.md#how-slq-becomes-sql) covers the path from SLQ text to a typed
 [`ast.AST`](../libsq/ast/ast.go): a list of segments, each holding nodes such as

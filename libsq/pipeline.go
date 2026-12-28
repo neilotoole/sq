@@ -296,6 +296,7 @@ func (p *pipeline) plan() *queryPlan {
 		reads:         p.staged,
 		sql:           p.targetSQL,
 		noTableHandle: p.noTableHandle,
+		joinEngine:    copyEngine{},
 		query:         sqlQuery{rc: p.rc, text: p.targetSQL, hideSQL: len(p.qc.Args) > 0},
 	}
 	if p.tableRead != nil {
@@ -442,7 +443,7 @@ func (p *pipeline) setNoTableTarget(ctx context.Context, a *ast.AST) error {
 		return p.setScratchTarget(ctx, driver.ScratchEphemeral)
 	}
 
-	grip, err := p.openHandle(ctx, src.Handle)
+	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src))
 	if err != nil {
 		return err
 	}
