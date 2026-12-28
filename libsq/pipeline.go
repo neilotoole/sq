@@ -255,9 +255,7 @@ func childrenOf[T ast.Node](seg *ast.SegmentNode) []T {
 // newQueryPlan parses query, and returns the plan to execute it. The session arg
 // is nil if the plan is only rendered.
 func newQueryPlan(ctx context.Context, qc *QueryContext, query string, session *querySession) (*queryPlan, error) {
-	log := lg.FromContext(ctx)
-
-	a, err := ast.Parse(log, query)
+	a, err := parseQuery(ctx, qc, query)
 	if err != nil {
 		return nil, err
 	}
