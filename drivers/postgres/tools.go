@@ -1,9 +1,13 @@
 package postgres
 
 import (
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/execz"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // REVISIT: DumpCatalogCmd and DumpClusterCmd could be methods on driver.SQLDriver.
@@ -42,6 +46,14 @@ func (p *ToolParams) flag(name string) string {
 		return flagsLong[name]
 	}
 	return flagsShort[name]
+}
+
+// addConnString adds flagName and cfg's connection string to cmd's args, and tells
+// cmd that it's a location, so that logging cmd masks the password.
+func addConnString(cmd *execz.Cmd, flagName string, cfg *pgxpool.Config) {
+	connStr := cfg.ConnString()
+	cmd.Args = append(cmd.Args, flagName, connStr)
+	cmd.Locations = append(cmd.Locations, location.ParseLiteral(drivertype.Pg, connStr))
 }
 
 // DumpCatalogCmd returns the shell command to execute pg_dump for src.
@@ -86,7 +98,7 @@ func DumpCatalogCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 		// special handling for --no-owner.
 		cmd.Args = append(cmd.Args, p.flag(flagNoACL))
 	}
-	cmd.Args = append(cmd.Args, p.flag(flagDBName), cfg.ConnString())
+	addConnString(cmd, p.flag(flagDBName), cfg)
 	if p.File != "" {
 		cmd.UsesOutputFile = p.File
 		cmd.Args = append(cmd.Args, p.flag(flagFile), p.File)
@@ -130,12 +142,10 @@ func RestoreCatalogCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 		p.flag(flagClean),
 		p.flag(flagIfExists),
 		p.flag(flagCreate),
-		p.flag(flagDBName),
-		cfg.ConnString(),
 	)
+	addConnString(cmd, p.flag(flagDBName), cfg)
 
 	if p.File != "" {
-		cmd.UsesOutputFile = p.File
 		cmd.Args = append(cmd.Args, p.File)
 	}
 
@@ -188,8 +198,8 @@ func DumpClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 		cmd.Args,
 		p.flag(flagNoPassword),
 		p.flag(flagDatabase), cfg.ConnConfig.Database,
-		p.flag(flagDBName), cfg.ConnString(),
 	)
+	addConnString(cmd, p.flag(flagDBName), cfg)
 
 	if p.File != "" {
 		cmd.Args = append(cmd.Args, p.flag(flagFile), p.File)
@@ -225,7 +235,7 @@ func RestoreClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 		cmd.ProgressFromStderr = true
 		cmd.Args = append(cmd.Args, p.flag(flagVerbose))
 	}
-	cmd.Args = append(cmd.Args, p.flag(flagDBName), cfg.ConnString())
+	addConnString(cmd, p.flag(flagDBName), cfg)
 	if p.File != "" {
 		cmd.Args = append(cmd.Args, p.flag(flagFile), p.File)
 	}
@@ -271,7 +281,7 @@ func ExecCmd(src *source.Source, p *ExecToolParams) (*execz.Cmd, error) {
 	if !p.Verbose {
 		cmd.Args = append(cmd.Args, p.flag(flagQuiet))
 	}
-	cmd.Args = append(cmd.Args, p.flag(flagDBName), cfg.ConnString())
+	addConnString(cmd, p.flag(flagDBName), cfg)
 	if p.ScriptFile != "" {
 		cmd.Args = append(cmd.Args, p.flag(flagFile), p.ScriptFile)
 	}

@@ -3,3 +3,7 @@
 
 # Genuine Excel "CSV UTF-8" export: keep its BOM and CRLF line endings byte for byte.
 drivers/csv/testdata/actor_excel_csv_utf8_bom.csv -text
+
+# Location golden files. Tests write these with -update, and some are over 500 KB. Marked as
+# generated, they're collapsed in a pull request on GitHub, so the code changes are easy to find.
+**/testdata/location_golden.txt linguist-generated=true

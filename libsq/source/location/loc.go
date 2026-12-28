@@ -1,0 +1,294 @@
+package location
+
+import (
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+)
+
+// Loc is a source location, such as a DSN, URL or file path, which can have a
+// secret in it. Formatting or logging a Loc shows it redacted, and encoding it
+// fails unless MarshalAs chose the text. Reveal returns the raw text.
+//
+// A Loc's text is either as it's stored in sq.yml, where ${scheme:path} is a
+// placeholder (see Parse), or resolved, where it's literal (see ParseLiteral).
+//
+// A Loc is immutable, and the zero Loc is valid and has no text. Loc isn't
+// comparable with ==: use Equal.
+//
+// Don't call Reveal through a type parameter, or through an unnamed struct or
+// interface type, such as struct{ Loc } or interface{ Reveal() string }. The lint
+// rule that limits which files may call it can't see those. Nor does it see a call
+// through a function value, such as the one that output.Printing.LocText returns,
+// or one in a file that isn't built on Linux, where CI runs lint.
+//
+// A failing require.Equal on a Loc, or on a struct that holds one, prints the
+// raw text in its diff, so tests with real credentials shouldn't compare that
+// way.
+type Loc struct {
+	_ [0]func() // makes Loc non-comparable: use Equal
+	// Two pointers, because fmt ignores Loc's methods if it's in an unexported field, and then
+	// verbs such as %s print what the first pointer points to.
+	p **locData
+}
+
+// locData is the contents of a Loc. Don't add anything that's filled after
+// construction, such as a cache, because Locs with equal contents must be equal
+// according to reflect.DeepEqual.
+type locData struct {
+	typ  drivertype.Type
+	text string
+
+	// marshalText is the text that MarshalAs chose, if marshalChosen.
+	marshalText string
+
+	resolved      bool
+	marshalChosen bool
+}
+
+// newLoc returns the Loc that holds d.
+func newLoc(d locData) Loc {
+	if d == (locData{}) {
+		// So that it's equal to the zero Loc according to reflect.DeepEqual.
+		return Loc{}
+	}
+	p := &d
+	return Loc{p: &p}
+}
+
+// data returns a copy of l's contents.
+func (l Loc) data() locData {
+	if l.p == nil {
+		return locData{}
+	}
+	return **l.p
+}
+
+// Parse returns the Loc for text as it's stored in sq.yml, in which ${scheme:path} is a
+// placeholder and "$$" is a literal "$".
+func Parse(typ drivertype.Type, text string) Loc {
+	return newLoc(locData{typ: typ, text: text})
+}
+
+// ParseLiteral returns the Loc for resolved text, in which "$" has no special meaning.
+func ParseLiteral(typ drivertype.Type, text string) Loc {
+	return newLoc(locData{typ: typ, text: text, resolved: true})
+}
+
+// Type returns the driver type, which can be drivertype.None.
+func (l Loc) Type() drivertype.Type {
+	return l.data().typ
+}
+
+// WithType returns a Loc of type typ with l's text, resolved if l is. It doesn't
+// keep the text that MarshalAs chose.
+func (l Loc) WithType(typ drivertype.Type) Loc {
+	d := l.data()
+	return newLoc(locData{typ: typ, text: d.text, resolved: d.resolved})
+}
+
+// WithText returns a Loc of l's type with text, resolved if l is. It doesn't
+// keep the text that MarshalAs chose.
+func (l Loc) WithText(text string) Loc {
+	d := l.data()
+	return newLoc(locData{typ: d.typ, text: text, resolved: d.resolved})
+}
+
+// Resolved returns true if l's text is literal, rather than a placeholder
+// template.
+func (l Loc) Resolved() bool {
+	return l.data().resolved
+}
+
+// IsZero returns true if l is the zero Loc, which has nothing to encode. It's
+// here for omitempty and omitzero: without it, goccy, which writes sq.yml, sees
+// a struct with no exported field and silently leaves every Loc out.
+func (l Loc) IsZero() bool {
+	return l.p == nil
+}
+
+// Empty returns true if l has no text, or only whitespace.
+func (l Loc) Empty() bool {
+	return strings.TrimSpace(l.data().text) == ""
+}
+
+// Equal returns true if l and other have the same text. Nothing else is
+// compared.
+func (l Loc) Equal(other Loc) bool {
+	return l.data().text == other.data().text
+}
+
+// Refs returns the placeholders in l's text, in order. A resolved Loc has none.
+// It returns an error if a placeholder is malformed.
+func (l Loc) Refs() ([]secret.Ref, error) {
+	d := l.data()
+	if d.resolved {
+		return nil, nil
+	}
+	return secret.ExtractRefs(d.text)
+}
+
+// Err returns why l doesn't parse, without quoting it, or nil if it does. It's
+// also nil if sq has no grammar for l's driver.
+//
+// If l isn't resolved, its placeholders can supply what's missing, so an error
+// doesn't mean that it can't be used.
+func (l Loc) Err() error {
+	p, ok := l.data().parse()
+	if !ok || p.err == nil {
+		return nil
+	}
+	if p.err.offset < 0 {
+		return errz.Errorf("invalid %s location: %s", drivertype.Pg, p.err.problem)
+	}
+	return errz.Errorf("invalid %s location: %s at byte %d", drivertype.Pg, p.err.problem, p.err.offset+1)
+}
+
+// Kind returns the kind of location, as KindOf does.
+func (l Loc) Kind() Kind {
+	return KindOf(l.data().text)
+}
+
+// Scheme returns l's URL scheme if sq knows it, as the function Scheme does.
+func (l Loc) Scheme() string {
+	return Scheme(l.data().text)
+}
+
+// Filename returns the final component of the file or URL path. It returns an error
+// if l is a SQL database's location. The error doesn't show a secret.
+func (l Loc) Filename() (string, error) {
+	text := l.data().text
+	if IsSQL(text) {
+		return "", errz.Errorf("location is not a file: %s", l)
+	}
+
+	fields, err := ParseFields(text)
+	if err != nil {
+		return "", err
+	}
+	return fields.Name + fields.Ext, nil
+}
+
+// Ambiguous returns true if sq can't tell which part of the location is the
+// password, or if there's a login or a "=" in a part that an error can quote. Then
+// don't quote any of it, such as in a driver's error. For example, the password has
+// an unescaped '/', '?' or '#', "@host" is missing, or a Postgres URL has
+// "?dbname=postgres://user:password@host/db".
+func (l Loc) Ambiguous() bool {
+	d := l.data()
+	if p, ok := d.parse(); ok {
+		return p.ambiguous()
+	}
+	return isAmbiguous(d.text)
+}
+
+// String returns the location for errors and logs. It's the same as Display,
+// except that an HTTP URL retains at most its scheme, host and port, because its
+// path and query can carry credentials.
+func (l Loc) String() string {
+	d := l.data()
+	if p, ok := d.parse(); ok {
+		return p.display(d.text)
+	}
+	return redactForDiagnostics(d.text, d.resolved)
+}
+
+// Format implements fmt.Formatter. Every verb formats the result of String.
+func (l Loc) Format(state fmt.State, verb rune) {
+	_, _ = fmt.Fprintf(state, fmt.FormatString(state, verb), l.String())
+}
+
+// LogValue implements slog.LogValuer. It returns the result of String.
+func (l Loc) LogValue() slog.Value {
+	return slog.StringValue(l.String())
+}
+
+// Display returns the location to show to the user, with each secret masked as
+// "xxxxx". If any part of l could be the password, that's the whole location, other
+// than the scheme of a Postgres URL. For Postgres, the value of a param is shown only
+// if ClassifyParam says that it's safe and there's no login or "=" in it, and all that
+// follows a placeholder at the start is masked.
+//
+// A placeholder isn't a secret, so it's kept, except in the password position,
+// or where a secret is part placeholder and part literal text. If l is resolved,
+// text shaped like a placeholder is masked like any other secret.
+//
+// The masking can miss part of a quoted password in a SQL Server connection
+// string: password={hunter;2} becomes password=xxxxx;2}. See
+// https://github.com/neilotoole/sq/issues/2359.
+func (l Loc) Display() string {
+	d := l.data()
+	if p, ok := d.parse(); ok {
+		return p.display(d.text)
+	}
+	if d.resolved {
+		return redactLiteral(d.text)
+	}
+	return redact(d.text)
+}
+
+// Short returns a short form of the location: the base name of a file, such as
+// data.xlsx, or user@host[:port]/db for a database URL, which leaves out the
+// password. For Databricks it's host/catalog[.schema], and for BigQuery it's
+// project/dataset. Any other form, such as a keyword connection string, isn't
+// shortened, only masked. As with Display, the masking can miss part of a quoted
+// password in a SQL Server string. If Display masks all of l, so does Short.
+func (l Loc) Short() string {
+	d := l.data()
+	if p, ok := d.parse(); ok {
+		return p.short(d.text)
+	}
+	return shortForDriver(d.text, d.typ, d.resolved)
+}
+
+// Stripped returns the location with each secret removed instead of masked, for
+// example as a shell completion candidate. It's empty if Display masks all of l. A
+// placeholder that's a whole secret is kept, unless l is resolved: then text shaped
+// like one is removed like any other secret.
+//
+// For Postgres, it removes what Display masks, which can be more than a secret:
+// "host=db;user=alice" gives an empty host, because pgx reads all of it as the host.
+// It's also empty if Display masks all that follows a placeholder at the start, as in
+// "${env:BASE}/x", or if Display would mask all of the result.
+//
+// For any other driver, it removes only the password and the secret query params of
+// a URL: another form, such as a keyword connection string, keeps its password.
+func (l Loc) Stripped() string {
+	d := l.data()
+	if p, ok := d.parse(); ok {
+		return p.stripped(d.text)
+	}
+	if d.resolved {
+		return stripSecretsRaw(d.text, nil)
+	}
+	return stripSecrets(d.text)
+}
+
+// Reveal returns the raw text, including any secret. Use it only where the text
+// itself is needed, such as to connect or to write sq.yml. A lint rule in
+// .golangci.yml lists the files that may call it.
+func (l Loc) Reveal() string {
+	return l.data().text
+}
+
+// MarshalText implements encoding.TextMarshaler. It returns an error unless
+// MarshalAs chose the text, so that a Loc isn't encoded by accident, either raw
+// or redacted.
+func (l Loc) MarshalText() ([]byte, error) {
+	d := l.data()
+	if !d.marshalChosen {
+		return nil, errz.New("location: no text was chosen to encode it as")
+	}
+	return []byte(d.marshalText), nil
+}
+
+// MarshalAs returns a copy of l that is encoded as text, for example l.Display().
+func (l Loc) MarshalAs(text string) Loc {
+	d := l.data()
+	d.marshalText, d.marshalChosen = text, true
+	return newLoc(d)
+}

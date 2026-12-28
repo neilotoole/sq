@@ -42,6 +42,9 @@ collection:
     - handle: '@sakila_dbx'
       driver: databricks
       location: ${env:SQ_TEST_SRC__SAKILA_DBX}
+    - handle: '@sakila_bq'
+      driver: bigquery
+      location: ${env:SQ_TEST_SRC__SAKILA_BQ}
     - handle: '@sakila_xlsx'
       driver: xlsx
       location: '${env:SQ_ROOT}/drivers/xlsx/testdata/sakila.xlsx'

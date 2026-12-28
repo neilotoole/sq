@@ -47,7 +47,8 @@ func buildCreateTableStmt(tblDef *schema.Table) string {
 			buf.WriteString(" COLLATE NOCASE")
 		}
 
-		if col.Name == tblDef.PKColName {
+		// A column can be named "", which PKColName also is if there's no key.
+		if tblDef.PKColName != "" && col.Name == tblDef.PKColName {
 			buf.WriteString(" PRIMARY KEY")
 			if tblDef.AutoIncrement {
 				buf.WriteString(" AUTOINCREMENT")

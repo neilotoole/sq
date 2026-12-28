@@ -40,8 +40,7 @@ import (
 // one-off statement per row.
 //
 // Atomicity is left to the caller's transaction. DBWriter, which inserts
-// query results, wraps the whole insert in one. Without a transaction, as
-// when ingest writes to an Oracle scratch source on a bare connection, a batch
+// query results, wraps the whole insert in one. Without a transaction, a batch
 // that fails partway can leave its earlier rows committed, on either path:
 // Oracle array DML processes rows up to the failing one, and go-ora
 // autocommits. Earlier batches are committed in that case anyway.

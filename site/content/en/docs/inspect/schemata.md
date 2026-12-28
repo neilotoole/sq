@@ -5,7 +5,7 @@ description: The fields of sq inspect --schemata output
 lead: ""
 draft: false
 images: []
-weight: 1225
+weight: 1226
 toc: true
 url: /docs/inspect/schemata
 ---
@@ -22,7 +22,7 @@ Here are the schemas in the Postgres [Sakila](https://github.com/neilotoole/sq/b
 database:
 
 ```shell
-$ sq inspect @sakila_pg --schemata --yaml
+$ sq inspect @sakila/pg --schemata --yaml
 ```
 
 `sq` produces output similar to this, but without the comments:
@@ -71,6 +71,7 @@ Databases differ in what they call a catalog and a schema:
 - **MySQL**: a database is a schema, and the catalog is always `def`.
 - **ClickHouse**: each database is both a schema and a catalog, so the two names are the same.
 - **Oracle**: the catalog is the database name, such as `SAKILA`, for every schema.
+- **BigQuery**: a dataset is a schema, and the catalog is the project.
 - **Cassandra**: a keyspace is a schema, and the catalog is the name of the cluster.
 
 ### `owner` {#schema-owner}
@@ -81,11 +82,8 @@ jq: `.[].owner` · string
 The user or role that owns the schema, such as `sakila` or `dbo`. Not present when the database
 doesn't report owners, as on MySQL, ClickHouse, Oracle and SQLite.
 
-```shell
-$ sq inspect @sakila_my --schemata --yaml
-```
-
-```yaml
+```shell {output=yaml}
+$ sq inspect @sakila/my --schemata --yaml
 - schema: information_schema
   catalog: def
 - schema: mysql
@@ -109,10 +107,10 @@ jq: `.[].active` · boolean
 `true` on the source's active schema: the one `sq` reads tables from, and the
 [`schema`](/docs/inspect/source#source-schema) field of
 [`sq inspect @source`](/docs/inspect/source). Not present on the other schemas. Use
-[`--src.schema`](/docs/source#source-override) to make a different schema active.
+[`--src.schema`](/docs/source#override-the-schema) to make a different schema active.
 
 ## Other catalogs
 
 `--schemata` lists the schemas in the active catalog. To list the schemas in a different catalog,
-supply `CATALOG.` to [`--src.schema`](/docs/source#source-override). See
+supply `CATALOG.` to [`--src.schema`](/docs/source#override-the-schema). See
 [Schemata](/docs/inspect#schemata).

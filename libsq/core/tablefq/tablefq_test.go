@@ -63,25 +63,3 @@ func TestNew(t *testing.T) {
 	require.Empty(t, got.Catalog)
 	require.Empty(t, got.Schema)
 }
-
-func TestFrom(t *testing.T) {
-	t.Run("string", func(t *testing.T) {
-		require.Equal(t, tablefq.T{Table: "actor"}, tablefq.From("actor"))
-	})
-
-	t.Run("T", func(t *testing.T) {
-		in := tablefq.T{Catalog: "sakila", Schema: "public", Table: "actor"}
-		require.Equal(t, in, tablefq.From(in))
-	})
-}
-
-func TestFormat(t *testing.T) {
-	t.Run("string", func(t *testing.T) {
-		require.Equal(t, `"actor"`, tablefq.Format("actor", stringz.DoubleQuote))
-	})
-
-	t.Run("T", func(t *testing.T) {
-		in := tablefq.T{Schema: "public", Table: "actor"}
-		require.Equal(t, `"public"."actor"`, tablefq.Format(in, stringz.DoubleQuote))
-	})
-}

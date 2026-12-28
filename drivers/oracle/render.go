@@ -297,3 +297,9 @@ func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Ta
 	_, err := db.ExecContext(ctx, stmt)
 	return errw(err)
 }
+
+// renderBitwiseNot implements render.Renderer.BitwiseNot. Oracle has no ~
+// operator, nor a bitwise-not function. In two's complement, ~x is -x-1.
+func renderBitwiseNot(operand string) string {
+	return "-(" + operand + ")-1"
+}

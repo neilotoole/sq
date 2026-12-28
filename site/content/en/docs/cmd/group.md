@@ -15,8 +15,8 @@ url: /docs/cmd/group
 organize sources.
 
 Use `sq group --json` to see the active group with its sources and subgroups.
-Supplying a group name changes the active group. To preview the JSON structure
-without switching groups, run `sq group prod --jsonschema`.
+Supplying a group name changes the active group. To print the
+{{< jsonschema "group/group" >}} without switching groups, run `sq group prod --jsonschema`.
 
 ## Reference
 

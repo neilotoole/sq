@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // Origin of the config path.
@@ -333,7 +334,8 @@ func (fs *Store) save(ctx context.Context, cfg *config.Config, strictOpts bool) 
 		return err
 	}
 
-	data, err := ioz.MarshalYAML(cfg)
+	// The file keeps each location as it is, secrets and placeholders included.
+	data, err := ioz.MarshalYAML(cfg.Record(location.Loc.Reveal))
 	if err != nil {
 		return err
 	}

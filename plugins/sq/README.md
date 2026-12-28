@@ -11,7 +11,7 @@ With the skill loaded, an agent knows how to:
 - pick an output format, and use the JSON Schemas for scripting
 - inspect, diff and copy tables and databases
 - work with each supported database (Postgres, MySQL, SQL Server, SQLite, DuckDB, ClickHouse,
-  Oracle, rqlite, Databricks and Cassandra) and file format (CSV, TSV, JSON and Excel)
+  Oracle, rqlite, Databricks, BigQuery and Cassandra) and file format (CSV, TSV, JSON and Excel)
 
 ## Requirements
 
