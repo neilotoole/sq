@@ -20,6 +20,7 @@ function createCopyButton(highlightDiv) {
   const button = document.createElement("button");
   button.className = "btn btn-copy";
   button.type = "button";
+  button.dataset.label = copyLabel(chromaDiv.querySelector("code"));
   button.addEventListener("click", () => copyCodeToClipboard(button, highlightDiv));
 
   chromaDiv.insertBefore(button, chromaDiv.firstChild);
@@ -28,6 +29,15 @@ function createCopyButton(highlightDiv) {
 document.querySelectorAll(".highlight").forEach((highlightDiv) => {
   createCopyButton(highlightDiv);
 });
+
+// Say what the button copies. render-codeblock-shell.html sets data-copy on a block
+// that has commands, and gives each command one .gp prompt.
+function copyLabel(code) {
+  if (!code?.dataset.copy) {
+    return "Copy";
+  }
+  return code.querySelectorAll(".gp").length > 1 ? "Copy commands" : "Copy command";
+}
 
 // Each button's timer for removing its "Copied" label.
 const copiedTimers = new WeakMap();

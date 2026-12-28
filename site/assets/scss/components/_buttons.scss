@@ -108,13 +108,13 @@ pre {
 }
 
 .btn-copy::after {
-  content: "Copy";
+  content: attr(data-label);
   display: block;
   color: $color-btn-text;
 }
 
 .btn-copy:hover::after {
-  content: "Copy";
+  content: attr(data-label);
   display: block;
   color: $color-btn-text;
 }
