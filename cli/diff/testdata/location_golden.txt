@@ -28,11 +28,14 @@
 ### ca_val_ref_1
 "template:\nhandle: \"\"\nlocation: cassandra://alice:xxxxx@h1.example/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: cassandra://alice:xxxxx@h1.example/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
+### ch_fragment_1
+"template:\nhandle: \"\"\nlocation: \"clickhouse://alice:xxxxx@db.example:9000/sakila?secure=true&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: \"clickhouse://alice:xxxxx@db.example:9000/sakila?secure=true&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+
 ### ch_http_1
-"template:\nhandle: \"\"\nlocation: http://xxxxx:xxxxx@db.example:8123/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: http://xxxxx:xxxxx@db.example:8123/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: http://xxxxx:xxxxx@db.example:8123/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: http://alice:xxxxx@db.example:8123/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_https_1
-"template:\nhandle: \"\"\nlocation: https://xxxxx:xxxxx@db.example/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: https://xxxxx:xxxxx@db.example/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: https://xxxxx:xxxxx@db.example/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: https://alice:xxxxx@db.example/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_other_scheme_1
 "template:\nhandle: \"\"\nlocation: tcp://alice:xxxxx@db.example:9000/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: tcp://alice:xxxxx@db.example:9000/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -44,7 +47,7 @@
 "template:\nhandle: \"\"\nlocation: clickhouse://alice:xxxxx@db.example:9000/sakila?http_proxy=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://alice:xxxxx@db.example:9000/sakila?http_proxy=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_1
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_10
 "template:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -59,28 +62,28 @@
 "template:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_2
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_3
-"template:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_4
-"template:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_5
 "template:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_6
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_7
-"template:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_8
-"template:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_9
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_spec_1
 "template:\nhandle: \"\"\nlocation: clickhouse://u@h:9000/db?http_proxy=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://u@h:9000/db?http_proxy=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -334,11 +337,14 @@
 ### ms_ado_1
 "template:\nhandle: \"\"\nlocation: server=db.example;user id=alice;password=xxxxx;database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: server=db.example;user id=alice;password=xxxxx;database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
+### ms_fragment_1
+"template:\nhandle: \"\"\nlocation: \"sqlserver://alice:xxxxx@db.example?database=sakila&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: \"sqlserver://alice:xxxxx@db.example?database=sakila&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+
 ### ms_odbc_1
 "template:\nhandle: \"\"\nlocation: odbc:server=db.example;user id=alice;password=xxxxx;2};database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: odbc:server=db.example;user id=alice;password=xxxxx;2};database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_1
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_10
 "template:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -353,31 +359,31 @@
 "template:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_2
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_3
-"template:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_4
-"template:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_5
 "template:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_6
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_7
-"template:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_8
-"template:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_9
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_spec_1
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_spec_2
 "template:\nhandle: \"\"\nlocation: server=.;password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: server=.;password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -397,8 +403,11 @@
 ### ms_val_ref_1
 "template:\nhandle: \"\"\nlocation: server=db.example;user id=alice;password=${env:LOC_REF}\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: server=db.example;user id=alice;password=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
+### my_fragment_1
+"template:\nhandle: \"\"\nlocation: \"mysql://alice:xxxxx@db.example/sakila?tls=true&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: \"mysql://alice:xxxxx@db.example/sakila?tls=true&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+
 ### my_pw_1
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_10
 "template:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -413,28 +422,28 @@
 "template:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_2
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_3
-"template:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_4
-"template:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_5
 "template:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_6
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_7
-"template:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_8
-"template:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_9
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_socket_1
 "template:\nhandle: \"\"\nlocation: mysql://alice:xxxxx@/nonexistent/mysql.sock/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://alice:xxxxx@/nonexistent/mysql.sock/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -457,11 +466,14 @@
 ### none_spec_1
 "template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
+### or_fragment_1
+"template:\nhandle: \"\"\nlocation: \"oracle://alice:xxxxx@db.example:1521/ORCLPDB1?SSL=true&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: \"oracle://alice:xxxxx@db.example:1521/ORCLPDB1?SSL=true&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+
 ### or_other_scheme_1
 "template:\nhandle: \"\"\nlocation: tcp://alice:xxxxx@db.example:1521/ORCLPDB1\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: tcp://alice:xxxxx@db.example:1521/ORCLPDB1\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_1
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_10
 "template:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -476,28 +488,28 @@
 "template:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_2
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_3
-"template:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_4
-"template:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_5
 "template:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_6
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_7
-"template:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_8
-"template:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_9
-"template:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_server_location_1
 "template:\nhandle: \"\"\nlocation: oracle://alice:xxxxx@db.example:1521/ORCLPDB1?SERVER+LOCATION=US%2FPacific\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://alice:xxxxx@db.example:1521/ORCLPDB1?SERVER+LOCATION=US%2FPacific\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"

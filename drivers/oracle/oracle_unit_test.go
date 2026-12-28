@@ -82,6 +82,15 @@ func TestDriveri_ConnParams(t *testing.T) {
 	require.Contains(t, params, "SERVER LOCATION")
 }
 
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	t.Parallel()
+	for key := range (&driveri{}).ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.Oracle, key), key)
+	}
+}
+
 // TestDriveri_LocationShape confirms the location grammar segments.
 func TestDriveri_LocationShape(t *testing.T) {
 	t.Parallel()

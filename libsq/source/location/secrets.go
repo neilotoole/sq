@@ -21,11 +21,18 @@ import (
 // each placeholder in the location that l was resolved from.
 //
 // If l is Ambiguous, that includes every word that could be part of the password, other than
-// the driver's name. Otherwise, a value isn't added if it's the same as the user, host,
-// database or driver, because an error has to be able to name those. Nor is the value of a
-// placeholder, if Display shows it, or if it's too ordinary to be a secret.
+// the driver's name. For a URL that isn't Postgres's, the first word after the scheme isn't
+// added either, because it's usually the user or host.
+//
+// If l isn't Ambiguous, a value isn't added if it's the same as the user, host, database or
+// driver, because an error has to be able to name those. Nor is the value of a placeholder, if
+// Display shows it, or if it's too ordinary to be a secret.
 func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	d := l.data()
+	p, ok := d.parse()
+	if ok {
+		d.typ = p.typ // It can be known from the scheme.
+	}
 	shown := newShownText(l)
 	ambiguous := l.Ambiguous()
 
@@ -41,11 +48,15 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	}
 
 	var names []string
-	p, ok := d.parse()
 	switch {
 	case ok && ambiguous:
 		names = []string{string(p.typ)}
-		values = append(values, p.ambiguousSecrets(d.text)...)
+		if p.syntax == syntaxURL {
+			values = append(values, p.secretValues(d.text, shown)...)
+			values = append(values, p.ambiguousURLSecrets(d.text)...)
+		} else {
+			values = append(values, p.ambiguousSecrets(d.text)...)
+		}
 	case ok:
 		names = p.names()
 		values = append(values, p.secretValues(d.text, shown)...)
@@ -57,6 +68,13 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	default:
 		names = d.names()
 		values = append(values, d.maskedSecrets(shown)...)
+	}
+	if p.typ == drivertype.ClickHouse {
+		// Without the hosts, because net/url rejects a list of hosts that have ports.
+		authority := d.text[p.authority.start:p.authority.end]
+		hosts := p.authority.start + strings.LastIndexByte(authority, '@') + 1
+		noHosts := locData{typ: p.typ, text: d.text[:hosts] + d.text[p.authority.end:]}
+		values = append(values, noHosts.httpLogins()...)
 	}
 	if ambiguous {
 		// A piece can be only punctuation, which would be masked in all other text too.
@@ -86,13 +104,15 @@ func (t shownText) hasLogin(password string) bool {
 }
 
 // names returns the values in p that aren't masked, even if a secret is the same: the
-// driver, user, hosts and database.
+// driver, user, hosts and database. For SQL Server, that's also the instance.
 func (p parsed) names() []string {
 	names := []string{string(p.typ)}
 	var hosts []string
 	for _, pt := range p.parts {
 		value := p.value(pt)
 		switch {
+		case pt.kind == partParam && (pt.bare || pt.class != ParamSafe):
+			// It has no value, or display masks it.
 		case pt.kind == partHost:
 			hosts = append(hosts, value)
 		case pt.key == "host":
@@ -107,20 +127,27 @@ func (p parsed) names() []string {
 	return append(names, strings.Split(list, ",")...) // An encoded comma separates hosts too.
 }
 
-// secretValues returns the secrets in text, which p was parsed from, if it isn't ambiguous.
+// secretValues returns the secrets in text, which p was parsed from: the values that display
+// masks, if it doesn't mask all of text.
 func (p parsed) secretValues(text string, shown shownText) []string {
 	var values []string
 	for _, pt := range p.secrets() {
 		value := p.value(pt)
-		if pt.kind == partParam && pt.class == ParamUnlisted && isOrdinary(value) {
+		isLogin := pt.kind == partUser || pt.kind == partPassword
+		if !isLogin && pt.class == ParamUnlisted && isOrdinary(value) {
 			continue
 		}
 		typed := text[pt.start:pt.end]
 		if pt.quoted {
 			typed = typed[1 : len(typed)-1]
 		}
-		values = append(values, value, typed)
-		values = append(values, urlPasswords(p.typ, value)...)
+		for _, v := range []string{value, typed} {
+			values = append(values, v)
+			values = append(values, urlPasswords(p.typ, v)...)
+			if pt.bare || pt.kind == partFragment {
+				values = append(values, pieces(p.typ, v)...) // It can have other params in it.
+			}
+		}
 		if p.typ == drivertype.Pg && pt.key == "options" {
 			values = append(values, optionSecrets(value, shown)...)
 		}
@@ -172,26 +199,61 @@ func (p parsed) ambiguousSecrets(text string) []string {
 	return values
 }
 
+// ambiguousURLSecrets is like ambiguousSecrets, for a URL that isn't Postgres's. It leaves out
+// the first word after the scheme, so that an error can name the user or host. If there's no
+// scheme, that word can be anything, so it's not left out.
+func (p parsed) ambiguousURLSecrets(text string) []string {
+	text = text[p.authority.start:]
+	var values []string
+	for _, rest := range []string{
+		text, decodeEscapes(text),
+		decodeEscapes(strings.ReplaceAll(text, "+", " ")), // As in a param.
+	} {
+		if p.authority.start > 0 {
+			end := indexFrom(rest, 0, wordDelims+"%") // The "%" can be of an encoded ":".
+			rest = rest[min(end+1, len(rest)):]
+		}
+		values = append(values, ambiguousPieces(p.typ, rest)...)
+		// If the host has brackets, net/url can quote what's between the "]" and the path.
+		values = append(values, strings.FieldsFunc(rest, func(r rune) bool {
+			return strings.ContainsRune("/?#@]", r)
+		})...)
+	}
+	if p.typ == drivertype.MSSQL {
+		// go-mssqldb changes the instance to upper case, and quotes it.
+		for _, v := range values {
+			values = append(values, strings.ToUpper(v))
+		}
+	}
+	return values
+}
+
+// ambiguousPieces returns each piece of text, which is the end of a URL of driver typ, that
+// could be the password or part of it.
+func ambiguousPieces(typ drivertype.Type, text string) []string {
+	values := pieces(typ, text)
+	if at := max(strings.LastIndexByte(text, '@'), strings.LastIndex(text, "%40")); at >= 0 {
+		values = append(values, text[:at])
+	}
+	return append(values, strings.FieldsFunc(text, func(r rune) bool {
+		return strings.ContainsRune("/?#@", r)
+	})...)
+}
+
+// wordDelims has the characters that end a word in a location.
+const wordDelims = `/?#@:&=;,'"` + pgSpace
+
 // pieces returns the words in text, which is all or part of a location of driver typ. It leaves
 // out an ordinary value, and the name of a param that sq knows.
 func pieces(typ drivertype.Type, text string) []string {
-	const delims = `/?#@:&=;,'"` + pgSpace
 	if typ != drivertype.Pg {
-		text = paramNameRegex.ReplaceAllStringFunc(text, func(match string) string {
-			name := decodeEscapes(strings.ReplaceAll(match[1:len(match)-1], "+", " "))
-			if slices.Contains(paramNames, strings.ToLower(name)) {
-				return match[:1]
-			}
-			return match
-		})
+		text = dropParamNames(typ, text)
 	}
 	var words []string
 	for start := 0; start < len(text); {
-		end := indexFrom(text, start, delims)
+		end := indexFrom(text, start, wordDelims)
 		word := text[start:end]
-		// The lists of params for the other drivers aren't complete, so paramNames has theirs.
-		isName := typ == drivertype.Pg && end < len(text) && text[end] == '=' &&
-			ClassifyParam(typ, word) != ParamUnlisted
+		isName := end < len(text) && text[end] == '=' && ClassifyParam(typ, word) != ParamUnlisted
 		if !isName && !isOrdinary(word) {
 			words = append(words, word)
 		}
@@ -200,8 +262,33 @@ func pieces(typ drivertype.Type, text string) []string {
 	return words
 }
 
-// paramNameRegex matches the name of a URL's param, with the characters around it.
-var paramNameRegex = regexp.MustCompile(`[?&][^?&=]*=`)
+// dropParamNames returns text without the name of each param that sq knows, which can have a
+// space in it.
+func dropParamNames(typ drivertype.Type, text string) string {
+	names := paramNameRegex
+	isKnown := func(name string) bool { return slices.Contains(paramNames, strings.ToLower(name)) }
+	if paramClasses[typ] != nil {
+		names = classifiedNameRegex
+		isKnown = func(name string) bool { return ClassifyParam(typ, strings.TrimSpace(name)) != ParamUnlisted }
+	}
+	return names.ReplaceAllStringFunc(text, func(match string) string {
+		delim, name := "", match[:len(match)-1]
+		if strings.IndexByte("?&;", match[0]) >= 0 {
+			delim, name = name[:1], name[1:]
+		}
+		if isKnown(decodeEscapes(strings.ReplaceAll(name, "+", " "))) {
+			return delim
+		}
+		return match
+	})
+}
+
+// classifiedNameRegex matches the name of a param or field, with the characters around it, for a
+// driver that has a grammar. For the others, paramNameRegex matches the name of a URL's param.
+var (
+	classifiedNameRegex = regexp.MustCompile(`(?:^|[?&;])[^?&;=]*=`)
+	paramNameRegex      = regexp.MustCompile(`[?&][^?&=]*=`)
+)
 
 // paramNames has the names of params, in lower case, for the drivers that have no grammar: what
 // each driver's ConnParams returns, and the common names of the params for a login. An error can
@@ -214,9 +301,6 @@ var paramNames = []string{
 	"billing_project", "credentials_file",
 	// Cassandra.
 	"consistency", "page_size", "timeout", "tls", "tls_ca", "tls_cert", "tls_key", "tls_skip_verify",
-	// ClickHouse.
-	"compress", "conn_max_lifetime", "connection_open_strategy", "dial_timeout", "max_idle_conns",
-	"max_open_conns", "secure", "skip_verify",
 	// Databricks.
 	"ansi_mode", "catalog", "enablemetricviewmetadata", "enabletelemetry", "maxdownloadthreads",
 	"maxrows", "query_tags", "schema", "statement_timeout", "telemetry_flush_interval", "timezone",
@@ -224,19 +308,8 @@ var paramNames = []string{
 	// DuckDB.
 	"access_mode", "default_null_order", "default_order", "enable_external_access",
 	"enable_object_cache", "memory_limit", "temp_directory", "threads", "wal_autocheckpoint",
-	// MySQL.
-	"allowallfiles", "allowcleartextpasswords", "allowfallbacktoplaintext", "allownativepasswords",
-	"allowoldpasswords", "charset", "checkconnliveness", "clientfoundrows", "collation",
-	"columnswithalias", "connectionattributes", "interpolateparams", "loc", "maxallowedpacket",
-	"multistatements", "parsetime", "readtimeout", "rejectreadonly", "writetimeout",
-	// Oracle.
-	"connection timeout", "server location", "ssl", "trace file", "wallet",
 	// rqlite.
 	"disableclusterdiscovery", "insecure", "level",
-	// SQL Server.
-	"app name", "applicationintent", "certificate", "dial timeout", "encrypt", "failoverpartner",
-	"failoverport", "hostnameincertificate", "keepalive", "log", "packet size", "protocol",
-	"serverspn", "tlsmin", "trustservercertificate", "workstation id",
 	// SQLite.
 	"_auth", "_auth_crypt", "_auth_pass", "_auth_salt", "_auth_user", "_auto_vacuum", "_busy_timeout",
 	"_cache_size", "_case_sensitive_like", "_defer_foreign_keys", "_foreign_keys",
@@ -269,14 +342,20 @@ func isPunctuation(value string) bool {
 }
 
 // urlPasswords returns the password in value, which is all or part of a location of driver
-// typ, if value has a URL in it: as it's typed, percent-decoded, and the pieces of it.
+// typ, if value has a URL in it: as it's typed, percent-decoded, and the pieces of it. If the
+// host is missing, as in "http://alice:hunter2", the password is where a port should be.
 func urlPasswords(typ drivertype.Type, value string) []string {
 	_, rest, _ := strings.Cut(value, "://")
-	at := strings.LastIndexByte(rest, '@')
-	if at < 0 {
-		return nil
+	end := strings.LastIndexByte(rest, '@')
+	noHost := end < 0
+	if noHost {
+		end = indexFrom(rest, 0, "/?#")
 	}
-	_, password, _ := strings.Cut(rest[:at], ":")
+	_, password, _ := strings.Cut(rest[:end], ":")
+	port, _, _ := strings.Cut(password, ",") // There can be a list of hosts.
+	if noHost && (strings.HasPrefix(rest, "[") || strings.Trim(port, "0123456789") == "") {
+		return nil // It's an IPv6 address or a port.
+	}
 	return append(pieces(typ, password), password, decodeEscapes(password))
 }
 
@@ -370,13 +449,7 @@ func (d locData) ambiguousSecrets() []string {
 	var values []string
 	for _, text := range []string{rest, decodeEscapes(rest)} {
 		_, text, _ = strings.Cut(text, ":")
-		values = append(values, pieces(d.typ, text)...)
-		if at := max(strings.LastIndexByte(text, '@'), strings.LastIndex(text, "%40")); at >= 0 {
-			values = append(values, text[:at])
-		}
-		values = append(values, strings.FieldsFunc(text, func(r rune) bool {
-			return strings.ContainsRune("/?#@", r)
-		})...)
+		values = append(values, ambiguousPieces(d.typ, text)...)
 	}
 	return values
 }

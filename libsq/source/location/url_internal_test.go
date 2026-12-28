@@ -78,6 +78,8 @@ func TestParseURL_Err(t *testing.T) {
 		{drivertype.MySQL, "mysql://[::1]${env:P}/d", "invalid IPv6 host at byte 14"},
 		{drivertype.MySQL, "mysql://[::1]:hunter2,[${env:H}]:1/d", "invalid IPv6 host at byte 14"},
 		{drivertype.MySQL, "mysql://[::1]x${env:H}]/d", "invalid IPv6 host at byte 14"},
+		{drivertype.MySQL, "mysql://[alice:hunter2${env:H}]/d", "invalid host at byte 9"},
+		{drivertype.MySQL, "mysql://[${env:H}%25hunter2]/d", ""},
 		{drivertype.MySQL, "mysql://alice:%g${env:HEX}@h/d", "invalid percent-encoding at byte 15"},
 
 		// The order of the checks.

@@ -132,8 +132,9 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 	return secret.ExtractRefs(d.text)
 }
 
-// Err returns why l doesn't parse, without quoting it, or nil if it does. It's
-// also nil if sq has no grammar for l's driver.
+// Err returns why l doesn't parse, without quoting it, or nil if it does. It's also nil if sq
+// has no grammar for l. It has one for Postgres, MySQL, ClickHouse and Oracle, and for the URLs
+// of SQL Server.
 //
 // If l isn't resolved, its placeholders can supply what's missing, so an error
 // doesn't mean that it can't be used.
@@ -186,9 +187,9 @@ func (l Loc) Ambiguous() bool {
 	return isAmbiguous(d.text)
 }
 
-// String returns the location for errors and logs. It's the same as Display,
-// except that an HTTP URL retains at most its scheme, host and port, because its
-// path and query can carry credentials.
+// String returns the location for errors and logs. It's the same as Display, except that
+// an HTTP URL, other than ClickHouse's, retains at most its scheme, host and port, because
+// its path and query can carry credentials.
 func (l Loc) String() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {
@@ -208,10 +209,11 @@ func (l Loc) LogValue() slog.Value {
 }
 
 // Display returns the location to show to the user, with each secret masked as
-// "xxxxx". If any part of l could be the password, that's the whole location, other
-// than the scheme of a Postgres URL. For Postgres, the value of a param is shown only
-// if ClassifyParam says that it's safe and there's no login or "=" in it, and all that
-// follows a placeholder at the start is masked.
+// "xxxxx". If any part of l could be the password, that's the whole location.
+//
+// If sq has a grammar for l (see Err), a URL scheme that sq knows is still shown then. The
+// value of a param is shown only if ClassifyParam says that it's safe and there's no login
+// or "=" in it, and all that follows a placeholder at the start is masked.
 //
 // A placeholder isn't a secret, so it's kept, except in the password position,
 // or where a secret is part placeholder and part literal text. If l is resolved,
@@ -250,13 +252,13 @@ func (l Loc) Short() string {
 // placeholder that's a whole secret is kept, unless l is resolved: then text shaped
 // like one is removed like any other secret.
 //
-// For Postgres, it removes what Display masks, which can be more than a secret:
-// "host=db;user=alice" gives an empty host, because pgx reads all of it as the host.
-// It's also empty if Display masks all that follows a placeholder at the start, as in
-// "${env:BASE}/x", or if Display would mask all of the result.
+// If sq has a grammar for l (see Err), it removes what Display masks, which can be more
+// than a secret: for Postgres, "host=db;user=alice" gives an empty host, because pgx reads
+// all of it as the host. It's also empty if Display masks all that follows a placeholder at
+// the start, as in "${env:BASE}/x", or if Display would mask all of the result.
 //
-// For any other driver, it removes only the password and the secret query params of
-// a URL: another form, such as a keyword connection string, keeps its password.
+// Otherwise, it removes only the password and the secret query params of a URL: another
+// form, such as a keyword connection string, keeps its password.
 func (l Loc) Stripped() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {

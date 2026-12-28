@@ -32,6 +32,13 @@ var urlGrammars = map[drivertype.Type]urlRules{ //nolint:exhaustive
 // scheme, the library also accepts a URL that has none, such as "//alice@h:9000/d".
 var urlStart = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*:)?//`)
 
+// ipv6Template matches the shape of an IPv6 address in brackets that has a placeholder. Its
+// zone, which starts at the "%25", can have any character.
+var ipv6Template = regexp.MustCompile(`^\[[\x00:.[:xdigit:]]*(?:%25.*)?\]$`)
+
+// problemHost is why net/url rejects a host for a reason other than its brackets or port.
+const problemHost = "invalid host"
+
 // parseURL sets the parts of p, whose shape is a URL, as net/url reads it.
 //
 // It rejects some hosts and ports that net/url accepts, because no library can connect with
@@ -135,12 +142,15 @@ func (p *parsed) addURLHost(sp span, needsPort bool) *syntaxError {
 	hasRef := strings.Contains(text, "\x00")
 	inBrackets := strings.HasPrefix(text, "[")
 	if inBrackets && hasRef {
-		// The placeholder can supply any part of the address, so only its end can be checked.
+		// The placeholder can supply any part of the address, so there's less to check.
 		if end := strings.IndexByte(text, ']') + 1; end < len(text) {
 			return &syntaxError{problemIPv6, host.start + end}
 		}
+		if !ipv6Template.MatchString(text) {
+			return &syntaxError{problemHost, host.start}
+		}
 	} else if _, err := url.Parse("x://" + strings.ReplaceAll(text, "\x00", "0")); err != nil {
-		return &syntaxError{"invalid host", host.start}
+		return &syntaxError{problemHost, host.start}
 	}
 	if needsPort && colon == sp.end && !hasRef {
 		return &syntaxError{"host has no port", host.start}

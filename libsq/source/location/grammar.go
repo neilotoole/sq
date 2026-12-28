@@ -15,7 +15,7 @@ type span struct{ start, end int }
 type syntax uint8
 
 const (
-	syntaxNone syntax = iota // no grammar, or not known yet
+	syntaxNone syntax = iota // no grammar
 	syntaxPostgresURL
 	syntaxPostgresKeywords
 	syntaxURL // read as net/url does
@@ -82,10 +82,25 @@ func (p parsed) isURL() bool {
 }
 
 // grammarType returns the driver whose grammar reads d, or drivertype.None if there's
-// none.
+// none. If d has no type, the scheme says which it is.
 func (d locData) grammarType() drivertype.Type {
-	if d.typ == drivertype.Pg || d.typ == drivertype.None && IsPostgresURL(d.text) {
-		return drivertype.Pg
+	switch d.typ { //nolint:exhaustive
+	case drivertype.Pg, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle:
+		return d.typ
+	case drivertype.MSSQL:
+		if strings.HasPrefix(d.text, "sqlserver://") {
+			return d.typ // Any other text is a keyword string, which has no grammar yet.
+		}
+	case drivertype.None:
+		if IsPostgresURL(d.text) {
+			return drivertype.Pg
+		}
+		for typ := range urlGrammars {
+			if strings.HasPrefix(d.text, string(typ)+"://") {
+				return typ
+			}
+		}
+	default:
 	}
 	return drivertype.None
 }
@@ -97,12 +112,15 @@ func (d locData) grammarType() drivertype.Type {
 // placeholder can supply anything, including the scheme.
 func (d locData) parse() (parsed, bool) {
 	p := parsed{typ: d.grammarType()}
-	if p.typ == drivertype.None {
+	switch {
+	case p.typ == drivertype.None:
 		return parsed{}, false
-	}
-	p.syntax = syntaxPostgresKeywords
-	if IsPostgresURL(d.text) {
+	case p.typ != drivertype.Pg:
+		p.syntax = syntaxURL
+	case IsPostgresURL(d.text):
 		p.syntax = syntaxPostgresURL
+	default:
+		p.syntax = syntaxPostgresKeywords
 	}
 
 	if p.err = p.setShape(d.text, d.resolved); p.err != nil || p.prefix > 0 {
@@ -113,8 +131,10 @@ func (d locData) parse() (parsed, bool) {
 		p.err = p.parsePostgresURL()
 	case syntaxPostgresKeywords:
 		p.err = p.parsePostgresKeywords()
-	case syntaxNone, syntaxURL:
-		// No driver that grammarType returns has these.
+	case syntaxURL:
+		p.err = p.parseURL(urlGrammars[p.typ])
+	case syntaxNone:
+		// There's no grammar, so it returned above.
 	}
 	return p, true
 }

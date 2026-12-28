@@ -78,20 +78,21 @@ func TestShortForDriver_Password(t *testing.T) {
 			`odbc:server=db;App Name={report;Password=preview};Password={synthetic}};tail}`,
 			"synthetic};tail", `odbc:server=db;App Name={report;Password=preview};Password=xxxxx`,
 		},
+		// sq can't connect with go-sql-driver's own format, so it has no grammar.
 		{
 			"mysql slash", drivertype.MySQL,
 			`reader:synthetic/part@tcp(localhost:3306)/reports?token=hidden`,
-			"synthetic/part", `reader:xxxxx@tcp(localhost:3306)/reports?token=xxxxx`,
+			"synthetic/part", `xxxxx`,
 		},
 		{
 			"mysql email username", drivertype.MySQL,
 			`alice@example.com:synthetic/part@tcp(db:3306)/reports`,
-			"synthetic/part", `alice@example.com:xxxxx@tcp(db:3306)/reports`,
+			"synthetic/part", `xxxxx`,
 		},
 		{
 			"mysql keyword username", drivertype.MySQL,
 			`corp;user=alice:synthetic@tcp(db:3306)/reports`,
-			"synthetic", `corp;user=alice:xxxxx@tcp(db:3306)/reports`,
+			"synthetic", `xxxxx`,
 		},
 		{
 			"odbc bare key", drivertype.MSSQL,

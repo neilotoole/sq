@@ -246,13 +246,16 @@ func TestWithPassword(t *testing.T) {
 	}
 }
 
-// maskedInFull returns what's shown of loc if all of it is masked. Only a Postgres
-// location keeps its scheme.
+// maskedInFull returns what's shown of loc if all of it is masked. A location that has a
+// grammar keeps its scheme.
 func maskedInFull(loc string) string {
-	if strings.HasPrefix(loc, "postgres://") {
-		return "postgres://xxxxx"
+	scheme, _, _ := strings.Cut(loc, "://")
+	switch scheme {
+	case "postgres", "sqlserver", "mysql", "clickhouse", "oracle":
+		return scheme + "://xxxxx"
+	default:
+		return "xxxxx"
 	}
-	return "xxxxx"
 }
 
 func TestAmbiguousUserinfo(t *testing.T) {
@@ -1816,12 +1819,11 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 	require.NotContains(t, location.Parse(drivertype.None, origin).Short(), "SignedCanary")
 	require.Equal(t, "data.csv?sig=xxxxx", location.Parse(drivertype.CSV, origin).Short())
 	const mysql = "${env:USER}:PasswordCanary?key=tail@tcp(db:3306)/reports"
-	const wantMySQL = "${env:USER}:xxxxx@tcp(db:3306)/reports"
-	require.Equal(t, wantMySQL, location.Parse(drivertype.MySQL, mysql).Short())
-	require.Equal(t, wantMySQL, location.Parse(drivertype.None, mysql).Short())
+	require.Equal(t, "${env:USER}xxxxx", location.Parse(drivertype.MySQL, mysql).Short())
+	require.Equal(t, "${env:USER}:xxxxx@tcp(db:3306)/reports", location.Parse(drivertype.None, mysql).Short())
 	for _, db := range []string{
-		"mysql://db.example.test/sakila?key=column",
-		"mysql://db.example.test/sakila?tls=true#key=column",
+		"cassandra://db.example.test/sakila?key=column",
+		"cassandra://db.example.test/sakila?tls=true#key=column",
 	} {
 		require.Equal(t, db, location.Parse(drivertype.None, db).Display())
 		require.Equal(t, db, location.Parse(drivertype.None, db).Stripped())
@@ -1902,40 +1904,40 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 		// The five above that are masked in full, and one with an empty value, with a
 		// driver that has no grammar.
 		{
-			name:       "MySQL credential param directly after hash",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=s3cret",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=",
+			name:       "Cassandra credential param directly after hash",
+			loc:        "cassandra://alice@db.example.com/sales?sslmode=require#password=s3cret",
+			wantRedact: "cassandra://alice@db.example.com/sales?sslmode=require#password=xxxxx",
+			wantStrip:  "cassandra://alice@db.example.com/sales?sslmode=require#password=",
 		},
 		{
-			name:       "MySQL credential param after hash and semicolon",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
+			name:       "Cassandra credential param after hash and semicolon",
+			loc:        "cassandra://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
+			wantRedact: "cassandra://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
+			wantStrip:  "cassandra://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
 		},
 		{
-			name:       "MySQL credential value after hash containing semicolon and question mark",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			name:       "Cassandra credential value after hash containing semicolon and question mark",
+			loc:        "cassandra://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
+			wantRedact: "cassandra://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
+			wantStrip:  "cassandra://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
 		},
 		{
-			name:       "MySQL credential param after multiple hashes",
-			loc:        "mysql://alice@db.example.com/sales?foo#x#token=ab#cd",
-			wantRedact: "mysql://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?#x#token=",
+			name:       "Cassandra credential param after multiple hashes",
+			loc:        "cassandra://alice@db.example.com/sales?foo#x#token=ab#cd",
+			wantRedact: "cassandra://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
+			wantStrip:  "cassandra://alice@db.example.com/sales?#x#token=",
 		},
 		{
-			name:       "MySQL credential param after non-secret param and second hash",
-			loc:        "mysql://alice@db.example.com/sales?foo#bar=1#token=s3cret",
-			wantRedact: "mysql://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?#bar=1#token=",
+			name:       "Cassandra credential param after non-secret param and second hash",
+			loc:        "cassandra://alice@db.example.com/sales?foo#bar=1#token=s3cret",
+			wantRedact: "cassandra://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
+			wantStrip:  "cassandra://alice@db.example.com/sales?#bar=1#token=",
 		},
 		{
-			name:       "MySQL empty credential value after hash",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			name:       "Cassandra empty credential value after hash",
+			loc:        "cassandra://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantRedact: "cassandra://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantStrip:  "cassandra://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
 		},
 		{
 			name:       "sqlite3 auth_pass containing hash",
@@ -2100,6 +2102,7 @@ func TestRedact_ImplausiblePort(t *testing.T) {
 		"postgres://alice@2001:db8::/sakila", // pgx needs brackets.
 		"mysql://alice:hunter2/sakila",
 		"mysql://alice@[::1]hunter2/sakila",
+		"mysql://alice@2001:db8::/sakila", // net/url needs them too.
 		"sqlserver://alice:hunter2?database=sakila",
 		"clickhouse://alice:hunter2/sakila",
 		"rqlite://alice:hunter2",
@@ -2136,7 +2139,7 @@ func TestRedact_PlausiblePort(t *testing.T) {
 		"postgres://alice@[::1]/sakila",
 		"postgres://alice@[::1]:5432/sakila",
 		"postgres://alice@[::1]:${env:PORT}/sakila",
-		"mysql://alice@2001:db8::/sakila",
+		"cassandra://alice@2001:db8::/sakila",
 		"postgres:///sakila?host=/var/run",
 		"bigquery://example.com:my-proj/sakila",
 		"bigquery://${env:DOMAIN}:my-proj/sakila",
@@ -2360,7 +2363,7 @@ func TestRedact_ParamWithUserinfo(t *testing.T) {
 		},
 		{
 			loc:        "sqlserver://db:1433?user id=me@corp",
-			wantRedact: "xxxxx", // See Loc.Ambiguous.
+			wantRedact: "sqlserver://xxxxx", // See Loc.Ambiguous.
 		},
 		{
 			loc:        "sqlserver://db?user id=me@corp",

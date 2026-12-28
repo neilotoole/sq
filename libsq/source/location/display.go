@@ -4,6 +4,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 // This file has the rules for which parts of a location are shown. All output is
@@ -19,7 +21,8 @@ func (p parsed) masked() bool {
 		text := p.shape[pt.start:pt.end]
 		switch pt.kind {
 		case partParam:
-			if strings.ContainsFunc(pt.key, func(r rune) bool { return !isNameRune(r) }) {
+			// If sq knows the name, it can have a space in it, as "user id" does.
+			if pt.class == ParamUnlisted && strings.ContainsFunc(pt.key, func(r rune) bool { return !isNameRune(r) }) {
 				return true
 			}
 		case partPassword:
@@ -52,10 +55,16 @@ func isNameRune(r rune) bool {
 // hasLateAt returns true if there's an "@" that doesn't end the userinfo of a URL, and
 // what looks like the authority can be the start of a login. For that, there's a ":"
 // before the "@", as in "alice:2024/Winter@h/d". Or, if there's no userinfo, the "/"
-// can be typed for the ":", as in Oracle's "alice/hunter2@h".
+// can be typed for the ":", as in Oracle's "alice/hunter2@h". A fragment counts as part of
+// the path.
 func (p parsed) hasLateAt() bool {
 	authority, rest := p.shape[p.authority.start:p.authority.end], p.shape[p.authority.end:]
 	path, _, _ := strings.Cut(rest, "?")
+	if p.syntax == syntaxURL {
+		beforeHash, fragment, _ := strings.Cut(rest, "#")
+		path, _, _ = strings.Cut(beforeHash, "?")
+		path += "#" + fragment
+	}
 	if p.userinfo {
 		// An "@" in a param is ordinary.
 		return strings.Contains(authority, ":") && containsAtSign(path) && !p.everyHost(isIPv6)
@@ -65,7 +74,7 @@ func (p parsed) hasLateAt() bool {
 	}
 	// "%40" doesn't count, because the name of a database can have one.
 	return authority != "" && strings.Contains(path, "@") && !p.everyHost(func(host string) bool {
-		return isIPv6(host) || isPostgresSocket(host)
+		return isIPv6(host) || p.isSocket(host)
 	})
 }
 
@@ -74,6 +83,11 @@ func (p parsed) everyHost(is func(host string) bool) bool {
 	return !slices.ContainsFunc(p.parts, func(pt part) bool {
 		return pt.kind == partHost && !is(p.value(pt))
 	})
+}
+
+// isSocket returns true if the driver's library reads host as the path of a socket.
+func (p parsed) isSocket(host string) bool {
+	return p.typ == drivertype.Pg && isPostgresSocket(host)
 }
 
 func isIPv6(host string) bool {
@@ -94,7 +108,11 @@ func (p parsed) value(pt part) string {
 		}
 		text = unescapePostgres(text)
 	case syntaxURL:
-		text, _ = decodeURL(p.shape, pt.span, pt.kind == partParam)
+		decoded, err := decodeURL(p.shape, pt.span, pt.kind == partParam)
+		if err != nil { // net/url drops this param.
+			decoded = decodeEscapes(strings.ReplaceAll(text, "+", " "))
+		}
+		text = decoded
 	case syntaxNone:
 	}
 	return text
@@ -104,7 +122,8 @@ func (p parsed) value(pt part) string {
 // after it. In a param or field, a user or host with a password after it, such as
 // "alice:hunter2", counts too. So does the user of a URL that has no password: in
 // "alice%3Ahunter2@h", the ":" is encoded. If the URL has a password, the ":" can be
-// in the user's name, as in Amazon Redshift's "IAM:alice".
+// in the user's name, as in Amazon Redshift's "IAM:alice". For MySQL it can't, because
+// the library takes what follows it for the password.
 func (p parsed) hasLogin(pt part) bool {
 	value := p.value(pt)
 	_, after, colon := strings.Cut(value, ":")
@@ -112,13 +131,13 @@ func (p parsed) hasLogin(pt part) bool {
 		return true
 	}
 	if pt.kind == partUser {
-		return colon && !p.hasURLPassword()
+		return colon && (p.typ == drivertype.MySQL || !p.hasURLPassword())
 	}
 	switch strings.ToLower(pt.key) {
 	case "user":
 		return colon
 	case "host":
-		return slices.ContainsFunc(strings.Split(value, ","), hasPassword)
+		return slices.ContainsFunc(strings.Split(value, ","), p.hasPassword)
 	default:
 		return false
 	}
@@ -135,8 +154,8 @@ func (p parsed) hasURLPassword() bool {
 // hasPassword returns true if host has a ":" in it that isn't before a port, or in
 // an IPv6 address or the path of a socket. An empty port doesn't count, because the
 // host can be from a list: in "u:,hunter2", the password starts with the comma.
-func hasPassword(host string) bool {
-	if isPostgresSocket(host) {
+func (p parsed) hasPassword(host string) bool {
+	if p.isSocket(host) {
 		return false
 	}
 	addr, after, _ := strings.Cut(strings.TrimPrefix(host, "["), "]")
@@ -187,7 +206,7 @@ func (p parsed) hasFields(pt part) bool {
 }
 
 // secrets returns the text to mask, if the whole location isn't masked. Each is a
-// URL's password, the end of its user, or the value of a param or field.
+// URL's password, the end of its user, its fragment, or the value of a param or field.
 func (p parsed) secrets() []part {
 	var secrets []part
 	for _, pt := range p.parts {
@@ -202,7 +221,11 @@ func (p parsed) secrets() []part {
 			if p.isSecret(pt) {
 				secrets = append(secrets, pt)
 			}
-		case partHost, partPort, partDatabase, partFragment:
+		case partFragment:
+			if text := p.shape[pt.start:pt.end]; text != "" && !isPlaceholders(text) {
+				secrets = append(secrets, pt)
+			}
+		case partHost, partPort, partDatabase:
 		}
 	}
 	return secrets
@@ -219,6 +242,9 @@ func (p parsed) userTail(user span) span {
 
 // isSecret returns true if the value of a param or field is masked.
 func (p parsed) isSecret(pt part) bool {
+	if pt.bare {
+		return pt.class == ParamUnlisted // Otherwise, it's only a name.
+	}
 	sp := pt.span
 	if p.isURL() {
 		sp = trimSpaces(p.shape, sp)
@@ -226,7 +252,7 @@ func (p parsed) isSecret(pt part) bool {
 		sp = span{sp.start + 1, sp.end - 1}
 	}
 	value := p.shape[sp.start:sp.end]
-	if strings.EqualFold(pt.key, "port") {
+	if pt.class == ParamSafe && strings.EqualFold(pt.key, "port") {
 		return !p.isPortList(sp)
 	}
 	if value == "" || isPlaceholders(value) {
@@ -260,23 +286,28 @@ func (p parsed) display(text string) string {
 			spans = append(spans, [2]int{pt.start, pt.end})
 		}
 		return maskSpans(text, spans)
-	case p.isURL():
+	case p.syntax == syntaxPostgresURL:
 		scheme, _, _ := strings.Cut(text, "://")
 		return scheme + "://" + mask
+	case p.syntax == syntaxURL && Scheme(text) != "":
+		return Scheme(text) + "://" + mask
+	case text == "":
+		return ""
 	default:
 		return mask
 	}
 }
 
 // short returns a URL as "user@host:port/database", with each part as display
-// shows it. If there's no user, there's no "@". For anything other than a URL, it
-// returns the same as display.
+// shows it. If there's no user, there's no "@". If there's no path, the database is from
+// the params, for a driver that has one for it. The path of a SQL Server URL is the instance.
+// For anything other than a URL, it returns the same as display.
 func (p parsed) short(text string) string {
-	if !p.isURL() || p.masked() {
+	if !p.isURL() || p.masked() || p.prefix > 0 {
 		return p.display(text)
 	}
 
-	var user string
+	var user, path string
 	rest := p.authority
 	for _, pt := range p.parts {
 		switch pt.kind {
@@ -291,13 +322,40 @@ func (p parsed) short(text string) string {
 			rest.start = pt.end + 1
 		case partDatabase:
 			rest.end = pt.end
+			path = text[pt.start:pt.end]
 		case partHost, partPort, partParam, partFragment:
 		}
 	}
 	if user != "" {
 		user += "@"
 	}
-	return user + text[rest.start:rest.end]
+	short := user + text[rest.start:rest.end]
+	readsParam := p.typ == drivertype.MSSQL || p.typ == drivertype.ClickHouse
+	if readsParam && path == "" {
+		if name := p.databaseParam(text); name != "" {
+			return strings.TrimSuffix(short, "/") + "/" + name
+		}
+	}
+	return short
+}
+
+// databaseParam returns the value of the last "database" param of a URL, as display shows it.
+// Its key isn't enough to find it: go-mssqldb ignores "initial catalog" in a URL.
+func (p parsed) databaseParam(text string) string {
+	for _, pt := range slices.Backward(p.parts) {
+		if pt.kind != partParam || pt.bare {
+			continue
+		}
+		name, _ := decodeURL(p.shape, span{pt.whole.start, pt.start - len("=")}, true)
+		switch {
+		case !strings.EqualFold(name, "database"):
+		case p.isSecret(pt):
+			return "xxxxx"
+		default:
+			return text[pt.start:pt.end]
+		}
+	}
+	return ""
 }
 
 // stripped returns text, which p was parsed from, without what display masks. It
@@ -317,8 +375,8 @@ func (p parsed) stripped(text string) string {
 		if pt.kind != partParam && isPlaceholders(p.shape[pt.start:pt.end]) {
 			continue
 		}
-		if pt.kind == partPassword {
-			pt.start-- // the ":"
+		if pt.kind == partPassword || pt.kind == partFragment {
+			pt.start-- // the ":" or "#"
 		}
 		spans = append(spans, [2]int{pt.start, pt.end})
 	}
