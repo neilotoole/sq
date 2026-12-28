@@ -532,6 +532,8 @@ ORDER BY creation_time DESC;
 CALL BQ.ABORT_SESSION('my_session_id');
 ```
 
+The list can include sessions that have already ended. Ending one again does no harm.
+
 ## Shell completion
 
 By default, [shell completion](/docs/cmd/completion) gives up after 0.5 seconds. Listing a BigQuery
