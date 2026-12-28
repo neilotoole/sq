@@ -1412,6 +1412,14 @@ func TestCmdAdd_DetectTypeRegistersSecrets(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_ErrorNamesDriver checks that an error still names the driver if the
+// password is the same word.
+func TestCmdAdd_ErrorNamesDriver(t *testing.T) {
+	tr := testrun.New(t.Context(), t, nil)
+	require.Error(t, tr.Exec("add", "--handle", "@m", "--driver.csv.delim=comma", "mysql://root:mysql@127.0.0.1:1/x"))
+	require.Contains(t, tr.ErrOut.String(), "option {driver.csv.delim} does not apply to mysql source @m")
+}
+
 func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
 	const canary = "SqAddCanary1561"
 

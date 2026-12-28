@@ -45,7 +45,7 @@ func TestDetails_ProblemScrubbed(t *testing.T) {
 	m := newTestModel(t)
 	scrubbing(m, "hunter2pass")
 	// Narrow enough that wrapping would split the password, were it not masked first.
-	d := details{pr: m.cfg.Pr, width: 12}
+	d := details{pr: m.cfg.Pr, width: 8}
 	d.problem(errors.New("cannot open hunter2pass"))
 	got := strings.Join(d.lines, "\n")
 	require.Contains(t, got, "xxxxx")

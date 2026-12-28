@@ -915,8 +915,11 @@ func resolveDriverType(
 	// but the byte-sniffing fallback opens the path, and it must read
 	// the same file the connect path will open.
 	interpreted := secret.Unescape(loc)
-	// For a remote location, DetectType sends a request with its secrets.
-	location.ParseLiteral(drivertype.None, interpreted).RegisterSecrets(ru.SecretRegistry.Scrubber(), nil)
+	if location.KindOf(interpreted) == location.KindHTTP {
+		// DetectType can send a request with the location's secrets. Don't do this for
+		// a database: without its type, its driver's name could be masked too.
+		location.ParseLiteral(drivertype.None, interpreted).RegisterSecrets(ru.SecretRegistry.Scrubber(), nil)
+	}
 	typ, err := ru.Files.DetectType(ctx, handle, interpreted)
 	if err != nil {
 		if interpreted != loc {

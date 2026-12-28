@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -17,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestProgressEnabled(t *testing.T) {
@@ -95,4 +98,27 @@ func TestPrintError_Scrubbed(t *testing.T) {
 			require.NotContains(t, stderr.String(), password)
 		})
 	}
+}
+
+// TestPrintError_FallbackScrubbed checks that the error is scrubbed when the run
+// has no Stdout or Stderr, so that PrintError writes to os.Stderr.
+func TestPrintError_FallbackScrubbed(t *testing.T) {
+	const password = "hunter2pass"
+	stderr, err := os.Create(filepath.Join(tu.TempDir(t), "stderr"))
+	require.NoError(t, err)
+	origStderr := os.Stderr
+	os.Stderr = stderr
+	t.Cleanup(func() {
+		os.Stderr = origStderr
+		require.NoError(t, stderr.Close())
+	})
+
+	ru := &run.Run{SecretRegistry: secret.NewRegistry()}
+	ru.SecretRegistry.Scrubber().Add(password)
+	PrintError(t.Context(), ru, errz.New("open "+password))
+
+	got, err := os.ReadFile(stderr.Name())
+	require.NoError(t, err)
+	require.Contains(t, string(got), "open xxxxx")
+	require.NotContains(t, string(got), password)
 }
