@@ -98,9 +98,8 @@ sq sql --src @pg 'SELECT COUNT(*) AS n FROM film'
 sq sql --src @pg --insert @local.recent 'SELECT * FROM rental WHERE rental_date > now() - interval '"'"'7 days'"'"''
 ```
 
-Pass exactly one statement as the argument. To run a SQL script on SQLite, rqlite, DuckDB,
-Postgres, SQL Server, MySQL, MariaDB, ClickHouse, Oracle, Databricks or Cassandra (BigQuery
-doesn't support this yet), use `--script`:
+Pass exactly one statement as the argument. To run a SQL script, use `--script`, which all of the
+SQL databases support:
 
 ```shell
 sq sql --src @local --script schema.sql

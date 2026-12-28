@@ -393,3 +393,45 @@ func skipDatabricksGap(s string) string {
 		return s
 	})
 }
+
+// FuzzSplitter_BigQuery is like FuzzSplitter, for the rules of BigQuery.
+func FuzzSplitter_BigQuery(f *testing.F) {
+	for _, seed := range []string{
+		`SELECT 'a\';b', "c\";", r'e\';', R"""f;\""";""", ''';'\''''''; SELECT ` + "`g\\`;h`;",
+		"# a;\n/* b; /* */ SELECT 1 -- a;\r;\u00a0# b;\n;\nSELECT\u30002;",
+		"BEGIN DECLARE x INT64; IF x > 0 THEN SELECT CASE WHEN TRUE THEN 1 END; END IF; " +
+			"l: LOOP LEAVE l; END LOOP l; END; SELECT 1;",
+		"BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN REPEAT BEGIN END; UNTIL TRUE END REPEAT; END; SELECT 1;",
+		"WHILE do DO SELECT 1.; END WHILE; FOR r IN (SELECT 1) DO SELECT r; END FOR; CASE a WHEN 1. THEN END CASE;",
+		"CREATE OR REPLACE PROCEDURE a.begin(begin INT64) BEGIN SELECT 1; END; BEGIN TRANSACTION; COMMIT",
+		"BEGIN; transaction: BEGIN END; BEGIN SELECT 1;", "SELECT '''a''", "/* ", "END; UNTIL; ELSE; WHEN a THEN",
+	} {
+		f.Add(seed)
+	}
+	fuzzSplitter(f, sqlsplit.BigQuery(), skipBigQueryGap)
+}
+
+// skipBigQueryGap is like skipGap, for BigQuery.
+func skipBigQueryGap(s string) string {
+	const spaces = " \t\r\n\f\v\b;\u00a0\u1680\u180e\u202f\u205f\u3000" +
+		"\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+	for {
+		before := len(s)
+		s = strings.TrimPrefix(strings.TrimLeft(s, spaces), bom)
+		if strings.HasPrefix(s, "--") || strings.HasPrefix(s, "#") {
+			if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+				s = s[i:]
+			} else {
+				s = ""
+			}
+		}
+		if strings.HasPrefix(s, "/*") {
+			if _, after, ok := strings.Cut(s[2:], "*/"); ok {
+				s = after
+			}
+		}
+		if len(s) == before {
+			return s
+		}
+	}
+}
