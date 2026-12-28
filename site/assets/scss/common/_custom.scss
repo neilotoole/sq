@@ -782,17 +782,20 @@ main > ul > li {
   color: $gray-500;
 }
 
-// The list of options on the Config page.
-.config-options {
-  // On a phone, scroll a wide table inside its own box, so that the page itself doesn't scroll
-  // sideways.
+// On a phone, scroll a wide table inside its own box, so that the page itself doesn't scroll
+// sideways.
+.config-options,
+.wide-table {
   table {
     @include media-breakpoint-down(sm) {
       display: block;
       overflow-x: auto;
     }
   }
+}
 
+// The list of options on the Config page.
+.config-options {
   // An option's name as a heading. By default, code in a small heading is smaller than the text
   // around it.
   h4 > code {
