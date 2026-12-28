@@ -31,7 +31,7 @@ actor  table  200   actor_id, first_name, last_name, last_update
 - **Upgrading `sq`?** The [output changelog](/docs/inspect/changelog) says what changed in each
   release, and how to update your scripts.
 
-The examples on this page use
+Most of the examples on this page use
 [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md), a sample database,
 on Postgres. To follow along:
 
@@ -437,21 +437,27 @@ fk:
 
 - `outgoing`: the foreign keys that this table declares. Here, `city.country_id` points to
   `country`.
-- `incoming`: the foreign keys that point to this table. Here, `address.city_id` points to `city`,
-  so deleting a city could affect its addresses.
+- `incoming`: the foreign keys that point to this table. Here, `address.city_id` points to `city`.
 
-<span id="filtering-composites"></span>In text output, add `--verbose` to see the outgoing foreign
-keys, in the `FK` column. To see how all the tables connect, make a
-[diagram](/docs/inspect/diagrams).
+`on_delete` says what happens if you delete a row that a foreign key points to. Here, it's
+`RESTRICT`, so you can't delete a city that still has addresses.
 
-Not every database reports the same details. The
-[table reference](/docs/inspect/table#foreign-keys) describes each field and the differences. To list
-every foreign key in a source, see the [cookbook](/docs/cookbook#list-foreign-keys).
+<span id="filtering-composites"></span>A foreign key on more than one column is a single entry, with
+all of its columns in `columns`.
+
+In text output, add `--verbose` to see the outgoing foreign keys, in the `FK` column. To see how all
+the tables connect, make a [diagram](/docs/inspect/diagrams).
+
+If a table has no `fk` field, either it has no foreign keys, or the database doesn't have them, as
+with ClickHouse. The [table reference](/docs/inspect/table#foreign-keys) describes each field, and the
+differences between databases. To list all the foreign keys at once, see the
+[cookbook](/docs/cookbook#list-foreign-keys).
 
 ## Unique constraints and indexes
 
-A table's unique constraints and indexes are in two more fields. For example, this is the MySQL
-`rental` table:
+A table's unique constraints and indexes are in two more fields. Sakila on Postgres doesn't have any
+unique constraints, so this example uses the `rental` table in a
+[MySQL](/docs/drivers/mysql) source, `@sakila/my`:
 
 ```shell
 $ sq inspect @sakila/my.rental --yaml
@@ -500,7 +506,8 @@ indexes:
   constraint. Here, those are `PRIMARY` and `rental_date`. Oracle and DuckDB
   [leave out](/docs/inspect/table#indexes) some of these.
 
-To list the indexes in a source that aren't unique, see the
+`sq` doesn't report these for every database. For ClickHouse, for example, it reports neither. To list
+the indexes in a source that aren't unique, see the
 [cookbook](/docs/cookbook#list-non-unique-indexes).
 
 ### Indexes in verbose text {#how-verbose-text-marks-redundant-index-entries}
@@ -530,8 +537,9 @@ Some databases let you choose how a table's rows are arranged: the order they're
 they're split into partitions. In the YAML and JSON output, this is in the table's `layout` field.
 Only ClickHouse and Cassandra report it so far.
 
-For example, suppose you have a ClickHouse table that records visits to a website. It isn't in the
-sample database, so create it first if you want to follow along:
+For example, suppose that `@sakila/ch`, a [ClickHouse](/docs/drivers/clickhouse) source, has a table
+that records visits to a website. It isn't in the sample database, so create it first if you want to
+follow along:
 
 ```sql
 CREATE TABLE visits (ts DateTime, user_id UInt64, event String)

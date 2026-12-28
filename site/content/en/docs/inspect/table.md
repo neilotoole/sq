@@ -853,7 +853,8 @@ Full output: [`table-sakila_pg-film.yaml`](https://github.com/neilotoole/sq/blob
 Databases differ in which indexes they report. Postgres, MySQL, SQL Server and SQLite include the
 indexes that back the primary key and unique constraints. But a SQLite `INTEGER PRIMARY KEY` column
 doesn't have an index. Oracle leaves out the indexes it names itself, and DuckDB reports only indexes
-made with `CREATE INDEX`. To find primary keys and unique constraints on any database, use
+made with `CREATE INDEX`. `sq` also leaves out an index whose key positions are all expressions, such
+as an index on just `lower(title)`. To find primary keys and unique constraints on any database, use
 [`primary_key`](#column-primary_key) and [`unique_constraints`](#unique-constraints) instead. To list
 the indexes in a source that aren't unique, see the
 [cookbook](/docs/cookbook#list-non-unique-indexes).
