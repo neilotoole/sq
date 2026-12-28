@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -119,6 +120,9 @@ const abortStmt = "CALL BQ.ABORT_SESSION()"
 func newScriptFake(t *testing.T, cfg config) (f *scriptFake, s *script, conn *sql.Conn, end func(context.Context)) {
 	t.Helper()
 	f = &scriptFake{fakeBQ: newFakeBQ(t), t: t, txAfter: map[string]bool{}}
+	// The handler of a request that the client gave up on can still be running when the next
+	// request arrives. This guards what the handlers share.
+	var mu sync.Mutex
 	stmts := map[string]string{} // By job ID.
 	refused := map[string]*bq.ErrorProto{}
 	session := &bq.SessionInfo{SessionId: "sess1"}
@@ -127,6 +131,8 @@ func newScriptFake(t *testing.T, cfg config) (f *scriptFake, s *script, conn *sq
 		var job bq.Job
 		r.decode(t, &job)
 		id, q := job.JobReference.JobId, job.Configuration.Query
+		mu.Lock()
+		defer mu.Unlock()
 		stmts[id] = q.Query
 		if f.refuse != nil {
 			refused[id] = f.refuse(q)
@@ -136,6 +142,8 @@ func newScriptFake(t *testing.T, cfg config) (f *scriptFake, s *script, conn *sq
 		return respOK(resp)
 	})
 	f.handle(routeGet, func(r *fakeReq) fakeResp {
+		mu.Lock()
+		defer mu.Unlock()
 		stmt, ok := stmts[r.ID]
 		if !ok {
 			return respErr(http.StatusNotFound, "notFound", "Not found: Job "+r.ID)
@@ -168,7 +176,10 @@ func newScriptFake(t *testing.T, cfg config) (f *scriptFake, s *script, conn *sq
 		return respOK(job)
 	})
 	f.handle(routeResults, func(r *fakeReq) fakeResp {
-		if stmts[r.ID] == f.hangs {
+		mu.Lock()
+		stmt := stmts[r.ID]
+		mu.Unlock()
+		if stmt == f.hangs {
 			<-r.Ctx.Done()
 			return fakeResp{drop: true}
 		}
