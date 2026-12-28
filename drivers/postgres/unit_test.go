@@ -570,3 +570,17 @@ func TestGetPoolConfig_RewriteUnparsed(t *testing.T) {
 		}
 	}
 }
+
+// TestGetPoolConfig_RewriteUnparsedText checks the text that sq gives to pgx for an
+// ambiguous URL whose search_path is removed. The other params keep their text.
+func TestGetPoolConfig_RewriteUnparsedText(t *testing.T) {
+	const loc = "postgres://h:1/d?user=a@b& o%70tions =-csearch_path%3Da%20-cb.c%3D1+2%20-cd.e%3D3&application_name=%41"
+	for _, catalog := range []string{"d", "x"} {
+		cfg, err := getPoolConfig(&source.Source{
+			Location: location.ParseLiteral(drivertype.Pg, loc), Catalog: catalog,
+		}, false)
+		require.NoError(t, err)
+		require.Equal(t, "postgres://h:1/"+catalog+
+			"?user=a@b&options=-cb.c%3D1%2B2%20-cd.e%3D3&application_name=%41", cfg.ConnString())
+	}
+}

@@ -1896,7 +1896,8 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 			loc:        "postgres://alice@db.example.com/sales?foo#bar=1#token=s3cret",
 			wantRedact: "postgres://xxxxx",
 		},
-		// The five above that are masked in full, with a driver that has no grammar.
+		// The five above that are masked in full, and one with an empty value, with a
+		// driver that has no grammar.
 		{
 			name:       "MySQL credential param directly after hash",
 			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=s3cret",
