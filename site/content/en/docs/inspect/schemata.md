@@ -107,10 +107,10 @@ jq: `.[].active` · boolean
 `true` on the source's active schema: the one `sq` reads tables from, and the
 [`schema`](/docs/inspect/source#source-schema) field of
 [`sq inspect @source`](/docs/inspect/source). Not present on the other schemas. Use
-[`--src.schema`](/docs/source#source-override) to make a different schema active.
+[`--src.schema`](/docs/source#override-the-schema) to make a different schema active.
 
 ## Other catalogs
 
 `--schemata` lists the schemas in the active catalog. To list the schemas in a different catalog,
-supply `CATALOG.` to [`--src.schema`](/docs/source#source-override). See
+supply `CATALOG.` to [`--src.schema`](/docs/source#override-the-schema). See
 [Schemata](/docs/inspect#schemata).

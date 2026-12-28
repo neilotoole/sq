@@ -216,8 +216,11 @@ func Exec(ctx context.Context, cmd *Cmd, scrub *secret.Scrubber) (err error) {
 
 	defer func() {
 		if err != nil && cmd.UsesOutputFile != "" {
-			// If an error occurred, we want to remove the output file.
-			lg.WarnIfError(lg.FromContext(ctx), lgm.RemoveFile, os.Remove(cmd.UsesOutputFile))
+			// If an error occurred, we want to remove the output file, but not
+			// something such as a named pipe that the user created.
+			if fi, statErr := os.Lstat(cmd.UsesOutputFile); statErr == nil && fi.Mode().IsRegular() {
+				lg.WarnIfError(lg.FromContext(ctx), lgm.RemoveFile, os.Remove(cmd.UsesOutputFile))
+			}
 		}
 	}()
 

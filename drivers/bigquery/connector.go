@@ -81,7 +81,7 @@ type waits struct {
 	maxPause time.Duration
 }
 
-// defaultWaits are the waits that sq uses. Tests use shorter ones.
+// defaultWaits are the waits that sq uses. The tests have their own.
 var defaultWaits = waits{
 	findQuery:   5 * time.Second,
 	finalState:  10 * time.Second,

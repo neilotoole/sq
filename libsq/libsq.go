@@ -314,6 +314,9 @@ func (qp *queryPlan) inputHandles() []string {
 // is executed against it. Otherwise, the connection is obtained from grip.
 // The caller is responsible for closing grip (and db, if non-nil).
 //
+// The error can be for a statement that completed, if its result is bad all the
+// same. For example, Oracle creates a procedure that doesn't compile.
+//
 // See also: QuerySQL.
 func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	stmt string, args ...any,
@@ -341,6 +344,13 @@ func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		default:
 			return 0, err
 		}
+	}
+
+	if err = checkStmt(ctx, grip, db, stmt); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return 0, err
 	}
 
 	affected, err = result.RowsAffected()

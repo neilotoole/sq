@@ -73,6 +73,30 @@ But you can also use `--output` (`-o`) to specify a file:
 $ sq --csv .actor -o actor.csv
 ```
 
+If the file already exists, `sq` replaces it only when the command succeeds. If the command fails
+or is canceled, the file is unchanged. That means the output can also be a file that the query
+reads. For example, to remove rows from a CSV file:
+
+```shell
+$ sq '@people.data | where(.age > 45)' --csv -o people.csv
+```
+
+`sq` writes to a temporary file in the same directory, and then renames it over the old file. That
+has some consequences:
+
+- You need permission to create files in the directory, and to replace the old file. In a shared
+  directory such as `/tmp`, you usually can't replace another user's file.
+- If you run `sq` in a container, mount the output's directory, not only the file.
+- Another hard link to the old file, or a program that already has it open (such as `tail -f`), keeps
+  the old content.
+- The new file has the old one's permissions, but not its extended attributes. Its access control
+  list (ACL) is kept only on Linux.
+- If you don't own the old file, you become the owner of the new one. If you aren't in the old file's
+  group, the new file has a different group, and `sq` removes permissions as needed so that nobody
+  else gains access.
+
+The output can't be an existing SQLite or DuckDB database.
+
 ## Render SQL
 
 Use `--render-sql` to print the SQL that `sq` would execute against the

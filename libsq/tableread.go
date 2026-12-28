@@ -229,10 +229,6 @@ func (p *pipeline) wholeTableRead(qm *queryModel, rt *readTable) (*driver.TableR
 	}
 
 	if rr := qm.Range; rr != nil {
-		if rr.Limit < -1 {
-			// The range ends before it starts.
-			return nil, false
-		}
 		read.Offset, read.Limit = max(rr.Offset, 0), rr.Limit
 	}
 	return read, true
@@ -395,9 +391,16 @@ func (p *pipeline) stagedTableRead(qm *queryModel, tbl *ast.TblSelectorNode) (*d
 		read.Limit = 0
 	case rr.Limit > 0 && all && qm.Table == tbl && len(qm.Joins) == 0 &&
 		qm.OrderBy == nil && qm.Distinct == nil && !qm.aggregates():
-		read.Limit = max(rr.Offset, 0) + rr.Limit
+		read.Limit = rangeEnd(rr)
 	}
 	return read, terms
+}
+
+// rangeEnd returns the number of rows to read for rr, which must have a limit:
+// the rows that it skips, and the rows that it returns. The sum can't be more
+// than the largest int.
+func rangeEnd(rr *ast.RowRangeNode) int {
+	return min(max(rr.Offset, 0), math.MaxInt-rr.Limit) + rr.Limit
 }
 
 // planStagedRead plans the read of tbl, a table of the source named by handle,

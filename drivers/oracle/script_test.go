@@ -275,6 +275,31 @@ func TestExecScript_Error(t *testing.T) {
 	}
 }
 
+// TestExecSQL_CompileErrors verifies that a statement without a script fails if it
+// compiles something that has errors.
+func TestExecSQL_CompileErrors(t *testing.T) {
+	t.Parallel()
+	st := newScriptTest(t)
+	for _, tc := range []struct{ stmt, wantErr string }{
+		{"CREATE PROCEDURE tbl_p AS\nBEGIN\n  nope;\nEND;", "procedure tbl_P has compilation errors: line 3: PLS-00201: "},
+		{"ALTER PROCEDURE tbl_p COMPILE", "procedure tbl_P has compilation errors: line 3: PLS-00201: "},
+		// Only the errors of what the statement compiles matter.
+		{"CREATE TABLE tbl(a NUMBER)", ""},
+		{"CREATE FUNCTION tbl_f RETURN NUMBER AS BEGIN RETURN 1; END;", ""},
+		{"CREATE OR REPLACE PROCEDURE tbl_p AS BEGIN NULL; END;", ""},
+		{"ALTER PROCEDURE tbl_p COMPILE", ""},
+	} {
+		_, err := libsq.ExecSQL(st.th.Context, st.grip, nil, strings.ReplaceAll(tc.stmt, "tbl", st.tbl))
+		if tc.wantErr == "" {
+			require.NoError(t, err, tc.stmt)
+			continue
+		}
+		want := strings.ReplaceAll(tc.wantErr, "tbl", st.tbl)
+		require.Error(t, err, tc.stmt)
+		require.True(t, strings.HasPrefix(err.Error(), want), "got: %s", err)
+	}
+}
+
 // TestExecScript_Cancel verifies that sq stops waiting for a statement promptly
 // when the script is canceled, and that what it didn't commit is rolled back.
 func TestExecScript_Cancel(t *testing.T) {

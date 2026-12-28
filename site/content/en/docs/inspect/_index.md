@@ -67,7 +67,8 @@ city                        table  600    city_id, city, country_id, last_update
 and its keys and indexes. There's an example in [Inspect a table](#inspect-table).
 
 A large schema can take a few seconds or longer to inspect. If you only need details of the source
-itself, use [`--overview`](#source-overview).
+itself, use [`--overview`](#source-overview). To include the database settings, use
+[`--overview -v`](#source-overview) with YAML or JSON.
 
 ## Inspect a table {#inspect-table}
 
@@ -130,6 +131,35 @@ db_semver: v18.7.0
 user: sakila
 size: 16864959
 ```
+
+To see the database version and settings together, use **`--overview -v`** with YAML or JSON.
+SQLite and rqlite can include a list of tables and views in `db_properties.table_list`.
+
+| What you want                     | Command                                      |
+| --------------------------------- | -------------------------------------------- |
+| Source details, including version | `sq inspect @sakila/pg --overview --yaml`    |
+| Source details and settings       | `sq inspect @sakila/pg --overview -v --yaml` |
+| Settings alone                    | `sq inspect @sakila/pg --dbprops --yaml`     |
+
+The database version appears at the top level. The settings appear under
+[`db_properties`](/docs/inspect/source#source-db_properties) when the driver provides them.
+
+```shell {output=yaml}
+$ sq inspect @sakila/pg --overview -v --yaml
+# ...
+schema: public
+catalog: sakila
+# ...
+db_version: "18.7"
+# ...
+db_properties:
+  DateStyle: ISO, MDY
+  IntervalStyle: postgres
+  TimeZone: UTC
+  # ...
+```
+
+[Full YAML output](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview-verbose.yaml)
 
 `--overview` works only for a source, not for a table.
 
@@ -268,7 +298,8 @@ See the [Diagrams](/docs/inspect/diagrams) page.
 
 ## Database properties
 
-Use `--dbprops` to see the database's own settings and properties:
+Use `--dbprops` for the database settings alone. To see the database version and settings together,
+use [`--overview -v`](#source-overview) with `--yaml` or `--json`.
 
 ```shell
 $ sq inspect @sakila/pg --dbprops
@@ -280,8 +311,8 @@ allow_alter_system                           true
 ...
 ```
 
-The properties are very different from one database to another. See the
-[database properties reference](/docs/inspect/dbprops) for examples. `--dbprops` works only for a
+For SQLite's list-valued pragmas and examples from other engines, see the
+[database properties reference](/docs/inspect/dbprops). `--dbprops` works only for a
 source, not for a table.
 
 ## Catalogs
@@ -316,8 +347,8 @@ $ sq inspect @sakila/pg --schemata --yaml
   active: true
 ```
 
-On some databases, such as Postgres and SQL Server, you can also list the schemas in another catalog.
-Use [`--src.schema`](/docs/source#source-override) with the catalog's name and a dot:
+On some databases, such as Postgres and SQL Server, you can also list the schemas in another
+catalog. Use [`--src.schema`](/docs/source#override-the-schema) with the catalog's name and a dot:
 
 ```shell
 $ sq inspect @sakila/pg --schemata --src.schema postgres.
@@ -328,7 +359,7 @@ See the [schemata reference](/docs/inspect/schemata) for the fields.
 ## Inspect another schema {#override-active-schema}
 
 `sq inspect` shows the tables in the source's active [schema](/docs/concepts#schema--catalog). To
-see the ones in another schema, use [`--src.schema`](/docs/source#source-override). For example,
+see the ones in another schema, use [`--src.schema`](/docs/source#override-the-schema). For example,
 this inspects Postgres's `information_schema`:
 
 ```shell

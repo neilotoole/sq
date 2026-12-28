@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -15,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -224,6 +226,28 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 		}
 	}
 	return res, nil
+}
+
+// checkStmt is for stmt, which has completed on db without a script. If its result is
+// bad all the same, checkStmt returns an error. See driver.ScriptSupport.Check.
+func checkStmt(ctx context.Context, grip driver.Grip, db sqlz.DB, stmt string) error {
+	scripter, ok := grip.SQLDriver().(driver.Scripter)
+	if !ok {
+		return nil
+	}
+	support := scripter.ScriptSupport()
+	if support.Check == nil {
+		return nil
+	}
+	// The database has accepted stmt, so an error from here says nothing about it.
+	split, err := sqlsplit.New(strings.NewReader(stmt), support.Rules).Next()
+	if err != nil {
+		return nil //nolint:nilerr // See above.
+	}
+	if _, err = support.Classify(split); err != nil {
+		return nil //nolint:nilerr // See above.
+	}
+	return support.Check(ctx, db)
 }
 
 // logScriptStmt logs a statement that failed. The error that the user sees

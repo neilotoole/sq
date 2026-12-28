@@ -201,27 +201,10 @@ func (d *driveri) detectConnParams(ctx context.Context, src *source.Source,
 // credential-free.
 func probeStatus(ctx context.Context, client *http.Client, u *url.URL, scheme string,
 ) (*http.Response, []byte, error) {
-	pu := *u
-	pu.Scheme = scheme
-	pu.Path = "/status"
-	pu.RawQuery = ""
-	pu.Fragment = ""
-	user := pu.User
-	pu.User = nil
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pu.String(), nil)
+	req, err := statusRequest(ctx, u, scheme)
 	if err != nil {
-		return nil, nil, errz.Err(err)
+		return nil, nil, err
 	}
-	if user != nil {
-		// Send auth whenever userinfo is present, including the
-		// password-only form (rqlite://:pw@host): gorqlite sends the
-		// same header at connection time, and the probe must match
-		// so auth-gated /status endpoints behave consistently.
-		pw, _ := user.Password()
-		req.SetBasicAuth(user.Username(), pw)
-	}
-
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, err // raw chain: the classifiers need errors.As to work
@@ -234,4 +217,29 @@ func probeStatus(ctx context.Context, client *http.Client, u *url.URL, scheme st
 		return resp, nil, err // raw chain: the classifiers need errors.As to work
 	}
 	return resp, body, nil
+}
+
+func statusRequest(ctx context.Context, u *url.URL, scheme string) (*http.Request, error) {
+	pu := *u
+	pu.Scheme = scheme
+	pu.Path = "/status"
+	pu.RawQuery = ""
+	pu.Fragment = ""
+	user := pu.User
+	pu.User = nil
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pu.String(), nil)
+	if err != nil {
+		return nil, errz.Err(err)
+	}
+	if user != nil {
+		// Send auth whenever userinfo is present, including the
+		// password-only form (rqlite://:pw@host): gorqlite sends the
+		// same header at connection time, and the probe must match
+		// so auth-gated /status endpoints behave consistently.
+		pw, _ := user.Password()
+		req.SetBasicAuth(user.Username(), pw)
+	}
+
+	return req, nil
 }
