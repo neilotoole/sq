@@ -203,7 +203,7 @@ not the column:
 
 ```shell
 $ sq sql "SELECT CAST(map('a', 1) AS Map(String, Int128)) AS scores"
-sq: query against @sakila_ch: read row: panic: reflect.Value.SetMapIndex: value of type big.Int is not assignable to type *big.Int
+sq: query against @sakila/ch: read row: panic: reflect.Value.SetMapIndex: value of type big.Int is not assignable to type *big.Int
 ```
 
 See [#1750](https://github.com/neilotoole/sq/issues/1750).

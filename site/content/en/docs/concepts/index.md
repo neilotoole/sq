@@ -55,7 +55,7 @@ invoking [`sq add`](/docs/cmd/add).
 
 ### Handle
 
-The _handle_ is how `sq` refers to a data source, such as `@sakila` or `@customer_csv`. It must
+The _handle_ is how `sq` refers to a data source, such as `@sales` or `@customer_csv`. It must
 begin with `@`. You can specify it when you add the source with [`sq add`](/docs/cmd/add).
 
 A handle can include a source [group](/docs/source#groups), such as `@prod/sales` or `@dev/sales`.
@@ -68,7 +68,7 @@ The _active source_ is the _source_ upon which `sq` acts if no other source is s
 By default, `sq` requires that the first element of a query is the source handle:
 
 ```shell
-$ sq '@sakila | .actor | .first_name, .last_name'
+$ sq '@sakila/pg | .actor | .first_name, .last_name'
 ```
 
 But if an active source is set, you can omit the handle:

@@ -72,8 +72,8 @@ To make a single [`sq sql`](/docs/cmd/sql) command read-only, use `--readonly` (
 changing the source:
 
 ```shell
-$ sq sql --src @sakila --readonly 'DELETE FROM actor'
-sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a readonly database
+$ sq sql --src @sakila/sl3 --readonly 'DELETE FROM actor'
+sq: SQL stmt against @sakila/sl3 failed: DELETE FROM actor: attempt to write a readonly database
 ```
 
 `--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode` and

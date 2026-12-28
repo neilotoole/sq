@@ -40,7 +40,7 @@ for details.
 Let's take a look at a query that shows the main elements.
 
 ```shell
-$ sq '@sakila_pg | .actor | where(.actor_id < 10) | .first_name, .last_name | .[0:3]'
+$ sq '@sakila/pg | .actor | where(.actor_id < 10) | .first_name, .last_name | .[0:3]'
 first_name  last_name
 PENELOPE    GUINESS
 NICK        WAHLBERG
@@ -51,10 +51,10 @@ You can probably guess what's going on above. This query has 5 _segments_:
 
 | Handle       | Table    | Filter                  | Column(s)                 | Row Range |
 | ------------ | -------- | ----------------------- | ------------------------- | --------- |
-| `@sakila_pg` | `.actor` | `where(.actor_id < 10)` | `.first_name, .last_name` | `.[0:3]`  |
+| `@sakila/pg` | `.actor` | `where(.actor_id < 10)` | `.first_name, .last_name` | `.[0:3]`  |
 
 Ultimately the SLQ query is translated to a SQL query, which is executed
-against the `@sakila_pg` source (which in this example is a [Postgres](/docs/drivers/postgres)
+against the `@sakila/pg` source (which in this example is a [Postgres](/docs/drivers/postgres)
 database). The generated SQL query will look something like:
 
 ```sql
@@ -74,13 +74,13 @@ SLQ supports comments in both single-line and multiline queries. Use `#` to add 
 at the end of a line or on a line of its own.
 
 ```shell
-sq '@sakila_pg.actor | .[0:2]  # First two actors'
+sq '@sakila/pg.actor | .[0:2]  # First two actors'
 ```
 
 For longer queries, you can split the query across multiple lines and annotate individual segments.
 
 ```shell
-sq '@sakila_pg                  # Select the data source
+sq '@sakila/pg                  # Select the data source
     | .actor                    # Select the table
     | where(.actor_id < 10)     # Keep actors with IDs below 10
     | .first_name, .last_name   # Select the columns to display
@@ -97,17 +97,17 @@ the rows of the `actor` table:
 
 ```shell
 # Longhand
-$ sq '@sakila_pg | .actor'
+$ sq '@sakila/pg | .actor'
 
 # Shorthand
-$ sq '@sakila_pg.actor'
+$ sq '@sakila/pg.actor'
 ```
 
 If the query doesn't contain spaces or characters that are special to your shell, such as `|` or
 `(`, you can omit the quotes:
 
 ```shell
-$ sq @sakila_pg.actor
+$ sq @sakila/pg.actor
 ```
 
 If the query is against the [active source](/docs/cmd/src), then you don't even
@@ -124,8 +124,8 @@ for the current query using the [`--src`](/docs/source#source-override) flag, or
 or even combine the two.
 
 ```shell
-# Query @sakila_pg instead of the active source.
-$ sq --src @sakila_pg '.actor'
+# Query @sakila/pg instead of the active source.
+$ sq --src @sakila/pg '.actor'
 
 # Query using the "public" schema of the active source's current catalog.
 $ sq --src.schema public '.actor'
@@ -133,8 +133,8 @@ $ sq --src.schema public '.actor'
 # Query using the "public" schema of the active source's "inventory" catalog.
 $ sq --src.schema inventory.public '.products'
 
-# Query using the "public" schema of @sakila_pg's "inventory" catalog.
-$ sq --src @sakila_pg --src.schema inventory.public '.products'
+# Query using the "public" schema of @sakila/pg's "inventory" catalog.
+$ sq --src @sakila/pg --src.schema inventory.public '.products'
 ```
 
 {{< /alert >}}
@@ -648,7 +648,7 @@ $ sq 1+2
 ```
 
 {{< alert icon="👉" >}}
-If the query doesn't reference a handle (such as `@sakila_pg`), the
+If the query doesn't reference a handle (such as `@sakila/pg`), the
 [active source](/docs/cmd/src) is used. If there's no active source,
 such as immediately after a new install, `sq` falls back to using
 a temporary DB, typically SQLite.

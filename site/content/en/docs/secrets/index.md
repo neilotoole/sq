@@ -276,7 +276,7 @@ verbatim. The user must already be signed in: biometric, `op signin`, or a
 service-account token in `OP_SERVICE_ACCOUNT_TOKEN`.
 
 ```yaml
-- handle: "@sakila"
+- handle: "@sakila/pg"
   driver: postgres
   location: ${op://Private/sakila/dsn} # whole DSN
 - handle: "@sakila/composed"

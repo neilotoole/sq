@@ -44,7 +44,7 @@ sq add 'oracle://user:password@host:1521/service_name'
 For the [Sakila Oracle test image](https://hub.docker.com/repository/docker/sakiladb/oracle/general):
 
 ```shell
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila_ora
+sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila/ora
 ```
 
 ## Connection string format
@@ -309,12 +309,12 @@ For local development and integration tests, use
 
 ```shell
 docker run -d -p 1521:1521 sakiladb/oracle:latest
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila_ora
+sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila/ora
 ```
 
 The image uses Oracle Database Free with the Sakila sample schema. Startup can
 take several minutes; wait until the database is accepting connections before
-running `sq ping @sakila_ora` or integration tests.
+running `sq ping @sakila/ora` or integration tests.
 
 ### Requirements
 

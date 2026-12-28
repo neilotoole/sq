@@ -94,9 +94,9 @@ slq: .actor | where(.first_name == $first) | .[0:2]
 sql: SELECT * FROM "actor" WHERE "first_name" = 'TOM' LIMIT 2 OFFSET 0
 dialect: sqlite3
 sources:
-  target: "@sakila"
+  target: "@sakila/sl3"
   inputs:
-    - "@sakila"
+    - "@sakila/sl3"
 ```
 
 For cross-source queries, the rendered SQL targets the synthetic join
