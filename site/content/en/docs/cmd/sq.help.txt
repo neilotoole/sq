@@ -205,6 +205,11 @@ General flags:
 
 Boolean flags accept =true or =false. For example, --verbose=false.
 
+Exit codes:
+  0  Success, including a query that finds no rows
+  1  Error. Also, a failed "sq ping", or a difference found by "sq diff"
+  2  Error in "sq diff"
+
 More help:
   sq help COMMAND           Get help for a command
   sq help flags             Browse all query and global flags

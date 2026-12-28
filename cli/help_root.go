@@ -25,6 +25,12 @@ const rootExamples = `Examples:
   $ sq '@db.actor | .first_name, .last_name | .[0:5]'
 `
 
+const exitCodesHelp = `Exit codes:
+  0  Success, including a query that finds no rows
+  1  Error. Also, a failed "sq ping", or a difference found by "sq diff"
+  2  Error in "sq diff"
+`
+
 const moreHelp = `More help:
   sq help COMMAND           Get help for a command
   sq help flags             Browse all query and global flags
@@ -44,7 +50,7 @@ func rootHelp(root *cobra.Command, topic string, full bool) string {
 	}
 	if full {
 		return root.Long + "\n\n" + rootUsage + "\nExamples:\n" + root.Example + "\n\n" +
-			rootCommands(root, true) + "\n" + rootFlagHelp(root) + "\n" + moreHelp
+			rootCommands(root, true) + "\n" + rootFlagHelp(root) + "\n" + exitCodesHelp + "\n" + moreHelp
 	}
 
 	var b strings.Builder
@@ -55,7 +61,7 @@ func rootHelp(root *cobra.Command, topic string, full bool) string {
 		root.Flag(flag.FileOutput), root.Flag(flag.ActiveSrc), root.Flag(OptVerbose.Flag().Name),
 	}
 	writeHelpFlags(&b, common, false)
-	b.WriteString("\n" + moreHelp)
+	b.WriteString("\n" + exitCodesHelp + "\n" + moreHelp)
 	return b.String()
 }
 

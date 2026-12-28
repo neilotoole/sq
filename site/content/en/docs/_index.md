@@ -129,6 +129,7 @@ $ sq diff @prod.category @staging.category --data
 | Keep passwords in your operating system's keyring       | [Secrets](/docs/secrets)                                                                                |
 | Change the colors of the output                         | [Themes](/docs/config/themes)                                                                           |
 | Validate `sq`'s JSON output in your own tools           | [JSON Schema](/docs/jsonschema)                                                                         |
+| Handle errors in a script                               | [Errors](/docs/errors)                                                                                  |
 | Teach an AI coding assistant to use `sq`                | [Agent Skills](/docs/agent-skills)                                                                      |
 
 ## Find your way around

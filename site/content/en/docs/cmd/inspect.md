@@ -38,7 +38,7 @@ when the driver provides properties. Both JSON Schemas mark this field as option
 On SQLite and rqlite, the properties can include a list of tables and views in
 `db_properties.table_list`.
 
-The JSON Schema preview works offline, even if `@sales` doesn't exist. It skips reading stdin,
+The JSON Schema preview works offline, even if `@sales` doesn't exist. It skips reading `stdin`,
 resolving credentials and connecting to the source. For example, save the JSON Schema for
 table metadata without color and use [jq](https://jqlang.github.io/jq/) to list the required
 fields.

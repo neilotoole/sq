@@ -204,18 +204,9 @@ links to an archive of its JSON Schemas for offline use.
 
 ## Structured errors
 
-A command's JSON Schema describes a successful result. To get errors as JSON too, use
-`--error.format=json`. `sq` prints them to stderr and exits with a non-zero status.
-
-```shell {output=json}
-$ sq inspect @missing --json --error.format=json
-{
-  "error": "unknown source @missing"
-}
-```
-
-All commands share one [JSON Schema for errors](/docs/cmd/jsonschema-error), which you can print
-with `sq jsonschema error`. A mistake in the flags themselves can still produce a plain text error.
+A command's JSON Schema describes a successful result. [JSON errors](/docs/errors#json-errors) have
+their own JSON Schema, which is the same for every command. To print it, use
+[`sq jsonschema error`](/docs/cmd/jsonschema-error).
 
 ## Editor support
 

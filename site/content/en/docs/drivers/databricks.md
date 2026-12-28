@@ -52,7 +52,7 @@ $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sq
 ```
 
 To keep the token off the command line, leave it out of the location and pass `-p`. `sq` reads the
-token from stdin, or prompts for it:
+token from `stdin`, or prompts for it:
 
 ```shell
 $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @dbx_p -p
@@ -715,7 +715,7 @@ This is slower for a large result.
 
 One exception: the driver reads the `DATABRICKS_LOG_LEVEL` envar when `sq` starts, before `sq`
 takes over the driver's logging. Set to `info` or a more verbose level, or to a level the driver
-doesn't recognize, it prints one line to stderr:
+doesn't recognize, it prints one line to `stderr`:
 
 ```shell
 $ DATABRICKS_LOG_LEVEL=debug sq ping @sakila/dbx

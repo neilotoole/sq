@@ -21,7 +21,7 @@ and YAML, even without `--verbose`. Removing one source returns a list with one 
 Removing an empty group returns `[]`. Text output remains silent unless you use
 `--verbose`.
 
-If your script previously checked for empty stdout, check the list length instead.
+If your script previously checked for empty `stdout`, check the list length instead.
 For the fields of each item, see the {{< jsonschema "rm/rm" >}}. To print it without removing
 anything, run `sq rm @sales --jsonschema`.
 

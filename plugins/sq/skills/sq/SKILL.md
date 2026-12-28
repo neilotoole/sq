@@ -127,10 +127,22 @@ To write into a new local database, add an empty SQLite file first:
 ## JSON output and schemas
 
 For programmatic use, prefer `-j`, and put `--error.format json` right after `sq`:
-`sq --error.format json inspect @h`. A failing command exits non-zero and writes an object with an
-`error` field to stderr. A flag error before `--error.format json` is still plain text, so check the
-exit status before you parse stderr. If `FORCE_COLOR` is set, add `-M` to keep color codes out of
-the JSON.
+`sq --error.format json inspect @h`. If `FORCE_COLOR` is set, add `-M` to keep color codes out of the
+JSON.
+
+Check the exit code before you use the output:
+
+| Code  | Meaning                                                                              |
+| ----- | ------------------------------------------------------------------------------------ |
+| `0`   | Success, including a query that finds no rows                                        |
+| `1`   | Error. Also, a failed `sq ping`, or a difference found by `sq diff`                  |
+| `2`   | Error in `sq diff`                                                                   |
+| Other | From a program that `sq` runs, such as `pg_dump`, or `141` if stdout is closed early |
+
+An error is an object with an `error` field on stderr. A flag error before `--error.format json` is
+still plain text. A failed `sq ping` and an `sq diff` difference are results, so they go to stdout,
+and stderr is empty. If a query fails partway, stdout can have valid JSON that's missing rows, so
+don't use it. See [Errors](https://sq.io/docs/errors/).
 
 Query results with `-j` are an array of row objects keyed by column name. `--insert` and
 statements run with `sq sql` print an object with `target` and `rows_affected` instead. A script run

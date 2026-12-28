@@ -78,9 +78,9 @@ $ sq add ~/customers.csv
 In the Postgres example above, the _location_ string includes the database password. That's a
 security hazard, because the password is visible on the command line and in your shell history.
 
-Instead, use `--password` (`-p`), and `sq` prompts you for the password. The prompt goes to stderr,
-so you can still pipe the JSON output to another command. If you supply the password through stdin,
-`sq` reads it without prompting.
+Instead, use `--password` (`-p`), and `sq` prompts you for the password. The prompt goes to
+`stderr`, so you can still pipe the JSON output to another command. If you supply the password
+through `stdin`, `sq` reads it without prompting.
 
 ```shell
 $ sq add 'postgres://user@localhost/sakila' -p
