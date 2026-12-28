@@ -1,6 +1,7 @@
 package location
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -129,21 +130,53 @@ func unescapeSQLServer(value string, quoted bool) string {
 // `tcp:db\inst,1433`. It leaves out the protocol. The port is all that follows the first comma,
 // and may not be a port at all.
 func splitServer(value string) (host, instance, port string) {
-	for _, protocol := range []string{"tcp:", "np:", "lpc:", "sm:", "admin:"} {
-		if rest, ok := strings.CutPrefix(value, protocol); ok {
-			value = rest
-			break
-		}
-	}
-	value, port, _ = strings.Cut(value, ",")
+	value, port, _ = strings.Cut(trimProtocol(value), ",")
 	host, instance, _ = strings.Cut(value, `\`)
 	return host, instance, port
+}
+
+// trimProtocol returns the value of the server field of a keyword string without its protocol.
+func trimProtocol(value string) string {
+	for _, protocol := range []string{"tcp:", "np:", "lpc:", "sm:", "admin:"} {
+		if rest, ok := strings.CutPrefix(value, protocol); ok {
+			return rest
+		}
+	}
+	return value
+}
+
+// serverSecrets returns the words in value, which is that of a server field that's masked, and
+// what go-mssqldb can take from it for the host, instance and port. Any of those can be a short
+// number that's part of a password.
+func serverSecrets(value string) []string {
+	values := serverPieces(value)
+	for trimmed := false; !trimmed; {
+		host, instance, port := splitServer(value)
+		values = append(values, host, instance, port)
+		// If it's an ODBC string, or has more than one comma, a comma can be in the host or instance.
+		host, instance, _ = strings.Cut(value, `\`)
+		values = append(values, host, instance)
+
+		// In an ODBC string, the protocol is part of the host. In an ADO string, there can be many.
+		rest := trimProtocol(value)
+		value, trimmed = rest, rest == value
+	}
+	for _, v := range values {
+		values = append(values, strings.ToUpper(v)) // As go-mssqldb does to the instance.
+	}
+	return slices.DeleteFunc(values, isPunctuation) // Such as the host ".".
+}
+
+// isServerField returns true if pt is the server field of a keyword string of SQL Server, and has
+// a value.
+func (p parsed) isServerField(pt part) bool {
+	return p.isSQLServerKeywords() && pt.key == "host" && !pt.bare
 }
 
 // hasBadServerPort returns true if pt is the server field of a keyword string, and what follows
 // the comma isn't a port. An error can quote that.
 func (p parsed) hasBadServerPort(pt part) bool {
-	if !p.isSQLServerKeywords() || pt.key != "host" {
+	if !p.isServerField(pt) {
 		return false
 	}
 	_, _, port := splitServer(p.value(pt))

@@ -51,6 +51,30 @@ func TestDisplayADO(t *testing.T) {
 			false,
 		},
 		{
+			"Data Source=srv1;Initial Catalog=db1;User ID=alice;Password=hunter2;" +
+				"Multiple Active Result Sets=True;Encrypt=True;Trust Server Certificate=True",
+			"Data Source=srv1;Initial Catalog=db1;User ID=alice;Password=xxxxx;" +
+				"Multiple Active Result Sets=True;Encrypt=True;Trust Server Certificate=True",
+			"Data Source=srv1;Initial Catalog=db1;User ID=alice;Password=;" +
+				"Multiple Active Result Sets=True;Encrypt=True;Trust Server Certificate=True",
+			false,
+		},
+		// Names from .NET's SqlConnection, which go-mssqldb ignores.
+		{
+			"Command Timeout=30;Connect Retry Count=1;Connect Retry Interval=10;Load Balance Timeout=0;" +
+				"Connection Lifetime=0;Pool Blocking Period=Auto;Network Library=dbmssocn;" +
+				"Type System Version=SQL Server 2012;Transaction Binding=Implicit Unbind;User Instance=False;" +
+				"Current Language=us_english;IP Address Preference=IPv4First;Attestation Protocol=HGS;" +
+				`Extended Properties=C:\data\a.mdf;Initial File Name=C:\data\a.mdf;` +
+				`AttachDbFilename=|DataDirectory|\a.mdf;Enlist=True;PersistSecurityInfo=False;Replication=False;` +
+				"Language=Français",
+			"=", "=", false,
+		},
+		{
+			"server=db;Enclave Attestation Url=https://hgs.example/Attestation;database=d",
+			"server=db;Enclave Attestation Url=xxxxx;database=d", "server=db;Enclave Attestation Url=;database=d", false,
+		},
+		{
 			"server=db;PWD=hunter2;hunter3;database=d",
 			"server=db;PWD=xxxxx;xxxxx;database=d", "server=db;PWD=;;database=d", false,
 		},
@@ -213,6 +237,15 @@ func TestDisplaySQLServer_Host(t *testing.T) {
 		{`tcp:db\alice:hunter2`, false, true},
 		{"${env:H}:hunter2", false, true},
 		{"tcp://hunter2", false, true},
+		// A host can't have an "@" in it.
+		{"alice/hunter2@db", false, true},
+		{"hunter2@db", false, true},
+		{"tcp:hunter2@db,1433", false, true},
+		{`db\alice@hunter2`, false, true},
+		{"db,hunter2@h", false, true},
+		{"@hunter2", false, true},
+		// The library doesn't decode a value, and this is an IPv6 address with a zone.
+		{"fe80::1%40", true, false},
 		// The library ignores a protocol that isn't in lower case.
 		{"TCP:hunter2", false, true},
 	} {

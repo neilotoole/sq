@@ -437,6 +437,10 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			`invalid port ":,hunter2" after host`, `invalid port ":xxxxx" after host`,
 		},
 		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//bob:12,hunter2", nil,
+			`invalid port ":12,hunter2" after host`, `invalid port ":xxxxx" after host`,
+		},
+		{
 			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//proxy:3128", nil,
 			"dial tcp proxy:3128", "dial tcp proxy:3128",
 		},
@@ -555,6 +559,13 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			"db1 inst1 d1 a1", "db1 inst1 d1 a1",
 		},
 		{drivertype.MSSQL, `server=tcp:db1\inst1,1433;password=inst1`, nil, "inst1", "inst1"},
+		{
+			drivertype.MSSQL,
+			"Data Source=db1;Initial Catalog=d1;User ID=alice;Password=hun1;Multiple Active Result Sets=True;Command Timeout=30",
+			nil,
+			`Cannot open database "d1" requested by the login 'alice' on db1: hun1`,
+			`Cannot open database "d1" requested by the login 'alice' on db1: xxxxx`,
+		},
 		{drivertype.MSSQL, "server=db1;user id=a1;password=a1", nil, "a1", "a1"},
 		// The port is masked, so the rest of the field is too. For ODBC, the library reads all of it as
 		// the host and instance, and changes the instance to upper case.
@@ -565,7 +576,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{
 			drivertype.MSSQL, `odbc:server=db1\inst1,hunter2`, nil,
 			`no instance matching 'INST1,HUNTER2' returned from host 'db1'`,
-			`no instance matching 'xxxxx,xxxxx' returned from host 'xxxxx'`,
+			`no instance matching 'xxxxx' returned from host 'xxxxx'`,
 		},
 		// go-mssqldb changes the value of "encrypt" to lower case.
 		{
@@ -585,7 +596,47 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{
 			drivertype.MSSQL, `server=alice:hun1\ter2@db1;password=12`, nil,
 			"no instance matching 'TER2@DB1' returned from host 'alice:hun1' 12",
-			"no instance matching 'xxxxx@xxxxx' returned from host 'xxxxx:xxxxx' xxxxx",
+			"no instance matching 'xxxxx' returned from host 'xxxxx' xxxxx",
+		},
+		// A short number can be the host, instance or port that go-mssqldb takes from a login.
+		{
+			drivertype.MSSQL, "server=alice:hun,42@db1", nil,
+			`invalid tcp port '42@db1': strconv.ParseUint: parsing "42@db1": invalid syntax`,
+			`invalid tcp port 'xxxxx': strconv.ParseUint: parsing "xxxxx": invalid syntax`,
+		},
+		{
+			drivertype.MSSQL, `server=alice:x\12@db1`, nil,
+			"no instance matching '12@DB1' returned from host 'alice:x'",
+			"no instance matching 'xxxxx' returned from host 'xxxxx'",
+		},
+		{
+			drivertype.MSSQL, `odbc:server=tcp:alice:12,13\14,15@db1`, nil,
+			"no instance matching '14,15@DB1' returned from host 'tcp:alice:12,13'",
+			"no instance matching 'xxxxx' returned from host 'xxxxx'",
+		},
+		{
+			drivertype.MSSQL, "server=tcp:alice:12,13,14", nil,
+			"unable to connect to 'alice:12,13,14:1433'", "unable to connect to 'xxxxx:1433'",
+		},
+		{
+			drivertype.MSSQL, "server=tcp:admin:7@db1", nil,
+			"unable to connect to '7@db1:1434'", "unable to connect to 'xxxxx:1434'",
+		},
+		{
+			drivertype.MSSQL, `odbc:server=db1\12,x3`, nil,
+			"no instance matching '12,X3' returned from host 'db1'",
+			"no instance matching 'xxxxx' returned from host 'xxxxx'",
+		},
+		{
+			drivertype.MSSQL, `server=db1\12;pass word=hun1`, nil,
+			"no instance matching '12' returned from host 'db1'",
+			"no instance matching 'xxxxx' returned from host 'xxxxx'",
+		},
+		// The user is what's ambiguous here, so the port is shown.
+		{drivertype.MSSQL, "server=db1,1;user id=alice:hun1", nil, "hun1 1", "xxxxx 1"},
+		{
+			drivertype.MSSQL, "server=alice/hun1@db1", nil,
+			"lookup alice/hun1@db1: no such host", "lookup xxxxx: no such host",
 		},
 		{
 			drivertype.MSSQL, "odbc:server=db1;password={hun1}ter2;database=d1", nil,
@@ -867,6 +918,8 @@ func FuzzRegisterSecrets_URL(f *testing.F) {
 		"server=db.example;encrypt=true password=PW",
 		"server=db.example;app name=http://u:PW@h/d",
 		"server=alice:PW@db.example;database=sakila",
+		"server=alice/PW@db.example;database=sakila",
+		"odbc:server={PW@db.example};database=sakila",
 		"server=tcp:db.example,PW;database=sakila",
 		`server=db.example\sql,PW,1433;database=sakila`,
 		`server=alice:x\PW;database=sakila`,

@@ -146,9 +146,9 @@ func (p parsed) hasLogin(pt part) bool {
 	case "user":
 		return colon
 	case "host":
-		if p.isSQLServerKeywords() {
+		if p.isServerField(pt) {
 			host, instance, _ := splitServer(value)
-			return p.hasPassword(host) || strings.Contains(instance, ":")
+			return strings.Contains(value, "@") || p.hasPassword(host) || strings.Contains(instance, ":")
 		}
 		return slices.ContainsFunc(strings.Split(value, ","), p.hasPassword)
 	default:

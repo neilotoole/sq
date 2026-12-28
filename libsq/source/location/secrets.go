@@ -81,7 +81,7 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	if d.typ == drivertype.MSSQL {
 		// go-mssqldb changes the case of some values before it quotes them: "encrypt" to lower
 		// case, and the instance to upper case. The instance is secret only if l is ambiguous, or
-		// if what follows it isn't a port: see secretValues.
+		// if what follows it isn't a port: see serverSecrets.
 		for _, v := range values {
 			values = append(values, strings.ToLower(v))
 			if ambiguous {
@@ -128,7 +128,7 @@ func (p parsed) names() []string {
 			// It has no value, or display masks it.
 		case pt.kind == partHost:
 			hosts = append(hosts, value)
-		case pt.key == "host" && p.isSQLServerKeywords():
+		case p.isServerField(pt):
 			host, instance, _ := splitServer(value)
 			names = append(names, value, host, instance)
 		case pt.key == "host":
@@ -163,10 +163,8 @@ func (p parsed) secretValues(text string, shown shownText) []string {
 			if pt.bare || pt.kind == partFragment {
 				values = append(values, pieces(p.typ, v)...) // It can have other params in it.
 			}
-			if p.hasBadServerPort(pt) {
-				for _, word := range serverPieces(v) {
-					values = append(values, word, strings.ToUpper(word)) // It can be the instance.
-				}
+			if p.isServerField(pt) {
+				values = append(values, serverSecrets(v)...)
 			}
 		}
 		if p.typ == drivertype.Pg && pt.key == "options" {
@@ -215,11 +213,15 @@ func (p parsed) ambiguousSecrets(text string) []string {
 	if p.syntax == syntaxODBC {
 		text = strings.TrimPrefix(text, odbcPrefix)
 	}
+	values := []string{text}
 	texts := []string{text, decodeEscapes(text)}
 	for _, pt := range p.parts {
-		texts = append(texts, p.value(pt))
+		value := p.value(pt)
+		texts = append(texts, value)
+		if p.masked() && p.isServerField(pt) { // Otherwise, secretValues has these, if it's masked.
+			values = append(values, serverSecrets(value)...)
+		}
 	}
-	values := []string{text}
 	for _, t := range texts {
 		values = append(values, pieces(p.typ, t)...)
 		if p.isSQLServerKeywords() {
@@ -402,8 +404,7 @@ func loginPasswords(typ drivertype.Type, text string, isURL bool) []string {
 		end = indexFrom(text, 0, "/?#")
 	}
 	_, password, _ := strings.Cut(text[:end], ":")
-	port, _, _ := strings.Cut(password, ",") // There can be a list of hosts.
-	isPort := port != "" && strings.Trim(port, "0123456789") == ""
+	isPort := password != "" && strings.Trim(password, "0123456789") == ""
 	if noHost && (strings.HasPrefix(text, "[") || isPort) {
 		return nil // It's an IPv6 address or a port.
 	}
