@@ -139,6 +139,21 @@ By default, the driver asks the node it connects to for the addresses of the oth
 cluster. It uses them to follow the leader and to fail over, so you can connect through any node.
 This works when your machine can resolve the nodes' hostnames, typically through internal DNS.
 
+If a node fails, or doesn't answer within the [`timeout`](#timeout), `sq` sends a query to the next
+node. It does that with a write, such as an `INSERT`, only if the first node can't have started it, so
+that `sq` doesn't run the write twice. Otherwise, `sq` reports an error, and rqlite may still complete
+the write:
+
+```text
+rqlite: can't tell whether the write completed: request to 127.0.0.1:14001 timed out
+```
+
+In a script, a `PRAGMA` counts as a write.
+
+A node passes a write on to the leader. If it gets no reply, some versions of rqlite send the write
+to the leader again, so it can still run more than once. That affects rqlite 7.16 to 8.17, and 10.0
+to 10.6.
+
 ### Single-node localhost
 
 If you run a single rqlite node in Docker and connect to it from your host, discovery gets in the
@@ -234,9 +249,7 @@ sq: sql: dump.sql:2: statement 2 failed (1 completed): BEGIN is not supported: r
 
 - If a statement takes longer than 10 seconds, `sq` stops waiting for it, and the script fails. To
   allow more time, use the [`timeout`](#timeout) parameter.
-- If `sq` stops waiting for a statement, or is interrupted, rqlite can still complete it. In a
-  cluster, `sq` sends a statement that timed out to the other nodes too, so an `INSERT` can run more
-  than once.
+- If `sq` stops waiting for a statement, or is interrupted, rqlite can still complete it.
 - Each statement is a request to the server, so it's faster to insert many rows with each `INSERT`.
 - `PRAGMA foreign_keys` doesn't change whether rqlite enforces foreign keys. Start the server with its
   `-fk` option to enforce them.
