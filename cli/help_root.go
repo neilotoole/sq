@@ -71,7 +71,7 @@ func rootHelp(root *cobra.Command, topic string, full bool) string {
 func rootCommands(root *cobra.Command, full bool) string {
 	groups := []struct{ label, names string }{
 		{"Sources", "add ls src group mv rm ping"},
-		{"Data", "inspect explore sql diff tbl db"},
+		{"Data", "inspect explore sql diff tbl"},
 		{"Settings", "config driver cache"},
 		{"Tools", "completion version jsonschema skill help"},
 	}
