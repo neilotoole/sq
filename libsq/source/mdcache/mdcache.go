@@ -200,14 +200,9 @@ func (c *Cache) fetchDBProps(ctx context.Context, handle string) (map[string]any
 		return nil, err
 	}
 
-	dbProps, err := drvr.DBProperties(ctx, db)
-	if err != nil {
-		if errz.Has[*driver.NotExistError](err) {
-			return nil, nil //nolint:nilnil
-		}
-		return nil, err
-	}
-	return dbProps, nil
+	// Drivers handle unsupported settings. A failed lookup must reach diff,
+	// or it would compare the source as if it had no properties.
+	return drvr.DBProperties(ctx, db)
 }
 
 func (c *Cache) fetchTableNames(ctx context.Context, handle string) ([]string, error) {
@@ -257,14 +252,7 @@ func (c *Cache) fetchSourceMeta(ctx context.Context, handle string) (*metadata.S
 	// metadata: the source exists, so the error is for something in it, such
 	// as a SQLite view whose underlying table was dropped. Nil metadata would
 	// present the source as empty.
-	md, err := grip.SourceMetadata(ctx, false)
-	if err != nil {
-		return nil, err
-	}
-	if src := grip.Source(); md != nil && src != nil && src.SecretsResolved && md.Location == src.Location {
-		md.SecretsResolved = true
-	}
-	return md, nil
+	return grip.SourceMetadata(ctx, false)
 }
 
 func (c *Cache) gripForTable(ctx context.Context, tbl source.Table) (grip driver.Grip, err error) {

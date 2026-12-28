@@ -17,6 +17,17 @@ func newRenderer() *render.Renderer {
 	r.QuoteString = quoteString
 	r.DistinctOrderByPosition = true
 
+	// For a range without an end, the default renderer adds a LIMIT of the
+	// largest int64, for MySQL. Databricks accepts only an int32, and doesn't
+	// need a LIMIT.
+	defaultRange := r.Range
+	r.Range = func(rc *render.Context, rr *ast.RowRangeNode) (string, error) {
+		if rr != nil && rr.Offset >= 0 && rr.Limit < 0 {
+			return fmt.Sprintf("OFFSET %d", rr.Offset), nil
+		}
+		return defaultRange(rc, rr)
+	}
+
 	r.FunctionOverrides[ast.FuncNameAvg] = renderAvg
 
 	// sum() is harmonized to decimal across drivers (#839). Databricks'

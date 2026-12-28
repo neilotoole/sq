@@ -28,6 +28,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -84,7 +85,9 @@ func newLiveRunParams(t *testing.T, ctx context.Context, params url.Values) (*te
 	}
 	u.RawQuery = q.Encode()
 
-	src := source.Source{Handle: sakila.DBX, Type: drivertype.Databricks, Location: u.String()}
+	src := source.Source{
+		Handle: sakila.DBX, Location: location.Parse(drivertype.Databricks, u.String()),
+	}
 	return testrun.New(ctx, t, nil).Add(src), catalog
 }
 

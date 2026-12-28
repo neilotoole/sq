@@ -75,6 +75,11 @@ func TestQuery_string_backslashes(t *testing.T) { //nolint:tparallel // execQuer
 	}
 }
 
+// BigQuery has no LIKE ... ESCAPE, so contains(), startswith(), endswith() and
+// their case-insensitive forms have BigQuery overrides, here and in the tests
+// below: they render as STRPOS, STARTS_WITH and ENDS_WITH, whose text needs no
+// LIKE escapes.
+//
 //nolint:exhaustive,lll
 func TestQuery_string_contains(t *testing.T) {
 	t.Parallel()
@@ -91,6 +96,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `first_name` LIKE BINARY '%AN%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE '%AN%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`first_name`, 'AN') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(`first_name`, 'AN') > 0",
 			},
 			skipExec: true,
 		},
@@ -105,6 +111,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `first_name` LIKE BINARY '%ANGELA%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE '%ANGELA%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`first_name`, 'ANGELA') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(`first_name`, 'ANGELA') > 0",
 			},
 			wantRecCount: 2,
 		},
@@ -120,6 +127,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `first_name` LIKE BINARY '%angela%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE '%angela%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`first_name`, 'angela') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(`first_name`, 'angela') > 0",
 			},
 			wantRecCount: 0,
 		},
@@ -132,6 +140,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `first_name` LIKE BINARY '%50|%%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE '%50|%%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`first_name`, '50%') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(`first_name`, '50%') > 0",
 			},
 			wantRecCount: 0,
 		},
@@ -144,6 +153,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `first_name` LIKE BINARY '%a|_b%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE '%a|_b%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`first_name`, 'a_b') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(`first_name`, 'a_b') > 0",
 			},
 			wantRecCount: 0,
 		},
@@ -156,6 +166,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `first_name` LIKE BINARY '%a||b%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE '%a||b%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`first_name`, 'a|b') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(`first_name`, 'a|b') > 0",
 			},
 			wantRecCount: 0,
 		},
@@ -169,6 +180,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_BIN2 LIKE '%O''B%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`last_name`, 'O''B') > 0",
 				drivertype.Databricks: "SELECT * FROM `actor` WHERE `last_name` LIKE '%O\\'B%' ESCAPE '|'",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(`last_name`, 'O\\'B') > 0",
 			},
 			wantRecCount: 0,
 		},
@@ -186,6 +198,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `first_name` LIKE BINARY '%a\nb%' ESCAPE '|'",
 				drivertype.MSSQL:      "SELECT * FROM \"actor\" WHERE \"first_name\" COLLATE Latin1_General_BIN2 LIKE '%a\nb%' ESCAPE '|'",
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`first_name`, 'a\nb') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(`first_name`, 'a\\nb') > 0",
 			},
 			wantRecCount: 0,
 		},
@@ -204,6 +217,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `first_name` LIKE BINARY '%%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE '%%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`first_name`, '') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE LENGTH(`first_name`) >= 0",
 			},
 			wantRecCount: 200,
 		},
@@ -224,6 +238,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `first_name` LIKE BINARY '%[A-Z]%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE '%|[A-Z|]%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`first_name`, '[A-Z]') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(`first_name`, '[A-Z]') > 0",
 			},
 			wantRecCount: 0,
 		},
@@ -241,7 +256,7 @@ func TestQuery_string_contains(t *testing.T) {
 			// contains family's wasQuoted guard is otherwise untested.
 			name:            "contains/numeric-rhs-rejected",
 			in:              `@sakila | .actor | where(contains(.first_name, 42))`,
-			wantErrContains: "contains() second argument must be a quoted string literal",
+			wantErrContains: "contains() second argument must be a quoted string or a variable, got: ",
 		},
 		{
 			// ParseLikeArgs is shared by all six contains-family functions
@@ -251,7 +266,7 @@ func TestQuery_string_contains(t *testing.T) {
 			// are pinned separately under TestQuery_string_like.
 			name:            "contains/non-literal-pattern",
 			in:              `@sakila | .actor | where(contains(.first_name, .last_name))`,
-			wantErrContains: "contains() second argument must be a string literal, got *ast.ColSelectorNode",
+			wantErrContains: "contains() second argument must be a quoted string or a variable, got: .last_name",
 		},
 		{
 			// #640: a 1-arg function around the RHS is no longer
@@ -265,7 +280,7 @@ func TestQuery_string_contains(t *testing.T) {
 			// pinned separately by `contains/function-wrapped-literal-rhs-rejected`.
 			name:            "contains/function-wrapped-rhs-rejected",
 			in:              `@sakila | .actor | where(contains(.first_name, max(.last_name)))`,
-			wantErrContains: "contains() second argument must be a string literal, got *ast.FuncNode",
+			wantErrContains: "contains() second argument must be a quoted string or a variable, got: max(.last_name)",
 		},
 		{
 			// #640: the canonical silent-strip pre-fix case. Pre-fix a
@@ -280,7 +295,7 @@ func TestQuery_string_contains(t *testing.T) {
 			// 1-arg-function-over-literal input is reachable.
 			name:            "contains/function-wrapped-literal-rhs-rejected",
 			in:              `@sakila | .actor | where(contains(.first_name, _strftime("X")))`,
-			wantErrContains: "contains() second argument must be a string literal, got *ast.FuncNode",
+			wantErrContains: "contains() second argument must be a quoted string or a variable, got: _strftime(",
 		},
 		{
 			// #640: a 1-arg function around the column LHS is no longer
@@ -290,7 +305,7 @@ func TestQuery_string_contains(t *testing.T) {
 			// i-variants, plus like/ilike.
 			name:            "contains/function-wrapped-lhs-rejected",
 			in:              `@sakila | .actor | where(contains(max(.first_name), "X"))`,
-			wantErrContains: "contains() first argument must be a column selector",
+			wantErrContains: "contains() first argument must be a column, got: max(.first_name)",
 		},
 	}
 
@@ -319,6 +334,7 @@ func TestQuery_string_startswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `last_name` LIKE BINARY 'GU%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_BIN2 LIKE 'GU%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE startsWith(`last_name`, 'GU')",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STARTS_WITH(`last_name`, 'GU')",
 			},
 			wantRecCount: 3,
 		},
@@ -331,6 +347,7 @@ func TestQuery_string_startswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `last_name` LIKE BINARY 'gu%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_BIN2 LIKE 'gu%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE startsWith(`last_name`, 'gu')",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STARTS_WITH(`last_name`, 'gu')",
 			},
 			wantRecCount: 0,
 		},
@@ -343,6 +360,7 @@ func TestQuery_string_startswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `first_name` LIKE BINARY '50|%%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE '50|%%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE startsWith(`first_name`, '50%')",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STARTS_WITH(`first_name`, '50%')",
 			},
 			wantRecCount: 0,
 		},
@@ -359,6 +377,7 @@ func TestQuery_string_startswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `last_name` LIKE BINARY '%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_BIN2 LIKE '%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE startsWith(`last_name`, '')",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE LENGTH(`last_name`) >= 0",
 			},
 			wantRecCount: 200,
 		},
@@ -370,7 +389,7 @@ func TestQuery_string_startswith(t *testing.T) {
 		{
 			name:            "startswith/non-literal-pattern",
 			in:              `@sakila | .actor | where(startswith(.last_name, .first_name))`,
-			wantErrContains: "startswith() second argument must be a string literal",
+			wantErrContains: "startswith() second argument must be a quoted string or a variable, got: ",
 		},
 	}
 
@@ -400,6 +419,7 @@ func TestQuery_string_endswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `last_name` LIKE BINARY '%SON' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_BIN2 LIKE '%SON' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE endsWith(`last_name`, 'SON')",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE ENDS_WITH(`last_name`, 'SON')",
 			},
 			wantRecCount: 9,
 		},
@@ -412,6 +432,7 @@ func TestQuery_string_endswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `last_name` LIKE BINARY '%son' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_BIN2 LIKE '%son' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE endsWith(`last_name`, 'son')",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE ENDS_WITH(`last_name`, 'son')",
 			},
 			wantRecCount: 0,
 		},
@@ -424,6 +445,7 @@ func TestQuery_string_endswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `first_name` LIKE BINARY '%|_x' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE '%|_x' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE endsWith(`first_name`, '_x')",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE ENDS_WITH(`first_name`, '_x')",
 			},
 			wantRecCount: 0,
 		},
@@ -444,6 +466,7 @@ func TestQuery_string_endswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `last_name` LIKE BINARY '%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_BIN2 LIKE '%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE endsWith(`last_name`, '')",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE LENGTH(`last_name`) >= 0",
 			},
 			wantRecCount: 200,
 		},
@@ -455,7 +478,7 @@ func TestQuery_string_endswith(t *testing.T) {
 		{
 			name:            "endswith/non-literal-pattern",
 			in:              `@sakila | .actor | where(endswith(.last_name, .first_name))`,
-			wantErrContains: "endswith() second argument must be a string literal",
+			wantErrContains: "endswith() second argument must be a quoted string or a variable, got: ",
 		},
 	}
 
@@ -484,6 +507,7 @@ func TestQuery_string_icontains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`first_name`) LIKE LOWER('%angela%') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_CI_AS LIKE '%angela%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE positionCaseInsensitive(`first_name`, 'angela') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(LOWER(`first_name`), LOWER('angela')) > 0",
 			},
 			wantRecCount: 2,
 		},
@@ -500,6 +524,7 @@ func TestQuery_string_icontains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`first_name`) LIKE LOWER('%ANGELA%') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_CI_AS LIKE '%ANGELA%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE positionCaseInsensitive(`first_name`, 'ANGELA') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(LOWER(`first_name`), LOWER('ANGELA')) > 0",
 			},
 			wantRecCount: 2,
 		},
@@ -522,6 +547,7 @@ func TestQuery_string_icontains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`first_name`) LIKE LOWER('%50|%%') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_CI_AS LIKE '%50|%%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE positionCaseInsensitive(`first_name`, '50%') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STRPOS(LOWER(`first_name`), LOWER('50%')) > 0",
 			},
 			wantRecCount: 0,
 		},
@@ -536,6 +562,7 @@ func TestQuery_string_icontains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`first_name`) LIKE LOWER('%%') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_CI_AS LIKE '%%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE positionCaseInsensitive(`first_name`, '') > 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE LENGTH(`first_name`) >= 0",
 			},
 			wantRecCount: 200,
 		},
@@ -562,7 +589,7 @@ func TestQuery_string_icontains(t *testing.T) {
 		{
 			name:            "icontains/non-literal-pattern",
 			in:              `@sakila | .actor | where(icontains(.first_name, .last_name))`,
-			wantErrContains: "icontains() second argument must be a string literal",
+			wantErrContains: "icontains() second argument must be a quoted string or a variable, got: ",
 		},
 	}
 
@@ -590,6 +617,7 @@ func TestQuery_string_istartswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`last_name`) LIKE LOWER('gu%') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_CI_AS LIKE 'gu%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE startsWith(lower(`last_name`), lower('gu'))",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STARTS_WITH(LOWER(`last_name`), LOWER('gu'))",
 			},
 			wantRecCount: 3,
 		},
@@ -605,6 +633,7 @@ func TestQuery_string_istartswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`last_name`) LIKE LOWER('GU%') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_CI_AS LIKE 'GU%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE startsWith(lower(`last_name`), lower('GU'))",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STARTS_WITH(LOWER(`last_name`), LOWER('GU'))",
 			},
 			wantRecCount: 3,
 		},
@@ -626,6 +655,7 @@ func TestQuery_string_istartswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`first_name`) LIKE LOWER('50|%%') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_CI_AS LIKE '50|%%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE startsWith(lower(`first_name`), lower('50%'))",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE STARTS_WITH(LOWER(`first_name`), LOWER('50%'))",
 			},
 			wantRecCount: 0,
 		},
@@ -640,6 +670,7 @@ func TestQuery_string_istartswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`last_name`) LIKE LOWER('%') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_CI_AS LIKE '%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE length(`last_name`) >= 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE LENGTH(`last_name`) >= 0",
 			},
 			wantRecCount: 200,
 		},
@@ -651,7 +682,7 @@ func TestQuery_string_istartswith(t *testing.T) {
 		{
 			name:            "istartswith/non-literal-pattern",
 			in:              `@sakila | .actor | where(istartswith(.last_name, .first_name))`,
-			wantErrContains: "istartswith() second argument must be a string literal",
+			wantErrContains: "istartswith() second argument must be a quoted string or a variable, got: ",
 		},
 	}
 
@@ -679,6 +710,7 @@ func TestQuery_string_iendswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`last_name`) LIKE LOWER('%son') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_CI_AS LIKE '%son' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE endsWith(lower(`last_name`), lower('son'))",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE ENDS_WITH(LOWER(`last_name`), LOWER('son'))",
 			},
 			wantRecCount: 9,
 		},
@@ -694,6 +726,7 @@ func TestQuery_string_iendswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`last_name`) LIKE LOWER('%SON') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_CI_AS LIKE '%SON' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE endsWith(lower(`last_name`), lower('SON'))",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE ENDS_WITH(LOWER(`last_name`), LOWER('SON'))",
 			},
 			wantRecCount: 9,
 		},
@@ -715,6 +748,7 @@ func TestQuery_string_iendswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`first_name`) LIKE LOWER('%|_x') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "first_name" COLLATE Latin1_General_CI_AS LIKE '%|_x' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE endsWith(lower(`first_name`), lower('_x'))",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE ENDS_WITH(LOWER(`first_name`), LOWER('_x'))",
 			},
 			wantRecCount: 0,
 		},
@@ -733,6 +767,7 @@ func TestQuery_string_iendswith(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE LOWER(`last_name`) LIKE LOWER('%') ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_CI_AS LIKE '%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE length(`last_name`) >= 0",
+				drivertype.BigQuery:   "SELECT * FROM `actor` AS `sq_tbl_actor` WHERE LENGTH(`last_name`) >= 0",
 			},
 			wantRecCount: 200,
 		},
@@ -771,7 +806,7 @@ func TestQuery_string_iendswith(t *testing.T) {
 		{
 			name:            "iendswith/non-literal-pattern",
 			in:              `@sakila | .actor | where(iendswith(.last_name, .first_name))`,
-			wantErrContains: "iendswith() second argument must be a string literal",
+			wantErrContains: "iendswith() second argument must be a quoted string or a variable, got: ",
 		},
 	}
 
@@ -963,10 +998,10 @@ func TestQuery_string_like(t *testing.T) {
 		},
 		{
 			// Numeric (unquoted) literal RHS is still rejected post-#628;
-			// only string literals and column selectors are accepted.
+			// only quoted strings, variables and columns are accepted.
 			name:            "like/numeric-rhs-rejected",
 			in:              `@sakila | .actor | where(like(.first_name, 42))`,
-			wantErrContains: "like() second argument must be a quoted string literal or column selector",
+			wantErrContains: "like() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// A negative numeric literal is rejected like a positive one.
@@ -980,7 +1015,7 @@ func TestQuery_string_like(t *testing.T) {
 			// dispatch path.
 			name:            "like/negative-numeric-rhs-rejected",
 			in:              `@sakila | .actor | where(like(.first_name, -42))`,
-			wantErrContains: "like() second argument must be a quoted string literal or column selector",
+			wantErrContains: "like() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// A binary-expression RHS (here, a comparison) is rejected:
@@ -992,7 +1027,7 @@ func TestQuery_string_like(t *testing.T) {
 			// above only covers the unquoted-literal branch.
 			name:            "like/expression-rhs-rejected",
 			in:              `@sakila | .actor | where(like(.first_name, .last_name == .first_name))`,
-			wantErrContains: "like() second argument must be a string literal or column selector",
+			wantErrContains: "like() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// #640: pre-fix, a 1-arg function around a column on the RHS
@@ -1005,7 +1040,7 @@ func TestQuery_string_like(t *testing.T) {
 			// change against the column-RHS dispatch.
 			name:            "like/function-wrapped-rhs-rejected",
 			in:              `@sakila | .actor | where(like(.first_name, max(.last_name)))`,
-			wantErrContains: "like() second argument must be a string literal or column selector",
+			wantErrContains: "like() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// #640 mirror for the literal RHS dispatch: pre-fix a 1-arg
@@ -1017,18 +1052,11 @@ func TestQuery_string_like(t *testing.T) {
 			// realistic 1-arg-function-over-literal input.
 			name:            "like/function-wrapped-literal-rhs-rejected",
 			in:              `@sakila | .actor | where(like(.first_name, _strftime("X")))`,
-			wantErrContains: "like() second argument must be a string literal or column selector",
+			wantErrContains: "like() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
-			// *ast.TblSelectorNode RHS (`.actor` — bare table, not a
-			// column) is silently accepted: renderSelectorNode renders
-			// it as a quoted identifier, producing nonsensical-but-valid
-			// SQL. The current lenient stance is consistent with where /
-			// orderby, which use the same selector helper. We pin the
-			// SQL shape (skipExec since the resulting query references
-			// an identifier that doesn't resolve to a column at runtime)
-			// so any future stricter dispatch in ParseLikePatternArgs is
-			// a deliberate change, not silent drift.
+			// In an expression, `.actor` is a column, even if a table has that
+			// name. The query isn't executed, because there's no such column.
 			name:    "like/table-selector-rhs-renders-as-identifier",
 			in:      `@sakila | .actor | where(like(.first_name, .actor))`,
 			wantSQL: `SELECT * FROM "actor" WHERE "first_name" LIKE "actor"`,
@@ -1222,17 +1250,17 @@ func TestQuery_string_ilike(t *testing.T) {
 		},
 		{
 			// Numeric (unquoted) literal RHS is still rejected post-#628;
-			// only string literals and column selectors are accepted.
+			// only quoted strings, variables and columns are accepted.
 			name:            "ilike/numeric-rhs-rejected",
 			in:              `@sakila | .actor | where(ilike(.first_name, 42))`,
-			wantErrContains: "ilike() second argument must be a quoted string literal or column selector",
+			wantErrContains: "ilike() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// Mirror of like/expression-rhs-rejected for the ILIKE
 			// renderer path.
 			name:            "ilike/expression-rhs-rejected",
 			in:              `@sakila | .actor | where(ilike(.first_name, .last_name == .first_name))`,
-			wantErrContains: "ilike() second argument must be a string literal or column selector",
+			wantErrContains: "ilike() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// #640 mirror: 1-arg function around a column on the RHS is
@@ -1243,7 +1271,7 @@ func TestQuery_string_ilike(t *testing.T) {
 			// unwrapExpr stops at the FuncNode and the renderer rejects.
 			name:            "ilike/function-wrapped-rhs-rejected",
 			in:              `@sakila | .actor | where(ilike(.first_name, max(.last_name)))`,
-			wantErrContains: "ilike() second argument must be a string literal or column selector",
+			wantErrContains: "ilike() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// #640 mirror of like/function-wrapped-literal-rhs-rejected:
@@ -1251,7 +1279,7 @@ func TestQuery_string_ilike(t *testing.T) {
 			// walked through and the inner literal silently accepted.
 			name:            "ilike/function-wrapped-literal-rhs-rejected",
 			in:              `@sakila | .actor | where(ilike(.first_name, _strftime("X")))`,
-			wantErrContains: "ilike() second argument must be a string literal or column selector",
+			wantErrContains: "ilike() second argument must be a quoted string, a variable or a column, got: ",
 		},
 	}
 

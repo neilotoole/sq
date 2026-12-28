@@ -10,7 +10,7 @@ import (
 // line, such as "add" or "config keyring create". It returns only names
 // from sq's command tree, never an operand or a flag: commands such as
 // "sq add" and "sq config keyring create" take a location or a raw secret
-// as an operand, flag values such as "--arg" values can be secrets, and a
+// as an operand, flag values such as "--arg" and "--argjson" values can be secrets, and a
 // bare secret, such as an API token, can't be recognized for redaction.
 // Determining which args are flags, values or operands before cobra
 // parses them is error-prone, so none of them are logged.
