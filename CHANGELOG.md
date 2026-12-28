@@ -46,18 +46,23 @@ to a query. This release also stops several commands from changing the wrong tab
   rejects a query if it would ignore part of it, such as the filter in
   `.actor | where(.actor_id < 10), order_by(.last_name)`. Put each step in its own segment:
   `.actor | .first_name`, not `.actor.first_name`. Some sorts by an aggregate that were ignored now
-  apply. (🫡: [@khoipn21](https://github.com/khoipn21))
+  apply, or return an error if they aren't valid. (🫡: [@khoipn21](https://github.com/khoipn21))
 - ☢️ **[Schema overrides](https://sq.io/docs/source#source-override)** ([#2351], [#2354], [#2366],
-  [#2371]). `--insert` and `sq tbl` now change tables only in the schema that's set for the source,
-  and fail if it doesn't exist. Previously they could change a table of the same name in the default
-  schema. On Oracle and ClickHouse, the schema now also applies to native SQL.
+  [#2371]). `--insert`, [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy),
+  [`truncate`](https://sq.io/docs/cmd/tbl-truncate) and [`drop`](https://sq.io/docs/cmd/tbl-drop)
+  now change tables only in the schema that's set for the source, and fail if that schema doesn't
+  exist. Previously they could change a table of the same name in the default schema.
+  - On Oracle, ClickHouse and SQL Server, `--insert` into the source that `--src.schema` applies to
+    now writes to that schema.
+  - On Oracle and ClickHouse, the schema now also applies to native SQL, and every command that
+    opens the source fails if its `schema` doesn't exist.
 - ☢️ **[`--output`](https://sq.io/docs/output)** ([#2432]). `sq` now replaces the output file only
   if the command succeeds, and refuses to overwrite a SQLite or DuckDB database. It needs permission
   to create files in the output directory, so in Docker, mount the directory instead of a file.
 - ☢️ **[`sq sql --readonly`](https://sq.io/docs/cmd/sql)** ([#2311], [#2325]). On SQLite and DuckDB,
   `--readonly` now blocks writes that it used to miss. On DuckDB, it's an error to use it with
-  `--insert` on one source, or with a file path that contains `#`. So is a location where
-  `access_mode=READ_ONLY` wouldn't take effect.
+  `--insert` on one source, or with a file path that contains `#`. Even without `--readonly`, `sq`
+  won't open a DuckDB location where `access_mode=READ_ONLY` wouldn't take effect.
 - ☢️ 🔒 **Postgres `sslmode=verify-ca`** ([#2424]). If no root certificate is configured, `sq` now
   also checks the server's host name, so some connections can now fail. Previously it accepted a
   trusted certificate for any host
@@ -90,15 +95,16 @@ to a query. This release also stops several commands from changing the wrong tab
   writable source.
   - 🫡: [@hedigrrr1](https://github.com/hedigrrr1), [@voida6](https://github.com/voida6),
     [@Jelly-RayTian](https://github.com/Jelly-RayTian)
-- **`sq sql`** ([#2285], [#2303], [#2349], [#2395], [#2407], [#2415]). `WITH ... INSERT`, `UPDATE`
-  and `DELETE` now print the number of rows affected, and `--insert` refuses them. Statements such
-  as DuckDB's `SUMMARIZE` and MySQL's `CHECK TABLE` now print their rows.
+- **`sq sql`** ([#2285], [#2303], [#2349], [#2395], [#2407], [#2415]). `--insert` now refuses
+  `WITH ... INSERT`, `UPDATE` and `DELETE`. Previously they could change the source's rows, then
+  fail. Without `--insert`, they now print the number of rows affected. Statements such as DuckDB's
+  `SUMMARIZE` and MySQL's `CHECK TABLE` now print their rows.
   (🫡: [@Ayham970](https://github.com/Ayham970))
 - **[Joins](https://sq.io/docs/query/joins) with `@active`** ([#2373]). A join that names the active
   source both as `@active` and by its handle now runs in that source. A self-join written this way
   needs table aliases.
-- **[Postgres](https://sq.io/docs/drivers/postgres)** ([#2410], [#2426]). Fixed connections with
-  certain special characters in the password, and unreported errors when setting the schema.
+- **[Postgres](https://sq.io/docs/drivers/postgres)** ([#2410], [#2424], [#2426]). Fixed connections
+  with certain special characters in the password, and unreported errors when setting the schema.
 - **[SQL Server](https://sq.io/docs/drivers/sqlserver)** ([#2288], [#2319], [#2320]). `sq inspect`
   no longer fails if the login can't read a view or definition, or if a view's rows can't be
   counted.
