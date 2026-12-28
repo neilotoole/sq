@@ -2136,6 +2136,28 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// As above, after a row range, which covers all 16049 payments.
+			name:         "range-order-by-later-aggregate-alias",
+			in:           `@sakila | .payment | .[0:20000] | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id)`,
+			wantRecCount: 599,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "148"), assertSinkCellString(1, 0, "526"), assertSinkCellString(2, 0, "144"),
+			},
+		},
+		{
+			// The row range ".[]", which does nothing, doesn't matter.
+			name:         "unique-order-by-all-rows-later-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.n-) | .[] | .customer_id, count:n | group_by(.customer_id)`,
+			wantRecCount: 599,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "46"), assertSinkCellString(1, 1, "45")},
+		},
+		{
+			name:         "unique-order-by-join-later-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.n-) | join(.customer, .customer_id) | .customer.customer_id, count:n | group_by(.customer.customer_id)`,
+			wantRecCount: 599,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "46"), assertSinkCellString(1, 1, "45")},
+		},
+		{
 			name:         "unique-projection-order-by-later-aggregate-alias",
 			in:           `@sakila | .payment | unique | .payment.staff_id | order_by(.n, .staff_id) | .staff_id, count:n | group_by(.payment.staff_id)`,
 			wantRecCount: 2,

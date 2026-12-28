@@ -433,8 +433,43 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
-			// As above, where the unique's columns are known: n can only be
-			// the alias of the projection that follows the order_by.
+			// As above, after a row range. A where can be between them.
+			name: "range-order-by-later-aggregate-alias",
+			in:   `@sakila | .payment | .[0:50] | order_by(.n-) | where(.amount > 1) | .customer_id, count:n | group_by(.customer_id)`,
+			want: []string{
+				`@sakila | .payment | .[0:50]`,
+				`where(.amount>1) | .customer_id,count:n | order_by(.n-) | group_by(.customer_id)`,
+			},
+		},
+		{
+			// The join applies after the unique, and before the grouping.
+			name: "unique-order-by-join-later-aggregate-alias",
+			in:   `@sakila | .payment | unique | order_by(.n-) | join(.customer, .customer_id) | .customer.store_id, count:n | group_by(.customer.store_id)`,
+			want: []string{
+				`@sakila | .payment | unique`,
+				`join(.customer,.customer_id) | .customer.store_id,count:n | order_by(.n-) | group_by(.customer.store_id)`,
+			},
+		},
+		{
+			name: "join-unique-order-by-later-aggregate-alias",
+			in:   `@sakila | .payment | join(.customer, .customer_id) | unique | order_by(.n-) | .store_id, count:n | group_by(.store_id)`,
+			want: []string{
+				`@sakila | .payment | join(.customer,.customer_id) | unique`,
+				`.store_id,count:n | order_by(.n-) | group_by(.store_id)`,
+			},
+		},
+		{
+			// The order_by names no alias of the aggregate, so it stays.
+			name: "range-order-by-col-aggregate",
+			in:   `@sakila | .payment | .[0:50] | order_by(.amount) | .customer_id, count:n | group_by(.customer_id)`,
+			want: []string{
+				`@sakila | .payment | .[0:50]`,
+				`order_by(.amount) | .customer_id,count:n | group_by(.customer_id)`,
+			},
+		},
+		{
+			// Where the unique's columns are known, n can only be the alias
+			// of the projection that follows the order_by.
 			name: "unique-order-by-later-aggregate-alias-unique-rownum",
 			in:   `@sakila | .payment | .payment_id, .customer_id | unique | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | unique | rownum():rn, .customer_id`,
 			want: []string{
