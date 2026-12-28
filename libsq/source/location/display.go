@@ -68,25 +68,30 @@ func isNameRune(r rune) bool {
 		r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
 }
 
-// hasLateAt returns true if there's a ":" in the authority of a URL, and an "@"
-// after it that doesn't end the userinfo. Then what looks like a host and port can
-// be the user and the start of the password, as in "alice:2024/Winter@h/d".
+// hasLateAt returns true if there's an "@" that doesn't end the userinfo of a URL, and
+// what looks like the authority can be the start of a login. For that, there's a ":"
+// before the "@", as in "alice:2024/Winter@h/d". Or, if there's no userinfo, the "/"
+// can be typed for the ":", as in Oracle's "alice/hunter2@h".
 func (p parsed) hasLateAt() bool {
 	authority, rest := p.shape[p.authority.start:p.authority.end], p.shape[p.authority.end:]
+	path, _, _ := strings.Cut(rest, "?")
 	if p.userinfo {
-		if !strings.Contains(authority, ":") {
-			return false
-		}
-		rest, _, _ = strings.Cut(rest, "?") // An "@" in a param is ordinary.
-	} else {
-		colon := strings.IndexAny(authority, ":\x00") // A placeholder can supply the ":".
-		if colon < 0 {
-			return false
-		}
-		rest = authority[colon:] + rest
+		// An "@" in a param is ordinary.
+		return strings.Contains(authority, ":") && containsAtSign(path) && !p.everyHost(isIPv6)
 	}
-	return containsAtSign(rest) && slices.ContainsFunc(p.parts, func(pt part) bool {
-		return pt.kind == partHost && !isIPv6(p.value(pt))
+	if colon := strings.IndexAny(authority, ":\x00"); colon >= 0 { // A placeholder can supply the ":".
+		return containsAtSign(authority[colon:]+rest) && !p.everyHost(isIPv6)
+	}
+	// "%40" doesn't count, because the name of a database can have one.
+	return authority != "" && strings.Contains(path, "@") && !p.everyHost(func(host string) bool {
+		return isIPv6(host) || isPostgresSocket(host)
+	})
+}
+
+// everyHost returns true if is returns true for every host of a URL's authority.
+func (p parsed) everyHost(is func(host string) bool) bool {
+	return !slices.ContainsFunc(p.parts, func(pt part) bool {
+		return pt.kind == partHost && !is(p.value(pt))
 	})
 }
 

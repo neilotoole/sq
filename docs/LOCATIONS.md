@@ -102,6 +102,11 @@ If any part of a location could be the password, all of it is masked. It's then 
 - **Rule 8:** if the URL has a user, an `@` in the params is ordinary, as in
   `postgres://alice:hunter2@h:5432/d?user=a@b`. If it has none, a placeholder counts as a `:`, since
   it can supply one. The rule doesn't apply if every host is an IPv6 address.
+- **Rule 8** is also for a `/` that's typed for the `:`, as in Oracle's `alice/hunter2@db`. If the
+  URL has no user, and no `:` in its hosts, an `@` in the path counts, so
+  `postgres://alice/hunter2@db/sakila` is masked in full. A `%40` doesn't count, because the name of
+  a database can have one. This doesn't apply if there's no host, or if every host is an IPv6
+  address or the path of a socket.
 
 ### Masked in part
 

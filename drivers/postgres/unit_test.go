@@ -598,6 +598,35 @@ func TestGetPoolConfig_RewriteUnparsed(t *testing.T) {
 	}
 }
 
+// TestGetPoolConfig_DatabaseWithAt checks that a URL whose database has an "@" still
+// connects, though it's masked in full.
+func TestGetPoolConfig_DatabaseWithAt(t *testing.T) {
+	const loc = "postgres://h1,h2/my@db?user=alice&password=p@ss"
+	for _, tc := range []struct {
+		catalog            string
+		includeConnTimeout bool
+		want               string
+	}{
+		{"", false, loc},
+		{"x", false, "postgres://h1,h2/x?user=alice&password=p@ss"},
+		{"my@db", false, loc},
+		{"", true, loc + "&connect_timeout=7"},
+		{"x", true, "postgres://h1,h2/x?user=alice&password=p@ss&connect_timeout=7"},
+	} {
+		cfg, err := getPoolConfig(&source.Source{
+			Location: location.ParseLiteral(drivertype.Pg, loc),
+			Catalog:  tc.catalog,
+			Options:  options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+		}, tc.includeConnTimeout)
+		require.NoError(t, err, tc.want)
+		require.Equal(t, tc.want, cfg.ConnString())
+		require.Equal(t, "alice", cfg.ConnConfig.User)
+		require.Equal(t, "p@ss", cfg.ConnConfig.Password)
+		require.Equal(t, "h1", cfg.ConnConfig.Host)
+		require.Equal(t, cmp.Or(tc.catalog, "my@db"), cfg.ConnConfig.Database)
+	}
+}
+
 // TestGetPoolConfig_RewriteUnparsedText checks the text that sq gives to pgx for an
 // ambiguous URL whose search_path is removed. The other params keep their text.
 func TestGetPoolConfig_RewriteUnparsedText(t *testing.T) {

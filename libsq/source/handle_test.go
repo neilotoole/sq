@@ -429,6 +429,7 @@ func TestSuggestHandle_Postgres(t *testing.T) {
 		{"postgres://alice:" + canary + "@localhost:x/sakila", ""},
 		{"postgres://alice%3A" + canary + "@localhost/sakila", "@source"},
 		{"postgres://IAM%3Aalice:" + canary + "@localhost/dev", "@dev"},
+		{"postgres://alice/" + canary + "@db.example:5432/sakila", "@source"},
 
 		{"host=db;user=alice;password=" + canary, "@source"},
 		{"host=db user=alice password=" + canary, "@source"},

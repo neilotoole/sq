@@ -63,6 +63,8 @@ var displayPostgresTests = []struct {
 	{"postgres://alice:hunter2/sakila", "postgres://xxxxx", "=", "", true},
 	{"postgres://alice:2024/Winter@db.example/sakila", "postgres://xxxxx", "=", "", true},
 	{"postgres://alice${env:X}/Winter@h/d", "postgres://xxxxx", "=", "", true},
+	{"postgres://alice/hunter2@db.corp:5432/sales", "postgres://xxxxx", "=", "", true},
+	{"postgres://h/my@db", "postgres://xxxxx", "=", "", true},
 	{"postgres://u:hunter2@tail9@h,h2/d", "postgres://xxxxx", "=", "", true},
 	{"postgres://alice%3Ahunter2@h/d", "postgres://xxxxx", "=", "", true},
 	{"postgres://alice%3ahunter2:@h/d", "postgres://xxxxx", "=", "", true},
@@ -96,6 +98,14 @@ var displayPostgresTests = []struct {
 		"port=xxxxx port=5432 host=h", "=", "port='' port=5432 host=h", false,
 	},
 	{"password= user=alice host=h", "password= xxxxx host=h", "=", "password= '' host=h", false},
+
+	// These aren't like "alice/hunter2@db": the "@" is encoded or in a param, or what's
+	// before the "/" can't be a user.
+	{"postgres://h/my%40db", "=", "h/my%40db", "=", false},
+	{"postgres://h/d?user=a@b", "=", "h/d", "=", false},
+	{"postgres://[::1]/my@db", "=", "[::1]/my@db", "=", false},
+	{"postgres://%2Fvar%2Frun/my@db", "=", "%2Fvar%2Frun/my@db", "=", false},
+	{"postgres:///a@b", "=", "/a@b", "=", false},
 
 	// If the URL has a password, a ":" in its user is only part of the user's name. Without
 	// the password, all of it is masked, so stripped is empty.
@@ -140,7 +150,6 @@ var displayPostgresTests = []struct {
 		"postgres://h/d?password=u:hunter2@h",
 		"postgres://h/d?password=xxxxx", "h/d", "postgres://h/d?password=", false,
 	},
-	{"postgres://h/d?user=a@b", "=", "h/d", "=", false},
 	{"postgres://h/d?application_name=sq@cli&user=a@b", "=", "h/d", "=", false},
 	{"host=h dbname=postgres://u:hunter2@h/d", "host=h dbname=xxxxx", "=", "host=h dbname=''", true},
 	{"host=u:hunter2@db user=a@b", "host=xxxxx user=a@b", "=", "host='' user=a@b", true},
@@ -270,10 +279,17 @@ func TestDisplayPostgres_Rules(t *testing.T) {
 		{"postgres://alice:2024/Winter%40db.example/sakila", masked},
 		{"postgres://alice:2024,%2Fhunter2%40db/d", masked},
 		{"postgres://alice:p@h/hunter2@db/d", masked},
+		{"postgres://alice:p@h/hunter2%40db/d", masked},
+		{"postgres://alice:p@[::1]/d@e", "postgres://alice:xxxxx@[::1]/d@e"},
 		{"postgres://h:5432/d?user=a@b", masked},
 		{"postgres://${env:H}/d?user=a@b", masked},
 		{"postgres://[alice]:2024/Winter@db/d", masked},
 		{"postgres://[::1],alice:2024/Winter@db/d", masked},
+		{"postgres://alice,bob/hunter2@db/d", masked},
+		{"postgres://%2Frun,alice/hunter2@db/d", masked},
+		{"postgres://%2Frun:5432/hunter2@db/d", masked},
+		{"postgres://%2Frun,C%3A%5Crun,%3A%3A1/d@e", "postgres://%2Frun,C%3A%5Crun,%3A%3A1/d@e"},
+		{"postgres://alice@h/d@e", "postgres://alice@h/d@e"},
 		{"postgres://%2Fvar%2Fa%40b:5432/d", "postgres://%2Fvar%2Fa%40b:5432/d"},
 		{"postgres://h/d?user=a@b", "postgres://h/d?user=a@b"},
 		{"postgres://${env:U}@h/d@e", "postgres://${env:U}@h/d@e"},
