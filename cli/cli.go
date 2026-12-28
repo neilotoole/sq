@@ -526,7 +526,8 @@ func leadingFlagArgCount(flags *pflag.FlagSet, args []string) int {
 // findCommand locates the command invoked by args. It skips
 // leading "--arg NAME VALUE" and "--argjson NAME VALUE" bindings because
 // cobra would take VALUE for the command. Only slq accepts those flags, so
-// for any other child command cobra must also find that command in the original args.
+// for any other child command cobra must also find that command in the
+// original args.
 func findCommand(root *cobra.Command, args []string) (*cobra.Command, error) {
 	rawArgs := args
 	varFlag := "--" + flag.Arg

@@ -92,9 +92,9 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 
 // swapNullFirstComparison returns children with the operands swapped if
 // children is a comparison of null with something else, null first, as in
-// null == .x, or $v == .x where $v is null. Otherwise it returns children unchanged. The
-// comparison renders as IS NULL (see doOperator), and SQL accepts that only
-// after its operand: "x" IS NULL, not NULL IS "x".
+// null == .x, or $v == .x where $v is null. Otherwise it returns children
+// unchanged. The comparison renders as IS NULL (see doOperator), and SQL
+// accepts that only after its operand: "x" IS NULL, not NULL IS "x".
 func swapNullFirstComparison(rc *Context, children []ast.Node) []ast.Node {
 	if len(children) != 3 {
 		return children

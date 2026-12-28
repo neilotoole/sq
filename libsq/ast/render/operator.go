@@ -36,9 +36,9 @@ func doOperator(rc *Context, op *ast.OperatorNode) (string, error) {
 }
 
 // isNull reports whether node is the null literal, or a query variable whose
-// value is null, possibly wrapped in expressions, as in (null). It doesn't look inside a function call: an
-// operand such as _abs(null) is a function, not null, so 1 != _abs(null)
-// must render as != rather than IS NOT.
+// value is null, possibly wrapped in expressions, as in (null). It doesn't look
+// inside a function call: an operand such as _abs(null) is a function, not
+// null, so 1 != _abs(null) must render as != rather than IS NOT.
 func isNull(rc *Context, node ast.Node) bool {
 	if node == nil {
 		return false

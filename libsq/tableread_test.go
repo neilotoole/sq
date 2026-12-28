@@ -524,6 +524,19 @@ func TestTableReadPlanner_aggregateKind(t *testing.T) {
 	}
 }
 
+// TestTableReadPlanner_argInvalid checks that the planner isn't given a value
+// that libsq.QueryContext.Args doesn't allow.
+func TestTableReadPlanner_argInvalid(t *testing.T) {
+	t.Parallel()
+	for _, val := range []any{json.Number("01"), json.Number("1 OR 1=1"), 1} {
+		drvr := &plannerDriver{}
+		_, qc := newPlannerContext(t, drvr)
+		qc.Args = map[string]any{"v": val}
+		_, err := libsq.SLQ2SQL(t.Context(), qc, `.actor | where(.actor_id == $v) | .actor_id`)
+		require.ErrorContains(t, err, "query variable $v", "%T: %v", val, val)
+	}
+}
+
 // TestTableReadPlanner_errors checks that a query that can't be right fails.
 func TestTableReadPlanner_errors(t *testing.T) {
 	t.Parallel()

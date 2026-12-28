@@ -706,6 +706,15 @@ func TestCmdSLQ_ArgJSON_invalid(t *testing.T) {
 		}
 	}
 
+	// The name is missing, so the value is where it should be.
+	for _, value := range []string{`"canary:x"`, `{"canary":1}`} {
+		for _, args := range [][]string{{"--argjson", value, "1"}, {"--argjson=" + value, "1"}} {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			require.EqualError(t, tr.Exec(args...), "invalid --argjson key", "%q", args)
+			require.NotContains(t, tr.ErrOut.String(), "canary")
+		}
+	}
+
 	tr := testrun.New(t.Context(), t, nil).Hush()
 	require.ErrorContains(t, tr.Exec(".actor", "--argjson", "n"), "--argjson key value")
 	tr = testrun.New(t.Context(), t, nil).Hush()

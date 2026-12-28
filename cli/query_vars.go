@@ -106,6 +106,11 @@ func queryVarValues(cmd *cobra.Command) (map[string]any, error) {
 		// Check the value even if it's not used, as jq does.
 		var val any = text
 		if qv.flag == flag.ArgJSON {
+			// Without a name, as in --argjson '"a:b"', the start of the value is
+			// where the name should be, so don't include it in the error.
+			if err := stringz.ValidIdent(name); err != nil {
+				return nil, errz.Errorf("invalid --%s key", qv.flag)
+			}
 			var err error
 			if val, err = parseArgJSON(text); err != nil {
 				return nil, errz.Wrapf(err, "invalid --%s value for $%s", qv.flag, name)
@@ -148,10 +153,10 @@ func parseArgJSON(text string) (any, error) {
 }
 
 // preprocessFlagArgVars rewrites "--arg name value" as "--arg name:value", and
-// likewise for --argjson, before cobra parses the query flags. cmd is the root command for an
-// implicit query, or slq when the user named it explicitly. Completion
-// keeps the flag with an empty value so Cobra diagnostics cannot expose
-// the binding. The word being completed cannot finish a binding.
+// likewise for --argjson, before cobra parses the query flags. cmd is the root
+// command for an implicit query, or slq when the user named it explicitly.
+// Completion keeps the flag with an empty value so Cobra diagnostics cannot
+// expose the binding. The word being completed cannot finish a binding.
 func preprocessFlagArgVars(cmd *cobra.Command, args []string, completing bool) ([]string, error) {
 	if !slices.ContainsFunc(args, func(arg string) bool {
 		return isQueryVarFlag(arg) || completing && isJoinedQueryVarFlag(arg)

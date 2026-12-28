@@ -749,7 +749,7 @@ get an error, or the wrong rows.
 
 | Value             | Example                   | In the query                                                     |
 | ----------------- | ------------------------- | ---------------------------------------------------------------- |
-| Number            | `--argjson n -1.50`       | `-1.50`. It keeps all of its digits.                             |
+| Number            | `--argjson n -1.50`       | `-1.50`, passed to the database unchanged.                       |
 | `true` or `false` | `--argjson active true`   | `true`                                                           |
 | `null`            | `--argjson v null`        | `null`, so `$v == .x` and `.x == $v` find [nulls](#null-values). |
 | String            | `--argjson first '"TOM"'` | `"TOM"`, the same as `--arg first TOM`                           |

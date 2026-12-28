@@ -8,6 +8,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -27,8 +28,8 @@ func (p *pipeline) resolveReads() error {
 	needsAll := true
 	for m := p.root; m != nil; m = m.Inner {
 		for _, arg := range ast.FindNodes[*ast.ArgNode](m.AST) {
-			if _, ok := p.qc.Args[arg.Key()]; !ok {
-				return errz.Errorf("no --arg or --argjson value found for query variable %s", arg.Text())
+			if _, err := render.ArgValue(p.qc.Args, arg); err != nil {
+				return err
 			}
 		}
 		// A SELECT that selects every column needs them all if the query that

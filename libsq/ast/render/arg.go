@@ -2,39 +2,53 @@ package render
 
 import (
 	"encoding/json"
+	"strconv"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
-// doArg renders a query variable, such as $name, as the SLQ literal that's
-// equivalent to its value in rc.Args.
-func doArg(rc *Context, arg *ast.ArgNode) (string, error) {
-	val, ok := rc.Args[arg.Key()]
+// ArgValue returns the value in args of a query variable, such as $name. It
+// returns an error if there's no value, or if it isn't one that Context.Args
+// allows. The error doesn't include the value, which can be sensitive.
+func ArgValue(args map[string]any, arg *ast.ArgNode) (any, error) {
+	val, ok := args[arg.Key()]
 	if !ok {
-		return "", errz.Errorf("no --arg or --argjson value found for query variable %s", arg.Text())
+		return nil, errz.Errorf("no --arg or --argjson value found for query variable %s", arg.Text())
 	}
 
 	switch val := val.(type) {
-	case nil:
-		return rc.Renderer.Literal(rc, ast.NewLiteralNode(ast.LiteralNull, "null"))
-	case bool:
-		text := "false"
-		if val {
-			text = "true"
-		}
-		return rc.Renderer.Literal(rc, ast.NewLiteralNode(ast.LiteralBool, text))
+	case nil, bool, string:
 	case json.Number:
 		// The text goes into the SQL as is, so it must be a number. A
 		// json.Number can hold any string.
 		if !isJSONNumber(string(val)) {
-			return "", errz.Errorf("invalid number for query variable %s", arg.Text())
+			return nil, errz.Errorf("invalid number for query variable %s", arg.Text())
 		}
+	default:
+		return nil, errz.Errorf("unsupported type %T for query variable %s", val, arg.Text())
+	}
+	return val, nil
+}
+
+// doArg renders a query variable, such as $name, as the SLQ literal that's
+// equivalent to its value in rc.Args.
+func doArg(rc *Context, arg *ast.ArgNode) (string, error) {
+	val, err := ArgValue(rc.Args, arg)
+	if err != nil {
+		return "", err
+	}
+
+	switch val := val.(type) {
+	case bool:
+		return rc.Renderer.Literal(rc, ast.NewLiteralNode(ast.LiteralBool, strconv.FormatBool(val)))
+	case json.Number:
 		return rc.Renderer.Literal(rc, ast.NewLiteralNode(ast.LiteralAnyNumber, string(val)))
 	case string:
 		return quoteString(rc, val), nil
 	default:
-		return "", errz.Errorf("unsupported type %T for query variable %s", val, arg.Text())
+		// ArgValue permits no other type, so it's null.
+		return rc.Renderer.Literal(rc, ast.NewLiteralNode(ast.LiteralNull, "null"))
 	}
 }
 
