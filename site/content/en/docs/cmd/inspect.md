@@ -44,7 +44,9 @@ jq '.required' table.schema.json
 The JSON Schemas for the source and the overview both mark `db_properties` as optional.
 Use `--verbose` to include database properties when the driver provides them.
 
-In the default text output, `--verbose` adds the details of each column:
+## Verbose output
+
+In the default text output, `--verbose` (`-v`) adds the details of each column:
 
 ```shell
 $ sq inspect @sakila/pg.actor -v

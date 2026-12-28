@@ -21,10 +21,10 @@ filepath to the DuckDB file. For example:
 
 ```shell
 # Relative path
-$ sq add ./sakila.duckdb
+$ sq add ./sakila.duckdb --handle @sakila/duck
 
-# Absolute path
-$ sq add /Users/neilotoole/sakila.duckdb
+# Or an absolute path
+$ sq add /Users/neilotoole/sakila.duckdb --handle @sakila/duck
 ```
 
 `sq` can [detect](/docs/detect#driver-type) that a file is a DuckDB datafile
@@ -32,7 +32,7 @@ via the `.duckdb` or `.ddb` extension, or by the `DUCK` magic header at byte
 offset 8. If auto-detection doesn't trigger, specify the driver explicitly:
 
 ```shell
-$ sq add --driver=duckdb ./sakila.duckdb
+$ sq add --driver=duckdb ./sakila.duckdb --handle @sakila/duck
 ```
 
 Use the `duckdb://` scheme to pass connection parameters or to open an

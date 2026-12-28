@@ -13,7 +13,7 @@ In an ideal world, all data is strongly typed, and there's no ambiguity.
 Take a DB source:
 
 ```shell
-$ sq add postgres://sakila@localhost/sakila -p <<< $PASSWD
+$ sq add postgres://sakila@localhost/sakila -p --handle @sakila/pg <<< $PASSWD
 ```
 
 The [driver type](/docs/concepts/#driver-type) is known (`postgres`),
@@ -39,12 +39,16 @@ When you [add](/docs/source/#add) a file-based source, `sq` generally works out 
 you. If it can't, or you want to be explicit, use the `--driver` flag, such as `--driver=csv`.
 
 ```shell
-# Explicit
-$ sq add --driver=sqlite3 ./sakila.db --handle @sakila/sl3
-@sakila/sl3  sqlite3  sakila.db
-
 # Auto-detected
 $ sq add ./sakila.db --handle @sakila/sl3
+@sakila/sl3  sqlite3  sakila.db
+```
+
+This command does the same, but names the driver type:
+
+```shell
+# Explicit
+$ sq add --driver=sqlite3 ./sakila.db --handle @sakila/sl3
 @sakila/sl3  sqlite3  sakila.db
 ```
 

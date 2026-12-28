@@ -82,9 +82,9 @@ tool.
 SELECT * FROM "actor" LIMIT 2 OFFSET 0
 ```
 
-With `--json` or `--yaml`, `sq` prints a
-structured payload containing the original SLQ, the rendered SQL, the
-dialect, the sources the query touches, and any `--arg` values:
+With `--json` or `--yaml`, `sq` prints a structured payload containing the original SLQ, the rendered
+SQL, the dialect, the sources the query touches, and any `--arg` values. Here, `@sakila/sl3` is the
+active source:
 
 ```yaml
 # $ sq --render-sql --yaml --arg first TOM '.actor | where(.first_name == $first) | .[0:2]'

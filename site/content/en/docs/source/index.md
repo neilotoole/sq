@@ -18,7 +18,8 @@ A source has three main elements:
 
 - _**driver:**_ a [driver](/docs/drivers) type such as `postgres`, or `csv`.
 - _**handle:**_ such as `@sakila/pg`. A handle always starts with `@`. The handle is used to refer
-  to the data source. The part before the slash is a [group](#groups), which is optional.
+  to the data source. In `@sakila/pg`, `sakila` is a [group](#groups). Groups are optional, and can
+  be nested, as in `@prod/sakila/pg`.
 - _**location:**_ such as `postgres://user:p_ssW0rd@localhost/sakila`. For
   a document source, _location_ may just be a file path, e.g. `/Users/neilotoole/sakila.csv`.
 
@@ -285,7 +286,7 @@ It doesn't do anything destructive to the source itself.
 
 ```shell
 # Remove a single source.
-$ sq rm @sakila/pg
+$ sq rm @sales
 
 # Remove multiple sources at once.
 $ sq rm @sakila/pg @sakila/sl3

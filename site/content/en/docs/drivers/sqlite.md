@@ -20,17 +20,17 @@ filepath to the SQLite DB file. For example:
 
 ```shell
 # Relative path
-$ sq add ./sakila.db
+$ sq add ./sakila.db --handle @sakila/sl3
 
-# Absolute path
-$ sq add /Users/neilotoole/sakila.db
+# Or an absolute path
+$ sq add /Users/neilotoole/sakila.db --handle @sakila/sl3
 ```
 
 `sq` usually can [detect](/docs/detect#driver-type) that a file is a SQLite datafile, but in the event
 it doesn't, you can explicitly specify the driver type:
 
 ```shell
-$ sq add --driver=sqlite3 ./sakila.db
+$ sq add --driver=sqlite3 ./sakila.db --handle @sakila/sl3
 ```
 
 Use the connection string form with prefix `sqlite3://` to specify

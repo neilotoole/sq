@@ -309,12 +309,11 @@ For local development and integration tests, use
 
 ```shell
 docker run -d -p 1521:1521 sakiladb/oracle:latest
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila/ora
 ```
 
 The image uses Oracle Database Free with the Sakila sample schema. Startup can
-take several minutes; wait until the database is accepting connections before
-running `sq ping @sakila/ora` or integration tests.
+take several minutes. Once the database accepts connections, [add it as a source](#add-source), and
+check it with `sq ping @sakila/ora`.
 
 ### Requirements
 

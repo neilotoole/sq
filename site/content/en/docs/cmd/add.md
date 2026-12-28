@@ -100,15 +100,15 @@ Even with `--password`, the password still lands in `sq.yml` in plaintext.
 To keep credentials out of the config file entirely, pass `--store keyring`:
 
 ```shell
-$ sq add --store keyring postgres://alice:hunter2@db.acme.com/sakila
-@sakila/pg  postgres  ${keyring:j2k7m3pxtz}
+$ sq add --store keyring postgres://alice:hunter2@db.acme.com/sales --handle @sales
+@sales  postgres  ${keyring:j2k7m3pxtz}
 ```
 
 `sq` mints a fresh opaque ID, writes the full conn string to the OS keyring at that
 ID, and stores a bare `${keyring:<id>}` placeholder as the YAML `location`:
 
 ```yaml
-- handle: "@sakila/pg"
+- handle: "@sales"
   driver: postgres
   location: ${keyring:j2k7m3pxtz}
 ```

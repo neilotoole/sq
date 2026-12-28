@@ -21,7 +21,7 @@ Use [`sq add`](/docs/cmd/add) to add a source. The location argument should
 start with `sqlserver://`. For example:
 
 ```shell
-sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila'
+sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila' --handle @sakila/ms
 ```
 
 ## Notes
@@ -35,7 +35,7 @@ When executing a `sq` query, you can use `--src.schema` to specify the active sc
 
 ```shell
 $ sq src
-@sakila/ms19
+@sakila/ms
 
 $ sq --src.schema=INFORMATION_SCHEMA '.TABLES'
 TABLE_CATALOG  TABLE_SCHEMA          TABLE_NAME              TABLE_TYPE

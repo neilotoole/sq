@@ -77,16 +77,16 @@ For a source
 
 ```shell
 $ sq ls -v
-HANDLE      DRIVER    LOCATION
-@sakila/pg  postgres  postgres://alice:xxxxx@db.acme.com/sakila
+HANDLE      ACTIVE  DRIVER    LOCATION                                   OPTIONS
+@sakila/pg  active  postgres  postgres://alice:xxxxx@db.acme.com/sakila
 ```
 
 To see the underlying value, pass the global `--reveal` flag:
 
 ```shell
 $ sq ls -v --reveal
-HANDLE      DRIVER    LOCATION
-@sakila/pg  postgres  postgres://alice:hunter2@db.acme.com/sakila
+HANDLE      ACTIVE  DRIVER    LOCATION                                     OPTIONS
+@sakila/pg  active  postgres  postgres://alice:hunter2@db.acme.com/sakila
 ```
 
 `--reveal` is a display flip on data that `sq` already has loaded. It applies
@@ -302,9 +302,9 @@ Notes:
 puts on the clipboard, as sugar for the full `${op://...}` placeholder:
 
 ```shell
-# Both forms are equivalent; the bare form is stored as ${op://...} in sq.yml.
-$ sq add 'op://Private/sakila/dsn'
-$ sq add '${op://Private/sakila/dsn}'
+# Use either form. The bare form is stored as ${op://...} in sq.yml.
+$ sq add 'op://Private/sakila/dsn' --handle @sakila/pg
+$ sq add '${op://Private/sakila/dsn}' --handle @sakila/pg
 ```
 
 If the resolved value is only a password, not a full DSN, `sq add` fails with an error and adds no
