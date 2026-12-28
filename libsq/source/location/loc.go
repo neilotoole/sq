@@ -192,8 +192,9 @@ func (l Loc) Kind() Kind {
 	return KindOf(l.data().text)
 }
 
-// IsURL returns true if the grammar of l's driver reads l as a URL, even if it's an invalid
-// one. It's false if there's no grammar for it, or if l starts with a placeholder.
+// IsURL returns true if the grammar of l's driver reads l as a URL. The rest of it can be
+// invalid, but not its start: for MySQL, "MYSQL://h/d" isn't a URL. IsURL returns false if
+// there's no grammar for l, or if l starts with a placeholder.
 func (l Loc) IsURL() bool {
 	p, ok := l.data().parse()
 	if !ok || p.prefix > 0 {

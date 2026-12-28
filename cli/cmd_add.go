@@ -936,49 +936,17 @@ func resolveDriverType(
 	return typ, nil
 }
 
-// redactUntyped returns loc as an error can show it if sq doesn't know its driver.
-//
-// With no driver type, the location package can miss part of a quoted password in a keyword
-// string. So this reads such a string as SQL Server's, and masks all of it unless it's clearly one
-// of those: in a Postgres string, the rest of a password can look like another field.
+// redactUntyped returns loc as an error can show it if sq doesn't know its driver. With no driver
+// type, the location package can miss part of a password, unless loc is a URL. So this masks all
+// of any other text that can have a login in it, which has a "=" or "@".
 func redactUntyped(loc string) string {
-	const mask = "xxxxx"
-	withoutRefs := func(s string) string {
-		s, err := secret.ReplaceRefs(s, func(int, secret.Ref) string { return "" })
-		if err != nil {
-			return mask // Can't happen: sq add has checked the placeholders.
-		}
-		return s
-	}
-
-	text := withoutRefs(loc)
-	start, _, _ := strings.Cut(text, "=")
-	// An "@" with no "=" is for a login such as "alice/hunter2@db".
-	if strings.Contains(start, "://") || !strings.ContainsAny(text, "=@") {
-		return location.Parse(drivertype.None, loc).String()
-	}
-
-	fields, odbc := strings.CutPrefix(text, "odbc:")
-	if odbc && strings.ContainsAny(fields, `'"`) || !odbc && strings.ContainsAny(fields, "'{}") {
-		return mask // The quotes of another syntax.
-	}
-	typed := location.Parse(drivertype.MSSQL, loc)
-	shown := typed.String()
-	text = withoutRefs(shown)
-	if text == mask {
-		return shown // This can have a placeholder before the mask.
-	}
-	if typed.Ambiguous() {
-		return mask
-	}
-	for field := range strings.SplitSeq(strings.TrimPrefix(text, "odbc:"), ";") {
-		name, _, _ := strings.Cut(field, "=")
-		name = strings.TrimSpace(name)
-		if name != "" && location.ClassifyParam(drivertype.MSSQL, name) == location.ParamUnlisted {
-			return mask // The name can be part of a password.
+	if location.Scheme(loc) == "" {
+		text, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "" })
+		if err != nil || strings.ContainsAny(text, "=@") {
+			return "xxxxx"
 		}
 	}
-	return shown
+	return location.Parse(drivertype.None, loc).String()
 }
 
 // driverTypeFromResolved infers a driver type from a placeholder's

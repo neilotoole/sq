@@ -1514,13 +1514,13 @@ func TestCmdAdd_DetectionMasksPassword(t *testing.T) {
 
 	for i, tc := range []struct{ loc, want string }{
 		// SQL Server
-		{`server=${env:H};password="hun;ter2"`, "server=${env:H};password=xxxxx"},
-		{`server=${env:H};user id=alice;password="hun;database=ter2;x"`, "server=${env:H};user id=alice;password=xxxxx"},
-		{`server=${env:H};password="hun://ter2;x"`, "server=${env:H};password=xxxxx"},
+		{`server=${env:H};password="hun;ter2"`, "xxxxx"},
+		{`server=${env:H};user id=alice;password="hun;database=ter2;x"`, "xxxxx"},
+		{`server=${env:H};password="hun://ter2;x"`, "xxxxx"},
 		{"server=${env:H};password=hun;ter2", "xxxxx"},
 		{"server=${env:H};password=hun;ter2=x", "xxxxx"},
 		{"server=${env:H};password={hun;database=ter2}", "xxxxx"},
-		{"odbc:server=${env:H};password={hun;ter2}", "odbc:server=${env:H};password=xxxxx"},
+		{"odbc:server=${env:H};password={hun;ter2}", "xxxxx"},
 		{`odbc:server=${env:H};password="hun;database=ter2;pwd=x"`, "xxxxx"},
 
 		// Postgres
@@ -1536,13 +1536,17 @@ func TestCmdAdd_DetectionMasksPassword(t *testing.T) {
 		{"alice:hun/ter2@tcp(${env:H})/db", "xxxxx"},
 		{"alice:hun=ter2@tcp(${env:H})/db?parseTime=true", "xxxxx"},
 		{"alice/hunter2@${env:H}", "xxxxx"},
-		{"${env:H}?user=alice&password=hun&ter2", "${env:H}xxxxx"},
-		{`${env:H}?user=alice;password="hun;ter2"`, "${env:H}xxxxx"},
+		{"alice/hun://ter2@${env:H}", "xxxxx"},
+		{"${env:H}://alice:hunter2@h/d", "xxxxx"},
+		{"mongodb://alice:hunter2@${env:H}/d", "xxxxx"}, // sq doesn't know the scheme.
+		{"${env:H}/report@2024.xyz", "xxxxx"},           // It could be a login.
+		{"${env:H}?user=alice&password=hun&ter2", "xxxxx"},
+		{`${env:H}?user=alice;password="hun;ter2"`, "xxxxx"},
 
 		// These have no password, or one that's masked as before.
 		{"${env:H}", "${env:H}"},
 		{"${env:H}/data.xyz", "${env:H}/data.xyz"},
-		{"${env:H}://alice:hunter2@h/d?sslmode=disable", "${env:H}://alice:xxxxx@h/d?sslmode=disable"},
+		{"postgres://alice:hunter2@h:x/${env:H}", "postgres://xxxxx"},
 	} {
 		for envar, wantErr := range map[string]string{
 			"SQ_TEST_ADD_SET":   "could not infer driver from %s: ",
