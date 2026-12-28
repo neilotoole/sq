@@ -401,8 +401,12 @@ If you want to inspect the same data more than once, [add it as a source](/docs/
 ## Foreign keys {#foreign-key-relationships}
 
 A foreign key links a table to another table. In Sakila, for example, each city belongs to a
-country, and each address belongs to a city. In the YAML and JSON output, a table's foreign keys are
-in its `fk` field:
+country, and each address belongs to a city. This [diagram](/docs/inspect/diagrams) from `sq inspect`
+shows the two foreign keys:
+
+{{< figure src="/images/sq_inspect_erd_city.svg" width="902" height="195" alt="The city table, with one line to country, labeled city_country_id_fkey, and one to address, labeled address_city_id_fkey" >}}
+
+In the YAML and JSON output, a table's foreign keys are in its `fk` field:
 
 ```shell
 $ sq inspect @sakila/pg.city --yaml
@@ -447,8 +451,8 @@ to be. For example, `store.manager_staff_id` points to `staff.staff_id`.
 `on_delete` says what happens if you delete a row that a foreign key points to. Here, it's
 `RESTRICT`, so you can't delete a city that still has addresses.
 
-In text output, add `--verbose` to see the outgoing foreign keys, in the `FK` column. To see how all
-the tables connect, make a [diagram](/docs/inspect/diagrams).
+In text output, add `--verbose` to see the outgoing foreign keys, in the `FK` column. To draw a
+diagram like the one above, use `sq inspect @sakila/pg.city -f svg-erd -o city.svg`.
 
 <span id="filtering-composites"></span>A foreign key can use more than one column. It's still a single
 entry, with the columns listed in order. For example, if each shipment is for one line of an order:
