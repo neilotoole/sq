@@ -1578,6 +1578,19 @@ func TestCmdAdd_Rqlite_ConnParamDetection(t *testing.T) {
 		require.NotContains(t, err.Error(), "certificate could not be verified",
 			"detection's cert error would mean the placeholder gate did not fire")
 	})
+
+	t.Run("probe_registers_password", func(t *testing.T) {
+		// The probe fails, as the cert isn't trusted, so there's no ping.
+		var host string
+		server := httptest.NewTLSServer(newRqliteMockHandlerForCLI(&host, true))
+		t.Cleanup(server.Close)
+		host = server.Listener.Addr().String()
+
+		tr := testrun.New(t.Context(), t, nil)
+		err := tr.Exec("add", "--handle", "@rq_pw", "rqlite://alice:hunter2@"+host)
+		require.ErrorContains(t, err, "certificate could not be verified")
+		require.Equal(t, "alice xxxxx", tr.Run.SecretRegistry.Scrubber().Scrub("alice hunter2"))
+	})
 }
 
 // TestFilterToAdvertisedParams pins the subset-invariant contract clause:

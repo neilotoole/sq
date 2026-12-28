@@ -110,9 +110,10 @@ func execDBRestoreCatalog(cmd *cobra.Command, args []string) error {
 	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		params := &postgres.ToolParams{
-			Verbose: verbose,
-			NoOwner: noOwner,
-			File:    dumpFile,
+			Verbose:  verbose,
+			NoOwner:  noOwner,
+			File:     dumpFile,
+			Scrubber: ru.SecretRegistry.Scrubber(),
 		}
 		execCmd, err = postgres.RestoreCatalogCmd(src, params)
 	default:
@@ -229,8 +230,9 @@ func execDBRestoreCluster(cmd *cobra.Command, args []string) error {
 	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		params := &postgres.ToolParams{
-			Verbose: verbose,
-			File:    dumpFile,
+			Verbose:  verbose,
+			File:     dumpFile,
+			Scrubber: ru.SecretRegistry.Scrubber(),
 		}
 		execCmd, err = postgres.RestoreClusterCmd(src, params)
 	default:

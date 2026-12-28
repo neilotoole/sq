@@ -61,6 +61,31 @@ func TestCmdDB_Placeholder_Resolved(t *testing.T) {
 	}
 }
 
+// TestCmdDB_RegistersLibraryPassword checks that the password that a tool gets
+// from PGPASSWORD is added to the run's scrubber.
+func TestCmdDB_RegistersLibraryPassword(t *testing.T) {
+	const handle = "@pg"
+	t.Setenv("PGPASSWORD", "envSecret9")
+
+	for _, args := range [][]string{
+		{"db", "dump", "catalog", handle, "--print"},
+		{"db", "dump", "cluster", handle, "--print"},
+		{"db", "restore", "catalog", handle, "--print"},
+		{"db", "restore", "cluster", handle, "--print"},
+		{"db", "exec", handle, "--command", "SELECT 1", "--print"},
+	} {
+		t.Run(strings.Join(args[1:3], "_"), func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			tr.Add(source.Source{
+				Handle:   handle,
+				Location: location.Parse(drivertype.Pg, "postgres://alice@127.0.0.1:1/sakila"),
+			})
+			require.NoError(t, tr.Exec(args...))
+			require.Equal(t, "alice xxxxx", tr.Run.SecretRegistry.Scrubber().Scrub("alice envSecret9"))
+		})
+	}
+}
+
 // TestCmdDB_UnsupportedDriver_ErrMsg verifies the error message when a db
 // command is invoked against a source type that doesn't support it. The
 // error prefix must appear exactly once: the "dump cluster" path used to

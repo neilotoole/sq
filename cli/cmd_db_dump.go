@@ -126,6 +126,7 @@ func execDBDumpCatalog(cmd *cobra.Command, args []string) error {
 			NoOwner:   dumpNoOwner,
 			File:      dumpFile,
 			LongFlags: dumpLongFlags,
+			Scrubber:  ru.SecretRegistry.Scrubber(),
 		}
 		execCmd, err = postgres.DumpCatalogCmd(src, params)
 	default:
@@ -242,6 +243,7 @@ func execDBDumpCluster(cmd *cobra.Command, args []string) error {
 			NoOwner:   dumpNoOwner,
 			File:      dumpFile,
 			LongFlags: dumpLongFlags,
+			Scrubber:  ru.SecretRegistry.Scrubber(),
 		}
 		execCmd, err = postgres.DumpClusterCmd(src, params)
 	default:

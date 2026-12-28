@@ -122,6 +122,7 @@ func execDBExec(cmd *cobra.Command, args []string) error {
 			ScriptFile: scriptFile,
 			CmdString:  cmdString,
 			LongFlags:  cmdFlagChanged(cmd, flag.DBPrintLongToolCmd),
+			Scrubber:   ru.SecretRegistry.Scrubber(),
 		}
 		execCmd, err = postgres.ExecCmd(src, params)
 	default:

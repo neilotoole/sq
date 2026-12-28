@@ -442,7 +442,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	// Detection may rewrite src.Location (e.g. appending ?tls=true
 	// for a TLS-only rqlite endpoint), so it runs before the source
 	// is added to the collection and before Ping verifies it.
-	if err = detectConnParamsForAdd(ctx, cmd, drvr, src, ru.Config.Options); err != nil {
+	if err = detectConnParamsForAdd(ctx, cmd, ru.SecretRegistry, drvr, src, ru.Config.Options); err != nil {
 		return err
 	}
 
@@ -1129,7 +1129,7 @@ func urlHasPassword(loc string) bool {
 // here, while the source is being established and nothing yet
 // references it. Arg baseOpts is the base config options, which apply to
 // the probe under src's own options, but aren't added to src.
-func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
+func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command, reg *secret.Registry,
 	drvr driver.Driver, src *source.Source, baseOpts options.Options,
 ) error {
 	if cmdFlagIsSetTrue(cmd, flag.SkipVerify) {
@@ -1157,9 +1157,9 @@ func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
 	}
 
 	// len(refs) == 0 is guaranteed by the early return above, so
-	// ResolveSourceSecrets only unescapes "$$" and never consults the
-	// registry: pass nil rather than reaching back into the context.
-	probeSrc, err := driver.ResolveSourceSecrets(ctx, nil, src)
+	// ResolveSourceSecrets only unescapes "$$", and adds src's secrets to
+	// the registry's scrubber.
+	probeSrc, err := driver.ResolveSourceSecrets(ctx, reg, src)
 	if err != nil {
 		return err
 	}

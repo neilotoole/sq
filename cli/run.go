@@ -336,7 +336,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.SQLite, &sqlite3.Provider{Log: log})
 	dr.AddProvider(drivertype.Rqlite, &rqlite.Provider{Log: log})
 	dr.AddProvider(drivertype.DuckDB, &duckdb.Provider{Log: log})
-	dr.AddProvider(drivertype.Pg, &postgres.Provider{Log: log})
+	dr.AddProvider(drivertype.Pg, &postgres.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
 	dr.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: log})
 	dr.AddProvider(drivertype.MySQL, &mysql.Provider{Log: log})
 	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log})
