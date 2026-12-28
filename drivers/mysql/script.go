@@ -135,6 +135,10 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 		if innerErr != nil || ok {
 			return inner, innerErr
 		}
+	case "ANALYZE":
+		var isQuery bool
+		isQuery, err = analyzeIsQuery(stmt)
+		return driver.StmtClass{Query: isQuery}, err
 	case "CREATE":
 		// None returns rows, and "CREATE TABLE t AS SELECT 1" has a number of affected rows.
 		return class, nil
@@ -148,6 +152,20 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 	}
 	class.Query = class.Query || !class.ChangesRows
 	return class, err
+}
+
+// analyzeIsQuery returns true if stmt, whose verb is ANALYZE, returns rows that can be
+// read. That's so for "ANALYZE TABLE t" and "ANALYZE FORMAT=JSON DELETE FROM t". Without
+// the FORMAT, MariaDB runs the DELETE, and then returns columns that can't be read
+// (#1388), so that it would seem to have failed.
+func analyzeIsQuery(stmt sqlsplit.Stmt) (bool, error) {
+	toks, err := sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+	if err != nil {
+		return false, err
+	}
+	start := toks[1:min(len(toks), 4)]
+	return slices.Contains(start, "TABLE") || slices.Contains(start, "TABLES") ||
+		slices.Equal(start, []string{"FORMAT", "=", "JSON"}), nil
 }
 
 // setStatementFor returns the class of the statement that stmt runs, if stmt is
