@@ -20,7 +20,7 @@ writes and runs the `sq` commands.
 [Install `sq`](/docs/install) first, then run:
 
 ```shell
-sq skill install --global
+$ sq skill install --global
 ```
 
 This works offline, and installs the skill for all your projects. To install it only for the project
@@ -55,12 +55,12 @@ development branch. It can describe features that your version of `sq` doesn't h
 ### Claude Code plugin
 
 ```shell
-claude plugin marketplace add neilotoole/sq --sparse .claude-plugin plugins
-claude plugin install sq@sq
+$ claude plugin marketplace add neilotoole/sq --sparse .claude-plugin plugins
+$ claude plugin install sq@sq
 
 # To update
-claude plugin marketplace update sq
-claude plugin update sq@sq
+$ claude plugin marketplace update sq
+$ claude plugin update sq@sq
 ```
 
 ### Codex plugin
@@ -68,8 +68,8 @@ claude plugin update sq@sq
 Codex updates the plugin automatically.
 
 ```shell
-codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
-codex plugin add sq@sq
+$ codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
+$ codex plugin add sq@sq
 ```
 
 ### Skills CLI
@@ -77,10 +77,10 @@ codex plugin add sq@sq
 The [Skills CLI](https://skills.sh/docs/cli) supports many assistants, and asks which to install for.
 
 ```shell
-npx skills add neilotoole/sq --skill sq --global
+$ npx skills add neilotoole/sq --skill sq --global
 
 # To update
-npx skills update sq
+$ npx skills update sq
 ```
 
 ### GitHub CLI
@@ -88,10 +88,10 @@ npx skills update sq
 [`gh skill`](https://cli.github.com/manual/gh_skill) is a preview feature of the GitHub CLI.
 
 ```shell
-gh skill install neilotoole/sq sq --scope user
+$ gh skill install neilotoole/sq sq --scope user
 
 # To update
-gh skill update sq
+$ gh skill update sq
 ```
 
 If you installed the skill this way from `sq` v0.57.0 or earlier, `gh skill update` says that it's up
@@ -102,14 +102,14 @@ to date, even though it isn't. Run the install command again with `--force`.
 The plugin used to have this name. In Claude Code, keep using it. To update, run:
 
 ```shell
-claude plugin marketplace update sq-io
-claude plugin update sq@sq-io
+$ claude plugin marketplace update sq-io
+$ claude plugin update sq@sq-io
 ```
 
 In Codex, the plugin no longer gets updates under this name. Remove it, then
 [install it again](#codex-plugin):
 
 ```shell
-codex plugin remove sq@sq-io
-codex plugin marketplace remove sq-io
+$ codex plugin remove sq@sq-io
+$ codex plugin marketplace remove sq-io
 ```

@@ -20,8 +20,8 @@ it offline, even when you have no sources configured.
 Use `--json` to request JSON results on stdout and `--error.format=json` to request
 JSON errors on stderr. You can set them independently.
 
-```sh
-sq inspect @sales.orders --json --error.format=json
+```shell
+$ sq inspect @sales.orders --json --error.format=json
 ```
 
 Capture the streams separately and check the exit status. On failure, look for the
@@ -32,8 +32,8 @@ A query syntax error can also include a `parse_error` object with the query and
 the location of each problem. Use [jq](https://jqlang.github.io/jq/) to see a
 built-in example without running a query.
 
-```sh
-sq jsonschema error -M | jq '.examples[] | select(.parse_error)'
+```shell
+$ sq jsonschema error -M | jq '.examples[] | select(.parse_error)'
 ```
 
 For the JSON Schema of a successful result, add `--jsonschema` to the command itself.

@@ -38,13 +38,13 @@ SQL `BOOLEAN`. One known difference is that 21c has the native `JSON` type, whic
 Use [`sq add`](/docs/cmd/add) to add an Oracle source.
 
 ```shell
-sq add 'oracle://user:password@host:1521/service_name'
+$ sq add 'oracle://user:password@host:1521/service_name'
 ```
 
 For the [Sakila Oracle test image](https://hub.docker.com/repository/docker/sakiladb/oracle/general):
 
 ```shell
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila/ora
+$ sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila/ora
 ```
 
 ## Connection string format
@@ -60,8 +60,8 @@ Query parameters are passed through to `go-ora`. Useful examples include SSL,
 wallet, trace, and timeout settings:
 
 ```shell
-sq add 'oracle://user:password@host:1521/service_name?SSL=true'
-sq add 'oracle://user:password@host:1521/service_name?CONNECTION%20TIMEOUT=30'
+$ sq add 'oracle://user:password@host:1521/service_name?SSL=true'
+$ sq add 'oracle://user:password@host:1521/service_name?CONNECTION%20TIMEOUT=30'
 ```
 
 Quote the location string when it contains `?`, `&`, spaces, or shell-special
@@ -347,7 +347,7 @@ If a source's `DATE` and `TIMESTAMP` values are in another time zone, name that 
 returns an error for anything else, such as a misspelled name or an offset like `-05:00`:
 
 ```shell
-sq add 'oracle://user:password@host:1521/service_name?SERVER%20LOCATION=America/New_York'
+$ sq add 'oracle://user:password@host:1521/service_name?SERVER%20LOCATION=America/New_York'
 ```
 
 Two things to know before you set `SERVER LOCATION`:
@@ -383,7 +383,7 @@ For local development and integration tests, use
 [`sakiladb/oracle`](https://github.com/sakiladb/oracle):
 
 ```shell
-docker run -d -p 1521:1521 sakiladb/oracle:latest
+$ docker run -d -p 1521:1521 sakiladb/oracle:latest
 ```
 
 The image uses Oracle Database Free with the Sakila sample schema. Startup can

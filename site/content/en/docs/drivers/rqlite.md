@@ -367,7 +367,7 @@ example script. Note that the script requires the `rqlited` binary
 platforms):
 
 ```shell
-curl -fsSL -o sakila-start-rqlite-cluster.sh \
+$ curl -fsSL -o sakila-start-rqlite-cluster.sh \
     https://raw.githubusercontent.com/neilotoole/sq/master/drivers/rqlite/sakila-start-rqlite-cluster.sh \
     && chmod +x sakila-start-rqlite-cluster.sh
 ```

@@ -314,6 +314,11 @@ A command can continue on the next line after a backslash, `|`, `||` or `&&`, in
 heredoc. Any other line below a command is output, until the next `$`. So give every command a `$`,
 and don't show output that has a line starting with `$`.
 
+Start a command with `$` even when the block shows no output, and in a
+`{{< tab codelang="shell" >}}` tab. Leave it out only for text that isn't a command to run, such as
+usage syntax, and for a multi-line script such as an `if`, `while` or `case`, which the hook can't
+treat as one command.
+
 The site's copy button copies only the commands.
 
 ### Right-hand TOC
