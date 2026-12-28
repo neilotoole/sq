@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -157,6 +158,22 @@ func (p *proxy) received(text string) bool {
 	return bytes.Contains(p.requests.Bytes(), []byte(text))
 }
 
+// count returns how many times clients have sent text.
+func (p *proxy) count(text string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return bytes.Count(p.requests.Bytes(), []byte(text))
+}
+
+// drop closes the connections that p has now. It still accepts new ones.
+func (p *proxy) drop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, conn := range p.conns {
+		_ = conn.Close()
+	}
+}
+
 // close stops p, and drops its connections, as if the node went down.
 func (p *proxy) close() {
 	p.mu.Lock()
@@ -295,6 +312,55 @@ func TestMultipleHosts(t *testing.T) {
 	p2.close()
 	_, err = countActors(th, grip)
 	require.Error(t, err)
+}
+
+// TestLostConnections checks that a source still works after it has lost its
+// connections, if the server accepts new ones. The server doesn't know the address
+// of a proxy.
+func TestLostConnections(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{1, 3} {
+		t.Run(strconv.Itoa(n)+"-hosts", func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			loc := cassURL(t, th)
+			proxies, addrs := make([]*proxy, n), make([]string, n)
+			for i := range proxies {
+				proxies[i] = newProxy(t, loc, nil)
+				addrs[i] = proxies[i].addr()
+			}
+			grip, err := openHosts(th, loc, strings.Join(addrs, ","), loc.RawQuery)
+			require.NoError(t, err)
+
+			// gocql has a control connection to one of the hosts. When it has replaced
+			// that connection, it looks up the server once, and again to refresh its
+			// hosts.
+			lookups := func() (count int) {
+				for _, p := range proxies {
+					count += p.count("FROM system.local WHERE key='local'")
+				}
+				return count
+			}
+			// Twice, because the first time, gocql learns the ID of the server.
+			for range 2 {
+				before := lookups()
+				for _, p := range proxies {
+					p.drop()
+				}
+				require.Eventually(t, func() bool {
+					_, err := countActors(th, grip)
+					return err == nil && lookups() >= before+2
+				}, 30*time.Second, 10*time.Millisecond)
+
+				// The refresh continues after its lookup.
+				for start := time.Now(); time.Since(start) < 500*time.Millisecond; time.Sleep(10 * time.Millisecond) {
+					count, err := countActors(th, grip)
+					require.NoError(t, err)
+					require.Equal(t, sakila.TblActorCount, count)
+				}
+			}
+		})
+	}
 }
 
 // TestUse_silentServer verifies that a USE statement doesn't wait for the

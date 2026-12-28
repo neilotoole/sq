@@ -49,6 +49,57 @@ func useOnlyHosts(ctx context.Context, resolver *net.Resolver, cfg *gocql.Cluste
 	return nil
 }
 
+// noRefresh is a gocql.AddressTranslator that keeps gocql from refreshing its
+// list of hosts. Each session needs its own: see createSession.
+//
+// When gocql loses its control connection, it opens another, and then replaces
+// its hosts with the nodes that the server lists, even if DisableInitialHostLookup
+// is set. It assumes that the server it's connected to is on the default port, and
+// uses the addresses that the server has for the others. If none of those is in
+// the source's location, as with a tunnel or another port, gocql has no hosts
+// left, and every later statement fails. There's no option to turn that off, but
+// gocql keeps its hosts if it can't translate the server's address.
+//
+// This can go when gocql has a fix for
+// https://github.com/apache/cassandra-gocql-driver/issues/1721.
+type noRefresh struct {
+	mu sync.Mutex
+	// connected means that gocql has looked up the server of a new control
+	// connection. If it's replacing another, a refresh is next.
+	connected bool
+}
+
+var _ gocql.AddressTranslator = (*noRefresh)(nil)
+
+// set makes cfg use n.
+func (n *noRefresh) set(cfg *gocql.ClusterConfig) {
+	cfg.AddressTranslator = n
+	// Each of cfg.Hosts has a port, so gocql uses this one only for a node whose
+	// port it doesn't know. Translate can then tell them apart.
+	cfg.Port = 0
+}
+
+// Translate implements gocql.AddressTranslator. It returns the address as is,
+// except for the first one without a port after a new control connection. In a
+// refresh, that's the address of the server.
+//
+// gocql also translates such an address when it waits for the nodes of an older
+// cluster to agree on a schema change. If that comes first, gocql tries it again
+// after 200ms.
+func (n *noRefresh) Translate(addr net.IP, port int) (net.IP, int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if port != 0 {
+		n.connected = true
+		return addr, port
+	}
+	if n.connected {
+		n.connected = false
+		return nil, 0
+	}
+	return addr, port
+}
+
 const (
 	// minDialTimeout is the least time for a host to accept a connection, which
 	// takes one round trip.
@@ -195,11 +246,14 @@ func (p *hostPolicy) Pick(gocql.ExecutableStatement) gocql.NextHost {
 	}
 }
 
-// AddHost implements gocql.HostStateNotifier.
+// AddHost implements gocql.HostStateNotifier. After gocql reconnects to a host,
+// it adds the host again, with another ID.
 func (p *hostPolicy) AddHost(host *gocql.HostInfo) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !slices.Contains(p.hosts, host) {
+	if !slices.ContainsFunc(p.hosts, func(h *gocql.HostInfo) bool {
+		return h.ConnectAddressAndPort() == host.ConnectAddressAndPort()
+	}) {
 		p.hosts = append(p.hosts, host)
 	}
 }

@@ -268,3 +268,42 @@ func TestMissingTable(t *testing.T) {
 		}
 	}
 }
+
+// TestNoRefresh checks that only the lookup of a server for a refresh fails: see
+// TestLostConnections.
+func TestNoRefresh(t *testing.T) {
+	cfg := gocql.NewCluster("127.0.0.1:29042")
+	(&noRefresh{}).set(cfg)
+	require.Zero(t, cfg.Port)
+	addr := net.IPv4(127, 0, 0, 1)
+	requireSame := func(port int) {
+		t.Helper()
+		gotAddr, gotPort := cfg.AddressTranslator.Translate(addr, port)
+		require.Equal(t, addr, gotAddr)
+		require.Equal(t, port, gotPort)
+	}
+
+	requireSame(0)
+	for range 2 {
+		requireSame(29042)
+		gotAddr, _ := cfg.AddressTranslator.Translate(addr, 0)
+		require.Nil(t, gotAddr)
+		// These are for a schema change.
+		requireSame(0)
+		requireSame(0)
+	}
+}
+
+// TestHostPolicy_AddHost checks that a host that's added again, as after a
+// reconnection, doesn't get more than its share of the statements.
+func TestHostPolicy_AddHost(t *testing.T) {
+	const addr1, addr2 = "127.0.0.1:1", "127.0.0.1:2"
+	first, second := newHost(t, addr1), newHost(t, addr2)
+	p := &hostPolicy{}
+	for _, host := range []*gocql.HostInfo{first, second, first, newHost(t, addr1), newHost(t, addr2)} {
+		p.AddHost(host)
+	}
+	require.Len(t, p.hosts, 2)
+	require.Same(t, first, p.hosts[0])
+	require.Same(t, second, p.hosts[1])
+}
