@@ -106,6 +106,10 @@ type Rules struct {
 	// "AS$$a$$".
 	NoDollarTags bool
 
+	// NoDollarWords means that "$" can't be part of a name, but that a DollarQuotes
+	// string can have a tag. So one can come right after a word, as in "AS$x$a$x$".
+	NoDollarWords bool
+
 	// EscapeStrings means that in a string such as E'it\'s', a backslash escapes
 	// the next character.
 	EscapeStrings bool
@@ -113,6 +117,10 @@ type Rules struct {
 	// BackslashEscapes means that between ' or " quotes, a backslash escapes the
 	// next character.
 	BackslashEscapes bool
+
+	// RawStrings means that nothing in a string such as r'a\' or R"a\" is an escape,
+	// and that the next such quote ends it, even if there are two.
+	RawStrings bool
 
 	// ContinuedStrings means that if two strings have only whitespace and "--"
 	// comments between them, with at least one newline, they're one string. A
@@ -127,6 +135,10 @@ type Rules struct {
 	// CREndsComment means that a carriage return ends a "--" comment, as a
 	// newline does.
 	CREndsComment bool
+
+	// BackslashContinuesComment means that a "--" comment doesn't end at a newline
+	// that comes right after a backslash.
+	BackslashContinuesComment bool
 
 	// DashNeedsSpace means that "--" starts a comment only if whitespace, or
 	// another control character, follows it. So "5--1" is a subtraction.
@@ -580,6 +592,8 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 			s.str = strEnded
 		}
 		return tokOther, s.readQuoted('\'', true, true)
+	case s.peekRawString(c):
+		return tokOther, s.readRawString()
 	case s.peekQQuote(c) > 0:
 		return tokOther, s.readQQuoted(s.peekQQuote(c))
 	case c == '$' && s.rules.DollarQuotes:
@@ -592,6 +606,21 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	default:
 		return tokWord, s.readWord()
 	}
+}
+
+// peekRawString returns true if c, which has been read, starts a Rules.RawStrings
+// string.
+func (s *Splitter) peekRawString(c byte) bool {
+	return s.rules.RawStrings && (c == 'r' || c == 'R') && (s.peek("'") || s.peek(`"`))
+}
+
+// readRawString reads the rest of a Rules.RawStrings string, whose "r" has been read.
+func (s *Splitter) readRawString() error {
+	quote, err := s.readByte()
+	if err != nil {
+		return err
+	}
+	return s.readQuoted(quote, false, false)
 }
 
 // readWord reads the rest of a word, whose first byte has been read.
@@ -782,7 +811,12 @@ func (s *Splitter) readDelimiterCommand() error {
 
 // readLine reads the rest of a "--" or "#" comment.
 func (s *Splitter) readLine() error {
-	return s.readTo(func(c byte) bool { return c == '\n' || (c == '\r' && s.rules.CREndsComment) })
+	return s.readTo(func(c byte) bool {
+		if c == '\n' && s.rules.BackslashContinuesComment && s.buf[len(s.buf)-2] == '\\' {
+			return false
+		}
+		return c == '\n' || (c == '\r' && s.rules.CREndsComment)
+	})
 }
 
 // readRestOfLine reads up to the next newline, and appends what it reads to
@@ -994,10 +1028,18 @@ func isSpace(c byte) bool {
 }
 
 // isWordByte is like the function of that name, but honors Rules.ASCIIWords,
-// Rules.NoDollarTags and Rules.HashWords.
+// Rules.NoDollarTags, Rules.NoDollarWords and Rules.HashWords.
 func (s *Splitter) isWordByte(c byte) bool {
-	return isWordByte(c) && (c < utf8.RuneSelf || !s.rules.ASCIIWords) && (c != '$' || !s.rules.NoDollarTags) ||
-		(c == '#' && s.rules.HashWords)
+	switch {
+	case c == '#':
+		return s.rules.HashWords
+	case c == '$':
+		return !s.rules.NoDollarTags && !s.rules.NoDollarWords
+	case c >= utf8.RuneSelf:
+		return !s.rules.ASCIIWords
+	default:
+		return isWordByte(c)
+	}
 }
 
 // isWordByte returns true if c can be in an unquoted name, a keyword or a

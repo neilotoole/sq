@@ -637,7 +637,7 @@ These are optional, and only some drivers need them:
   error code alone is ambiguous.
 - **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
   Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, SQL Server, MySQL,
-  ClickHouse, Oracle and Cassandra implement it, in the `script.go` of each.
+  ClickHouse, Oracle, Databricks and Cassandra implement it, in the `script.go` of each.
 
   `sq` runs a script as written. It sends the script's statements in order, on one connection,
   without changing them, and sends nothing of its own until the last one has completed. In
@@ -654,12 +654,13 @@ These are optional, and only some drivers need them:
     its body, as SQLite's `CREATE TRIGGER` does. If the database, or its own library, can split a
     script, use it to test the rules, as `TestSplitter_MatchesDuckDB`,
     `TestSplitter_MatchesPostgres`, `TestSplitter_MatchesMySQL`, `TestSplitter_MatchesClickHouse`,
-    `TestSplitter_MatchesRqlite`, `TestSplitter_MatchesCassandra`, `TestSplitter_MatchesSQLServer`
-    and `TestSplitter_MatchesOracle` do.
+    `TestSplitter_MatchesRqlite`, `TestSplitter_MatchesCassandra`, `TestSplitter_MatchesSQLServer`,
+    `TestSplitter_MatchesOracle` and `TestSplitter_MatchesDatabricks` do.
   - `Classify` says whether a statement returns rows and whether it changes them. Start with
     `driver.DefaultStmtClass`, and handle only what differs.
   - `TxOpen` asks the database whether a transaction is open, so that a script that leaves one open
-    is an error. It's called after the last statement. If the database has no transactions, or can't
+    is an error. It's called after the last statement. If the database can't say, as with Databricks,
+    `Classify` can keep track of the statements instead. If the database has no transactions, or can't
     keep one open between statements, return false. In the second case, `Classify` returns an error
     for `BEGIN` and the like, as rqlite's does.
   - `CopyIn` is for rules with `CopyData`, for statements such as Postgres's `COPY t FROM STDIN`

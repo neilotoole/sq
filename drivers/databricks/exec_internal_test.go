@@ -61,6 +61,26 @@ func TestExecModeFor(t *testing.T) {
 		{`EXECUTE IMMEDIATE 'SELECT \'x\''`, q},
 		{`EXECUTE IMMEDIATE '/* a /* b */ INSERT INTO t VALUES (1) */ SELECT 1'`, q},
 
+		// A block returns the rows of its last query.
+		{"BEGIN SELECT 1; END", q},
+		{"BEGIN ATOMIC INSERT INTO t VALUES (1); END", q},
+		// In a raw string, a backslash isn't an escape.
+		{`WITH a AS (SELECT r'\' AS b) SELECT * FROM a`, q},
+		{`EXECUTE IMMEDIATE R"SELECT '\n'"`, q},
+		{`EXECUTE IMMEDIATE r'SELECT 1' || 'a'`, q},
+		// What ends a "--" comment.
+		{"-- a \\\nINSERT INTO t VALUES (1)\nSELECT 1", q},
+		{"-- a\rSELECT 1", q},
+
+		{"BEGIN TRANSACTION", e},
+		{"begin /* a */ work;", e},
+		{"BEGIN", e},
+		{"COMMIT", e},
+		{"DECLARE a INT", e},
+		{"USE a", e},
+		{`WITH a AS (SELECT r'\' AS b) INSERT INTO t SELECT * FROM a`, e},
+		{`EXECUTE IMMEDIATE r'INSERT INTO t VALUES (1)'`, e},
+		{"-- a \\\r\nINSERT INTO t VALUES (1)", e},
 		{"INSERT INTO t VALUES (1)", e},
 		{"insert into t values (1)", e},
 		{"UPDATE t SET x = 1", e},
