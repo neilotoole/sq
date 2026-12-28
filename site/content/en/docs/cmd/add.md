@@ -123,8 +123,8 @@ The default storage backend is controlled by the
 `keyring`, default `inline`). `--store` overrides the default per
 invocation.
 
-See [Secrets](/docs/secrets) for the full picture: placeholder grammar,
-the `env` and `file` schemes, and the threat model.
+See [Secrets](/docs/secrets) for more, such as how to keep only the password in the keyring, or how
+to read it from an envar, a file or 1Password.
 
 ### Location completion
 

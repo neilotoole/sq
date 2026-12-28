@@ -108,7 +108,7 @@ Full output: [`source-sakila_pg-overview-reveal.yaml`](https://github.com/neilot
 
 A location that holds a [placeholder](/docs/secrets#placeholders), such as `${keyring:...}`, shows
 the placeholder. Use `--expand` to show its value instead. See
-[Reveal vs expand](/docs/secrets#reveal-vs-expand).
+[Expanding placeholders](/docs/secrets#expanding-placeholders).
 
 ### `name` {#source-name}
 

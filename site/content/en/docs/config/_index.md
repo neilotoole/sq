@@ -68,7 +68,7 @@ You don't usually need to edit this file yourself. The `sq config` commands chan
 `sq` removes them the next time that it saves the file.
 
 By default, `sq add` saves a password in the file as plain text. To keep it in your keyring instead,
-as in the example, see [Secrets](/docs/secrets).
+as in the example, see [Secrets](/docs/secrets#keep-only-the-password-in-the-keyring).
 
 The file is in the `.config/sq` directory of your home directory, on every OS. To see where that is,
 use [`sq config location`](/docs/cmd/config-location):
