@@ -23,7 +23,8 @@ A source has three main parts:
   `postgres://alice:hunter2@db.acme.com/sales`. For a file, it's a path, such as
   `/Users/alice/data/actor.csv`, or an HTTP URL.
 
-`sq` stores your sources in its [config file](/docs/config), `sq.yml`:
+`sq` stores your sources in its [config file](/docs/config), `sq.yml`, under `collection.sources`.
+This is one entry from that list:
 
 ```yaml
 - handle: "@sales_db"
@@ -31,9 +32,9 @@ A source has three main parts:
   location: ${keyring:e7cfd0nwf3}
 ```
 
-Here, the location is in your operating system's keyring, because it contains a password.
-`${keyring:e7cfd0nwf3}` is a placeholder that tells `sq` where to find it. See
-[Passwords](#passwords).
+This source was added with `--store keyring`, so its location, which includes a password, is in your
+operating system's keyring instead of in `sq.yml`. `${keyring:e7cfd0nwf3}` is a placeholder that
+tells `sq` where to find it. See [Passwords](#passwords).
 
 ### Handles
 
@@ -49,6 +50,8 @@ have the same name as a group. For example, if you have `@sakila/pg`, you can't 
 $ sq add ./actor.csv --handle @sakila
 sq: conflict: handle @sakila clashes with existing group "sakila"
 ```
+
+A few handles, such as `@active` and `@stdin`, are reserved.
 
 ### Passwords
 
@@ -68,7 +71,10 @@ location:
 location: postgres://alice:${env:SALES_PASSWORD}@db.acme.com/sales
 ```
 
-See [Secrets](/docs/secrets#placeholders).
+For a location with a placeholder, `--reveal` shows only the placeholder. Add
+[`--expand`](/docs/secrets#expanding-placeholders) to see the real location.
+
+See [Secrets](/docs/secrets#placeholders) for more.
 
 ## Add
 
@@ -85,9 +91,12 @@ the password out of your shell history.
 
 ```shell
 $ sq add postgres://alice@db.acme.com/sales --handle @sales_db -p
-Password: ****
+Password: [ENTER]
 @sales_db  postgres  alice@db.acme.com/sales
 ```
+
+`sq` connects to the database before it adds the source. If it can't connect, it doesn't add the
+source. To add it anyway, use `--skip-verify`.
 
 With `-p`, the password is still saved in `sq.yml`. To save the location in the OS keyring instead,
 use [`--store keyring`](/docs/cmd/add#storing-secrets-in-the-os-keyring).
@@ -141,12 +150,10 @@ $ sq ls
 @dev/sales*    csv  sales.csv
 ```
 
-If you add a source without `--handle`, `sq` puts it in the active group:
+You can still list another group, as in `sq ls prod`. That doesn't change the active group.
 
-```shell
-$ sq add ./actor.csv
-@dev/actor  csv  actor.csv
-```
+If you add a source without `--handle`, `sq` puts it in the active group. For example, if `dev` is
+active, `sq add ./actor.csv` adds `@dev/actor`.
 
 To go back to the root group, use `sq group /`.
 
@@ -159,31 +166,24 @@ another group is active.
 $ sq ls -g
 /
 dev
-dev/europa
 prod
 ```
 
-To list one group and its subgroups, name the group:
-
-```shell
-$ sq ls -g dev
-dev
-dev/europa
-```
+To list one group and its subgroups, name the group, as in `sq ls -g dev`.
 
 Add `-v` to count the sources and subgroups:
 
 ```shell
 $ sq ls -gv
-GROUP       SOURCES  TOTAL  SUBGROUPS  TOTAL  ACTIVE
-/           1        5      2          3      active
-dev                  2      1          1
-dev/europa  2        2
-prod        2        2
+GROUP  SOURCES  TOTAL  SUBGROUPS  TOTAL  ACTIVE
+/               4      2          2      active
+dev    2        2
+prod   2        2
 ```
 
 `SOURCES` and `SUBGROUPS` count only what's directly in the group. The `TOTAL` after each one also
-counts what's in its subgroups.
+counts what's in its subgroups. Here, the root group has no sources of its own, but there are four
+in `dev` and `prod`.
 
 ## List sources
 
@@ -282,28 +282,41 @@ $ sq sql 'SELECT * FROM actor' --src @sakila/pg
 
 By default, `sq` uses the [catalog and schema](/docs/concepts#schema--catalog) in the source's
 location, or else the database's own defaults. For example, a [Postgres](/docs/drivers/postgres)
-source defaults to the `public` schema. Use `--src.schema` to override them for a single command.
+source defaults to the `public` schema. Use `--src.schema` to override them for a single command. In
+these examples, the active source is `@sakila/pg`:
 
 ```shell
-# Use the "public" schema in the source's default catalog.
-$ sq sql 'SELECT * FROM products' --src.schema public
+# Use the "information_schema" schema.
+$ sq sql 'SELECT current_database(), current_schema()' --src.schema information_schema
+current_database  current_schema
+sakila            information_schema
 
-# Use the "public" schema in the "inventory" catalog.
-$ sq sql 'SELECT * FROM products' --src.schema inventory.public
+# Use the "public" schema in the "postgres" catalog.
+$ sq sql 'SELECT current_database(), current_schema()' --src.schema postgres.public
+current_database  current_schema
+postgres          public
 
-# Use the default schema in the "inventory" catalog. Note the trailing period.
-$ sq sql 'SELECT * FROM products' --src.schema inventory.
-
-# Combine --src and --src.schema.
-$ sq sql 'SELECT * FROM products' --src @sakila/pg --src.schema inventory.public
+# Use the default schema in the "postgres" catalog. Note the trailing period.
+$ sq sql 'SELECT current_database(), current_schema()' --src.schema postgres.
+current_database  current_schema
+postgres          public
 ```
 
-The trailing period also lets you list the schemas in a catalog other than the default:
+The trailing period also lets you list the schemas in another catalog:
 
 ```shell
-# List the schemas in the "inventory" catalog of @sakila/pg.
-$ sq inspect @sakila/pg --schemata --src.schema=inventory.
+$ sq inspect @sakila/pg --schemata --src.schema=postgres.
+SCHEMA
+information_schema
+pg_catalog
+public
 ```
+
+On SQL Server, `--src.schema` doesn't change the schema for `sq sql`, so put the schema in the SQL
+instead. See [SQL Server](/docs/drivers/sqlserver#native-sql-and-the-default-schema). Some
+databases, such as MySQL, don't have catalogs.
+
+To change the schema permanently, set `schema` in the [source's config](#change).
 
 `--src.schema` applies to only one source:
 
@@ -313,10 +326,11 @@ $ sq inspect @sakila/pg --schemata --src.schema=inventory.
 | A query that reads one source, such as `@other.actor`         | That source                                                |
 | A query that joins sources, including the active source       | The [active source](#active-source)                        |
 | A query that joins sources, but not the active source         | None: `sq` returns an error, because the flag is ambiguous |
-| Any other command                                             | The active source                                          |
+| Any other command that has the flag                           | The active source                                          |
 
-A document source, such as CSV, JSON or Excel, has no schemas, so `sq` rejects `--src.schema`
-for it. That includes data piped into `sq`, which becomes the [`@stdin`](/docs/query#stdin) source.
+A document source, such as CSV, JSON or Excel, has no schemas, so `sq` rejects `--src.schema` for
+it. That includes a document that you pipe into `sq`. You can use the flag with a piped SQLite or
+DuckDB database. See [`@stdin`](/docs/query#stdin).
 
 ## Change
 
@@ -324,20 +338,24 @@ To change a source's location or options, use [`sq config edit`](/docs/cmd/confi
 the source's config in your editor:
 
 ```shell
-$ sq config edit @actor
+$ sq config edit @dev/sales
 ```
 
+If the location is in the keyring, the editor shows only the placeholder. To change the location
+itself, use [`sq config keyring update`](/docs/cmd/config-keyring-update).
+
 To set one option, use [`sq config set`](/docs/cmd/config-set) with `--src`. This tells `sq` that
-the first row of `actor.csv` is a header. `sq ls -v` then shows the option:
+the first row of `sales.csv` is a header. `sq ls -v` then shows the option:
 
 ```shell
-$ sq config set --src @actor ingest.header true
+$ sq config set --src @dev/sales ingest.header true
 
 $ sq ls -v
-HANDLE         ACTIVE  DRIVER  LOCATION                        OPTIONS
-@actor                 csv     /Users/alice/data/actor.csv     ingest.header=true
-@dev/customer          csv     /Users/alice/data/customer.csv
-@dev/sales     active  csv     /Users/alice/data/sales.csv
+HANDLE          ACTIVE  DRIVER  LOCATION                        OPTIONS
+@dev/customer           csv     /Users/alice/data/customer.csv
+@dev/sales      active  csv     /Users/alice/data/sales.csv     ingest.header=true
+@prod/customer          csv     /Users/alice/data/customer.csv
+@prod/sales             csv     /Users/alice/data/sales.csv
 ```
 
 An option set on a source overrides the default for that source only. See
@@ -362,8 +380,8 @@ $ sq mv dev/europe dev/europa
 dev/europa
 
 # Move a source to the root group.
-$ sq mv @dev/actor /
-@actor  csv  actor.csv
+$ sq mv @dev/europa/sales /
+@sales  csv  sales.csv
 ```
 
 ## Remove
@@ -386,6 +404,9 @@ $ sq rm @prod/customer staging
 
 {{< alert icon="👉" >}}
 `sq rm` only removes the source from `sq`'s config. It doesn't delete the database or file.
+
+If the source's location is in the keyring, that entry stays there too, including any password. To
+delete it, use [`sq config keyring rm`](/docs/cmd/config-keyring-rm).
 {{< /alert >}}
 
 ## Ping

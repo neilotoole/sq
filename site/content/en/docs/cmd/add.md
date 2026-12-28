@@ -40,6 +40,9 @@ $ sq add postgres://alice:hunter2@db.acme.com/sales --handle @sales_db
 @sales_db  postgres  alice@db.acme.com/sales
 ```
 
+`sq` connects to the database before it adds the source. To add a source that you can't connect to
+right now, use `--skip-verify`.
+
 To add an Oracle data source (experimental):
 
 ```shell
@@ -81,7 +84,7 @@ so you can still pipe the JSON output to another command. If you supply the pass
 
 ```shell
 $ sq add 'postgres://user@localhost/sakila' -p
-Password: ****
+Password: [ENTER]
 ```
 
 You can also read the password from a file or a shell variable. For example:
