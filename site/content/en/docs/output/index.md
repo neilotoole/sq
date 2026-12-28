@@ -36,7 +36,7 @@ database.
 | [`html`](#html)         | `--html`       | A table on a web page                              |
 | [`xml`](#xml)           | `--xml`        | Tools that need XML                                |
 | [`yaml`](#yaml)         | `--yaml` `-y`  | YAML files, or output that's easy to read          |
-| [`raw`](#raw)           | `--raw` `-r`   | One value with nothing added, such as an image     |
+| [`raw`](#raw)           | `--raw` `-r`   | Binary data, such as an image or a PDF             |
 
 Instead of a flag such as `--json`, you can use `--format json` (`-f json`). To change the default
 format, set the [`format`](/docs/config#format) option:
@@ -153,15 +153,22 @@ $ sq '.actor | .[0:2]' --markdown
 
 ### html
 
-`--html` prints a complete HTML page with one table. This is the start of the table's rows:
+`--html` prints a complete HTML page with one table. Some lines are left out here:
 
-```html
-<tr>
-  <td>1</td>
-  <td>PENELOPE</td>
-  <td>GUINESS</td>
-  <td>2006-02-15T04:34:33Z</td>
-</tr>
+```shell {output=html}
+$ sq '.actor | .[0:2]' --html
+<!doctype html>
+<html>
+...
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>PENELOPE</td>
+      <td>GUINESS</td>
+      <td>2006-02-15T04:34:33Z</td>
+    </tr>
+...
+</html>
 ```
 
 ### xml
@@ -201,13 +208,15 @@ $ sq '.actor | .[0:2]' --yaml
 
 ### raw
 
-`--raw` (`-r`) prints only the values, with nothing between them, not even a line break. It's most
-useful for a single value, such as an image. For example, if the `product` table has an image in its
-`photo` column, this saves one to a file:
+Use `--raw` (`-r`) to get binary data, such as an image or a PDF, out of a database. It prints the
+exact bytes of each value, with nothing added. For example, if the `product` table has an image in
+its `photo` column, this saves one to a file:
 
 ```shell
 $ sq '.product | where(.id == 1) | .photo' --raw --output photo.png
 ```
+
+Select a single value, because `--raw` doesn't put anything between values, not even a line break.
 
 ### NULL values
 
@@ -337,8 +346,8 @@ PENELOPE    2006/02/15 04:34:33
 For dates and times on their own, use [`--format.date`](/docs/config#formatdate) and
 [`--format.time`](/docs/config#formattime).
 
-`sq` doesn't convert timestamps to UTC. If a timestamp has a time zone, the default format includes
-it, as in `2026-01-02T03:04:05+05:00`.
+If a timestamp has a time zone, the default format includes it, as in `2026-01-02T03:04:05+05:00`. To
+convert timestamps to UTC, use `--format.datetime RFC3339Z`.
 
 Excel has its own patterns, such as `yyyy-mm-dd hh:mm`, so `xlsx` has separate options:
 [`--format.excel.datetime`](/docs/config#formatexceldatetime),
