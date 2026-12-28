@@ -148,7 +148,9 @@ past drivers shipped without some of them. Work through the list.
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
    ([#741](https://github.com/neilotoole/sq/issues/741) was ClickHouse and Oracle missing it);
    and add the scheme to `locSchemes` in
-   [`cli/complete_location_test.go`](../cli/complete_location_test.go).
+   [`cli/complete_location_test.go`](../cli/complete_location_test.go). If the driver has no
+   location grammar, also add its params to `paramNames` in
+   [`secrets.go`](../libsq/source/location/secrets.go), so that errors can name them.
 6. **Tests** (see [Test handles](#test-handles)):
    - A handle constant in [`testh/sakila/sakila.go`](../testh/sakila/sakila.go), added on day one
      to the lists the shared suites loop over: `AllHandles()` and `SQLAll()`, plus

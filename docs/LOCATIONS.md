@@ -181,8 +181,9 @@ what `sq ls -v --expand` masks, and show what it shows. `--reveal` doesn't apply
 
 `driver.ResolveSourceSecrets`, which each command calls before it connects, adds the location's
 secrets to a [`Scrubber`](../libsq/core/secret/scrub.go), which the run's `secret.Registry` holds.
-`sq add` does it earlier for an HTTP URL, because it can send a request to find the file's type.
-After that, each secret becomes `xxxxx` in:
+`sq add` does it earlier, because a driver that rejects the location can quote part of it. For an
+HTTP URL, it does it before it sends a request to find the file's type. After that, each secret
+becomes `xxxxx` in:
 
 - **Error messages.** They're masked just before they're written, so the error itself doesn't
   change. For an error's text in a command's output, call `Printing.ErrText` or `HumanErrText`, not
@@ -190,7 +191,8 @@ After that, each secret becomes `xxxxx` in:
 - **The log,** in the message and the attributes of each record. The log's handler does it, so code
   that logs doesn't have to do anything. The exception is `Logger.With`: a secret that's added later
   isn't masked in the attributes that the logger already has.
-- **What `pg_dump`, `pg_dumpall`, `pg_restore` and `psql` write to stderr,** as it arrives.
+- **What `pg_dump`, `pg_dumpall`, `pg_restore` and `psql` write to stderr,** as it arrives. Text at
+  the end that could be the start of a secret is held until more text comes, or the tool ends.
   `execz.Exec` does it, with the scrubber that the command passes to it.
 
 Query results are never masked.
@@ -203,7 +205,7 @@ are for Postgres:
 | Rule                                                                                                             | Location                                     | Text                                               | Shown as                                           |
 | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------- | -------------------------------------------------- |
 | 1. What's [masked in part](#masked-in-part) is masked, both as it's typed and decoded                            | `postgres://alice:hun%40ter2@h/d`            | `"hun%40ter2" "hun@ter2"`                          | `"xxxxx" "xxxxx"`                                  |
-| 2. The value of a param that `sq` doesn't know isn't masked if it's a boolean, or a number of up to three digits | `postgres://h/d?jit=off&role=reader`         | `off, role "reader" does not exist`                | `off, role "xxxxx" does not exist`                 |
+| 2. The value of a param that `sq` doesn't know isn't masked if it's a boolean, punctuation or up to three digits | `postgres://h/d?jit=off&role=reader`         | `off, role "reader" does not exist`                | `off, role "xxxxx" does not exist`                 |
 | 3. The value of each setting in `options` is masked, unless the setting is on the safe list                      | `postgres://h/d?options=-c%20work_mem%3Dbig` | `invalid value for parameter "work_mem": "big"`    | `invalid value for parameter "work_mem": "xxxxx"`  |
 | 4. The value of a placeholder is masked, unless `sq ls -v --expand` shows it                                     | `postgres://alice:${env:PW}@${env:HOST}/d`   | The values of `PW` and `HOST`                      | `xxxxx`, and the value of `HOST`                   |
 | 5. A name isn't masked, even if a secret is the same                                                             | `postgres://alice:sales@h/sales`             | `database "sales" does not exist`                  | `database "sales" does not exist`                  |
@@ -216,19 +218,22 @@ are for Postgres:
   masked if `sq ls` shows it elsewhere in the location, as in `options=endpoint%3Dep-1` for the host
   `ep-1.example.com`.
 - **Rules 1 and 4:** if a value has a URL in it, the password of that URL is masked on its own too.
-- **Rule 5:** the names are the user, the hosts, the database and `postgres`.
+- **Rule 5:** the names are the user, the hosts, the database and `postgres`. A source doesn't add
+  its own names, but a value that another source in the same run added is masked everywhere.
 - **Rule 6** is for any [ambiguous](#errors) location, and replaces the others. A word is what's
-  between two delimiters, such as `/` and `@`. These are left out: `postgres`, punctuation, the name
-  of a param that `sq` knows, and a value as in rule 2. The last two are masked if they're the value
-  of a placeholder.
+  between two delimiters, such as `/` and `@`. These are left out: `postgres`, the name of a param
+  that `sq` knows, and a value as in rule 2. The last two are masked if they're the value of a
+  placeholder, unless it's only punctuation.
 
 The Postgres driver also adds the password that pgx reads. That can come from outside the location,
 such as from `PGPASSWORD` or `~/.pgpass`.
 
 For the other drivers, `sq` masks the passwords and secret params that `Display` masks in a URL or a
-file path. A param with no `=`, as in `?hunter2`, is also masked, except as in rule 2. If the
-location is ambiguous, so is each word after the first `:` that follows the `://`. If it isn't,
-rules 4 and 5 apply, with the driver's name in place of `postgres`.
+file path. A param with no `=`, as in `?hunter2`, is also masked, except as in rule 2. So is the
+base64 form of the `user:password` before the `@`, which is how HTTP sends it. If the location is
+ambiguous, so is each word after the first `:` that follows the `://`. These are left out: a value
+as in rule 2, and the text between a `?` or `&` and a `=`, if it's in the list `paramNames`. If the
+location isn't ambiguous, rules 4 and 5 apply, with the driver's name in place of `postgres`.
 
 ### How a value is found
 
@@ -248,7 +253,8 @@ failed for user "alice"`.
 - **Part of a secret in a parsing error,** for a driver other than Postgres. If the driver's library
   can't parse a location, `sq` can show the library's error, with the secrets masked. But the
   library can split the location differently from `sq`, and quote only a piece of a secret.
-- **A secret that isn't quoted as it is,** such as one that a server cuts short.
+- **A secret that isn't quoted as it is,** such as one that a server cuts short, or the base64 form
+  of a login in ClickHouse's `username` and `password` params.
 - **The query in an SLQ syntax error.** The error gives positions in the query, and masking would
   make them wrong.
 
