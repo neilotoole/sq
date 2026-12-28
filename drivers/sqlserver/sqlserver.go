@@ -360,12 +360,12 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	// another source.
 	tblName := d.withSchema(src.Schema).qualify(tablefq.New(tbl))
 
-	// Look up the name to reseed before deleting, so that nothing is deleted if
+	// Look up the table to reseed before deleting, so that nothing is deleted if
 	// the lookup fails.
 	var reseedName string
 	if reset {
 		if reseedName, err = baseTableName(ctx, db, tblName); err != nil {
-			return 0, errz.Wrapf(err, "truncate: failed to look up %q", tbl)
+			return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
 		}
 	}
 
@@ -978,32 +978,48 @@ func newStmtExecFunc(stmt *sql.Stmt, db sqlz.DB, tbl tablefq.T) driver.StmtExecF
 }
 
 // baseTableName returns the quoted name of the table that tbl refers to: if tbl
-// is a synonym, that's the synonym's base object, and otherwise it's tbl. Some
-// statements, such as SET IDENTITY_INSERT and DBCC CHECKIDENT, don't accept a
-// synonym. The name has brackets as quotes, and can have a database and a server.
+// is a synonym, that's the synonym's base object, with its database and schema,
+// and otherwise it's tbl. Some statements, such as SET IDENTITY_INSERT and DBCC
+// CHECKIDENT, don't accept a synonym. It's an error if the base object is on
+// another server, or if SQL Server can't describe a query of the synonym, because
+// the base object doesn't exist, say.
 //
-// If a synonym's definition doesn't name a schema, SQL Server looks for the base
-// object in the synonym's own schema first. A statement that has only the base
-// object's name would look in the user's default schema instead, which can have
-// another table of that name.
+// It asks SQL Server which table a query of the synonym reads, because
+// sys.synonyms has only the text of the synonym's definition. If that doesn't
+// name a schema, SQL Server doesn't look for the object as it would for that
+// name in a statement: the schema depends on the synonym's schema, among other
+// things, and the user may not be allowed to see the object. So the text could
+// mean another table.
 func baseTableName(ctx context.Context, db sqlz.DB, tbl tablefq.T) (string, error) {
-	const query = `SELECT CASE
-WHEN PARSENAME(base_object_name, 2) IS NULL AND PARSENAME(base_object_name, 3) IS NULL
-AND OBJECT_ID(QUOTENAME(SCHEMA_NAME(schema_id)) + '.' + base_object_name) IS NOT NULL
-THEN QUOTENAME(SCHEMA_NAME(schema_id)) + '.' + base_object_name
-ELSE base_object_name END
-FROM sys.synonyms WHERE object_id = OBJECT_ID(@p1)`
+	// The last arg of the function, 2, means that if the base object is a view,
+	// the result has the view, rather than the tables that it reads. There's a row
+	// for each column, or for each error, of which 11529 only says that there are
+	// others.
+	const query = `SELECT d.source_server, d.source_database, d.source_schema, d.source_table, d.error_message
+FROM sys.synonyms AS s OUTER APPLY (
+SELECT TOP 1 * FROM sys.dm_exec_describe_first_result_set(@p2, NULL, 2)
+ORDER BY IIF(source_table IS NULL, 1, 0), IIF(error_number = 11529, 1, 0), column_ordinal
+) AS d
+WHERE s.object_id = OBJECT_ID(@p1)`
 
 	name := tbl.Render(bracketQuote)
-	var base string
-	err := db.QueryRowContext(ctx, query, name).Scan(&base)
+	var server, catalog, schma, table, errMsg sql.NullString
+	err := db.QueryRowContext(ctx, query, name, "SELECT * FROM "+name).
+		Scan(&server, &catalog, &schma, &table, &errMsg)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return name, nil
+		return name, nil // Not a synonym.
 	case err != nil:
 		return "", errw(err)
+	case server.String != "":
+		return "", errz.Errorf("synonym %s refers to an object on another server", name)
+	case catalog.String == "" || schma.String == "" || table.String == "":
+		if errMsg.String == "" {
+			return "", errz.Errorf("can't find what synonym %s refers to", name)
+		}
+		return "", errz.Errorf("can't find what synonym %s refers to: %s", name, errMsg.String)
 	default:
-		return base, nil
+		return tablefq.T{Catalog: catalog.String, Schema: schma.String, Table: table.String}.Render(bracketQuote), nil
 	}
 }
 
