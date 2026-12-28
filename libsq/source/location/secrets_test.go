@@ -1022,7 +1022,7 @@ func quoteURL(typ drivertype.Type, text string) string {
 	case drivertype.ClickHouse:
 		opts, err := clickhouse.ParseDSN(text)
 		if err != nil {
-			if strings.Contains(err.Error(), ":xxxxx@") {
+			if strings.Contains(err.Error(), "http_proxy: ") && strings.Contains(err.Error(), ":xxxxx@") {
 				return "" // The library masked the password in http_proxy. The rest is the proxy's host.
 			}
 			return err.Error()

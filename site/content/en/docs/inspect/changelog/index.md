@@ -51,9 +51,6 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
   that of Postgres's `options`, is now `xxxxx`. More locations are now masked in full, and such a URL
   now keeps its scheme, as in `mysql://xxxxx`. Before, it was `xxxxx`. To get the text, add
   `--reveal`. ([#2426], [#PRNUM])
-- ClickHouse: [`location`](/docs/inspect/source#source-location) now shows the username of an HTTP
-  URL, as in `http://alice:xxxxx@db:8123/sales`. Before, it was `xxxxx`. If you share the output,
-  check that the username isn't secret. ([#PRNUM])
 - rqlite's [`db_dialect`](/docs/inspect/source#source-db_dialect) now identifies SQLite. For the
   SQLite version, switch from `db_version` to `db_dialect.version`, or from `db_semver` to
   `db_dialect.semver`. ([#2357])
