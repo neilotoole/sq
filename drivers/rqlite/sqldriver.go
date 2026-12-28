@@ -92,12 +92,12 @@ type sqConn struct {
 // WriteParameterizedContext shadows that of *gorqlite.Connection, to use c.guard.
 func (c *sqConn) WriteParameterizedContext(ctx context.Context, stmts []gorqlite.ParameterizedStatement,
 ) (results []gorqlite.WriteResult, err error) {
-	var writeErr error
-	err = c.guard.write(func() error {
-		results, writeErr = c.Conn.WriteParameterizedContext(ctx, stmts)
-		return writeErr
+	err = c.guard.write(func() (err error) {
+		results, err = c.Conn.WriteParameterizedContext(ctx, stmts)
+		return err
 	})
-	if err != writeErr { //nolint:errorlint // It's the guard's error, and results has gorqlite's.
+	if isUnconfirmedWrite(err) {
+		// The results have gorqlite's error, as if it were the first statement's.
 		return nil, err
 	}
 	return results, err

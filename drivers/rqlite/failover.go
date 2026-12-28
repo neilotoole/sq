@@ -3,10 +3,13 @@ package rqlite
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -29,8 +32,8 @@ import (
 type writeGuard struct {
 	inner http.RoundTripper
 
-	// unconfirmed is the error of the current write, once it may have completed without sq
-	// knowing. It says which node had the write.
+	// unconfirmed is an unconfirmedWriteError for the current write, once it may have completed
+	// without sq knowing. Otherwise, it's nil.
 	unconfirmed error
 
 	// writing is true during a call to write.
@@ -38,8 +41,8 @@ type writeGuard struct {
 }
 
 // write calls fn, which makes gorqlite send one write. If the write may have completed, but
-// there's no valid response that says so, write returns an error that says that, instead of
-// fn's. If g is nil, write only calls fn.
+// there's no valid response that says so, write returns an unconfirmedWriteError instead of
+// fn's error. If g is nil, write only calls fn.
 func (g *writeGuard) write(fn func() error) error {
 	if g == nil {
 		return fn()
@@ -73,47 +76,109 @@ func (g *writeGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := g.inner.RoundTrip(req.WithContext(ctx))
 	if err != nil {
 		if connected.Load() {
-			g.unconfirmed = errUnconfirmedWrite(req, err)
+			g.unconfirmed = newUnconfirmedWriteError(req, err)
 		}
 		return nil, err
-	}
-
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusBadGateway, http.StatusGatewayTimeout:
-		// A proxy got no valid response from the node.
-		_ = resp.Body.Close()
-		g.unconfirmed = errUnconfirmedWrite(req, errz.New(resp.Status))
-		return nil, g.unconfirmed
-	default:
-		// The node didn't run the write. If it did, and that failed, the response is a 200
-		// that has an error.
-		return resp, nil
 	}
 
 	// gorqlite also tries the next node if it can't read the response, so read it here.
 	body, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
+	if err == nil {
+		err = checkWriteResponse(resp, body)
+	}
 	if err != nil {
-		g.unconfirmed = errUnconfirmedWrite(req, err)
-		return nil, err
+		g.unconfirmed = newUnconfirmedWriteError(req, err)
+		return nil, g.unconfirmed
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	return resp, nil
 }
 
-// errUnconfirmedWrite returns the error for req, a write that may have completed, although the
-// request failed with err.
-func errUnconfirmedWrite(req *http.Request, err error) error {
-	outcome := "failed"
+// errTextNoLeader is the body of rqlite's HTTP 503 for a write that it had no leader for.
+const errTextNoLeader = "leader not found"
+
+// lostTrackTexts has text from rqlite's errors, in an HTTP 200, for a write that may have
+// completed although the node lost track of it. The first is for a write that the node passed on
+// to the leader, and the others are from the Raft library.
+var lostTrackTexts = []string{"read protobuf ", "while committing log", "raft is already shutdown"}
+
+// checkWriteResponse returns an error if resp, the response to a write, leaves open whether the
+// write completed. The error says what's wrong with the response. It's nil if the write
+// completed, if one of its statements failed, or if the write wasn't started.
+func checkWriteResponse(resp *http.Response, body []byte) error {
+	if resp.StatusCode != http.StatusOK {
+		text := strings.TrimSpace(string(body))
+		if resp.StatusCode < http.StatusInternalServerError ||
+			(resp.StatusCode == http.StatusServiceUnavailable && text == errTextNoLeader) {
+			return nil
+		}
+		// rqlite sends a 500 if it can't encode the results of a write that completed. The other
+		// codes, and any other 503, are from a proxy, which may have passed the write on.
+		const maxText = 500
+		if len(text) > maxText {
+			text = strings.ToValidUTF8(text[:maxText], "") + "..."
+		}
+		return errz.Errorf("%s: %s", resp.Status, text)
+	}
+
+	var result struct {
+		Error   string          `json:"error"`
+		Results json.RawMessage `json:"results"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return errz.Wrap(err, "invalid response")
+	}
+	switch {
+	case result.Error != "":
+		// This can also say that the write wasn't started, or that its transaction couldn't be
+		// committed.
+		if slices.ContainsFunc(lostTrackTexts, func(s string) bool { return strings.Contains(result.Error, s) }) {
+			return errz.New(result.Error)
+		}
+		return nil
+	case len(result.Results) == 0 || string(result.Results) == "null":
+		return errz.New("invalid response: no results")
+	default:
+		return nil
+	}
+}
+
+// unconfirmedWriteError is the error for a write that may have completed, although its request
+// failed.
+type unconfirmedWriteError struct {
+	cause error
+	host  string
+}
+
+// newUnconfirmedWriteError returns an unconfirmedWriteError for req, which failed with err.
+func newUnconfirmedWriteError(req *http.Request, err error) error {
 	ctx := req.Context()
 	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 		// http.Client also cancels the request at its timeout, and err can be either one's.
-		outcome, err = "timed out", context.DeadlineExceeded
+		err = context.DeadlineExceeded
 	} else if ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	return errz.Wrapf(err, "rqlite: can't tell whether the write completed: request to %s %s", req.URL.Host, outcome)
+	return errz.Err(&unconfirmedWriteError{cause: err, host: req.URL.Host})
+}
+
+// Error implements error.
+func (e *unconfirmedWriteError) Error() string {
+	outcome := "failed"
+	if errors.Is(e.cause, context.DeadlineExceeded) {
+		outcome = "timed out"
+	}
+	return fmt.Sprintf("rqlite: can't tell whether the write completed: request to %s %s: %v", e.host, outcome, e.cause)
+}
+
+// Unwrap returns the reason that the request failed.
+func (e *unconfirmedWriteError) Unwrap() error { return e.cause }
+
+// isUnconfirmedWrite returns true if err is, or wraps, an unconfirmedWriteError.
+func isUnconfirmedWrite(err error) bool {
+	_, ok := errors.AsType[*unconfirmedWriteError](err)
+	return ok
 }
 
 // isReadOnly returns true if query is one statement that can't change anything. If in doubt, it

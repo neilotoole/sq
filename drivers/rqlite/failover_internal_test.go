@@ -17,6 +17,11 @@ import (
 
 	"github.com/rqlite/gorqlite"
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // fakeCluster is an rqlite cluster of three nodes. The first is the leader, to which gorqlite
@@ -123,9 +128,10 @@ var (
 		w.(http.Flusher).Flush()
 		panic(http.ErrAbortHandler)
 	}
-	respond = func(code int) func(w http.ResponseWriter, _ *http.Request) bool {
+	respond = func(code int, body string) func(w http.ResponseWriter, _ *http.Request) bool {
 		return func(w http.ResponseWriter, _ *http.Request) bool {
-			http.Error(w, "node says no", code)
+			w.WriteHeader(code)
+			_, _ = io.WriteString(w, body+"\n")
 			return true
 		}
 	}
@@ -176,16 +182,37 @@ func TestFailover_Unconfirmed(t *testing.T) {
 			wantErr string
 		}{
 			{"timeout", hang, "timed out"},
-			{"drop", drop, "EOF"},
-			{"cut_off", cutOff, "unexpected EOF"},
-			{"bad_gateway", respond(http.StatusBadGateway), "502 Bad Gateway"},
-			{"gateway_timeout", respond(http.StatusGatewayTimeout), "504 Gateway Timeout"},
+			{"drop", drop, "failed: EOF"},
+			{"cut_off", cutOff, "failed: unexpected EOF"},
+			{"bad_gateway", respond(http.StatusBadGateway, "proxy says no"), "failed: 502 Bad Gateway: proxy says no"},
+			{"gateway_timeout", respond(http.StatusGatewayTimeout, ""), "failed: 504 Gateway Timeout"},
+			{
+				// rqlite couldn't encode the results of a write that completed.
+				"server_error", respond(http.StatusInternalServerError, "json: unsupported value: +Inf"),
+				"failed: 500 Internal Server Error: json: unsupported value: +Inf",
+			},
+			{
+				// Envoy's response if the connection to the node breaks.
+				"proxy_unavailable", respond(http.StatusServiceUnavailable, "upstream connect error"),
+				"failed: 503 Service Unavailable: upstream connect error",
+			},
+			{
+				// The node lost its connection to the leader.
+				"forward", respond(http.StatusOK, `{"results":[],"error":"read protobuf length: i/o timeout"}`),
+				"failed: read protobuf length: i/o timeout",
+			},
+			{
+				"leadership", respond(http.StatusOK, `{"results":[],"error":"leadership lost while committing log"}`),
+				"failed: leadership lost while committing log",
+			},
+			{"not_json", respond(http.StatusOK, "<html>"), "failed: invalid response"},
+			{"no_results", respond(http.StatusOK, "{}"), "failed: invalid response: no results"},
 		} {
 			t.Run(send.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				reqTimeout := time.Minute
 				if tc.name == "timeout" {
-					reqTimeout = 500 * time.Millisecond
+					reqTimeout = 2 * time.Second
 				}
 				c, db := newFakeCluster(t, reqTimeout)
 				c.setFirst(tc.first)
@@ -197,6 +224,13 @@ func TestFailover_Unconfirmed(t *testing.T) {
 				require.ErrorContains(t, err, tc.wantErr)
 				require.NotContains(t, err.Error(), gorqlitePeersPreamble)
 				require.Equal(t, tc.name == "timeout", errors.Is(err, context.DeadlineExceeded))
+
+				// It isn't taken for a problem with connecting, such as a node that needs TLS.
+				src := &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, "rqlite://"+host)}
+				wrapped := enrichConnError(errw(err), src)
+				require.ErrorContains(t, wrapped, "rqlite: can't tell whether the write completed")
+				_, isHuman := errors.AsType[errz.HumanReadable](wrapped)
+				require.False(t, isHuman)
 
 				// The connection still works.
 				c.setFirst(nil)
@@ -224,7 +258,7 @@ func TestFailover_Write(t *testing.T) {
 			// The node has no leader to send the write to.
 			t.Run("no_leader", func(t *testing.T) {
 				c, db := newFakeCluster(t, time.Minute)
-				c.setFirst(respond(http.StatusServiceUnavailable))
+				c.setFirst(respond(http.StatusServiceUnavailable, errTextNoLeader))
 				require.NoError(t, send(t.Context(), db, "INSERT INTO t VALUES (1)"))
 				require.Equal(t, [2]int{1, 1}, c.counts())
 			})
@@ -259,6 +293,28 @@ func TestFailover_Write(t *testing.T) {
 	})
 }
 
+// TestFailover_Rejected tests that a write that the server says has failed keeps its error, and
+// isn't sent to another node.
+func TestFailover_Rejected(t *testing.T) {
+	for name, send := range map[string]func(ctx context.Context, db *sql.DB, query string) error{
+		"exec": viaExec, "batch": viaBatch, "script": viaScript,
+	} {
+		for _, tc := range []struct{ name, body, wantErr string }{
+			{"statement", `{"results":[{"error":"UNIQUE constraint failed: t.a"}]}`, "UNIQUE constraint failed: t.a"},
+			{"commit", `{"results":[],"error":"FOREIGN KEY constraint failed"}`, "FOREIGN KEY constraint failed"},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				c, db := newFakeCluster(t, time.Minute)
+				c.setFirst(respond(http.StatusOK, tc.body))
+				err := send(t.Context(), db, "INSERT INTO t VALUES (1)")
+				require.ErrorContains(t, err, tc.wantErr)
+				require.False(t, isUnconfirmedWrite(err))
+				require.Equal(t, [2]int{1, 0}, c.counts())
+			})
+		}
+	}
+}
+
 // TestFailover_Query tests that a query goes to another node after any failure.
 func TestFailover_Query(t *testing.T) {
 	t.Parallel()
@@ -274,13 +330,13 @@ func TestFailover_Query(t *testing.T) {
 		{"script_values", viaScript, "/* a */ VALUES (1)"},
 	} {
 		for name, first := range map[string]func(w http.ResponseWriter, r *http.Request) bool{
-			"timeout": hang, "drop": drop, "bad_gateway": respond(http.StatusBadGateway),
+			"timeout": hang, "drop": drop, "bad_gateway": respond(http.StatusBadGateway, ""),
 		} {
 			t.Run(send.name+"/"+name, func(t *testing.T) {
 				t.Parallel()
 				reqTimeout := time.Minute
 				if name == "timeout" {
-					reqTimeout = time.Second
+					reqTimeout = 2 * time.Second
 				}
 				c, db := newFakeCluster(t, reqTimeout)
 				c.setFirst(first)

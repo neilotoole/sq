@@ -148,6 +148,8 @@ write:
 rqlite: can't tell whether the write completed: request to 127.0.0.1:14001 timed out
 ```
 
+In a script, a `PRAGMA` counts as a write.
+
 ### Single-node localhost
 
 If you run a single rqlite node in Docker and connect to it from your host, discovery gets in the
