@@ -29,6 +29,67 @@ That changes the format for every command. You can also set many of the options 
 
 To change the colors of `sq`'s output, see [Themes](/docs/config/themes).
 
+<span id="location"></span>
+
+## The config file
+
+`sq` saves your options and [sources](/docs/source) in a file called `sq.yml`. Here's an example.
+We've added comments to explain it:
+
+```yaml
+# $schema: https://sq.io/jsonschema/latest/config.schema.json
+
+# The version of the file format, not of sq
+config.version: v0.54.0
+
+# Base config: applies to every command and source
+options:
+  conn.max-open: 50
+  format.datetime: DateTime
+
+collection:
+  # The source that sq uses if you don't name one
+  active.source: "@sales_db"
+  # The group that "sq ls" lists. If empty, it lists every source.
+  active.group: ""
+  # The sources that you've added
+  sources:
+    - handle: "@sales_db"
+      driver: postgres
+      # The password is in the OS keyring, not in this file
+      location: postgres://alice:${keyring:sales_pw}@db.acme.com/sales
+      # Config for this source only
+      options:
+        conn.max-open: 10
+```
+
+You don't usually need to edit this file yourself. The `sq config` commands change it for you, and
+[`sq add`](/docs/cmd/add) adds your sources to it. If you do edit it, don't add comments of your own:
+`sq` removes them the next time that it saves the file.
+
+By default, `sq add` saves a password in the file as plain text. To keep it in your keyring instead,
+as in the example, see [Secrets](/docs/secrets).
+
+The file is in the `.config/sq` directory of your home directory, on every OS. To see where that is,
+use [`sq config location`](/docs/cmd/config-location):
+
+```shell
+$ sq config location
+/Users/alice/.config/sq
+```
+
+To use another directory, set envar `SQ_CONFIG`, or use the `--config` flag for one command. If you
+use both, the flag wins:
+
+```shell
+$ export SQ_CONFIG=/tmp/sq
+$ sq config location
+/tmp/sq
+
+$ sq --config /tmp/sq2 config location
+/tmp/sq2
+```
+
 <span id="commands"></span><span id="set"></span>
 
 ## Set an option
@@ -215,7 +276,7 @@ For a source, the editor shows something like this:
 ```yaml
 handle: "@sales_db"
 driver: postgres
-location: postgres://alice:abc123@db.acme.com/sales
+location: postgres://alice:${keyring:sales_pw}@db.acme.com/sales
 options:
   conn.max-open: 10
   #http.request.timeout: 10s
@@ -227,42 +288,23 @@ options:
 Options that aren't set are commented out, and show their default values. To set one, remove the `#`
 and change the value. Add `-v` to also see the help text for each option.
 
-When you save, `sq` rejects a value of the wrong type, or an option that doesn't apply to the source,
-and leaves your config unchanged. But it ignores an option name that it doesn't know, without telling
-you, so check your spelling, or use an editor that does.
+You're editing a temporary copy. When you save it and quit the editor, `sq` checks the changes, and
+then updates your config. To cancel, quit without saving.
+
+If a value has the wrong type, or an option doesn't apply to the source, `sq` prints an error and
+leaves your config as it was. Your edits are lost, so you need to make them again.
+
+`sq` doesn't warn you about an option name that it doesn't recognize. It leaves that option out, and
+saves the rest. Check your spelling, or set up your editor to do it, as below.
 
 ### Editor support
 
-A YAML editor can suggest settings and flag typos such as `conn.max-opeen`. `sq` adds a
-`# $schema:` comment when it saves `sq.yml` or opens `sq config edit`. For details and
-offline setup, see [`sq jsonschema config`](/docs/cmd/jsonschema-config).
+A YAML editor can suggest settings and flag typos such as `conn.max-opeen`. To make
+that work, `sq` adds the `# $schema:` comment to the top of [`sq.yml`](#the-config-file), and to the
+file that `sq config edit` opens. For details and offline setup, see
+[`sq jsonschema config`](/docs/cmd/jsonschema-config).
 
-<span id="location"></span>
-
-## Where your config is stored
-
-`sq` stores your options and [sources](/docs/source) in a file called `sq.yml`. It's in the
-`.config/sq` directory of your home directory, on every OS. To see where that is, use
-[`sq config location`](/docs/cmd/config-location):
-
-```shell
-$ sq config location
-/Users/alice/.config/sq
-```
-
-To use another directory, set envar `SQ_CONFIG`, or use the `--config` flag for one command. If you
-use both, the flag wins:
-
-```shell
-$ export SQ_CONFIG=/tmp/sq
-$ sq config location
-/tmp/sq
-
-$ sq --config /tmp/sq2 config location
-/tmp/sq2
-```
-
-### Upgrades
+## Upgrades
 
 When the format of the file changes, `sq` migrates `sq.yml` on the first run after an upgrade.
 Before doing so, it saves an exact backup in the same directory. The backup is named for the version
