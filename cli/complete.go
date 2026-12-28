@@ -650,14 +650,20 @@ func getSchemaTargetViaQuery(cmd *cobra.Command, args []string) (*source.Source,
 	}
 
 	ru := getRun(cmd)
-	target, err := qs.schemaTarget(ru.Config.Collection, active)
-	if err != nil {
-		return nil, err
+	target, targetErr := qs.schemaTarget(ru.Config.Collection, active)
+	if targetErr == nil && target == active {
+		return active, nil
+	}
+	for _, handle := range qs.reads {
+		// The source may exist only when the query runs, as @stdin does.
+		if _, err = ru.Config.Collection.Get(handle); err != nil {
+			return nil, err
+		}
 	}
 	if err = libsq.CheckSLQ(cmd.Context(), run.NewQueryContext(ru, nil), slq); err != nil {
 		return active, nil //nolint:nilerr // The query is invalid.
 	}
-	return target, nil
+	return target, targetErr
 }
 
 // getActiveSourceViaArgs returns the active source, either from the

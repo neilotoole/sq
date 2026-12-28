@@ -821,17 +821,29 @@ func TestQuery_join_listedTables(t *testing.T) {
 		{query: `@active | @sakila_sl3.actor`},
 		{query: `@sakila_sl3 | @active.actor`},
 		{query: `@active | @active.actor`},
+
+		// The source is that of a table other than the first.
+		{query: `@sakila_sl3 | @sakila_duck.actor, @sakila_sl3.film_actor | join(@sakila_sl3.film_actor, .actor_id)`},
+		{query: `@sakila_sl3 | @sakila_duck.actor, .film_actor | join(@active.film_actor, .actor_id)`},
+		{query: `@sakila_sl3 | @sakila_duck.actor | join(@sakila_sl3.film_actor, .actor_id)`},
+		{query: `@active | @sakila_duck.actor | join(@sakila_sl3.film_actor, .actor_id)`},
 		{
 			query:   `@active | @sakila_duck.actor`,
-			wantErr: "invalid query: {@sakila_duck.actor} isn't at the start of the query",
+			wantErr: "invalid query: {@active} isn't used",
 		},
 		{
 			query:   `@sakila_duck | @active.actor:x | .first_name`,
-			wantErr: "invalid query: {@active.actor:x} isn't at the start of the query",
+			wantErr: "invalid query: {@sakila_duck} isn't used",
 		},
 		{
-			query:   `@sakila_sl3 | @sakila_duck.actor | join(@sakila_sl3.film_actor, .actor_id)`,
-			wantErr: "invalid query: {@sakila_duck.actor} isn't at the start of the query",
+			query:   `@sakila_sl3 | @sakila_duck.actor | join(.film_actor, .actor_id)`,
+			wantErr: "invalid query: {@sakila_sl3} isn't used",
+		},
+		{
+			// The listed table is from the source that the query starts with, and
+			// the join's is from the source of the first table.
+			query:   `@sakila_sl3 | @sakila_duck.actor, .film_actor:fa | join(.film_actor:fa, .actor_id)`,
+			wantErr: "table @sakila_sl3.film_actor:fa has no matching join",
 		},
 
 		{query: `.actor, .film_actor`, wantErr: "table .film_actor has no matching join"},

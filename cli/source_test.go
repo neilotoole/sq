@@ -311,7 +311,7 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 			active:  sakila.SL3,
 			query:   "@active | " + sakila.Duck + ".actor",
 			schema:  "nope",
-			wantErr: "invalid query: {" + sakila.Duck + ".actor} isn't at the start of the query",
+			wantErr: "invalid query: {@active} isn't used",
 		},
 		{
 			name:    "ambiguous",

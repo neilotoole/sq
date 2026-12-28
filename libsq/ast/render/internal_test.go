@@ -96,8 +96,7 @@ func TestRenderQuotedEscapedSelectorsAndAliases(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, `FROM "t""1"`, fromSQL)
 
-	seg, err := insp.FindColExprSegment()
-	require.NoError(t, err)
+	seg := insp.FindColExprSegment()
 	require.NotNil(t, seg)
 	var cols []ast.ResultColumn
 	for _, ch := range seg.Children() {

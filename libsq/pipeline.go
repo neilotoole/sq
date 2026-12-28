@@ -22,7 +22,6 @@ var errNeedsMetadata = errors.New("query model requires database metadata")
 
 const (
 	msgNoQuerySource    = "query does not specify source, and no active source"
-	msgTableNotAtStart  = "invalid query: {%s} isn't at the start of the query"
 	msgJoinWithoutTable = "invalid query: join doesn't have a preceding table selector"
 )
 
@@ -147,9 +146,8 @@ func useSourceHandles(qc *QueryContext, a *ast.AST) error {
 	return nil
 }
 
-// checkStartSource returns an error if a starts with the handle of a source that
-// none of the tables after it belongs to, as in "@a | @b.tbl". The query would
-// ignore that source.
+// checkStartSource returns an error if a starts with the handle of a source, and
+// then lists tables, but doesn't read that source, as in "@a | @b.tbl".
 //
 // The handles of a's tables must be those of its sources: see useSourceHandles.
 func checkStartSource(qc *QueryContext, a *ast.AST) error {
@@ -166,12 +164,17 @@ func checkStartSource(qc *QueryContext, a *ast.AST) error {
 	if err != nil {
 		return err
 	}
-	for _, tbl := range tbls {
-		if tbl.Handle() == src.Handle {
-			return nil
+
+	// A join's table without a handle has the source of the first listed table.
+	for _, join := range ast.FindNodes[*ast.JoinNode](a) {
+		if join.Table() != nil {
+			tbls = append(tbls, join.Table())
 		}
 	}
-	return errz.Errorf(msgTableNotAtStart, ast.ElementText(tbls[0]))
+	if slices.ContainsFunc(tbls, func(tbl *ast.TblSelectorNode) bool { return tbl.Handle() == src.Handle }) {
+		return nil
+	}
+	return errz.Errorf("invalid query: {%s} isn't used", ast.ElementText(handles[0]))
 }
 
 // checkListedTables returns an error if a table segment lists a table that the
@@ -224,7 +227,12 @@ func checkListedTables(qc *QueryContext, a *ast.AST) error {
 					(tbl.Alias() == "" || tbl.Alias() == j.Alias())
 			})
 			if match < 0 {
-				return errz.Errorf("table %s has no matching join", ast.ElementText(tbl))
+				text := ast.ElementText(tbl)
+				if !strings.HasPrefix(text, "@") {
+					// In "@a | .t, .u", the source of .u is @a.
+					text = tbl.Handle() + text
+				}
+				return errz.Errorf("table %s has no matching join", text)
 			}
 			// A join reads only one of the listed tables.
 			joined = slices.Delete(joined, match, match+1)

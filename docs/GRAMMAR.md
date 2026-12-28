@@ -143,9 +143,9 @@ stateDiagram-v2
 These rules are enforced after parsing, so a grammatically valid query can still fail there.
 Grep `libsq/ast` for `verify*` and `narrow*` when a query parses but fails downstream:
 
-- **`having` requires `group_by`**: checked when the AST is built (`VisitHaving` in
-  `libsq/ast/groupby.go`) and again when the query model is built (`libsq/query_model.go`), not
-  by the grammar.
+- **`having()` must be directly after `group_by()`**: checked when the AST is built
+  (`verifySegments` in `libsq/ast/segment.go`), not by the grammar. The query model
+  (`libsq/query_model.go`) also checks that there is a `group_by()`.
 - **At most one `rowRange`** per query (`verifyRowRange`).
 - A selector in the first segment or just after a bare handle names a table
   (`narrowTblSel`). Use one name for the table and put columns in a later segment:
@@ -156,10 +156,9 @@ Grep `libsq/ast` for `verify*` and `narrow*` when a query parses but fails downs
   `where(...)`, `order_by(...)` or a row range, must be its segment's only one: `.a | unique`, not
   `.a, unique`.
 - **A source or table is named only at the start, or in a join** (`verifySegments`): `.a | @other.b`
-  is an error. After a bare handle, at least one listed table must be from that source, so
-  `@q | @other.b` is an error too. That check is in `libsq` (`checkStartSource`), because two handles
-  can name the same source, as in `@active | @q.a`.
-- **`having()` must be directly after `group_by()`** (`verifySegments`).
+  is an error. If tables follow a bare handle, one of them, or a join's table, must be from
+  that source, so `@q | @other.b` is an error too. That check is in `libsq` (`checkStartSource`),
+  because two handles can name the same source, as in `@active | @q.a`.
 
 ## Element catalog
 
