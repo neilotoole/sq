@@ -61,8 +61,8 @@ n
 3 statements executed, 2 rows affected
 ```
 
-The summary and the errors count each batch as one statement. An error in a batch shows the line
-where it is:
+The summary and the errors count each batch as one statement. If it's known, an error in a batch
+shows the line where it is:
 
 ```shell
 $ cat more.sql
@@ -88,8 +88,18 @@ sq: sql: more.sql:2: statement 1 failed (0 completed): ERROR 2627: mssql: Violat
 - After `SET NOCOUNT ON`, the server doesn't say how many rows were changed, so they aren't
   counted. The rows of an `OUTPUT` clause are counted only if that statement is the first in its
   batch.
-- Other commands of `sqlcmd`, such as `:r` and `:setvar`, are an error. `sq` doesn't replace
-  variables such as `$(name)`.
+- If a batch has an `EXEC`, or calls a procedure without it, an error in it shows the line where the
+  batch starts. The server has a line number for the error, but doesn't say whether that's a line of
+  the batch or of other SQL that the batch ran, such as the string in `EXEC('SELECT 1/0')`. The line
+  can still be wrong if a trigger runs SQL in a string.
+- If the connection is lost while a batch runs, that batch counts as failed, but the server may have
+  completed it. This includes a `COMMIT`.
+- After `SET NOEXEC ON`, the server doesn't run the batches that follow, but `sq` counts them as
+  executed. If the `COMMIT` of a transaction is one of them, the script fails with "transaction not
+  committed". The same goes for `PARSEONLY`, `FMTONLY` and the `SHOWPLAN` settings.
+- Other commands of `sqlcmd`, such as `:r` and `:setvar`, are an error. So is a line with only
+  `QUIT`, `RESET` or `ED`, which `sqlcmd` takes for a command even without the colon. If it's a name,
+  quote it, as in `[reset]`. `sq` doesn't replace variables such as `$(name)`.
 - Double quotes are for names, and not for strings, as in SSMS.
 - The script must be in UTF-8. SSMS can save a script in another encoding, such as UTF-16, which is
   an error.

@@ -55,8 +55,10 @@ func (s *Splitter) nextBatch() (Stmt, error) {
 func (s *Splitter) readBatch() (stmt Stmt, count int, err error) {
 	var scan verbScanner
 	stmt.TextLine = s.line
-	// atStart is true if the line has had only whitespace and comments so far. As in
-	// sqlcmd, a comment can start on an earlier line, and a string can't.
+	// atStart is true if the line has had only whitespace and comments so far. A comment
+	// can start on an earlier line, and a string can't. That's as in sqlcmd, except that
+	// for sqlcmd, there can't be SQL before such a comment: it doesn't take the GO in
+	// "SELECT 1 /*\n*/ GO" for a GO line.
 	atStart := true
 	for {
 		line, start := s.line, len(s.buf)
@@ -84,6 +86,8 @@ func (s *Splitter) readBatch() (stmt Stmt, count int, err error) {
 				return Stmt{Line: line}, 0, err
 			}
 			return stmt, count, nil
+		case kind == tokWord && isSqlcmdWord(string(tok)) && s.atLineEnd():
+			return Stmt{Line: line}, 0, errz.Errorf("client command %q is not supported", string(tok))
 		case s.atSqlcmdCommand(tok[0]):
 			return Stmt{Line: line}, 0, s.sqlcmdCommandErr(tok[0])
 		}
@@ -125,6 +129,33 @@ func (s *Splitter) readGoCount() (int, error) {
 		return 0, errz.Errorf("invalid GO line: %q", goCommand+strings.TrimRight(rest, "\r\n"))
 	}
 	return int(count), nil
+}
+
+// isSqlcmdWord returns true if a line with only word is a command for the client
+// sqlcmd, although it has no colon. There's also EXIT, but that can't be a name in SQL,
+// so the database returns an error for it. It would take any of the others for one: in
+// "SELECT 1\nQUIT", that's the name of the column.
+func isSqlcmdWord(word string) bool { return isAnyOf(word, "QUIT", "RESET", "ED") }
+
+// atLineEnd returns true if there's only whitespace, or a "--" comment, before the end
+// of the line.
+func (s *Splitter) atLineEnd() bool {
+	for n := 1; ; n++ {
+		next, err := s.r.Peek(n)
+		if len(next) < n {
+			return errors.Is(err, io.EOF)
+		}
+		switch next[n-1] {
+		case ' ', '\t':
+		case '\r', '\n':
+			return true
+		case '-':
+			next, _ = s.r.Peek(n + 1)
+			return bytes.HasSuffix(next, []byte("--"))
+		default:
+			return false
+		}
+	}
 }
 
 // atSqlcmdCommand returns true if c, which has been read and is the first on its

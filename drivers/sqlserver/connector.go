@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/golang-sql/sqlexp"
 	mssql "github.com/microsoft/go-mssqldb"
@@ -69,13 +70,6 @@ type batchResult struct {
 	// affected is the number of rows that the batch changed. It's set once the query
 	// has completed.
 	affected int64
-
-	// changesFirst is true if the batch starts with a statement such as INSERT. The
-	// server returns a count for each statement, but doesn't say whether it's of rows
-	// that were read or changed. So for a statement that returns rows, the count is
-	// ignored, unless it's the first one, whose rows are then those of its OUTPUT
-	// clause.
-	changesFirst bool
 }
 
 // CheckNamedValue implements sqldriver.NamedValueChecker.
@@ -103,7 +97,7 @@ func (c *conn) QueryContext(ctx context.Context, query string, _ []sqldriver.Nam
 	if !errors.Is(err, sqldriver.ErrRemoveArgument) {
 		return nil, errz.Errorf("SQL Server driver: unexpected result for argument: %v", err)
 	}
-	stmt, err := c.PrepareContext(ctx, query)
+	stmt, err := c.PrepareContext(ctx, asBatch(query))
 	if err != nil {
 		return nil, err
 	}
@@ -121,13 +115,30 @@ func (c *conn) QueryContext(ctx context.Context, query string, _ []sqldriver.Nam
 		return nil, errz.Errorf("SQL Server driver: unexpected rows type: %T", impl)
 	}
 
-	r := &batchRows{Rowsq: rowsq, ctx: ctx, batch: batch, isFirst: true}
+	r := &batchRows{Rowsq: rowsq, ctx: ctx, query: query, batch: batch, isFirst: true}
 	r.messages.start(ctx, messages)
-	if err = r.NextResultSet(); err != nil && !errors.Is(err, io.EOF) {
+	if err = r.NextResultSet(); err != nil && !isEnd(err) {
 		_ = r.Close()
 		return nil, err
 	}
 	return r, nil
+}
+
+// asBatch returns query, such that go-mssqldb sends it as a batch. If it has only one
+// word, such as "RETURN", go-mssqldb would take that for the name of a procedure,
+// unless there's a newline after it.
+func asBatch(query string) string {
+	if strings.ContainsFunc(query, unicode.IsSpace) {
+		return query
+	}
+	return query + "\n"
+}
+
+// isEnd returns true if err, which is from Rowsq, means that there are no more rows or
+// results. If the connection is lost, the error can be one that wraps io.EOF, and the
+// statement may not have completed. So errors.Is can't be used for this.
+func isEnd(err error) bool {
+	return err == io.EOF //nolint:errorlint
 }
 
 // batchRows is the results of a batch. Its methods must be called in the order in
@@ -136,11 +147,16 @@ type batchRows struct {
 	*mssql.Rowsq
 	ctx   context.Context //nolint:containedctx // Some methods have no ctx parameter.
 	batch *batchResult
+	query string
 
 	messages batchMessages
 
 	// hasCols is true if there's a current result.
 	hasCols bool
+
+	// hidesLastCol is true if the last column of the current result is only for the
+	// client. See isRowStat.
+	hidesLastCol bool
 
 	// isFirst is true until the first statement has completed.
 	isFirst bool
@@ -152,16 +168,37 @@ func (r *batchRows) Columns() []string {
 	if !r.hasCols {
 		return nil
 	}
-	return r.Rowsq.Columns()
+	cols := r.Rowsq.Columns()
+	if r.hidesLastCol {
+		cols = cols[:len(cols)-1]
+	}
+	return cols
 }
 
-// Next implements sqldriver.Rows.
+// isRowStat returns true if the last column of the current result is the one that
+// the server adds to the rows of a FETCH, if that has no INTO. sqlcmd doesn't show
+// it. go-mssqldb doesn't say that the column is special, so this goes by its name and
+// type. It isn't found if the FETCH is in a procedure, or in a string that EXEC runs.
+func (r *batchRows) isRowStat() bool {
+	cols := r.Rowsq.Columns()
+	last := len(cols) - 1
+	if last < 1 || cols[last] != "ROWSTAT" || r.ColumnTypeDatabaseTypeName(last) != "INT" {
+		return false
+	}
+	if nullable, ok := r.ColumnTypeNullable(last); !ok || nullable {
+		return false
+	}
+	return hasFetch(batchTokens(r.query))
+}
+
+// Next implements sqldriver.Rows. Arg dest has the length of what Columns returns, and
+// Rowsq.Next ignores any columns after those.
 func (r *batchRows) Next(dest []sqldriver.Value) error {
 	if !r.hasCols {
 		return io.EOF
 	}
 	err := r.Rowsq.Next(dest)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if err != nil && !isEnd(err) {
 		return r.fatalErr(err)
 	}
 	return err
@@ -186,7 +223,7 @@ func (r *batchRows) NextResultSet() error {
 		}
 	}
 	for {
-		if err := r.Rowsq.NextResultSet(); errors.Is(err, io.EOF) {
+		if err := r.Rowsq.NextResultSet(); isEnd(err) {
 			if batchErr := r.messages.err(nil); batchErr != nil {
 				return batchErr
 			}
@@ -205,14 +242,34 @@ func (r *batchRows) fatalErr(err error) error {
 	if r.ctx.Err() != nil {
 		return err
 	}
-	if errz.Has[mssql.ServerError](err) {
+	switch {
+	case errz.Has[mssql.ServerError](err):
 		// The server closes the connection after such an error. Its text only says that
 		// there is one, and the messages before this one have the server's own text.
 		if _, msgErr := r.completeStmt(); msgErr == nil {
 			err = nil
 		}
+	case errz.Has[mssql.StreamError](err):
+		// There's a message for this error too, and it's after those for the server's
+		// own errors.
+		if msgErr := r.messages.waitFatal(r.ctx); msgErr != nil {
+			return msgErr
+		}
+	}
+	if isConnLost(err) {
+		lg.FromContext(r.ctx).Debug("Connection lost", lga.Err, err)
+		err = errz.New("connection lost")
 	}
 	return r.messages.err(err)
+}
+
+// isConnLost returns true if err, which is from Rowsq, says only that the server's
+// reply ended too early.
+func isConnLost(err error) bool {
+	if streamErr, ok := errors.AsType[mssql.StreamError](err); ok {
+		err = streamErr.InnerError // It has no Unwrap method.
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // completeStmt reads messages up to the end of the current statement. If a result
@@ -226,9 +283,13 @@ func (r *batchRows) completeStmt() (done bool, err error) {
 		switch msg := msg.(type) {
 		case sqlexp.MsgNext:
 			r.hasCols = true
+			r.hidesLastCol = r.isRowStat()
 			return false, nil
 		case sqlexp.MsgRowsAffected:
-			if !r.hasCols || (r.isFirst && r.batch.changesFirst) {
+			// The server doesn't say whether the count is of rows that were read or changed.
+			// So if the statement returns rows, it's ignored, unless they're known to be
+			// those of an OUTPUT clause.
+			if !r.hasCols || (r.isFirst && startsWithOutput(batchTokens(r.query))) {
 				r.batch.affected += msg.Count
 			}
 		case sqlexp.MsgNextResultSet:
@@ -276,16 +337,39 @@ func (m *batchMessages) read(ctx context.Context, log *slog.Logger, from *sqlexp
 			// Such as the output of PRINT.
 			log.Debug("Message from server", lga.Val, msg.Message.String())
 		case sqlexp.MsgError:
-			// Any other error is also returned by Rowsq.
 			if msErr, ok := errors.AsType[mssql.Error](msg.Error); ok {
 				m.addErr(msErr)
-			}
-		default:
-			select {
-			case m.queue <- msg:
-			case <-ctx.Done():
+			} else if !m.enqueue(ctx, msg) { // Rowsq returns the error too. See waitFatal.
 				return
 			}
+		default:
+			if !m.enqueue(ctx, msg) {
+				return
+			}
+		}
+	}
+}
+
+// enqueue adds msg to m.queue. It returns false if ctx is done.
+func (m *batchMessages) enqueue(ctx context.Context, msg sqlexp.RawMessage) bool {
+	select {
+	case m.queue <- msg:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// waitFatal waits for the message for an error that isn't one of the server's. By
+// then, all of the server's errors have been read.
+func (m *batchMessages) waitFatal(ctx context.Context) error {
+	for {
+		msg, err := m.next(ctx)
+		if err != nil {
+			return err
+		}
+		if _, ok := msg.(sqlexp.MsgError); ok {
+			return nil
 		}
 	}
 }

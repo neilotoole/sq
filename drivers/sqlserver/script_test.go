@@ -136,6 +136,24 @@ func TestExecScript(t *testing.T) {
 			[]int{1, 2},
 		},
 		{
+			// The first INSERT has nothing to do with the OUTPUT.
+			"output_second", "\nGO\nINSERT INTO #t VALUES (1), (2)\nINSERT INTO #t OUTPUT inserted.a VALUES (3)",
+			libsq.ScriptResult{Stmts: 2, Results: 1, Affected: 2},
+			[]int{1},
+		},
+		{
+			// go-mssqldb would take a batch such as RETURN for the name of a procedure.
+			"one_word", "\nGO\nWHILE 1 = 1\nBREAK\nGO\nRETURN",
+			libsq.ScriptResult{Stmts: 3},
+			nil,
+		},
+		{
+			// The FETCH that has no row has a result too.
+			"fetch", "DECLARE c CURSOR FOR SELECT TOP 1 1 AS a, 2 AS b FROM sys.objects; OPEN c; FETCH c; FETCH NEXT FROM c",
+			libsq.ScriptResult{Stmts: 1, Results: 2},
+			[]int{1, 0},
+		},
+		{
 			"merge", "\nGO\nMERGE #t USING (VALUES (1), (2)) v (b) ON a = b " +
 				"WHEN NOT MATCHED THEN INSERT VALUES (b) OUTPUT $action;",
 			libsq.ScriptResult{Stmts: 2, Results: 1, Affected: 2},
@@ -260,6 +278,44 @@ func TestExecScript_Error(t *testing.T) {
 			[]int{1},
 		},
 		{
+			"exec_string", "INSERT INTO t VALUES (1)\nEXEC('\n\nSELECT 1/0 AS a')",
+			// The server says line 3, which is that of the string.
+			"s.sql:3: statement 2 failed (1 completed): ERROR 8134: mssql: Divide by zero error encountered. (8134)", 1,
+			[]int{0},
+		},
+		{
+			"create_procedure", "-- a\nCREATE OR ALTER PROCEDURE dbo.[a b] AS\nSELECT 1 AS a;\nSELEC 2;",
+			"s.sql:6: statement 2 failed (1 completed): ERROR 102: mssql: Incorrect syntax near 'SELEC'. (102) " +
+				"in a b, line 4", 0,
+			nil,
+		},
+		{
+			"create_function", "CREATE FUNCTION f() RETURNS INT AS\nBEGIN\n  RETURN 1 +\nEND",
+			"s.sql:6: statement 2 failed (1 completed): ERROR 156: mssql: Incorrect syntax near the keyword 'END'. (156) " +
+				"in f, line 4", 0,
+			nil,
+		},
+		{
+			"create_trigger", "CREATE TRIGGER r ON t AFTER INSERT AS\n\nSELECT nope FROM t",
+			"s.sql:5: statement 2 failed (1 completed): ERROR 207: mssql: Invalid column name 'nope'. (207) in r, line 3", 0,
+			nil,
+		},
+		{
+			"create_view", "CREATE VIEW v AS\nSELECT nope\nFROM t",
+			"s.sql:4: statement 2 failed (1 completed): ERROR 207: mssql: Invalid column name 'nope'. (207) in v, line 2", 0,
+			nil,
+		},
+		{"noexec_open_tx", "BEGIN TRAN\nGO\nINSERT INTO t VALUES (1)\nGO\nSET NOEXEC ON\nGO\nCOMMIT", openTx, 0, nil},
+		{
+			"showplan_open_tx", "BEGIN TRAN\nINSERT INTO t VALUES (1)\nGO\nSET SHOWPLAN_TEXT ON\nGO\nCOMMIT", openTx, 0,
+			[]int{1},
+		},
+		{
+			// Without the error, QUIT would be the name of the column.
+			"quit", "INSERT INTO t VALUES (1)\nGO\nSELECT 1\nQUIT\nGO\nINSERT INTO t VALUES (2)",
+			`s.sql:6: statement 3 failed (2 completed): client command "QUIT" is not supported`, 1, nil,
+		},
+		{
 			"in_tx", "BEGIN TRAN\nGO\nINSERT INTO t VALUES (1)\nGO\nSELECT * FROM nope",
 			"s.sql:7: statement 4 failed (3 completed): mssql: Invalid object name 'nope'. (208)", 0, nil,
 		},
@@ -328,6 +384,80 @@ func TestExecScript_LostConnection(t *testing.T) {
 		"RAISERROR('first', 11, 1)\nWAITFOR DELAY '00:00:20'\nGO\nCOMMIT")
 	require.ErrorContains(t, err, "s.sql:6: statement 3 failed (2 completed): ERROR 50000: mssql: first (50000)\n")
 	require.Equal(t, int64(0), st.rowCount(t))
+}
+
+// TestExecScript_NoExecSettings verifies that a script can end with a setting with
+// which the server doesn't answer queries. TestExecScript_Error has scripts that also
+// leave a transaction open.
+func TestExecScript_NoExecSettings(t *testing.T) {
+	th, _, _, grip, _ := testh.NewWith(t, sakila.MS)
+	for _, settings := range [][]string{
+		{"NOEXEC"},
+		{"PARSEONLY"},
+		{"FMTONLY"},
+		{"SHOWPLAN_ALL"},
+		{"SHOWPLAN_TEXT"},
+		{"SHOWPLAN_XML"},
+		{"STATISTICS PROFILE"},
+		{"STATISTICS XML"},
+		{"SHOWPLAN_XML", "NOEXEC", "FMTONLY", "PARSEONLY"},
+	} {
+		t.Run(strings.Join(settings, "_"), func(t *testing.T) {
+			for begin, want := range map[string]string{
+				"BEGIN TRAN\nCOMMIT": "",
+				"BEGIN TRAN":         "s.sql: transaction not committed",
+			} {
+				st := &scriptTest{th: th, grip: grip}
+				res, err := libsq.ExecScript(th.Context, grip,
+					strings.NewReader(begin+"\nGO\nSET "+strings.Join(settings, " ON\nGO\nSET ")+" ON"), st.opts())
+				if want == "" {
+					require.NoError(t, err)
+				} else {
+					require.EqualError(t, err, want)
+				}
+				require.Equal(t, 1+len(settings), res.Stmts)
+			}
+		})
+	}
+}
+
+// TestExecScript_TriggerResult verifies that the rows that a trigger returns don't
+// count as affected.
+func TestExecScript_TriggerResult(t *testing.T) {
+	st := newScriptTest(t)
+
+	const trigger = "CREATE TRIGGER r ON t AFTER INSERT, UPDATE AS " +
+		"SELECT 1 AS a UNION ALL SELECT 2 UNION ALL SELECT 3\nGO\n"
+	for script, want := range map[string]int64{
+		"INSERT INTO t VALUES (1), (2)": 2,
+		"DECLARE @a TABLE (a INT)\nGO\nCREATE TABLE #u (a INT)\nGO\n" +
+			"INSERT INTO t OUTPUT inserted.a INTO #u VALUES (1), (2)": 2,
+		"INSERT INTO t VALUES (1), (2)\nGO\nUPDATE t SET a = 3 WHERE a = 1": 3,
+	} {
+		res, err := st.exec(t, trigger+script)
+		require.NoError(t, err)
+		require.Equal(t, want, res.Affected, script)
+		for _, n := range st.recCounts() {
+			require.Equal(t, 3, n)
+		}
+	}
+}
+
+// TestExecScript_FetchColumns verifies that the results of a FETCH don't have the
+// column that the server adds for the client.
+func TestExecScript_FetchColumns(t *testing.T) {
+	th, _, _, grip, _ := testh.NewWith(t, sakila.MS)
+	st := &scriptTest{th: th, grip: grip}
+	_, err := libsq.ExecScript(th.Context, grip, strings.NewReader(
+		"DECLARE c SCROLL CURSOR FOR SELECT 'x' AS a, 2 AS ROWSTAT; OPEN c; FETCH c; FETCH LAST FROM c\nGO\n"+
+			"SELECT 'x' AS a, 2 AS ROWSTAT ORDER BY a OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY",
+	), st.opts())
+	require.NoError(t, err)
+	require.Len(t, st.sinks, 3)
+	for _, sink := range st.sinks {
+		require.Equal(t, []string{"a", "ROWSTAT"}, sink.RecMeta.MungedNames())
+		require.Equal(t, record.Record{"x", int64(2)}, sink.Recs[0])
+	}
 }
 
 // TestExecScript_NoSessionLeak verifies that what a script sets for its session

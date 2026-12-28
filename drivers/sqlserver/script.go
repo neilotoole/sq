@@ -4,13 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	mssql "github.com/microsoft/go-mssqldb"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
@@ -30,12 +34,6 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 				// go-mssqldb would send "?" instead of each invalid byte.
 				return driver.StmtClass{}, errz.Err(errNotUTF8)
 			}
-			switch stmt.Verb {
-			case "INSERT", "UPDATE", "DELETE", "MERGE":
-				batch.changesFirst = true
-			default:
-				batch.changesFirst = false
-			}
 			return driver.StmtClass{Query: true, ChangesRows: true}, nil
 		},
 		TxOpen:    txOpen,
@@ -45,15 +43,65 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 	}
 }
 
-// txOpen implements driver.ScriptSupport.TxOpen.
-func txOpen(ctx context.Context, conn *sql.Conn) (open bool, err error) {
-	var count int
-	err = conn.QueryRowContext(ctx, "SELECT @@TRANCOUNT").Scan(&count)
-	return count > 0, errw(err)
+// noExecSettings are the settings with which the server doesn't run a query, but
+// parses it, or returns something about it. For each, there's a "SET x OFF" that
+// works while any of the others is on, except that PARSEONLY has to be the first.
+var noExecSettings = []string{
+	"PARSEONLY", "SHOWPLAN_ALL", "SHOWPLAN_TEXT", "SHOWPLAN_XML", "NOEXEC", "FMTONLY",
 }
 
-// scriptErrLine implements driver.ScriptSupport.ErrLine. The server numbers the lines
-// of an error from the start of the batch, or of the procedure that it's in.
+// txOpen implements driver.ScriptSupport.TxOpen.
+//
+// If the script has left one of noExecSettings on, the server doesn't answer the
+// query. There can still be a transaction, whose COMMIT the server didn't run because
+// of that setting. So this turns them all off, and asks again.
+func txOpen(ctx context.Context, conn *sql.Conn) (open bool, err error) {
+	count, ok, err := tranCount(ctx, conn)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		for _, setting := range noExecSettings {
+			// It has to be a batch of its own. If one fails, the next query shows whether
+			// that matters.
+			if _, err = conn.ExecContext(ctx, "SET "+setting+" OFF"); err != nil {
+				lg.FromContext(ctx).Debug("Failed to turn off setting", lga.Key, setting, lga.Err, err)
+			}
+		}
+		if count, ok, err = tranCount(ctx, conn); err != nil {
+			return false, err
+		}
+	}
+	if !ok {
+		return false, errz.New("server didn't return the number of open transactions")
+	}
+	return count > 0, nil
+}
+
+// tranCount returns the number of open transactions. If ok is false, the server
+// returned something else. See noExecSettings.
+func tranCount(ctx context.Context, conn *sql.Conn) (count int64, ok bool, err error) {
+	rows, err := conn.QueryContext(ctx, "SELECT @@TRANCOUNT")
+	if err != nil {
+		return 0, false, errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	cols, err := rows.Columns()
+	if err != nil {
+		return 0, false, errw(err)
+	}
+	if rows.Next() && len(cols) == 1 {
+		var val any
+		if err = rows.Scan(&val); err != nil {
+			return 0, false, errw(err)
+		}
+		count, ok = val.(int64)
+	}
+	return count, ok, errw(rows.Err())
+}
+
+// scriptErrLine implements driver.ScriptSupport.ErrLine. See isLineOfBatch.
 func scriptErrLine(stmt sqlsplit.Stmt, err error) int {
 	if errors.Is(err, errNotUTF8) {
 		valid := stmt.Text
@@ -66,12 +114,213 @@ func scriptErrLine(stmt sqlsplit.Stmt, err error) int {
 		return stmt.TextLine + strings.Count(valid, "\n")
 	}
 	msErr, ok := errors.AsType[mssql.Error](err)
-	if !ok || msErr.ProcName != "" || msErr.LineNo < 1 {
+	if !ok || msErr.LineNo < 1 {
 		return 0
 	}
 	line := int(msErr.LineNo)
-	if line > strings.Count(stmt.Text, "\n")+1 {
-		return 0 // It's that of a batch that EXEC ran.
+	if line > strings.Count(stmt.Text, "\n")+1 || !isLineOfBatch(batchTokens(stmt.Text), msErr.ProcName) {
+		return 0
 	}
 	return stmt.TextLine + line - 1
 }
+
+// batchTokens returns the tokens of batch, other than comments and any semicolons that
+// it starts with.
+func batchTokens(batch string) []string {
+	toks, err := sqlsplit.Tokens(batch, sqlsplit.SQLServer())
+	if err != nil {
+		return nil // Not possible, because the splitter has already read it.
+	}
+	for len(toks) > 0 && toks[0] == ";" {
+		toks = toks[1:]
+	}
+	return toks
+}
+
+// isLineOfBatch returns true if the line number of an error is known to be that of the
+// batch whose tokens are toks. Arg proc is the error's mssql.Error.ProcName.
+//
+// The server numbers the lines from the start of the batch or procedure that the error
+// is in. If it's a procedure, proc is its name. But if it's SQL in a string that EXEC
+// or a procedure ran, proc is empty, as it is for the batch itself. So if the batch
+// can have run any, it's not known. This doesn't find a trigger that does so.
+func isLineOfBatch(toks []string, proc string) bool {
+	if name, ok := definedModule(toks); ok {
+		// The batch is the definition, and hasn't run anything.
+		return proc == "" || strings.EqualFold(proc, name)
+	}
+	return proc == "" && !mayRunString(toks)
+}
+
+// definedModule returns the name of the procedure, function, trigger or view that a
+// batch creates or alters, without its schema. If the batch does something else, ok is
+// false. A batch that has such a statement can't have any others.
+func definedModule(toks []string) (name string, ok bool) {
+	next := func() string {
+		if len(toks) == 0 {
+			return ""
+		}
+		tok := toks[0]
+		toks = toks[1:]
+		return tok
+	}
+
+	switch strings.ToUpper(next()) {
+	case "CREATE":
+		if len(toks) > 1 && strings.EqualFold(toks[0], "OR") {
+			toks = toks[2:] // As in "CREATE OR ALTER".
+		}
+	case "ALTER":
+	default:
+		return "", false
+	}
+	switch strings.ToUpper(next()) {
+	case "PROC", "PROCEDURE", "FUNCTION", "TRIGGER", "VIEW":
+	default:
+		return "", false
+	}
+
+	// An unquoted name such as "#p" is several tokens. It ends before the second of two
+	// words, as in "p AS".
+	var afterWord bool
+	for tok := next(); tok != ""; tok = next() {
+		switch {
+		case tok == ".":
+			name, afterWord = "", false // That was the schema.
+		case tok == "#":
+			name, afterWord = name+tok, false
+		case afterWord || strings.ContainsAny(tok[:1], "@(;"):
+			return name, true
+		default:
+			name, afterWord = name+unquoteName(tok), true
+		}
+	}
+	return name, true
+}
+
+// unquoteName returns the name in tok, which can be in quotes, as in [my table].
+func unquoteName(tok string) string {
+	if len(tok) < 2 {
+		return tok
+	}
+	switch tok[0] {
+	case '[':
+		return strings.ReplaceAll(tok[1:len(tok)-1], "]]", "]")
+	case '"':
+		return strings.ReplaceAll(tok[1:len(tok)-1], `""`, `"`)
+	default:
+		return tok
+	}
+}
+
+// stmtWords are the keywords that a statement can start with, and that can't be a name
+// unless it's quoted.
+var stmtWords = []string{
+	"ADD", "ALTER", "BACKUP", "BEGIN", "BREAK", "BULK", "CHECKPOINT", "CLOSE", "COMMIT", "CONTINUE", "CREATE", "DBCC",
+	"DEALLOCATE", "DECLARE", "DELETE", "DENY", "DROP", "EXEC", "EXECUTE", "FETCH", "GOTO", "GRANT", "IF", "INSERT", "KILL",
+	"LINENO", "MERGE", "OPEN", "PRINT", "RAISERROR", "READTEXT", "RECONFIGURE", "RESTORE", "RETURN", "REVERT", "REVOKE",
+	"ROLLBACK", "SAVE", "SELECT", "SET", "SETUSER", "SHUTDOWN", "TRUNCATE", "UPDATE", "UPDATETEXT", "USE", "WAITFOR",
+	"WHILE", "WITH", "WRITETEXT",
+}
+
+// otherStmtWords are like stmtWords, but can also be a name.
+var otherStmtWords = []string{"DISABLE", "ENABLE", "GET", "MOVE", "RECEIVE", "SEND", "THROW"}
+
+// mayRunString returns true if a batch can run SQL that's in a string, as in
+// "EXEC('SELECT 1')". So can any procedure. LINENO has the same effect: it changes
+// the line numbers of the errors that follow.
+func mayRunString(toks []string) bool {
+	if len(toks) == 0 {
+		return false
+	}
+	// The first statement can call a procedure without EXEC, as in "sp_who 'a'".
+	first := strings.ToUpper(toks[0])
+	if first != "(" && !slices.Contains(stmtWords, first) && !slices.Contains(otherStmtWords, first) {
+		return true
+	}
+	for i, tok := range toks {
+		switch strings.ToUpper(tok) {
+		case "LINENO":
+			return true
+		case "EXEC", "EXECUTE":
+			if i+1 == len(toks) {
+				return true
+			}
+			switch strings.ToUpper(toks[i+1]) {
+			case "AS", "ON", "TO", ",":
+				// As in "EXECUTE AS USER = 'a'" and "GRANT EXECUTE ON p TO a".
+			default:
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasFetch returns true if a batch has a FETCH statement.
+func hasFetch(toks []string) bool {
+	for i, tok := range toks {
+		if !strings.EqualFold(tok, "FETCH") {
+			continue
+		}
+		if i > 0 && (strings.EqualFold(toks[i-1], "ROW") || strings.EqualFold(toks[i-1], "ROWS")) {
+			continue // As in "ORDER BY a OFFSET 5 ROWS FETCH NEXT 5 ROWS ONLY".
+		}
+		return true
+	}
+	return false
+}
+
+// startsWithOutput returns true if the first statement of a batch changes rows and
+// returns them, because it has an OUTPUT clause without INTO. The server doesn't allow
+// that for a table with a trigger. For any other statement that changes rows, the
+// results can only be those of a trigger.
+func startsWithOutput(toks []string) bool {
+	verbs := []string{"INSERT", "UPDATE", "DELETE", "MERGE"}
+	if len(toks) == 0 || !slices.Contains(append(verbs, "WITH"), strings.ToUpper(toks[0])) {
+		return false
+	}
+	var (
+		verb, prev string
+		depth      int
+		hasOutput  bool // An OUTPUT, for which there has been no INTO.
+	)
+	for _, tok := range toks {
+		word := strings.ToUpper(tok)
+		switch {
+		case word == "(":
+			depth++
+		case word == ")":
+			depth--
+		case depth > 0:
+		case verb == "":
+			// It can come after a WITH clause.
+			if word == "SELECT" {
+				return false
+			}
+			if slices.Contains(verbs, word) {
+				verb = word
+			}
+		case word == "OUTPUT" && !slices.Contains(beforeName, prev):
+			if hasOutput {
+				return true // There can be two, and only the first can have an INTO.
+			}
+			hasOutput = true
+		case word == "INTO":
+			hasOutput = false
+		case word == ";":
+			return hasOutput
+		case verb == "MERGE":
+			// It has other verbs inside, and always ends with a semicolon.
+		case word == "WITH", word == "SET" && verb == "UPDATE":
+			// As in "INSERT INTO t WITH (TABLOCK)".
+		case word == "VALUES", word == "DEFAULT", word == "WHERE", slices.Contains(stmtWords, word):
+			return hasOutput
+		}
+		prev = word
+	}
+	return hasOutput
+}
+
+// beforeName are the tokens after which OUTPUT, which isn't a reserved word, is a name.
+var beforeName = []string{"INSERT", "INTO", "UPDATE", "DELETE", "FROM", "MERGE", "SET", ",", ".", "@", "#", "="}

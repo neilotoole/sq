@@ -286,7 +286,8 @@ func FuzzSplitter_SQLServer(f *testing.F) {
 		"SELECT 'a\nGO\n', [b]]\nGO\n], \"c\nGO\n\" /* /* */\nGO\n*/\nGO\nSELECT 4",
 		bom + "SELECT 1\nGO\n" + bom + ";SELECT 2",
 		"-- a\nGO\n;\nGO\nSELECT 1", "/* a\n*/ GO\nSELECT 1\u00a0\n\u3000GO\u00a0", "SELECT 1\nGO 0\nSELECT GO\nGOTO a",
-		"SELECT 1\nGO x", ":r a", "!!dir", ":!!dir", "SELECT 'a", "SELECT [a]]", "/* a",
+		"SELECT 1\nGO x", ":r a", "!!dir", ":!!dir",
+		"SELECT 1\nQUIT", "SELECT 1 AS\nreset, 2\nGO\nED -- a", "SELECT 'a", "SELECT [a]]", "/* a",
 	} {
 		f.Add(seed)
 	}
