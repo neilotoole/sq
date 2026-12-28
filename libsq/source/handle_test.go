@@ -454,6 +454,57 @@ func TestSuggestHandle_Postgres(t *testing.T) {
 	}
 }
 
+// TestSuggestHandle_Grammar checks that for a driver whose locations sq can parse, the handle has
+// no part of a location that isn't one of the driver's URLs.
+func TestSuggestHandle_Grammar(t *testing.T) {
+	const placeholderURL = "${env:BASE}?user=alice&password=hunter2"
+	for _, tc := range []struct {
+		typ       drivertype.Type
+		loc, want string
+	}{
+		{drivertype.Pg, placeholderURL, "@source"},
+		{drivertype.MSSQL, placeholderURL, "@source"},
+		{drivertype.MySQL, placeholderURL, "@source"},
+		{drivertype.ClickHouse, placeholderURL, "@source"},
+		{drivertype.Oracle, placeholderURL, "@source"},
+		{drivertype.MSSQL, "server=db;user id=alice;password=hunter2", "@source"},
+		{drivertype.MSSQL, "odbc:server=db;password=hunter2", "@source"},
+		{drivertype.MSSQL, "postgres://alice:hunter2@h/d", "@source"},
+		{drivertype.MySQL, "postgres://alice:hunter2@h/d", "@source"},
+		{drivertype.MySQL, "alice:hunter2@tcp(h:3306)/sakila", "@source"},
+		{drivertype.MySQL, "alice:hunter2:/x@tcp(h:3306)/sakila", "@source"},
+		{drivertype.Oracle, "alice/hunter2@h", "@source"},
+		// ClickHouse's library accepts a URL with no scheme.
+		{drivertype.ClickHouse, "//alice:hunter2@h", "@source"},
+		{drivertype.ClickHouse, "//alice:hunter2@h:9000/d", "@source"},
+
+		{drivertype.Pg, "postgres://alice:pw@h/sakila", "@sakila"},
+		{drivertype.MSSQL, "sqlserver://alice:pw@h?database=sakila", "@sakila"},
+		{drivertype.MySQL, "mysql://alice:pw@h/sakila", "@sakila"},
+		{drivertype.MySQL, "mysql://alice:${env:PW}@h/sakila", "@sakila"},
+		{drivertype.ClickHouse, "clickhouse://alice:pw@h/sakila", "@sakila"},
+		{drivertype.ClickHouse, "http://alice:pw@h:8123/sakila", "@sakila"},
+		{drivertype.Oracle, "oracle://alice:pw@h:1521/sakila", "@sakila"},
+
+		{drivertype.MSSQL, "${env:SAKILA}", "@sakila"},
+		{drivertype.MySQL, "${env:SAKILA}", "@sakila"},
+		{drivertype.ClickHouse, "${env:SAKILA}", "@sakila"},
+		{drivertype.Oracle, "${env:SAKILA}", "@sakila"},
+		{drivertype.Oracle, "${keyring:abc}", "@h__keyring_abc_"},
+	} {
+		t.Run(tu.Name(tc.typ, tc.loc), func(t *testing.T) {
+			handle, err := source.SuggestHandle(&source.Collection{}, tc.typ, tc.loc)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, handle)
+		})
+	}
+
+	// A URL that's invalid is still an error.
+	_, err := source.SuggestHandle(&source.Collection{}, drivertype.MySQL, "mysql://alice:hunter2@h:x/d")
+	require.ErrorContains(t, err, "parse location")
+	require.NotContains(t, err.Error(), "hunter2")
+}
+
 func TestSuggestHandle_AmbiguousUserinfoInGroup(t *testing.T) {
 	coll := &source.Collection{}
 	for _, h := range []string{"@prod/source", "@prod/source2/actor"} {
@@ -758,7 +809,10 @@ func FuzzSuggestHandle(f *testing.F) {
 
 		for _, group := range []string{"", "prod"} {
 			require.NoError(t, coll.SetActiveGroup(group))
-			for _, typ := range []drivertype.Type{drivertype.None, drivertype.Pg} {
+			for _, typ := range []drivertype.Type{
+				drivertype.None, drivertype.Pg, drivertype.MSSQL, drivertype.MySQL,
+				drivertype.ClickHouse, drivertype.Oracle,
+			} {
 				got, err := source.SuggestHandle(coll, typ, loc)
 				if err != nil {
 					continue

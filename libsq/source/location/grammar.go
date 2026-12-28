@@ -61,7 +61,7 @@ type parsed struct {
 	shape     string // the text, with each byte of a placeholder as NUL
 	refs      []span // the placeholders
 	parts     []part // in order, without any placeholder that's a whole param or field
-	authority span   // a URL's userinfo and hosts
+	authority span   // a URL's userinfo and hosts. It's zero if the text isn't a URL
 	prefix    int    // the end of the placeholders that the text starts with, or 0
 	syntax    syntax
 	userinfo  bool // a URL that has a user, which can be empty
@@ -90,6 +90,11 @@ func (e *syntaxError) reason() string {
 // isURL returns true if p is a URL, not a keyword string.
 func (p parsed) isURL() bool {
 	return p.syntax == syntaxPostgresURL || p.syntax == syntaxURL
+}
+
+// HasGrammar returns true if sq has a grammar for the locations of driver typ.
+func HasGrammar(typ drivertype.Type) bool {
+	return locData{typ: typ}.grammarType() != drivertype.None
 }
 
 // grammarType returns the driver whose grammar reads d, or drivertype.None if there's

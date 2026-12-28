@@ -595,13 +595,11 @@ func requireKeyringEntries(ctx context.Context, loc location.Loc) error {
 	return nil
 }
 
-// driverForHandle returns the type to suggest a handle for: drivertype.Pg if that's
-// the value of --driver, or else drivertype.None, which leaves it to the location's
-// scheme. Only Postgres has a grammar, and with any other type, sq wouldn't use it to
-// check a Postgres URL for a password.
+// driverForHandle returns the type to suggest a handle for: the value of --driver if sq has a
+// grammar for its locations, or else drivertype.None, which leaves it to the location's scheme.
 func driverForHandle(cmd *cobra.Command) drivertype.Type {
 	val, _ := cmd.Flags().GetString(flag.AddDriver)
-	if typ := drivertype.Type(strings.TrimSpace(val)); typ == drivertype.Pg {
+	if typ := drivertype.Type(strings.TrimSpace(val)); location.HasGrammar(typ) {
 		return typ
 	}
 	return drivertype.None

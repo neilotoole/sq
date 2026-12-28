@@ -1323,6 +1323,48 @@ func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_HandleOmitsPassword checks that for each driver whose locations sq can parse, the
+// handle has no password in it, and sq add stores the location as it was typed.
+func TestCmdAdd_HandleOmitsPassword(t *testing.T) {
+	const placeholderURL = "${env:BASE}?user=alice&password=hunter2"
+	for _, tc := range []struct{ driver, loc, want string }{
+		{"postgres", placeholderURL, "@source"},
+		{"sqlserver", placeholderURL, "@source"},
+		{"mysql", placeholderURL, "@source"},
+		{"clickhouse", placeholderURL, "@source"},
+		{"oracle", placeholderURL, "@source"},
+		{"sqlserver", "server=db;user id=alice;password=hunter2;database=${env:DB}", "@source"},
+		{"sqlserver", "odbc:server=db;password=hunter2;database=${env:DB}", "@source"},
+		{"mysql", "alice:hunter2@tcp(${env:H})/sakila", "@source"},
+		{"clickhouse", "//alice:hunter2@${env:H}", "@source"},
+
+		// Without a placeholder, sq add makes one of these an absolute path.
+		{"sqlserver", "server=db;user id=alice;password=hunter2", "@source"},
+		{"sqlserver", "odbc:server=db;password=hunter2", "@source"},
+		{"mysql", "alice:hunter2@tcp(h:3306)/sakila", "@source"},
+
+		// With --skip-verify, sq add doesn't check the location.
+		{"sqlserver", "postgres://alice:hunter2@h/d", "@source"},
+
+		{"postgres", "postgres://alice:hunter2@h/sakila", "@sakila"},
+		{"sqlserver", "sqlserver://alice:hunter2@h?database=sakila", "@sakila"},
+		{"mysql", "mysql://alice:hunter2@h/sakila", "@sakila"},
+		{"clickhouse", "clickhouse://alice:hunter2@h:9000/sakila", "@sakila"},
+		{"clickhouse", "http://alice:hunter2@h:8123/sakila", "@sakila"},
+		{"oracle", "oracle://alice:hunter2@h:1521/sakila", "@sakila"},
+		{"mysql", "${env:SAKILA}", "@sakila"},
+	} {
+		t.Run(tu.Name(tc.driver, tc.loc), func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			require.NoError(t, tr.Exec("add", "--skip-verify", "--driver", tc.driver, tc.loc))
+			src, err := tr.Run.Config.Collection.Get(tc.want)
+			require.NoError(t, err)
+			require.True(t, strings.HasSuffix(src.Location.Reveal(), tc.loc), src.Location.Reveal())
+			require.NotContains(t, tr.Out.String()+tr.ErrOut.String(), "hunter2")
+		})
+	}
+}
+
 // TestCmdAdd_StoreKeyringMalformedURLOmitsPassword verifies that sq add
 // --store keyring doesn't show the location that it rejects.
 func TestCmdAdd_StoreKeyringMalformedURLOmitsPassword(t *testing.T) {

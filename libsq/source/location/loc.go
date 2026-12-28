@@ -192,6 +192,17 @@ func (l Loc) Kind() Kind {
 	return KindOf(l.data().text)
 }
 
+// IsURL returns true if the grammar of l's driver reads l as a URL, even if it's an invalid
+// one. It's false if there's no grammar for it, or if l starts with a placeholder.
+func (l Loc) IsURL() bool {
+	p, ok := l.data().parse()
+	if !ok || p.prefix > 0 {
+		return false
+	}
+	// Any text of a driver that has only URLs is syntaxURL.
+	return p.syntax == syntaxPostgresURL || p.syntax == syntaxURL && p.authority.start > 0
+}
+
 // Scheme returns l's URL scheme if sq knows it, as the function Scheme does.
 func (l Loc) Scheme() string {
 	return Scheme(l.data().text)
