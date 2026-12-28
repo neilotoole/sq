@@ -556,7 +556,7 @@ func TestCollection_RenameSource_ignoresOwnHandle(t *testing.T) {
 		others    []string
 		oldHandle string
 		newHandle string
-		wantErr   bool
+		wantErr   string
 	}{
 		{name: "into_own_group", oldHandle: "@sakila", newHandle: "@sakila/sqlite"},
 		{name: "into_own_group_nested", oldHandle: "@sakila", newHandle: "@sakila/dev/sqlite"},
@@ -564,11 +564,13 @@ func TestCollection_RenameSource_ignoresOwnHandle(t *testing.T) {
 		{name: "out_of_own_group_nested", oldHandle: "@sakila/dev/sqlite", newHandle: "@sakila"},
 		{
 			name: "group_has_other_source", others: []string{"@sakila/pg"},
-			oldHandle: "@sakila/sqlite", newHandle: "@sakila", wantErr: true,
+			oldHandle: "@sakila/sqlite", newHandle: "@sakila",
+			wantErr: `conflicts with existing group "sakila"`,
 		},
 		{
 			name: "nests_under_other_source", others: []string{"@prod"},
-			oldHandle: "@sakila", newHandle: "@prod/sakila", wantErr: true,
+			oldHandle: "@sakila", newHandle: "@prod/sakila",
+			wantErr: "conflicts with existing handle @prod",
 		},
 	}
 
@@ -583,8 +585,8 @@ func TestCollection_RenameSource_ignoresOwnHandle(t *testing.T) {
 			require.NoError(t, err)
 
 			gotSrc, err := coll.RenameSource(tc.oldHandle, tc.newHandle)
-			if tc.wantErr {
-				require.Error(t, err)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
 				require.True(t, coll.IsExistingSource(tc.oldHandle), "a failed rename changes nothing")
 				return
 			}
@@ -595,6 +597,20 @@ func TestCollection_RenameSource_ignoresOwnHandle(t *testing.T) {
 			require.False(t, coll.IsExistingSource(tc.oldHandle))
 		})
 	}
+}
+
+// TestCollection_RenameSource_outOfOwnActiveGroup verifies that the active
+// group is reset to root when its only source is renamed to the group's name,
+// because the group no longer exists.
+func TestCollection_RenameSource_outOfOwnActiveGroup(t *testing.T) {
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(newSource("@sakila/sqlite")))
+	require.NoError(t, coll.SetActiveGroup("sakila"))
+
+	_, err := coll.RenameSource("@sakila/sqlite", "@sakila")
+	require.NoError(t, err)
+	require.Equal(t, source.RootGroup, coll.ActiveGroup())
+	require.False(t, coll.IsExistingGroup("sakila"))
 }
 
 func TestCollection_MoveHandleToGroup_ownName(t *testing.T) {
