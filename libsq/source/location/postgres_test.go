@@ -112,8 +112,8 @@ func FuzzParsePostgres(f *testing.F) {
 		}
 	}
 
-	// What pgx uses if there's no host, and for an empty host in a list.
-	noHost, err := pgconn.ParseConfig("")
+	// What pgx uses if there's no user or host, and for an empty host in a list.
+	defaults, err := pgconn.ParseConfig("")
 	require.NoError(f, err)
 	emptyHost, err := pgconn.ParseConfig("host=''")
 	require.NoError(f, err)
@@ -127,13 +127,19 @@ func FuzzParsePostgres(f *testing.F) {
 		loc := location.ParseLiteral(drivertype.Pg, text)
 		if err = loc.Err(); err != nil {
 			require.ErrorContains(t, err, "invalid postgres location: '@' in host")
+			for _, h := range append([]*pgconn.FallbackConfig{{Host: cfg.Host}}, cfg.Fallbacks...) {
+				require.Contains(t, h.Host, "@")
+			}
 			return
 		}
 
+		require.NoError(t, location.CheckSpans(loc))
 		settings := location.PostgresSettings(loc)
-		if user := settings["user"]; user != "" {
-			require.Equal(t, user, cfg.User)
+		user, ok := settings["user"]
+		if !ok {
+			user = defaults.User
 		}
+		require.Equal(t, user, cfg.User)
 		require.Equal(t, settings["password"], cfg.Password)
 		require.Equal(t, settings["database"], cfg.Database)
 
@@ -143,7 +149,7 @@ func FuzzParsePostgres(f *testing.F) {
 		}
 		hostList, ok := settings["host"]
 		if !ok {
-			hostList = noHost.Host
+			hostList = defaults.Host
 		}
 		ports := strings.Split(settings["port"], ",")
 		var want []hostPort

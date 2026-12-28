@@ -166,8 +166,9 @@ func (p *parsed) checkPostgresHosts(start int, list string) *syntaxError {
 		return nil
 	}
 
-	// The param replaces the hosts of the authority. In those, "%40" counts as an
-	// "@", because the wrong one can be encoded. In a param, only "@" itself counts.
+	// The param replaces the hosts of the authority. Without an "@" that isn't encoded,
+	// it isn't checked. With one, its decoded hosts are checked in the same way as the
+	// authority's, where "%40" counts as an "@" too, as the wrong one can be encoded.
 	i := strings.IndexByte(p.shape[param.start:param.end], '@')
 	if i < 0 {
 		return nil
@@ -239,7 +240,8 @@ func (p *parsed) isPostgresPort(sp span) bool {
 }
 
 // decodePostgres returns the value of the part of a URL at sp. Each byte of a
-// placeholder is a NUL in it, as it is in shape.
+// placeholder is a NUL in it, as it is in shape. In a template, "$$" stands for "$",
+// but is left as it is: the value of "a$$b" is given as "a$$b".
 func decodePostgres(shape string, sp span) (string, *syntaxError) {
 	sp = trimSpaces(shape, sp)
 	var sb strings.Builder

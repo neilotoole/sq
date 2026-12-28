@@ -1,6 +1,33 @@
 package location
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+)
+
+// CheckSpans returns an error if a span of l, a location that parses, isn't inside
+// the text, if its parts aren't in order, or if the whole of a param or field
+// doesn't have its value at the end.
+func CheckSpans(l Loc) error {
+	p, _ := l.data().parse()
+	size := len(l.data().text)
+	if a := p.authority; a.start < 0 || a.end < a.start || a.end > size {
+		return errz.Errorf("bad authority: %+v", a)
+	}
+	prev := 0 // The end of the part before.
+	for i, pt := range p.parts {
+		whole := pt.span
+		if pt.kind == partParam {
+			whole = pt.whole
+		}
+		if whole.start < prev || pt.start < whole.start || pt.end < pt.start || pt.end != whole.end || pt.end > size {
+			return errz.Errorf("bad span in part %d: %+v", i, pt)
+		}
+		prev = pt.end
+	}
+	return nil
+}
 
 // PostgresSettings applies the parts of l, a Postgres location that parses, in
 // order, as pgx does to make its settings map. It's here because it needs the
