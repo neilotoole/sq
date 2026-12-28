@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
@@ -442,4 +443,37 @@ func TestTempDir_OpenFile_Windows(t *testing.T) {
 	require.Contains(t, fake.errs[0], "remove temp dir")
 	require.GreaterOrEqual(t, time.Since(start), time.Second,
 		"removal should retry before failing")
+}
+
+// TestIsolatePostgres verifies that pgx doesn't read the developer's envars, or the files in
+// their home directory.
+func TestIsolatePostgres(t *testing.T) {
+	const loc = "postgres://alice@db.example/sakila"
+	IsolatePostgres(t) // From the settings of whoever runs this test.
+	home := TempDir(t)
+	for _, name := range []string{"HOME", "USERPROFILE", "APPDATA"} {
+		t.Setenv(name, home)
+	}
+	write := func(name, text string) {
+		fpath := filepath.Join(home, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(fpath), 0o700))
+		require.NoError(t, os.WriteFile(fpath, []byte(text), 0o600))
+	}
+
+	write(".pgpass", "*:*:*:*:hunter2")
+	write("postgresql/pgpass.conf", "*:*:*:*:hunter2") // On Windows.
+	cfg, err := pgconn.ParseConfig(loc)
+	require.NoError(t, err)
+	require.Equal(t, "hunter2", cfg.Password)
+
+	write(".postgresql/root.crt", "not a certificate")
+	write("postgresql/root.crt", "not a certificate") // On Windows.
+	_, err = pgconn.ParseConfig(loc)
+	require.ErrorContains(t, err, "unable to add CA to cert pool")
+
+	t.Setenv("PGSSLMODE", "broken")
+	IsolatePostgres(t)
+	cfg, err = pgconn.ParseConfig(loc)
+	require.NoError(t, err)
+	require.Empty(t, cfg.Password)
 }

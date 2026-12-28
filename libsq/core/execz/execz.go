@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -206,8 +207,9 @@ func (c *Cmd) LogValue() slog.Value {
 	return slog.GroupValue(attrs...)
 }
 
-// Exec executes cmd. It returns an error if cmd is nil.
-func Exec(ctx context.Context, cmd *Cmd) (err error) {
+// Exec executes cmd. It returns an error if cmd is nil. Arg scrub masks secrets in
+// what the command writes to stderr, and in the error. It can be nil.
+func Exec(ctx context.Context, cmd *Cmd, scrub *secret.Scrubber) (err error) {
 	if cmd == nil {
 		return errz.New("execz: nil cmd")
 	}
@@ -241,7 +243,8 @@ func Exec(ctx context.Context, cmd *Cmd) (err error) {
 	execCmd.Stdout = cmd.Stdout
 
 	stderrBuf := &bytes.Buffer{}
-	execCmd.Stderr = io.MultiWriter(stderrBuf, cmd.Stderr)
+	stderr := scrub.Writer(io.MultiWriter(stderrBuf, cmd.Stderr))
+	execCmd.Stderr = stderr
 
 	switch {
 	case cmd.ProgressFromStderr:
@@ -277,7 +280,17 @@ func Exec(ctx context.Context, cmd *Cmd) (err error) {
 		}
 	}
 
-	if err = execCmd.Run(); err != nil {
+	err = execCmd.Run()
+	if closeErr := stderr.Close(); closeErr != nil {
+		if err == nil {
+			err = closeErr
+		} else {
+			// The write error can quote stderr, which must stay out of the log if it's sensitive.
+			closeErr = ErrorForLog(newExecError(cmd.ErrPrefix, cmd, execCmd, stderrBuf, closeErr))
+			lg.WarnIfError(lg.FromContext(ctx), "Write stderr of external cmd", closeErr)
+		}
+	}
+	if err != nil {
 		return newExecError(cmd.ErrPrefix, cmd, execCmd, stderrBuf, err)
 	}
 	return nil

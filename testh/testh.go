@@ -237,7 +237,7 @@ func (h *Helper) init() {
 		h.registry.AddProvider(drivertype.SQLite, &sqlite3.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Rqlite, &rqlite.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.DuckDB, &duckdb.Provider{Log: h.Log()})
-		h.registry.AddProvider(drivertype.Pg, &postgres.Provider{Log: h.Log()})
+		h.registry.AddProvider(drivertype.Pg, &postgres.Provider{Log: h.Log(), Scrubber: h.secretReg.Scrubber()})
 		h.registry.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.MySQL, &mysql.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: h.Log()})

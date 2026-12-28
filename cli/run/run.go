@@ -112,7 +112,8 @@ type Run struct {
 	ScratchSrcFn driver.ScratchSrcFunc
 
 	// SecretRegistry resolves ${scheme:path} placeholders in source Locations
-	// at connect time. Initialized once per run by preRun.
+	// at connect time, and holds the secrets to mask in errors and the log. It's
+	// created by initRun, and preRun registers the resolvers.
 	SecretRegistry *secret.Registry
 
 	// Files manages file access.

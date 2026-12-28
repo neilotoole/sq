@@ -5,6 +5,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/execz"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -25,6 +26,9 @@ import (
 //
 // Not every flag is applicable to all tools.
 type ToolParams struct {
+	// Scrubber gets the password that the tool connects with. It can be nil.
+	Scrubber *secret.Scrubber
+
 	// File is the path to the file.
 	File string
 
@@ -76,6 +80,7 @@ func DumpCatalogCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "pg_dump"}
 
@@ -125,6 +130,7 @@ func RestoreCatalogCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "pg_restore", CmdDirPath: true}
 	if p.Verbose {
@@ -174,6 +180,7 @@ func DumpClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{
 		Name:       "pg_dumpall",
@@ -229,6 +236,7 @@ func RestoreClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "psql", CmdDirPath: true}
 	if p.Verbose {
@@ -243,6 +251,9 @@ func RestoreClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 }
 
 type ExecToolParams struct {
+	// Scrubber gets the password that the tool connects with. It can be nil.
+	Scrubber *secret.Scrubber
+
 	// ScriptFile is the path to the script file.
 	// Only one of ScriptFile or CmdString will be set.
 	ScriptFile string
@@ -276,6 +287,7 @@ func ExecCmd(src *source.Source, p *ExecToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "psql"}
 	if !p.Verbose {

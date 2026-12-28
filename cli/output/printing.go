@@ -9,15 +9,20 @@ import (
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/timez"
 	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // Printing describes color and pretty-printing options.
 type Printing struct {
+	// Scrubber masks secrets in error text. It's nil-safe.
+	Scrubber *secret.Scrubber
+
 	// GeneratedAt is the time the output was generated (UTC). When non-zero,
 	// inspect's Markdown/HTML schema documents include a provenance line
 	// ("`sq inspect` @ `<timestamp>`"). A zero value omits it (e.g. in unit
@@ -547,6 +552,7 @@ func (pr *Printing) Clone() *Printing {
 	}
 
 	pr2 := &Printing{
+		Scrubber:               pr.Scrubber,
 		NewBufferFn:            pr.NewBufferFn,
 		monochrome:             pr.monochrome,
 		StripANSI:              pr.StripANSI,
@@ -580,6 +586,19 @@ func (pr *Printing) Clone() *Printing {
 	}
 
 	return pr2
+}
+
+// ErrText returns err's message, scrubbed, or "" if err is nil.
+func (pr *Printing) ErrText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return pr.Scrubber.Scrub(err.Error())
+}
+
+// HumanErrText returns errz.HumanMessage(err), scrubbed.
+func (pr *Printing) HumanErrText(err error) string {
+	return pr.Scrubber.Scrub(errz.HumanMessage(err))
 }
 
 // LogValue implements slog.LogValuer.

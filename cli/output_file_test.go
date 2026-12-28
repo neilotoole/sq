@@ -228,6 +228,7 @@ func TestConfigExport_OutputSymlink(t *testing.T) {
 // unchanged, and a successful one replaces it.
 func TestCmdDBDump_OutputFile(t *testing.T) {
 	tu.SkipWindows(t, "uses shell scripts as the dump tools")
+	tu.IsolatePostgres(t)
 
 	// Both tools write to the file named by the arg after -f, as pg_dump does,
 	// whether or not they then fail.
@@ -250,7 +251,7 @@ func TestCmdDBDump_OutputFile(t *testing.T) {
 			fpath := writeOldOutput(t)
 			setExitCode("1")
 			tr := testrun.New(t.Context(), t, nil).Hush().Add(src)
-			require.Error(t, tr.Exec("db", "dump", name, "@pg", "-o", fpath))
+			require.ErrorContains(t, tr.Exec("db", "dump", name, "@pg", "-o", fpath), "exit status 1")
 			requireOnlyFile(t, fpath, oldOutput)
 
 			setExitCode("0")
@@ -278,7 +279,7 @@ func TestCmdDBDump_OutputFile(t *testing.T) {
 			require.NoError(t, err)
 			defer f.Close()
 			setExitCode("1")
-			require.Error(t, tr.Reset().Exec("db", "dump", name, "@pg", "-o", pipe))
+			require.ErrorContains(t, tr.Reset().Exec("db", "dump", name, "@pg", "-o", pipe), "exit status 1")
 			fi, err := os.Lstat(pipe)
 			require.NoError(t, err)
 			require.NotZero(t, fi.Mode()&os.ModeNamedPipe)

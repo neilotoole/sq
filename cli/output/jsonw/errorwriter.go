@@ -92,7 +92,7 @@ func (w *errorWriter) Error(systemErr, humanErr error) {
 	hasParseErr := errors.As(systemErr, &pe)
 
 	if !w.pr.Verbose {
-		ed := ErrorDetail{Error: humanErr.Error()}
+		ed := ErrorDetail{Error: pr.ErrText(humanErr)}
 		if hasParseErr && len(pe.Issues) > 0 {
 			ed.ParseError = toParseErrorJSON(pe)
 		}
@@ -101,8 +101,8 @@ func (w *errorWriter) Error(systemErr, humanErr error) {
 	}
 
 	ed := ErrorDetail{
-		Error:     humanErr.Error(),
-		BaseError: systemErr.Error(),
+		Error:     pr.ErrText(humanErr),
+		BaseError: pr.ErrText(systemErr),
 		Tree:      errz.SprintTreeTypes(systemErr),
 	}
 	if hasParseErr && len(pe.Issues) > 0 {
@@ -119,7 +119,7 @@ func (w *errorWriter) Error(systemErr, humanErr error) {
 			st := &ErrorStack{
 				Trace: strings.ReplaceAll(fmt.Sprintf("%+v", sysStack.Frames), "\n\t", "\n  "),
 				Error: &StackError{
-					Message: sysStack.Error.Error(),
+					Message: pr.ErrText(sysStack.Error),
 					Tree:    errz.SprintTreeTypes(sysStack.Error),
 				},
 			}

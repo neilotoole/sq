@@ -401,6 +401,8 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		if loc, err = mungeLocationForType(ctx, typ, loc); err != nil {
 			return err
 		}
+		// ValidateSource's error can quote part of loc as it's typed, with "$$" for "$".
+		location.ParseLiteral(typ, loc).RegisterSecrets(ru.SecretRegistry.Scrubber(), nil)
 
 		// The pre-detection escape check covers bare file paths; munged
 		// file-DB locations (sqlite3:///path, duckdb:///path) carry the
@@ -442,7 +444,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	// Detection may rewrite src.Location (e.g. appending ?tls=true
 	// for a TLS-only rqlite endpoint), so it runs before the source
 	// is added to the collection and before Ping verifies it.
-	if err = detectConnParamsForAdd(ctx, cmd, drvr, src, ru.Config.Options); err != nil {
+	if err = detectConnParamsForAdd(ctx, cmd, ru.SecretRegistry, drvr, src, ru.Config.Options); err != nil {
 		return err
 	}
 
@@ -915,6 +917,11 @@ func resolveDriverType(
 	// but the byte-sniffing fallback opens the path, and it must read
 	// the same file the connect path will open.
 	interpreted := secret.Unescape(loc)
+	if location.KindOf(interpreted) == location.KindHTTP {
+		// DetectType can send a request with the location's secrets. Don't do this for
+		// a database: without its type, its driver's name could be masked too.
+		location.ParseLiteral(drivertype.None, interpreted).RegisterSecrets(ru.SecretRegistry.Scrubber(), nil)
+	}
 	typ, err := ru.Files.DetectType(ctx, handle, interpreted)
 	if err != nil {
 		if interpreted != loc {
@@ -965,7 +972,9 @@ func driverTypeFromResolved(
 	if fields.DriverType != drivertype.None {
 		return fields.DriverType, nil
 	}
-	// Fall back to file detection for locations without a driver scheme.
+	// Fall back to file detection for locations without a driver scheme. For a
+	// remote location, DetectType sends a request with its secrets.
+	location.ParseLiteral(drivertype.None, resolved).RegisterSecrets(ru.SecretRegistry.Scrubber(), nil)
 	return ru.Files.DetectType(ctx, handle, resolved)
 }
 
@@ -1129,7 +1138,7 @@ func urlHasPassword(loc string) bool {
 // here, while the source is being established and nothing yet
 // references it. Arg baseOpts is the base config options, which apply to
 // the probe under src's own options, but aren't added to src.
-func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
+func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command, reg *secret.Registry,
 	drvr driver.Driver, src *source.Source, baseOpts options.Options,
 ) error {
 	if cmdFlagIsSetTrue(cmd, flag.SkipVerify) {
@@ -1157,9 +1166,9 @@ func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
 	}
 
 	// len(refs) == 0 is guaranteed by the early return above, so
-	// ResolveSourceSecrets only unescapes "$$" and never consults the
-	// registry: pass nil rather than reaching back into the context.
-	probeSrc, err := driver.ResolveSourceSecrets(ctx, nil, src)
+	// ResolveSourceSecrets only unescapes "$$", and adds src's secrets to
+	// the registry's scrubber.
+	probeSrc, err := driver.ResolveSourceSecrets(ctx, reg, src)
 	if err != nil {
 		return err
 	}
