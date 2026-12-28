@@ -136,12 +136,7 @@ func execDBDumpCatalog(cmd *cobra.Command, args []string) error {
 			return nil, errz.Wrap(err, errPrefix)
 		}
 
-		execCmd.NoProgress = !OptProgress.Get(src.Options)
-		execCmd.Label = src.Handle + ": " + execCmd.Name
-		execCmd.Stdin = ru.Stdin
-		execCmd.Stdout = ru.Stdout
-		execCmd.Stderr = ru.ErrOut
-		execCmd.ErrPrefix = errPrefix
+		initDumpCmd(ru, src, execCmd, errPrefix)
 		return execCmd, nil
 	}
 
@@ -251,12 +246,7 @@ func execDBDumpCluster(cmd *cobra.Command, args []string) error {
 			return nil, errz.Wrap(err, errPrefix)
 		}
 
-		execCmd.NoProgress = !OptProgress.Get(src.Options)
-		execCmd.Label = src.Handle + ": " + execCmd.Name
-		execCmd.Stdin = ru.Stdin
-		execCmd.Stdout = ru.Stdout
-		execCmd.Stderr = ru.ErrOut
-		execCmd.ErrPrefix = errPrefix
+		initDumpCmd(ru, src, execCmd, errPrefix)
 		return execCmd, nil
 	}
 
@@ -270,4 +260,14 @@ func execDBDumpCluster(cmd *cobra.Command, args []string) error {
 		return errz.Err(err)
 	}
 	return execDump(cmd.Context(), dumpFile, ru.SecretRegistry.Scrubber(), newCmd)
+}
+
+// initDumpCmd sets the fields of execCmd that are the same for each command that dumps src.
+func initDumpCmd(ru *run.Run, src *source.Source, execCmd *execz.Cmd, errPrefix string) {
+	execCmd.NoProgress = !OptProgress.Get(src.Options)
+	execCmd.Label = src.Handle + ": " + execCmd.Name
+	execCmd.Stdin = ru.Stdin
+	execCmd.Stdout = ru.Stdout
+	execCmd.Stderr = ru.ErrOut
+	execCmd.ErrPrefix = errPrefix
 }
