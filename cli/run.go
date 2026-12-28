@@ -169,34 +169,6 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 		ru.Stdin = f
 	}
 
-	// During execution, --output redirects stdout to the destination file.
-	// Completion must leave that file alone.
-	if !completing && cmdFlagChanged(ru.Cmd, flag.FileOutput) && !cmdRequiresPlainStdout(ru.Cmd) {
-		fpath, _ := ru.Cmd.Flags().GetString(flag.FileOutput)
-		fpath, err := filepath.Abs(fpath)
-		if err != nil {
-			return errz.Wrapf(err, "failed to get absolute path for --%s", flag.FileOutput)
-		}
-
-		if err = checkScriptNotOutput(ru, fpath); err != nil {
-			return err
-		}
-
-		// Ensure the parent dir exists
-		err = os.MkdirAll(filepath.Dir(fpath), os.ModePerm)
-		if err != nil {
-			return errz.Wrapf(err, "failed to make parent dir for --%s", flag.FileOutput)
-		}
-
-		f, err := os.Create(fpath)
-		if err != nil {
-			return errz.Wrapf(err, "failed to open file specified by flag --%s", flag.FileOutput)
-		}
-
-		ru.Cleanup.AddC(f) // Make sure the file gets closed eventually
-		ru.Stdout = f
-	}
-
 	cmdOpts, err := getOptionsFromCmd(ru.Cmd)
 	if err != nil {
 		return err
@@ -226,6 +198,13 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 		ru.SecretRegistry.Register("op", op.NewResolver())
 
 		if err = FinishRunInit(ctx, ru); err != nil {
+			return err
+		}
+	}
+
+	// Completion must leave the --output file alone.
+	if !completing {
+		if err = initOutputFile(ctx, ru); err != nil {
 			return err
 		}
 	}

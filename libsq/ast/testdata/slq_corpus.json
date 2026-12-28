@@ -2929,7 +2929,7 @@
   },
   {
     "query": "@q.a | !.v",
-    "result": "line 1, col 8: unsupported operator '!'"
+    "result": "ok"
   },
   {
     "query": "@q.a | # note",
@@ -3253,7 +3253,7 @@
   },
   {
     "query": "@q.a | where(!(.v == 1))",
-    "result": "line 1, col 14: unsupported operator '!'"
+    "result": "ok"
   },
   {
     "query": "@q.a | where(-.v < 0)",
@@ -3277,7 +3277,7 @@
   },
   {
     "query": "@q.a | ~.v",
-    "result": "line 1, col 8: unsupported operator '~'"
+    "result": "ok"
   },
   {
     "query": "@q.a#note",

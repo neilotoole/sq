@@ -1258,34 +1258,31 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 		handle      string
 		wantUser    bool // SQLite has no auth; SQL Server doesn't populate it.
 		wantSize    bool // every SAKILA DB has data, so size > 0 is expected.
-		wantProps   bool // DBProperties map should be non-empty.
 		wantFKs     bool // FK metadata. ClickHouse has no FK support.
 		wantPKIndex bool // PK-backing index surfaced as a [metadata.Index] entry.
 	}{
-		{handle: sakila.SL3, wantUser: false, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		{handle: sakila.Pg, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		{handle: sakila.My, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		{handle: sakila.Maria, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		{handle: sakila.MS, wantUser: false, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		{handle: sakila.CH, wantUser: true, wantSize: true, wantProps: true, wantFKs: false, wantPKIndex: false},
-		{handle: sakila.Ora, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		// DuckDB's getSourceMetadata doesn't populate Source.DBProperties
-		// today (the driver exposes DBProperties via its SQLDriver method
-		// but doesn't wire it into source-level inspect). DuckDB also
-		// doesn't surface PK-backing indexes via duckdb_indexes().
-		{handle: sakila.Duck, wantUser: false, wantSize: true, wantProps: false, wantFKs: true, wantPKIndex: false},
+		{handle: sakila.SL3, wantUser: false, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.Pg, wantUser: true, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.My, wantUser: true, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.Maria, wantUser: true, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.MS, wantUser: false, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.CH, wantUser: true, wantSize: true, wantFKs: false, wantPKIndex: false},
+		{handle: sakila.Ora, wantUser: true, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.RQ, wantUser: false, wantSize: false, wantFKs: true, wantPKIndex: false},
+		// DuckDB leaves the PK information on Column.PrimaryKey.
+		{handle: sakila.Duck, wantUser: false, wantSize: true, wantFKs: true, wantPKIndex: false},
 		// Databricks has no indexes: its PK and FK are informational
 		// constraints. It reports no size: information_schema has none, and
 		// a DESCRIBE DETAIL per table would add a statement per table to
 		// inspect.
-		{handle: sakila.DBX, wantUser: true, wantSize: false, wantProps: true, wantFKs: true, wantPKIndex: false},
+		{handle: sakila.DBX, wantUser: true, wantSize: false, wantFKs: true, wantPKIndex: false},
 		// Cassandra finds a row by its primary key without an index, and has no
 		// foreign keys. It doesn't report the size of a table on every node.
-		{handle: sakila.Cass, wantUser: true, wantSize: false, wantProps: true, wantFKs: false, wantPKIndex: false},
+		{handle: sakila.Cass, wantUser: true, wantSize: false, wantFKs: false, wantPKIndex: false},
 		// BigQuery has no server properties and no indexes: its keys are
 		// informational constraints. sq reports neither the login's user nor the
 		// size of the dataset, only that of each table.
-		{handle: sakila.BQ, wantUser: false, wantSize: false, wantProps: false, wantFKs: true, wantPKIndex: false},
+		{handle: sakila.BQ, wantUser: false, wantSize: false, wantFKs: true, wantPKIndex: false},
 	}
 
 	for _, tc := range testCases {
@@ -1328,8 +1325,20 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 				require.NotNil(t, md.Size, "Size")
 				require.Positive(t, *md.Size, "Size")
 			}
-			if tc.wantProps {
-				require.NotEmpty(t, md.DBProperties, "DBProperties")
+			require.Empty(t, md.DBProperties, "DBProperties is loaded by inspect")
+			wantSemver := md.DBSemver
+			if tc.handle == sakila.RQ {
+				require.NotNil(t, md.DBDialect)
+				require.Equal(t, "SQLite", md.DBDialect.Name)
+				require.NotEmpty(t, md.DBDialect.Semver)
+				wantSemver = md.DBDialect.Semver
+			} else {
+				require.Nil(t, md.DBDialect)
+			}
+			if wantSemver != "" {
+				gotSemver, semverErr := grip.DBSemver(th.Context)
+				require.NoError(t, semverErr)
+				require.Equal(t, wantSemver, gotSemver)
 			}
 
 			// Per-table invariants. Every table/view returned from

@@ -243,6 +243,7 @@ func (d *driveri) Renderer() *render.Renderer {
 		return defaultLiteralFn(rc, lit)
 	}
 
+	r.LogicalNot = render.LogicalNotValueEqualsZero
 	return r
 }
 

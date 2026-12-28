@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -41,7 +42,14 @@ func (g *grip) DB(context.Context) (*sql.DB, error) {
 
 // SQLDriver implements driver.Grip.
 func (g *grip) SQLDriver() driver.SQLDriver {
-	return g.drvr
+	// DBProperties runs outside the metadata loaders. Keep its retry
+	// override local to this source, since the registry shares the driver.
+	if !tuning.OptMaxRetryInterval.IsSet(g.src.Options) {
+		return g.drvr
+	}
+	d := *g.drvr
+	d.retryInterval = new(tuning.OptMaxRetryInterval.Get(g.src.Options))
+	return &d
 }
 
 // Source implements driver.Grip.
