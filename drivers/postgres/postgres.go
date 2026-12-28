@@ -1139,17 +1139,13 @@ func rewriteUnparsed(text, catalog string,
 	return base, nil
 }
 
-// Postgres splits startup options on unescaped whitespace, then removes
-// backslash escapes. Decode only for matching so other arguments keep
-// their original escapes.
-var (
-	startupArg    = regexp.MustCompile(`(?s)(?:\\.|[^\\[:space:]])+`)
-	startupEscape = regexp.MustCompile(`(?s)\\(.)`)
-)
+// startupEscape matches a backslash escape in startup options. Decode only
+// for matching so other arguments keep their original escapes.
+var startupEscape = regexp.MustCompile(`(?s)\\(.)`)
 
 // withoutSearchPath removes search_path assignments from a URL's options.
 func withoutSearchPath(opts string) string {
-	args := startupArg.FindAllString(opts, -1)
+	args := location.SplitPostgresOptions(opts)
 	keep := args[:0]
 	for i := 0; i < len(args); i++ {
 		start := i
