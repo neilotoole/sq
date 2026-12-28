@@ -194,8 +194,23 @@ $ sq config edit
 $ sq config edit @sales_db
 ```
 
-`sq` opens the editor named in envar `$SQ_EDITOR`, or else in `$EDITOR`. For a source, the editor
-shows something like this:
+By default, `sq` opens `vi`, or Notepad on Windows. To use another editor, set envar `EDITOR`:
+
+```shell
+$ EDITOR=nano sq config edit
+```
+
+To use it every time, add this line to your shell's startup file, such as `~/.zshrc`:
+
+```shell
+export EDITOR=nano
+```
+
+Many other tools use `EDITOR` too. To choose an editor just for `sq`, set `SQ_EDITOR` instead. An
+editor that opens in its own window needs a flag to make `sq` wait until you close the file. For VS
+Code, that's `EDITOR="code --wait"`.
+
+For a source, the editor shows something like this:
 
 ```yaml
 handle: "@sales_db"
