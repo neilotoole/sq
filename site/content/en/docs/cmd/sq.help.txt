@@ -88,7 +88,6 @@ Available Commands:
   sql         Execute DB-native SQL query or statement
   diff        BETA: Compare sources, or tables
   tbl         Useful table actions (copy, truncate, drop)
-  db          Useful database actions
   config      Manage config
   driver      Manage drivers
   cache       Manage cache

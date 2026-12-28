@@ -200,7 +200,7 @@ names another. In a join, a table without a handle comes from the leftmost table
 cat actor.csv | sq '@db.film_actor | join(@stdin.data, .actor_id)'
 ```
 
-## Inspect, diff, tables, databases
+## Inspect, diff, tables
 
 | Command                             | Purpose                                                                              |
 | ----------------------------------- | ------------------------------------------------------------------------------------ |
@@ -208,7 +208,6 @@ cat actor.csv | sq '@db.film_actor | join(@stdin.data, .actor_id)'
 | `sq inspect @h -f mermaid-erd`      | Entity-relationship diagram; also `--markdown`, `--html`, `-f svg-erd`, `-f png-erd` |
 | `sq diff @a @b` (BETA)              | Compare metadata or row data of sources or tables. [Docs](https://sq.io/docs/diff/)  |
 | `sq tbl copy` / `truncate` / `drop` | Table operations. [Copy](https://sq.io/docs/cmd/tbl-copy/)                           |
-| `sq db exec` / `dump` / `restore`   | Run a SQL script; dump or restore a database with the engine's own tools             |
 | `sq driver ls`                      | Drivers in this build                                                                |
 | `sq config ls` / `get` / `set`      | Options. [Config](https://sq.io/docs/config/)                                        |
 | `sq cache clear @h`                 | Drop cached ingest data for a file source (stale results after a file change)        |

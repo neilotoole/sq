@@ -13,7 +13,7 @@ Examples:
 
 Commands:
   Sources     add  ls  src  group  mv  rm  ping
-  Data        inspect  explore  sql  diff  tbl  db
+  Data        inspect  explore  sql  diff  tbl
   Settings    config  driver  cache
   Tools       completion  version  jsonschema  skill  help
 
