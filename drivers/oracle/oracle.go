@@ -225,6 +225,9 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.FunctionResultKinds[ast.FuncNameCount] = kind.Int
 	r.FunctionResultKinds[ast.FuncNameCountUnique] = kind.Int
 	r.FunctionResultKinds[ast.FuncNameRowNum] = kind.Int
+	r.BitwiseNot = renderBitwiseNot
+	// Oracle before 23ai has no boolean type, so NOT applies only to a predicate.
+	r.LogicalNot = render.LogicalNotValueEqualsZero
 	return r
 }
 
