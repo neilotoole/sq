@@ -179,6 +179,11 @@ func TestUse(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "sakila", keyspace)
 
+	// It's valid, but returns no rows.
+	//nolint:sqlclosecheck,rowserrcheck // There are no rows.
+	_, err = conn.QueryContext(th.Context, "USE system")
+	require.EqualError(t, err, "cassandra: USE is not a query")
+
 	// If the statement fails, the keyspace is still the same.
 	_, err = conn.ExecContext(th.Context, "USE nope")
 	require.EqualError(t, err, "keyspace {nope} does not exist")

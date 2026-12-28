@@ -85,7 +85,10 @@ id  name
 
 - `INSERT ... FROM INFILE`, `INSERT` with `input()`, and `SELECT ... INTO OUTFILE` aren't supported.
   They need ClickHouse's own client.
-- ClickHouse has no transactions by default. If a statement fails, what ran before it stays.
+- In a file with Windows line endings, a blank line doesn't end the data of an `INSERT`, as in
+  ClickHouse's own client. The data then goes on to the end of the file.
+- ClickHouse has no transactions by default. If a statement fails, what ran before it stays. An
+  `INSERT` that fails can leave some of its rows in the table.
 - ClickHouse is slow at running many small `INSERT` statements. Put many rows in each one instead.
 - If a statement takes longer than five minutes, `sq` stops waiting for it, and the script fails. To
   allow more time, add `read_timeout` to the source's location, such as `?read_timeout=1h`.

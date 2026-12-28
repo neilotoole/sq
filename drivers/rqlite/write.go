@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"unicode/utf8"
 
 	"github.com/rqlite/gorqlite"
 
@@ -105,6 +106,11 @@ func write(ctx context.Context, db sqlz.DB, withTx bool,
 	stmts []gorqlite.ParameterizedStatement,
 ) (results []gorqlite.WriteResult, err error) {
 	log := lg.FromContext(ctx)
+	for _, stmt := range stmts {
+		if !utf8.ValidString(stmt.Query) {
+			return nil, errNotUTF8("SQL")
+		}
+	}
 
 	var conn *sql.Conn
 	switch v := db.(type) {

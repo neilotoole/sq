@@ -117,6 +117,14 @@ func TestExecScript(t *testing.T) {
 			"pragma", "PRAGMA table_info(tbl); PRAGMA foreign_keys = OFF; PRAGMA foreign_key_check(tbl);", 4, 0, 0,
 			[]string{"[[0 a INTEGER 0 <nil> 1] [1 b TEXT 0 <nil> 0]]", "[]"},
 		},
+		{
+			// Queries run where the writes do. So do settings such as PRAGMA
+			// case_sensitive_like, but a test of those would change the server.
+			"temp_shadows", insert + "CREATE TEMP TABLE tbl(a, b); INSERT INTO tbl VALUES (5, 'temp');\n" +
+				"SELECT b FROM tbl; DROP TABLE temp.tbl; SELECT b FROM tbl ORDER BY a;",
+			7, 3, 2,
+			[]string{"[[temp]]", "[[x;] [y]]"},
+		},
 		{"queries", "VALUES (1), (2); ;; VACUUM; SELECT 3 AS n -- ;", 4, 0, 0, []string{"[[1] [2]]", "[[3]]"}},
 	}
 	for _, tc := range testCases {
@@ -172,6 +180,14 @@ func TestExecScript_Error(t *testing.T) {
 		{
 			"pragma", "PRAGMA journal_mode = DELETE;",
 			"s.sql:2: statement 2 failed (1 completed): ", "disallowed pragma", 0, 0,
+		},
+		{
+			"returning_lost", "INSERT INTO tbl VALUES (1) RETURNING\na;",
+			"s.sql:2: statement 2 failed (1 completed): ", "changes were kept, but the server didn't return the rows", 1, 0,
+		},
+		{
+			"not_utf8", "INSERT INTO tbl VALUES ('\xe9');",
+			"s.sql:2: statement 2 failed (1 completed): ", "not valid UTF-8", 0, 0,
 		},
 		{"attach", "ATTACH ':memory:' AS m;", "s.sql:2: statement 2 failed (1 completed): ", "not authorized", 0, 0},
 		{

@@ -9,17 +9,37 @@ import (
 )
 
 // insertScanner finds the data of an INSERT statement, for Rules.InsertData. It's
-// given each token of the statement, from INSERT on.
+// given each token of the statement after INSERT.
 type insertScanner struct {
 	// source is the keyword that says where the rows come from: "VALUES", "FORMAT"
 	// or "SELECT". It's empty if that hasn't been found yet.
 	source string
 
+	// openWord is the first word in parentheses, if only opening ones came before it:
+	// the start of a query, or the name of a column. It's empty otherwise.
+	openWord string
+
 	prev  string // The previous token.
-	depth int    // Depth of nested parentheses.
+	depth int    // Depth of nested parentheses, brackets and braces.
+
+	// target is how much of the name of the table has been read.
+	target insertTarget
+
+	// isFunction is true for "INSERT INTO FUNCTION f(a)".
+	isFunction bool
+
+	// atOpen is true if the statement's tokens in parentheses, so far, are only
+	// opening ones. So SELECT can come next, as in "INSERT INTO t (SELECT 1)".
+	atOpen bool
+
+	// afterFrom is true if FROM, outside parentheses, is the previous token.
+	afterFrom bool
 
 	// returning is true if the statement has a RETURNING clause.
 	returning bool
+
+	// callsInput is true if the statement calls the function input, before INSERT.
+	callsInput bool
 
 	// hasValues is true if anything follows VALUES.
 	hasValues bool
@@ -28,16 +48,46 @@ type insertScanner struct {
 	hasData bool
 }
 
+// insertTarget is the type of insertScanner.target.
+type insertTarget int
+
+const (
+	targetInto  insertTarget = iota // INTO is next.
+	targetStart                     // Then TABLE or FUNCTION, or the name.
+	targetTable                     // Then FUNCTION, or the name.
+	targetName                      // Then the name, or a part of it.
+	targetParam                     // Then the rest of a parameter, as in "{t:Identifier}".
+	targetDot                       // Then a dot and another part, or what follows the name.
+	targetEnd                       // The whole name has been read.
+)
+
 // token returns true if tok is the name of a format, so that the data comes next.
 // The error is for data that isn't in the script. The database would wait for the
 // client to send it.
 func (i *insertScanner) token(kind tokenKind, tok string) (dataNext bool, err error) {
 	prev := i.prev
 	i.prev = tok
+	if i.readTarget(tok) {
+		return false, nil
+	}
+	afterName := i.target == targetDot
+	i.target = targetEnd
+
+	if i.callsInput || (!afterName && isInputCall(prev, tok)) {
+		return false, errz.New("INSERT with input() is not supported")
+	}
+
+	atOpen := i.atOpen
+	i.atOpen = false
 	switch tok {
 	case "(":
+		// In "RETURNING (SELECT 1)", or after the name of a function, it's not the source.
+		notSource := strings.EqualFold(prev, "RETURNING") || (afterName && i.isFunction)
+		i.atOpen = atOpen || (i.depth == 0 && !notSource)
 		i.depth++
-	case ")":
+	case "[", "{":
+		i.depth++
+	case ")", "]", "}":
 		i.depth--
 	}
 
@@ -45,44 +95,130 @@ func (i *insertScanner) token(kind tokenKind, tok string) (dataNext bool, err er
 	case "VALUES":
 		i.hasValues = i.hasValues || tok != ";"
 	case "FORMAT":
-		if strings.EqualFold(tok, "VALUES") {
+		if strings.EqualFold(unquoteName(tok), "VALUES") {
 			// "FORMAT Values" is the same as "VALUES".
 			i.source = "VALUES"
 			return false, nil
 		}
-		return kind == tokWord, nil
-	case "SELECT":
-		if tok == "(" && strings.EqualFold(prev, "INPUT") {
-			return false, errz.New("INSERT with input() is not supported")
-		}
-	default:
-		if kind == tokWord {
-			return false, i.findSource(prev, tok)
-		}
+		return kind == tokWord || unquoteName(tok) != tok, nil
+	case "":
+		return false, i.findSource(kind, prev, tok, atOpen)
 	}
 	return false, nil
 }
 
-// findSource handles a word that can be the source, or come before it.
-func (i *insertScanner) findSource(prev, word string) error {
-	word = strings.ToUpper(word)
+// readTarget returns true if tok is INTO, or is part of the name of the table.
+func (i *insertScanner) readTarget(tok string) bool {
+	switch i.target {
+	case targetInto:
+		i.target = targetStart
+	case targetStart, targetTable:
+		switch {
+		case i.target == targetStart && strings.EqualFold(tok, "TABLE"):
+			i.target = targetTable
+		case strings.EqualFold(tok, "FUNCTION"):
+			i.target, i.isFunction = targetName, true
+		default:
+			i.readName(tok)
+		}
+	case targetName:
+		i.readName(tok)
+	case targetParam:
+		if tok == "}" {
+			i.target = targetDot
+		}
+	case targetDot:
+		if tok != "." {
+			return false
+		}
+		i.target = targetName
+	case targetEnd:
+		return false
+	}
+	return true
+}
+
+// readName handles the first token of a part of the table's name.
+func (i *insertScanner) readName(tok string) {
+	i.target = targetDot
+	if tok == "{" {
+		i.target = targetParam
+	}
+}
+
+// findSource handles a token that can be the source, or come before it. Arg atOpen
+// is that of insertScanner before tok.
+func (i *insertScanner) findSource(kind tokenKind, prev, tok string, atOpen bool) error {
+	if i.openWord != "" {
+		switch {
+		case tok == "." && prev == i.openWord:
+			return nil // As in "(select.a, b)" or "(SELECT .5)".
+		case prev == ".":
+			if tok[0] >= '0' && tok[0] <= '9' {
+				i.source = "SELECT"
+			}
+		case tok != "," && tok != ")":
+			i.source = "SELECT"
+		}
+		i.openWord = ""
+		return nil
+	}
+	word := strings.ToUpper(tok)
+	if i.afterFrom {
+		if word == "INFILE" {
+			return errz.New("INSERT ... FROM INFILE is not supported")
+		}
+		i.source = "SELECT" // As in "INSERT INTO t FROM u SELECT a".
+		return nil
+	}
+	if kind != tokWord {
+		return nil
+	}
+
 	switch {
-	case prev == "." || isAnyOf(prev, "INSERT", "INTO", "TABLE", "FUNCTION"):
-		// It's a name.
-	case i.depth == 1 && prev == "(" && !i.returning && (word == "SELECT" || word == "WITH"):
-		// As in "INSERT INTO t (SELECT 1)".
-		i.source = "SELECT"
+	case atOpen && isAnyOf(word, "SELECT", "WITH", "FROM"):
+		i.openWord = tok
 	case i.depth > 0:
-	case word == "VALUES", word == "FORMAT":
+	case prev == "," || strings.EqualFold(prev, "SETTINGS"):
+		// It's the name of a setting.
+	case word == "FROM":
+		i.afterFrom = true
+	case isAnyOf(word, "VALUES", "FORMAT"):
 		i.source = word
-	case word == "SELECT", word == "WITH":
+	case isAnyOf(word, "SELECT", "WITH"):
 		i.source = "SELECT"
-	case word == "INFILE" && strings.EqualFold(prev, "FROM"):
-		return errz.New("INSERT ... FROM INFILE is not supported")
 	case word == "RETURNING":
 		i.returning = true
 	}
 	return nil
+}
+
+// tokenBeforeInsert is given each token of the WITH clause that comes before
+// INSERT. Args depth and prev2 are the depth of nested parentheses and the token
+// before prev.
+func (i *insertScanner) tokenBeforeInsert(prev2, prev, tok string, depth int) {
+	// As in "WITH input (a) AS (SELECT 1)", it can be a name.
+	isName := depth == 0 && (prev2 == "," || isAnyOf(prev2, "WITH", "RECURSIVE"))
+	if isInputCall(prev, tok) && !isName {
+		i.callsInput = true
+	}
+}
+
+// isInputCall returns true if prev and tok are the start of "input('a Int8')",
+// which returns the rows that the client sends.
+func isInputCall(prev, tok string) bool {
+	return tok == "(" && strings.EqualFold(unquoteName(prev), "INPUT")
+}
+
+// unquoteName returns the name that tok has in quotes. If tok isn't a quoted name,
+// it returns tok. It doesn't replace escapes.
+func unquoteName(tok string) string {
+	for _, quotes := range [][2]string{{`"`, `"`}, {"`", "`"}, {"“", "”"}} {
+		if name, ok := strings.CutPrefix(tok, quotes[0]); ok {
+			return strings.TrimSuffix(name, quotes[1])
+		}
+	}
+	return tok
 }
 
 // checkEnd returns an error if the statement ends without the data that it needs.
@@ -93,9 +229,16 @@ func (i *insertScanner) checkEnd() error {
 	return nil
 }
 
-// scanInsert gives a token of an INSERT to insert. If the statement's data comes
-// next, it reads that, and sets insert.hasData.
-func (s *Splitter) scanInsert(insert *insertScanner, kind tokenKind, tok string) error {
+// scanInsert gives a token of a statement to scan, and to insert if the statement is
+// an INSERT. If the statement's data comes next, it reads that, and sets
+// insert.hasData.
+func (s *Splitter) scanInsert(scan *verbScanner, insert *insertScanner, kind tokenKind, tok string) error {
+	if scan.verb == "WITH" {
+		insert.tokenBeforeInsert(scan.prev2, scan.prev, tok, scan.depth)
+	}
+	if isVerb := scan.token(kind, tok); isVerb || scan.verb != "INSERT" {
+		return nil
+	}
 	dataNext, err := insert.token(kind, tok)
 	if err != nil || !dataNext {
 		return err
@@ -121,32 +264,31 @@ func (s *Splitter) readInsertData() error {
 	if s.peek(";") {
 		return errNoInsertData()
 	}
-	if s.peek("\r\n") {
-		if err := s.readBytes(1); err != nil {
-			return err
-		}
-	}
-	if s.peek("\n") {
-		if err := s.readBytes(1); err != nil {
-			return err
+	// The database skips these too, and then waits if there's nothing else.
+	for _, c := range []string{"\r", "\n"} {
+		if s.peek(c) {
+			if err := s.readBytes(1); err != nil {
+				return err
+			}
 		}
 	}
 
 	start := len(s.buf)
 	for {
 		c, err := s.readByte()
-		if errors.Is(err, io.EOF) {
-			if len(s.buf) == start {
-				return errNoInsertData()
-			}
-			return nil
-		}
-		if err != nil {
+		isEOF := errors.Is(err, io.EOF)
+		if err != nil && !isEOF {
 			return err
 		}
-		if c == '\n' && s.peek("\n") {
-			s.buf = s.buf[:len(s.buf)-1]
-			return nil
+		if !isEOF && (c != '\n' || !s.peek("\n")) {
+			continue
 		}
+		if !isEOF {
+			s.buf = s.buf[:len(s.buf)-1]
+		}
+		if len(s.buf) == start {
+			return errNoInsertData()
+		}
+		return nil
 	}
 }
