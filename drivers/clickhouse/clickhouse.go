@@ -639,6 +639,31 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
+// connInput returns the location that doOpen passes to clickhouse-go: see
+// connLocation.
+func connInput(ctx context.Context, src *source.Source) (string, error) {
+	log := lg.FromContext(ctx)
+
+	// Apply default port if not specified. This is a fallback for legacy sources
+	// that may have been added before ValidateSource applied the default port.
+	// Unlike some other database drivers (e.g. pgx for Postgres), clickhouse-go
+	// does not apply a default port automatically.
+	loc, portAdded, err := connLocation(src)
+	if err != nil {
+		return "", err
+	}
+
+	if portAdded != 0 {
+		log.Debug(
+			"Applied default ClickHouse port at connection time",
+			lga.Src, src.Handle,
+			lga.Default, portAdded,
+		)
+	}
+
+	return loc, nil
+}
+
 // doOpen creates the underlying sql.DB connection to ClickHouse.
 // It handles default port application and connection pool configuration. If src
 // has a schema override, it's the current database of every connection, as on
@@ -649,23 +674,10 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 // and other methods that need temporary connections (e.g., Ping, Truncate).
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
-	log := lg.FromContext(ctx)
 
-	// Apply default port if not specified. This is a fallback for legacy sources
-	// that may have been added before ValidateSource applied the default port.
-	// Unlike some other database drivers (e.g. pgx for Postgres), clickhouse-go
-	// does not apply a default port automatically.
-	loc, portAdded, err := connLocation(src)
+	loc, err := connInput(ctx, src)
 	if err != nil {
 		return nil, err
-	}
-
-	if portAdded != 0 {
-		log.Debug(
-			"Applied default ClickHouse port at connection time",
-			lga.Src, src.Handle,
-			lga.Default, portAdded,
-		)
 	}
 
 	db, err := sql.Open("clickhouse", loc)
