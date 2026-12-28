@@ -158,8 +158,10 @@ ambiguous. `Ambiguous` is true if:
 - In a keyword string, any other safe param has a `=` in its value.
 
 If it's false, the whole error is shown, with the location's secrets masked. See
-[Errors and logs](#errors-and-logs). For an ambiguous location, masking isn't enough: a server can
-cut a long name short, and then what it quotes doesn't match.
+[Errors and logs](#errors-and-logs). The exception is if a host that pgx reads has an `@` in it, as
+in `postgres:///d?host=h1,a%40b`, and isn't the path of a socket. Then too, the error gives only the
+reason. For an ambiguous location, masking isn't enough: a server can cut a long name short, and
+then what it quotes doesn't match.
 
 ### What can still show
 
@@ -207,7 +209,9 @@ are for Postgres:
 | 5. A name isn't masked, even if a secret is the same                                                             | `postgres://alice:sales@h/sales`             | `database "sales" does not exist`                  | `database "sales" does not exist`                  |
 | 6. If the location is [masked in full](#masked-in-full), so is each word in it                                   | `postgres://alice:2024/Winter@h/d`           | `could not translate host name "alice" to address` | `could not translate host name "xxxxx" to address` |
 
-- **Rule 2** is also for a setting in `options`, and for the value of a placeholder.
+- **Rule 2** is also for a setting in `options`. It's for the value of a placeholder too, but not in
+  a password or a param that `sq` knows is secret. So if `PW` is `123`, that's masked for
+  `postgres://alice:${env:PW}@h/d`.
 - **Rule 3** is needed because the server quotes only the setting that it rejects. A value isn't
   masked if `sq ls` shows it elsewhere in the location, as in `options=endpoint%3Dep-1` for the host
   `ep-1.example.com`.
@@ -239,7 +243,7 @@ failed for user "alice"`.
 
 - **The password in a SQL Server keyword string,** such as `server=db;password=hunter2`, if it's
   typed there. To find it, `sq` has to split the string as the driver does. A password from a
-  placeholder is masked.
+  placeholder is masked, except as in rule 2.
 - **The username in an HTTP URL,** which can be an access token.
 - **Part of a secret in a parsing error,** for a driver other than Postgres. If the driver's library
   can't parse a location, `sq` can show the library's error, with the secrets masked. But the
@@ -248,7 +252,8 @@ failed for user "alice"`.
 - **The query in an SLQ syntax error.** The error gives positions in the query, and masking would
   make them wrong.
 
-[#2101](https://github.com/neilotoole/sq/issues/2101) covers the first three.
+The first three are part of the work on the location model in
+[#2101](https://github.com/neilotoole/sq/issues/2101).
 
 ## The Postgres grammar
 
@@ -336,11 +341,10 @@ aren't shown.
 4. Go through the rules in `display.go`, which are written for pgx. Check each one against how your
    library reads a location that's typed wrong, and against what it quotes in its errors.
 5. Add your driver's rules to `RegisterSecrets`, so that [errors and logs](#errors-and-logs) mask
-   what `Display` masks. Add cases to `TestLoc_RegisterSecrets`, and templates to
-   `FuzzRegisterSecrets`. In the driver, do what [Secrets in errors](./DRIVERS.md#secrets-in-errors)
-   says.
-6. Write a fuzz test like `FuzzParsePostgres`, and add each place where a password can be to
-   `FuzzLoc`.
+   what `Display` masks, and add cases to `TestLoc_RegisterSecrets`. In the driver, do what
+   [Secrets in errors](./DRIVERS.md#secrets-in-errors) says.
+6. Write two fuzz tests that check against your driver's library: one like `FuzzParsePostgres`, and
+   one like `FuzzRegisterSecrets`. Also add each place where a password can be to `FuzzLoc`.
 7. Add locations to [`corpus.txt`](../testh/loccorpus/corpus.txt), and update the golden files with
    the command in the [driver ship checklist](./DRIVERS.md#driver-ship-checklist). Only lines for
    your driver should change. Check each one.

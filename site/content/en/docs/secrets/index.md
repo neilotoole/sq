@@ -102,13 +102,10 @@ HANDLE      ACTIVE  DRIVER    LOCATION                                          
 `sq` also masks the password and secret parameters of a URL in errors and logs,
 even if it's the database or a tool such as `pg_dump` that quotes them. `--reveal`
 doesn't change that. So an ordinary word in an error can show as `xxxxx`, if it's
-the same as the password or a masked parameter. For example, this source's
-location has `role=reader`, but the database has no such role:
-
-```shell
-$ sq ping @sakila/pg
-@sakila/pg       7ms  fail  ping @sakila/pg: failed to connect to `user=sakila database=sakila`: 127.0.0.1:55439 (127.0.0.1): server error: FATAL: role "xxxxx" does not exist (SQLSTATE 22023)
-```
+the same as the password or a masked parameter. For example, if a Postgres location
+has `role=reader`, but there's no such role, the error is
+`role "xxxxx" does not exist`. Check a log before you share it, because `sq` can't
+recognize every form of a secret.
 
 `--reveal` is a display flip on data that `sq` already has loaded. It applies
 to every command that prints a source location, plus
