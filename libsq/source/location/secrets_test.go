@@ -464,6 +464,28 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			drivertype.ClickHouse, "http://h:8123/d?password=p%40ss2", nil,
 			"Basic ZGVmYXVsdDpwQHNzMg==", "Basic xxxxx",
 		},
+		// An empty param replaces the login before the "@" too: "default:pw1" and "alice:".
+		{
+			drivertype.ClickHouse, "http://alice:pw1@h:8123/d?username=", nil,
+			"Basic ZGVmYXVsdDpwdzE=", "Basic xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "http://alice:pw1@h:8123/d?password=", nil,
+			"Basic YWxpY2U6cHcx Basic YWxpY2U6", "Basic YWxpY2U6cHcx Basic YWxpY2U6",
+		},
+		// If a param is repeated, the library reads the first: "carol:pw2" and "bob:pw1".
+		{
+			drivertype.ClickHouse, "http://h:8123/d?username=carol&username=dave&password=pw2&password=pw3", nil,
+			"Basic Y2Fyb2w6cHcy", "Basic xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "http://h:8123/d?http_proxy=http://bob:pw1@p1&http_proxy=http://bob:pw2@p2", nil,
+			"Basic Ym9iOnB3MQ==", "Basic xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "http://h:8123/d?http_proxy=&http_proxy=http://bob:pw1@p1", nil,
+			"Basic Ym9iOnB3MQ==", "Basic Ym9iOnB3MQ==",
+		},
 	}
 
 	for i, tc := range testCases {
