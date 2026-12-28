@@ -115,6 +115,9 @@ type sqStmt struct {
 	// from more than one goroutine at a time, so these fields need no lock.
 	dml        bool
 	classified bool
+
+	// unified is true if a query has the unifiedQuery argument.
+	unified bool
 }
 
 // Query implements driver.Stmt.
@@ -123,10 +126,36 @@ func (s *sqStmt) Query(args []driver.Value) (driver.Rows, error) {
 	return wrapRows(r), err
 }
 
-// QueryContext implements driver.StmtQueryContext.
+// QueryContext implements driver.StmtQueryContext. See also unifiedQuery.
 func (s *sqStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	if s.unified {
+		return s.queryUnified(ctx)
+	}
 	r, err := s.Stmt.QueryContext(ctx, args)
 	return wrapRows(r), err
+}
+
+// unifiedQuery is an argument for QueryContext that isn't sent to rqlite. It means
+// that the query is for the /db/request endpoint, and not for /db/query, which
+// refuses statements that change something, such as "INSERT ... RETURNING" and
+// "PRAGMA user_version = 1". It also doesn't have the server's temporary tables.
+type unifiedQuery struct{}
+
+// queryUnified runs the statement, which has no parameters, with the /db/request
+// endpoint. If the statement returns no columns, neither do the rows.
+func (s *sqStmt) queryUnified(ctx context.Context) (driver.Rows, error) {
+	results, err := s.Conn.RequestParameterizedContext(ctx, []gorqlite.ParameterizedStatement{{Query: s.query}})
+	if err != nil {
+		return nil, err
+	}
+	if len(results) != 1 {
+		return nil, errz.Errorf("rqlite: expected 1 result but got %d", len(results))
+	}
+	rows := &stdlib.Rows{}
+	if results[0].Query != nil {
+		rows.QueryResult = *results[0].Query
+	}
+	return wrapRows(rows), nil
 }
 
 // ExecContext implements driver.StmtExecContext. For SQL text with no DML it
@@ -134,7 +163,8 @@ func (s *sqStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (dr
 // SQLite's changes() value, which only DML updates, so for other statements
 // it carries the row count of an earlier INSERT, UPDATE or DELETE, possibly
 // another client's (gh1592, gh1661). The count is the only result
-// adjustment. A single VACUUM runs without the transaction wrapper, because
+// adjustment. If the server returned no result, it's an error; see
+// checkWritten. A single VACUUM runs without the transaction wrapper, because
 // SQLite rejects it within a transaction (gh1662).
 func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
 	var res driver.Result
@@ -148,6 +178,9 @@ func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (dri
 	} else {
 		res, err = s.Stmt.ExecContext(ctx, args)
 	}
+	if err == nil {
+		err = checkWritten(res)
+	}
 	if err != nil {
 		return res, err
 	}
@@ -160,6 +193,19 @@ func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (dri
 	return noRowsResult{Result: res}, nil
 }
 
+// checkWritten returns an error if res, which gorqlite returned without an
+// error, isn't the server's. If the server's error is for the request and not for
+// its statement, there's no result, and gorqlite ignores the error. That's so for a
+// PRAGMA that rqlite doesn't allow, and if the statement's transaction can't be
+// committed, as for a deferred foreign key. gorqlite's own results always have
+// their connection set, so they're never the zero value.
+func checkWritten(res driver.Result) error {
+	if r, ok := res.(*stdlib.Result); ok && r.WriteResult == (gorqlite.WriteResult{}) {
+		return errz.New("rqlite: statement failed on the server: no details available")
+	}
+	return nil
+}
+
 // CheckNamedValue implements driver.NamedValueChecker. Arguments go
 // through the standard driver.DefaultParameterConverter, with one
 // rqlite-specific addition: []byte arguments are re-encoded as []int,
@@ -170,7 +216,13 @@ func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (dri
 // silently corrupting every binary column on the write path (gh775).
 //
 // A nil []byte maps to SQL NULL, matching database/sql convention.
+//
+// A unifiedQuery is removed from the arguments.
 func (s *sqStmt) CheckNamedValue(nv *driver.NamedValue) error {
+	if _, ok := nv.Value.(unifiedQuery); ok {
+		s.unified = true
+		return driver.ErrRemoveArgument
+	}
 	v, err := driver.DefaultParameterConverter.ConvertValue(nv.Value)
 	if err != nil {
 		return errz.Err(err)

@@ -31,7 +31,7 @@ source.
 
 Use --script to execute a SQL script, which can have any number of statements.
 If a statement fails, the script stops. Changes that it has committed are kept.
-Only SQLite, DuckDB, Postgres, MySQL (or MariaDB) and ClickHouse
+Only SQLite, rqlite, DuckDB, Postgres, MySQL (or MariaDB) and ClickHouse
 support --script.`,
 		RunE: execSQL,
 		Example: `  # Select from active source

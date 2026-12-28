@@ -615,8 +615,8 @@ These are optional, and only some drivers need them:
   check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
   error code alone is ambiguous.
 - **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
-  Without it, `--script` is an error. SQLite, DuckDB, Postgres, MySQL and ClickHouse implement it,
-  in the `script.go` of each.
+  Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, MySQL and ClickHouse implement
+  it, in the `script.go` of each.
 
   `sq` runs a script as written. It sends the script's statements in order, on one connection,
   without changing them, and sends nothing of its own until the last one has completed. In
@@ -630,17 +630,19 @@ These are optional, and only some drivers need them:
     to `libsq/core/sqlsplit`, including a `sqlsplit.BlockTracker` if any statement has semicolons in
     its body, as SQLite's `CREATE TRIGGER` does. If the database, or its own library, can split a
     script, use it to test the rules, as `TestSplitter_MatchesDuckDB`,
-    `TestSplitter_MatchesPostgres`, `TestSplitter_MatchesMySQL` and `TestSplitter_MatchesClickHouse`
-    do.
+    `TestSplitter_MatchesPostgres`, `TestSplitter_MatchesMySQL`, `TestSplitter_MatchesClickHouse` and
+    `TestSplitter_MatchesRqlite` do.
   - `Classify` says whether a statement returns rows and whether it changes them. Start with
     `driver.DefaultStmtClass`, and handle only what differs.
   - `TxOpen` asks the database whether a transaction is open, so that a script that leaves one open
-    is an error. It's called after the last statement. If the database has no transactions, return
-    false.
+    is an error. It's called after the last statement. If the database has no transactions, or can't
+    keep one open between statements, return false. In the second case, `Classify` returns an error
+    for `BEGIN` and the like, as rqlite's does.
   - `CopyIn` is for rules with `CopyData`, for statements such as Postgres's `COPY t FROM STDIN`
     whose data is in the script. ClickHouse's `INSERT INTO t FORMAT CSV` doesn't need it: with
     `InsertData`, the data is part of the statement. `QueryArgs` is for a `database/sql` driver
-    that needs options for the queries of a script. Leave them nil otherwise.
+    that needs options for the queries of a script. rqlite's chooses the server's endpoint. Leave them
+    nil otherwise.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.
