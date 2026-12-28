@@ -73,6 +73,20 @@ func FuzzSplitter_ClickHouse(f *testing.F) {
 	fuzzSplitter(f, sqlsplit.ClickHouse(), skipClickHouseGap)
 }
 
+// FuzzSplitter_Cassandra is like FuzzSplitter, for the rules of Cassandra.
+func FuzzSplitter_Cassandra(f *testing.F) {
+	for _, seed := range []string{
+		"SELECT $$a;'b$$, $$$c$$; CREATE FUNCTION f() RETURNS int LANGUAGE java AS$$return 1;$$; SELECT 2;",
+		"BEGIN UNLOGGED BATCH INSERT INTO t (a) VALUES (1); DELETE FROM t WHERE a = 2; APPLY BATCH; SELECT 1;",
+		"begin batch insert into t (a) values (1) apply batch", "BEGIN BATCH \"APPLY\" BATCH; APPLY BATCH;",
+		"SELECT 'a\\'; SELECT 5--1;\r; // b;\n/* c; /* d; */ SELECT \"e;\"\"f\";",
+		"BEGIN BATCH APPLY", "SELECT $a$b;$a$;", "SELECT $$a", "/* a",
+	} {
+		f.Add(seed)
+	}
+	fuzzSplitter(f, sqlsplit.Cassandra(), skipCassandraGap)
+}
+
 func fuzzSplitter(f *testing.F, rules *sqlsplit.Rules, skipGap func(string) string) {
 	f.Helper()
 	f.Fuzz(func(t *testing.T, input string) {
@@ -199,6 +213,25 @@ func skipClickHouseGap(s string) string {
 		}
 		return s
 	})
+}
+
+// skipCassandraGap is like skipGap, for Cassandra.
+func skipCassandraGap(s string) string {
+	for {
+		before := len(s)
+		s = strings.TrimPrefix(strings.TrimLeft(s, " \t\r\n\f;"), bom)
+		if strings.HasPrefix(s, "--") || strings.HasPrefix(s, "//") {
+			s = s[strings.IndexAny(s+"\n", "\r\n"):]
+		}
+		if strings.HasPrefix(s, "/*") {
+			if _, after, ok := strings.Cut(s[2:], "*/"); ok {
+				s = after
+			}
+		}
+		if len(s) == before {
+			return s
+		}
+	}
 }
 
 // skipPostgresGap is like skipGap, for Postgres.

@@ -50,9 +50,10 @@ sakila         pg_catalog            pg_statistic_ext_data                  BASE
 Use `--script` to run a SQL script, such as one that creates and fills a database. It can be of any
 length. [SQLite](/docs/drivers/sqlite), [rqlite](/docs/drivers/rqlite#sql-scripts),
 [DuckDB](/docs/drivers/duckdb), [Postgres](/docs/drivers/postgres#sql-scripts),
-[MySQL and MariaDB](/docs/drivers/mysql#sql-scripts), and
-[ClickHouse](/docs/drivers/clickhouse#sql-scripts) support this so far. The script must be in the
-source's own SQL dialect.
+[MySQL and MariaDB](/docs/drivers/mysql#sql-scripts),
+[ClickHouse](/docs/drivers/clickhouse#sql-scripts), and
+[Cassandra](/docs/drivers/cassandra#cql-scripts) support this so far. The script must be in the
+source's own SQL dialect, which for Cassandra is CQL.
 
 ```shell
 $ sq add --driver sqlite3 hello.db
@@ -131,9 +132,9 @@ inserted. To make it all or nothing, begin the script with `BEGIN;` and end it w
 a failure undoes everything. A script that begins a transaction but never commits it is an error,
 and its changes are undone. MySQL and MariaDB
 [commit at some statements](/docs/drivers/mysql#sql-scripts), such as `CREATE TABLE`, even within a
-transaction. ClickHouse has no transactions by default, so there, what ran before a failure stays.
-That's so for rqlite too: it runs each statement in its own transaction, and `BEGIN` or `COMMIT` in a
-script is [an error](/docs/drivers/rqlite#sql-scripts).
+transaction. ClickHouse has no transactions by default, and Cassandra has only batches, so there, what
+ran before a failure stays. That's so for rqlite too: it runs each statement in its own transaction,
+and `BEGIN` or `COMMIT` in a script is [an error](/docs/drivers/rqlite#sql-scripts).
 
 If the database reports an error, it has usually undone all of the statement's changes. There are
 exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.

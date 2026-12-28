@@ -64,7 +64,7 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 		}
 		c.session = session
 	}
-	return &conn{session: c.session, keyspace: c.cfg.Keyspace}, nil
+	return &conn{cfg: c.cfg, shared: c.session, session: c.session, keyspace: c.cfg.Keyspace}, nil
 }
 
 // openSession returns a new session, or an error that says why the hosts didn't
@@ -172,12 +172,16 @@ var (
 	_ driver.NamedValueChecker  = (*conn)(nil)
 	_ driver.Pinger             = (*conn)(nil)
 	_ driver.QueryerContext     = (*conn)(nil)
+	_ driver.SessionResetter    = (*conn)(nil)
 )
 
-// conn is a driver.Conn. It's only a handle to the shared session.
+// conn is a driver.Conn. It's only a handle to the connector's session, until a
+// USE statement gives it one of its own.
 type conn struct {
-	session  *gocql.Session
-	keyspace string
+	cfg      *gocql.ClusterConfig // That of the connector.
+	shared   *gocql.Session       // That of the connector.
+	session  *gocql.Session       // The one that conn uses.
+	keyspace string               // That of session.
 }
 
 // CheckNamedValue implements driver.NamedValueChecker. It accepts a value of any
@@ -194,8 +198,41 @@ func (c *conn) Ping(ctx context.Context) error {
 	return errz.Err(c.session.Query("SELECT key FROM system.local").ExecContext(ctx))
 }
 
-// Close implements driver.Conn. The session stays open: see connector.Close.
-func (c *conn) Close() error { return nil }
+// Close implements driver.Conn. The shared session stays open: see
+// connector.Close.
+func (c *conn) Close() error {
+	c.useShared()
+	return nil
+}
+
+// ResetSession implements driver.SessionResetter. It undoes a USE statement
+// before the conn is used again.
+func (c *conn) ResetSession(context.Context) error {
+	c.useShared()
+	return nil
+}
+
+func (c *conn) useShared() {
+	if c.session != c.shared {
+		c.session.Close()
+		c.session, c.keyspace = c.shared, c.cfg.Keyspace
+	}
+}
+
+// use executes "USE keyspace". A session has several connections to the servers,
+// and can replace them, so gocql doesn't accept the statement. Instead, conn gets
+// a new session. gocql sends USE on each of its connections.
+func (c *conn) use(ctx context.Context, keyspace string) error {
+	cfg := *c.cfg
+	cfg.Keyspace = keyspace
+	session, err := openSession(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	c.useShared()
+	c.session, c.keyspace = session, keyspace
+	return nil
+}
 
 // Begin implements driver.Conn.
 func (c *conn) Begin() (driver.Tx, error) {
@@ -223,6 +260,12 @@ func (c *conn) PrepareContext(ctx context.Context, query string) (driver.Stmt, e
 
 // ExecContext implements driver.ExecerContext.
 func (c *conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if keyspace, ok := useKeyspace(query); ok {
+		if err := c.use(ctx, keyspace); err != nil {
+			return nil, err
+		}
+		return execResult{}, nil
+	}
 	vals, _ := splitArgs(args)
 	if err := c.session.Query(query, vals...).ExecContext(ctx); err != nil {
 		return nil, errz.Err(err)
