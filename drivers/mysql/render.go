@@ -374,11 +374,9 @@ func jsonValueConstPath(rc *render.Context, node ast.Node) (string, bool) {
 		if rc.Args == nil {
 			return "", false
 		}
-		val, ok := rc.Args[n.Key()]
-		if !ok {
-			return "", false
-		}
-		return val, true
+		// An --argjson value might not be a string.
+		val, ok := rc.Args[n.Key()].(string)
+		return val, ok
 	default:
 		return "", false
 	}
@@ -397,4 +395,12 @@ func jsonValueConstPath(rc *render.Context, node ast.Node) (string, bool) {
 // column, with or without the hint, which it accepts.
 func renderNoMergeHint(rc *render.Context, alias string) string {
 	return "/*+ NO_MERGE(" + rc.Dialect.Enquote(alias) + ") */"
+}
+
+// renderBitwiseNot implements render.Renderer.BitwiseNot. In MySQL and MariaDB,
+// ~ returns an unsigned 64-bit integer: ~1 is 18446744073709551614, so ~1 = -2
+// is false, and ~1 + 2 is out of range. The cast makes it -2, as on most other
+// databases.
+func renderBitwiseNot(operand string) string {
+	return "CAST(~(" + operand + ") AS SIGNED)"
 }

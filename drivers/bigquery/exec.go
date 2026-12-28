@@ -30,6 +30,9 @@ func execModeFor(sql string) (dialect.ExecMode, error) {
 		}
 	}
 
+	if isLabeled(stmt) {
+		return dialect.ExecModeQuery, nil
+	}
 	switch verb {
 	case "(", "EXECUTE", "GRAPH":
 		// A query in parentheses, EXECUTE IMMEDIATE, which can run a query, and a
@@ -38,6 +41,15 @@ func execModeFor(sql string) (dialect.ExecMode, error) {
 	default:
 		return dialect.DefaultExecModeFor(stmt)
 	}
+}
+
+// isLabeled returns true if sql starts with a label, as in "a: LOOP ... END LOOP a". Only a
+// statement such as a block, which can return rows, has one. The label can be any word that
+// isn't reserved, such as INSERT.
+func isLabeled(sql string) bool {
+	_, end := nextToken(sql, 0)
+	start, end := nextToken(sql, end)
+	return sql[start:end] == ":"
 }
 
 // usesParam returns true if sql uses the named query parameter name.

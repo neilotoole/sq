@@ -23,7 +23,7 @@ A data source has three main elements:
 
 - `driver type`: such as `postgres`, or `csv`. You may also see this referred to as the _source type_
   or simply _type_.
-- `handle`: such as `@sakila_pg`. A handle always starts with `@`. The handle is used to refer
+- `handle`: such as `@sakila/pg`. A handle always starts with `@`. The handle is used to refer
   to the data source.
 - `location`: such as `postgres://user:p_ssW0rd@localhost/sakila`. For
   a document source, _location_ may just be a file path, e.g. `/Users/neilotoole/sakila.csv`.
@@ -37,14 +37,14 @@ sq add [--handle HANDLE] [--driver DRIVER] [--active] LOCATION
 For example, to add a postgres data source:
 
 ```shell
-$ sq add postgres://sakila:p_ssW0rd@localhost/sakila
-@sakila_pg  postgres  sakila@localhost/sakila
+$ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila/pg
+@sakila/pg  postgres  sakila@localhost/sakila
 ```
 
 To add an Oracle data source (experimental):
 
 ```shell
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/ORCLPDB1'
+$ sq add 'oracle://sakila:p_ssW0rd@localhost:1521/ORCLPDB1'
 ```
 
 If you omit `--handle`, `sq` normally generates a handle from the location and the driver type. To
@@ -52,11 +52,14 @@ choose your own, use a flag such as `--handle @reports`.
 
 If the generated handle could include part of a URL password, `sq` uses `@source` in the active
 group instead. If that name is taken, it tries `@source2`, `@source3` and so on. It also logs a
-warning if [logging](/docs/config#logging) is on.
+warning if [logging](/docs/config#logging) is on. With `--driver postgres`, `sq` also uses `@source`
+for a keyword string, such as `host=db user=alice dbname=${env:DB}`, and for any other location that
+isn't a URL or a single placeholder.
 
-When a URL is ambiguous, `sq add` and `sq ls` mask the entire location as `xxxxx`
-in redacted output, including JSON and YAML. This also applies to existing sources
-and sources with an explicit handle. The stored URL stays the same.
+When a URL is ambiguous, `sq add` and `sq ls` mask the entire location as `xxxxx`,
+or as `postgres://xxxxx` for Postgres, in redacted output, including JSON and YAML.
+This also applies to existing sources and sources with an explicit handle. The stored
+URL stays the same.
 
 You can usually omit `--driver` and let `sq` determine the driver type.
 Use `--active` to make the new source active. If there is no active source,
@@ -65,7 +68,7 @@ Use `--active` to make the new source active. If there is no active source,
 To add a document source, you can generally just add the file path:
 
 ```shell
-sq add ~/customers.csv
+$ sq add ~/customers.csv
 ```
 
 ## Password visibility
@@ -100,15 +103,15 @@ Even with `--password`, the password still lands in `sq.yml` in plaintext.
 To keep credentials out of the config file entirely, pass `--store keyring`:
 
 ```shell
-$ sq add --store keyring postgres://alice:hunter2@db.acme.com/sakila
-@sakila/pg  postgres  ${keyring:j2k7m3pxtz}
+$ sq add --store keyring postgres://alice:hunter2@db.acme.com/sales --handle @sales
+@sales  postgres  ${keyring:j2k7m3pxtz}
 ```
 
 `sq` mints a fresh opaque ID, writes the full conn string to the OS keyring at that
 ID, and stores a bare `${keyring:<id>}` placeholder as the YAML `location`:
 
 ```yaml
-- handle: "@sakila/pg"
+- handle: "@sales"
   driver: postgres
   location: ${keyring:j2k7m3pxtz}
 ```
@@ -155,7 +158,7 @@ it may be necessary to explicitly tell `sq` to use a header row (or not).
 $ sq add ./actor.csv --ingest.header
 ```
 
-Use `sq add ./actor.csv --jsonschema` to see the JSON Schema for a newly added
+Use `sq add ./actor.csv --jsonschema` to print the {{< jsonschema "add/add" >}} for a newly added
 source. This works without opening the file or changing your configuration.
 
 ## Reference

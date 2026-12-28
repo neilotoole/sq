@@ -25,20 +25,31 @@ var defaultRowKeywords = []string{"RETURNING"}
 //
 //   - Has one of Dialect.RowKeywords outside parentheses, such as
 //     "DELETE FROM t RETURNING id".
-//   - Starts with any other word, such as SET, DECLARE or DuckDB's SUMMARIZE,
-//     or with WITH, even if it goes on to change data.
+//   - Starts with any other word, such as SET, DECLARE or DuckDB's SUMMARIZE.
+//     For a statement that starts with a WITH clause, that means the first word
+//     after the clause.
 //   - Has a semicolon in its body, as CREATE TRIGGER can.
 //
 // Some databases, such as DuckDB and Databricks, return the number of affected
 // rows as a row. NeverReturnsRows doesn't count that.
 //
-// Compare to Dialect.ExecModeFor, which looks only at how sql starts, and
-// returns ExecModeExec for some input that returns rows.
+// Compare to Dialect.ExecModeFor, which usually looks only at how sql starts,
+// and returns ExecModeExec for some input that returns rows.
 func (d Dialect) NeverReturnsRows(sql string) bool {
 	if mode, err := d.ExecModeFor(sql); err != nil || mode != ExecModeExec {
 		return false
 	}
 
+	rowKeywords := d.RowKeywords
+	if len(rowKeywords) == 0 {
+		rowKeywords = defaultRowKeywords
+	}
+	return neverReturnsRows(sql, rowKeywords)
+}
+
+// neverReturnsRows implements Dialect.NeverReturnsRows, without its check of
+// Dialect.ExecModeFor.
+func neverReturnsRows(sql string, rowKeywords []string) bool {
 	// Databases disagree on whether a backslash escapes a quote, and on
 	// whether brackets quote a name or make an array. A wrong guess could hide
 	// a later query, so sql must pass each of the main ways that databases read
@@ -48,14 +59,14 @@ func (d Dialect) NeverReturnsRows(sql string) bool {
 		{backslash: true}, // Such as MySQL.
 		{brackets: true},  // SQL Server and SQLite.
 	} {
-		if !sc.scan(sql, d.RowKeywords) {
+		if !sc.scan(sql, rowKeywords) {
 			return false
 		}
 	}
 	return true
 }
 
-// noRowsScanner implements Dialect.NeverReturnsRows for one way to read SQL.
+// noRowsScanner implements neverReturnsRows for one way to read SQL.
 type noRowsScanner struct {
 	// backslash means that a backslash in a quoted string or name escapes the
 	// next character.
@@ -66,10 +77,6 @@ type noRowsScanner struct {
 }
 
 func (sc noRowsScanner) scan(sql string, rowKeywords []string) bool {
-	if len(rowKeywords) == 0 {
-		rowKeywords = defaultRowKeywords
-	}
-
 	depth := 0       // Depth of nested parentheses.
 	atStart := true  // At the start of a statement.
 	hasStmt := false // A statement has been scanned.
@@ -87,7 +94,15 @@ func (sc noRowsScanner) scan(sql string, rowKeywords []string) bool {
 
 		n := wordLen(sql)
 		if atStart {
-			if !slices.Contains(noRowsVerbs, strings.ToUpper(sql[:n])) {
+			if startsWithWord(sql, "WITH") {
+				// The statement after the WITH clause decides.
+				var ok bool
+				if sql, ok = sc.skipWith(sql); !ok {
+					return false
+				}
+				n = wordLen(sql)
+			}
+			if !startsWithWord(sql, noRowsVerbs...) {
 				return false
 			}
 			atStart, hasStmt = false, true

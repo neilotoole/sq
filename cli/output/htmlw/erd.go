@@ -13,7 +13,6 @@ import (
 	"github.com/neilotoole/sq/cli/output/commonw"
 	"github.com/neilotoole/sq/cli/output/internal/mermaid"
 	"github.com/neilotoole/sq/libsq/core/stringz"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -115,11 +114,6 @@ func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Sou
 	fmt.Fprintf(buf, "<h1>%s</h1>\n", html.EscapeString(md.Handle))
 	w.writeProvenance(buf)
 
-	loc := md.Location
-	if w.pr.Redact {
-		loc = location.Redact(loc)
-	}
-
 	rows := [][]string{}
 	addRow := func(k, v string) {
 		if v != "" {
@@ -134,6 +128,9 @@ func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Sou
 	addRow("DB product", md.DBProduct)
 	addRow("DB version", md.DBVersion)
 	addRow("DB semver", md.DBSemver)
+	if md.DBDialect != nil {
+		addRow("DB dialect", strings.TrimSpace(md.DBDialect.Name+" "+md.DBDialect.Version))
+	}
 	addRow("Schema", md.Schema)
 	addRow("Catalog", md.Catalog)
 	addRow("Size", stringz.FormatSize(md.Size))
@@ -141,7 +138,7 @@ func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Sou
 		addRow("Tables", strconv.FormatInt(md.TableCount, 10))
 		addRow("Views", strconv.FormatInt(md.ViewCount, 10))
 	}
-	addRow("Location", loc)
+	addRow("Location", w.pr.LocText()(md.Location))
 	writeTableEl(buf, "", "", []string{"Property", "Value"}, rows)
 }
 

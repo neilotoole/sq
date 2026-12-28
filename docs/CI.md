@@ -10,7 +10,8 @@ The local development loop is in [`DEVELOPER.md`](./DEVELOPER.md); the release p
 - A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, a
   Windows smoke suite, a formatting check, a dependency review and CodeQL for Go and the site's
   JavaScript. Four to five minutes. One job, `ci-ok`, sums up lint and the Go test jobs, and it's
-  the only required check.
+  the only required check. On a PR from a fork, it also requires that
+  [maintainer edits](./PULL_REQUESTS.md#maintainer-edits) are allowed.
 - Every merge to master also runs the suite under the race detector, which is too slow for the
   PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
@@ -70,7 +71,7 @@ required check is Main Pipeline's `ci-ok`; every other workflow is advisory (see
 
 ```mermaid
 flowchart TD
-  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix: Linux, macOS ×2 (-short) · test-windows-smoke → ci-ok"]
+  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix: Linux, macOS ×2 (-short) · test-windows-smoke · maintainer-edits (forks) → ci-ok"]
   PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete*, main.yml or go-test-shard.sh (Markdown counts only under testdata/)"| twf["Main Pipeline<br/>test-windows-full ×3 (by package)"]
   PR -->|code changes| schemas["Main Pipeline<br/>jsonschema-diff (advisory)"]
   PR --> dep[Dependency Review]
@@ -87,7 +88,7 @@ flowchart TD
 
 On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the release updates) or
 `site/**`, Main Pipeline's `changes` job skips lint, the Go tests and `jsonschema-diff`. The
-`ci-ok` check still passes. Exceptions are files that tests or lint read: files under `jsonschema/` or a `testdata/` directory, including the
+`ci-ok` check still passes, unless `maintainer-edits` fails. Exceptions are files that tests or lint read: files under `jsonschema/` or a `testdata/` directory, including the
 published fixture copies in `site/static/testdata/`, and the shell scripts under `site/`, some of
 which `lint` checks with ShellCheck. Docs-only PRs still get both CodeQL workflows, which run on
 every PR, and Format, which runs on every Markdown, Go, JSON, YAML, TOML, SCSS, CSS and JS change.
@@ -249,7 +250,12 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
   It runs as three jobs, `test-windows-full (1)` to `(3)`; see
   [Sharded test jobs](#sharded-test-jobs).
-- `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`,
+- `maintainer-edits`: PRs from forks only. Fails if the author hasn't
+  [allowed maintainer edits](./PULL_REQUESTS.md#maintainer-edits), whatever files the PR changes.
+  It reads the setting from the GitHub API, so a re-run picks up a change. Changing the setting
+  doesn't start a run: the author pushes a commit, or a maintainer re-runs the job. If the API
+  doesn't return the setting after three attempts, the job fails and says so.
+- `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`, `maintainer-edits`,
   `release-scripts`, `test-nix`, `test-windows-smoke` and `test-windows-full`, and fails if any of
   them failed or was cancelled. A skipped job counts as passing. If the run is cancelled, `ci-ok` comes out cancelled, or reports
   nothing if the run was still queued. Either way the required check isn't met, and a commit whose
@@ -743,8 +749,10 @@ leg per case, so adding a case to the script adds a leg.
 Each case starts from a fresh container and runs `install.sh` as a user would. The cases cover each
 package manager path except paru, an older or newer release already installed, our repo being
 unreachable, and a wrong signing key, and they check that `install.sh` never installs Sequoia, the
-distros' own `sq`, nor replaces it. A case where `install.sh` must fail also checks for the expected
-error, so it can't pass by failing for another reason. See the script for the cases.
+distros' own `sq`, nor replaces it. With apt, yum, apk, pacman and xbps, if Sequoia is installed,
+`install.sh` must stop before it changes anything. A case where `install.sh` must fail also checks
+for the expected error, so it can't pass by failing for another reason. See the script for the
+cases.
 
 The cases install from the real package repos, not this checkout's build, so they also catch
 changes on the repos' side, which is what the weekly run is for. Right after a release, until the
@@ -847,21 +855,33 @@ The `libsq` functions that parse user-supplied strings have Go native fuzz tests
 library, so these parsers must return a result or an error for any input string, never panic or
 hang. Each target checks that, plus the function's own invariants:
 
-| Package                 | Target                   | Checks, beyond no panic                                                              |
-| ----------------------- | ------------------------ | ------------------------------------------------------------------------------------ |
-| `libsq/ast`             | `FuzzParse`              | SLQ: an AST or an error; the `Inspector` queries libsq runs on a parsed query        |
-| `libsq/ast`             | `FuzzParseCatalogSchema` | `catalog.schema` round-trips when re-quoted                                          |
-| `libsq/ast`             | `FuzzJoinQueryArgs`      | joining query args matches re-lexing the whole query for each arg                    |
-| `libsq/source/location` | `FuzzParse`              | no password or secret query value in `Parse` errors or in redacted output            |
-| `libsq/source`          | `FuzzHandle`             | validators agree; specific diagnoses; `ParseTableHandle` output round-trips          |
-| `libsq/source`          | `FuzzSuggestHandle`      | the handle suggested for any location is valid and not taken                         |
-| `libsq/core/secret`     | `FuzzPlaceholders`       | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders      |
-| `libsq/core/secret`     | `FuzzExpand`             | fails exactly on parse errors; a resolved userinfo value survives URL parsing intact |
-| `libsq/core/stringz`    | `FuzzStringLiteral`      | SLQ string literal encoding round-trips                                              |
-| `libsq/core/stringz`    | `FuzzParseBool`          | round-trips                                                                          |
-| `libsq/core/timez`      | `FuzzParseTime`          | round-trips; `ParseDateOrTimestampUTC` agrees with the parser it delegates to        |
-| `libsq/core/datasize`   | `FuzzParseString`        | round-trips; `Opt.Process` accepts exactly what `ParseString` accepts                |
-| `libsq/core/options`    | `FuzzOptProcess`         | `Get` agrees on raw and processed values; processing again changes nothing           |
+| Package                 | Target                    | Checks, beyond no panic                                                                       |
+| ----------------------- | ------------------------- | --------------------------------------------------------------------------------------------- |
+| `libsq/ast`             | `FuzzParse`               | SLQ: an AST or an error; the `Inspector` queries libsq runs on a parsed query                 |
+| `libsq/ast`             | `FuzzParseCatalogSchema`  | `catalog.schema` round-trips when re-quoted                                                   |
+| `libsq/ast`             | `FuzzJoinQueryArgs`       | joining query args matches re-lexing the whole query for each arg                             |
+| `libsq/source/location` | `FuzzParse`               | no password, token or secret param in `ParseFields` errors, redacted or stripped output       |
+| `libsq/source/location` | `FuzzLoc`                 | no password in a `Loc`'s `String`, `Display`, `Short` or `Stripped`                           |
+| `libsq/source/location` | `FuzzParsePostgres`       | a Postgres location that pgx accepts is read the same way by `sq`                             |
+| `libsq/source`          | `FuzzHandle`              | validators agree; specific diagnoses; `ParseTableHandle` output round-trips                   |
+| `libsq/source`          | `FuzzSuggestHandle`       | the handle suggested for any location is valid and not taken                                  |
+| `libsq/core/secret`     | `FuzzPlaceholders`        | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders               |
+| `libsq/core/secret`     | `FuzzExpand`              | fails exactly on parse errors; a resolved userinfo value survives URL parsing intact          |
+| `libsq/core/sqlsplit`   | `FuzzSplitter`            | SQLite scripts: always ends; returns all of the script, in order, except gaps                 |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_DuckDB`     | the same, for DuckDB                                                                          |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Postgres`   | the same, for Postgres, with the data of `COPY ... FROM STDIN`                                |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_MySQL`      | the same, for MySQL and MariaDB, with `DELIMITER`                                             |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_ClickHouse` | the same, for ClickHouse, with the data of `INSERT ... FORMAT`                                |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Cassandra`  | the same, for Cassandra, with batches                                                         |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Oracle`     | the same, for Oracle, with `/` lines                                                          |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Databricks` | the same, for Databricks                                                                      |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_BigQuery`   | the same, for BigQuery                                                                        |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_SQLServer`  | SQL Server scripts, split at `GO` lines: batches come in order, and none can be split further |
+| `libsq/core/stringz`    | `FuzzStringLiteral`       | SLQ string literal encoding round-trips                                                       |
+| `libsq/core/stringz`    | `FuzzParseBool`           | round-trips                                                                                   |
+| `libsq/core/timez`      | `FuzzParseTime`           | round-trips; `ParseDateOrTimestampUTC` agrees with the parser it delegates to                 |
+| `libsq/core/datasize`   | `FuzzParseString`         | round-trips; `Opt.Process` accepts exactly what `ParseString` accepts                         |
+| `libsq/core/options`    | `FuzzOptProcess`          | `Get` agrees on raw and processed values; processing again changes nothing                    |
 
 Each target sits next to the table test it is seeded from, sharing that test's case table, so
 `go test` runs every seed as an ordinary test case on every PR. Only the scheduled **Fuzz**

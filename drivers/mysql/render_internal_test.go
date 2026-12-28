@@ -84,7 +84,7 @@ func TestRenderFuncJSONValue(t *testing.T) {
 	wildLit := stringz.EncodeStringLiteral(`$[*]`)
 	wildEscapedLit := stringz.EncodeStringLiteral(`$[*]."\u0042ooks"`)
 
-	renderJSONValueSemver := func(t *testing.T, slq string, args map[string]string, dbSemver string) string {
+	renderJSONValueSemver := func(t *testing.T, slq string, args map[string]any, dbSemver string) string {
 		t.Helper()
 		fn := jsonValueFunc(t, slq)
 		got, err := r.Function(&render.Context{Renderer: r, Dialect: dl, Args: args, DBSemver: dbSemver}, fn)
@@ -92,7 +92,7 @@ func TestRenderFuncJSONValue(t *testing.T) {
 		return got
 	}
 
-	renderJSONValue := func(t *testing.T, slq string, args map[string]string) string {
+	renderJSONValue := func(t *testing.T, slq string, args map[string]any) string {
 		t.Helper()
 		return renderJSONValueSemver(t, slq, args, "")
 	}
@@ -112,7 +112,7 @@ func TestRenderFuncJSONValue(t *testing.T) {
 
 	t.Run("arg_with_backslash", func(t *testing.T) {
 		got := renderJSONValue(t, `.actor | .[0] | _json_value(_json_object("Books", 1), $path)`,
-			map[string]string{"path": escapedPath})
+			map[string]any{"path": escapedPath})
 		require.Equal(t,
 			`json_value(json_extract(json_object('Books', 1), `+
 				`CONCAT_WS(SUBSTRING(QUOTE(''''), 2, 1), '$."', 'u0042ooks"')), '$')`,
@@ -121,7 +121,7 @@ func TestRenderFuncJSONValue(t *testing.T) {
 
 	t.Run("parenthesized_arg_with_backslash", func(t *testing.T) {
 		got := renderJSONValue(t, `.actor | .[0] | _json_value(_json_object("Books", 1), ($path))`,
-			map[string]string{"path": escapedPath})
+			map[string]any{"path": escapedPath})
 		require.Contains(t, got, "json_extract(")
 		require.Contains(t, got, "CONCAT_WS(")
 	})
@@ -162,7 +162,7 @@ func TestRenderFuncJSONValue(t *testing.T) {
 		fn := jsonValueFunc(t, `.actor | .[0] | _json_value(_json_object("Books", 1), $path)`)
 		_, err := r.Function(&render.Context{Renderer: r, Dialect: dl}, fn)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "no --arg value found")
+		require.Contains(t, err.Error(), "no --arg or --argjson value found")
 	})
 
 	escapedSLQ := `.actor | .[0] | _json_value(_json_object("Books", 1), ` + escapedLit + `)`

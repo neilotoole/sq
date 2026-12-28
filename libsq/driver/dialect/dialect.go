@@ -123,14 +123,6 @@ type Dialect struct {
 	// (sakila.actor).
 	Catalog bool
 
-	// CatalogConnect indicates that the driver connects to the source's
-	// catalog override, when one is set: the connection's current catalog
-	// is then the override, and an unqualified table name resolves in the
-	// override's default schema. For example, the Postgres and SQL Server
-	// drivers open the connection to that database, whereas DuckDB stays in
-	// the source's own database. It applies only when Catalog is true.
-	CatalogConnect bool
-
 	// IsRowsAffectedUnsupported indicates that this dialect does not reliably
 	// report rows affected for DML operations via sql.Result.RowsAffected().
 	// When true, callers should treat a 0 return from ExecSQL as "unknown"
@@ -322,6 +314,9 @@ func DefaultExecModeFor(sqlStr string) (ExecMode, error) {
 	if sqlStr == "" {
 		return "", errz.New("empty SQL string")
 	}
+
+	// FindPrefix returns "" for input that starts with a semicolon.
+	sqlStr = trimEmptyStmts(sqlStr)
 
 	// Use usql's FindPrefix to extract the statement prefix (first 6 words).
 	// Parameters: (sql, allowCComments, allowHashComments, allowMultilineComments)

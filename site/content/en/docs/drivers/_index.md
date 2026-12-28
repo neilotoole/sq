@@ -89,7 +89,7 @@ See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In th
 | [rqlite](/docs/drivers/rqlite)                                                    | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
 | [CSV](/docs/drivers/csv), [JSON](/docs/drivers/json), [Excel](/docs/drivers/xlsx) | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
 
-The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
+The SLQ functions [`schema()`](/docs/query/functions#schema) and [`catalog()`](/docs/query/functions#catalog) return
 the schema and catalog of the source the query runs against.
 
 A document source is ingested into an internal SQLite database, so `schema()` and `catalog()`

@@ -32,18 +32,34 @@ func NewStmtExecWriter(out io.Writer, pr *output.Printing) output.StmtExecWriter
 func (w *stmtExecWriter) StmtExecuted(_ context.Context, _ *source.Source,
 	affected int64, elapsed time.Duration,
 ) error {
-	var s string
-	switch affected {
-	case dialect.RowsAffectedUnsupported:
+	s := w.count(affected, "row") + w.pr.Normal.Sprint(" affected")
+	if affected == dialect.RowsAffectedUnsupported {
 		s = w.pr.Muted.Sprint("rows affected: unsupported")
-	case 1:
-		s = w.pr.Number.Sprintf("%d", affected)
-		s += w.pr.Normal.Sprint(" row affected")
-	default:
-		s = w.pr.Number.Sprintf("%d", affected)
-		s += w.pr.Normal.Sprint(" rows affected")
 	}
+	return w.println(s, elapsed)
+}
 
+// ScriptExecuted implements output.StmtExecWriter.
+func (w *stmtExecWriter) ScriptExecuted(_ context.Context, _ *source.Source,
+	stmts int, affected int64, elapsed time.Duration,
+) error {
+	s := w.count(int64(stmts), "statement") + w.pr.Normal.Sprint(" executed")
+	if affected != dialect.RowsAffectedUnsupported {
+		s += w.pr.Normal.Sprint(", ") + w.count(affected, "row") + w.pr.Normal.Sprint(" affected")
+	}
+	return w.println(s, elapsed)
+}
+
+// count returns n followed by noun, which is made plural unless n is 1.
+func (w *stmtExecWriter) count(n int64, noun string) string {
+	if n != 1 {
+		noun += "s"
+	}
+	return w.pr.Number.Sprintf("%d", n) + w.pr.Normal.Sprint(" "+noun)
+}
+
+// println prints s, with the elapsed time if verbose.
+func (w *stmtExecWriter) println(s string, elapsed time.Duration) error {
 	if w.pr.Verbose {
 		s += w.pr.Muted.Sprintf(" in %v", elapsed.Round(time.Millisecond))
 	}

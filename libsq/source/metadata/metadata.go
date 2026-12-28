@@ -5,21 +5,29 @@ import (
 	"encoding/json"
 	"log/slog"
 	"maps"
+	"reflect"
 	"sort"
+	"sync"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
-// Source holds metadata for a source.
+var _ slog.LogValuer = (*Source)(nil)
+
+// Source holds metadata for a source. To encode it, first choose how the
+// location is written, with [location.Loc.MarshalAs]: otherwise, encoding it is
+// an error.
 type Source struct { //nolint:govet // field alignment
 	// Handle is the source handle.
 	Handle string `json:"handle" yaml:"handle"`
 
 	// Location is a connection string, path or URL. It may contain redacted
 	// credentials or unresolved placeholders.
-	Location string `json:"location" yaml:"location"`
+	Location location.Loc `json:"location" yaml:"location"`
 
 	// Name is the database name or base filename, such as "sakila".
 	Name string `json:"name" yaml:"name"`
@@ -50,7 +58,12 @@ type Source struct { //nolint:govet // field alignment
 
 	// DBSemver is the database version in semantic version form, such as
 	// "v8.0.36". Omitted when the version cannot be parsed.
+	// When db_dialect is present, use db_dialect.semver for SQL features.
 	DBSemver string `json:"db_semver,omitempty" yaml:"db_semver,omitempty"`
+
+	// DBDialect describes the SQL dialect when it belongs to a different
+	// product from the server, such as SQLite on rqlite.
+	DBDialect *Dialect `json:"db_dialect,omitempty" yaml:"db_dialect,omitempty"`
 
 	// User is the username, if applicable.
 	User string `json:"user,omitempty" yaml:"user,omitempty"`
@@ -75,13 +88,16 @@ type Source struct { //nolint:govet // field alignment
 	// DBProperties contains driver-specific settings in verbose output, when available.
 	// Values may be scalars, objects or arrays.
 	DBProperties map[string]any `json:"db_properties,omitempty" yaml:"db_properties,omitempty"`
+}
 
-	// SecretsResolved indicates that Location holds resolved literal
-	// bytes rather than a placeholder template, mirroring
-	// [source.Source.SecretsResolved]. The metadata cache and the CLI
-	// inspect path carry it over from the source whose Location is used,
-	// for redaction and to prevent re-expansion. Never persisted or serialized.
-	SecretsResolved bool `json:"-" yaml:"-"`
+// Dialect identifies the product whose SQL a source executes.
+type Dialect struct {
+	// Name is the product name, such as SQLite.
+	Name string `json:"name" yaml:"name"`
+	// Version is the reported dialect version.
+	Version string `json:"version,omitempty" yaml:"version,omitempty"`
+	// Semver is the dialect version in semantic version form, when available.
+	Semver string `json:"semver,omitempty" yaml:"semver,omitempty"`
 }
 
 // Table returns the named table, or nil.
@@ -110,7 +126,7 @@ func clonePtr[T any](p *T) *T {
 
 // Clone returns a deep copy of s. If s is nil, nil is returned.
 //
-// The Size pointer and the Tables are deep-copied. DBProperties is
+// DBDialect, Size, and Tables are deep-copied. DBProperties is
 // copied one level deep: the map itself is independent, but nested
 // reference values (maps/slices stored as the any value) are shared
 // with the original. Treat DBProperties values as read-only.
@@ -129,22 +145,22 @@ func (s *Source) Clone() *Source {
 	}
 
 	s2 := &Source{
-		Handle:          s.Handle,
-		Location:        s.Location,
-		Name:            s.Name,
-		FQName:          s.FQName,
-		Schema:          s.Schema,
-		Catalog:         s.Catalog,
-		Driver:          s.Driver,
-		DBDriver:        s.DBDriver,
-		DBProduct:       s.DBProduct,
-		DBVersion:       s.DBVersion,
-		DBSemver:        s.DBSemver,
-		User:            s.User,
-		Size:            clonePtr(s.Size),
-		TableCount:      s.TableCount,
-		ViewCount:       s.ViewCount,
-		SecretsResolved: s.SecretsResolved,
+		Handle:     s.Handle,
+		Location:   s.Location,
+		Name:       s.Name,
+		FQName:     s.FQName,
+		Schema:     s.Schema,
+		Catalog:    s.Catalog,
+		Driver:     s.Driver,
+		DBDriver:   s.DBDriver,
+		DBProduct:  s.DBProduct,
+		DBVersion:  s.DBVersion,
+		DBSemver:   s.DBSemver,
+		DBDialect:  clonePtr(s.DBDialect),
+		User:       s.User,
+		Size:       clonePtr(s.Size),
+		TableCount: s.TableCount,
+		ViewCount:  s.ViewCount,
 	}
 
 	if s.DBProperties != nil {
@@ -207,11 +223,78 @@ func (s *Source) RecomputeTableCounts() {
 	}
 }
 
-// String returns a log/debug friendly representation.
+// String returns a log/debug friendly representation, with the location
+// redacted.
 func (s *Source) String() string {
-	bytes, _ := json.Marshal(s)
+	if s == nil {
+		return "null"
+	}
+
+	s2 := *s
+	s2.Location = s.Location.MarshalAs(s.Location.String())
+	bytes, _ := json.Marshal(&s2)
 	return string(bytes)
 }
+
+// LogValue implements slog.LogValuer. The location is redacted.
+func (s *Source) LogValue() slog.Value {
+	if s == nil {
+		return slog.Value{}
+	}
+
+	return slog.GroupValue(
+		slog.String(lga.Handle, s.Handle),
+		slog.String(lga.Driver, string(s.Driver)),
+		slog.String(lga.Loc, s.Location.String()),
+	)
+}
+
+// UnmarshalJSON implements json.Unmarshaler. The location's type is s.Driver.
+func (s *Source) UnmarshalJSON(b []byte) error {
+	return s.decode(func(v any) error { return json.Unmarshal(b, v) })
+}
+
+// UnmarshalYAML implements yaml.Unmarshaler. The location's type is s.Driver.
+func (s *Source) UnmarshalYAML(unmarshal func(any) error) error {
+	return s.decode(unmarshal)
+}
+
+// decode decodes s with unmarshal, which decodes the same data into any value.
+// A [location.Loc] can't be decoded, because its type can come after it in the
+// data, so the location is decoded separately.
+func (s *Source) decode(unmarshal func(any) error) error {
+	// A named type, so that a decode error doesn't spell out the struct.
+	type sourceLocation struct {
+		Location *string `json:"location" yaml:"location"`
+	}
+
+	var loc sourceLocation
+	if err := unmarshal(&loc); err != nil {
+		return err
+	}
+
+	rest := reflect.ValueOf(s).Convert(reflect.PointerTo(sourceWithoutLocation())).Interface()
+	if err := unmarshal(rest); err != nil {
+		return err
+	}
+
+	if loc.Location != nil {
+		s.Location = location.Parse(s.Driver, *loc.Location)
+	}
+	return nil
+}
+
+// sourceWithoutLocation returns a type that a [Source] can be converted to. It
+// has the same fields, but decoders ignore Location, and it has no methods.
+var sourceWithoutLocation = sync.OnceValue(func() reflect.Type {
+	fields := reflect.VisibleFields(reflect.TypeFor[Source]())
+	for i := range fields {
+		if fields[i].Name == "Location" {
+			fields[i].Tag = `json:"-" yaml:"-"`
+		}
+	}
+	return reflect.StructOf(fields)
+})
 
 // Table models table (or view) metadata.
 type Table struct { //nolint:govet // field alignment
@@ -763,7 +846,8 @@ type CheckConstraint struct {
 	// Table is the owning table name.
 	Table string `json:"table" yaml:"table"`
 	// Clause is the raw, engine-specific CHECK expression text. It is
-	// not comparable across engines.
+	// not comparable across engines. Empty when the database doesn't let the
+	// user see it.
 	Clause string `json:"clause" yaml:"clause"`
 	// TODO(inspect-gaps): capture participating Columns []string where the
 	// engine exposes them cheaply (pg via pg_attribute, sqlserver, oracle).
@@ -795,7 +879,7 @@ type Trigger struct { //nolint:govet // field alignment
 	// or when the engine does not support disabling triggers.
 	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
 	// Definition is the original or reconstructed trigger definition in the
-	// database dialect.
+	// database dialect. Omitted when the database doesn't let the user see it.
 	Definition string `json:"definition,omitempty" yaml:"definition,omitempty"`
 }
 

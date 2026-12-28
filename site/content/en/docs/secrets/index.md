@@ -53,8 +53,18 @@ and inline plaintext is dumped as-is. Treat the exported file the same as
 ## Redaction
 
 `sq` redacts URL-style passwords in the location of a source when that
-location is printed. Secret-bearing query parameters, such as Postgres's
-`?sslpassword=` or SQLite's `?_auth_pass=`, are masked the same way.
+location is printed. These are masked the same way:
+
+- Secret-bearing query parameters, such as Postgres's `?sslpassword=`,
+  SQLite's `?_auth_pass=` or DuckDB's `?s3_secret_access_key=`.
+- A query parameter whose value has its own username or password, such as
+  a proxy URL, and one with no value, as in `?hunter2`.
+- The username in an HTTP URL, because it can be an access token.
+
+If `sq` can't tell which part of a location is the password, it masks the
+whole location. For example, `postgres://alice:hunter2/sakila` has no host,
+so the password is where the port should be.
+
 For a source
 
 ```yaml
@@ -67,16 +77,26 @@ For a source
 
 ```shell
 $ sq ls -v
-HANDLE      DRIVER    LOCATION
-@sakila/pg  postgres  postgres://alice:xxxxx@db.acme.com/sakila
+HANDLE      ACTIVE  DRIVER    LOCATION                                   OPTIONS
+@sakila/pg  active  postgres  postgres://alice:xxxxx@db.acme.com/sakila
 ```
 
 To see the underlying value, pass the global `--reveal` flag:
 
 ```shell
 $ sq ls -v --reveal
-HANDLE      DRIVER    LOCATION
-@sakila/pg  postgres  postgres://alice:hunter2@db.acme.com/sakila
+HANDLE      ACTIVE  DRIVER    LOCATION                                     OPTIONS
+@sakila/pg  active  postgres  postgres://alice:hunter2@db.acme.com/sakila
+```
+
+For Postgres, `sq` shows the value of a query parameter only if it knows that
+the value is safe to show, as for `sslmode`. It masks any other value, even if
+it isn't a secret. For example, `options` can set anything, so it's masked:
+
+```shell
+$ sq ls -v
+HANDLE      ACTIVE  DRIVER    LOCATION                                                                 OPTIONS
+@sakila/pg  active  postgres  postgres://alice:xxxxx@db.acme.com/sakila?sslmode=require&options=xxxxx
 ```
 
 `--reveal` is a display flip on data that `sq` already has loaded. It applies
@@ -126,6 +146,9 @@ location: postgres://alice:${env:DB_PW}@db.acme.com/sakila
 ```
 
 `sq` ships with four schemes: `keyring`, `env`, `file`, and `op`.
+
+Put all of a secret in the placeholder. `sq` can show text that's right next to
+a placeholder, because it can't tell that it's part of the secret.
 
 ### Literal dollar signs
 
@@ -266,7 +289,7 @@ verbatim. The user must already be signed in: biometric, `op signin`, or a
 service-account token in `OP_SERVICE_ACCOUNT_TOKEN`.
 
 ```yaml
-- handle: "@sakila"
+- handle: "@sakila/pg"
   driver: postgres
   location: ${op://Private/sakila/dsn} # whole DSN
 - handle: "@sakila/composed"
@@ -292,9 +315,9 @@ Notes:
 puts on the clipboard, as sugar for the full `${op://...}` placeholder:
 
 ```shell
-# Both forms are equivalent; the bare form is stored as ${op://...} in sq.yml.
-$ sq add 'op://Private/sakila/dsn'
-$ sq add '${op://Private/sakila/dsn}'
+# Use either form. The bare form is stored as ${op://...} in sq.yml.
+$ sq add 'op://Private/sakila/dsn' --handle @sakila/pg
+$ sq add '${op://Private/sakila/dsn}' --handle @sakila/pg
 ```
 
 If the resolved value is only a password, not a full DSN, `sq add` fails with an error and adds no
@@ -388,7 +411,7 @@ The exported file is itself a config, so any `$` in a resolved value is written 
   location: postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sakila
 ```
 
-```shell
+```shell {output=yaml}
 # Default: placeholder preserved
 $ sq config export | grep '@sakila/pg' -A1
 - handle: '@sakila/pg'

@@ -68,7 +68,7 @@ func TestJSONSchemaHelp(t *testing.T) {
 	all := read("--json")
 	require.False(t, all["jsonschema"].Runnable)
 	require.Equal(t, []string{"jsonschema config", "jsonschema error", "jsonschema theme"}, all["jsonschema"].Subcommands)
-	for _, hidden := range []string{"x", "x progress", "scratch", "slq", "man"} {
+	for _, hidden := range []string{"x", "x progress", "slq", "man"} {
 		require.NotContains(t, all, hidden)
 	}
 	for _, path := range []string{"sq", "driver ls", "config keyring ls", "completion bash", "help", "inspect"} {
@@ -224,14 +224,14 @@ func TestCmdHelp_UnknownTopic(t *testing.T) {
 
 func TestCmdHelp_Hidden(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil)
-	require.NoError(t, tr.Exec("help", "scratch", "--format=table"))
-	require.Contains(t, tr.Out.String(), "sq scratch")
+	require.NoError(t, tr.Exec("help", "man", "--format=table"))
+	require.Contains(t, tr.Out.String(), "sq man")
 	for _, flag := range []string{"--json", "--jsonschema"} {
 		tr = tr.Reset().Hush()
-		require.ErrorContains(t, tr.Exec("help", "scratch", flag), "unknown help topic")
+		require.ErrorContains(t, tr.Exec("help", "man", flag), "unknown help topic")
 		require.Empty(t, tr.Out.String())
 	}
-	require.NotContains(t, testComplete(t, nil, "help", "scr").stdout, "scratch")
+	require.NotContains(t, testComplete(t, nil, "help", "ma").stdout, "man")
 }
 
 func TestCmdHelp_Completion(t *testing.T) {

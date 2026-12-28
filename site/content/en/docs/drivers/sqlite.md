@@ -15,22 +15,27 @@ The driver implements all optional `sq` driver features.
 
 ## Add source
 
-Use [`sq add`](/docs/cmd/add) to add a source. The location argument is simply the
-filepath to the SQLite DB file. For example:
+Use [`sq add`](/docs/cmd/add) to add a source. The location is the path of the SQLite
+file, either relative or absolute:
 
 ```shell
-# Relative path
-$ sq add ./sakila.db
+$ sq add ./sales.db
+@sales  sqlite3  sales.db
+```
 
-# Absolute path
-$ sq add /Users/neilotoole/sakila.db
+`sq` makes a [handle](/docs/concepts#handle) from the file name. To choose your own, use `--handle`.
+This one is used in a later example:
+
+```shell
+$ sq add ./sakila.db --handle @sakila/sl3
+@sakila/sl3  sqlite3  sakila.db
 ```
 
 `sq` usually can [detect](/docs/detect#driver-type) that a file is a SQLite datafile, but in the event
 it doesn't, you can explicitly specify the driver type:
 
 ```shell
-$ sq add --driver=sqlite3 ./sakila.db
+$ sq add --driver=sqlite3 ./sakila.db --handle @sakila/sl3
 ```
 
 Use the connection string form with prefix `sqlite3://` to specify
@@ -72,8 +77,8 @@ To make a single [`sq sql`](/docs/cmd/sql) command read-only, use `--readonly` (
 changing the source:
 
 ```shell
-$ sq sql --src @sakila --readonly 'DELETE FROM actor'
-sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a readonly database
+$ sq sql --src @sakila/sl3 --readonly 'DELETE FROM actor'
+sq: SQL stmt against @sakila/sl3 failed: DELETE FROM actor: attempt to write a readonly database
 ```
 
 `--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode` and
@@ -83,8 +88,8 @@ sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a reado
 - `VACUUM INTO`, which writes a copy of the database.
 - SQL that sets the `query_only` or `journal_mode` pragma, or runs `wal_checkpoint`.
 
-With `--insert`, it applies only to the source that's queried. If that's also the destination, it has
-no effect.
+With `--insert`, it applies only to the source that's queried. If that's also the destination, the
+query can't change it, but the results are still inserted.
 
 If the database is in [WAL mode](https://www.sqlite.org/wal.html), a `--readonly` command can leave
 `-wal` and `-shm` files next to it, because a read-only connection can't remove them. Don't delete a
@@ -103,6 +108,8 @@ You can use `sq` to create a new, empty, SQLite DB file.
 $ sq add --driver sqlite3 hello.db
 @hello  sqlite3  hello.db
 ```
+
+Then use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to create its tables with a SQL script.
 
 If the file goes missing later, some commands create it again, and others fail:
 

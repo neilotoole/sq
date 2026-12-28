@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // TestProvider_DriverFor verifies the provider returns the Oracle driver for
@@ -36,12 +37,14 @@ func TestDriveri_ValidateSource(t *testing.T) {
 	t.Parallel()
 	d := &driveri{log: slog.Default()}
 
-	src := &source.Source{Handle: "@ora", Type: drivertype.Oracle}
+	src := &source.Source{Handle: "@ora", Location: location.Parse(drivertype.Oracle, "")}
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
 	require.Same(t, src, got)
 
-	_, err = d.ValidateSource(&source.Source{Handle: "@bad", Type: drivertype.Pg})
+	_, err = d.ValidateSource(&source.Source{
+		Handle: "@bad", Location: location.Parse(drivertype.Pg, ""),
+	})
 	require.Error(t, err, "wrong source type must be rejected")
 }
 
@@ -266,7 +269,7 @@ func TestDriveri_MalformedLocation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			d := &driveri{log: slog.Default()}
-			src := &source.Source{Handle: "@ora", Type: drivertype.Oracle, Location: tc.loc}
+			src := &source.Source{Handle: "@ora", Location: location.Parse(drivertype.Oracle, tc.loc)}
 
 			_, openErr := d.Open(context.Background(), src, driver.ModeReadOnly)
 			pingErr := d.Ping(context.Background(), src, driver.ModeReadOnly)

@@ -7,7 +7,6 @@
     {
       "active.source": "@sakila/pg",
       "active.group": "/",
-      "scratch": "",
       "sources": [
         {
           "handle": "@sakila/pg",
@@ -25,7 +24,6 @@
   "required": [
     "active.group",
     "active.source",
-    "scratch",
     "sources"
   ],
   "properties": {
@@ -35,10 +33,6 @@
     },
     "active.source": {
       "description": "active.source is the active source handle, or an empty string if none is active. The active source can be outside the selected group.",
-      "type": "string"
-    },
-    "scratch": {
-      "description": "scratch is the scratch database handle or an empty string.",
       "type": "string"
     },
     "sources": {

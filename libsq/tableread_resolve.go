@@ -8,6 +8,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -27,8 +28,8 @@ func (p *pipeline) resolveReads() error {
 	needsAll := true
 	for m := p.root; m != nil; m = m.Inner {
 		for _, arg := range ast.FindNodes[*ast.ArgNode](m.AST) {
-			if _, ok := p.qc.Args[arg.Key()]; !ok {
-				return errz.Errorf("no --arg value found for query variable %s", arg.Text())
+			if _, err := render.ArgValue(p.qc.Args, arg); err != nil {
+				return err
 			}
 		}
 		// A SELECT that selects every column needs them all if the query that
@@ -93,7 +94,7 @@ func (p *pipeline) notFound(m *queryModel, sel ast.Node) error {
 	var tbls []string
 	for ; m != nil; m = m.Inner {
 		for _, tbl := range m.levelTables() {
-			tbls = append(tbls, tbl.Handle()+"."+tbl.Table().Table)
+			tbls = append(tbls, tbl.Handle()+"."+tbl.Table())
 		}
 	}
 	return errz.Errorf("column {%s} not found in {%s}", name, strings.Join(lo.Uniq(tbls), ", "))
@@ -252,7 +253,7 @@ func (p *pipeline) joinMatch(m *queryModel, sel ast.Node) colMatch {
 // namesTable returns true if a selector can name tbl as name. SQLite ignores the
 // case of a name, but a driver.TableReadPlanner's names have to match exactly.
 func (p *pipeline) namesTable(name string, tbl *ast.TblSelectorNode) bool {
-	tblName := tbl.TblAliasOrName().Table
+	tblName := tbl.TblAliasOrName()
 	return name == tblName || (p.reads[tbl] == nil && strings.EqualFold(name, tblName))
 }
 
@@ -327,7 +328,7 @@ func (p *pipeline) refMatch(m *queryModel, ref colRef, sel ast.Node) colMatch {
 		}
 		var match colMatch
 		for _, tbl := range m.levelTables() {
-			if tbl.TblAliasOrName().Table == ref.input.tbl {
+			if tbl.TblAliasOrName() == ref.input.tbl {
 				match.addCol(p, tbl, ref.input.name)
 			}
 		}
@@ -477,13 +478,13 @@ func unwrapNode(node ast.Node) ast.Node {
 	}
 }
 
-// literalValue returns the value of a literal, or of an --arg, as a value of
-// driver.TableReadFilter.Vals. It returns false for NULL.
+// literalValue returns the value of a literal, or of a query variable, as a
+// value of driver.TableReadFilter.Vals. It returns false for NULL.
 func (p *pipeline) literalValue(node ast.Node) (any, bool) {
 	switch node := node.(type) {
 	case *ast.ArgNode:
 		val, ok := p.qc.Args[node.Key()]
-		return val, ok
+		return val, ok && val != nil
 	case *ast.LiteralNode:
 		text := node.Text()
 		switch node.LiteralType() {

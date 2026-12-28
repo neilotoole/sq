@@ -1,0 +1,34 @@
+package sqlsplit
+
+// ClickHouse returns the rules for ClickHouse. No statement has semicolons in its
+// body.
+func ClickHouse() *Rules {
+	return &Rules{
+		ExtraSpace:          isClickHouseSpace,
+		ASCIIWords:          true,
+		BacktickQuotes:      true,
+		BackslashEscapes:    true,
+		BackslashInBacktick: true,
+		CurlyQuotes:         true,
+		DollarQuotes:        true,
+		DollarTagDigits:     true,
+		NestedComments:      true,
+		HashComments:        true,
+		HashNeedsSpace:      true,
+		SlashComments:       true,
+		InsertData:          true,
+		OnlyQueryAfterWith:  true,
+		ExecuteAs:           true,
+	}
+}
+
+// isClickHouseSpace implements Rules.ExtraSpace. The characters aren't the same
+// as those of unicode.IsSpace.
+func isClickHouseSpace(r rune) bool {
+	switch r {
+	case '\v', '\u0085', '\u00a0', '\u180e', '\u2028', '\u2029', '\u202f', '\u205f', '\u2060', '\u3000', '\ufeff':
+		return true
+	default:
+		return r >= '\u2000' && r <= '\u200d'
+	}
+}

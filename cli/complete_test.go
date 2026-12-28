@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -834,6 +835,66 @@ func TestCompleteFlagActiveSchema_querySource(t *testing.T) {
 	}
 }
 
+// TestCompleteFlagActiveSchema_invalidQuery verifies that --src.schema completion
+// offers the schemas of the active source, not of a source that the query names, if
+// the query fails the checks that are made before a source is opened.
+func TestCompleteFlagActiveSchema_invalidQuery(t *testing.T) {
+	t.Parallel()
+
+	for _, query := range []string{
+		sakila.Duck + ".actor, .film_actor",
+		sakila.Duck + ".actor, unique",
+		"@active | " + sakila.Duck + ".actor",
+		// The query names two sources other than the active one, but it's invalid, so
+		// that isn't reported as ambiguous.
+		sakila.Duck + ".actor, .film | join(" + sakila.CSVActor + ".data, .actor_id)",
+		// Likewise, an unknown source isn't reported.
+		sakila.Duck + ".actor, .film | join(@nope.film_actor, .actor_id)",
+		sakila.Duck + ".actor, .film | join(@stdin.data, .actor_id)",
+	} {
+		t.Run(tu.Name(query), func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			setCompletionTimeout(t, tr)
+			tr.Add(*th.Source(sakila.SL3), *th.Source(sakila.Duck), *th.Source(sakila.CSVActor))
+
+			got := testComplete(t, tr, "slq", query, "--"+flag.ActiveSchema, "")
+			require.Contains(t, got.values, "main")
+			// DuckDB offers its catalog. SQLite has none.
+			require.NotContains(t, got.values, "sakila.")
+		})
+	}
+}
+
+// TestCompleteFlagActiveSchema_unknownSource verifies that --src.schema completion
+// offers nothing for a query that reads an unknown source, such as @stdin, which
+// exists only when the query runs.
+func TestCompleteFlagActiveSchema_unknownSource(t *testing.T) {
+	t.Parallel()
+
+	for _, query := range []string{
+		"@nope.actor",
+		"@stdin.data",
+		"@stdin | .data",
+		sakila.Duck + ".actor | join(@nope.film_actor, .actor_id)",
+	} {
+		t.Run(tu.Name(query), func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			setCompletionTimeout(t, tr)
+			tr.Add(*th.Source(sakila.SL3), *th.Source(sakila.Duck))
+
+			got := testComplete(t, tr, "slq", query, "--"+flag.ActiveSchema, "")
+			require.Empty(t, got.values)
+			require.Equal(t, cobra.ShellCompDirectiveError, got.result)
+		})
+	}
+}
+
 func TestComplete_argValue(t *testing.T) {
 	t.Parallel()
 
@@ -846,12 +907,20 @@ func TestComplete_argValue(t *testing.T) {
 		require.Equal(t, want, testComplete(t, tr, "--arg", "name", value, "@"))
 	}
 	require.Equal(t, want, testComplete(t, tr, "--arg", "name", "-M", "--arg", "name", "TOM", "@"))
+	require.Equal(t, want, testComplete(t, tr, "--argjson", "n", "-1", "@"))
+	require.Equal(t, want, testComplete(t, tr, "--argjson", "n:-1", "@"))
+	require.Equal(t, want, testComplete(t, tr, "--argjson=n:-1", "@"))
+	require.Equal(t, want, testComplete(t, tr, "--argjson", "n", "-1", "--arg", "name", "TOM", "@"))
 
 	for _, args := range [][]string{
 		{"--arg", "-"},
 		{"--arg", "name", "-"},
 		{"--arg", "name", "@"},
 		{"slq", sakila.SL3 + ".actor", "--arg", "name", ""},
+		{"--argjson", ""},
+		{"--argjson", "n", "-"},
+		{"--argjson", "n", "@"},
+		{"slq", sakila.SL3 + ".actor", "--argjson", "n", ""},
 	} {
 		got := testComplete(t, tr, args...)
 		require.Empty(t, got.values)
@@ -871,6 +940,10 @@ func TestComplete_argValueInDiagnostics(t *testing.T) {
 		{"slq", "--unknown", "--arg", "name", value},
 		{"slq", "--unknown", "--arg=name:" + value},
 		{"inspect", "--arg=name:" + value, ""},
+		{"--argjson", "name", value, "slq", "--unknown", ""},
+		{"slq", "--argjson=name:" + value, "--unknown", ""},
+		{"slq", "--unknown", "--argjson", "name", value},
+		{"slq", "--unknown", "--argjson=name:" + value},
 	} {
 		got := testComplete(t, nil, args...)
 		require.Empty(t, got.values)
@@ -1100,8 +1173,7 @@ func TestCompleteOptValue_csvDelim(t *testing.T) {
 	// rejects the option for it (#2103).
 	xtr := testrun.New(context.Background(), t, nil).Add(source.Source{
 		Handle:   "@xlsx",
-		Type:     drivertype.XLSX,
-		Location: proj.Abs(sakila.PathXLSX),
+		Location: location.Parse(drivertype.XLSX, proj.Abs(sakila.PathXLSX)),
 	})
 	got := testComplete(t, xtr, "config", "set", "--"+flag.ConfigSrc, "@xlsx", "driver.csv.delim", "")
 	require.Empty(t, got.values)
@@ -1118,8 +1190,7 @@ func TestCompleteOptValue_csvDelim(t *testing.T) {
 	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.TSV} {
 		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
 			Handle:   "@data",
-			Type:     typ,
-			Location: proj.Abs(sakila.PathCSVActor),
+			Location: location.Parse(typ, proj.Abs(sakila.PathCSVActor)),
 		})
 		got := testComplete(t, tr, "config", "set", "--"+flag.ConfigSrc, "@data", "driver.csv.delim", "")
 		require.Equal(t, full.values, got.values, typ)
@@ -1139,8 +1210,7 @@ func TestCompleteOptValue_tinyint1As(t *testing.T) {
 	} {
 		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
 			Handle:   "@my",
-			Type:     drivertype.MySQL,
-			Location: "mysql://sakila:p_ssW0rd@localhost:3306/sakila",
+			Location: location.Parse(drivertype.MySQL, "mysql://sakila:p_ssW0rd@localhost:3306/sakila"),
 		})
 		got := testComplete(t, tr, args...)
 		require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result,
