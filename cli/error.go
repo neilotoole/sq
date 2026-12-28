@@ -145,9 +145,10 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 }
 
 // commandErrorForLog removes sensitive subprocess diagnostics and omits
-// errors from commands using --arg. Both can include SQL or argument values.
+// errors from commands using --arg or --argjson. Both can include SQL or
+// argument values.
 func commandErrorForLog(cmd *cobra.Command, err error) error {
-	if cmdFlagChanged(cmd, flag.Arg) {
+	if cmdFlagChanged(cmd, flag.Arg) || cmdFlagChanged(cmd, flag.ArgJSON) {
 		return nil
 	}
 	return execz.ErrorForLog(err)

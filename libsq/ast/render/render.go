@@ -21,8 +21,9 @@ type Context struct {
 	Renderer *Renderer
 
 	// The args map contains predefined variables that are
-	// substituted into the query. It may be empty or nil.
-	Args map[string]string
+	// substituted into the query. Each value is a string, a json.Number,
+	// a bool, or nil for null. It may be empty or nil.
+	Args map[string]any
 
 	// TableNames holds the name of each table in the query's SQL. The table's node
 	// has no schema or catalog: its name is the one that the user gave, or that of

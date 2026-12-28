@@ -1,6 +1,7 @@
 package sqlw
 
 import (
+	"encoding/json"
 	"io"
 	"unicode/utf8"
 
@@ -28,13 +29,19 @@ func (w *YAMLWriter) Render(p output.SQLPayload) error {
 	// Replace malformed input bytes before YAML quoting can turn them into
 	// escapes that decode as different characters.
 	if len(p.Args) > 0 {
-		args := make(map[string]string, len(p.Args))
+		args := make(map[string]any, len(p.Args))
 		for name, value := range p.Args {
 			name = validUTF8(name)
 			if _, exists := args[name]; exists {
 				return errz.New("duplicate SQL argument name after UTF-8 normalization")
 			}
-			args[name] = validUTF8(value)
+			switch v := value.(type) {
+			case string:
+				value = validUTF8(v)
+			case json.Number:
+				value = yamlNumber(v)
+			}
+			args[name] = value
 		}
 		p.Args = args
 	}
@@ -48,6 +55,13 @@ func (w *YAMLWriter) Render(p output.SQLPayload) error {
 	_, err = io.WriteString(w.out, s)
 	return errz.Err(err)
 }
+
+// yamlNumber is a number that marshals to YAML as is, keeping all of its
+// digits. A json.Number would marshal as a string.
+type yamlNumber string
+
+// MarshalYAML implements goccy's BytesMarshaler.
+func (n yamlNumber) MarshalYAML() ([]byte, error) { return []byte(n), nil }
 
 func validUTF8(s string) string {
 	if !utf8.ValidString(s) {

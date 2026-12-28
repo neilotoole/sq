@@ -302,7 +302,7 @@ type queryTestCase struct {
 	in string
 
 	// args contains args for the "--args a b" mechanism. Typically empty.
-	args map[string]string
+	args map[string]any
 
 	// wantErr indicates that an error is expected
 	wantErr bool

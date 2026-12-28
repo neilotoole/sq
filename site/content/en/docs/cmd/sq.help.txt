@@ -99,10 +99,12 @@ Available Commands:
   help        Show help or describe commands as JSON
 
 Query flags:
-      --src @HANDLE        Override active source for this query
-      --src.schema SCHEMA  Override the schema or catalog for this query
-      --render-sql         Render the SLQ to SQL without executing it
-      --arg NAME VALUE     Set a query variable to a string
+      --src @HANDLE         Override active source for this query
+      --src.schema SCHEMA   Override the schema or catalog for this query
+      --render-sql          Render the SLQ to SQL without executing it
+      --arg NAME VALUE      Set a query variable to a string
+      --argjson NAME VALUE  Set a query variable to a JSON number, boolean, null
+                            or string
 
 Output format flags:
   -f, --format NAME  Specify output format (default "text")

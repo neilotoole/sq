@@ -39,6 +39,9 @@ actor_id  first_name  last_name  last_update
 42        TOM         MIRANDA    2020-06-11T02:50:54Z
 ```
 
+The value is always a string. To pass a number, a boolean or null, use
+[`--argjson`](/docs/query/#numbers-booleans-and-null).
+
 ## Output
 
 `sq` can output results in many formats.
@@ -83,8 +86,8 @@ SELECT * FROM "actor" LIMIT 2 OFFSET 0
 ```
 
 With `--json` or `--yaml`, `sq` prints a structured payload containing the original SLQ, the rendered
-SQL, the dialect, the sources the query touches, and any `--arg` values. Here, `@sakila/sl3` is the
-active source:
+SQL, the dialect, the sources the query touches, and any `--arg` and `--argjson`
+values. Here, `@sakila/sl3` is the active source:
 
 ```yaml
 # $ sq --render-sql --yaml --arg first TOM '.actor | where(.first_name == $first) | .[0:2]'
