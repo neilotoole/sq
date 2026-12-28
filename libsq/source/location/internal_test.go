@@ -1163,7 +1163,7 @@ var postgresPositions = []struct {
 // FuzzLoc checks that, with a password in any of secretPositions, a Loc's
 // String, Display, Short and Stripped don't contain it, whether the text is a
 // template or resolved. Short also mustn't contain the password of any of
-// dsnPositions. For postgresPositions, neither may Err or Format.
+// dsnPositions. For postgresPositions, it checks Err and Format too.
 //
 // It only tries passwords made of letters. Part of a password that has characters
 // such as ':', '@' or "${" can be shown in some forms of location.

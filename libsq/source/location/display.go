@@ -88,25 +88,22 @@ func (p parsed) hasLateAt() bool {
 	})
 }
 
-// isIPv6 returns true if the host at sp is an IPv6 address in brackets.
+// isIPv6 returns true if the host at sp is an IPv6 address.
 func (p parsed) isIPv6(sp span) bool {
 	host, _ := decodePostgres(p.shape, sp)
 	addr, err := netip.ParseAddr(host)
-	return p.shape[sp.start-1] == '[' && err == nil && addr.Is6()
+	return err == nil && addr.Is6()
 }
 
-// hasLogin returns true if the text at sp, or its value, has "://" in it, or a ":"
-// with an "@" after it.
+// hasLogin returns true if the text at sp has "://" in it, or a ":" with an "@"
+// after it. In a URL, any of them can be percent-encoded.
 func (p parsed) hasLogin(sp span) bool {
-	texts := []string{p.shape[sp.start:sp.end]}
+	text := p.shape[sp.start:sp.end]
 	if p.url {
-		decoded, _ := decodePostgres(p.shape, sp)
-		texts = append(texts, decoded)
+		text, _ = decodePostgres(p.shape, sp)
 	}
-	return slices.ContainsFunc(texts, func(text string) bool {
-		_, after, _ := strings.Cut(text, ":")
-		return strings.Contains(after, "@") || strings.Contains(text, "://")
-	})
+	_, after, _ := strings.Cut(text, ":")
+	return strings.Contains(after, "@") || strings.Contains(text, "://")
 }
 
 // ambiguous returns true if sq can't tell which part of the location is the
@@ -158,11 +155,10 @@ func (p parsed) secrets() []part {
 // userTail returns the part of a URL's user that's masked: if there's no password,
 // it's what follows the first placeholder, which can supply the ":".
 func (p parsed) userTail(user span) span {
-	i := slices.IndexFunc(p.refs, func(ref span) bool { return ref.start >= user.start && ref.end <= user.end })
-	if i < 0 || p.shape[user.end] == ':' {
+	if len(p.refs) == 0 || p.refs[0].end > user.end || p.shape[user.end] == ':' {
 		return span{user.end, user.end}
 	}
-	return span{p.refs[i].end, user.end}
+	return span{p.refs[0].end, user.end}
 }
 
 // isSecret returns true if the value of a param or field is masked.

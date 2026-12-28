@@ -146,6 +146,7 @@ func TestDisplayPostgres_Rules(t *testing.T) {
 		{"postgres://${env:H}/d?user=a@b", masked},
 		{"postgres://[alice]:2024/Winter@db/d", masked},
 		{"postgres://[::1],alice:2024/Winter@db/d", masked},
+		{"postgres://%2Fvar%2Fa%40b:5432/d", "postgres://%2Fvar%2Fa%40b:5432/d"},
 		{"postgres://h/d?user=a@b", "postgres://h/d?user=a@b"},
 		{"postgres://${env:U}@h/d@e", "postgres://${env:U}@h/d@e"},
 		{"postgres://alice:p@h:5432/d?user=a@b", "postgres://alice:xxxxx@h:5432/d?user=a@b"},
@@ -187,6 +188,7 @@ func TestDisplayPostgres_Short(t *testing.T) {
 	for _, tc := range []struct{ loc, want string }{
 		{"postgres://h1:1,h2", "h1:1,h2"},
 		{"postgres://alice@h/", "alice@h/"},
+		{"postgres://alice@${env:H}b/d", "alice@${env:H}b/d"},
 		{"postgres://:hunter2@h/d", "h/d"},
 		{"postgres://@h/d", "h/d"},
 		{"postgres://", ""},
@@ -224,6 +226,8 @@ func TestDisplayPostgres_Literal(t *testing.T) {
 	loc := ParseLiteral(drivertype.Pg, "postgres://alice:x@h/d?foo=${env:X}")
 	require.Equal(t, "postgres://alice:xxxxx@h/d?foo=xxxxx", loc.Display())
 	require.Equal(t, "postgres://alice@h/d?foo=", loc.Stripped())
+	// In a template, "${" would be a malformed placeholder.
+	require.Equal(t, "postgres://alice@h/${", ParseLiteral(drivertype.Pg, "postgres://alice:x@h/${").Stripped())
 }
 
 // TestDisplayPostgres_NoType checks that the type comes from the scheme if it
