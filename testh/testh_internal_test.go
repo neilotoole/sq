@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -102,8 +103,7 @@ func TestSweepStaleScratchTables_OffByDefault(t *testing.T) {
 			th := New(t)
 			src := &source.Source{
 				Handle:   "@sweep_off_" + stringz.Uniq8(),
-				Type:     drivertype.MySQL,
-				Location: "mysql://sakila:p_ssW0rd@localhost:1/sakila",
+				Location: location.Parse(drivertype.MySQL, "mysql://sakila:p_ssW0rd@localhost:1/sakila"),
 			}
 			th.sweepStaleScratchTables(src)
 			_, registered := scratchSweeps.Load(src.Handle)
@@ -223,9 +223,9 @@ func writeHelpers() map[string]func(h *Helper, src *source.Source) {
 		"CreateTable": func(h *Helper, src *source.Source) { h.CreateTable(true, src, tblDef, []any{1}) },
 		"Insert":      func(h *Helper, src *source.Source) { h.Insert(src, "t", []string{"c"}, []any{1}) },
 		"CopyTable": func(h *Helper, src *source.Source) {
-			h.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			h.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 		},
-		"DropTable":        func(h *Helper, src *source.Source) { h.DropTable(src, tablefq.From("t")) },
+		"DropTable":        func(h *Helper, src *source.Source) { h.DropTable(src, tablefq.New("t")) },
 		"InsertDefaultRow": func(h *Helper, src *source.Source) { h.InsertDefaultRow(src, "t") },
 		"TruncateTable":    func(h *Helper, src *source.Source) { h.TruncateTable(src, "t") },
 	}
@@ -254,12 +254,12 @@ func requireHelpersSkip(t *testing.T, helpers map[string]func(h *Helper, src *so
 	}
 }
 
-// enableExternalSource sets a source's envar to location, and turns -short off,
+// enableExternalSource sets a source's envar to loc, and turns -short off,
 // so that Helper.Source doesn't skip the test. It also turns off DiffDB and the
 // sweep, which would connect to the source.
-func enableExternalSource(t *testing.T, envar, location string) {
+func enableExternalSource(t *testing.T, envar, loc string) {
 	t.Helper()
-	t.Setenv(envar, location)
+	t.Setenv(envar, loc)
 	t.Setenv(proj.EnvTestConfigFile, "")
 	t.Setenv(envDiffDB, "false")
 	t.Setenv(envScratchSweep, "false")
@@ -276,13 +276,13 @@ func enableExternalSource(t *testing.T, envar, location string) {
 // test never connects to Databricks: it fakes the loaded sakila.DBX source
 // and its catalog.
 func TestHelper_WritesNeedRunCatalog(t *testing.T) {
-	const location = "databricks://token:fake@localhost:1/sql/1.0/warehouses/fake"
+	const dbxLoc = "databricks://token:fake@localhost:1/sql/1.0/warehouses/fake"
 	const pinned, run, otherRun = "sq_test_pinned", "sq_test_run_a1", "sq_test_run_b2"
 	require.False(t, dbxfixture.IsRunCatalog(pinned))
 	require.True(t, dbxfixture.IsRunCatalog(run))
 	require.True(t, dbxfixture.IsRunCatalog(otherRun))
 
-	enableExternalSource(t, "SQ_TEST_SRC__SAKILA_DBX", location)
+	enableExternalSource(t, "SQ_TEST_SRC__SAKILA_DBX", dbxLoc)
 
 	helpers := writeHelpers()
 	helpers["ExecSQL"] = func(h *Helper, src *source.Source) { h.ExecSQL(src, "DELETE FROM t") }
@@ -322,8 +322,7 @@ func TestHelper_WritesNeedRunCatalog(t *testing.T) {
 				h.srcCache = map[string]*source.Source{
 					sakila.DBX: {
 						Handle:   sakila.DBX,
-						Type:     drivertype.Databricks,
-						Location: location + "?catalog=" + tc.locCatalog,
+						Location: location.Parse(drivertype.Databricks, dbxLoc+"?catalog="+tc.locCatalog),
 						Catalog:  tc.srcCatalog,
 					},
 				}
@@ -373,7 +372,9 @@ func TestHelper_WritesNeedRunDataset(t *testing.T) {
 				h.coll = mustLoadCollection(h.Context, h.T)
 				h.srcCache = map[string]*source.Source{
 					sakila.BQ: {
-						Handle: sakila.BQ, Type: drivertype.BigQuery, Location: tc.ensured, Schema: tc.schema,
+						Handle:   sakila.BQ,
+						Location: location.Parse(drivertype.BigQuery, tc.ensured),
+						Schema:   tc.schema,
 					},
 				}
 				h.bqLocation = tc.ensured
@@ -396,8 +397,7 @@ func TestHelper_WritesSkipReadOnly(t *testing.T) {
 		})
 		return &source.Source{
 			Handle:   "@ro",
-			Type:     ReadOnlyType,
-			Location: "postgres://sakila:p_ssW0rd@localhost:1/sakila",
+			Location: location.Parse(ReadOnlyType, "postgres://sakila:p_ssW0rd@localhost:1/sakila"),
 		}
 	}
 
@@ -409,7 +409,7 @@ func TestHelper_WritesSkipReadOnly(t *testing.T) {
 // the fixture built, whether the location or the source's own catalog names
 // it.
 func TestDBXNotWritable(t *testing.T) {
-	const location = "databricks://token:fake@localhost:1/sql/1.0/warehouses/fake"
+	const dbxLoc = "databricks://token:fake@localhost:1/sql/1.0/warehouses/fake"
 	const pinned, run, otherRun = "sq_test_pinned", "sq_test_run_5515c87b_445019570", "sq_test_run_b2"
 
 	testCases := []struct {
@@ -427,11 +427,15 @@ func TestDBXNotWritable(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			loc := location
+			loc := dbxLoc
 			if tc.locCatalog != "" {
 				loc += "?catalog=" + tc.locCatalog
 			}
-			src := &source.Source{Handle: sakila.DBX, Type: drivertype.Databricks, Location: loc, Catalog: tc.srcCatalog}
+			src := &source.Source{
+				Handle:   sakila.DBX,
+				Location: location.Parse(drivertype.Databricks, loc),
+				Catalog:  tc.srcCatalog,
+			}
 			got := dbxNotWritable(src, run)
 			if tc.wantMsg == "" {
 				require.Empty(t, got)
@@ -477,7 +481,10 @@ func TestBQNotWritable(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			src := &source.Source{
-				Handle: sakila.BQ, Type: drivertype.BigQuery, Location: tc.location, Catalog: tc.catalog, Schema: tc.schema,
+				Handle:   sakila.BQ,
+				Location: location.Parse(drivertype.BigQuery, tc.location),
+				Catalog:  tc.catalog,
+				Schema:   tc.schema,
 			}
 			got := bqNotWritable(src, ensured)
 			if tc.wantMsg == "" {

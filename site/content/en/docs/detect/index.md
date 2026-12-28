@@ -13,7 +13,7 @@ In an ideal world, all data is strongly typed, and there's no ambiguity.
 Take a DB source:
 
 ```shell
-$ sq add postgres://sakila@localhost/sakila -p <<< $PASSWD
+$ sq add postgres://sakila@localhost/sakila -p --handle @sakila/pg <<< $PASSWD
 ```
 
 The [driver type](/docs/concepts/#driver-type) is known (`postgres`),
@@ -39,19 +39,41 @@ When you [add](/docs/source/#add) a file-based source, `sq` generally works out 
 you. If it can't, or you want to be explicit, use the `--driver` flag, such as `--driver=csv`.
 
 ```shell
-# Explicit
-$ sq add --driver=sqlite3 ./sakila.db
-@sakila  sqlite3  sakila.db
-
 # Auto-detected
-$ sq add ./sakila.db
-@sakila  sqlite3  sakila.db
+$ sq add ./sakila.db --handle @sakila/sl3
+@sakila/sl3  sqlite3  sakila.db
 ```
 
-`sq` has driver-type detection for [SQLite](/docs/drivers/sqlite), [Excel](/docs/drivers/xlsx),
+This command does the same, but names the driver type:
+
+```shell
+# Explicit
+$ sq add --driver=sqlite3 ./sakila.db --handle @sakila/sl3
+@sakila/sl3  sqlite3  sakila.db
+```
+
+`sq` has driver-type detection for [SQLite](/docs/drivers/sqlite),
+[DuckDB](/docs/drivers/duckdb), [Excel](/docs/drivers/xlsx),
 the three [JSON](/docs/drivers/json/) variants
 ([JSON](/docs/drivers/json/#json), [JSONA](/docs/drivers/json/#json-array), [JSONL](/docs/drivers/json/#json-lines)),
 and [CSV](/docs/drivers/csv)/[TSV](/docs/drivers/csv).
+
+If a file or URL has an extension that `sq` knows, such as `.csv` or `.xlsx`, `sq` goes by that.
+Otherwise, it looks at the content. From its content, `sq` doesn't recognize a CSV or TSV file that
+has only one or two columns, so use `--driver` to add a file like that if its name doesn't end in
+`.csv` or `.tsv`.
+
+Piped data doesn't have a file name, so `sq` always looks at its content. If it can't detect the
+driver type, or gets it wrong, use `--ingest.driver`. For example, this CSV has only two columns:
+
+```shell
+$ printf 'name,score\nalice,90\nbob,85\n' | sq inspect .data
+sq: unable to detect type of stdin
+
+$ printf 'name,score\nalice,90\nbob,85\n' | sq inspect .data --ingest.driver csv
+NAME  TYPE   ROWS  COLS
+data  table  2     name, score
+```
 
 ## Header row
 
@@ -138,7 +160,7 @@ SQLite data type `INTEGER`.
 For the equivalent Postgres source, note the different `TYPE` value:
 
 ```shell
-$ sq inspect @sakila_pg.actor -v
+$ sq inspect @sakila/pg.actor -v
 NAME   TYPE   ROWS  COLS  NAME         TYPE                         PK  AUTO  FK  INDEXES              UNIQUE
 actor  table  200   4     actor_id     integer                      pk
                           first_name   character varying(45)
@@ -179,7 +201,7 @@ columns:
 ```
 
 ```yaml
-# sq inspect --yaml @sakila_pg.actor
+# sq inspect --yaml @sakila/pg.actor
 name: actor
 name_fq: sakila.public.actor
 table_type: table
@@ -251,29 +273,16 @@ or TSV column as text, name it in
 
 ### Number precision
 
-With the default SQLite scratch database, `sq` keeps signed 64-bit integers such as
-`9007199254740993` exact when reading CSV, TSV, JSON, JSONL or JSONA. For other numbers,
-`sq` checks whether converting the value to a floating-point number and back would change it.
-If so, `sq` stores the column as `text`.
+`sq` keeps signed 64-bit integers such as `9007199254740993` exact when reading CSV, TSV, JSON, JSONL
+or JSONA. For other numbers, `sq` checks whether converting the value to a floating-point number and
+back would change it. If so, `sq` stores the column as `text`.
 
-Integer limits depend on the scratch database. For example, `sq` creates 32-bit `INT` columns
-on MySQL. In strict mode, MySQL rejects integers outside that range, including
-`9007199254740993`.
-
-When the scratch database supports exact decimals, `sq` can keep more values numeric. For
-example, DuckDB's `DECIMAL(38,9)` can store up to 29 digits before the decimal point and nine
-after it. A column of 23-digit integers stays numeric, so you can use `sum` on it.
-
-A column containing `0.1234567890123456789` and `1.5` uses text on both SQLite and DuckDB.
+For example, a column containing `0.1234567890123456789` and `1.5` is stored as text.
 Sorting and comparisons on that column use text order, so `10` sorts before `2`.
 
-With a SQLite scratch database, `sq` starts inserting rows after the
-[sample](/docs/config#ingestsample-size). If a later value requires text, earlier rows keep any
-formatting changes from the initial conversion, such as `1.50` becoming `1.5`.
-
-With other scratch databases, `sq` checks all rows before the first insert, to avoid rounding values
-when changing column types. This takes an extra pass over the input, and large streams can use
-temporary disk space.
+`sq` starts inserting rows after the [sample](/docs/config#ingestsample-size). If a later value
+requires text, earlier rows keep any formatting changes from the initial conversion, such as `1.50`
+becoming `1.5`.
 
 ### UUID detection
 
@@ -296,8 +305,7 @@ turn UUID detection off.
   [`driver.csv.empty-as-null`](/docs/config#drivercsvempty-as-null) to `false` to keep them as empty
   strings. They still become NULL if you `--insert` them into a database with a native UUID type.
 - **A value after the sample that isn't a UUID**, such as `00123`, changes the column to `text`.
-  With the default SQLite scratch database, UUIDs that were already ingested stay in lowercase. Other
-  scratch databases check every row first, so they keep the original case.
+  UUIDs that were already ingested stay in lowercase.
 
 When `sq` creates a table with a `uuid` column, e.g. when ingesting, or on `--insert` into a new
 table, it uses these types:

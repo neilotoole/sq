@@ -98,6 +98,16 @@ sq sql --src @pg 'SELECT COUNT(*) AS n FROM film'
 sq sql --src @pg --insert @local.recent 'SELECT * FROM rental WHERE rental_date > now() - interval '"'"'7 days'"'"''
 ```
 
+Pass exactly one statement as the argument. To run a SQL script, use `--script`, which all of the
+SQL databases support:
+
+```shell
+sq sql --src @local --script schema.sql
+sq sql --src @local --script - < schema.sql  # without --script -, stdin is a data source
+```
+
+It stops at the first error, whose message has the line number, and adds no transaction of its own.
+
 ## Output
 
 Default output is a text table. Format flags: `-j` JSON, `-J` JSON Lines, `-A`
@@ -117,13 +127,33 @@ To write into a new local database, add an empty SQLite file first:
 ## JSON output and schemas
 
 For programmatic use, prefer `-j`, and put `--error.format json` right after `sq`:
-`sq --error.format json inspect @h`. A failing command exits non-zero and writes an object with an
-`error` field to stderr. A flag error before `--error.format json` is still plain text, so check the
-exit status before you parse stderr. If `FORCE_COLOR` is set, add `-M` to keep color codes out of
-the JSON.
+`sq --error.format json inspect @h`. If `FORCE_COLOR` is set, add `-M` to keep color codes out of the
+JSON.
+
+Check the exit code before you use the output:
+
+| Code  | Meaning                                                                              |
+| ----- | ------------------------------------------------------------------------------------ |
+| `0`   | Success, including a query that finds no rows                                        |
+| `1`   | Error. Also, a failed `sq ping`, or a difference found by `sq diff`                  |
+| `2`   | Any error in `sq diff`                                                               |
+| `141` | Harmless: the reader closed the pipe early, as in `sq ... \| head`                   |
+| Any   | If `sq` runs a program that fails, such as an editor or `op`, the program's own code |
+
+- An error is an object with an `error` field on stderr. It's still plain text if `sq` fails early,
+  for example on a bad flag or an unreadable config. If `sq` runs another program, such as an
+  editor, that program's messages come before the JSON.
+- A failed `sq ping` and an `sq diff` difference are results, so they go to stdout, with no error
+  message on stderr.
+- If a query fails partway, stdout can have valid JSON that's missing rows, so don't use it.
+- A failed write or `--script` can already have changed the database. Check before you retry.
+
+See [Errors](https://sq.io/docs/errors/).
 
 Query results with `-j` are an array of row objects keyed by column name. `--insert` and
-statements run with `sq sql` print an object with `target` and `rows_affected` instead.
+statements run with `sq sql` print an object with `target` and `rows_affected` instead. A script run
+with `sq sql --script` prints an object with `target`, `statements` and `rows_affected`. If the
+script has queries, stdout has one array for each, and that object goes to stderr.
 
 From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,
 `ls`, `src`, `add`, `mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`,
@@ -170,7 +200,7 @@ names another. In a join, a table without a handle comes from the leftmost table
 cat actor.csv | sq '@db.film_actor | join(@stdin.data, .actor_id)'
 ```
 
-## Inspect, diff, tables, databases
+## Inspect, diff, tables
 
 | Command                             | Purpose                                                                              |
 | ----------------------------------- | ------------------------------------------------------------------------------------ |
@@ -178,7 +208,6 @@ cat actor.csv | sq '@db.film_actor | join(@stdin.data, .actor_id)'
 | `sq inspect @h -f mermaid-erd`      | Entity-relationship diagram; also `--markdown`, `--html`, `-f svg-erd`, `-f png-erd` |
 | `sq diff @a @b` (BETA)              | Compare metadata or row data of sources or tables. [Docs](https://sq.io/docs/diff/)  |
 | `sq tbl copy` / `truncate` / `drop` | Table operations. [Copy](https://sq.io/docs/cmd/tbl-copy/)                           |
-| `sq db exec` / `dump` / `restore`   | Run a SQL script; dump or restore a database with the engine's own tools             |
 | `sq driver ls`                      | Drivers in this build                                                                |
 | `sq config ls` / `get` / `set`      | Options. [Config](https://sq.io/docs/config/)                                        |
 | `sq cache clear @h`                 | Drop cached ingest data for a file source (stale results after a file change)        |

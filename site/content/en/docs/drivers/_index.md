@@ -27,7 +27,7 @@ usually a local file.
 | [MySQL](/docs/drivers/mysql)           | `9.7`, `8.4`, `5.7`, `5.6`      |
 | [MariaDB](/docs/drivers/mysql#mariadb) | `12`, `11.8`, `10.11`           |
 | [SQL Server](/docs/drivers/sqlserver)  | `2022`, `2019`, `2017`          |
-| [ClickHouse](/docs/drivers/clickhouse) | `26.11`, `26.8`, `26.3`, `25.8` |
+| [ClickHouse](/docs/drivers/clickhouse) | `26.12`, `26.8`, `26.3`, `25.8` |
 | [Oracle](/docs/drivers/oracle)         | `26ai` (formerly `23ai`), `21c` |
 | [Databricks](/docs/drivers/databricks) | `2026.48` (hosted)              |
 | [BigQuery](/docs/drivers/bigquery)     | No version (hosted)             |
@@ -89,7 +89,7 @@ See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In th
 | [rqlite](/docs/drivers/rqlite)                                                    | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
 | [CSV](/docs/drivers/csv), [JSON](/docs/drivers/json), [Excel](/docs/drivers/xlsx) | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
 
-The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
+The SLQ functions [`schema()`](/docs/query/functions#schema) and [`catalog()`](/docs/query/functions#catalog) return
 the schema and catalog of the source the query runs against.
 
 A document source is ingested into an internal SQLite database, so `schema()` and `catalog()`

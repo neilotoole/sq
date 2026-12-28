@@ -6,7 +6,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 )
 
-// ArgNode implements the SQL "DISTINCT" clause.
+// ArgNode is a reference to a query variable, such as $name.
 type ArgNode struct {
 	key string
 	baseNode
@@ -24,6 +24,10 @@ func (n *ArgNode) Key() string {
 
 // VisitArg implements slq.SLQVisitor.
 func (v *parseTreeVisitor) VisitArg(ctx *slq.ArgContext) any {
+	return v.cur.AddChild(newArgNode(ctx))
+}
+
+func newArgNode(ctx *slq.ArgContext) *ArgNode {
 	node := &ArgNode{}
 	node.ctx = ctx
 	node.text = ctx.GetText()
@@ -33,5 +37,5 @@ func (v *parseTreeVisitor) VisitArg(ctx *slq.ArgContext) any {
 		node.key = strings.TrimPrefix(ctx.ARG().GetText(), "$")
 	}
 
-	return v.cur.AddChild(node)
+	return node
 }

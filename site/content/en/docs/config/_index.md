@@ -148,7 +148,7 @@ Use `sq config set` or `sq config set --src` to set an option value.
 $ sq config set format json
 
 # Set source-specific option value
-$ sq config set --src @sakila_pg conn.max-open 20
+$ sq config set --src @sakila/pg conn.max-open 20
 ```
 
 To get help for a specific option, execute `sq config set OPTION --help`.
@@ -167,7 +167,7 @@ default editor, as defined in envar `$EDITOR` or `$SQ_EDITOR`.
 $ sq config edit
 
 # Edit config for source
-$ sq config edit @sakila
+$ sq config edit @sakila/pg
 
 # Use a different editor
 $ SQ_EDITOR=nano sq config edit
@@ -240,7 +240,7 @@ and logs aren't being generated, you can use envars to force logging,
 overriding the config file. For example:
 
 ```shell
-export SQ_LOG=true; export SQ_LOG_LEVEL=DEBUG; export SQ_LOG_FORMAT=text; export SQ_LOG_FILE=./sq.log
+$ export SQ_LOG=true; export SQ_LOG_LEVEL=DEBUG; export SQ_LOG_FORMAT=text; export SQ_LOG_FILE=./sq.log
 ```
 
 {{< /alert >}}
@@ -251,11 +251,11 @@ Below, all available options are listed. Use `sq config set OPTION` to
 modify the option value.
 
 Some options apply only to base config. For example, `format` applies to the `sq` CLI itself, and
-not to a particular source such as `@sakila`.
+not to a particular source such as `@sakila/pg`.
 
 Other options can also be set on a source, which overrides the base config. For example,
 `conn.max-open` controls the maximum number of connections that `sq` opens to a database. You can
-set it in base config, and set a different value for `@sakila`.
+set it in base config, and set a different value for `@sakila/pg`.
 
 ## CLI
 

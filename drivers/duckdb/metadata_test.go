@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -121,8 +122,7 @@ func TestTableMetadata_PrimaryKey(t *testing.T) {
 		// sakila fixture with an ad-hoc table.
 		memSrc := &source.Source{
 			Handle:   "@pk_whitespace",
-			Type:     drivertype.DuckDB,
-			Location: "duckdb://:memory:",
+			Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 		}
 		th.Add(memSrc)
 		memGrip := th.Open(memSrc)
@@ -231,8 +231,7 @@ func TestInspect_GeneratedColumn(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@gen_col_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -337,8 +336,7 @@ func TestInspect_GeneratedColumn_UnbalancedParenInDefault(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@gen_paren_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -406,8 +404,7 @@ func TestInspect_CheckConstraint(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@check_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -456,8 +453,7 @@ func TestInspect_ViewDefinition(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@view_def_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -732,8 +728,7 @@ func TestTableMetadata_CompositeForeignKey(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@composite_fk_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -769,8 +764,7 @@ func TestTableMetadata_ReservedWordForeignKeyColumn(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@reserved_fk_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -801,8 +795,7 @@ func TestTableMetadata_UniqueConstraints(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@unique_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -841,8 +834,7 @@ func TestTableMetadata_Indexes(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@indexes_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -911,8 +903,7 @@ func TestSourceMetadata_SkipsFKMetadataOnViews(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@views_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -983,8 +974,7 @@ func TestMetadata_MaxOpenOne(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@max_open_one_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 		Options: options.Options{
 			driver.OptConnMaxOpen.Key(): 1,
 		},

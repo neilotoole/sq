@@ -32,8 +32,8 @@ When adding an XLSX source via [`sq add`](/docs/cmd/add), the location string is
 For example:
 
 ```shell
-$ sq add ./sakila.xlsx
-@sakila_xlsx  xlsx  sakila.xlsx
+$ sq add ./sakila.xlsx --handle @sakila/xlsx
+@sakila/xlsx  xlsx  sakila.xlsx
 ```
 
 You can also pass an absolute filepath (and, in fact, any relative path is expanded to
@@ -47,7 +47,7 @@ the driver type. {{< /alert >}}
 ## Worksheets
 
 When an XLSX source is added, `sq` treats each sheet as a separate database table.
-Thus a sheet named `actor` can be queried as `@sakila_xlsx.actor`.
+Thus a sheet named `actor` can be queried as `@sakila/xlsx.actor`.
 
 Empty sheets are ignored, and can't be queried.
 

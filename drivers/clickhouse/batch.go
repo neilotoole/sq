@@ -22,6 +22,22 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
+// batchOptions returns the options of the native connection that NewBatchInsert
+// opens for src.
+func batchOptions(src *source.Source) (*chv2.Options, error) {
+	loc, _, err := connLocation(src)
+	if err != nil {
+		return nil, err
+	}
+
+	// Parse the DSN to get native connection options.
+	opts, err := chv2.ParseDSN(loc)
+	if err != nil {
+		return nil, errz.Wrapf(err, "parse clickhouse DSN for batch insert")
+	}
+	return opts, nil
+}
+
 // NewBatchInsert implements driver.SQLDriver. It uses clickhouse-go's native
 // Batch API (PrepareBatch/Append/Send) instead of the standard multi-row
 // INSERT approach (see driver.DefaultNewBatchInsert), which doesn't work with
@@ -49,16 +65,9 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 		return nil, err
 	}
 
-	// Apply default port if not specified.
-	loc, _, err := locationWithDefaultPort(src.Location)
+	opts, err := batchOptions(src)
 	if err != nil {
 		return nil, err
-	}
-
-	// Parse the DSN to get native connection options.
-	opts, err := chv2.ParseDSN(loc)
-	if err != nil {
-		return nil, errz.Wrapf(err, "parse clickhouse DSN for batch insert")
 	}
 
 	// Open a native clickhouse connection for the batch API.

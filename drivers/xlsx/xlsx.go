@@ -58,7 +58,7 @@ func (d *Driver) DriverMetadata() driver.Metadata {
 }
 
 // Open implements driver.Driver.
-func (d *Driver) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
+func (d *Driver) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
 	log := lg.FromContext(ctx).With(lga.Src, src)
 	log.Debug(lgm.OpenSrc, lga.Src, src)
 
@@ -89,7 +89,7 @@ func (d *Driver) Open(ctx context.Context, src *source.Source, mode driver.Acces
 	}
 
 	var err error
-	if p.dbGrip, err = d.ingester.OpenIngest(ctx, p.src, mode, allowCache, ingestFn); err != nil {
+	if p.dbGrip, err = d.ingester.OpenIngest(ctx, p.src, allowCache, ingestFn); err != nil {
 		return nil, err
 	}
 
@@ -99,8 +99,8 @@ func (d *Driver) Open(ctx context.Context, src *source.Source, mode driver.Acces
 // ValidateSource implements driver.Driver.
 func (d *Driver) ValidateSource(src *source.Source) (*source.Source, error) {
 	d.log.Debug("Validating source", lga.Src, src)
-	if src.Type != drivertype.XLSX {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.XLSX, src.Type)
+	if src.Type() != drivertype.XLSX {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.XLSX, src.Type())
 	}
 
 	return src, nil

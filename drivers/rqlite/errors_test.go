@@ -16,14 +16,14 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func newTestSrc(t *testing.T) *source.Source {
 	t.Helper()
 	return &source.Source{
 		Handle:   "@rq",
-		Type:     drivertype.Rqlite,
-		Location: "rqlite://host:4001",
+		Location: location.Parse(drivertype.Rqlite, "rqlite://host:4001"),
 	}
 }
 
@@ -88,8 +88,7 @@ func TestRewriteTLSSignalError(t *testing.T) {
 	t.Run("tls signal hint preserves existing query params", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@rq",
-			Type:     drivertype.Rqlite,
-			Location: "rqlite://host:4001?level=strong",
+			Location: location.Parse(drivertype.Rqlite, "rqlite://host:4001?level=strong"),
 		}
 		out := rewriteTLSSignalError(io.EOF, src)
 		require.Error(t, out)
@@ -102,8 +101,7 @@ func TestRewriteTLSSignalError(t *testing.T) {
 	t.Run("does not rewrite when tls=true already set", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@rq",
-			Type:     drivertype.Rqlite,
-			Location: "rqlite://host:4001?tls=true",
+			Location: location.Parse(drivertype.Rqlite, "rqlite://host:4001?tls=true"),
 		}
 		out := rewriteTLSSignalError(io.EOF, src)
 		// Should pass through unchanged (same pointer / same message).
@@ -114,8 +112,7 @@ func TestRewriteTLSSignalError(t *testing.T) {
 func TestRewritePlainHTTPSignalError(t *testing.T) {
 	srcTLS := &source.Source{
 		Handle:   "@rq",
-		Type:     drivertype.Rqlite,
-		Location: "rqlite://host:4001?tls=true",
+		Location: location.Parse(drivertype.Rqlite, "rqlite://host:4001?tls=true"),
 	}
 	gorqliteErr := errz.New("tried all peers unsuccessfully. here are the results:\n" +
 		`   peer #0: https://host:4001/db/query failed due to ` +
@@ -139,8 +136,7 @@ func TestRewritePlainHTTPSignalError(t *testing.T) {
 	t.Run("signal with unparseable location passes through", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@rq",
-			Type:     drivertype.Rqlite,
-			Location: "rqlite://%zz",
+			Location: location.Parse(drivertype.Rqlite, "rqlite://%zz"),
 		}
 		require.Same(t, gorqliteErr, rewritePlainHTTPSignalError(gorqliteErr, src))
 	})
@@ -252,8 +248,7 @@ func TestRewriteCertVerificationError(t *testing.T) {
 	t.Run("cert error hint uses & when location already has ?", func(t *testing.T) {
 		srcTLS := &source.Source{
 			Handle:   "@rq",
-			Type:     drivertype.Rqlite,
-			Location: "rqlite://host:4001?tls=true",
+			Location: location.Parse(drivertype.Rqlite, "rqlite://host:4001?tls=true"),
 		}
 		in := x509.UnknownAuthorityError{}
 		out := rewriteCertVerificationError(in, srcTLS)
@@ -270,8 +265,7 @@ func TestRewriteCertVerificationError(t *testing.T) {
 	t.Run("cert error hint includes tls=true even when location has unrelated query", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@rq",
-			Type:     drivertype.Rqlite,
-			Location: "rqlite://host:4001?level=strong",
+			Location: location.Parse(drivertype.Rqlite, "rqlite://host:4001?level=strong"),
 		}
 		in := x509.UnknownAuthorityError{}
 		out := rewriteCertVerificationError(in, src)
@@ -301,8 +295,7 @@ func TestPing_PlainHTTPAgainstTLSServer_GetsTLSHint(t *testing.T) {
 	d := &driveri{}
 	src := &source.Source{
 		Handle:   "@rq",
-		Type:     drivertype.Rqlite,
-		Location: "rqlite://" + host, // Plain HTTP at a TLS port.
+		Location: location.Parse(drivertype.Rqlite, "rqlite://"+host), // Plain HTTP at a TLS port.
 	}
 	err := d.Ping(ctx, src, driver.ModeReadWrite)
 	require.Error(t, err)

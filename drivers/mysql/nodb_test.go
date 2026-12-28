@@ -24,10 +24,10 @@ func TestDriver_NoDatabase(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle).Clone()
-			u, err := url.Parse(src.Location)
+			u, err := url.Parse(src.Location.Reveal())
 			require.NoError(t, err)
 			u.Path = "/"
-			src.Location = u.String()
+			src.Location = src.Location.WithText(u.String())
 			src.Handle += "_nodb"
 			th.Add(src)
 
@@ -43,6 +43,11 @@ func TestDriver_NoDatabase(t *testing.T) {
 			cat, err := drvr.CurrentCatalog(th.Context, db)
 			require.NoError(t, err)
 			require.Equal(t, "def", cat)
+
+			sink, err := th.QuerySLQ(src.Handle+" | catalog()", nil)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+			require.Equal(t, "def", sink.Recs[0][0])
 
 			cats, err := drvr.ListCatalogs(th.Context, db)
 			require.NoError(t, err)
