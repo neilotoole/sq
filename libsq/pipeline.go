@@ -1,6 +1,7 @@
 package libsq
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -96,11 +97,23 @@ func newPipeline(qc *QueryContext) *pipeline {
 	return &pipeline{qc: qc, tableNames: map[*ast.TblSelectorNode]tablefq.T{}}
 }
 
+// checkSources makes the checks of a that need qc.Collection, but don't open a
+// source. It also sets the handles of a's tables: see useSourceHandles.
+func checkSources(qc *QueryContext, a *ast.AST) error {
+	if err := checkHandles(qc, a); err != nil {
+		return err
+	}
+	if err := useSourceHandles(qc, a); err != nil {
+		return err
+	}
+	if err := checkStartSource(qc, a); err != nil {
+		return err
+	}
+	return checkListedTables(qc, a)
+}
+
 // checkHandles returns an error if a source handle in a isn't in
-// qc.Collection. The pipeline looks up only the handles it uses, so without
-// this check an unused unknown handle, such as @nope in
-// "@sakila.actor | @nope", would be ignored. The first unknown handle, in
-// query order, is reported.
+// qc.Collection. The first unknown handle, in query order, is reported.
 func checkHandles(qc *QueryContext, a *ast.AST) error {
 	for _, handle := range ast.NewInspector(a).FindHandles() {
 		if _, err := qc.Collection.Get(handle); err != nil {
@@ -133,6 +146,112 @@ func useSourceHandles(qc *QueryContext, a *ast.AST) error {
 	return nil
 }
 
+// checkStartSource returns an error if a starts with the handle of a source, and
+// then lists tables, but doesn't read that source, as in "@a | @b.tbl".
+//
+// The handles of a's tables must be those of its sources: see useSourceHandles.
+func checkStartSource(qc *QueryContext, a *ast.AST) error {
+	segs := a.Segments()
+	if len(segs) < 2 {
+		return nil
+	}
+	handles := childrenOf[*ast.HandleNode](segs[0])
+	tbls := childrenOf[*ast.TblSelectorNode](segs[1])
+	if len(handles) == 0 || len(tbls) == 0 {
+		return nil
+	}
+	src, err := qc.Collection.Get(handles[0].Handle())
+	if err != nil {
+		return err
+	}
+
+	// A join's table without a handle has the source of the first listed table.
+	for _, join := range ast.FindNodes[*ast.JoinNode](a) {
+		if join.Table() != nil {
+			tbls = append(tbls, join.Table())
+		}
+	}
+	if slices.ContainsFunc(tbls, func(tbl *ast.TblSelectorNode) bool { return tbl.Handle() == src.Handle }) {
+		return nil
+	}
+	return errz.Errorf("invalid query: {%s} isn't used", ast.ElementText(handles[0]))
+}
+
+// checkListedTables returns an error if a table segment lists a table that the
+// query doesn't read. The query reads the segment's first table. Each of the
+// others must be the table of a join that follows it, as in
+//
+//	.a, .b | join(.b, .id)
+//
+// The handles in a must be those of its sources: see useSourceHandles.
+func checkListedTables(qc *QueryContext, a *ast.AST) error {
+	// A table without a handle belongs to the source of the leftmost table.
+	var leftHandle string // Empty if that table has no handle either.
+	if left := ast.NewInspector(a).FindFirstTableSelector(); left != nil {
+		leftHandle = left.Handle()
+	}
+	handleOf := func(tbl *ast.TblSelectorNode) string {
+		return cmp.Or(tbl.Handle(), leftHandle, qc.Collection.ActiveHandle())
+	}
+
+	for i, seg := range a.Segments() {
+		tbls := childrenOf[*ast.TblSelectorNode](seg)
+		if len(tbls) < 2 {
+			continue
+		}
+
+		var joined []*ast.TblSelectorNode
+		for _, s := range a.Segments()[i+1:] {
+			for _, join := range childrenOf[*ast.JoinNode](s) {
+				if join.Table() != nil {
+					joined = append(joined, join.Table())
+				}
+			}
+		}
+		listed := slices.Clone(tbls[1:])
+		// A table without an alias matches any join of that table. Match those
+		// with an alias first, so that each gets the join with its alias.
+		slices.SortStableFunc(listed, func(a, b *ast.TblSelectorNode) int {
+			switch {
+			case (a.Alias() == "") == (b.Alias() == ""):
+				return 0
+			case a.Alias() != "":
+				return -1
+			default:
+				return 1
+			}
+		})
+		for _, tbl := range listed {
+			match := slices.IndexFunc(joined, func(j *ast.TblSelectorNode) bool {
+				return j.Table() == tbl.Table() && handleOf(j) == handleOf(tbl) &&
+					(tbl.Alias() == "" || tbl.Alias() == j.Alias())
+			})
+			if match < 0 {
+				text := ast.ElementText(tbl)
+				if !strings.HasPrefix(text, "@") {
+					// In "@a.t, .u" or "@a | .t, .u", the source of .u is @a.
+					text = cmp.Or(tbl.Handle(), leftHandle) + text
+				}
+				return errz.Errorf("table %s has no matching join", text)
+			}
+			// A join reads only one of the listed tables.
+			joined = slices.Delete(joined, match, match+1)
+		}
+	}
+	return nil
+}
+
+// childrenOf returns the children of seg that have type T.
+func childrenOf[T ast.Node](seg *ast.SegmentNode) []T {
+	var nodes []T
+	for _, child := range seg.Children() {
+		if node, ok := child.(T); ok {
+			nodes = append(nodes, node)
+		}
+	}
+	return nodes
+}
+
 // newQueryPlan parses query, and returns the plan to execute it. The session arg
 // is nil if the plan is only rendered.
 func newQueryPlan(ctx context.Context, qc *QueryContext, query string, session *querySession) (*queryPlan, error) {
@@ -143,10 +262,7 @@ func newQueryPlan(ctx context.Context, qc *QueryContext, query string, session *
 		return nil, err
 	}
 
-	if err = checkHandles(qc, a); err != nil {
-		return nil, err
-	}
-	if err = useSourceHandles(qc, a); err != nil {
+	if err = checkSources(qc, a); err != nil {
 		return nil, err
 	}
 

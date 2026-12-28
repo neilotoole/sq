@@ -9,6 +9,8 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+// TestParse_TableSegment verifies that a table selector must have only one name.
+// See also libsq's TestQuery_join_listedTables.
 func TestParse_TableSegment(t *testing.T) {
 	for _, tc := range []struct {
 		input string
@@ -17,13 +19,7 @@ func TestParse_TableSegment(t *testing.T) {
 		{`@q | .a.zzz`, `.zzz`},
 		{`@q | .main.a`, `.a`},
 		{`.a."two words"`, `."two words"`},
-		{`@q | .a, .b`, `.b`},
-		{`@q.a, @q.b`, `.b`},
-		{`.a, .b | join(.c, .v)`, `.b`},
-		{`.a, .b, .b | join(.b, .v)`, `.b`},
-		{`@q.a, @other.b | join(.b, .v)`, `.b`},
-		{`.a, .b:x | join(.b:y, .v)`, `.b`},
-		{`.a, .b, .c | join(.b, .v)`, `.c`},
+		{`.a, .b.zzz | join(.b, .v)`, `.zzz`},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			_, err := Parse(lgt.New(t), tc.input)

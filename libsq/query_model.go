@@ -1286,11 +1286,7 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 		return nil, err
 	}
 
-	seg, err := insp.FindColExprSegment()
-	if err != nil {
-		return nil, err
-	}
-
+	seg := insp.FindColExprSegment()
 	if seg != nil {
 		var colExprs []ast.ResultColumn
 		if colExprs, ok = langz.TypedSlice[ast.ResultColumn](seg.Children()...); !ok {

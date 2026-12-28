@@ -245,17 +245,18 @@ func newRenderResult(sqlText string, dialect drivertype.Type, target string, inp
 	}, nil
 }
 
-// CheckSLQ parses query and checks that every source handle in it exists in
-// qc.Collection, without opening any source. It is for a caller that must
-// check a query before it opens something, such as an insert destination.
-// ExecSLQ and SLQ2SQL run the same check.
+// CheckSLQ parses query, and checks that every source handle in it exists in
+// qc.Collection, and that it doesn't list a table that it doesn't read. It
+// doesn't open any source. It is for a caller that must check a query before it
+// opens something, such as an insert destination. ExecSLQ and SLQ2SQL make the
+// same checks.
 func CheckSLQ(ctx context.Context, qc *QueryContext, query string) error {
 	a, err := ast.Parse(lg.FromContext(ctx), query)
 	if err != nil {
 		return err
 	}
 
-	return checkHandles(qc, a)
+	return checkSources(qc, a)
 }
 
 // SLQ2SQL renders a SLQ query into the SQL that would be executed
