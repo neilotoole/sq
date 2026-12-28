@@ -50,6 +50,17 @@ type ScriptSupport struct {
 	// with each query that the script runs on conn. They're not parameters of the
 	// query, but options for the driver's database/sql driver.
 	QueryArgs func(conn *sql.Conn) ([]any, error)
+
+	// Affected, if non-nil, returns the number of rows that the last query changed.
+	// It's for a database in which one query can both change rows and return others.
+	// It's called once the query has completed.
+	Affected func() int64
+
+	// ErrLine, if non-nil, returns the line of the script where stmt failed with err,
+	// from 1, or zero if that's not known. It's for statements that can be long, such
+	// as SQL Server's batches. Without it, an error has the line that the statement
+	// starts on.
+	ErrLine func(stmt sqlsplit.Stmt, err error) int
 }
 
 // StmtClass says what a statement of a script does, as far as that matters for
@@ -68,7 +79,7 @@ type StmtClass struct {
 	// ChangesRows is true if the statement inserts, updates or deletes rows, which
 	// then count as affected. Databases can also report a count for other
 	// statements, but it means something else, or nothing. For a Query, it's the
-	// rows that it returns that count.
+	// rows that it returns that count, unless there's a ScriptSupport.Affected.
 	ChangesRows bool
 }
 

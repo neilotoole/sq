@@ -288,8 +288,10 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	var opts []stdlib.OptionOpenDB
 	if src.Schema != "" {
 		opts = append(opts, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
+			// Connections can open at the same time, so this must not assign to
+			// doOpen's variables.
 			var oldSearchPath string
-			if err = conn.QueryRow(ctx, "SHOW search_path").Scan(&oldSearchPath); err != nil {
+			if err := conn.QueryRow(ctx, "SHOW search_path").Scan(&oldSearchPath); err != nil {
 				return errw(err)
 			}
 
@@ -300,7 +302,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 			logSearchPathChange(log, src, poolCfg.ConnString(), oldSearchPath, newSearchPath)
 
-			_, err = conn.Exec(ctx, "SET search_path TO "+newSearchPath)
+			_, err := conn.Exec(ctx, "SET search_path TO "+newSearchPath)
 			return errw(err)
 		}))
 	}

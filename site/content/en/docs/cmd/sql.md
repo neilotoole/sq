@@ -50,6 +50,7 @@ sakila         pg_catalog            pg_statistic_ext_data                  BASE
 Use `--script` to run a SQL script, such as one that creates and fills a database. It can be of any
 length. [SQLite](/docs/drivers/sqlite), [rqlite](/docs/drivers/rqlite#sql-scripts),
 [DuckDB](/docs/drivers/duckdb), [Postgres](/docs/drivers/postgres#sql-scripts),
+[SQL Server](/docs/drivers/sqlserver#sql-scripts),
 [MySQL and MariaDB](/docs/drivers/mysql#sql-scripts),
 [ClickHouse](/docs/drivers/clickhouse#sql-scripts),
 [Oracle](/docs/drivers/oracle#sql-scripts), and
@@ -78,7 +79,8 @@ runs where stdin is an empty pipe, as in some job runners, add `</dev/null`.
 If a script has queries, their results are printed in order, and the summary goes to stderr. The
 number of affected rows is the total that the statements report, including any rows that the script
 then rolls back. Rows that a procedure, an `EXECUTE` statement or the `WITH` clause of a query
-changes aren't counted.
+changes aren't counted. On SQL Server, each batch counts as one statement, and rows that a procedure
+changes are counted.
 
 ```shell
 $ cat people.sql
@@ -135,7 +137,9 @@ and its changes are undone. MySQL and MariaDB
 [commit at some statements](/docs/drivers/mysql#sql-scripts), such as `CREATE TABLE`, even within a
 transaction. ClickHouse has no transactions by default, and Cassandra has only batches, so there, what
 ran before a failure stays. That's so for rqlite too: it runs each statement in its own transaction,
-and `BEGIN` or `COMMIT` in a script is [an error](/docs/drivers/rqlite#sql-scripts).
+and `BEGIN` or `COMMIT` in a script is [an error](/docs/drivers/rqlite#sql-scripts). On SQL Server,
+begin with `BEGIN TRANSACTION`, and put `COMMIT` in
+[a batch of its own](/docs/drivers/sqlserver#sql-scripts).
 
 In Oracle, a transaction starts with the first change, without a `BEGIN`, so a script that changes
 rows [needs a final `COMMIT;`](/docs/drivers/oracle#sql-scripts). Oracle also commits at each DDL
@@ -150,8 +154,9 @@ still be kept. If you need the rows, put the statement between `BEGIN;` and `COM
 changes are then undone.
 
 A script holds SQL only. Commands of the database's own shell, such as `.mode` in `sqlite3` and
-`duckdb`, `\connect` in `psql`, `source` in `mysql`, or `PROMPT` in SQL\*Plus, are an error. The
-exception is `DELIMITER` in a script for MySQL or MariaDB.
+`duckdb`, `\connect` in `psql`, `source` in `mysql`, `:r` in `sqlcmd`, or `PROMPT` in SQL\*Plus, are
+an error. The exceptions are `DELIMITER` in a script for MySQL or MariaDB, and `GO` in one for SQL
+Server.
 
 ## Reference
 

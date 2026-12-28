@@ -43,6 +43,10 @@ type Stmt struct {
 	// Line is the line that the statement's first token is on, from 1.
 	Line int
 
+	// TextLine is the line that Text starts on, from 1, if that isn't at the first
+	// token. It's set only with Rules.GoBatches.
+	TextLine int
+
 	// Ordinal is the statement's position in the script, from 1.
 	Ordinal int
 
@@ -84,6 +88,10 @@ type Rules struct {
 
 	// BracketQuotes means that names can be quoted as in [my table].
 	BracketQuotes bool
+
+	// BracketDoubled means that in BracketQuotes, "]]" is a bracket that's part of
+	// the name.
+	BracketDoubled bool
 
 	// DollarQuotes means that strings can be quoted as in $$it's$$ or
 	// $x$it's$x$. Nothing in them is an escape.
@@ -196,6 +204,15 @@ type Rules struct {
 	// they're skipped.
 	BackslashCommands bool
 
+	// GoBatches means that a script isn't split at semicolons, but into batches, by
+	// lines that have only the word GO. So a Stmt is a batch, and can have any number
+	// of statements. Its Text has all that's between two GO lines, including comments,
+	// because the database stores those with a procedure. Its Verb is that of its
+	// first statement. With a line such as "GO 5", Next returns the batch five times.
+	// GO is a command of the database's own clients, and not SQL. A line that has
+	// another command of theirs, such as ":setvar a 1", is an error.
+	GoBatches bool
+
 	// CopyData means that a statement such as "COPY t FROM STDIN" is followed by
 	// its data. The data starts on the next line, and ends before a line that's
 	// only "\.".
@@ -244,6 +261,10 @@ type Splitter struct {
 
 	// buf holds the current statement.
 	buf []byte
+
+	// batch is what Next returns batchCount more times. See Rules.GoBatches.
+	batch      Stmt
+	batchCount int
 
 	// str is what the next token has to do with an E'' string before it. See
 	// Rules.ContinuedStrings.
@@ -340,7 +361,11 @@ func (s *Splitter) Next() (Stmt, error) {
 
 	s.buf = s.buf[:0]
 	s.ordinal++
-	stmt, err := s.next()
+	next := s.next
+	if s.rules.GoBatches {
+		next = s.nextBatch
+	}
+	stmt, err := next()
 	stmt.Ordinal = s.ordinal
 	if err != nil {
 		s.err, s.line = err, stmt.Line
@@ -546,7 +571,7 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	case s.peekCurlyQuote(c):
 		return tokOther, s.readCurlyQuoted()
 	case c == '[' && s.rules.BracketQuotes:
-		return tokOther, s.readQuoted(']', false, false)
+		return tokOther, s.readQuoted(']', s.rules.BracketDoubled, false)
 	case (c == 'e' || c == 'E') && s.rules.EscapeStrings && s.peek("'"):
 		if _, err = s.readByte(); err != nil {
 			return 0, err
