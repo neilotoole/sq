@@ -102,7 +102,8 @@ when adding a release.
   - `jsonschema/` - JSON Schema guide and catalog
   - `inspect/` - Inspect command docs
   - `config/` - Configuration docs
-  - `_index.md` (the Overview page, at `/docs`), `install.md` - Key landing pages
+  - `query/` - Query Guide, joins, functions and segment order
+  - `_index.md` (the Overview page, at `/docs`), `install/` - Key landing pages
 
 **Hugo modules:**
 
@@ -157,6 +158,7 @@ Uses Hugo's built-in Chroma (not highlight.js):
 - Themes: Nord (light and dark modes)
 - Generation: `generate-syntax-css.sh` creates SCSS files
 - Output: `assets/scss/components/_syntax.scss` and `_syntax-dark.scss`
+- Overrides: `assets/scss/common/_custom.scss`, because the generator overwrites its output files
 
 ### Link Checking
 
@@ -277,6 +279,47 @@ The plugin's `full-config` is not a distinct configuration: in 9.6.8 it is
 already matches it.
 
 ## Content Style Guide
+
+### Example handles
+
+Group related example sources under one name, with the database after the slash: `@sakila/pg`,
+`@sakila/my`, `@sakila/sl3`. Use a standalone handle such as `@actor` for an independent file. Don't
+add a source called `@sakila`: `sq` then refuses `@sakila/pg`, because a handle and a group can't
+share a name.
+
+The home page and the `sq explore` page still use older handles, to match their recordings and
+screenshots. So does `sq`'s help text (`cmd/*.help.txt`), which is generated from the Go code: don't
+edit those files by hand.
+
+When you change a handle on a page, change it in all of the page's commands, output and
+screenshots. The `@sakila_*` handles in the Go tests are separate, and stay as they are.
+
+### Commands and their output
+
+Put a command and its output in one `shell` block, and start each command with `$`. If the output is
+YAML, JSON or a diff, add an `output` label so that it gets its own colors:
+
+````markdown
+```shell {output=yaml}
+$ sq inspect @sakila/pg --overview --yaml
+handle: "@sakila/pg"
+```
+````
+
+Without the label, output is plain text. The label applies to all the output in the block, and can
+name any language that Hugo highlights. `layouts/_default/_markup/render-codeblock-shell.html` does
+the coloring. It works only on `shell` blocks, not `sh`.
+
+A command can continue on the next line after a backslash, `|`, `||` or `&&`, inside quotes, or in a
+heredoc. Any other line below a command is output, until the next `$`. So give every command a `$`,
+and don't show output that has a line starting with `$`.
+
+Start a command with `$` even when the block shows no output, and in a
+`{{< tab codelang="shell" >}}` tab. Leave it out only for text that isn't a command to run, such as
+usage syntax, and for a multi-line script such as an `if`, `while` or `case`, which the hook can't
+treat as one command.
+
+The site's copy button copies only the commands.
 
 ### Right-hand TOC
 

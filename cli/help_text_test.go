@@ -169,6 +169,7 @@ func TestCmdHelp_overview(t *testing.T) {
 	require.Contains(t, examples, "sq tbl copy")
 	require.NotContains(t, examples, " flags:")
 	require.Contains(t, flags, "--arg NAME VALUE")
+	require.Contains(t, flags, "--argjson NAME VALUE")
 	require.NotContains(t, flags, "[=true|false]")
 	require.NotContains(t, flags, "--input ")
 

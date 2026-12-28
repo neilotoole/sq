@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
@@ -16,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -60,16 +62,12 @@ func TestFuncClassByDriver(t *testing.T) {
 func TestQueryFuncClassScratch(t *testing.T) {
 	th := testh.New(t)
 	coll := th.NewCollection(sakila.SL3, sakila.Duck)
-	// The scratch callback supplies the database even when the collection
-	// has no scratch source. DuckDB's max(x, n) is an aggregate.
+	// The join DB is DuckDB, although both sources aren't. Its max(x, n) is an
+	// aggregate.
 	opens := 0
-	scratch := func(context.Context, string) (*source.Source, func() error, error) {
+	scratch := func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
 		opens++
-		return &source.Source{
-			Type:     drivertype.DuckDB,
-			Handle:   source.ScratchHandle,
-			Location: "duckdb://:memory:",
-		}, nil, nil
+		return duckdb.NewScratchSource(ctx, fpath)
 	}
 	grips := driver.NewGrips(th.Registry(), th.Files(), nil, scratch)
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
@@ -84,7 +82,9 @@ func TestQueryFuncClassScratch(t *testing.T) {
 func TestQueryFuncClassUnavailableActiveDriver(t *testing.T) {
 	th := testh.New(t)
 	coll := &source.Collection{}
-	require.NoError(t, coll.Add(&source.Source{Handle: "@missing", Type: "missing", Location: "missing://db"}))
+	require.NoError(t, coll.Add(&source.Source{
+		Handle: "@missing", Location: location.Parse("missing", "missing://db"),
+	}))
 	_, err := coll.SetActive("@missing", false)
 	require.NoError(t, err)
 	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
@@ -122,7 +122,7 @@ func TestQueryFuncClassValidation(t *testing.T) {
 		require.ErrorContains(t, err, "only one WHERE clause is supported, but found 2", suffix)
 	}
 	_, err := libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | _abs(.actor_id) | having(.actor_id > 1)")
-	require.ErrorContains(t, err, "expected preceding segment to have child of type {*ast.GroupByNode}")
+	require.ErrorContains(t, err, "{having(.actor_id>1)} isn't directly after group_by()")
 
 	_, err = libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+
 		".data | .[0:3] | join(.data:other, .actor_id) | _abs(.actor_id)")
@@ -186,12 +186,9 @@ func TestQueryFuncClassCachedSQL(t *testing.T) {
 func TestQueryFuncClassCachedDocument(t *testing.T) {
 	th := testh.New(t)
 	coll := th.NewCollection(sakila.CSVActor)
-	require.NoError(t, coll.Add(&source.Source{Handle: "@work", Type: drivertype.DuckDB, Location: "duckdb://:memory:"}))
-	scratch := func(ctx context.Context, name string) (*source.Source, func() error, error) {
-		if src := coll.Scratch(); src != nil {
-			return src.Clone(), nil, nil
-		}
-		return sqlite3.NewScratchSource(ctx, name)
+	newScratch := sqlite3.NewScratchSource
+	scratch := func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
+		return newScratch(ctx, fpath)
 	}
 	reg := driver.NewRegistry(th.Log())
 	reg.AddProvider(drivertype.SQLite, th.Registry().ProviderFor(drivertype.SQLite))
@@ -201,12 +198,11 @@ func TestQueryFuncClassCachedDocument(t *testing.T) {
 	reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
 	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
 
-	// Ingest into SQLite, then change the configured scratch source.
+	// Ingest into SQLite, then change the type of scratch database.
 	// The cached CSV still runs on SQLite, where total is an aggregate.
 	_, err := th.QuerySLQWithContext(sakila.CSVActor+".data | count", qc)
 	require.NoError(t, err)
-	_, err = coll.SetScratch("@work")
-	require.NoError(t, err)
+	newScratch = duckdb.NewScratchSource
 	fresh, err := grips.OpenEphemeral(th.Context)
 	require.NoError(t, err)
 	require.Equal(t, drivertype.DuckDB, fresh.SQLDriver().Dialect().Type)
@@ -447,20 +443,45 @@ func TestQuery_func_schema(t *testing.T) {
 			},
 		},
 		{
-			name: "sqlserver-alt-no-change",
 			// SQL Server doesn't support changing the schema on a per-connection
-			// basis. So we expect the default schema to be returned.
-			in: `@sakila | schema()`,
+			// basis. So the override is rendered in the query. See #1744.
+			name: "sqlserver-alt",
+			in:   `@sakila | schema()`,
 			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
 				qc.Collection.Active().Schema = infoSchema
 			},
-			wantSQL:      `SELECT SCHEMA_NAME() AS "schema()"`,
+			wantSQL:      `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'information_schema')), N'information_schema') AS "schema()"`,
 			onlyFor:      []drivertype.Type{drivertype.MSSQL},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
 				assertSinkColName(0, "schema()"),
-				assertSinkColValue(0, "dbo"),
+				// The catalog's spelling, not the override's.
+				assertSinkColValue(0, "INFORMATION_SCHEMA"),
 			},
+		},
+		{
+			// There's no such schema, so the result is the override as given.
+			name: "sqlserver-alt-missing",
+			in:   `@sakila | schema()`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = "no'schema"
+			},
+			wantSQL:      `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'no''schema')), N'no''schema') AS "schema()"`,
+			onlyFor:      []drivertype.Type{drivertype.MSSQL},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "no'schema")},
+		},
+		{
+			name: "sqlserver-alt-table",
+			in:   `@sakila | .SCHEMATA | schema() | .[0:1]`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = "INFORMATION_SCHEMA"
+			},
+			wantSQL: `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'INFORMATION_SCHEMA')), N'INFORMATION_SCHEMA') AS "schema()" ` +
+				`FROM "INFORMATION_SCHEMA"."SCHEMATA" ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`,
+			onlyFor:      []drivertype.Type{drivertype.MSSQL},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "INFORMATION_SCHEMA")},
 		},
 		{
 			name:         "postgres-default",
@@ -533,6 +554,28 @@ func TestQuery_func_schema(t *testing.T) {
 				assertSinkColName(0, "schema()"),
 				assertSinkColValue(0, "sakila"),
 			},
+		},
+		{
+			name: "clickhouse-alt",
+			in:   `@sakila | schema()`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = infoSchema
+			},
+			wantSQL:      "SELECT currentDatabase() AS `schema()`",
+			onlyFor:      []drivertype.Type{drivertype.ClickHouse},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, infoSchema)},
+		},
+		{
+			name: "oracle-alt",
+			in:   `@sakila | .DUAL | schema()`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = "sys"
+			},
+			wantSQL:      `SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS "schema()" FROM "SYS"."DUAL"`,
+			onlyFor:      []drivertype.Type{drivertype.Oracle},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "SYS")},
 		},
 		{
 			name:         "oracle-default",
@@ -609,7 +652,7 @@ func TestQuery_func_catalog(t *testing.T) {
 		{
 			name:         "mysql",
 			in:           `@sakila | catalog()`,
-			wantSQL:      "SELECT (SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1) AS `catalog()`", //nolint:lll
+			wantSQL:      "SELECT COALESCE((SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1), 'def') AS `catalog()`", //nolint:lll
 			onlyFor:      []drivertype.Type{drivertype.MySQL},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{

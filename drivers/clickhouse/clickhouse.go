@@ -72,7 +72,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -122,6 +121,38 @@ func locationWithDefaultPort(loc string) (string, int, error) {
 	// No port specified, add the default port
 	u.Host = u.Hostname() + ":" + strconv.Itoa(port)
 	return u.String(), port, nil
+}
+
+// locationWithDatabase returns loc with its database set to dbName. It sets the
+// "database" param, which clickhouse-go prefers to a database in loc's path.
+func locationWithDatabase(loc, dbName string) (string, error) {
+	u, err := url.Parse(loc)
+	if err != nil {
+		// Both the URL and the underlying parse error can quote credentials.
+		return "", errz.Wrap(httpz.RedactURLError(err), "parse clickhouse location")
+	}
+
+	q := u.Query()
+	q.Set("database", dbName)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+// connLocation returns the location that src's connections are opened with, and
+// the default port that it added, or zero. If src has a schema override, it's
+// the location's database, so it's the current database of every connection.
+// Anything that opens a connection must use this location: otherwise, it would
+// read or write tables in another database than src's other connections.
+func connLocation(src *source.Source) (loc string, portAdded int, err error) {
+	if loc, portAdded, err = locationWithDefaultPort(src.Location.Reveal()); err != nil {
+		return "", 0, err
+	}
+	if src.Schema != "" {
+		if loc, err = locationWithDatabase(loc, src.Schema); err != nil {
+			return "", 0, err
+		}
+	}
+	return loc, portAdded, nil
 }
 
 // Provider is the ClickHouse implementation of driver.Provider.
@@ -246,7 +277,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Type:                      Type,
 		Placeholders:              placeholders,
 		Enquote:                   enquoteClickHouse,
-		ExecModeFor:               dialect.DefaultExecModeFor,
+		ExecModeFor:               execModeFor,
 		MaxBatchValues:            10000,
 		Ops:                       dialect.DefaultOps(),
 		Joins:                     jointype.All(),
@@ -608,22 +639,18 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-// doOpen creates the underlying sql.DB connection to ClickHouse.
-// It handles default port application and connection pool configuration.
-//
-// This is an internal helper used by both Open (for normal connections)
-// and other methods that need temporary connections (e.g., Ping, Truncate).
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
-	ctx = options.NewContext(ctx, src.Options)
+// connInput returns the location that doOpen passes to clickhouse-go: see
+// connLocation.
+func connInput(ctx context.Context, src *source.Source) (string, error) {
 	log := lg.FromContext(ctx)
 
 	// Apply default port if not specified. This is a fallback for legacy sources
 	// that may have been added before ValidateSource applied the default port.
 	// Unlike some other database drivers (e.g. pgx for Postgres), clickhouse-go
 	// does not apply a default port automatically.
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+	loc, portAdded, err := connLocation(src)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 
 	if portAdded != 0 {
@@ -632,6 +659,25 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 			lga.Src, src.Handle,
 			lga.Default, portAdded,
 		)
+	}
+
+	return loc, nil
+}
+
+// doOpen creates the underlying sql.DB connection to ClickHouse.
+// It handles default port application and connection pool configuration. If src
+// has a schema override, it's the current database of every connection, as on
+// Postgres and MySQL. ClickHouse refuses the connection if there's no such
+// database.
+//
+// This is an internal helper used by both Open (for normal connections)
+// and other methods that need temporary connections (e.g., Ping, Truncate).
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+	ctx = options.NewContext(ctx, src.Options)
+
+	loc, err := connInput(ctx, src)
+	if err != nil {
+		return nil, err
 	}
 
 	db, err := sql.Open("clickhouse", loc)
@@ -646,8 +692,8 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != Type {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	if src.Type() != Type {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
 
 	// If the location contains a ${scheme:path} secret placeholder, skip
@@ -655,12 +701,12 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// placeholder. The same locationWithDefaultPort call runs at Open
 	// time on the resolved location, so the default port is still applied.
 	//
-	// Use secret.ExtractRefs rather than a "${"-substring scan: a literal
+	// Use Location.Refs rather than a "${"-substring scan: a literal
 	// "${" or escaped "$${...}" in src.Location is not actually a
 	// placeholder and shouldn't suppress the port-application path. A
 	// malformed-placeholder error here surfaces as ValidateSource's
 	// error rather than producing a confusing url.Parse failure later.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -670,7 +716,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 
 	// Apply default port if not specified. Unlike some other database drivers
 	// (e.g. pgx for Postgres), clickhouse-go does not apply a default port.
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+	loc, portAdded, err := locationWithDefaultPort(src.Location.Reveal())
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -682,7 +728,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 			lga.Default, portAdded,
 		)
 		src = src.Clone()
-		src.Location = loc
+		src.Location = src.Location.WithText(loc)
 	}
 
 	return src, nil
@@ -1159,7 +1205,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tablefq.New(destTbl), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}

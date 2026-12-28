@@ -4,7 +4,9 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
@@ -33,7 +35,8 @@ var queryVerbs = map[string]bool{
 //
 // After a WITH clause, the outer verb decides. EXECUTE IMMEDIATE is
 // classified by its statement when that is a string literal, and is a query
-// otherwise. This is a keyword scan, not a SQL parser.
+// otherwise. A BEGIN ... END block returns the rows of its last query, so it's
+// a query if it has one. This is a keyword scan, not a SQL parser.
 func execModeFor(sql string) (dialect.ExecMode, error) {
 	return classify(sql, 0)
 }
@@ -67,6 +70,11 @@ func classify(sql string, depth int) (dialect.ExecMode, error) {
 	}
 
 	switch verb {
+	case "BEGIN":
+		if sc.blockHasQuery() {
+			return dialect.ExecModeQuery, nil
+		}
+		return dialect.ExecModeExec, nil
 	case "EXECUTE":
 		if next := sc.next(); next.kind == tokWord && strings.EqualFold(next.text, "IMMEDIATE") {
 			return classifyImmediate(sc, depth)
@@ -101,20 +109,70 @@ func classify(sql string, depth int) (dialect.ExecMode, error) {
 // classifyImmediate classifies the operand of EXECUTE IMMEDIATE, with sc
 // positioned just after IMMEDIATE.
 func classifyImmediate(sc *scanner, depth int) (dialect.ExecMode, error) {
-	tok := sc.next()
-	if tok.kind != tokString || depth >= maxExecDepth {
+	text, ok := sc.literal()
+	if !ok || depth >= maxExecDepth {
 		return dialect.ExecModeQuery, nil
 	}
-	// A literal followed by || is a concatenation, not a literal.
-	if next := sc.next(); next.kind == tokOther && next.text == "|" {
-		return dialect.ExecModeQuery, nil
-	}
-	mode, err := classify(tok.text, depth+1)
+	mode, err := classify(text, depth+1)
 	if err != nil {
 		// An empty or unparseable literal is left to the server to reject.
 		return dialect.ExecModeQuery, nil //nolint:nilerr
 	}
 	return mode, nil
+}
+
+// immediateLiteral returns the statement in stmt, if that's an EXECUTE IMMEDIATE of
+// a string literal.
+func immediateLiteral(stmt string) (text string, ok bool) {
+	sc := &scanner{s: stmt}
+	if !strings.EqualFold(sc.next().text, "EXECUTE") || !strings.EqualFold(sc.next().text, "IMMEDIATE") {
+		return "", false
+	}
+	return sc.literal()
+}
+
+// blockHasQuery returns true if the BEGIN ... END block, whose BEGIN has been scanned, has
+// a statement that can return rows. That's also the case if it's not certain. It returns
+// false for BEGIN TRANSACTION.
+func (sc *scanner) blockHasQuery() bool {
+	atStart := true // A statement can start with the next token.
+	for {
+		start := sc.pos
+		tok := sc.next()
+		switch tok.kind { //nolint:exhaustive // The others can't start a statement.
+		case tokEOF:
+			return false
+		case tokOpen:
+			if atStart {
+				return true
+			}
+		case tokWord:
+			verb := strings.ToUpper(tok.text)
+			switch verb {
+			case "HANDLER":
+				return true // Its action follows its conditions.
+			case "BEGIN", "ATOMIC", "THEN", "ELSE", "DO", "LOOP", "REPEAT":
+				atStart = true
+				continue
+			case "SET":
+			case "WITH", "EXECUTE", "COPY", "FSCK":
+				if atStart {
+					if mode, err := classify(sc.s[start:], 0); err != nil || mode == dialect.ExecModeQuery {
+						return true
+					}
+				}
+			default:
+				if !atStart {
+					break
+				}
+				mode, err := dialect.DefaultExecModeFor(verb)
+				if queryVerbs[verb] || (err == nil && mode == dialect.ExecModeQuery) {
+					return true
+				}
+			}
+		}
+		atStart = tok.kind == tokOther && (tok.text == ";" || tok.text == ":")
+	}
 }
 
 type tokKind int
@@ -153,6 +211,17 @@ func (sc *scanner) next() token {
 	return sc.token()
 }
 
+// literal scans the string literal that comes next. Several in a row are one. It returns
+// false if what comes next isn't a literal, or is only a part of an expression.
+func (sc *scanner) literal() (text string, ok bool) {
+	tok := sc.next()
+	for ; tok.kind == tokString; tok = sc.next() {
+		text, ok = text+tok.text, true
+	}
+	// A literal followed by || is a concatenation.
+	return text, ok && (tok.kind != tokOther || tok.text != "|")
+}
+
 // skip advances past whitespace and comments.
 func (sc *scanner) skip() {
 	s := sc.s
@@ -161,15 +230,41 @@ func (sc *scanner) skip() {
 		switch {
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v':
 			sc.pos++
+		case sc.unicodeSpace() > 0:
+			sc.pos += sc.unicodeSpace()
 		case c == '-' && strings.HasPrefix(s[sc.pos:], "--"):
-			if i := strings.IndexByte(s[sc.pos:], '\n'); i >= 0 {
-				sc.pos += i + 1
-			} else {
-				sc.pos = len(s)
-			}
+			sc.skipLineComment()
 		case c == '/' && strings.HasPrefix(s[sc.pos:], "/*"):
 			sc.skipBlockComment()
 		default:
+			return
+		}
+	}
+}
+
+// isUnicodeSpace returns true if r isn't ASCII, but is whitespace to Databricks.
+var isUnicodeSpace = sqlsplit.Databricks().ExtraSpace
+
+// unicodeSpace returns the length of the character at sc.pos if isUnicodeSpace, or else
+// zero.
+func (sc *scanner) unicodeSpace() int {
+	if sc.s[sc.pos] < utf8.RuneSelf {
+		return 0
+	}
+	r, n := utf8.DecodeRuneInString(sc.s[sc.pos:])
+	if !isUnicodeSpace(r) {
+		return 0
+	}
+	return n
+}
+
+// skipLineComment advances past the "--" comment that starts at sc.pos. It ends at a
+// carriage return or a newline, but not at a newline right after a backslash.
+func (sc *scanner) skipLineComment() {
+	s := sc.s
+	for ; sc.pos < len(s); sc.pos++ {
+		if s[sc.pos] == '\r' || (s[sc.pos] == '\n' && s[sc.pos-1] != '\\') {
+			sc.pos++
 			return
 		}
 	}
@@ -214,9 +309,11 @@ func (sc *scanner) token() token {
 		return token{text: ",", kind: tokComma}
 	case c == '\'' || c == '"' || c == '`':
 		return sc.quoted(c)
+	case (c == 'r' || c == 'R') && sc.pos+1 < len(s) && (s[sc.pos+1] == '\'' || s[sc.pos+1] == '"'):
+		return sc.rawString()
 	case isWordByte(c):
 		start := sc.pos
-		for sc.pos < len(s) && isWordByte(s[sc.pos]) {
+		for sc.pos < len(s) && isWordByte(s[sc.pos]) && sc.unicodeSpace() == 0 {
 			sc.pos++
 		}
 		return token{text: s[start:sc.pos], kind: tokWord}
@@ -260,6 +357,13 @@ func (sc *scanner) quoted(q byte) token {
 		}
 	}
 	return token{text: b.String(), kind: tokString}
+}
+
+// rawString scans a string such as r'a\b', in which nothing is an escape.
+func (sc *scanner) rawString() token {
+	text, _, _ := strings.Cut(sc.s[sc.pos+2:], sc.s[sc.pos+1:sc.pos+2])
+	sc.pos = min(sc.pos+len(text)+len("r''"), len(sc.s))
+	return token{text: text, kind: tokString}
 }
 
 // skipCTEs advances past the CTE definitions of a WITH clause, which the

@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/mysql"
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -308,7 +309,7 @@ func completeOptKey(cmd *cobra.Command, _ []string, toComplete string) ([]string
 			return nil, cobra.ShellCompDirectiveError
 		}
 
-		opts := filterOptionsForSrc(src.Type, ru.OptionsRegistry.Opts()...)
+		opts := filterOptionsForSrc(src.Type(), ru.OptionsRegistry.Opts()...)
 		keys = lo.Map(opts, func(item options.Opt, _ int) string {
 			return item.Key()
 		})
@@ -361,7 +362,7 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 	if cmdFlagChanged(cmd, flag.ConfigSrc) {
 		if handle, err := cmd.Flags().GetString(flag.ConfigSrc); err == nil {
 			if src, err := ru.Config.Collection.Get(handle); err == nil &&
-				(!opt.HasTag(options.TagSource) || isOtherDriverOpt(src.Type, opt)) {
+				(!opt.HasTag(options.TagSource) || isOtherDriverOpt(src.Type(), opt)) {
 				return nil, cobra.ShellCompDirectiveNoFileComp
 			}
 		}
@@ -528,7 +529,7 @@ func (c activeSchemaCompleter) complete(cmd *cobra.Command, args []string, toCom
 		return nil, cobra.ShellCompDirectiveError
 	}
 
-	drvr, err := ru.DriverRegistry.SQLDriverFor(src.Type)
+	drvr, err := ru.DriverRegistry.SQLDriverFor(src.Type())
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveError
 	}
@@ -648,7 +649,26 @@ func getSchemaTargetViaQuery(cmd *cobra.Command, args []string) (*source.Source,
 		return active, nil //nolint:nilerr // The query is incomplete or invalid.
 	}
 
-	return qs.schemaTarget(getRun(cmd).Config.Collection, active)
+	ru := getRun(cmd)
+	target, targetErr := qs.schemaTarget(ru.Config.Collection, active)
+	if targetErr == nil && target == active {
+		return active, nil
+	}
+
+	// Check the rest of the query as if its unknown sources exist. One may exist
+	// only when the query runs, as @stdin does. Otherwise, targetErr reports it.
+	coll := ru.Config.Collection.Clone()
+	for _, handle := range qs.reads {
+		if !coll.IsExistingSource(handle) {
+			if err = coll.Add(&source.Source{Handle: handle}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err = libsq.CheckSLQ(cmd.Context(), &libsq.QueryContext{Collection: coll}, slq); err != nil {
+		return active, nil //nolint:nilerr // The query is invalid.
+	}
+	return target, targetErr
 }
 
 // getActiveSourceViaArgs returns the active source, either from the
@@ -929,7 +949,7 @@ func isSQLDriver(ru *run.Run, handle string) (bool, error) {
 		return false, err
 	}
 
-	drvr, err := ru.DriverRegistry.DriverFor(src.Type)
+	drvr, err := ru.DriverRegistry.DriverFor(src.Type())
 	if err != nil {
 		return false, err
 	}

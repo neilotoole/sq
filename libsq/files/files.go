@@ -220,15 +220,15 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 // ingested asynchronously, this function may block until loading completes.
 // An error is returned if src is not a document/file source.
 func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, err error) {
-	switch location.TypeOf(src.Location) {
-	case location.TypeFile:
+	switch src.Location.Kind() {
+	case location.KindFile:
 		var fi os.FileInfo
-		if fi, err = os.Stat(src.Location); err != nil {
+		if fi, err = os.Stat(src.Location.Reveal()); err != nil {
 			return 0, errz.Err(err)
 		}
 		return fi.Size(), nil
 
-	case location.TypeStdin:
+	case location.KindStdin:
 		fs.mu.Lock()
 		stdinStream, ok := fs.streams[source.StdinHandle]
 		fs.mu.Unlock()
@@ -238,7 +238,7 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		}
 		return streamTotal(ctx, stdinStream)
 
-	case location.TypeHTTP:
+	case location.KindHTTP:
 		// A retired download that wasn't put on disk, whose ingest a grip
 		// may still have open, is the latest until the next download of src:
 		// a download on disk is an earlier one (see retireSealedStream).
@@ -259,7 +259,7 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		// block until the download completes.
 		return streamTotal(ctx, dlStream)
 
-	case location.TypeSQL:
+	case location.KindSQL:
 		// Should be impossible.
 		return 0, errz.Errorf("invalid to get size of SQL source: %s", src.Handle)
 
@@ -502,21 +502,21 @@ func (r *stdinReader) Close() error { return errz.Err(r.close()) }
 // is that of the cached download file. It's not guaranteed that that
 // file exists.
 func (fs *Files) filepath(src *source.Source) (string, error) {
-	switch location.TypeOf(src.Location) {
-	case location.TypeFile:
-		return src.Location, nil
-	case location.TypeHTTP:
+	switch src.Location.Kind() {
+	case location.KindFile:
+		return src.Location.Reveal(), nil
+	case location.KindHTTP:
 		_, dlFile, err := fs.downloadPaths(src)
 		if err != nil {
 			return "", err
 		}
 		return dlFile, nil
-	case location.TypeSQL:
+	case location.KindSQL:
 		return "", errz.Errorf("cannot get filepath of SQL source: %s", src.Handle)
-	case location.TypeStdin:
+	case location.KindStdin:
 		return "", errz.Errorf("cannot get filepath of stdin source: %s", src.Handle)
 	default:
-		return "", errz.Errorf("unknown source location type for %s: %s", src.Handle, location.Redact(src.Location))
+		return "", errz.Errorf("unknown source location type for %s: %s", src.Handle, src.Location.Display())
 	}
 }
 
@@ -578,15 +578,14 @@ func (fs *Files) newReader(ctx context.Context, src *source.Source, finalRdr boo
 	log := lg.FromContext(ctx).With(lga.Src, src)
 	lg.Depth(log, slog.LevelDebug, 2, "Invoked Files.NewReader", "final_reader", finalRdr)
 
-	loc := src.Location
-	switch location.TypeOf(loc) {
-	case location.TypeUnknown:
-		return nil, errz.Errorf("unknown source location type: %s", location.Redact(loc))
-	case location.TypeSQL:
-		return nil, errz.Errorf("invalid to read SQL source: %s", location.Redact(loc))
-	case location.TypeFile:
-		return errz.Return(os.Open(loc))
-	case location.TypeStdin:
+	switch src.Location.Kind() {
+	case location.KindUnknown:
+		return nil, errz.Errorf("unknown source location type: %s", src.Location.Display())
+	case location.KindSQL:
+		return nil, errz.Errorf("invalid to read SQL source: %s", src.Location.Display())
+	case location.KindFile:
+		return errz.Return(os.Open(src.Location.Reveal()))
+	case location.KindStdin:
 		if _, ok := fs.streams[source.StdinHandle]; !ok {
 			// This is a programming error: AddStdin should have been invoked first.
 			// Probably should panic here.
@@ -660,7 +659,7 @@ func (fs *Files) recordDownloadRead(src *source.Source, read downloadRead) {
 // process, gets the download as a new sq process does. Until then, the
 // stream stays registered, such as for Files.Filesize.
 func (fs *Files) EndIngest(ctx context.Context, src *source.Source) {
-	if location.TypeOf(src.Location) != location.TypeHTTP {
+	if src.Location.Kind() != location.KindHTTP {
 		return
 	}
 	fs.mu.Lock()
@@ -742,20 +741,20 @@ func (fs *Files) Ping(ctx context.Context, src *source.Source) error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
-	switch location.TypeOf(src.Location) {
-	case location.TypeStdin:
+	switch src.Location.Kind() {
+	case location.KindStdin:
 		// Stdin is always available.
 		return nil
-	case location.TypeFile:
-		if _, err := os.Stat(src.Location); err != nil {
-			return errz.Wrapf(err, "ping: failed to stat file source %s: %s", src.Handle, src.Location)
+	case location.KindFile:
+		if _, err := os.Stat(src.Location.Reveal()); err != nil {
+			return errz.Wrapf(err, "ping: failed to stat file source %s: %s", src.Handle, src.Location.Display())
 		}
 		return nil
 
-	case location.TypeHTTP:
+	case location.KindHTTP:
 		// The *url.Error from NewRequestWithContext or Do holds the
 		// location's query, and may quote part of it (gh1561).
-		req, err := http.NewRequestWithContext(ctx, http.MethodHead, src.Location, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, src.Location.Reveal(), nil)
 		if err != nil {
 			return errz.Wrapf(httpz.RedactURLError(err), "ping: %s", src.Handle)
 		}

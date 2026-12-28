@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -220,8 +221,7 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 func newSQLiteDiffSource(th *testh.Helper, dir, handle string, tables []string, rows, shift int) *source.Source {
 	src := &source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 	}
 	for i, tbl := range tables {
 		th.ExecSQL(src, "CREATE TABLE "+tbl+" (v INTEGER)")
@@ -240,7 +240,7 @@ func newCSVDiffSource(t *testing.T, dir, handle string, rows int) *source.Source
 	}
 	loc := filepath.Join(dir, strings.TrimPrefix(handle, "@")+".csv")
 	require.NoError(t, os.WriteFile(loc, []byte(sb.String()), 0o600))
-	return &source.Source{Handle: handle, Type: drivertype.CSV, Location: loc}
+	return &source.Source{Handle: handle, Location: location.Parse(drivertype.CSV, loc)}
 }
 
 // A data query error must cancel overview and schema work even when one source
@@ -251,13 +251,11 @@ func TestDiff_All_ConnMaxOpen_CancelsMetadata(t *testing.T) {
 	th := testh.New(t)
 	left := source.Source{
 		Handle:   "@left",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "left.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "left.db")),
 	}
 	right := source.Source{
 		Handle:   "@right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "right.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "right.db")),
 	}
 	th.ExecSQL(&left, `CREATE VIEW a_slow AS
 WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 1000000000)
@@ -281,13 +279,11 @@ func TestDiff_Data_ConnMaxOpen_OneCappedSource(t *testing.T) {
 	th := testh.New(t)
 	left := source.Source{
 		Handle:   "@left",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "left.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "left.db")),
 	}
 	right := source.Source{
 		Handle:   "@right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "right.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "right.db")),
 	}
 	th.ExecSQL(&left, "PRAGMA user_version = 1")
 	left.Options = options.Options{driver.OptConnMaxOpen.Key(): 1}
@@ -313,14 +309,12 @@ func TestExecSourceDiff_ConnMaxOpen_CancelsHunkWriter(t *testing.T) {
 	th := testh.New(t)
 	left := &source.Source{
 		Handle:   "@left",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "left.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "left.db")),
 		Options:  options.Options{driver.OptConnMaxOpen.Key(): 1},
 	}
 	right := &source.Source{
 		Handle:   "@right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "right.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "right.db")),
 		Options:  options.Options{driver.OptConnMaxOpen.Key(): 1},
 	}
 	th.ExecSQL(left, "CREATE TABLE a (v INTEGER)")
@@ -365,13 +359,11 @@ func TestDiff_Data_ConnMaxOpenOne(t *testing.T) {
 	th := testh.New(t)
 	empty := source.Source{
 		Handle:   "@empty",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "empty.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "empty.db")),
 	}
 	src := source.Source{
 		Handle:   "@s",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "s.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "s.db")),
 	}
 	th.ExecSQL(&empty, "PRAGMA user_version = 1")
 	th.ExecSQL(&src, "CREATE TABLE present (v TEXT)")

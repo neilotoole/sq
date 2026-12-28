@@ -211,7 +211,7 @@ func rewritePeerDiscoveryError(err error, src *source.Source) error {
 	if err == nil {
 		return nil
 	}
-	u, parseErr := url.Parse(src.Location)
+	u, parseErr := url.Parse(src.Location.Reveal())
 	if parseErr != nil {
 		// Defensive: doOpen validates this URL earlier, but if we
 		// somehow can't parse it here, pass the error through rather
@@ -393,7 +393,7 @@ func rewriteAuthError(err error, src *source.Source) error {
 	// carries secret placeholders in userinfo, which net/url rejects),
 	// userinfo is present, so treat creds as supplied.
 	hasCreds := true
-	if u, parseErr := url.Parse(src.Location); parseErr == nil {
+	if u, parseErr := url.Parse(src.Location.Reveal()); parseErr == nil {
 		hasCreds = u.User != nil && u.User.String() != ""
 	}
 	return errz.Err(&AuthError{
@@ -404,15 +404,15 @@ func rewriteAuthError(err error, src *source.Source) error {
 }
 
 // suggestLocWithParams builds a hint URL by merging the given query
-// params into src.RedactedLocation(). Use this for error-enrichment
+// params into src.Location.Display(). Use this for error-enrichment
 // hints that show the user "retry with this URL." Existing query
 // params survive; the new params override any existing key.
 //
 // Falls back to a best-effort string concat if the redacted location
 // can't be parsed (which should never happen in practice, since
-// RedactedLocation produces a valid URL).
+// Display produces a valid URL).
 func suggestLocWithParams(src *source.Source, params url.Values) string {
-	loc := src.RedactedLocation()
+	loc := src.Location.Display()
 	u, err := url.Parse(loc)
 	if err != nil {
 		// Defensive fallback.
@@ -450,7 +450,7 @@ func rewriteTLSSignalError(err error, src *source.Source) error {
 	// If the user already set ?tls=true, the TLS signal is not a
 	// wrong-scheme hint; surfacing "retry with ?tls=true" would
 	// mislead them. Let the raw error through.
-	if locHasTLSTrue(src.Location) {
+	if locHasTLSTrue(src.Location.Reveal()) {
 		return err
 	}
 	hint := suggestLocWithParams(src, url.Values{"tls": {"true"}})
@@ -487,7 +487,7 @@ func rewritePlainHTTPSignalError(err error, src *source.Source) error {
 	// Only rewrite when the source actually opts into TLS: that's the
 	// setting the message blames. (Without tls=true, sq doesn't speak
 	// HTTPS on this path, so the signal would be something else.)
-	if !locHasTLSTrue(src.Location) {
+	if !locHasTLSTrue(src.Location.Reveal()) {
 		return err
 	}
 	// No URL hint in the long form: the remedy is removing params

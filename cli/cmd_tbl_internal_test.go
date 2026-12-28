@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // fakeTruncDriver is an SQL driver whose Truncate records the source it
@@ -38,16 +39,18 @@ func TestCmdTblTruncate_ResolvesSecrets(t *testing.T) {
 
 	reg := secret.NewRegistry()
 	reg.Register("env", env.NewResolver())
-	src := &source.Source{Handle: "@trunc", Type: drivertype.Pg, Location: "${env:" + envar + "}"}
+	src := &source.Source{
+		Handle: "@trunc", Location: location.Parse(drivertype.Pg, "${env:"+envar+"}"),
+	}
 
 	drvr := &fakeTruncDriver{}
 	affected, err := truncateTable(context.Background(), reg, drvr, src, "actor")
 	require.NoError(t, err)
 	require.Equal(t, int64(7), affected)
 	require.NotNil(t, drvr.gotSrc)
-	require.Equal(t, resolvedLoc, drvr.gotSrc.Location)
-	require.True(t, drvr.gotSrc.SecretsResolved)
-	require.Equal(t, "${env:"+envar+"}", src.Location, "the stored source is unchanged")
+	require.Equal(t, resolvedLoc, drvr.gotSrc.Location.Reveal())
+	require.True(t, drvr.gotSrc.Location.Resolved())
+	require.Equal(t, "${env:"+envar+"}", src.Location.Reveal(), "the stored source is unchanged")
 }
 
 func TestTruncatedMsg(t *testing.T) {

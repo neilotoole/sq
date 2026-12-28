@@ -39,6 +39,9 @@ actor_id  first_name  last_name  last_update
 42        TOM         MIRANDA    2020-06-11T02:50:54Z
 ```
 
+The value is always a string. To pass a number, a boolean or null, use
+[`--argjson`](/docs/query/#numbers-booleans-and-null).
+
 ## Output
 
 `sq` can output results in many formats.
@@ -82,9 +85,9 @@ tool.
 SELECT * FROM "actor" LIMIT 2 OFFSET 0
 ```
 
-With `--json` or `--yaml`, `sq` prints a
-structured payload containing the original SLQ, the rendered SQL, the
-dialect, the sources the query touches, and any `--arg` values:
+With `--json` or `--yaml`, `sq` prints a structured payload containing the original SLQ, the rendered
+SQL, the dialect, the sources the query touches, and any `--arg` and `--argjson`
+values. Here, `@sakila/sl3` is the active source:
 
 ```yaml
 # $ sq --render-sql --yaml --arg first TOM '.actor | where(.first_name == $first) | .[0:2]'
@@ -94,9 +97,9 @@ slq: .actor | where(.first_name == $first) | .[0:2]
 sql: SELECT * FROM "actor" WHERE "first_name" = 'TOM' LIMIT 2 OFFSET 0
 dialect: sqlite3
 sources:
-  target: "@sakila"
+  target: "@sakila/sl3"
   inputs:
-    - "@sakila"
+    - "@sakila/sl3"
 ```
 
 For cross-source queries, the rendered SQL targets the synthetic join
@@ -189,7 +192,7 @@ count
 300
 ```
 
-You can use the `sq` builtin [`schema()`](/docs/query#schema) function to output the active schema:
+You can use the `sq` builtin [`schema()`](/docs/query/functions#schema) function to output the active schema:
 
 ```shell
 $ sq --src.schema=acme 'schema()'
@@ -207,7 +210,7 @@ count
 17
 ```
 
-There's also an equivalent [`catalog()`](/docs/query#catalog) builtin function
+There's also an equivalent [`catalog()`](/docs/query/functions#catalog) builtin function
 that returns the active catalog:
 
 ```shell

@@ -3,6 +3,7 @@ package cassandra
 import (
 	"context"
 	"database/sql"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -48,3 +49,32 @@ func (f *failAttempts) InterceptPreAttempt(context.Context, gocql.RequestAttempt
 
 // InterceptPostAttempt implements gocql.RequestInterceptor.
 func (f *failAttempts) InterceptPostAttempt(gocql.InterceptResult, error) {}
+
+// OpenRefreshing returns a connection to the server at loc, and the number of
+// refreshes that noRefresh has prevented. Before each lookup of an address, gocql
+// also looks it up as it does for a schema change on a cluster of several nodes.
+func OpenRefreshing(t *testing.T, loc string) (*sql.DB, *atomic.Int32) {
+	t.Helper()
+	cfg, err := clusterConfig(loc, "")
+	require.NoError(t, err)
+	require.NoError(t, useOnlyHosts(t.Context(), nil, cfg, time.Minute))
+	prevented := &atomic.Int32{}
+	cfg.AddressTranslator = gocql.AddressTranslatorFunc(func(addr net.IP, port int) (net.IP, int) {
+		schemaChange := make(chan net.IP)
+		go func() { // It has its own goroutine, as a statement would.
+			got, _ := noRefresh{}.Translate(addr, cfg.Port)
+			schemaChange <- got
+		}()
+		if got := <-schemaChange; !got.Equal(addr) {
+			t.Errorf("schema change: got address %v, want %v", got, addr)
+		}
+		got, gotPort := noRefresh{}.Translate(addr, port)
+		if got == nil {
+			prevented.Add(1)
+		}
+		return got, gotPort
+	})
+	db := sql.OpenDB(newConnector(cfg, lgt.New(t)))
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	return db, prevented
+}

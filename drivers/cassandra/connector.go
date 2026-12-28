@@ -7,7 +7,9 @@ import (
 	"io"
 	"log/slog"
 	"reflect"
+	"strings"
 	"sync"
+	"time"
 
 	gocql "github.com/apache/cassandra-gocql-driver/v2"
 
@@ -64,7 +66,7 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 		}
 		c.session = session
 	}
-	return &conn{session: c.session, keyspace: c.cfg.Keyspace}, nil
+	return &conn{cfg: c.cfg, shared: c.session, session: c.session, keyspace: c.cfg.Keyspace}, nil
 }
 
 // openSession returns a new session, or an error that says why the hosts didn't
@@ -83,8 +85,11 @@ func openSession(ctx context.Context, cfg gocql.ClusterConfig) (*gocql.Session, 
 		noKeyspace := cfg
 		noKeyspace.Keyspace = ""
 		if session, err2 := createSession(ctx, noKeyspace); err2 == nil {
-			session.Close()
-			return nil, errz.Errorf("keyspace {%s} does not exist", cfg.Keyspace)
+			missing := isKeyspaceMissing(ctx, session, cfg.Keyspace)
+			closeSession(session)
+			if missing {
+				return nil, errz.Errorf("keyspace {%s} does not exist", cfg.Keyspace)
+			}
 		}
 	}
 	if best := errs.best(); best != nil {
@@ -92,6 +97,35 @@ func openSession(ctx context.Context, cfg gocql.ClusterConfig) (*gocql.Session, 
 	}
 	return nil, err
 }
+
+// isKeyspaceMissing returns true if the server says that it doesn't have keyspace,
+// and false if it can't tell.
+func isKeyspaceMissing(ctx context.Context, session *gocql.Session, keyspace string) bool {
+	if strings.HasPrefix(keyspace, "system_v") {
+		return false // The table doesn't have the virtual ones, such as system_views.
+	}
+	var name string
+	err := session.Query("SELECT keyspace_name FROM system_schema.keyspaces WHERE keyspace_name = ?", keyspace).
+		Idempotent(true).ScanContext(ctx, &name)
+	return errors.Is(err, gocql.ErrNotFound)
+}
+
+// closeSession closes session, but doesn't wait for long. If a server has stopped
+// answering, gocql waits for the location's timeout, which can be minutes.
+func closeSession(session *gocql.Session) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		session.Close()
+	}()
+	select {
+	case <-done:
+	case <-time.After(closeTimeout):
+	}
+}
+
+// closeTimeout limits how long closeSession waits.
+const closeTimeout = 2 * time.Second
 
 // createSession returns a new session, unless ctx is done first: gocql's
 // CreateSession doesn't take a context. Each session has its own host policy,
@@ -128,7 +162,7 @@ func (c *connector) Close() error {
 	defer c.mu.Unlock()
 	c.closed = true
 	if c.session != nil {
-		c.session.Close()
+		closeSession(c.session)
 		c.session = nil
 	}
 	c.log.close()
@@ -172,12 +206,16 @@ var (
 	_ driver.NamedValueChecker  = (*conn)(nil)
 	_ driver.Pinger             = (*conn)(nil)
 	_ driver.QueryerContext     = (*conn)(nil)
+	_ driver.SessionResetter    = (*conn)(nil)
 )
 
-// conn is a driver.Conn. It's only a handle to the shared session.
+// conn is a driver.Conn. It's only a handle to the connector's session, until a
+// USE statement gives it one of its own.
 type conn struct {
-	session  *gocql.Session
-	keyspace string
+	cfg      *gocql.ClusterConfig // That of the connector.
+	shared   *gocql.Session       // That of the connector.
+	session  *gocql.Session       // The one that conn uses.
+	keyspace string               // That of session.
 }
 
 // CheckNamedValue implements driver.NamedValueChecker. It accepts a value of any
@@ -194,8 +232,41 @@ func (c *conn) Ping(ctx context.Context) error {
 	return errz.Err(c.session.Query("SELECT key FROM system.local").ExecContext(ctx))
 }
 
-// Close implements driver.Conn. The session stays open: see connector.Close.
-func (c *conn) Close() error { return nil }
+// Close implements driver.Conn. The shared session stays open: see
+// connector.Close.
+func (c *conn) Close() error {
+	c.useShared()
+	return nil
+}
+
+// ResetSession implements driver.SessionResetter. It undoes a USE statement
+// before the conn is used again.
+func (c *conn) ResetSession(context.Context) error {
+	c.useShared()
+	return nil
+}
+
+func (c *conn) useShared() {
+	if c.session != c.shared {
+		closeSession(c.session)
+		c.session, c.keyspace = c.shared, c.cfg.Keyspace
+	}
+}
+
+// use executes "USE keyspace". A session has several connections to the servers,
+// and can replace them, so gocql doesn't accept the statement. Instead, conn gets
+// a new session. gocql sends USE on each of its connections.
+func (c *conn) use(ctx context.Context, keyspace string) error {
+	cfg := *c.cfg
+	cfg.Keyspace = keyspace
+	session, err := openSession(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	c.useShared()
+	c.session, c.keyspace = session, keyspace
+	return nil
+}
 
 // Begin implements driver.Conn.
 func (c *conn) Begin() (driver.Tx, error) {
@@ -216,13 +287,19 @@ func (c *conn) Prepare(query string) (driver.Stmt, error) {
 // statement, and rejects one that needs ALLOW FILTERING.
 func (c *conn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
 	if _, err := c.session.StatementMetadata(ctx, query, ""); err != nil {
-		return nil, errz.Err(err)
+		return nil, queryErr(query, err)
 	}
 	return &stmt{conn: c, query: query}, nil
 }
 
 // ExecContext implements driver.ExecerContext.
 func (c *conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if keyspace, ok := useKeyspace(query); ok {
+		if err := c.use(ctx, keyspace); err != nil {
+			return nil, err
+		}
+		return execResult{}, nil
+	}
 	vals, _ := splitArgs(args)
 	if err := c.session.Query(query, vals...).ExecContext(ctx); err != nil {
 		return nil, errz.Err(err)
@@ -249,14 +326,14 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 	// Iter.Close doesn't stop that.
 	ctx, cancel := context.WithCancel(ctx)
 	iter := c.session.Query(query, vals...).Idempotent(isRead(query)).
-		RetryPolicy(retryPolicy{isTableCount: countsTable(query)}).IterContext(ctx)
+		RetryPolicy(retryPolicy{isTableAggregate: aggregatesTable(query)}).IterContext(ctx)
 	r := &rows{iter: iter, cols: iter.Columns(), cancel: cancel}
 	if len(r.cols) == 0 {
 		// The statement failed, or returns nothing.
 		err := iter.Close()
 		cancel()
 		r.iter = nil
-		return r, errz.Err(err)
+		return r, queryErr(query, err)
 	}
 	r.cells, r.dest = newCells(r.cols)
 	for range skip {
@@ -275,9 +352,20 @@ func (c *conn) describe(ctx context.Context, query string) (driver.Rows, error) 
 	}
 	md, err := c.session.StatementMetadata(ctx, query+schemaComment(version.String()), "")
 	if err != nil {
-		return nil, errz.Err(err)
+		return nil, queryErr(query, err)
 	}
 	return &rows{cols: md.ResultColumns, cancel: func() {}}, nil
+}
+
+// queryErr returns the error for err, from gocql, for a statement that should
+// return rows.
+func queryErr(query string, err error) error {
+	if errors.Is(err, gocql.ErrUseStmt) {
+		if _, ok := useKeyspace(query); ok {
+			return errz.New("cassandra: USE is not a query")
+		}
+	}
+	return errz.Err(err)
 }
 
 // schemaVersionQuery returns the version of the schema, a UUID that changes

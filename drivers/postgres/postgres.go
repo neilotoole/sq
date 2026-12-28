@@ -2,6 +2,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -59,6 +60,33 @@ var _ driver.SQLDriver = (*driveri)(nil)
 // driveri is the postgres implementation of driver.Driver.
 type driveri struct {
 	log *slog.Logger
+
+	// schema is the schema override of the source that the driver was opened
+	// for, or empty. The session's search_path has it first, but then has the
+	// user's own path. So an unqualified name can find a table in public
+	// instead, if the schema doesn't exist or doesn't have that table. Thus
+	// statements name the schema: see qualify. It's set only on the driver that a
+	// grip returns, not on the one that Provider returns.
+	schema string
+}
+
+// withSchema returns a driver like d, but with schma, which may be empty, as its
+// schema override.
+func (d *driveri) withSchema(schma string) *driveri {
+	if schma == d.schema {
+		return d
+	}
+	return &driveri{log: d.log, schema: schma}
+}
+
+// qualify returns tbl with d's schema override, if tbl has no schema and d has
+// an override. Otherwise it returns tbl unchanged, and Postgres finds an
+// unqualified name via the search_path.
+func (d *driveri) qualify(tbl tablefq.T) tablefq.T {
+	if tbl.Schema == "" {
+		tbl.Schema = d.schema
+	}
+	return tbl
 }
 
 // ConnParams implements driver.SQLDriver.
@@ -130,7 +158,6 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
-		CatalogConnect: true,
 		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
 	}
 }
@@ -245,7 +272,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 		return nil, err
 	}
 
-	g := &grip{log: d.log, db: db, src: src, drvr: d}
+	g := &grip{log: d.log, db: db, src: src, drvr: d.withSchema(src.Schema)}
 	g.semver.Prime(ver)
 	return g, nil
 }
@@ -261,8 +288,10 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	var opts []stdlib.OptionOpenDB
 	if src.Schema != "" {
 		opts = append(opts, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
+			// Connections can open at the same time, so this must not assign to
+			// doOpen's variables.
 			var oldSearchPath string
-			if err = conn.QueryRow(ctx, "SHOW search_path").Scan(&oldSearchPath); err != nil {
+			if err := conn.QueryRow(ctx, "SHOW search_path").Scan(&oldSearchPath); err != nil {
 				return errw(err)
 			}
 
@@ -273,14 +302,18 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 			logSearchPathChange(log, src, poolCfg.ConnString(), oldSearchPath, newSearchPath)
 
-			_, err = conn.Exec(ctx, "SET search_path TO "+newSearchPath)
+			_, err := conn.Exec(ctx, "SET search_path TO "+newSearchPath)
 			return errw(err)
 		}))
 	}
 
 	poolCfg.ConnConfig.ConnectTimeout = driver.OptConnOpenTimeout.Get(src.Options)
 
-	db := stdlib.OpenDB(*poolCfg.ConnConfig, opts...)
+	connector := stdlib.GetConnector(*poolCfg.ConnConfig, opts...)
+	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || src.Location.Ambiguous() {
+		connector = redactingConnector{connector}
+	}
+	db := sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
@@ -289,7 +322,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSearchPath, newSearchPath string) {
 	log.Debug("Setting default schema (search_path) on Postgres DB connection",
 		lga.Src, src,
-		lga.Conn, location.RedactLiteral(connString),
+		lga.Conn, location.ParseLiteral(drivertype.Pg, connString).Display(),
 		lga.Catalog, src.Catalog,
 		lga.Schema, src.Schema,
 		lga.Old, oldSearchPath,
@@ -298,8 +331,8 @@ func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSe
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Pg {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Pg, src.Type)
+	if src.Type() != drivertype.Pg {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Pg, src.Type())
 	}
 	return src, nil
 }
@@ -338,13 +371,17 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	}
 	defer lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
 
-	affectedQuery := "SELECT COUNT(*) FROM " + idSanitize(tbl)
+	// Use src's override rather than d's: d may be Provider's driver, or that of
+	// another source.
+	tblName := tblfmt(d.withSchema(src.Schema).qualify(tablefq.New(tbl)))
+
+	affectedQuery := "SELECT COUNT(*) FROM " + tblName
 	err = db.QueryRowContext(ctx, affectedQuery).Scan(&affected)
 	if err != nil {
 		return 0, errw(err)
 	}
 
-	truncateQuery := "TRUNCATE TABLE " + idSanitize(tbl) //nolint:gosec // G202: tbl is sanitized
+	truncateQuery := "TRUNCATE TABLE " + tblName //nolint:gosec // G202: tblName is sanitized
 	if reset {
 		// if reset & src.DBVersion >= 8.2
 		truncateQuery += " RESTART IDENTITY" // default is CONTINUE IDENTITY
@@ -382,7 +419,7 @@ func (d *driveri) DropSchema(ctx context.Context, db sqlz.DB, schemaName string)
 
 // CreateTable implements driver.SQLDriver.
 func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-	stmt := buildCreateTableStmt(tblDef)
+	stmt := buildCreateTableStmt(d.qualify(tablefq.New(tblDef.Name)), tblDef)
 
 	_, err := db.ExecContext(ctx, stmt)
 	return errw(err)
@@ -546,21 +583,23 @@ WHERE datistemplate = FALSE AND datallowconn = TRUE AND datname = $1`
 
 // AlterTableRename implements driver.SQLDriver.
 func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName string) error {
-	q := fmt.Sprintf(`ALTER TABLE %s RENAME TO %s`, idSanitize(tbl), idSanitize(newName))
+	q := fmt.Sprintf(`ALTER TABLE %s RENAME TO %s`, tblfmt(d.qualify(tablefq.New(tbl))), idSanitize(newName))
 	_, err := db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "alter table: failed to rename table {%s} to {%s}", tbl, newName)
 }
 
 // AlterTableRenameColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, col, newName string) error {
-	q := fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", idSanitize(tbl), idSanitize(col), idSanitize(newName))
+	q := fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s",
+		tblfmt(d.qualify(tablefq.New(tbl))), idSanitize(col), idSanitize(newName))
 	_, err := db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "alter table: failed to rename column {%s.%s} to {%s}", tbl, col, newName)
 }
 
 // AlterTableAddColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
-	q := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s ", idSanitize(tbl), idSanitize(col)) + dbTypeNameFromKind(knd)
+	q := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s ",
+		tblfmt(d.qualify(tablefq.New(tbl))), idSanitize(col)) + dbTypeNameFromKind(knd)
 
 	_, err := db.ExecContext(ctx, q)
 	if err != nil {
@@ -587,7 +626,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, d.qualify(tablefq.New(destTbl)), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -613,7 +652,7 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	query, err := buildUpdateStmt(destTbl, destColNames, where)
+	query, err := buildUpdateStmt(d.qualify(tablefq.New(destTbl)), destColNames, where)
 	if err != nil {
 		return nil, err
 	}
@@ -645,8 +684,8 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 ) (int64, error) {
 	stmt := fmt.Sprintf(
 		"CREATE TABLE %s AS TABLE %s",
-		tblfmt(toTable),
-		tblfmt(fromTable),
+		tblfmt(d.qualify(toTable)),
+		tblfmt(d.qualify(fromTable)),
 	)
 
 	if !copyData {
@@ -663,15 +702,17 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 
 // TableExists implements driver.SQLDriver.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	// Scope to the current schema via CURRENT_SCHEMA() so a same-named table in
-	// another schema isn't counted (see issue #484). With the table_schema
-	// predicate, the count is 0 or 1, so > 0 means the table exists in the
-	// current schema; don't drop the predicate or the count can exceed 1.
+	// Scope to one schema so a same-named table in another schema isn't counted
+	// (see issue #484). With the table_schema predicate, the count is 0 or 1, so
+	// > 0 means the table exists in that schema; don't drop the predicate or the
+	// count can exceed 1. If the schema override doesn't exist, CURRENT_SCHEMA()
+	// is another schema, so use the override itself. The cast to name truncates
+	// it to 63 bytes, as Postgres does with an identifier in a statement.
 	const query = `SELECT COUNT(*) FROM information_schema.tables
-WHERE table_schema = CURRENT_SCHEMA() AND table_name = $1`
+WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA()) AND table_name = $1`
 
 	var count int64
-	err := db.QueryRowContext(ctx, query, tbl).Scan(&count)
+	err := db.QueryRowContext(ctx, query, tbl, d.schema).Scan(&count)
 	if err != nil {
 		return false, errw(err)
 	}
@@ -695,10 +736,11 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 
 	var args []any
 	q := "SELECT table_name FROM information_schema.tables WHERE table_schema = "
+	schma = cmp.Or(schma, d.schema)
 	if schma == "" {
 		q += "current_schema()"
 	} else {
-		q += "$1"
+		q += "$1::name"
 		args = append(args, schma)
 	}
 	q += tblClause + " ORDER BY table_name"
@@ -721,9 +763,9 @@ func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifEx
 	var stmt string
 
 	if ifExists {
-		stmt = fmt.Sprintf("DROP TABLE IF EXISTS %s RESTRICT", tblfmt(tbl))
+		stmt = fmt.Sprintf("DROP TABLE IF EXISTS %s RESTRICT", tblfmt(d.qualify(tbl)))
 	} else {
-		stmt = fmt.Sprintf("DROP TABLE %s RESTRICT", tblfmt(tbl))
+		stmt = fmt.Sprintf("DROP TABLE %s RESTRICT", tblfmt(d.qualify(tbl)))
 	}
 
 	_, err := db.ExecContext(ctx, stmt)
@@ -747,7 +789,7 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 	// LIMIT 1;
 
 	enquote := d.Dialect().Enquote
-	tblNameQuoted := enquote(tblName)
+	tblNameQuoted := d.qualify(tablefq.New(tblName)).Render(enquote)
 
 	// Always fetch the table's actual column names. The SELECT below
 	// references columns via quoted (case-sensitive) identifiers, but
@@ -756,7 +798,7 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 	// would otherwise generate "ACTOR_ID" against a column stored as
 	// "actor_id" and fail with SQLSTATE 42703. resolveTableColumnsFold
 	// maps each input back to its canonical case.
-	actualColNames, err := getTableColumnNames(ctx, db, tblName)
+	actualColNames, err := getTableColumnNames(ctx, db, d.schema, tblName)
 	if err != nil {
 		return nil, err
 	}
@@ -827,15 +869,16 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 }
 
 // getTableColumnNames consults postgres's information_schema.columns table,
-// returning the names of the table's columns in ordinal order.
-func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]string, error) {
+// returning the names of the table's columns in ordinal order. If schma is empty,
+// it uses the current schema.
+func getTableColumnNames(ctx context.Context, db sqlz.DB, schma, tblName string) ([]string, error) {
 	log := lg.FromContext(ctx)
 	const query = `SELECT column_name FROM information_schema.columns
-	WHERE table_schema = CURRENT_SCHEMA()
+	WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA())
 	AND table_name = $1
 	ORDER BY ordinal_position`
 
-	rows, err := db.QueryContext(ctx, query, tblName)
+	rows, err := db.QueryContext(ctx, query, tblName, schma)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -925,7 +968,21 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 // returned config; this is provided as an option, because the connection
 // timeout is sometimes better handled via [context.WithTimeout].
 func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
-	poolCfg, err := pgxpool.ParseConfig(src.Location)
+	poolCfg, err := parsePoolConfig(src, includeConnTimeout)
+	if err != nil {
+		return nil, err
+	}
+	// Check only the config that will be used. When rewriteUnparsed changes
+	// the location, it escapes each '@' in the password.
+	if err = checkHosts(poolCfg.ConnConfig); err != nil {
+		return nil, err
+	}
+	return poolCfg, nil
+}
+
+// parsePoolConfig implements getPoolConfig, without checking the hosts.
+func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
+	poolCfg, err := pgxpool.ParseConfig(src.Location.Reveal())
 	if err != nil {
 		return nil, configParseError(err)
 	}
@@ -941,17 +998,89 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 		return poolCfg, nil
 	}
 
+	edit := func(key, value string) (string, bool) {
+		switch {
+		// pgx gives both spellings of the database param precedence over the path.
+		case setCatalog && (key == "dbname" || key == "database"),
+			setTimeout && key == "connect_timeout",
+			catalogOnly && strings.EqualFold(key, "search_path"):
+			return "", false
+		case catalogOnly && key == "options":
+			return withoutSearchPath(value), true
+		default:
+			return value, true
+		}
+	}
+	var catalog string
+	if setCatalog {
+		catalog = src.Catalog
+	}
+	var add []string
+	if setTimeout {
+		add = append(add, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
+	}
+
+	// pgx reads the text as it is, even if src's location isn't resolved.
+	text := src.Location.Reveal()
+	loc := location.ParseLiteral(drivertype.Pg, text)
+	if location.IsPostgresURL(text) && !loc.Ambiguous() {
+		text, err = rewriteURL(loc, catalog, edit, add)
+	} else {
+		text, err = rewriteUnparsed(text, catalog, edit, add)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	poolCfg, err = pgxpool.ParseConfig(text)
+	if err != nil {
+		return nil, configParseError(err)
+	}
+	return poolCfg, nil
+}
+
+// rewriteURL returns the text of loc, a URL that sq reads as pgx does, with its
+// database changed to catalog, unless that's empty. Its params are changed by edit,
+// and then add is appended: see location.Loc.EditParams.
+func rewriteURL(loc location.Loc, catalog string,
+	edit func(key, value string) (string, bool), add []string,
+) (string, error) {
+	var err error
+	if catalog != "" {
+		if loc, err = loc.WithDatabase(catalog); err != nil {
+			return "", err
+		}
+	}
+	if loc, err = loc.EditParams(edit, add...); err != nil {
+		return "", err
+	}
+	return loc.Reveal(), nil
+}
+
+// rewriteUnparsed returns text, a location, with the same changes as rewriteURL
+// makes. It's for a keyword string, and for a URL in which sq can't tell what the
+// password is. If catalog and add are both empty, a keyword string is returned as it
+// is. Otherwise, it's an error.
+//
+// To change a URL's database, or to append a param, this parses the URL with dburl,
+// which doesn't read it as pgx does. So some URLs connect with an override that don't
+// without one, such as "postgres://u:a@b@h/d" and
+// "postgres://localhost?user=alice&password=p@ss". This can go once sq rejects both of
+// those, and changes keyword strings in another way.
+func rewriteUnparsed(text, catalog string,
+	edit func(key, value string) (string, bool), add []string,
+) (string, error) {
 	var base, query string
-	if setCatalog || setTimeout {
+	if catalog != "" || len(add) > 0 {
 		// pgx reads a literal # as data. Escape it before the generic URL
 		// parser can treat the rest of the connection string as a fragment.
-		u, parseErr := dburl.Parse(strings.ReplaceAll(src.Location, "#", "%23"))
+		u, parseErr := dburl.Parse(strings.ReplaceAll(text, "#", "%23"))
 		if parseErr != nil {
-			return nil, configParseError(parseErr)
+			return "", configParseError(parseErr)
 		}
 		switch {
-		case setCatalog:
-			u.Path = "/" + src.Catalog
+		case catalog != "":
+			u.Path = "/" + catalog
 		case u.Path == "":
 			// Delimit the authority so an @ in the query stays in its value.
 			u.Path = "/"
@@ -959,55 +1088,55 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 		query, u.RawQuery, u.ForceQuery = u.RawQuery, "", false
 		base = u.String()
 	} else {
+		if !location.IsPostgresURL(text) {
+			return text, nil // A value in it can have a "://" and a "?".
+		}
 		// Only the query can change. Keep the authority exactly as pgx
 		// parsed it, including any literal ? in userinfo.
-		_, rest, _ := strings.Cut(src.Location, "://")
+		_, rest, _ := strings.Cut(text, "://")
 		if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
 			rest = rest[i+1:]
 		}
+		var hosts string
 		var found bool
-		_, query, found = strings.Cut(rest, "?")
+		hosts, query, found = strings.Cut(rest, "?")
 		if !found {
-			return poolCfg, nil
+			return text, nil
 		}
-		base = strings.TrimSuffix(src.Location, "?"+query)
+		base = strings.TrimSuffix(text, "?"+query)
+		if !strings.Contains(hosts, "/") {
+			// pgx reads the text before the first "@" as the login, unless there's a
+			// "/" before it. The only "/" can be in the search_path that's removed
+			// below, so add one before the params.
+			base += "/"
+		}
 	}
 
-	// pgx gives both database query spellings precedence over the path.
 	// Filter the raw query to preserve libpq parameter order and escapes.
 	var params []string
 	for param := range strings.SplitSeq(query, "&") {
 		if param == "" {
 			continue
 		}
+		// pgx already validated the escapes. Like libpq, it treats
+		// + literally and requires %20 for spaces.
 		key, value, _ := strings.Cut(param, "=")
 		key, _ = url.PathUnescape(strings.Trim(key, " "))
-		switch {
-		case setCatalog && (key == "dbname" || key == "database"),
-			setTimeout && key == "connect_timeout",
-			catalogOnly && strings.EqualFold(key, "search_path"):
+		value, _ = url.PathUnescape(strings.Trim(value, " "))
+		edited, keep := edit(key, value)
+		if !keep {
 			continue
-		case catalogOnly && key == "options":
-			// pgx already validated the escapes. Like libpq, it treats
-			// + literally and requires %20 for spaces.
-			opts, _ := url.PathUnescape(strings.Trim(value, " "))
-			if cleaned := withoutSearchPath(opts); cleaned != opts {
-				param = "options=" + strings.ReplaceAll(url.QueryEscape(cleaned), "+", "%20")
-			}
+		}
+		if edited != value {
+			param = strings.ReplaceAll(url.QueryEscape(key)+"="+url.QueryEscape(edited), "+", "%20")
 		}
 		params = append(params, param)
 	}
-	if setTimeout {
-		params = append(params, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
-	}
+	params = append(params, add...)
 	if len(params) > 0 {
 		base += "?" + strings.Join(params, "&")
 	}
-	poolCfg, err = pgxpool.ParseConfig(base)
-	if err != nil {
-		return nil, configParseError(err)
-	}
-	return poolCfg, nil
+	return base, nil
 }
 
 // Postgres splits startup options on unescaped whitespace, then removes

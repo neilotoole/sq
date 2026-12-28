@@ -11,7 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
-	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 // subqueryAlias is the alias of a subquery that has no table, such as one
@@ -20,10 +20,9 @@ import (
 const subqueryAlias = "sq_subquery"
 
 // prepare prepares the pipeline to execute queryModel.
-// When this method returns, targetGrip and targetSQL will be set,
-// as will any tasks (which may be empty). The tasks must be executed
-// against targetGrip before targetSQL is executed (the pipeline.execute
-// method does this work).
+// When this method returns, target and targetSQL will be set, as will
+// staged (which may be empty): the reads to load into target before
+// targetSQL is executed. The queryPlan.execute method does that work.
 func (p *pipeline) prepare(ctx context.Context, qm *queryModel) error {
 	err := p.loadReads(ctx)
 	if err != nil {
@@ -49,7 +48,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 
 	frags := &render.Fragments{}
 
-	// After this switch, p.rc will be set.
+	// After this switch, p.rc and p.target will be set.
 	switch {
 	case qm.Inner != nil:
 		if frags.From, inner, err = p.renderFromSubquery(ctx, qm); err != nil {
@@ -60,17 +59,19 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 			return "", err
 		}
 	case len(qm.Joins) > 0:
-		if frags.From, p.targetGrip, err = p.prepareFromJoin(ctx, qm); err != nil {
+		if frags.From, err = p.prepareFromJoin(ctx, qm); err != nil {
 			return "", err
 		}
 	case p.reads[qm.Table] != nil:
-		if frags.From, p.targetGrip, err = p.stageFrom(ctx, qm); err != nil {
+		if frags.From, err = p.stageFrom(ctx, qm); err != nil {
 			return "", err
 		}
 	default:
-		if frags.From, p.targetGrip, err = p.prepareFromTable(ctx, qm.Table); err != nil {
+		var grip driver.Grip
+		if frags.From, grip, err = p.prepareFromTable(ctx, qm.Table); err != nil {
 			return "", err
 		}
+		p.target = queryTarget{grip: grip}
 	}
 
 	p.rc.Fragments = frags
@@ -716,7 +717,7 @@ func subqueryScope(qm *queryModel) *render.SubqueryCols {
 		if tbl := join.Table(); tbl.Alias() != "" {
 			delete(sc.Tables, tbl.Alias())
 		} else {
-			delete(sc.Tables, tbl.Table().Table)
+			delete(sc.Tables, tbl.Table())
 		}
 	}
 	return sc
@@ -733,7 +734,7 @@ func subqueryAliasFor(qm *queryModel) string {
 	used := map[string]bool{}
 	for _, join := range qm.Joins {
 		tbl := join.Table()
-		used[strings.ToLower(tbl.Table().Table)] = true
+		used[strings.ToLower(tbl.Table())] = true
 		if tbl.Alias() != "" {
 			used[strings.ToLower(tbl.Alias())] = true
 		}
@@ -821,7 +822,7 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 			if rt := p.reads[left]; rt == nil {
 				err = p.checkTableColumn(ctx, handle, table, col)
 			} else if rt.col(col) == nil {
-				err = errz.Errorf("column {%s} not found in {%s.%s}", col, handle, table.Table)
+				err = errz.Errorf("column {%s} not found in {%s.%s}", col, handle, table)
 			}
 			checked[col] = err
 			return err
@@ -870,6 +871,16 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 		if err = p.stageTables(ctx, qm); err != nil {
 			return "", nil, err
 		}
+	} else {
+		var grip driver.Grip
+		if grip, err = p.openHandle(ctx, leftTbl.Handle()); err != nil {
+			return "", nil, err
+		}
+		for _, join := range qm.Joins {
+			if err = p.nameTables(grip, join.Table()); err != nil {
+				return "", nil, err
+			}
+		}
 	}
 
 	from, err := p.rc.Renderer.Join(p.rc, leftTbl, qm.Joins)
@@ -879,12 +890,12 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 // checkTableColumn binds a qualified column against the columns exposed by
 // SELECT * from its original table. The join subquery exposes columns from
 // both tables under the same alias.
-func (p *pipeline) checkTableColumn(ctx context.Context, handle string, tbl tablefq.T, col string) error {
+func (p *pipeline) checkTableColumn(ctx context.Context, handle, tbl, col string) error {
 	src, err := p.qc.Collection.Get(handle)
 	if err != nil {
 		return err
 	}
-	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
+	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src))
 	if err != nil {
 		return err
 	}
@@ -897,7 +908,8 @@ func (p *pipeline) checkTableColumn(ctx context.Context, handle string, tbl tabl
 		return err
 	}
 	enquote := grip.SQLDriver().Dialect().Enquote
-	query := "SELECT sq_left." + enquote(col) + " FROM (SELECT * FROM " + tbl.Render(enquote) + ") sq_left WHERE 1 = 0"
+	from := grip.QualifyTable(tbl).Render(enquote)
+	query := "SELECT sq_left." + enquote(col) + " FROM (SELECT * FROM " + from + ") sq_left WHERE 1 = 0"
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return errz.Err(err)

@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -79,8 +80,7 @@ func TestCmdDBExec_ToolArgs(t *testing.T) {
 					tr := testrun.New(ctx, t, nil).Hush()
 					tr.Add(source.Source{
 						Handle:   handle,
-						Type:     drivertype.Pg,
-						Location: conn.location,
+						Location: location.Parse(drivertype.Pg, conn.location),
 						// Leave the DSN in its original format.
 						Options: options.Options{driver.OptConnOpenTimeout.Key(): time.Duration(0)},
 					})
@@ -121,7 +121,8 @@ func TestCmdDBExec_FailureLog(t *testing.T) {
 		slog.New(slog.NewJSONHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	tr := testrun.New(ctx, t, nil).Hush()
 	tr.Add(source.Source{
-		Handle: "@pg", Type: drivertype.Pg, Location: "postgres://alice@db.example.test/sakila",
+		Handle:   "@pg",
+		Location: location.Parse(drivertype.Pg, "postgres://alice@db.example.test/sakila"),
 	})
 
 	for _, format := range []string{"text", "json"} {

@@ -2,9 +2,11 @@ package cli_test
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
@@ -13,8 +15,10 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
@@ -39,7 +43,7 @@ func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
 			// an assertion below fails, the table must still be reaped from
 			// the shared container. Helper.DropTable uses ifExists semantics,
 			// so it's a no-op if the table was never created.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(destTbl1)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(destTbl1)) })
 			tr1 := testrun.New(th.Context, t, nil).Add(*src)
 			err := tr1.Exec("tbl", "copy", "--data=false", srcTblHandle, src.Handle+"."+destTbl1)
 			require.NoError(t, err)
@@ -48,7 +52,7 @@ func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
 
 			// --data=true
 			destTbl2 := stringz.UniqTableName(sakila.TblActor)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(destTbl2)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(destTbl2)) })
 			tr2 := testrun.New(th.Context, t, nil).Add(*src)
 			err = tr2.Exec("tbl", "copy", "--data=true", srcTblHandle, src.Handle+"."+destTbl2)
 			require.NoError(t, err)
@@ -77,13 +81,13 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			// dropAfter=true registers an ifExists drop at creation time, so
 			// the table is reaped even if an assertion below fails; it's a
 			// no-op after the "tbl drop" command drops the table.
-			destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
 			require.NoError(t, err) // verify that the table exists
 			// Oracle returns identifiers in their stored case (upper for
 			// unquoted), so compare table names case-insensitively.
-			if src.Type == drivertype.Oracle {
+			if src.Type() == drivertype.Oracle {
 				require.True(t, strings.EqualFold(destTblName, tblMeta.Name),
 					"table name got %q want ~%q", tblMeta.Name, destTblName)
 			} else {
@@ -111,14 +115,13 @@ func TestCmdTblTruncate_Placeholder(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
-	destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
-	t.Setenv("SQ_TEST_SL3_LOC", src.Location)
+	destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
+	t.Setenv("SQ_TEST_SL3_LOC", src.Location.Reveal())
 
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
-		Location: "${env:SQ_TEST_SL3_LOC}",
+		Location: location.Parse(drivertype.SQLite, "${env:SQ_TEST_SL3_LOC}"),
 	})
 
 	err := tr.Exec("tbl", "truncate", handle+"."+destTblName)
@@ -148,7 +151,7 @@ func TestCmdTblTruncate(t *testing.T) {
 				th.BQWritable() // The commands below write to the source.
 			}
 
-			destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
 			require.NoError(t, err) // verify that the table exists
@@ -161,6 +164,316 @@ func TestCmdTblTruncate(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, int64(0), tblMeta.RowCount)
 		})
+	}
+}
+
+// TestCmdTbl_SchemaOverride verifies that the commands that change a table use
+// the source's schema, not the default schema, if both have a table of that
+// name, or if only the default schema does. See #2352 and #2355.
+func TestCmdTbl_SchemaOverride(t *testing.T) {
+	t.Parallel()
+
+	for _, handle := range []string{sakila.MS, sakila.Pg} {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(handle)
+			db := th.OpenDB(src)
+			drvr := th.Open(src).SQLDriver()
+
+			schma := stringz.UniqSuffix("gh2352_")
+			tbl := stringz.UniqTableName("gh2352_t")
+			tblCopy := stringz.UniqTableName("gh2352_copy")
+			inDefault, inOverride := tablefq.New(tbl), tablefq.T{Schema: schma, Table: tbl}
+			t.Cleanup(func() {
+				th.DropTable(src, inDefault)
+				th.DropTable(src, tablefq.New(tblCopy))
+				assert.NoError(t, drvr.DropSchema(th.Context, db, schma))
+			})
+
+			require.NoError(t, drvr.CreateSchema(th.Context, db, schma))
+			for _, stmt := range []string{
+				"CREATE TABLE " + inOverride.String() + " (id INT)",
+				"CREATE TABLE " + inDefault.String() + " (id INT)",
+				"INSERT INTO " + inOverride.String() + " VALUES (1), (2)",
+				"INSERT INTO " + inDefault.String() + " VALUES (1), (2), (3)",
+			} {
+				_, err := db.ExecContext(th.Context, stmt)
+				require.NoError(t, err, stmt)
+			}
+
+			count := func(tbl tablefq.T) (n int) {
+				t.Helper()
+				require.NoError(t, db.QueryRowContext(th.Context, "SELECT COUNT(*) FROM "+tbl.String()).Scan(&n))
+				return n
+			}
+			run := func(src source.Source, args ...string) error {
+				t.Helper()
+				return testrun.New(th.Context, t, nil).Add(src).Exec(args...)
+			}
+
+			// The flag, on the source that is also the destination.
+			tblH, copyH := handle+"."+tbl, handle+"."+tblCopy
+			require.NoError(t, run(*src, "."+tbl, "--src", handle, "--src.schema", schma, "--insert", tblH))
+			require.Equal(t, 4, count(inOverride))
+
+			override := *src
+			override.Schema = schma
+
+			require.NoError(t, run(override, "sql", "--src", handle, "--insert", tblH, "SELECT 9 AS id"))
+			require.Equal(t, 5, count(inOverride))
+
+			// The destination table doesn't exist, so sq creates it.
+			require.NoError(t, run(override, tblH, "--insert", copyH))
+			require.Equal(t, 5, count(tablefq.T{Schema: schma, Table: tblCopy}))
+			require.NoError(t, run(override, "tbl", "drop", copyH))
+
+			require.NoError(t, run(override, "tbl", "copy", tblH, copyH))
+			require.Equal(t, 5, count(tablefq.T{Schema: schma, Table: tblCopy}))
+
+			require.NoError(t, run(override, "tbl", "truncate", tblH))
+			require.Zero(t, count(inOverride))
+
+			require.NoError(t, run(override, "tbl", "drop", tblH))
+			schemaTbls, err := drvr.ListTableNames(th.Context, db, schma, true, false)
+			require.NoError(t, err)
+			require.Equal(t, []string{tblCopy}, schemaTbls)
+
+			require.Equal(t, 3, count(inDefault), "the table in the default schema must not change")
+			exists, err := drvr.TableExists(th.Context, db, tblCopy)
+			require.NoError(t, err)
+			require.False(t, exists, "the copy must not be in the default schema")
+
+			// The schema doesn't have the table now, so sq doesn't find it, and
+			// --insert creates it.
+			require.Error(t, run(override, "tbl", "truncate", tblH))
+			require.Error(t, run(override, "tbl", "copy", tblH, handle+"."+tblCopy+"2"))
+			require.Error(t, run(override, "tbl", "drop", tblH))
+			require.NoError(t, run(override, "sql", "--src", handle, "--insert", tblH, "SELECT 9 AS id"))
+			require.Equal(t, 1, count(inOverride))
+
+			// A schema that doesn't exist is an error.
+			override.Schema = "no_such_schema"
+			require.Error(t, run(override, "tbl", "truncate", tblH))
+			require.Error(t, run(override, "tbl", "copy", tblH, handle+"."+tblCopy+"2"))
+			require.Error(t, run(override, "tbl", "drop", tblH))
+			require.Error(t, run(override, "sql", "--src", handle, "--insert", tblH, "SELECT 9 AS id"))
+			require.Equal(t, 3, count(inDefault))
+		})
+	}
+}
+
+// TestCmdTbl_SchemaOverride_DuckDB is like TestCmdTbl_SchemaOverride, but for
+// DuckDB. The database has the same name as the schema, and so SCHEMA.TABLE is
+// ambiguous. See #2355.
+func TestCmdTbl_SchemaOverride_DuckDB(t *testing.T) {
+	th := testh.New(t)
+	src := source.Source{
+		Handle:   "@duck",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(tu.TempDir(t), "sales.duckdb")),
+	}
+	run := func(schma string, args ...string) (string, error) {
+		t.Helper()
+		src := src
+		src.Schema = schma
+		tr := testrun.New(th.Context, t, nil).Add(src)
+		err := tr.Exec(args...)
+		return strings.TrimSpace(tr.OutString()), err
+	}
+	requireOK := func(schma string, args ...string) {
+		t.Helper()
+		_, err := run(schma, args...)
+		require.NoError(t, err)
+	}
+	requireCount := func(want, tbl string) {
+		t.Helper()
+		got, err := run("", "sql", "--csv", "--no-header", "SELECT count(*) FROM "+tbl)
+		require.NoError(t, err)
+		require.Equal(t, want, got, tbl)
+	}
+
+	for _, stmt := range []string{
+		"CREATE SCHEMA sales",
+		"CREATE TABLE sales.sales.t (id INTEGER)",
+		"CREATE TABLE sales.main.t (id INTEGER)",
+		"INSERT INTO sales.sales.t VALUES (1), (2)",
+		"INSERT INTO sales.main.t VALUES (1), (2), (3)",
+	} {
+		requireOK("", "sql", stmt)
+	}
+
+	requireOK("sales", "sql", "--insert", "@duck.t", "SELECT 9 AS id")
+	requireCount("3", "sales.sales.t")
+	requireOK("sales", "sql", "--insert", "@duck.t_new", "SELECT 9 AS id")
+	requireCount("1", "sales.sales.t_new")
+	requireOK("SALES", "sql", "--insert", "@duck.t_new", "SELECT 9 AS id") // DuckDB ignores case.
+	requireCount("2", "sales.sales.t_new")
+	requireOK("sales", "tbl", "copy", "@duck.t", "@duck.t_copy")
+	requireCount("3", "sales.sales.t_copy")
+	requireOK("sales", "tbl", "truncate", "@duck.t")
+	requireCount("0", "sales.sales.t")
+	requireOK("sales", "tbl", "drop", "@duck.t")
+
+	// Now only main has the table.
+	for _, schma := range []string{"sales", "no_such_schema"} {
+		for _, args := range [][]string{
+			{"tbl", "truncate", "@duck.t"},
+			{"tbl", "copy", "@duck.t", "@duck.t_copy2"},
+			{"tbl", "drop", "@duck.t"},
+		} {
+			_, err := run(schma, args...)
+			require.Error(t, err, "%s: %v", schma, args)
+		}
+	}
+	_, err := run("no_such_schema", "sql", "--insert", "@duck.t", "SELECT 9 AS id")
+	require.Error(t, err)
+	requireOK("sales", "sql", "--insert", "@duck.t", "SELECT 9 AS id")
+	requireCount("1", "sales.sales.t")
+	requireCount("3", "sales.main.t")
+}
+
+// TestDuckDB_SchemaNamedLikeDatabase verifies queries and writes if a schema has
+// the same name as the database, which DuckDB derives from the file name. DuckDB
+// can't resolve "sales"."t" then. It also verifies that sq ignores the case of
+// names, as DuckDB does. See #2365 and #2368.
+func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
+	th := testh.New(t)
+	dir := tu.TempDir(t)
+	newSrc := func(handle, name string) source.Source {
+		return source.Source{
+			Handle:   handle,
+			Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(dir, name)),
+		}
+	}
+	sales, shop := newSrc("@sales", "sales.duckdb"), newSrc("@shop", "shop.duckdb")
+	run := func(srcs []source.Source, args ...string) (string, error) {
+		t.Helper()
+		tr := testrun.New(th.Context, t, nil).Add(srcs...)
+		if args[0] != "inspect" {
+			args = append(args, "--csv", "--no-header")
+		}
+		err := tr.Exec(args...)
+		return strings.TrimSpace(tr.OutString()), err
+	}
+
+	srcs := []source.Source{sales, shop} // The first is active.
+	for _, args := range [][]string{
+		{"@sales", "CREATE SCHEMA sales"},
+		{"@sales", "CREATE TABLE sales.sales.t (id INTEGER)"},
+		{"@sales", "INSERT INTO sales.sales.t VALUES (1)"},
+		{"@sales", `CREATE TABLE sales.sales."Mixed" (id INTEGER, name TEXT)`},
+		{"@sales", `INSERT INTO sales.sales."Mixed" VALUES (1, 'a')`},
+		{"@sales", "CREATE TABLE sales.main.t (id INTEGER)"},
+		{"@sales", "INSERT INTO sales.main.t VALUES (7)"},
+		// Every DuckDB connection has databases of these names.
+		{"@sales", "CREATE SCHEMA sales.temp"},
+		{"@sales", "CREATE TABLE sales.temp.t (id INTEGER)"},
+		{"@sales", "INSERT INTO sales.temp.t VALUES (4)"},
+		{"@sales", "CREATE SCHEMA sales.system"},
+		{"@sales", "CREATE TABLE sales.system.t (id INTEGER)"},
+		{"@sales", "INSERT INTO sales.system.t VALUES (5)"},
+		{"@shop", "CREATE TABLE t (id INTEGER)"},
+		{"@shop", "INSERT INTO t VALUES (1)"},
+	} {
+		_, err := run(srcs, "sql", "--src", args[0], args[1])
+		require.NoError(t, err, args)
+	}
+
+	for _, tc := range []struct {
+		schema, query, want string
+	}{
+		{"sales", ".t", "1"},
+		{"SALES", ".t", "1"},
+		{"sales.sales", ".t", "1"},
+		{"sales.", ".t", "7"}, // The database, and so its default schema.
+		{"temp", ".t", "4"},
+		{"System", ".t", "5"},
+		{"sales", ".t | join(.Mixed, .id) | .name", "a"},
+		{"sales", ".t | .[0:1] | join(.Mixed, .id) | .Mixed.name", "a"},
+		{"sales", ".t | join(.Mixed, .id) | unique | .t.id", "1"},
+		{"sales", ".t | join(@shop.t, .id) | .[0:1] | count", "1"},
+		{"sales", ".t | .id | where(.id == 1) | .[0:1]", "1"},
+	} {
+		got, err := run(srcs, "--src.schema", tc.schema, tc.query)
+		require.NoError(t, err, "%+v", tc)
+		require.Equal(t, tc.want, got, "%+v", tc)
+	}
+
+	// The catalog has only the tables of its default schema.
+	_, err := run(srcs, "--src.schema", "sales.", ".pg_tables")
+	require.Error(t, err)
+	for _, schma := range []string{"sales", "temp", "system"} {
+		_, err = run(srcs, "inspect", "@sales.t", "--src.schema", schma)
+		require.NoError(t, err, schma)
+	}
+	_, err = run(srcs, "--src.schema", "sales", ".t", "--insert", "@sales.t2")
+	require.NoError(t, err)
+	_, err = run(srcs, "sql", "--src.schema", "SaLeS", "--insert", "@sales.mIXED", "SELECT 2 AS ID")
+	require.NoError(t, err)
+	got, err := run(srcs, "sql", "SELECT (SELECT count(*) FROM sales.sales.t2), (SELECT sum(id) FROM sales.sales.mixed)")
+	require.NoError(t, err)
+	require.Equal(t, "1,3", got)
+
+	// DuckDB finds this schema only without the name of the database.
+	infoSchema := sales
+	infoSchema.Schema = "information_schema"
+	got, err = run([]source.Source{infoSchema}, `.schemata | where(.schema_name == "sales") | count`)
+	require.NoError(t, err)
+	require.Equal(t, "1", got)
+
+	// The saved schema doesn't exist, but it's the name of the database.
+	noSchema, noCatalog := shop, shop
+	noSchema.Schema = "shop"
+	_, err = run([]source.Source{noSchema}, ".t")
+	require.Error(t, err, "the query must not read from main")
+
+	// The saved catalog isn't the source's database.
+	noCatalog.Catalog = "nope"
+	for _, args := range [][]string{
+		{".t"},
+		{"tbl", "truncate", ".t"},
+		{"tbl", "copy", ".t", ".t_copy"},
+		{"tbl", "drop", ".t"},
+		{"sql", "--insert", "@shop.t", "SELECT 2 AS id"},
+		{"sql", "--insert", "@shop.t_new", "SELECT 2 AS id"},
+	} {
+		tr := testrun.New(th.Context, t, nil).Add(noCatalog)
+		require.Error(t, tr.Exec(args...), "%v", args)
+	}
+
+	// It's a database that the query attaches, so naming it would work.
+	_, err = run([]source.Source{noCatalog}, "sql", "--insert", "@shop.t",
+		"ATTACH '"+filepath.ToSlash(filepath.Join(dir, "sales.duckdb"))+"' AS nope; SELECT 2 AS id")
+	require.ErrorContains(t, err, "catalog {nope} isn't the source's database {shop}")
+
+	// It's the name of a schema, which DuckDB would read from.
+	noCatalog = sales
+	noCatalog.Catalog = "temp"
+	_, err = run([]source.Source{noCatalog}, ".t")
+	require.Error(t, err)
+
+	// The saved catalog is the source's database.
+	noCatalog = shop
+	noCatalog.Catalog = "shop"
+	_, err = run([]source.Source{noCatalog}, ".t", "--insert", "@shop.t")
+	require.NoError(t, err)
+	got, err = run([]source.Source{shop}, "sql",
+		"SELECT (SELECT count(*) FROM t), (SELECT count(*) FROM duckdb_tables())")
+	require.NoError(t, err)
+	require.Equal(t, "2,1", got)
+
+	// A query that isn't valid doesn't open the source, which would create the
+	// file.
+	missing := newSrc("@missing", "missing.duckdb?access_mode=READ_WRITE")
+	missing.Schema = "alt"
+	for _, query := range []string{
+		"@missing.t | where(.id > 0) | where(.id < 10)",
+		"@missing.t:a | join(@shop.t:a, .id)",
+	} {
+		_, err = run([]source.Source{missing, shop}, query)
+		require.Error(t, err, query)
+		require.NoFileExists(t, filepath.Join(dir, "missing.duckdb"), query)
 	}
 }
 

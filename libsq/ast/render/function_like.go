@@ -75,12 +75,12 @@ func buildLikePattern(s string, mode LikeMode, extraMeta string) string {
 // It doesn't walk into other single-child nodes, such as a one-argument
 // [*ast.FuncNode]. A function is an operand in its own right: the LIKE
 // family rejects one with a clear error rather than matching against
-// the inner leaf (see #640), and [isNullLiteral] doesn't treat _abs(null)
+// the inner leaf (see #640), and [isNull] doesn't treat _abs(null)
 // as null.
 //
 // Precondition: node is non-nil. The SLQ AST visitor never inserts nil
 // children, the arg-count guard in [parseLikeColArg] rejects under-arity
-// before any child is accessed, and [isNullLiteral] checks for nil.
+// before any child is accessed, and [isNull] checks for nil.
 func unwrapExpr(node ast.Node) ast.Node {
 	for {
 		expr, ok := node.(*ast.ExprNode)

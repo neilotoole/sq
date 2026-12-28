@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/c2h5oh/datasize"
+	mssql "github.com/microsoft/go-mssqldb"
 	"golang.org/x/mod/semver"
 	"golang.org/x/sync/errgroup"
 
@@ -378,12 +379,12 @@ GROUP BY database_id) AS total_size_bytes`
 //     including [FK.Incoming].
 func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	tblSchema, tblName, tblType string, loadConstraints bool,
-) (*metadata.Table, error) {
+) (tblMeta *metadata.Table, err error) {
 	// sp_spaceused parses @objname as a multipart identifier. Quote each
 	// part separately so a dot or bracket in either name stays literal.
 	qualified := tablefq.T{Schema: tblSchema, Table: tblName}.Render(bracketQuote)
 
-	tblMeta := &metadata.Table{Name: tblName, DBTableType: tblType}
+	tblMeta = &metadata.Table{Name: tblName, DBTableType: tblType}
 	tblMeta.FQName = tblCatalog + "." + tblSchema + "." + tblName
 
 	switch tblMeta.DBTableType {
@@ -397,7 +398,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	var spName, rowCount, reserved, data, indexSize, unused sql.NullString
 	row := db.QueryRowContext(ctx, "sp_spaceused", sql.Named("objname", qualified))
 
-	err := row.Scan(&spName, &rowCount, &reserved, &data, &indexSize, &unused)
+	err = row.Scan(&spName, &rowCount, &reserved, &data, &indexSize, &unused)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -413,6 +414,34 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
 
+	var objectID sql.NullInt64
+	if err = db.QueryRowContext(ctx, `SELECT OBJECT_ID(@p1)`, qualified).Scan(&objectID); err != nil {
+		return nil, errw(err)
+	}
+	if !objectID.Valid {
+		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
+	}
+
+	// Concurrent DDL can drop the table after sp_spaceused and the object ID
+	// lookup. The remaining catalog queries then return no rows, which looks
+	// the same as a table without columns, keys, or indexes. Verify that the
+	// name still resolves to the same object before returning any metadata.
+	defer func() {
+		if err != nil {
+			return
+		}
+		var currentID sql.NullInt64
+		if checkErr := db.QueryRowContext(ctx, `SELECT OBJECT_ID(@p1)`, qualified).
+			Scan(&currentID); checkErr != nil {
+			tblMeta, err = nil, errw(checkErr)
+			return
+		}
+		if !currentID.Valid || currentID.Int64 != objectID.Int64 {
+			tblMeta = nil
+			err = driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
+		}
+	}()
+
 	if rowCount.Valid {
 		tblMeta.RowCount, err = strconv.ParseInt(strings.TrimSpace(rowCount.String), 10, 64)
 		if err != nil {
@@ -426,6 +455,15 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		case err == nil:
 			progress.Incr(ctx, 1)
 			debugz.DebugSleep(ctx)
+		case ctx.Err() != nil:
+			return nil, errw(context.Cause(ctx))
+		case isErrDeadlockVictim(err), hasErrCode(err, errCodeBadObject),
+			!errz.Has[mssql.Error](err), errz.Has[mssql.ServerError](err):
+			// The caller retries a deadlock, and skips an object that's gone.
+			// The other two mean that the connection was lost, which isn't a
+			// problem with the view. go-mssqldb returns ServerError, which
+			// unwraps to mssql.Error, when a fatal error ends the session.
+			return nil, errw(err)
 		case hasErrCode(err, errCodeViewBindingErr):
 			// Error 4413: the view exists but is unusable because an
 			// underlying object is gone (e.g. its base table was dropped).
@@ -442,7 +480,13 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 				lga.Table, tblName, lga.Err, err)
 			tblMeta.RowCount = -1
 		default:
-			return nil, errw(err)
+			// SQL Server can report many reasons a view can't be counted,
+			// such as an offline database or a divide-by-zero. Keep the view
+			// visible with an unknown row count rather than failing the
+			// whole scan.
+			lg.FromContext(ctx).Warn("Count view rows failed; row count unavailable",
+				lga.Table, tblName, lga.Err, err)
+			tblMeta.RowCount = -1
 		}
 	}
 

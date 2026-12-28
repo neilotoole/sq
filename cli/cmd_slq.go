@@ -3,8 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -49,11 +47,7 @@ func newSLQCmd() *cobra.Command {
 	cmd.Flags().Bool(flag.RenderSQL, false, flag.RenderSQLUsage)
 	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
 
-	cmd.Flags().StringArray(flag.Arg, nil, flag.ArgUsage)
-	// The --arg value is a free-form variable name (and then a literal value),
-	// so there's nothing to suggest; register completeNone to at least suppress
-	// cobra's default filename completion.
-	panicOn(cmd.RegisterFlagCompletionFunc(flag.Arg, completeNone))
+	addQueryVarFlags(cmd)
 
 	// Explicitly add flagVersion because people like to do "sq --version"
 	// as much as "sq version".
@@ -65,9 +59,11 @@ func newSLQCmd() *cobra.Command {
 // execSLQ is sq's core command.
 func execSLQ(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
-		msg := "no query"
-		if cmdFlagChanged(cmd, flag.Arg) {
-			msg += fmt.Sprintf(": maybe check flag --%s usage", flag.Arg)
+		const msg = "no query"
+		for _, name := range queryVarFlags {
+			if cmdFlagChanged(cmd, name) {
+				return errz.Errorf("%s: maybe check flag --%s usage", msg, name)
+			}
 		}
 
 		return errz.New(msg)
@@ -83,13 +79,18 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// Reject an invalid --argjson value before anything opens a source.
+	mArgs, err := queryVarValues(cmd)
+	if err != nil {
+		return err
+	}
+
 	// Read-only intent is passed explicitly: the SLQ pipeline opens via
 	// QueryContext.AccessMode (see execSLQPrint / execSLQInsert), and the
 	// --src.schema validation pre-open is read-only (a pure read). Without
 	// --src, --src.schema applies to the source the query reads, so
 	// determineSources gets the query's args.
-	err := determineSources(ctx, ru, false, driver.ModeReadOnly, ru.Args)
-	if err != nil {
+	if err = determineSources(ctx, ru, false, driver.ModeReadOnly, ru.Args); err != nil {
 		return err
 	}
 
@@ -106,13 +107,8 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		//
 		// In this scenario, the query '1+2' would typically be executed
 		// against the active source. However, libsq will fall back to
-		// using the scratch source (i.e. embedded SQLite) if there's no
+		// using a scratch DB (i.e. embedded SQLite) if there's no
 		// active source, so we allow progress to continue.
-	}
-
-	mArgs, err := extractFlagArgsValues(cmd)
-	if err != nil {
-		return err
 	}
 
 	// Option flags apply to the sources the query reads, but not to an
@@ -208,7 +204,7 @@ func insertDestAndInputHandles(ru *run.Run) (destHandle string, inputHandles []s
 
 // execSQLInsert executes the SLQ and inserts resulting records
 // into destTbl in destSrc.
-func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
+func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]any,
 	destSrc *source.Source, destTbl string,
 ) error {
 	qc := run.NewQueryContext(ru, mArgs)
@@ -330,7 +326,7 @@ func isBareCancel(err error) bool {
 func newInsertDestOpener(ctx context.Context, grips *driver.Grips, destSrc *source.Source) (
 	destDrvr driver.Driver, openDest func(ctx context.Context) (driver.Grip, error), err error,
 ) {
-	if destDrvr, err = grips.DriverFor(destSrc.Type); err != nil {
+	if destDrvr, err = grips.DriverFor(destSrc.Type()); err != nil {
 		return nil, nil, err
 	}
 
@@ -349,7 +345,7 @@ func newInsertDestOpener(ctx context.Context, grips *driver.Grips, destSrc *sour
 }
 
 // execSLQPrint executes the SLQ query, and prints output to writer.
-func execSLQPrint(ctx context.Context, ru *run.Run, mArgs map[string]string) error {
+func execSLQPrint(ctx context.Context, ru *run.Run, mArgs map[string]any) error {
 	qc := run.NewQueryContext(ru, mArgs)
 	// Printing a query never writes to a source: open read-only.
 	qc.AccessMode = driver.ModeReadOnly
@@ -382,7 +378,7 @@ func execSLQPrint(ctx context.Context, ru *run.Run, mArgs map[string]string) err
 // don't have a natural representation for a single rendered statement —
 // but a log.Warn is emitted so the substitution is discoverable to
 // anyone running with verbose / debug logging.
-func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string) error {
+func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]any) error {
 	qc := run.NewQueryContext(ru, mArgs)
 	// Rendering only reads source metadata; open read-only.
 	qc.AccessMode = driver.ModeReadOnly
@@ -553,145 +549,4 @@ func addResultFormatFlags(cmd *cobra.Command) {
 	// The NULL text options only apply to record output.
 	addOptionFlag(cmd.Flags(), OptHTMLNull)
 	addOptionFlag(cmd.Flags(), OptMarkdownNull)
-}
-
-// extractFlagArgsValues returns a map {key:value} of predefined variables
-// as supplied via --arg. For example:
-//
-//	sq --arg name TOM '.actor | .first_name == $name'
-//
-// See preprocessFlagArgVars.
-func extractFlagArgsValues(cmd *cobra.Command) (map[string]string, error) {
-	if !cmdFlagChanged(cmd, flag.Arg) {
-		return nil, nil //nolint:nilnil
-	}
-
-	arr, err := cmd.Flags().GetStringArray(flag.Arg)
-	if err != nil {
-		return nil, errz.Err(err)
-	}
-
-	if len(arr) == 0 {
-		return nil, nil //nolint:nilnil
-	}
-
-	mArgs := map[string]string{}
-	for _, kv := range arr {
-		k, v, ok := strings.Cut(kv, ":")
-		if !ok || k == "" {
-			return nil, errz.Errorf("invalid --%s value", flag.Arg)
-		}
-
-		if _, ok := mArgs[k]; ok {
-			// If the key already exists, don't overwrite. This mimics jq's
-			// behavior.
-
-			log := lg.From(cmd)
-			log.With("arg", k).Warn("Double use of --arg key; using first value.")
-
-			continue
-		}
-
-		mArgs[k] = v
-	}
-
-	return mArgs, nil
-}
-
-// preprocessFlagArgVars rewrites "--arg name value" as "--arg name:value"
-// before cobra parses the query flags. cmd is the root command for an
-// implicit query, or slq when the user named it explicitly. Completion
-// keeps the flag with an empty value so Cobra diagnostics cannot expose
-// the binding. The word being completed cannot finish a binding.
-func preprocessFlagArgVars(cmd *cobra.Command, args []string, completing bool) ([]string, error) {
-	const flg = "--" + flag.Arg
-	const emptyBinding = flg + "="
-	if !slices.ContainsFunc(args, func(arg string) bool {
-		return arg == flg || completing && strings.HasPrefix(arg, emptyBinding)
-	}) {
-		return args, nil
-	}
-
-	var word string
-	if completing {
-		args, word = args[:len(args)-1], args[len(args)-1]
-	}
-	var firstErr error
-	rez := make([]string, 0, len(args)+1)
-	for i := 0; i < len(args); {
-		arg := args[i]
-		switch {
-		case arg == "--":
-			rez = append(rez, args[i:]...)
-			if completing {
-				rez = append(rez, word)
-			}
-			return rez, firstErr
-		case completing && strings.HasPrefix(arg, emptyBinding):
-			rez = append(rez, emptyBinding)
-			i++
-		case arg == flg:
-			n := leadingFlagArgCount(cmd.Flags(), args[i:])
-			if completing {
-				rez = append(rez, emptyBinding)
-				if i+n > len(args) {
-					// Complete the free-form binding, even when the
-					// unfinished word looks like a flag or source.
-					return rez, firstErr
-				}
-				i += n
-				continue
-			}
-
-			// A joined name:value already fits in one flag value.
-			if n == 2 {
-				rez = append(rez, args[i:i+2]...)
-				i += 2
-				continue
-			}
-
-			val, err := extractFlagArgsSingleArg(args[i:])
-			if err != nil {
-				// Skip the invalid binding, including its value, but keep
-				// scanning for bootstrap flags such as --config.
-				if firstErr == nil {
-					firstErr = err
-				}
-			} else {
-				rez = append(rez, flg, val)
-			}
-			i += 3
-		default:
-			// Another flag's value can itself be "--arg" or "--".
-			n := 1
-			if i+1 < len(args) && flagArgCount(cmd.Flags(), arg) == 2 {
-				n++
-			}
-			rez = append(rez, args[i:i+n]...)
-			i += n
-		}
-	}
-
-	if completing {
-		if strings.HasPrefix(word, emptyBinding) {
-			word = emptyBinding
-		}
-		rez = append(rez, word)
-	}
-	return rez, firstErr
-}
-
-// args will look like ["--arg", "key", "value", "--other-flag"].
-// The function will return "key:value".
-// See preprocessFlagArgVars.
-func extractFlagArgsSingleArg(args []string) (string, error) {
-	if len(args) < 3 {
-		return "", errz.Errorf("invalid %s flag: must be '--%s key value'", flag.Arg, flag.Arg)
-	}
-
-	if err := stringz.ValidIdent(args[1]); err != nil {
-		return "", errz.Errorf("invalid --%s key: %s", flag.Arg, args[1])
-	}
-
-	return args[1] + ":" + args[2], nil
 }

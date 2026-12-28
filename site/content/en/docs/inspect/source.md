@@ -5,7 +5,7 @@ description: The fields of sq inspect output for a source
 lead: ""
 draft: false
 images: []
-weight: 1221
+weight: 1222
 toc: true
 url: /docs/inspect/source
 ---
@@ -25,7 +25,7 @@ Here's the Postgres [Sakila](https://github.com/neilotoole/sq/blob/master/docs/S
 database. Most of the tables are cut, marked by `# ...`.
 
 ```shell
-$ sq inspect @sakila_pg --yaml
+$ sq inspect @sakila/pg --yaml
 ```
 
 `sq` produces output similar to this, but without the comments:
@@ -33,7 +33,7 @@ $ sq inspect @sakila_pg --yaml
 <!-- dprint-ignore -->
 ```yaml
 # Source handle.
-handle: "@sakila_pg"
+handle: "@sakila/pg"
 # Source location, with the password redacted.
 location: postgres://sakila:xxxxx@localhost:5432/sakila
 # Base name of the source: the database name, or the file name.
@@ -57,7 +57,7 @@ db_semver: v18.7.0
 # The database user sq connects as.
 user: sakila
 # Size on disk, in bytes.
-size: 16897727
+size: 16864959
 # Number of tables, not counting views.
 table_count: 16
 # Number of views.
@@ -84,7 +84,7 @@ Full output: [`source-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/mas
 jq: `.handle` · string
 {.field-meta}
 
-The source's [handle](/docs/concepts#handle), such as `@sakila_pg`. Always present.
+The source's [handle](/docs/concepts#handle), such as `@sakila/pg`. Always present.
 
 ### `location` {#source-location}
 
@@ -94,14 +94,12 @@ jq: `.location` · string
 The source's [location](/docs/concepts#location): a connection string for a database, or a path or
 URL for a file. Always present.
 
-`sq` [redacts](/docs/secrets#redaction) the password, as `xxxxx`. Use `--reveal` to show it:
+`sq` [redacts](/docs/secrets#redaction) the password, and other values that could be secret, as
+`xxxxx`. Use `--reveal` to show them:
 
-```shell
-$ sq inspect @sakila_pg --yaml --overview --reveal
-```
-
-```yaml
-handle: "@sakila_pg"
+```shell {output=yaml}
+$ sq inspect @sakila/pg --yaml --overview --reveal
+handle: "@sakila/pg"
 location: postgres://sakila:p_ssW0rd@localhost:5432/sakila
 # ...
 ```
@@ -148,12 +146,9 @@ itself.
 Databases differ in what they call a catalog and a schema. On MySQL, a database is a schema, and
 the catalog is always `def`:
 
-```shell
-$ sq inspect @sakila_my --yaml --overview
-```
-
-```yaml
-handle: "@sakila_my"
+```shell {output=yaml}
+$ sq inspect @sakila/my --yaml --overview
+handle: "@sakila/my"
 location: mysql://sakila:xxxxx@localhost:3306/sakila
 name: sakila
 name_fq: def.sakila
@@ -183,11 +178,8 @@ The driver type of the database that `sq` queries for this source. For a SQL sou
 as [`driver`](#source-driver). For a [document source](/docs/concepts#document-source), such as
 CSV or Excel, it's the database `sq` ingests the data into. Always present.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @actor --yaml
-```
-
-```yaml
 handle: "@actor"
 # ...
 name: actor.csv
@@ -284,14 +276,10 @@ jq: `.db_properties` · object
 Properties of the database, as name-value pairs. Present only with `--verbose`. It's the same map
 that [`--dbprops`](/docs/inspect/dbprops) prints.
 
-```shell
-$ sq inspect @sakila_pg --yaml --overview --verbose
-```
-
-<!-- dprint-ignore -->
-```yaml
+```shell {output=yaml}
+$ sq inspect @sakila/pg --yaml --overview --verbose
 # ...
-size: 16897727
+size: 16864959
 db_properties:
   DateStyle: ISO, MDY
   IntervalStyle: postgres
@@ -312,12 +300,9 @@ Most of the work of `sq inspect` is reading each table's metadata. With `--overv
 that, so the output has no `tables`, `table_count` or `view_count`. The other fields are the same.
 On a database with many tables, `--overview` returns much faster.
 
-```shell
-$ sq inspect @sakila_pg --yaml --overview
-```
-
-```yaml
-handle: "@sakila_pg"
+```shell {output=yaml}
+$ sq inspect @sakila/pg --yaml --overview
+handle: "@sakila/pg"
 location: postgres://sakila:xxxxx@localhost:5432/sakila
 name: sakila
 name_fq: sakila.public
@@ -329,7 +314,7 @@ db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpi
 db_version: "18.7"
 db_semver: v18.7.0
 user: sakila
-size: 16897727
+size: 16864959
 ```
 
 Full output: [`source-sakila_pg-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview.yaml)

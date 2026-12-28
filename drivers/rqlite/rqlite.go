@@ -55,7 +55,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -179,10 +178,12 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+// connInput returns the URL that doOpen passes to gorqlite, and the options that
+// it parses out of src's location.
+func connInput(ctx context.Context, src *source.Source) (string, dsnOpts, error) {
+	loc, portAdded, err := locationWithDefaultPort(src.Location.Reveal())
 	if err != nil {
-		return nil, err
+		return "", dsnOpts{}, err
 	}
 	if portAdded {
 		lg.FromContext(ctx).Debug(
@@ -192,7 +193,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		)
 	}
 
-	dsn, opts, err := dsnFromLocation(loc)
+	return dsnFromLocation(loc)
+}
+
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+	dsn, opts, err := connInput(ctx, src)
 	if err != nil {
 		return nil, err
 	}
@@ -305,8 +310,8 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 // dsnFromLocation at every Open, but doing it here catches the
 // error at sq add time even when --skip-verify suppresses Ping.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Rqlite {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Rqlite, src.Type)
+	if src.Type() != drivertype.Rqlite {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Rqlite, src.Type())
 	}
 
 	// If the location contains a ${scheme:path} secret placeholder
@@ -314,13 +319,13 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// validation time: the URL grammar check runs at Open time on the
 	// resolved location instead.
 	//
-	// Use secret.ExtractRefs rather than a "${"-substring scan: a
+	// Use Location.Refs rather than a "${"-substring scan: a
 	// literal "${" or escaped "$${...}" in src.Location is not
 	// actually a placeholder and shouldn't suppress the grammar
 	// check. A malformed-placeholder error here surfaces as
 	// ValidateSource's error rather than producing a confusing
 	// parse failure later.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -331,7 +336,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// Reuse the dsnFromLocation parser, which performs the full
 	// grammar + contradiction validation. We discard the dsn and
 	// opts because we only want the error side-effect.
-	if _, _, err := dsnFromLocation(src.Location); err != nil {
+	if _, _, err := dsnFromLocation(src.Location.Reveal()); err != nil {
 		return nil, err
 	}
 	return src, nil
@@ -728,28 +733,32 @@ func (d *driveri) ListSchemaMetadata(ctx context.Context, db sqlz.DB) ([]*metada
 	}
 	schemas := make([]*metadata.Schema, len(names))
 	for i, name := range names {
-		schemas[i] = &metadata.Schema{Name: name, Catalog: "default"}
+		schemas[i] = &metadata.Schema{Name: name, Catalog: defaultCatalog}
 	}
 	return schemas, nil
 }
 
-// CatalogExists implements driver.SQLDriver. Like CurrentCatalog and
-// ListCatalogs, it reports the unsupported-catalog condition as an error
-// rather than a silent false, so a source configured with a catalog gets
-// an accurate diagnostic instead of a misleading "catalog doesn't exist".
-// Matches the sqlite3 driver.
-func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, _ string) (bool, error) {
-	return false, errz.New("rqlite: catalogs are not supported (SQLite has no catalogs)")
+// defaultCatalog is the catalog reported for every rqlite database. SQLite has
+// no catalogs, so, like the sqlite3 driver, sq reports one placeholder catalog
+// everywhere: --catalogs, --schemata, source metadata and SLQ catalog().
+const defaultCatalog = "default"
+
+// CatalogExists implements driver.SQLDriver. It returns true only for
+// [defaultCatalog]: SQLite has no catalogs.
+func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, catalog string) (bool, error) {
+	return catalog == defaultCatalog, nil
 }
 
-// CurrentCatalog implements driver.SQLDriver.
+// CurrentCatalog implements driver.SQLDriver. It returns [defaultCatalog]:
+// SQLite has no catalogs.
 func (d *driveri) CurrentCatalog(_ context.Context, _ sqlz.DB) (string, error) {
-	return "", errz.New("rqlite: catalogs are not supported (SQLite has no catalogs)")
+	return defaultCatalog, nil
 }
 
-// ListCatalogs implements driver.SQLDriver.
+// ListCatalogs implements driver.SQLDriver. It returns [defaultCatalog] as the
+// only catalog: SQLite has no catalogs.
 func (d *driveri) ListCatalogs(_ context.Context, _ sqlz.DB) ([]string, error) {
-	return nil, errz.New("rqlite: catalogs are not supported (SQLite has no catalogs)")
+	return []string{defaultCatalog}, nil
 }
 
 // TableExists implements driver.SQLDriver. The name is matched
@@ -772,7 +781,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tablefq.New(destTbl), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}

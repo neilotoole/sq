@@ -14,7 +14,7 @@ It uses [`databricks-sql-go`](https://github.com/databricks/databricks-sql-go), 
 driver, which talks to the warehouse over HTTPS.
 
 {{< alert icon="🐥" >}}
-The Databricks driver is in beta. Databricks has no transactions for `sq` to use, so a write that
+The Databricks driver is in beta. `sq` writes to Databricks without a transaction, so a write that
 fails part-way isn't rolled back: see [Writes](#writes). If you find a bug, please open an
 [issue](https://github.com/neilotoole/sq/issues/new/choose).
 {{< /alert >}}
@@ -36,8 +36,8 @@ workspace:
 - Optionally, the catalog and schema to use.
 
 ```shell
-$ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @sakila_dbx
-@sakila_dbx  databricks  dbc-xxxxxxxx-xxxx/main.sakila
+$ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @sakila/dbx
+@sakila/dbx  databricks  dbc-xxxxxxxx-xxxx/main.sakila
 ```
 
 The user in the location is always `token`, and the PAT is the password. `sq` lists the source as
@@ -176,17 +176,17 @@ The driver's kernel parameters (`useKernel`, `warehouseId`, `tokenCache` and
 warehouse as is, DDL and DML included.
 
 ```shell
-$ sq '@sakila_dbx.actor | .[0:3]' --insert @sakila_dbx.actor_copy
-3 rows inserted into @sakila_dbx.actor_copy
+$ sq '@sakila/dbx.actor | .[0:3]' --insert @sakila/dbx.actor_copy
+3 rows inserted into @sakila/dbx.actor_copy
 
-$ sq tbl copy @sakila_dbx.actor @sakila_dbx.actor_copy2
-Copied table: @sakila_dbx.actor --> @sakila_dbx.actor_copy2 (200 rows copied)
+$ sq tbl copy @sakila/dbx.actor @sakila/dbx.actor_copy2
+Copied table: @sakila/dbx.actor --> @sakila/dbx.actor_copy2 (200 rows copied)
 
-$ sq tbl truncate @sakila_dbx.actor_copy2
-Truncated @sakila_dbx.actor_copy2
+$ sq tbl truncate @sakila/dbx.actor_copy2
+Truncated @sakila/dbx.actor_copy2
 
-$ sq tbl drop @sakila_dbx.actor_copy2
-Dropped table @sakila_dbx.actor_copy2
+$ sq tbl drop @sakila/dbx.actor_copy2
+Dropped table @sakila/dbx.actor_copy2
 ```
 
 Databricks doesn't report how many rows `TRUNCATE TABLE` removes, so `sq tbl truncate` prints no
@@ -198,13 +198,13 @@ count.
 batches before it stay in the table, and the error says how many rows were written:
 
 ```shell
-$ sq sql --src @sakila_dbx 'CREATE TABLE returned (rental_id INT, inventory_id INT, return_date TIMESTAMP NOT NULL)'
+$ sq sql --src @sakila/dbx 'CREATE TABLE returned (rental_id INT, inventory_id INT, return_date TIMESTAMP NOT NULL)'
 0 rows affected
 
-$ sq '@sakila_dbx.rental | order_by(.rental_id) | .rental_id, .inventory_id, .return_date' --insert @sakila_dbx.returned
-sq: insert @sakila_dbx.returned failed: insert into returned: 9999 rows written: databricks: execution error: failed to execute query: unexpected operation state ERROR_STATE: [DELTA_NOT_NULL_CONSTRAINT_VIOLATED] NOT NULL constraint violated for column: return_date.
+$ sq '@sakila/dbx.rental | order_by(.rental_id) | .rental_id, .inventory_id, .return_date' --insert @sakila/dbx.returned
+sq: insert @sakila/dbx.returned failed: insert into returned: 9999 rows written: databricks: execution error: failed to execute query: unexpected operation state ERROR_STATE: [DELTA_NOT_NULL_CONSTRAINT_VIOLATED] NOT NULL constraint violated for column: return_date.
 
-$ sq '@sakila_dbx.returned | count'
+$ sq '@sakila/dbx.returned | count'
 count
 9999
 ```
@@ -227,8 +227,8 @@ warehouse limits the combined size of a statement's parameters to 1,048,576 char
 row too large for one statement fails before `sq` sends it:
 
 ```shell
-$ sq sql --src @sakila_dbx --insert @sakila_dbx.big "SELECT 1 AS id, repeat('x', 1100000) AS s"
-sq: insert @sakila_dbx.big failed: insert into big: 0 rows written; the table may have been created by this command: row 1 exceeds the server's parameter size limit
+$ sq sql --src @sakila/dbx --insert @sakila/dbx.big "SELECT 1 AS id, repeat('x', 1100000) AS s"
+sq: insert @sakila/dbx.big failed: insert into big: 0 rows written; the table may have been created by this command: row 1 exceeds the server's parameter size limit
 ```
 
 ### Tables that `sq` creates
@@ -256,7 +256,7 @@ So a table that `--insert` creates doesn't keep the source's own types, even fro
 before the `--insert`, for example with `sq tbl copy --data=false`.
 
 ```shell
-$ sq inspect -v @sakila_dbx.actor_copy
+$ sq inspect -v @sakila/dbx.actor_copy
 NAME        TYPE   ROWS  COLS  NAME         TYPE           PK  AUTO  FK  INDEXES  UNIQUE
 actor_copy  table  3     4     actor_id     bigint
                                first_name   string
@@ -270,8 +270,8 @@ particular, the table has no
 to rename a column:
 
 ```shell
-$ sq sql --src @sakila_dbx 'ALTER TABLE actor_copy RENAME COLUMN first_name TO given_name'
-sq: SQL stmt against @sakila_dbx failed: ALTER TABLE actor_copy RENAME COLUMN first_name TO given_name: databricks: execution error: failed to execute query: unexpected operation state ERROR_STATE: [DELTA_UNSUPPORTED_RENAME_COLUMN.ENABLE_COLUMN_MAPPING] Column rename is not supported for your Delta table. Enable Column Mapping on your Delta table with mapping mode 'name' by running:
+$ sq sql --src @sakila/dbx 'ALTER TABLE actor_copy RENAME COLUMN first_name TO given_name'
+sq: SQL stmt against @sakila/dbx failed: ALTER TABLE actor_copy RENAME COLUMN first_name TO given_name: databricks: execution error: failed to execute query: unexpected operation state ERROR_STATE: [DELTA_UNSUPPORTED_RENAME_COLUMN.ENABLE_COLUMN_MAPPING] Column rename is not supported for your Delta table. Enable Column Mapping on your Delta table with mapping mode 'name' by running:
 ALTER TABLE table_name SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name').
 If your table is not on the required protocol version it will be upgraded. Column mapping requires at least protocol (2, 5).
 ```
@@ -313,26 +313,26 @@ the feature fails.
 A write into an `ARRAY` column is refused:
 
 ```shell
-$ sq sql --src @sakila_dbx 'CREATE TABLE tagged (id INT, tags ARRAY<STRING>)'
+$ sq sql --src @sakila/dbx 'CREATE TABLE tagged (id INT, tags ARRAY<STRING>)'
 0 rows affected
 
-$ sq sql --src @sakila_dbx --insert @sakila_dbx.tagged "SELECT 1 AS id, '[\"a\"]' AS tags"
-sq: insert to {@sakila_dbx.tagged} failed: insert into tagged: 0 rows written: databricks: column {tags} of type {ARRAY}: writing to ARRAY, MAP, STRUCT and VARIANT columns isn't supported
+$ sq sql --src @sakila/dbx --insert @sakila/dbx.tagged "SELECT 1 AS id, '[\"a\"]' AS tags"
+sq: insert @sakila/dbx.tagged failed: insert into tagged: 0 rows written: databricks: column {tags} of type {ARRAY}: writing to ARRAY, MAP, STRUCT and VARIANT columns isn't supported
 ```
 
 `9.994` rounds to `9.99`, which fits `DECIMAL(3,2)`, but `9.996` rounds to `10.00`, which doesn't:
 
 ```shell
-$ sq sql --src @sakila_dbx 'CREATE TABLE amounts (amount DECIMAL(3,2))'
+$ sq sql --src @sakila/dbx 'CREATE TABLE amounts (amount DECIMAL(3,2))'
 0 rows affected
 
-$ sq sql --src @sakila_dbx --insert @sakila_dbx.amounts 'SELECT 9.994 AS amount'
-1 row inserted into @sakila_dbx.amounts
+$ sq sql --src @sakila/dbx --insert @sakila/dbx.amounts 'SELECT 9.994 AS amount'
+1 row inserted into @sakila/dbx.amounts
 
-$ sq sql --src @sakila_dbx --insert @sakila_dbx.amounts 'SELECT 9.996 AS amount'
-sq: insert @sakila_dbx.amounts failed: insert into amounts: 0 rows written: databricks: column {amount} of type {DECIMAL(3,2)}: value doesn't fit
+$ sq sql --src @sakila/dbx --insert @sakila/dbx.amounts 'SELECT 9.996 AS amount'
+sq: insert @sakila/dbx.amounts failed: insert into amounts: 0 rows written: databricks: column {amount} of type {DECIMAL(3,2)}: value doesn't fit
 
-$ sq '@sakila_dbx.amounts'
+$ sq '@sakila/dbx.amounts'
 amount
 9.99
 ```
@@ -354,15 +354,15 @@ With `ansi_mode` off, the warehouse returns NULL for an invalid cast, and lets a
 wrap around, in a query or an `--insert`:
 
 ```shell
-$ sq sql --src @sakila_dbx "SELECT CAST('abc' AS INT) AS v" --driver.databricks.ansi-mode=false
+$ sq sql --src @sakila/dbx "SELECT CAST('abc' AS INT) AS v" --driver.databricks.ansi-mode=false
 v
 NULL
 
-$ sq sql --src @sakila_dbx "SELECT CAST(12345 AS TINYINT) AS v" --driver.databricks.ansi-mode=false
+$ sq sql --src @sakila/dbx "SELECT CAST(12345 AS TINYINT) AS v" --driver.databricks.ansi-mode=false
 v
 57
 
-$ sq config set --src @sakila_dbx driver.databricks.ansi-mode false
+$ sq config set --src @sakila/dbx driver.databricks.ansi-mode false
 ```
 
 Either way, `sq` itself refuses a `DECIMAL` value that doesn't fit its column.
@@ -379,19 +379,103 @@ An identity column comes with its counter. Copying the rows of a table with a
 `GENERATED ALWAYS AS IDENTITY` column fails, since the warehouse won't take explicit values for
 it, and `sq` drops the copy; with `--data=false`, the copy succeeds. A view can't be copied.
 
+## SQL scripts
+
+[`sq sql --script`](/docs/cmd/sql#sql-scripts) runs a script of any length:
+
+```shell
+$ cat stock.sql
+CREATE TABLE stock (item STRING, qty INT);
+INSERT INTO stock VALUES ('pen', 5), ('ink', 0);
+BEGIN
+  DECLARE missing INT;
+  SET missing = (SELECT count(*) FROM stock WHERE qty = 0);
+  IF missing > 0 THEN
+    UPDATE stock SET qty = 10 WHERE qty = 0;
+  END IF;
+  SELECT missing AS restocked;
+END;
+SELECT * FROM stock ORDER BY item;
+
+$ sq sql --src @sakila/dbx --script stock.sql
+restocked
+1
+item  qty
+ink   10
+pen   5
+4 statements executed, 2 rows affected
+```
+
+The script runs in one session, so temporary views, variables, `USE` and `SET` apply to the
+statements after them.
+
+A [`BEGIN ... END` block](https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-scripting),
+or a `CREATE PROCEDURE` with one, is a single statement. The warehouse returns only the last result
+of a block, and doesn't report how many rows it changed, so the `UPDATE` above isn't counted. If a
+block fails, the changes that it made before that stay, unless it starts with `BEGIN ATOMIC`.
+
+The rows that an `EXECUTE IMMEDIATE` changes are counted if its statement is a string literal, and not
+if it's in a variable.
+
+Each statement is a request to the warehouse, and one that writes typically takes a second or more. A
+script with an `INSERT` for each row is slow, so put many rows in each `INSERT`.
+
+If you stop a script with `Ctrl-C`, `sq` cancels the statement that's running. If that takes longer than
+two seconds, `sq` exits anyway, and the warehouse may still complete the statement.
+
+`PUT`, `GET` and `REMOVE`, which are for files in a volume, are an error.
+
+### Transactions in a script
+
+To make changes all or nothing, put them between `BEGIN TRANSACTION;` and `COMMIT;`. `BEGIN;` alone
+is a syntax error on Databricks.
+
+```shell
+$ cat move.sql
+CREATE OR REPLACE TABLE account (name STRING, amount INT)
+  TBLPROPERTIES ('delta.feature.catalogManaged' = 'supported');
+INSERT INTO account VALUES ('Alice', 50), ('Bob', 50);
+
+BEGIN TRANSACTION;
+UPDATE account SET amount = amount - 20 WHERE name = 'Alice';
+UPDATE account SET amount = amount + 20 WHERE name = 'Bob';
+COMMIT;
+
+$ sq sql --src @sakila/dbx --script move.sql
+6 statements executed, 4 rows affected
+```
+
+Databricks limits what a
+[transaction](https://docs.databricks.com/aws/en/transactions/) can do:
+
+- Each table that it writes to must have the `catalogManaged` table feature. A new table may have it
+  even without the property above.
+- `CREATE TABLE` and other DDL statements aren't allowed in it.
+
+A script that begins a transaction but doesn't end it is an error, and its changes are undone:
+
+```shell
+$ cat open.sql
+BEGIN TRANSACTION;
+INSERT INTO account VALUES ('Carol', 1);
+
+$ sq sql --src @sakila/dbx --script open.sql
+sq: sql: open.sql: transaction not committed
+```
+
 ## Catalogs and schemas
 
 Databricks has a three-level namespace: `catalog.schema.table`. The location's `catalog` and
 `schema` parameters set the source's catalog and schema; without them, the warehouse's defaults
-apply. SLQ's [`catalog()`](/docs/query#catalog) and [`schema()`](/docs/query#schema) report them,
+apply. SLQ's [`catalog()`](/docs/query/functions#catalog) and [`schema()`](/docs/query/functions#schema) report them,
 and [`--src.schema`](/docs/source#source-override) overrides them for one command:
 
 ```shell
-$ sq '@sakila_dbx | schema(), catalog()'
+$ sq '@sakila/dbx | schema(), catalog()'
 schema()  catalog()
 sakila    main
 
-$ sq --src @sakila_dbx --src.schema information_schema 'schema(), catalog()'
+$ sq --src @sakila/dbx --src.schema information_schema 'schema(), catalog()'
 schema()            catalog()
 information_schema  main
 ```
@@ -400,7 +484,7 @@ information_schema  main
 `sq inspect --schemata` lists the schemas of the current catalog:
 
 ```shell
-$ sq inspect --schemata @sakila_dbx
+$ sq inspect --schemata @sakila/dbx
 SCHEMA
 default
 information_schema
@@ -436,8 +520,8 @@ The table lists each type by its usual name; `sq` also recognizes the aliases Da
 such as `INTEGER`, `LONG` and `NUMERIC`. A type `sq` doesn't recognize is read as kind
 `unknown`, and `sq` logs a warning.
 
-```shell
-$ sq sql --src @sakila_dbx --json "SELECT CAST(1.50 AS DECIMAL(10,2)) AS d, X'CAFE' AS b, array(1, 2) AS arr, map('k', 1) AS m, named_struct('x', 1, 'y', 'a') AS s, INTERVAL '1' DAY AS i"
+```shell {output=json}
+$ sq sql --src @sakila/dbx --json "SELECT CAST(1.50 AS DECIMAL(10,2)) AS d, X'CAFE' AS b, array(1, 2) AS arr, map('k', 1) AS m, named_struct('x', 1, 'y', 'a') AS s, INTERVAL '1' DAY AS i"
 [
   {
     "d": "1.5",
@@ -454,7 +538,7 @@ Inside an `ARRAY`, `MAP` or `STRUCT`, a `DATE` reads as `YYYY-MM-DD` and a `TIME
 its wall clock, but a `TIMESTAMP` keeps the driver's own rendering, which isn't ISO 8601:
 
 ```shell
-$ sq sql --src @sakila_dbx "SELECT array(DATE'2006-02-15') AS dates, named_struct('ts', TIMESTAMP'2006-02-15 04:34:33', 'ntz', TIMESTAMP_NTZ'2006-02-15 04:34:33') AS s"
+$ sq sql --src @sakila/dbx "SELECT array(DATE'2006-02-15') AS dates, named_struct('ts', TIMESTAMP'2006-02-15 04:34:33', 'ntz', TIMESTAMP_NTZ'2006-02-15 04:34:33') AS s"
 dates           s
 ["2006-02-15"]  {"ts":"2006-02-15 04:34:33 +0000 UTC","ntz":"2006-02-15 04:34:33"}
 ```
@@ -469,7 +553,7 @@ whatever the time zone, and so does a `TIMESTAMP_NTZ`:
 $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila&timezone=America/Los_Angeles' --handle @dbx_la
 @dbx_la  databricks  dbc-xxxxxxxx-xxxx/main.sakila
 
-$ sq sql --src @sakila_dbx "SELECT DATE'2006-02-15' AS d, TIMESTAMP'2006-02-15 04:34:33' AS ts"
+$ sq sql --src @sakila/dbx "SELECT DATE'2006-02-15' AS d, TIMESTAMP'2006-02-15 04:34:33' AS ts"
 d           ts
 2006-02-15  2006-02-15T04:34:33Z
 
@@ -479,21 +563,21 @@ d           ts
 ```
 
 When `sq` writes a date-time value to a `STRING` column, it writes UTC text in RFC 3339 format,
-so the text doesn't depend on the session time zone. Here `@dbx_tokyo` is `@sakila_dbx` with
+so the text doesn't depend on the session time zone. Here `@dbx_tokyo` is `@sakila/dbx` with
 `timezone=Asia/Tokyo`:
 
 ```shell
-$ sq sql --src @sakila_dbx 'CREATE TABLE rented (rental_id INT, rental_date STRING)'
+$ sq sql --src @sakila/dbx 'CREATE TABLE rented (rental_id INT, rental_date STRING)'
 0 rows affected
 
-$ sq '@sakila_dbx.rental | order_by(.rental_id) | .[0:1] | .rental_id, .rental_date'
+$ sq '@sakila/dbx.rental | order_by(.rental_id) | .[0:1] | .rental_id, .rental_date'
 rental_id  rental_date
 1          2005-05-24T22:53:30Z
 
-$ sq '@sakila_dbx.rental | order_by(.rental_id) | .[0:1] | .rental_id, .rental_date' --insert @dbx_tokyo.rented
+$ sq '@sakila/dbx.rental | order_by(.rental_id) | .[0:1] | .rental_id, .rental_date' --insert @dbx_tokyo.rented
 1 row inserted into @dbx_tokyo.rented
 
-$ sq '@sakila_dbx.rented'
+$ sq '@sakila/dbx.rented'
 rental_id  rental_date
 1          2005-05-24T22:53:30Z
 ```
@@ -508,9 +592,9 @@ midnight in the session time zone. An example is 2011-12-30 in `Pacific/Apia`, a
 tables loaded in a few statements, whatever the number of tables:
 
 ```shell
-$ sq inspect @sakila_dbx
+$ sq inspect @sakila/dbx
 SOURCE       DRIVER      NAME  FQ NAME      SIZE  TABLES  VIEWS  LOCATION
-@sakila_dbx  databricks  main  main.sakila  -     16      7      databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila
+@sakila/dbx  databricks  main  main.sakila  -     16      7      databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila
 
 NAME                        TYPE   ROWS   COLS
 actor                       table  200    actor_id, first_name, last_name, last_update
@@ -547,8 +631,8 @@ If the location's `schema` doesn't exist, `sq inspect` fails with a not-found er
 table in another format, could run an expensive query, so its row count is unknown: an empty cell
 in text output, and `-1` in JSON and YAML.
 
-```shell
-$ sq inspect --json @sakila_dbx.film_list | jq '{name, table_type, row_count}'
+```shell {output=json}
+$ sq inspect --json @sakila/dbx.film_list | jq '{name, table_type, row_count}'
 {
   "name": "film_list",
   "table_type": "view",
@@ -567,7 +651,7 @@ When one side's row count is unknown, the diff leaves out the row count on both 
 Primary keys and foreign keys in Unity Catalog are
 [informational](https://docs.databricks.com/aws/en/tables/constraints): Databricks doesn't
 enforce them. `sq inspect` reports them as declared. `CHECK` constraints are reported only when
-you inspect a single table, such as `sq inspect @sakila_dbx.payment`, since reading them costs a
+you inspect a single table, such as `sq inspect @sakila/dbx.payment`, since reading them costs a
 statement per table. Column defaults aren't reported.
 
 A materialized view is reported with type `materialized_view`, and counts as a view.
@@ -606,7 +690,7 @@ To wait longer for a slow warehouse, raise [`conn.open-timeout`](/docs/config#co
 that source:
 
 ```shell
-$ sq config set --src @sakila_dbx conn.open-timeout 5m
+$ sq config set --src @sakila/dbx conn.open-timeout 5m
 ```
 
 `sq ping` has its own timeout, [`ping.timeout`](/docs/config#pingtimeout).
@@ -634,9 +718,9 @@ takes over the driver's logging. Set to `info` or a more verbose level, or to a 
 doesn't recognize, it prints one line to stderr:
 
 ```shell
-$ DATABRICKS_LOG_LEVEL=debug sq ping @sakila_dbx
+$ DATABRICKS_LOG_LEVEL=debug sq ping @sakila/dbx
 8:31AM INF setting log level to debug
-@sakila_dbx     448ms  pong
+@sakila/dbx     448ms  pong
 ```
 
 Unset the envar, or set it to `warn` or a less verbose level, to avoid the line.

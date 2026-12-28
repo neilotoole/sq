@@ -29,6 +29,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -281,7 +282,7 @@ func TestCmdAdd(t *testing.T) {
 		t.Run(tu.Name(i, tc.wantHandle, tc.loc, tc.locFromHandle, tc.driver), func(t *testing.T) {
 			if tc.locFromHandle != "" {
 				th := testh.New(t)
-				tc.loc = th.Source(tc.locFromHandle).Location
+				tc.loc = th.Source(tc.locFromHandle).Location.Reveal()
 			}
 			if tc.locFn != nil {
 				tc.loc = tc.locFn(t)
@@ -308,7 +309,7 @@ func TestCmdAdd(t *testing.T) {
 			gotSrc, err := tr.Run.Config.Collection.Get(tc.wantHandle)
 			require.NoError(t, err)
 			require.Equal(t, tc.wantHandle, gotSrc.Handle)
-			require.Equal(t, tc.wantType, gotSrc.Type)
+			require.Equal(t, tc.wantType, gotSrc.Type())
 			require.Equal(t, len(tc.wantOptions), len(gotSrc.Options))
 
 			if tc.query == nil {
@@ -419,10 +420,10 @@ func TestCmdAdd_Keyring(t *testing.T) {
 	require.NoError(t, err)
 
 	// Location is a bare placeholder; no part of the URL leaks into YAML.
-	id := extractKeyringID(t, src.Location)
-	require.NotContains(t, src.Location, password)
-	require.NotContains(t, src.Location, "alice")
-	require.NotContains(t, src.Location, "localhost")
+	id := extractKeyringID(t, src.Location.Reveal())
+	require.NotContains(t, src.Location.Reveal(), password)
+	require.NotContains(t, src.Location.Reveal(), "alice")
+	require.NotContains(t, src.Location.Reveal(), "localhost")
 
 	// Keyring holds the entire DSN, not just the password.
 	got, err := gokeyring.Get("sq", id)
@@ -448,8 +449,8 @@ func TestCmdAdd_StoreInline_OverridesConfig(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	require.Contains(t, src.Location, "hunter2")
-	require.NotContains(t, src.Location, "${keyring:")
+	require.Contains(t, src.Location.Reveal(), "hunter2")
+	require.NotContains(t, src.Location.Reveal(), "${keyring:")
 }
 
 // TestCmdAdd_StoreKeyring_FromConfig verifies that when secrets.store
@@ -471,7 +472,7 @@ func TestCmdAdd_StoreKeyring_FromConfig(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	id := extractKeyringID(t, src.Location)
+	id := extractKeyringID(t, src.Location.Reveal())
 
 	got, err := gokeyring.Get("sq", id)
 	require.NoError(t, err)
@@ -516,7 +517,7 @@ func TestCmdAdd_StoreKeyringConfig_PasswordlessFallsThrough(t *testing.T) {
 
 			src, err := tr.Run.Config.Collection.Get(handle)
 			require.NoError(t, err)
-			require.NotContains(t, src.Location, "${keyring:",
+			require.NotContains(t, src.Location.Reveal(), "${keyring:",
 				"no secret to keyring → Location should stay inline")
 		})
 	}
@@ -593,7 +594,7 @@ func TestCmdAdd_Placeholder_FileRelativeIsAbsolutized(t *testing.T) {
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
 	wantLoc := "${file:" + filepath.Join(resolvedDir, "pg.dsn") + "}"
-	require.Equal(t, wantLoc, src.Location,
+	require.Equal(t, wantLoc, src.Location.Reveal(),
 		"./pg.dsn should have been absolutized at add time")
 }
 
@@ -629,7 +630,7 @@ func TestCmdAdd_Placeholder_FilePassthroughForms(t *testing.T) {
 				"--skip-verify"))
 			src, err := tr.Run.Config.Collection.Get(handle)
 			require.NoError(t, err)
-			require.Equal(t, tc.loc, src.Location,
+			require.Equal(t, tc.loc, src.Location.Reveal(),
 				"absolute/~ /file:/// paths must pass through unchanged")
 		})
 	}
@@ -652,7 +653,7 @@ func TestCmdAdd_Placeholder_NonFileSchemeUntouched(t *testing.T) {
 		"--handle", handle, "--skip-verify"))
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	require.Equal(t, "${env:SQ_TEST_DSN_PT}", src.Location)
+	require.Equal(t, "${env:SQ_TEST_DSN_PT}", src.Location.Reveal())
 }
 
 // TestCmdAdd_StoreKeyring_RequiresPassword verifies that --store=keyring
@@ -719,9 +720,9 @@ func TestCmdAdd_Placeholder_AutoResolve_Env(t *testing.T) {
 	require.NoError(t, err)
 
 	// Location is the placeholder verbatim; the resolved DSN is not persisted.
-	require.Equal(t, "${env:SQ_TEST_DSN_FOR_ADD}", src.Location)
+	require.Equal(t, "${env:SQ_TEST_DSN_FOR_ADD}", src.Location.Reveal())
 	// Driver was inferred from the resolved URL's scheme.
-	require.Equal(t, drivertype.Pg, src.Type)
+	require.Equal(t, drivertype.Pg, src.Type())
 }
 
 // TestCmdAdd_BareOpURI_IsAutoWrapped verifies the 1Password copy-paste
@@ -745,8 +746,8 @@ func TestCmdAdd_BareOpURI_IsAutoWrapped(t *testing.T) {
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
 	// The location stored in YAML is the canonical wrapped form.
-	require.Equal(t, "${op://Private/sakila_pg/dsn}", src.Location)
-	require.Equal(t, drivertype.Pg, src.Type)
+	require.Equal(t, "${op://Private/sakila_pg/dsn}", src.Location.Reveal())
+	require.Equal(t, drivertype.Pg, src.Type())
 }
 
 // TestCmdAdd_Placeholder_NonDSNResolved_GuidesUser verifies that when a
@@ -794,8 +795,8 @@ func TestCmdAdd_Placeholder_ExplicitDriver(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	require.Equal(t, "${env:SQ_TEST_DSN_FOR_ADD_NONEXISTENT}", src.Location)
-	require.Equal(t, drivertype.Pg, src.Type)
+	require.Equal(t, "${env:SQ_TEST_DSN_FOR_ADD_NONEXISTENT}", src.Location.Reveal())
+	require.Equal(t, drivertype.Pg, src.Type())
 }
 
 // TestCmdAdd_Placeholder_ResolveFails verifies that when neither --driver
@@ -898,8 +899,8 @@ func TestCmdAdd_Placeholder_SkipVerifyWithDriverWorks(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	require.Equal(t, "${env:SQ_TEST_DSN_FOR_ADD_NEVER_SET}", src.Location)
-	require.Equal(t, drivertype.Pg, src.Type)
+	require.Equal(t, "${env:SQ_TEST_DSN_FOR_ADD_NEVER_SET}", src.Location.Reveal())
+	require.Equal(t, drivertype.Pg, src.Type())
 }
 
 // TestCmdAdd_Placeholder_StoreRejected verifies that --store with any
@@ -993,7 +994,7 @@ func TestCmdAdd_StoreKeyring_PromptsWhenNoPassword(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	id := extractKeyringID(t, src.Location)
+	id := extractKeyringID(t, src.Location.Reveal())
 
 	// The piped password was spliced into the URL; the keyring entry
 	// holds the full DSN with the password in userinfo.
@@ -1022,14 +1023,14 @@ func TestCmdAdd_InlinePassword_EscapesDollar(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	require.Equal(t, "postgres://alice:pa$$$$word@localhost:5432/sakila", src.Location,
+	require.Equal(t, "postgres://alice:pa$$$$word@localhost:5432/sakila", src.Location.Reveal(),
 		"literal password must be stored in escaped (template) form")
 
 	// Round-trip: the driver must receive the literal password. Zero
 	// refs, so a nil secret.Registry suffices.
 	resolved, err := driver.ResolveSourceSecrets(context.Background(), nil, src)
 	require.NoError(t, err)
-	require.Equal(t, "postgres://alice:pa$$word@localhost:5432/sakila", resolved.Location)
+	require.Equal(t, "postgres://alice:pa$$word@localhost:5432/sakila", resolved.Location.Reveal())
 }
 
 // TestCmdAdd_KeyringPassword_NotEscaped verifies that the keyring path
@@ -1052,7 +1053,7 @@ func TestCmdAdd_KeyringPassword_NotEscaped(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	id := extractKeyringID(t, src.Location)
+	id := extractKeyringID(t, src.Location.Reveal())
 
 	got, err := gokeyring.Get("sq", id)
 	require.NoError(t, err)
@@ -1082,7 +1083,7 @@ func TestCmdAdd_KeyringInlinePassword_Unescaped(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	id := extractKeyringID(t, src.Location)
+	id := extractKeyringID(t, src.Location.Reveal())
 
 	got, err := gokeyring.Get("sq", id)
 	require.NoError(t, err)
@@ -1129,7 +1130,7 @@ func TestCmdAdd_FileLocation_EscapedDollarDollar(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get("@esc_dollar")
 	require.NoError(t, err)
-	require.Equal(t, escaped, src.Location, "the typed template form is what gets stored")
+	require.Equal(t, escaped, src.Location.Reveal(), "the typed template form is what gets stored")
 }
 
 // TestCmdAdd_SQLiteLocation_RawDollarDollar verifies that the '$$'
@@ -1190,7 +1191,7 @@ func TestCmdAdd_AmbiguousURL(t *testing.T) {
 			require.NoError(t, tr.Exec(args...))
 			src, err := tr.Run.Config.Collection.Get("@source")
 			require.NoError(t, err)
-			require.Equal(t, loc, src.Location)
+			require.Equal(t, loc, src.Location.Reveal())
 			require.Contains(t, tr.Out.String(), "@source")
 			require.Contains(t, log.String(), "level=WARN")
 			require.Contains(t, log.String(), "Using a generic handle")
@@ -1258,6 +1259,70 @@ func TestCmdAdd_MalformedURLOmitsPassword(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_PostgresKeywordsOmitPassword checks that the handle has no password in it
+// if --driver says that a location is for Postgres, and the location isn't a URL.
+func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
+	const canary = "SqAddCanary2101"
+	for _, tc := range []struct {
+		loc      string
+		wantWarn bool
+	}{
+		{"${env:PG_BASE}?user=alice&password=" + canary, true},
+		{"host=db user=alice password=" + canary + " dbname=${env:DB}", false},
+		// Without a placeholder, sq add makes it an absolute path.
+		{"host=db user=alice password=" + canary, true},
+	} {
+		for _, format := range []string{"--text", "--verbose", "--json", "--yaml"} {
+			t.Run(tu.Name(tc.loc, format), func(t *testing.T) {
+				var log bytes.Buffer
+				ctx := lg.NewContext(context.Background(),
+					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				tr := testrun.New(ctx, t, nil)
+				for _, handle := range []string{"@source", "@source2"} {
+					require.NoError(t, tr.Reset().Exec("add", "--driver", "postgres", "--skip-verify", tc.loc, format))
+					src, err := tr.Run.Config.Collection.Get(handle)
+					require.NoError(t, err)
+					require.Contains(t, src.Location.Reveal(), tc.loc)
+					require.Contains(t, tr.Out.String(), handle)
+					require.NotContains(t, tr.Out.String(), canary)
+					require.NotContains(t, tr.ErrOut.String(), canary)
+				}
+				require.Equal(t, []string{"@source", "@source2"}, tr.Run.Config.Collection.Handles())
+				require.Equal(t, tc.wantWarn, strings.Contains(log.String(), "Using a generic handle"))
+				require.NotContains(t, log.String(), canary)
+			})
+		}
+	}
+
+	t.Run("verify", func(t *testing.T) {
+		t.Setenv("SQ_TEST_DB", "sakila")
+		var log bytes.Buffer
+		ctx := lg.NewContext(context.Background(),
+			slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		tr := testrun.New(ctx, t, nil).Hush()
+		err := tr.Exec("add", "--driver", "postgres",
+			"host=127.0.0.1 port=1 user=alice password="+canary+" dbname=${env:SQ_TEST_DB}")
+		require.ErrorContains(t, err, "ping @source")
+		require.NotContains(t, fmt.Sprintf("%+v", err), canary)
+		require.NotContains(t, tr.Out.String(), canary)
+		require.NotContains(t, tr.ErrOut.String(), canary)
+		require.NotContains(t, log.String(), canary)
+	})
+
+	for _, tc := range []struct{ driver, loc, want string }{
+		{"postgres", "${env:PG_DSN}", "@pg_dsn"},
+		{" postgres ", "host=db password=" + canary + " dbname=${env:DB}", "@source"},
+		// A Postgres URL is checked in the same way if --driver is wrong.
+		{"mysql", "postgres://h/d;password=" + canary, "@source"},
+	} {
+		t.Run(tu.Name(tc.driver, tc.loc), func(t *testing.T) {
+			tr := testrun.New(context.Background(), t, nil)
+			require.NoError(t, tr.Exec("add", "--driver", tc.driver, "--skip-verify", tc.loc))
+			require.Equal(t, []string{tc.want}, tr.Run.Config.Collection.Handles())
+		})
+	}
+}
+
 // TestCmdAdd_StoreKeyringMalformedURLOmitsPassword verifies that sq add
 // --store keyring doesn't show the location that it rejects.
 func TestCmdAdd_StoreKeyringMalformedURLOmitsPassword(t *testing.T) {
@@ -1284,8 +1349,7 @@ func TestCmdInspect_MalformedURLOmitsPlaceholderSecret(t *testing.T) {
 				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			src := source.Source{
 				Handle:   "@h",
-				Type:     typ,
-				Location: typ.String() + "://alice:${env:SQ_TEST_CANARY_PW}@127.0.0.1:x/sakila",
+				Location: location.Parse(typ, typ.String()+"://alice:${env:SQ_TEST_CANARY_PW}@127.0.0.1:x/sakila"),
 			}
 			for _, cmd := range []string{"inspect", "ping"} {
 				tr := testrun.New(ctx, t, nil).Hush().Add(src)
@@ -1431,7 +1495,7 @@ func TestCmdAdd_Rqlite_ConnParamDetection(t *testing.T) {
 
 		src, err := tr.Run.Config.Collection.Get("@rq_detect")
 		require.NoError(t, err)
-		require.Contains(t, src.Location, "tls=true",
+		require.Contains(t, src.Location.Reveal(), "tls=true",
 			"detection must persist tls=true for a TLS-only endpoint")
 	})
 
@@ -1447,7 +1511,7 @@ func TestCmdAdd_Rqlite_ConnParamDetection(t *testing.T) {
 
 		src, err := tr.Run.Config.Collection.Get("@rq_plain")
 		require.NoError(t, err)
-		require.NotContains(t, src.Location, "tls",
+		require.NotContains(t, src.Location.Reveal(), "tls",
 			"plain-HTTP endpoint must not be rewritten")
 	})
 
@@ -1484,7 +1548,7 @@ func TestCmdAdd_Rqlite_ConnParamDetection(t *testing.T) {
 
 		src, err := tr.Run.Config.Collection.Get("@rq_ph")
 		require.NoError(t, err)
-		require.Equal(t, "${env:SQ_TEST_RQ_DSN}", src.Location,
+		require.Equal(t, "${env:SQ_TEST_RQ_DSN}", src.Location.Reveal(),
 			"placeholder location must be persisted untouched")
 	})
 
@@ -1526,8 +1590,7 @@ func TestFilterToAdvertisedParams(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@rq",
-		Type:     drivertype.Rqlite,
-		Location: "rqlite://host:4001",
+		Location: location.Parse(drivertype.Rqlite, "rqlite://host:4001"),
 	}
 	in := url.Values{
 		"tls":           {"true"}, // advertised by rqlite ConnParams
@@ -1616,13 +1679,13 @@ func TestCmdAdd_CwdDollarDir_CSV(t *testing.T) {
 			src, err := tr.Run.Config.Collection.Get(handle)
 			require.NoError(t, err)
 
-			refs, err := secret.ExtractRefs(src.Location)
+			refs, err := secret.ExtractRefs(src.Location.Reveal())
 			require.NoError(t, err, "stored template must parse cleanly")
 			require.Empty(t, refs, "filesystem-derived bytes must not form placeholder refs")
 
 			resolvedSrc, err := driver.ResolveSourceSecrets(th.Context, nil, src)
 			require.NoError(t, err)
-			require.Equal(t, filepath.Join(cwd, "actor.csv"), resolvedSrc.Location,
+			require.Equal(t, filepath.Join(cwd, "actor.csv"), resolvedSrc.Location.Reveal(),
 				"resolved location must be the true filesystem path")
 
 			// And the source is actually queryable.
@@ -1671,17 +1734,17 @@ func TestCmdAdd_CwdDollarDir_FileDB(t *testing.T) {
 				require.NoError(t, err)
 
 				wantTmpl := drvr.prefix + filepath.ToSlash(filepath.Join(secret.Escape(cwd), drvr.fname))
-				require.Equal(t, wantTmpl, src.Location,
+				require.Equal(t, wantTmpl, src.Location.Reveal(),
 					"stored template must escape the cwd-derived bytes")
 
-				refs, err := secret.ExtractRefs(src.Location)
+				refs, err := secret.ExtractRefs(src.Location.Reveal())
 				require.NoError(t, err, "stored template must parse cleanly")
 				require.Empty(t, refs, "filesystem-derived bytes must not form placeholder refs")
 
 				resolvedSrc, err := driver.ResolveSourceSecrets(th.Context, nil, src)
 				require.NoError(t, err)
 				wantLit := drvr.prefix + filepath.ToSlash(filepath.Join(cwd, drvr.fname))
-				require.Equal(t, wantLit, resolvedSrc.Location,
+				require.Equal(t, wantLit, resolvedSrc.Location.Reveal(),
 					"resolved location must be the true filesystem path")
 
 				// The DB file the user pointed at must be the only file in

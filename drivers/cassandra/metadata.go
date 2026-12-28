@@ -434,16 +434,15 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	}
 
 	md := &metadata.Source{
-		Handle:          src.Handle,
-		Location:        src.Location,
-		SecretsResolved: src.SecretsResolved,
-		Name:            keyspace,
-		FQName:          keyspace,
-		Schema:          keyspace,
-		Driver:          Type,
-		DBDriver:        Type,
+		Handle:   src.Handle,
+		Location: src.Location,
+		Name:     keyspace,
+		FQName:   keyspace,
+		Schema:   keyspace,
+		Driver:   Type,
+		DBDriver: Type,
 	}
-	if u, urlErr := url.Parse(src.Location); urlErr == nil && u.User != nil {
+	if u, urlErr := url.Parse(src.Location.Reveal()); urlErr == nil && u.User != nil {
 		md.User = u.User.Username()
 	}
 	if md.DBVersion, err = releaseVersion(ctx, db); err != nil {

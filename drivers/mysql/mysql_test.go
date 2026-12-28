@@ -53,7 +53,7 @@ func TestDriver_CreateTable_NotNullDefault(t *testing.T) {
 
 			err := drvr.CreateTable(th.Context, db, tblDef)
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 			// MySQL doesn't support default values for TEXT or BLOB
 			// See: https://bugs.mysql.com/bug.php?id=21532
@@ -153,7 +153,7 @@ func TestNumericSchema(t *testing.T) {
 
 					// Copy a table to the new schema.
 					destTblFQ := tablefq.T{Schema: schemaName, Table: stringz.UniqTableName("actor")}
-					srcTblFQ := tablefq.From(sakila.TblActor)
+					srcTblFQ := tablefq.New(sakila.TblActor)
 					copied, err := drvr.CopyTable(ctx, db, srcTblFQ, destTblFQ, true)
 					require.NoError(t, err, "CopyTable to numeric schema should succeed")
 					require.Equal(t, int64(sakila.TblActorCount), copied)

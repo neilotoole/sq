@@ -30,6 +30,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
@@ -963,8 +964,7 @@ Ordino,42.55623,1.53319,AD,5,`
 			tr := testrun.New(context.Background(), t, nil).Hush()
 			src := &source.Source{
 				Handle:   "@cities",
-				Type:     drivertype.JSON,
-				Location: proj.Abs(filepath.Join("drivers/json/testdata/", tc.name)),
+				Location: location.Parse(drivertype.JSON, proj.Abs(filepath.Join("drivers/json/testdata/", tc.name))),
 			}
 			tr = tr.Add(*src)
 			err := tr.Exec("--csv", ".data | .[0:3]")
@@ -979,8 +979,7 @@ Ordino,42.55623,1.53319,AD,5,`
 func Test_Cities_MixedFieldKind(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@cities",
-		Type:     drivertype.JSON,
-		Location: proj.Abs("drivers/json/testdata/cities.sample-mixed-10.json"),
+		Location: location.Parse(drivertype.JSON, proj.Abs("drivers/json/testdata/cities.sample-mixed-10.json")),
 	}
 
 	tr := testrun.New(context.Background(), t, nil).Hush()
@@ -1726,8 +1725,7 @@ func TestIngest_MungeFuncs(t *testing.T) {
 				tr := testrun.New(context.Background(), t, nil).Hush()
 				tr = tr.Add(source.Source{
 					Handle:   "@t",
-					Type:     tc.srcType,
-					Location: fpath,
+					Location: location.Parse(tc.srcType, fpath),
 				})
 				require.NoError(t, tr.Exec("@t.data", "--jsonl"))
 				require.Equal(t, tc.wantOut, tr.OutString())
@@ -1753,12 +1751,7 @@ func TestIngest_DuckDBDecimal(t *testing.T) {
 		for _, size := range []string{"1", "100"} {
 			t.Run(format+"/"+size, func(t *testing.T) {
 				ctx := t.Context()
-				tr := testrun.New(ctx, t, nil).Hush()
-				db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
-				require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
-				tr = testrun.New(ctx, t, tr).Hush()
-				require.NoError(t, tr.Exec("scratch", "@duck"))
-				tr = testrun.New(ctx, t, tr).Hush()
+				tr := testrun.New(ctx, t, nil).Hush().UseDuckDBScratch()
 				require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
 				tr = testrun.New(ctx, t, tr).Hush().PipeStdin(data)
 				require.NoError(t, tr.Exec("--ingest.driver", format, "--csv", "--header=false", ".data"))
@@ -2005,9 +1998,9 @@ func TestIngest_DuckDBBatch(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Add(&source.Source{
-				Handle:   "@duck_" + tc.name,
-				Type:     drivertype.DuckDB,
-				Location: "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb")),
+				Handle: "@duck_" + tc.name,
+				Location: location.Parse(drivertype.DuckDB,
+					"duckdb://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))),
 			})
 			grip := th.Open(src)
 			drvr := &batchCountDriver{SQLDriver: grip.SQLDriver()}
@@ -2067,8 +2060,7 @@ func newScratchSource(t *testing.T, th *testh.Helper, typ drivertype.Type) *sour
 	}
 	return th.Add(&source.Source{
 		Handle:   "@scratch",
-		Type:     typ,
-		Location: typ.String() + "://" + filepath.ToSlash(fp),
+		Location: location.Parse(typ, typ.String()+"://"+filepath.ToSlash(fp)),
 	})
 }
 

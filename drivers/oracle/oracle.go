@@ -4,6 +4,7 @@ package oracle
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -11,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	_ "github.com/sijms/go-ora/v2" // Registers database/sql driver name "oracle".
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -249,24 +248,33 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-// doOpen opens a connection to the Oracle database.
+// connInput returns the DSN that doOpen passes to go-ora.
+func connInput(src *source.Source) (string, error) {
+	// go-ora doesn't parse the location until it connects, and its error for an
+	// invalid URL quotes all of it, including the password.
+	if _, err := url.Parse(src.Location.Reveal()); err != nil {
+		return "", errz.Wrapf(httpz.URLErrorReason(err), "invalid source location for %s", src.Handle)
+	}
+
+	return dsnFromLocation(src.Location.Reveal())
+}
+
+// doOpen opens a connection to the Oracle database. If src has a schema
+// override, it's the current schema of every connection, as on Postgres and
+// MySQL: see schemaConnector.
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
-	// go-ora doesn't parse the location until it connects, and its error for an
-	// invalid URL quotes all of it, including the password.
-	if _, err := url.Parse(src.Location); err != nil {
-		return nil, errz.Wrapf(httpz.URLErrorReason(err), "invalid source location for %s", src.Handle)
-	}
-
-	dsn, err := dsnFromLocation(src.Location)
+	dsn, err := connInput(src)
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("oracle", dsn)
-	if err != nil {
-		return nil, errw(err)
+
+	var connector sqldriver.Connector = &goConnector{dsn: dsn}
+	if src.Schema != "" {
+		connector = &schemaConnector{goConnector: goConnector{dsn: dsn}, schema: src.Schema}
 	}
+	db := sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
@@ -323,8 +331,8 @@ func dsnFromLocation(loc string) (string, error) {
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Oracle {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Oracle, src.Type)
+	if src.Type() != drivertype.Oracle {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Oracle, src.Type())
 	}
 	return src, nil
 }
@@ -444,10 +452,12 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 	return strings.EqualFold(catalog, current), nil
 }
 
-// TableExists implements driver.SQLDriver.
+// TableExists implements driver.SQLDriver. It looks in the current schema,
+// which isn't the login's own if the source has a schema override.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT COUNT(*) FROM user_objects
-WHERE object_name = :1
+	const query = `SELECT COUNT(*) FROM all_objects
+WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+  AND object_name = :1
   AND object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')`
 
 	var count int
@@ -648,11 +658,12 @@ func (d *driveri) TableColumnTypes(
 	return colTypes, errw(err)
 }
 
-// getTableColumnNames returns the column names for a table.
+// getTableColumnNames returns the column names for a table in the current
+// schema.
 func (d *driveri) getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]string, error) {
 	const query = `SELECT column_name
-FROM user_tab_columns
-WHERE table_name = :1
+FROM all_tab_columns
+WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = :1
 ORDER BY column_id`
 
 	rows, err := db.QueryContext(ctx, query, strings.ToUpper(tblName))
@@ -800,7 +811,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	query, err := driver.InsertSQL(d, destTbl, destColsMeta.Names(), 1)
+	query, err := driver.InsertSQL(d, tablefq.New(destTbl), destColsMeta.Names(), 1)
 	if err != nil {
 		return nil, err
 	}

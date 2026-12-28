@@ -201,7 +201,7 @@ func samplePayload() output.SQLPayload {
 			Target: "@sakila_pg",
 			Inputs: []string{"@sakila_pg"},
 		},
-		Args: map[string]string{"name": "TOM"},
+		Args: map[string]any{"name": "TOM"},
 	}
 }
 
@@ -264,6 +264,34 @@ func TestYAMLWriter_RoundTrip(t *testing.T) {
 	require.Equal(t, samplePayload(), got)
 }
 
+// TestWriters_ArgTypes checks that each arg keeps its type, and a number all
+// of its digits.
+func TestWriters_ArgTypes(t *testing.T) {
+	t.Parallel()
+
+	payload := samplePayload()
+	payload.Args = map[string]any{
+		"b": true,
+		"d": json.Number("12345678901234567890.10"),
+		"i": json.Number("38"),
+		"s": "38",
+		"z": nil,
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, sqlw.NewJSONLWriter(&buf, newMonochromePrinting()).Render(payload))
+	require.Contains(t, strings.ReplaceAll(buf.String(), " ", ""),
+		`"args":{"b":true,"d":12345678901234567890.10,"i":38,"s":"38","z":null}`)
+
+	for _, pr := range []*output.Printing{newMonochromePrinting(), newColorPrinting()} {
+		buf.Reset()
+		require.NoError(t, sqlw.NewYAMLWriter(&buf, pr).Render(payload))
+		require.Contains(t, stripANSI(buf.String()),
+			"args:\n  b: true\n  d: 12345678901234567890.10\n  i: 38\n  s: \"38\"\n  z: null\n")
+	}
+	require.Equal(t, json.Number("38"), payload.Args["i"], "Render must not change its input")
+}
+
 func TestYAMLWriter_InvalidUTF8(t *testing.T) {
 	t.Parallel()
 
@@ -279,7 +307,7 @@ func TestYAMLWriter_InvalidUTF8(t *testing.T) {
 			var buf bytes.Buffer
 			payload := samplePayload()
 			// On Unix, command-line arguments can contain malformed UTF-8.
-			payload.Args = map[string]string{
+			payload.Args = map[string]any{
 				"plain":     "a\xff\xfez",
 				"quoted":    "a\xffz # note",
 				"extra\xff": "one",
@@ -291,7 +319,7 @@ func TestYAMLWriter_InvalidUTF8(t *testing.T) {
 			require.True(t, utf8.ValidString(plain), "YAML: %q", plain)
 			var got output.SQLPayload
 			require.NoError(t, goccy.Unmarshal([]byte(plain), &got))
-			require.Equal(t, map[string]string{
+			require.Equal(t, map[string]any{
 				"plain":       "a\uFFFD\uFFFDz",
 				"quoted":      "a\uFFFDz # note",
 				"extra\uFFFD": "one",
@@ -308,7 +336,7 @@ func TestYAMLWriter_DuplicateNormalizedArgNames(t *testing.T) {
 
 	var buf bytes.Buffer
 	p := samplePayload()
-	p.Args = map[string]string{"a\xff #": "one", "a\uFFFD #": "two"}
+	p.Args = map[string]any{"a\xff #": "one", "a\uFFFD #": "two"}
 	err := sqlw.NewYAMLWriter(&buf, newMonochromePrinting()).Render(p)
 	require.ErrorContains(t, err, "duplicate SQL argument name after UTF-8 normalization")
 	require.Empty(t, buf.String())
@@ -316,7 +344,7 @@ func TestYAMLWriter_DuplicateNormalizedArgNames(t *testing.T) {
 
 func TestYAMLWriter_ArgumentScalarFidelity(t *testing.T) {
 	payload := samplePayload()
-	payload.Args = map[string]string{"a\x01f": "hello\nworld\x00!\n", "plain": "a\x1af"}
+	payload.Args = map[string]any{"a\x01f": "hello\nworld\x00!\n", "plain": "a\x1af"}
 	var monochrome bytes.Buffer
 	require.NoError(t, sqlw.NewYAMLWriter(&monochrome, newMonochromePrinting()).Render(payload))
 	var colored bytes.Buffer

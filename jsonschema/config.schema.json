@@ -31,7 +31,7 @@
   "properties": {
     "collection": {
       "title": "Source collection",
-      "description": "Configured sources and the current source, group and scratch database.",
+      "description": "Configured sources and the current source and group.",
       "type": "object",
       "properties": {
         "active.group": {
@@ -45,9 +45,9 @@
           "pattern": "^(@[A-Za-z][A-Za-z0-9_]*(/[A-Za-z][A-Za-z0-9_]*)*)?$"
         },
         "scratch": {
-          "description": "Scratch database handle, or an empty string to use the default.",
-          "type": "string",
-          "pattern": "^(@[A-Za-z][A-Za-z0-9_]*(/[A-Za-z][A-Za-z0-9_]*)*)?$"
+          "description": "Ignored. Older versions of sq used it to choose the scratch database.",
+          "deprecated": true,
+          "type": "string"
         },
         "sources": {
           "description": "Data sources available to sq.",

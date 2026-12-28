@@ -17,15 +17,17 @@ projects, add `--global`.
 
 ```shell
 # Install only in .agents/skills/sq/ for this project
-sq skill install --agent codex
+$ sq skill install --agent codex
 
 # Install only for Claude Code in your home directory
-sq skill install --global --agent claude-code
+$ sq skill install --global --agent claude-code
 ```
 
 Repeat the command with the same flags after upgrading `sq`. The installer refuses to overwrite
 a modified skill or one installed by another tool. Check [`sq skill status`](/docs/cmd/skill-status)
 before moving a copy aside.
+
+To uninstall the skill, delete the `sq/` directories that `sq skill status` lists.
 
 ## Reference
 

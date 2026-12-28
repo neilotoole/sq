@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func mkResp(status int, contentType, reqURL string) *http.Response {
@@ -136,8 +137,7 @@ func countingHandler(h http.Handler, n *atomic.Int64) http.Handler {
 func detectTestSrc(loc string) *source.Source {
 	return &source.Source{
 		Handle:   "@rq",
-		Type:     drivertype.Rqlite,
-		Location: loc,
+		Location: location.Parse(drivertype.Rqlite, loc),
 	}
 }
 
@@ -153,12 +153,12 @@ func TestDetectConnParams_PlainHTTP(t *testing.T) {
 
 	d := &driveri{}
 	src := detectTestSrc("rqlite://" + host)
-	ogLoc := src.Location
+	ogLoc := src.Location.Reveal()
 	params, err := d.detectConnParams(ctx, src, nil)
 	require.NoError(t, err)
 	require.Nil(t, params, "plain-HTTP endpoint: nothing to detect")
 	require.Equal(t, int64(1), hits.Load(), "exactly one probe request")
-	require.Equal(t, ogLoc, src.Location, "detector must not mutate src")
+	require.Equal(t, ogLoc, src.Location.Reveal(), "detector must not mutate src")
 }
 
 func TestDetectConnParams_TLS(t *testing.T) {
@@ -174,11 +174,11 @@ func TestDetectConnParams_TLS(t *testing.T) {
 	// Inject the test server's transport, which trusts its cert.
 	transport := server.Client().Transport
 	src := detectTestSrc("rqlite://" + host)
-	ogLoc := src.Location
+	ogLoc := src.Location.Reveal()
 	params, err := d.detectConnParams(ctx, src, transport)
 	require.NoError(t, err)
 	require.Equal(t, url.Values{"tls": []string{"true"}}, params)
-	require.Equal(t, ogLoc, src.Location, "detector must not mutate src")
+	require.Equal(t, ogLoc, src.Location.Reveal(), "detector must not mutate src")
 }
 
 func TestDetectConnParams_TLSBadCert(t *testing.T) {

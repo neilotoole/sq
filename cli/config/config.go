@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 const (
@@ -36,7 +37,8 @@ const (
 // SchemaDirectivePrefix starts the YAML editor comment in config and theme files.
 const SchemaDirectivePrefix = "# $schema: "
 
-// Config holds application config/session data.
+// Config holds application config/session data. It can't be encoded directly:
+// encode the result of [Config.Record].
 type Config struct {
 	// Version is the config version. This will allow sq to
 	// upgrade config files if needed. It must be a valid semver.
@@ -54,7 +56,19 @@ type Config struct {
 
 // String returns a log/debug-friendly representation.
 func (c *Config) String() string {
-	return stringz.SprintJSON(c)
+	return stringz.SprintJSON(c.Record(location.Loc.String))
+}
+
+// MarshalJSON implements json.Marshaler. It always returns an error: encode the
+// result of [Config.Record] instead, which chooses how locations are written.
+func (c Config) MarshalJSON() ([]byte, error) {
+	return nil, errz.New("config: a Config is encoded through its Record")
+}
+
+// MarshalYAML implements yaml.Marshaler. It always returns an error: encode the
+// result of [Config.Record] instead, which chooses how locations are written.
+func (c Config) MarshalYAML() (any, error) {
+	return nil, errz.New("config: a Config is encoded through its Record")
 }
 
 // Ext holds additional config (extensions) loaded from other

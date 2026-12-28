@@ -77,7 +77,7 @@ func TestTinyint1As(t *testing.T) {
 			tbl := stringz.UniqTableName("tinyint1_as")
 			th.ExecSQL(src, "CREATE TABLE "+tbl+
 				" (id INT NOT NULL PRIMARY KEY, flag BOOLEAN, t1u TINYINT(1) UNSIGNED, t TINYINT)")
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 			th.ExecSQL(src, "INSERT INTO "+tbl+" VALUES (1, 0, 0, 0), (2, 1, 1, 1), (3, 2, 2, 2), "+
 				"(4, -1, 255, -1), (5, NULL, NULL, NULL)")
 
@@ -90,12 +90,12 @@ func TestTinyint1As(t *testing.T) {
 						s.Options = options.Merge(s.Options, options.Options{optKey: tc.perSource})
 					}
 					if tc.locParam != "" {
-						u, err := url.Parse(s.Location)
+						u, err := url.Parse(s.Location.Reveal())
 						require.NoError(t, err)
 						q := u.Query()
 						q.Set("tinyInt1IsBool", tc.locParam)
 						u.RawQuery = q.Encode()
-						s.Location = u.String()
+						s.Location = s.Location.WithText(u.String())
 					}
 
 					tr := testrun.New(th.Context, t, nil).Hush().Add(s)

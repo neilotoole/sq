@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -1312,14 +1313,14 @@ func TestCompleteAddLocation_History_Postgres(t *testing.T) {
 
 	tr.Add(
 		source.Source{
-			Handle:   "@src1",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:abc123@dev.acme.com:7777/sakila?application_name=app1&channel_binding=prefer",
+			Handle: "@src1",
+			Location: location.Parse(drivertype.Pg,
+				"postgres://alice:abc123@dev.acme.com:7777/sakila?application_name=app1&channel_binding=prefer"),
 		},
 		source.Source{
-			Handle:   "@src2",
-			Type:     drivertype.Pg,
-			Location: "postgres://bob:abc123@prod.acme.com:8888/sales?application_name=app2&channel_binding=require",
+			Handle: "@src2",
+			Location: location.Parse(drivertype.Pg,
+				"postgres://bob:abc123@prod.acme.com:8888/sales?application_name=app2&channel_binding=require"),
 		},
 	)
 
@@ -1455,19 +1456,18 @@ func TestCompleteAddLocation_History_SQLServer(t *testing.T) {
 
 	tr.Add(
 		source.Source{
-			Handle:   "@src1",
-			Type:     drivertype.MSSQL,
-			Location: "sqlserver://alice:abc123@dev.acme.com:7777?database=sakila&app+name=app1&encrypt=disable",
+			Handle: "@src1",
+			Location: location.Parse(drivertype.MSSQL,
+				"sqlserver://alice:abc123@dev.acme.com:7777?database=sakila&app+name=app1&encrypt=disable"),
 		},
 		source.Source{
-			Handle:   "@src2",
-			Type:     drivertype.MSSQL,
-			Location: "sqlserver://bob:abc123@prod.acme.com:8888?database=sales&app+name=app2&encrypt=true",
+			Handle: "@src2",
+			Location: location.Parse(drivertype.MSSQL,
+				"sqlserver://bob:abc123@prod.acme.com:8888?database=sales&app+name=app2&encrypt=true"),
 		},
 		source.Source{
 			Handle:   "@src3",
-			Type:     drivertype.MSSQL,
-			Location: "sqlserver://bob:abc123@prod.acme.com:8888/my_instance?database=sakila",
+			Location: location.Parse(drivertype.MSSQL, "sqlserver://bob:abc123@prod.acme.com:8888/my_instance?database=sakila"),
 		},
 	)
 
@@ -1662,21 +1662,18 @@ func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle: "@src2",
-			Type:   drivertype.SQLite,
 			// Note that this file doesn't actually exist
-			Location: "sqlite3:///zz_dir1/sqtest/sq/src2.db?mode=rwc&cache=FAST",
+			Location: location.Parse(drivertype.SQLite, "sqlite3:///zz_dir1/sqtest/sq/src2.db?mode=rwc&cache=FAST"),
 		},
 		source.Source{
 			Handle: "@src1",
-			Type:   drivertype.SQLite,
 			// Note that this file doesn't actually exist
-			Location: "sqlite3:///zz_dir1/sqtest/sq/src1.db",
+			Location: location.Parse(drivertype.SQLite, "sqlite3:///zz_dir1/sqtest/sq/src1.db"),
 		},
 		source.Source{
 			Handle: "@src3",
-			Type:   drivertype.SQLite,
 			// This file DOES exist
-			Location: src3Loc,
+			Location: location.Parse(drivertype.SQLite, src3Loc),
 		},
 	)
 
@@ -1801,31 +1798,30 @@ func TestCompleteAddLocation_History_SecretsStripped(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle: "@pg1",
-			Type:   drivertype.Pg,
-			Location: "postgres://alice:" + userinfoSecret +
-				"@dev.acme.com:7777/sakila?sslmode=require&sslpassword=" + querySecret,
+			Location: location.Parse(drivertype.Pg, "postgres://alice:"+userinfoSecret+
+				"@dev.acme.com:7777/sakila?sslmode=require&sslpassword="+querySecret),
 		},
 		source.Source{
 			Handle: "@pg2",
-			Type:   drivertype.Pg,
 			// A ${scheme:path} placeholder password isn't itself a secret
 			// (it's the text stored in config). net/url rejects the
 			// placeholder characters in userinfo, but the parse gate
 			// tolerates a placeholder password, so this source must still
 			// contribute suggestions (bob, prod.acme.com:5432, the tail).
-			Location: "postgres://bob:${keyring:pg-prod}@prod.acme.com:5432/sales?sslmode=verify-full",
+			Location: location.Parse(drivertype.Pg,
+				"postgres://bob:${keyring:pg-prod}@prod.acme.com:5432/sales?sslmode=verify-full"),
 		},
 		source.Source{
 			Handle: "@sl1",
-			Type:   drivertype.SQLite,
 			// Note that this file doesn't actually exist.
-			Location: "sqlite3:///zz_dir1/sqtest/sq/app.db?_auth_user=admin&_auth_pass=" + querySecret,
+			Location: location.Parse(drivertype.SQLite,
+				"sqlite3:///zz_dir1/sqtest/sq/app.db?_auth_user=admin&_auth_pass="+querySecret),
 		},
 		source.Source{
 			Handle: "@sl2",
-			Type:   drivertype.SQLite,
 			// Placeholder-valued secret query param: offered verbatim.
-			Location: "sqlite3:///zz_dir1/sqtest/sq/app2.db?_auth_user=admin&_auth_pass=${keyring:sl-dev}",
+			Location: location.Parse(drivertype.SQLite,
+				"sqlite3:///zz_dir1/sqtest/sq/app2.db?_auth_user=admin&_auth_pass=${keyring:sl-dev}"),
 		},
 	)
 
@@ -1877,6 +1873,84 @@ func TestCompleteAddLocation_History_SecretsStripped(t *testing.T) {
 				require.NotContains(t, v, querySecret,
 					"completion candidate must not contain a secret query param value")
 			}
+		})
+	}
+}
+
+// TestCompleteAddLocation_History_AmbiguousPassword verifies that completion
+// offers no part of a stored location if sq can't tell which part of it is the
+// password. For @pg1, @pg2 and @rq1, a URL parser takes the password, or the
+// start of it, to be a port or part of the host.
+func TestCompleteAddLocation_History_AmbiguousPassword(t *testing.T) {
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil)
+	tr.Add(
+		source.Source{
+			Handle:   "@pg1",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:2024/Winter77@db.acme.com/sakila"),
+		},
+		source.Source{
+			Handle:   "@pg2",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:Winter77:5432/sakila"),
+		},
+		source.Source{
+			Handle:   "@pg3",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:Winter77/sakila"),
+		},
+		source.Source{
+			Handle:   "@rq1",
+			Location: location.Parse(drivertype.Rqlite, "rqlite://alice:Winter77:4001"),
+		},
+		source.Source{
+			Handle: "@ch1",
+			Location: location.Parse(drivertype.ClickHouse,
+				"clickhouse://alice@db.acme.com:9000/sakila?http_proxy=http%3A%2F%2Fbob%3AWinter77%40proxy%3A3128"),
+		},
+	)
+
+	testCases := []struct {
+		arg  string
+		want []string
+	}{
+		{
+			arg:  "postgres://",
+			want: []string{"postgres://username"},
+		},
+		{
+			arg: "postgres://alice@",
+			want: []string{
+				"postgres://alice@localhost/",
+				"postgres://alice@localhost?",
+				"postgres://alice@localhost:5432/",
+				"postgres://alice@localhost:5432?",
+			},
+		},
+		{
+			arg: "rqlite://alice@",
+			want: []string{
+				"rqlite://alice@localhost?",
+				"rqlite://alice@localhost:4001?",
+			},
+		},
+		{
+			arg: "clickhouse://alice@",
+			want: []string{
+				"clickhouse://alice@localhost/",
+				"clickhouse://alice@localhost?",
+				"clickhouse://alice@localhost:9000/",
+				"clickhouse://alice@localhost:9000?",
+				"clickhouse://alice@db.acme.com:9000/sakila?http_proxy=",
+				"clickhouse://alice@db.acme.com:9000/",
+				"clickhouse://alice@db.acme.com:9000?",
+			},
+		},
+	}
+
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.arg), func(t *testing.T) {
+			got := testComplete(t, tr, "add", tc.arg)
+			require.Equal(t, stdDirective, got.result, got.directives)
+			require.Equal(t, tc.want, got.values)
 		})
 	}
 }

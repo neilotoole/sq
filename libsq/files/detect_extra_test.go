@@ -115,7 +115,7 @@ func TestFiles_DetectType_NoDetectors(t *testing.T) {
 	require.Error(t, err, "no detectors registered -> unable to determine type")
 }
 
-// TestFiles_DetectType_ParseError verifies the location.Parse error path.
+// TestFiles_DetectType_ParseError verifies the location.ParseFields error path.
 func TestFiles_DetectType_ParseError(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })

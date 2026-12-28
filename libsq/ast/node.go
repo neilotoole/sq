@@ -369,55 +369,6 @@ func FindFirstNode[T Node](ast *AST) T {
 	return node
 }
 
-// NodePrevSegmentChild returns the first child of the
-// previous segment, where the child must be of type T, or
-// an error if the child is not of type T.
-func NodePrevSegmentChild[T Node](node Node) (T, error) {
-	var (
-		result T
-		parent Node
-		seg    *SegmentNode
-		ok     bool
-	)
-
-	if node == nil {
-		return result, errorf("node is nil")
-	}
-
-	seg, ok = node.(*SegmentNode)
-	if !ok {
-		for {
-			parent = node.Parent()
-			if parent == nil {
-				return result, errorf("unable to find segment in node {%T} ancestry", node)
-			}
-
-			seg, ok = parent.(*SegmentNode)
-			if ok {
-				break
-			}
-		}
-	}
-
-	prevSeg := seg.Prev()
-	if prevSeg == nil {
-		return result, errorf("expected preceding segment")
-	}
-
-	prevSegChildren := prevSeg.Children()
-	if len(prevSegChildren) == 0 {
-		return result, errorf("expected preceding segment to have children")
-	}
-
-	result, ok = prevSegChildren[0].(T)
-	if ok {
-		return result, nil
-	}
-
-	return result, errorf("expected preceding segment to have child of type {%T} but got {%T}",
-		result, prevSegChildren[0])
-}
-
 // Results from reflect.TypeOf for node types.
 var (
 	typeAST                = reflect.TypeFor[*AST]()

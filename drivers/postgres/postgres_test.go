@@ -85,7 +85,7 @@ func Test_VerifyDriverDoesNotReportNullability(t *testing.T) {
 	_, err := db.ExecContext(th.Context, "CREATE TABLE "+actualTblName+
 		" (col_int integer NOT NULL, col_int_n integer, col_text text NOT NULL, col_text_n text)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(actualTblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(actualTblName)) })
 	_, err = db.ExecContext(th.Context, "INSERT INTO "+actualTblName+" VALUES (1, NULL, 'alfa', NULL)")
 	require.NoError(t, err)
 
@@ -119,7 +119,7 @@ func Test_VerifyDriverDoesNotReportNullability(t *testing.T) {
 
 func TestGetTableColumnNames(t *testing.T) {
 	th, _, _, _, db := testh.NewWith(t, sakila.Pg)
-	colNames, err := postgres.GetTableColumnNames(th.Context, db, sakila.TblActor)
+	colNames, err := postgres.GetTableColumnNames(th.Context, db, "", sakila.TblActor)
 	require.NoError(t, err)
 	require.Equal(t, sakila.TblActorCols(), colNames)
 }
@@ -140,7 +140,7 @@ func TestDriver_CreateTable_NotNullDefault(t *testing.T) {
 
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	th.InsertDefaultRow(src, tblName)
 
@@ -185,7 +185,7 @@ func TestAlternateSchema(t *testing.T) {
 	// We change the schema by setting the search_path param.
 	src2 := src.Clone()
 	src2.Handle += "2"
-	src2.Location += "?search_path=" + schemaName
+	src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 	grip2 := th.Open(src2)
 	md2, err := grip2.SourceMetadata(ctx, false)
 	require.NoError(t, err)
@@ -287,7 +287,7 @@ func TestNumericSchema(t *testing.T) {
 			// This tests the full flow: --src.schema parsing -> connection -> query.
 			src2 := src.Clone()
 			src2.Handle += "_numeric_schema"
-			src2.Location += "?search_path=" + schemaName
+			src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 
 			grip2 := th.Open(src2)
 			md2, err := grip2.SourceMetadata(ctx, false)
@@ -361,7 +361,7 @@ func TestNumericSchema_CatalogSchema(t *testing.T) {
 			// Access via search_path (simulating --src.schema).
 			src2 := src.Clone()
 			src2.Handle += "_cat_schema"
-			src2.Location += "?search_path=" + schemaName
+			src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 
 			grip2 := th.Open(src2)
 			md2, err := grip2.SourceMetadata(ctx, false)

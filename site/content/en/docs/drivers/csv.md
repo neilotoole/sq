@@ -21,31 +21,26 @@ For example:
 
 ```shell
 $ sq add ./actor.csv
-@actor_csv  csv  actor.csv
+@actor  csv  actor.csv
 ```
 
 You can also pass an absolute filepath (and, in fact, any relative path is expanded to
 an absolute path when saved to `sq`'s config).
 
-Usually you can omit the `--driver=csv` flag, because `sq` will inspect the file contents
-and [detect](/docs/detect/#driver-type) that it's a CSV file. However, it's safer to
-explicitly specify the flag.
+TSV files work the same way:
 
 ```shell
-sq add --driver=csv ./actor.csv
-```
-
-The same is true for TSV files. You can specify the driver explicitly:
-
-```shell
-$ sq add ./actor.tsv --driver=tsv
+$ sq add ./actor.tsv --handle @actor_tsv
 @actor_tsv  tsv  actor.tsv
 ```
 
-But, if you omit the driver, `sq` can generally figure out that it's a TSV file.
+`sq` knows the `.csv` and `.tsv` extensions. If the file has a different extension, or none, `sq`
+tries to [detect](/docs/detect#driver-type) the format from its content. If it can't, or gets it
+wrong, specify `--driver=csv` or `--driver=tsv`:
 
 ```shell
-sq add ./actor.tsv
+$ sq add ./actor.txt --driver=csv --handle @actor_txt
+@actor_txt  csv  actor.txt
 ```
 
 {{< alert icon="👉" >}}
@@ -63,7 +58,7 @@ obviously can have many tables). Like all other `sq` monotable sources,
 the source's data is accessed via the synthetic `.data` table. For example:
 
 ```shell
-$ sq @actor_csv.data
+$ sq @actor.data
 actor_id  first_name   last_name     last_update
 1         PENELOPE     GUINESS       2006-02-15T04:34:33Z
 2         NICK         WAHLBERG      2006-02-15T04:34:33Z
@@ -77,7 +72,7 @@ the delimiter. Because the delimiter is often a shell token (e.g. `|`), the `del
 accepts text aliases. For example:
 
 ```shell
-sq add ./actor.csv --driver.csv.delim=pipe
+$ sq add ./actor.csv --driver.csv.delim=pipe
 ```
 
 The aliases are:
@@ -96,7 +91,7 @@ The option also accepts a single ASCII character, other than a double quote, CR 
 if it's a shell token:
 
 ```shell
-sq add ./actor.csv '--driver.csv.delim=|'
+$ sq add ./actor.csv '--driver.csv.delim=|'
 ```
 
 Note:
@@ -178,8 +173,8 @@ ExternalID,Quantity,Item
 Inspect the column kinds, then query the rows to see the values after ingest.
 
 ```shell
-sq inspect --json < inventory.csv
-sq --json '.data' < inventory.csv
+$ sq inspect --json < inventory.csv
+$ sq --json '.data' < inventory.csv
 ```
 
 `sq inspect` reports `int` for both `ExternalID` and `Quantity`. The quantities
@@ -192,15 +187,15 @@ To keep the IDs as they are in the file, name the column in
 `text`, and the kinds of the other columns are still detected.
 
 ```shell
-sq inspect --json --driver.csv.text-columns=ExternalID < inventory.csv
-sq --json --driver.csv.text-columns=ExternalID '.data' < inventory.csv
+$ sq inspect --json --driver.csv.text-columns=ExternalID < inventory.csv
+$ sq --json --driver.csv.text-columns=ExternalID '.data' < inventory.csv
 ```
 
 Now `ExternalID` is `text` and holds all five IDs, while `Quantity` is still `int`. To name
 several columns, separate them with commas. To set the option on a source you've already added:
 
 ```shell
-sq config set --src @inventory driver.csv.text-columns ExternalID
+$ sq config set --src @inventory driver.csv.text-columns ExternalID
 ```
 
 Each name must exactly match a column name, after any `ingest.column.rename`, and can't contain a

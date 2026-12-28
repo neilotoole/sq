@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
-	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
@@ -17,14 +16,14 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 	// wherever they appear. NULL is a single token, so they change nothing,
 	// and dropping them lets .v == (null) render as IS NULL rather than
 	// IS (NULL), which most databases reject.
-	parens := expr.HasParens() && !isNullLiteral(expr)
+	parens := expr.HasParens() && !isNull(rc, expr)
 
 	var sb strings.Builder
 	if parens {
 		sb.WriteRune('(')
 	}
 
-	children := swapNullFirstComparison(expr.Children())
+	children := swapNullFirstComparison(rc, expr.Children())
 	op := binaryOperator(children)
 	notOp := unaryNotOperator(children)
 	for i, child := range children {
@@ -38,7 +37,7 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 
 		if operand, ok := rc.Operands[child]; ok {
 			if notOp != "" {
-				operand = renderNot(r, notOp, child, operand)
+				operand = renderNot(rc, notOp, child, operand)
 			}
 			writeExprFragment(&sb, operand)
 			continue
@@ -50,12 +49,7 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		case *ast.OperatorNode:
 			val, err = r.Operator(rc, child)
 		case *ast.ArgNode:
-			argVal, ok := rc.Args[child.Key()]
-			if !ok {
-				// It's an error if the arg is not supplied.
-				return "", errz.Errorf("no --arg value found for query variable %s", child.Text())
-			}
-			val = quoteString(rc, argVal)
+			val, err = doArg(rc, child)
 		case *ast.ExprNode:
 			val, err = r.Expr(rc, child)
 		case *ast.LiteralNode:
@@ -72,7 +66,7 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		}
 
 		if notOp != "" {
-			val = renderNot(r, notOp, child, val)
+			val = renderNot(rc, notOp, child, val)
 		}
 
 		if i == 1 && isUnaryOperator(children[0]) && (startsWithSign(val) || isBareNot(child)) {
@@ -111,11 +105,11 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 }
 
 // swapNullFirstComparison returns children with the operands swapped if
-// children is a comparison of the null literal with something else, null
-// first, as in null == .x. Otherwise it returns children unchanged. The
-// comparison renders as IS NULL (see doOperator), and SQL accepts that only
-// after its operand: "x" IS NULL, not NULL IS "x".
-func swapNullFirstComparison(children []ast.Node) []ast.Node {
+// children is a comparison of null with something else, null first, as in
+// null == .x, or $v == .x where $v is null. Otherwise it returns children
+// unchanged. The comparison renders as IS NULL (see doOperator), and SQL
+// accepts that only after its operand: "x" IS NULL, not NULL IS "x".
+func swapNullFirstComparison(rc *Context, children []ast.Node) []ast.Node {
 	if len(children) != 3 {
 		return children
 	}
@@ -123,7 +117,7 @@ func swapNullFirstComparison(children []ast.Node) []ast.Node {
 	if !ok || (op.Text() != "==" && op.Text() != "!=") {
 		return children
 	}
-	if !isNullLiteral(children[0]) || isNullLiteral(children[2]) {
+	if !isNull(rc, children[0]) || isNull(rc, children[2]) {
 		return children
 	}
 	return []ast.Node{children[2], children[1], children[0]}
@@ -165,18 +159,18 @@ func isBareNot(node ast.Node) bool {
 
 // renderNot returns the SQL for the unary operator op, "~" or "!", applied to
 // operand, which renders as val.
-func renderNot(r *Renderer, op string, operand ast.Node, val string) string {
+func renderNot(rc *Context, op string, operand ast.Node, val string) string {
 	if op == "~" {
-		return r.BitwiseNot(val)
+		return rc.Renderer.BitwiseNot(val)
 	}
 
 	// The operand is in parentheses, so that NOT applies to all of it. If the
 	// user parenthesized it, as in !(.a == 1), it already is. Parentheses
 	// around null don't render: see doExpr.
-	if expr, ok := operand.(*ast.ExprNode); !ok || !expr.HasParens() || isNullLiteral(expr) {
+	if expr, ok := operand.(*ast.ExprNode); !ok || !expr.HasParens() || isNull(rc, expr) {
 		val = "(" + val + ")"
 	}
-	return r.LogicalNot(val, isPredicate(operand))
+	return rc.Renderer.LogicalNot(val, isPredicate(operand))
 }
 
 // doBitwiseNot is the default Renderer.BitwiseNot.
