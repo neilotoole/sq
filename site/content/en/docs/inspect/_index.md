@@ -401,12 +401,17 @@ If you want to inspect the same data more than once, [add it as a source](/docs/
 ## Foreign keys {#foreign-key-relationships}
 
 A foreign key links a table to another table. In Sakila, for example, each city belongs to a
-country, and each address belongs to a city. This [diagram](/docs/inspect/diagrams) from `sq inspect`
-shows the two foreign keys:
+country, and each address belongs to a city. You can see both in a
+[diagram](/docs/inspect/diagrams) of the `city` table:
+
+```shell
+$ sq inspect @sakila/pg.city -f svg-erd -o city.svg
+```
 
 {{< figure src="/images/sq_inspect_erd_city.svg" width="902" height="195" alt="The city table, with one line to country, labeled city_country_id_fkey, and one to address, labeled address_city_id_fkey" >}}
 
-In the YAML and JSON output, a table's foreign keys are in its `fk` field:
+In the YAML and JSON output, they're in the table's `fk` field. The comments here aren't part of the
+output:
 
 ```shell
 $ sq inspect @sakila/pg.city --yaml
@@ -416,46 +421,35 @@ $ sq inspect @sakila/pg.city --yaml
 ```yaml
 # ...
 fk:
+  # Foreign keys that the city table declares
   outgoing:
-  - name: city_country_id_fkey
+  - name: city_country_id_fkey # city.country_id -> country.country_id
     table: city
     columns:
     - country_id
     ref_table: country
     ref_columns:
     - country_id
-    on_delete: RESTRICT
+    on_delete: RESTRICT # You can't delete a country that has cities
     on_update: CASCADE
+  # Foreign keys that point to the city table
   incoming:
-  - name: address_city_id_fkey
+  - name: address_city_id_fkey # address.city_id -> city.city_id
     table: address
     columns:
     - city_id
     ref_table: city
     ref_columns:
     - city_id
-    on_delete: RESTRICT
+    on_delete: RESTRICT # You can't delete a city that has addresses
     on_update: CASCADE
 # ...
 ```
 
-Each entry reads from one table to the other: `columns` in `table` point to `ref_columns` in
-`ref_table`. The column names are often the same on both sides, as they are here, but they don't have
-to be. For example, `store.manager_staff_id` points to `staff.staff_id`.
-
-- `outgoing`: the foreign keys that this table declares, so `table` is `city`. Here,
-  `city.country_id` points to `country.country_id`.
-- `incoming`: the foreign keys that point to this table, so `ref_table` is `city`. Here,
-  `address.city_id` points to `city.city_id`.
-
-`on_delete` says what happens if you delete a row that a foreign key points to. Here, it's
-`RESTRICT`, so you can't delete a city that still has addresses.
-
-In text output, add `--verbose` to see the outgoing foreign keys, in the `FK` column. To draw a
-diagram like the one above, use `sq inspect @sakila/pg.city -f svg-erd -o city.svg`.
+In both lists, `columns` belong to `table`, and point to `ref_columns` in `ref_table`.
 
 <span id="filtering-composites"></span>A foreign key can use more than one column. It's still a single
-entry, with the columns listed in order. For example, if each shipment is for one line of an order:
+entry, with the columns in matching order. For example, if each shipment is for one line of an order:
 
 <!-- dprint-ignore -->
 ```yaml
@@ -463,8 +457,8 @@ fk:
   outgoing:
   - table: shipment
     columns:
-    - order_id
-    - line_no
+    - order_id # -> order_item.order_id
+    - line_no # -> order_item.line_no
     ref_table: order_item
     ref_columns:
     - order_id
@@ -472,13 +466,11 @@ fk:
     # ...
 ```
 
-Here, `shipment.order_id` points to `order_item.order_id`, and `shipment.line_no` points to
-`order_item.line_no`.
+In text output, add `--verbose` to see the outgoing foreign keys, in the `FK` column.
 
-If a table has no `fk` field, either it has no foreign keys, or the database doesn't have them, as
-with ClickHouse. The [table reference](/docs/inspect/table#foreign-keys) describes each field, and the
-differences between databases. To list all the foreign keys at once, see the
-[cookbook](/docs/cookbook#list-foreign-keys).
+There's no `fk` field if the table has no foreign keys, or if the database doesn't have them, as with
+ClickHouse. See the [table reference](/docs/inspect/table#foreign-keys) for each field, and the
+[cookbook](/docs/cookbook#list-foreign-keys) to list all the foreign keys at once.
 
 ## Unique constraints and indexes
 
