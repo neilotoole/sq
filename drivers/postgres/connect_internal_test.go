@@ -61,6 +61,11 @@ func TestDoOpen_schemaConcurrentConns(t *testing.T) {
 	}
 	// The server refuses every second SET.
 	require.Equal(t, conns/2, failed)
+
+	// The connections that failed must not stay open until db is closed. pgx left
+	// them open before v5.14.0.
+	require.Eventually(t, func() bool { return srvr.refusedClosed.Load() == conns/2 },
+		10*time.Second, 10*time.Millisecond)
 }
 
 // searchPathServer is a fake Postgres server that can only show and set the
@@ -71,6 +76,10 @@ type searchPathServer struct {
 	allSet chan struct{}
 	conns  int64
 	sets   atomic.Int64
+
+	// refusedClosed is the number of connections that the client has closed after
+	// their SET was refused.
+	refusedClosed atomic.Int64
 }
 
 func newSearchPathServer(t *testing.T, conns int) *searchPathServer {
@@ -88,7 +97,7 @@ func newSearchPathServer(t *testing.T, conns int) *searchPathServer {
 			}
 			wg.Go(func() {
 				defer func() { _ = conn.Close() }()
-				// pgx doesn't close a connection if its AfterConnect fails.
+				// Don't wait forever if the client leaves a connection open.
 				defer context.AfterFunc(t.Context(), func() { _ = conn.Close() })()
 				s.serve(t, conn)
 			})
@@ -113,6 +122,12 @@ func (s *searchPathServer) serve(t *testing.T, conn net.Conn) {
 	be.Send(&pgproto3.ParameterStatus{Name: "standard_conforming_strings", Value: "on"})
 	be.Send(&pgproto3.ParameterStatus{Name: "client_encoding", Value: "UTF8"})
 
+	var refused bool
+	defer func() {
+		if refused && t.Context().Err() == nil {
+			s.refusedClosed.Add(1)
+		}
+	}()
 	for {
 		be.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
 		if err := be.Flush(); err != nil {
@@ -149,6 +164,7 @@ func (s *searchPathServer) serve(t *testing.T, conn net.Conn) {
 				return
 			}
 			if n%2 == 0 {
+				refused = true
 				be.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: "42501", Message: "permission denied"})
 			} else {
 				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SET")})
