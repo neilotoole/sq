@@ -133,10 +133,11 @@ func TestLoc_Stripped_Resolved(t *testing.T) {
 		"postgres://alice:${a:b}@db/sakila":                          "postgres://alice@db/sakila",
 		"postgres://alice:hunter2@db/sakila":                         "postgres://alice@db/sakila",
 		"postgres://alice@db/sakila?password=${a:b}&sslmode=require": "postgres://alice@db/sakila?password=&sslmode=require",
-		"/data/${a:b}$$.csv":                                         "/data/${a:b}$$.csv",
 	} {
 		require.Equal(t, want, location.ParseLiteral(drivertype.Pg, text).Stripped(), text)
 	}
+	const file = "/data/${a:b}$$.csv"
+	require.Equal(t, file, location.ParseLiteral(drivertype.CSV, file).Stripped())
 }
 
 func TestLoc_Equal(t *testing.T) {
@@ -167,7 +168,7 @@ func TestLoc_Zero(t *testing.T) {
 	require.Empty(t, loc.Stripped())
 	require.Empty(t, loc.Scheme())
 	require.Equal(t, ".", loc.Short())
-	require.Equal(t, location.TypeOf(""), loc.Kind())
+	require.Equal(t, location.KindOf(""), loc.Kind())
 	require.Empty(t, loc.LogValue().String())
 	require.Empty(t, fmt.Sprint(loc))
 	refs, err := loc.Refs()

@@ -936,13 +936,16 @@ func TestSource_Location_Display_BareDollarBraceFallsThrough(t *testing.T) {
 	// secrets (not return the location verbatim). We construct a URL that
 	// parses (so we get an observable masking), with the malformed ${ in the
 	// query string:
-	loc := "postgres://alice:hunter2@db/sakila?note=open${brace"
-	src := &source.Source{Handle: "@h", Location: location.Parse("postgres", loc)}
-	got := src.Location.Display()
-	require.NotContains(t, got, "hunter2",
-		"inline password must be masked even when ${ substring is malformed")
-	require.Contains(t, got, "${brace",
+	loc := "mysql://alice:hunter2@db/sakila?note=open${brace"
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.MySQL, loc)}
+	require.Equal(t, "mysql://alice:xxxxx@db/sakila?note=open${brace", src.Location.Display(),
 		"the malformed ${ should be passed through unchanged by Display")
+
+	// A Postgres location with a malformed placeholder doesn't parse, so it's
+	// masked in full.
+	loc = "postgres://alice:hunter2@db/sakila?note=open${brace"
+	src.Location = location.Parse(drivertype.Pg, loc)
+	require.Equal(t, "postgres://xxxxx", src.Location.Display())
 }
 
 func TestTarget(t *testing.T) {

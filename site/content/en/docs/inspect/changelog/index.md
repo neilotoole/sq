@@ -26,7 +26,10 @@ a change that can break a script.
 
 Check the keys and value types your scripts read from `--dbprops` on ClickHouse, Oracle, rqlite,
 SQLite and DuckDB. On rqlite, the server and SQLite versions now have separate fields. On SQL
-Server, check scripts that add up view row counts or read the indexes of partitioned tables.
+Server, check any script that adds up the row counts of views or reads the indexes of partitioned
+tables. On Oracle and ClickHouse, the database properties now match the schema you set, and a source
+whose saved schema doesn't exist is now an error. On Postgres, check any script that reads
+connection parameters from `location`.
 
 ### All commands
 
@@ -42,16 +45,20 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
 
 - ☢️ rqlite's `db_version`, `db_semver` and `db_product` now describe the server. If the version is
   unavailable, allow for an empty `db_version` and a missing `db_semver`. ([#2357])
+- ☢️ Postgres: [`location`](/docs/inspect/source#source-location) now shows the value of a connection
+  parameter only if `sq` knows that it's safe to show, as for `sslmode`. Any other value, such as
+  that of `options`, is now `xxxxx`. A location that's masked in full is now `postgres://xxxxx`, not
+  `xxxxx`. To get the text, add `--reveal`. ([#2426])
 - rqlite's [`db_dialect`](/docs/inspect/source#source-db_dialect) now identifies SQLite. For the
   SQLite version, switch from `db_version` to `db_dialect.version`, or from `db_semver` to
   `db_dialect.semver`. ([#2357])
 - DuckDB and rqlite now include [`db_properties`](/docs/inspect/source#source-db_properties) in
   verbose JSON and YAML. Use `--overview -v` for the version and settings together. ([#2357])
 - With `--expand`, [`location`](/docs/inspect/source#source-location) now masks a secret parameter,
-  such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder such as
-  `${a:b}`.
-  Before, the value was shown. To show it, add `--reveal`. Other expanded text of that shape can be
-  escaped, such as `$%7Ba:b%7D`, or the whole location can be masked as `xxxxx`. ([#2409])
+  such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as
+  `${a:b}`. Before, the value was shown. To show it, add `--reveal`. On databases other than
+  Postgres, other expanded text of that shape can be escaped, such as `$%7Ba:b%7D`, or the whole
+  location can be masked as `xxxxx`. ([#2409])
 
 ### Table output
 
@@ -367,3 +374,4 @@ each revision.
 [#2351]: https://github.com/neilotoole/sq/pull/2351
 [#2357]: https://github.com/neilotoole/sq/pull/2357
 [#2409]: https://github.com/neilotoole/sq/pull/2409
+[#2426]: https://github.com/neilotoole/sq/pull/2426

@@ -972,7 +972,7 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 	if err != nil {
 		return nil, err
 	}
-	// Check only the config that will be used. When parsePoolConfig rewrites
+	// Check only the config that will be used. When rewriteUnparsed changes
 	// the location, it escapes each '@' in the password.
 	if err = checkHosts(poolCfg.ConnConfig); err != nil {
 		return nil, err
@@ -998,17 +998,89 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		return poolCfg, nil
 	}
 
+	edit := func(key, value string) (string, bool) {
+		switch {
+		// pgx gives both spellings of the database param precedence over the path.
+		case setCatalog && (key == "dbname" || key == "database"),
+			setTimeout && key == "connect_timeout",
+			catalogOnly && strings.EqualFold(key, "search_path"):
+			return "", false
+		case catalogOnly && key == "options":
+			return withoutSearchPath(value), true
+		default:
+			return value, true
+		}
+	}
+	var catalog string
+	if setCatalog {
+		catalog = src.Catalog
+	}
+	var add []string
+	if setTimeout {
+		add = append(add, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
+	}
+
+	// pgx reads the text as it is, even if src's location isn't resolved.
+	text := src.Location.Reveal()
+	loc := location.ParseLiteral(drivertype.Pg, text)
+	if location.IsPostgresURL(text) && !loc.Ambiguous() {
+		text, err = rewriteURL(loc, catalog, edit, add)
+	} else {
+		text, err = rewriteUnparsed(text, catalog, edit, add)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	poolCfg, err = pgxpool.ParseConfig(text)
+	if err != nil {
+		return nil, configParseError(err)
+	}
+	return poolCfg, nil
+}
+
+// rewriteURL returns the text of loc, a URL that sq reads as pgx does, with its
+// database changed to catalog, unless that's empty. Its params are changed by edit,
+// and then add is appended: see location.Loc.EditParams.
+func rewriteURL(loc location.Loc, catalog string,
+	edit func(key, value string) (string, bool), add []string,
+) (string, error) {
+	var err error
+	if catalog != "" {
+		if loc, err = loc.WithDatabase(catalog); err != nil {
+			return "", err
+		}
+	}
+	if loc, err = loc.EditParams(edit, add...); err != nil {
+		return "", err
+	}
+	return loc.Reveal(), nil
+}
+
+// rewriteUnparsed returns text, a location, with the same changes as rewriteURL
+// makes. It's for a keyword string, and for a URL in which sq can't tell what the
+// password is. If catalog and add are both empty, a keyword string is returned as it
+// is. Otherwise, it's an error.
+//
+// To change a URL's database, or to append a param, this parses the URL with dburl,
+// which doesn't read it as pgx does. So some URLs connect with an override that don't
+// without one, such as "postgres://u:a@b@h/d" and
+// "postgres://localhost?user=alice&password=p@ss". This can go once sq rejects both of
+// those, and changes keyword strings in another way.
+func rewriteUnparsed(text, catalog string,
+	edit func(key, value string) (string, bool), add []string,
+) (string, error) {
 	var base, query string
-	if setCatalog || setTimeout {
+	if catalog != "" || len(add) > 0 {
 		// pgx reads a literal # as data. Escape it before the generic URL
 		// parser can treat the rest of the connection string as a fragment.
-		u, parseErr := dburl.Parse(strings.ReplaceAll(src.Location.Reveal(), "#", "%23"))
+		u, parseErr := dburl.Parse(strings.ReplaceAll(text, "#", "%23"))
 		if parseErr != nil {
-			return nil, configParseError(parseErr)
+			return "", configParseError(parseErr)
 		}
 		switch {
-		case setCatalog:
-			u.Path = "/" + src.Catalog
+		case catalog != "":
+			u.Path = "/" + catalog
 		case u.Path == "":
 			// Delimit the authority so an @ in the query stays in its value.
 			u.Path = "/"
@@ -1016,55 +1088,55 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		query, u.RawQuery, u.ForceQuery = u.RawQuery, "", false
 		base = u.String()
 	} else {
+		if !location.IsPostgresURL(text) {
+			return text, nil // A value in it can have a "://" and a "?".
+		}
 		// Only the query can change. Keep the authority exactly as pgx
 		// parsed it, including any literal ? in userinfo.
-		_, rest, _ := strings.Cut(src.Location.Reveal(), "://")
+		_, rest, _ := strings.Cut(text, "://")
 		if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
 			rest = rest[i+1:]
 		}
+		var hosts string
 		var found bool
-		_, query, found = strings.Cut(rest, "?")
+		hosts, query, found = strings.Cut(rest, "?")
 		if !found {
-			return poolCfg, nil
+			return text, nil
 		}
-		base = strings.TrimSuffix(src.Location.Reveal(), "?"+query)
+		base = strings.TrimSuffix(text, "?"+query)
+		if !strings.Contains(hosts, "/") {
+			// pgx reads the text before the first "@" as the login, unless there's a
+			// "/" before it. The only "/" can be in the search_path that's removed
+			// below, so add one before the params.
+			base += "/"
+		}
 	}
 
-	// pgx gives both database query spellings precedence over the path.
 	// Filter the raw query to preserve libpq parameter order and escapes.
 	var params []string
 	for param := range strings.SplitSeq(query, "&") {
 		if param == "" {
 			continue
 		}
+		// pgx already validated the escapes. Like libpq, it treats
+		// + literally and requires %20 for spaces.
 		key, value, _ := strings.Cut(param, "=")
 		key, _ = url.PathUnescape(strings.Trim(key, " "))
-		switch {
-		case setCatalog && (key == "dbname" || key == "database"),
-			setTimeout && key == "connect_timeout",
-			catalogOnly && strings.EqualFold(key, "search_path"):
+		value, _ = url.PathUnescape(strings.Trim(value, " "))
+		edited, keep := edit(key, value)
+		if !keep {
 			continue
-		case catalogOnly && key == "options":
-			// pgx already validated the escapes. Like libpq, it treats
-			// + literally and requires %20 for spaces.
-			opts, _ := url.PathUnescape(strings.Trim(value, " "))
-			if cleaned := withoutSearchPath(opts); cleaned != opts {
-				param = "options=" + strings.ReplaceAll(url.QueryEscape(cleaned), "+", "%20")
-			}
+		}
+		if edited != value {
+			param = strings.ReplaceAll(url.QueryEscape(key)+"="+url.QueryEscape(edited), "+", "%20")
 		}
 		params = append(params, param)
 	}
-	if setTimeout {
-		params = append(params, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
-	}
+	params = append(params, add...)
 	if len(params) > 0 {
 		base += "?" + strings.Join(params, "&")
 	}
-	poolCfg, err = pgxpool.ParseConfig(base)
-	if err != nil {
-		return nil, configParseError(err)
-	}
-	return poolCfg, nil
+	return base, nil
 }
 
 // Postgres splits startup options on unescaped whitespace, then removes

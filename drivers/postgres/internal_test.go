@@ -161,18 +161,55 @@ func TestPing_ErrorOmitsPassword(t *testing.T) {
 	}
 }
 
+// TestPing_HidesSuspiciousValue checks that a connection error doesn't quote a
+// value that has more in it than its name says, such as a login. In a keyword string,
+// pgx reads all of "host;user=alice;password=hunter2" as the host.
+func TestPing_HidesSuspiciousValue(t *testing.T) {
+	for _, loc := range []string{
+		"host=127.0.0.1;user=alice;password=hunter2",
+		"host=127.0.0.1 port=1 user=alice;password=hunter2 sslmode=disable",
+		"host=127.0.0.1 port=1 dbname=postgres://alice:hunter2@h/d",
+		"host=127.0.0.1 port=1 user=alice:hunter2",
+		"postgres://alice:x@127.0.0.1:1/d?dbname=postgres://bob:hunter2@h/d",
+		"postgres://alice:x@127.0.0.1:1/d?user=bob%3Ahunter2%40h",
+		"postgres://127.0.0.1:1/d?user=bob%3Ahunter2%40h",
+		"postgres://127.0.0.1:1/d?user=bob:hunter2",
+		"postgres://127.0.0.1:1/d?user=bob;password%3Dhunter2",
+		"postgres://alice%3Ahunter2@127.0.0.1:1/d",
+		"postgres://alice%3Ahunter2:@127.0.0.1:1/d",
+		"postgres://127.0.0.1/hunter2@db?port=1",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			drvr := &driveri{log: lgt.New(t)}
+			src := &source.Source{Handle: "@test", Location: location.ParseLiteral(drivertype.Pg, loc)}
+			err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
+			require.ErrorContains(t, err, "ping @test: failed to connect to PostgreSQL")
+			require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+			for ; err != nil; err = errors.Unwrap(err) {
+				require.NotContains(t, err.Error(), "hunter2")
+			}
+		})
+	}
+}
+
 // TestPing_ErrorNamesHost checks that the error still has its detail if the
 // location isn't ambiguous.
 func TestPing_ErrorNamesHost(t *testing.T) {
-	drvr := &driveri{log: lgt.New(t)}
-	src := &source.Source{
-		Handle:   "@test",
-		Location: location.Parse(drivertype.Pg, "postgres://alice:synthetic@127.0.0.1:1/db"),
+	for _, loc := range []string{
+		"postgres://alice:synthetic@127.0.0.1:1/db",
+		"postgres://IAM%3Aalice:synthetic@127.0.0.1:1/db",
+		"host=127.0.0.1 port=1 dbname=db options='-c search_path=synthetic'",
+		"host=127.0.0.1 port=1 dbname=db sslpassword=synthetic=",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			drvr := &driveri{log: lgt.New(t)}
+			src := &source.Source{Handle: "@test", Location: location.Parse(drivertype.Pg, loc)}
+			err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
+			require.ErrorContains(t, err, "127.0.0.1:1")
+			require.ErrorContains(t, err, "database=db")
+			require.NotContains(t, err.Error(), "synthetic")
+		})
 	}
-	err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
-	require.ErrorContains(t, err, "127.0.0.1:1")
-	require.ErrorContains(t, err, "database=db")
-	require.NotContains(t, err.Error(), "synthetic")
 }
 
 func TestRedactConnectError(t *testing.T) {

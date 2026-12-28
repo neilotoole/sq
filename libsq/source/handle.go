@@ -182,8 +182,9 @@ var handleTypeAliases = map[string]string{
 
 // SuggestHandle suggests a handle based on location and type.
 // If typ is TypeNone, the type will be inferred from loc.
-// If the name could include part of a URL password, use "source".
-// The active group and uniqueness suffix apply in either case.
+// If sq can't tell which part of loc is the password, or if typ is Postgres and loc
+// is neither a URL nor only a placeholder, the name is "source". The active group and
+// uniqueness suffix apply in either case.
 //
 // If the base name (derived from loc) contains illegal handle runes,
 // those are replaced with underscore. If the handle starts with
@@ -197,6 +198,12 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 	// dependent (defeats placeholder portability).
 	if name, ok := suggestNameFromPlaceholder(loc); ok {
 		return finalizeSuggestedHandle(coll, name), nil
+	}
+
+	if _, ok := barePlaceholder(loc); !ok && typ == drivertype.Pg && !location.IsPostgresURL(loc) {
+		// ParseFields would take it for a file path, and the name would have all of
+		// it, such as "host=db password=hunter2".
+		return finalizeSuggestedHandle(coll, "source"), nil
 	}
 
 	if location.Parse(typ, loc).Ambiguous() {
@@ -335,17 +342,24 @@ func finalizeSuggestedHandle(coll *Collection, name string) string {
 // from which no meaningful name can be lifted; those fall through to
 // the URL-parse path.
 func suggestNameFromPlaceholder(loc string) (name string, ok bool) {
-	refs, err := secret.ExtractRefs(loc)
-	if err != nil || len(refs) != 1 {
-		return "", false
-	}
 	// Only the BARE-placeholder case. Composition (placeholders
 	// embedded in a URL, e.g. postgres://...:${env:PW}@host/db) is
 	// handled by the URL-parse path below.
-	if loc != "${"+refs[0].Scheme+":"+refs[0].Path+"}" {
+	ref, ok := barePlaceholder(loc)
+	if !ok {
 		return "", false
 	}
-	return suggestNameForScheme(refs[0].Scheme, refs[0].Path)
+	return suggestNameForScheme(ref.Scheme, ref.Path)
+}
+
+// barePlaceholder returns the placeholder that loc consists of. It returns false if
+// loc is anything else.
+func barePlaceholder(loc string) (secret.Ref, bool) {
+	refs, err := secret.ExtractRefs(loc)
+	if err != nil || len(refs) != 1 || loc != "${"+refs[0].Scheme+":"+refs[0].Path+"}" {
+		return secret.Ref{}, false
+	}
+	return refs[0], true
 }
 
 // suggestNameForScheme returns a lowercased handle-name candidate

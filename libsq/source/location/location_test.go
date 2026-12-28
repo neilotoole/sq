@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -75,26 +76,26 @@ func TestLoc_Filename(t *testing.T) {
 	}
 }
 
-func TestTypeOf(t *testing.T) {
+func TestKindOf(t *testing.T) {
 	testCases := []struct {
 		loc  string
-		want location.Type
+		want location.Kind
 	}{
-		{loc: "@stdin", want: location.TypeStdin},
-		{loc: "postgres://sakila:p_ssW0rd@localhost/sakila", want: location.TypeSQL},
-		{loc: "sqlite3:///path/to/sakila.db", want: location.TypeSQL},
-		{loc: "http://acme.com/data.csv", want: location.TypeHTTP},
-		{loc: "https://acme.com/data.csv", want: location.TypeHTTP},
-		{loc: "HTTP://acme.com/data.csv", want: location.TypeHTTP},
-		{loc: "hTtPs://acme.com/data.csv", want: location.TypeHTTP},
-		{loc: "http:data.csv", want: location.TypeFile},
-		{loc: "/path/to/data.xlsx", want: location.TypeFile},
-		{loc: "relative/data.csv", want: location.TypeFile},
+		{loc: "@stdin", want: location.KindStdin},
+		{loc: "postgres://sakila:p_ssW0rd@localhost/sakila", want: location.KindSQL},
+		{loc: "sqlite3:///path/to/sakila.db", want: location.KindSQL},
+		{loc: "http://acme.com/data.csv", want: location.KindHTTP},
+		{loc: "https://acme.com/data.csv", want: location.KindHTTP},
+		{loc: "HTTP://acme.com/data.csv", want: location.KindHTTP},
+		{loc: "hTtPs://acme.com/data.csv", want: location.KindHTTP},
+		{loc: "http:data.csv", want: location.KindFile},
+		{loc: "/path/to/data.xlsx", want: location.KindFile},
+		{loc: "relative/data.csv", want: location.KindFile},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			require.Equal(t, tc.want, location.TypeOf(tc.loc))
+			require.Equal(t, tc.want, location.KindOf(tc.loc))
 		})
 	}
 }
@@ -110,12 +111,12 @@ func TestParse_HTTPInvalidPortOmitsCredentials(t *testing.T) {
 	require.NotContains(t, err.Error(), sig)
 }
 
-func TestType_IsURL(t *testing.T) {
-	require.True(t, location.Type(location.TypeHTTP).IsURL())
-	require.True(t, location.Type(location.TypeSQL).IsURL())
-	require.False(t, location.Type(location.TypeFile).IsURL())
-	require.False(t, location.Type(location.TypeStdin).IsURL())
-	require.False(t, location.Type(location.TypeUnknown).IsURL())
+func TestKind_IsURL(t *testing.T) {
+	require.True(t, location.Kind(location.KindHTTP).IsURL())
+	require.True(t, location.Kind(location.KindSQL).IsURL())
+	require.False(t, location.Kind(location.KindFile).IsURL())
+	require.False(t, location.Kind(location.KindStdin).IsURL())
+	require.False(t, location.Kind(location.KindUnknown).IsURL())
 }
 
 func TestWithPassword_InvalidLoc(t *testing.T) {
@@ -245,6 +246,15 @@ func TestWithPassword(t *testing.T) {
 	}
 }
 
+// maskedInFull returns what's shown of loc if all of it is masked. Only a Postgres
+// location keeps its scheme.
+func maskedInFull(loc string) string {
+	if strings.HasPrefix(loc, "postgres://") {
+		return "postgres://xxxxx"
+	}
+	return "xxxxx"
+}
+
 func TestAmbiguousUserinfo(t *testing.T) {
 	for _, loc := range []string{
 		"https://alice:1234/PasswordTail@host.csv",
@@ -255,11 +265,12 @@ func TestAmbiguousUserinfo(t *testing.T) {
 		"https://alice:pw@example.test:8443/report.csv?contact=team#tail@host",
 		"postgres://alice:1234/PasswordTail#tail@db.test/sakila",
 	} {
+		masked := maskedInFull(loc)
 		require.True(t, location.Parse(drivertype.None, loc).Ambiguous())
-		require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Short())
-		require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Short())
-		require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Display())
-		require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
+		require.Equal(t, masked, location.Parse(drivertype.None, loc).Short())
+		require.Equal(t, masked, location.ParseLiteral(drivertype.None, loc).Short())
+		require.Equal(t, masked, location.Parse(drivertype.None, loc).Display())
+		require.Equal(t, masked, location.ParseLiteral(drivertype.None, loc).Display())
 	}
 
 	for _, loc := range []string{
@@ -309,6 +320,7 @@ func TestShort(t *testing.T) {
 		{loc: "Server=host;Password=p_ssW0rd/x;Url=http://x", want: "Server=host;Password=xxxxx;Url=http://x"},
 		{loc: "postgres://sakila:p_ssW0rd@localhost:5432/sakila", want: "sakila@localhost:5432/sakila"},
 		{loc: "mysql://sakila:p_ssW0rd@localhost:3306/sakila", want: "sakila@localhost:3306/sakila"},
+		{loc: "mysql://:p_ssW0rd@localhost/sakila", want: "localhost/sakila"},
 		{loc: "oracle://sakila:p_ssW0rd@localhost:1521/sakila", want: "sakila@localhost:1521/sakila"},
 		{loc: "rqlite://sakila:p_ssW0rd@localhost:4001", want: "sakila@localhost:4001"},
 		{loc: "rqlite://sakila:p_ssW0rd@localhost:4001?tls=true", want: "sakila@localhost:4001"},
@@ -827,7 +839,7 @@ func TestShort_Placeholders(t *testing.T) {
 		// ("%30" is "0") must not be restored as a placeholder.
 		{
 			loc:  "postgres://alice:hunter2@db/9999%300000000009999?application_name=${env:APP}",
-			want: "alice@db/999900000000009999",
+			want: "alice@db/9999%300000000009999",
 		},
 	}
 
@@ -1160,6 +1172,11 @@ func TestStripSecrets(t *testing.T) {
 			name: "userinfo password dropped",
 			loc:  "postgres://alice:hunter2@localhost:5432/sakila",
 			want: "postgres://alice@localhost:5432/sakila",
+		},
+		{
+			name: "empty userinfo password dropped, with a placeholder elsewhere",
+			loc:  "mysql://alice:@localhost/sakila?charset=${env:CHARSET}",
+			want: "mysql://alice@localhost/sakila?charset=${env:CHARSET}",
 		},
 		{
 			name: "userinfo password and secret query value",
@@ -1689,7 +1706,7 @@ func TestRedact_LocationForms(t *testing.T) {
 		{
 			name: "Postgres scheme alias",
 			loc:  "postgresql://alice:sample@localhost/password=reporting?sslpassword=sample",
-			want: "postgresql://alice:xxxxx@localhost/password=reporting?sslpassword=xxxxx",
+			want: "postgresql://xxxxx",
 		},
 	}
 	for _, tc := range testCases {
@@ -1803,8 +1820,8 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 	require.Equal(t, wantMySQL, location.Parse(drivertype.MySQL, mysql).Short())
 	require.Equal(t, wantMySQL, location.Parse(drivertype.None, mysql).Short())
 	for _, db := range []string{
-		"postgres://db.example.test/sakila?key=column",
-		"postgres://db.example.test/sakila?sslmode=require#key=column",
+		"mysql://db.example.test/sakila?key=column",
+		"mysql://db.example.test/sakila?tls=true#key=column",
 	} {
 		require.Equal(t, db, location.Parse(drivertype.None, db).Display())
 		require.Equal(t, db, location.Parse(drivertype.None, db).Stripped())
@@ -1854,20 +1871,17 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 		{
 			name:       "credential param directly after hash",
 			loc:        "postgres://alice@db.example.com/sales?sslmode=require#password=s3cret",
-			wantRedact: "postgres://alice@db.example.com/sales?sslmode=require#password=xxxxx",
-			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#password=",
+			wantRedact: "postgres://xxxxx",
 		},
 		{
 			name:       "credential param after hash and semicolon",
 			loc:        "postgres://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
-			wantRedact: "postgres://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
-			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
+			wantRedact: "postgres://xxxxx",
 		},
 		{
 			name:       "credential value after hash containing semicolon and question mark",
 			loc:        "postgres://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
-			wantRedact: "postgres://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
-			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantRedact: "postgres://xxxxx",
 		},
 		{
 			name:       "credential param after hash without query",
@@ -1878,14 +1892,50 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 		{
 			name:       "credential param after multiple hashes",
 			loc:        "postgres://alice@db.example.com/sales?foo#x#token=ab#cd",
-			wantRedact: "postgres://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
-			wantStrip:  "postgres://alice@db.example.com/sales?#x#token=",
+			wantRedact: "postgres://xxxxx",
 		},
 		{
 			name:       "credential param after non-secret param and second hash",
 			loc:        "postgres://alice@db.example.com/sales?foo#bar=1#token=s3cret",
-			wantRedact: "postgres://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
-			wantStrip:  "postgres://alice@db.example.com/sales?#bar=1#token=",
+			wantRedact: "postgres://xxxxx",
+		},
+		// The five above that are masked in full, and one with an empty value, with a
+		// driver that has no grammar.
+		{
+			name:       "MySQL credential param directly after hash",
+			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=s3cret",
+			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=xxxxx",
+			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=",
+		},
+		{
+			name:       "MySQL credential param after hash and semicolon",
+			loc:        "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
+			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
+			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
+		},
+		{
+			name:       "MySQL credential value after hash containing semicolon and question mark",
+			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
+			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
+			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+		},
+		{
+			name:       "MySQL credential param after multiple hashes",
+			loc:        "mysql://alice@db.example.com/sales?foo#x#token=ab#cd",
+			wantRedact: "mysql://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
+			wantStrip:  "mysql://alice@db.example.com/sales?#x#token=",
+		},
+		{
+			name:       "MySQL credential param after non-secret param and second hash",
+			loc:        "mysql://alice@db.example.com/sales?foo#bar=1#token=s3cret",
+			wantRedact: "mysql://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
+			wantStrip:  "mysql://alice@db.example.com/sales?#bar=1#token=",
+		},
+		{
+			name:       "MySQL empty credential value after hash",
+			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
 		},
 		{
 			name:       "sqlite3 auth_pass containing hash",
@@ -2047,7 +2097,9 @@ func TestRedact_ImplausiblePort(t *testing.T) {
 		"postgres://[::1]:hunter2/sakila",
 		"postgres://[::1]hunter2/sakila",
 		"postgres://[::1:hunter2/sakila",
+		"postgres://alice@2001:db8::/sakila", // pgx needs brackets.
 		"mysql://alice:hunter2/sakila",
+		"mysql://alice@[::1]hunter2/sakila",
 		"sqlserver://alice:hunter2?database=sakila",
 		"clickhouse://alice:hunter2/sakila",
 		"rqlite://alice:hunter2",
@@ -2058,10 +2110,11 @@ func TestRedact_ImplausiblePort(t *testing.T) {
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
 			require.True(t, location.Parse(drivertype.None, loc).Ambiguous())
-			require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Display())
-			require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
-			require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Short())
-			require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Short())
+			masked := maskedInFull(loc)
+			require.Equal(t, masked, location.Parse(drivertype.None, loc).Display())
+			require.Equal(t, masked, location.ParseLiteral(drivertype.None, loc).Display())
+			require.Equal(t, masked, location.Parse(drivertype.None, loc).Short())
+			require.Equal(t, masked, location.ParseLiteral(drivertype.None, loc).Short())
 			require.Empty(t, location.Parse(drivertype.None, loc).Stripped())
 		})
 	}
@@ -2083,7 +2136,7 @@ func TestRedact_PlausiblePort(t *testing.T) {
 		"postgres://alice@[::1]/sakila",
 		"postgres://alice@[::1]:5432/sakila",
 		"postgres://alice@[::1]:${env:PORT}/sakila",
-		"postgres://alice@2001:db8::/sakila",
+		"mysql://alice@2001:db8::/sakila",
 		"postgres:///sakila?host=/var/run",
 		"bigquery://example.com:my-proj/sakila",
 		"bigquery://${env:DOMAIN}:my-proj/sakila",
@@ -2094,7 +2147,7 @@ func TestRedact_PlausiblePort(t *testing.T) {
 		t.Run(tu.Name(loc), func(t *testing.T) {
 			require.False(t, location.Parse(drivertype.None, loc).Ambiguous())
 			require.Equal(t, loc, location.Parse(drivertype.None, loc).Display())
-			require.NotEqual(t, "xxxxx", location.Parse(drivertype.None, loc).Short())
+			require.NotEqual(t, maskedInFull(loc), location.Parse(drivertype.None, loc).Short())
 			require.Equal(t, loc, location.Parse(drivertype.None, loc).Stripped())
 		})
 	}
@@ -2108,7 +2161,7 @@ func TestStripSecrets_AmbiguousUserinfo(t *testing.T) {
 		"postgres://alice:2024/Winter%40db.example/sakila",
 		"postgres://alice:2024/${env:PW}@db.example/sakila",
 	} {
-		require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Display())
+		require.Equal(t, "postgres://xxxxx", location.Parse(drivertype.None, loc).Display())
 		require.Empty(t, location.Parse(drivertype.None, loc).Stripped())
 	}
 }

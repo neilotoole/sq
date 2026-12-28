@@ -132,9 +132,25 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 	return secret.ExtractRefs(d.text)
 }
 
-// Kind returns the kind of location, as TypeOf does.
-func (l Loc) Kind() Type {
-	return TypeOf(l.data().text)
+// Err returns why l doesn't parse, without quoting it, or nil if it does. It's
+// also nil if sq has no grammar for l's driver.
+//
+// If l isn't resolved, its placeholders can supply what's missing, so an error
+// doesn't mean that it can't be used.
+func (l Loc) Err() error {
+	p, ok := l.data().parse()
+	if !ok || p.err == nil {
+		return nil
+	}
+	if p.err.offset < 0 {
+		return errz.Errorf("invalid %s location: %s", drivertype.Pg, p.err.problem)
+	}
+	return errz.Errorf("invalid %s location: %s at byte %d", drivertype.Pg, p.err.problem, p.err.offset+1)
+}
+
+// Kind returns the kind of location, as KindOf does.
+func (l Loc) Kind() Kind {
+	return KindOf(l.data().text)
 }
 
 // Scheme returns l's URL scheme if sq knows it, as the function Scheme does.
@@ -157,11 +173,17 @@ func (l Loc) Filename() (string, error) {
 	return fields.Name + fields.Ext, nil
 }
 
-// Ambiguous returns true if l's apparent host:port could be user:password. That
-// happens if the password has an unescaped '/', '?' or '#', or if "@host" is
-// missing.
+// Ambiguous returns true if sq can't tell which part of the location is the
+// password, or if there's a login or a "=" in a part that an error can quote. Then
+// don't quote any of it, such as in a driver's error. For example, the password has
+// an unescaped '/', '?' or '#', "@host" is missing, or a Postgres URL has
+// "?dbname=postgres://user:password@host/db".
 func (l Loc) Ambiguous() bool {
-	return isAmbiguous(l.data().text)
+	d := l.data()
+	if p, ok := d.parse(); ok {
+		return p.ambiguous()
+	}
+	return isAmbiguous(d.text)
 }
 
 // String returns the location for errors and logs. It's the same as Display,
@@ -169,6 +191,9 @@ func (l Loc) Ambiguous() bool {
 // path and query can carry credentials.
 func (l Loc) String() string {
 	d := l.data()
+	if p, ok := d.parse(); ok {
+		return p.display(d.text)
+	}
 	return redactForDiagnostics(d.text, d.resolved)
 }
 
@@ -183,17 +208,23 @@ func (l Loc) LogValue() slog.Value {
 }
 
 // Display returns the location to show to the user, with each secret masked as
-// "xxxxx". If l is Ambiguous, that's the whole location.
+// "xxxxx". If any part of l could be the password, that's the whole location, other
+// than the scheme of a Postgres URL. For Postgres, the value of a param is shown only
+// if ClassifyParam says that it's safe and there's no login or "=" in it, and all that
+// follows a placeholder at the start is masked.
 //
 // A placeholder isn't a secret, so it's kept, except in the password position,
 // or where a secret is part placeholder and part literal text. If l is resolved,
 // text shaped like a placeholder is masked like any other secret.
 //
-// The masking can miss part of a quoted password in a keyword connection string:
-// password={hunter;2} for SQL Server becomes password=xxxxx;2}. See
+// The masking can miss part of a quoted password in a SQL Server connection
+// string: password={hunter;2} becomes password=xxxxx;2}. See
 // https://github.com/neilotoole/sq/issues/2359.
 func (l Loc) Display() string {
 	d := l.data()
+	if p, ok := d.parse(); ok {
+		return p.display(d.text)
+	}
 	if d.resolved {
 		return redactLiteral(d.text)
 	}
@@ -205,20 +236,32 @@ func (l Loc) Display() string {
 // password. For Databricks it's host/catalog[.schema], and for BigQuery it's
 // project/dataset. Any other form, such as a keyword connection string, isn't
 // shortened, only masked. As with Display, the masking can miss part of a quoted
-// password in a SQL Server string. If l is Ambiguous, it's masked in full.
+// password in a SQL Server string. If Display masks all of l, so does Short.
 func (l Loc) Short() string {
 	d := l.data()
+	if p, ok := d.parse(); ok {
+		return p.short(d.text)
+	}
 	return shortForDriver(d.text, d.typ, d.resolved)
 }
 
-// Stripped returns the location with the password and the secret query params of
-// a URL removed instead of masked, so that it's still valid, for example as a
-// shell completion candidate. Any other form, such as a keyword connection string,
-// keeps its password. It's empty if l is Ambiguous. A placeholder that's a whole
-// secret is kept, unless l is resolved: then text shaped like one is removed like
-// any other secret.
+// Stripped returns the location with each secret removed instead of masked, for
+// example as a shell completion candidate. It's empty if Display masks all of l. A
+// placeholder that's a whole secret is kept, unless l is resolved: then text shaped
+// like one is removed like any other secret.
+//
+// For Postgres, it removes what Display masks, which can be more than a secret:
+// "host=db;user=alice" gives an empty host, because pgx reads all of it as the host.
+// It's also empty if Display masks all that follows a placeholder at the start, as in
+// "${env:BASE}/x", or if Display would mask all of the result.
+//
+// For any other driver, it removes only the password and the secret query params of
+// a URL: another form, such as a keyword connection string, keeps its password.
 func (l Loc) Stripped() string {
 	d := l.data()
+	if p, ok := d.parse(); ok {
+		return p.stripped(d.text)
+	}
 	if d.resolved {
 		return stripSecretsRaw(d.text, nil)
 	}

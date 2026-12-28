@@ -92,7 +92,7 @@ func TestLs_ShortConnectionStrings(t *testing.T) {
 	require.NotContains(t, got, "synthetic")
 	require.Contains(t, got, `DSN="alice@example.com:xxxxx@tcp(db:3306)/reports"`)
 	require.Contains(t, got, `URL="https://example.test/report;access_token=xxxxx"`)
-	require.Contains(t, got, `${env:PG_DSN} password=xxxxx dbname=reports`)
+	require.Contains(t, got, `${env:PG_DSN}xxxxx`)
 }
 
 // TestRevealFlagConfigPrecedence tests
