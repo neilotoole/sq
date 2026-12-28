@@ -256,8 +256,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   doesn't start a run: the author pushes a commit, or a maintainer re-runs the job. If the API
   doesn't return the setting after three attempts, the job fails and says so.
 - `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`, `maintainer-edits`,
-  `release-scripts`, `test-nix`, `test-windows-smoke` and `test-windows-full`, and fails if any of
-  them failed or was cancelled. A skipped job counts as passing. If the run is cancelled, `ci-ok` comes out cancelled, or reports
+  `release-scripts`, `test-nix`, `test-windows-smoke` and `test-windows-full`, and fails unless each
+  of them succeeded or was skipped. If the run is cancelled, `ci-ok` comes out cancelled, or reports
   nothing if the run was still queued. Either way the required check isn't met, and a commit whose
   run a newer push cancelled isn't left with a failed `ci-ok`.
 - `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint

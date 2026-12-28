@@ -59,6 +59,9 @@ There are also:
   location: invalid port at byte 15`. It's nil for a driver that has no grammar.
 - `Ambiguous`, which says when an error could quote part of the password. See
   [Ambiguous locations](#ambiguous-locations).
+- `HasSecret`, which says whether there's a secret in the text itself. That's anything that `Display`
+  masks, except for a placeholder, an empty password, or part of a file's path.
+  `sq config keyring migrate` and `sq add` use it to decide what goes in the keyring.
 - `WithDatabase` and `EditParams`, which change the database or params of a Postgres URL, and leave
   the rest of the text as it is. They return an error for a keyword string, or if the text has a
   placeholder.

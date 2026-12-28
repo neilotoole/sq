@@ -1051,3 +1051,165 @@ func quoteURL(typ drivertype.Type, text string) string {
 		return quoteValues(values)
 	}
 }
+
+func TestLoc_HasSecret(t *testing.T) {
+	testCases := []struct {
+		typ  drivertype.Type
+		text string
+		want bool
+	}{
+		{drivertype.Pg, "postgres://alice:hunter2@h/d", true},
+		{drivertype.Pg, "postgres://alice@h/d?password=hunter2", true},
+		{drivertype.Pg, "host=h user=alice password=hunter2", true},
+		{drivertype.Pg, "postgres://alice@h/d?sslmode=require", false},
+		{drivertype.None, "postgres://alice@h/d?password=hunter2", true},
+		{drivertype.MSSQL, "server=h;user id=alice;password=hunter2", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?s3_secret_access_key=hunter2", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?access_mode=read_only", false},
+		{drivertype.CSV, "https://h/x.csv?token=hunter2", true},
+		{drivertype.CSV, "https://h/x.csv?page=2", false},
+		{drivertype.CSV, "/data/x.csv", false},
+		{drivertype.None, "", false},
+
+		// Display masks part of this, but it's the path of a file.
+		{drivertype.CSV, "/data/10:30@home.csv", false},
+		{drivertype.SQLite, "sqlite3:///data/10:30@home.db", false},
+		{drivertype.SQLite, "/data/x.db?_auth_pass=hunter2", true},
+		// Display escapes the space.
+		{drivertype.CSV, "https://h/my data.csv", false},
+		// The username of an HTTP URL can be a token.
+		{drivertype.CSV, "https://hunter2@h/x.csv", true},
+		{drivertype.Pg, "postgres://alice:@h/d", false},
+
+		// A placeholder isn't a secret, but the rest of the location can have one.
+		{drivertype.Pg, "${keyring:x}", false},
+		{drivertype.Pg, "postgres://alice:${env:PW}@h/d", false},
+		{drivertype.Pg, "postgres://alice:${env:A}${env:B}@h/d", false},
+		{drivertype.Pg, "postgres://alice:hunter${env:PW}@h/d", true},
+		{drivertype.Pg, "postgres://${env:ORG}_admin@h:${env:PORT}/d", false},
+		{drivertype.Pg, "host=h password=${env:PW}", false},
+		{drivertype.MySQL, "mysql://alice:${env:PW}@h/d", false},
+		{drivertype.MySQL, "mysql://alice:${env:A}${env:B}@h:${env:PORT}/d", false},
+		{drivertype.MySQL, "mysql://alice:hunter${env:PW}@h/d", true},
+		{drivertype.MySQL, "mysql://alice:${env:PW}@h/d?token=hunter2", true},
+		{drivertype.MSSQL, "server=h;user id=alice;password=${env:PW}", false},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?s3_secret_access_key=${env:KEY}", false},
+		{drivertype.CSV, "https://${env:TOKEN}@h/x.csv", false},
+		{drivertype.CSV, "https://h/x.csv?token=${env:TOKEN}", false},
+		{drivertype.Pg, "postgres://alice@${env:H}/d", false},
+		{drivertype.Pg, "postgres://alice:hunter2@${env:H}/d", true},
+		{drivertype.MySQL, "mysql://alice:hunter2@${env:H}/d", true},
+
+		// Display masks all that follows a placeholder at the start.
+		{drivertype.Pg, "${env:BASE}/d", false},
+		{drivertype.Pg, "${env:BASE}/d?sslmode=require", false},
+		{drivertype.Pg, "${env:LOGIN}@h/d", false},
+		{drivertype.Pg, "${env:BASE}?user=alice&password=hunter2", true},
+		{drivertype.Pg, "${env:USER}:hunter2@h/d", true},
+		{drivertype.Pg, "${env:BASE} password=hunter2", true},
+		{drivertype.Pg, "${env:SCHEME}://alice:hunter2@h/d", true},
+		{drivertype.Pg, "${env:BASE} user=alice", false},
+		{drivertype.Pg, "${env:BASE}user=alice", true},
+		{drivertype.Pg, "${env:BASE}&sslmode=require", false},
+		{drivertype.Pg, "${env:BASE}&password=hunter2", true},
+
+		// It's the same for the other drivers that have a grammar.
+		{drivertype.MySQL, "${env:BASE}/d", false},
+		{drivertype.MySQL, "${env:BASE}/d?tls=true", false},
+		{drivertype.MySQL, "${env:BASE}&tls=true", false},
+		{drivertype.MySQL, "${env:BASE}&password=hunter2", true},
+		{drivertype.MySQL, "${env:USER}:hunter2@h/d", true},
+		{drivertype.MySQL, "${env:SCHEME}://alice:hunter2@h/d", true},
+		{drivertype.ClickHouse, "${env:HOST}:9000/d?secure=true", false},
+		{drivertype.ClickHouse, "${env:BASE}?password=hunter2", true},
+		{drivertype.Oracle, "${env:BASE}/d", false},
+		{drivertype.Oracle, "${env:HOST}.example:1521/d", false},
+		{drivertype.Oracle, "${env:LOGIN}@h:1521/d", false},
+		{drivertype.Oracle, "${env:BASE}?SSL=true", false},
+		{drivertype.Oracle, "${env:BASE}/d?OS+PASS=hunter2", true},
+		{drivertype.Oracle, "${env:USER}:hunter2@h:1521/d", true},
+		{drivertype.MSSQL, "${env:BASE}?database=d", false},
+		{drivertype.MSSQL, "${env:BASE}?password=hunter2", true},
+		{drivertype.MSSQL, "${env:BASE};database=d", false},
+		{drivertype.MSSQL, "${env:BASE};password=hunter2", true},
+		{drivertype.MSSQL, "${env:BASE};password=${env:PW}", false},
+
+		// An empty password isn't a secret.
+		{drivertype.MySQL, "mysql://root:@h/d", false},
+		{drivertype.MySQL, "mysql://root:@${env:H}/d", false},
+		{drivertype.MySQL, "mysql://root:@h/d?token=hunter2", true},
+		{drivertype.MySQL, "mysql://alice:hunter2:@h/d", true},
+		{drivertype.MySQL, "mysql://root:@h/d?collation=a@b", false},
+		// The password starts with "@", or is only that.
+		{drivertype.MySQL, "mysql://alice:@hunter2@h/d", true},
+		{drivertype.MSSQL, "sqlserver://alice:@hunter2@h?database=d", true},
+		{drivertype.MySQL, "mysql://alice:@@h/d", true},
+		{drivertype.MSSQL, "server=h;user id=alice;password=;database=d", false},
+		{drivertype.CSV, "https://hunter2:@h/x.csv", true},
+
+		// If the password is a placeholder, the username isn't a token.
+		{drivertype.CSV, "https://alice:${env:PW}@h/x.csv", false},
+		{drivertype.CSV, "https://${env:USER}:${env:PW}@h/x.csv", false},
+		{drivertype.CSV, "https://alice:hunter2:${env:PW}@h/x.csv", true},
+		{drivertype.CSV, "https://alice:${env:PW}@h/x.csv?token=hunter2", true},
+
+		// The rest of the password follows the placeholder.
+		{drivertype.MySQL, "mysql://alice:${env:A}@hunter2@h/d", true},
+		{drivertype.MySQL, "alice:${env:PW}@tcp(h:3306)/d", true}, // It isn't valid, so sq can't tell.
+		{drivertype.MSSQL, "sqlserver://alice:${env:PW}@h?app name=a@b", false},
+
+		// A placeholder in quotes.
+		{drivertype.Pg, "host=h password='${env:PW}'", false},
+		{drivertype.MSSQL, "odbc:server=h;password={${env:PW}};database=d", false},
+		{drivertype.MSSQL, `server=h;password="${env:PW}";database=d`, false},
+		{drivertype.MSSQL, "odbc:server=h;password={${env:PW}hunter2};database=d", true},
+
+		// The secret has the text that masks a secret.
+		{drivertype.CSV, "https://h/x.csv?token=xxxxx", true},
+		{drivertype.CSV, "https://h/x.csv?token=xxxxxhunter2", true},
+		{drivertype.MySQL, "mysql://alice:xxxxx@h/d", true},
+		{drivertype.MySQL, "mysql://xxxxx@h/d", false},
+
+		// Only the path of a file can have a login in it. A server's keyword string can start
+		// with "/", because "sq add" takes it for a path.
+		{drivertype.CSV, "./data:10@home.csv", false},
+		{drivertype.CSV, "/data/what?token=summary.csv", false},
+		{drivertype.None, "/data/10:30@home.csv", false},
+		{drivertype.None, "sqlite3:x:1@home.db", false},
+		{drivertype.XLSX, `C:\data\10:30@home.xlsx`, false},
+		{drivertype.DuckDB, "./x.duckdb?s3_secret_access_key=hunter2", true},
+		{drivertype.SQLite, "x:1@home.db", false},
+		{drivertype.MSSQL, "/home/alice/server=h;user id=alice;password=hunter2", true},
+		{drivertype.None, "./x.duckdb?s3_secret_access_key=hunter2", true},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.typ, tc.text), func(t *testing.T) {
+			require.Equal(t, tc.want, location.Parse(tc.typ, tc.text).HasSecret())
+		})
+	}
+}
+
+// TestLoc_HasSecret_Resolved verifies that text shaped like a placeholder is a secret if the
+// location is resolved.
+func TestLoc_HasSecret_Resolved(t *testing.T) {
+	const text = "mysql://alice:${env:PW}@h/d"
+	require.False(t, location.Parse(drivertype.MySQL, text).HasSecret())
+	require.True(t, location.ParseLiteral(drivertype.MySQL, text).HasSecret())
+	require.False(t, location.ParseLiteral(drivertype.MySQL, "mysql://alice@h/d").HasSecret())
+}
+
+// TestLoc_HasSecret_Corpus verifies that there's a secret only if Display masks something, and
+// that there is one if it does, for a location that has no placeholder.
+func TestLoc_HasSecret_Corpus(t *testing.T) {
+	for _, tc := range loccorpus.Cases() {
+		// Display shows this as it is if it isn't a secret.
+		tc.Location = strings.ReplaceAll(tc.Location, "xxxxx", "yyyyy")
+		loc := location.Parse(tc.Type, tc.Location)
+		masked := strings.Contains(loc.Display(), "xxxxx")
+		if loc.HasSecret() {
+			require.True(t, masked, "%s: %s", tc.Name, tc.Location)
+		} else if tc.Core && !strings.Contains(tc.Location, "${") {
+			require.False(t, masked, "%s: %s", tc.Name, tc.Location)
+		}
+	}
+}

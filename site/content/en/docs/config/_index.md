@@ -564,10 +564,10 @@ See [Errors](/docs/errors) and [Logging](#logging) for examples.
 
 See [Secrets](/docs/secrets) for how `sq` stores and hides passwords.
 
-| Option                             | What it does                                         | Default  | Flag       |
-| ---------------------------------- | ---------------------------------------------------- | -------- | ---------- |
-| [`secrets.store`](#secretsstore)   | Where `sq add` stores a location that has a password | `inline` | `--store`  |
-| [`secrets.reveal`](#secretsreveal) | Show passwords in output                             | `false`  | `--reveal` |
+| Option                             | What it does                                       | Default  | Flag       |
+| ---------------------------------- | -------------------------------------------------- | -------- | ---------- |
+| [`secrets.store`](#secretsstore)   | Where `sq add` stores a location that has a secret | `inline` | `--store`  |
+| [`secrets.reveal`](#secretsreveal) | Show passwords in output                           | `false`  | `--reveal` |
 
 #### `secrets.store`
 

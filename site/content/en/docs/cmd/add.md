@@ -119,6 +119,8 @@ ID, and stores a bare `${keyring:<id>}` placeholder as the YAML `location`:
   location: ${keyring:j2k7m3pxtz}
 ```
 
+This also works if the location has another secret in it, such as an access token.
+
 The default storage backend is controlled by the
 [`secrets.store`](/docs/config#secretsstore) config option (`inline` |
 `keyring`, default `inline`). `--store` overrides the default per
