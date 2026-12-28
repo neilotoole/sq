@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // newHost returns the host at addr, an "ip:port".
@@ -126,7 +127,7 @@ func TestOpen_slowDNS(t *testing.T) {
 	}
 
 	src := &source.Source{
-		Handle: "@slow_dns", Type: Type, Location: "cassandra://node1.test/ks",
+		Handle: "@slow_dns", Location: location.Parse(Type, "cassandra://node1.test/ks"),
 		Options: options.Options{driver.OptConnOpenTimeout.Key(): 200 * time.Millisecond},
 	}
 	start := time.Now()

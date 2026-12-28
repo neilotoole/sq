@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/goccy/go-yaml/printer"
+	"github.com/samber/lo"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
@@ -32,7 +33,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 		return nil
 	}
 
-	// This is a bit hacky. Basically we want to YAML-print coll.Data().
+	// This is a bit hacky. Basically we want to YAML-print coll's record.
 	// But, we want to do it just for the active group.
 	// So, our hack is that we clone the coll, and remove any
 	// sources that are not in the active group.
@@ -59,19 +60,12 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 		}
 	}
 
-	if w.pr.Redact {
-		srcs = coll.Sources()
-		for i := range srcs {
-			srcs[i].Location = srcs[i].RedactedLocation()
-		}
-	}
-
 	// HACK: we set the activeHandle back, even though that
 	// active source may have been removed (because it is not in
 	// the active group). This whole thing is a mess.
 	_, _ = coll.SetActive(activeHandle, true)
 
-	return writeYAML(w.out, w.p, coll.Data())
+	return writeYAML(w.out, w.p, coll.Record(w.pr.LocText()))
 }
 
 // Source implements output.SourceWriter.
@@ -80,11 +74,7 @@ func (w *sourceWriter) Source(_ *source.Collection, src *source.Source) error {
 		return writeYAML(w.out, w.p, nil)
 	}
 
-	src = src.Clone()
-	if w.pr.Redact {
-		src.Location = src.RedactedLocation()
-	}
-	return writeYAML(w.out, w.p, src)
+	return writeYAML(w.out, w.p, src.Record(w.pr.LocText()))
 }
 
 // Added implements output.SourceWriter.
@@ -99,12 +89,12 @@ func (w *sourceWriter) Moved(coll *source.Collection, _, nu *source.Source) erro
 
 // Removed implements output.SourceWriter.
 func (w *sourceWriter) Removed(srcs ...*source.Source) error {
-	if len(srcs) == 0 {
-		srcs = []*source.Source{}
-	} else if w.pr.Redact {
-		srcs = source.RedactSources(srcs...)
-	}
-	return writeYAML(w.out, w.p, srcs)
+	text := w.pr.LocText()
+	// With no sources, recs is empty rather than nil, so it's written as [].
+	recs := lo.Map(srcs, func(src *source.Source, _ int) *source.Record {
+		return src.Record(text)
+	})
+	return writeYAML(w.out, w.p, recs)
 }
 
 // Group implements output.SourceWriter.
@@ -113,10 +103,7 @@ func (w *sourceWriter) Group(group *source.Group) error {
 		return nil
 	}
 
-	if w.pr.Redact {
-		source.RedactGroup(group)
-	}
-	return writeYAML(w.out, w.p, group)
+	return writeYAML(w.out, w.p, group.Record(w.pr.LocText()))
 }
 
 // SetActiveGroup implements output.SourceWriter.
@@ -125,16 +112,10 @@ func (w *sourceWriter) SetActiveGroup(group *source.Group) error {
 		return nil
 	}
 
-	if w.pr.Redact {
-		source.RedactGroup(group)
-	}
-	return writeYAML(w.out, w.p, group)
+	return writeYAML(w.out, w.p, group.Record(w.pr.LocText()))
 }
 
 // Groups implements output.SourceWriter.
 func (w *sourceWriter) Groups(tree *source.Group) error {
-	if w.pr.Redact {
-		source.RedactGroup(tree)
-	}
-	return writeYAML(w.out, w.p, tree)
+	return writeYAML(w.out, w.p, tree.Record(w.pr.LocText()))
 }

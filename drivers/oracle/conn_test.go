@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/oracle"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/sakila"
 )
 
@@ -134,11 +135,11 @@ func TestExecScript_ConnLost(t *testing.T) {
 			ctx, cancel := context.WithCancel(st.th.Context)
 			defer cancel()
 			src := st.th.Source(sakila.Ora).Clone()
-			loc, err := url.Parse(src.Location)
+			loc, err := url.Parse(src.Location.Reveal())
 			require.NoError(t, err)
 			loc.Host = startProxy(t, loc.Host, "LOST", tc.silent, cancel)
 			src.Handle += "_proxy"
-			src.Location = loc.String()
+			src.Location = location.Parse(src.Type(), loc.String())
 			st.grip = st.th.Open(st.th.Add(src))
 
 			start := time.Now()

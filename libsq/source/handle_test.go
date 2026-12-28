@@ -9,6 +9,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -216,7 +217,7 @@ func TestSuggestHandle_FromPlaceholder(t *testing.T) {
 		//
 		// Composition Locations (placeholders embedded inside a
 		// literal URL, e.g. postgres://...:${env:PW}@host/db) are
-		// also not covered here: location.Parse rejects them with
+		// also not covered here: location.ParseFields rejects them with
 		// "invalid userinfo" — a pre-existing limitation independent
 		// of this branch. Users with composition Locations need to
 		// pass --handle today.
@@ -392,8 +393,7 @@ func TestSuggestHandle(t *testing.T) {
 			for i := range tc.taken {
 				err := set.Add(&source.Source{
 					Handle:   tc.taken[i],
-					Type:     drivertype.SQLite,
-					Location: "/tmp/taken.db",
+					Location: location.Parse(drivertype.SQLite, "/tmp/taken.db"),
 				})
 				require.NoError(t, err)
 			}
@@ -423,7 +423,7 @@ func TestSuggestHandle_AmbiguousUserinfoInGroup(t *testing.T) {
 	coll := &source.Collection{}
 	for _, h := range []string{"@prod/source", "@prod/source2/actor"} {
 		require.NoError(t, coll.Add(&source.Source{
-			Handle: h, Type: drivertype.CSV, Location: "/tmp/actor.csv",
+			Handle: h, Location: location.Parse(drivertype.CSV, "/tmp/actor.csv"),
 		}))
 	}
 	require.NoError(t, coll.SetActiveGroup("prod"))
@@ -717,8 +717,7 @@ func FuzzSuggestHandle(f *testing.F) {
 		for _, h := range []string{"@h", "@sakila", "@actor", "@prod/actor"} {
 			require.NoError(t, coll.Add(&source.Source{
 				Handle:   h,
-				Type:     drivertype.SQLite,
-				Location: "/tmp/taken.db",
+				Location: location.Parse(drivertype.SQLite, "/tmp/taken.db"),
 			}))
 		}
 

@@ -274,7 +274,7 @@ func SLQ2SQL(ctx context.Context, qc *QueryContext, query string) (*RenderResult
 	}
 
 	src := plan.target.source()
-	res, err := newRenderResult(plan.sql, src.Type, src.Handle, plan.inputHandles())
+	res, err := newRenderResult(plan.sql, src.Type(), src.Handle, plan.inputHandles())
 	if err != nil {
 		return nil, err
 	}

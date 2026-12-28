@@ -181,12 +181,12 @@ func TestOracleGroupAliasCharset(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.Ora).Clone()
 	src.Handle = "@win1252"
-	u, err := url.Parse(src.Location)
+	u, err := url.Parse(src.Location.Reveal())
 	require.NoError(t, err)
 	params := u.Query()
 	params.Set("CHARSET", "WE8MSWIN1252")
 	u.RawQuery = params.Encode()
-	src.Location = u.String()
+	src.Location = src.Location.WithText(u.String())
 	th.Add(src)
 
 	// The prefix is 20 bytes shorter on the wire. Oracle's offset for

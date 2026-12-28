@@ -41,6 +41,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // Exported variables for testing unexported functions from external test packages.
@@ -529,9 +530,9 @@ func TestInvalidLocation_OmitsCredentials(t *testing.T) {
 	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	d := &driveri{log: log}
 	src := &source.Source{
-		Handle:   "@ch",
-		Type:     Type,
-		Location: "clickhouse://alice:ChCanaryPassword@localhost:ChCanaryPort/sakila?sig=ChCanarySignature",
+		Handle: "@ch",
+		Location: location.Parse(Type,
+			"clickhouse://alice:ChCanaryPassword@localhost:ChCanaryPort/sakila?sig=ChCanarySignature"),
 	}
 
 	_, validationErr := d.ValidateSource(src)
@@ -564,13 +565,13 @@ func TestValidateSource_DoesNotLogPassword(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@ch",
-		Type:     Type,
-		Location: "clickhouse://alice:" + passwd + "@localhost/sakila?secure=true&sig=FakeSignature",
+		Location: location.Parse(Type, "clickhouse://alice:"+passwd+"@localhost/sakila?secure=true&sig=FakeSignature"),
 	}
 
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
-	require.Equal(t, "clickhouse://alice:"+passwd+"@localhost:9440/sakila?secure=true&sig=FakeSignature", got.Location)
+	require.Equal(t, "clickhouse://alice:"+passwd+"@localhost:9440/sakila?secure=true&sig=FakeSignature",
+		got.Location.Reveal())
 	require.Contains(t, buf.String(), src.Handle)
 	require.Contains(t, buf.String(), `"default":9440`)
 	require.NotContains(t, buf.String(), "clickhouse://")
@@ -593,8 +594,7 @@ func TestDoOpen_DoesNotLogPassword(t *testing.T) {
 	d := &driveri{log: log}
 	src := &source.Source{
 		Handle:   "@ch",
-		Type:     Type,
-		Location: "clickhouse://alice:" + passwd + "@localhost/sakila?sig=FakeSignature",
+		Location: location.Parse(Type, "clickhouse://alice:"+passwd+"@localhost/sakila?sig=FakeSignature"),
 	}
 
 	// sql.Open is lazy, so this does not contact a server.
@@ -1018,8 +1018,7 @@ func TestValidateSource_MalformedPlaceholder(t *testing.T) {
 	d := &driveri{log: slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	src := &source.Source{
 		Handle:   "@ch",
-		Type:     Type,
-		Location: "clickhouse://alice:${ChCanary:path}@localhost/sakila",
+		Location: location.Parse(Type, "clickhouse://alice:${ChCanary:path}@localhost/sakila"),
 	}
 	_, err := d.ValidateSource(src)
 	require.ErrorContains(t, err, "invalid scheme")

@@ -1,8 +1,10 @@
 package source_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 
@@ -29,21 +31,20 @@ const (
 func newSource(handle string) *source.Source {
 	return &source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
-		Location: proj.Abs("drivers/sqlite3/testdata/sakila.db"),
+		Location: location.Parse(drivertype.SQLite, proj.Abs("drivers/sqlite3/testdata/sakila.db")),
 	}
 }
 
 func TestCollection_Groups(t *testing.T) {
 	srcs := []*source.Source{
-		{Handle: "@db1", Location: "0"},
-		{Handle: "@prod/db1", Location: "1"},
-		{Handle: "@prod/sub1/db1", Location: "2"},
-		{Handle: "@prod/sub1/db2", Location: "3"},
-		{Handle: "@prod/sub1/sub2/sub3/db2", Location: "4"},
-		{Handle: "@prod/sub1/sub2/sub4/sub5/db", Location: "5"},
-		{Handle: "@staging/sub1/sub2/db", Location: "6"},
-		{Handle: "@dev/db", Location: "7"},
+		{Handle: "@db1", Location: location.Parse(drivertype.None, "0")},
+		{Handle: "@prod/db1", Location: location.Parse(drivertype.None, "1")},
+		{Handle: "@prod/sub1/db1", Location: location.Parse(drivertype.None, "2")},
+		{Handle: "@prod/sub1/db2", Location: location.Parse(drivertype.None, "3")},
+		{Handle: "@prod/sub1/sub2/sub3/db2", Location: location.Parse(drivertype.None, "4")},
+		{Handle: "@prod/sub1/sub2/sub4/sub5/db", Location: location.Parse(drivertype.None, "5")},
+		{Handle: "@staging/sub1/sub2/db", Location: location.Parse(drivertype.None, "6")},
+		{Handle: "@dev/db", Location: location.Parse(drivertype.None, "7")},
 	}
 
 	require.Equal(t, srcs[0].Group(), "")
@@ -104,7 +105,7 @@ func TestCollection_Groups(t *testing.T) {
 	}
 }
 
-func TestRedactedLocation(t *testing.T) {
+func TestSource_Location_Display(t *testing.T) {
 	testCases := []struct {
 		loc  string
 		want string
@@ -145,15 +146,15 @@ func TestRedactedLocation(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			src := &source.Source{Location: tc.loc}
-			got := src.RedactedLocation()
-			t.Logf("%s  -->  %s", src.Location, got)
+			src := &source.Source{Location: location.Parse(drivertype.None, tc.loc)}
+			got := src.Location.Display()
+			t.Logf("%s  -->  %s", src.Location.Reveal(), got)
 			require.Equal(t, tc.want, got)
 		})
 	}
 }
 
-func TestShortLocation(t *testing.T) {
+func TestSource_Location_Short(t *testing.T) {
 	testCases := []struct {
 		name string
 		loc  string
@@ -218,7 +219,7 @@ func TestShortLocation(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := location.Short(tc.loc)
+			got := location.Parse(drivertype.None, tc.loc).Short()
 			t.Logf("%s  -->  %s", tc.loc, got)
 			require.Equal(t, tc.want, got)
 		})
@@ -336,7 +337,7 @@ func TestCollection_RenameGroup_toRoot(t *testing.T) {
 
 	gotSrc, err = coll.Get("@sakila")
 	require.NoError(t, err, "should be available via new handle")
-	require.Equal(t, src.Location, gotSrc.Location)
+	require.Equal(t, src.Location.Reveal(), gotSrc.Location.Reveal())
 
 	gotSrcs, err = coll.SourcesInGroup(source.RootGroup)
 	require.NoError(t, err)
@@ -373,7 +374,7 @@ func TestCollection_RenameGroup_toOther(t *testing.T) {
 
 	gotSrc, err = coll.Get("@dev/customer/sakila")
 	require.NoError(t, err, "should be available via new handle")
-	require.Equal(t, src.Location, gotSrc.Location)
+	require.Equal(t, src.Location.Reveal(), gotSrc.Location.Reveal())
 
 	gotSrcs, err = coll.SourcesInGroup(devCustGroup)
 	require.NoError(t, err)
@@ -644,6 +645,24 @@ func TestCollection_Tree(t *testing.T) {
 	require.False(t, gotTree.Active)
 }
 
+// TestSource_PrintsNoSecret checks each way that a source can end up in a
+// message or a log.
+func TestSource_PrintsNoSecret(t *testing.T) {
+	src := &source.Source{
+		Handle:   "@a",
+		Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
+	}
+	buf := &bytes.Buffer{}
+	slog.New(slog.NewJSONHandler(buf, nil)).Info("msg", "src", src)
+	for _, got := range []string{
+		src.String(), buf.String(),
+		fmt.Sprintf("%v", src), fmt.Sprintf("%+v", *src), fmt.Sprintf("%#v", *src), fmt.Sprintf("%s", *src),
+	} {
+		require.NotContains(t, got, "hunter2")
+		require.Contains(t, got, "postgres://u:xxxxx@h/d")
+	}
+}
+
 func TestSource_LogValue(t *testing.T) {
 	// Nil receiver yields an empty (KindAny) value, not a panic.
 	var nilSrc *source.Source
@@ -661,8 +680,7 @@ func TestSource_LogValue(t *testing.T) {
 	// Without Catalog/Schema, those attrs are omitted.
 	base := logAttrs(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.SQLite,
-		Location: "/tmp/sakila.db",
+		Location: location.Parse(drivertype.SQLite, "/tmp/sakila.db"),
 	})
 	require.Equal(t, "@sakila", base[lga.Handle])
 	require.NotContains(t, base, lga.Catalog)
@@ -672,8 +690,7 @@ func TestSource_LogValue(t *testing.T) {
 	// is redacted.
 	got := logAttrs(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
-		Location: "postgres://user:tibsqlpw@localhost/sakila",
+		Location: location.Parse(drivertype.Pg, "postgres://user:tibsqlpw@localhost/sakila"),
 		Catalog:  "cat",
 		Schema:   "sch",
 	})
@@ -684,8 +701,7 @@ func TestSource_LogValue(t *testing.T) {
 
 	remote := &source.Source{
 		Handle:   "@remote",
-		Type:     drivertype.CSV,
-		Location: "hTtPs://alice:secret@example.test:8443/token/data.csv?sig=secret#fragment",
+		Location: location.Parse(drivertype.CSV, "hTtPs://alice:secret@example.test:8443/token/data.csv?sig=secret#fragment"),
 	}
 	require.Equal(t, "https://example.test:8443", logAttrs(remote)[lga.Loc])
 	require.Equal(t, "@remote|csv|https://example.test:8443", remote.String())
@@ -701,8 +717,7 @@ func TestSource_Clone(t *testing.T) {
 	t.Run("full_source", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@sakila",
-			Type:     drivertype.Pg,
-			Location: "postgres://user:pass@localhost/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://user:pass@localhost/sakila"),
 			Catalog:  "sakila",
 			Schema:   "public",
 			Options:  options.Options{"key1": "value1", "key2": 42},
@@ -712,8 +727,8 @@ func TestSource_Clone(t *testing.T) {
 		require.NotNil(t, got)
 		require.NotSame(t, src, got)
 		require.Equal(t, src.Handle, got.Handle)
-		require.Equal(t, src.Type, got.Type)
-		require.Equal(t, src.Location, got.Location)
+		require.Equal(t, src.Type(), got.Type())
+		require.Equal(t, src.Location.Reveal(), got.Location.Reveal())
 		require.Equal(t, src.Catalog, got.Catalog)
 		require.Equal(t, src.Schema, got.Schema)
 
@@ -726,8 +741,7 @@ func TestSource_Clone(t *testing.T) {
 	t.Run("nil_options", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@test",
-			Type:     drivertype.SQLite,
-			Location: "/tmp/test.db",
+			Location: location.Parse(drivertype.SQLite, "/tmp/test.db"),
 		}
 
 		got := src.Clone()
@@ -738,8 +752,7 @@ func TestSource_Clone(t *testing.T) {
 	t.Run("empty_options", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@test",
-			Type:     drivertype.SQLite,
-			Location: "/tmp/test.db",
+			Location: location.Parse(drivertype.SQLite, "/tmp/test.db"),
 			Options:  options.Options{},
 		}
 
@@ -753,8 +766,7 @@ func TestSource_Clone(t *testing.T) {
 func TestSource_String(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
-		Location: "postgres://user:p_ssW0rd@localhost/sakila",
+		Location: location.Parse(drivertype.Pg, "postgres://user:p_ssW0rd@localhost/sakila"),
 	}
 
 	got := src.String()
@@ -766,50 +778,44 @@ func TestSource_String(t *testing.T) {
 	require.Contains(t, got, "xxxxx")
 }
 
-func TestSource_ShortLocation(t *testing.T) {
+func TestSource_Location_Short_Forms(t *testing.T) {
 	t.Run("driver syntax", func(t *testing.T) {
 		const loc = "password=synthetic;Database=reports"
-		src := &source.Source{Location: loc, Type: drivertype.Pg}
-		require.Equal(t, "password=xxxxx", src.ShortLocation())
-		src.Type = drivertype.MSSQL
-		require.Equal(t, "password=xxxxx;Database=reports", src.ShortLocation())
-		src.Type = drivertype.None
-		require.Equal(t, "password=xxxxx", src.ShortLocation())
+		src := &source.Source{Location: location.Parse(drivertype.Pg, loc)}
+		require.Equal(t, "password=xxxxx", src.Location.Short())
+		src.Location = src.Location.WithType(drivertype.MSSQL)
+		require.Equal(t, "password=xxxxx;Database=reports", src.Location.Short())
+		src.Location = src.Location.WithType(drivertype.None)
+		require.Equal(t, "password=xxxxx", src.Location.Short())
 	})
 
 	t.Run("document filename", func(t *testing.T) {
-		src := &source.Source{Location: "server=west;token=summary.csv", Type: drivertype.CSV}
-		require.Equal(t, src.Location, src.ShortLocation())
-		src.Location = "year={2026/12};token=summary.csv"
-		require.Equal(t, "12};token=summary.csv", src.ShortLocation())
+		src := &source.Source{Location: location.Parse(drivertype.CSV, "server=west;token=summary.csv")}
+		require.Equal(t, src.Location.Reveal(), src.Location.Short())
+		src.Location = src.Location.WithText("year={2026/12};token=summary.csv")
+		require.Equal(t, "12};token=summary.csv", src.Location.Short())
 	})
 
 	t.Run("resolved keyword password", func(t *testing.T) {
-		src := &source.Source{Location: `host=db password='${env:PASS}'`, Type: drivertype.Pg}
-		require.Equal(t, src.Location, src.ShortLocation())
-		src.SecretsResolved = true
-		require.Equal(t, "host=db password=xxxxx", src.ShortLocation())
-	})
-
-	t.Run("nil_source", func(t *testing.T) {
-		var src *source.Source
-		got := src.ShortLocation()
-		require.Empty(t, got)
+		src := &source.Source{Location: location.Parse(drivertype.Pg, `host=db password='${env:PASS}'`)}
+		require.Equal(t, src.Location.Reveal(), src.Location.Short())
+		src.Location = location.ParseLiteral(src.Type(), src.Location.Reveal())
+		require.Equal(t, "host=db password=xxxxx", src.Location.Short())
 	})
 
 	t.Run("postgres", func(t *testing.T) {
 		src := &source.Source{
-			Location: "postgres://user:pass@localhost/sakila",
+			Location: location.Parse(drivertype.None, "postgres://user:pass@localhost/sakila"),
 		}
-		got := src.ShortLocation()
+		got := src.Location.Short()
 		require.Equal(t, "user@localhost/sakila", got)
 	})
 
 	t.Run("file_path", func(t *testing.T) {
 		src := &source.Source{
-			Location: "/path/to/data.xlsx",
+			Location: location.Parse(drivertype.None, "/path/to/data.xlsx"),
 		}
-		got := src.ShortLocation()
+		got := src.Location.Short()
 		require.Equal(t, "data.xlsx", got)
 	})
 
@@ -819,27 +825,27 @@ func TestSource_ShortLocation(t *testing.T) {
 	// verbatim — they're already as short as they meaningfully get.
 	t.Run("placeholder_file_scheme", func(t *testing.T) {
 		const loc = "${file:/Users/me/work/pg.dsn}"
-		src := &source.Source{Location: loc}
-		require.Equal(t, loc, src.ShortLocation(),
+		src := &source.Source{Location: location.Parse(drivertype.None, loc)}
+		require.Equal(t, loc, src.Location.Short(),
 			"file: placeholder must not be sliced by filepath.Base")
 	})
 	t.Run("placeholder_keyring_scheme", func(t *testing.T) {
 		const loc = "${keyring:j2k7m3pxtz}"
-		src := &source.Source{Location: loc}
-		require.Equal(t, loc, src.ShortLocation())
+		src := &source.Source{Location: location.Parse(drivertype.None, loc)}
+		require.Equal(t, loc, src.Location.Short())
 	})
 	t.Run("placeholder_keyring_with_slash_in_body", func(t *testing.T) {
 		// Hand-crafted path with embedded '/' (shared namespacing,
 		// e.g. team/env/role). The '/' in the body must not trip
 		// filepath.Base.
 		const loc = "${keyring:acme/prod/db_pw}"
-		src := &source.Source{Location: loc}
-		require.Equal(t, loc, src.ShortLocation())
+		src := &source.Source{Location: location.Parse(drivertype.None, loc)}
+		require.Equal(t, loc, src.Location.Short())
 	})
 	t.Run("placeholder_env_scheme", func(t *testing.T) {
 		const loc = "${env:SAKILA_DSN}"
-		src := &source.Source{Location: loc}
-		require.Equal(t, loc, src.ShortLocation())
+		src := &source.Source{Location: location.Parse(drivertype.None, loc)}
+		require.Equal(t, loc, src.Location.Short())
 	})
 }
 
@@ -863,13 +869,7 @@ func TestSource_Group(t *testing.T) {
 	}
 }
 
-func TestSource_RedactedLocation_nil(t *testing.T) {
-	var src *source.Source
-	got := src.RedactedLocation()
-	require.Empty(t, got)
-}
-
-func TestSource_RedactedLocation_Placeholders(t *testing.T) {
+func TestSource_Location_Display_Placeholders(t *testing.T) {
 	tests := []struct {
 		name, loc, want string
 	}{
@@ -922,28 +922,27 @@ func TestSource_RedactedLocation_Placeholders(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &source.Source{Handle: "@h", Type: "postgres", Location: tc.loc}
-			require.Equal(t, tc.want, src.RedactedLocation())
+			src := &source.Source{Handle: "@h", Location: location.Parse("postgres", tc.loc)}
+			require.Equal(t, tc.want, src.Location.Display())
 		})
 	}
 }
 
-// TestSource_RedactedLocation_BareDollarBraceFallsThrough verifies that a
+// TestSource_Location_Display_BareDollarBraceFallsThrough verifies that a
 // bare "${" substring without a well-formed placeholder does NOT short-
-// circuit through the placeholder-aware path; it falls through to
-// location.Redact via the standard branch.
-func TestSource_RedactedLocation_BareDollarBraceFallsThrough(t *testing.T) {
-	// Unclosed ${ — ExtractRefs returns an error; RedactedLocation must
-	// fall through to location.Redact (not return the location verbatim).
-	// We construct a URL that location.Redact CAN handle (so we get an
-	// observable masking), with the malformed ${ in the query string:
+// circuit through the placeholder-aware path: its secrets are still masked.
+func TestSource_Location_Display_BareDollarBraceFallsThrough(t *testing.T) {
+	// Unclosed ${: ExtractRefs returns an error; Display must still mask the
+	// secrets (not return the location verbatim). We construct a URL that
+	// parses (so we get an observable masking), with the malformed ${ in the
+	// query string:
 	loc := "postgres://alice:hunter2@db/sakila?note=open${brace"
-	src := &source.Source{Handle: "@h", Type: "postgres", Location: loc}
-	got := src.RedactedLocation()
+	src := &source.Source{Handle: "@h", Location: location.Parse("postgres", loc)}
+	got := src.Location.Display()
 	require.NotContains(t, got, "hunter2",
 		"inline password must be masked even when ${ substring is malformed")
 	require.Contains(t, got, "${brace",
-		"the malformed ${ should be passed through unchanged by location.Redact")
+		"the malformed ${ should be passed through unchanged by Display")
 }
 
 func TestTarget(t *testing.T) {
@@ -959,48 +958,32 @@ func TestTarget(t *testing.T) {
 	})
 }
 
-func TestRedactSources(t *testing.T) {
-	t.Run("empty_slice", func(t *testing.T) {
-		got := source.RedactSources()
-		require.Empty(t, got)
-	})
+func TestSource_Record(t *testing.T) {
+	var nilSrc *source.Source
+	require.Nil(t, nilSrc.Record(location.Loc.Display))
 
-	t.Run("nil_elements", func(t *testing.T) {
-		got := source.RedactSources(nil, nil)
-		require.Len(t, got, 2)
-		require.Nil(t, got[0])
-		require.Nil(t, got[1])
-	})
+	var nilRec *source.Record
+	require.Nil(t, nilRec.Source())
 
-	t.Run("mixed", func(t *testing.T) {
-		src1 := &source.Source{
-			Handle:   "@db1",
-			Location: "postgres://user:secret@localhost/db1",
-		}
-		src2 := &source.Source{
-			Handle:   "@db2",
-			Location: "/path/to/file.db",
-		}
+	src := &source.Source{
+		Handle:   "@db1",
+		Location: location.Parse(drivertype.Pg, "postgres://user:secret@localhost/db1"),
+		Catalog:  "cat",
+		Schema:   "sch",
+		Options:  options.Options{"conn.max-open": 1},
+	}
 
-		got := source.RedactSources(src1, nil, src2)
-		require.Len(t, got, 3)
+	require.Equal(t, "postgres://user:xxxxx@localhost/db1", src.Record(location.Loc.Display).Location)
+	require.Equal(t, src, src.Record(location.Loc.Reveal).Source())
+	require.Contains(t, src.Location.Reveal(), "secret")
 
-		// Verify src1 is cloned and redacted
-		require.NotSame(t, src1, got[0])
-		require.Equal(t, src1.Handle, got[0].Handle)
-		require.Contains(t, got[0].Location, "xxxxx")
-		require.NotContains(t, got[0].Location, "secret")
-
-		// Verify nil is preserved
-		require.Nil(t, got[1])
-
-		// Verify src2 is cloned (no password to redact)
-		require.NotSame(t, src2, got[2])
-		require.Equal(t, src2.Location, got[2].Location)
-
-		// Verify original sources are not modified
-		require.Contains(t, src1.Location, "secret")
-	})
+	// A resolved location is literal, so text shaped like a placeholder is a
+	// password, and is masked.
+	src.Location = src.Location.WithText("postgres://user@localhost/db1?password=${env:PW}")
+	require.Equal(t, src.Location.Reveal(), src.Record(location.Loc.Display).Location)
+	src.Location = location.ParseLiteral(src.Type(), src.Location.Reveal())
+	require.Equal(t, "postgres://user@localhost/db1?password=xxxxx", src.Record(location.Loc.Display).Location)
+	require.Equal(t, src.Location.Reveal(), src.Record(location.Loc.Reveal).Location)
 }
 
 func TestReservedHandles(t *testing.T) {
@@ -1060,7 +1043,7 @@ func TestCollection_Clone(t *testing.T) {
 		require.NoError(t, err)
 		require.NotSame(t, src1, cloneSrc1)
 		require.Equal(t, src1.Handle, cloneSrc1.Handle)
-		require.Equal(t, src1.Location, cloneSrc1.Location)
+		require.Equal(t, src1.Location.Reveal(), cloneSrc1.Location.Reveal())
 
 		// Verify modifying clone doesn't affect original
 		require.NoError(t, clone.Remove("@src1"))
@@ -1209,15 +1192,21 @@ func TestCollection_String(t *testing.T) {
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(newSource("@sakila")))
 
+	require.NoError(t, coll.Add(&source.Source{
+		Handle: "@pg", Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
+	}))
+
 	s := coll.String()
-	require.NotEmpty(t, s)
+	require.Contains(t, s, "@sakila")
+	require.Contains(t, s, "@pg")
+	require.NotContains(t, s, "hunter2")
 }
 
 func TestCollection_MarshalJSON(t *testing.T) {
 	coll := &source.Collection{}
 
 	// Empty collection
-	data, err := json.Marshal(coll)
+	data, err := json.Marshal(coll.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 	require.NotNil(t, data)
 
@@ -1229,7 +1218,7 @@ func TestCollection_MarshalJSON(t *testing.T) {
 	_, err = coll.SetActive(src1.Handle, false)
 	require.NoError(t, err)
 
-	data, err = json.Marshal(coll)
+	data, err = json.Marshal(coll.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 	require.Contains(t, string(data), "@src1")
 	require.Contains(t, string(data), "@prod/src2")
@@ -1246,7 +1235,7 @@ func TestCollection_UnmarshalJSON(t *testing.T) {
 	_, err := original.SetActive(src1.Handle, false)
 	require.NoError(t, err)
 
-	data, err := json.Marshal(original)
+	data, err := json.Marshal(original.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 
 	// Unmarshal into new collection
@@ -1264,15 +1253,15 @@ func TestCollection_UnmarshalJSON(t *testing.T) {
 	restoredSrc1, err := restored.Get("@src1")
 	require.NoError(t, err)
 	require.Equal(t, src1.Handle, restoredSrc1.Handle)
-	require.Equal(t, src1.Type, restoredSrc1.Type)
-	require.Equal(t, src1.Location, restoredSrc1.Location)
+	require.Equal(t, src1.Type(), restoredSrc1.Type())
+	require.Equal(t, src1.Location.Reveal(), restoredSrc1.Location.Reveal())
 }
 
 func TestCollection_MarshalYAML(t *testing.T) {
 	coll := &source.Collection{}
 
 	// Empty collection
-	data, err := yaml.Marshal(coll)
+	data, err := yaml.Marshal(coll.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 	require.NotNil(t, data)
 
@@ -1284,7 +1273,7 @@ func TestCollection_MarshalYAML(t *testing.T) {
 	_, err = coll.SetActive(src1.Handle, false)
 	require.NoError(t, err)
 
-	data, err = yaml.Marshal(coll)
+	data, err = yaml.Marshal(coll.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 	require.Contains(t, string(data), "@src1")
 	require.Contains(t, string(data), "@prod/src2")
@@ -1301,7 +1290,7 @@ func TestCollection_UnmarshalYAML(t *testing.T) {
 	_, err := original.SetActive(src1.Handle, false)
 	require.NoError(t, err)
 
-	data, err := yaml.Marshal(original)
+	data, err := yaml.Marshal(original.Record(location.Loc.Reveal))
 	require.NoError(t, err)
 
 	// Unmarshal into new collection
@@ -1319,7 +1308,7 @@ func TestCollection_UnmarshalYAML(t *testing.T) {
 	restoredSrc1, err := restored.Get("@src1")
 	require.NoError(t, err)
 	require.Equal(t, src1.Handle, restoredSrc1.Handle)
-	require.Equal(t, src1.Type, restoredSrc1.Type)
+	require.Equal(t, src1.Type(), restoredSrc1.Type())
 }
 
 func TestGroup_String(t *testing.T) {
@@ -1412,43 +1401,42 @@ func TestGroup_AllGroups(t *testing.T) {
 	require.Len(t, groups, 4) // root, sub1, sub1/nested, sub2
 }
 
-func TestRedactGroup(t *testing.T) {
-	// nil group - should not panic
-	source.RedactGroup(nil)
-
-	// Group with sources containing passwords
-	src := &source.Source{
-		Handle:   "@db",
-		Type:     drivertype.Pg,
-		Location: "postgres://user:secret_password@localhost/db",
-	}
+func TestGroup_Record(t *testing.T) {
+	var nilGroup *source.Group
+	require.Nil(t, nilGroup.Record(location.Loc.Display))
 
 	g := &source.Group{
-		Name:    "prod",
-		Sources: []*source.Source{src},
+		Name: "prod",
+		Sources: []*source.Source{
+			{
+				Handle:   "@db",
+				Location: location.Parse(drivertype.Pg, "postgres://user:secret_password@localhost/db"),
+			},
+		},
 		Groups: []*source.Group{
 			{
 				Name: "prod/sub",
 				Sources: []*source.Source{
 					{
 						Handle:   "@db2",
-						Type:     drivertype.MySQL,
-						Location: "mysql://user:another_secret@localhost/db",
+						Location: location.Parse(drivertype.MySQL, "mysql://user:another_secret@localhost/db"),
 					},
 				},
 			},
 		},
 	}
 
-	// Verify original location has password
-	require.Contains(t, g.Sources[0].Location, "secret_password")
-	require.Contains(t, g.Groups[0].Sources[0].Location, "another_secret")
+	rec := g.Record(location.Loc.Display)
+	require.Equal(t, "postgres://user:xxxxx@localhost/db", rec.Sources[0].Location)
+	require.Equal(t, "mysql://user:xxxxx@localhost/db", rec.Groups[0].Sources[0].Location)
 
-	source.RedactGroup(g)
+	rec = g.Record(location.Loc.Reveal)
+	require.Equal(t, g.Sources[0].Location.Reveal(), rec.Sources[0].Location)
+	require.Equal(t, g.Groups[0].Sources[0].Location.Reveal(), rec.Groups[0].Sources[0].Location)
 
-	// Verify locations are redacted
-	require.NotContains(t, g.Sources[0].Location, "secret_password")
-	require.NotContains(t, g.Groups[0].Sources[0].Location, "another_secret")
+	// The record doesn't share anything with the group.
+	require.Contains(t, g.Sources[0].Location.Reveal(), "secret_password")
+	require.Contains(t, g.Groups[0].Sources[0].Location.Reveal(), "another_secret")
 }
 
 func TestVerifyIntegrity(t *testing.T) {
@@ -1531,15 +1519,27 @@ func addSrc(t *testing.T, coll *source.Collection, handle string) {
 	require.NoError(t, coll.Add(newSource(handle)))
 }
 
-// TestCollection_Data exercises Collection.Data, including the nil
+// TestCollection_Record exercises Collection.Record, including the nil
 // receiver guard.
-func TestCollection_Data(t *testing.T) {
+func TestCollection_Record(t *testing.T) {
 	var nilColl *source.Collection
-	require.Nil(t, nilColl.Data())
+	require.Nil(t, nilColl.Record(location.Loc.Reveal))
 
 	coll := &source.Collection{}
-	addSrc(t, coll, "@src1")
-	require.NotNil(t, coll.Data())
+	src := newSource("@src1")
+	src.Options = options.Options{"conn.max-open": 1}
+	require.NoError(t, coll.Add(src))
+
+	rec := coll.Record(location.Loc.Reveal)
+	require.Len(t, rec.Sources, 1)
+
+	// Modifying the record leaves the collection as it was.
+	rec.Sources[0].Location = "changed"
+	rec.Sources[0].Options["conn.max-open"] = 2
+	rec.Sources[0] = nil
+	require.NotEqual(t, "changed", src.Location.Reveal())
+	require.Equal(t, 1, src.Options["conn.max-open"])
+	require.Len(t, coll.Sources(), 1)
 }
 
 // TestCollection_Add_errPaths covers the error branches of Add.
@@ -2170,31 +2170,36 @@ func TestCollection_Unmarshal_errPaths(t *testing.T) {
 	}))
 }
 
-// TestSource_Location_SecretsResolved verifies that a resolved location
+// TestSource_Location_Resolved verifies that a resolved location
 // is displayed as literal text. Once resolved, text shaped like a
 // ${scheme:path} placeholder came from a secret value, so it must be
 // masked like any other literal and not preserved as a template.
-func TestSource_Location_SecretsResolved(t *testing.T) {
+func TestSource_Location_Resolved(t *testing.T) {
 	const pw = "p_ssW0rd"
 
 	t.Run("short", func(t *testing.T) {
 		src := &source.Source{
-			Handle:          "@data",
-			Type:            drivertype.CSV,
-			Location:        "/data/${file:alice:" + pw + "@db}.csv",
-			SecretsResolved: true,
+			Handle:   "@data",
+			Location: location.ParseLiteral(drivertype.CSV, "/data/${file:alice:"+pw+"@db}.csv"),
 		}
-		require.Equal(t, "${file:alice:xxxxx@db}.csv", src.ShortLocation())
+		require.Equal(t, "${file:alice:xxxxx@db}.csv", src.Location.Short())
 	})
 
 	t.Run("redacted", func(t *testing.T) {
 		// The resolved password is literally "${env:p_ssW0rd}".
 		src := &source.Source{
-			Handle:          "@app",
-			Type:            drivertype.SQLite,
-			Location:        "sqlite3:///data/app.db?_auth_pass=${env:" + pw + "}",
-			SecretsResolved: true,
+			Handle:   "@app",
+			Location: location.ParseLiteral(drivertype.SQLite, "sqlite3:///data/app.db?_auth_pass=${env:"+pw+"}"),
 		}
-		require.Equal(t, "sqlite3:///data/app.db?_auth_pass=xxxxx", src.RedactedLocation())
+		require.Equal(t, "sqlite3:///data/app.db?_auth_pass=xxxxx", src.Location.Display())
 	})
+}
+
+func TestSource_Type(t *testing.T) {
+	require.Equal(t, drivertype.None, (*source.Source)(nil).Type())
+	src := &source.Source{Handle: "@a", Location: location.ParseLiteral(drivertype.CSV, "/a$$.csv")}
+	require.Equal(t, drivertype.CSV, src.Clone().Type())
+	src.Location = src.Location.WithType(drivertype.TSV)
+	require.Equal(t, drivertype.TSV, src.Type())
+	require.True(t, src.Location.Resolved())
 }

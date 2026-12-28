@@ -268,7 +268,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 // connInput returns the connection string that doOpen passes to go-mssqldb.
 func connInput(ctx context.Context, src *source.Source) (string, error) {
 	log := lg.FromContext(ctx)
-	loc := src.Location
+	loc := src.Location.Reveal()
 	cfg, err := msdsn.Parse(loc)
 	if err != nil {
 		return "", errw(err)
@@ -281,7 +281,7 @@ func connInput(ctx context.Context, src *source.Source) (string, error) {
 			"Using catalog as database in connection string",
 			lga.Src, src,
 			lga.Catalog, src.Catalog,
-			lga.Conn, location.RedactLiteral(loc),
+			lga.Conn, location.ParseLiteral(drivertype.MSSQL, loc).Display(),
 		)
 	}
 
@@ -307,8 +307,8 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.MSSQL {
-		return nil, errz.Errorf("expected driver type %q but got %q", drivertype.MSSQL, src.Type)
+	if src.Type() != drivertype.MSSQL {
+		return nil, errz.Errorf("expected driver type %q but got %q", drivertype.MSSQL, src.Type())
 	}
 	return src, nil
 }

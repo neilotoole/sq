@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -45,9 +46,9 @@ func newScriptTestFor(t *testing.T, typ drivertype.Type) *scriptTest {
 	t.Helper()
 	th := testh.New(t)
 	src := th.Add(&source.Source{
-		Handle:   "@script",
-		Type:     typ,
-		Location: typ.String() + "://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "script.db")),
+		Handle: "@script",
+		Location: location.Parse(typ,
+			typ.String()+"://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "script.db"))),
 	})
 	return &scriptTest{th: th, src: src, grip: th.Open(src)}
 }
@@ -238,7 +239,7 @@ func TestExecScript_FailInTx(t *testing.T) {
 
 	require.Equal(t, int64(0), st.th.RowCount(st.src, "t"))
 	// Another connection could write only once the script's is closed.
-	db, err := sql.Open("sqlite3", strings.TrimPrefix(st.src.Location, "sqlite3://")+"?_busy_timeout=10")
+	db, err := sql.Open("sqlite3", strings.TrimPrefix(st.src.Location.Reveal(), "sqlite3://")+"?_busy_timeout=10")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	_, err = db.ExecContext(st.th.Context, "INSERT INTO t VALUES (2)")

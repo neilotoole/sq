@@ -181,7 +181,7 @@ func TestInspect_HiddenDefinitions_SQLServer(t *testing.T) {
 // can't reset a session that is impersonating.
 func openAs(t *testing.T, src *source.Source, principalType, name string) *sql.DB {
 	t.Helper()
-	connector, err := mssql.NewConnector(src.Location)
+	connector, err := mssql.NewConnector(src.Location.Reveal())
 	require.NoError(t, err)
 	connector.SessionInitSQL = "EXECUTE AS " + principalType + " = '" + name + "'"
 	db := sql.OpenDB(connector)

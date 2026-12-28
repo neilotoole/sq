@@ -36,7 +36,7 @@ func TestConnect_Golden(t *testing.T) {
 	got := loccorpus.Connect(t, drivertype.SQLite, driver.ResolveSourceSecrets,
 		func(src *source.Source) string {
 			src = src.Clone()
-			src.Location = createFileIn(t, dir, src.Location)
+			src.Location = src.Location.WithText(createFileIn(t, dir, src.Location.Reveal()))
 			record := connectRecord(src)
 			for _, d := range []string{dir, (&url.URL{Path: dir}).EscapedPath()} {
 				record = strings.ReplaceAll(record, d, "<tmp>")

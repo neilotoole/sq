@@ -7,7 +7,6 @@ import (
 	"github.com/neilotoole/sq/cli/output/commonw"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -37,9 +36,7 @@ func (w *mdWriter) TableMetadata(md *metadata.Table) error {
 // SourceMetadata implements output.MetadataWriter.
 func (w *mdWriter) SourceMetadata(md *metadata.Source, showSchema bool) error {
 	md2 := *md // Shallow copy is fine
-	if w.pr.Redact {
-		md2.Location = location.Redact(md2.Location)
-	}
+	md2.Location = md.Location.MarshalAs(w.pr.LocText()(md.Location))
 
 	if showSchema {
 		md2.Tables = commonw.TablesForOutput(md2.Tables)
@@ -47,7 +44,7 @@ func (w *mdWriter) SourceMetadata(md *metadata.Source, showSchema bool) error {
 	}
 
 	// Don't render "tables", "table_count", and "view_count"
-	type mdNoSchema struct { //nolint:govet // field alignment
+	type mdNoSchema struct {
 		metadata.Source
 		Tables     *[]*metadata.Table `json:"tables,omitempty"`
 		TableCount *int64             `json:"table_count,omitempty"`

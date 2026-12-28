@@ -18,7 +18,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -129,17 +128,13 @@ func (w *mdWriter) doSourceMetaNoSchema(md *metadata.Source) error {
 	w.tbl.tblImpl.SetColTrans(4, w.tbl.pr.Muted.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(5, w.tbl.pr.Muted.SprintFunc())
 
-	loc := md.Location
-	if w.tbl.pr.Redact {
-		loc = location.Redact(loc)
-	}
 	row := []string{
 		md.Handle,
 		md.Driver.String(),
 		md.Name,
 		md.FQName,
 		w.tbl.pr.Number.Sprint(stringz.FormatSize(md.Size)),
-		loc,
+		w.tbl.pr.LocText()(md.Location),
 	}
 
 	w.tbl.tblImpl.SetHeader(headers)
@@ -500,10 +495,6 @@ func (w *mdWriter) doSourceMetaFull(md *metadata.Source) error {
 	w.tbl.tblImpl.SetColTrans(6, w.tbl.pr.Number.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(7, w.tbl.pr.Muted.SprintFunc())
 
-	loc := md.Location
-	if w.tbl.pr.Redact {
-		loc = location.Redact(loc)
-	}
 	row = []string{
 		md.Handle,
 		md.Driver.String(),
@@ -512,7 +503,7 @@ func (w *mdWriter) doSourceMetaFull(md *metadata.Source) error {
 		w.tbl.pr.Number.Sprint(stringz.FormatSize(md.Size)),
 		strconv.FormatInt(md.TableCount, 10),
 		strconv.FormatInt(md.ViewCount, 10),
-		loc,
+		w.tbl.pr.LocText()(md.Location),
 	}
 
 	w.tbl.tblImpl.SetHeader(headers)

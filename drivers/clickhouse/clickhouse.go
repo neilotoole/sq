@@ -72,7 +72,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -145,7 +144,7 @@ func locationWithDatabase(loc, dbName string) (string, error) {
 // Anything that opens a connection must use this location: otherwise, it would
 // read or write tables in another database than src's other connections.
 func connLocation(src *source.Source) (loc string, portAdded int, err error) {
-	if loc, portAdded, err = locationWithDefaultPort(src.Location); err != nil {
+	if loc, portAdded, err = locationWithDefaultPort(src.Location.Reveal()); err != nil {
 		return "", 0, err
 	}
 	if src.Schema != "" {
@@ -692,8 +691,8 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != Type {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	if src.Type() != Type {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
 
 	// If the location contains a ${scheme:path} secret placeholder, skip
@@ -701,12 +700,12 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// placeholder. The same locationWithDefaultPort call runs at Open
 	// time on the resolved location, so the default port is still applied.
 	//
-	// Use secret.ExtractRefs rather than a "${"-substring scan: a literal
+	// Use Location.Refs rather than a "${"-substring scan: a literal
 	// "${" or escaped "$${...}" in src.Location is not actually a
 	// placeholder and shouldn't suppress the port-application path. A
 	// malformed-placeholder error here surfaces as ValidateSource's
 	// error rather than producing a confusing url.Parse failure later.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -716,7 +715,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 
 	// Apply default port if not specified. Unlike some other database drivers
 	// (e.g. pgx for Postgres), clickhouse-go does not apply a default port.
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+	loc, portAdded, err := locationWithDefaultPort(src.Location.Reveal())
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -728,7 +727,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 			lga.Default, portAdded,
 		)
 		src = src.Clone()
-		src.Location = loc
+		src.Location = src.Location.WithText(loc)
 	}
 
 	return src, nil

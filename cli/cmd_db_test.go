@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -47,8 +48,7 @@ func TestCmdDB_Placeholder_Resolved(t *testing.T) {
 			tr := testrun.New(th.Context, t, nil)
 			tr.Add(source.Source{
 				Handle:   handle,
-				Type:     drivertype.Pg,
-				Location: "postgres://alice:${env:" + envar + "}@db.acme.com:5432/sakila",
+				Location: location.Parse(drivertype.Pg, "postgres://alice:${env:"+envar+"}@db.acme.com:5432/sakila"),
 			})
 
 			require.NoError(t, tr.Exec(tc.args...))

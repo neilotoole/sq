@@ -22,7 +22,6 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -131,8 +130,8 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != d.typ {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", d.typ, src.Type)
+	if src.Type() != d.typ {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", d.typ, src.Type())
 	}
 
 	return src, nil
@@ -208,9 +207,9 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 
 	md.Handle = g.src.Handle
 	md.Location = g.src.Location
-	md.Driver = g.src.Type
+	md.Driver = g.src.Type()
 
-	md.Name, err = location.Filename(g.src.Location)
+	md.Name, err = g.src.Location.Filename()
 	if err != nil {
 		return nil, err
 	}

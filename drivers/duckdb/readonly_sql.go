@@ -9,6 +9,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // Compile-time check: driveri implements driver.ReadOnlyEscapeDetector.
@@ -39,7 +40,7 @@ var _ driver.ReadOnlyEscapeDetector = (*driveri)(nil)
 // It can't detect everything. For example, a secret for DuckLake can have the
 // option READ_WRITE for the database with the metadata, and ATTACH then uses it.
 // The secret can be from an earlier session.
-func (d *driveri) DetectReadOnlyEscape(loc, stmt string) (escape string, err error) {
+func (d *driveri) DetectReadOnlyEscape(loc location.Loc, stmt string) (escape string, err error) {
 	writable := !d.CanReopenReadOnly(loc)
 	stmts := splitSQL(stmt)
 	attaches, known := 0, true

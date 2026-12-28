@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -108,7 +109,7 @@ func TestPeekActiveSrc_Script(t *testing.T) {
 	defer func() { require.NoError(t, pr.Close()) }()
 	defer func() { require.NoError(t, pw.Close()) }()
 
-	src := &source.Source{Handle: "@a", Type: drivertype.SQLite, Location: "sqlite3://a.db"}
+	src := &source.Source{Handle: "@a", Location: location.Parse(drivertype.SQLite, "sqlite3://a.db")}
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(src))
 	_, err = coll.SetActive(src.Handle, false)

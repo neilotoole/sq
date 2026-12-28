@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func TestSourceWithBaseOptions_nil(t *testing.T) {
@@ -39,7 +40,9 @@ func TestGrips_Open_BaseOptions(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			gs, _ := newFakeGrips(nil)
-			src := &source.Source{Handle: "@fake", Type: drivertype.Pg, Options: tc.srcOpts.Clone()}
+			src := &source.Source{
+				Handle: "@fake", Location: location.Parse(drivertype.Pg, ""), Options: tc.srcOpts.Clone(),
+			}
 
 			grip, err := gs.Open(ctx, src, driver.ModeReadOnly)
 			require.NoError(t, err)

@@ -257,8 +257,8 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	md := &metadata.Source{
 		Handle:   src.Handle,
 		Location: src.Location,
-		Driver:   src.Type,
-		DBDriver: src.Type,
+		Driver:   src.Type(),
+		DBDriver: src.Type(),
 	}
 
 	// Fetch DuckDB version.
@@ -288,7 +288,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	md.Schema = schema
 	md.FQName = md.Name + "." + schema
 
-	if fp := filePathFromLocation(src.Location); fp != "" {
+	if fp := filePathFromLocation(src.Location.Reveal()); fp != "" {
 		fi, err := os.Stat(fp)
 		if err != nil {
 			return nil, errz.Wrapf(err, "stat duckdb file for %s", src.Handle)

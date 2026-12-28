@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // pgLoc is a sample postgres connection location for unit tests
@@ -79,12 +80,14 @@ func TestDriver_Renderer(t *testing.T) {
 func TestDriver_ValidateSource(t *testing.T) {
 	d := &driveri{log: lg.Discard()}
 
-	src := &source.Source{Handle: "@h", Type: drivertype.Pg, Location: pgLoc}
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.Pg, pgLoc)}
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
 	require.Same(t, src, got)
 
-	_, err = d.ValidateSource(&source.Source{Handle: "@h", Type: drivertype.Type("mysql")})
+	_, err = d.ValidateSource(&source.Source{
+		Handle: "@h", Location: location.Parse(drivertype.Type("mysql"), ""),
+	})
 	require.Error(t, err)
 }
 
@@ -237,26 +240,30 @@ func TestTblfmt(t *testing.T) {
 
 func TestGetPoolConfig(t *testing.T) {
 	// Basic parse.
-	src := &source.Source{Handle: "@h", Type: drivertype.Pg, Location: pgLoc}
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.Pg, pgLoc)}
 	cfg, err := getPoolConfig(src, false)
 	require.NoError(t, err)
 	require.Equal(t, "sakila", cfg.ConnConfig.Database)
 
 	// Catalog override rewrites the database in the connection string.
-	src2 := &source.Source{Handle: "@h", Type: drivertype.Pg, Location: pgLoc, Catalog: "other_db"}
+	src2 := &source.Source{
+		Handle: "@h", Location: location.Parse(drivertype.Pg, pgLoc), Catalog: "other_db",
+	}
 	cfg2, err := getPoolConfig(src2, false)
 	require.NoError(t, err)
 	require.Equal(t, "other_db", cfg2.ConnConfig.Database)
 
 	// includeConnTimeout sets connect_timeout in the conn string.
-	src3 := &source.Source{Handle: "@h", Type: drivertype.Pg, Location: pgLoc}
+	src3 := &source.Source{Handle: "@h", Location: location.Parse(drivertype.Pg, pgLoc)}
 	src3.Options = options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second}
 	cfg3, err := getPoolConfig(src3, true)
 	require.NoError(t, err)
 	require.Equal(t, 7*time.Second, cfg3.ConnConfig.ConnectTimeout)
 
 	// A malformed location is an error.
-	_, err = getPoolConfig(&source.Source{Handle: "@h", Type: drivertype.Pg, Location: "://bad"}, false)
+	_, err = getPoolConfig(&source.Source{
+		Handle: "@h", Location: location.Parse(drivertype.Pg, "://bad"),
+	}, false)
 	require.Error(t, err)
 }
 
@@ -281,7 +288,7 @@ func TestGetPoolConfig_CatalogOverrideURL(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &source.Source{Location: tc.location, Catalog: "other_db"}
+			src := &source.Source{Location: location.Parse(drivertype.None, tc.location), Catalog: "other_db"}
 			for _, includeConnTimeout := range []bool{false, true} {
 				cfg, err := getPoolConfig(src, includeConnTimeout)
 				require.NoError(t, err)
@@ -323,7 +330,9 @@ func TestGetPoolConfig_CatalogSearchPath(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &source.Source{Location: pgLoc + "?" + tc.query, Catalog: tc.catalog, Schema: tc.schema}
+			src := &source.Source{
+				Location: location.Parse(drivertype.None, pgLoc+"?"+tc.query), Catalog: tc.catalog, Schema: tc.schema,
+			}
 			for _, includeConnTimeout := range []bool{false, true} {
 				cfg, err := getPoolConfig(src, includeConnTimeout)
 				require.NoError(t, err)
@@ -340,7 +349,10 @@ func TestGetPoolConfig_CatalogSearchPath(t *testing.T) {
 }
 
 func TestGetPoolConfig_SameCatalogUserinfo(t *testing.T) {
-	src := &source.Source{Location: "postgres://alice:p?ss@localhost/sakila?search_path=reports", Catalog: "sakila"}
+	src := &source.Source{
+		Location: location.Parse(drivertype.None, "postgres://alice:p?ss@localhost/sakila?search_path=reports"),
+		Catalog:  "sakila",
+	}
 	cfg, err := getPoolConfig(src, false)
 	require.NoError(t, err)
 	require.Equal(t, "p?ss", cfg.ConnConfig.Password)
@@ -350,14 +362,14 @@ func TestGetPoolConfig_SameCatalogUserinfo(t *testing.T) {
 func TestGetPoolConfig_CatalogKeepsPGOptions(t *testing.T) {
 	const opts = "-c search_path=reports"
 	t.Setenv("PGOPTIONS", opts)
-	cfg, err := getPoolConfig(&source.Source{Location: pgLoc, Catalog: "other"}, false)
+	cfg, err := getPoolConfig(&source.Source{Location: location.Parse(drivertype.None, pgLoc), Catalog: "other"}, false)
 	require.NoError(t, err)
 	require.Equal(t, opts, cfg.ConnConfig.RuntimeParams["options"])
 }
 
 func TestGetPoolConfig_PathlessURLTimeout(t *testing.T) {
 	src := &source.Source{
-		Location: "postgres://localhost?dbname=sakila&application_name=sq@cli",
+		Location: location.Parse(drivertype.None, "postgres://localhost?dbname=sakila&application_name=sq@cli"),
 		Options:  options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
 	}
 	cfg, err := getPoolConfig(src, true)

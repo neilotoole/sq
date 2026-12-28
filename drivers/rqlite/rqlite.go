@@ -55,7 +55,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -182,7 +181,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 // connInput returns the URL that doOpen passes to gorqlite, and the options that
 // it parses out of src's location.
 func connInput(ctx context.Context, src *source.Source) (string, dsnOpts, error) {
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+	loc, portAdded, err := locationWithDefaultPort(src.Location.Reveal())
 	if err != nil {
 		return "", dsnOpts{}, err
 	}
@@ -311,8 +310,8 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 // dsnFromLocation at every Open, but doing it here catches the
 // error at sq add time even when --skip-verify suppresses Ping.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Rqlite {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Rqlite, src.Type)
+	if src.Type() != drivertype.Rqlite {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Rqlite, src.Type())
 	}
 
 	// If the location contains a ${scheme:path} secret placeholder
@@ -320,13 +319,13 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// validation time: the URL grammar check runs at Open time on the
 	// resolved location instead.
 	//
-	// Use secret.ExtractRefs rather than a "${"-substring scan: a
+	// Use Location.Refs rather than a "${"-substring scan: a
 	// literal "${" or escaped "$${...}" in src.Location is not
 	// actually a placeholder and shouldn't suppress the grammar
 	// check. A malformed-placeholder error here surfaces as
 	// ValidateSource's error rather than producing a confusing
 	// parse failure later.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -337,7 +336,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// Reuse the dsnFromLocation parser, which performs the full
 	// grammar + contradiction validation. We discard the dsn and
 	// opts because we only want the error side-effect.
-	if _, _, err := dsnFromLocation(src.Location); err != nil {
+	if _, _, err := dsnFromLocation(src.Location.Reveal()); err != nil {
 		return nil, err
 	}
 	return src, nil

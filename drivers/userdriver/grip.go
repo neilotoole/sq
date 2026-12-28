@@ -10,7 +10,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -62,7 +61,7 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 
 	md.Handle = g.src.Handle
 	md.Location = g.src.Location
-	md.Name, err = location.Filename(g.src.Location)
+	md.Name, err = g.src.Location.Filename()
 	if err != nil {
 		return nil, err
 	}

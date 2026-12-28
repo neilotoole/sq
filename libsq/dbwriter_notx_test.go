@@ -676,7 +676,7 @@ ENGINE = MergeTree ORDER BY id`,
 			// ClickHouse's native batch API counts MaxBatchValues in rows;
 			// the default batch insert counts it in values.
 			batchRows := dl.MaxBatchValues
-			if src.Type != drivertype.ClickHouse {
+			if src.Type() != drivertype.ClickHouse {
 				batchRows = dl.MaxBatchValues / 2
 			}
 

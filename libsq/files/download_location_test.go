@@ -11,6 +11,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // TestFiles_NewReader_HTTPSecrets verifies that the server of a remote source
@@ -34,9 +35,8 @@ func TestFiles_NewReader_HTTPSecrets(t *testing.T) {
 
 	src := &source.Source{
 		Handle: "@remote",
-		Type:   drivertype.CSV,
-		Location: "http://alice:s3cret@" + strings.TrimPrefix(srvr.URL, "http://") +
-			"/data.csv?token=t0ken&page=2",
+		Location: location.Parse(drivertype.CSV, "http://alice:s3cret@"+strings.TrimPrefix(srvr.URL, "http://")+
+			"/data.csv?token=t0ken&page=2"),
 	}
 
 	r, err := fs.NewReader(ctx, src, false)

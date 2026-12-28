@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -42,7 +43,7 @@ func TestCmdRemove(t *testing.T) {
 func TestCmdRemoveOutput(t *testing.T) {
 	const loc = "postgres://user:example_password@localhost/demo"
 	src := func(handle string) source.Source {
-		return source.Source{Handle: handle, Type: drivertype.Pg, Location: loc}
+		return source.Source{Handle: handle, Location: location.Parse(drivertype.Pg, loc)}
 	}
 	for _, format := range []string{"--json", "--yaml"} {
 		t.Run(format, func(t *testing.T) {
@@ -52,7 +53,7 @@ func TestCmdRemoveOutput(t *testing.T) {
 					check := func(handles ...string) {
 						t.Helper()
 						require.NotContains(t, tr.Out.String(), "example_password")
-						var rows []source.Source
+						var rows []source.Record
 						if format == "--json" {
 							require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &rows))
 						} else {

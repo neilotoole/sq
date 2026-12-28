@@ -115,7 +115,7 @@ func (d *driveri) detectConnParams(ctx context.Context, src *source.Source,
 ) (url.Values, error) {
 	log := lg.FromContext(ctx)
 
-	loc, _, err := locationWithDefaultPort(src.Location)
+	loc, _, err := locationWithDefaultPort(src.Location.Reveal())
 	if err != nil {
 		// Malformed location: not detection's concern.
 		return nil, nil //nolint:nilerr,nilnil

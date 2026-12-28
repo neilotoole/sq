@@ -47,7 +47,7 @@ func (d *plannerDriver) DriverFor(drivertype.Type) (driver.Driver, error) { retu
 // Open implements driver.Driver.
 func (d *plannerDriver) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	src = src.Clone()
-	src.Type = drivertype.SQLite
+	src.Location = src.Location.WithType(drivertype.SQLite)
 	grip, err := d.SQLDriver.Open(ctx, src, mode)
 	if err != nil {
 		return nil, err
@@ -196,7 +196,8 @@ func newPlannerContext(t *testing.T, drvr *plannerDriver) (*testh.Helper, *libsq
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 
 	src := th.Source(sakila.SL3).Clone()
-	src.Handle, src.Type = "@pl", plannerType
+	src.Handle = "@pl"
+	src.Location = src.Location.WithType(plannerType)
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(src))
 	require.NoError(t, coll.Add(th.Source(sakila.SL3)))

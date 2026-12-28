@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -910,8 +911,7 @@ CREATE TABLE b (id INTEGER, w TEXT); INSERT INTO b VALUES (1, '%[1]s.b');`, name
 		require.NoError(t, db.Close())
 		require.NoError(t, coll.Add(&source.Source{
 			Handle:   "@" + name,
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + filepath.ToSlash(fpath),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(fpath)),
 		}))
 	}
 	_, err := coll.SetActive("@q", false)

@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -25,13 +26,12 @@ func setupPlaceholderCSVCache(t *testing.T, handle, envar string) (tr *testrun.T
 	t.Helper()
 
 	th := testh.New(t)
-	realLoc := th.Source(sakila.CSVActor).Location
+	realLoc := th.Source(sakila.CSVActor).Location.Reveal()
 	t.Setenv(envar, realLoc) // Setenv also restores the var on test cleanup.
 
 	phSrc := &source.Source{
 		Handle:   handle,
-		Type:     drivertype.CSV,
-		Location: "${env:" + envar + "}",
+		Location: location.Parse(drivertype.CSV, "${env:"+envar+"}"),
 	}
 
 	tr = testrun.New(th.Context, t, nil)
@@ -39,7 +39,7 @@ func setupPlaceholderCSVCache(t *testing.T, handle, envar string) (tr *testrun.T
 	require.NoError(t, tr.Exec("--csv", handle+".data"))
 
 	resolved := phSrc.Clone()
-	resolved.Location = realLoc
+	resolved.Location = resolved.Location.WithText(realLoc)
 	_, cacheDB, _, err := tr.Run.Files.CachePaths(resolved)
 	require.NoError(t, err)
 	require.True(t, ioz.FileAccessible(cacheDB),

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/golden"
 	"github.com/neilotoole/sq/testh/loccorpus"
 	"github.com/neilotoole/sq/testh/tu"
@@ -23,8 +24,7 @@ func TestCacheKey_Golden(t *testing.T) {
 		// fields changes the hash.
 		src := &source.Source{
 			Handle:   "@" + c.Name,
-			Type:     c.Type,
-			Location: c.Location,
+			Location: location.Parse(c.Type, c.Location),
 			Catalog:  "cat",
 			Schema:   "sch",
 		}

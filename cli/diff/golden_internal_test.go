@@ -6,6 +6,8 @@ import (
 
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/golden"
 	"github.com/neilotoole/sq/testh/loccorpus"
@@ -22,18 +24,18 @@ func TestSourceMeta_Golden(t *testing.T) {
 			continue
 		}
 
-		template, err := renderSourceMeta2YAML(&metadata.Source{Location: c.Location})
+		template, err := renderSourceMeta2YAML(&metadata.Source{Location: location.Parse(drivertype.None, c.Location)})
 		if err != nil {
 			template = golden.ErrText(err)
 		}
 
 		var resolved string
-		src := &source.Source{Handle: "@" + c.Name, Type: c.Type, Location: c.Location}
+		src := &source.Source{Handle: "@" + c.Name, Location: location.Parse(c.Type, c.Location)}
 		if src, err = driver.ResolveSourceSecrets(context.Background(), reg, src); err != nil {
 			resolved = golden.ErrText(err)
 		} else if resolved, err = renderSourceMeta2YAML(&metadata.Source{
-			Location:        src.Location,
-			SecretsResolved: true,
+			// The source is returned as it is if it has nothing to resolve.
+			Location: location.ParseLiteral(src.Type(), src.Location.Reveal()),
 		}); err != nil {
 			resolved = golden.ErrText(err)
 		}

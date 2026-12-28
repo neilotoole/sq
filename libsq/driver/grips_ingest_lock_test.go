@@ -26,6 +26,7 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -102,7 +103,7 @@ func newRemoteIngester(cacheDir, tmpDir string) (context.Context, *files.Files, 
 
 // remoteSource returns a remote CSV source at url.
 func remoteSource(url string) *source.Source {
-	return &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: url}
+	return &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, url)}
 }
 
 // readingIngestFn returns an ingest func that reads src to the end, as a
@@ -133,7 +134,9 @@ func newScratchSrcFn(onCreate func(name string)) driver.ScratchSrcFunc {
 		if err := os.WriteFile(name, nil, 0o600); err != nil {
 			return nil, nil, err
 		}
-		scratch := &source.Source{Handle: "@scratch", Type: drivertype.SQLite, Location: name}
+		scratch := &source.Source{
+			Handle: "@scratch", Location: location.Parse(drivertype.SQLite, name),
+		}
 		return scratch, func() error { return os.Remove(name) }, nil
 	}
 }
@@ -175,7 +178,7 @@ func newIngestTester(t *testing.T) *ingestTester {
 
 	csvPath := filepath.Join(tu.TempDir(t, "data"), "data.csv")
 	require.NoError(t, os.WriteFile(csvPath, []byte("a,b\n1,2\n"), 0o600))
-	it.src = &source.Source{Handle: "@csv", Type: drivertype.CSV, Location: csvPath}
+	it.src = &source.Source{Handle: "@csv", Location: location.Parse(drivertype.CSV, csvPath)}
 	return it
 }
 
@@ -202,7 +205,7 @@ func (it *ingestTester) leafLock(t *testing.T) string {
 // unchanged, on a filesystem with coarse timestamps.
 func (it *ingestTester) makeStale(t *testing.T) {
 	t.Helper()
-	require.NoError(t, os.WriteFile(it.src.Location, []byte("a,b\n3,4\n5,6\n"), 0o600))
+	require.NoError(t, os.WriteFile(it.src.Location.Reveal(), []byte("a,b\n3,4\n5,6\n"), 0o600))
 }
 
 // TestGrips_OpenIngest_holdsReadLock verifies that a grip on the ingest
@@ -333,10 +336,10 @@ func TestGrips_OpenIngest_otherProcessIngestedWhileWaiting(t *testing.T) {
 	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
 	_, _, checksumsPath, err := it.fs.CachePaths(it.src)
 	require.NoError(t, err)
-	sum, err := checksum.ForFile(it.src.Location)
+	sum, err := checksum.ForFile(it.src.Location.Reveal())
 	require.NoError(t, err)
 	tmp := checksumsPath + ".tmp"
-	require.NoError(t, checksum.WriteFile(tmp, sum, it.src.Location))
+	require.NoError(t, checksum.WriteFile(tmp, sum, it.src.Location.Reveal()))
 	require.NoError(t, os.Rename(tmp, checksumsPath))
 
 	var res result

@@ -476,7 +476,7 @@ func TestDriver_ErrorPaths(t *testing.T) {
 	t.Parallel()
 	th, s := requireOracle(t)
 
-	closedDB, err := sql.Open("oracle", s.src.Location)
+	closedDB, err := sql.Open("oracle", s.src.Location.Reveal())
 	require.NoError(t, err)
 	require.NoError(t, closedDB.Close())
 

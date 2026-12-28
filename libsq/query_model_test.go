@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -104,8 +105,7 @@ func TestQuery_documentSourceSchema(t *testing.T) {
 
 	jsonActor := &source.Source{
 		Handle:   "@json_actor",
-		Type:     drivertype.JSON,
-		Location: proj.Abs("drivers/json/testdata/actor.json"),
+		Location: location.Parse(drivertype.JSON, proj.Abs("drivers/json/testdata/actor.json")),
 	}
 
 	for _, tc := range []struct {

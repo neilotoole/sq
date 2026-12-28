@@ -1299,7 +1299,7 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 
 			// Always-populated fields.
 			require.NotEmpty(t, md.Handle, "Handle")
-			require.NotEmpty(t, md.Location, "Location")
+			require.NotEmpty(t, md.Location.Reveal(), "Location")
 			require.NotEmpty(t, md.Driver, "Driver")
 			require.NotEmpty(t, md.DBDriver, "DBDriver")
 			require.NotEmpty(t, md.Name, "Name")
@@ -1992,7 +1992,7 @@ func TestGrip_QualifyTable(t *testing.T) {
 			}
 			tbl := sakila.TblActor
 			catalogOnly := tablefq.New(tbl)
-			if src.Type == drivertype.DuckDB {
+			if src.Type() == drivertype.DuckDB {
 				// It isn't connected to the catalog, and could take CATALOG.TABLE to
 				// be SCHEMA.TABLE.
 				catalogOnly = tablefq.T{Catalog: catalog, Schema: "main", Table: tbl}
