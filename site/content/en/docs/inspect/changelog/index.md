@@ -42,7 +42,8 @@ This change affects `sq inspect @sales --expand` ([field reference](/docs/inspec
 
 - [`location`](/docs/inspect/source#source-location) now masks a secret parameter, such as
   `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as `${a:b}`.
-  Before, the value was shown. To show it, add `--reveal`. ([#2409])
+  Before, the value was shown. To show it, add `--reveal`. Other expanded text of that shape can be
+  escaped, such as `$%7Ba:b%7D`, or the whole location can be masked as `xxxxx`. ([#2409])
 
 ### Table output
 

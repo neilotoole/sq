@@ -12,6 +12,9 @@ import (
 // decoded. A record's location is a plain string, so whoever makes a record
 // chooses how locations are written. Records must not implement a marshaler:
 // sq's colorizing JSON encoder can't colorize a value that does.
+//
+// Printing or logging a Record redacts its location. The other records don't do
+// that, so don't log one whose locations were written with Loc.Reveal.
 
 // Record is a Source in the form that's stored in sq.yml and written as JSON or
 // YAML.
@@ -74,22 +77,29 @@ func (r *Record) Source() *Source {
 	}
 }
 
-// LogValue implements slog.LogValuer. The location is redacted, as
-// [Source.LogValue] does, so that logging a record doesn't show a password.
-func (r *Record) LogValue() slog.Value {
-	if r == nil {
-		return slog.Value{}
-	}
-	return r.Source().LogValue()
+// LogValue implements slog.LogValuer. The location is redacted, so that logging a
+// record doesn't show a password.
+func (r Record) LogValue() slog.Value {
+	return r.literal().LogValue()
 }
 
 // String returns a log/debug-friendly representation, with the location
 // redacted.
-func (r *Record) String() string {
-	if r == nil {
-		return "<nil>"
+func (r Record) String() string {
+	return r.literal().String()
+}
+
+// literal returns the Source that r holds, for LogValue and String, which only
+// show its location redacted. A record doesn't say if its location is a template
+// or resolved, so it's taken as resolved: then a password that looks like a
+// placeholder is masked too.
+func (r Record) literal() *Source {
+	return &Source{
+		Handle:   r.Handle,
+		Location: location.ParseLiteral(r.Type, r.Location),
+		Catalog:  r.Catalog,
+		Schema:   r.Schema,
 	}
-	return r.Source().String()
 }
 
 // Record returns s as a [Record], which can be encoded, writing the location with

@@ -22,7 +22,9 @@ import (
 //
 // Don't call Reveal through a type parameter, or through an unnamed struct or
 // interface type, such as struct{ Loc } or interface{ Reveal() string }. The lint
-// rule that limits which files may call it can't see those.
+// rule that limits which files may call it can't see those. Nor does it see a call
+// through a function value, such as the one that output.Printing.LocText returns,
+// or one in a file that isn't built on Linux, where CI runs lint.
 //
 // A failing require.Equal on a Loc, or on a struct that holds one, prints the
 // raw text in its diff, so tests with real credentials shouldn't compare that

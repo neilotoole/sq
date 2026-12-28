@@ -442,7 +442,9 @@ func (pr *Printing) SetTheme(p *theme.Palette) {
 
 // LocText returns the function that writes a source location for output:
 // location.Loc.Display, which masks secrets, if pr.Redact is true, and otherwise
-// location.Loc.Reveal.
+// location.Loc.Reveal. Redact is false in a zero Printing. The lint rule that
+// limits which files may read a location's raw text doesn't see calls of the
+// returned function, so use it only for output that the user asked for.
 func (pr *Printing) LocText() func(location.Loc) string {
 	if pr.Redact {
 		return location.Loc.Display

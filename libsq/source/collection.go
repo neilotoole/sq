@@ -64,21 +64,29 @@ func (c *Collection) Record(text func(location.Loc) string) *CollectionRecord {
 	}
 }
 
-// setRecord replaces c's data with that of rec. It drops any nil source entries
-// (a config whose sources list contains a null element decodes to a nil
-// *Record). This keeps the collection's no-nil-entry invariant so readers don't
-// have to.
-func (c *Collection) setRecord(rec *CollectionRecord) {
+// decode sets c's data from a [CollectionRecord] that unmarshal fills. As with
+// encoding/json, what the input doesn't have stays as it is, and a null is the
+// same as nothing. An error leaves c unchanged.
+//
+// It drops any nil source entries (a config whose sources list contains a null
+// element decodes to a nil *Record). This keeps the collection's no-nil-entry
+// invariant so readers don't have to.
+func (c *Collection) decode(unmarshal func(any) error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.data = collData{
-		ActiveSrc:   rec.ActiveSrc,
-		ActiveGroup: rec.ActiveGroup,
-		Sources: lo.Compact(lo.Map(rec.Sources, func(r *Record, _ int) *Source {
-			return r.Source()
-		})),
+	rec := &CollectionRecord{ActiveSrc: c.data.ActiveSrc, ActiveGroup: c.data.ActiveGroup}
+	if err := unmarshal(rec); err != nil {
+		return err
 	}
+
+	c.data.ActiveSrc, c.data.ActiveGroup = rec.ActiveSrc, rec.ActiveGroup
+	if rec.Sources != nil || c.data.Sources == nil {
+		c.data.Sources = lo.Compact(lo.Map(rec.Sources, func(r *Record, _ int) *Source {
+			return r.Source()
+		}))
+	}
+	return nil
 }
 
 // MarshalJSON implements json.Marshaler. It always returns an error: encode the
@@ -89,13 +97,7 @@ func (c *Collection) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (c *Collection) UnmarshalJSON(b []byte) error {
-	rec := &CollectionRecord{}
-	if err := json.Unmarshal(b, rec); err != nil {
-		return err
-	}
-
-	c.setRecord(rec)
-	return nil
+	return c.decode(func(v any) error { return json.Unmarshal(b, v) })
 }
 
 // MarshalYAML implements yaml.Marshaler. It always returns an error: encode the
@@ -106,13 +108,7 @@ func (c *Collection) MarshalYAML() (any, error) {
 
 // UnmarshalYAML implements yaml.Unmarshaler.
 func (c *Collection) UnmarshalYAML(unmarshal func(any) error) error {
-	rec := &CollectionRecord{}
-	if err := unmarshal(rec); err != nil {
-		return err
-	}
-
-	c.setRecord(rec)
-	return nil
+	return c.decode(unmarshal)
 }
 
 // Sources returns a new slice containing the set's sources.

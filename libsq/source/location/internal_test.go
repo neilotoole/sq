@@ -1136,6 +1136,9 @@ var dsnPositions = []struct {
 // String, Display, Short and Stripped don't contain it, whether the text is a
 // template or resolved. Short also mustn't contain the password of any of
 // dsnPositions.
+//
+// It only tries passwords made of letters. Part of a password that has characters
+// such as ':', '@' or "${" can be shown in some forms of location.
 func FuzzLoc(f *testing.F) {
 	for _, pw := range []string{"hunterhunter", "password", "postgres", "Zzzzzzzzzz"} {
 		f.Add(pw)

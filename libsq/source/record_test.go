@@ -56,6 +56,59 @@ sources:
 	require.Equal(t, drivertype.None, srcs[1].Type())
 }
 
+// TestCollection_Decode_Populated checks that decoding into a collection that
+// already has data changes only what the input has, as encoding/json does.
+func TestCollection_Decode_Populated(t *testing.T) {
+	testCases := []struct {
+		in          string
+		wantActive  string
+		wantGroup   string
+		wantHandles []string
+	}{
+		{in: `{}`, wantActive: "@a", wantGroup: "g", wantHandles: []string{"@a", "@g/b"}},
+		{in: `null`, wantActive: "@a", wantGroup: "g", wantHandles: []string{"@a", "@g/b"}},
+		{in: `{"active.group": "/"}`, wantActive: "@a", wantGroup: "/", wantHandles: []string{"@a", "@g/b"}},
+		{in: `{"active.source": "@g/b"}`, wantActive: "@g/b", wantGroup: "g", wantHandles: []string{"@a", "@g/b"}},
+		{in: `{"sources": null}`, wantActive: "@a", wantGroup: "g", wantHandles: []string{"@a", "@g/b"}},
+		{in: `{"sources": []}`, wantActive: "@a", wantGroup: "g", wantHandles: []string{}},
+		{
+			in:         `{"sources": [{"handle": "@c", "driver": "csv", "location": "/c.csv"}, null]}`,
+			wantActive: "@a", wantGroup: "g", wantHandles: []string{"@c"},
+		},
+	}
+
+	// All of these except a bare null are also YAML that decodes to a mapping.
+	decoders := map[string]func(data []byte, v any) error{"json": json.Unmarshal, "yaml": ioz.UnmarshallYAML}
+	for name, decode := range decoders {
+		for _, tc := range testCases {
+			if name == "yaml" && tc.in == "null" {
+				continue
+			}
+			t.Run(name+"/"+tc.in, func(t *testing.T) {
+				coll := &source.Collection{}
+				require.NoError(t, decode([]byte(`{"active.source": "@a", "active.group": "g", "sources": [
+{"handle": "@a", "driver": "postgres", "location": "postgres://u@h/d"},
+{"handle": "@g/b", "driver": "csv", "location": "/b.csv"}]}`), coll))
+				before := coll.Sources()
+				require.Len(t, before, 2)
+
+				require.NoError(t, decode([]byte(tc.in), coll))
+				rec := coll.Record(location.Loc.Reveal)
+				require.Equal(t, tc.wantActive, rec.ActiveSrc)
+				require.Equal(t, tc.wantGroup, rec.ActiveGroup)
+				handles := []string{}
+				for _, src := range coll.Sources() {
+					handles = append(handles, src.Handle)
+				}
+				require.Equal(t, tc.wantHandles, handles)
+				if len(handles) == 2 {
+					require.Same(t, before[0], coll.Sources()[0])
+				}
+			})
+		}
+	}
+}
+
 // requireEncodes requires that v encodes as wantJSON and wantYAML.
 func requireEncodes(t *testing.T, v any, wantJSON, wantYAML string) {
 	t.Helper()
@@ -180,29 +233,43 @@ func TestSource_Record_Driver(t *testing.T) {
 	}
 }
 
+// TestRecord_LogValue_String checks that printing or logging a record, or a
+// pointer to one, shows no password, even one that looks like a placeholder.
 func TestRecord_LogValue_String(t *testing.T) {
 	var nilRec *source.Record
-	require.Equal(t, "<nil>", nilRec.String())
-	require.True(t, nilRec.LogValue().Equal(slog.Value{}))
+	require.Equal(t, "<nil>", fmt.Sprint(nilRec))
 
-	src := &source.Source{
-		Handle:   "@a",
-		Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
-		Catalog:  "cat",
-		Schema:   "sch",
+	testCases := []struct {
+		loc  location.Loc
+		want string
+	}{
+		{
+			loc:  location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
+			want: "postgres://u:xxxxx@h/d",
+		},
+		{
+			loc:  location.ParseLiteral(drivertype.Pg, "postgres://u@h/d?password=${a:hunter2}"),
+			want: "postgres://u@h/d?password=xxxxx",
+		},
 	}
-	rec := src.Record(location.Loc.Reveal)
+	for _, tc := range testCases {
+		t.Run(tc.want, func(t *testing.T) {
+			src := &source.Source{Handle: "@a", Location: tc.loc, Catalog: "cat", Schema: "sch"}
+			rec := src.Record(location.Loc.Reveal)
 
-	const want = "@a|postgres|postgres://u:xxxxx@h/d"
-	require.Equal(t, want, rec.String())
-	for _, verb := range []string{"%s", "%v", "%+v"} {
-		require.Equal(t, want, fmt.Sprintf(verb, rec), verb)
+			want := "@a|postgres|" + tc.want
+			require.Equal(t, want, rec.String())
+			require.True(t, rec.LogValue().Equal(src.LogValue()))
+			for _, v := range []any{rec, *rec} {
+				for _, verb := range []string{"%s", "%v", "%+v"} {
+					require.Equal(t, want, fmt.Sprintf(verb, v), verb)
+				}
+
+				buf := &bytes.Buffer{}
+				slog.New(slog.NewJSONHandler(buf, nil)).Info("msg", "src", v)
+				require.Contains(t, buf.String(), tc.want)
+				require.NotContains(t, buf.String(), "hunter2")
+			}
+		})
 	}
-
-	require.True(t, rec.LogValue().Equal(src.LogValue()))
-
-	buf := &bytes.Buffer{}
-	slog.New(slog.NewJSONHandler(buf, nil)).Info("msg", "src", rec)
-	require.Contains(t, buf.String(), "postgres://u:xxxxx@h/d")
-	require.NotContains(t, buf.String(), "hunter2")
 }
