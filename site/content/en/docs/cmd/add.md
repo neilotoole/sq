@@ -23,7 +23,7 @@ A data source has three main elements:
 
 - `driver type`: such as `postgres`, or `csv`. You may also see this referred to as the _source type_
   or simply _type_.
-- `handle`: such as `@sakila_pg`. A handle always starts with `@`. The handle is used to refer
+- `handle`: such as `@sakila/pg`. A handle always starts with `@`. The handle is used to refer
   to the data source.
 - `location`: such as `postgres://user:p_ssW0rd@localhost/sakila`. For
   a document source, _location_ may just be a file path, e.g. `/Users/neilotoole/sakila.csv`.
@@ -37,8 +37,8 @@ sq add [--handle HANDLE] [--driver DRIVER] [--active] LOCATION
 For example, to add a postgres data source:
 
 ```shell
-$ sq add postgres://sakila:p_ssW0rd@localhost/sakila
-@sakila_pg  postgres  sakila@localhost/sakila
+$ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila/pg
+@sakila/pg  postgres  sakila@localhost/sakila
 ```
 
 To add an Oracle data source (experimental):
@@ -100,15 +100,15 @@ Even with `--password`, the password still lands in `sq.yml` in plaintext.
 To keep credentials out of the config file entirely, pass `--store keyring`:
 
 ```shell
-$ sq add --store keyring postgres://alice:hunter2@db.acme.com/sakila
-@sakila/pg  postgres  ${keyring:j2k7m3pxtz}
+$ sq add --store keyring postgres://alice:hunter2@db.acme.com/sales --handle @sales
+@sales  postgres  ${keyring:j2k7m3pxtz}
 ```
 
 `sq` mints a fresh opaque ID, writes the full conn string to the OS keyring at that
 ID, and stores a bare `${keyring:<id>}` placeholder as the YAML `location`:
 
 ```yaml
-- handle: "@sakila/pg"
+- handle: "@sales"
   driver: postgres
   location: ${keyring:j2k7m3pxtz}
 ```

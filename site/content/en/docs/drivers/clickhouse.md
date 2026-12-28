@@ -26,8 +26,11 @@ Use [`sq add`](/docs/cmd/add) to add a source. The location argument should
 start with `clickhouse://`. For example:
 
 ```shell
-sq add 'clickhouse://default:@localhost:9000/default'
+sq add 'clickhouse://default:@localhost:9000/sakila' --handle @sakila/ch
 ```
+
+`--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
+as `@sakila`.
 
 With authentication:
 
@@ -202,8 +205,8 @@ gets the value. The query then fails with an error that names the source, but
 not the column:
 
 ```shell
-$ sq sql "SELECT CAST(map('a', 1) AS Map(String, Int128)) AS scores"
-sq: query against @sakila_ch: read row: panic: reflect.Value.SetMapIndex: value of type big.Int is not assignable to type *big.Int
+$ sq sql --src @sakila/ch "SELECT CAST(map('a', 1) AS Map(String, Int128)) AS scores"
+sq: query against @sakila/ch: read row: panic: reflect.Value.SetMapIndex: value of type big.Int is not assignable to type *big.Int
 ```
 
 See [#1750](https://github.com/neilotoole/sq/issues/1750).

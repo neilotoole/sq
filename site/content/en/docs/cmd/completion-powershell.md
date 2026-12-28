@@ -21,17 +21,17 @@ sq completion powershell | Out-String | Invoke-Expression
 
 In PowerShell, a word that starts with `@` is a
 [splatting](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_splatting)
-expression, not text. PowerShell doesn't pass it to `sq`: `sq @sakila` runs `sq` with no
-arguments, and `sq @sakila.actor` is a parse error. Escape the `@` with a backtick, or quote the
+expression, not text. PowerShell doesn't pass it to `sq`: `sq @sales` runs `sq` with no
+arguments, and `sq @sales.orders` is a parse error. Escape the `@` with a backtick, or quote the
 argument:
 
 ```powershell
-sq `@sakila.actor
-sq '@sakila.actor | .[0:5]'
+sq `@sales.orders
+sq '@sales.orders | .[0:5]'
 ```
 
 Completion works the same way. PowerShell doesn't ask `sq` to complete a word that starts with a
-bare `@`. Type `` `@ `` instead: `` `@sa `` then Tab completes to `` `@sakila ``.
+bare `@`. Type `` `@ `` instead: `` `@sa `` then Tab completes to `` `@sales ``.
 
 ## Reference
 

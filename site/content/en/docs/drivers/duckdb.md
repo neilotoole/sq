@@ -16,15 +16,20 @@ which statically links `libduckdb`. The driver implements all optional
 
 ## Add source
 
-Use [`sq add`](/docs/cmd/add) to add a source. The location argument is the
-filepath to the DuckDB file. For example:
+Use [`sq add`](/docs/cmd/add) to add a source. The location is the path of the DuckDB
+file, either relative or absolute:
 
 ```shell
-# Relative path
-$ sq add ./sakila.duckdb
+$ sq add ./sales.duckdb
+@sales  duckdb  sales.duckdb
+```
 
-# Absolute path
-$ sq add /Users/neilotoole/sakila.duckdb
+`sq` makes a [handle](/docs/concepts#handle) from the file name. To choose your own, use `--handle`.
+This one is used in a later example:
+
+```shell
+$ sq add ./sakila.duckdb --handle @sakila/duck
+@sakila/duck  duckdb  sakila.duckdb
 ```
 
 `sq` can [detect](/docs/detect#driver-type) that a file is a DuckDB datafile
@@ -32,7 +37,7 @@ via the `.duckdb` or `.ddb` extension, or by the `DUCK` magic header at byte
 offset 8. If auto-detection doesn't trigger, specify the driver explicitly:
 
 ```shell
-$ sq add --driver=duckdb ./sakila.duckdb
+$ sq add --driver=duckdb ./sakila.duckdb --handle @sakila/duck
 ```
 
 Use the `duckdb://` scheme to pass connection parameters or to open an

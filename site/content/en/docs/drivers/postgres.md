@@ -18,8 +18,11 @@ Use [`sq add`](/docs/cmd/add) to add a source. The location argument should star
 with `postgres://`. For example:
 
 ```shell
-sq add 'postgres://sakila:p_ssW0rd@localhost/sakila'
+sq add 'postgres://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/pg
 ```
+
+`--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
+as `@sakila`.
 
 ### Non-default schema
 

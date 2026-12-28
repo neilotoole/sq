@@ -23,8 +23,11 @@ Use [`sq add`](/docs/cmd/add) to add a source. The location argument should star
 with `mysql://`. For example:
 
 ```shell
-sq add 'mysql://sakila:p_ssW0rd@localhost/sakila'
+sq add 'mysql://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/my
 ```
+
+`--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
+as `@sakila`.
 
 ## SQL scripts
 
@@ -106,7 +109,7 @@ MySQL stores `BOOLEAN` as `TINYINT(1)`. By default, `sq` reads a signed `TINYINT
 `true`, as JDBC reads it. A `TINYINT(1) UNSIGNED` or `TINYINT(1) ZEROFILL` column is kind `int`.
 
 ```shell
-$ sq '@sakila_my.flags | .id, .flag'
+$ sq '@sakila/my.flags | .id, .flag'
 id  flag
 1   false
 2   true
@@ -120,8 +123,8 @@ To read the stored integers instead, set
 all of them:
 
 ```shell
-$ sq config set --src @sakila_my driver.mysql.tinyint1-as int
-$ sq '@sakila_my.flags | .id, .flag'
+$ sq config set --src @sakila/my driver.mysql.tinyint1-as int
+$ sq '@sakila/my.flags | .id, .flag'
 id  flag
 1   0
 2   1
