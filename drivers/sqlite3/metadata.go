@@ -2,12 +2,15 @@ package sqlite3
 
 import "C"
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -352,6 +355,16 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	err := db.QueryRowContext(ctx, query, tblMeta.Name, tblMeta.Name, tblMeta.Name).
 		Scan(&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schema)
 	if err != nil {
+		if isGenericSQLiteError(err) {
+			// The table may be a virtual table that can't be opened.
+			unreadable, vtabErr := getUnreadableVTab(ctx, db, tblName)
+			if vtabErr != nil {
+				return nil, vtabErr
+			}
+			if unreadable != nil {
+				return unreadable, nil
+			}
+		}
 		return nil, errw(err)
 	}
 	if !catalogName.Valid || !dbTableType.Valid {
@@ -785,8 +798,25 @@ SELECT m.name as table_name, m.type, p.cid, p.name, p.type, p.'notnull' as 'notn
 COALESCE(m.sql, '') AS table_ddl,
 ` + noPKIndexExpr("m.name") + ` AS no_pk_index
 FROM sqlite_master AS m JOIN pragma_table_xinfo(m.name) AS p
+WHERE m.name NOT IN (SELECT value FROM json_each(?))
 ORDER BY m.name, p.cid
 `
+
+	// A virtual table that can't be opened would fail the whole query above.
+	// Such tables are found first, excluded from the query (their names are
+	// bound as a JSON array), and added to the results at the end.
+	unreadable, err := getAllUnreadableVTabs(ctx, db, schemaName)
+	if err != nil {
+		return nil, err
+	}
+	excluded := make([]string, len(unreadable))
+	for i := range unreadable {
+		excluded[i] = unreadable[i].Name
+	}
+	excludedJSON, err := json.Marshal(excluded)
+	if err != nil {
+		return nil, errz.Err(err)
+	}
 
 	var (
 		tblMetas        []*metadata.Table
@@ -799,7 +829,7 @@ ORDER BY m.name, p.cid
 		curTblMeta      *metadata.Table
 	)
 
-	rows, err := db.QueryContext(ctx, query)
+	rows, err := db.QueryContext(ctx, query, string(excludedJSON))
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -971,6 +1001,11 @@ ORDER BY m.name, p.cid
 		if err != nil {
 			return nil, err
 		}
+	}
+
+	if len(unreadable) > 0 {
+		kept = append(kept, unreadable...)
+		slices.SortFunc(kept, func(a, b *metadata.Table) int { return cmp.Compare(a.Name, b.Name) })
 	}
 
 	return kept, nil

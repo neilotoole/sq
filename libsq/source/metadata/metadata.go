@@ -315,6 +315,17 @@ type Table struct { //nolint:govet // field alignment
 	// database dialect. Omitted for tables or when unavailable.
 	ViewDefinition string `json:"view_definition,omitempty" yaml:"view_definition,omitempty"`
 
+	// Error is the reason that the table couldn't be read, such as "no such
+	// module: fts5" for a SQLite virtual table whose module is unavailable.
+	// The table is still listed, but its columns and row count are unknown.
+	// Omitted if the table was read.
+	Error string `json:"error,omitempty" yaml:"error,omitempty"`
+
+	// Definition is the statement that declares the table. It's reported only
+	// for a table that couldn't be read, for which it may be the only
+	// description available. Omitted otherwise.
+	Definition string `json:"definition,omitempty" yaml:"definition,omitempty"`
+
 	// RowCount is the number of rows in the table. A value of -1 means
 	// the count is unknown: the driver didn't count the rows, for example
 	// because counting them would be too costly, or the count failed. The
@@ -391,6 +402,8 @@ func (t *Table) Clone() *Table {
 		TableType:      t.TableType,
 		DBTableType:    t.DBTableType,
 		ViewDefinition: t.ViewDefinition,
+		Error:          t.Error,
+		Definition:     t.Definition,
 		RowCount:       t.RowCount,
 		Size:           clonePtr(t.Size),
 		Comment:        t.Comment,

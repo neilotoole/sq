@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"slices"
 
 	"github.com/spf13/cobra"
@@ -14,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -308,7 +310,15 @@ func execInspect(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		return ru.Writers.Metadata.TableMetadata(tblMeta)
+		if err = ru.Writers.Metadata.TableMetadata(tblMeta); err != nil {
+			return err
+		}
+		if tblMeta.Error != "" {
+			// The output has what's known about the table, but the table
+			// itself couldn't be read, so the command fails.
+			return errz.Errorf("failed to read %s.%s: %s", src.Handle, tblMeta.Name, tblMeta.Error)
+		}
+		return nil
 	case flag.InspectCatalogs:
 		var db *sql.DB
 		if db, err = grip.DB(ctx); err != nil {
@@ -406,7 +416,23 @@ func writeSourceMetadata(ctx context.Context, ru *run.Run, src *source.Source, g
 	srcMeta.Location = src.Location
 	srcMeta.DBProperties = properties
 
-	return ru.Writers.Metadata.SourceMetadata(srcMeta, !overviewOnly)
+	if err = ru.Writers.Metadata.SourceMetadata(srcMeta, !overviewOnly); err != nil {
+		return err
+	}
+
+	writeTableWarnings(ru, src.Handle, srcMeta.Tables)
+	return nil
+}
+
+// writeTableWarnings writes a warning to stderr for each table in tbls that
+// couldn't be read (see [metadata.Table.Error]).
+func writeTableWarnings(ru *run.Run, handle string, tbls []*metadata.Table) {
+	for _, tbl := range tbls {
+		if tbl.Error != "" {
+			_, _ = fmt.Fprintf(ru.ErrOut, "sq: warning: failed to read %s.%s: %s\n",
+				handle, stringz.Printable(tbl.Name), stringz.Printable(tbl.Error))
+		}
+	}
 }
 
 // errBinaryFormatToTerminal returns a guard error when fm is a binary image

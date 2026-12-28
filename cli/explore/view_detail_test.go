@@ -164,3 +164,12 @@ func TestPreviewLines(t *testing.T) {
 	require.LessOrEqual(t, ansi.StringWidth(strings.TrimPrefix(lines[1], "▸ ")), 40)
 	require.Equal(t, text, m.preview.rows[0][0])
 }
+
+func TestDetails_TableError(t *testing.T) {
+	m := newTestModel(t)
+	d := details{pr: m.cfg.Pr, width: 60}
+	d.table(&metadata.Table{
+		TableType: "virtual", RowCount: -1, Error: "no such module: sq_missing",
+	}, &schemaNode{kind: nodeTable})
+	require.Contains(t, strings.Join(d.lines, "\n"), "Error:        no such module: sq_missing")
+}

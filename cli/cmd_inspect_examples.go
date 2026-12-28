@@ -87,6 +87,8 @@ func exampleTableProperties() schemagen.PropertyExamples {
 	return schemagen.PropertyExamples{
 		"name_fq":       {"sakila.public.actor"},
 		"table_type_db": {"BASE TABLE", "VIEW"},
+		"error":         {"no such module: fts5"},
+		"definition":    {"CREATE VIRTUAL TABLE docs USING fts5(body)"},
 	}
 }
 
