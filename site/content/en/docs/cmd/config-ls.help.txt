@@ -19,10 +19,10 @@ Examples:
   $ sq config ls -yv
 
   # Show config for source
-  $ sq config ls --src @sakila
+  $ sq config ls --src @sakila/pg
 
   # Show where each value comes from
-  $ sq config ls --src @sakila -v
+  $ sq config ls --src @sakila/pg -v
 
   # Show config for active source
   $ sq config ls --src @active

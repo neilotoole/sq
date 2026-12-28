@@ -58,7 +58,7 @@ the confirmation prompt.`,
   $ sq config keyring migrate --all --yes
 
   # Migrate a single source
-  $ sq config keyring migrate @sakila`,
+  $ sq config keyring migrate @sakila/pg`,
 	}
 	cmd.Flags().Bool(flagMigrateAll, false, "Migrate every source")
 	cmd.Flags().Bool(flagMigrateDryRun, false, "Show planned changes, make no writes")

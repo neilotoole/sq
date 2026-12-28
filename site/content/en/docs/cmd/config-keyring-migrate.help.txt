@@ -22,7 +22,7 @@ Examples:
   $ sq config keyring migrate --all --yes
 
   # Migrate a single source
-  $ sq config keyring migrate @sakila
+  $ sq config keyring migrate @sakila/pg
 
 Command flags:
       --all      Migrate every source

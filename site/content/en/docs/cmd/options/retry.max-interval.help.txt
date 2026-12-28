@@ -1,6 +1,6 @@
 Usage:
   sq config set retry.max-interval 3s
 
-The maximum interval to wait between retries. If an operation is
-retryable (for example, if the DB has too many clients), repeated retry
-operations back off, typically using a Fibonacci backoff.
+The maximum total time to spend retrying an operation. If an operation is
+retryable (for example, if the DB has too many clients), sq tries it again,
+waiting longer between attempts, until it succeeds or this time runs out.
