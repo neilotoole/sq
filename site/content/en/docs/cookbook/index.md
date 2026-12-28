@@ -38,6 +38,57 @@ category
 [...]
 ```
 
+## List foreign keys
+
+List every foreign key in a source:
+
+```shell
+$ sq inspect @sakila/sl3 -j | jq -r '
+  .tables[]
+  | .fk.outgoing[]?
+  | "\(.table).\(.columns | join(",")) -> \(.ref_table).\(.ref_columns | join(","))"'
+address.city_id -> city.city_id
+city.country_id -> country.country_id
+customer.address_id -> address.address_id
+customer.store_id -> store.store_id
+[...]
+```
+
+Each line has the table and column that declare the foreign key, then the table and column that it
+points to. See [Foreign keys](/docs/inspect#foreign-key-relationships) in the inspect guide.
+
+## List non-unique indexes
+
+List the indexes that aren't unique, with their columns:
+
+```shell
+$ sq inspect @sakila/sl3 -j | jq -r '
+  .tables[]
+  | .indexes[]?
+  | select(.unique == false)
+  | "\(.table).\(.name) (\(.columns | join(",")))"'
+actor.idx_actor_last_name (last_name)
+address.idx_fk_city_id (city_id)
+city.idx_fk_country_id (country_id)
+customer.idx_customer_last_name (last_name)
+[...]
+```
+
+See [Unique constraints and indexes](/docs/inspect#unique-constraints-and-indexes) in the inspect
+guide.
+
+## List partitioned tables
+
+List the tables that are split into partitions. This works with ClickHouse and Cassandra sources. In
+this example, `@sakila/ch` is a ClickHouse source with one partitioned table, `visits`:
+
+```shell
+$ sq inspect @sakila/ch -j | jq -r '.tables[] | select(.layout.partitioning) | .name'
+visits
+```
+
+See [Layout](/docs/inspect#layout) in the inspect guide.
+
 ## Export all table data to CSV
 
 With `@sakila/sl3` as the active source:

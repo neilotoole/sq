@@ -57,6 +57,19 @@ the three [JSON](/docs/drivers/json/) variants
 ([JSON](/docs/drivers/json/#json), [JSONA](/docs/drivers/json/#json-array), [JSONL](/docs/drivers/json/#json-lines)),
 and [CSV](/docs/drivers/csv)/[TSV](/docs/drivers/csv).
 
+Piped data doesn't have a file name, so `sq` can go only by its content. If it can't detect the
+driver type, use `--ingest.driver`. For example, `sq` doesn't detect piped CSV or TSV data that has
+only one or two columns:
+
+```shell
+$ printf 'name,score\nalice,90\nbob,85\n' | sq inspect .data
+sq: unable to detect type of stdin
+
+$ printf 'name,score\nalice,90\nbob,85\n' | sq inspect .data --ingest.driver csv
+NAME  TYPE   ROWS  COLS
+data  table  2     name, score
+```
+
 ## Header row
 
 A [CSV](/docs/drivers/csv) or [Excel](/docs/drivers/xlsx) file doesn't say whether its first row is

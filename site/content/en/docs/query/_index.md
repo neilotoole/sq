@@ -182,7 +182,7 @@ schema of that source.
 driver with `--ingest.driver`. The driver must be one that reads files: a document driver such as
 `csv` or `json`, or `sqlite3` or `duckdb`.
 
-For example, `sq` doesn't detect a CSV or TSV file with only one or two columns:
+For example, `sq` doesn't detect piped CSV or TSV data that has only one or two columns:
 
 ```shell
 $ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'

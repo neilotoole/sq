@@ -635,7 +635,8 @@ The [`fk`](#table-fk) field has two lists:
 Each foreign key within a schema appears twice, in `outgoing` of the table that declares it and in
 `incoming` of the table it references. In the [example](#example), `film_actor_film_id_fkey`
 appears in `film`'s `incoming` list, and also in `film_actor`'s `outgoing` list. `fk` is not present
-when the table has no foreign keys in either direction.
+when the table has no foreign keys in either direction. If a table has a foreign key that points to
+itself, the key is in both of that table's lists.
 
 On Postgres, different tables can use the same constraint name. Within a schema, use
 the pair `table` and `name` to identify a foreign key. For
@@ -692,7 +693,7 @@ fk:
 
 Full output: [`table-sakila_pg-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-film.yaml)
 
-For `jq` examples, see [Foreign keys](/docs/inspect#foreign-key-relationships) in the guide.
+To list every foreign key in a source, see the [cookbook](/docs/cookbook#list-foreign-keys).
 
 ### Differences between databases {#foreign-key-differences}
 
@@ -853,9 +854,9 @@ Databases differ in which indexes they report. Postgres, MySQL, SQL Server and S
 indexes that back the primary key and unique constraints. But a SQLite `INTEGER PRIMARY KEY` column
 doesn't have an index. Oracle leaves out the indexes it names itself, and DuckDB reports only indexes
 made with `CREATE INDEX`. To find primary keys and unique constraints on any database, use
-[`primary_key`](#column-primary_key) and [`unique_constraints`](#unique-constraints) instead. For a
-`jq` example, see
-[Unique constraints and indexes](/docs/inspect#unique-constraints-and-indexes) in the guide.
+[`primary_key`](#column-primary_key) and [`unique_constraints`](#unique-constraints) instead. To list
+the indexes in a source that aren't unique, see the
+[cookbook](/docs/cookbook#list-non-unique-indexes).
 
 ## Layout
 

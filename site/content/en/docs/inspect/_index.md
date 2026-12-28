@@ -11,6 +11,7 @@ sidebar_skip: true
 docs_navigation: true
 section_nav: true
 section_nav_index: Inspect Guide
+card_list: false
 ---
 
 [`sq inspect`](/docs/cmd/inspect) shows what's in a data source: its tables and views, their columns
@@ -30,8 +31,9 @@ actor  table  200   actor_id, first_name, last_name, last_update
 - **Upgrading `sq`?** The [output changelog](/docs/inspect/changelog) says what changed in each
   release, and how to update your scripts.
 
-The examples on this page use a Postgres
-[Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) database. To follow along:
+The examples on this page use
+[Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md), a sample database,
+on Postgres. To follow along:
 
 ```shell
 # Start the Postgres container
@@ -371,17 +373,11 @@ You can pipe data to `sq inspect`, to see what's in it without adding a source:
 
 ```shell
 $ cat actor.csv | sq inspect
-```
-
-If `sq` can't tell what kind of data it is, or gets it wrong, name the driver:
-
-```shell
-$ printf 'name,score\nalice,90\nbob,85\n' | sq inspect --ingest.driver csv
 SOURCE  DRIVER  NAME    FQ NAME  SIZE   TABLES  VIEWS  LOCATION
-@stdin  csv     @stdin  @stdin   27.0B  1       0      @stdin
+@stdin  csv     @stdin  @stdin   7.5KB  1       0      @stdin
 
 NAME  TYPE   ROWS  COLS
-data  table  2     name, score
+data  table  200   actor_id, first_name, last_name, last_update
 ```
 
 The piped data is a source called `@stdin`. For CSV and JSON, its table is called `data`. To inspect
@@ -389,75 +385,123 @@ just the table, use `@stdin.data` or `.data`:
 
 ```shell
 $ cat actor.csv | sq inspect .data
+NAME  TYPE   ROWS  COLS
+data  table  200   actor_id, first_name, last_name, last_update
 ```
 
 Excel and database files keep their own table names. For example, an Excel file has a table for each
 sheet.
+
+If `sq` can't detect the format of the data, or gets it wrong, specify the driver with the
+`--ingest.driver` flag, such as `--ingest.driver csv`. See [Detect](/docs/detect#driver-type).
 
 If you want to inspect the same data more than once, [add it as a source](/docs/source#add) instead.
 `sq` can [cache](/docs/source#ingest) the data from a file, but not from a pipe.
 
 ## Foreign keys {#foreign-key-relationships}
 
-The `fk` field of a table lists its foreign keys in two groups:
-
-- `outgoing`: the foreign keys that this table declares.
-- `incoming`: the foreign keys that point to this table. If you delete a row, the tables that declare
-  them could be affected.
-
-If a table has a foreign key that points to itself, the key is in both lists.
-
-For example, this lists every foreign key in the source:
+A foreign key links a table to another table. In Sakila, for example, each city belongs to a
+country, and each address belongs to a city. In the YAML and JSON output, a table's foreign keys are
+in its `fk` field:
 
 ```shell
-$ sq inspect -j @sakila/pg | jq -r '
-  .tables[]
-  | .name as $child
-  | .fk.outgoing[]?
-  | "\($child).\(.columns | join(",")) -> \(.ref_table).\(.ref_columns | join(","))"'
-address.city_id -> city.city_id
-city.country_id -> country.country_id
-customer.address_id -> address.address_id
-customer.store_id -> store.store_id
-...
+$ sq inspect @sakila/pg.city --yaml
 ```
 
-<span id="filtering-composites"></span>A foreign key on more than one column is a single entry, with
-all of its columns in `columns`. To find only those, check the number of columns:
-
-```shell
-# Composite foreign keys only
-$ sq inspect -j @sakila/pg | jq -r '
-  .tables[] | .fk.outgoing[]?
-  | select((.columns | length) > 1)
-  | "\(.table)(\(.columns | join(","))) -> \(.ref_table)(\(.ref_columns | join(",")))"'
+<!-- dprint-ignore -->
+```yaml
+# ...
+fk:
+  outgoing:
+  - name: city_country_id_fkey
+    table: city
+    columns:
+    - country_id
+    ref_table: country
+    ref_columns:
+    - country_id
+    on_delete: RESTRICT
+    on_update: CASCADE
+  incoming:
+  - name: address_city_id_fkey
+    table: address
+    columns:
+    - city_id
+    ref_table: city
+    ref_columns:
+    - city_id
+    on_delete: RESTRICT
+    on_update: CASCADE
+# ...
 ```
 
-Sakila doesn't have any, so this prints nothing for `@sakila/pg`. The same check works for
-`.unique_constraints[]` and `.indexes[]`, which also have `columns`.
+- `outgoing`: the foreign keys that this table declares. Here, `city.country_id` points to
+  `country`.
+- `incoming`: the foreign keys that point to this table. Here, `address.city_id` points to `city`,
+  so deleting a city could affect its addresses.
 
-Not every database reports the same details. See
-[Foreign keys](/docs/inspect/table#foreign-keys) in the table reference.
+<span id="filtering-composites"></span>In text output, add `--verbose` to see the outgoing foreign
+keys, in the `FK` column. To see how all the tables connect, make a
+[diagram](/docs/inspect/diagrams).
+
+Not every database reports the same details. The
+[table reference](/docs/inspect/table#foreign-keys) describes each field and the differences. To list
+every foreign key in a source, see the [cookbook](/docs/cookbook#list-foreign-keys).
 
 ## Unique constraints and indexes
 
-Two more fields of a table list its unique constraints and its indexes:
-
-- `unique_constraints`: the `UNIQUE` constraints. The primary key isn't here: see `primary_key` in
-  each column.
-- `indexes`: the indexes, including the ones that the database made for a primary key or a unique
-  constraint. Oracle and DuckDB [leave out](/docs/inspect/table#indexes) some of these.
-
-For example, this lists the indexes that aren't unique:
+A table's unique constraints and indexes are in two more fields. For example, this is the MySQL
+`rental` table:
 
 ```shell
-$ sq inspect -j @sakila/pg | jq -r '
-  .tables[]
-  | .name as $t
-  | .indexes[]?
-  | select(.unique == false)
-  | "\($t).\(.name) (\(.columns | join(","))) [\(.type)]"'
+$ sq inspect @sakila/my.rental --yaml
 ```
+
+<!-- dprint-ignore -->
+```yaml
+# ...
+unique_constraints:
+- name: rental_date
+  table: rental
+  columns:
+  - rental_date
+  - inventory_id
+  - customer_id
+# ...
+indexes:
+- name: idx_fk_customer_id
+  table: rental
+  columns:
+  - customer_id
+  unique: false
+  type: BTREE
+# ...
+- name: PRIMARY
+  table: rental
+  columns:
+  - rental_id
+  unique: true
+  primary: true
+  type: BTREE
+- name: rental_date
+  table: rental
+  columns:
+  - rental_date
+  - inventory_id
+  - customer_id
+  unique: true
+  type: BTREE
+# ...
+```
+
+- `unique_constraints`: the `UNIQUE` constraints. Here, no two rentals can have the same date,
+  inventory item and customer. The primary key isn't in this list: see `primary_key` in each column.
+- `indexes`: the indexes, including the ones that the database made for a primary key or a unique
+  constraint. Here, those are `PRIMARY` and `rental_date`. Oracle and DuckDB
+  [leave out](/docs/inspect/table#indexes) some of these.
+
+To list the indexes in a source that aren't unique, see the
+[cookbook](/docs/cookbook#list-non-unique-indexes).
 
 ### Indexes in verbose text {#how-verbose-text-marks-redundant-index-entries}
 
@@ -482,24 +526,39 @@ separately. It has no constraint of its own.
 
 ## Layout
 
-The `layout` field shows how the database arranges a table's rows: the order it keeps them in, and
-how it splits them into partitions. Only ClickHouse and Cassandra report it so far, and it's only in
-the JSON and YAML output.
+Some databases let you choose how a table's rows are arranged: the order they're kept in, and how
+they're split into partitions. In the YAML and JSON output, this is in the table's `layout` field.
+Only ClickHouse and Cassandra report it so far.
 
-For example, suppose that a ClickHouse source, `@sakila/ch`, has a table called `visits`, sorted by
-`user_id` and then by day. The table isn't part of Sakila: the
-[table reference](/docs/inspect/table#layout) shows how to create it. With `jq`:
+For example, suppose you have a ClickHouse table that records visits to a website. It isn't in the
+sample database, so create it first if you want to follow along:
 
-```shell
-# The sort order, one key position per line.
-$ sq inspect -j @sakila/ch.visits | jq -r '.layout.sort_order[] | "\(.column // .expr) \(.direction)"'
-user_id asc
-toDate(ts) asc
-
-# The partitioned tables in a source.
-$ sq inspect -j @sakila/ch | jq -r '.tables[] | select(.layout.partitioning) | .name'
-visits
+```sql
+CREATE TABLE visits (ts DateTime, user_id UInt64, event String)
+ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (user_id, toDate(ts));
 ```
 
-See [Layout](/docs/inspect/table#layout) in the table reference for this table's full layout, and
-for what each field means.
+```shell
+$ sq inspect @sakila/ch.visits --yaml
+```
+
+<!-- dprint-ignore -->
+```yaml
+# ...
+layout:
+  sort_order:
+  - column: user_id
+    direction: asc
+  - expr: toDate(ts)
+    direction: asc
+  partitioning:
+    method: value
+    keys:
+    - expr: toYYYYMM(ts)
+```
+
+- `sort_order`: the order of the rows. Here, they're sorted by user, and then by day.
+- `partitioning`: how the table is split. Here, there's a partition for each month.
+
+The [table reference](/docs/inspect/table#layout) describes each field. To list the partitioned
+tables in a source, see the [cookbook](/docs/cookbook#list-partitioned-tables).
