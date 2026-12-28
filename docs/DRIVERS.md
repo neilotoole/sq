@@ -615,17 +615,17 @@ These are optional, and only some drivers need them:
   check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
   error code alone is ambiguous.
 - **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
-  Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, MySQL, ClickHouse and
-  Cassandra implement it, in the `script.go` of each.
+  Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, SQL Server, MySQL,
+  ClickHouse and Cassandra implement it, in the `script.go` of each.
 
   `sq` runs a script as written. It sends the script's statements in order, on one connection,
   without changing them, and sends nothing of its own until the last one has completed. In
   particular, it never begins or commits a transaction: only the script does. Anything else must be
   an option that's off by default. If something goes wrong, such as a transaction that's left open,
   `sq` reports it and doesn't try to repair it. What isn't SQL, such as the `DELIMITER` command of
-  MySQL's client, isn't sent. `TestExecScript_SendsOnlyScript` checks what `libsq.ExecScript` sends.
-  Cassandra's `USE` is an exception: its client library refuses the statement, so the driver opens a
-  new session in that keyspace.
+  MySQL's client or the `GO` lines of SQL Server's, isn't sent. `TestExecScript_SendsOnlyScript`
+  checks what `libsq.ExecScript` sends. Cassandra's `USE` is an exception: its client library refuses
+  the statement, so the driver opens a new session in that keyspace.
 
   The one method of `driver.Scripter` returns a `driver.ScriptSupport`:
   - `Rules` say how to split a script into statements. For another dialect, add its rules and tests
@@ -633,7 +633,8 @@ These are optional, and only some drivers need them:
     its body, as SQLite's `CREATE TRIGGER` does. If the database, or its own library, can split a
     script, use it to test the rules, as `TestSplitter_MatchesDuckDB`,
     `TestSplitter_MatchesPostgres`, `TestSplitter_MatchesMySQL`, `TestSplitter_MatchesClickHouse`,
-    `TestSplitter_MatchesRqlite` and `TestSplitter_MatchesCassandra` do.
+    `TestSplitter_MatchesRqlite`, `TestSplitter_MatchesCassandra` and `TestSplitter_MatchesSQLServer`
+    do.
   - `Classify` says whether a statement returns rows and whether it changes them. Start with
     `driver.DefaultStmtClass`, and handle only what differs.
   - `TxOpen` asks the database whether a transaction is open, so that a script that leaves one open
@@ -645,6 +646,9 @@ These are optional, and only some drivers need them:
     `InsertData`, the data is part of the statement. `QueryArgs` is for a `database/sql` driver
     that needs options for the queries of a script. rqlite's chooses the server's endpoint. Leave them
     nil otherwise.
+  - `Affected` is for a database where one query can both change rows and return others. `ErrLine`
+    finds the line of an error in a long statement. SQL Server uses both, because its statements are
+    batches. Leave them nil otherwise.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.
