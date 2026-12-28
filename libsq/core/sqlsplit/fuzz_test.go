@@ -278,3 +278,51 @@ func skipNestedGap(s string, trim func(string) string) string {
 		}
 	}
 }
+
+// FuzzSplitter_SQLServer is like FuzzSplitter, for the rules of SQL Server.
+func FuzzSplitter_SQLServer(f *testing.F) {
+	for _, seed := range []string{
+		"SELECT 1\nGO\nSELECT 2; SELECT 3\n go -- a\n", "SELECT 1\r\nGO 3\r\nSELECT 2\rGO\rSELECT 3", "SELECT 1\nGO;",
+		"SELECT 'a\nGO\n', [b]]\nGO\n], \"c\nGO\n\" /* /* */\nGO\n*/\nGO\nSELECT 4",
+		bom + "SELECT 1\nGO\n" + bom + ";SELECT 2",
+		"-- a\nGO\n;\nGO\nSELECT 1", "/* a\n*/ GO\nSELECT 1\u00a0\n\u3000GO\u00a0", "SELECT 1\nGO 0\nSELECT GO\nGOTO a",
+		"SELECT 1\nGO x", ":r a", "!!dir", ":!!dir",
+		"SELECT 1\nQUIT", "SELECT 1 AS\nreset, 2\nGO\nED -- a", "SELECT 'a", "SELECT [a]]", "/* a",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		// A batch that's skipped, or that a count repeats, isn't in the input that
+		// often. So this checks that the batches are in the input in this order, that
+		// their lines are right, and that none has a GO line of its own.
+		sp := sqlsplit.New(strings.NewReader(input), sqlsplit.SQLServer())
+		// Byte order marks at the start of a batch are dropped.
+		noMarks := strings.NewReplacer(bom, "")
+		rest := noMarks.Replace(input)
+		var prev sqlsplit.Stmt
+		for range 1000 { // GO can have a large count.
+			stmt, err := sp.Next()
+			if err != nil {
+				return
+			}
+			stmt.Ordinal = 0
+			if stmt == prev {
+				continue // The GO line has a count.
+			}
+			prev = stmt
+			var ok bool
+			if _, rest, ok = strings.Cut(rest, noMarks.Replace(stmt.Text)); !ok || stmt.Text == "" {
+				t.Fatalf("batch %q isn't in the rest of the input", stmt.Text)
+			}
+			if stmt.Line < stmt.TextLine {
+				t.Fatalf("batch %q starts on line %d, but its first token is on line %d", stmt.Text, stmt.TextLine, stmt.Line)
+			}
+
+			// It's a batch of its own too.
+			again, err := sqlsplit.New(strings.NewReader(stmt.Text), sqlsplit.SQLServer()).Next()
+			if err != nil || again.Text != stmt.Text || again.Verb != stmt.Verb {
+				t.Fatalf("batch %q is split further: %q, %v", stmt.Text, again.Text, err)
+			}
+		}
+	})
+}

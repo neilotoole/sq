@@ -362,9 +362,9 @@ func TestCmdSQL_Script_Errors(t *testing.T) {
 		t.Parallel()
 		// The source can't be opened, so the check must come first.
 		tr := testrun.New(testh.New(t).Context, t, nil).Add(source.Source{
-			Handle: "@nope", Type: drivertype.MSSQL, Location: "sqlserver://u:p@localhost:1?database=nope",
+			Handle: "@nope", Type: drivertype.BigQuery, Location: "bigquery://nope",
 		})
-		require.EqualError(t, tr.Exec("sql", "--script", script), "sql: --script is not supported for sqlserver")
+		require.EqualError(t, tr.Exec("sql", "--script", script), "sql: --script is not supported for bigquery")
 	})
 }
 
