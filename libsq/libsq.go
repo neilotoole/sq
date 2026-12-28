@@ -42,9 +42,11 @@ type QueryContext struct {
 	// Grips mediates access to driver.Grip instances.
 	Grips *driver.Grips
 
-	// Args defines variables that are substituted into the query.
-	// May be nil or empty.
-	Args map[string]string
+	// Args defines variables that are substituted into the query. A value
+	// has the same meaning in the query as the equivalent SLQ literal. It must
+	// be a string, a json.Number, a bool, or nil for null; rendering a value of
+	// any other type is an error. May be nil or empty.
+	Args map[string]any
 
 	// WriteHandle, when non-empty, is the handle of a source the caller has
 	// already opened read-write (the --insert destination). A source in the
@@ -245,17 +247,18 @@ func newRenderResult(sqlText string, dialect drivertype.Type, target string, inp
 	}, nil
 }
 
-// CheckSLQ parses query and checks that every source handle in it exists in
-// qc.Collection, without opening any source. It is for a caller that must
-// check a query before it opens something, such as an insert destination.
-// ExecSLQ and SLQ2SQL run the same check.
+// CheckSLQ parses query, and checks that every source handle in it exists in
+// qc.Collection, and that it doesn't list a table that it doesn't read. It
+// doesn't open any source. It is for a caller that must check a query before it
+// opens something, such as an insert destination. ExecSLQ and SLQ2SQL make the
+// same checks.
 func CheckSLQ(ctx context.Context, qc *QueryContext, query string) error {
 	a, err := ast.Parse(lg.FromContext(ctx), query)
 	if err != nil {
 		return err
 	}
 
-	return checkHandles(qc, a)
+	return checkSources(qc, a)
 }
 
 // SLQ2SQL renders a SLQ query into the SQL that would be executed
@@ -273,7 +276,7 @@ func SLQ2SQL(ctx context.Context, qc *QueryContext, query string) (*RenderResult
 	}
 
 	src := plan.target.source()
-	res, err := newRenderResult(plan.sql, src.Type, src.Handle, plan.inputHandles())
+	res, err := newRenderResult(plan.sql, src.Type(), src.Handle, plan.inputHandles())
 	if err != nil {
 		return nil, err
 	}

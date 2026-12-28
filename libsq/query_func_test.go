@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -81,7 +82,9 @@ func TestQueryFuncClassScratch(t *testing.T) {
 func TestQueryFuncClassUnavailableActiveDriver(t *testing.T) {
 	th := testh.New(t)
 	coll := &source.Collection{}
-	require.NoError(t, coll.Add(&source.Source{Handle: "@missing", Type: "missing", Location: "missing://db"}))
+	require.NoError(t, coll.Add(&source.Source{
+		Handle: "@missing", Location: location.Parse("missing", "missing://db"),
+	}))
 	_, err := coll.SetActive("@missing", false)
 	require.NoError(t, err)
 	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
@@ -119,7 +122,7 @@ func TestQueryFuncClassValidation(t *testing.T) {
 		require.ErrorContains(t, err, "only one WHERE clause is supported, but found 2", suffix)
 	}
 	_, err := libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | _abs(.actor_id) | having(.actor_id > 1)")
-	require.ErrorContains(t, err, "expected preceding segment to have child of type {*ast.GroupByNode}")
+	require.ErrorContains(t, err, "{having(.actor_id>1)} isn't directly after group_by()")
 
 	_, err = libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+
 		".data | .[0:3] | join(.data:other, .actor_id) | _abs(.actor_id)")

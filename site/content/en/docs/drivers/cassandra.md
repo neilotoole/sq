@@ -362,11 +362,8 @@ To find a table's partition key, use YAML or JSON output, and look under `layout
 has the partition key, and `sort_order` has the clustering columns, which sort the rows within a
 partition:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/cass.film_actor --yaml
-```
-
-```yaml
 # Excerpt
 layout:
   sort_order:

@@ -31,7 +31,7 @@ func TestNewScratchSource(t *testing.T) {
 
 	src, clnup, err := duckdb.NewScratchSource(th.Context, fpath)
 	require.NoError(t, err)
-	require.Equal(t, drivertype.DuckDB, src.Type)
+	require.Equal(t, drivertype.DuckDB, src.Type())
 	require.Equal(t, source.ScratchHandle, src.Handle)
 	require.NoFileExists(t, fpath)
 	require.NoError(t, clnup(), "nothing to delete")

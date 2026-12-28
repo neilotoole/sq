@@ -107,7 +107,7 @@ func execDBRestoreCatalog(cmd *cobra.Command, args []string) error {
 
 	var execCmd *execz.Cmd
 
-	switch src.Type { //nolint:exhaustive
+	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		params := &postgres.ToolParams{
 			Verbose: verbose,
@@ -116,7 +116,7 @@ func execDBRestoreCatalog(cmd *cobra.Command, args []string) error {
 		}
 		execCmd, err = postgres.RestoreCatalogCmd(src, params)
 	default:
-		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type)
+		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type())
 	}
 
 	if err != nil {
@@ -136,12 +136,12 @@ func execDBRestoreCatalog(cmd *cobra.Command, args []string) error {
 		return errz.Err(err)
 	}
 
-	switch src.Type { //nolint:exhaustive
+	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		lg.FromContext(cmd.Context()).Info("Executing external cmd", lga.Cmd, execCmd)
 		return execz.Exec(cmd.Context(), execCmd)
 	default:
-		return errz.Errorf("%s: cmd not supported for %s", errPrefix, src.Type)
+		return errz.Errorf("%s: cmd not supported for %s", errPrefix, src.Type())
 	}
 }
 
@@ -226,7 +226,7 @@ func execDBRestoreCluster(cmd *cobra.Command, args []string) error {
 
 	var execCmd *execz.Cmd
 
-	switch src.Type { //nolint:exhaustive
+	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		params := &postgres.ToolParams{
 			Verbose: verbose,
@@ -234,7 +234,7 @@ func execDBRestoreCluster(cmd *cobra.Command, args []string) error {
 		}
 		execCmd, err = postgres.RestoreClusterCmd(src, params)
 	default:
-		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type)
+		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type())
 	}
 
 	if err != nil {
@@ -255,11 +255,11 @@ func execDBRestoreCluster(cmd *cobra.Command, args []string) error {
 		return errz.Err(err)
 	}
 
-	switch src.Type { //nolint:exhaustive
+	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		lg.FromContext(cmd.Context()).Info("Executing external cmd", lga.Cmd, execCmd)
 		return execz.Exec(cmd.Context(), execCmd)
 	default:
-		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type)
+		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type())
 	}
 }

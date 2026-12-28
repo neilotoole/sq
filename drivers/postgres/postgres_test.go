@@ -185,7 +185,7 @@ func TestAlternateSchema(t *testing.T) {
 	// We change the schema by setting the search_path param.
 	src2 := src.Clone()
 	src2.Handle += "2"
-	src2.Location += "?search_path=" + schemaName
+	src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 	grip2 := th.Open(src2)
 	md2, err := grip2.SourceMetadata(ctx, false)
 	require.NoError(t, err)
@@ -287,7 +287,7 @@ func TestNumericSchema(t *testing.T) {
 			// This tests the full flow: --src.schema parsing -> connection -> query.
 			src2 := src.Clone()
 			src2.Handle += "_numeric_schema"
-			src2.Location += "?search_path=" + schemaName
+			src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 
 			grip2 := th.Open(src2)
 			md2, err := grip2.SourceMetadata(ctx, false)
@@ -361,7 +361,7 @@ func TestNumericSchema_CatalogSchema(t *testing.T) {
 			// Access via search_path (simulating --src.schema).
 			src2 := src.Clone()
 			src2.Handle += "_cat_schema"
-			src2.Location += "?search_path=" + schemaName
+			src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 
 			grip2 := th.Open(src2)
 			md2, err := grip2.SourceMetadata(ctx, false)

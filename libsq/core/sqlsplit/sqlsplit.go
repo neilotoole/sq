@@ -27,20 +27,25 @@ type Stmt struct {
 	CopyData *CopyData
 
 	// Text is the statement as written, from its first token to its last. The
-	// semicolon that ends it is included, if there is one. If something else ends
-	// it, that isn't included. See Rules.DelimiterCommand. For an INSERT with data
-	// in the script, it ends with the data. See Rules.InsertData.
+	// semicolon that ends it is included, if there is one, other than with
+	// Rules.SlashLines. If something else ends it, that isn't included. See
+	// Rules.DelimiterCommand. For an INSERT with data in the script, it ends with
+	// the data. See Rules.InsertData.
 	Text string
 
 	// Verb is the upper-case keyword that says what the statement does, such as
 	// "SELECT". That's its first word, except that for a statement that starts
 	// with a WITH clause, it's that of the statement after the clause. If that
-	// can't be found, it's "WITH". It's empty if the statement doesn't start with
-	// a word.
+	// can't be found, it's "WITH". See also Rules.ExecuteAs. It's empty if the
+	// statement doesn't start with a word.
 	Verb string
 
 	// Line is the line that the statement's first token is on, from 1.
 	Line int
+
+	// TextLine is the line that Text starts on, from 1, if that isn't at the first
+	// token. It's set only with Rules.GoBatches.
+	TextLine int
 
 	// Ordinal is the statement's position in the script, from 1.
 	Ordinal int
@@ -84,6 +89,10 @@ type Rules struct {
 	// BracketQuotes means that names can be quoted as in [my table].
 	BracketQuotes bool
 
+	// BracketDoubled means that in BracketQuotes, "]]" is a bracket that's part of
+	// the name.
+	BracketDoubled bool
+
 	// DollarQuotes means that strings can be quoted as in $$it's$$ or
 	// $x$it's$x$. Nothing in them is an escape.
 	DollarQuotes bool
@@ -97,6 +106,10 @@ type Rules struct {
 	// "AS$$a$$".
 	NoDollarTags bool
 
+	// NoDollarWords means that "$" can't be part of a name, but that a DollarQuotes
+	// string can have a tag. So one can come right after a word, as in "AS$x$a$x$".
+	NoDollarWords bool
+
 	// EscapeStrings means that in a string such as E'it\'s', a backslash escapes
 	// the next character.
 	EscapeStrings bool
@@ -104,6 +117,14 @@ type Rules struct {
 	// BackslashEscapes means that between ' or " quotes, a backslash escapes the
 	// next character.
 	BackslashEscapes bool
+
+	// TripleQuotes means that strings can also be quoted as in '''it's''' or """a "b" c""".
+	// See also BackslashEscapes.
+	TripleQuotes bool
+
+	// RawStrings means that nothing in a string such as r'a\' or R"a\" is an escape,
+	// and that the next such quote ends it, even if there are two.
+	RawStrings bool
 
 	// ContinuedStrings means that if two strings have only whitespace and "--"
 	// comments between them, with at least one newline, they're one string. A
@@ -119,6 +140,10 @@ type Rules struct {
 	// newline does.
 	CREndsComment bool
 
+	// BackslashContinuesComment means that a "--" comment doesn't end at a newline
+	// that comes right after a backslash.
+	BackslashContinuesComment bool
+
 	// DashNeedsSpace means that "--" starts a comment only if whitespace, or
 	// another control character, follows it. So "5--1" is a subtraction.
 	DashNeedsSpace bool
@@ -130,8 +155,29 @@ type Rules struct {
 	// follows it. See HashComments.
 	HashNeedsSpace bool
 
+	// HashWords means that "#" can be part of a name.
+	HashWords bool
+
 	// SlashComments means that "//" starts a comment, as "--" does.
 	SlashComments bool
+
+	// QQuotes means that strings can be quoted as in q'[it's]' or nq'!it's!'. What
+	// follows the first quote ends the string, with another quote. An opening bracket
+	// ends with the closing one.
+	QQuotes bool
+
+	// SlashLines means that a line with only "/" ends a statement, as in Oracle's
+	// SQL*Plus. If BlockTracker.Ends returns false, nothing else does, other than the
+	// end of the script. The "/" isn't part of the statement, and neither is a
+	// semicolon that ends one, because Oracle doesn't always accept that. If no
+	// statement has started, such a line is an error, because SQL*Plus would run the
+	// previous statement again.
+	SlashLines bool
+
+	// SQLPlusCommands means that the database's own client is SQL*Plus. Its commands,
+	// such as "SET ECHO OFF", are an error. Most end with the line, so what follows
+	// would otherwise be taken for a part of them.
+	SQLPlusCommands bool
 
 	// InsertData means that the data of an INSERT can be in the script, as text in
 	// a format that isn't SQL. In "INSERT INTO t FORMAT CSV 1,a", it's what follows
@@ -140,6 +186,16 @@ type Rules struct {
 	// that needs data that isn't in the script is an error, because the database
 	// would wait for it.
 	InsertData bool
+
+	// OnlyQueryAfterWith means that a WITH clause can only be followed by a query, or
+	// by "INSERT INTO". The clause can have any keyword as a name, as in "WITH 1 AS
+	// update SELECT update", or as a function, as in "WITH replace(a, 'b', 'c') AS d
+	// SELECT d".
+	OnlyQueryAfterWith bool
+
+	// ExecuteAs means that a statement can follow "EXECUTE AS my_user". Stmt.Verb is
+	// then that of the statement.
+	ExecuteAs bool
 
 	// VersionComments means that the content of a comment such as
 	// "/*!40101 SET a = 1 */" is SQL, which the database runs if its version is at
@@ -163,6 +219,15 @@ type Rules struct {
 	// pg_dump writes those to limit which other commands the client accepts, so
 	// they're skipped.
 	BackslashCommands bool
+
+	// GoBatches means that a script isn't split at semicolons, but into batches, by
+	// lines that have only the word GO. So a Stmt is a batch, and can have any number
+	// of statements. Its Text has all that's between two GO lines, including comments,
+	// because the database stores those with a procedure. Its Verb is that of its
+	// first statement. With a line such as "GO 5", Next returns the batch five times.
+	// GO is a command of the database's own clients, and not SQL. A line that has
+	// another command of theirs, such as ":setvar a 1", is an error.
+	GoBatches bool
 
 	// CopyData means that a statement such as "COPY t FROM STDIN" is followed by
 	// its data. The data starts on the next line, and ends before a line that's
@@ -213,6 +278,10 @@ type Splitter struct {
 	// buf holds the current statement.
 	buf []byte
 
+	// batch is what Next returns batchCount more times. See Rules.GoBatches.
+	batch      Stmt
+	batchCount int
+
 	// str is what the next token has to do with an E'' string before it. See
 	// Rules.ContinuedStrings.
 	str stringState
@@ -228,6 +297,10 @@ type Splitter struct {
 
 	// inVersion is true inside a comment such as "/*!40101 SET a = 1 */".
 	inVersion bool
+
+	// lineBlank is true if only spaces, tabs and carriage returns have been read
+	// since the last newline. It's false on the first line.
+	lineBlank bool
 }
 
 // New returns a Splitter that reads from r.
@@ -263,7 +336,8 @@ func (c *countReader) Read(p []byte) (n int, err error) {
 }
 
 // Tokens returns the tokens of stmt, which is a [Stmt.Text], other than comments.
-// A quoted token includes its quotes.
+// A quoted token includes its quotes. If there's an error, it also returns the
+// tokens before that.
 func Tokens(stmt string, rules *Rules) ([]string, error) {
 	s := New(strings.NewReader(stmt), rules)
 	var toks []string
@@ -274,7 +348,7 @@ func Tokens(stmt string, rules *Rules) ([]string, error) {
 			return toks, nil
 		}
 		if err != nil {
-			return nil, err
+			return toks, err
 		}
 		if kind != tokSpace && kind != tokVersion {
 			toks = append(toks, string(s.buf[start:]))
@@ -303,7 +377,11 @@ func (s *Splitter) Next() (Stmt, error) {
 
 	s.buf = s.buf[:0]
 	s.ordinal++
-	stmt, err := s.next()
+	next := s.next
+	if s.rules.GoBatches {
+		next = s.nextBatch
+	}
+	stmt, err := next()
 	stmt.Ordinal = s.ordinal
 	if err != nil {
 		s.err, s.line = err, stmt.Line
@@ -314,7 +392,7 @@ func (s *Splitter) Next() (Stmt, error) {
 func (s *Splitter) next() (Stmt, error) {
 	var (
 		stmt    Stmt
-		scan    verbScanner
+		scan    = verbScanner{rules: s.rules}
 		insert  insertScanner
 		tracker BlockTracker
 		end     int // The end of the last token in s.buf.
@@ -352,7 +430,7 @@ func (s *Splitter) next() (Stmt, error) {
 			switch {
 			case !started:
 				return stmt, io.EOF
-			case tracker != nil && !tracker.Ends():
+			case !s.scriptEnds(tracker):
 				return Stmt{Line: stmt.Line}, errz.Errorf("unterminated %s", tracker.Construct())
 			default:
 				return result()
@@ -366,7 +444,10 @@ func (s *Splitter) next() (Stmt, error) {
 		}
 
 		tok := string(s.buf[start:])
-		isEnd := kind == tokDelim || (tok == ";" && s.delim == "" && !s.inVersion && (tracker == nil || tracker.Ends()))
+		isEnd := kind == tokDelim || (tok == ";" && s.semicolonEnds(tracker))
+		if isEnd && s.rules.SlashLines {
+			kind = tokDelim // The semicolon isn't part of the statement.
+		}
 		if kind == tokSpace || (!started && isEnd) {
 			continue
 		}
@@ -384,14 +465,14 @@ func (s *Splitter) next() (Stmt, error) {
 		if kind == tokVersion {
 			continue
 		}
-		if tracker != nil {
-			tracker.Token(tok)
+		if end, err = s.track(tracker, tok); err != nil {
+			return Stmt{Line: stmt.Line}, err
 		}
-		scan.token(kind, tok)
-		if !s.rules.InsertData || scan.verb != "INSERT" {
+		if !s.rules.InsertData {
+			scan.token(kind, tok)
 			continue
 		}
-		if err = s.scanInsert(&insert, kind, tok); err != nil {
+		if err = s.scanInsert(&scan, &insert, kind, tok); err != nil {
 			return Stmt{Line: stmt.Line}, err
 		}
 		if insert.hasData {
@@ -399,6 +480,30 @@ func (s *Splitter) next() (Stmt, error) {
 			return result()
 		}
 	}
+}
+
+// semicolonEnds returns true if a semicolon ends the statement. Arg tracker can be
+// nil.
+func (s *Splitter) semicolonEnds(tracker BlockTracker) bool {
+	return s.delim == "" && !s.inVersion && (tracker == nil || tracker.Ends())
+}
+
+// scriptEnds is like semicolonEnds, for the end of the script.
+func (s *Splitter) scriptEnds(tracker BlockTracker) bool {
+	return tracker == nil || tracker.Ends() || s.rules.SlashLines
+}
+
+// track passes tok, which is the last token in s.buf, to tracker, which can be nil.
+// It returns the end of the statement so far.
+func (s *Splitter) track(tracker BlockTracker, tok string) (end int, err error) {
+	if tracker == nil {
+		return len(s.buf), nil
+	}
+	tracker.Token(tok)
+	if t, ok := tracker.(*oracleTracker); ok && t.isForeign() {
+		return s.readForeign()
+	}
+	return len(s.buf), nil
 }
 
 type tokenKind int
@@ -432,6 +537,9 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	}
 	if s.atDelim() {
 		return tokDelim, s.readBytes(len(s.delim))
+	}
+	if s.atSlashLine(started) {
+		return s.readSlashLine(started)
 	}
 	c, err := s.readByte()
 	if errors.Is(err, io.EOF) && s.inVersion {
@@ -472,6 +580,8 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	case c == '\'' && str == strContinues:
 		s.str = strEnded
 		return tokOther, s.readQuoted(c, true, true)
+	case s.peekTripleQuote(c):
+		return tokOther, s.readTripleQuoted(c)
 	case c == '\'', c == '"':
 		return tokOther, s.readQuoted(c, true, s.rules.BackslashEscapes)
 	case c == '`' && s.rules.BacktickQuotes:
@@ -479,7 +589,7 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	case s.peekCurlyQuote(c):
 		return tokOther, s.readCurlyQuoted()
 	case c == '[' && s.rules.BracketQuotes:
-		return tokOther, s.readQuoted(']', false, false)
+		return tokOther, s.readQuoted(']', s.rules.BracketDoubled, false)
 	case (c == 'e' || c == 'E') && s.rules.EscapeStrings && s.peek("'"):
 		if _, err = s.readByte(); err != nil {
 			return 0, err
@@ -488,6 +598,10 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 			s.str = strEnded
 		}
 		return tokOther, s.readQuoted('\'', true, true)
+	case s.peekRawString(c):
+		return tokOther, s.readRawString()
+	case s.peekQQuote(c) > 0:
+		return tokOther, s.readQQuoted(s.peekQQuote(c))
 	case c == '$' && s.rules.DollarQuotes:
 		if tag, ok := s.peekDollarTag(); ok {
 			return tokOther, s.readDollarQuoted(tag)
@@ -498,6 +612,44 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	default:
 		return tokWord, s.readWord()
 	}
+}
+
+// peekTripleQuote returns true if c, which has been read, starts a Rules.TripleQuotes
+// string.
+func (s *Splitter) peekTripleQuote(c byte) bool {
+	return s.rules.TripleQuotes && (c == '\'' || c == '"') && s.peek(string([]byte{c, c}))
+}
+
+// readTripleQuoted reads the rest of a Rules.TripleQuotes string, whose first quote has
+// been read.
+func (s *Splitter) readTripleQuoted(quote byte) error {
+	err := s.readBytes(2)
+	for n := 0; err == nil && n < 3; {
+		start := len(s.buf)
+		if err = s.readQuoted(quote, false, s.rules.BackslashEscapes); err != nil {
+			return err
+		}
+		if len(s.buf)-start > 1 {
+			n = 0 // There's something else before this quote.
+		}
+		n++
+	}
+	return err
+}
+
+// peekRawString returns true if c, which has been read, starts a Rules.RawStrings
+// string.
+func (s *Splitter) peekRawString(c byte) bool {
+	return s.rules.RawStrings && (c == 'r' || c == 'R') && (s.peek("'") || s.peek(`"`))
+}
+
+// readRawString reads the rest of a Rules.RawStrings string, whose "r" has been read.
+func (s *Splitter) readRawString() error {
+	quote, err := s.readByte()
+	if err != nil {
+		return err
+	}
+	return s.readQuoted(quote, false, false)
 }
 
 // readWord reads the rest of a word, whose first byte has been read.
@@ -523,10 +675,11 @@ func (s *Splitter) isClientCommand(c byte) bool {
 	case '\\':
 		return s.rules.BackslashCommands
 	case 'd', 'D':
-		return s.rules.DelimiterCommand && s.peekDelimiterCommand()
-	default:
-		return false
+		if s.rules.DelimiterCommand {
+			return s.peekDelimiterCommand()
+		}
 	}
+	return s.peekSQLPlusCommand(c) != ""
 }
 
 // readClientCommand reads the rest of a command that starts with c. The error is
@@ -537,9 +690,11 @@ func (s *Splitter) readClientCommand(c byte) error {
 		return s.dotCommandErr()
 	case '\\':
 		return s.readBackslashCommand()
-	default:
+	}
+	if s.rules.DelimiterCommand {
 		return s.readDelimiterCommand()
 	}
+	return errz.Errorf("client command %q is not supported", s.peekSQLPlusCommand(c))
 }
 
 // readByte reads one byte, and appends it to s.buf.
@@ -554,8 +709,13 @@ func (s *Splitter) readByte() (byte, error) {
 	if c == 0 {
 		return 0, errz.New("NUL byte: input is not UTF-8 SQL text")
 	}
-	if c == '\n' {
+	switch c {
+	case '\n':
 		s.line++
+		s.lineBlank = true
+	case ' ', '\t', '\r':
+	default:
+		s.lineBlank = false
 	}
 	s.buf = append(s.buf, c)
 	return c, nil
@@ -680,7 +840,12 @@ func (s *Splitter) readDelimiterCommand() error {
 
 // readLine reads the rest of a "--" or "#" comment.
 func (s *Splitter) readLine() error {
-	return s.readTo(func(c byte) bool { return c == '\n' || (c == '\r' && s.rules.CREndsComment) })
+	return s.readTo(func(c byte) bool {
+		if c == '\n' && s.rules.BackslashContinuesComment && s.buf[len(s.buf)-2] == '\\' {
+			return false
+		}
+		return c == '\n' || (c == '\r' && s.rules.CREndsComment)
+	})
 }
 
 // readRestOfLine reads up to the next newline, and appends what it reads to
@@ -820,7 +985,12 @@ func (s *Splitter) readDollarQuoted(tag string) error {
 	if err := s.readBytes(len(tag) + 1); err != nil {
 		return err
 	}
-	start, end := len(s.buf), []byte("$"+tag+"$")
+	return s.readQuotedTo("$" + tag + "$")
+}
+
+// readQuotedTo reads the rest of a quoted string, up to and including end.
+func (s *Splitter) readQuotedTo(end string) error {
+	start, suffix := len(s.buf), []byte(end)
 	for {
 		c, err := s.readByte()
 		if errors.Is(err, io.EOF) {
@@ -829,7 +999,7 @@ func (s *Splitter) readDollarQuoted(tag string) error {
 		if err != nil {
 			return err
 		}
-		if c == '$' && bytes.HasSuffix(s.buf[start:], end) {
+		if c == end[len(end)-1] && bytes.HasSuffix(s.buf[start:], suffix) {
 			return nil
 		}
 	}
@@ -886,10 +1056,19 @@ func isSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
 }
 
-// isWordByte is like the function of that name, but honors Rules.ASCIIWords and
-// Rules.NoDollarTags.
+// isWordByte is like the function of that name, but honors Rules.ASCIIWords,
+// Rules.NoDollarTags, Rules.NoDollarWords and Rules.HashWords.
 func (s *Splitter) isWordByte(c byte) bool {
-	return isWordByte(c) && (c < utf8.RuneSelf || !s.rules.ASCIIWords) && (c != '$' || !s.rules.NoDollarTags)
+	switch {
+	case c == '#':
+		return s.rules.HashWords
+	case c == '$':
+		return !s.rules.NoDollarTags && !s.rules.NoDollarWords
+	case c >= utf8.RuneSelf:
+		return !s.rules.ASCIIWords
+	default:
+		return isWordByte(c)
+	}
 }
 
 // isWordByte returns true if c can be in an unquoted name, a keyword or a
@@ -916,9 +1095,17 @@ func isAnyOf(tok string, words ...string) bool {
 
 // verbScanner finds Stmt.Verb and Stmt.Returning.
 type verbScanner struct {
-	verb      string
-	prev      string // The previous token.
-	depth     int    // Depth of nested parentheses.
+	rules *Rules
+	verb  string
+	prev  string // The previous token.
+	prev2 string // The one before prev.
+	depth int    // Depth of nested parentheses.
+
+	// started is true if the statement's first token has been read, other than
+	// those of an "EXECUTE AS my_user" that comes before it.
+	started bool
+
+	// returning is Stmt.Returning.
 	returning bool
 
 	// afterDot is true if the next token is part of a qualified name: prev is a
@@ -933,16 +1120,21 @@ type verbScanner struct {
 	copiesStdin bool
 }
 
-func (v *verbScanner) token(kind tokenKind, tok string) {
+// token returns true if tok is the statement's verb.
+func (v *verbScanner) token(kind tokenKind, tok string) (isVerb bool) {
 	defer func() {
+		v.started = true
 		v.prevIsName = v.afterDot
 		v.afterDot = tok == "." && (v.prev == "" || v.prev[0] < '0' || v.prev[0] > '9')
-		v.prev = tok
+		v.prev2, v.prev = v.prev, tok
 	}()
 
+	if v.verb == "EXECUTE" && v.rules.ExecuteAs && v.isAfterUser(kind, tok) {
+		v.verb, v.started = "", false
+	}
 	switch {
 	case tok == "(":
-		if v.verb == "WITH" && v.depth == 0 && v.prev == ")" {
+		if v.verb == "WITH" && v.depth == 0 && v.prev == ")" && !v.rules.OnlyQueryAfterWith {
 			// As in "WITH x AS (SELECT 1) (SELECT * FROM x) LIMIT 1". Between the
 			// parentheses of the clause itself, there's always a word or a comma.
 			v.verb = "SELECT"
@@ -951,22 +1143,43 @@ func (v *verbScanner) token(kind tokenKind, tok string) {
 	case tok == ")":
 		v.depth--
 	case kind != tokWord || v.depth > 0:
-	case v.prev == "":
+	case !v.started:
 		v.verb = strings.ToUpper(tok)
+		return true
+	case v.verb == "WITH" && v.rules.OnlyQueryAfterWith:
+		switch {
+		case strings.EqualFold(tok, "INTO") && strings.EqualFold(v.prev, "INSERT"):
+			v.verb = "INSERT"
+		case strings.EqualFold(tok, "SELECT") && !isAnyOf(v.prev, "WITH", "RECURSIVE", ",", "AS"):
+			v.verb = "SELECT"
+			return true
+		}
 	case v.verb == "WITH":
 		if v.isVerbAfterWith(tok) {
 			v.verb = strings.ToUpper(tok)
+			return true
 		}
 	case v.isReturning(tok):
 		v.returning = true
 	case v.verb == "COPY" && strings.EqualFold(v.prev, "FROM") && isStdio(tok):
 		v.copiesStdin = true
 	}
+	return false
+}
+
+// isAfterUser returns true if tok starts the statement that follows a clause such
+// as "EXECUTE AS my_user" or "EXECUTE AS my_user@my_host".
+func (v *verbScanner) isAfterUser(kind tokenKind, tok string) bool {
+	if strings.EqualFold(v.prev, "AS") && strings.EqualFold(v.prev2, "EXECUTE") {
+		return false // It's the name of the user.
+	}
+	return (kind == tokWord || tok == "(") && !strings.EqualFold(v.prev, "EXECUTE") && v.prev != "@"
 }
 
 // isVerbAfterWith returns true if tok starts the statement that follows a WITH
 // clause. More than the queries in parentheses can come before it: Postgres has
-// "SEARCH DEPTH FIRST BY a SET b" and "CYCLE a SET b USING c", for example.
+// "SEARCH DEPTH FIRST BY a SET b" and "CYCLE a SET b USING c", for example. See
+// also Rules.OnlyQueryAfterWith.
 func (v *verbScanner) isVerbAfterWith(tok string) bool {
 	return isAnyOf(tok, "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "VALUES", "TABLE", "FROM",
 		"PIVOT", "UNPIVOT") &&

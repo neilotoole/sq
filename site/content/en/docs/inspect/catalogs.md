@@ -19,7 +19,7 @@ The examples use the `--yaml` format. The `--json` format has the same fields, w
 ## Example
 
 Here are the catalogs in the Postgres
-[Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) database:
+[Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) sample database:
 
 ```shell
 $ sq inspect @sakila/pg --catalogs --yaml

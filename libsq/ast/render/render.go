@@ -21,8 +21,9 @@ type Context struct {
 	Renderer *Renderer
 
 	// The args map contains predefined variables that are
-	// substituted into the query. It may be empty or nil.
-	Args map[string]string
+	// substituted into the query. Each value is a string, a json.Number,
+	// a bool, or nil for null. It may be empty or nil.
+	Args map[string]any
 
 	// TableNames holds the name of each table in the query's SQL. The table's node
 	// has no schema or catalog: its name is the one that the user gave, or that of
@@ -549,6 +550,17 @@ type Renderer struct {
 	// Operator renders an operator fragment.
 	Operator func(rc *Context, op *ast.OperatorNode) (string, error)
 
+	// BitwiseNot returns the SQL for the SLQ expression ~x. The operand arg is
+	// the rendered x.
+	BitwiseNot func(operand string) string
+
+	// LogicalNot returns the SQL for the SLQ expression !x. The operand arg is
+	// the rendered x, in parentheses. The isPredicate arg is true if x is a
+	// predicate, such as a comparison, rather than a value, such as a column:
+	// in SQL Server, NOT applies only to a predicate. See
+	// LogicalNotValueEqualsZero.
+	LogicalNot func(operand string, isPredicate bool) string
+
 	// Distinct renders the DISTINCT fragment. Returns an
 	// empty string if n is nil.
 	Distinct func(rc *Context, n *ast.UniqueNode) (string, error)
@@ -668,6 +680,8 @@ func NewDefaultRenderer() *Renderer {
 		Where:               doWhere,
 		Expr:                doExpr,
 		Operator:            doOperator,
+		BitwiseNot:          doBitwiseNot,
+		LogicalNot:          doLogicalNot,
 		Distinct:            doDistinct,
 		Render:              doRender,
 	}

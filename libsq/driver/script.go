@@ -31,6 +31,16 @@ type ScriptSupport struct {
 	// changed anything. It's called once, after the script's last statement.
 	TxOpen func(ctx context.Context, conn *sql.Conn) (bool, error)
 
+	// Start, if non-nil, prepares conn for the script. It's called before the first
+	// statement, and must not send anything to the database. The function that it
+	// returns is called when the script has ended, whether or not it failed, and just
+	// before conn is closed.
+	Start func(conn *sql.Conn) (end func(ctx context.Context), err error)
+
+	// Check, if non-nil, is called after TxOpen, if that returned false. Its error is
+	// for a statement that completed, but whose result is bad all the same.
+	Check func(ctx context.Context, conn *sql.Conn) error
+
 	// CopyIn is required if Rules has CopyData. It runs stmt, such as "COPY t FROM
 	// STDIN", with data as its input, and returns the number of rows that it
 	// copied. If data returns an error other than io.EOF, no rows are copied.
@@ -40,6 +50,17 @@ type ScriptSupport struct {
 	// with each query that the script runs on conn. They're not parameters of the
 	// query, but options for the driver's database/sql driver.
 	QueryArgs func(conn *sql.Conn) ([]any, error)
+
+	// Affected, if non-nil, returns the number of rows that the last query changed.
+	// It's for a database in which one query can both change rows and return others.
+	// It's called once the query has completed.
+	Affected func() int64
+
+	// ErrLine, if non-nil, returns the line of the script where stmt failed with err,
+	// from 1, or zero if that's not known. It's for statements that can be long, such
+	// as SQL Server's batches. Without it, an error has the line that the statement
+	// starts on.
+	ErrLine func(stmt sqlsplit.Stmt, err error) int
 }
 
 // StmtClass says what a statement of a script does, as far as that matters for
@@ -58,7 +79,7 @@ type StmtClass struct {
 	// ChangesRows is true if the statement inserts, updates or deletes rows, which
 	// then count as affected. Databases can also report a count for other
 	// statements, but it means something else, or nothing. For a Query, it's the
-	// rows that it returns that count.
+	// rows that it returns that count, unless there's a ScriptSupport.Affected.
 	ChangesRows bool
 }
 

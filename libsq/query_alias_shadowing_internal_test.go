@@ -42,8 +42,7 @@ func TestSelectAliasShadowing1635(t *testing.T) {
 			require.NoError(t, err)
 			tables := ast.FindNodes[*ast.TblSelectorNode](a)
 			require.Len(t, tables, 1)
-			seg, err := ast.NewInspector(a).FindColExprSegment()
-			require.NoError(t, err)
+			seg := ast.NewInspector(a).FindColExprSegment()
 			require.NotNil(t, seg)
 			var cols []ast.ResultColumn
 			for _, child := range seg.Children() {

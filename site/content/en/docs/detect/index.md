@@ -52,10 +52,28 @@ $ sq add --driver=sqlite3 ./sakila.db --handle @sakila/sl3
 @sakila/sl3  sqlite3  sakila.db
 ```
 
-`sq` has driver-type detection for [SQLite](/docs/drivers/sqlite), [Excel](/docs/drivers/xlsx),
+`sq` has driver-type detection for [SQLite](/docs/drivers/sqlite),
+[DuckDB](/docs/drivers/duckdb), [Excel](/docs/drivers/xlsx),
 the three [JSON](/docs/drivers/json/) variants
 ([JSON](/docs/drivers/json/#json), [JSONA](/docs/drivers/json/#json-array), [JSONL](/docs/drivers/json/#json-lines)),
 and [CSV](/docs/drivers/csv)/[TSV](/docs/drivers/csv).
+
+If a file or URL has an extension that `sq` knows, such as `.csv` or `.xlsx`, `sq` goes by that.
+Otherwise, it looks at the content. From its content, `sq` doesn't recognize a CSV or TSV file that
+has only one or two columns, so use `--driver` to add a file like that if its name doesn't end in
+`.csv` or `.tsv`.
+
+Piped data doesn't have a file name, so `sq` always looks at its content. If it can't detect the
+driver type, or gets it wrong, use `--ingest.driver`. For example, this CSV has only two columns:
+
+```shell
+$ printf 'name,score\nalice,90\nbob,85\n' | sq inspect .data
+sq: unable to detect type of stdin
+
+$ printf 'name,score\nalice,90\nbob,85\n' | sq inspect .data --ingest.driver csv
+NAME  TYPE   ROWS  COLS
+data  table  2     name, score
+```
 
 ## Header row
 

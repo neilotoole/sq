@@ -98,7 +98,7 @@ const (
 
 	InspectOverview      = "overview"
 	InspectOverviewShort = "O"
-	InspectOverviewUsage = "Show metadata only (no schema)"
+	InspectOverviewUsage = "Skip per-table details (-v adds settings in JSON/YAML)"
 
 	PasswordPrompt      = "password"
 	PasswordPromptShort = "p"
@@ -183,6 +183,9 @@ const (
 	Arg      = "arg"
 	ArgUsage = "Set a string value to a variable"
 
+	ArgJSON      = "argjson"
+	ArgJSONUsage = "Set a JSON value to a variable: a number, boolean, null or string"
+
 	Config      = "config"
 	ConfigUsage = "Load config from here"
 
@@ -197,7 +200,7 @@ const (
 
 	InspectDBProps      = "dbprops"
 	InspectDBPropsShort = "p"
-	InspectDBPropsUsage = "Show DB properties only"
+	InspectDBPropsUsage = "Show database properties only"
 
 	InspectCatalogs      = "catalogs"
 	InspectCatalogsShort = "C"

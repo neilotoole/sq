@@ -240,7 +240,7 @@ and logs aren't being generated, you can use envars to force logging,
 overriding the config file. For example:
 
 ```shell
-export SQ_LOG=true; export SQ_LOG_LEVEL=DEBUG; export SQ_LOG_FORMAT=text; export SQ_LOG_FILE=./sq.log
+$ export SQ_LOG=true; export SQ_LOG_LEVEL=DEBUG; export SQ_LOG_FORMAT=text; export SQ_LOG_FILE=./sq.log
 ```
 
 {{< /alert >}}

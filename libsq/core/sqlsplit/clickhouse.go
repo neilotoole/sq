@@ -17,6 +17,8 @@ func ClickHouse() *Rules {
 		HashNeedsSpace:      true,
 		SlashComments:       true,
 		InsertData:          true,
+		OnlyQueryAfterWith:  true,
+		ExecuteAs:           true,
 	}
 }
 

@@ -24,10 +24,10 @@ func TestDriver_NoDatabase(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle).Clone()
-			u, err := url.Parse(src.Location)
+			u, err := url.Parse(src.Location.Reveal())
 			require.NoError(t, err)
 			u.Path = "/"
-			src.Location = u.String()
+			src.Location = src.Location.WithText(u.String())
 			src.Handle += "_nodb"
 			th.Add(src)
 

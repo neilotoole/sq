@@ -82,11 +82,8 @@ jq: `.[].owner` · string
 The user or role that owns the schema, such as `sakila` or `dbo`. Not present when the database
 doesn't report owners, as on MySQL, ClickHouse, Oracle and SQLite.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/my --schemata --yaml
-```
-
-```yaml
 - schema: information_schema
   catalog: def
 - schema: mysql

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/microsoft/go-mssqldb/msdsn"
 
 	"github.com/neilotoole/sq/libsq/ast"
@@ -33,11 +34,6 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
-)
-
-const (
-	// dbDrvr is the backing SQL Server driver impl name.
-	dbDrvr = "sqlserver"
 )
 
 var _ driver.Provider = (*Provider)(nil)
@@ -247,6 +243,7 @@ func (d *driveri) Renderer() *render.Renderer {
 		return defaultLiteralFn(rc, lit)
 	}
 
+	r.LogicalNot = render.LogicalNotValueEqualsZero
 	return r
 }
 
@@ -269,12 +266,13 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+// connInput returns the connection string that doOpen passes to go-mssqldb.
+func connInput(ctx context.Context, src *source.Source) (string, error) {
 	log := lg.FromContext(ctx)
-	loc := src.Location
+	loc := src.Location.Reveal()
 	cfg, err := msdsn.Parse(loc)
 	if err != nil {
-		return nil, errw(err)
+		return "", errw(err)
 	}
 	if src.Catalog != "" {
 		cfg.Database = src.Catalog
@@ -284,26 +282,34 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 			"Using catalog as database in connection string",
 			lga.Src, src,
 			lga.Catalog, src.Catalog,
-			lga.Conn, location.RedactLiteral(loc),
+			lga.Conn, location.ParseLiteral(drivertype.MSSQL, loc).Display(),
 		)
 	}
 
 	cfg.DialTimeout = driver.OptConnOpenTimeout.Get(src.Options)
-	loc = cfg.URL().String()
+	return cfg.URL().String(), nil
+}
 
-	db, err := sql.Open(dbDrvr, loc)
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+	loc, err := connInput(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+
+	impl, err := mssql.NewConnector(loc)
 	if err != nil {
 		return nil, errw(err)
 	}
 
+	db := sql.OpenDB(&connector{Connector: impl})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.MSSQL {
-		return nil, errz.Errorf("expected driver type %q but got %q", drivertype.MSSQL, src.Type)
+	if src.Type() != drivertype.MSSQL {
+		return nil, errz.Errorf("expected driver type %q but got %q", drivertype.MSSQL, src.Type())
 	}
 	return src, nil
 }

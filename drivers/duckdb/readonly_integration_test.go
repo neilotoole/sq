@@ -117,7 +117,7 @@ func TestReadOnly_URLAccessModeWins(t *testing.T) {
 	require.NoError(t, err)
 
 	src := testh.MakeDuckDBSource("@ro_url_override", path)
-	src.Location += "?access_mode=READ_WRITE"
+	src.Location = src.Location.WithText(src.Location.Reveal() + "?access_mode=READ_WRITE")
 
 	ctx := context.Background()
 	grip, err := drvr.Open(ctx, src, driver.ModeReadOnly)
@@ -148,7 +148,7 @@ func TestReadOnly_Explicit_ConflictWithURL(t *testing.T) {
 	require.NoError(t, err)
 
 	src := testh.MakeDuckDBSource("@ro_explicit_conflict", path)
-	src.Location += "?access_mode=READ_WRITE"
+	src.Location = src.Location.WithText(src.Location.Reveal() + "?access_mode=READ_WRITE")
 
 	ctx := context.Background()
 	_, err = drvr.Open(ctx, src, driver.ModeReadOnlyExplicit)
@@ -327,7 +327,7 @@ func TestReadOnly_LocationForms(t *testing.T) {
 			drvr, err := (&duckdb.Provider{Log: lgt.New(t)}).DriverFor(testh.DuckDBType())
 			require.NoError(t, err)
 			src := testh.MakeDuckDBSource("@src", path)
-			src.Location += tc.params
+			src.Location = src.Location.WithText(src.Location.Reveal() + tc.params)
 
 			ctx := context.Background()
 			grip, err := drvr.Open(ctx, src, tc.mode)
@@ -372,7 +372,7 @@ func TestReadOnly_InMemory(t *testing.T) {
 				drvr, err := (&duckdb.Provider{Log: lgt.New(t)}).DriverFor(testh.DuckDBType())
 				require.NoError(t, err)
 				src := testh.MakeDuckDBSource("@mem", "")
-				src.Location = loc
+				src.Location = src.Location.WithText(loc)
 				grip, err := drvr.Open(context.Background(), src, mode)
 				require.NoError(t, err)
 				require.NoError(t, grip.Close())
@@ -392,7 +392,7 @@ func TestReadOnly_CheckedAfterOpen(t *testing.T) {
 	drvr, err := (&duckdb.Provider{Log: lgt.New(t)}).DriverFor(testh.DuckDBType())
 	require.NoError(t, err)
 	src := testh.MakeDuckDBSource("@src", path)
-	src.Location += "?access_mode=READ_ONLY&access_mode%00=AUTOMATIC"
+	src.Location = src.Location.WithText(src.Location.Reveal() + "?access_mode=READ_ONLY&access_mode%00=AUTOMATIC")
 
 	var refused int
 	for range 40 {

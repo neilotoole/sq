@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -268,11 +269,10 @@ type SQLDriver interface {
 	// map or array.
 	DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error)
 
-	// DBSemver returns the database server version as a canonical semver
-	// string (e.g. "v8.0.36"), comparable via golang.org/x/mod/semver. The
-	// value reflects the running server, parsed from the engine's native
-	// version string; it is distinct from the free-form
-	// metadata.Source.DBVersion display value. An error is returned if the
+	// DBSemver returns the version sq generates SQL for as a canonical semver
+	// string (e.g. "v8.0.36"), comparable via golang.org/x/mod/semver. It
+	// matches the source's dialect semver when metadata.Source.DBDialect is
+	// present, or its database semver otherwise. An error is returned if the
 	// version cannot be determined or parsed.
 	DBSemver(ctx context.Context, db sqlz.DB) (string, error)
 }
@@ -387,8 +387,8 @@ type ReadOnlyConflictDetector interface {
 	// location that expresses no access preference, or one that is
 	// already compatible with read-only access, returns ok=false.
 	// Implementations must not perform I/O: this is a pure inspection
-	// of the location string.
-	DetectReadOnlyConflict(loc string) (conflict string, ok bool)
+	// of the location's text.
+	DetectReadOnlyConflict(loc location.Loc) (conflict string, ok bool)
 }
 
 // ReadOnlyEscapeDetector is an optional interface implemented by a driver whose
@@ -407,7 +407,7 @@ type ReadOnlyEscapeDetector interface {
 	//
 	// This protects against mistakes. It's no guarantee for SQL that's meant to
 	// get around it.
-	DetectReadOnlyEscape(loc, stmt string) (escape string, err error)
+	DetectReadOnlyEscape(loc location.Loc, stmt string) (escape string, err error)
 }
 
 // ReadOnlyReopener is an optional interface implemented by a driver whose
@@ -422,8 +422,8 @@ type ReadOnlyReopener interface {
 	// returns false for an in-memory database, whose data is discarded when
 	// it's closed, for a location that demands write access, and for an
 	// invalid location. Implementations must not perform I/O: this is a pure
-	// inspection of the location string.
-	CanReopenReadOnly(loc string) bool
+	// inspection of the location's text.
+	CanReopenReadOnly(loc location.Loc) bool
 }
 
 // Metadata holds driver metadata.

@@ -153,7 +153,7 @@ func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table 
 			lga.Src, src.Handle, lga.Table, table, lga.Err, err)
 		return listingUnknown, err
 	}
-	if tableNameListed(src.Type, names, table) {
+	if tableNameListed(src.Type(), names, table) {
 		return listingPresent, nil
 	}
 	return listingAbsent, nil

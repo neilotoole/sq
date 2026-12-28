@@ -45,11 +45,31 @@ type config struct {
 
 // waits are the limits on waiting for BigQuery after a failure or a cancel.
 type waits struct {
+	// longPoll, if non-nil, returns once a job is done. It can also return early, for any
+	// reason. It's called before each pause of pollStatus.
+	longPoll func(ctx context.Context, job *bigquery.Job)
+
 	// findQuery limits the time to find and cancel a query's job.
 	findQuery time.Duration
 
 	// finalState limits the time to find out what became of a job.
 	finalState time.Duration
+
+	// afterCancel is used in place of finalState once ctx is done, unless it's zero.
+	afterCancel time.Duration
+
+	// interrupted is afterCancel for a statement in a session. It's short, because ending
+	// the session matters more. See session.runOnce.
+	interrupted time.Duration
+
+	// endSession limits the time to end a session. Even that can wait in BigQuery's queue
+	// for more than ten seconds.
+	endSession time.Duration
+
+	// rateLimit limits the time for which a statement that BigQuery refuses, because a
+	// table's definition has changed too often, is sent again. BigQuery counts the changes
+	// of the last ten seconds. See session.run.
+	rateLimit time.Duration
 
 	// retry limits the time for which a failing read is tried again.
 	retry time.Duration
@@ -63,11 +83,14 @@ type waits struct {
 
 // defaultWaits are the waits that sq uses. Tests use shorter ones.
 var defaultWaits = waits{
-	findQuery:  5 * time.Second,
-	finalState: 10 * time.Second,
-	retry:      time.Minute,
-	pause:      250 * time.Millisecond,
-	maxPause:   2 * time.Second,
+	findQuery:   5 * time.Second,
+	finalState:  10 * time.Second,
+	interrupted: time.Second,
+	endSession:  30 * time.Second,
+	rateLimit:   30 * time.Second,
+	retry:       time.Minute,
+	pause:       250 * time.Millisecond,
+	maxPause:    2 * time.Second,
 }
 
 // sleep waits for d. It returns false if ctx is done first.

@@ -37,6 +37,8 @@ task:
   (`Source`, `Driver`, `Grip`, `Registry`, `RecordWriter`, etc.).
 - [`docs/DRIVERS.md`](./docs/DRIVERS.md): driver development guide (package
   structure, type mapping, the driver ship checklist).
+- [`docs/LOCATIONS.md`](./docs/LOCATIONS.md): source locations (using `location.Loc`, the rules for
+  masking passwords, the Postgres location grammar).
 - [`docs/GRAMMAR.md`](./docs/GRAMMAR.md): SLQ query language grammar guide
   (companion to [`grammar/SLQ.g4`](./grammar/SLQ.g4)).
 - [`docs/THEMES.md`](./docs/THEMES.md): color themes (the element reference, and adding a

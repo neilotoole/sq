@@ -19,7 +19,7 @@ Choose your platform. If it isn't listed, see [other ways to install](#other-way
 Use [Homebrew](https://brew.sh):
 
 ```shell
-brew install sq
+$ brew install sq
 ```
 
 ## Linux
@@ -27,20 +27,20 @@ brew install sq
 On Ubuntu, Debian, Fedora, Rocky Linux and similar:
 
 ```shell
-sudo /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+$ sudo /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
 ```
 
 On Arch Linux, run it without `sudo`:
 
 ```shell
-/bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+$ /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
 ```
 
 On Alpine Linux, run these as root. The first command installs `curl`, which Alpine doesn't include:
 
 ```shell
-apk add curl
-/bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+$ apk add curl
+$ /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
 ```
 
 The script installs `sq` with your system's package manager. For details, see
@@ -56,7 +56,7 @@ different program with the same name.
 Use [Scoop](https://scoop.sh):
 
 ```shell
-scoop install sq
+$ scoop install sq
 ```
 
 Then see [PowerShell setup](/docs/cmd/completion-powershell) for shell completion, and for how to
@@ -67,7 +67,7 @@ type names that start with `@`.
 This opens a shell with `sq` and tools such as `jq`:
 
 ```shell
-docker run -it --rm ghcr.io/neilotoole/sq zsh
+$ docker run -it --rm ghcr.io/neilotoole/sq zsh
 ```
 
 There's also a larger image with database clients. See

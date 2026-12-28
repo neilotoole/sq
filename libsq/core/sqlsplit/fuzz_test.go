@@ -87,6 +87,21 @@ func FuzzSplitter_Cassandra(f *testing.F) {
 	fuzzSplitter(f, sqlsplit.Cassandra(), skipCassandraGap)
 }
 
+// FuzzSplitter_Oracle is like FuzzSplitter, for the rules of Oracle.
+func FuzzSplitter_Oracle(f *testing.F) {
+	for _, seed := range []string{
+		"SELECT q'[a;'b]', nq'!c;'!', 'd\\' FROM t#;\nSELECT 4 / 2 FROM dual\n/\n",
+		"BEGIN\n  x := 4\n/ 2;\nEND;\n/ \nSELECT 1 FROM dual;\n/", "/", "SELECT 1\n/",
+		"CREATE OR REPLACE PACKAGE BODY p AS\n  -- a;\nEND;\n/\n\v\u3000SELECT 1 /* /* */ -- a;\r;\n;",
+		"CREATE JAVA SOURCE NAMED a AS\nclass A { char c = '\"'; }\n/\nSELECT 2;",
+		"WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual\r\n/\r\nSELECT 2;",
+		"SET ROLE a; SET ECHO OFF\n", "REM a;\n", "@a", "SELECT q'[a", "SELECT q'", "<<a>> BEGIN NULL; END;",
+	} {
+		f.Add(seed)
+	}
+	fuzzSplitter(f, sqlsplit.Oracle(), skipOracleGap)
+}
+
 func fuzzSplitter(f *testing.F, rules *sqlsplit.Rules, skipGap func(string) string) {
 	f.Helper()
 	f.Fuzz(func(t *testing.T, input string) {
@@ -234,6 +249,23 @@ func skipCassandraGap(s string) string {
 	}
 }
 
+// skipOracleGap is like skipGap, for Oracle.
+func skipOracleGap(s string) string {
+	for {
+		before := len(s)
+		s = strings.TrimLeft(skipGap(s), "\v\u3000")
+		if strings.HasPrefix(s, "/") {
+			// A line that has only "/" ends a statement.
+			if line, rest, _ := strings.Cut(s[1:], "\n"); strings.Trim(line, " \t\r") == "" {
+				s = rest
+			}
+		}
+		if len(s) == before {
+			return s
+		}
+	}
+}
+
 // skipPostgresGap is like skipGap, for Postgres.
 func skipPostgresGap(s string) string {
 	return skipNestedGap(s, func(s string) string {
@@ -271,6 +303,131 @@ func skipNestedGap(s string, trim func(string) string) string {
 			}
 			if depth == 0 {
 				s = rest
+			}
+		}
+		if len(s) == before {
+			return s
+		}
+	}
+}
+
+// FuzzSplitter_SQLServer is like FuzzSplitter, for the rules of SQL Server.
+func FuzzSplitter_SQLServer(f *testing.F) {
+	for _, seed := range []string{
+		"SELECT 1\nGO\nSELECT 2; SELECT 3\n go -- a\n", "SELECT 1\r\nGO 3\r\nSELECT 2\rGO\rSELECT 3", "SELECT 1\nGO;",
+		"SELECT 'a\nGO\n', [b]]\nGO\n], \"c\nGO\n\" /* /* */\nGO\n*/\nGO\nSELECT 4",
+		bom + "SELECT 1\nGO\n" + bom + ";SELECT 2",
+		"-- a\nGO\n;\nGO\nSELECT 1", "/* a\n*/ GO\nSELECT 1\u00a0\n\u3000GO\u00a0", "SELECT 1\nGO 0\nSELECT GO\nGOTO a",
+		"SELECT 1\nGO x", ":r a", "!!dir", ":!!dir",
+		"SELECT 1\nQUIT", "SELECT 1 AS\nreset, 2\nGO\nED -- a", "SELECT 'a", "SELECT [a]]", "/* a",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		// A batch that's skipped, or that a count repeats, isn't in the input that
+		// often. So this checks that the batches are in the input in this order, that
+		// their lines are right, and that none has a GO line of its own.
+		sp := sqlsplit.New(strings.NewReader(input), sqlsplit.SQLServer())
+		// Byte order marks at the start of a batch are dropped.
+		noMarks := strings.NewReplacer(bom, "")
+		rest := noMarks.Replace(input)
+		var prev sqlsplit.Stmt
+		for range 1000 { // GO can have a large count.
+			stmt, err := sp.Next()
+			if err != nil {
+				return
+			}
+			stmt.Ordinal = 0
+			if stmt == prev {
+				continue // The GO line has a count.
+			}
+			prev = stmt
+			var ok bool
+			if _, rest, ok = strings.Cut(rest, noMarks.Replace(stmt.Text)); !ok || stmt.Text == "" {
+				t.Fatalf("batch %q isn't in the rest of the input", stmt.Text)
+			}
+			if stmt.Line < stmt.TextLine {
+				t.Fatalf("batch %q starts on line %d, but its first token is on line %d", stmt.Text, stmt.TextLine, stmt.Line)
+			}
+
+			// It's a batch of its own too.
+			again, err := sqlsplit.New(strings.NewReader(stmt.Text), sqlsplit.SQLServer()).Next()
+			if err != nil || again.Text != stmt.Text || again.Verb != stmt.Verb {
+				t.Fatalf("batch %q is split further: %q, %v", stmt.Text, again.Text, err)
+			}
+		}
+	})
+}
+
+// FuzzSplitter_Databricks is like FuzzSplitter, for the rules of Databricks.
+func FuzzSplitter_Databricks(f *testing.F) {
+	for _, seed := range []string{
+		`SELECT 'a\';b', "c\";""d", r'e\', R"f;\"; SELECT ` + "`g``;h`;",
+		"CREATE FUNCTION f() RETURNS INT LANGUAGE PYTHON AS$$a;$$; SELECT $x$a;$$b$x$, $y1;",
+		"/* a; /* b; */ c; */ SELECT 1 -- a;\r;\u00a0-- b \\\n;\nSELECT\u30002;",
+		"BEGIN DECLARE x INT; IF x > 0 THEN SELECT CASE WHEN true THEN 1 END; END IF; " +
+			"l: LOOP LEAVE l; END LOOP l; END; SELECT 1;",
+		"BEGIN NOT ATOMIC DECLARE EXIT HANDLER FOR NOT FOUND BEGIN END; " +
+			"REPEAT BEGIN END; UNTIL true END REPEAT; END; SELECT 1;",
+		"CREATE OR REPLACE PROCEDURE p(begin INT) LANGUAGE SQL AS BEGIN SELECT 1 AS end; END; BEGIN TRANSACTION; COMMIT",
+		"BEGIN; BEGIN WORK; END; BEGIN SELECT 1;", "SELECT r'a", "/* /* */",
+	} {
+		f.Add(seed)
+	}
+	fuzzSplitter(f, sqlsplit.Databricks(), skipDatabricksGap)
+}
+
+// skipDatabricksGap is like skipGap, for Databricks.
+func skipDatabricksGap(s string) string {
+	const spaces = " \t\r\n\f\v;\u00a0\u1680\u2028\u202f\u205f\u3000" +
+		"\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+	return skipNestedGap(s, func(s string) string {
+		s = strings.TrimPrefix(strings.TrimLeft(s, spaces), bom)
+		for strings.HasPrefix(s, "--") {
+			end := strings.IndexAny(s, "\r\n")
+			if end < 0 || s[end] == '\r' || s[end-1] != '\\' {
+				break
+			}
+			s = "--" + s[end+1:] // The comment goes on.
+		}
+		return s
+	})
+}
+
+// FuzzSplitter_BigQuery is like FuzzSplitter, for the rules of BigQuery.
+func FuzzSplitter_BigQuery(f *testing.F) {
+	for _, seed := range []string{
+		`SELECT 'a\';b', "c\";", r'e\';', R"""f;\""";""", ''';'\''''''; SELECT ` + "`g\\`;h`;",
+		"# a;\n/* b; /* */ SELECT 1 -- a;\r;\u00a0# b;\n;\nSELECT\u30002;",
+		"BEGIN DECLARE x INT64; IF x > 0 THEN SELECT CASE WHEN TRUE THEN 1 END; END IF; " +
+			"l: LOOP LEAVE l; END LOOP l; END; SELECT 1;",
+		"BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN REPEAT BEGIN END; UNTIL TRUE END REPEAT; END; SELECT 1;",
+		"WHILE do DO SELECT 1.; END WHILE; FOR r IN (SELECT 1) DO SELECT r; END FOR; CASE a WHEN 1. THEN END CASE;",
+		"CREATE OR REPLACE PROCEDURE a.begin(begin INT64) BEGIN SELECT 1; END; BEGIN TRANSACTION; COMMIT",
+		"BEGIN; transaction: BEGIN END; BEGIN SELECT 1;", "SELECT '''a''", "/* ", "END; UNTIL; ELSE; WHEN a THEN",
+	} {
+		f.Add(seed)
+	}
+	fuzzSplitter(f, sqlsplit.BigQuery(), skipBigQueryGap)
+}
+
+// skipBigQueryGap is like skipGap, for BigQuery.
+func skipBigQueryGap(s string) string {
+	const spaces = " \t\r\n\f\v\b;\u00a0\u1680\u180e\u202f\u205f\u3000" +
+		"\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+	for {
+		before := len(s)
+		s = strings.TrimPrefix(strings.TrimLeft(s, spaces), bom)
+		if strings.HasPrefix(s, "--") || strings.HasPrefix(s, "#") {
+			if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+				s = s[i:]
+			} else {
+				s = ""
+			}
+		}
+		if strings.HasPrefix(s, "/*") {
+			if _, after, ok := strings.Cut(s[2:], "*/"); ok {
+				s = after
 			}
 		}
 		if len(s) == before {

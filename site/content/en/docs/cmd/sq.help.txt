@@ -99,10 +99,12 @@ Available Commands:
   help        Show help or describe commands as JSON
 
 Query flags:
-      --src @HANDLE        Override active source for this query
-      --src.schema SCHEMA  Override the schema or catalog for this query
-      --render-sql         Render the SLQ to SQL without executing it
-      --arg NAME VALUE     Set a query variable to a string
+      --src @HANDLE         Override active source for this query
+      --src.schema SCHEMA   Override the schema or catalog for this query
+      --render-sql          Render the SLQ to SQL without executing it
+      --arg NAME VALUE      Set a query variable to a string
+      --argjson NAME VALUE  Set a query variable to a JSON number, boolean, null
+                            or string
 
 Output format flags:
   -f, --format NAME  Specify output format (default "text")
@@ -208,5 +210,6 @@ More help:
   sq help flags             Browse all query and global flags
   sq help examples          See more examples
   sq help --all             Show the full reference
+  sq help --json            Describe all commands as JSON
 
 Documentation: https://sq.io

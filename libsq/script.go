@@ -64,7 +64,8 @@ type ScriptError struct {
 	// Name is ScriptOpts.Name.
 	Name string
 
-	// Line is the line that the statement starts on, from 1. If the script
+	// Line is the line that the statement starts on, from 1, or a later one if
+	// it's known that it failed there. See driver.ScriptSupport.ErrLine. If the script
 	// couldn't be split, it's the line where the problem starts. It's zero if
 	// there's no such statement, because the script was canceled before the next
 	// one was read, or because the error came after the last.
@@ -153,6 +154,13 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 		bar:     bar,
 		support: support,
 	}
+	if support.Start != nil {
+		var end func(ctx context.Context)
+		if end, err = support.Start(conn); err != nil {
+			return res, err
+		}
+		defer end(context.WithoutCancel(ctx))
+	}
 	if support.QueryArgs != nil {
 		if x.queryArgs, err = support.QueryArgs(conn); err != nil {
 			return res, err
@@ -182,7 +190,13 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 		}
 		if stmtErr != nil {
 			logScriptStmt(log, stmt, stmtErr)
-			return res, errz.Err(&ScriptError{Cause: stmtErr, Name: opts.Name, Line: stmt.Line, Stmt: stmt.Ordinal})
+			line := stmt.Line
+			if support.ErrLine != nil {
+				if n := support.ErrLine(stmt, stmtErr); n > 0 {
+					line = n
+				}
+			}
+			return res, errz.Err(&ScriptError{Cause: stmtErr, Name: opts.Name, Line: line, Stmt: stmt.Ordinal})
 		}
 		res.Stmts++
 		bar.stmtDone(splitter.Offset())
@@ -200,6 +214,14 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 	}
 	if txOpen {
 		return res, errz.Errorf("%s: transaction not committed", opts.Name)
+	}
+	if support.Check != nil {
+		if err = support.Check(ctx, conn); err != nil {
+			if ctx.Err() != nil {
+				err = ctx.Err()
+			}
+			return res, betweenErr(err)
+		}
 	}
 	return res, nil
 }
@@ -245,6 +267,9 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 		affected, err = x.copyIn(ctx, stmt)
 	case class.Query:
 		affected, err = x.query(ctx, stmt.Text, class)
+		if x.support.Affected != nil {
+			affected = x.support.Affected()
+		}
 	default:
 		affected, err = x.execStmt(ctx, stmt.Text)
 	}

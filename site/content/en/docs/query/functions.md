@@ -207,7 +207,8 @@ limits.
 The first three rows look for the exact text you give, which must be a quoted string. `sq` escapes
 any `%`, `_` or other wildcard in it. An empty string matches every row where the column isn't null.
 
-None of these functions accepts a [variable](/docs/query#predefined-variables) set with `--arg`.
+None of these functions accepts a [variable](/docs/query#predefined-variables) set with `--arg` or
+`--argjson`.
 
 Accents and letters outside A to Z can give different results on different databases. See
 [case sensitivity by database](#case-sensitivity-by-database).

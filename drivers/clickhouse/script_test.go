@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	rand "math/rand/v2"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +93,12 @@ func TestExecScript(t *testing.T) {
 			4, 2,
 			[]string{"x;"},
 		},
+		{
+			"with_names", "WITH x -> replace(x, 'a', 'b') AS f SELECT f('a'); WITH 1 AS update SELECT update;\n" +
+				"WITH 7 AS values INSERT INTO t SELECT values, 'a';",
+			5, 1,
+			[]string{"b", "1"},
+		},
 		{"with_insert", "INSERT INTO t WITH 7 AS n SELECT n, 'a'; SELECT a FROM t;", 4, 1, []string{"7"}},
 		{
 			"session", "SET max_threads = 3; CREATE TEMPORARY TABLE u AS SELECT 5 AS a;\n" +
@@ -158,6 +165,14 @@ func TestExecScript_Error(t *testing.T) {
 			"s.sql:6: statement 4 failed (3 completed): code: 62, message: Syntax error", 2, 0,
 		},
 		{"not_a_statement", "(nope);", "s.sql:2: statement 3 failed (2 completed): code: 62, message: Syntax error", 0, 0},
+		{
+			"blank_data", "INSERT INTO t FORMAT CSV\n\n\nSELECT 1;",
+			"s.sql:2: statement 3 failed (2 completed): INSERT has no data", 0, 0,
+		},
+		{
+			"input", "WITH q AS (SELECT * FROM input('a Int32')) INSERT INTO t SELECT * FROM q;",
+			"s.sql:2: statement 3 failed (2 completed): INSERT with input() is not supported", 0, 0,
+		},
 		{"no_data", "INSERT INTO t VALUES;", "s.sql:2: statement 3 failed (2 completed): INSERT has no data", 0, 0},
 		{
 			"outfile", "SELECT 1 INTO OUTFILE 'a.csv';",
@@ -218,6 +233,105 @@ func TestDialect_ExecModeFor(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, sink.Recs, stmt)
 	}
+}
+
+// TestExecScript_RandomInserts runs scripts of random INSERT statements, most of
+// which have data in another format than SQL. The data has text that looks like SQL,
+// and many names are keywords. It verifies that each row is as written.
+func TestExecScript_RandomInserts(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+	st := newScriptTest(t)
+
+	tables := []string{"t", "table", "into", "function", "insert", "format", "values", "select", "settings", "from"}
+	columns := []string{"select", "with", "from", "format", "values", "input"}
+	texts := []string{
+		"a;b", "; DROP TABLE t;", "it's", "-- a", "/* a", "$$", "`", "“", "FORMAT CSV", "INSERT INTO t VALUES (1", "# a",
+		"é;", "SELECT 1;", ") SELECT", `a"b`,
+	}
+	gaps := []string{" ", "\n", "\t", " /* ; */ ", " -- ;'\n"}
+	rnd := rand.New(rand.NewPCG(430, 6))
+	pick := func(from []string) string { return from[rnd.IntN(len(from))] }
+	sqlText := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `\'`) + "'" }
+
+	var script strings.Builder
+	for _, tbl := range tables {
+		fmt.Fprintf(&script, "CREATE TABLE `%s` (id Int32, `%s` String) ENGINE = Memory;\n", tbl,
+			strings.Join(columns, "` String, `"))
+	}
+	const numStmts = 400
+	want := make([]string, numStmts)
+	for i := range numStmts {
+		// Without its database, the name of a table can't be one of these.
+		tbl := pick(tables)
+		if rnd.IntN(2) == 0 || tbl == "table" || tbl == "function" {
+			tbl = st.schema + "." + tbl
+		}
+		col := pick(columns)
+		names := []string{col, "id"}
+		if rnd.IntN(2) == 0 {
+			names = []string{"id", col}
+		}
+		text := pick(texts) + pick(texts)
+		want[i] = fmt.Sprintf("%d %s %s", i, col, text)
+		row := func(id, text string) string {
+			if names[0] == "id" {
+				return id + ", " + text
+			}
+			return text + ", " + id
+		}
+		id := strconv.Itoa(i)
+
+		format := rnd.IntN(6)
+		if format < 4 && rnd.IntN(3) == 0 {
+			// Not with other data, because the server then looks for comments in it.
+			script.WriteString("WITH 1 AS " + pick([]string{"values", "select", "insert", "update"}) + pick(gaps))
+		}
+		script.WriteString("INSERT" + pick(gaps) + "INTO" + pick(gaps) + pick([]string{"", "TABLE "}) + tbl +
+			pick([]string{"", pick(gaps)}) + "(" + names[0] + pick(gaps) + "," + names[1] + ")" + pick(gaps))
+		if rnd.IntN(4) == 0 {
+			script.WriteString("SETTINGS max_threads = 1, log_comment = 'FORMAT CSV'" + pick(gaps))
+		}
+		switch format {
+		case 0:
+			script.WriteString("VALUES (" + row(id, sqlText(text)) + ");\n")
+		case 1:
+			script.WriteString("SELECT " + row(id, sqlText(text)) + ";\n")
+		case 2, 3:
+			script.WriteString("FORMAT Values (" + row(id, sqlText(text)) + ");\n")
+		case 4:
+			script.WriteString("FORMAT " + pick([]string{"CSV", `"CSV"`, "`CSV`"}) + pick([]string{" ", "\n", "\r\n"}) +
+				strings.ReplaceAll(row(id, `"`+strings.ReplaceAll(text, `"`, `""`)+`"`), ", ", ",") + "\n\n")
+		default:
+			script.WriteString("FORMAT TSV\n" + strings.ReplaceAll(row(id, text), ", ", "\t") + "\n\n")
+		}
+	}
+
+	res, err := st.exec(st.th.Context, script.String())
+	require.NoError(t, err)
+	require.Equal(t, 1+len(tables)+numStmts, res.Stmts)
+
+	db, err := st.grip.DB(st.th.Context)
+	require.NoError(t, err)
+	var selects []string
+	for _, tbl := range tables {
+		for _, col := range columns {
+			selects = append(selects, fmt.Sprintf("SELECT id, '%s' AS col, `%s` AS val FROM %s.`%s`", col, col, st.schema, tbl))
+		}
+	}
+	rows, err := db.QueryContext(st.th.Context,
+		"SELECT id, col, val FROM ("+strings.Join(selects, " UNION ALL ")+") WHERE val != '' ORDER BY id")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, rows.Close()) }()
+	var got []string
+	for rows.Next() {
+		var id int32
+		var col, val string
+		require.NoError(t, rows.Scan(&id, &col, &val))
+		got = append(got, fmt.Sprintf("%d %s %s", id, col, val))
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, want, got)
 }
 
 // TestSplitter_MatchesClickHouse makes random statements, and joins those that

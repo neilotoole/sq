@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	duckdbdriver "github.com/duckdb/duckdb-go/v2" // also registers the "duckdb" sql driver
 	"github.com/shopspring/decimal"
 
+	"github.com/neilotoole/sq/drivers/internal/dbprops"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -183,13 +185,15 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
-	loc := src.Location
+// connInput checks that src can be opened with mode, and returns the DSN that
+// doOpen passes to duckdb-go.
+func (d *driveri) connInput(ctx context.Context, src *source.Source, mode driver.AccessMode) (string, error) {
+	loc := src.Location.Reveal()
 	if err := checkAccessMode(src); err != nil {
-		return nil, err
+		return "", err
 	}
 	if err := checkReadOnlyPath(src, mode); err != nil {
-		return nil, err
+		return "", err
 	}
 	if mode.IsReadOnly() {
 		// Defense-in-depth: an explicit read-only request against a
@@ -202,8 +206,8 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		// of entry point. Only explicit RO conflicts: implicit RO lets
 		// the location win (see ApplyReadOnlyToLocation).
 		if mode == driver.ModeReadOnlyExplicit {
-			if conflict, ok := d.DetectReadOnlyConflict(loc); ok {
-				return nil, errz.Errorf(
+			if conflict, ok := d.DetectReadOnlyConflict(src.Location); ok {
+				return "", errz.Errorf(
 					"duckdb: cannot open %s read-only: its location sets %s", src.Handle, conflict,
 				)
 			}
@@ -215,7 +219,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 				lga.Src, src)
 		}
 	}
-	dsn, err := dsnFromLocation(loc)
+	return dsnFromLocation(loc)
+}
+
+func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
+	dsn, err := d.connInput(ctx, src, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -312,12 +320,12 @@ func filePathFromLocation(loc string) string {
 // source. Returns an error for non-DuckDB sources and for in-memory
 // (":memory:") locations.
 func PathFromLocation(src *source.Source) (string, error) {
-	if src.Type != drivertype.DuckDB {
-		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.DuckDB, src.Type)
+	if src.Type() != drivertype.DuckDB {
+		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.DuckDB, src.Type())
 	}
-	p := filePathFromLocation(src.Location)
+	p := filePathFromLocation(src.Location.Reveal())
 	if p == "" {
-		return "", errz.Errorf("duckdb source has no file path: %s", src.RedactedLocation())
+		return "", errz.Errorf("duckdb source has no file path: %s", src.Location.Display())
 	}
 	return p, nil
 }
@@ -376,8 +384,8 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, mode driver.Acce
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.DuckDB {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.DuckDB, src.Type)
+	if src.Type() != drivertype.DuckDB {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.DuckDB, src.Type())
 	}
 	return src, nil
 }
@@ -885,7 +893,7 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 	// duckdb_settings() returns (name VARCHAR, value VARCHAR, description VARCHAR,
 	// input_type VARCHAR, scope VARCHAR). The value column can be NULL for some
 	// settings.
-	const q = `SELECT name, value FROM duckdb_settings() ORDER BY name`
+	const q = `SELECT name, value, input_type FROM duckdb_settings() ORDER BY name`
 
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
@@ -896,17 +904,13 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 	m := make(map[string]any)
 	for rows.Next() {
 		var (
-			name string
-			val  sql.NullString
+			name, inputType string
+			val             sql.NullString
 		)
-		if err = rows.Scan(&name, &val); err != nil {
+		if err = rows.Scan(&name, &val, &inputType); err != nil {
 			return nil, errw(err)
 		}
-		if val.Valid {
-			m[name] = val.String
-		} else {
-			m[name] = nil
-		}
+		m[name] = settingValue(name, inputType, val)
 	}
 
 	if err = rows.Err(); err != nil {
@@ -914,6 +918,31 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 	}
 
 	return m, nil
+}
+
+func settingValue(name, inputType string, val sql.NullString) any {
+	if !val.Valid {
+		return nil
+	}
+	if val.String != "" && location.IsSecretQueryParam(name) {
+		return stringz.Redacted
+	}
+	// A setting such as custom_extension_repository can contain a URL
+	// with credentials even when the setting name itself is innocuous.
+	if dbprops.IsSecretURL(val.String) {
+		return stringz.Redacted
+	}
+	switch inputType {
+	case "BOOLEAN":
+		if b, err := strconv.ParseBool(val.String); err == nil {
+			return b
+		}
+	case "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "UHUGEINT":
+		return dbprops.Integer(val.String)
+	case "FLOAT", "DOUBLE":
+		return dbprops.Float(val.String)
+	}
+	return val.String
 }
 
 // grip is the DuckDB implementation of driver.Grip.

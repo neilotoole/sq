@@ -18,8 +18,11 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -108,7 +111,7 @@ func TestPeekActiveSrc_Script(t *testing.T) {
 	defer func() { require.NoError(t, pr.Close()) }()
 	defer func() { require.NoError(t, pw.Close()) }()
 
-	src := &source.Source{Handle: "@a", Type: drivertype.SQLite, Location: "sqlite3://a.db"}
+	src := &source.Source{Handle: "@a", Location: location.Parse(drivertype.SQLite, "sqlite3://a.db")}
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(src))
 	_, err = coll.SetActive(src.Handle, false)
@@ -142,4 +145,15 @@ func TestScriptSize(t *testing.T) {
 	defer func() { require.NoError(t, pw.Close()) }()
 	require.Equal(t, int64(0), scriptSize(pr))
 	require.Equal(t, int64(0), scriptSize(nil))
+}
+
+// noScripts is a SQL driver that can't run scripts. Every driver in sq can.
+type noScripts struct{ driver.SQLDriver }
+
+// Dialect implements driver.SQLDriver.
+func (noScripts) Dialect() dialect.Dialect { return dialect.Dialect{Type: "nope"} }
+
+// TestCheckScriptDialect tests a driver that doesn't implement driver.Scripter.
+func TestCheckScriptDialect(t *testing.T) {
+	require.EqualError(t, checkScriptDialect(noScripts{}), "sql: --script is not supported for nope")
 }

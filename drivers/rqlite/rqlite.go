@@ -40,6 +40,7 @@ import (
 
 	"github.com/rqlite/gorqlite"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/pragma"
 	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/ast"
@@ -55,7 +56,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -132,18 +132,10 @@ func (d *driveri) ErrWrapFunc() func(error) error {
 	return errw
 }
 
-// DBProperties implements driver.SQLDriver. rqlite v10 surfaces a
-// SQLite version and a small cluster-level status payload over its
-// HTTP API rather than via pragmas, so this implementation returns
-// just the SQLite version. Richer cluster status (leader address,
-// node count) lands in a follow-up.
+// DBProperties implements driver.SQLDriver. It reads SQLite pragmas through
+// the rqlite query API.
 func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	const q = `SELECT sqlite_version()`
-	var v string
-	if err := db.QueryRowContext(ctx, q).Scan(&v); err != nil {
-		return nil, errw(err)
-	}
-	return map[string]any{"sqlite_version": v}, nil
+	return pragma.Properties(ctx, db, errw, nil)
 }
 
 // DriverMetadata implements driver.Driver.
@@ -179,10 +171,12 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+// connInput returns the URL that doOpen passes to gorqlite, and the options that
+// it parses out of src's location.
+func connInput(ctx context.Context, src *source.Source) (string, dsnOpts, error) {
+	loc, portAdded, err := locationWithDefaultPort(src.Location.Reveal())
 	if err != nil {
-		return nil, err
+		return "", dsnOpts{}, err
 	}
 	if portAdded {
 		lg.FromContext(ctx).Debug(
@@ -192,7 +186,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		)
 	}
 
-	dsn, opts, err := dsnFromLocation(loc)
+	return dsnFromLocation(loc)
+}
+
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+	dsn, opts, err := connInput(ctx, src)
 	if err != nil {
 		return nil, err
 	}
@@ -305,8 +303,8 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 // dsnFromLocation at every Open, but doing it here catches the
 // error at sq add time even when --skip-verify suppresses Ping.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Rqlite {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Rqlite, src.Type)
+	if src.Type() != drivertype.Rqlite {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Rqlite, src.Type())
 	}
 
 	// If the location contains a ${scheme:path} secret placeholder
@@ -314,13 +312,13 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// validation time: the URL grammar check runs at Open time on the
 	// resolved location instead.
 	//
-	// Use secret.ExtractRefs rather than a "${"-substring scan: a
+	// Use Location.Refs rather than a "${"-substring scan: a
 	// literal "${" or escaped "$${...}" in src.Location is not
 	// actually a placeholder and shouldn't suppress the grammar
 	// check. A malformed-placeholder error here surfaces as
 	// ValidateSource's error rather than producing a confusing
 	// parse failure later.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -331,7 +329,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// Reuse the dsnFromLocation parser, which performs the full
 	// grammar + contradiction validation. We discard the dsn and
 	// opts because we only want the error side-effect.
-	if _, _, err := dsnFromLocation(src.Location); err != nil {
+	if _, _, err := dsnFromLocation(src.Location.Reveal()); err != nil {
 		return nil, err
 	}
 	return src, nil

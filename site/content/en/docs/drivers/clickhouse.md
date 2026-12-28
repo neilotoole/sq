@@ -26,7 +26,7 @@ Use [`sq add`](/docs/cmd/add) to add a source. The location argument should
 start with `clickhouse://`. For example:
 
 ```shell
-sq add 'clickhouse://default:@localhost:9000/sakila' --handle @sakila/ch
+$ sq add 'clickhouse://default:@localhost:9000/sakila' --handle @sakila/ch
 ```
 
 `--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
@@ -35,7 +35,7 @@ as `@sakila`.
 With authentication:
 
 ```shell
-sq add 'clickhouse://user:password@host:9000/database' --handle @ch
+$ sq add 'clickhouse://user:password@host:9000/database' --handle @ch
 ```
 
 ## Connection string format
@@ -85,7 +85,10 @@ id  name
 
 - `INSERT ... FROM INFILE`, `INSERT` with `input()`, and `SELECT ... INTO OUTFILE` aren't supported.
   They need ClickHouse's own client.
-- ClickHouse has no transactions by default. If a statement fails, what ran before it stays.
+- In a file with Windows line endings, a blank line doesn't end the data of an `INSERT`, as in
+  ClickHouse's own client. The data then goes on to the end of the file.
+- ClickHouse has no transactions by default. If a statement fails, what ran before it stays. An
+  `INSERT` that fails can leave some of its rows in the table.
 - ClickHouse is slow at running many small `INSERT` statements. Put many rows in each one instead.
 - If a statement takes longer than five minutes, `sq` stops waiting for it, and the script fails. To
   allow more time, add `read_timeout` to the source's location, such as `?read_timeout=1h`.
@@ -101,7 +104,7 @@ ClickHouse "database" maps to `sq`'s [schema and catalog](/docs/concepts/#schema
 When executing a `sq` query, you can use `--src.schema` to specify the active schema.
 
 ```shell
-sq --src.schema=system '.tables | .[0:3]'
+$ sq --src.schema=system '.tables | .[0:3]'
 ```
 
 The override, from `--src.schema` or the source's `schema` field, becomes the connection's current
@@ -122,7 +125,7 @@ To get nulls, add ClickHouse's
 to the source's location:
 
 ```shell
-sq add 'clickhouse://user:password@host:9000/database?join_use_nulls=1' --handle @ch
+$ sq add 'clickhouse://user:password@host:9000/database?join_use_nulls=1' --handle @ch
 ```
 
 ### Table engine
@@ -234,6 +237,10 @@ and the `system.tables` catalog.
 | `db_product`                | `"ClickHouse " + version()`                                       |
 | `db_version`                | `version()`                                                       |
 | `size`                      | `SELECT SUM(total_bytes) FROM system.tables WHERE database = ?`   |
+
+`--dbprops` and verbose JSON or YAML report the non-obsolete session settings from
+`system.settings`. Use `catalog` for the database being inspected, including a schema override.
+On servers that expose a `database` setting, that setting describes the session's database.
 
 #### Per-table fields
 

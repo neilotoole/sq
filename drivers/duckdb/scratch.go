@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 var _ driver.ScratchSrcFunc = NewScratchSource
@@ -22,11 +23,9 @@ var _ driver.ScratchSrcFunc = NewScratchSource
 // sq uses SQLite for its scratch databases. Only tests use DuckDB so far.
 func NewScratchSource(_ context.Context, fpath string) (src *source.Source, clnup func() error, err error) {
 	src = &source.Source{
-		Type:     drivertype.DuckDB,
-		Handle:   source.ScratchHandle,
-		Location: Prefix + filepath.ToSlash(fpath),
+		Handle: source.ScratchHandle,
 		// The path isn't a template, even if it looks like it has a placeholder.
-		SecretsResolved: true,
+		Location: location.ParseLiteral(drivertype.DuckDB, Prefix+filepath.ToSlash(fpath)),
 	}
 
 	clnup = func() error {

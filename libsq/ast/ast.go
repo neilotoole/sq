@@ -66,6 +66,10 @@ func buildAST(log *slog.Logger, query slq.IQueryContext) (*AST, error) {
 		return nil, err.(error)
 	}
 
+	if err := verifySegments(tree.ast); err != nil {
+		return nil, err
+	}
+
 	visitors := []struct {
 		typ reflect.Type
 		fn  nodeVisitorFn
@@ -99,64 +103,13 @@ func verify(ast *AST, catalogSchema bool) error {
 		return nil
 	}
 
-	for i, seg := range ast.segs {
-		var first *TblSelectorNode
-		var targets []*TblSelectorNode
-		for _, child := range seg.Children() {
-			tbl, ok := child.(*TblSelectorNode)
-			if !ok {
-				continue
-			}
-			if tbl.name1 != "" {
-				return errorf("table selector %s must have only one name", tbl.Text())
-			}
-			if first == nil {
-				first = tbl
-				continue
-			}
-			if targets == nil {
-				targets = joinTargets(ast.segs[i+1:])
-			}
-			if !matchJoinTarget(targets, first.Handle(), tbl) {
-				return errorf("table %s has no matching join", tbl.Text())
-			}
+	for _, tbl := range FindNodes[*TblSelectorNode](ast) {
+		if tbl.name1 != "" {
+			return errorf("table selector %s must have only one name", tbl.Text())
 		}
 	}
 
 	return nil
-}
-
-// Only the first table supplies the FROM clause. A further table listed
-// before a join, as in .a, .b | join(.b, .id), must be a join target.
-func joinTargets(segs []*SegmentNode) []*TblSelectorNode {
-	var targets []*TblSelectorNode
-	for _, seg := range segs {
-		for _, child := range seg.Children() {
-			if join, ok := child.(*JoinNode); ok {
-				targets = append(targets, join.Table())
-			}
-		}
-	}
-	return targets
-}
-
-// matchJoinTarget consumes one matching target. Unqualified tables use the
-// leftmost table's source.
-func matchJoinTarget(targets []*TblSelectorNode, handle string, tbl *TblSelectorNode) bool {
-	source := func(t *TblSelectorNode) string {
-		if t.Handle() != "" {
-			return t.Handle()
-		}
-		return handle
-	}
-	for i, target := range targets {
-		if target != nil && target.Table() == tbl.Table() && source(target) == source(tbl) &&
-			(tbl.Alias() == "" || tbl.Alias() == target.Alias()) {
-			targets[i] = nil
-			return true
-		}
-	}
-	return false
 }
 
 var _ Node = (*AST)(nil)

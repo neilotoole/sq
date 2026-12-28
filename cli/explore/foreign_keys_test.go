@@ -173,7 +173,7 @@ func TestModel_ForeignKeySelfReference(t *testing.T) {
 
 func TestModel_ForeignKeyTargets(t *testing.T) {
 	m := newTestModel(t)
-	m.focusedSrc.Type = drivertype.SQLite
+	m.focusedSrc.Location = m.focusedSrc.Location.WithType(drivertype.SQLite)
 	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"child", "parent.one"}})
 	tbl := &metadata.Table{Name: "child", FK: metadata.NewFKGroup([]*metadata.ForeignKey{
 		{RefTable: "parent.one", RefSchema: "other", RefCatalog: "db"},
@@ -208,7 +208,7 @@ func TestModel_ForeignKeyTargets(t *testing.T) {
 func TestModel_ForeignKeyIncomingSchema(t *testing.T) {
 	for _, cached := range []bool{false, true} {
 		m := incomingKeyModel(t, "parent", "child")
-		m.focusedSrc.Type = drivertype.Pg
+		m.focusedSrc.Location = m.focusedSrc.Location.WithType(drivertype.Pg)
 		local := &metadata.Table{Name: "child", Columns: []*metadata.Column{{Name: "pid"}}}
 		m.fetcher = &fkFetcher{target: local}
 		if cached {
@@ -279,7 +279,7 @@ func TestModel_ForeignKeyFailedLoad(t *testing.T) {
 
 func TestModel_ForeignKeyTableRenamed(t *testing.T) {
 	m := newTestModel(t)
-	m.focusedSrc.Type = drivertype.SQLite
+	m.focusedSrc.Location = m.focusedSrc.Location.WithType(drivertype.SQLite)
 	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"child", "parent"}})
 	// SQLite can return the new spelling of a table listed before a rename.
 	child := &metadata.Table{Name: "CHILD", FK: metadata.NewFKGroup([]*metadata.ForeignKey{{RefTable: "parent"}}, nil)}
@@ -297,7 +297,7 @@ func TestModel_ForeignKeyColumnMatch(t *testing.T) {
 	for _, driver := range []drivertype.Type{drivertype.DuckDB, drivertype.Pg} {
 		t.Run(driver.String(), func(t *testing.T) {
 			m := newTestModel(t)
-			m.focusedSrc.Type = driver
+			m.focusedSrc.Location = m.focusedSrc.Location.WithType(driver)
 			m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"child", "p1", "p2"}})
 			child := &metadata.Table{
 				Name: "child", Columns: []*metadata.Column{{Name: "b"}},
@@ -321,7 +321,7 @@ func TestModel_ForeignKeyColumnMatch(t *testing.T) {
 
 func TestModel_ForeignKeySQLiteBytes(t *testing.T) {
 	m := newTestModel(t)
-	m.focusedSrc.Type = drivertype.SQLite
+	m.focusedSrc.Location = m.focusedSrc.Location.WithType(drivertype.SQLite)
 	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"child", "P\xfe", "P\xff"}})
 	child := &metadata.Table{Name: "child", FK: metadata.NewFKGroup([]*metadata.ForeignKey{
 		{RefTable: "p\xff", RefColumns: []string{"c\xff"}},
@@ -373,7 +373,7 @@ func TestModel_ForeignKeyIncomingPending(t *testing.T) {
 	for _, action := range []string{"r", "b", "esc", "right", "enter", "fail"} {
 		t.Run(action, func(t *testing.T) {
 			m := incomingKeyModel(t, "parent", "child")
-			m.focusedSrc.Type = drivertype.Pg
+			m.focusedSrc.Location = m.focusedSrc.Location.WithType(drivertype.Pg)
 			var preview string
 			m.previewFn = func(_ context.Context, _ func(any), _, table string, _ int) { preview = table }
 			if action == "fail" {
@@ -417,7 +417,7 @@ func TestModel_ForeignKeyQueuedShortcut(t *testing.T) {
 	for _, pg := range []bool{false, true} {
 		m := incomingKeyModel(t, "parent", "child")
 		if pg {
-			m.focusedSrc.Type = drivertype.Pg
+			m.focusedSrc.Location = m.focusedSrc.Location.WithType(drivertype.Pg)
 		}
 		load := press(m, "enter", "f", "enter")
 		require.NotNil(t, load)

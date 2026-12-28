@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -42,8 +43,7 @@ CREATE TABLE main.other (id INTEGER)`)
 	} {
 		src := &source.Source{
 			Handle:   "@override_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
-			Location: "duckdb://" + dbPath,
+			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Catalog:  tc.catalog,
 			Schema:   tc.schema,
 		}
@@ -88,8 +88,7 @@ DROP TABLE reporting.base`)
 	} {
 		src := &source.Source{
 			Handle:   "@broken_view_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
-			Location: "duckdb://" + dbPath,
+			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Catalog:  tc.catalog,
 			Schema:   tc.override,
 		}
@@ -128,8 +127,7 @@ func TestTableMetadata_SchemaOverrideIsDefault(t *testing.T) {
 	for i, override := range []string{"main", "MAIN"} {
 		src := &source.Source{
 			Handle:   "@override_default_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
-			Location: "duckdb://" + dbPath,
+			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Schema:   override,
 		}
 		th.Add(src)
@@ -167,8 +165,7 @@ CREATE TABLE main.orders (id INTEGER)`)
 	} {
 		src := &source.Source{
 			Handle:   "@other_catalog_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
-			Location: "duckdb://" + dbPath,
+			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Catalog:  tc.catalog,
 			Schema:   tc.schema,
 		}
@@ -213,8 +210,7 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 	} {
 		src := &source.Source{
 			Handle:   "@clash_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
-			Location: "duckdb://" + dbPath,
+			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Catalog:  tc.catalog,
 			Schema:   tc.schema,
 		}
@@ -247,8 +243,7 @@ func TestTableMetadata_CatalogOnly(t *testing.T) {
 	for i, catalog := range []string{"catalog_only", "CATALOG_ONLY"} {
 		src := &source.Source{
 			Handle:   "@catalog_only_" + strconv.Itoa(i),
-			Type:     drivertype.DuckDB,
-			Location: "duckdb://" + dbPath,
+			Location: location.Parse(drivertype.DuckDB, "duckdb://"+dbPath),
 			Catalog:  catalog,
 		}
 		th.Add(src)

@@ -48,12 +48,15 @@ sakila         pg_catalog            pg_statistic_ext_data                  BASE
 ## SQL scripts
 
 Use `--script` to run a SQL script, such as one that creates and fills a database. It can be of any
-length. [SQLite](/docs/drivers/sqlite), [rqlite](/docs/drivers/rqlite#sql-scripts),
-[DuckDB](/docs/drivers/duckdb), [Postgres](/docs/drivers/postgres#sql-scripts),
+length. The script must be in the source's own SQL dialect, which for Cassandra is CQL. All of
+`sq`'s [SQL databases](/docs/drivers) support this. Some have notes of their own:
+[rqlite](/docs/drivers/rqlite#sql-scripts), [Postgres](/docs/drivers/postgres#sql-scripts),
+[SQL Server](/docs/drivers/sqlserver#sql-scripts),
 [MySQL and MariaDB](/docs/drivers/mysql#sql-scripts),
-[ClickHouse](/docs/drivers/clickhouse#sql-scripts), and
-[Cassandra](/docs/drivers/cassandra#cql-scripts) support this so far. The script must be in the
-source's own SQL dialect, which for Cassandra is CQL.
+[ClickHouse](/docs/drivers/clickhouse#sql-scripts), [Oracle](/docs/drivers/oracle#sql-scripts),
+[Databricks](/docs/drivers/databricks#sql-scripts),
+[Cassandra](/docs/drivers/cassandra#cql-scripts) and
+[BigQuery](/docs/drivers/bigquery#sql-scripts).
 
 ```shell
 $ sq add --driver sqlite3 hello.db
@@ -77,7 +80,8 @@ runs where stdin is an empty pipe, as in some job runners, add `</dev/null`.
 If a script has queries, their results are printed in order, and the summary goes to stderr. The
 number of affected rows is the total that the statements report, including any rows that the script
 then rolls back. Rows that a procedure, an `EXECUTE` statement or the `WITH` clause of a query
-changes aren't counted.
+changes aren't counted, except on SQL Server and BigQuery, where the rows of a procedure or an
+`EXECUTE` are. On SQL Server, each batch counts as one statement.
 
 ```shell
 $ cat people.sql
@@ -134,10 +138,19 @@ and its changes are undone. MySQL and MariaDB
 [commit at some statements](/docs/drivers/mysql#sql-scripts), such as `CREATE TABLE`, even within a
 transaction. ClickHouse has no transactions by default, and Cassandra has only batches, so there, what
 ran before a failure stays. That's so for rqlite too: it runs each statement in its own transaction,
-and `BEGIN` or `COMMIT` in a script is [an error](/docs/drivers/rqlite#sql-scripts).
+and `BEGIN` or `COMMIT` in a script is [an error](/docs/drivers/rqlite#sql-scripts). On SQL Server,
+begin with `BEGIN TRANSACTION`, and put `COMMIT` in
+[a batch of its own](/docs/drivers/sqlserver#sql-scripts). Databricks needs `BEGIN TRANSACTION` too,
+and [limits what a transaction can do](/docs/drivers/databricks#transactions-in-a-script), as
+[BigQuery does](/docs/drivers/bigquery#transactions-in-a-script).
+
+In Oracle, a transaction starts with the first change, without a `BEGIN`, so a script that changes
+rows [needs a final `COMMIT;`](/docs/drivers/oracle#sql-scripts). Oracle also commits at each DDL
+statement, such as `CREATE TABLE`.
 
 If the database reports an error, it has usually undone all of the statement's changes. There are
-exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.
+exceptions, such as `INSERT OR FAIL` in SQLite, a procedure in MySQL, and a `BEGIN ... END` block in
+Databricks or BigQuery.
 
 A statement with a `RETURNING` clause both changes data and returns rows. If `sq` can't write those
 rows, such as when the disk is full, or you stop it with `Ctrl-C` before it has, the changes can
@@ -145,8 +158,9 @@ still be kept. If you need the rows, put the statement between `BEGIN;` and `COM
 changes are then undone.
 
 A script holds SQL only. Commands of the database's own shell, such as `.mode` in `sqlite3` and
-`duckdb`, `\connect` in `psql`, or `source` in `mysql`, are an error. The exception is `DELIMITER`
-in a script for MySQL or MariaDB.
+`duckdb`, `\connect` in `psql`, `source` in `mysql`, `:r` in `sqlcmd`, or `PROMPT` in SQL\*Plus, are
+an error. The exceptions are `DELIMITER` in a script for MySQL or MariaDB, and `GO` in one for SQL
+Server.
 
 ## Reference
 

@@ -196,11 +196,8 @@ For a view, the query that defines it, as the database reports it. The text is
 database-specific: it can differ from the `CREATE VIEW` statement that made the view, and it can't
 be compared across databases. Not present for a table.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg.actor_info --yaml
-```
-
-```yaml
 name: actor_info
 name_fq: sakila.public.actor_info
 table_type: view
@@ -469,11 +466,8 @@ jq: `.columns[].auto_increment` · boolean
 `true` for a MySQL `AUTO_INCREMENT` column, or a SQLite or rqlite column declared with
 `AUTOINCREMENT`.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/my.actor --yaml
-```
-
-```yaml
 # ...
 columns:
   - name: actor_id
@@ -541,12 +535,8 @@ example, `decimal(10,0)` reports `scale: 0`. Boolean flags appear only when true
 For example, a SQL Server `varchar(255)` column has a `length`, and a `decimal(4,2)` column has a
 `precision` and a `scale`:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/ms.film --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 # ...
 columns:
   # ...
@@ -635,7 +625,8 @@ The [`fk`](#table-fk) field has two lists:
 Each foreign key within a schema appears twice, in `outgoing` of the table that declares it and in
 `incoming` of the table it references. In the [example](#example), `film_actor_film_id_fkey`
 appears in `film`'s `incoming` list, and also in `film_actor`'s `outgoing` list. `fk` is not present
-when the table has no foreign keys in either direction.
+when the table has no foreign keys in either direction. If a table has a foreign key that points to
+itself, the key is in both of that table's lists.
 
 On Postgres, different tables can use the same constraint name. Within a schema, use
 the pair `table` and `name` to identify a foreign key. For
@@ -658,12 +649,8 @@ Each entry has the same fields, whichever list it's in:
 
 For example, Postgres `film` references `language`, and `film_actor` references `film`:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg.film --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 # ...
 fk:
   outgoing:
@@ -692,7 +679,7 @@ fk:
 
 Full output: [`table-sakila_pg-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-film.yaml)
 
-For `jq` examples, see [Foreign keys](/docs/inspect#foreign-key-relationships) in the guide.
+To list every foreign key in a source, see the [cookbook](/docs/cookbook#list-foreign-keys).
 
 ### Differences between databases {#foreign-key-differences}
 
@@ -717,11 +704,8 @@ primary key isn't listed here: see [`primary_key`](#column-primary_key).
 | `table`   | string           | The table the constraint is on. Always present.                          |
 | `columns` | array of strings | The columns the constraint covers, in declaration order. Always present. |
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/my.rental --yaml
-```
-
-```yaml
 # ...
 unique_constraints:
   - name: rental_date
@@ -748,11 +732,8 @@ Each entry in [`check_constraints`](#table-check_constraints) is one `CHECK` con
 | `table`  | string | The table the constraint is on. Always present.                                                                                                         |
 | `clause` | string | The constraint's expression, as the database reports it. It's database-specific. Always present, but empty if the database doesn't let the user see it. |
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/ms.film --yaml
-```
-
-```yaml
 # ...
 check_constraints:
   - name: CHECK_special_features
@@ -784,12 +765,8 @@ Each entry in [`triggers`](#table-triggers) is one trigger on the table.
 
 For example, a Postgres trigger on `film`:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg.film --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 # ...
 triggers:
   # ...
@@ -823,12 +800,8 @@ Each entry in [`indexes`](#table-indexes) is one index on the table.
 
 For example, the index that backs Postgres `film`'s primary key, and an index on `title`:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg.film --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 # ...
 indexes:
   - name: film_pkey
@@ -852,10 +825,11 @@ Full output: [`table-sakila_pg-film.yaml`](https://github.com/neilotoole/sq/blob
 Databases differ in which indexes they report. Postgres, MySQL, SQL Server and SQLite include the
 indexes that back the primary key and unique constraints. But a SQLite `INTEGER PRIMARY KEY` column
 doesn't have an index. Oracle leaves out the indexes it names itself, and DuckDB reports only indexes
-made with `CREATE INDEX`. To find primary keys and unique constraints on any database, use
-[`primary_key`](#column-primary_key) and [`unique_constraints`](#unique-constraints) instead. For a
-`jq` example, see
-[Unique constraints and indexes](/docs/inspect#unique-constraints-and-indexes) in the guide.
+made with `CREATE INDEX`. `sq` also leaves out an index whose key positions are all expressions, such
+as an index on just `lower(title)`. To find primary keys and unique constraints on any database, use
+[`primary_key`](#column-primary_key) and [`unique_constraints`](#unique-constraints) instead. To list
+the indexes in a source that aren't unique, see the
+[cookbook](/docs/cookbook#list-non-unique-indexes).
 
 ## Layout
 
@@ -889,11 +863,8 @@ Each `sort_order` entry (`.layout.sort_order[]`) has:
 | `keys`            | array of objects | The partition key positions, each with `column` or `expr` as in `sort_order`. Always present.   |
 | `subpartitioning` | object           | How each partition is split again, with the same fields as `partitioning`.                      |
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/ch.film --yaml
-```
-
-```yaml
 # ...
 layout:
   sort_order:
@@ -911,11 +882,8 @@ CREATE TABLE visits (ts DateTime, user_id UInt64, event String)
 ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (user_id, toDate(ts));
 ```
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/ch.visits --yaml
-```
-
-```yaml
 # ...
 layout:
   sort_order:

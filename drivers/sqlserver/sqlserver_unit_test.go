@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // newDriver returns a SQL Server driver instance without opening a database
@@ -120,15 +121,14 @@ func TestDriver_ValidateSource(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@ms",
-		Type:     drivertype.MSSQL,
-		Location: "sqlserver://sa:pw@localhost?database=sakila",
+		Location: location.Parse(drivertype.MSSQL, "sqlserver://sa:pw@localhost?database=sakila"),
 	}
 	got, err := drvr.ValidateSource(src)
 	require.NoError(t, err)
 	require.Same(t, src, got)
 
 	// Wrong driver type must error.
-	bad := &source.Source{Handle: "@pg", Type: drivertype.Pg}
+	bad := &source.Source{Handle: "@pg", Location: location.Parse(drivertype.Pg, "")}
 	got, err = drvr.ValidateSource(bad)
 	require.Error(t, err)
 	require.Nil(t, got)

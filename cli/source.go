@@ -76,7 +76,7 @@ func stdinIsScript(cmd *cobra.Command) bool {
 // read-only destination is refused without connecting to it.
 // libsq.DBWriter.Open has the same check, for library callers.
 func checkWritable(dp driver.Provider, src *source.Source) error {
-	drvr, err := dp.DriverFor(src.Type)
+	drvr, err := dp.DriverFor(src.Type())
 	if err != nil {
 		return err
 	}
@@ -424,14 +424,14 @@ func verifySourceCatalogSchema(ctx context.Context, ru *run.Run, src *source.Sou
 		return nil
 	}
 
-	d, err := ru.Grips.DriverFor(src.Type)
+	d, err := ru.Grips.DriverFor(src.Type())
 	if err != nil {
 		return err
 	}
 	sqlDrvr, ok := d.(driver.SQLDriver)
 	if !ok {
 		return errz.Errorf("%s: driver %s does not support catalog/schema validation",
-			src.Handle, src.Type)
+			src.Handle, src.Type())
 	}
 
 	checkCatalog := src.Catalog != "" && sqlDrvr.Dialect().Catalog
@@ -573,14 +573,14 @@ func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified b
 	// A document source (CSV, JSON, Excel, etc.) has no schemas of its own.
 	// The internal database it is ingested into is an implementation detail,
 	// so --src.schema doesn't apply to it, whatever its value.
-	d, err := ru.DriverRegistry.DriverFor(src.Type)
+	d, err := ru.DriverRegistry.DriverFor(src.Type())
 	if err != nil {
 		return false, err
 	}
 	drvr, ok := d.(driver.SQLDriver)
 	if !ok {
 		return false, errz.Errorf("%s: driver {%s} does not support --%s",
-			src.Handle, src.Type, flag.ActiveSchema)
+			src.Handle, src.Type(), flag.ActiveSchema)
 	}
 
 	catalog, schema, err := parseActiveSchemaFlag(cmd)
@@ -594,7 +594,7 @@ func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified b
 
 	if catalog != "" {
 		if !drvr.Dialect().Catalog {
-			return false, errz.Errorf("driver {%s} does not support catalog", src.Type)
+			return false, errz.Errorf("driver {%s} does not support catalog", src.Type())
 		}
 
 		src.Catalog = catalog
@@ -715,8 +715,7 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 		Handle: source.StdinHandle,
 		// Location has to be @stdin initially for Files.NewReader to work.
 		// We set Location to the temp file path below.
-		Location: source.StdinHandle,
-		Type:     typ,
+		Location: location.Parse(typ, source.StdinHandle),
 	}
 
 	r, err := ru.Files.NewReader(ctx, src, true)
@@ -738,10 +737,8 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 	if typ == drivertype.DuckDB {
 		scheme = "duckdb://"
 	}
-	src.Location = scheme + tmpFile.Name()
-	// The temp path is an internally constructed literal, not a
-	// placeholder template: mark it so resolution is a no-op.
-	src.SecretsResolved = true
+	// The path isn't a template, even if it looks like it has a placeholder.
+	src.Location = location.ParseLiteral(src.Type(), scheme+tmpFile.Name())
 	return src, nil
 }
 
@@ -753,7 +750,7 @@ func newSource(ctx context.Context, dp driver.Provider, typ drivertype.Type, han
 	log := lg.FromContext(ctx)
 
 	// loc isn't validated yet, and may carry credentials under a key that
-	// location.Redact doesn't recognize: log only its scheme (gh1561).
+	// location.Loc.Display doesn't recognize: log only its scheme (gh1561).
 	if opts == nil {
 		log.Debug(
 			"Create new data source",
@@ -780,7 +777,7 @@ func newSource(ctx context.Context, dp driver.Provider, typ drivertype.Type, han
 		return nil, err
 	}
 
-	src := &source.Source{Handle: handle, Location: loc, Type: typ, Options: opts}
+	src := &source.Source{Handle: handle, Location: location.Parse(typ, loc), Options: opts}
 
 	canonicalSrc, err := drvr.ValidateSource(src)
 	if err != nil {

@@ -53,6 +53,12 @@ You can probably guess what's going on above. This query has 5 _segments_:
 | ------------ | -------- | ----------------------- | ------------------------- | --------- |
 | `@sakila/pg` | `.actor` | `where(.actor_id < 10)` | `.first_name, .last_name` | `.[0:3]`  |
 
+A query on a table starts with the source's [handle](/docs/concepts#handle), such as `@sakila/pg`,
+and then the table, such as `.actor`. You can leave out the handle to use the
+[active source](/docs/source#active-source). Each segment after that does one thing. You can list
+columns with commas, as in `.first_name, .last_name`, but a filter, a join, a sort or a row range
+needs its own segment.
+
 Ultimately the SLQ query is translated to a SQL query, which is executed
 against the `@sakila/pg` source (which in this example is a [Postgres](/docs/drivers/postgres)
 database). The generated SQL query will look something like:
@@ -74,13 +80,13 @@ SLQ supports comments in both single-line and multiline queries. Use `#` to add 
 at the end of a line or on a line of its own.
 
 ```shell
-sq '@sakila/pg.actor | .[0:2]  # First two actors'
+$ sq '@sakila/pg.actor | .[0:2]  # First two actors'
 ```
 
 For longer queries, you can split the query across multiple lines and annotate individual segments.
 
 ```shell
-sq '@sakila/pg                  # Select the data source
+$ sq '@sakila/pg                # Select the data source
     | .actor                    # Select the table
     | where(.actor_id < 10)     # Keep actors with IDs below 10
     | .first_name, .last_name   # Select the columns to display
@@ -177,7 +183,7 @@ schema of that source.
 driver with `--ingest.driver`. The driver must be one that reads files: a document driver such as
 `csv` or `json`, or `sqlite3` or `duckdb`.
 
-For example, `sq` doesn't detect a CSV or TSV file with only one or two columns:
+For example, `sq` doesn't detect piped CSV or TSV data that has only one or two columns:
 
 ```shell
 $ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'
@@ -260,16 +266,19 @@ actor_id  first_name  last_name  last_update
 105       SIDNEY      CROWE      2006-02-15T04:34:33Z
 ```
 
-There's no "not" operator. Use the opposite comparison instead, such as `!=` for `==`, or `>=` for
-`<`. For a [string function](/docs/query/functions#string-functions), compare the result with
-`false`. That doesn't work on [SQL Server](https://github.com/neilotoole/sq/issues/2380), or on
-Oracle before 23ai:
+Use `!` (not) to negate a condition. It applies only to what comes right after it, so put a
+comparison in parentheses:
 
 ```shell
 # Count the actors whose first name doesn't contain "ANG".
-$ sq '.actor | where(contains(.first_name, "ANG") == false) | count'
+$ sq '.actor | where(!contains(.first_name, "ANG")) | count'
 count
 197
+
+$ sq '.actor | where(!(.actor_id > 2))'
+actor_id  first_name  last_name  last_update
+1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
+2         NICK        WAHLBERG   2006-02-15T04:34:33Z
 ```
 
 ### Null values
@@ -323,10 +332,14 @@ ACE GOLDFINGER    9.98
 | `*`      | Multiply                              |
 | `/`      | Divide                                |
 | `%`      | Remainder (not on Oracle or BigQuery) |
+| `~`      | Bitwise not, as in `~.actor_id`       |
 
 Dividing one integer by another depends on the database. For example, `7/2` is `3` on SQLite,
 Postgres and SQL Server, but `3.5` on MySQL, ClickHouse and Oracle. To keep the fraction on any of
 them, write one of the numbers as a decimal, as in `7/2.0`.
+
+For a positive number, `~` returns a negative one: `~5` is `-6`. On ClickHouse, the result for an
+unsigned column is unsigned too. For example, `~.actor_id` is `65530` for a `UInt16` value of `5`.
 
 For a remainder on Oracle or BigQuery, call the database's own `mod` function, as in
 `_mod(.actor_id, 100)`. See [proprietary functions](/docs/query/functions#proprietary-functions).
@@ -679,10 +692,12 @@ answer
 
 ## Predefined variables
 
-The `--arg` flag passes a value to `sq` as a predefined variable. If you
-run `sq` with `--arg foo bar`, then `$foo` is available in the query and
-has the value `bar`. Note that the value will be treated as a string,
-so `--arg foo 123` will bind `$foo` to `"123"`.
+Use `--arg` to pass a value to a query. For example, `--arg first TOM` sets `$first` to `TOM`. The
+value is always a string, so `--arg id 38` sets `$id` to `"38"`. To pass a number, a boolean or
+null, use [`--argjson`](#numbers-booleans-and-null).
+
+This flag form may look unusual: the name and the value are separate, and you repeat the flag for
+each variable. It's designed to match [jq's `--arg`](https://jqlang.org/manual/#--arg).
 
 ```shell
 $ sq --arg first TOM '.actor | where(.first_name == $first)'
@@ -691,33 +706,66 @@ actor_id  first_name  last_name  last_update
 42        TOM         MIRANDA    2006-02-15T04:34:33Z
 ```
 
-This is particularly useful when dealing with values that contain
-whitespace, shell tokens, long strings, etc..
+`sq` puts the value into the SQL, and escapes any quotes in it. Add
+[`--render-sql`](/docs/cmd/sq#render-sql) to see the SQL without running the query:
 
-```shell
-# Value containing single-quote
-$ sq --arg last "O'Toole" '.actor | where(.last_name == $last)'
-
-# Value containing double-quote
-sq --arg first 'Elvis "The King"' '.actor | where(.first_name == $first)'
+```shell {output=sql}
+$ sq --render-sql --arg last "O'Hara" '.actor | where(.last_name == $last)'
+SELECT * FROM "actor" WHERE "last_name" = 'O''Hara'
 ```
 
-It's common to combine `sq --arg` with shell variables:
+The value can come from a shell variable. Put double quotes around the variable, in case its value
+has a space:
 
 ```shell
-$ LAST_NAME=MIRANDA
-$ sq --arg last "$LAST_NAME" '.actor | where(.last_name == $last)'
-actor_id  first_name  last_name  last_update
-42        TOM         MIRANDA    2006-02-15T04:34:33Z
+$ TITLE='ACADEMY DINOSAUR'
+$ sq --arg title "$TITLE" '.film | where(.title == $title) | .film_id, .title, .rating'
+film_id  title             rating
+1        ACADEMY DINOSAUR  PG
 ```
 
-Note that you can supply multiple variables:
+To pass more than one value, repeat `--arg`:
 
 ```shell
 $ sq --arg first TOM --arg last MIRANDA '.actor | where(.first_name == $first && .last_name == $last)'
 actor_id  first_name  last_name  last_update
 42        TOM         MIRANDA    2006-02-15T04:34:33Z
 ```
+
+### Numbers, booleans and null
+
+Use `--argjson` to pass a JSON value, as with [jq's `--argjson`](https://jqlang.org/manual/#--argjson).
+The variable then means the same as that value typed into the query:
+
+```shell
+$ sq --argjson max 3 '.actor | where(.actor_id < $max) | .actor_id, .first_name'
+actor_id  first_name
+1         PENELOPE
+2         NICK
+```
+
+With `--render-sql`, you can see that the SQL has the number `3`, and not the string `'3'`:
+
+```shell {output=sql}
+$ sq --render-sql --argjson max 3 '.actor | where(.actor_id < $max) | .actor_id, .first_name'
+SELECT "actor_id", "first_name" FROM "actor" WHERE "actor_id" < 3
+```
+
+Use `--argjson` for a number, even where `--arg` seems to work. Many databases convert the string that
+`--arg` passes when they compare it with a number, but not always. Depending on the database, you can
+get an error, or the wrong rows.
+
+| Value             | Example                   | In the query                                                     |
+| ----------------- | ------------------------- | ---------------------------------------------------------------- |
+| Number            | `--argjson n -1.50`       | `-1.50`, passed to the database unchanged.                       |
+| `true` or `false` | `--argjson active true`   | `true`                                                           |
+| `null`            | `--argjson v null`        | `null`, so `$v == .x` and `.x == $v` find [nulls](#null-values). |
+| String            | `--argjson first '"TOM"'` | `"TOM"`, the same as `--arg first TOM`                           |
+
+A JSON array or object is an error, and so is a value that isn't valid JSON.
+
+You can use `--arg` and `--argjson` together. If you set the same variable twice, the first value is
+used.
 
 ## Joins
 

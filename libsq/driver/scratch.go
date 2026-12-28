@@ -61,13 +61,13 @@ func (gs *Grips) NewScratch(ctx context.Context, role ScratchRole) (*Scratch, er
 	}
 	src.Handle = "@" + string(role) + "_" + stringz.Uniq8()
 
-	drvr, err := gs.drvrs.DriverFor(src.Type)
+	drvr, err := gs.drvrs.DriverFor(src.Type())
 	if err != nil {
 		return nil, err
 	}
 	sqlDrvr, ok := drvr.(SQLDriver)
 	if !ok {
-		return nil, errz.Errorf("scratch db: driver {%s} is not a SQL driver", src.Type)
+		return nil, errz.Errorf("scratch db: driver {%s} is not a SQL driver", src.Type())
 	}
 	return &Scratch{gs: gs, src: src, drvr: sqlDrvr, cleanFn: cleanFn, role: role, dir: dir}, nil
 }

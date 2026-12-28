@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 const (
@@ -158,7 +159,7 @@ func selectMigrateSources(ru *run.Run, args []string) ([]*source.Source, error) 
 func buildMigratePlans(srcs []*source.Source) []migratePlan {
 	out := make([]migratePlan, 0, len(srcs))
 	for _, s := range srcs {
-		out = append(out, migratePlan{src: s, reason: migrateSkipReason(s.Location)})
+		out = append(out, migratePlan{src: s, reason: migrateSkipReason(s.Location.Reveal())})
 	}
 	return out
 }
@@ -203,8 +204,8 @@ func applyMigratePlans(ctx context.Context, ru *run.Run, plans []migratePlan) (
 	// rewritten in memory, so a later failure can roll the whole batch back.
 	type applied struct {
 		src *source.Source
+		old location.Loc
 		id  string
-		old string
 	}
 	var done []applied
 
@@ -257,11 +258,11 @@ func applyMigratePlans(ctx context.Context, ru *run.Run, plans []migratePlan) (
 		// here; storing the template bytes verbatim would hand the
 		// driver a wrong (still-escaped) credential. Safe because
 		// migrateSkipReason guarantees zero placeholder refs.
-		if err = kr.Set(ctx, id, secret.Unescape(p.src.Location)); err != nil {
+		if err = kr.Set(ctx, id, secret.Unescape(p.src.Location.Reveal())); err != nil {
 			return failAll("write keyring for " + p.src.Handle + ": " + err.Error())
 		}
 		done = append(done, applied{src: p.src, id: id, old: p.src.Location})
-		p.src.Location = "${keyring:" + id + "}"
+		p.src.Location = p.src.Location.WithText("${keyring:" + id + "}")
 	}
 
 	if len(done) == 0 {
@@ -280,7 +281,7 @@ func applyMigratePlans(ctx context.Context, ru *run.Run, plans []migratePlan) (
 		rows = append(rows, output.KeyringMigrateRow{
 			Handle:      a.src.Handle,
 			Status:      output.KeyringMigrateStatusMigrated,
-			NewLocation: a.src.Location,
+			NewLocation: a.src.Location.Display(),
 		})
 	}
 	return rows, nil
