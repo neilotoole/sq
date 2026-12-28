@@ -54,6 +54,21 @@ func TestShortForDriver_Password(t *testing.T) {
 			"synthetic tail", `host=/tmp/socket password=xxxxx dbname=sq`,
 		},
 		{
+			"pg ipv6 host and at-slash user", drivertype.Pg,
+			`host=::1 user=alice@/db password='synthetic horse' dbname=sakila`,
+			"synthetic horse", `host=::1 user=alice@/db password=xxxxx dbname=sakila`,
+		},
+		{
+			"pg host port and at-tcp application name", drivertype.Pg,
+			`host=db.example:5432 application_name=x@tcp/y password='synthetic horse' dbname=sakila`,
+			"synthetic horse", `host=db.example:5432 application_name=x@tcp/y password=xxxxx dbname=sakila`,
+		},
+		{
+			"ado server with at-slash before quoted password", drivertype.MSSQL,
+			`Server=tcp:db.example@/foo;Password="synthetic;horse";Database=sakila`,
+			"synthetic;horse", `Server=tcp:xxxxx@/foo;Password=xxxxx;Database=sakila`,
+		},
+		{
 			"ado single quote", drivertype.MSSQL,
 			`Server=db;App Name='report;Password=synthetic'`,
 			"synthetic'", `Server=db;App Name='report;Password=xxxxx`,
@@ -120,7 +135,10 @@ func TestShortForDriver_Password(t *testing.T) {
 			for _, literal := range []bool{false, true} {
 				require.Equal(t, tc.want, location.ShortForDriver(tc.loc, tc.typ, literal))
 				require.NotContains(t, location.ShortForDriver(tc.loc, drivertype.None, literal), "synthetic")
+				require.Equal(t, tc.want, location.RedactForDriver(tc.loc, tc.typ, literal))
+				require.NotContains(t, location.RedactForDriver(tc.loc, drivertype.None, literal), "synthetic")
 			}
+			require.NotContains(t, location.StripSecrets(tc.loc), "synthetic")
 		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -34,6 +35,33 @@ func TestRenderSourceMeta2YAML_LocationRedaction(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, got, "location: postgres://alice@localhost/db?password=xxxxx\n")
 		require.NotContains(t, got, "SYNTHETIC_PASSWORD")
+	})
+
+	t.Run("pg_keyword_template", func(t *testing.T) {
+		const kwLoc = "host=db.example user=alice password='${env:SYNTHETIC_PASSWORD}' dbname=sakila"
+		got, err := renderSourceMeta2YAML(&metadata.Source{Driver: drivertype.Pg, Location: kwLoc})
+		require.NoError(t, err)
+		require.Contains(t, got, "${env:SYNTHETIC_PASSWORD}")
+	})
+
+	t.Run("pg_keyword_resolved", func(t *testing.T) {
+		const kwLoc = "host=db.example user=alice password='${env:SYNTHETIC_PASSWORD}' dbname=sakila"
+		got, err := renderSourceMeta2YAML(&metadata.Source{
+			Driver:          drivertype.Pg,
+			Location:        kwLoc,
+			SecretsResolved: true,
+		})
+		require.NoError(t, err)
+		require.Contains(t, got, "location: host=db.example user=alice password=xxxxx dbname=sakila\n")
+		require.NotContains(t, got, "SYNTHETIC_PASSWORD")
+	})
+
+	t.Run("pg_keyword_double_quote_driver_aware", func(t *testing.T) {
+		const kwLoc = `host=db.example password="synthetic dbname=sakila application_name=worker"`
+		got, err := renderSourceMeta2YAML(&metadata.Source{Driver: drivertype.Pg, Location: kwLoc})
+		require.NoError(t, err)
+		require.Contains(t, got, `host=db.example password=xxxxx dbname=sakila application_name=worker"`)
+		require.NotContains(t, got, "synthetic")
 	})
 }
 

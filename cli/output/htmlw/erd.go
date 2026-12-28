@@ -117,7 +117,7 @@ func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Sou
 
 	loc := md.Location
 	if w.pr.Redact {
-		loc = location.Redact(loc)
+		loc = location.RedactForDriver(loc, md.Driver, md.SecretsResolved)
 	}
 
 	rows := [][]string{}

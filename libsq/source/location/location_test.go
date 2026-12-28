@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/xo/dburl"
@@ -2295,6 +2297,455 @@ func TestRedact_ParamWithUserinfo(t *testing.T) {
 			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
 			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
 			require.NotContains(t, location.Short(tc.loc), "s3")
+		})
+	}
+}
+
+// TestRedactAndStrip_KeywordDSN verifies that Redact, RedactLiteral,
+// RedactForDriver and StripSecrets mask or remove secrets in Postgres,
+// SQL Server ODBC and ADO keyword connection strings without leaking
+// across quoted or braced delimiters (gh2359).
+func TestRedactAndStrip_KeywordDSN(t *testing.T) {
+	testCases := []struct {
+		name        string
+		typ         drivertype.Type
+		loc         string
+		wantRedact  string
+		wantLiteral string
+		wantStrip   string
+	}{
+		{
+			name:       "pg quoted password with space",
+			typ:        drivertype.Pg,
+			loc:        `host=db.example user=alice password='correct horse' dbname=sakila`,
+			wantRedact: `host=db.example user=alice password=xxxxx dbname=sakila`,
+			wantStrip:  `host=db.example user=alice password= dbname=sakila`,
+		},
+		{
+			name:       "pg sslpassword",
+			typ:        drivertype.Pg,
+			loc:        `host=db.example user=alice sslpassword=hunter2 dbname=sakila`,
+			wantRedact: `host=db.example user=alice sslpassword=xxxxx dbname=sakila`,
+			wantStrip:  `host=db.example user=alice sslpassword= dbname=sakila`,
+		},
+		{
+			name:       "mssql odbc braced password with semicolon",
+			typ:        drivertype.MSSQL,
+			loc:        `odbc:server=db.example;user id=alice;password={correct;horse};database=sakila`,
+			wantRedact: `odbc:server=db.example;user id=alice;password=xxxxx;database=sakila`,
+			wantStrip:  `odbc:server=db.example;user id=alice;password=;database=sakila`,
+		},
+		{
+			name:       "mssql ado double-quoted password with semicolon",
+			typ:        drivertype.MSSQL,
+			loc:        `server=db.example;user id=alice;password="correct;horse";database=sakila`,
+			wantRedact: `server=db.example;user id=alice;password=xxxxx;database=sakila`,
+			wantStrip:  `server=db.example;user id=alice;password=;database=sakila`,
+		},
+		{
+			name:       "pg access_token",
+			typ:        drivertype.Pg,
+			loc:        `host=db.example user=alice access_token=hunter2 dbname=sakila`,
+			wantRedact: `host=db.example user=alice access_token=xxxxx dbname=sakila`,
+			wantStrip:  `host=db.example user=alice access_token= dbname=sakila`,
+		},
+		{
+			name:       "bare access_token",
+			typ:        drivertype.None,
+			loc:        `access_token=hunter2`,
+			wantRedact: `access_token=xxxxx`,
+			wantStrip:  `access_token=`,
+		},
+		{
+			name:       "pg escaped quote and backslash",
+			typ:        drivertype.Pg,
+			loc:        `host=db.example user=alice password='it\'s \\ secret' dbname=sakila`,
+			wantRedact: `host=db.example user=alice password=xxxxx dbname=sakila`,
+			wantStrip:  `host=db.example user=alice password= dbname=sakila`,
+		},
+		{
+			name:       "pg unquoted escaped space",
+			typ:        drivertype.Pg,
+			loc:        `host=db.example user=alice password=correct\ horse dbname=sakila`,
+			wantRedact: `host=db.example user=alice password=xxxxx dbname=sakila`,
+			wantStrip:  `host=db.example user=alice password= dbname=sakila`,
+		},
+		{
+			name:       "pg whitespace around equals",
+			typ:        drivertype.Pg,
+			loc:        `host = db.example user = alice password = 'correct horse' dbname = sakila`,
+			wantRedact: `host = db.example user = alice password = xxxxx dbname = sakila`,
+			wantStrip:  `host = db.example user = alice password =  dbname = sakila`,
+		},
+		{
+			name:       "odbc escaped closing brace",
+			typ:        drivertype.MSSQL,
+			loc:        `odbc:server=db.example;user id=alice;password={a}}b;c};database=sakila`,
+			wantRedact: `odbc:server=db.example;user id=alice;password=xxxxx;database=sakila`,
+			wantStrip:  `odbc:server=db.example;user id=alice;password=;database=sakila`,
+		},
+		{
+			name:       "ado escaped double quote",
+			typ:        drivertype.MSSQL,
+			loc:        `server=db.example;user id=alice;password="a""b;c";database=sakila`,
+			wantRedact: `server=db.example;user id=alice;password=xxxxx;database=sakila`,
+			wantStrip:  `server=db.example;user id=alice;password=;database=sakila`,
+		},
+		{
+			name:       "semicolon single-quoted escaped quote",
+			typ:        drivertype.None,
+			loc:        `server=db.example;user id=alice;password='a''b;c';database=sakila`,
+			wantRedact: `server=db.example;user id=alice;password=xxxxx;database=sakila`,
+			wantStrip:  `server=db.example;user id=alice;password=;database=sakila`,
+		},
+		{
+			name:       "mixed case and multiple secrets in pg",
+			typ:        drivertype.Pg,
+			loc:        `Host=db.example PASSWORD='a;b' SSLPassword=hunter2 Access_Token=tok123 dbname=sakila`,
+			wantRedact: `Host=db.example PASSWORD=xxxxx SSLPassword=xxxxx Access_Token=xxxxx dbname=sakila`,
+			wantStrip:  `Host=db.example PASSWORD= SSLPassword= Access_Token= dbname=sakila`,
+		},
+		{
+			name: "non-secret hint and non-secret value containing equals",
+			typ:  drivertype.Pg,
+			loc: `host=db.example my_password_hint=note ` +
+				`application_name='k=v password=shown' password='real secret' dbname=sakila`,
+			wantRedact: `host=db.example my_password_hint=note ` +
+				`application_name='k=v password=shown' password=xxxxx dbname=sakila`,
+			wantStrip: `host=db.example my_password_hint=note ` +
+				`application_name='k=v password=shown' password= dbname=sakila`,
+		},
+		{
+			name:       "non-secret path in keyword DSN is not shortened by Redact",
+			typ:        drivertype.None,
+			loc:        `Setting=custom;Server=/tmp/socket;token=hunter2;Database=sq`,
+			wantRedact: `Setting=custom;Server=/tmp/socket;token=xxxxx;Database=sq`,
+			wantStrip:  `Setting=custom;Server=/tmp/socket;token=;Database=sq`,
+		},
+		{
+			name:       "keyword DSN with port and quoted password containing semicolon and @tcp",
+			typ:        drivertype.MSSQL,
+			loc:        `Server=db.example:1433;Password="a;b/c@tcp/db";Database=orders`,
+			wantRedact: `Server=db.example:1433;Password=xxxxx;Database=orders`,
+			wantStrip:  `Server=db.example:1433;Password=;Database=orders`,
+		},
+		{
+			name:       "unterminated pg single quote fails closed",
+			typ:        drivertype.Pg,
+			loc:        `host=db.example user=alice password='unterminated secret`,
+			wantRedact: `xxxxx`,
+			wantStrip:  ``,
+		},
+		{
+			name:       "unterminated pg sslpassword single quote fails closed",
+			typ:        drivertype.Pg,
+			loc:        `host=db.example user=alice sslpassword='unterminated secret`,
+			wantRedact: `xxxxx`,
+			wantStrip:  ``,
+		},
+		{
+			name:       "unterminated pg access_token quote fails closed",
+			typ:        drivertype.Pg,
+			loc:        `host=db.example user=alice access_token='unterminated secret`,
+			wantRedact: `xxxxx`,
+			wantStrip:  ``,
+		},
+		{
+			name:       "unterminated odbc brace fails closed",
+			typ:        drivertype.MSSQL,
+			loc:        `odbc:server=db.example;user id=alice;password={unterminated;database=sakila`,
+			wantRedact: `odbc:xxxxx`,
+			wantStrip:  ``,
+		},
+		{
+			name:        "pg placeholders preserved in Redact and StripSecrets",
+			typ:         drivertype.Pg,
+			loc:         `host=db.example user=alice password=${env:PGPASS} sslpassword='${env:SSL_PW}' dbname=sakila`,
+			wantRedact:  `host=db.example user=alice password=${env:PGPASS} sslpassword='${env:SSL_PW}' dbname=sakila`,
+			wantLiteral: `host=db.example user=alice password=xxxxx sslpassword=xxxxx dbname=sakila`,
+			wantStrip:   `host=db.example user=alice password=${env:PGPASS} sslpassword='${env:SSL_PW}' dbname=sakila`,
+		},
+		{
+			name:        "odbc braced placeholder preserved",
+			typ:         drivertype.MSSQL,
+			loc:         `odbc:server=db.example;user id=alice;password={${env:MSSQL_PW}};database=sakila`,
+			wantRedact:  `odbc:server=db.example;user id=alice;password={${env:MSSQL_PW}};database=sakila`,
+			wantLiteral: `odbc:xxxxx`,
+			wantStrip:   `odbc:server=db.example;user id=alice;password={${env:MSSQL_PW}};database=sakila`,
+		},
+		{
+			name:        "ado double-quoted placeholder preserved",
+			typ:         drivertype.MSSQL,
+			loc:         `server=db.example;user id=alice;password="${env:MSSQL_PW}";database=sakila`,
+			wantRedact:  `server=db.example;user id=alice;password="${env:MSSQL_PW}";database=sakila`,
+			wantLiteral: `server=db.example;user id=alice;password=xxxxx;database=sakila`,
+			wantStrip:   `server=db.example;user id=alice;password="${env:MSSQL_PW}";database=sakila`,
+		},
+		{
+			name:       "mixed literal and placeholder masked and stripped",
+			typ:        drivertype.Pg,
+			loc:        `host=db.example user=alice password='prefix${env:PGPASS}' dbname=sakila`,
+			wantRedact: `host=db.example user=alice password=xxxxx dbname=sakila`,
+			wantStrip:  `host=db.example user=alice password= dbname=sakila`,
+		},
+		{
+			name:       "leading pg placeholder fragment before quoted password",
+			typ:        drivertype.Pg,
+			loc:        `${env:PG_DSN} password='correct horse' dbname=sakila`,
+			wantRedact: `${env:PG_DSN} password=xxxxx dbname=sakila`,
+			wantStrip:  `${env:PG_DSN} password= dbname=sakila`,
+		},
+		{
+			name:       "whole url placeholder with secret query param",
+			typ:        drivertype.Pg,
+			loc:        `${env:DATABASE_URL}?sslmode=require&password=hunter2`,
+			wantRedact: `${env:DATABASE_URL}?sslmode=require&password=xxxxx`,
+			wantStrip:  `${env:DATABASE_URL}?sslmode=require&password=`,
+		},
+		{
+			name:        "schemeless mysql dsn stripped",
+			typ:         drivertype.MySQL,
+			loc:         `alice:hunter2@tcp(localhost:3306)/db?token=tok123`,
+			wantRedact:  `alice:xxxxx@tcp(localhost:3306)/db?token=xxxxx`,
+			wantLiteral: `alice:xxxxx@tcp(localhost:3306)/db?token=xxxxx`,
+			wantStrip:   `alice@tcp(localhost:3306)/db?token=`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			wantLit := tc.wantLiteral
+			if wantLit == "" {
+				wantLit = tc.wantRedact
+			}
+			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
+			require.Equal(t, tc.wantRedact, location.RedactForDriver(tc.loc, tc.typ, false))
+			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
+			if tc.name != "leading pg placeholder fragment before quoted password" &&
+				tc.name != "whole url placeholder with secret query param" {
+				require.Equal(t, wantLit, location.RedactLiteral(tc.loc))
+				require.Equal(t, wantLit, location.RedactForDriver(tc.loc, tc.typ, true))
+			} else {
+				require.NotContains(t, location.RedactLiteral(tc.loc), "correct")
+				require.NotContains(t, location.RedactLiteral(tc.loc), "horse")
+				require.NotContains(t, location.RedactLiteral(tc.loc), "hunter2")
+			}
+		})
+	}
+
+	// Unterminated ADO double quote masks through the end of the string.
+	const unterminatedADO = `server=db.example;user id=alice;password="unterminated;database=sakila`
+	require.Equal(t, `server=db.example;user id=alice;password=xxxxx`,
+		location.RedactForDriver(unterminatedADO, drivertype.MSSQL, false))
+	require.Equal(t, `server=db.example;user id=alice;password=xxxxx`,
+		location.Redact(unterminatedADO))
+	require.Equal(t, `server=db.example;user id=alice;password=`,
+		location.StripSecrets(unterminatedADO))
+
+	// JDBC connection string with braced and quoted passwords (fallback path).
+	require.Equal(t,
+		`jdbc:sqlserver://db.example:1433;databaseName=sakila;password=xxxxx;encrypt=true`,
+		location.Redact(`jdbc:sqlserver://db.example:1433;databaseName=sakila;password={correct;horse};encrypt=true`),
+	)
+	require.Equal(t,
+		`jdbc:sqlserver://db.example:1433;databaseName=sakila;password=xxxxx;encrypt=true`,
+		location.Redact(`jdbc:sqlserver://db.example:1433;databaseName=sakila;password={a}}b;c};encrypt=true`),
+	)
+	require.Equal(t,
+		`jdbc:sqlserver://db.example:1433;databaseName=sakila;password=xxxxx`,
+		location.Redact(`jdbc:sqlserver://db.example:1433;databaseName=sakila;password={unterminated;encrypt=true`),
+	)
+
+	// P2 #4: leading semicolon-separated placeholder fragment in keyword DSN.
+	const msLeading = `${env:MSSQL_BASE};password="SECRET;HORSE";database=sakila`
+	require.Equal(t, `${env:MSSQL_BASE};password=xxxxx;database=sakila`, location.Redact(msLeading))
+	require.Equal(t, `${env:MSSQL_BASE};password=xxxxx;database=sakila`, location.Short(msLeading))
+	require.Equal(t, `${env:MSSQL_BASE};password=;database=sakila`, location.StripSecrets(msLeading))
+	require.NotContains(t, location.RedactLiteral(msLeading), "SECRET")
+	require.NotContains(t, location.RedactLiteral(msLeading), "HORSE")
+	require.NotContains(t, location.ShortLiteral(msLeading), "SECRET")
+	require.NotContains(t, location.ShortLiteral(msLeading), "HORSE")
+
+	// P2 #4: shortFileName fallback masks quoted and braced passwords whole.
+	for _, pathLoc := range []string{
+		`dir/password='correct horse'.db`,
+		`dir/password={correct;horse}.db`,
+		`dir/password="correct;horse".db`,
+	} {
+		got := location.Short(pathLoc)
+		require.NotContains(t, got, "correct", pathLoc)
+		require.NotContains(t, got, "horse", pathLoc)
+	}
+
+	// P2 #5: fallback scanner skips newlines after '='.
+	const nlSecret = "foo:bar password=\nSECRET_NL dbname=sakila"
+	require.Equal(t, "foo:bar password=\nxxxxx dbname=sakila", location.Redact(nlSecret))
+	require.Equal(t, "foo:bar password=\nxxxxx dbname=sakila", location.RedactLiteral(nlSecret))
+}
+
+// TestRedactAndStrip_KeywordDSN_MySQLOverlap verifies that valid Postgres and
+// SQL Server keyword DSNs containing ':' and '@/' or '@tcp/' are not
+// misclassified as native MySQL DSNs, while genuine MySQL DSNs whose username
+// contains '=' keep MySQL redaction.
+func TestRedactAndStrip_KeywordDSN_MySQLOverlap(t *testing.T) {
+	testCases := []struct {
+		name     string
+		typ      drivertype.Type
+		loc      string
+		leaked   []string
+		wantPart string
+	}{
+		{
+			name:     "pg ipv6 host with at-slash user",
+			typ:      drivertype.Pg,
+			loc:      `host=::1 user=alice@/db password='SECRET_HORSE' dbname=sakila`,
+			leaked:   []string{"SECRET_HORSE"},
+			wantPart: `password=xxxxx dbname=sakila`,
+		},
+		{
+			name:     "pg host port with at-tcp app name",
+			typ:      drivertype.Pg,
+			loc:      `host=db.example:5432 application_name=x@tcp/y password='SECRET_HORSE' dbname=sakila`,
+			leaked:   []string{"SECRET_HORSE"},
+			wantPart: `password=xxxxx dbname=sakila`,
+		},
+		{
+			name:     "pg host port with at-slash user and sslpassword",
+			typ:      drivertype.Pg,
+			loc:      `host=db.example:5432 user=ops@/prod sslpassword=SECRET_SSL dbname=sakila`,
+			leaked:   []string{"SECRET_SSL"},
+			wantPart: `sslpassword=xxxxx dbname=sakila`,
+		},
+		{
+			name:     "mssql ado server with tcp prefix and at-slash before quoted password",
+			typ:      drivertype.MSSQL,
+			loc:      `Server=tcp:db.example@/foo;Password="SECRET;HORSE";Database=sakila`,
+			leaked:   []string{"SECRET", "HORSE"},
+			wantPart: `Password=xxxxx;Database=sakila`,
+		},
+		{
+			name:     "pg non-dsn first key with at-slash before password",
+			typ:      drivertype.Pg,
+			loc:      `user=alice:1@/db host=db.example password='SECRET_HORSE' dbname=sakila`,
+			leaked:   []string{"SECRET_HORSE"},
+			wantPart: `password=xxxxx dbname=sakila`,
+		},
+		{
+			name:     "mssql non-dsn first key with at-tcp before semicolon password",
+			typ:      drivertype.MSSQL,
+			loc:      `application_name=x:1@tcp/y;Password="SECRET;HORSE";Database=sakila`,
+			leaked:   []string{"SECRET", "HORSE"},
+			wantPart: `Password=xxxxx;Database=sakila`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, got := range []string{
+				location.Redact(tc.loc),
+				location.RedactLiteral(tc.loc),
+				location.RedactForDriver(tc.loc, tc.typ, false),
+				location.RedactForDriver(tc.loc, tc.typ, true),
+				location.Short(tc.loc),
+				location.ShortLiteral(tc.loc),
+				location.ShortForDriver(tc.loc, tc.typ, false),
+				location.ShortForDriver(tc.loc, tc.typ, true),
+			} {
+				for _, tok := range tc.leaked {
+					require.NotContains(t, got, tok)
+				}
+				require.Contains(t, got, tc.wantPart)
+			}
+			stripped := location.StripSecrets(tc.loc)
+			for _, tok := range tc.leaked {
+				require.NotContains(t, stripped, tok)
+			}
+		})
+	}
+}
+
+// TestRedactAndStrip_KeywordDSN_MalformedAfterDelimiter verifies that a
+// malformed or double-quoted Postgres secret after an earlier ';' or '&key='
+// fails closed rather than leaking plaintext when scanDelimited returns
+// multiple fields.
+func TestRedactAndStrip_KeywordDSN_MalformedAfterDelimiter(t *testing.T) {
+	testCases := []struct {
+		name   string
+		loc    string
+		leaked []string
+	}{
+		{
+			name:   "semicolon before unterminated password",
+			loc:    `host=db.example application_name=a;b user=alice password='UNTERM_SECRET`,
+			leaked: []string{"UNTERM_SECRET"},
+		},
+		{
+			name:   "semicolon before double-quoted password with space",
+			loc:    `host=db.example application_name=a;b user=alice password="SECRET HORSE" dbname=sakila`,
+			leaked: []string{"SECRET", "HORSE"},
+		},
+		{
+			name:   "ampersand key before unterminated password",
+			loc:    `host=db.example application_name=a&user=alice password='UNTERM_SECRET`,
+			leaked: []string{"UNTERM_SECRET"},
+		},
+		{
+			name:   "semicolon before unterminated sslpassword",
+			loc:    `host=db.example application_name=a;b user=alice sslpassword='UNTERM_SECRET`,
+			leaked: []string{"UNTERM_SECRET"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, got := range []string{
+				location.Redact(tc.loc),
+				location.RedactLiteral(tc.loc),
+				location.Short(tc.loc),
+				location.ShortLiteral(tc.loc),
+			} {
+				require.Equal(t, "xxxxx", got)
+				for _, tok := range tc.leaked {
+					require.NotContains(t, got, tok)
+				}
+			}
+			require.Equal(t, "", location.StripSecrets(tc.loc))
+		})
+	}
+}
+
+// TestRedact_BracedPlaceholderLinearTime verifies that scanBracedValue runs
+// in linear time on large unterminated or mismatched "${" runs without
+// quadratic rescanning.
+func TestRedact_BracedPlaceholderLinearTime(t *testing.T) {
+	inputs := []struct {
+		name string
+		loc  string
+	}{
+		{
+			name: "keyword dsn unterminated placeholder run",
+			loc:  `server=db;password={` + strings.Repeat("${a:b", 5000) + `secret`,
+		},
+		{
+			name: "jdbc fallback unterminated placeholder run",
+			loc:  `jdbc:sqlserver://db;password={` + strings.Repeat("${a:b", 5000) + `secret`,
+		},
+		{
+			name: "jdbc fallback uppercase scheme run with trailing brace",
+			loc:  `jdbc:sqlserver://db;password={` + strings.Repeat("${A:b", 5000) + `secret}`,
+		},
+	}
+
+	for _, tc := range inputs {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			got := location.Redact(tc.loc)
+			gotLit := location.RedactLiteral(tc.loc)
+			elapsed := time.Since(start)
+
+			require.Less(t, elapsed, 500*time.Millisecond, "redaction must complete in linear time")
+			require.NotContains(t, got, "secret")
+			require.NotContains(t, gotLit, "secret")
 		})
 	}
 }

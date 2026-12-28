@@ -610,3 +610,120 @@ func TestCmdLs_SignedHTTPQuery(t *testing.T) {
 		})
 	}
 }
+
+// TestCmdLs_KeywordDSNRedaction verifies that sq ls -v, --json and --yaml
+// mask quoted, braced and secret-param values in Postgres and SQL Server
+// keyword connection strings, while --reveal shows them (gh2359).
+func TestCmdLs_KeywordDSNRedaction(t *testing.T) {
+	t.Parallel()
+
+	sources := []source.Source{
+		{
+			Handle:   "@pg_quoted",
+			Type:     drivertype.Pg,
+			Location: `host=db.example user=alice password='correct horse' dbname=sakila`,
+		},
+		{
+			Handle:   "@pg_sslpw",
+			Type:     drivertype.Pg,
+			Location: `host=db.example user=alice sslpassword=hunter2 dbname=sakila`,
+		},
+		{
+			Handle:   "@ms_odbc",
+			Type:     drivertype.MSSQL,
+			Location: `odbc:server=db.example;user id=alice;password={correct;horse};database=sakila`,
+		},
+		{
+			Handle:   "@ms_ado",
+			Type:     drivertype.MSSQL,
+			Location: `server=db.example;user id=alice;password="correct;horse";database=sakila`,
+		},
+		{
+			Handle:   "@pg_token",
+			Type:     drivertype.Pg,
+			Location: `host=db.example user=alice access_token=hunter2 dbname=sakila`,
+		},
+	}
+
+	leakedTokens := []string{"correct", "horse", "hunter2"}
+	wantRedacted := []string{
+		`host=db.example user=alice password=xxxxx dbname=sakila`,
+		`host=db.example user=alice sslpassword=xxxxx dbname=sakila`,
+		`odbc:server=db.example;user id=alice;password=xxxxx;database=sakila`,
+		`server=db.example;user id=alice;password=xxxxx;database=sakila`,
+		`host=db.example user=alice access_token=xxxxx dbname=sakila`,
+	}
+
+	for _, format := range []string{"-v", "--json", "--yaml"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+
+			tr := testrun.New(t.Context(), t, nil).Add(sources...)
+			require.NoError(t, tr.Exec("ls", format))
+			got := tr.OutString()
+			for _, tok := range leakedTokens {
+				require.NotContains(t, got, tok, "ls %s must not leak %q\noutput:\n%s", format, tok, got)
+			}
+			for _, want := range wantRedacted {
+				require.Contains(t, got, want, "ls %s must contain %q\noutput:\n%s", format, want, got)
+			}
+
+			require.NoError(t, tr.Reset().Exec("ls", format, "--reveal"))
+			revealed := tr.OutString()
+			require.Contains(t, revealed, "correct horse")
+			require.Contains(t, revealed, "hunter2")
+			require.Contains(t, revealed, "correct;horse")
+		})
+	}
+}
+
+// TestCmdLs_KeywordDSNExpand verifies placeholder preservation and --expand
+// redaction on keyword connection strings in sq ls -v, --json and --yaml.
+func TestCmdLs_KeywordDSNExpand(t *testing.T) {
+	const (
+		pgEnv  = "SQ_TEST_KW_PG_PW"
+		pgPass = "correct horse"
+		msEnv  = "SQ_TEST_KW_MS_PW"
+		msPass = "correct;horse"
+	)
+	t.Setenv(pgEnv, pgPass)
+	t.Setenv(msEnv, msPass)
+
+	sources := []source.Source{
+		{
+			Handle:   "@pg_env",
+			Type:     drivertype.Pg,
+			Location: "host=db.example user=alice password='${env:" + pgEnv + "}' dbname=sakila",
+		},
+		{
+			Handle:   "@ms_env",
+			Type:     drivertype.MSSQL,
+			Location: "odbc:server=db.example;user id=alice;password={${env:" + msEnv + "}};database=sakila",
+		},
+	}
+
+	for _, format := range []string{"-v", "--json", "--yaml"} {
+		t.Run(format, func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Add(sources...)
+
+			require.NoError(t, tr.Exec("ls", format))
+			got := tr.OutString()
+			require.Contains(t, got, "${env:"+pgEnv+"}")
+			require.Contains(t, got, "${env:"+msEnv+"}")
+			require.NotContains(t, got, "correct")
+			require.NotContains(t, got, "horse")
+
+			require.NoError(t, tr.Reset().Exec("ls", format, "--expand"))
+			expanded := tr.OutString()
+			require.Contains(t, expanded, "host=db.example user=alice password=xxxxx dbname=sakila")
+			require.Contains(t, expanded, "odbc:server=db.example;user id=alice;password=xxxxx;database=sakila")
+			require.NotContains(t, expanded, "correct")
+			require.NotContains(t, expanded, "horse")
+
+			require.NoError(t, tr.Reset().Exec("ls", format, "--expand", "--reveal"))
+			revealed := tr.OutString()
+			require.Contains(t, revealed, pgPass)
+			require.Contains(t, revealed, msPass)
+		})
+	}
+}

@@ -130,7 +130,7 @@ func (s *Source) LogValue() slog.Value {
 	attrs := make([]slog.Attr, 3, 5)
 	attrs[0] = slog.String(lga.Handle, s.Handle)
 	attrs[1] = slog.String(lga.Driver, string(s.Type))
-	attrs[2] = slog.String(lga.Loc, location.RedactForDiagnostics(s.Location, s.SecretsResolved))
+	attrs[2] = slog.String(lga.Loc, location.RedactForDiagnosticsForDriver(s.Location, s.Type, s.SecretsResolved))
 	if s.Catalog != "" {
 		attrs = append(attrs, slog.String(lga.Catalog, s.Catalog))
 	}
@@ -153,7 +153,8 @@ func (s *Source) String() string {
 	if s == nil {
 		return "<nil>"
 	}
-	return fmt.Sprintf("%s|%s|%s", s.Handle, s.Type, location.RedactForDiagnostics(s.Location, s.SecretsResolved))
+	return fmt.Sprintf("%s|%s|%s", s.Handle, s.Type,
+		location.RedactForDiagnosticsForDriver(s.Location, s.Type, s.SecretsResolved))
 }
 
 // ShortLocation returns a short location string. For example, the
@@ -192,20 +193,15 @@ func groupFromHandle(h string) string {
 	return h[0:i]
 }
 
-// RedactedLocation returns s.Location, with the password component
-// masked. The underlying location.Redact handles ${scheme:path} secret
-// placeholders correctly (placeholders in non-password positions are
-// preserved; the inline password is still masked). If s.SecretsResolved
-// is true, s.Location is treated as literal text instead (see
-// location.RedactLiteral).
+// RedactedLocation returns s.Location, with passwords and secret
+// parameters masked using s.Type's connection string syntax. If
+// s.SecretsResolved is true, s.Location is treated as literal text
+// instead of a placeholder template (see location.RedactForDriver).
 func (s *Source) RedactedLocation() string {
 	if s == nil {
 		return ""
 	}
-	if s.SecretsResolved {
-		return location.RedactLiteral(s.Location)
-	}
-	return location.Redact(s.Location)
+	return location.RedactForDriver(s.Location, s.Type, s.SecretsResolved)
 }
 
 // Clone returns a deep copy of s. If s is nil, nil is returned.

@@ -131,7 +131,7 @@ func (w *mdWriter) doSourceMetaNoSchema(md *metadata.Source) error {
 
 	loc := md.Location
 	if w.tbl.pr.Redact {
-		loc = location.Redact(loc)
+		loc = location.RedactForDriver(loc, md.Driver, md.SecretsResolved)
 	}
 	row := []string{
 		md.Handle,
@@ -502,7 +502,7 @@ func (w *mdWriter) doSourceMetaFull(md *metadata.Source) error {
 
 	loc := md.Location
 	if w.tbl.pr.Redact {
-		loc = location.Redact(loc)
+		loc = location.RedactForDriver(loc, md.Driver, md.SecretsResolved)
 	}
 	row = []string{
 		md.Handle,

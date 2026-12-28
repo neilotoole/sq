@@ -407,3 +407,28 @@ func TestHTMLERD_UnknownRowCount(t *testing.T) {
 	require.NoError(t, w.TableMetadata(tbl))
 	require.Contains(t, buf.String(), `<p class="summary">table · 0 rows</p>`)
 }
+
+func TestMetadataWriter_KeywordDSNRedaction(t *testing.T) {
+	const kwLoc = "host=db.example user=alice password='${env:SYNTHETIC_PASSWORD}' dbname=sakila"
+
+	var buf bytes.Buffer
+	w := htmlw.NewMetadataWriter(&buf, output.NewPrinting(), false)
+	require.NoError(t, w.SourceMetadata(&metadata.Source{
+		Handle:   "@pg",
+		Driver:   drivertype.Pg,
+		Name:     "sakila",
+		Location: kwLoc,
+	}, false))
+	require.Contains(t, buf.String(), "${env:SYNTHETIC_PASSWORD}")
+
+	buf.Reset()
+	require.NoError(t, w.SourceMetadata(&metadata.Source{
+		Handle:          "@pg",
+		Driver:          drivertype.Pg,
+		Name:            "sakila",
+		Location:        kwLoc,
+		SecretsResolved: true,
+	}, false))
+	require.Contains(t, buf.String(), "host=db.example user=alice password=xxxxx dbname=sakila")
+	require.NotContains(t, buf.String(), "SYNTHETIC_PASSWORD")
+}

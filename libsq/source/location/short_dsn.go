@@ -17,17 +17,83 @@ type dsnField struct {
 	wrapped    bool
 }
 
+type dsnMatch struct {
+	fullMask string
+	spans    [][2]int
+	mysqlCol int
+	mysqlAt  int
+	mysqlDB  int
+	isMySQL  bool
+	shorten  bool
+}
+
 // shortDSN runs before filepath.Base. A slash or backslash in a connection
 // string can be data, an escape, or part of an embedded URL.
 func shortDSN(loc string, typ drivertype.Type, sentinels []string) (string, bool) {
+	m, ok := scanDSN(loc, typ, sentinels)
+	if !ok {
+		return "", false
+	}
+	if m.fullMask != "" {
+		return m.fullMask, true
+	}
+	masked := maskSpans(loc, m.spans)
+	if m.shorten && !strings.Contains(masked, "://") && strings.ContainsAny(masked, `/\`) {
+		return shortFileName(filepath.Base(filepath.Clean(masked))), true
+	}
+	return masked, true
+}
+
+// redactDSN masks secrets in a schemeless keyword or native MySQL connection
+// string without shortening file paths.
+func redactDSN(loc string, typ drivertype.Type, sentinels []string) (string, bool) {
+	m, ok := scanDSN(loc, typ, sentinels)
+	if !ok {
+		return "", false
+	}
+	if m.fullMask != "" {
+		return m.fullMask, true
+	}
+	return maskSpans(loc, m.spans), true
+}
+
+// stripSecretsDSN removes secret values from a schemeless keyword or native
+// MySQL connection string. If the connection string cannot be parsed safely
+// (the same condition where redactDSN masks it in full), it returns "".
+func stripSecretsDSN(loc string, typ drivertype.Type, sentinels []string) (string, bool) {
+	m, ok := scanDSN(loc, typ, sentinels)
+	if !ok {
+		return "", false
+	}
+	if m.fullMask != "" {
+		return "", true
+	}
+	if m.isMySQL {
+		return stripMySQLDSN(loc, m.mysqlCol, m.mysqlAt, m.mysqlDB, sentinels), true
+	}
+	return replaceSpans(loc, m.spans, ""), true
+}
+
+func stripMySQLDSN(loc string, colon, at, dbStart int, sentinels []string) string {
+	var spans [][2]int
+	if !isOnlySentinels(loc[colon+1:at], sentinels) {
+		spans = append(spans, [2]int{colon, at})
+	}
+	if base, query, ok := strings.Cut(loc[dbStart:], "?"); ok {
+		spans = append(spans, urlSecretQueryValueSpans(query, dbStart+len(base)+1, sentinels, false, true)...)
+	}
+	return replaceSpans(loc, spans, "")
+}
+
+func scanDSN(loc string, typ drivertype.Type, sentinels []string) (dsnMatch, bool) {
 	switch typ {
 	case drivertype.CSV, drivertype.TSV, drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX,
 		drivertype.SQLite, drivertype.DuckDB:
-		return "", false
+		return dsnMatch{}, false
 	case drivertype.Pg:
-		return renderDSN(loc, scanPostgres(loc, sentinels), sentinels), true
+		return matchDSNFields(loc, "", scanPostgres(loc, sentinels), sentinels), true
 	case drivertype.MSSQL:
-		return shortSQLServer(loc, sentinels), true
+		return scanSQLServerDSN(loc, sentinels), true
 	case drivertype.MySQL, drivertype.None, drivertype.Rqlite, drivertype.ClickHouse,
 		drivertype.Oracle, drivertype.Databricks, drivertype.Cassandra,
 		drivertype.BigQuery:
@@ -35,38 +101,83 @@ func shortDSN(loc string, typ drivertype.Type, sentinels []string) (string, bool
 	}
 
 	if strings.HasPrefix(loc, "odbc:") {
-		return shortSQLServer(loc, sentinels), true
+		return scanSQLServerDSN(loc, sentinels), true
 	}
 	if colon, at, dbStart, ok := mysqlDSNBounds(loc); ok {
-		if typ == drivertype.MySQL || !keywordKey.MatchString(strings.TrimSpace(loc)) {
-			return maskSpans(loc, mysqlDSNSpans(loc, colon, at, dbStart, sentinels)), true
+		isMySQL := typ == drivertype.MySQL ||
+			!keywordKey.MatchString(strings.TrimSpace(loc)) ||
+			!hasKeywordDSNStructure(loc, sentinels)
+		if isMySQL {
+			return dsnMatch{
+				spans:    mysqlDSNSpans(loc, colon, at, dbStart, sentinels),
+				isMySQL:  true,
+				mysqlCol: colon,
+				mysqlAt:  at,
+				mysqlDB:  dbStart,
+			}, true
 		}
 	}
 	if !strings.Contains(loc, "=") {
-		return "", false
+		return dsnMatch{}, false
 	}
-	return shortUnknownDSN(loc, sentinels)
+	return scanUnknownDSN(loc, sentinels)
 }
 
-func shortSQLServer(loc string, sentinels []string) string {
+func scanSQLServerDSN(loc string, sentinels []string) dsnMatch {
 	if dsn, ok := strings.CutPrefix(loc, "odbc:"); ok {
-		return "odbc:" + renderDSN(dsn, scanDelimited(dsn, odbcSyntax), sentinels)
+		return matchDSNFields(loc, "odbc:", scanDelimited(dsn, odbcSyntax, sentinels), sentinels)
 	}
-	return renderDSN(loc, scanADO(loc), sentinels)
+	return matchDSNFields(loc, "", scanADO(loc), sentinels)
 }
 
-func renderDSN(loc string, fields []dsnField, sentinels []string) string {
-	if len(fields) == 0 {
-		if isOnlySentinels(strings.TrimSpace(loc), sentinels) {
-			return loc
+// hasKeywordDSNStructure distinguishes keyword DSNs from native MySQL
+// userinfo across the entire location. A MySQL username can contain '='
+// (for example "app=reader:pw@tcp/db"), so we treat loc as a keyword DSN
+// when its first key is a known DSN or secret key, when it parses as
+// multiple Postgres assignments, when it contains a space-delimited secret
+// assignment, or when any semicolon-separated segment carries an assignment.
+func hasKeywordDSNStructure(loc string, sentinels []string) bool {
+	trimmed := strings.TrimLeft(loc, ";"+pgSpace)
+	firstKey, _, hasEq := strings.Cut(trimmed, "=")
+	if !hasEq {
+		return false
+	}
+	firstKey = strings.ToLower(strings.TrimSpace(firstKey))
+	if isDSNKey(firstKey) {
+		return true
+	}
+	if len(scanPostgres(loc, sentinels)) > 1 || hasSpaceSecretAssignment(loc) {
+		return true
+	}
+	_, rest, hasSemi := strings.Cut(loc, ";")
+	if !hasSemi {
+		return false
+	}
+	for field := range strings.SplitSeq(rest, ";") {
+		key, _, assigned := strings.Cut(field, "=")
+		key = strings.TrimSpace(key)
+		if assigned && key != "" && !strings.ContainsAny(key, `:/\?#@&"'{}`) {
+			return true
 		}
-		return "xxxxx"
+	}
+	return false
+}
+
+func matchDSNFields(loc, prefix string, fields []dsnField, sentinels []string) dsnMatch {
+	body := loc[len(prefix):]
+	if len(fields) == 0 {
+		if isOnlySentinels(strings.TrimSpace(body), sentinels) {
+			return dsnMatch{}
+		}
+		return dsnMatch{fullMask: prefix + "xxxxx"}
 	}
 	var spans [][2]int
 	for _, f := range fields {
-		spans = append(spans, fieldSpans(loc, f, sentinels)...)
+		for _, sp := range fieldSpans(body, f, sentinels) {
+			spans = append(spans, [2]int{sp[0] + len(prefix), sp[1] + len(prefix)})
+		}
 	}
-	return maskSpans(loc, spans)
+	return dsnMatch{spans: spans}
 }
 
 const pgSpace = " \t\n\r\v\f"
@@ -131,8 +242,9 @@ type fieldSyntax struct {
 }
 
 // scanDelimited consumes a complete list of assignments. ODBC permits
-// bare keys. A bare key in a mixed string could instead be a filename.
-func scanDelimited(loc string, syntax fieldSyntax) []dsnField {
+// bare keys. A bare key in a mixed string could instead be a filename,
+// except for standalone placeholder sentinels (e.g. "${env:BASE};pwd=...").
+func scanDelimited(loc string, syntax fieldSyntax, sentinels []string) []dsnField {
 	var fields []dsnField
 	for rest := loc; rest != ""; {
 		rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
@@ -145,7 +257,11 @@ func scanDelimited(loc string, syntax fieldSyntax) []dsnField {
 		}
 		eq := strings.IndexAny(rest, "="+syntax.separators)
 		if eq < 0 || rest[eq] != '=' {
-			if !syntax.allowBareKey {
+			tok := rest
+			if eq >= 0 {
+				tok = rest[:eq]
+			}
+			if !syntax.allowBareKey && !isOnlySentinels(strings.TrimSpace(tok), sentinels) {
 				return nil
 			}
 			if eq < 0 {
@@ -158,8 +274,20 @@ func scanDelimited(loc string, syntax fieldSyntax) []dsnField {
 			return nil
 		}
 		key := strings.ToLower(strings.TrimSpace(rest[:eq]))
+		if !syntax.allowBareKey && strings.ContainsAny(key, "\"'{}") {
+			return nil
+		}
 		value := strings.TrimLeftFunc(rest[eq+1:], unicode.IsSpace)
 		start := len(loc) - len(value)
+		if value != "" && strings.IndexByte(syntax.openers, value[0]) >= 0 {
+			closer := value[0]
+			if closer == '{' {
+				closer = '}'
+			}
+			if strings.IndexByte(value[1:], closer) < 0 {
+				return nil
+			}
+		}
 		m := syntax.wrapper.FindStringIndex(value)
 		if m != nil {
 			rest = strings.TrimLeftFunc(value[m[1]:], unicode.IsSpace)
@@ -222,7 +350,7 @@ var (
 	keywordSyntax = fieldSyntax{
 		separators: ";&", openers: `"'{`,
 		wrapper: regexp.MustCompile(
-			`^(?:'(?:\\.|''|[^'\\])*'|"(?:""|[^"])*"|\{(?:\$\{[a-z][a-z0-9]*:[^}]+\}|}}|[^}])*\})`,
+			`^(?:'(?:\\[\s\S]|''|[^'\\])*'|"(?:""|[^"])*"|\{(?:\$\{[a-z][a-z0-9]*:[^}]+\}|}}|[^}])*\})`,
 		),
 	}
 	keywordKey      = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]*(?:[ \t]+[a-zA-Z0-9_.-]+)*\s*=`)
@@ -242,19 +370,41 @@ func (syntax fieldSyntax) valueEnd(value string) int {
 	return len(value)
 }
 
-// shortUnknownDSN handles callers with no driver. Only consider complete
-// parses. A PostgreSQL value can contain entire semicolon-separated pairs,
+// skipLeadingSentinels skips standalone placeholder tokens separated by
+// Postgres whitespace or semicolons, as scanPostgres and scanDelimited do
+// for leading template fragments.
+func skipLeadingSentinels(s string, sentinels []string) string {
+	if len(sentinels) == 0 {
+		return s
+	}
+	const seps = ";" + pgSpace
+	for s != "" {
+		n := strings.IndexAny(s, seps)
+		if n < 0 {
+			n = len(s)
+		}
+		if !isOnlySentinels(s[:n], sentinels) {
+			break
+		}
+		s = strings.TrimLeft(s[n:], seps)
+	}
+	return s
+}
+
+// scanUnknownDSN handles callers with no driver. Only consider complete
+// parses. A Postgres value can contain entire semicolon-separated pairs,
 // and an ADO password can start inside what looks like a quoted label.
-func shortUnknownDSN(loc string, sentinels []string) (string, bool) {
-	if !keywordKey.MatchString(strings.TrimLeft(loc, ";"+pgSpace)) {
-		return "", false
+func scanUnknownDSN(loc string, sentinels []string) (dsnMatch, bool) {
+	rest := skipLeadingSentinels(strings.TrimLeft(loc, ";"+pgSpace), sentinels)
+	if !keywordKey.MatchString(rest) {
+		return dsnMatch{}, false
 	}
 
 	pg := scanPostgres(loc, sentinels)
-	fields := scanDelimited(loc, keywordSyntax)
+	fields := scanDelimited(loc, keywordSyntax, sentinels)
 
 	// A lone key can absorb the entire input as its value in either
-	// grammar. Prefer a complete list of fields. A lone PostgreSQL
+	// grammar. Prefer a complete list of fields. A lone Postgres
 	// password can itself contain assignments, so always include it.
 	if len(pg) == 1 && !pg[0].pgPassword() {
 		pg = nil
@@ -263,17 +413,21 @@ func shortUnknownDSN(loc string, sentinels []string) (string, bool) {
 		fields = nil
 	}
 	if len(pg) == 0 && len(fields) == 0 {
-		return unparsedDSN(loc)
+		if isUnparsedSecretDSN(loc) {
+			return dsnMatch{fullMask: "xxxxx"}, true
+		}
+		return dsnMatch{}, false
 	}
 	if len(pg) == 0 && !looksLikeDSN(loc, fields) {
-		return "", false
+		return dsnMatch{}, false
 	}
-	if len(pg) == 0 && len(fields) == 1 && !fields[0].wrapped && !IsSecretQueryParam(fields[0].key) {
-		// A broken PostgreSQL quote can hide a second assignment in
-		// what the other scanner reads as one long value.
-		for _, m := range spaceAssignment.FindAllStringSubmatch(loc, -1) {
-			if IsSecretQueryParam(m[1]) {
-				return "xxxxx", true
+	if len(pg) == 0 {
+		// A broken Postgres quote or double-quoted Postgres password after
+		// an earlier ';' or '&key=' can hide a secret assignment inside an
+		// unwrapped field of the delimited parse.
+		for _, f := range fields {
+			if !f.wrapped && !IsSecretQueryParam(f.key) && hasSpaceSecretAssignment(loc[f.start:f.end]) {
+				return dsnMatch{fullMask: "xxxxx"}, true
 			}
 		}
 	}
@@ -283,28 +437,36 @@ func shortUnknownDSN(loc string, sentinels []string) (string, bool) {
 	if strings.Contains(loc, ";") {
 		spans = append(spans, semicolonSpans(loc, sentinels)...)
 	}
-	masked := maskSpans(loc, spans)
-	if strings.Contains(masked, "://") {
-		return masked, true
-	}
+
+	shorten := true
 	// An equals sign on either side of a space can also occur in
 	// a path such as "year=2026/month=12 report=annual.csv".
 	for _, f := range pg {
 		if f.wrapped || isDSNKey(f.key) {
-			return masked, true
+			shorten = false
+			break
 		}
 	}
 	// Preserve historical basename shortening for an unquoted path
 	// such as Server=/tmp/socket. Never split inside a quoted field.
-	for _, f := range fields {
-		if f.wrapped && strings.ContainsAny(loc[f.start:f.end], `/\`) {
-			return masked, true
+	if shorten {
+		for _, f := range fields {
+			if f.wrapped && strings.ContainsAny(loc[f.start:f.end], `/\`) {
+				shorten = false
+				break
+			}
 		}
 	}
-	if strings.ContainsAny(masked, `/\`) {
-		return shortFileName(filepath.Base(filepath.Clean(masked))), true
+	return dsnMatch{spans: spans, shorten: shorten}, true
+}
+
+func hasSpaceSecretAssignment(loc string) bool {
+	for _, m := range spaceAssignment.FindAllStringSubmatch(loc, -1) {
+		if IsSecretQueryParam(m[1]) {
+			return true
+		}
 	}
-	return masked, true
+	return false
 }
 
 func (f dsnField) pgPassword() bool {
@@ -319,7 +481,7 @@ func semicolonSpans(loc string, sentinels []string) [][2]int {
 	if strings.Contains(loc, "&") {
 		semi := keywordSyntax
 		semi.separators = ";"
-		for _, f := range scanDelimited(loc, semi) {
+		for _, f := range scanDelimited(loc, semi, sentinels) {
 			if IsSecretQueryParam(f.key) {
 				spans = append(spans, fieldSpans(loc, f, sentinels)...)
 			}
@@ -373,18 +535,17 @@ func unknownFieldSpans(loc string, f dsnField, sentinels []string) [][2]int {
 
 // A failed parse alone is insufficient evidence. A filename such as
 // "host=west;report.csv" contains no credentials.
-func unparsedDSN(loc string) (string, bool) {
+func isUnparsedSecretDSN(loc string) bool {
 	key, value, _ := strings.Cut(loc, "=")
 	first, _, _ := strings.Cut(value, ";")
 	key = strings.ToLower(strings.TrimSpace(key))
 	if !isDSNKey(key) && strings.ContainsAny(first, `/\`) {
-		return "", false
+		return false
 	}
-	if IsSecretQueryParam(key) || len(redactKeywordValueSpans(loc, 0, nil)) > 0 ||
-		len(redactRawUserinfoSpans(loc)) > 0 {
-		return "xxxxx", true
-	}
-	return "", false
+	return IsSecretQueryParam(key) ||
+		len(redactRawSecretQueryValueSpans(loc, 0, nil)) > 0 ||
+		hasSpaceSecretAssignment(loc) ||
+		len(redactRawUserinfoSpans(loc)) > 0
 }
 
 func isDSNKey(key string) bool {
@@ -396,18 +557,33 @@ func isDSNKey(key string) bool {
 	}
 }
 
+func isStrongDSNKey(key string) bool {
+	switch key {
+	case "data source", "database", "dbname", "driver", "dsn", "host", "server", "socket", "url",
+		"password", "passwd", "pwd", "sslpassword":
+		return true
+	default:
+		return false
+	}
+}
+
 func looksLikeDSN(loc string, fields []dsnField) bool {
 	quoted := false
+	sawPath := false
 	for _, f := range fields {
-		if isDSNKey(f.key) {
+		if !sawPath && isDSNKey(f.key) {
+			return true
+		}
+		if sawPath && (f.wrapped || isStrongDSNKey(f.key)) {
 			return true
 		}
 		quoted = quoted || f.wrapped
 		if !quoted && strings.ContainsAny(loc[f.start:f.end], `/\`) {
 			// An unquoted directory such as year=2026/ can precede
 			// a filename containing token=. A preceding quoted field
-			// establishes a boundary, so keep looking for DSN keys.
-			return false
+			// establishes a boundary, and a later wrapped field or
+			// strong connection key still identifies a DSN.
+			sawPath = true
 		}
 	}
 	return false

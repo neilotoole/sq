@@ -308,22 +308,22 @@ func TestParse(t *testing.T) {
 // the well-formed inputs in the external Redact tests: the empty-string
 // fast path and the http parse-error fallback to best-effort redaction.
 func TestRedactRaw_EdgeCases(t *testing.T) {
-	require.Equal(t, "", redactRaw("", nil))
+	require.Equal(t, "", redactRawForDriver("", drivertype.None, nil))
 
 	// A malformed http URL that url.ParseRequestURI rejects (control
 	// char) must fall back to best-effort redaction, not leak the
 	// inline password.
-	got := redactRaw("http://alice:hunter2@host/db\x7f", nil)
+	got := redactRawForDriver("http://alice:hunter2@host/db\x7f", drivertype.None, nil)
 	require.NotContains(t, got, "hunter2")
 	require.Contains(t, got, "xxxxx")
 
 	// Same for a malformed rqlite URL.
-	got = redactRaw("rqlite://alice:hunter2@[::1", nil)
+	got = redactRawForDriver("rqlite://alice:hunter2@[::1", drivertype.None, nil)
 	require.NotContains(t, got, "hunter2")
 	require.Contains(t, got, "xxxxx")
 
 	// A DSN that dburl cannot parse falls back to best-effort too.
-	got = redactRaw("postgres://alice:hunter2@host:badport/db", nil)
+	got = redactRawForDriver("postgres://alice:hunter2@host:badport/db", drivertype.None, nil)
 	require.NotContains(t, got, "hunter2")
 	require.Contains(t, got, "xxxxx")
 }
@@ -1121,6 +1121,16 @@ func FuzzParse(f *testing.F) {
 		"https://s3cretpw@host/data.csv",
 		"https://host/data.csv?x=1&s3cretpw",
 		"clickhouse://alice@host/db?http_proxy=http://bob:s3cretpw@proxy:3128",
+		"host=db.example user=alice password='correct horse' dbname=sakila",
+		"host=db.example user=alice sslpassword=hunter2 dbname=sakila",
+		"odbc:server=db.example;user id=alice;password={correct;horse};database=sakila",
+		`server=db.example;user id=alice;password="correct;horse";database=sakila`,
+		"host=db.example user=alice access_token=hunter2 dbname=sakila",
+		`host=db.example user=alice password='it\'s \\ secret' dbname=sakila`,
+		"odbc:server=db.example;user id=alice;password={a}}b;c};database=sakila",
+		`server=db.example;user id=alice;password="a""b;c";database=sakila`,
+		"host=db.example user=alice sslpassword='unterminated secret1",
+		"odbc:server=db.example;password={unterminated;secret1",
 	} {
 		f.Add(loc)
 	}
@@ -1156,6 +1166,11 @@ func FuzzParse(f *testing.F) {
 				require.False(t, leaksPassword(StripSecrets, loc, secret), "StripSecrets leaks a secret")
 			}
 		}
+		// Driver-specific redaction must not panic on arbitrary input.
+		_ = RedactForDriver(loc, drivertype.Pg, false)
+		_ = RedactForDriver(loc, drivertype.Pg, true)
+		_ = RedactForDriver(loc, drivertype.MSSQL, false)
+		_ = RedactForDriver(loc, drivertype.MSSQL, true)
 	})
 }
 

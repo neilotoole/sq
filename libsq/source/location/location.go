@@ -448,7 +448,7 @@ func shortFileName(name string) string {
 		// A file name has no query, so redactBestEffortDisplay's query masking
 		// doesn't apply: it would turn "report;token=summary.csv" into
 		// "report;token=xxxxx".
-		spans := append(redactRawUserinfoSpans(name), redactRawDSNPasswordSpans(name, 0, nil)...)
+		spans := append(redactRawUserinfoSpans(name), redactRawDSNPasswordSpans(name)...)
 		return maskSpans(name, spans)
 	}
 	return name
@@ -901,7 +901,7 @@ func isHTTP(s string) (u *url.URL, ok bool) {
 // verbatim; a mixed literal/placeholder value is masked like any
 // literal secret.
 func Redact(loc string) string {
-	return withPlaceholdersPreserved(loc, redactRaw)
+	return RedactForDriver(loc, drivertype.None, false)
 }
 
 // RedactLiteral is like Redact, but for a location that holds literal
@@ -910,7 +910,27 @@ func Redact(loc string) string {
 // ${scheme:path} placeholder is treated as literal text, so credentials
 // in it are masked like any others.
 func RedactLiteral(loc string) string {
-	return redactRaw(loc, nil)
+	return RedactForDriver(loc, drivertype.None, true)
+}
+
+// RedactForDriver is like Redact, but interprets connection string syntax
+// using typ. Use drivertype.None if the driver is unknown. Set literal
+// for a location whose placeholders have already been resolved.
+func RedactForDriver(loc string, typ drivertype.Type, literal bool) string {
+	if literal {
+		return redactRawForDriver(loc, typ, nil)
+	}
+	return withPlaceholdersPreserved(loc, func(s string, sentinels []string) string {
+		// A placeholder can supply the URL while the template adds
+		// literal query or fragment parameters.
+		if base, sep := splitDisplayQuery(s, sentinels); sep != "" && isOnlySentinels(base, sentinels) {
+			return maskSecretQueryParams(s, sentinels)
+		}
+		if head, _, hasFrag := strings.Cut(s, "#"); hasFrag && isOnlySentinels(head, sentinels) {
+			return maskSecretQueryParams(s, sentinels)
+		}
+		return redactRawForDriver(s, typ, sentinels)
+	})
 }
 
 // RedactForDiagnostics returns a location suitable for errors and logs.
@@ -918,13 +938,16 @@ func RedactLiteral(loc string) string {
 // and query can carry credentials. Other locations use Redact or
 // RedactLiteral according to whether loc holds literal bytes.
 func RedactForDiagnostics(loc string, literal bool) string {
+	return RedactForDiagnosticsForDriver(loc, drivertype.None, literal)
+}
+
+// RedactForDiagnosticsForDriver is like RedactForDiagnostics, but interprets
+// connection string syntax using typ.
+func RedactForDiagnosticsForDriver(loc string, typ drivertype.Type, literal bool) string {
 	if hasHTTPScheme(loc) {
 		return httpz.RedactURLString(loc)
 	}
-	if literal {
-		return RedactLiteral(loc)
-	}
-	return Redact(loc)
+	return RedactForDriver(loc, typ, literal)
 }
 
 // withPlaceholdersPreserved applies fn to loc with each ${scheme:path}
@@ -1193,16 +1216,16 @@ func pickSentinelsFrom(loc string, n, start int) (sentinels []string, salt int, 
 	return nil, salt, false
 }
 
-// redactRaw is the underlying URL/DSN redactor. It masks the userinfo
-// password and then the values of secret-bearing query parameters.
-// When Redact has swapped the location's ${scheme:path} placeholders for
-// sentinels, it passes them here so that a query value composed entirely
-// of sentinels is recognized as a placeholder template, not a literal
-// secret, and left intact. sentinels is nil when loc has no placeholders
-// to preserve, and on Redact's astronomically-unlikely fallback path
-// where placeholders remain in loc and are masked like any literal
+// redactRawForDriver is the underlying URL/DSN redactor. It masks the
+// userinfo password, keyword connection string secrets, and the values of
+// secret-bearing query parameters. When RedactForDriver has swapped the
+// location's ${scheme:path} placeholders for sentinels, it passes them here
+// so that a secret value composed entirely of sentinels is recognized as a
+// placeholder template, not a literal secret, and left intact. sentinels is
+// nil when loc has no placeholders to preserve, and on Redact's fallback
+// path where placeholders remain in loc and are masked like any literal
 // secret.
-func redactRaw(loc string, sentinels []string) string {
+func redactRawForDriver(loc string, typ drivertype.Type, sentinels []string) string {
 	if loc == "" {
 		return loc
 	}
@@ -1215,7 +1238,7 @@ func redactRaw(loc string, sentinels []string) string {
 		return maskSecretQueryParams(loc, sentinels)
 	}
 	if !hasURLScheme(loc) {
-		if redacted, ok := redactSchemelessDSN(loc, sentinels); ok {
+		if redacted, ok := redactDSN(loc, typ, sentinels); ok {
 			return redacted
 		}
 	}
@@ -1320,14 +1343,14 @@ func isDBURLDatabaseScheme(scheme string) bool {
 
 // splitDisplayQuery preserves the original separator. A placeholder can
 // supply a URL that already includes the first query parameter.
-func splitDisplayQuery(loc string, sentinels []string) (base, sep, query string) {
+func splitDisplayQuery(loc string, sentinels []string) (base, sep string) {
 	if len(sentinels) > 0 && strings.HasPrefix(loc, sentinels[0]+"&") {
-		return sentinels[0], "&", loc[len(sentinels[0])+1:]
+		return sentinels[0], "&"
 	}
-	if base, query, ok := strings.Cut(loc, "?"); ok {
-		return base, "?", query
+	if base, _, ok := strings.Cut(loc, "?"); ok {
+		return base, "?"
 	}
-	return loc, "", ""
+	return loc, ""
 }
 
 // maskSecretQueryParams masks the value of each secret-bearing
@@ -1374,29 +1397,6 @@ func hasDotRelativePrefix(loc string) bool {
 		strings.HasPrefix(loc, `.\`) || strings.HasPrefix(loc, `..\`)
 }
 
-// redactSchemelessDSN handles native MySQL syntax and overlapping keyword
-// DSNs. In native MySQL syntax, the last slash introduces the database
-// name and the last '@' before it ends userinfo. The query starts after
-// the database separator, and '#' is ordinary password and query data.
-func redactSchemelessDSN(loc string, sentinels []string) (string, bool) {
-	colon, at, dbStart, ok := mysqlDSNBounds(loc)
-	if !ok {
-		return "", false
-	}
-	user := loc[:colon]
-	// Preserve keyword field boundaries even if a server's port
-	// separator also looks like a password separator.
-	if hasKeywordDSNFields(loc[:at], len(user)) {
-		spans := slices.DeleteFunc(redactRawUserinfoSpans(loc), func(span [2]int) bool {
-			return span[0] == len(user)+1
-		})
-		spans = append(spans, redactKeywordValueSpans(loc, 0, sentinels)...)
-		return maskSecretQueryParams(maskSpans(loc, spans), sentinels), true
-	}
-
-	return maskSpans(loc, mysqlDSNSpans(loc, colon, at, dbStart, sentinels)), true
-}
-
 func mysqlDSNSpans(loc string, colon, at, dbStart int, sentinels []string) [][2]int {
 	spans := [][2]int{{colon + 1, at}}
 	if base, query, ok := strings.Cut(loc[dbStart:], "?"); ok {
@@ -1433,35 +1433,10 @@ func mysqlDSNBounds(loc string) (colon, at, dbStart int, ok bool) {
 	return len(user), at, dbStart, true
 }
 
-// hasKeywordDSNFields distinguishes keyword DSNs from native MySQL
-// userinfo. An equals sign alone can be part of a username. A
-// semicolon-delimited assignment or a secret assignment before the
-// username's colon gives the keyword syntax precedence.
-func hasKeywordDSNFields(userinfo string, colon int) bool {
-	if !strings.Contains(userinfo[:colon], "=") {
-		return false
-	}
-	if len(redactKeywordValueSpans(userinfo[:colon+1], 0, nil)) > 0 {
-		return true
-	}
-	_, fields, _ := strings.Cut(userinfo, ";")
-	if redactRawDSNPw.MatchString(fields) {
-		return true
-	}
-	for field := range strings.SplitSeq(fields, ";") {
-		key, _, assigned := strings.Cut(field, "=")
-		key = strings.TrimSpace(key)
-		if assigned && key != "" && !strings.ContainsAny(key, `:/\?#@&`) {
-			return true
-		}
-	}
-	return false
-}
-
-// redactRawDSNPw masks "PWD=value" / "password=value" style key/value
-// pairs used in ODBC, ADO.NET, and other ;-delimited connection
-// strings. Case-insensitive; stops at ; & or whitespace.
-var redactRawDSNPw = regexp.MustCompile(`(?i)(\b(?:pwd|password|passwd|pw)\s*=)\s*[^;&\s]+`)
+// redactRawDSNPwKey matches the "key=" prefix of "PWD=value" / "password=value"
+// assignments for shortFileName's filename fallback, which must not mask
+// non-password tokens such as "report;token=summary.csv".
+var redactRawDSNPwKey = regexp.MustCompile(`(?i)\b(?:pwd|password|passwd|pw)\s*=`)
 
 // redactRawURLPathDSNPw is redactRawDSNPw for the part of a URL before
 // its query. The value also stops at '/', '?', '#' and '@', so a match
@@ -1480,11 +1455,10 @@ func hasURLScheme(loc string) bool {
 	return ok && urlSchemePattern.MatchString(scheme)
 }
 
-// redactRawQueryKey matches the "key=" of a "key=value" pair after a
-// '?', '&', ';' or '#' separator, capturing the key. It stops at the
-// '=', so it never consumes a value, and a value with an embedded
-// "?key=" can't hide the pair that follows it.
-var redactRawQueryKey = regexp.MustCompile(`[?&;#]([^=?&;#]+)=`)
+// redactRawSecretKey matches a secret-candidate "key=" assignment at the
+// start of input or after whitespace, stopping at '=' so a value cannot
+// hide the next pair.
+var redactRawSecretKey = regexp.MustCompile(`(?:^|\s)([a-zA-Z_][a-zA-Z0-9_.-]*)\s*=`)
 
 // redactBestEffortDisplay applies regex-based credential masking to
 // inputs that the structured parsers (url.ParseRequestURI / dburl.Parse)
@@ -1567,7 +1541,7 @@ func urlDisplaySpans(loc string, sentinels []string) [][2]int {
 // '?' can be part of a file's name.
 func secretQueryAndFragmentSpans(loc string, sentinels []string, isURL bool) [][2]int {
 	head, _, hasFrag := strings.Cut(loc, "#")
-	base, sep, _ := splitDisplayQuery(head, sentinels)
+	base, sep := splitDisplayQuery(head, sentinels)
 	httpURL := isHTTPBase(base, sentinels)
 	if sep != "" {
 		start := len(base) + len(sep)
@@ -1581,11 +1555,17 @@ func secretQueryAndFragmentSpans(loc string, sentinels []string, isURL bool) [][
 	return nil
 }
 
-// redactKeywordValueSpans finds both secret parameters and password
+// redactRawQueryKey matches the "key=" of a "key=value" pair after a
+// '?', '&', ';' or '#' separator, capturing the key. It stops at the
+// '=', so it never consumes a value, and a value with an embedded
+// "?key=" can't hide the pair that follows it.
+var redactRawQueryKey = regexp.MustCompile(`[?&;#]([^=?&;#]+)=`)
+
+// redactKeywordValueSpans finds both secret parameters and keyword
 // assignments in the original text so a mask cannot hide another match.
 func redactKeywordValueSpans(s string, offset int, sentinels []string) [][2]int {
 	spans := redactRawSecretQueryValueSpans(s, offset, sentinels)
-	return append(spans, redactRawDSNPasswordSpans(s, offset, sentinels)...)
+	return append(spans, redactRawKeywordSecretSpans(s, offset, sentinels)...)
 }
 
 // urlSecretQueryValueSpans returns the value span of each secret pair in
@@ -1731,6 +1711,9 @@ func nextFragmentHash(s string) (idx, width int) {
 // redactRawUserinfoSpans returns the password span of each
 // redactRawURLUserinfo and redactRawUserinfo match in loc.
 func redactRawUserinfoSpans(loc string) [][2]int {
+	if !strings.Contains(loc, "@") || !strings.Contains(loc, ":") {
+		return nil
+	}
 	var spans [][2]int
 	for _, re := range []*regexp.Regexp{redactRawURLUserinfo, redactRawUserinfo} {
 		for _, m := range re.FindAllStringSubmatchIndex(loc, -1) {
@@ -1746,9 +1729,11 @@ func redactRawUserinfoSpans(loc string) [][2]int {
 // "key=value" pair in s whose key IsSecretQueryParam reports as secret,
 // unless the value is empty or made up entirely of sentinels. A pair
 // follows a '?', '&', ';' or '#', and its value runs to the next '&' or
-// ';'. The key is trimmed and unescaped before the check, so
-// "ssl%70assword" counts as "sslpassword". The spans are offset by
-// offset, the position of s in the string being masked.
+// ';', or through the matching closing delimiter when wrapped in quotes
+// or braces (to the end of s if unterminated). The key is trimmed and
+// unescaped before the check, so "ssl%70assword" counts as "sslpassword".
+// The spans are offset by offset, the position of s in the string being
+// masked.
 func redactRawSecretQueryValueSpans(s string, offset int, sentinels []string) [][2]int {
 	var spans [][2]int
 	valEnd := 0 // End of the last secret value found.
@@ -1764,30 +1749,198 @@ func redactRawSecretQueryValueSpans(s string, offset int, sentinels []string) []
 		if !IsSecretQueryParam(key) {
 			continue
 		}
-		end := len(s)
-		if i := strings.IndexAny(s[m[1]:], "&;"); i >= 0 {
-			end = m[1] + i
-		}
-		if end == m[1] || isOnlySentinels(s[m[1]:end], sentinels) {
+		valStart, end, wrapped := scanFallbackValue(s, m[1], "&;")
+		if end == valStart {
 			continue
 		}
-		spans = append(spans, [2]int{offset + m[1], offset + end})
+		content := s[valStart:end]
+		if wrapped {
+			content = s[valStart+1 : end-1]
+		}
+		if isOnlySentinels(content, sentinels) {
+			continue
+		}
+		spans = append(spans, [2]int{offset + valStart, offset + end})
 		valEnd = end
 	}
 	return spans
 }
 
-// redactRawDSNPasswordSpans returns the value span of each
-// redactRawDSNPw match in s, unless the value is made up entirely of
-// sentinels. The spans are offset by the position of s in the masked string.
-func redactRawDSNPasswordSpans(s string, offset int, sentinels []string) [][2]int {
+// redactRawKeywordSecretSpans returns the value span of each start- or
+// whitespace-delimited "key=value" pair in s whose key IsSecretQueryParam
+// reports as secret. Quoted and braced values are scanned with escape
+// handling, failing closed to the end of s when unterminated.
+func redactRawKeywordSecretSpans(s string, offset int, sentinels []string) [][2]int {
 	var spans [][2]int
-	for _, m := range redactRawDSNPw.FindAllStringSubmatchIndex(s, -1) {
-		// Group 1 is the "key=" prefix; the value is the rest.
-		if isOnlySentinels(strings.TrimSpace(s[m[3]:m[1]]), sentinels) {
+	valEnd := 0
+	for _, m := range redactRawSecretKey.FindAllStringSubmatchIndex(s, -1) {
+		if m[0] < valEnd {
 			continue
 		}
-		spans = append(spans, [2]int{offset + m[3], offset + m[1]})
+		if !IsSecretQueryParam(s[m[2]:m[3]]) {
+			continue
+		}
+		valStart, end, wrapped := scanFallbackValue(s, m[1], ";& \t\n\r\v\f")
+		if end == valStart {
+			continue
+		}
+		content := s[valStart:end]
+		if wrapped {
+			content = s[valStart+1 : end-1]
+		}
+		if isOnlySentinels(content, sentinels) {
+			continue
+		}
+		spans = append(spans, [2]int{offset + valStart, offset + end})
+		valEnd = end
+	}
+	return spans
+}
+
+// scanFallbackValue locates the end of a secret value beginning at pos
+// (immediately after '='). Values starting with '\”, '"' or '{' are
+// scanned through their matching closing delimiter (honoring \', \\, ”,
+// "", }} and literal ${scheme:path} placeholders); an unterminated
+// delimiter fails closed by consuming through len(s). Unquoted values end
+// at the first byte in stopChars (honoring backslash escapes when
+// stopChars includes space).
+func scanFallbackValue(s string, pos int, stopChars string) (start, end int, wrapped bool) {
+	start = pos
+	for start < len(s) && strings.IndexByte(pgSpace, s[start]) >= 0 {
+		start++
+	}
+	if start >= len(s) {
+		return start, start, false
+	}
+	switch s[start] {
+	case '\'':
+		end, wrapped = scanSingleQuotedValue(s, start)
+		return start, end, wrapped
+	case '"':
+		end, wrapped = scanDoubleQuotedValue(s, start)
+		return start, end, wrapped
+	case '{':
+		end, wrapped = scanBracedValue(s, start)
+		return start, end, wrapped
+	default:
+		return start, scanUnquotedValue(s, start, stopChars), false
+	}
+}
+
+func scanSingleQuotedValue(s string, start int) (end int, wrapped bool) {
+	for i := start + 1; i < len(s); i++ {
+		if s[i] == '\\' {
+			if i+1 < len(s) {
+				i++
+			}
+			continue
+		}
+		if s[i] == '\'' {
+			if i+1 < len(s) && s[i+1] == '\'' {
+				i++
+				continue
+			}
+			return i + 1, true
+		}
+	}
+	return len(s), false
+}
+
+func scanDoubleQuotedValue(s string, start int) (end int, wrapped bool) {
+	for i := start + 1; i < len(s); i++ {
+		if s[i] == '"' {
+			if i+1 < len(s) && s[i+1] == '"' {
+				i++
+				continue
+			}
+			return i + 1, true
+		}
+	}
+	return len(s), false
+}
+
+func scanBracedValue(s string, start int) (end int, wrapped bool) {
+	nextClose := -1
+	for i := start + 1; i < len(s); i++ {
+		if s[i] == '$' && i+1 < len(s) && s[i+1] == '{' {
+			if nextClose < i+2 {
+				rel := strings.IndexByte(s[i+2:], '}')
+				if rel < 0 {
+					return len(s), false
+				}
+				nextClose = i + 2 + rel
+			}
+			if isLiteralPlaceholder(s[i : nextClose+1]) {
+				i = nextClose
+				continue
+			}
+		}
+		if s[i] == '}' {
+			if i+1 < len(s) && s[i+1] == '}' {
+				i++
+				continue
+			}
+			return i + 1, true
+		}
+	}
+	return len(s), false
+}
+
+// isLiteralPlaceholder reports whether tok has the shape "${scheme:path}"
+// with a lowercase alphanumeric scheme starting with an ASCII letter and a
+// non-empty path containing no '}'.
+func isLiteralPlaceholder(tok string) bool {
+	if len(tok) < 6 || tok[0] != '$' || tok[1] != '{' || tok[len(tok)-1] != '}' {
+		return false
+	}
+	body := tok[2 : len(tok)-1]
+	if body[0] < 'a' || body[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(body); i++ {
+		c := body[i]
+		if c == ':' {
+			return i < len(body)-1
+		}
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return false
+}
+
+func scanUnquotedValue(s string, start int, stopChars string) int {
+	allowBackslashEscape := strings.IndexByte(stopChars, ' ') >= 0
+	for i := start; i < len(s); i++ {
+		if allowBackslashEscape && s[i] == '\\' {
+			if i+1 < len(s) {
+				i++
+			}
+			continue
+		}
+		if strings.IndexByte(stopChars, s[i]) >= 0 {
+			return i
+		}
+	}
+	return len(s)
+}
+
+// redactRawDSNPasswordSpans returns the value span of each password-key
+// assignment matched by redactRawDSNPwKey in s using scanFallbackValue.
+// Used by shortFileName so non-password tokens in filenames stay untouched.
+func redactRawDSNPasswordSpans(s string) [][2]int {
+	var spans [][2]int
+	valEnd := 0
+	for _, m := range redactRawDSNPwKey.FindAllStringIndex(s, -1) {
+		if m[0] < valEnd {
+			continue
+		}
+		valStart, end, _ := scanFallbackValue(s, m[1], ";& \t\n\r\v\f")
+		if end == valStart {
+			continue
+		}
+		spans = append(spans, [2]int{valStart, end})
+		valEnd = end
 	}
 	return spans
 }
@@ -1931,6 +2084,20 @@ func StripSecrets(loc string) string {
 // and any remaining text after '#' is scanned for credential keys as
 // untrusted input.
 func stripSecretsRaw(loc string, sentinels []string) string {
+	if loc == "" {
+		return loc
+	}
+	scheme, rest, hasColon := strings.Cut(loc, ":")
+	fileDB := hasColon && isFileDBScheme(scheme)
+	bareFileDB := fileDB && !strings.HasPrefix(rest, "//")
+	if bareFileDB && (strings.HasPrefix(rest, "/") || windowsDriveRoot.MatchString(rest) || hasDotRelativePrefix(rest)) {
+		return replaceSpans(loc, secretQueryAndFragmentSpans(loc, sentinels, false), "")
+	}
+	if !hasURLScheme(loc) {
+		if stripped, ok := stripSecretsDSN(loc, drivertype.None, sentinels); ok {
+			return stripped
+		}
+	}
 	if hasAmbiguousUserinfo(loc, sentinels) {
 		return ""
 	}

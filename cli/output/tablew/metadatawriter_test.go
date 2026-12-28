@@ -674,3 +674,34 @@ func TestTableWriter_UnknownRowCount(t *testing.T) {
 		})
 	}
 }
+
+func TestMetadataWriter_KeywordDSNRedaction(t *testing.T) {
+	const kwLoc = "host=db.example user=alice password='${env:SYNTHETIC_PASSWORD}' dbname=sakila"
+
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+
+	for _, showSchema := range []bool{false, true} {
+		var buf bytes.Buffer
+		require.NoError(t, NewMetadataWriter(&buf, pr).SourceMetadata(&metadata.Source{
+			Handle:   "@pg",
+			Driver:   drivertype.Pg,
+			Name:     "sakila",
+			FQName:   "sakila",
+			Location: kwLoc,
+		}, showSchema))
+		require.Contains(t, buf.String(), "${env:SYNTHETIC_PASSWORD}")
+
+		buf.Reset()
+		require.NoError(t, NewMetadataWriter(&buf, pr).SourceMetadata(&metadata.Source{
+			Handle:          "@pg",
+			Driver:          drivertype.Pg,
+			Name:            "sakila",
+			FQName:          "sakila",
+			Location:        kwLoc,
+			SecretsResolved: true,
+		}, showSchema))
+		require.Contains(t, buf.String(), "host=db.example user=alice password=xxxxx dbname=sakila")
+		require.NotContains(t, buf.String(), "SYNTHETIC_PASSWORD")
+	}
+}

@@ -43,7 +43,7 @@ func (w *mdWriter) TableMetadata(md *metadata.Table) error {
 func (w *mdWriter) SourceMetadata(md *metadata.Source, showSchema bool) error {
 	md2 := *md // Shallow copy is fine
 	if w.pr.Redact {
-		md2.Location = location.Redact(md2.Location)
+		md2.Location = location.RedactForDriver(md2.Location, md2.Driver, md2.SecretsResolved)
 	}
 
 	if showSchema {

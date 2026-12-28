@@ -320,7 +320,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSearchPath, newSearchPath string) {
 	log.Debug("Setting default schema (search_path) on Postgres DB connection",
 		lga.Src, src,
-		lga.Conn, location.RedactLiteral(connString),
+		lga.Conn, location.RedactForDriver(connString, drivertype.Pg, true),
 		lga.Catalog, src.Catalog,
 		lga.Schema, src.Schema,
 		lga.Old, oldSearchPath,

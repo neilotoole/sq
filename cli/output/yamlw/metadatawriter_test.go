@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/yamlw"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -236,4 +237,29 @@ func TestMetadataWriter_DBProperties_ScalarFidelity(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestMetadataWriter_KeywordDSNRedaction(t *testing.T) {
+	const kwLoc = "host=db.example user=alice password='${env:SYNTHETIC_PASSWORD}' dbname=sakila"
+
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+
+	var buf bytes.Buffer
+	require.NoError(t, yamlw.NewMetadataWriter(&buf, pr).SourceMetadata(&metadata.Source{
+		Handle:   "@pg",
+		Driver:   drivertype.Pg,
+		Location: kwLoc,
+	}, false))
+	require.Contains(t, buf.String(), "${env:SYNTHETIC_PASSWORD}")
+
+	buf.Reset()
+	require.NoError(t, yamlw.NewMetadataWriter(&buf, pr).SourceMetadata(&metadata.Source{
+		Handle:          "@pg",
+		Driver:          drivertype.Pg,
+		Location:        kwLoc,
+		SecretsResolved: true,
+	}, false))
+	require.Contains(t, buf.String(), "host=db.example user=alice password=xxxxx dbname=sakila")
+	require.NotContains(t, buf.String(), "SYNTHETIC_PASSWORD")
 }
