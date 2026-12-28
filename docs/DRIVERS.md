@@ -637,7 +637,7 @@ These are optional, and only some drivers need them:
   error code alone is ambiguous.
 - **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
   Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, SQL Server, MySQL,
-  ClickHouse and Cassandra implement it, in the `script.go` of each.
+  ClickHouse, Oracle and Cassandra implement it, in the `script.go` of each.
 
   `sq` runs a script as written. It sends the script's statements in order, on one connection,
   without changing them, and sends nothing of its own until the last one has completed. In
@@ -654,8 +654,8 @@ These are optional, and only some drivers need them:
     its body, as SQLite's `CREATE TRIGGER` does. If the database, or its own library, can split a
     script, use it to test the rules, as `TestSplitter_MatchesDuckDB`,
     `TestSplitter_MatchesPostgres`, `TestSplitter_MatchesMySQL`, `TestSplitter_MatchesClickHouse`,
-    `TestSplitter_MatchesRqlite`, `TestSplitter_MatchesCassandra` and `TestSplitter_MatchesSQLServer`
-    do.
+    `TestSplitter_MatchesRqlite`, `TestSplitter_MatchesCassandra`, `TestSplitter_MatchesSQLServer`
+    and `TestSplitter_MatchesOracle` do.
   - `Classify` says whether a statement returns rows and whether it changes them. Start with
     `driver.DefaultStmtClass`, and handle only what differs.
   - `TxOpen` asks the database whether a transaction is open, so that a script that leaves one open
@@ -670,6 +670,12 @@ These are optional, and only some drivers need them:
   - `Affected` is for a database where one query can both change rows and return others. `ErrLine`
     finds the line of an error in a long statement. SQL Server uses both, because its statements are
     batches. Leave them nil otherwise.
+  - `Start` prepares the connection, without sending anything, and returns a function that's called
+    when the script has ended. Oracle's turns off the client library's auto-commit, so that a
+    `ROLLBACK` in the script works, and rolls back what the script left open. An Oracle server commits
+    when the client logs off, so the driver's `conn` type also rolls back if the client library or
+    `database/sql` closes the connection before that. `Check` finds a problem that the database didn't
+    report as an error. Oracle's looks for PL/SQL that didn't compile. Leave them nil otherwise.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.

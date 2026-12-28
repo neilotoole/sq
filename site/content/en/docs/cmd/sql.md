@@ -52,7 +52,8 @@ length. [SQLite](/docs/drivers/sqlite), [rqlite](/docs/drivers/rqlite#sql-script
 [DuckDB](/docs/drivers/duckdb), [Postgres](/docs/drivers/postgres#sql-scripts),
 [SQL Server](/docs/drivers/sqlserver#sql-scripts),
 [MySQL and MariaDB](/docs/drivers/mysql#sql-scripts),
-[ClickHouse](/docs/drivers/clickhouse#sql-scripts), and
+[ClickHouse](/docs/drivers/clickhouse#sql-scripts),
+[Oracle](/docs/drivers/oracle#sql-scripts), and
 [Cassandra](/docs/drivers/cassandra#cql-scripts) support this so far. The script must be in the
 source's own SQL dialect, which for Cassandra is CQL.
 
@@ -140,6 +141,10 @@ and `BEGIN` or `COMMIT` in a script is [an error](/docs/drivers/rqlite#sql-scrip
 begin with `BEGIN TRANSACTION`, and put `COMMIT` in
 [a batch of its own](/docs/drivers/sqlserver#sql-scripts).
 
+In Oracle, a transaction starts with the first change, without a `BEGIN`, so a script that changes
+rows [needs a final `COMMIT;`](/docs/drivers/oracle#sql-scripts). Oracle also commits at each DDL
+statement, such as `CREATE TABLE`.
+
 If the database reports an error, it has usually undone all of the statement's changes. There are
 exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.
 
@@ -149,8 +154,9 @@ still be kept. If you need the rows, put the statement between `BEGIN;` and `COM
 changes are then undone.
 
 A script holds SQL only. Commands of the database's own shell, such as `.mode` in `sqlite3` and
-`duckdb`, `\connect` in `psql`, `source` in `mysql`, or `:r` in `sqlcmd`, are an error. The exceptions
-are `DELIMITER` in a script for MySQL or MariaDB, and `GO` in one for SQL Server.
+`duckdb`, `\connect` in `psql`, `source` in `mysql`, `:r` in `sqlcmd`, or `PROMPT` in SQL\*Plus, are
+an error. The exceptions are `DELIMITER` in a script for MySQL or MariaDB, and `GO` in one for SQL
+Server.
 
 ## Reference
 

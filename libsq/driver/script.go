@@ -31,6 +31,16 @@ type ScriptSupport struct {
 	// changed anything. It's called once, after the script's last statement.
 	TxOpen func(ctx context.Context, conn *sql.Conn) (bool, error)
 
+	// Start, if non-nil, prepares conn for the script. It's called before the first
+	// statement, and must not send anything to the database. The function that it
+	// returns is called when the script has ended, whether or not it failed, and just
+	// before conn is closed.
+	Start func(conn *sql.Conn) (end func(ctx context.Context), err error)
+
+	// Check, if non-nil, is called after TxOpen, if that returned false. Its error is
+	// for a statement that completed, but whose result is bad all the same.
+	Check func(ctx context.Context, conn *sql.Conn) error
+
 	// CopyIn is required if Rules has CopyData. It runs stmt, such as "COPY t FROM
 	// STDIN", with data as its input, and returns the number of rows that it
 	// copied. If data returns an error other than io.EOF, no rows are copied.
