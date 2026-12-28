@@ -26,6 +26,18 @@ both forms.
 If you edit `sq.yml` by hand and enter a value of the wrong type, ordinary output
 shows the value as written and may fail JSON Schema validation.
 
+JSON represents non-finite YAML numbers as the strings `"+Inf"`, `"-Inf"` and `"NaN"`.
+
+## Invalid and null values
+
+If you enter `conn.max-open: nonsense` in `sq.yml`, queries use the default of `0`.
+Both `sq config ls --src` and `sq config get --src` show `nonsense` so you can find
+and correct the invalid setting.
+
+A `null` on the source masks the base setting. For example, if the base sets `conn.max-open` to `5`
+and the source sets it to `null`, queries use the default of `0`. Verbose output shows `NULL` in the
+`VALUE` column and `source` in the `SOURCE` column. JSON and YAML preserve the `null`.
+
 ## Reference
 
 {{< readfile file="config-ls.help.txt" code="true" lang="text" >}}

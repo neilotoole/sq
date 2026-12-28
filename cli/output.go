@@ -190,8 +190,8 @@ sampled, and reported on exit. If zero, memory usage sampling is disabled.`,
 		nil,
 		false,
 		"Embed assets (Mermaid.js) in HTML output for offline use",
-		`When true, sq inspect's HTML output inlines all assets — notably the
-Mermaid.js library — so the document is fully self-contained and renders
+		`When true, sq inspect's HTML output inlines all assets, notably the
+Mermaid.js library, so the document is fully self-contained and renders
 offline. When false (default), Mermaid.js is loaded from a CDN, producing a
 much smaller file that requires internet access to render the diagram.`,
 		options.TagOutput,

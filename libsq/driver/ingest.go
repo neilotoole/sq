@@ -158,7 +158,7 @@ download.cache is false.
   $ sq config set ingest.cache false
 
   # Set ingest caching behavior for a specific source
-  $ sq config set --src @sakila ingest.cache false`,
+  $ sq config set --src @actor ingest.cache false`,
 	options.TagSource,
 )
 
@@ -207,7 +207,7 @@ The fields available in the template are:
   .Name         column header name
   .Index        zero-based index of the column in the header row
   .Alpha        alphabetical index of the column, e.g. [A, B ... Z, AA, AB]
-  .Recurrence   nth recurrence of the colum name in the header row
+  .Recurrence   nth recurrence of the column name in the header row
 
 For a unique column name, e.g. "first_name" above, ".Recurrence" will be 0.
 For duplicate column names, ".Recurrence" will be 0 for the first instance,
