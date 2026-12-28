@@ -141,14 +141,18 @@ This works when your machine can resolve the nodes' hostnames, typically through
 
 If a node fails, or doesn't answer within the [`timeout`](#timeout), `sq` sends a query to the next
 node. It does that with a write, such as an `INSERT`, only if the first node can't have started it, so
-that the write doesn't run twice. Otherwise, `sq` reports an error, and rqlite may still complete the
-write:
+that `sq` doesn't run the write twice. Otherwise, `sq` reports an error, and rqlite may still complete
+the write:
 
 ```text
 rqlite: can't tell whether the write completed: request to 127.0.0.1:14001 timed out
 ```
 
 In a script, a `PRAGMA` counts as a write.
+
+A node passes a write on to the leader. If it gets no reply, some versions of rqlite send the write
+to the leader again, so it can still run more than once. That affects rqlite 7.16 to 8.17, and 10.0
+to 10.6.
 
 ### Single-node localhost
 

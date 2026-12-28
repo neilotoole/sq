@@ -99,9 +99,13 @@ func (g *writeGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 const errTextNoLeader = "leader not found"
 
 // lostTrackTexts has text from rqlite's errors, in an HTTP 200, for a write that may have
-// completed although the node lost track of it. The first is for a write that the node passed on
-// to the leader, and the others are from the Raft library.
-var lostTrackTexts = []string{"read protobuf ", "while committing log", "raft is already shutdown"}
+// completed although the node lost track of it.
+var lostTrackTexts = []string{
+	// The node passed the write on to the leader, but couldn't read the reply.
+	"read protobuf ", "protobuf unmarshal: ", "panic reading response from node: ",
+	// These are from the Raft library.
+	"while committing log", "raft is already shutdown",
+}
 
 // checkWriteResponse returns an error if resp, the response to a write, leaves open whether the
 // write completed. The error says what's wrong with the response. It's nil if the write
@@ -109,12 +113,15 @@ var lostTrackTexts = []string{"read protobuf ", "while committing log", "raft is
 func checkWriteResponse(resp *http.Response, body []byte) error {
 	if resp.StatusCode != http.StatusOK {
 		text := strings.TrimSpace(string(body))
-		if resp.StatusCode < http.StatusInternalServerError ||
-			(resp.StatusCode == http.StatusServiceUnavailable && text == errTextNoLeader) {
+		switch {
+		case resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusInternalServerError,
+			resp.StatusCode == http.StatusServiceUnavailable && text == errTextNoLeader:
 			return nil
+		default:
 		}
-		// rqlite sends a 500 if it can't encode the results of a write that completed. The other
-		// codes, and any other 503, are from a proxy, which may have passed the write on.
+		// rqlite sends a 500 if it can't encode the results of a write that completed, but also
+		// for some errors before it starts one. The other codes, and any other 503, are from a
+		// proxy, which may have passed the write on.
 		const maxText = 500
 		if len(text) > maxText {
 			text = strings.ToValidUTF8(text[:maxText], "") + "..."
@@ -165,11 +172,11 @@ func newUnconfirmedWriteError(req *http.Request, err error) error {
 
 // Error implements error.
 func (e *unconfirmedWriteError) Error() string {
-	outcome := "failed"
+	msg := "rqlite: can't tell whether the write completed: request to " + e.host
 	if errors.Is(e.cause, context.DeadlineExceeded) {
-		outcome = "timed out"
+		return msg + " timed out"
 	}
-	return fmt.Sprintf("rqlite: can't tell whether the write completed: request to %s %s: %v", e.host, outcome, e.cause)
+	return fmt.Sprintf("%s failed: %v", msg, e.cause)
 }
 
 // Unwrap returns the reason that the request failed.

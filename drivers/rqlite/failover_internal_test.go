@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strconv"
 	"sync"
 	"testing"
@@ -202,8 +203,29 @@ func TestFailover_Unconfirmed(t *testing.T) {
 				"failed: read protobuf length: i/o timeout",
 			},
 			{
+				// The node couldn't decode the leader's reply.
+				"forward_reply", respond(http.StatusOK, `{"results":[],"error":"protobuf unmarshal: proto: bad"}`),
+				"failed: protobuf unmarshal: proto: bad",
+			},
+			{
+				"forward_panic", respond(http.StatusOK, `{"results":[],"error":"panic reading response from node: x"}`),
+				"failed: panic reading response from node: x",
+			},
+			{
 				"leadership", respond(http.StatusOK, `{"results":[],"error":"leadership lost while committing log"}`),
 				"failed: leadership lost while committing log",
+			},
+			{
+				"snapshot", respond(http.StatusOK, `{"results":[],"error":"snapshot restored while committing log"}`),
+				"failed: snapshot restored while committing log",
+			},
+			{
+				"shutdown", respond(http.StatusOK, `{"results":[],"error":"raft is already shutdown"}`),
+				"failed: raft is already shutdown",
+			},
+			{
+				// A proxy accepted the write, but didn't pass on the node's response.
+				"accepted", respond(http.StatusAccepted, "queued"), "failed: 202 Accepted: queued",
 			},
 			{"not_json", respond(http.StatusOK, "<html>"), "failed: invalid response"},
 			{"no_results", respond(http.StatusOK, "{}"), "failed: invalid response: no results"},
@@ -223,6 +245,7 @@ func TestFailover_Unconfirmed(t *testing.T) {
 				require.ErrorContains(t, err, "rqlite: can't tell whether the write completed: request to "+host)
 				require.ErrorContains(t, err, tc.wantErr)
 				require.NotContains(t, err.Error(), gorqlitePeersPreamble)
+				require.NotContains(t, err.Error(), context.DeadlineExceeded.Error())
 				require.Equal(t, tc.name == "timeout", errors.Is(err, context.DeadlineExceeded))
 
 				// It isn't taken for a problem with connecting, such as a node that needs TLS.
@@ -259,6 +282,13 @@ func TestFailover_Write(t *testing.T) {
 			t.Run("no_leader", func(t *testing.T) {
 				c, db := newFakeCluster(t, time.Minute)
 				c.setFirst(respond(http.StatusServiceUnavailable, errTextNoLeader))
+				require.NoError(t, send(t.Context(), db, "INSERT INTO t VALUES (1)"))
+				require.Equal(t, [2]int{1, 1}, c.counts())
+			})
+
+			t.Run("unauthorized", func(t *testing.T) {
+				c, db := newFakeCluster(t, time.Minute)
+				c.setFirst(respond(http.StatusUnauthorized, "Unauthorized"))
 				require.NoError(t, send(t.Context(), db, "INSERT INTO t VALUES (1)"))
 				require.Equal(t, [2]int{1, 1}, c.counts())
 			})
@@ -358,4 +388,39 @@ func TestFailover_Canceled(t *testing.T) {
 	err := viaExec(ctx, db, "INSERT INTO t VALUES (1)")
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, [2]int{1, 0}, c.counts())
+}
+
+// roundTripFunc is an http.RoundTripper.
+type roundTripFunc func(req *http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// TestWriteGuard_Reconnect tests that a write isn't taken for one that may have completed if the
+// transport gave up on a reused connection, and then couldn't connect again.
+func TestWriteGuard_Reconnect(t *testing.T) {
+	t.Parallel()
+
+	for _, reconnect := range []bool{false, true} {
+		t.Run(strconv.FormatBool(reconnect), func(t *testing.T) {
+			t.Parallel()
+			errFailed := errors.New("failed")
+			guard := &writeGuard{inner: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				trace := httptrace.ContextClientTrace(req.Context())
+				trace.GetConn("")
+				trace.GotConn(httptrace.GotConnInfo{Reused: true})
+				if reconnect {
+					trace.GetConn("")
+				}
+				return nil, errFailed
+			})}
+			err := guard.write(func() error {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost", nil)
+				require.NoError(t, err)
+				_, err = guard.RoundTrip(req)
+				return err
+			})
+			require.ErrorIs(t, err, errFailed)
+			require.Equal(t, !reconnect, isUnconfirmedWrite(err))
+		})
+	}
 }
