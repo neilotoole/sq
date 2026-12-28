@@ -174,6 +174,7 @@ func TestPing_HidesSuspiciousValue(t *testing.T) {
 		"postgres://alice:x@127.0.0.1:1/d?user=bob%3Ahunter2%40h",
 		"postgres://127.0.0.1:1/d?user=bob%3Ahunter2%40h",
 		"postgres://127.0.0.1:1/d?user=bob:hunter2",
+		"postgres://127.0.0.1:1/d?user=bob;password%3Dhunter2",
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
 			drvr := &driveri{log: lgt.New(t)}

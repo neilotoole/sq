@@ -424,6 +424,33 @@ func TestGetPoolConfig_RewriteKeepsUserinfo(t *testing.T) {
 	}
 }
 
+// TestGetPoolConfig_RewriteKeepsMaskedParam checks that a URL is still changed as pgx
+// reads it if a param is masked because it has a "=" in it. dburl can't parse this one.
+func TestGetPoolConfig_RewriteKeepsMaskedParam(t *testing.T) {
+	const loc = "postgres://alice:p?ss@h/d?application_name=a%3Db"
+	for _, tc := range []struct {
+		catalog            string
+		includeConnTimeout bool
+		want               string
+	}{
+		{"x", false, "postgres://alice:p?ss@h/x?application_name=a%3Db"},
+		{"", true, loc + "&connect_timeout=7"},
+		{"x", true, "postgres://alice:p?ss@h/x?application_name=a%3Db&connect_timeout=7"},
+	} {
+		cfg, err := getPoolConfig(&source.Source{
+			Location: location.ParseLiteral(drivertype.Pg, loc),
+			Catalog:  tc.catalog,
+			Options:  options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+		}, tc.includeConnTimeout)
+		require.NoError(t, err, tc.want)
+		require.Equal(t, tc.want, cfg.ConnString())
+		require.Equal(t, "alice", cfg.ConnConfig.User)
+		require.Equal(t, "p?ss", cfg.ConnConfig.Password)
+		require.Equal(t, "h", cfg.ConnConfig.Host)
+		require.Equal(t, "a=b", cfg.ConnConfig.RuntimeParams["application_name"])
+	}
+}
+
 // TestGetPoolConfig_RewriteText checks the text that sq gives to pgx and to tools
 // such as pg_dump. The old value of a param that's replaced isn't left in it.
 func TestGetPoolConfig_RewriteText(t *testing.T) {

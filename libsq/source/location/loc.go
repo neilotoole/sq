@@ -174,9 +174,9 @@ func (l Loc) Filename() (string, error) {
 }
 
 // Ambiguous returns true if sq can't tell which part of the location is the
-// password, or if there's a login in a part that the driver quotes in its errors.
-// Then don't quote any of it, such as in a driver's error. For example, the password
-// has an unescaped '/', '?' or '#', "@host" is missing, or a Postgres URL has
+// password, or if there's a login or a "=" in a part that an error can quote. Then
+// don't quote any of it, such as in a driver's error. For example, the password has
+// an unescaped '/', '?' or '#', "@host" is missing, or a Postgres URL has
 // "?dbname=postgres://user:password@host/db".
 func (l Loc) Ambiguous() bool {
 	d := l.data()
@@ -210,7 +210,7 @@ func (l Loc) LogValue() slog.Value {
 // Display returns the location to show to the user, with each secret masked as
 // "xxxxx". If any part of l could be the password, that's the whole location, other
 // than the scheme of a Postgres URL. For Postgres, the value of a param is shown only
-// if ClassifyParam says that it's safe and there's no login in it, and all that
+// if ClassifyParam says that it's safe and there's no login or "=" in it, and all that
 // follows a placeholder at the start is masked.
 //
 // A placeholder isn't a secret, so it's kept, except in the password position,

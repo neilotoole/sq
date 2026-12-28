@@ -144,9 +144,10 @@ func hasPassword(host string) bool {
 
 // ambiguous returns true if sq can't tell which part of the location is the
 // password, or if there's more than a user, host or database in the param or field
-// for it. pgx quotes those three when it can't connect. A safe field with other
-// fields in it counts too, but others don't, because "=" can be ordinary there, as in
-// "options='-c search_path=x'".
+// for it. pgx quotes those three when it can't connect. In a keyword string, a "=" in
+// any other safe field counts too, because its value can have other fields in it.
+// Elsewhere it can be ordinary, as in "options='-c search_path=x'", or in
+// "?application_name=a%3Db".
 func (p parsed) ambiguous() bool {
 	if p.masked() || p.hasTail() {
 		return true
@@ -156,7 +157,7 @@ func (p parsed) ambiguous() bool {
 		case "user", "host", "database":
 			return p.hasMore(pt)
 		default:
-			return p.hasFields(pt) && ClassifyParam(drivertype.Pg, pt.key) == ParamSafe
+			return !p.url && p.hasFields(pt) && ClassifyParam(drivertype.Pg, pt.key) == ParamSafe
 		}
 	})
 }
@@ -173,11 +174,11 @@ func (p parsed) hasMore(pt part) bool {
 	return p.hasLogin(pt) || p.hasFields(pt)
 }
 
-// hasFields returns true if the value of a field of a keyword string can have other
-// fields in it. For example, pgx reads all of "host=h;password=p" as the host. In a
-// URL, a value with a "=" in it doesn't parse.
+// hasFields returns true if the value of a param or field has a "=" in it, because
+// then it can have other fields in it. For example, pgx reads all of
+// "host=h;password=p" as the host. In a URL, the "=" is typed as "%3D".
 func (p parsed) hasFields(pt part) bool {
-	return strings.Contains(p.shape[pt.start:pt.end], "=")
+	return strings.Contains(p.value(pt), "=")
 }
 
 // secrets returns the text to mask, if the whole location isn't masked. Each is a

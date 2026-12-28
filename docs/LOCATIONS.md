@@ -111,10 +111,12 @@ Otherwise, only these parts are masked. "Param" also means a field of a keyword 
 | The value of a param that isn't on the safe list                         | `postgres://h/d?foo=hunter2&sslmode=disable` | `postgres://h/d?foo=xxxxx&sslmode=disable` | `sq` can't tell if it's a secret             |
 | The value of a safe param, if there's a login in it                      | `postgres://h/d?user=alice:hunter2`          | `postgres://h/d?user=xxxxx`                | The login is in the wrong place              |
 | The value of `port`, if it isn't digits and commas, or one placeholder   | `port=hunter2 port=5432 host=h`              | `port=xxxxx port=5432 host=h`              | pgx uses the last one, and ignores the first |
-| In a keyword string, a value with a `=` in it                            | `host=db;user=alice;password=hunter2`        | `host=xxxxx`                               | pgx reads all of it as the host              |
+| The value of a safe param, if there's a `=` in it                        | `host=db;user=alice;password=hunter2`        | `host=xxxxx`                               | pgx reads all of it as the host              |
 
 - The safe list is `postgresParams` in [`postgres.go`](../libsq/source/location/postgres.go).
   `options` isn't on it, because it can set anything.
+- In a URL, a `=` in a value is typed as `%3D`. So `postgres://h/d?user=bob;password%3Dhunter2` is
+  shown as `postgres://h/d?user=xxxxx`.
 - A value that's empty, or only placeholders, is shown: `postgres://h/d?password=${env:PW}`.
 - In the value of `user`, any `:` counts as a login. In `host`, a `:` counts unless it's before a
   port, or in an IPv6 address or the path of a socket.
@@ -140,7 +142,8 @@ refused`, and for a URL, `sq add` suggests the handle `@source`. It's true if:
 
 - The location is masked in full, or there's text after a placeholder at the start.
 - The value of a `user`, `host` or `database` param has a login in it.
-- In a keyword string, one of those three, or any other safe param, has a `=` in its value.
+- One of those three has a `=` in its value.
+- In a keyword string, any other safe param has a `=` in its value.
 
 ### What can still show
 

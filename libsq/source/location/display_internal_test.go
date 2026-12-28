@@ -161,6 +161,43 @@ var displayPostgresTests = []struct {
 		"host=h application_name=xxxxx", "=", "host=h application_name=''", false,
 	},
 
+	// The same in a URL, where the "=" has to be encoded.
+	{
+		"postgres://h/d?user=bob;password%3Dhunter2",
+		"postgres://h/d?user=xxxxx", "h/d", "postgres://h/d?user=", true,
+	},
+	{
+		"postgres://h/d?host=h2;password%3dhunter2",
+		"postgres://h/d?host=xxxxx", "h/d", "postgres://h/d?host=", true,
+	},
+	{
+		"postgres://h/d?dbname=d2;password%3Dhunter2",
+		"postgres://h/d?dbname=xxxxx", "h/d", "postgres://h/d?dbname=", true,
+	},
+	{
+		"postgres://h/d?database=d2;password%3Dhunter2",
+		"postgres://h/d?database=xxxxx", "h/d", "postgres://h/d?database=", true,
+	},
+	// pgx doesn't quote the value of any other param.
+	{
+		"postgres://h/d?application_name=a%3Db",
+		"postgres://h/d?application_name=xxxxx", "h/d", "postgres://h/d?application_name=", false,
+	},
+	{
+		"postgres://h/d?statement_timeout=5;password%3Dhunter2",
+		"postgres://h/d?statement_timeout=xxxxx", "h/d", "postgres://h/d?statement_timeout=", false,
+	},
+	{
+		"postgres://h/d?port=5;password%3Dhunter2&port=1",
+		"postgres://h/d?port=xxxxx&port=1", "h/d", "postgres://h/d?port=&port=1", false,
+	},
+	{
+		"postgres://h/d?options=-c%20work_mem%3D64MB&sslpassword=YWJj%3D",
+		"postgres://h/d?options=xxxxx&sslpassword=xxxxx", "h/d", "postgres://h/d?options=&sslpassword=", false,
+	},
+	{"postgres://a%3Db@h%3Dc/d%3De", "=", "a%3Db@h%3Dc/d%3De", "=", false},
+	{"host=h user=a%3Db application_name=c%3Dd", "=", "=", "=", false},
+
 	// Without the "/", pgx reads another user.
 	{
 		"postgres://h?password=/hunter2&user=a@b",
