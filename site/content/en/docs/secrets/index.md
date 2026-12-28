@@ -14,8 +14,9 @@ By default, [`sq add`](/docs/cmd/add) saves a source's password as plain text in
 only your user can read it. But the password is still easy to leak: for example, if you commit the
 file to git, or copy it to another computer.
 
-Instead, you can keep the password in your operating system's keyring, an envar, a file, or
-1Password. `sq.yml` then has only a placeholder, and `sq` gets the password when it connects.
+Instead, you can keep the password in your operating system's keyring, an environment variable
+(_envar_), a file, or 1Password. `sq.yml` then has only a placeholder, and `sq` gets the password
+when it connects.
 
 Wherever the password is, `sq` [hides it](#redaction) in its output.
 
@@ -61,8 +62,8 @@ Password: [ENTER]
 @sales_db  postgres  ${keyring:j2k7m3pxtz}
 ```
 
-`sq` saves the whole location in the keyring, not only the password. `sq.yml` has the ID of the
-keyring entry:
+`sq` saves the whole location in the keyring, not only the password. In `sq.yml`, the location is a
+placeholder with the ID of the keyring entry, `j2k7m3pxtz`:
 
 ```yaml
 - handle: "@sales_db"
@@ -101,34 +102,57 @@ HANDLE     STATUS    DETAIL
 
 ### Keep only the password in the keyring
 
-If the whole location is in the keyring, `sq ls -v` shows only the ID, and not which server it's
-for. If you'd rather see the server, keep only the password in the keyring. Create the entry
-yourself, with a name that you choose, and use its placeholder in the location:
+If the whole location is in the keyring, `sq ls -v` can't show you which server a source connects
+to. You see only the placeholder:
+
+```shell
+$ sq ls -v
+HANDLE     ACTIVE  DRIVER    LOCATION               OPTIONS
+@sales_db  active  postgres  ${keyring:j2k7m3pxtz}
+```
+
+To see the server and the user name too, keep only the password in the keyring.
+
+First, save the password with [`sq config keyring create`](/docs/cmd/config-keyring-create). You
+don't need to open Keychain Access or a similar app: `sq` adds the entry to your OS keyring for
+you. Choose any name for it, such as `sales_pw`:
 
 ```shell
 $ sq config keyring create sales_pw -p
 Password: [ENTER]
+```
 
+Then add the source, with a placeholder where the password would be:
+
+```shell
 $ sq add 'postgres://alice:${keyring:sales_pw}@db.acme.com/sales' --handle @sales_db
 @sales_db  postgres  alice@db.acme.com/sales
 ```
 
 The single quotes stop your shell from replacing the `${…}` itself.
 
-Several sources can use the same entry. That's useful if they have the same password, because you
-then change it in only one place.
+Now `sq ls -v` shows everything except the password:
+
+```shell
+$ sq ls -v
+HANDLE     ACTIVE  DRIVER    LOCATION                                  OPTIONS
+@sales_db  active  postgres  postgres://alice:xxxxx@db.acme.com/sales
+```
+
+If several sources have the same password, they can all use `${keyring:sales_pw}`. When the password
+changes, you then update it in only one place.
 
 ### Change a password
 
-If only the password is in the keyring, update its entry:
+If only the password is in the keyring, update its keyring entry:
 
 ```shell
 $ sq config keyring update sales_pw -p
 Password: [ENTER]
 ```
 
-If you used `--store keyring` or `migrate`, the entry is the whole location. So type the whole
-location at the prompt, with the new password in it, such as
+If you used `--store keyring` or `migrate`, the keyring entry has the whole location, and not only
+the password. So type the whole location at the prompt, with the new password in it, such as
 `postgres://alice:NEW_PASSWORD@db.acme.com/sales`. If the password has special characters,
 [encode them](#url-encoding).
 
@@ -139,8 +163,12 @@ Password: [ENTER]
 
 ### Clean up
 
-[`sq rm`](/docs/cmd/rm) removes a source, but not its keyring entry. To see which entries aren't
-used, use [`sq config keyring ls`](/docs/cmd/config-keyring-ls):
+[`sq rm`](/docs/cmd/rm) removes a source, but not its keyring entry, because something else might
+still use the entry: another source, or another [config directory](/docs/config#location). You might
+also want it for a source that you add later.
+
+To see your keyring entries, and which sources use them, run
+[`sq config keyring ls`](/docs/cmd/config-keyring-ls):
 
 ```shell
 $ sq config keyring ls
@@ -149,26 +177,44 @@ referenced  sales_pw    @sales_db  postgres
 orphan      j2k7m3pxtz
 ```
 
-To delete an entry, use [`sq config keyring rm`](/docs/cmd/config-keyring-rm). To delete every
-`orphan`, use [`sq config keyring prune`](/docs/cmd/config-keyring-prune). If you have more than
-one [config directory](/docs/config#location), check the list first: they share the keyring, so an
-`orphan` could be used by another one.
+A keyring entry is an _orphan_ if no source in your config uses it. If you don't need it anymore,
+delete it with [`sq config keyring rm`](/docs/cmd/config-keyring-rm). To delete all the orphans at
+once, use [`sq config keyring prune`](/docs/cmd/config-keyring-prune).
+
+If you have more than one config directory, check the list before you prune. They all share one
+keyring, but `sq` checks only the current config. So an orphan here could still be in use in another
+one.
 
 <span id="env"></span>
 
 ## Envars
 
-`${env:NAME}` is the value of an envar. It can be part of the location, or all of it:
+`${env:NAME}` is the value of the environment variable `NAME`. It can be part of the location:
 
 ```yaml
 location: postgres://alice:${env:SALES_PW}@db.acme.com/sales
 ```
 
+Or all of it:
+
 ```yaml
-location: ${env:SALES_LOCATION}
+location: ${env:SALES_DB_LOCATION}
 ```
 
-The envar has to be set each time that `sq` connects, and not only when you add the source.
+The envar then has the whole location, such as `postgres://alice:hunter2@db.acme.com/sales`.
+
+You can use more than one, and not only for secrets. Here, `DB_CLUSTER` chooses the server:
+
+```yaml
+location: postgres://alice:${env:SALES_PW}@${env:DB_CLUSTER}.db.acme.com/sales
+```
+
+If `DB_CLUSTER` is `east`, `sq` connects to `east.db.acme.com`.
+
+`sq` doesn't save the envar's value: it reads it each time that it connects. So the envar must
+already be set wherever you run `sq`. For example, if you set it with `export` in one terminal, it
+isn't set in another terminal, or in a cron job. If it's missing, `sq`
+[can't connect](#if-a-secret-cant-be-found).
 
 <span id="file"></span>
 
@@ -215,7 +261,11 @@ for. Put the placeholder in a location instead, as in the first example.
 
 ## Placeholders
 
-A placeholder can be any part of a location, or all of it. Put the whole secret in the placeholder.
+A placeholder can be any part of a location, or all of it. A location can have several placeholders,
+of different types: for example,
+`postgres://alice:${keyring:sales_pw}@${env:DB_CLUSTER}.db.acme.com/sales`.
+
+Put the whole secret in the placeholder.
 `sq` can show text that's right next to a placeholder, because it can't tell that it's part of the
 secret.
 
