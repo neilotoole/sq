@@ -94,7 +94,10 @@ If any part of a location could be the password, all of it is masked. It's then 
 - **Rule 3:** in a URL that has a user, a `%40` in the path of a socket doesn't count.
   `postgres://alice:hunter2@%2Fvar%2Fa%40b/d` isn't masked in full. The rule is also for a `host`
   param, but only if it has an `@` that isn't encoded.
-- **Rule 6** looks at the decoded text, so `%3A` and `%40` count.
+- **Rule 6** looks at the decoded text, so `%3A` and `%40` count. If the URL has no password, or an
+  empty one, any `:` in the user counts, as in `postgres://alice%3Ahunter2@h/d`. If it has one, the
+  `:` can be part of a user name such as Amazon Redshift's `IAM:alice`. So
+  `postgres://IAM%3Aalice:hunter2@h/d` is shown as `postgres://IAM%3Aalice:xxxxx@h/d`.
 - **Rule 7:** a placeholder can be part of a name.
 - **Rule 8:** if the URL has a user, an `@` in the params is ordinary, as in
   `postgres://alice:hunter2@h:5432/d?user=a@b`. If it has none, a placeholder counts as a `:`, since
@@ -132,7 +135,8 @@ string, it's the same as `Display`.
 - A value in a keyword string becomes `''`: `host=h password=hunter2 user=alice` gives
   `host=h password='' user=alice`. Without the quotes, pgx would read `user=alice` as the password.
 - It's empty if the location is masked in full, if there's text after a placeholder at the start, or
-  if the result would be masked in full.
+  if the result would be masked in full. `postgres://IAM%3Aalice@h/d` would be, so it's empty for
+  `postgres://IAM%3Aalice:hunter2@h/d`.
 
 ### Errors
 

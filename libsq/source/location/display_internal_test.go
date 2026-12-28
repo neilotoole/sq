@@ -64,6 +64,8 @@ var displayPostgresTests = []struct {
 	{"postgres://alice:2024/Winter@db.example/sakila", "postgres://xxxxx", "=", "", true},
 	{"postgres://alice${env:X}/Winter@h/d", "postgres://xxxxx", "=", "", true},
 	{"postgres://u:hunter2@tail9@h,h2/d", "postgres://xxxxx", "=", "", true},
+	{"postgres://alice%3Ahunter2@h/d", "postgres://xxxxx", "=", "", true},
+	{"postgres://alice%3ahunter2:@h/d", "postgres://xxxxx", "=", "", true},
 	{"postgres://alice:p@%2Fab@localhost/d", "postgres://xxxxx", "=", "", true},
 	{"postgres://localhost:5432?user=alice&password=hun@ter2", "postgres://xxxxx", "=", "", true},
 	{"postgres://h1:1,h2:2?password=hun@ter2", "postgres://xxxxx", "=", "", true},
@@ -94,6 +96,17 @@ var displayPostgresTests = []struct {
 		"port=xxxxx port=5432 host=h", "=", "port='' port=5432 host=h", false,
 	},
 	{"password= user=alice host=h", "password= xxxxx host=h", "=", "password= '' host=h", false},
+
+	// If the URL has a password, a ":" in its user is only part of the user's name. Without
+	// the password, all of it is masked, so stripped is empty.
+	{
+		"postgres://IAM%3Aalice:tok@h/dev",
+		"postgres://IAM%3Aalice:xxxxx@h/dev", "IAM%3Aalice@h/dev", "", false,
+	},
+	{
+		"postgres://IAM%3Aalice:${env:PW}@h/d",
+		"postgres://IAM%3Aalice:xxxxx@h/d", "IAM%3Aalice@h/d", "postgres://IAM%3Aalice:${env:PW}@h/d", false,
+	},
 
 	// The value of a safe param has a login in it. pgx quotes the user, host and
 	// database if it can't connect.
@@ -246,6 +259,12 @@ func TestDisplayPostgres_Rules(t *testing.T) {
 		{"postgres://%2Fu%3Ahunter2%40db/d", masked},
 		{"postgres://h/postgres://u:hunter2@h/d", masked},
 		{"postgres://h/u%3A%2F%2Fhunter2", masked},
+		{"postgres://alice%3Ahunter2: @h/d", masked}, // pgx drops the space, so the password is empty.
+		{"postgres://alice%3A@h/d", masked},
+		{"postgres://${env:U}%3Ahunter2@h/d", masked},
+		{"postgres://alice%3Ahunter2@h/d?password=x", masked},
+		{"postgres://alice%3Ahunter2:%20@h/d", "postgres://alice%3Ahunter2:xxxxx@h/d"},
+		{"postgres://h%3A5432/a%3Ab", "postgres://h%3A5432/a%3Ab"},
 
 		// What looks like a host and port can be the user and part of the password.
 		{"postgres://alice:2024/Winter%40db.example/sakila", masked},
@@ -350,8 +369,6 @@ func TestDisplayPostgres_Host(t *testing.T) {
 		`host='h' user='a\:pw'`: "host='h' user=xxxxx",
 		`user='a' host=h:1\`:    `user='a' host=h:1\`,
 		"User=alice:hunter2":    "User=xxxxx",
-		// The user of a URL isn't a param.
-		"postgres://a%3Ab@h/d": "postgres://a%3Ab@h/d",
 	} {
 		require.Equal(t, want, Parse(drivertype.Pg, text).Display())
 	}

@@ -175,6 +175,8 @@ func TestPing_HidesSuspiciousValue(t *testing.T) {
 		"postgres://127.0.0.1:1/d?user=bob%3Ahunter2%40h",
 		"postgres://127.0.0.1:1/d?user=bob:hunter2",
 		"postgres://127.0.0.1:1/d?user=bob;password%3Dhunter2",
+		"postgres://alice%3Ahunter2@127.0.0.1:1/d",
+		"postgres://alice%3Ahunter2:@127.0.0.1:1/d",
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
 			drvr := &driveri{log: lgt.New(t)}
@@ -194,6 +196,7 @@ func TestPing_HidesSuspiciousValue(t *testing.T) {
 func TestPing_ErrorNamesHost(t *testing.T) {
 	for _, loc := range []string{
 		"postgres://alice:synthetic@127.0.0.1:1/db",
+		"postgres://IAM%3Aalice:synthetic@127.0.0.1:1/db",
 		"host=127.0.0.1 port=1 dbname=db options='-c search_path=synthetic'",
 		"host=127.0.0.1 port=1 dbname=db sslpassword=synthetic=",
 	} {

@@ -110,12 +110,17 @@ func (p parsed) value(pt part) string {
 
 // hasLogin returns true if the value of pt has "://" in it, or a ":" with an "@"
 // after it. In a param or field, a user or host with a password after it, such as
-// "alice:hunter2", counts too.
+// "alice:hunter2", counts too. So does the user of a URL that has no password: in
+// "alice%3Ahunter2@h", the ":" is encoded. If the URL has a password, the ":" can be
+// in the user's name, as in Amazon Redshift's "IAM:alice".
 func (p parsed) hasLogin(pt part) bool {
 	value := p.value(pt)
 	_, after, colon := strings.Cut(value, ":")
 	if strings.Contains(after, "@") || strings.Contains(value, "://") {
 		return true
+	}
+	if pt.kind == partUser {
+		return colon && !p.hasURLPassword()
 	}
 	switch strings.ToLower(pt.key) {
 	case "user":
@@ -125,6 +130,14 @@ func (p parsed) hasLogin(pt part) bool {
 	default:
 		return false
 	}
+}
+
+// hasURLPassword returns true if there's a password before the "@" of a URL, and it
+// isn't empty.
+func (p parsed) hasURLPassword() bool {
+	return slices.ContainsFunc(p.parts, func(pt part) bool {
+		return pt.kind == partPassword && p.value(pt) != ""
+	})
 }
 
 // hasPassword returns true if host has a ":" in it that isn't before a port, or in
