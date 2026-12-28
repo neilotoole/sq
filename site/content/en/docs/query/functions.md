@@ -204,11 +204,22 @@ limits.
 | [`endswith`](#endswith)     | [`iendswith`](#iendswith)     | The column ends with the text               |
 | [`like`](#like)             | [`ilike`](#ilike)             | The column matches a pattern with wildcards |
 
-The first three rows look for the exact text you give, which must be a quoted string. `sq` escapes
-any `%`, `_` or other wildcard in it. An empty string matches every row where the column isn't null.
+The first three rows look for the exact text you give. `sq` escapes any `%`, `_` or other wildcard
+in it. An empty string matches every row where the column isn't null.
 
-None of these functions accepts a [variable](/docs/query#predefined-variables) set with `--arg` or
-`--argjson`.
+Give the text or the pattern as a quoted string, or as a
+[variable](/docs/query#predefined-variables). With a variable, you don't need to escape a quote or a
+backslash for `sq`:
+
+```shell
+$ sq --arg text ANG '.actor | where(contains(.first_name, $text)) | .first_name, .last_name'
+first_name  last_name
+ANGELA      HUDSON
+ANGELINA    ASTAIRE
+ANGELA      WITHERSPOON
+```
+
+The variable must be a string. A number, a boolean or null from `--argjson` is an error.
 
 Accents and letters outside A to Z can give different results on different databases. See
 [case sensitivity by database](#case-sensitivity-by-database).
@@ -310,7 +321,7 @@ the database unchanged, so the database's own rules apply to other characters:
 - On Postgres, MySQL, MariaDB, ClickHouse, Databricks and BigQuery, a backslash (`\`) is an escape
   character. On MySQL and MariaDB, that's unless the session sets the `NO_BACKSLASH_ESCAPES` SQL
   mode. In a quoted string, `sq` needs two backslashes for each one. For example,
-  `like(.col, "50\\%")` matches the text `50%`.
+  `like(.col, "50\\%")` matches the text `50%`. In a variable, use one, as in `--arg p '50\%'`.
 - On MySQL and MariaDB, `_` in `like` matches one byte, not one character. A letter such as `É`
   takes two bytes in UTF-8, so it needs two underscores. `ilike` matches it with one.
 

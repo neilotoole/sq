@@ -88,7 +88,7 @@ func TestQuery_args(t *testing.T) {
 func TestQuery_argSameAsLiteral(t *testing.T) {
 	t.Parallel()
 
-	testCases := []struct {
+	type argTestCase struct {
 		name string
 		// val is the value of $v.
 		val any
@@ -99,7 +99,8 @@ func TestQuery_argSameAsLiteral(t *testing.T) {
 		// renderOnly is true if a database can't execute the query, which is
 		// so for the literal too. Then only the SQL is checked.
 		renderOnly bool
-	}{
+	}
+	testCases := []argTestCase{
 		{name: "null_right_eq", val: nil, literal: "null", query: `.rental | where(.return_date == $v) | count`},
 		{name: "null_left_eq", val: nil, literal: "null", query: `.rental | where($v == .return_date) | count`},
 		{name: "null_right_ne", val: nil, literal: "null", query: `.rental | where(.return_date != $v) | count`},
@@ -146,6 +147,25 @@ func TestQuery_argSameAsLiteral(t *testing.T) {
 			query: `.customer | where($v != .active) | count`, renderOnly: true,
 		},
 		{name: "null_both", val: nil, literal: "null", query: `.actor | where($v == $v) | count`, renderOnly: true},
+	}
+
+	// In all of these but like and ilike, the wildcards match only themselves.
+	for _, fn := range []string{
+		"contains", "startswith", "endswith", "like", "icontains", "istartswith", "iendswith", "ilike",
+	} {
+		query := `.actor | where(` + fn + `(.first_name, $v)) | count`
+		for _, tc := range []struct{ name, val, literal string }{
+			{"text", "AN", `"AN"`},
+			{"empty", "", `""`},
+			{"wildcards", "%A_", `"%A_"`},
+			// In like, a backslash must be a valid escape on Databricks and BigQuery.
+			{"escapes", `|[A]'"é\%`, `"|[A]'\"é\\%"`},
+			{"number", "1", `"1"`},
+		} {
+			testCases = append(testCases, argTestCase{
+				name: fn + "_" + tc.name, val: tc.val, literal: tc.literal, query: query,
+			})
+		}
 	}
 
 	for _, handle := range sakila.SQLAll() {
@@ -213,5 +233,37 @@ func TestQuery_argInvalid(t *testing.T) {
 		require.ErrorContains(t, err, "query variable $v", "%T: %v", val, val)
 		require.NotContains(t, err.Error(), "canary")
 		require.NotContains(t, err.Error(), "OR")
+	}
+}
+
+// TestQuery_argStringFunc checks that a query variable in contains and the
+// similar functions must have a value, and that it must be a string.
+func TestQuery_argStringFunc(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	testCases := []struct {
+		args    map[string]any
+		name    string
+		wantErr string
+	}{
+		{name: "number", args: map[string]any{"v": json.Number("42")}, wantErr: "but is a number"},
+		{name: "boolean", args: map[string]any{"v": true}, wantErr: "but is a boolean"},
+		{name: "null", args: map[string]any{"v": nil}, wantErr: "but is null"},
+		{name: "missing", wantErr: "no --arg or --argjson value found for query variable $v"},
+	}
+
+	for _, fn := range []string{"contains", "like"} {
+		for _, tc := range testCases {
+			_, err := libsq.SLQ2SQL(th.Context, &libsq.QueryContext{
+				Collection: th.NewCollection(src.Handle), Grips: th.Grips(), Args: tc.args,
+			}, src.Handle+`.actor | where(`+fn+`(.first_name, $v))`)
+			require.ErrorContains(t, err, tc.wantErr, "%s: %s", fn, tc.name)
+			if tc.args != nil {
+				require.ErrorContains(t, err, "query variable $v in "+fn+"() must be a string")
+				require.NotContains(t, err.Error(), "42")
+			}
+		}
 	}
 }

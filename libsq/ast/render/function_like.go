@@ -117,85 +117,117 @@ func parseLikeColArg(rc *Context, fn *ast.FuncNode) (colSQL string, rhsChild ast
 		)
 	}
 	colNode := unwrapExpr(children[0])
+	if !isColSelector(colNode) {
+		return "", nil, errz.Errorf("%s() first argument must be a column, got: %s", fn.FuncName(), colNode.Text())
+	}
 	colSQL, err = renderSelectorNode(rc, colNode)
 	if err != nil {
-		return "", nil, errz.Wrapf(err,
-			"%s() first argument must be a column selector", fn.FuncName())
+		return "", nil, errz.Wrapf(err, "%s() first argument", fn.FuncName())
 	}
 	return colSQL, children[1], nil
 }
 
+// isColSelector reports whether node is a column selector, such as .a or .t.a.
+func isColSelector(node ast.Node) bool {
+	switch node.(type) {
+	case *ast.ColSelectorNode, *ast.TblColSelectorNode:
+		return true
+	default:
+		return false
+	}
+}
+
+// parseLikeText returns the text of node, the second argument of the LIKE-family
+// function fn, if node is a quoted string, or a query variable. The value of a
+// variable must be a string. The error doesn't include the value, which can be
+// sensitive. If node is anything else, ok is false.
+func parseLikeText(rc *Context, fn *ast.FuncNode, node ast.Node) (text string, ok bool, err error) {
+	switch node := node.(type) {
+	case *ast.LiteralNode:
+		text, ok, err = unquoteLiteral(node.Text())
+		if err != nil {
+			return "", false, errz.Wrapf(err, "%s() second argument", fn.FuncName())
+		}
+		return text, ok, nil
+	case *ast.ArgNode:
+		val, err := ArgValue(rc.Args, node)
+		if err != nil {
+			return "", false, err
+		}
+		var got string
+		switch val := val.(type) {
+		case string:
+			return val, true, nil
+		case bool:
+			got = "a boolean"
+		case nil:
+			got = "null"
+		default:
+			got = "a number"
+		}
+		return "", false, errz.Errorf("query variable %s in %s() must be a string, but is %s",
+			node.Text(), fn.FuncName(), got)
+	default:
+		return "", false, nil
+	}
+}
+
 // ParseLikeArgs validates the shape of a substring-matching function call
 // (contains/startswith/endswith and their case-insensitive companions)
-// and returns the rendered column SQL and the unquoted literal value.
+// and returns the rendered column SQL and the text to look for, unquoted.
 // The first argument must be a column selector; the second must be a
-// quoted string literal. Other shapes are rejected with a clear error.
+// quoted string literal, or a query variable whose value is a string.
+// Other shapes are rejected with a clear error.
 // Exported for use by driver-specific overrides.
 //
 // For like / ilike, which additionally accept a column selector as the
 // second argument, use [ParseLikePatternArgs].
-func ParseLikeArgs(rc *Context, fn *ast.FuncNode) (colSQL, literal string, err error) {
+func ParseLikeArgs(rc *Context, fn *ast.FuncNode) (colSQL, text string, err error) {
 	colSQL, rhsChild, err := parseLikeColArg(rc, fn)
 	if err != nil {
 		return "", "", err
 	}
 	rhsNode := unwrapExpr(rhsChild)
-	litNode, ok := rhsNode.(*ast.LiteralNode)
-	if !ok {
-		return "", "", errz.Errorf(
-			"%s() second argument must be a string literal, got %T: %s",
-			fn.FuncName(), rhsNode, rhsNode.Text(),
-		)
-	}
-	val, wasQuoted, err := unquoteLiteral(litNode.Text())
+	text, ok, err := parseLikeText(rc, fn, rhsNode)
 	if err != nil {
-		return "", "", errz.Wrapf(err, "%s() second argument", fn.FuncName())
+		return "", "", err
 	}
-	if !wasQuoted {
-		return "", "", errz.Errorf(
-			"%s() second argument must be a quoted string literal",
-			fn.FuncName(),
-		)
+	if !ok {
+		return "", "", errz.Errorf("%s() second argument must be a quoted string or a variable, got: %s",
+			fn.FuncName(), rhsNode.Text())
 	}
-	return colSQL, val, nil
+	return colSQL, text, nil
 }
 
 // ParseLikePatternArgs is the like / ilike companion to [ParseLikeArgs].
 // It validates the shape of a user-controlled-wildcard function call and
 // returns the rendered column SQL for the first argument plus the
-// rendered SQL for the second argument, which may be either a quoted
-// string literal (returned quoted by Renderer.QuoteString, ready to splice
-// into the emitted LIKE clause) or a column selector (rendered via the dialect's
-// selector renderer). Mixed-form calls — like(.col, "lit") and
-// like(.col, .other_col) — are both accepted and dispatch on the
-// second-argument node type at parse time. Exported for use by
-// driver-specific overrides.
+// rendered SQL for the second argument. That may be a quoted string
+// literal, or a query variable whose value is a string (either is returned
+// quoted by Renderer.QuoteString, ready to splice into the emitted LIKE
+// clause), or a column selector (rendered via the dialect's selector
+// renderer). Exported for use by driver-specific overrides.
 func ParseLikePatternArgs(rc *Context, fn *ast.FuncNode) (colSQL, rhsSQL string, err error) {
 	colSQL, rhsChild, err := parseLikeColArg(rc, fn)
 	if err != nil {
 		return "", "", err
 	}
 	rhsNode := unwrapExpr(rhsChild)
-
-	if lit, isLit := rhsNode.(*ast.LiteralNode); isLit {
-		val, wasQuoted, errLit := unquoteLiteral(lit.Text())
-		if errLit != nil {
-			return "", "", errz.Wrapf(errLit, "%s() second argument", fn.FuncName())
-		}
-		if !wasQuoted {
-			return "", "", errz.Errorf(
-				"%s() second argument must be a quoted string literal or column selector",
-				fn.FuncName(),
-			)
-		}
-		return colSQL, quoteString(rc, val), nil
+	text, ok, err := parseLikeText(rc, fn, rhsNode)
+	if err != nil {
+		return "", "", err
+	}
+	if ok {
+		return colSQL, quoteString(rc, text), nil
+	}
+	if !isColSelector(rhsNode) {
+		return "", "", errz.Errorf("%s() second argument must be a quoted string, a variable or a column, got: %s",
+			fn.FuncName(), rhsNode.Text())
 	}
 
 	rhsSQL, err = renderSelectorNode(rc, rhsNode)
 	if err != nil {
-		return "", "", errz.Wrapf(err,
-			"%s() second argument must be a string literal or column selector",
-			fn.FuncName())
+		return "", "", errz.Wrapf(err, "%s() second argument", fn.FuncName())
 	}
 	return colSQL, rhsSQL, nil
 }
@@ -349,8 +381,9 @@ type LikeRawOpts struct {
 // RenderLikeRaw renders the user-controlled LIKE shape used by SLQ's
 // like / ilike functions. Unlike [RenderLikeOp], the pattern is bound
 // verbatim: % and _ are wildcards, not auto-escaped. The pattern may
-// be either a quoted string literal (quoted by Renderer.QuoteString) or a
-// column selector (resolved per-row at execution time). See
+// be a quoted string literal or a query variable (either is quoted by
+// Renderer.QuoteString), or a column selector (resolved per-row at execution
+// time). See
 // [ParseLikePatternArgs] for the dispatch.
 //
 // No `ESCAPE '|'` clause is emitted, so `|` is a literal character on
