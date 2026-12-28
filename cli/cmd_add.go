@@ -365,7 +365,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if err = source.ValidNewHandle(handle); err != nil {
+	if err = ru.Config.Collection.ValidNewHandle(handle); err != nil {
 		return err
 	}
 
@@ -563,9 +563,9 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 			if src.Handle, err = suggestHandleForAdd(cfg.Collection, driverForHandle(cmd), typedLoc); err != nil {
 				return err
 			}
-			if err = source.ValidNewHandle(src.Handle); err != nil {
-				return err
-			}
+		}
+		if err := cfg.Collection.ValidNewHandle(src.Handle); err != nil {
+			return err
 		}
 
 		if cfg.Collection.IsExistingSource(src.Handle) {

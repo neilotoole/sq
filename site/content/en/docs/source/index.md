@@ -42,9 +42,20 @@ A handle starts with `@`, and can be a single name, such as `@sales_db`. If you 
 sources, you can also put them in [groups](#groups). In `@sakila/pg`, `sakila` is the group. Groups
 are optional.
 
-Each name starts with a letter, and the rest can be letters, digits or underscores. A handle can't
-have the same name as a group. For example, if you have `@sakila/pg`, you can't add a source called
-`@sakila`:
+Each name starts with a letter, and the rest can be letters, digits or underscores. Letters must be
+lowercase:
+
+```shell
+$ sq add ./actor.csv --handle @Actor
+sq: invalid handle "@Actor": new name "Actor" must be lowercase
+```
+
+Older versions of `sq` allowed uppercase letters. If you have a handle such as `@MyData`, it still
+works, and so does a group such as `Dev`. To change one to lowercase, use [`sq mv`](#move), as in
+`sq mv @MyData @mydata` or `sq mv Dev dev`.
+
+A handle can't have the same name as a group. For example, if you have `@sakila/pg`, you can't add a
+source called `@sakila`:
 
 ```shell
 $ sq add ./actor.csv --handle @sakila

@@ -46,12 +46,16 @@ func ValidHandle(handle string) error {
 }
 
 // ValidNewHandle checks whether a user can assign handle to a source.
-// Reserved handles are valid references, but cannot be assigned by users.
+// Reserved handles are valid references, but cannot be assigned by users,
+// in any case: @STDIN is as confusing as @stdin.
+//
+// It doesn't check that handle is lowercase, because that depends on which
+// names already exist. See [Collection.ValidNewHandle].
 func ValidNewHandle(handle string) error {
 	if err := ValidHandle(handle); err != nil {
 		return err
 	}
-	if IsReservedHandle(handle) {
+	if IsReservedHandle(strings.ToLower(handle)) {
 		return errz.Errorf("handle reserved for system use: %s", handle)
 	}
 	return nil
@@ -189,7 +193,8 @@ var handleTypeAliases = map[string]string{
 // If the base name (derived from loc) contains illegal handle runes,
 // those are replaced with underscore. If the handle starts with
 // a number or underscore, it will be prefixed with "h" (for "handle").
-// Thus "123.xlsx" becomes "@h123_xlsx".
+// Thus "123.xlsx" becomes "@h123_xlsx". The name is always lowercase, but the
+// active group is used as it is.
 func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, error) {
 	// Bare-placeholder Locations (e.g. "${env:PBDSN}") don't have a
 	// DSN to parse for the database name. Derive the handle from the
@@ -272,8 +277,8 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 
 // finalizeSuggestedHandle takes a raw name and produces the final
 // "@[group/]<name>[<n>]" handle: it sanitizes runes that are illegal in
-// a handle, applies the 'h'-prefix rule for non-letter starts, the
-// active-group prefix, and the uniqueness-suffix loop.
+// a handle, lowercases it, applies the 'h'-prefix rule for non-letter
+// starts, the active-group prefix, and the uniqueness-suffix loop.
 func finalizeSuggestedHandle(coll *Collection, name string) string {
 	// Sanitize: the handle grammar (see handlePattern) permits only
 	// ASCII [a-zA-Z0-9_] in a segment, so every other rune becomes
@@ -291,7 +296,7 @@ func finalizeSuggestedHandle(coll *Collection, name string) string {
 			rs[i] = '_'
 		}
 	}
-	name = string(rs)
+	name = strings.ToLower(string(rs))
 
 	// if the name is empty, we use "h" (for "handle"), e.g "@h".
 	if name == "" {
@@ -324,7 +329,7 @@ func finalizeSuggestedHandle(coll *Collection, name string) string {
 		if count > 1 {
 			candidate = base + strconv.Itoa(count)
 		}
-		if !coll.IsExistingSource(candidate) && !coll.IsExistingGroup(candidate[1:]) {
+		if !coll.isTakenIgnoringCase(candidate[1:]) {
 			return candidate
 		}
 	}

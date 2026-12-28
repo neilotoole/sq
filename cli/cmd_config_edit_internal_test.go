@@ -301,6 +301,13 @@ func TestApplySourceEdit(t *testing.T) {
 			},
 			wantErr: "option {" + mysql.OptTinyint1As.Key() + "} does not apply to csv source @data",
 		},
+		{
+			name: "rename to uppercase",
+			edit: func(text string) string {
+				return strings.Replace(text, "@data", "@Data", 1)
+			},
+			wantErr: `new name "Data" must be lowercase`,
+		},
 	}
 
 	for _, tc := range testCases {
