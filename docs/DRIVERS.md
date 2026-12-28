@@ -659,8 +659,8 @@ These are optional, and only some drivers need them:
   - `Classify` says whether a statement returns rows and whether it changes them. Start with
     `driver.DefaultStmtClass`, and handle only what differs.
   - `TxOpen` asks the database whether a transaction is open, so that a script that leaves one open
-    is an error. It's called after the last statement. If the database can't say, as with Databricks,
-    `Classify` can keep track of the statements instead. If the database has no transactions, or can't
+    is an error. It's called after the last statement. Databricks has no query for that, but
+    turning auto-commit on fails while a transaction is open. If the database has no transactions, or can't
     keep one open between statements, return false. In the second case, `Classify` returns an error
     for `BEGIN` and the like, as rqlite's does.
   - `CopyIn` is for rules with `CopyData`, for statements such as Postgres's `COPY t FROM STDIN`

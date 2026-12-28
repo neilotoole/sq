@@ -2,11 +2,15 @@ package databricks_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	rand "math/rand/v2"
+	"regexp"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -94,6 +99,45 @@ func TestLive_ExecScript(t *testing.T) {
 			name: "autocommit", script: "CREATE TABLE T (a INT)" + managed + ";\n" +
 				"SET AUTOCOMMIT = FALSE; INSERT INTO T VALUES (1); COMMIT; INSERT INTO T VALUES (2);",
 			wantStmts: 5, wantAffected: 2, wantRows: 1, wantErr: "s.sql: transaction not committed",
+		},
+		{
+			// The setting outlives the block and the procedure.
+			name: "autocommit_block", script: "CREATE TABLE T (a INT)" + managed + ";\n" +
+				"BEGIN SET AUTOCOMMIT = FALSE; END; INSERT INTO T VALUES (1);",
+			wantStmts: 3, wantAffected: 1, wantErr: "s.sql: transaction not committed",
+		},
+		{
+			name: "autocommit_procedure", script: "CREATE TABLE T (a INT)" + managed + ";\n" +
+				"CREATE PROCEDURE manual() LANGUAGE SQL SQL SECURITY INVOKER AS BEGIN SET AUTOCOMMIT = FALSE; END;\n" +
+				"CALL manual(); INSERT INTO T VALUES (1);",
+			wantStmts: 4, wantAffected: 1, wantErr: "s.sql: transaction not committed",
+		},
+		{
+			name: "execute_begin", script: "CREATE TABLE T (a INT)" + managed + ";\n" +
+				"DECLARE b STRING DEFAULT 'BEGIN TRANSACTION'; EXECUTE IMMEDIATE b; INSERT INTO T VALUES (1);",
+			wantStmts: 4, wantAffected: 1, wantErr: "s.sql: transaction not committed",
+		},
+		{
+			name: "execute", script: "CREATE TABLE T (a INT)" + managed + ";\n" +
+				"BEGIN TRANSACTION; EXECUTE IMMEDIATE 'INSERT INTO T ' 'VALUES (1), (2)'; EXECUTE IMMEDIATE 'COM' || 'MIT';\n" +
+				"SET AUTOCOMMIT = FALSE; DELETE FROM T WHERE a = 1; COMMIT;",
+			wantStmts: 7, wantAffected: 2 + 1, wantRows: 1,
+		},
+		{
+			name: "block_error", script: "CREATE TABLE T (a INT);\n" +
+				"BEGIN\n  INSERT INTO T VALUES (1);\n  SELECT 1/0;\nEND;",
+			wantStmts: 1, wantRows: 1, wantErr: "s.sql:4: statement 2 failed (1 completed): databricks: ",
+		},
+		{
+			name: "atomic_error", script: "CREATE TABLE T (a INT)" + managed + ";\n" +
+				"BEGIN ATOMIC\n  INSERT INTO T VALUES (1);\n  SELECT 1/0;\nEND;",
+			wantStmts: 1, wantErr: "s.sql:4: statement 2 failed (1 completed): databricks: ",
+		},
+		{
+			name: "procedure_error", script: "CREATE TABLE T (a INT);\n" +
+				"CREATE PROCEDURE bad(n INT) LANGUAGE SQL SQL SECURITY INVOKER AS BEGIN\n  SELECT\n  1/n;\nEND;\n\n" +
+				"CALL bad(\n  0\n\n);",
+			wantStmts: 2, wantErr: "s.sql:7: statement 3 failed (2 completed): databricks: ",
 		},
 		{
 			name: "error", script: "CREATE TABLE T (a INT);\nINSERT INTO T VALUES (1);\n\n" +
@@ -239,7 +283,6 @@ func TestSplitter_MatchesDatabricks(t *testing.T) {
 	const (
 		numQueries = 240
 		numBlocks  = 80
-		numConns   = 8
 	)
 	gen := &stmtGen{rnd: rand.New(rand.NewPCG(430, 10))}
 	stmts := make([]string, numQueries+numBlocks)
@@ -252,38 +295,20 @@ func TestSplitter_MatchesDatabricks(t *testing.T) {
 	}
 
 	valid := make([]bool, len(stmts))
-	g, ctx := errgroup.WithContext(th.Context)
-	for n := range numConns {
-		g.Go(func() error {
-			conn, err := db.Conn(ctx)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = conn.Close() }()
-			for i := n; i < len(stmts); i += numConns {
-				stmt := stmts[i]
-				if i < numQueries {
-					stmt = "EXPLAIN " + stmt // A block can't be explained.
-				}
-				_, err = conn.ExecContext(ctx, stmt)
-				if ctx.Err() != nil {
-					return err
-				}
-				valid[i] = err == nil
-				if i < numQueries || err == nil {
-					continue
-				}
-				// Every block is valid, but the warehouse has internal errors, such as
-				// "None.get", for some.
-				if strings.Contains(err.Error(), "SYNTAX") {
-					return fmt.Errorf("%q: %w", stmt, err)
-				}
-				valid[i] = true
-			}
+	runEach(t, db, stmts, func(ctx context.Context, conn *sql.Conn, i int) error {
+		if i < numQueries {
+			_, err := conn.ExecContext(ctx, "EXPLAIN "+stmts[i]) // A block can't be explained.
+			valid[i] = err == nil
 			return nil
-		})
-	}
-	require.NoError(t, dbxfixture.Redact(g.Wait()))
+		}
+		// Every block is valid.
+		ok, err := isDatabricksSyntax(ctx, conn, stmts[i])
+		if !ok && err == nil {
+			err = fmt.Errorf("syntax error: %q", stmts[i])
+		}
+		valid[i] = ok
+		return err
+	})
 
 	var want []string
 	for i, stmt := range stmts {
@@ -312,6 +337,124 @@ func TestSplitter_MatchesDatabricks(t *testing.T) {
 		require.True(t, errors.Is(err, io.EOF), "%q", script.String())
 		want = want[n:]
 	}
+}
+
+// runEach calls fn for the index of each of stmts, on several connections to db.
+func runEach(t *testing.T, db sqlz.DB, stmts []string, fn func(ctx context.Context, conn *sql.Conn, i int) error) {
+	t.Helper()
+	const numConns = 8
+	sqlDB, ok := db.(*sql.DB)
+	require.True(t, ok)
+	g, ctx := errgroup.WithContext(t.Context())
+	for n := range numConns {
+		g.Go(func() error {
+			conn, err := sqlDB.Conn(ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = conn.Close() }()
+			for i := n; i < len(stmts); i += numConns {
+				if err = fn(ctx, conn, i); err == nil {
+					err = ctx.Err()
+				}
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	require.NoError(t, dbxfixture.Redact(g.Wait()))
+}
+
+// isDatabricksSyntax runs stmt, and returns true if the warehouse can parse it. If it
+// then fails, as for a table that doesn't exist, that doesn't matter. The warehouse also
+// has internal errors, such as "None.get", for some valid blocks.
+func isDatabricksSyntax(ctx context.Context, conn *sql.Conn, stmt string) (bool, error) {
+	_, err := conn.ExecContext(ctx, stmt)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	return err == nil || !strings.Contains(err.Error(), "SYNTAX"), nil
+}
+
+// keywordStmts returns statements that each have a keyword as a name. Not all of them
+// are valid. None changes anything.
+func keywordStmts() []string {
+	keywords := []string{
+		"AS", "ATOMIC", "BEGIN", "CASE", "CONTINUE", "CREATE", "DECLARE", "DO", "ELSE", "ELSEIF", "END", "EXIT", "FOR",
+		"HANDLER", "IF", "LOOP", "NOT", "PROCEDURE", "REPEAT", "SQLSTATE", "THEN", "TRANSACTION", "UNTIL", "VALUE", "WHEN",
+		"WHILE", "WORK",
+	}
+	const inner = "BEGIN SELECT 1; END;"
+	templates := []string{
+		// Columns and variables.
+		"SELECT CASE WHEN K IS NULL THEN 7 ELSE K END AS a FROM VALUES (1) AS t(K); SELECT 2;",
+		"SELECT CASE WHEN t.K = 1 THEN K ELSE 5 END FROM VALUES (1) AS t(K); SELECT 2;",
+		"SELECT CASE K WHEN 1 THEN 2 END K FROM VALUES (1) AS t(K); SELECT 2;",
+		"DECLARE K INT; SET K = 1; SELECT K; SELECT 1 AS K; SELECT 1 K;",
+		"IF K = 1 THEN " + inner + " ELSE " + inner + " END IF;",
+		"IF 1 = K THEN " + inner + " ELSEIF K IS NULL THEN " + inner + " END IF;",
+		"IF t.K NOT IN (1) AND K THEN " + inner + " END IF;",
+		"IF CASE WHEN K THEN K ELSE K END = 1 THEN " + inner + " END IF;",
+		"IF CASE K WHEN K THEN 1 END IS NOT NULL THEN " + inner + " END IF;",
+		"IF parse_json('{}'):K::INT = 1 THEN " + inner + " END IF;",
+		"CASE 1 WHEN K THEN " + inner + " ELSE " + inner + " END CASE;",
+		"WHILE 1 = K DO " + inner + " END WHILE;",
+		"WHILE K > 1 DO " + inner + " END WHILE;",
+		"REPEAT " + inner + " UNTIL 1 = K END REPEAT;",
+		"FOR K AS SELECT 1 AS a DO " + inner + " END FOR;",
+		"FOR r AS SELECT 1 AS K DO " + inner + " END FOR;",
+		"FOR r AS SELECT K FROM VALUES (1) AS t(K) WHERE K = 1 DO " + inner + " END FOR;",
+		// Labels.
+		"K: BEGIN SELECT 1; END K; SELECT 2;",
+		"K: LOOP LEAVE K; END LOOP K; SELECT 2;",
+		"K: WHILE false DO " + inner + " END WHILE K; SELECT 2;",
+		// Handlers and conditions.
+		"DECLARE K CONDITION FOR SQLSTATE '45000'; DECLARE EXIT HANDLER FOR K " + inner + " SELECT 2;",
+		"DECLARE EXIT HANDLER FOR SQLEXCEPTION, K SELECT 1 AS K; SELECT 2;",
+		"DECLARE EXIT HANDLER FOR NOT FOUND K: BEGIN SELECT 1 K; END K; SELECT 2;",
+		// The schema doesn't exist.
+		"CREATE PROCEDURE sq_nope.K(K INT) LANGUAGE SQL SQL SECURITY INVOKER AS BEGIN SELECT K; END; SELECT 2;",
+		"CREATE PROCEDURE sq_nope.p() LANGUAGE SQL SQL SECURITY INVOKER AS K: BEGIN SELECT 1; END K; SELECT 2;",
+	}
+	var stmts []string
+	for _, kw := range keywords {
+		for _, tmpl := range templates {
+			if strings.Contains(tmpl, "CASE K WHEN K") && slices.Contains([]string{"CASE", "END", "THEN"}, kw) {
+				continue // The splitter gets "CASE end WHEN end THEN" in a condition wrong.
+			}
+			body := regexp.MustCompile(`\bK\b`).ReplaceAllString(tmpl, strings.ToLower(kw))
+			stmts = append(stmts, "BEGIN "+body+" END")
+		}
+	}
+	return stmts
+}
+
+// TestSplitter_MatchesDatabricks_Keywords verifies that the splitter returns a block whole
+// if a keyword is a name in it, and the warehouse accepts that.
+func TestSplitter_MatchesDatabricks_Keywords(t *testing.T) {
+	th, grip := openSakila(t)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	stmts := keywordStmts()
+	var valid atomic.Int64
+	runEach(t, db, stmts, func(ctx context.Context, conn *sql.Conn, i int) error {
+		ok, err := isDatabricksSyntax(ctx, conn, stmts[i])
+		if !ok || err != nil {
+			return err
+		}
+		valid.Add(1)
+		want := stmts[i] + ";"
+		got, err := sqlsplit.New(strings.NewReader(want+" SELECT 9;"), sqlsplit.Databricks()).Next()
+		if err != nil || got.Text != want {
+			t.Errorf("%q: got %q, %v", want, got.Text, err)
+		}
+		return nil
+	})
+	t.Logf("%d of %d statements are valid", valid.Load(), len(stmts))
+	require.Greater(t, int(valid.Load()), len(stmts)/2)
 }
 
 // TestSplitter_DatabricksBlocks verifies that the splitter returns each random block

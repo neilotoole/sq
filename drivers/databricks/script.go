@@ -23,7 +23,7 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 		Rules:    sqlsplit.Databricks(),
 		Classify: s.classify,
 		Start:    s.start,
-		TxOpen:   func(context.Context, *sql.Conn) (bool, error) { return s.tx.open, nil },
+		TxOpen:   txOpen,
 		ErrLine:  scriptErrLine,
 	}
 }
@@ -31,7 +31,6 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 // script is what ScriptSupport needs to remember about one script.
 type script struct {
 	conn *scrubConn
-	tx   scriptTx
 }
 
 // start implements driver.ScriptSupport.Start.
@@ -48,9 +47,6 @@ func (s *script) start(sqlConn *sql.Conn) (end func(ctx context.Context), err er
 
 // classify implements driver.ScriptSupport.Classify.
 func (s *script) classify(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
-	if err := s.tx.track(stmt); err != nil {
-		return driver.StmtClass{}, err
-	}
 	class, err := classifyStmt(stmt)
 	if s.conn != nil {
 		s.conn.dropEmptyResult = class.Query && !isQueryVerb(stmt.Verb)
@@ -72,6 +68,18 @@ func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 		// "SET a = 1" returns the setting, which nobody needs for each of them.
 		assigns, err := isAssignment(stmt)
 		return driver.StmtClass{Query: !assigns}, err
+	case "EXECUTE":
+		// The statement can also be in a variable, or be put together from parts. It's
+		// then not known, and could be a query.
+		text, ok := immediateLiteral(stmt.Text)
+		if !ok {
+			return driver.StmtClass{Query: true}, nil
+		}
+		inner, err := sqlsplit.New(strings.NewReader(text), sqlsplit.Databricks()).Next()
+		if err != nil {
+			return driver.StmtClass{Query: true}, nil //nolint:nilerr // As below.
+		}
+		return classifyStmt(inner)
 	default:
 		mode, err := execModeFor(stmt.Text)
 		if err != nil {
@@ -106,76 +114,47 @@ func scriptTokens(stmt sqlsplit.Stmt) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n := len(toks); toks[n-1] == ";" {
+	if n := len(toks); n > 0 && toks[n-1] == ";" {
 		toks = toks[:n-1]
 	}
 	return toks, nil
 }
 
-// scriptTx knows whether a script has a transaction open. There's no statement that
-// returns that, and one that would fail in a transaction can also start one. All
-// statements but the last have completed, so it's enough to look at those.
-type scriptTx struct {
-	open bool
-
-	// manual is true after "SET AUTOCOMMIT = FALSE". Any statement then starts a
-	// transaction, if none is open.
-	manual bool
-}
-
-// track is called with each statement of the script, in order.
-func (tx *scriptTx) track(stmt sqlsplit.Stmt) error {
-	switch stmt.Verb {
-	case "COMMIT", "ROLLBACK":
-		tx.open = false
-		return nil
-	case "BEGIN":
-		toks, err := scriptTokens(stmt)
-		if err != nil {
-			return err
-		}
-		if len(toks) > 1 && (toks[1] == "TRANSACTION" || toks[1] == "WORK") {
-			tx.open = true
-			return nil
-		}
-	case "SET":
-		toks, err := scriptTokens(stmt)
-		if err != nil {
-			return err
-		}
-		if len(toks) > 1 && toks[1] == "AUTOCOMMIT" {
-			if len(toks) > 2 {
-				tx.manual = toks[len(toks)-1] == "FALSE"
-			}
-			return nil
-		}
-	case "EXECUTE":
-		// The statement can also be in a variable, or be put together from parts. It's
-		// then not known.
-		if text, ok := immediateLiteral(stmt.Text); ok {
-			inner, err := sqlsplit.New(strings.NewReader(text), sqlsplit.Databricks()).Next()
-			if err == nil {
-				return tx.track(inner)
-			}
-		}
+// txOpen implements driver.ScriptSupport.TxOpen. Auto-commit can't be turned on while a
+// transaction is open, whatever started it: BEGIN TRANSACTION, or any statement after
+// "SET AUTOCOMMIT = FALSE", which can also be in a block or a procedure.
+func txOpen(ctx context.Context, conn *sql.Conn) (bool, error) {
+	_, err := conn.ExecContext(ctx, "SET AUTOCOMMIT = TRUE")
+	if err != nil && strings.Contains(err.Error(), "[AUTOCOMMIT_SET_") {
+		// AUTOCOMMIT_SET_DURING_ACTIVE_TRANSACTION, or
+		// AUTOCOMMIT_SET_TRUE_DURING_AUTOCOMMIT_TRANSACTION.
+		return true, nil
 	}
-	tx.open = tx.open || tx.manual
-	return nil
+	return false, errw(err)
 }
 
 // errLineRe matches the position in an error of the warehouse, such as "(line 3, pos
-// 11)", "; line 3 pos 9" or "(line 3, position 1)".
-var errLineRe = regexp.MustCompile(`(?:\(|; )line (\d+),? pos(?:ition)? \d+`)
+// 11)", "; line 3 pos 9" or "== SQL (line 3, position 1) ==". The first group is for one
+// in something else, as in "== SQL of VIEW a.b.c (line 3, position 1) ==".
+var errLineRe = regexp.MustCompile(`(== SQL of [^\n]*)?(?:\(|; )line (\d+),? pos(?:ition)? \d+`)
 
 // scriptErrLine implements driver.ScriptSupport.ErrLine.
 func scriptErrLine(stmt sqlsplit.Stmt, err error) int {
-	m := errLineRe.FindStringSubmatch(err.Error())
-	if m == nil {
+	// If the statement calls a procedure, or executes a string, the position can be in
+	// that. The error doesn't say.
+	toks, tokErr := scriptTokens(stmt)
+	if tokErr != nil || slices.Contains(toks, "CALL") || slices.Contains(toks, "IMMEDIATE") {
 		return 0
 	}
-	line, err := strconv.Atoi(m[1])
-	if err != nil || line < 1 || line > 1+strings.Count(stmt.Text, "\n") {
-		return 0 // It's not a position in the statement.
+	for _, m := range errLineRe.FindAllStringSubmatch(err.Error(), -1) {
+		if m[1] != "" {
+			continue
+		}
+		line, err := strconv.Atoi(m[2])
+		if err != nil || line < 1 || line > 1+strings.Count(stmt.Text, "\n") {
+			return 0 // It's not a position in the statement.
+		}
+		return stmt.Line + line - 1
 	}
-	return stmt.Line + line - 1
+	return 0
 }

@@ -148,7 +148,8 @@ rows [needs a final `COMMIT;`](/docs/drivers/oracle#sql-scripts). Oracle also co
 statement, such as `CREATE TABLE`.
 
 If the database reports an error, it has usually undone all of the statement's changes. There are
-exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.
+exceptions, such as `INSERT OR FAIL` in SQLite, a procedure in MySQL, and a `BEGIN ... END` block in
+Databricks.
 
 A statement with a `RETURNING` clause both changes data and returns rows. If `sq` can't write those
 rows, such as when the disk is full, or you stop it with `Ctrl-C` before it has, the changes can

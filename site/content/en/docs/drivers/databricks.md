@@ -411,12 +411,17 @@ statements after them.
 
 A [`BEGIN ... END` block](https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-scripting),
 or a `CREATE PROCEDURE` with one, is a single statement. The warehouse returns only the last result
-of a block, and doesn't report how many rows it changed, so the `UPDATE` above isn't counted.
+of a block, and doesn't report how many rows it changed, so the `UPDATE` above isn't counted. If a
+block fails, the changes that it made before that stay, unless it starts with `BEGIN ATOMIC`.
+
+The rows that an `EXECUTE IMMEDIATE` changes are counted if its statement is a string literal, and not
+if it's in a variable.
 
 Each statement is a request to the warehouse, and one that writes typically takes a second or more. A
 script with an `INSERT` for each row is slow, so put many rows in each `INSERT`.
 
-If you stop a script with `Ctrl-C`, the warehouse stops the statement that's running.
+If you stop a script with `Ctrl-C`, `sq` cancels the statement that's running. If that takes longer than
+two seconds, `sq` exits anyway, and the warehouse may still complete the statement.
 
 `PUT`, `GET` and `REMOVE`, which are for files in a volume, are an error.
 

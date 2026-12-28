@@ -53,7 +53,7 @@ sends the statement to the warehouse as is, DDL and DML included.
 
 Run a script with `sq sql --src @dbx --script schema.sql`. It runs in one session. A `BEGIN ... END`
 block, or a `CREATE PROCEDURE` with one, is one statement. A block returns only its last result, and
-its changed rows aren't counted. For a transaction, use `BEGIN TRANSACTION;` and `COMMIT;` (`BEGIN;`
+its changed rows aren't counted. If one fails, its earlier changes stay, unless it's `BEGIN ATOMIC`. For a transaction, use `BEGIN TRANSACTION;` and `COMMIT;` (`BEGIN;`
 is a syntax error). It can't have DDL, and the tables that it writes to must have the
 `catalogManaged` table feature. One left open is an error, and its changes are undone. Each write
 takes a second or more, so put many rows in each `INSERT`. `PUT`, `GET` and `REMOVE` are an error.

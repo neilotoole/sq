@@ -49,16 +49,25 @@ func TestClassifyStmt(t *testing.T) {
 		"SET time zone LOCAL;":         {},
 		"SET CATALOG a":                {},
 		"INSERT INTO t VALUES (1)":     changes,
-		"WITH a AS (SELECT 1) INSERT INTO t SELECT 1":            changes,
-		"UPDATE t SET a = 1":                                     changes,
-		"DELETE FROM t":                                          changes,
-		"MERGE INTO t USING u ON a = b WHEN MATCHED THEN DELETE": changes,
-		"TRUNCATE TABLE t":                                       {},
-		"CREATE TABLE t AS SELECT 1":                             {},
-		"USE SCHEMA a":                                           {},
-		"DECLARE a INT":                                          {},
-		"BEGIN TRANSACTION":                                      {},
-		"COMMIT":                                                 {},
+		"WITH a AS (SELECT 1) INSERT INTO t SELECT 1":              changes,
+		"UPDATE t SET a = 1":                                       changes,
+		"DELETE FROM t":                                            changes,
+		"MERGE INTO t USING u ON a = b WHEN MATCHED THEN DELETE":   changes,
+		"TRUNCATE TABLE t":                                         {},
+		"CREATE TABLE t AS SELECT 1":                               {},
+		"USE SCHEMA a":                                             {},
+		"DECLARE a INT":                                            {},
+		"BEGIN TRANSACTION":                                        {},
+		"COMMIT":                                                   {},
+		"BEGIN INSERT INTO t VALUES (1); END":                      {},
+		"BEGIN (SELECT 1); END":                                    query,
+		"EXECUTE IMMEDIATE 'INSERT INTO t VALUES (1)'":             changes,
+		"EXECUTE IMMEDIATE 'DELETE FROM' ' t WHERE a = ?' USING 1": changes,
+		"EXECUTE IMMEDIATE 'SET a = 1'":                            {},
+		"EXECUTE IMMEDIATE 'BEGIN TRANSACTION'":                    {},
+		"EXECUTE IMMEDIATE 'INSERT INTO t ' || a":                  query,
+		"EXECUTE IMMEDIATE a":                                      query,
+		"EXECUTE IMMEDIATE ''":                                     query,
 	} {
 		got, err := classifyStmt(firstStmt(t, text))
 		require.NoError(t, err, text)
@@ -71,41 +80,27 @@ func TestClassifyStmt(t *testing.T) {
 	}
 }
 
-func TestScriptTx(t *testing.T) {
-	for script, want := range map[string]bool{
-		"SELECT 1":                                                         false,
-		"BEGIN TRANSACTION":                                                true,
-		"begin work; SELECT 1":                                             true,
-		"BEGIN TRANSACTION; SELECT 1; COMMIT":                              false,
-		"BEGIN TRANSACTION; ROLLBACK;":                                     false,
-		"BEGIN TRANSACTION; COMMIT; BEGIN WORK;":                           true,
-		"BEGIN SELECT 1; END":                                              false,
-		"BEGIN ATOMIC SELECT 1; END":                                       false,
-		"SET AUTOCOMMIT = FALSE":                                           false,
-		"SET AUTOCOMMIT = FALSE; SET AUTOCOMMIT":                           false,
-		"set autocommit=false; SELECT 1":                                   true,
-		"SET AUTOCOMMIT = FALSE; BEGIN SELECT 1; END":                      true,
-		"SET AUTOCOMMIT = FALSE; SET a = 1":                                true,
-		"SET AUTOCOMMIT = FALSE; EXECUTE IMMEDIATE a":                      true,
-		"SET AUTOCOMMIT = FALSE; SELECT 1; COMMIT":                         false,
-		"SET AUTOCOMMIT = FALSE; SELECT 1; COMMIT; SELECT 2":               true,
-		"SET AUTOCOMMIT = FALSE; COMMIT; SET AUTOCOMMIT = TRUE; SELECT 1;": false,
-		"EXECUTE IMMEDIATE 'BEGIN TRANSACTION'":                            true,
-		"EXECUTE IMMEDIATE r'BEGIN WORK;'; EXECUTE IMMEDIATE 'COMMIT'":     false,
-		"EXECUTE IMMEDIATE 'BEGIN' || ' TRANSACTION'":                      false,
-		"EXECUTE IMMEDIATE ''":                                             false,
+func TestTxOpen(t *testing.T) {
+	for _, tc := range []struct {
+		err      string
+		want     bool
+		wantErrs bool
+	}{
+		{err: "", want: false},
+		{err: "ERROR_STATE: [AUTOCOMMIT_SET_DURING_ACTIVE_TRANSACTION] Changing AUTOCOMMIT", want: true},
+		{err: "ERROR_STATE: [AUTOCOMMIT_SET_TRUE_DURING_AUTOCOMMIT_TRANSACTION] SET AUTOCOMMIT=TRUE", want: true},
+		{err: "connection refused", wantErrs: true},
 	} {
-		var tx scriptTx
-		sp := sqlsplit.New(strings.NewReader(script), sqlsplit.Databricks())
-		for {
-			stmt, err := sp.Next()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			require.NoError(t, err, script)
-			require.NoError(t, tx.track(stmt), script)
+		impl := &resultConn{}
+		if tc.err != "" {
+			impl.err = errors.New(tc.err)
 		}
-		require.Equal(t, want, tx.open, script)
+		conn, err := sql.OpenDB(impl).Conn(t.Context())
+		require.NoError(t, err)
+		got, err := txOpen(t.Context(), conn)
+		require.Equal(t, tc.wantErrs, err != nil, tc.err)
+		require.Equal(t, tc.want, got, tc.err)
+		require.Equal(t, []string{"SET AUTOCOMMIT = TRUE"}, impl.execs)
 	}
 }
 
@@ -124,6 +119,14 @@ func TestScriptErrLine(t *testing.T) {
 	} {
 		require.Equal(t, want, scriptErrLine(stmt, errors.New(msg)), msg)
 	}
+
+	// The position can be in a view, a procedure or an executed string.
+	view := "[DIVIDE_BY_ZERO] SQLSTATE: 22012 == SQL of VIEW a.b.c (line 3, position 1) =="
+	require.Zero(t, scriptErrLine(stmt, errors.New(view)))
+	require.Equal(t, 11, scriptErrLine(stmt, errors.New(view+"\n1/0\n== SQL (line 2, position 1) ==")))
+	for _, text := range []string{"CALL p(\n1\n);", "BEGIN\nCALL p();\nEND;", "EXECUTE IMMEDIATE\n'SELECT a';", ""} {
+		require.Zero(t, scriptErrLine(sqlsplit.Stmt{Text: text, Line: 10}, errors.New("(line 2, pos 0)")), text)
+	}
 }
 
 // resultConn is a sqldriver.Conn whose QueryContext returns itself, as rows that have a
@@ -134,6 +137,12 @@ type resultConn struct {
 	vals      []string
 	err       error
 	closed    int
+	execs     []string
+}
+
+func (c *resultConn) ExecContext(_ context.Context, stmt string, _ []sqldriver.NamedValue) (sqldriver.Result, error) {
+	c.execs = append(c.execs, stmt)
+	return sqldriver.RowsAffected(0), c.err
 }
 
 func (c *resultConn) QueryContext(context.Context, string, []sqldriver.NamedValue) (sqldriver.Rows, error) {
@@ -167,7 +176,7 @@ func TestScript_EmptyResult(t *testing.T) {
 		conn     resultConn
 		wantCols int
 	}{
-		{"BEGIN END", resultConn{name: "Result", typ: "STRING"}, 0},
+		{"BEGIN IF a THEN SELECT 1; END IF; END", resultConn{name: "Result", typ: "STRING"}, 0},
 		{"CALL p()", resultConn{name: "Result", typ: "STRING"}, 0},
 		{"BEGIN SELECT 'a' AS Result; END", resultConn{name: "Result", typ: "STRING", vals: []string{"a", "b"}}, 1},
 		{"BEGIN SELECT 'a' AS a; END", resultConn{name: "a", typ: "STRING"}, 1},
