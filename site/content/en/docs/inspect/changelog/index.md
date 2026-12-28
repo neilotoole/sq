@@ -42,7 +42,7 @@ This change affects `sq inspect @sales --expand` ([field reference](/docs/inspec
 
 - [`location`](/docs/inspect/source#source-location) now masks a secret parameter, such as
   `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as `${a:b}`.
-  Before, the value was shown. To show it, add `--reveal`. ([#2101])
+  Before, the value was shown. To show it, add `--reveal`. ([#2409])
 
 ### Table output
 
@@ -326,7 +326,6 @@ each revision.
 [#1949]: https://github.com/neilotoole/sq/pull/1949
 [#1984]: https://github.com/neilotoole/sq/pull/1984
 [#2058]: https://github.com/neilotoole/sq/pull/2058
-[#2101]: https://github.com/neilotoole/sq/issues/2101
 [#2137]: https://github.com/neilotoole/sq/pull/2137
 [#2182]: https://github.com/neilotoole/sq/pull/2182
 [#2236]: https://github.com/neilotoole/sq/pull/2236
@@ -336,3 +335,4 @@ each revision.
 [#2288]: https://github.com/neilotoole/sq/pull/2288
 [#2319]: https://github.com/neilotoole/sq/pull/2319
 [#2351]: https://github.com/neilotoole/sq/pull/2351
+[#2409]: https://github.com/neilotoole/sq/pull/2409
