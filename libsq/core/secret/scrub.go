@@ -200,6 +200,9 @@ func valueForms(v string) []string {
 	// Encoding a string to a strings.Builder can't fail.
 	_ = enc.Encode(v)
 	forms = append(forms, unquoted(strings.TrimSuffix(sb.String(), "\n")))
+	// json.Marshal also escapes <, > and &.
+	htmlSafe, _ := json.Marshal(v)
+	forms = append(forms, unquoted(string(htmlSafe)))
 
 	for _, encoded := range []string{
 		url.QueryEscape(v),

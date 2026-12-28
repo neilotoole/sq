@@ -31,6 +31,18 @@ func TestScrubber(t *testing.T) {
 		{[]string{"p@ss w#rd"}, "p%40ss+w%23rd p%40ss%20w%23rd p@ss%20w%23rd", "xxxxx xxxxx xxxxx"},
 		{[]string{"a/b:c"}, "a%2Fb%3Ac a%2fb%3ac", "xxxxx xxxxx"},
 		{[]string{"tab\there\"q"}, `"tab\there\"q"`, `"xxxxx"`},
+		// Non-ASCII characters quoted as ASCII.
+		{[]string{"pässwörd1"}, `"p\u00e4ssw\u00f6rd1"`, `"xxxxx"`},
+		// Control characters, as JSON and as %q quote them.
+		{[]string{"pass\x01word"}, `pass\u0001word`, "xxxxx"},
+		{[]string{"pässwörd\x01"}, `pässwörd\x01`, "xxxxx"},
+		// JSON, with and without HTML escaping.
+		{[]string{"ab<c>&defg"}, `ab\u003cc\u003e\u0026defg`, "xxxxx"},
+		{[]string{"pass<\x01>word"}, `pass<\u0001>word`, "xxxxx"},
+		// Characters are counted, not bytes: six of them make a short value.
+		{[]string{"pässwö"}, "xpässwöx", "xpässwöx"},
+		// Matches that touch.
+		{[]string{"abcdefgh", "ijklmnop"}, "abcdefghijklmnop", "xxxxx"},
 		// Matches that overlap.
 		{[]string{"hunter2", "hunter2pass"}, "hunter2pass", "xxxxx"},
 		{[]string{"abcdefgh", "efghijkl"}, "abcdefghijkl", "xxxxx"},
