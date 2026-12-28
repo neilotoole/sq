@@ -47,14 +47,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	}
 	md.DBProduct, md.DBVersion, md.DBSemver = versionFields(sess.version)
 
-	// Check the schema while loading the properties, to save a round trip.
-	g, gCtx := errgroup.WithContext(ctx)
-	g.Go(func() error { return checkSchemaExists(gCtx, db, sess.catalog, sess.schema) })
-	g.Go(func() (err error) {
-		md.DBProperties, err = getDBProperties(gCtx, db)
-		return err
-	})
-	if err = g.Wait(); err != nil {
+	if err = checkSchemaExists(ctx, db, sess.catalog, sess.schema); err != nil {
 		return nil, err
 	}
 

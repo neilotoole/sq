@@ -67,7 +67,8 @@ city                        table  600    city_id, city, country_id, last_update
 and its keys and indexes. There's an example in [Inspect a table](#inspect-table).
 
 A large schema can take a few seconds or longer to inspect. If you only need details of the source
-itself, use [`--overview`](#source-overview).
+itself, use [`--overview`](#source-overview). To include the database settings, use
+[`--overview -v`](#source-overview) with YAML or JSON.
 
 ## Inspect a table {#inspect-table}
 
@@ -130,6 +131,35 @@ db_semver: v18.7.0
 user: sakila
 size: 16864959
 ```
+
+To see the database version and settings together, use **`--overview -v`** with YAML or JSON.
+SQLite and rqlite can include a list of tables and views in `db_properties.table_list`.
+
+| What you want                     | Command                                      |
+| --------------------------------- | -------------------------------------------- |
+| Source details, including version | `sq inspect @sakila/pg --overview --yaml`    |
+| Source details and settings       | `sq inspect @sakila/pg --overview -v --yaml` |
+| Settings alone                    | `sq inspect @sakila/pg --dbprops --yaml`     |
+
+The database version appears at the top level. The settings appear under
+[`db_properties`](/docs/inspect/source#source-db_properties) when the driver provides them.
+
+```shell {output=yaml}
+$ sq inspect @sakila/pg --overview -v --yaml
+# ...
+schema: public
+catalog: sakila
+# ...
+db_version: "18.7"
+# ...
+db_properties:
+  DateStyle: ISO, MDY
+  IntervalStyle: postgres
+  TimeZone: UTC
+  # ...
+```
+
+[Full YAML output](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview-verbose.yaml)
 
 `--overview` works only for a source, not for a table.
 
@@ -268,7 +298,8 @@ See the [Diagrams](/docs/inspect/diagrams) page.
 
 ## Database properties
 
-Use `--dbprops` to see the database's own settings and properties:
+Use `--dbprops` for the database settings alone. To see the database version and settings together,
+use [`--overview -v`](#source-overview) with `--yaml` or `--json`.
 
 ```shell
 $ sq inspect @sakila/pg --dbprops
@@ -280,8 +311,8 @@ allow_alter_system                           true
 ...
 ```
 
-The properties are very different from one database to another. See the
-[database properties reference](/docs/inspect/dbprops) for examples. `--dbprops` works only for a
+For SQLite's list-valued pragmas and examples from other engines, see the
+[database properties reference](/docs/inspect/dbprops). `--dbprops` works only for a
 source, not for a table.
 
 ## Catalogs

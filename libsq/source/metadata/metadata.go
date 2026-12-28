@@ -58,7 +58,12 @@ type Source struct { //nolint:govet // field alignment
 
 	// DBSemver is the database version in semantic version form, such as
 	// "v8.0.36". Omitted when the version cannot be parsed.
+	// When db_dialect is present, use db_dialect.semver for SQL features.
 	DBSemver string `json:"db_semver,omitempty" yaml:"db_semver,omitempty"`
+
+	// DBDialect describes the SQL dialect when it belongs to a different
+	// product from the server, such as SQLite on rqlite.
+	DBDialect *Dialect `json:"db_dialect,omitempty" yaml:"db_dialect,omitempty"`
 
 	// User is the username, if applicable.
 	User string `json:"user,omitempty" yaml:"user,omitempty"`
@@ -83,6 +88,16 @@ type Source struct { //nolint:govet // field alignment
 	// DBProperties contains driver-specific settings in verbose output, when available.
 	// Values may be scalars, objects or arrays.
 	DBProperties map[string]any `json:"db_properties,omitempty" yaml:"db_properties,omitempty"`
+}
+
+// Dialect identifies the product whose SQL a source executes.
+type Dialect struct {
+	// Name is the product name, such as SQLite.
+	Name string `json:"name" yaml:"name"`
+	// Version is the reported dialect version.
+	Version string `json:"version,omitempty" yaml:"version,omitempty"`
+	// Semver is the dialect version in semantic version form, when available.
+	Semver string `json:"semver,omitempty" yaml:"semver,omitempty"`
 }
 
 // Table returns the named table, or nil.
@@ -111,7 +126,7 @@ func clonePtr[T any](p *T) *T {
 
 // Clone returns a deep copy of s. If s is nil, nil is returned.
 //
-// The Size pointer and the Tables are deep-copied. DBProperties is
+// DBDialect, Size, and Tables are deep-copied. DBProperties is
 // copied one level deep: the map itself is independent, but nested
 // reference values (maps/slices stored as the any value) are shared
 // with the original. Treat DBProperties values as read-only.
@@ -141,6 +156,7 @@ func (s *Source) Clone() *Source {
 		DBProduct:  s.DBProduct,
 		DBVersion:  s.DBVersion,
 		DBSemver:   s.DBSemver,
+		DBDialect:  clonePtr(s.DBDialect),
 		User:       s.User,
 		Size:       clonePtr(s.Size),
 		TableCount: s.TableCount,
