@@ -1,7 +1,9 @@
 package libsq_test
 
 import (
+	"database/sql"
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -12,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -865,6 +868,10 @@ func TestQuery_join_listedTables(t *testing.T) {
 			query:   `@sakila_duck.actor, @sakila_sl3.film_actor | join(.film_actor, .actor_id)`,
 			wantErr: "table @sakila_sl3.film_actor has no matching join",
 		},
+		{
+			query:   `@sakila_duck.actor, .film_actor:x | join(@sakila_sl3.film_actor:x, .actor_id)`,
+			wantErr: "table @sakila_duck.film_actor:x has no matching join",
+		},
 	} {
 		t.Run(tu.Name(tc.query), func(t *testing.T) {
 			t.Parallel()
@@ -883,6 +890,54 @@ func TestQuery_join_listedTables(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, sink.Recs, 3)
 		})
+	}
+}
+
+// TestQuery_join_listedTables_rows verifies that a query with listed tables reads
+// each table from the right source.
+func TestQuery_join_listedTables_rows(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	coll := &source.Collection{}
+	for _, name := range []string{"q", "o"} {
+		fpath := filepath.Join(tu.TempDir(t), name+".db")
+		db, err := sql.Open("sqlite3", fpath)
+		require.NoError(t, err)
+		_, err = db.Exec(fmt.Sprintf(`CREATE TABLE a (id INTEGER, v TEXT); INSERT INTO a VALUES (1, '%[1]s.a');
+CREATE TABLE b (id INTEGER, w TEXT); INSERT INTO b VALUES (1, '%[1]s.b');`, name))
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+		require.NoError(t, coll.Add(&source.Source{
+			Handle:   "@" + name,
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.ToSlash(fpath),
+		}))
+	}
+	_, err := coll.SetActive("@q", false)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		query string
+		want  []any
+	}{
+		{query: `.a, .b | join(@q.b, .id) | .a.v, .b.w`, want: []any{"q.a", "q.b"}},
+		{query: `@o.a, .b | join(.b, .id) | .a.v, .b.w`, want: []any{"o.a", "o.b"}},
+		{query: `@q | .a, @o.b | join(@o.b, .id) | .a.v, .b.w`, want: []any{"q.a", "o.b"}},
+		{query: `@active | @q.a | join(.b, .id) | .a.v, .b.w`, want: []any{"q.a", "q.b"}},
+		{query: `@o | .a, @active.b | join(@q.b, .id) | .a.v, .b.w`, want: []any{"o.a", "q.b"}},
+		{query: `@q | @o.a | join(@q.b, .id) | .a.v, .b.w`, want: []any{"o.a", "q.b"}},
+		{query: `@q | @o.a, .b | join(@active.b, .id) | .a.v, .b.w`, want: []any{"o.a", "q.b"}},
+		{
+			query: `.a, .b, .b:x | join(.b:x, .id) | join(@q.b:y, .x.id == .y.id) | .a.v, .x.w, .y.w`,
+			want:  []any{"q.a", "q.b", "q.b"},
+		},
+		{query: `.a | .id, count | .v`, want: []any{"q.a"}},
+	} {
+		sink, err := th.QuerySLQWithContext(tc.query, &libsq.QueryContext{Collection: coll, Grips: th.Grips()})
+		require.NoError(t, err, tc.query)
+		require.Len(t, sink.Recs, 1, tc.query)
+		require.Equal(t, tc.want, []any(sink.Recs[0]), tc.query)
 	}
 }
 

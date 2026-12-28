@@ -186,12 +186,12 @@ func checkStartSource(qc *QueryContext, a *ast.AST) error {
 // The handles in a must be those of its sources: see useSourceHandles.
 func checkListedTables(qc *QueryContext, a *ast.AST) error {
 	// A table without a handle belongs to the source of the leftmost table.
-	leftHandle := qc.Collection.ActiveHandle()
-	if left := ast.NewInspector(a).FindFirstTableSelector(); left != nil && left.Handle() != "" {
+	var leftHandle string // Empty if that table has no handle either.
+	if left := ast.NewInspector(a).FindFirstTableSelector(); left != nil {
 		leftHandle = left.Handle()
 	}
 	handleOf := func(tbl *ast.TblSelectorNode) string {
-		return cmp.Or(tbl.Handle(), leftHandle)
+		return cmp.Or(tbl.Handle(), leftHandle, qc.Collection.ActiveHandle())
 	}
 
 	for i, seg := range a.Segments() {
@@ -229,8 +229,8 @@ func checkListedTables(qc *QueryContext, a *ast.AST) error {
 			if match < 0 {
 				text := ast.ElementText(tbl)
 				if !strings.HasPrefix(text, "@") {
-					// In "@a | .t, .u", the source of .u is @a.
-					text = tbl.Handle() + text
+					// In "@a.t, .u" or "@a | .t, .u", the source of .u is @a.
+					text = cmp.Or(tbl.Handle(), leftHandle) + text
 				}
 				return errz.Errorf("table %s has no matching join", text)
 			}

@@ -654,13 +654,18 @@ func getSchemaTargetViaQuery(cmd *cobra.Command, args []string) (*source.Source,
 	if targetErr == nil && target == active {
 		return active, nil
 	}
+
+	// Check the rest of the query as if its unknown sources exist. One may exist
+	// only when the query runs, as @stdin does. Otherwise, targetErr reports it.
+	coll := ru.Config.Collection.Clone()
 	for _, handle := range qs.reads {
-		// The source may exist only when the query runs, as @stdin does.
-		if _, err = ru.Config.Collection.Get(handle); err != nil {
-			return nil, err
+		if !coll.IsExistingSource(handle) {
+			if err = coll.Add(&source.Source{Handle: handle}); err != nil {
+				return nil, err
+			}
 		}
 	}
-	if err = libsq.CheckSLQ(cmd.Context(), run.NewQueryContext(ru, nil), slq); err != nil {
+	if err = libsq.CheckSLQ(cmd.Context(), &libsq.QueryContext{Collection: coll}, slq); err != nil {
 		return active, nil //nolint:nilerr // The query is invalid.
 	}
 	return target, targetErr

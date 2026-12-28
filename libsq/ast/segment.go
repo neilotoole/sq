@@ -185,8 +185,12 @@ const (
 func verifySegments(a *AST) error {
 	var prev Node // The first element of the previous segment.
 	for i, seg := range a.segs {
+		if err := verifyAllRows(seg); err != nil {
+			return err
+		}
 		elems := seg.Children()
 		if len(elems) == 0 {
+			prev = nil
 			continue
 		}
 
@@ -228,14 +232,37 @@ func verifySegments(a *AST) error {
 				continue
 			}
 			if kind != firstKind || kind == elemClause {
-				return errorf("invalid query: {%s} can't share a segment with {%s}",
-					ElementText(elem), ElementText(elems[0]))
+				return errorf(msgSharedSegment, ElementText(elem), ElementText(elems[0]))
 			}
 		}
 		prev = elems[0]
 	}
 	return nil
 }
+
+// verifyAllRows returns an error if seg has the row range ".[]" and another
+// element. That range means all rows, so it has no node: see VisitRowRange.
+func verifyAllRows(seg *SegmentNode) error {
+	ctx, ok := seg.context().(*slq.SegmentContext)
+	if !ok {
+		return nil
+	}
+	elems := ctx.AllElement()
+	if len(elems) < 2 {
+		return nil
+	}
+	for i, elem := range elems {
+		if rr := elem.RowRange(); rr == nil || rr.COLON() != nil || len(rr.AllNN()) > 0 {
+			continue
+		}
+		// Name the first element last, as verifySegments does.
+		return errorf(msgSharedSegment, elems[max(i, 1)].GetText(), elems[0].GetText())
+	}
+	return nil
+}
+
+// msgSharedSegment is the error for two elements that can't be in one segment.
+const msgSharedSegment = "invalid query: {%s} can't share a segment with {%s}"
 
 // msgNotAtStart is the error for a source or table that's named after the start
 // of the query, and not in a join.

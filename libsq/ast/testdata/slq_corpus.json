@@ -64,6 +64,18 @@
     "result": "ok"
   },
   {
+    "query": ".[] | .a",
+    "result": "no selectable segments"
+  },
+  {
+    "query": ".[], .[]",
+    "result": "invalid query: {.[]} can't share a segment with {.[]}"
+  },
+  {
+    "query": ".[], .a",
+    "result": "invalid query: {.a} can't share a segment with {.[]}"
+  },
+  {
     "query": ".a",
     "result": "ok"
   },
@@ -224,12 +236,20 @@
     "result": "ok"
   },
   {
+    "query": ".a | .[]",
+    "result": "ok"
+  },
+  {
     "query": ".a | .b",
     "result": "ok"
   },
   {
     "query": ".a | .v, .a.w, count, sum(.v):s, .v + 1, \"x\", $x",
     "result": "ok"
+  },
+  {
+    "query": ".a | .v, .w, .[]",
+    "result": "invalid query: {.[]} can't share a segment with {.v}"
   },
   {
     "query": ".a | .v, @o.b",
@@ -260,6 +280,10 @@
     "result": "invalid query: {@o.b} isn't at the start of the query"
   },
   {
+    "query": ".a | group_by(.v) | .[] | having(.v > 1)",
+    "result": "invalid query: {having(.v>1)} isn't directly after group_by()"
+  },
+  {
     "query": ".a | group_by(.v) | where(.v > 1) | having(.v > 1)",
     "result": "invalid query: {having(.v>1)} isn't directly after group_by()"
   },
@@ -288,6 +312,10 @@
     "result": "ok"
   },
   {
+    "query": ".a | where(.v > 1), .[]",
+    "result": "invalid query: {.[]} can't share a segment with {where(.v>1)}"
+  },
+  {
     "query": ".a | where(.v > 1), order_by(.v-)",
     "result": "invalid query: {order_by(.v-)} can't share a segment with {where(.v>1)}"
   },
@@ -306,6 +334,10 @@
   {
     "query": ".a, .[0:3]",
     "result": "invalid query: {.[0:3]} can't share a segment with {.a}"
+  },
+  {
+    "query": ".a, .[]",
+    "result": "invalid query: {.[]} can't share a segment with {.a}"
   },
   {
     "query": ".a, .b | join(.b, .v)",
@@ -2564,6 +2596,18 @@
     "result": "ok"
   },
   {
+    "query": "@q | .[] | .a",
+    "result": "no selectable segments"
+  },
+  {
+    "query": "@q | .[] | @o.a",
+    "result": "invalid query: {@o.a} isn't at the start of the query"
+  },
+  {
+    "query": "@q | .[] | @q.a",
+    "result": "invalid query: {@q.a} isn't at the start of the query"
+  },
+  {
     "query": "@q | .a",
     "result": "ok"
   },
@@ -2606,6 +2650,10 @@
   {
     "query": "@q | .a |\n\t.b, )",
     "result": "line 2, col 6: unexpected ')'"
+  },
+  {
+    "query": "@q | .a | .[]",
+    "result": "ok"
   },
   {
     "query": "@q | .a | .v .w",
@@ -2762,6 +2810,10 @@
   {
     "query": "@q | 日\r⃝",
     "result": "line 1, col 6: unexpected '日'"
+  },
+  {
+    "query": "@q, .[] | .a",
+    "result": "invalid query: {.[]} can't share a segment with {@q}"
   },
   {
     "query": "@q, .a",

@@ -26,6 +26,15 @@ func TestSegment(t *testing.T) {
 	assert.IsType(t, (*ColSelectorNode)(nil), segs[3].Children()[0])
 }
 
+// TestParse_allRowsBeforeTable verifies that a table after the row range ".[]",
+// which has no node, is an error, and doesn't cause a panic.
+func TestParse_allRowsBeforeTable(t *testing.T) {
+	for _, input := range []string{`@q | .[] | .a`, `.[] | .a`} {
+		_, err := Parse(lgt.New(t), input)
+		require.EqualError(t, err, "no selectable segments", input)
+	}
+}
+
 // TestParse_Segments verifies that a query with an element that sq can't use is
 // an error, rather than the element being ignored.
 func TestParse_Segments(t *testing.T) {
@@ -73,6 +82,22 @@ func TestParse_Segments(t *testing.T) {
 		{input: `.a | unique, .v`, wantErr: `{.v} can't share a segment with {unique}`},
 		{input: `.a | .v, unique`, wantErr: `{unique} can't share a segment with {.v}`},
 		{input: `.a | join(.b, .v), .a.v`, wantErr: `{.a.v} can't share a segment with {join(.b,.v)}`},
+
+		// The range ".[]" has no node.
+		{input: `.a | .[]`},
+		{input: `@q | .a | .[]`},
+		{input: `.a, .[]`, wantErr: `{.[]} can't share a segment with {.a}`},
+		{input: `.[], .a`, wantErr: `{.a} can't share a segment with {.[]}`},
+		{input: `.[], .[]`, wantErr: `{.[]} can't share a segment with {.[]}`},
+		{input: `@q, .[] | .a`, wantErr: `{.[]} can't share a segment with {@q}`},
+		{input: `.a | .v, .w, .[]`, wantErr: `{.[]} can't share a segment with {.v}`},
+		{input: `.a | where(.v > 1), .[]`, wantErr: `{.[]} can't share a segment with {where(.v>1)}`},
+		{input: `@q | .[] | @o.a`, wantErr: `{@o.a}` + notAtStart},
+		{input: `@q | .[] | @q.a`, wantErr: `{@q.a}` + notAtStart},
+		{
+			input:   `.a | group_by(.v) | .[] | having(.v > 1)`,
+			wantErr: `{having(.v>1)} isn't directly after group_by()`,
+		},
 
 		// The text of an element includes its alias.
 		{input: `@q.a:x, unique`, wantErr: `{unique} can't share a segment with {@q.a:x}`},

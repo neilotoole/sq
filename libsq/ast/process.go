@@ -36,7 +36,7 @@ func narrowTblSel(_ *Walker, node Node) error {
 	// A handle is always its segment's only element: see verifySegments.
 	prev := seg.Prev().Children()
 	if len(prev) == 0 {
-		return nil
+		return nil // The previous segment is ".[]".
 	}
 	if handleNode, ok := prev[0].(*HandleNode); ok {
 		// this means that this selector must be a table selector
