@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -29,6 +30,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
+	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -432,7 +434,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	drvr, err := ru.DriverRegistry.DriverFor(src.Type)
+	drvr, err := ru.DriverRegistry.DriverFor(src.Type())
 	if err != nil {
 		return err
 	}
@@ -499,7 +501,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 // runs for the same file from failing. The ping only opens a local file, so it
 // doesn't hold up other commands for long.
 func pingAddedSource(ctx context.Context, ru *run.Run, drvr driver.Driver, src *source.Source) error {
-	if src.Type == drivertype.DuckDB {
+	if src.Type() == drivertype.DuckDB {
 		lock, err := ru.ConfigStore.Lockfile()
 		if err != nil {
 			return errz.Wrap(err, "failed to get config lock")
@@ -535,7 +537,7 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 
 		if !cmdFlagChanged(cmd, flag.Handle) {
 			var err error
-			if src.Handle, err = suggestHandleForAdd(cfg.Collection, typedLoc); err != nil {
+			if src.Handle, err = suggestHandleForAdd(cfg.Collection, driverForHandle(cmd), typedLoc); err != nil {
 				return err
 			}
 			if err = source.ValidNewHandle(src.Handle); err != nil {
@@ -571,8 +573,8 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 // it since sq add created or verified it. Call requireKeyringEntries with the
 // config lock held: prune takes the lock too, so it can't delete the entry
 // between the check and the save.
-func requireKeyringEntries(ctx context.Context, loc string) error {
-	refs, err := secret.ExtractRefs(loc)
+func requireKeyringEntries(ctx context.Context, loc location.Loc) error {
+	refs, err := loc.Refs()
 	if err != nil {
 		return err
 	}
@@ -591,26 +593,40 @@ func requireKeyringEntries(ctx context.Context, loc string) error {
 	return nil
 }
 
+// driverForHandle returns the type to suggest a handle for: drivertype.Pg if that's
+// the value of --driver, or else drivertype.None, which leaves it to the location's
+// scheme. Only Postgres has a grammar, and with any other type, sq wouldn't use it to
+// check a Postgres URL for a password.
+func driverForHandle(cmd *cobra.Command) drivertype.Type {
+	val, _ := cmd.Flags().GetString(flag.AddDriver)
+	if typ := drivertype.Type(strings.TrimSpace(val)); typ == drivertype.Pg {
+		return typ
+	}
+	return drivertype.None
+}
+
 // handleForAdd honors --handle and warns when the URL needs a generic handle.
 func handleForAdd(cmd *cobra.Command, coll *source.Collection, loc string) (string, error) {
 	if cmdFlagChanged(cmd, flag.Handle) {
 		handle, _ := cmd.Flags().GetString(flag.Handle)
 		return handle, nil
 	}
-	handle, err := suggestHandleForAdd(coll, loc)
+	typ := driverForHandle(cmd)
+	handle, err := suggestHandleForAdd(coll, typ, loc)
 	if err != nil {
 		return "", err
 	}
-	if location.HasAmbiguousUserinfo(loc) {
-		lg.FromContext(cmd.Context()).Warn("Using a generic handle to avoid including part of a URL password",
+	if location.Parse(typ, loc).Ambiguous() {
+		lg.FromContext(cmd.Context()).Warn("Using a generic handle: can't tell which part of the location is the password",
 			lga.Handle, handle)
 	}
 	return handle, nil
 }
 
-// suggestHandleForAdd returns a handle for loc that isn't used in coll.
-func suggestHandleForAdd(coll *source.Collection, loc string) (string, error) {
-	handle, err := source.SuggestHandle(coll, drivertype.None, loc)
+// suggestHandleForAdd returns a handle for loc that isn't used in coll. For typ, see
+// driverForHandle.
+func suggestHandleForAdd(coll *source.Collection, typ drivertype.Type, loc string) (string, error) {
+	handle, err := source.SuggestHandle(coll, typ, loc)
 	if err != nil {
 		return "", errz.Wrap(err, "unable to suggest a handle: use --handle flag")
 	}
@@ -623,7 +639,7 @@ func suggestHandleForAdd(coll *source.Collection, loc string) (string, error) {
 func hasLocationPlaceholder(loc string) (bool, error) {
 	refs, err := secret.ExtractRefs(loc)
 	if err != nil {
-		if location.TypeOf(loc) == location.TypeHTTP {
+		if location.KindOf(loc) == location.KindHTTP {
 			return false, errz.New("parse placeholders in remote location: invalid syntax")
 		}
 		return false, errz.Wrap(err, "parse placeholders in location")
@@ -745,7 +761,7 @@ func mungeLocationForType(ctx context.Context, typ drivertype.Type, loc string) 
 // driver-prefixed file-DB paths (sqlite3:, duckdb:) are covered
 // separately post-munge via fileDBPath.
 func checkFileLocationEscape(loc string, hasPlaceholder bool) error {
-	if hasPlaceholder || location.TypeOf(secret.Unescape(loc)) != location.TypeFile {
+	if hasPlaceholder || location.KindOf(secret.Unescape(loc)) != location.KindFile {
 		return nil
 	}
 	return checkPathEscape(loc)
@@ -779,7 +795,7 @@ func checkPathEscape(typedPath string) error {
 // for other driver types and for non-file forms (e.g. duckdb
 // ":memory:").
 func fileDBPath(typ drivertype.Type, loc string) (string, bool) {
-	src := &source.Source{Type: typ, Location: loc}
+	src := &source.Source{Location: location.Parse(typ, loc)}
 	if typ == drivertype.SQLite {
 		p, err := sqlite3.PathFromLocation(src)
 		return p, err == nil
@@ -876,13 +892,13 @@ func resolveDriverType(
 		if err != nil {
 			return "", errz.Wrapf(err,
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
-				location.RedactForDiagnostics(loc, false), flag.AddDriver, flag.SkipVerify)
+				location.Parse(drivertype.None, loc), flag.AddDriver, flag.SkipVerify)
 		}
 		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
 			// Show a generic error with the redacted template.
-			shown := location.RedactForDiagnostics(loc, false)
+			shown := location.Parse(drivertype.None, loc)
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
@@ -918,18 +934,18 @@ func resolveDriverType(
 // driverTypeFromResolved infers a driver type from a placeholder's
 // resolved value WITHOUT leaking the value into logs or error
 // messages. URL-shaped DSNs (postgres://..., mysql://..., etc.)
-// are classified via location.Parse alone: DriverType is set by
+// are classified via location.ParseFields alone: DriverType is set by
 // scheme without any logging-side-effect path. Other resolved values
 // fall through to Files.DetectType.
 //
 // Errors returned to callers must be generic; in particular,
-// callers must NOT wrap them with the resolved string. location.Parse's
+// callers must NOT wrap them with the resolved string. location.ParseFields's
 // own errors may include the bad string, so they're swallowed here.
 func driverTypeFromResolved(
 	ctx context.Context, ru *run.Run, handle, resolved string,
 ) (drivertype.Type, error) {
 	// A Databricks location in a non-canonical form, such as a JDBC URL,
-	// is recognized before Parse and DetectType, which don't know those
+	// is recognized before ParseFields and DetectType, which don't know those
 	// forms. The classifier's errors never include the location.
 	if !ioz.IsPathToRegularFile(resolved) {
 		_, ok, err := location.ClassifyDatabricks(resolved, false)
@@ -941,7 +957,7 @@ func driverTypeFromResolved(
 		}
 	}
 
-	fields, err := location.Parse(resolved)
+	fields, err := location.ParseFields(resolved)
 	if err != nil {
 		// Don't propagate err: it may contain the resolved DSN.
 		return drivertype.None, errz.New("could not parse resolved location")
@@ -1029,7 +1045,9 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 		if drvr, err = ru.DriverRegistry.DriverFor(typ); err != nil {
 			return loc, "", err
 		}
-		if _, err = drvr.ValidateSource(&source.Source{Type: typ, Location: loc}); err != nil {
+		// loc is unescaped already, so it isn't a template.
+		probe := &source.Source{Location: location.ParseLiteral(typ, loc)}
+		if _, err = drvr.ValidateSource(probe); err != nil {
 			return loc, "", err
 		}
 	}
@@ -1128,7 +1146,7 @@ func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
 	// composition-aware rewriting of the stored value. Such sources
 	// get the standard connection-error hints instead. This mirrors
 	// ValidateSource, which also skips grammar checks for placeholders.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return err
 	}
@@ -1155,13 +1173,13 @@ func detectConnParamsForAdd(ctx context.Context, cmd *cobra.Command,
 		return nil
 	}
 
-	mergedLoc, err := location.MergeQuery(src.Location, params)
+	mergedLoc, err := location.MergeQuery(src.Location.Reveal(), params)
 	if err != nil {
 		return err
 	}
-	src.Location = mergedLoc
+	src.Location = src.Location.WithText(mergedLoc)
 	lg.FromContext(ctx).Debug("Conn param detection rewrote location",
-		lga.Src, src.Handle, lga.Loc, src.RedactedLocation())
+		lga.Src, src.Handle, lga.Loc, src.Location.Display())
 	return nil
 }
 
@@ -1205,15 +1223,20 @@ func filterToAdvertisedParams(ctx context.Context, drvr driver.Driver,
 // readPassword reads piped input silently. Interactive prompts go to stderr
 // so stdout contains only the command result.
 func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
+	if ctx.Err() != nil {
+		// Don't show the prompt.
+		return nil, errz.Err(context.Cause(ctx))
+	}
+
 	stdin := ru.Stdin
 	stat, err := stdin.Stat()
 	if err != nil {
 		return nil, errz.Err(err)
 	}
 	if stat.Mode()&os.ModeCharDevice == 0 {
-		b, err := io.ReadAll(stdin)
-		if err != nil {
-			return nil, errz.Err(err)
+		var b []byte
+		if b, err = awaitInput(ctx, func() ([]byte, error) { return io.ReadAll(stdin) }); err != nil {
+			return nil, err
 		}
 		return bytes.TrimSuffix(b, []byte("\n")), nil
 	}
@@ -1221,21 +1244,76 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 	fmt.Fprintf(ru.ErrOut, "Password: %s ", ru.Writers.PrErr.Hint.Sprint("[ENTER]"))
 	defer fmt.Fprintln(ru.ErrOut)
 
-	// Allow cancellation while waiting for terminal input. The buffered
-	// channel lets the reader exit even if the caller has already returned.
-	type result struct {
-		err      error
-		password []byte
+	fd := int(stdin.Fd())
+	state, err := term.GetState(fd)
+	if err != nil {
+		return nil, errz.Err(err)
 	}
+	echo, err := termz.EchoEnabled(fd)
+	if err != nil {
+		return nil, err
+	}
+	passwd, err := awaitInput(ctx, func() ([]byte, error) { return term.ReadPassword(fd) })
+	if ctx.Err() != nil {
+		restoreTerminal(ctx, fd, state, echo, 100*time.Millisecond)
+		return nil, errz.Err(context.Cause(ctx))
+	}
+	return passwd, err
+}
+
+// restoreTerminal restores the terminal fd to state after a call to
+// term.ReadPassword is abandoned. ReadPassword turns off echo, and turns it on
+// again only when its read returns, which is too late if sq is exiting. The echo
+// arg is true if echo was on before the call to ReadPassword.
+func restoreTerminal(ctx context.Context, fd int, state *term.State, echo bool, maxWait time.Duration) {
+	// ReadPassword runs in another goroutine, and may not have turned off echo
+	// yet. If it did so after the terminal was restored, echo would stay off.
+	// So wait for echo to go off, but no longer than maxWait: that never happens
+	// if ReadPassword didn't start or has already returned. Check echo itself,
+	// not the whole state, because Ctrl-C changes another flag on macOS.
+	//
+	// If echo was already off, it can't show whether ReadPassword has made its
+	// other changes, such as turning on line input. So wait for all of maxWait.
+	for deadline := time.Now().Add(maxWait); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if on, err := termz.EchoEnabled(fd); err != nil || (echo && !on) {
+			break
+		}
+	}
+	lg.WarnIfError(lg.FromContext(ctx), "Restore terminal", term.Restore(fd, state))
+}
+
+// awaitInput returns the result of read, which reads user input from stdin.
+// If ctx is canceled, it returns the cancellation error at once, even if read
+// is still waiting for input. In that case read is left running, so use
+// awaitInput only where cancellation ends the command. If ctx is already
+// canceled, read isn't called.
+func awaitInput[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	var zero T
+	if ctx.Err() != nil {
+		return zero, errz.Err(context.Cause(ctx))
+	}
+
+	type result struct {
+		val T
+		err error
+	}
+	// The channel is buffered so that the goroutine can exit even if
+	// awaitInput has already returned.
 	done := make(chan result, 1)
 	go func() {
-		b, readErr := term.ReadPassword(int(stdin.Fd()))
-		done <- result{err: readErr, password: b}
+		val, err := read()
+		done <- result{val: val, err: err}
 	}()
+
 	select {
 	case <-ctx.Done():
-		return nil, errz.Err(ctx.Err())
+		return zero, errz.Err(context.Cause(ctx))
 	case r := <-done:
-		return r.password, errz.Err(r.err)
+		// If both are ready, select picks one at random. Don't act on
+		// input after a cancellation.
+		if ctx.Err() != nil {
+			return zero, errz.Err(context.Cause(ctx))
+		}
+		return r.val, errz.Err(r.err)
 	}
 }

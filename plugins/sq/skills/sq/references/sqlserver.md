@@ -18,8 +18,19 @@ with **`-p`** so the password is prompted rather than embedded in the URL:
 sq add -p 'sqlserver://user@localhost?database=dbname'
 ```
 
+## SQL scripts
+
+Run a script with `sq sql --src @ms --script schema.sql`. A line with only `GO` ends a batch, as in
+`sqlcmd`, and `GO 5` runs it five times. Each batch counts as one statement. If a statement fails,
+the server usually still runs the rest of its batch, and then the script stops. For all or nothing,
+begin with `BEGIN TRANSACTION`, and put `COMMIT` in a batch of its own at the end. An error shows its
+own line, but if the batch has an `EXEC`, it's the line where the batch starts. Commands of `sqlcmd`
+fail, such as `:r`, and `QUIT`, `RESET` or `ED` on a line of its own. `$(name)` isn't replaced, and
+`PRINT` output isn't shown. The script must be in UTF-8. Put a `GO` after every thousand or so
+`INSERT` statements: the server is slow to compile huge batches.
+
 ## Schema and catalog
 
 SQL Server uses [schema and catalog](https://sq.io/docs/concepts/#schema--catalog) concepts. Use **`--src.schema`** when querying to target a schema (e.g. `INFORMATION_SCHEMA`, `dbo`).
 
-The SLQ **`schema()`** builtin reflects the **database user's default schema**, not necessarily `--src.schema` (differs from Postgres). Details: [SQL Server driver notes](https://sq.io/docs/drivers/sqlserver/).
+`--src.schema` applies to SLQ, including the **`schema()`** builtin, but not to native SQL: an unqualified name in `sq sql` still refers to the **database user's default schema** (differs from Postgres). The destination of **`--insert`** and the tables of **`sq tbl`** are in the source's schema, if it has one set. Details: [SQL Server driver notes](https://sq.io/docs/drivers/sqlserver/).

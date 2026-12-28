@@ -82,8 +82,8 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 
 		// An option of another driver can't be set on the source, but one
 		// already saved there can still be deleted. See #2103.
-		if isOtherDriverOpt(src.Type, opt) && !cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
-			return errOtherDriverOpt(opt, src.Type, src.Handle)
+		if isOtherDriverOpt(src.Type(), opt) && !cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
+			return errOtherDriverOpt(opt, src.Type(), src.Handle)
 		}
 
 		if src.Options == nil {
@@ -91,7 +91,7 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 		}
 
 		o = src.Options
-		opt = optForSrcType(src.Type, opt)
+		opt = optForSrcType(src.Type(), opt)
 	}
 
 	if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {

@@ -1055,15 +1055,8 @@ func TestQuery_string_like(t *testing.T) {
 			wantErrContains: "like() second argument must be a string literal or column selector",
 		},
 		{
-			// *ast.TblSelectorNode RHS (`.actor` — bare table, not a
-			// column) is silently accepted: renderSelectorNode renders
-			// it as a quoted identifier, producing nonsensical-but-valid
-			// SQL. The current lenient stance is consistent with where /
-			// orderby, which use the same selector helper. We pin the
-			// SQL shape (skipExec since the resulting query references
-			// an identifier that doesn't resolve to a column at runtime)
-			// so any future stricter dispatch in ParseLikePatternArgs is
-			// a deliberate change, not silent drift.
+			// In an expression, `.actor` is a column, even if a table has that
+			// name. The query isn't executed, because there's no such column.
 			name:    "like/table-selector-rhs-renders-as-identifier",
 			in:      `@sakila | .actor | where(like(.first_name, .actor))`,
 			wantSQL: `SELECT * FROM "actor" WHERE "first_name" LIKE "actor"`,

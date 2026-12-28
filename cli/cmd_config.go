@@ -112,7 +112,7 @@ func configOptions(cmd *cobra.Command) (*options.Registry, output.ConfigOptions,
 		return nil, output.ConfigOptions{}, err
 	}
 
-	opts := filterOptionsForSrc(src.Type, ru.OptionsRegistry.Opts()...)
+	opts := filterOptionsForSrc(src.Type(), ru.OptionsRegistry.Opts()...)
 	reg := &options.Registry{}
 	reg.Add(opts...)
 

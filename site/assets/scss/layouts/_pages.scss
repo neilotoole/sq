@@ -7,6 +7,12 @@
   content: "";
 }
 
+// An anchor for a section that has moved to another page, such as in the table of functions in
+// /docs/query. Keep its line clear of the sticky header.
+.docs-content span[id] {
+  scroll-margin-top: 7rem;
+}
+
 .anchor {
   visibility: hidden;
 }

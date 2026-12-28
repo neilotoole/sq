@@ -19,6 +19,8 @@ func TestExecModeFor(t *testing.T) {
 		{"INSERT INTO t SELECT 1", dialect.ExecModeExec},
 		{"MERGE t USING u ON FALSE WHEN NOT MATCHED THEN INSERT ROW", dialect.ExecModeExec},
 		{"TRUNCATE TABLE t", dialect.ExecModeExec},
+		{"insert: BEGIN SELECT 1; END", dialect.ExecModeQuery},
+		{"`update`: LOOP SELECT 1; BREAK; END LOOP", dialect.ExecModeQuery},
 		{"SELECT 1", dialect.ExecModeQuery},
 		{"select 1", dialect.ExecModeQuery},
 		{"WITH x AS (SELECT 1) SELECT * FROM x", dialect.ExecModeQuery},

@@ -45,6 +45,15 @@ from this host`. A single node has no peers to discover.
 - **`level`**: read consistency. `none` (fastest, may be stale), `weak`, `linearizable`, `strong` (safest). See [rqlite consistency](https://rqlite.io/docs/api/read-consistency/).
 - **`disableClusterDiscovery`**: `true` or `false`. Set `true` for single-node localhost (see above). Leave off (the default) for multi-node clusters so leader redirects and failover work automatically.
 
+## SQL scripts
+
+Run a script with `sq sql --src @rq --script schema.sql`. Each statement runs in its own transaction,
+so if one fails, what ran before it stays. `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` and `RELEASE` are
+errors: remove them from a `sqlite3` dump. A statement can take 10 seconds, unless the location has a
+higher `timeout`. Put many rows in each `INSERT`. Write `RETURNING` with a space after it: before
+rqlite 10.11, `sq` can't get the rows if a new line follows, and reports an error. Scripts need rqlite
+7.18 or later, and a user with both the `query` and `execute` permissions.
+
 ## Notes
 
 - rqlite executes SQLite SQL, so queries written for `@sqlite_handle` translate verbatim to `@rqlite_handle`.

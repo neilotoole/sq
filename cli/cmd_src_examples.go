@@ -6,10 +6,14 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func exampleAddedSource() *source.Source {
-	return &source.Source{Handle: "@sakila", Type: drivertype.SQLite, Location: "sqlite3:///home/alex/sakila.db"}
+	return &source.Source{
+		Handle:   "@sakila",
+		Location: location.Parse(drivertype.SQLite, "sqlite3:///home/alex/sakila.db"),
+	}
 }
 
 func exampleMovedGroup() *source.Group {
@@ -21,7 +25,7 @@ func exampleMovedGroup() *source.Group {
 func exampleConfiguredSource() *source.Source {
 	pg := sakilaSource()
 	return &source.Source{
-		Handle: pg.Handle, Type: pg.Driver, Location: pg.Location,
+		Handle: pg.Handle, Location: pg.Location,
 		Options: options.Options{"conn.max-open": 10, "conn.open-timeout": 30 * time.Second},
 	}
 }
@@ -40,4 +44,15 @@ func exampleSourceGroup() *source.Group {
 	g, err := exampleCollection().Tree(source.RootGroup)
 	panicOn(err)
 	return g
+}
+
+// exampleRecord returns src as sq writes it. The example locations have no
+// secrets to mask.
+func exampleRecord(src *source.Source) *source.Record {
+	return src.Record(location.Loc.Display)
+}
+
+// exampleGroupRecord returns g as sq writes it.
+func exampleGroupRecord(g *source.Group) *source.GroupRecord {
+	return g.Record(location.Loc.Display)
 }

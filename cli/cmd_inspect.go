@@ -37,13 +37,15 @@ By default, source inspection includes tables and views. This can take
 time for large schemas. To limit the output, choose one of these flags
 when inspecting a source.
 
-  --overview   Show source metadata without listing tables or views.
-  --dbprops    Show properties of the underlying database.
+  --overview   Skip detailed metadata for each table and view.
+  --dbprops    Show only the database properties.
   --catalogs   List the catalogs available through the source.
   --schemata   List the schemas in the source's active catalog.
 
-Use --verbose for more detail in text output. In JSON and YAML, --verbose
-includes db_properties when available in source and overview output.
+In JSON and YAML, -v (--verbose) adds db_properties when available.
+Use --overview -v to see the database version and settings together.
+SQLite and rqlite settings can include a table_list pragma that lists
+tables and views. In text output, -v shows more detail.
 
 Use --jsonschema to preview the JSON output structure without connecting
 to the source. The source need not exist.
@@ -80,11 +82,14 @@ Use --html with --output to save a standalone page.`,
   # Write the HTML schema doc to a file instead of stdout.
   $ sq inspect --html @pg1 -o pg1-schema.html
 
-  # Show only the DB properties for @pg1.
-  $ sq inspect --dbprops @pg1
+  # Show source metadata without per-table details.
+  $ sq inspect @pg1 --overview
 
-  # Show only the source metadata (and not schema details).
-  $ sq inspect --overview @pg1
+  # Include the database settings in the overview (YAML or JSON).
+  $ sq inspect @pg1 --overview -v --yaml
+
+  # Show just the database settings.
+  $ sq inspect @pg1 --dbprops --yaml
 
   # List the schemas in @pg1.
   $ sq inspect --schemata @pg1
@@ -138,7 +143,8 @@ Use --html with --output to save a standalone page.`,
 	cmd.Flags().BoolP(flag.InspectSchemata, flag.InspectSchemataShort, false, flag.InspectSchemataUsage)
 
 	setFlagDescription(cmd, OptFormat.Flag().Name, "Choose a format for metadata or a schema diagram.")
-	setFlagDescription(cmd, flag.InspectOverview, "Omit the tables, table count and view count from the source metadata.")
+	setFlagDescription(cmd, flag.InspectOverview, "Omit the top-level tables, table_count and view_count fields. "+
+		"Use --overview -v with JSON or YAML to include db_properties when available.")
 	setFlagDescription(cmd, flag.InspectDBProps, "Return the underlying database's driver-specific properties.")
 	setFlagDescription(cmd, flag.InspectCatalogs, "List the catalogs available through the source.")
 	setFlagDescription(cmd, flag.InspectSchemata, "List the database schemas in the active catalog.")
@@ -151,6 +157,13 @@ Use --html with --output to save a standalone page.`,
 	// The driver flag can be used if data is piped to sq over stdin.
 	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeIngestDriverType))
+	// The ingest flags the query commands take, so that piped data that
+	// needs one, such as a semicolon-delimited CSV, can be inspected as it's
+	// queried (#1709).
+	addOptionFlag(cmd.Flags(), driver.OptIngestHeader)
+	addOptionFlag(cmd.Flags(), csv.OptDelim)
+	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Key(), completeStrings(csv.NamedDelims()...)))
+	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 
@@ -247,8 +260,9 @@ func execInspect(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	fm := getFormat(cmd, o)
 	if err = errBinaryFormatToTerminal(
-		getFormat(cmd, o),
+		fm,
 		cmdFlagChanged(cmd, flag.FileOutput),
 		termz.IsTerminal(ru.Stdout),
 	); err != nil {
@@ -353,7 +367,26 @@ func execInspect(cmd *cobra.Command, args []string) error {
 		return ru.Writers.Metadata.DBProperties(props)
 	}
 
-	overviewOnly := req.mode == flag.InspectOverview
+	return writeSourceMetadata(ctx, ru, src, grip, fm, req.mode == flag.InspectOverview)
+}
+
+// writeSourceMetadata writes the full source or overview for sq inspect.
+// Only verbose JSON and YAML include database properties.
+func writeSourceMetadata(ctx context.Context, ru *run.Run, src *source.Source, grip driver.Grip,
+	fm format.Format, overviewOnly bool,
+) error {
+	var properties map[string]any
+	if OptVerbose.Get(src.Options) && isFormat(fm, format.JSON, format.YAML) {
+		// Read settings before metadata queries can change session state. SQLite,
+		// for example, registers some pragma modules on their first use.
+		db, err := grip.DB(ctx)
+		if err != nil {
+			return errz.Wrapf(err, "failed to read %s database properties", src.Handle)
+		}
+		if properties, err = grip.SQLDriver().DBProperties(ctx, db); err != nil {
+			return errz.Wrapf(err, "failed to read %s database properties", src.Handle)
+		}
+	}
 
 	srcMeta, err := grip.SourceMetadata(ctx, overviewOnly)
 	if err != nil {
@@ -368,17 +401,10 @@ func execInspect(cmd *cobra.Command, args []string) error {
 	// expand decorator (see expand_writer.go) then applies --expand
 	// expansion centrally, so the displayed value is the stored
 	// template by default, or the expanded value when --expand is set.
-	// SecretsResolved is carried so the decorator skips re-expanding an
-	// already-resolved location (e.g. a stdin source), matching the
-	// guard on the source/group/collection expand paths.
+	// The decorator skips a location that's already resolved, such as that
+	// of a stdin source.
 	srcMeta.Location = src.Location
-	srcMeta.SecretsResolved = src.SecretsResolved
-
-	// This is a bit hacky, but it works... if not "--verbose", then just zap
-	// the DBVars, as we usually don't want to see those
-	if !OptVerbose.Get(src.Options) {
-		srcMeta.DBProperties = nil
-	}
+	srcMeta.DBProperties = properties
 
 	return ru.Writers.Metadata.SourceMetadata(srcMeta, !overviewOnly)
 }

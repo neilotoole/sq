@@ -9,14 +9,15 @@ import (
 	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
-// TestSourceWriter_SecretsResolved verifies that the source writer
+// TestSourceWriter_Resolved verifies that the source writer
 // masks a resolved location as literal text, as "sq ls --expand"
 // renders it. Text shaped like a ${scheme:path} placeholder in a
 // resolved location came from a secret value, so it must not be
 // preserved as a template.
-func TestSourceWriter_SecretsResolved(t *testing.T) {
+func TestSourceWriter_Resolved(t *testing.T) {
 	const pw = "p_ssW0rd"
 	tests := []struct {
 		name    string
@@ -27,20 +28,16 @@ func TestSourceWriter_SecretsResolved(t *testing.T) {
 			// The short form masks credential-shaped text in a file name.
 			name: "short",
 			src: &source.Source{
-				Handle:          "@data",
-				Type:            drivertype.CSV,
-				Location:        "/data/${file:alice:" + pw + "@db}.csv",
-				SecretsResolved: true,
+				Handle:   "@data",
+				Location: location.ParseLiteral(drivertype.CSV, "/data/${file:alice:"+pw+"@db}.csv"),
 			},
 		},
 		{
 			// The resolved password is literally "${env:p_ssW0rd}".
 			name: "verbose",
 			src: &source.Source{
-				Handle:          "@app",
-				Type:            drivertype.SQLite,
-				Location:        "sqlite3:///data/app.db?_auth_pass=${env:" + pw + "}",
-				SecretsResolved: true,
+				Handle:   "@app",
+				Location: location.ParseLiteral(drivertype.SQLite, "sqlite3:///data/app.db?_auth_pass=${env:"+pw+"}"),
 			},
 			verbose: true,
 		},

@@ -30,6 +30,7 @@ const moreHelp = `More help:
   sq help flags             Browse all query and global flags
   sq help examples          See more examples
   sq help --all             Show the full reference
+  sq help --json            Describe all commands as JSON
 
 Documentation: https://sq.io
 `
