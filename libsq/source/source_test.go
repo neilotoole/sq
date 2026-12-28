@@ -516,6 +516,104 @@ func TestCollection_RenameGroup_conflictsWithSource(t *testing.T) {
 	require.Error(t, err, "should be a conflict error")
 }
 
+// TestCollection_RenameGroup_ignoresOwnHandles verifies that the sources in a
+// renamed group don't conflict with each other's old handles, whatever order
+// they're renamed in, because they all move. A conflict with a source outside
+// the group is still an error, and changes nothing.
+func TestCollection_RenameGroup_ignoresOwnHandles(t *testing.T) {
+	testCases := []struct {
+		name            string
+		handles         []string
+		oldGroup        string
+		newGroup        string
+		activeGroup     string
+		want            []string
+		wantActiveGroup string
+		wantErr         string
+	}{
+		{
+			name:     "to_root_own_name_last",
+			handles:  []string{"@sakila/sakila", "@sakila/pg"},
+			oldGroup: "sakila", newGroup: "/", activeGroup: "sakila",
+			want: []string{"@sakila", "@pg"}, wantActiveGroup: "/",
+		},
+		{
+			name:     "to_root_own_name_first",
+			handles:  []string{"@sakila/sakila", "@sakila/zeta"},
+			oldGroup: "sakila", newGroup: "/", activeGroup: "sakila",
+			want: []string{"@sakila", "@zeta"}, wantActiveGroup: "/",
+		},
+		{
+			name:     "to_parent_own_name",
+			handles:  []string{"@prod/db/db", "@prod/db/zeta", "@prod/x"},
+			oldGroup: "prod/db", newGroup: "prod", activeGroup: "prod/db",
+			want: []string{"@prod/db", "@prod/zeta", "@prod/x"}, wantActiveGroup: "prod",
+		},
+		{
+			name:     "to_subgroup_named_after_member",
+			handles:  []string{"@prod/db", "@prod/x"},
+			oldGroup: "prod", newGroup: "prod/db", activeGroup: "prod",
+			want: []string{"@prod/db/db", "@prod/db/x"}, wantActiveGroup: "prod/db",
+		},
+		{
+			name:     "active_subgroup",
+			handles:  []string{"@prod/a/b/x", "@prod/y"},
+			oldGroup: "prod", newGroup: "dev", activeGroup: "prod/a",
+			want: []string{"@dev/a/b/x", "@dev/y"}, wantActiveGroup: "dev/a",
+		},
+		{
+			name:     "active_group_with_same_prefix",
+			handles:  []string{"@prod/x", "@prod2/y"},
+			oldGroup: "prod", newGroup: "dev", activeGroup: "prod2",
+			want: []string{"@dev/x", "@prod2/y"}, wantActiveGroup: "prod2",
+		},
+		{
+			name:     "handle_exists_outside_group",
+			handles:  []string{"@prod/a", "@prod/b", "@b"},
+			oldGroup: "prod", newGroup: "/", activeGroup: "prod",
+			wantErr: "new handle @b already exists",
+		},
+		{
+			name:     "group_exists_outside_group",
+			handles:  []string{"@prod/a", "@prod/b", "@b/x"},
+			oldGroup: "prod", newGroup: "/", activeGroup: "prod",
+			wantErr: `new handle @b conflicts with existing group "b"`,
+		},
+		{
+			name:     "nests_under_handle_outside_group",
+			handles:  []string{"@prod/a", "@prod/b/x", "@dev/b"},
+			oldGroup: "prod", newGroup: "dev", activeGroup: "prod",
+			wantErr: `group "dev/b" conflicts with existing handle @dev/b`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			coll := &source.Collection{}
+			for _, handle := range tc.handles {
+				require.NoError(t, coll.Add(newSource(handle)))
+			}
+			_, err := coll.SetActive(tc.handles[0], false)
+			require.NoError(t, err)
+			require.NoError(t, coll.SetActiveGroup(tc.activeGroup))
+
+			_, err = coll.RenameGroup(tc.oldGroup, tc.newGroup)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				require.ElementsMatch(t, tc.handles, coll.Handles(), "a failed rename changes nothing")
+				require.Equal(t, tc.handles[0], coll.ActiveHandle())
+				require.Equal(t, tc.activeGroup, coll.ActiveGroup())
+				return
+			}
+
+			require.NoError(t, err)
+			require.ElementsMatch(t, tc.want, coll.Handles())
+			require.Equal(t, tc.want[0], coll.ActiveHandle())
+			require.Equal(t, tc.wantActiveGroup, coll.ActiveGroup())
+		})
+	}
+}
+
 func TestCollection_MoveHandleToGroup(t *testing.T) {
 	coll := &source.Collection{}
 
