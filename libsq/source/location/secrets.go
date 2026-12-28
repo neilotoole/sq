@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/base64"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -16,6 +17,69 @@ import (
 
 // This file has the rules for which parts of a location are secret, and so are masked in
 // errors and logs. In display.go are the rules for which parts of it are shown.
+
+// HasSecret returns true if there's a password or other secret in l's text. If that's the text
+// in sq.yml, the secret is in that file.
+//
+// It's anything that Display masks, except for a placeholder, an empty password, or part of a
+// file's path, such as "/data/10:30@home.csv". For Postgres, Display also masks some text that
+// isn't a secret, because it can't tell, and then HasSecret returns true too.
+func (l Loc) HasSecret() bool {
+	d := l.data()
+	if p, ok := d.parse(); ok {
+		if p.err == nil && p.hasTail() {
+			// Display masks all that follows a placeholder at the start, even if it's only the
+			// name of the database, as in "${env:BASE}/sakila". So read the rest as if the
+			// placeholder is the start of a URL.
+			return Parse(drivertype.Pg, "postgres://h"+d.text[p.prefix:]).HasSecret()
+		}
+		return p.masked() || slices.ContainsFunc(p.secrets(), func(pt part) bool {
+			// Part of a user is masked only in case a placeholder has the ":" before a password.
+			return pt.kind != partUser && pt.start < pt.end && !isPlaceholders(p.shape[pt.start:pt.end])
+		})
+	}
+
+	mask := redactRaw
+	scheme, _, _ := strings.Cut(d.text, ":")
+	if isFileDBScheme(scheme) || filepath.IsAbs(d.text) || strings.HasPrefix(d.text, "/") {
+		mask = maskSecretQueryParams // It's the path of a file.
+	}
+
+	text := d.text
+	var masked string
+	if d.resolved {
+		masked = mask(text, nil)
+	} else {
+		// A placeholder in the password position is masked too.
+		text = withoutPasswordRefs(text)
+		masked = withPlaceholdersPreserved(text, mask)
+	}
+	// Don't compare the text itself, because masking can escape other parts of a URL.
+	return strings.Count(masked, "xxxxx") > strings.Count(text, "xxxxx")
+}
+
+// withoutPasswordRefs returns text without each password that's only placeholders, and the ":"
+// before it. For example, "mysql://alice:${env:PW}@h" becomes "mysql://alice@h".
+func withoutPasswordRefs(text string) string {
+	refs, err := secret.RefSpans(text)
+	if err != nil {
+		return text
+	}
+	var sb strings.Builder
+	pos := 0
+	for i := 0; i < len(refs); i++ {
+		start, end := refs[i][0], refs[i][1]
+		for i+1 < len(refs) && refs[i+1][0] == end {
+			i++
+			end = refs[i][1]
+		}
+		if start > pos && text[start-1] == ':' && strings.HasPrefix(text[end:], "@") {
+			sb.WriteString(text[pos : start-1])
+			pos = end
+		}
+	}
+	return sb.String() + text[pos:]
+}
 
 // RegisterSecrets adds the secrets in l, which is resolved, to s. Arg refValues has the value of
 // each placeholder in the location that l was resolved from.

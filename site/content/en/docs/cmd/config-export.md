@@ -23,7 +23,7 @@ dumped as they appear in the file.
 # Export to stdout (placeholders preserved)
 $ sq config export
 
-# Export to a file. The output file is created with mode 0600.
+# Export to a file. Its mode is always set to 0600.
 $ sq config export -o sq.bak.yml
 ```
 

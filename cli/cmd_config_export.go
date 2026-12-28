@@ -39,9 +39,9 @@ snapshot suitable for transferring between machines, at the cost of
 writing every referenced secret in plaintext. Resolution may fail
 per-source if a keyring entry, envar, or file is missing.
 
-When --output is used, the output file is created with mode 0600 (the
-same permission sq uses for the live config file), since the export
-may contain credentials regardless of whether --expand was set.`,
+When --output is used, the file's mode is always set to 0600, even if it
+already exists, since the export may contain credentials regardless of
+whether --expand was set.`,
 		RunE: execConfigExport,
 		Example: `  # Export to stdout (placeholders preserved)
   $ sq config export
@@ -125,7 +125,7 @@ func execConfigExport(cmd *cobra.Command, _ []string) error {
 		return errz.Wrap(err, "config export: create parent dir")
 	}
 
-	if err = ioz.WriteFileAtomic(fpath, data, ioz.RWPerms); err != nil {
+	if err = ioz.WriteFilePrivate(fpath, data); err != nil {
 		return errz.Wrap(err, "config export: write")
 	}
 	return nil

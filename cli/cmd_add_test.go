@@ -1925,3 +1925,92 @@ func TestCmdAdd_MalformedPlaceholder(t *testing.T) {
 	require.NotContains(t, tr.ErrOut.String(), canary)
 	require.NotContains(t, log.String(), canary)
 }
+
+// TestCmdAdd_StoreKeyring_AnySecret verifies that sq add moves a location to the
+// keyring if it has any secret, and not only a password before the "@" of a URL.
+func TestCmdAdd_StoreKeyring_AnySecret(t *testing.T) {
+	testCases := []struct {
+		typ drivertype.Type
+		loc string
+	}{
+		{drivertype.Pg, "postgres://localhost/sakila?user=alice&password=hunter2"},
+		{drivertype.DuckDB, "duckdb:///data/x.duckdb?s3_secret_access_key=hunter2"},
+		{drivertype.CSV, "https://acme.com/x.csv?token=hunter2"},
+	}
+	for _, tc := range testCases {
+		for _, fromConfig := range []bool{false, true} {
+			t.Run(tu.Name(tc.typ, "config", fromConfig), func(t *testing.T) {
+				gokeyring.MockInit()
+				tr := testrun.New(testh.New(t).Context, t, nil)
+				args := []string{"add", tc.loc, "--handle", "@h", "--driver", tc.typ.String(), "--skip-verify"}
+				if fromConfig {
+					tr.Run.Config.Options["secrets.store"] = "keyring"
+				} else {
+					args = append(args, "--store", "keyring")
+				}
+				require.NoError(t, tr.Exec(args...))
+
+				src, err := tr.Run.Config.Collection.Get("@h")
+				require.NoError(t, err)
+				got, err := gokeyring.Get("sq", extractKeyringID(t, src.Location.Reveal()))
+				require.NoError(t, err)
+				require.Equal(t, tc.loc, got)
+			})
+		}
+	}
+}
+
+// TestCmdAdd_StoreKeyring_NoSecret verifies the error if there's nothing to put in
+// the keyring.
+func TestCmdAdd_StoreKeyring_NoSecret(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	err := tr.Exec("add", "duckdb:///data/x.duckdb?access_mode=read_only",
+		"--handle", "@h", "--skip-verify", "--store", "keyring")
+	require.EqualError(t, err, "--store keyring requires a password or other secret in the URL, or --password")
+}
+
+// TestCmdAdd_Placeholder_PasswordRejected verifies that sq add doesn't ignore -p if
+// the location has a placeholder.
+func TestCmdAdd_Placeholder_PasswordRejected(t *testing.T) {
+	for _, loc := range []string{"${env:DSN}", "postgres://alice@${env:DB_HOST}/sakila"} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+			tr.PipeStdin("hunter2\n")
+			err := tr.Exec("add", loc, "--handle", "@h", "--driver", "postgres", "--skip-verify", "-p")
+			require.EqualError(t, err, "--password is not supported when the location has a ${...} placeholder")
+			require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+		})
+	}
+}
+
+// TestCmdAdd_StoreKeyringConfig_WarnsSecretLeft verifies that sq add warns if
+// secrets.store is keyring, but the secret is saved in sq.yml.
+func TestCmdAdd_StoreKeyringConfig_WarnsSecretLeft(t *testing.T) {
+	const secretAndRef = "postgres://alice:hunter2@${env:DB_HOST}/sakila"
+	testCases := []struct {
+		name, store, loc string
+		want             string
+	}{
+		{
+			name: "secret", store: "keyring", loc: secretAndRef,
+			want: "sq: warning: @h: location has both a secret and a placeholder, " +
+				"so the secret is saved in sq.yml, not in the keyring\n",
+		},
+		{name: "inline", store: "inline", loc: secretAndRef},
+		{name: "no_secret", store: "keyring", loc: "postgres://alice:${env:DB_PW}@db/sakila"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			gokeyring.MockInit()
+			tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+			tr.Run.Config.Options["secrets.store"] = tc.store
+			require.NoError(t, tr.Exec("add", tc.loc, "--handle", "@h", "--driver", "postgres", "--skip-verify"))
+			require.Equal(t, tc.want, tr.ErrOut.String())
+
+			src, err := tr.Run.Config.Collection.Get("@h")
+			require.NoError(t, err)
+			require.Equal(t, tc.loc, src.Location.Reveal())
+		})
+	}
+}

@@ -340,3 +340,21 @@ func TestCmdConfigExport_Output_CreatesParentDir(t *testing.T) {
 		}
 	}
 }
+
+// TestCmdConfigExport_Output_ExistingFile verifies that -o makes an existing file
+// private, because the export can have passwords in it.
+func TestCmdConfigExport_Output_ExistingFile(t *testing.T) {
+	tr := testrun.New(testh.New(t).Context, t, nil)
+	out := filepath.Join(tu.TempDir(t), "out.yml")
+	require.NoError(t, os.WriteFile(out, []byte("old"), 0o600))
+	require.NoError(t, os.Chmod(out, 0o644))
+
+	require.NoError(t, tr.Exec("config", "export", "-o", out))
+
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "config.version")
+	if runtime.GOOS != "windows" {
+		require.Equal(t, os.FileMode(0o600), tu.MustStat(t, out).Mode().Perm())
+	}
+}
