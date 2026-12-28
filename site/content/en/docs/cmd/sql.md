@@ -51,7 +51,8 @@ Use `--script` to run a SQL script, such as one that creates and fills a databas
 length. [SQLite](/docs/drivers/sqlite), [rqlite](/docs/drivers/rqlite#sql-scripts),
 [DuckDB](/docs/drivers/duckdb), [Postgres](/docs/drivers/postgres#sql-scripts),
 [MySQL and MariaDB](/docs/drivers/mysql#sql-scripts),
-[ClickHouse](/docs/drivers/clickhouse#sql-scripts), and
+[ClickHouse](/docs/drivers/clickhouse#sql-scripts),
+[Oracle](/docs/drivers/oracle#sql-scripts), and
 [Cassandra](/docs/drivers/cassandra#cql-scripts) support this so far. The script must be in the
 source's own SQL dialect, which for Cassandra is CQL.
 
@@ -136,6 +137,10 @@ transaction. ClickHouse has no transactions by default, and Cassandra has only b
 ran before a failure stays. That's so for rqlite too: it runs each statement in its own transaction,
 and `BEGIN` or `COMMIT` in a script is [an error](/docs/drivers/rqlite#sql-scripts).
 
+In Oracle, a transaction starts with the first change, without a `BEGIN`, so a script that changes
+rows [needs a final `COMMIT;`](/docs/drivers/oracle#sql-scripts). Oracle also commits at each DDL
+statement, such as `CREATE TABLE`.
+
 If the database reports an error, it has usually undone all of the statement's changes. There are
 exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.
 
@@ -145,8 +150,8 @@ still be kept. If you need the rows, put the statement between `BEGIN;` and `COM
 changes are then undone.
 
 A script holds SQL only. Commands of the database's own shell, such as `.mode` in `sqlite3` and
-`duckdb`, `\connect` in `psql`, or `source` in `mysql`, are an error. The exception is `DELIMITER`
-in a script for MySQL or MariaDB.
+`duckdb`, `\connect` in `psql`, `source` in `mysql`, or `PROMPT` in SQL\*Plus, are an error. The
+exception is `DELIMITER` in a script for MySQL or MariaDB.
 
 ## Reference
 

@@ -153,6 +153,13 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 		bar:     bar,
 		support: support,
 	}
+	if support.Start != nil {
+		var end func(ctx context.Context)
+		if end, err = support.Start(conn); err != nil {
+			return res, err
+		}
+		defer end(context.WithoutCancel(ctx))
+	}
 	if support.QueryArgs != nil {
 		if x.queryArgs, err = support.QueryArgs(conn); err != nil {
 			return res, err
@@ -200,6 +207,14 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 	}
 	if txOpen {
 		return res, errz.Errorf("%s: transaction not committed", opts.Name)
+	}
+	if support.Check != nil {
+		if err = support.Check(ctx, conn); err != nil {
+			if ctx.Err() != nil {
+				err = ctx.Err()
+			}
+			return res, betweenErr(err)
+		}
 	}
 	return res, nil
 }

@@ -27,9 +27,10 @@ type Stmt struct {
 	CopyData *CopyData
 
 	// Text is the statement as written, from its first token to its last. The
-	// semicolon that ends it is included, if there is one. If something else ends
-	// it, that isn't included. See Rules.DelimiterCommand. For an INSERT with data
-	// in the script, it ends with the data. See Rules.InsertData.
+	// semicolon that ends it is included, if there is one, other than with
+	// Rules.SlashLines. If something else ends it, that isn't included. See
+	// Rules.DelimiterCommand. For an INSERT with data in the script, it ends with
+	// the data. See Rules.InsertData.
 	Text string
 
 	// Verb is the upper-case keyword that says what the statement does, such as
@@ -130,8 +131,29 @@ type Rules struct {
 	// follows it. See HashComments.
 	HashNeedsSpace bool
 
+	// HashWords means that "#" can be part of a name.
+	HashWords bool
+
 	// SlashComments means that "//" starts a comment, as "--" does.
 	SlashComments bool
+
+	// QQuotes means that strings can be quoted as in q'[it's]' or nq'!it's!'. What
+	// follows the first quote ends the string, with another quote. An opening bracket
+	// ends with the closing one.
+	QQuotes bool
+
+	// SlashLines means that a line with only "/" ends a statement, as in Oracle's
+	// SQL*Plus. If BlockTracker.Ends returns false, nothing else does, other than the
+	// end of the script. The "/" isn't part of the statement, and neither is a
+	// semicolon that ends one, because Oracle doesn't always accept that. If no
+	// statement has started, such a line is an error, because SQL*Plus would run the
+	// previous statement again.
+	SlashLines bool
+
+	// SQLPlusCommands means that the database's own client is SQL*Plus. Its commands,
+	// such as "SET ECHO OFF", are an error. Most end with the line, so what follows
+	// would otherwise be taken for a part of them.
+	SQLPlusCommands bool
 
 	// InsertData means that the data of an INSERT can be in the script, as text in
 	// a format that isn't SQL. In "INSERT INTO t FORMAT CSV 1,a", it's what follows
@@ -352,7 +374,7 @@ func (s *Splitter) next() (Stmt, error) {
 			switch {
 			case !started:
 				return stmt, io.EOF
-			case tracker != nil && !tracker.Ends():
+			case !s.scriptEnds(tracker):
 				return Stmt{Line: stmt.Line}, errz.Errorf("unterminated %s", tracker.Construct())
 			default:
 				return result()
@@ -366,7 +388,10 @@ func (s *Splitter) next() (Stmt, error) {
 		}
 
 		tok := string(s.buf[start:])
-		isEnd := kind == tokDelim || (tok == ";" && s.delim == "" && !s.inVersion && (tracker == nil || tracker.Ends()))
+		isEnd := kind == tokDelim || (tok == ";" && s.semicolonEnds(tracker))
+		if isEnd && s.rules.SlashLines {
+			kind = tokDelim // The semicolon isn't part of the statement.
+		}
 		if kind == tokSpace || (!started && isEnd) {
 			continue
 		}
@@ -384,8 +409,8 @@ func (s *Splitter) next() (Stmt, error) {
 		if kind == tokVersion {
 			continue
 		}
-		if tracker != nil {
-			tracker.Token(tok)
+		if end, err = s.track(tracker, tok); err != nil {
+			return Stmt{Line: stmt.Line}, err
 		}
 		scan.token(kind, tok)
 		if !s.rules.InsertData || scan.verb != "INSERT" {
@@ -399,6 +424,30 @@ func (s *Splitter) next() (Stmt, error) {
 			return result()
 		}
 	}
+}
+
+// semicolonEnds returns true if a semicolon ends the statement. Arg tracker can be
+// nil.
+func (s *Splitter) semicolonEnds(tracker BlockTracker) bool {
+	return s.delim == "" && !s.inVersion && (tracker == nil || tracker.Ends())
+}
+
+// scriptEnds is like semicolonEnds, for the end of the script.
+func (s *Splitter) scriptEnds(tracker BlockTracker) bool {
+	return tracker == nil || tracker.Ends() || s.rules.SlashLines
+}
+
+// track passes tok, which is the last token in s.buf, to tracker, which can be nil.
+// It returns the end of the statement so far.
+func (s *Splitter) track(tracker BlockTracker, tok string) (end int, err error) {
+	if tracker == nil {
+		return len(s.buf), nil
+	}
+	tracker.Token(tok)
+	if t, ok := tracker.(*oracleTracker); ok && t.isForeign() {
+		return s.readForeign()
+	}
+	return len(s.buf), nil
 }
 
 type tokenKind int
@@ -432,6 +481,9 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	}
 	if s.atDelim() {
 		return tokDelim, s.readBytes(len(s.delim))
+	}
+	if s.atSlashLine(started) {
+		return s.readSlashLine(started)
 	}
 	c, err := s.readByte()
 	if errors.Is(err, io.EOF) && s.inVersion {
@@ -488,6 +540,8 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 			s.str = strEnded
 		}
 		return tokOther, s.readQuoted('\'', true, true)
+	case s.peekQQuote(c) > 0:
+		return tokOther, s.readQQuoted(s.peekQQuote(c))
 	case c == '$' && s.rules.DollarQuotes:
 		if tag, ok := s.peekDollarTag(); ok {
 			return tokOther, s.readDollarQuoted(tag)
@@ -523,10 +577,11 @@ func (s *Splitter) isClientCommand(c byte) bool {
 	case '\\':
 		return s.rules.BackslashCommands
 	case 'd', 'D':
-		return s.rules.DelimiterCommand && s.peekDelimiterCommand()
-	default:
-		return false
+		if s.rules.DelimiterCommand {
+			return s.peekDelimiterCommand()
+		}
 	}
+	return s.peekSQLPlusCommand(c) != ""
 }
 
 // readClientCommand reads the rest of a command that starts with c. The error is
@@ -537,9 +592,11 @@ func (s *Splitter) readClientCommand(c byte) error {
 		return s.dotCommandErr()
 	case '\\':
 		return s.readBackslashCommand()
-	default:
+	}
+	if s.rules.DelimiterCommand {
 		return s.readDelimiterCommand()
 	}
+	return errz.Errorf("client command %q is not supported", s.peekSQLPlusCommand(c))
 }
 
 // readByte reads one byte, and appends it to s.buf.
@@ -820,7 +877,12 @@ func (s *Splitter) readDollarQuoted(tag string) error {
 	if err := s.readBytes(len(tag) + 1); err != nil {
 		return err
 	}
-	start, end := len(s.buf), []byte("$"+tag+"$")
+	return s.readQuotedTo("$" + tag + "$")
+}
+
+// readQuotedTo reads the rest of a quoted string, up to and including end.
+func (s *Splitter) readQuotedTo(end string) error {
+	start, suffix := len(s.buf), []byte(end)
 	for {
 		c, err := s.readByte()
 		if errors.Is(err, io.EOF) {
@@ -829,7 +891,7 @@ func (s *Splitter) readDollarQuoted(tag string) error {
 		if err != nil {
 			return err
 		}
-		if c == '$' && bytes.HasSuffix(s.buf[start:], end) {
+		if c == end[len(end)-1] && bytes.HasSuffix(s.buf[start:], suffix) {
 			return nil
 		}
 	}
@@ -886,10 +948,11 @@ func isSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
 }
 
-// isWordByte is like the function of that name, but honors Rules.ASCIIWords and
-// Rules.NoDollarTags.
+// isWordByte is like the function of that name, but honors Rules.ASCIIWords,
+// Rules.NoDollarTags and Rules.HashWords.
 func (s *Splitter) isWordByte(c byte) bool {
-	return isWordByte(c) && (c < utf8.RuneSelf || !s.rules.ASCIIWords) && (c != '$' || !s.rules.NoDollarTags)
+	return isWordByte(c) && (c < utf8.RuneSelf || !s.rules.ASCIIWords) && (c != '$' || !s.rules.NoDollarTags) ||
+		(c == '#' && s.rules.HashWords)
 }
 
 // isWordByte returns true if c can be in an unquoted name, a keyword or a

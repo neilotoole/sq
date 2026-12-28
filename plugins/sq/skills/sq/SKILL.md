@@ -99,7 +99,7 @@ sq sql --src @pg --insert @local.recent 'SELECT * FROM rental WHERE rental_date 
 ```
 
 Pass exactly one statement as the argument. To run a SQL script on SQLite, rqlite, DuckDB,
-Postgres, MySQL, MariaDB, ClickHouse or Cassandra (no other database supports this yet), use
+Postgres, MySQL, MariaDB, ClickHouse, Oracle or Cassandra (no other database supports this yet), use
 `--script`:
 
 ```shell

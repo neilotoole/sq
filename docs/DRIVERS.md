@@ -615,8 +615,8 @@ These are optional, and only some drivers need them:
   check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
   error code alone is ambiguous.
 - **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
-  Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, MySQL, ClickHouse and
-  Cassandra implement it, in the `script.go` of each.
+  Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, MySQL, ClickHouse,
+  Oracle and Cassandra implement it, in the `script.go` of each.
 
   `sq` runs a script as written. It sends the script's statements in order, on one connection,
   without changing them, and sends nothing of its own until the last one has completed. In
@@ -633,7 +633,8 @@ These are optional, and only some drivers need them:
     its body, as SQLite's `CREATE TRIGGER` does. If the database, or its own library, can split a
     script, use it to test the rules, as `TestSplitter_MatchesDuckDB`,
     `TestSplitter_MatchesPostgres`, `TestSplitter_MatchesMySQL`, `TestSplitter_MatchesClickHouse`,
-    `TestSplitter_MatchesRqlite` and `TestSplitter_MatchesCassandra` do.
+    `TestSplitter_MatchesRqlite`, `TestSplitter_MatchesCassandra` and `TestSplitter_MatchesOracle`
+    do.
   - `Classify` says whether a statement returns rows and whether it changes them. Start with
     `driver.DefaultStmtClass`, and handle only what differs.
   - `TxOpen` asks the database whether a transaction is open, so that a script that leaves one open
@@ -645,6 +646,11 @@ These are optional, and only some drivers need them:
     `InsertData`, the data is part of the statement. `QueryArgs` is for a `database/sql` driver
     that needs options for the queries of a script. rqlite's chooses the server's endpoint. Leave them
     nil otherwise.
+  - `Start` prepares the connection, without sending anything, and returns a function that's called
+    when the script has ended. Oracle's turns off the client library's auto-commit, so that a
+    `ROLLBACK` in the script works, and rolls back what the script left open. `Check` finds a problem
+    that the database didn't report as an error. Oracle's looks for PL/SQL that didn't compile. Leave
+    them nil otherwise.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.

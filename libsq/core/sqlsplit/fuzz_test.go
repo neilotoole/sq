@@ -87,6 +87,21 @@ func FuzzSplitter_Cassandra(f *testing.F) {
 	fuzzSplitter(f, sqlsplit.Cassandra(), skipCassandraGap)
 }
 
+// FuzzSplitter_Oracle is like FuzzSplitter, for the rules of Oracle.
+func FuzzSplitter_Oracle(f *testing.F) {
+	for _, seed := range []string{
+		"SELECT q'[a;'b]', nq'!c;'!', 'd\\' FROM t#;\nSELECT 4 / 2 FROM dual\n/\n",
+		"BEGIN\n  x := 4\n/ 2;\nEND;\n/ \nSELECT 1 FROM dual;\n/", "/", "SELECT 1\n/",
+		"CREATE OR REPLACE PACKAGE BODY p AS\n  -- a;\nEND;\n/\n\v\u3000SELECT 1 /* /* */ -- a;\r;\n;",
+		"CREATE JAVA SOURCE NAMED a AS\nclass A { char c = '\"'; }\n/\nSELECT 2;",
+		"WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual\r\n/\r\nSELECT 2;",
+		"SET ROLE a; SET ECHO OFF\n", "REM a;\n", "@a", "SELECT q'[a", "SELECT q'", "<<a>> BEGIN NULL; END;",
+	} {
+		f.Add(seed)
+	}
+	fuzzSplitter(f, sqlsplit.Oracle(), skipOracleGap)
+}
+
 func fuzzSplitter(f *testing.F, rules *sqlsplit.Rules, skipGap func(string) string) {
 	f.Helper()
 	f.Fuzz(func(t *testing.T, input string) {
@@ -226,6 +241,23 @@ func skipCassandraGap(s string) string {
 		if strings.HasPrefix(s, "/*") {
 			if _, after, ok := strings.Cut(s[2:], "*/"); ok {
 				s = after
+			}
+		}
+		if len(s) == before {
+			return s
+		}
+	}
+}
+
+// skipOracleGap is like skipGap, for Oracle.
+func skipOracleGap(s string) string {
+	for {
+		before := len(s)
+		s = strings.TrimLeft(skipGap(s), "\v\u3000")
+		if strings.HasPrefix(s, "/") {
+			// A line that has only "/" ends a statement.
+			if line, rest, _ := strings.Cut(s[1:], "\n"); strings.Trim(line, " \t\r") == "" {
+				s = rest
 			}
 		}
 		if len(s) == before {
