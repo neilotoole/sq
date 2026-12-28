@@ -65,6 +65,13 @@ var displayPostgresTests = []struct {
 	{"postgres://h:5432#password=p@ss/d", "postgres://xxxxx", "=", "", true},
 	{"postgres://h:5432#password=p@ss", "postgres://xxxxx", "=", "", true},
 	{"postgres://alice:p#a=b@h/d", "postgres://xxxxx", "=", "", true},
+	{"postgres://h:5432&password=#P@Q", "postgres://xxxxx", "=", "", true},
+	{"postgres://h:5432&password=p@ss/d", "postgres://xxxxx", "=", "", true},
+	{"postgres://h:5432;PASSWORD=p@ss/d", "postgres://xxxxx", "=", "", true},
+	{
+		"postgres://alice:p&a=b@h/d",
+		"postgres://alice:xxxxx@h/d", "alice@h/d", "postgres://alice@h/d", false,
+	},
 	{"host=h hunter2", "xxxxx", "=", "", true},
 
 	{"${env:DSN}", "=", "=", "=", false},
@@ -123,6 +130,7 @@ var displayPostgresTests = []struct {
 	{"user=alice:hunter2 host=h", "user=xxxxx host=h", "=", "user='' host=h", true},
 	{"host=u:hunter2", "host=xxxxx", "=", "host=''", true},
 	{"host=u:hun ter=2@h", "host=xxxxx ter=xxxxx", "=", "host='' ter=''", true},
+	{"host=u:,hun ter=2@h", "host=xxxxx ter=xxxxx", "=", "host='' ter=''", true},
 	{
 		"postgres://h/d?user=alice:hunter2",
 		"postgres://h/d?user=xxxxx", "h/d", "postgres://h/d?user=", true,
@@ -188,6 +196,7 @@ func TestDisplayPostgres_Rules(t *testing.T) {
 		{"postgres://alice:p=a?ss@h/d", "postgres://alice:xxxxx@h/d"},
 		{"postgres://alice:p=a#ss@h/d", "postgres://alice:xxxxx@h/d"},
 		{"postgres://alice:p&a=b;c=d@h/d", "postgres://alice:xxxxx@h/d"},
+		{"postgres://alice:my&password@h/d", "postgres://alice:xxxxx@h/d"},
 
 		// A login that's the user, host or database.
 		{"postgres://u%3Ahunter2%40db@h/d", masked},
@@ -250,18 +259,21 @@ func TestDisplayPostgres_Host(t *testing.T) {
 	}{
 		{"db", true},
 		{"db:5432", true},
-		{"db:", true},
 		{"h1:5432,h2", true},
 		{"${env:H}:5432", true},
 		{"h:${env:PORT}", true},
 		{"h:${env:A}${env:B}", true},
 		{"::1", true},
 		{"[::1]", true},
+		{"[::1]:5432", true},
 		{"[::1]:5432,[fe80::1%25en0]", true},
 		{"[${env:H}]:5432", true},
 		{"/var/run/a:b", true},
 		{`C:\\run`, true},
 
+		{"db:", false},
+		{"[::1]:", false},
+		{"u:,hunter2", false},
 		{"u:hunter2", false},
 		{"db:5432,u:hunter2", false},
 		{"/var/run/a:b,u:hunter2", false},

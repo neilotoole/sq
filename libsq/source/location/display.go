@@ -42,8 +42,10 @@ func (p parsed) masked() bool {
 				return true
 			}
 		case partPassword:
-			// The password of "h:5432?password=p@ss" is "5432?password=p".
-			if i := strings.IndexAny(text, "?#"); i >= 0 && strings.Contains(text[i:], "=") {
+			// The password of "h:5432?password=p@ss" is "5432?password=p". A "&" or
+			// ";" can be typed instead of the "?".
+			if i := strings.IndexAny(text, "?#"); i >= 0 && strings.Contains(text[i:], "=") ||
+				strings.Contains(strings.ToLower(text), "password=") {
 				return true
 			}
 		case partUser, partHost, partDatabase:
@@ -126,7 +128,8 @@ func (p parsed) hasLogin(pt part) bool {
 }
 
 // hasPassword returns true if host has a ":" in it that isn't before a port, or in
-// an IPv6 address or the path of a socket.
+// an IPv6 address or the path of a socket. An empty port doesn't count, because the
+// host can be from a list: in "u:,hunter2", the password starts with the comma.
 func hasPassword(host string) bool {
 	if isPostgresSocket(host) {
 		return false
@@ -135,8 +138,8 @@ func hasPassword(host string) bool {
 	if isIPv6(addr) && (after == "" || after[0] == ':') {
 		host = after
 	}
-	_, port, _ := strings.Cut(host, ":")
-	return strings.Trim(port, "0123456789") != "" && !isPlaceholders(port)
+	_, port, ok := strings.Cut(host, ":")
+	return ok && (port == "" || strings.Trim(port, "0123456789") != "" && !isPlaceholders(port))
 }
 
 // ambiguous returns true if sq can't tell which part of the location is the

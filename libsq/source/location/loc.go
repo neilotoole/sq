@@ -251,8 +251,8 @@ func (l Loc) Short() string {
 // like one is removed like any other secret.
 //
 // For Postgres, it removes what Display masks, which can be more than a secret:
-// "host=db;user=alice" gives "host=”", because pgx reads all of it as the host. It's
-// also empty if Display masks all that follows a placeholder at the start, as in
+// "host=db;user=alice" gives an empty host, because pgx reads all of it as the host.
+// It's also empty if Display masks all that follows a placeholder at the start, as in
 // "${env:BASE}/x", or if Display would mask all of the result.
 //
 // For any other driver, it removes only the password and the secret query params of
