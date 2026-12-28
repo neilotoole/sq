@@ -157,6 +157,7 @@ func TestToolErrors_Scrubbed(t *testing.T) {
 	tu.IsolatePostgres(t)
 
 	const script = `#!/bin/sh
+echo tool output
 printf 'bad "%s" PGPASSWORD=%s\n' "$*" "$PGPASSWORD" >&2
 exit 3
 `
@@ -197,6 +198,9 @@ exit 3
 				output, logs, err := execPg(t, tc.loc, cmd...)
 				require.Error(t, err)
 				require.Equal(t, 3, errz.ExitCode(err))
+				require.ErrorContains(t, err, strings.Join(cmd[:slices.Index(cmd, "@pg")], " ")+": @pg: ")
+				require.Contains(t, output, "tool output")
+				require.Contains(t, logs, "Executing external cmd")
 
 				require.NotContains(t, output, tc.secret)
 				require.NotContains(t, logs, tc.secret)

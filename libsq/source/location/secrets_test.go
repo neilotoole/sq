@@ -486,6 +486,19 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			drivertype.ClickHouse, "http://h:8123/d?http_proxy=&http_proxy=http://bob:pw1@p1", nil,
 			"Basic Ym9iOnB3MQ==", "Basic Ym9iOnB3MQ==",
 		},
+		// DuckDB's proxy logins: "bob:p@ss1", "bob:pw2", and "bob:" with no password.
+		{
+			drivertype.DuckDB, "duckdb:///x.duckdb?HTTP_PROXY_USERNAME=bob&http_proxy_password=p%40ss1", nil,
+			"Proxy-Authorization: Basic Ym9iOnBAc3Mx", "Proxy-Authorization: Basic xxxxx",
+		},
+		{
+			drivertype.DuckDB, "duckdb:///x.duckdb?azure_proxy_user_name=bob&azure_proxy_password=pw2", nil,
+			"Proxy-Authorization: Basic Ym9iOnB3Mg==", "Proxy-Authorization: Basic xxxxx",
+		},
+		{
+			drivertype.DuckDB, "duckdb:///x.duckdb?http_proxy_username=bob", nil,
+			"Proxy-Authorization: Basic Ym9iOg==", "Proxy-Authorization: Basic Ym9iOg==",
+		},
 	}
 
 	for i, tc := range testCases {
