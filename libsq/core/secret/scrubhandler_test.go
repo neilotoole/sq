@@ -349,8 +349,8 @@ func TestScrubber_Handler_LeftAsIs(t *testing.T) {
 	// With no values to mask, not even a LogValuer is resolved.
 	keep := newKeepHandler()
 	slog.New(newScrubber().Handler(keep)).With("k", lazy{1}).Info("m", "k", lazy{1})
-	require.Equal(t, slog.KindLogValuer, attrsOf((*keep.recs)[0])[0].Value.Kind())
-	require.Equal(t, slog.KindLogValuer, (*keep.attrs)[0].Value.Kind())
+	require.Equal(t, lazy{1}, attrsOf((*keep.recs)[0])[0].Value.Any())
+	require.Equal(t, lazy{1}, (*keep.attrs)[0].Value.Any())
 }
 
 // TestScrubber_Handler_Contract tests the parts of the slog.Handler contract that slogtest doesn't.
