@@ -20,6 +20,10 @@ With `--src`, the result includes applicable options inherited from the base con
 Use `--verbose` to include defaults and help for each option. If your configuration enables
 verbose output, pass `--verbose=false` to get the plain key-value pairs.
 
+With `--src` and `--verbose`, `source` tells you where each value came from. `is_set` is true only
+if the source itself sets the option, so a value inherited from the base configuration has
+`source: "base"` and `is_set: false`.
+
 Run `sq config ls --jsonschema` to preview the {{< jsonschema "config/config-ls" >}} for
 both forms.
 

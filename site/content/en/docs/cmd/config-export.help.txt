@@ -7,11 +7,11 @@ already present in source Locations (such as plaintext credentials in a
 conn string) are dumped as-is, exactly as they appear in your config file.
 
 With --expand, every ${scheme:path} placeholder is fetched from its
-resolver (keyring, env var, or file) and the resolved value is spliced
+resolver (keyring, envar, or file) and the resolved value is spliced
 into the exported Location. This produces a fully self-contained
 snapshot suitable for transferring between machines, at the cost of
 writing every referenced secret in plaintext. Resolution may fail
-per-source if a keyring entry, env var, or file is missing.
+per-source if a keyring entry, envar, or file is missing.
 
 When --output is used, the output file is created with mode 0600 (the
 same permission sq uses for the live config file), since the export

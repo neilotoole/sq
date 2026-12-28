@@ -81,7 +81,10 @@ PENELOPE    2006-02-15
 NICK        2006-02-15
 ```
 
-The tables under [Options](#options) show which options have a flag.
+To see which options have a flag, look at the tables under [Options](#options).
+
+[`sq add`](/docs/cmd/add) is different. It saves flags such as `--ingest.header` as options of the
+new source.
 
 ### Reset an option
 
@@ -152,6 +155,9 @@ http.request.timeout        10s    10s      default
 | `base`    | The option is set in your base config     |
 | `default` | The option isn't set, so it's the default |
 
+For values that are invalid or `null`, see
+[`sq config ls`](/docs/cmd/config-ls#invalid-and-null-values).
+
 <span id="get"></span>
 
 ### See one option
@@ -166,7 +172,7 @@ $ sq config get --src @sales_db conn.max-open
 10
 ```
 
-If the option isn't set, `sq config get` prints an empty line. Add `-v` to see the default:
+If the option isn't set, `sq config get` prints nothing. Add `-v` to see the default:
 
 ```shell
 $ sq config get format -v
@@ -206,8 +212,9 @@ options:
 Options that aren't set are commented out, and show their default values. To set one, remove the `#`
 and change the value. Add `-v` to also see the help text for each option.
 
-When you save, `sq` checks your changes. If something is wrong, such as an option that doesn't apply
-to the source, `sq` prints an error and leaves your config unchanged.
+When you save, `sq` rejects a value of the wrong type, or an option that doesn't apply to the source,
+and leaves your config unchanged. But it ignores an option name that it doesn't know, without telling
+you, so check your spelling, or use an editor that does.
 
 ### Editor support
 
@@ -254,8 +261,8 @@ delete it when you no longer need it.
 ## Logging
 
 `sq` doesn't write a log unless you ask it to. If you're reporting a
-[bug](https://github.com/neilotoole/sq/issues), run the command that fails with `--log`, and include
-the log file in your report:
+[bug](https://github.com/neilotoole/sq/issues), add `--log` to the command that
+fails, and include the log file in your report:
 
 ```shell
 $ sq ping @sales_db --log --log.file sq.log
@@ -267,7 +274,7 @@ To log every command, turn logging on in your config:
 $ sq config set log true
 ```
 
-By default, the log file is in one of these places. To use another, set [`log.file`](#logfile).
+By default, the log file is in one of these places:
 
 | OS      | Log file                   |
 | ------- | -------------------------- |
@@ -275,12 +282,22 @@ By default, the log file is in one of these places. To use another, set [`log.fi
 | Linux   | `~/.cache/sq/sq.log`       |
 | Windows | `%LocalAppData%\sq\sq.log` |
 
+On Linux, if envar `$XDG_CACHE_HOME` is set, `sq` uses that directory instead of `~/.cache`. To see
+the path on your computer, use `-v`. To change it, set [`log.file`](#logfile).
+
+```shell
+$ sq config get log.file -v
+KEY       VALUE  DEFAULT
+log.file         /Users/alice/Library/Logs/sq/sq.log
+```
+
 You can also change the [level](#loglevel) and the [format](#logformat). For a bug report, leave the
 level at `DEBUG`, which is the default and logs the most.
 
 ### If `sq` can't read its config
 
-If `sq.yml` is damaged, `sq` can't read your logging options from it. Use envars instead:
+If `sq.yml` is damaged, `sq` can't read your logging options from it. The `--log` and `--log.file`
+flags still work. You can also use envars:
 
 ```shell
 $ export SQ_LOG=true SQ_LOG_FILE=sq.log
@@ -296,6 +313,8 @@ There's also `SQ_LOG_LEVEL` and `SQ_LOG_FORMAT`.
 Each table shows the default value, and whether there's a flag to set the option for
 [one command](#for-one-command). "Yes" means that the flag has the same name as the option, such as
 `--format.datetime` for `format.datetime`. Not every command has every flag.
+
+<div class="config-options">
 
 <span id="formatting"></span>
 
@@ -380,7 +399,7 @@ $ sq config set result.column.rename '{{.Name}}{{with .Recurrence}}:{{.}}{{end}}
 ```
 
 To name the columns `A`, `B`, `C` and so on, as Excel does, use `'{{.Alpha}}'`. To print every name
-in uppercase, use `'{{.Name | upper}}'`.
+in uppercase, use `'{{.Name | upper}}{{with .Recurrence}}_{{.}}{{end}}'`.
 
 To rename the columns of a file such as a CSV as `sq` reads it, use
 [`ingest.column.rename`](#ingestcolumnrename) instead.
@@ -389,17 +408,17 @@ To rename the columns of a file such as a CSV as `sq` reads it, use
 
 See [Dates and times](/docs/output#dates-and-times) for examples.
 
-| Option                                            | What it does                       | Default            | Flag |
-| ------------------------------------------------- | ---------------------------------- | ------------------ | ---- |
-| [`format.datetime`](#formatdatetime)              | Format of a date with a time       | `RFC3339`          | Yes  |
-| [`format.datetime.number`](#formatdatetimenumber) | Print it as a number, if it is one | `true`             | Yes  |
-| [`format.date`](#formatdate)                      | Format of a date                   | `DateOnly`         | Yes  |
-| [`format.date.number`](#formatdatenumber)         | Print it as a number, if it is one | `true`             | Yes  |
-| [`format.time`](#formattime)                      | Format of a time                   | `TimeOnly`         | Yes  |
-| [`format.time.number`](#formattimenumber)         | Print it as a number, if it is one | `true`             | Yes  |
-| [`format.excel.datetime`](#formatexceldatetime)   | Excel format of a date with a time | `yyyy-mm-dd hh:mm` | Yes  |
-| [`format.excel.date`](#formatexceldate)           | Excel format of a date             | `yyyy-mm-dd`       | Yes  |
-| [`format.excel.time`](#formatexceltime)           | Excel format of a time             | `hh:mm:ss`         | Yes  |
+| Option                                            | What it does                                        | Default            | Flag |
+| ------------------------------------------------- | --------------------------------------------------- | ------------------ | ---- |
+| [`format.datetime`](#formatdatetime)              | Format of a date with a time                        | `RFC3339`          | Yes  |
+| [`format.datetime.number`](#formatdatetimenumber) | In JSON and YAML, print it as a number if it is one | `true`             | Yes  |
+| [`format.date`](#formatdate)                      | Format of a date                                    | `DateOnly`         | Yes  |
+| [`format.date.number`](#formatdatenumber)         | In JSON and YAML, print it as a number if it is one | `true`             | Yes  |
+| [`format.time`](#formattime)                      | Format of a time                                    | `TimeOnly`         | Yes  |
+| [`format.time.number`](#formattimenumber)         | In JSON and YAML, print it as a number if it is one | `true`             | Yes  |
+| [`format.excel.datetime`](#formatexceldatetime)   | Excel format of a date with a time                  | `yyyy-mm-dd hh:mm` | Yes  |
+| [`format.excel.date`](#formatexceldate)           | Excel format of a date                              | `yyyy-mm-dd`       | Yes  |
+| [`format.excel.time`](#formatexceltime)           | Excel format of a time                              | `hh:mm:ss`         | Yes  |
 
 #### `format.datetime`
 
@@ -448,7 +467,7 @@ See [Errors](/docs/errors) and [Logging](#logging) for examples.
 | ------------------------------------------------------ | ---------------------------------------- | ----------------------------- | ---- |
 | [`error.format`](#errorformat)                         | Print errors as `text` or `json`         | `text`                        | Yes  |
 | [`error.format.text.verbose`](#errorformattextverbose) | Print the full report for a syntax error | `true`                        | No   |
-| [`error.stack`](#errorstack)                           | Print a stack trace with an error        | `false`                       | Yes  |
+| [`error.stack`](#errorstack)                           | Print a stack trace with a text error    | `false`                       | Yes  |
 | [`log`](#log)                                          | Write a log                              | `false`                       | Yes  |
 | [`log.file`](#logfile)                                 | Path of the log file                     | [Depends on the OS](#logging) | Yes  |
 | [`log.level`](#loglevel)                               | How much to log                          | `DEBUG`                       | Yes  |
@@ -502,10 +521,10 @@ See [Secrets](/docs/secrets) for how `sq` stores and hides passwords.
 ```shell
 # By default, the password is hidden
 $ sq src -v
-@sales_db  postgres  postgres://alice:xxxxx@db.acme.com/sales
+@hr_db  postgres  postgres://alice:xxxxx@db.acme.com/hr
 
 $ sq src -v --reveal
-@sales_db  postgres  postgres://alice:abc123@db.acme.com/sales
+@hr_db  postgres  postgres://alice:abc123@db.acme.com/hr
 ```
 
 Before v0.54.0, this option was called `redact`, with the opposite meaning. `sq` updates your config
@@ -517,9 +536,9 @@ These options are for [`sq diff`](/docs/diff).
 
 | Option                                     | What it does                              | Default | Flag        |
 | ------------------------------------------ | ----------------------------------------- | ------- | ----------- |
-| [`diff.data.format`](#diffdataformat)      | Format in which to compare rows           | `text`  | `--format`  |
+| [`diff.data.format`](#diffdataformat)      | Output format for rows that differ        | `text`  | `--format`  |
 | [`diff.lines`](#difflines)                 | Lines to show around each difference      | `3`     | `--unified` |
-| [`diff.stop`](#diffstop)                   | Stop after this many different rows       | `3`     | `--stop`    |
+| [`diff.stop`](#diffstop)                   | Most differences to show for each table   | `3`     | `--stop`    |
 | [`diff.max-hunk-size`](#diffmax-hunk-size) | Largest hunk, in lines, to keep in memory | `5000`  | No          |
 
 #### `diff.data.format`
@@ -534,7 +553,7 @@ These options are for [`sq diff`](/docs/diff).
 
 {{< readfile file="../cmd/options/diff.stop.help.txt" code="true" lang="text" >}}
 
-This applies to rows, and not to differences in metadata.
+This applies to rows (`--data`), and not to differences in metadata.
 
 #### `diff.max-hunk-size`
 
@@ -546,19 +565,19 @@ This applies to rows, and not to differences in metadata.
 
 You can set each of these for [one source](#for-one-source).
 
-| Option                                                     | What it does                                | Default         | Flag |
-| ---------------------------------------------------------- | ------------------------------------------- | --------------- | ---- |
-| [`conn.max-open`](#connmax-open)                           | Most connections to open to a database      | `0` (no limit)  | No   |
-| [`conn.max-idle`](#connmax-idle)                           | Most idle connections to keep               | `2`             | No   |
-| [`conn.max-idle-time`](#connmax-idle-time)                 | How long to keep an idle connection         | `2s`            | No   |
-| [`conn.max-lifetime`](#connmax-lifetime)                   | How long to keep any connection             | `10m0s`         | No   |
-| [`conn.open-timeout`](#connopen-timeout)                   | How long to wait for a connection to open   | `10s`           | No   |
-| [`retry.max-interval`](#retrymax-interval)                 | Longest wait between retries                | `3s`            | No   |
-| [`http.request.timeout`](#httprequesttimeout)              | How long to wait for a server to respond    | `10s`           | No   |
-| [`http.response.timeout`](#httpresponsetimeout)            | How long to wait for a whole download       | `0s` (no limit) | No   |
-| [`https.insecure-skip-verify`](#httpsinsecure-skip-verify) | Accept a certificate that `sq` can't verify | `false`         | No   |
-| [`download.cache`](#downloadcache)                         | Keep a copy of each downloaded file         | `true`          | No   |
-| [`download.refresh.ok-on-err`](#downloadrefreshok-on-err)  | Use the old copy if a download fails        | `true`          | No   |
+| Option                                                     | What it does                                               | Default         | Flag |
+| ---------------------------------------------------------- | ---------------------------------------------------------- | --------------- | ---- |
+| [`conn.max-open`](#connmax-open)                           | Most connections to open to a database                     | `0` (no limit)  | No   |
+| [`conn.max-idle`](#connmax-idle)                           | Most idle connections to keep                              | `2`             | No   |
+| [`conn.max-idle-time`](#connmax-idle-time)                 | How long to keep an idle connection                        | `2s`            | No   |
+| [`conn.max-lifetime`](#connmax-lifetime)                   | How long to keep any connection                            | `10m0s`         | No   |
+| [`conn.open-timeout`](#connopen-timeout)                   | How long to wait for a connection to open                  | `10s`           | No   |
+| [`retry.max-interval`](#retrymax-interval)                 | How long to keep retrying, such as when a database is busy | `3s`            | No   |
+| [`http.request.timeout`](#httprequesttimeout)              | How long to wait for a server to respond                   | `10s`           | No   |
+| [`http.response.timeout`](#httpresponsetimeout)            | How long to wait for a whole download                      | `0s` (no limit) | No   |
+| [`https.insecure-skip-verify`](#httpsinsecure-skip-verify) | Accept a certificate that `sq` can't verify                | `false`         | No   |
+| [`download.cache`](#downloadcache)                         | Keep a copy of each downloaded file                        | `true`          | No   |
+| [`download.refresh.ok-on-err`](#downloadrefreshok-on-err)  | Use the old copy if a download fails                       | `true`          | No   |
 
 #### `conn.max-open`
 
@@ -609,12 +628,12 @@ You can set each of these for [one source](#for-one-source).
 These options are for sources such as [CSV](/docs/drivers/csv), [JSON](/docs/drivers/json) and
 [Excel](/docs/drivers/xlsx) files. You can set each of them for [one source](#for-one-source).
 
-| Option                                        | What it does                         | Default         | Flag         |
-| --------------------------------------------- | ------------------------------------ | --------------- | ------------ |
-| [`ingest.header`](#ingestheader)              | Whether the data has a header row    | Detected        | Yes          |
-| [`ingest.cache`](#ingestcache)                | Keep the ingested data for next time | `true`          | `--no-cache` |
-| [`ingest.column.rename`](#ingestcolumnrename) | Rename columns, such as duplicates   | Adds `_1`, `_2` | No           |
-| [`ingest.sample-size`](#ingestsample-size)    | Rows to read when detecting types    | `256`           | No           |
+| Option                                        | What it does                         | Default                                         | Flag         |
+| --------------------------------------------- | ------------------------------------ | ----------------------------------------------- | ------------ |
+| [`ingest.header`](#ingestheader)              | Whether the data has a header row    | `false`, but `sq` tries to detect it if not set | Yes          |
+| [`ingest.cache`](#ingestcache)                | Keep the ingested data for next time | `true`                                          | `--no-cache` |
+| [`ingest.column.rename`](#ingestcolumnrename) | Rename columns, such as duplicates   | Adds `_1`, `_2`                                 | No           |
+| [`ingest.sample-size`](#ingestsample-size)    | Rows to read when detecting types    | `256`                                           | No           |
 
 #### `ingest.header`
 
@@ -641,15 +660,15 @@ To rename the columns of query results, use [`result.column.rename`](#resultcolu
 
 Each of these is for one driver. You can set them for [one source](#for-one-source) of that type.
 
-| Option                                                                | What it does                                          | Default                | Flag |
-| --------------------------------------------------------------------- | ----------------------------------------------------- | ---------------------- | ---- |
-| [`driver.csv.delim`](#drivercsvdelim)                                 | Delimiter in CSV files                                | `comma`                | Yes  |
-| [`driver.csv.empty-as-null`](#drivercsvempty-as-null)                 | Read an empty CSV field as `NULL`                     | `true`                 | Yes  |
-| [`driver.csv.text-columns`](#drivercsvtext-columns)                   | CSV columns to read as text                           | None                   | Yes  |
-| [`driver.bigquery.max-bytes-billed`](#driverbigquerymax-bytes-billed) | Most bytes that a BigQuery query can bill             | `10737418240` (10 GiB) | Yes  |
-| [`driver.cassandra.allow-full-scan`](#drivercassandraallow-full-scan) | Allow queries that read a whole Cassandra table       | `false`                | Yes  |
-| [`driver.databricks.ansi-mode`](#driverdatabricksansi-mode)           | Make a bad cast or an overflow an error in Databricks | `true`                 | Yes  |
-| [`driver.mysql.tinyint1-as`](#drivermysqltinyint1-as)                 | Read `TINYINT(1)` in MySQL as `bool` or `int`         | `bool`                 | No   |
+| Option                                                                | What it does                                                              | Default                        | Flag |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------ | ---- |
+| [`driver.csv.delim`](#drivercsvdelim)                                 | Delimiter in CSV and TSV files                                            | `comma` for CSV, `tab` for TSV | Yes  |
+| [`driver.csv.empty-as-null`](#drivercsvempty-as-null)                 | Read an empty CSV or TSV field as `NULL`                                  | `true`                         | Yes  |
+| [`driver.csv.text-columns`](#drivercsvtext-columns)                   | CSV or TSV columns to read as text                                        | None                           | Yes  |
+| [`driver.bigquery.max-bytes-billed`](#driverbigquerymax-bytes-billed) | Most bytes that a BigQuery query can bill                                 | `10737418240` (10 GiB)         | Yes  |
+| [`driver.cassandra.allow-full-scan`](#drivercassandraallow-full-scan) | Allow a query that reads a whole Cassandra table to return only some rows | `false`                        | Yes  |
+| [`driver.databricks.ansi-mode`](#driverdatabricksansi-mode)           | Make a bad cast or an overflow an error in Databricks                     | `true`                         | Yes  |
+| [`driver.mysql.tinyint1-as`](#drivermysqltinyint1-as)                 | Read a signed `TINYINT(1)` in MySQL as `bool` or `int`                    | `bool`                         | No   |
 
 #### `driver.csv.delim`
 
@@ -687,13 +706,13 @@ See [Full table scans](/docs/drivers/cassandra#full-table-scans).
 
 You don't usually need to change these.
 
-| Option                                                           | What it does                                     | Default | Flag |
-| ---------------------------------------------------------------- | ------------------------------------------------ | ------- | ---- |
-| [`tuning.errgroup-limit`](#tuningerrgroup-limit)                 | Most tasks to run at the same time               | `16`    | No   |
-| [`tuning.record-buffer`](#tuningrecord-buffer)                   | Rows to hold between reading and printing        | `1024`  | No   |
-| [`tuning.output-flush-threshold`](#tuningoutput-flush-threshold) | Bytes to hold before printing                    | `1000B` | No   |
-| [`tuning.buffer-spill-limit`](#tuningbuffer-spill-limit)         | Memory to use before writing to a temporary file | `1MB`   | No   |
-| [`tuning.scan-buffer-limit`](#tuningscan-buffer-limit)           | Longest line or value that `sq` can read         | `32MB`  | No   |
+| Option                                                           | What it does                                       | Default | Flag |
+| ---------------------------------------------------------------- | -------------------------------------------------- | ------- | ---- |
+| [`tuning.errgroup-limit`](#tuningerrgroup-limit)                 | Most tasks to run at once in each group of tasks   | `16`    | No   |
+| [`tuning.record-buffer`](#tuningrecord-buffer)                   | Rows to hold in memory between reading and writing | `1024`  | No   |
+| [`tuning.output-flush-threshold`](#tuningoutput-flush-threshold) | Bytes to hold before printing                      | `1000B` | No   |
+| [`tuning.buffer-spill-limit`](#tuningbuffer-spill-limit)         | Memory to use before writing to a temporary file   | `1MB`   | No   |
+| [`tuning.scan-buffer-limit`](#tuningscan-buffer-limit)           | Longest line to read, such as from a JSONL file    | `32MB`  | No   |
 
 #### `tuning.errgroup-limit`
 
@@ -771,3 +790,5 @@ See [`sq version`](/docs/cmd/version#update-check) for when `sq` checks.
 #### `cache.lock.timeout`
 
 {{< readfile file="../cmd/options/cache.lock.timeout.help.txt" code="true" lang="text" >}}
+
+</div>

@@ -119,6 +119,12 @@ nav.docs-links {
 
 .inspect-changelog table {
   margin-top: 1rem;
+
+  // Long field paths should scroll inside the comparison table on a phone.
+  @include media-breakpoint-down(md) {
+    display: block;
+    overflow-x: auto;
+  }
 }
 
 // Keep commands together. On phones, stack each command and its link.
@@ -776,17 +782,20 @@ main > ul > li {
   color: $gray-500;
 }
 
-// On a phone, scroll a wide table, such as those of options on the Config page, inside its own
-// box, so that the page itself doesn't scroll sideways.
-.docs-content table {
-  @include media-breakpoint-down(md) {
-    display: block;
-    overflow-x: auto;
+// The list of options on the Config page.
+.config-options {
+  // On a phone, scroll a wide table inside its own box, so that the page itself doesn't scroll
+  // sideways.
+  table {
+    @include media-breakpoint-down(sm) {
+      display: block;
+      overflow-x: auto;
+    }
   }
-}
 
-// An option's name as a heading, on the Config page. By default, code in a small heading is
-// smaller than the text around it.
-.docs-content h4 > code {
-  font-size: 1rem;
+  // An option's name as a heading. By default, code in a small heading is smaller than the text
+  // around it.
+  h4 > code {
+    font-size: 1rem;
+  }
 }
