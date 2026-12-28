@@ -357,15 +357,6 @@ func TestCmdSQL_Script_Errors(t *testing.T) {
 		require.ErrorIs(t, err, os.ErrNotExist)
 		require.ErrorContains(t, err, fpath)
 	})
-
-	t.Run("unsupported", func(t *testing.T) {
-		t.Parallel()
-		// The source can't be opened, so the check must come first.
-		tr := testrun.New(testh.New(t).Context, t, nil).Add(source.Source{
-			Handle: "@nope", Location: location.Parse(drivertype.BigQuery, "bigquery://nope"),
-		})
-		require.EqualError(t, tr.Exec("sql", "--script", script), "sql: --script is not supported for bigquery")
-	})
 }
 
 // TestCmdSQL_Script_OutputIsScript verifies that --output can't overwrite the

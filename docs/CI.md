@@ -875,6 +875,7 @@ hang. Each target checks that, plus the function's own invariants:
 | `libsq/core/sqlsplit`   | `FuzzSplitter_Cassandra`  | the same, for Cassandra, with batches                                                         |
 | `libsq/core/sqlsplit`   | `FuzzSplitter_Oracle`     | the same, for Oracle, with `/` lines                                                          |
 | `libsq/core/sqlsplit`   | `FuzzSplitter_Databricks` | the same, for Databricks                                                                      |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_BigQuery`   | the same, for BigQuery                                                                        |
 | `libsq/core/sqlsplit`   | `FuzzSplitter_SQLServer`  | SQL Server scripts, split at `GO` lines: batches come in order, and none can be split further |
 | `libsq/core/stringz`    | `FuzzStringLiteral`       | SLQ string literal encoding round-trips                                                       |
 | `libsq/core/stringz`    | `FuzzParseBool`           | round-trips                                                                                   |

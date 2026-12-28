@@ -118,6 +118,10 @@ type Rules struct {
 	// next character.
 	BackslashEscapes bool
 
+	// TripleQuotes means that strings can also be quoted as in '''it's''' or """a "b" c""".
+	// See also BackslashEscapes.
+	TripleQuotes bool
+
 	// RawStrings means that nothing in a string such as r'a\' or R"a\" is an escape,
 	// and that the next such quote ends it, even if there are two.
 	RawStrings bool
@@ -576,6 +580,8 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	case c == '\'' && str == strContinues:
 		s.str = strEnded
 		return tokOther, s.readQuoted(c, true, true)
+	case s.peekTripleQuote(c):
+		return tokOther, s.readTripleQuoted(c)
 	case c == '\'', c == '"':
 		return tokOther, s.readQuoted(c, true, s.rules.BackslashEscapes)
 	case c == '`' && s.rules.BacktickQuotes:
@@ -606,6 +612,29 @@ func (s *Splitter) token(started bool) (tokenKind, error) {
 	default:
 		return tokWord, s.readWord()
 	}
+}
+
+// peekTripleQuote returns true if c, which has been read, starts a Rules.TripleQuotes
+// string.
+func (s *Splitter) peekTripleQuote(c byte) bool {
+	return s.rules.TripleQuotes && (c == '\'' || c == '"') && s.peek(string([]byte{c, c}))
+}
+
+// readTripleQuoted reads the rest of a Rules.TripleQuotes string, whose first quote has
+// been read.
+func (s *Splitter) readTripleQuoted(quote byte) error {
+	err := s.readBytes(2)
+	for n := 0; err == nil && n < 3; {
+		start := len(s.buf)
+		if err = s.readQuoted(quote, false, s.rules.BackslashEscapes); err != nil {
+			return err
+		}
+		if len(s.buf)-start > 1 {
+			n = 0 // There's something else before this quote.
+		}
+		n++
+	}
+	return err
 }
 
 // peekRawString returns true if c, which has been read, starts a Rules.RawStrings

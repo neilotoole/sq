@@ -131,7 +131,8 @@ standard behavior: see
 ## Queries
 
 SLQ and [`sq sql`](/docs/cmd/sql) work as they do with other databases, and so do joins with other
-sources. If you give `sq sql` several statements, it returns the result of the last one.
+sources. If you give `sq sql` several statements, it returns the result of the last one. To see the
+result of each, use a [script](#sql-scripts).
 
 ### Other datasets
 
@@ -239,7 +240,8 @@ query would bill, and refuses it if that's over the limit. A refused query costs
 clustered table, the estimate can be too high.
 
 The limit applies to each query that `sq` sends. A join with another source sends one query for
-each BigQuery table.
+each BigQuery table. A [script](#sql-scripts) sends each statement as a query. The statements in a
+`BEGIN ... END` block share one limit.
 
 To change the limit, set the
 [`driver.bigquery.max-bytes-billed`](/docs/config#driverbigquerymax-bytes-billed) option, in bytes,
@@ -426,6 +428,119 @@ usa_1910_current  table  6311504  state, gender, year, name, number
   tables that refer to it. Inspect the source to see those.
 - **Keys** are shown as declared. BigQuery
   [doesn't enforce them](https://cloud.google.com/bigquery/docs/primary-foreign-keys).
+
+## SQL scripts
+
+[`sq sql --script`](/docs/cmd/sql#sql-scripts) runs a script of any length:
+
+```shell
+$ cat stock.sql
+CREATE TABLE stock (item STRING, qty INT64);
+INSERT INTO stock VALUES ('pen', 5), ('ink', 0);
+DECLARE missing INT64;
+BEGIN
+  SET missing = (SELECT COUNT(*) FROM stock WHERE qty = 0);
+  IF missing > 0 THEN
+    UPDATE stock SET qty = 10 WHERE qty = 0;
+  END IF;
+  SELECT missing AS restocked;
+END;
+SELECT * FROM stock ORDER BY item;
+
+$ sq sql --src @sakila/bq --script stock.sql
+restocked
+1
+item  qty
+ink   10
+pen   5
+5 statements executed, 3 rows affected
+```
+
+The script runs in one [session](https://cloud.google.com/bigquery/docs/sessions-intro), so
+variables, temporary tables and functions, and settings such as `SET @@time_zone` apply to the
+statements after them. `sq` ends the session when the script ends. A session is in one region. If
+your source names no dataset, BigQuery chooses the region from the first statement.
+
+A [`BEGIN ... END` block](https://cloud.google.com/bigquery/docs/reference/standard-sql/procedural-language),
+or an `IF`, `CASE`, `LOOP`, `WHILE`, `REPEAT` or `FOR` statement, is a single statement to `sq`. It
+returns only the result of its last statement. If that's not a query, but an `INSERT` or a
+`CREATE TABLE`, for example, the block shows no rows, even if there's a query before it. If a block
+fails, the changes that it made before that stay.
+
+`sq` sends the statements one at a time, so some things differ from running the whole script in
+BigQuery's console:
+
+- **`RETURN` outside a procedure is an error.** BigQuery would end only that statement, and the rest
+  of the script would still run.
+- **`@@row_count`** and the other [system variables](https://cloud.google.com/bigquery/docs/reference/system-variables)
+  about the previous statement are `NULL`, except within a block.
+- **A syntax error** stops the script only when `sq` gets to that statement. BigQuery's console finds
+  it before anything runs.
+- **`DECLARE`** can be anywhere in the script, and not only at its start.
+
+Each statement takes a second or so, and often two if it writes. A script with an `INSERT` for each
+row is slow, so put many rows in each `INSERT`.
+
+BigQuery also [limits](https://cloud.google.com/bigquery/quotas) how often a table can be created or
+altered, to about five times in ten seconds. If it refuses a statement for that reason, `sq` waits
+and sends it again, for up to 30 seconds. So 15 `ALTER TABLE` statements for one table take about
+half a minute. It's faster to put several changes in each. `sq` can't send a `BEGIN ... END` block
+again, because part of it has run, so that fails with
+`too many table update operations for this table`.
+
+### Transactions in a script
+
+To make changes all or nothing, put them between `BEGIN TRANSACTION;` and `COMMIT TRANSACTION;`:
+
+```shell
+$ cat move.sql
+CREATE OR REPLACE TABLE account (name STRING, amount INT64);
+INSERT INTO account VALUES ('Alice', 50), ('Bob', 50);
+
+BEGIN TRANSACTION;
+UPDATE account SET amount = amount - 20 WHERE name = 'Alice';
+UPDATE account SET amount = amount + 20 WHERE name = 'Bob';
+COMMIT TRANSACTION;
+
+$ sq sql --src @sakila/bq --script move.sql
+6 statements executed, 4 rows affected
+```
+
+A [transaction](https://cloud.google.com/bigquery/docs/transactions) can't have `CREATE TABLE` or
+other DDL statements, except for temporary tables and functions.
+
+A script that begins a transaction but doesn't end it is an error, and its changes are undone:
+
+```shell
+$ cat open.sql
+BEGIN TRANSACTION;
+INSERT INTO account VALUES ('Carol', 1);
+
+$ sq sql --src @sakila/bq --script open.sql
+sq: sql: open.sql: transaction not committed
+```
+
+### Interrupted scripts
+
+If you stop a script with `Ctrl-C`, `sq` cancels the statement that's running, and tries to end the
+session. BigQuery can take several seconds to stop a statement, and can't end the session until it
+has. `sq` doesn't wait that long, so the session may stay open. BigQuery ends it after 24 hours
+without use.
+
+That matters only if a transaction was open: its changes aren't kept, but until the session ends,
+an `UPDATE` of the same table waits or fails. To end the session yourself, find its ID, with your
+dataset's region in place of `us`:
+
+```sql
+SELECT session_id, creation_time
+FROM `region-us`.INFORMATION_SCHEMA.SESSIONS_BY_USER
+WHERE is_active
+ORDER BY creation_time DESC;
+
+CALL BQ.ABORT_SESSION('my_session_id');
+```
+
+The list can include sessions that have already ended. Ending one again does no harm.
 
 ## Shell completion
 
