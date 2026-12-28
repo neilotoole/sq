@@ -358,3 +358,38 @@ func FuzzSplitter_SQLServer(f *testing.F) {
 		}
 	})
 }
+
+// FuzzSplitter_Databricks is like FuzzSplitter, for the rules of Databricks.
+func FuzzSplitter_Databricks(f *testing.F) {
+	for _, seed := range []string{
+		`SELECT 'a\';b', "c\";""d", r'e\', R"f;\"; SELECT ` + "`g``;h`;",
+		"CREATE FUNCTION f() RETURNS INT LANGUAGE PYTHON AS$$a;$$; SELECT $x$a;$$b$x$, $y1;",
+		"/* a; /* b; */ c; */ SELECT 1 -- a;\r;\u00a0-- b \\\n;\nSELECT\u30002;",
+		"BEGIN DECLARE x INT; IF x > 0 THEN SELECT CASE WHEN true THEN 1 END; END IF; " +
+			"l: LOOP LEAVE l; END LOOP l; END; SELECT 1;",
+		"BEGIN NOT ATOMIC DECLARE EXIT HANDLER FOR NOT FOUND BEGIN END; " +
+			"REPEAT BEGIN END; UNTIL true END REPEAT; END; SELECT 1;",
+		"CREATE OR REPLACE PROCEDURE p(begin INT) LANGUAGE SQL AS BEGIN SELECT 1 AS end; END; BEGIN TRANSACTION; COMMIT",
+		"BEGIN; BEGIN WORK; END; BEGIN SELECT 1;", "SELECT r'a", "/* /* */",
+	} {
+		f.Add(seed)
+	}
+	fuzzSplitter(f, sqlsplit.Databricks(), skipDatabricksGap)
+}
+
+// skipDatabricksGap is like skipGap, for Databricks.
+func skipDatabricksGap(s string) string {
+	const spaces = " \t\r\n\f\v;\u00a0\u1680\u2028\u202f\u205f\u3000" +
+		"\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+	return skipNestedGap(s, func(s string) string {
+		s = strings.TrimPrefix(strings.TrimLeft(s, spaces), bom)
+		for strings.HasPrefix(s, "--") {
+			end := strings.IndexAny(s, "\r\n")
+			if end < 0 || s[end] == '\r' || s[end-1] != '\\' {
+				break
+			}
+			s = "--" + s[end+1:] // The comment goes on.
+		}
+		return s
+	})
+}

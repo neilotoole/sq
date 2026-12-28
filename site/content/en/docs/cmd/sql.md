@@ -53,7 +53,8 @@ length. [SQLite](/docs/drivers/sqlite), [rqlite](/docs/drivers/rqlite#sql-script
 [SQL Server](/docs/drivers/sqlserver#sql-scripts),
 [MySQL and MariaDB](/docs/drivers/mysql#sql-scripts),
 [ClickHouse](/docs/drivers/clickhouse#sql-scripts),
-[Oracle](/docs/drivers/oracle#sql-scripts), and
+[Oracle](/docs/drivers/oracle#sql-scripts),
+[Databricks](/docs/drivers/databricks#sql-scripts), and
 [Cassandra](/docs/drivers/cassandra#cql-scripts) support this so far. The script must be in the
 source's own SQL dialect, which for Cassandra is CQL.
 
@@ -139,14 +140,16 @@ transaction. ClickHouse has no transactions by default, and Cassandra has only b
 ran before a failure stays. That's so for rqlite too: it runs each statement in its own transaction,
 and `BEGIN` or `COMMIT` in a script is [an error](/docs/drivers/rqlite#sql-scripts). On SQL Server,
 begin with `BEGIN TRANSACTION`, and put `COMMIT` in
-[a batch of its own](/docs/drivers/sqlserver#sql-scripts).
+[a batch of its own](/docs/drivers/sqlserver#sql-scripts). Databricks needs `BEGIN TRANSACTION` too,
+and [limits what a transaction can do](/docs/drivers/databricks#transactions-in-a-script).
 
 In Oracle, a transaction starts with the first change, without a `BEGIN`, so a script that changes
 rows [needs a final `COMMIT;`](/docs/drivers/oracle#sql-scripts). Oracle also commits at each DDL
 statement, such as `CREATE TABLE`.
 
 If the database reports an error, it has usually undone all of the statement's changes. There are
-exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.
+exceptions, such as `INSERT OR FAIL` in SQLite, a procedure in MySQL, and a `BEGIN ... END` block in
+Databricks.
 
 A statement with a `RETURNING` clause both changes data and returns rows. If `sq` can't write those
 rows, such as when the disk is full, or you stop it with `Ctrl-C` before it has, the changes can
