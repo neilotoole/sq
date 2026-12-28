@@ -264,10 +264,12 @@ the mode they show.
 
 ## Trying a theme
 
-- `sq config theme show <name>` lists every element's style and where it comes from, and prints
-  sample output. Add `--mode light` or `--mode dark` to see the other mode.
-- `sq config theme browse` previews every theme. Press `r` to read the theme files again after an
-  edit.
+- `sq config theme show <name>` lists the main elements' styles and where they come from, and prints
+  sample output. Add `-v` to list every element. Add `--mode light` or `--mode dark` to see the
+  other mode.
+- `sq config theme browse` previews every theme, and updates the preview when a theme file changes.
+  Press `m` to switch the previews between dark and light mode, or add `--mode light` or
+  `--mode dark` to choose the mode it starts in.
 - `sq --theme <name> …` uses a theme for one command.
 - `sq config theme ls -v` shows the background and color depth `sq` detected.
 
@@ -315,9 +317,8 @@ the mode they show.
 
 5. Update:
    - the coverage table in `TestBuiltins_list` (`cli/output/theme/theme_test.go`);
-   - the theme table and the `sq config theme ls` example on
-     [`/docs/config/themes`](../site/content/en/docs/config/themes/index.md), pasted from a real
-     run;
+   - the theme table on
+     [`/docs/config/themes`](../site/content/en/docs/config/themes/index.md);
    - the command help pages: run `bun run gen:cmd-help` in `site/` with the branch build first on
      `PATH`.
 
@@ -343,5 +344,5 @@ comes from `default`, through `extends`.
    ```
 
 6. Document it in the [element reference](#element-reference) above, and on
-   [`/docs/config/themes`](../site/content/en/docs/config/themes/index.md) if it's one of the
-   elements most often changed.
+   [`/docs/config/themes`](../site/content/en/docs/config/themes/index.md) if it's a good
+   element to start with.

@@ -10,13 +10,14 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
 const (
 	// maxGap and minGap bound the number of columns between the list and the
 	// preview, with the rule in the middle (or a column left of it, for an
 	// even gap). The gap shrinks from maxGap to leave the preview at least
-	// minPreview columns.
+	// minPreview columns, or more if requested by MinPreviewWidth.
 	maxGap, minGap = 8, 3
 	minPreview     = 56
 
@@ -40,7 +41,8 @@ type Frame struct {
 	Notice, Status  string
 	Keys            []key.Binding
 	Width, Height   int
-	MinPreviewWidth int // Hide the list below this width when the preview has focus.
+	MinPreviewWidth int          // Preferred width. Hide the list below it when the preview has focus.
+	NoticeShade     colorz.Color // Background of a notice in the row above the help line, if not zero.
 	PreviewFocused  bool
 }
 
@@ -107,7 +109,8 @@ func (m Frame) Layout(all []string, isItem []bool, cursorRow int, offset *int) L
 	list := m.scroll(all, isItem, cursorRow, bodyHeight, offset)
 
 	gap := maxGap
-	for gap > minGap && m.Width-listWidth-gap-rightMargin < minPreview {
+	preferred := max(minPreview, m.MinPreviewWidth)
+	for gap > minGap && m.Width-listWidth-gap-rightMargin < preferred {
 		gap--
 	}
 	avail := m.Width - listWidth - gap - rightMargin
@@ -181,7 +184,12 @@ func (l Layout) WithNotice(notice string) string {
 	helpRows := make([]string, helpPad+1)
 	noticeAbove := helpPad > 0 && m.Notice != ""
 	if noticeAbove {
-		helpRows[helpPad-1] = " " + ansi.Truncate(m.Notice, max(m.Width-rightMargin-1, 1), "…")
+		row := " " + ansi.Truncate(m.Notice, max(m.Width-rightMargin-1, 1), "…")
+		if !m.NoticeShade.IsZero() {
+			// The background has a column of padding on each side of the text.
+			row = colorz.NewStyle(colorz.Spec{Bg: m.NoticeShade}).Sprint(row + " ")
+		}
+		helpRows[helpPad-1] = row
 	}
 	helpRows[helpPad] = m.helpLine(noticeAbove)
 	for i, row := range helpRows {
@@ -258,8 +266,8 @@ func (m Frame) withIndicators(rows []string, isItem []bool, offset, inner int, t
 }
 
 // helpLine returns the key help: each key in the normal text color, and
-// what it does, muted, and the terminal status if it fits. If noticeAbove
-// is false, it shows the notice, if any, instead of the status.
+// what it does, muted, and Status if it fits. If noticeAbove is false, it
+// shows the notice, if any, instead of the status.
 func (m Frame) helpLine(noticeAbove bool) string {
 	pr := m.Pr
 	var sb strings.Builder

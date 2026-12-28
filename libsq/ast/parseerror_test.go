@@ -366,7 +366,7 @@ func TestParse_NumericNames(t *testing.T) {
 			require.Empty(t, FindNodes[*LiteralNode](a))
 			tbl := FindFirstNode[*TblSelectorNode](a)
 			require.NotNil(t, tbl)
-			require.Equal(t, input[strings.LastIndex(input, ".")+1:], tbl.Table().Table)
+			require.Equal(t, input[strings.LastIndex(input, ".")+1:], tbl.Table())
 		})
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	runewidth "github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -402,11 +403,21 @@ func TestShellEscape(t *testing.T) {
 	}
 }
 
+// TestEllipsify verifies that Ellipsify measures in terminal columns, and
+// never returns more than it was asked for. It isn't parallel, because it sets
+// the global runewidth.DefaultCondition.
 func TestEllipsify(t *testing.T) {
+	eastAsian := runewidth.DefaultCondition.EastAsianWidth
+	t.Cleanup(func() { runewidth.DefaultCondition.EastAsianWidth = eastAsian })
+
 	testCases := []struct {
 		input  string
 		maxLen int
 		want   string
+
+		// eastAsian is true for an East Asian locale, where the ellipsis is
+		// two columns wide.
+		eastAsian bool
 	}{
 		{input: "", maxLen: 0, want: ""},
 		{input: "", maxLen: 1, want: ""},
@@ -421,13 +432,31 @@ func TestEllipsify(t *testing.T) {
 		{input: "abcdefghijk", maxLen: 7, want: "abc…ijk"},
 		{input: "abcdefghijk", maxLen: 8, want: "abcd…ijk"},
 		{input: "abcdefghijk", maxLen: 9, want: "abcd…hijk"},
+		{input: "日本語テキストです", maxLen: 1, want: "…"},
+		{input: "日本語テキストです", maxLen: 2, want: "…"},
+		{input: "日本語テキストです", maxLen: 3, want: "…す"},
+		{input: "日本語テキストです", maxLen: 5, want: "日…す"},
+		{input: "日本語テキストです", maxLen: 6, want: "日…す"},
+		{input: "日本語テキストです", maxLen: 9, want: "日本…です"},
+		{input: "日本語テキストです", maxLen: 17, want: "日本語テ…ストです"},
+		{input: "日本語テキストです", maxLen: 18, want: "日本語テキストです"},
+		{input: "👩‍👩‍👧family👩‍👩‍👧", maxLen: 7, want: "👩‍👩‍👧f…y👩‍👩‍👧"},
+		{input: "données", maxLen: 7, want: "données"},
+		{input: "données_clients", maxLen: 6, want: "don…ts"},
+		{input: "ab\xff", maxLen: 3, want: "ab\uFFFD"},
+		{input: "abcdefghij\xff", maxLen: 3, want: "a…\uFFFD"},
+		{input: "abcdefghijk", maxLen: 1, eastAsian: true, want: ""},
+		{input: "abcdefghijk", maxLen: 2, eastAsian: true, want: "…"},
+		{input: "abcdefghijk", maxLen: 5, eastAsian: true, want: "ab…k"},
 	}
 
 	for i, tc := range testCases {
 		t.Run(tu.Name(i, tc.input, tc.maxLen), func(t *testing.T) {
+			runewidth.DefaultCondition.EastAsianWidth = tc.eastAsian
 			got := stringz.Ellipsify(tc.input, tc.maxLen)
 			t.Logf("%12q  -->  %12q", tc.input, got)
 			assert.Equal(t, tc.want, got)
+			assert.LessOrEqual(t, runewidth.StringWidth(got), tc.maxLen)
 		})
 	}
 

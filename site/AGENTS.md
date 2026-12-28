@@ -102,7 +102,8 @@ when adding a release.
   - `jsonschema/` - JSON Schema guide and catalog
   - `inspect/` - Inspect command docs
   - `config/` - Configuration docs
-  - `_index.md` (the Overview page, at `/docs`), `install.md` - Key landing pages
+  - `query/` - Query Guide, joins, functions and segment order
+  - `_index.md` (the Overview page, at `/docs`), `install/` - Key landing pages
 
 **Hugo modules:**
 
@@ -277,6 +278,14 @@ The plugin's `full-config` is not a distinct configuration: in 9.6.8 it is
 already matches it.
 
 ## Content Style Guide
+
+### Example handles
+
+Group related example sources under one name, with the database after the slash: `@sakila/pg`,
+`@sakila/my`, `@sakila/sl3`. Use a standalone handle such as `@actor` for an independent file.
+Older pages still use `@sakila_pg`. When you change a handle on a page, change it in all of the
+page's commands, output and screenshots. The `@sakila_*` handles in the Go tests are separate, and
+stay as they are.
 
 ### Right-hand TOC
 

@@ -88,7 +88,7 @@ func OrderByCols(rc *Context, cols []OrderCol) string {
 		if col.Position > 0 {
 			sb.WriteString(strconv.Itoa(col.Position))
 		} else {
-			sb.WriteString(rc.Dialect.Enquote(rc.SubqueryCols.Alias) + "." + rc.Dialect.Enquote(col.Name))
+			sb.WriteString(rc.FromName(rc.SubqueryCols.Alias) + "." + rc.Dialect.Enquote(col.Name))
 		}
 		switch col.Direction { //nolint:exhaustive
 		case ast.OrderByDirectionAsc:

@@ -4,9 +4,9 @@ description: >-
   Use when the user mentions sq, SLQ, an @handle data source, or wants to
   query, inspect, convert, diff or copy data in SQL databases (Postgres,
   MySQL, SQL Server, SQLite, DuckDB, ClickHouse, Oracle, rqlite,
-  Databricks, Cassandra) or files (CSV, TSV, JSON, Excel) from the command line,
-  including joins across sources and writing query results to another
-  database.
+  Databricks, BigQuery, Cassandra) or files (CSV, TSV, JSON, Excel) from the
+  command line, including joins across sources and writing query results to
+  another database.
 license: MIT
 compatibility: Requires the sq CLI on PATH; install from https://sq.io/docs/install/
 metadata:
@@ -98,6 +98,16 @@ sq sql --src @pg 'SELECT COUNT(*) AS n FROM film'
 sq sql --src @pg --insert @local.recent 'SELECT * FROM rental WHERE rental_date > now() - interval '"'"'7 days'"'"''
 ```
 
+Pass exactly one statement as the argument. To run a SQL script on SQLite, DuckDB, Postgres, MySQL,
+MariaDB or ClickHouse (no other database supports this yet), use `--script`:
+
+```shell
+sq sql --src @local --script schema.sql
+sq sql --src @local --script - < schema.sql  # without --script -, stdin is a data source
+```
+
+It stops at the first error, whose message has the line number, and adds no transaction of its own.
+
 ## Output
 
 Default output is a text table. Format flags: `-j` JSON, `-J` JSON Lines, `-A`
@@ -123,7 +133,9 @@ exit status before you parse stderr. If `FORCE_COLOR` is set, add `-M` to keep c
 the JSON.
 
 Query results with `-j` are an array of row objects keyed by column name. `--insert` and
-statements run with `sq sql` print an object with `target` and `rows_affected` instead.
+statements run with `sq sql` print an object with `target` and `rows_affected` instead. A script run
+with `sq sql --script` prints an object with `target`, `statements` and `rows_affected`. If the
+script has queries, stdout has one array for each, and that object goes to stderr.
 
 From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,
 `ls`, `src`, `add`, `mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`,
@@ -199,6 +211,7 @@ caveats), open its reference file:
 | `oracle`                | [references/oracle.md](references/oracle.md)         |
 | `rqlite`                | [references/rqlite.md](references/rqlite.md)         |
 | `databricks`            | [references/databricks.md](references/databricks.md) |
+| `bigquery`              | [references/bigquery.md](references/bigquery.md)     |
 | `cassandra`             | [references/cassandra.md](references/cassandra.md)   |
 | `csv`                   | [references/csv.md](references/csv.md)               |
 | `tsv`                   | [references/tsv.md](references/tsv.md)               |

@@ -11,7 +11,10 @@
 package clickhouse_test
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -22,10 +25,12 @@ import (
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -111,7 +116,7 @@ func TestQuotedIdentifierBackslash(t *testing.T) {
 	colName := `col\name`
 	tblDef := schema.NewTable(tblName, []string{colName}, []kind.Kind{kind.Int})
 	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	_ = th.ExecSQL(src, "INSERT INTO "+enquote(tblName)+" VALUES (7)")
 
@@ -176,7 +181,7 @@ func TestStableRead_StoredOrder(t *testing.T) {
 
 			tbl := stringz.UniqTableName("sq1598_stored")
 			th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, sign Int8, ver UInt8) ENGINE = "+engineClause)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			const rows = 12
 			want := make([]int64, rows)
@@ -217,7 +222,7 @@ func TestDriver_CreateTable(t *testing.T) {
 
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	// Insert a row
 	insertStmt := "INSERT INTO " + stringz.BacktickQuote(tblName) + " (col_id, col_name, col_value) VALUES (?, ?, ?)"
@@ -253,7 +258,7 @@ func TestDriver_TableColumnTypes(t *testing.T) {
 	tblDef := schema.NewTable(tblName, colNames, colKinds)
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	colTypes, err := drvr.TableColumnTypes(th.Context, db, tblName, nil)
 	require.NoError(t, err)
@@ -287,7 +292,7 @@ func TestDriver_AlterTableColumnKinds(t *testing.T) {
 	tblDef := schema.NewTable(tblName, colNames, colKinds)
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	// Change "val" from Text (String) to Int (Int64).
 	err = drvr.AlterTableColumnKinds(th.Context, db, tblName,
@@ -323,7 +328,7 @@ func TestDriver_PrepareUpdateStmt(t *testing.T) {
 		// Update multiple rows: WHERE actor_id <= 5 matches 5 rows.
 		// ClickHouse RowsAffected() returns 0 for mutations.
 		th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
-		tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+		tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 		destCols := []string{"first_name", "last_name"}
 		whereClause := "actor_id <= 5"
@@ -368,7 +373,7 @@ func TestDriver_PrepareUpdateStmt(t *testing.T) {
 		// WHERE matches no rows: actor_id = 999 does not exist
 		// in the 200-row actor table. No error should be returned.
 		th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
-		tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+		tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 		destCols := []string{"first_name"}
 		whereClause := "actor_id = 999"
@@ -400,7 +405,7 @@ func TestDriver_PrepareUpdateStmt(t *testing.T) {
 		// omits the WHERE clause entirely when where is "".
 		// ClickHouse RowsAffected() returns 0 for mutations.
 		th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
-		tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+		tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 		destCols := []string{"first_name"}
 		wantFirst := "AllUpdated"
@@ -428,7 +433,7 @@ func TestDriver_PrepareUpdateStmt(t *testing.T) {
 		// Update a column to NULL. ClickHouse Nullable columns
 		// should accept nil values via the mutation path.
 		th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
-		tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+		tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 		// The source actor table has first_name as NOT NULL. CopyTable
 		// correctly preserves that constraint. We need to ALTER the column
@@ -492,7 +497,7 @@ func TestDriver_CopyTable(t *testing.T) {
 
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(srcTblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(srcTblName)) })
 
 	// Insert test data
 	insertStmt := "INSERT INTO " + stringz.BacktickQuote(srcTblName) + " (id, name) VALUES (?, ?)"
@@ -500,10 +505,10 @@ func TestDriver_CopyTable(t *testing.T) {
 	// Note: ClickHouse driver may return 0 for affected rows on INSERT
 
 	// Copy table with data
-	_, err = drvr.CopyTable(th.Context, db, tablefq.From(srcTblName), tablefq.From(destTblName), true)
+	_, err = drvr.CopyTable(th.Context, db, tablefq.New(srcTblName), tablefq.New(destTblName), true)
 	require.NoError(t, err)
 	// Note: ClickHouse driver may return 0 for copied rows count
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(destTblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(destTblName)) })
 
 	// Verify destination table has data
 	sink, err := th.QuerySQL(src, nil, "SELECT * FROM "+stringz.BacktickQuote(destTblName))
@@ -534,9 +539,9 @@ func TestDriver_CopyTable_TargetSchema(t *testing.T) {
 	// regresses (or the test fails before its assertions), CopyTable could
 	// create the table in the current database, where DropSchema(otherSchema)
 	// would not reap it; this avoids leaking an orphan table into sakila.
-	t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.From(tblName), true)) })
+	t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.New(tblName), true)) })
 
-	_, err := drvr.CopyTable(ctx, db, tablefq.From(sakila.TblActor),
+	_, err := drvr.CopyTable(ctx, db, tablefq.New(sakila.TblActor),
 		tablefq.T{Schema: otherSchema, Table: tblName}, true)
 	require.NoError(t, err)
 
@@ -579,7 +584,7 @@ func TestCreateTable_PKColName_SortingKey(t *testing.T) {
 	tblDef.PKColName = "id"
 
 	require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-	t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.From(tblName), true)) })
+	t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.New(tblName), true)) })
 
 	var sortingKey string
 	require.NoError(t, db.QueryRowContext(ctx,
@@ -607,4 +612,112 @@ func TestDBSemver(t *testing.T) {
 	md, err := th.SourceMetadata(src)
 	require.NoError(t, err)
 	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
+}
+
+// TestEmptyAggregation verifies that the driver can tell that a table, schema
+// or catalog doesn't exist, count the rows of an empty table, and read the
+// size of a database that has no tables. It does so on a source with the
+// default settings, and on one with empty_result_for_aggregation_by_empty_set,
+// under which an aggregate over no rows returns no row (#1799).
+func TestEmptyAggregation(t *testing.T) {
+	th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
+	ctx := th.Context
+
+	emptyDBName := "test_empty_agg_" + stringz.Uniq8()
+	require.NoError(t, drvr.CreateSchema(ctx, db, emptyDBName))
+	t.Cleanup(func() { assert.NoError(t, drvr.DropSchema(ctx, db, emptyDBName)) })
+
+	testCases := []struct {
+		name    string
+		setting bool
+	}{
+		{name: "default"},
+		{name: "empty_aggregation", setting: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// newSource returns a source for database dbName. If dbName is
+			// empty, it's the database of src.
+			newSource := func(t *testing.T, handleSuffix, dbName string) *source.Source {
+				t.Helper()
+				u, err := url.Parse(src.Location)
+				require.NoError(t, err)
+				q := u.Query()
+				if dbName != "" {
+					q.Set("database", dbName)
+				}
+				if tc.setting {
+					q.Set("empty_result_for_aggregation_by_empty_set", "1")
+				}
+				u.RawQuery = q.Encode()
+
+				tcSrc := src.Clone()
+				tcSrc.Handle += "_" + tc.name + handleSuffix
+				tcSrc.Location = u.String()
+				return tcSrc
+			}
+
+			tcSrc := newSource(t, "", "")
+			tcDB := th.OpenDB(tcSrc)
+
+			// Under the setting, a count of no rows returns no row.
+			var n int
+			err := tcDB.QueryRowContext(ctx,
+				"SELECT COUNT(*) FROM system.tables WHERE database = 'sq_no_such_database'").Scan(&n)
+			if tc.setting {
+				require.ErrorIs(t, err, sql.ErrNoRows, "the setting should be in effect")
+			} else {
+				require.NoError(t, err)
+			}
+
+			existsCases := []struct {
+				name   string
+				exists func(ctx context.Context, db sqlz.DB, name string) (bool, error)
+				have   string
+			}{
+				{name: "table_exists", exists: drvr.TableExists, have: sakila.TblActor},
+				{name: "schema_exists", exists: drvr.SchemaExists, have: emptyDBName},
+				{name: "catalog_exists", exists: drvr.CatalogExists, have: emptyDBName},
+			}
+			for _, ec := range existsCases {
+				t.Run(ec.name, func(t *testing.T) {
+					ok, err := ec.exists(ctx, tcDB, ec.have)
+					require.NoError(t, err)
+					require.True(t, ok)
+
+					ok, err = ec.exists(ctx, tcDB, "sq_no_such_name")
+					require.NoError(t, err)
+					require.False(t, ok)
+				})
+			}
+
+			t.Run("truncate", func(t *testing.T) {
+				tblName := stringz.UniqTableName("test_empty_agg")
+				_, err := db.ExecContext(ctx,
+					"CREATE TABLE "+tblName+" ENGINE = MergeTree ORDER BY id AS SELECT 1 AS id")
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, db, tablefq.New(tblName), true)) })
+
+				for _, want := range []int64{1, 0} {
+					affected, err := drvr.Truncate(ctx, tcSrc, tblName, false)
+					require.NoError(t, err)
+					require.Equal(t, want, affected)
+				}
+			})
+
+			t.Run("source_metadata", func(t *testing.T) {
+				md, err := th.Open(newSource(t, "_no_tables", emptyDBName)).SourceMetadata(ctx, false)
+				require.NoError(t, err)
+				require.Equal(t, emptyDBName, md.Name)
+				require.Empty(t, md.Tables)
+				require.Nil(t, md.Size)
+
+				md, err = th.Open(tcSrc).SourceMetadata(ctx, true)
+				require.NoError(t, err)
+				require.NotNil(t, md.Size)
+				require.Positive(t, *md.Size)
+			})
+		})
+	}
 }

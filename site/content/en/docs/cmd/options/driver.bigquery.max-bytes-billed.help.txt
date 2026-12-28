@@ -1,0 +1,7 @@
+Usage:
+  sq config set driver.bigquery.max-bytes-billed 10737418240
+
+Maximum number of bytes that BigQuery can bill for each query or statement. The
+default is 10 GiB (10737418240). BigQuery refuses a query that would bill more,
+before running it. If zero, sq sends no limit, and the BigQuery project's own
+default applies, if it has one.

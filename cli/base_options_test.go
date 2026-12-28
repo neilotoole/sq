@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -157,78 +156,6 @@ func TestBaseOptions_Add_DetectConnParams(t *testing.T) {
 	}
 }
 
-// TestBaseOptions_ScratchSource verifies that the pool of a user's scratch
-// source gets conn.max-open from base config, and not from the document source
-// that's ingested into it. See #2245.
-func TestBaseOptions_ScratchSource(t *testing.T) {
-	t.Parallel()
-
-	dir := tu.TempDir(t)
-	fp := filepath.Join(dir, "a.csv")
-	require.NoError(t, os.WriteFile(fp, []byte("x\n1\n"), 0o600))
-
-	tr := newBaseOptsRun(t, options.Options{driver.OptConnMaxOpen.Key(): 2},
-		source.Source{
-			Handle:   "@scratch_db",
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + filepath.Join(dir, "scratch.db"),
-		},
-		source.Source{
-			Handle:   "@doc",
-			Type:     drivertype.CSV,
-			Location: fp,
-			Options:  options.Options{driver.OptConnMaxOpen.Key(): 3},
-		})
-	coll := tr.Run.Config.Collection
-	_, err := coll.SetScratch("@scratch_db")
-	require.NoError(t, err)
-	require.NoError(t, cli.FinishRunInit(tr.Context, tr.Run))
-	t.Cleanup(func() { require.NoError(t, tr.Run.Close()) })
-
-	doc, err := coll.Get("@doc")
-	require.NoError(t, err)
-	grip, err := tr.Run.Grips.Open(tr.Context, doc, driver.ModeReadOnly)
-	require.NoError(t, err)
-	db, err := grip.DB(tr.Context)
-	require.NoError(t, err)
-	require.Equal(t, 2, db.Stats().MaxOpenConnections)
-	require.Empty(t, coll.Scratch().Options, "the user's source must not change")
-}
-
-// TestBaseOptions_ScratchSource_Memory verifies that an in-memory scratch
-// source keeps the data ingested into it, even if base config has pool options
-// that would close every idle connection.
-func TestBaseOptions_ScratchSource_Memory(t *testing.T) {
-	t.Parallel()
-
-	dir := tu.TempDir(t)
-	fp := filepath.Join(dir, "a.csv")
-	require.NoError(t, os.WriteFile(fp, []byte("x\n1\n2\n"), 0o600))
-
-	for _, args := range [][]string{
-		{"sql", "--src=@doc", "--csv", "--no-header", "SELECT count(*) FROM data"},
-		{"@doc.data | count", "--csv", "--no-header"},
-	} {
-		tr := newBaseOptsRun(t, options.Options{driver.OptConnMaxIdle.Key(): 0},
-			source.Source{
-				Handle:   "@mem",
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.Join(dir, "mem.db") + "?mode=memory",
-			},
-			source.Source{
-				Handle:   "@doc",
-				Type:     drivertype.CSV,
-				Location: fp,
-				Options:  options.Options{driver.OptIngestHeader.Key(): true},
-			})
-		_, err := tr.Run.Config.Collection.SetScratch("@mem")
-		require.NoError(t, err)
-		require.NoError(t, tr.Run.ConfigStore.Save(tr.Context, tr.Run.Config))
-		require.NoError(t, tr.Reset().Exec(args...))
-		require.Equal(t, "2", strings.TrimSpace(tr.Out.String()))
-	}
-}
-
 // TestBaseOptions_InsertDest verifies that conn.max-open in base config
 // applies to the destination of --insert, and that an insert that creates the
 // destination table needs only one connection to the destination. The check
@@ -301,6 +228,9 @@ func TestDocumentSourceOptions_NotAppliedToCacheDB(t *testing.T) {
 // the query reads fails, instead of waiting forever, if the source's
 // conn.max-open is 1: the query and the insert each need a connection. The
 // query must not run, because it could change data. See #2254.
+//
+// With --readonly, SQLite's query and insert use separate pools, so the insert
+// works. DuckDB refuses --readonly for any self-insert.
 func TestInsert_SelfInsert_ConnMaxOpen(t *testing.T) {
 	t.Parallel()
 
@@ -314,6 +244,8 @@ func TestInsert_SelfInsert_ConnMaxOpen(t *testing.T) {
 			srcOpt  bool
 			args    func(handle, destTbl string) []string
 			wantErr string
+			// wantDuckErr overrides wantErr for DuckDB, if it isn't empty.
+			wantDuckErr string
 		}{
 			{name: "sql_base", maxOpen: 1, args: selfInsertSQL, wantErr: wantErr},
 			{name: "sql_src", maxOpen: 1, srcOpt: true, args: selfInsertSQL, wantErr: wantErr},
@@ -321,6 +253,12 @@ func TestInsert_SelfInsert_ConnMaxOpen(t *testing.T) {
 			{name: "slq_src", maxOpen: 1, srcOpt: true, args: selfInsertSLQ, wantErr: wantErr},
 			{name: "sql_max_open_2", maxOpen: 2, args: selfInsertSQL},
 			{name: "slq_max_open_2", maxOpen: 2, args: selfInsertSLQ},
+			{
+				name: "sql_readonly", maxOpen: 1, wantDuckErr: "--readonly can't be used with --insert",
+				args: func(handle, destTbl string) []string {
+					return append(selfInsertSQL(handle, destTbl), "--readonly")
+				},
+			},
 			{
 				name: "query_not_run", maxOpen: 1, wantErr: wantErr,
 				args: func(handle, destTbl string) []string {
@@ -333,6 +271,11 @@ func TestInsert_SelfInsert_ConnMaxOpen(t *testing.T) {
 		} {
 			t.Run(handle+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
+
+				wantErr := tc.wantErr
+				if handle == sakila.Duck && tc.wantDuckErr != "" {
+					wantErr = tc.wantDuckErr
+				}
 
 				th := testh.New(t)
 				ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
@@ -357,8 +300,8 @@ func TestInsert_SelfInsert_ConnMaxOpen(t *testing.T) {
 
 				destTbl := stringz.UniqSuffix("copy")
 				err := tr.Reset().Exec(tc.args(src.Handle, destTbl)...)
-				if tc.wantErr != "" {
-					require.ErrorContains(t, err, tc.wantErr)
+				if wantErr != "" {
+					require.ErrorContains(t, err, wantErr)
 					require.Equal(t, wantFilmText, count("film_text"))
 					return
 				}

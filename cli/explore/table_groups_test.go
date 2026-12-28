@@ -63,7 +63,6 @@ func TestModel_TableGroup(t *testing.T) {
 	press(m, "enter")
 	m.fetcher = &fakeFetcher{}
 	m.previewFn = func(context.Context, func(any), string, string, int) {}
-	m.copyFn = func(string) error { t.Fatal("copied a group"); return nil }
 	require.Nil(t, press(m, "j"))
 	require.Empty(t, m.currentAddress())
 	require.Equal(t, 3, m.schema.visibleCount())
@@ -79,7 +78,7 @@ func TestModel_TableGroup(t *testing.T) {
 			} {
 				require.Contains(t, screen, want)
 			}
-			for _, unwanted := range []string{"Loading", "preview rows", "copy handle", "inventory_00001"} {
+			for _, unwanted := range []string{"Loading", "preview rows", "inventory_00001"} {
 				require.NotContains(t, screen, unwanted)
 			}
 			for line := range strings.SplitSeq(screen, "\n") {
@@ -90,7 +89,6 @@ func TestModel_TableGroup(t *testing.T) {
 	require.Contains(t, ansi.Strip(m.content()), "2402 tables and views")
 	require.Nil(t, press(m, "r"))
 	require.Nil(t, m.preview)
-	press(m, "y")
 	require.Nil(t, press(m, " "))
 	require.Contains(t, ansi.Strip(m.content()), "inventory_* (2,400) ▾")
 	require.Contains(t, ansi.Strip(m.content()), "Press enter to collapse")
@@ -98,7 +96,7 @@ func TestModel_TableGroup(t *testing.T) {
 	require.Nil(t, press(m, "enter"))
 	require.Equal(t, 3, m.schema.visibleCount())
 	require.NotNil(t, press(m, "q"))
-	require.Empty(t, m.finalHandle)
+	require.Empty(t, m.currentAddress())
 }
 
 func TestModel_TableGroupFilter(t *testing.T) {
@@ -156,12 +154,7 @@ func TestModel_TableGroupAddress(t *testing.T) {
 	press(m, "R")
 	m.Update(names)
 	require.Contains(t, m.content(), "▸   inventory_00000")
-	var copied string
-	m.copyFn = func(s string) error { copied = s; return nil }
-	press(m, "y")
-	require.Equal(t, "@demo.inventory_00000", copied)
-	press(m, "q")
-	require.Equal(t, copied, m.finalHandle)
+	require.Equal(t, "@demo.inventory_00000", m.currentAddress())
 }
 
 func TestSchemaTree_TableSuffixes(t *testing.T) {
@@ -217,7 +210,6 @@ func TestModel_TableGroupDisappears(t *testing.T) {
 			press(m, "right")
 		}
 		m.fetcher = &fakeFetcher{}
-		m.copyFn = func(string) error { t.Fatal("copied an unrelated address"); return nil }
 		m.previewFn = func(context.Context, func(any), string, string, int) {}
 		for range 2 {
 			press(m, "R")
@@ -229,9 +221,9 @@ func TestModel_TableGroupDisappears(t *testing.T) {
 			require.Contains(t, m.content(), "inventory_*")
 			require.Contains(t, m.content(), "Select a table")
 			require.NotContains(t, m.content(), "▸ fast")
-			press(m, "y", "r", "q")
+			press(m, "r", "q")
 			require.Nil(t, m.preview)
-			require.Empty(t, m.finalHandle)
+			require.Empty(t, m.currentAddress())
 		}
 		press(m, "j")
 		require.Equal(t, "@test.fast", m.currentAddress())
@@ -252,7 +244,7 @@ func TestModel_TableGroupNarrow(t *testing.T) {
 			resize(m, width, 24)
 			for range 2 {
 				lines := strings.Split(m.content(), "\n")
-				for _, hint := range []string{"esc collapse", "r rows", "y copy"} {
+				for _, hint := range []string{"esc collapse", "r rows"} {
 					require.Contains(t, lines[23], hint, width)
 				}
 				if width == 60 {

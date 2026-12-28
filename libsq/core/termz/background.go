@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
 // BackgroundTimeout is how long background detection waits for the
@@ -38,6 +40,10 @@ type Background struct {
 
 	// Latency is how long the query took.
 	Latency time.Duration
+
+	// Color is the background color, when known from the reply. Otherwise it's
+	// the zero Color.
+	Color colorz.Color
 
 	// Light is true for a light background, false for dark.
 	Light bool
@@ -252,6 +258,8 @@ func queryBackground(tty ttyIO, deadline time.Time) (bg Background, interrupt by
 			bg.Err = errors.New("malformed reply")
 			return bg, 0
 		}
+		to8Bits := func(ch float64) uint8 { return uint8(math.Round(ch * 255)) }
+		bg.Color = colorz.RGBColor(to8Bits(r), to8Bits(g), to8Bits(b))
 		bg.Lightness = lightness(r, g, b)
 		bg.Light = bg.Lightness >= 50
 	case st.da1:

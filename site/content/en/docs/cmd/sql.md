@@ -19,8 +19,8 @@ $ sq sql 'SELECT * FROM actor WHERE actor_id < 5'
 ```
 
 {{< alert icon="👉" >}}
-`sq sql` is designed to accept only a single SQL statement or query
-in the input string; behavior is undefined for multiple statements.
+The SQL argument must be a single query or statement. Behavior is undefined for more than one.
+To run several, use a [SQL script](#sql-scripts).
 {{< /alert >}}
 
 ## Active source & schema
@@ -44,6 +44,106 @@ sakila         pg_catalog            pg_shadow                              VIEW
 sakila         pg_catalog            pg_statistic_ext_data                  BASE TABLE
 [...]
 ```
+
+## SQL scripts
+
+Use `--script` to run a SQL script, such as one that creates and fills a database. It can be of any
+length. [SQLite](/docs/drivers/sqlite), [DuckDB](/docs/drivers/duckdb),
+[Postgres](/docs/drivers/postgres#sql-scripts),
+[MySQL and MariaDB](/docs/drivers/mysql#sql-scripts), and
+[ClickHouse](/docs/drivers/clickhouse#sql-scripts) support this so far. The script must be in the
+source's own SQL dialect.
+
+```shell
+$ sq add --driver sqlite3 hello.db
+@hello  sqlite3  hello.db
+
+$ sq sql --script schema.sql
+79 statements executed, 0 rows affected
+```
+
+With `--script -`, `sq` reads the script from stdin:
+
+```shell
+$ sq sql --src @hello --script - < schema.sql
+```
+
+Without `--script -`, input on stdin is a [data source](/docs/query#stdin), and not SQL. If `sq`
+runs where stdin is an empty pipe, as in some job runners, add `</dev/null`.
+
+### Results
+
+If a script has queries, their results are printed in order, and the summary goes to stderr. The
+number of affected rows is the total that the statements report, including any rows that the script
+then rolls back. Rows that a procedure, an `EXECUTE` statement or the `WITH` clause of a query
+changes aren't counted.
+
+```shell
+$ cat people.sql
+CREATE TABLE person (name TEXT);
+INSERT INTO person VALUES ('Alice'), ('Bob');
+SELECT * FROM person;
+SELECT count(*) AS n FROM person;
+
+$ sq sql --script people.sql
+name
+Alice
+Bob
+n
+2
+4 statements executed, 2 rows affected
+```
+
+With `--json`, each result is an array of its own, and `jq` reads one after the other. With `--html`
+and `--xml`, each result is a document of its own. An `--xlsx` file can hold only one result.
+
+If you pipe the output to a command that exits early, such as `head`, the script stops when it next
+has output to write. Statements without output still run until then.
+
+### Progress
+
+If a script takes more than two seconds, `sq` shows a progress bar in the terminal, with how much of
+the script has run:
+
+```text
+Execute script     ∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙     232.8 MB / 279.8 MB 83.2%   2s
+```
+
+The percentage is of the script's size, and not of the time it takes. A short statement can be slow,
+such as one that creates an index. If the script comes from a pipe, `sq` can't know its size, and
+shows the number of statements instead.
+
+### Errors and transactions
+
+The script stops at the first statement that fails. The error shows where it is:
+
+```shell
+$ cat more.sql
+INSERT INTO person VALUES ('Carol');
+INSERT INTO persons VALUES ('Dan');
+
+$ sq sql --script more.sql
+sq: sql: more.sql:2: statement 2 failed (1 completed): no such table: persons
+```
+
+`sq` runs the script's statements as written, and adds no transactions, so here Carol is still
+inserted. To make it all or nothing, begin the script with `BEGIN;` and end it with `COMMIT;`. Then
+a failure undoes everything. A script that begins a transaction but never commits it is an error,
+and its changes are undone. MySQL and MariaDB
+[commit at some statements](/docs/drivers/mysql#sql-scripts), such as `CREATE TABLE`, even within a
+transaction. ClickHouse has no transactions by default, so there, what ran before a failure stays.
+
+If the database reports an error, it has usually undone all of the statement's changes. There are
+exceptions, such as `INSERT OR FAIL` in SQLite, and a procedure in MySQL.
+
+A statement with a `RETURNING` clause both changes data and returns rows. If `sq` can't write those
+rows, such as when the disk is full, or you stop it with `Ctrl-C` before it has, the changes can
+still be kept. If you need the rows, put the statement between `BEGIN;` and `COMMIT;`, so that its
+changes are then undone.
+
+A script holds SQL only. Commands of the database's own shell, such as `.mode` in `sqlite3` and
+`duckdb`, `\connect` in `psql`, or `source` in `mysql`, are an error. The exception is `DELIMITER`
+in a script for MySQL or MariaDB.
 
 ## Reference
 

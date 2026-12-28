@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/xlsxw"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/bigquery"
 	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
@@ -312,6 +313,7 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		csv.OptTextColumns,
 		databricks.OptAnsiMode,
 		cassandra.OptAllowFullScan,
+		bigquery.OptMaxBytesBilled,
 		mysql.OptTinyint1As,
 		OptDebugTrackMemory,
 		pprofile.OptMode,

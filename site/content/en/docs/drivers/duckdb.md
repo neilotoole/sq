@@ -61,7 +61,16 @@ DuckDB's extension directory (`~/.duckdb` by default), so it needs network acces
 version.
 
 Extensions outside that list, such as `spatial` and community extensions, need an explicit `INSTALL`
-and `LOAD`. `sq sql` doesn't support this, because it's designed for a single statement. A `LOAD`
+and `LOAD`. Do that in a [SQL script](/docs/cmd/sql#sql-scripts), ahead of the statements that need
+the extension:
+
+```sql
+INSTALL spatial;
+LOAD spatial;
+SELECT ST_AsText(ST_Point(1, 2)) AS point;
+```
+
+An argument to `sq sql` can't do this, because it's designed for a single statement. A `LOAD`
 followed by another statement in the same call can run, but `sq` doesn't print the rows of a query
 after the `LOAD`. `--insert` does write them.
 
@@ -77,8 +86,8 @@ SELECT * FROM read_parquet('s3://bucket/key.parquet');
 ```
 
 DuckDB does not autoload `excel` for `COPY ... TO 'file.xlsx'`, so that
-statement is not supported through `sq sql`. To write Excel files, use `sq`'s
-own [`--xlsx`](/docs/output#xlsx) output instead:
+statement works only in a SQL script that has `INSTALL excel` and `LOAD excel`
+first. It's simpler to use `sq`'s own [`--xlsx`](/docs/output#xlsx) output:
 
 ```shell
 $ sq --xlsx .actor > actor.xlsx
@@ -87,6 +96,20 @@ $ sq --xlsx .actor > actor.xlsx
 Setting the `enable_external_access=false` connection parameter disables
 automatic install and load of every non-static extension, even one that is
 already cached; only the statically linked extensions remain usable.
+
+## SQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script:
+
+```shell
+$ sq sql --src @sakila/duck --script schema.sql
+```
+
+DuckDB is slow at running many small `INSERT` statements: 10,000 of them can take several seconds.
+If a script has that many, it's much faster to insert many rows with each one, or to use
+`COPY ... FROM`.
+
+The rows that `COPY ... TO` returns with the option `RETURN_STATS` aren't printed.
 
 ## Connection parameters
 
@@ -110,6 +133,17 @@ $ sq add 'duckdb:///path/db.duckdb?memory_limit=4GB&threads=4'
 
 DuckDB supports [many more settings](https://duckdb.org/docs/configuration/overview);
 the list above covers the parameters most commonly used from the CLI.
+
+## Schema
+
+The default schema is `main`. Use `--src.schema`, or the source's `schema` field, to set another. It
+becomes the connection's current schema, but DuckDB also looks in `main`. So in native SQL, a table
+name without a schema can still refer to a table in `main`, if the schema you set doesn't have that
+table. SLQ queries, `--insert` and the `sq tbl` commands use only the schema you set. `sq tbl`
+doesn't have the `--src.schema` flag, but it uses the `schema` field.
+
+If the schema doesn't exist, `sq` rejects `--src.schema`. It doesn't check the `schema` field, so
+native SQL then uses `main`.
 
 ## Read-only access by default
 
@@ -140,7 +174,40 @@ For `sq inspect`, `sq slq`, `sq diff` and `sq ping`, an `access_mode` in the loc
 overrides the default.
 
 `sq sql --readonly` (or `--ro`) returns an error if the location sets `access_mode=READ_WRITE`,
-because the two contradict each other.
+because the two contradict each other. It also returns an error if you
+[`--insert`](/docs/output#insert) into the source that you're reading, because DuckDB can't open one
+file both read-only and for writing.
+
+With `--readonly`, SQL can still read other files, and attach another database to read from it. But
+`sq` returns an error if the SQL:
+
+- Attaches a database for writing, as `ATTACH 'other.duckdb' (READ_WRITE)` does. If the source is an
+  in-memory database, a plain `ATTACH` is refused too, because DuckDB would open the file for writing.
+  You can still attach a new in-memory database, with `ATTACH ':memory:' (READ_WRITE)`.
+- Connects to a database for writing, as `CONNECT 'postgres:...' (READ_WRITE)` does. The rules are the
+  same as for `ATTACH`.
+- Uses `IMPORT DATABASE`, because that runs SQL from other files.
+- Changes `access_mode`, because `ATTACH` could then open a file for writing.
+- Has a kind of statement that `sq` doesn't know, because it might write.
+
+If you only want to read from the other database, add `READ_ONLY`, as in
+`ATTACH 'other.duckdb' (READ_ONLY)`. This also helps if `sq` refuses an `ATTACH` because it has an
+option that `sq` doesn't know.
+
+`--readonly` doesn't prevent `COPY ... TO` or `EXPORT DATABASE` from writing files. They replace a
+file that already exists. `--readonly` protects against mistakes, but don't rely on it to run SQL that
+you don't trust.
+
+If a location sets `access_mode=READ_ONLY`, and also sets `access_mode` to another value, `sq` returns
+an error. It also returns an error if the location sets `access_mode=READ_ONLY` where DuckDB ignores
+it, as in `access_mode=READ_ONLY;threads=2` (with `;` instead of `&`).
+
+{{< alert icon="👉" >}}
+If the path of a DuckDB file contains `#`, the parameters in its location have no effect, so `sq`
+can't open the file read-only. `sq sql --readonly` returns an error. So does any command that opens
+the file, if its location sets `access_mode=READ_ONLY`. Otherwise, commands such as `sq inspect` open
+the file `READ_WRITE`. To avoid this, rename the file or directory.
+{{< /alert >}}
 
 ## Type mapping
 

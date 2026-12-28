@@ -138,10 +138,11 @@ The output ends with a note to tell you that the rows were matched this way:
 … (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)
 ```
 
-#### ClickHouse tables
+#### ClickHouse and BigQuery tables {#clickhouse-tables}
 
-If both tables are in ClickHouse and have the same columns in the same order, `sq` sorts the rows by
-every column before comparing them. The same rows then line up, whatever order they're stored in.
+If both tables are in ClickHouse, or both are in BigQuery, and they have the same columns in the
+same order, `sq` sorts the rows by every column before comparing them. The same rows then line up,
+whatever order they're stored in.
 
 There are some limits:
 
@@ -152,7 +153,7 @@ There are some limits:
   … (no usable primary key; rows sorted, then aligned by position, so an insert, a delete, or a changed value that moves a row shows as changes)
   ```
 
-- **Some columns are left out of the sort.** This happens if ClickHouse can't sort by the column's
+- **Some columns are left out of the sort.** This happens if the database can't sort by the column's
   type, or if the two tables' types sort differently, such as `Enum8` and `String`. Similar types
   are fine, such as two integer types, or a type and its `Nullable` version. Rows that differ only
   in a left-out column stay in the order they're stored in.

@@ -7,6 +7,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
 // createTblKindDefaults maps kind.Kind to the DEFAULT clause used when
@@ -26,7 +27,8 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive // kind.Nu
 	kind.Unknown:  `DEFAULT ''`,
 }
 
-// buildCreateTableStmt builds a DuckDB CREATE TABLE statement from tblDef.
+// buildCreateTableStmt builds a DuckDB CREATE TABLE statement from tblDef. The
+// table is named tbl, which may have a schema, rather than tblDef.Name.
 // It honors PKColName, NotNull, HasDefault, and Unique. AutoIncrement is
 // intentionally ignored: DuckDB has no AUTOINCREMENT keyword (callers wanting
 // SERIAL-style behavior use SEQUENCE objects), and a PRIMARY KEY alone is
@@ -38,10 +40,10 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive // kind.Nu
 // are created in arbitrary order. FK relationships declared in the source
 // schema are still introspectable on the DuckDB destination via
 // `sq inspect` (see drivers/duckdb/metadata.go).
-func buildCreateTableStmt(tblDef *schema.Table) string {
+func buildCreateTableStmt(tbl tablefq.T, tblDef *schema.Table) string {
 	sb := strings.Builder{}
 	sb.WriteString(`CREATE TABLE `)
-	sb.WriteString(stringz.DoubleQuote(tblDef.Name))
+	sb.WriteString(tblfmt(tbl))
 	sb.WriteString(" (\n")
 
 	for i, col := range tblDef.Cols {
@@ -79,14 +81,14 @@ func buildCreateTableStmt(tblDef *schema.Table) string {
 
 // buildUpdateStmt builds a DuckDB UPDATE statement using $N positional
 // placeholders.
-func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
+func buildUpdateStmt(tbl tablefq.T, cols []string, where string) (string, error) {
 	if len(cols) == 0 {
 		return "", errz.Errorf("no columns provided for UPDATE")
 	}
 
 	sb := strings.Builder{}
 	sb.WriteString(`UPDATE `)
-	sb.WriteString(stringz.DoubleQuote(tbl))
+	sb.WriteString(tblfmt(tbl))
 	sb.WriteString(` SET `)
 
 	for i, col := range cols {

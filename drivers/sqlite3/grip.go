@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -47,6 +48,11 @@ func (g *grip) SQLDriver() driver.SQLDriver {
 // Source implements driver.Grip.
 func (g *grip) Source() *source.Source {
 	return g.src
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
 }
 
 // TableMetadata implements driver.Grip.
@@ -126,7 +132,7 @@ func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool) (*metadata.
 	md.Name = filepath.Base(fp)
 	md.FQName = md.Name + "." + md.Schema
 	// SQLite doesn't support catalog, but we conventionally set it to "default"
-	md.Catalog = "default"
+	md.Catalog = defaultCatalog
 	md.Location = g.src.Location
 
 	md.DBProperties, err = getDBProperties(ctx, g.db)

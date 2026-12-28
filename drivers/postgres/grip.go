@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -38,6 +39,11 @@ func (g *grip) SQLDriver() driver.SQLDriver {
 // Source implements driver.Grip.
 func (g *grip) Source() *source.Source {
 	return g.src
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
 }
 
 // TableMetadata implements driver.Grip.

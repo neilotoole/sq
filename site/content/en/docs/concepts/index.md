@@ -149,14 +149,13 @@ See more examples in the [cookbook](/docs/cookbook).
 
 [Ingest DB](/docs/source#ingest) refers to the temporary ("_ingest_") database that `sq` uses for under-the-hood
 activity such as converting a [document source](#document-source) like [CSV](/docs/drivers/csv) to relational
-format. By default, `sq` uses an embedded [SQLite](/docs/drivers/sqlite) instance for the ingest DB.
+format. `sq` uses an embedded [SQLite](/docs/drivers/sqlite) instance for the ingest DB.
 
 ## Join DB
 
 _Join DB_ is similar to [Ingest DB](#ingest-db), but is used for cross-source joins, and for what
 CQL can't do in a query on [Cassandra](/docs/drivers/cassandra#queries). It's also called the
-_scratch database_. By default, `sq` uses an embedded [SQLite](/docs/drivers/sqlite) instance for
-the Join DB.
+_scratch database_. `sq` uses an embedded [SQLite](/docs/drivers/sqlite) instance for the Join DB.
 
 ## Schema & catalog
 
@@ -184,7 +183,7 @@ Oracle doesn't map cleanly onto this hierarchy: in a multitenant Oracle database
 container database, which holds the pluggable databases that act as catalogs. See the
 [Oracle driver docs](/docs/drivers/oracle#schema-and-catalog).
 
-The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
+The SLQ functions [`schema()`](/docs/query/functions#schema) and [`catalog()`](/docs/query/functions#catalog) return
 the schema and catalog of the source the query runs against. See the docs for details of how each
 driver implements these functions.
 

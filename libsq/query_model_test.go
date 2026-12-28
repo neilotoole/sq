@@ -6,8 +6,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/testsrc"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -43,12 +48,12 @@ func TestSLQ2SQL_source_catalog(t *testing.T) {
 			wantSQL: `SELECT * FROM "fake_catalog"."main"."actor"`,
 		},
 		// DuckDB stays in the source's database, so a catalog with no
-		// schema is kept, and DuckDB reads it as the catalog's default
-		// schema.
+		// schema is kept. The driver adds the default schema, because
+		// DuckDB could take a two-part name to be schema.table.
 		{
 			handle:  sakila.Duck,
 			catalog: "fake_catalog",
-			wantSQL: `SELECT * FROM "fake_catalog"."actor"`,
+			wantSQL: `SELECT * FROM "fake_catalog"."main"."actor"`,
 		},
 		// Postgres and SQL Server connect to the catalog, where an
 		// unqualified name is in its default schema, and would read a
@@ -87,6 +92,50 @@ func TestSLQ2SQL_source_catalog(t *testing.T) {
 			res, err := libsq.SLQ2SQL(th.Context, qc, tc.handle+".actor")
 			require.NoError(t, err)
 			require.Equal(t, tc.wantSQL, res.SQL)
+		})
+	}
+}
+
+// TestQuery_documentSourceSchema verifies that a query of a document source
+// ignores the source's schema and catalog. They don't apply to the database that
+// the document is ingested into.
+func TestQuery_documentSourceSchema(t *testing.T) {
+	t.Parallel()
+
+	jsonActor := &source.Source{
+		Handle:   "@json_actor",
+		Type:     drivertype.JSON,
+		Location: proj.Abs("drivers/json/testdata/actor.json"),
+	}
+
+	for _, tc := range []struct {
+		src         *source.Source // If nil, handle is that of a test source.
+		handle, tbl string
+		wantRecs    int
+	}{
+		{handle: sakila.CSVActor, tbl: "data", wantRecs: sakila.TblActorCount},
+		{handle: jsonActor.Handle, src: jsonActor, tbl: "data", wantRecs: sakila.TblActorCount},
+		{handle: sakila.XLSX, tbl: sakila.TblActor, wantRecs: sakila.TblActorCount},
+		{handle: testsrc.PplUD, tbl: "person", wantRecs: 3},
+	} {
+		t.Run(tc.handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := tc.src
+			if src == nil {
+				src = th.Source(tc.handle)
+			}
+			src = src.Clone()
+			src.Handle += "_schema"
+			src.Catalog, src.Schema = "nope_catalog", "nope_schema"
+			th.Add(src)
+
+			sink, err := th.QuerySLQ(src.Handle+"."+tc.tbl, nil)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, tc.wantRecs)
+
+			require.Equal(t, tablefq.New(tc.tbl), th.Open(src).QualifyTable(tc.tbl))
 		})
 	}
 }

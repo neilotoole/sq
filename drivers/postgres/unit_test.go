@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -123,7 +124,7 @@ func TestBuildCreateTableStmt(t *testing.T) {
 		[]string{"id", "name"},
 		[]kind.Kind{kind.Int, kind.Text},
 	)
-	got := buildCreateTableStmt(tblDef)
+	got := buildCreateTableStmt(tablefq.New("person"), tblDef)
 	require.Contains(t, got, `CREATE TABLE "person"`)
 	require.Contains(t, got, `"id" BIGINT`)
 	require.Contains(t, got, `"name" TEXT`)
@@ -133,30 +134,35 @@ func TestBuildCreateTableStmt(t *testing.T) {
 	for _, col := range tblDef.Cols {
 		col.NotNull = true
 	}
-	got = buildCreateTableStmt(tblDef)
+	got = buildCreateTableStmt(tablefq.New("person"), tblDef)
 	require.Contains(t, got, `"id" BIGINT DEFAULT 0 NOT NULL`)
 	require.Contains(t, got, `"name" TEXT DEFAULT '' NOT NULL`)
 
 	// With PKColName set, an inline PRIMARY KEY is emitted after the
 	// DEFAULT / NOT NULL block (#1029).
 	tblDef.PKColName = "id"
-	got = buildCreateTableStmt(tblDef)
+	got = buildCreateTableStmt(tablefq.New("person"), tblDef)
 	require.Contains(t, got, `"id" BIGINT DEFAULT 0 NOT NULL PRIMARY KEY`)
 	require.NotContains(t, got, `"name" TEXT DEFAULT '' NOT NULL PRIMARY KEY`)
 }
 
 func TestBuildUpdateStmt(t *testing.T) {
-	got, err := buildUpdateStmt("person", []string{"name", "age"}, "id = 1")
+	got, err := buildUpdateStmt(tablefq.New("person"), []string{"name", "age"}, "id = 1")
 	require.NoError(t, err)
 	require.Equal(t, `UPDATE "person" SET "name" = $1, "age" = $2 WHERE id = 1`, got)
 
 	// No WHERE clause.
-	got, err = buildUpdateStmt("person", []string{"name"}, "")
+	got, err = buildUpdateStmt(tablefq.New("person"), []string{"name"}, "")
 	require.NoError(t, err)
 	require.Equal(t, `UPDATE "person" SET "name" = $1`, got)
 
+	// Only the question marks of the WHERE clause are placeholders.
+	got, err = buildUpdateStmt(tablefq.T{Schema: "s?", Table: "t?"}, []string{"a?", "b"}, "x = ? AND y = ?")
+	require.NoError(t, err)
+	require.Equal(t, `UPDATE "s?"."t?" SET "a?" = $1, "b" = $2 WHERE x = $3 AND y = $4`, got)
+
 	// Empty cols is an error.
-	_, err = buildUpdateStmt("person", nil, "")
+	_, err = buildUpdateStmt(tablefq.New("person"), nil, "")
 	require.Error(t, err)
 }
 
@@ -226,7 +232,7 @@ func TestToNullableScanType(t *testing.T) {
 }
 
 func TestTblfmt(t *testing.T) {
-	require.Equal(t, `"actor"`, tblfmt("actor"))
+	require.Equal(t, `"actor"`, tblfmt(tablefq.New("actor")))
 }
 
 func TestGetPoolConfig(t *testing.T) {

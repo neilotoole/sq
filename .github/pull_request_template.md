@@ -52,5 +52,6 @@ If no entry is needed, write "None" and briefly explain why. -->
 - [ ] I read the [pull request guidelines].
 - [ ] I checked open and recently merged PRs for similar work and explained any overlap above.
 - [ ] I reviewed the whole diff and can explain the change and respond to feedback.
+- [ ] I allowed edits by maintainers (required for PRs from forks).
 
 [pull request guidelines]: https://github.com/neilotoole/sq/blob/master/docs/PULL_REQUESTS.md

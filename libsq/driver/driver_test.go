@@ -46,18 +46,26 @@ func TestDriver_DropTable(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The test writes below, directly or via th.CopyTable.
+			}
 
 			// Copy a table that we can play with. dropAfter=true registers
 			// a safety-net ifExists drop at creation time, so the table is
 			// reaped even if a drop assertion below fails.
-			tblName = th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.From(tblName), false)
-			require.NoError(t, drvr.DropTable(th.Context, db, tablefq.From(tblName), true))
+			tblName = th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.New(tblName), false)
+			require.NoError(t, drvr.DropTable(th.Context, db, tablefq.New(tblName), true))
 
 			// Copy the table again so we can drop it again
-			tblName = th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.From(tblName), false)
+			if handle == sakila.BQ {
+				// BigQuery allows only a few updates of a table every 10 seconds, and
+				// creating and dropping one of the same name both count.
+				tblName = stringz.UniqTableName(sakila.TblActor)
+			}
+			tblName = th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.New(tblName), false)
 
 			// test with ifExists = false
-			require.NoError(t, drvr.DropTable(th.Context, db, tablefq.From(tblName), false))
+			require.NoError(t, drvr.DropTable(th.Context, db, tablefq.New(tblName), false))
 
 			// Check that we get the expected behavior when the table doesn't exist
 			notTable := tablefq.New(stringz.UniqSuffix("not_a_table"))
@@ -140,7 +148,7 @@ func TestDriver_TableExists_MultipleSchemas(t *testing.T) {
 			t.Cleanup(func() { assert.NoError(t, drvr.DropSchema(ctx, conn, otherSchema)) })
 
 			tblName := stringz.UniqTableName("actor_484")
-			srcTblFQ := tablefq.From(sakila.TblActor)
+			srcTblFQ := tablefq.New(sakila.TblActor)
 
 			// Create the table in otherSchema only.
 			_, err = drvr.CopyTable(ctx, conn, srcTblFQ, tablefq.T{Schema: otherSchema, Table: tblName}, false)
@@ -157,7 +165,7 @@ func TestDriver_TableExists_MultipleSchemas(t *testing.T) {
 
 			// Now create the table in the current schema too, so the name
 			// exists in two schemas at once.
-			currentTblFQ := tablefq.From(tblName)
+			currentTblFQ := tablefq.New(tblName)
 			t.Cleanup(func() { assert.NoError(t, drvr.DropTable(ctx, conn, currentTblFQ, true)) })
 			_, err = drvr.CopyTable(ctx, conn, srcTblFQ, currentTblFQ, false)
 			require.NoError(t, err)
@@ -189,6 +197,9 @@ func TestDriver_CopyTable(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The test writes below, directly or via th.CopyTable.
+			}
 
 			// Each block scopes its own toTable so that t.Cleanup's closure
 			// captures the correct name even if a later block reassigns. The
@@ -199,11 +210,11 @@ func TestDriver_CopyTable(t *testing.T) {
 			// any intermediate assertion failed.
 			{
 				toTable := stringz.UniqTableName(sakila.TblActor)
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(toTable)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(toTable)) })
 
 				// Test 1: CopyTable with copyData = true
 				// This should copy the table structure AND all data from the source table.
-				copied, err := drvr.CopyTable(th.Context, db, tablefq.From(sakila.TblActor), tablefq.From(toTable), true)
+				copied, err := drvr.CopyTable(th.Context, db, tablefq.New(sakila.TblActor), tablefq.New(toTable), true)
 				require.NoError(t, err)
 
 				// Handle dialect.RowsAffectedUnsupported: Some drivers (e.g., ClickHouse)
@@ -225,14 +236,14 @@ func TestDriver_CopyTable(t *testing.T) {
 
 			{
 				toTable := stringz.UniqTableName(sakila.TblActor)
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(toTable)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(toTable)) })
 
 				// Test 2: CopyTable with copyData = false
 				// This should copy only the table structure (schema), not the data.
 				// The returned count should always be 0 since no data is copied.
 				// Note: dialect.RowsAffectedUnsupported should NOT be returned here
 				// because when copyData=false, the driver knows exactly 0 rows were copied.
-				copied, err := drvr.CopyTable(th.Context, db, tablefq.From(sakila.TblActor), tablefq.From(toTable), false)
+				copied, err := drvr.CopyTable(th.Context, db, tablefq.New(sakila.TblActor), tablefq.New(toTable), false)
 				require.NoError(t, err)
 				require.Equal(t, int64(0), copied)
 				require.Equal(t, int64(0), th.RowCount(src, toTable))
@@ -281,9 +292,12 @@ func TestDriver_CreateTable_Minimal(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The test writes below, directly or via th.CopyTable.
+			}
 			err := drvr.CreateTable(th.Context, db, tblDef)
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 			colTypes, err := drvr.TableColumnTypes(th.Context, db, tblName, colNames)
 			require.NoError(t, err)
@@ -341,6 +355,12 @@ func TestDriver_QuotedIdentifier(t *testing.T) {
 			tu.SkipIf(t, drvr.DriverMetadata().Type == drivertype.Oracle,
 				"Oracle: ORA-25716 forbids a double-quote char in identifiers")
 
+			// BigQuery accepts no backtick in the name of a table or a column, and
+			// has no escape for one. CreateTable replaces it in a column's name.
+			// See TestEnquote and TestDDL_InvalidName in drivers/bigquery.
+			tu.SkipIf(t, drvr.DriverMetadata().Type == drivertype.BigQuery,
+				"BigQuery: an identifier can't have a backtick")
+
 			// The "weird" char is the dialect's own identifier delimiter (the
 			// first rune Enquote emits): the exact char that must be doubled,
 			// a double-quote for most dialects, a backtick for MySQL.
@@ -361,9 +381,12 @@ func TestDriver_QuotedIdentifier(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The test writes below, directly or via th.CopyTable.
+			}
 			err := drvr.CreateTable(th.Context, db, tblDef)
 			require.NoError(t, err, "CreateTable must escape the delimiter in %q", weird)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 			// The scan path must also load metadata for the quoted name
 			// (SQL Server's sp_spaceused was raw-interpolated).
@@ -422,9 +445,12 @@ func TestDriver_CreateTable_PKColName(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The test writes below, directly or via th.CopyTable.
+			}
 			err := drvr.CreateTable(th.Context, db, tblDef)
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 			// A PK column is implicitly NOT NULL, so a row with a non-null id
 			// must insert cleanly on every engine.
@@ -501,7 +527,7 @@ func TestDriver_TableColumnTypes(t *testing.T) { //nolint:tparallel
 			// differently depending upon whether the query returns rows
 			// or not.
 			for _, copyData := range []bool{false, true} {
-				checkColumnTypes(th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, copyData))
+				checkColumnTypes(th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, copyData))
 			}
 		})
 	}
@@ -516,7 +542,7 @@ func TestSQLDriver_PrepareUpdateStmt(t *testing.T) { //nolint:tparallel
 
 			th, src, drvr, _, db := testh.NewWith(t, handle)
 
-			tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			const (
 				actorID     int64  = 1
@@ -624,6 +650,7 @@ var coreDrivers = []drivertype.Type{
 	drivertype.Rqlite,
 	drivertype.Databricks,
 	drivertype.Cassandra,
+	drivertype.BigQuery,
 	drivertype.CSV,
 	drivertype.TSV,
 	drivertype.JSON,
@@ -644,6 +671,7 @@ var sqlDrivers = []drivertype.Type{
 	drivertype.Rqlite,
 	drivertype.Databricks,
 	drivertype.Cassandra,
+	drivertype.BigQuery,
 }
 
 // docDrivers is a slice of the doc driver types.
@@ -855,6 +883,7 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 		// included as a plain table); see sakiladb/oracle schema notes.
 		{handle: sakila.Ora, schema: "SAKILA", wantTables: 16, wantViews: 7},
 		{handle: sakila.DBX, schema: "sakila", wantTables: 16, wantViews: 7},
+		{handle: sakila.BQ, schema: bqDataset, wantTables: 16, wantViews: 7},
 		{handle: sakila.Cass, schema: "sakila", wantTables: 16, wantViews: 0},
 	}
 
@@ -863,6 +892,7 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 			t.Parallel()
 
 			th, _, drvr, _, db := testh.NewWith(t, tc.handle)
+			tc.schema = resolveHosted(th, tc.schema)
 
 			got, err := drvr.ListTableNames(th.Context, db, tc.schema, false, false)
 			require.NoError(t, err)
@@ -983,9 +1013,12 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The test writes below, directly or via th.CopyTable.
+			}
 
 			// Make a copy of the table to play with
-			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			wantCols := append(sakila.TblActorCols(), wantCol)
 			wantKinds := append(sakila.TblActorColKinds(), wantKind)
@@ -1041,17 +1074,25 @@ func TestSQLDriver_AlterTableRename(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The test writes below, directly or via th.CopyTable.
+			}
 
 			// Make a copy of the table to play with. dropAfter=true registers
 			// an ifExists drop for the original name, which is a no-op after
 			// the rename succeeds.
-			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			// Register the drop of the new name before the rename: if an
 			// assertion below fails, the renamed table must still be reaped
 			// from the shared container.
 			newName := stringz.UniqSuffix("actor_copy_")
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(newName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(newName)) })
+			if handle == sakila.BQ {
+				// BigQuery can't rename a table that has a primary key: see
+				// TestLive_AlterAndDrop in drivers/bigquery.
+				th.ExecSQL(src, "ALTER TABLE "+tbl+" DROP PRIMARY KEY")
+			}
 			err := drvr.AlterTableRename(th.Context, db, tbl, newName)
 			require.NoError(t, err)
 
@@ -1080,9 +1121,12 @@ func TestSQLDriver_AlterTableRenameColumn(t *testing.T) {
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
+			if handle == sakila.BQ {
+				th.BQWritable() // The test writes below, directly or via th.CopyTable.
+			}
 
 			// Make a copy of the table to play with
-			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			if drvr.DriverMetadata().Type == drivertype.Databricks {
 				// Databricks renames a column only on a table with column
@@ -1151,13 +1195,15 @@ func TestSQLDriver_CurrentSchemaCatalog(t *testing.T) {
 		// (the PDB name in multitenant deployments).
 		{sakila.Ora, "SAKILA", "SAKILA"},
 		{sakila.DBX, "sakila", dbxCatalog},
+		{sakila.BQ, bqDataset, bqProject},
 		{sakila.Cass, "sakila", "sakila"}, // The catalog is the name of the cluster.
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.handle, func(t *testing.T) {
 			th, _, drvr, grip, db := testh.NewWith(t, tc.handle)
-			tc.wantCatalog = resolveDBXCatalog(th, tc.wantCatalog)
+			tc.wantSchema = resolveHosted(th, tc.wantSchema)
+			tc.wantCatalog = resolveHosted(th, tc.wantCatalog)
 
 			gotSchema, err := drvr.CurrentSchema(th.Context, db)
 			require.NoError(t, err)
@@ -1236,6 +1282,10 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 		// Cassandra finds a row by its primary key without an index, and has no
 		// foreign keys. It doesn't report the size of a table on every node.
 		{handle: sakila.Cass, wantUser: true, wantSize: false, wantProps: true, wantFKs: false, wantPKIndex: false},
+		// BigQuery has no server properties and no indexes: its keys are
+		// informational constraints. sq reports neither the login's user nor the
+		// size of the dataset, only that of each table.
+		{handle: sakila.BQ, wantUser: false, wantSize: false, wantProps: false, wantFKs: true, wantPKIndex: false},
 	}
 
 	for _, tc := range testCases {
@@ -1257,7 +1307,12 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 			require.NotEmpty(t, md.Schema, "Schema")
 			require.NotEmpty(t, md.Catalog, "Catalog")
 			require.NotEmpty(t, md.DBProduct, "DBProduct")
-			require.NotEmpty(t, md.DBVersion, "DBVersion")
+			if slices.Contains(sakila.Versionless(), tc.handle) {
+				require.Empty(t, md.DBVersion, "DBVersion")
+				require.Empty(t, md.DBSemver, "DBSemver")
+			} else {
+				require.NotEmpty(t, md.DBVersion, "DBVersion")
+			}
 			require.NotEmpty(t, md.Tables, "Tables")
 			require.Positive(t, md.TableCount, "TableCount")
 			// SAKILA includes views on every supported driver except where the
@@ -1415,6 +1470,9 @@ func TestSQLDriver_SchemaExists(t *testing.T) {
 		{handle: sakila.DBX, schema: "information_schema", wantOK: true},
 		{handle: sakila.DBX, schema: "", wantOK: false},
 		{handle: sakila.DBX, schema: "not_exist", wantOK: false},
+		{handle: sakila.BQ, schema: bqDataset, wantOK: true},
+		{handle: sakila.BQ, schema: "", wantOK: false},
+		{handle: sakila.BQ, schema: "not_exist", wantOK: false},
 	}
 
 	for _, tc := range testCases {
@@ -1422,7 +1480,7 @@ func TestSQLDriver_SchemaExists(t *testing.T) {
 			t.Parallel()
 
 			th, _, drvr, _, db := testh.NewWith(t, tc.handle)
-			ok, err := drvr.SchemaExists(th.Context, db, tc.schema)
+			ok, err := drvr.SchemaExists(th.Context, db, resolveHosted(th, tc.schema))
 			require.NoError(t, err)
 			require.Equal(t, tc.wantOK, ok)
 		})
@@ -1438,9 +1496,12 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 		wantOK  bool
 		wantErr bool
 	}{
-		{handle: sakila.SL3, catalog: "default", wantErr: true},
-		{handle: sakila.SL3, catalog: "not_exist", wantErr: true},
-		{handle: sakila.SL3, catalog: "", wantErr: true},
+		{handle: sakila.SL3, catalog: "default", wantOK: true},
+		{handle: sakila.SL3, catalog: "not_exist", wantOK: false},
+		{handle: sakila.SL3, catalog: "", wantOK: false},
+		{handle: sakila.RQ, catalog: "default", wantOK: true},
+		{handle: sakila.RQ, catalog: "not_exist", wantOK: false},
+		{handle: sakila.RQ, catalog: "", wantOK: false},
 		{handle: sakila.Pg, catalog: "sakila", wantOK: true},
 		{handle: sakila.Pg, catalog: "postgres", wantOK: true},
 		{handle: sakila.Pg, catalog: "not_exist", wantOK: false},
@@ -1466,6 +1527,9 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 		{handle: sakila.DBX, catalog: dbxCatalog, wantOK: true},
 		{handle: sakila.DBX, catalog: "not_exist", wantOK: false},
 		{handle: sakila.DBX, catalog: "", wantOK: false},
+		{handle: sakila.BQ, catalog: bqProject, wantOK: true},
+		{handle: sakila.BQ, catalog: "not_exist", wantOK: false},
+		{handle: sakila.BQ, catalog: "", wantOK: false},
 	}
 
 	for _, tc := range testCases {
@@ -1473,7 +1537,7 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 			t.Parallel()
 
 			th, _, drvr, _, db := testh.NewWith(t, tc.handle)
-			tc.catalog = resolveDBXCatalog(th, tc.catalog)
+			tc.catalog = resolveHosted(th, tc.catalog)
 
 			ok, err := drvr.CatalogExists(th.Context, db, tc.catalog)
 			require.Equal(t, tc.wantOK, ok)
@@ -1533,7 +1597,7 @@ func TestDriverCreateDropSchema(t *testing.T) {
 			require.Contains(t, schemaNames, newSchema)
 
 			destTblFQ := tablefq.T{Schema: newSchema, Table: stringz.UniqTableName("actor2")}
-			srcTblFQ := tablefq.From(sakila.TblActor)
+			srcTblFQ := tablefq.New(sakila.TblActor)
 			copied, err := drvr.CopyTable(ctx, conn, srcTblFQ, destTblFQ, true)
 			require.NoError(t, err)
 			require.Equal(t, int64(sakila.TblActorCount), copied)
@@ -1631,7 +1695,7 @@ func TestDriverCreateDropSchema_Numeric(t *testing.T) {
 
 					// Copy a table into the numeric schema.
 					destTblFQ := tablefq.T{Schema: schemaName, Table: stringz.UniqTableName("actor")}
-					srcTblFQ := tablefq.From(sakila.TblActor)
+					srcTblFQ := tablefq.New(sakila.TblActor)
 					copied, err := drvr.CopyTable(ctx, conn, srcTblFQ, destTblFQ, true)
 					require.NoError(t, err, "CopyTable to numeric schema should succeed")
 					require.Equal(t, int64(sakila.TblActorCount), copied,
@@ -1708,6 +1772,7 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 	// against the source does, with the overrides. With each override below, a
 	// missing table is a NotExistError: one that names the current schema, in
 	// any case, or a schema that doesn't exist, or a catalog override alone.
+	// ClickHouse and Oracle don't open a source whose schema doesn't exist.
 	// On DuckDB, an override that makes the table's two-part name ambiguous is
 	// an exception, tested in the DuckDB driver.
 	for _, h := range []string{sakila.Duck, sakila.CH, sakila.Ora, sakila.MS} {
@@ -1740,6 +1805,17 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 				src2.Handle = src.Handle + "_override_" + strconv.Itoa(i)
 				src2.Schema = override
 				th.Add(src2)
+
+				exists, err := grip.SQLDriver().SchemaExists(th.Context, db, override)
+				require.NoError(t, err)
+				if !exists && (h == sakila.CH || h == sakila.Ora) {
+					// These apply the override to the connection, as MySQL
+					// does, so the source can't be opened. See #1744.
+					_, err = th.Grips().Open(th.Context, src2, driver.ModeReadOnly)
+					require.Error(t, err)
+					continue
+				}
+
 				_, err = open(src2).TableMetadata(th.Context, tbl)
 				require.Error(t, err)
 				require.True(t, errz.Has[*driver.NotExistError](err),
@@ -1890,6 +1966,88 @@ func TestSQLDriver_TableMetadata_OracleOwner(t *testing.T) {
 	}
 }
 
+// TestGrip_QualifyTable checks the name that a query uses for a table, given the
+// source's overrides. The overrides name the source's own schema and catalog, so
+// that every engine can open it, and a query can find the table.
+func TestGrip_QualifyTable(t *testing.T) {
+	t.Parallel()
+
+	for _, handle := range sakila.SQLAll() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th, src, drvr, _, db := testh.NewWith(t, handle)
+			schma, err := drvr.CurrentSchema(th.Context, db)
+			require.NoError(t, err)
+
+			// A database without catalogs must ignore the override.
+			dia, catalog := drvr.Dialect(), "fake_catalog"
+			if dia.Catalog {
+				catalog, err = drvr.CurrentCatalog(th.Context, db)
+				require.NoError(t, err)
+			}
+			wantCatalog := catalog
+			if !dia.Catalog {
+				wantCatalog = ""
+			}
+			tbl := sakila.TblActor
+			catalogOnly := tablefq.New(tbl)
+			if src.Type == drivertype.DuckDB {
+				// It isn't connected to the catalog, and could take CATALOG.TABLE to
+				// be SCHEMA.TABLE.
+				catalogOnly = tablefq.T{Catalog: catalog, Schema: "main", Table: tbl}
+			}
+
+			for _, tc := range []struct {
+				name, catalog, schema string
+				want                  tablefq.T
+			}{
+				{name: "none", want: tablefq.New(tbl)},
+				{name: "schema", schema: schma, want: tablefq.T{Schema: schma, Table: tbl}},
+				{name: "catalog", catalog: catalog, want: catalogOnly},
+				{
+					name: "both", catalog: catalog, schema: schma,
+					want: tablefq.T{Catalog: wantCatalog, Schema: schma, Table: tbl},
+				},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					src := src.Clone()
+					src.Handle += "_" + tc.name
+					src.Catalog, src.Schema = tc.catalog, tc.schema
+					th.Add(src)
+					grip := th.Open(src)
+					require.Equal(t, tc.want, grip.QualifyTable(tbl))
+
+					// The arg isn't parsed.
+					require.Equal(t, "main.actor", grip.QualifyTable("main.actor").Table)
+				})
+			}
+		})
+	}
+}
+
+// TestDefaultQualifyTable covers the drivers whose databases need a server.
+func TestDefaultQualifyTable(t *testing.T) {
+	for _, tc := range []struct {
+		catalog, schema string
+		hasCatalogs     bool
+		want            tablefq.T
+	}{
+		{want: tablefq.T{Table: "t"}},
+		{schema: "s", want: tablefq.T{Schema: "s", Table: "t"}},
+		{catalog: "c", want: tablefq.T{Table: "t"}},
+		{catalog: "c", schema: "s", want: tablefq.T{Schema: "s", Table: "t"}},
+		{hasCatalogs: true, want: tablefq.T{Table: "t"}},
+		{hasCatalogs: true, schema: "s", want: tablefq.T{Schema: "s", Table: "t"}},
+		// The name c.t would be read as SCHEMA.TABLE.
+		{hasCatalogs: true, catalog: "c", want: tablefq.T{Table: "t"}},
+		{hasCatalogs: true, catalog: "c", schema: "s", want: tablefq.T{Catalog: "c", Schema: "s", Table: "t"}},
+	} {
+		src := &source.Source{Catalog: tc.catalog, Schema: tc.schema}
+		require.Equal(t, tc.want, driver.DefaultQualifyTable(src, dialect.Dialect{Catalog: tc.hasCatalogs}, "t"))
+	}
+}
+
 // TestConfirmNotExist_catalogUnsupported verifies that ConfirmNotExist
 // leaves the source's catalog out of the table name on a driver whose SQL
 // can't qualify a name with a catalog, as a query against the source does.
@@ -1905,7 +2063,7 @@ func TestConfirmNotExist_catalogUnsupported(t *testing.T) {
 	require.NoError(t, err)
 
 	lookupErr := driver.NewNotExistError(errz.New("not found"), sakila.TblActor)
-	err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, src, sakila.TblActor, lookupErr)
+	err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, grip.QualifyTable(sakila.TblActor), lookupErr)
 	require.Error(t, err)
 	require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 	require.Contains(t, err.Error(), "can be queried")
@@ -1934,7 +2092,7 @@ func TestConfirmNotExist_catalogConnect(t *testing.T) {
 			require.NoError(t, err)
 
 			lookupErr := driver.NewNotExistError(errz.New("not found"), sakila.TblActor)
-			err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, src, sakila.TblActor, lookupErr)
+			err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, grip.QualifyTable(sakila.TblActor), lookupErr)
 			require.Error(t, err)
 			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 			require.Contains(t, err.Error(), "can be queried")
@@ -2044,6 +2202,7 @@ func TestNotExistError(t *testing.T) {
 // is a cache hit rather than a fresh round-trip (issue #1013). A cancelled
 // context is used for the read: a primed cache returns without touching the
 // server, whereas an unprimed one would attempt a query and fail on the ctx.
+// An engine without a version returns an error, also without a round-trip.
 func TestDriver_Open_PrimesDBSemver(t *testing.T) {
 	t.Parallel()
 
@@ -2057,6 +2216,11 @@ func TestDriver_Open_PrimesDBSemver(t *testing.T) {
 			cancel()
 
 			v, err := grip.DBSemver(ctx)
+			if slices.Contains(sakila.Versionless(), handle) {
+				require.ErrorIs(t, err, errors.ErrUnsupported)
+				require.Empty(t, v)
+				return
+			}
 			require.NoError(t, err, "DBSemver should be served from the cache primed at open")
 			require.True(t, semver.IsValid(v), "expected a canonical semver, got %q", v)
 		})
@@ -2086,16 +2250,27 @@ func TestRegistry_DriverMetadata_ReadOnly(t *testing.T) {
 	require.True(t, foundCSV)
 }
 
-// dbxCatalog stands in for the catalog of @sakila_dbx in test case tables:
-// the catalog is named per test run, so resolveDBXCatalog replaces it with
-// th.DBXCatalog when the test runs.
-const dbxCatalog = "{dbx_catalog}"
+// Names in test case tables that stand in for those of a hosted fixture, which
+// can differ per test run. See resolveHosted.
+const (
+	dbxCatalog = "{dbx_catalog}" // The catalog of @sakila_dbx.
+	bqProject  = "{bq_project}"  // The project of @sakila_bq.
+	bqDataset  = "{bq_dataset}"  // The dataset of @sakila_bq.
+)
 
-// resolveDBXCatalog returns th.DBXCatalog if catalog is dbxCatalog, and
-// catalog otherwise.
-func resolveDBXCatalog(th *testh.Helper, catalog string) string {
-	if catalog == dbxCatalog {
+// resolveHosted returns the actual name that name stands in for, if it's one of
+// dbxCatalog, bqProject and bqDataset, and otherwise name.
+func resolveHosted(th *testh.Helper, name string) string {
+	switch name {
+	case dbxCatalog:
 		return th.DBXCatalog()
+	case bqProject:
+		project, _ := th.BQDataset()
+		return project
+	case bqDataset:
+		_, dataset := th.BQDataset()
+		return dataset
+	default:
+		return name
 	}
-	return catalog
 }

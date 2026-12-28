@@ -18,16 +18,17 @@
 #     so it can create the time zone example without changing a shared database.
 #
 # The script uses a throwaway sq config, so it doesn't read or change yours.
-# It adds the sources under the handles the docs use (@sakila_pg and so on),
+# It adds the sources under the handles the docs use (@sakila/pg and so on),
 # so the "handle" field in each file matches the command on the page.
 #
-# Two things in the output are specific to the machine that runs this, and
+# Three things in the output are specific to the machine that runs this, and
 # are replaced before writing:
 #
 #   - The temporary directory that holds the CSV and SQLite fixtures, which
 #     appears in their locations, becomes /path/to.
 #   - The SQL Server container's hostname, which is a random container ID,
 #     becomes <hostname>.
+#   - The SQL Server process ID becomes 1.
 
 set -euo pipefail
 
@@ -69,16 +70,16 @@ done
 # The sakiladb images' default password. It's public, and the docs show it.
 pw='p_ssW0rd'
 
-"$sq" add "postgres://sakila:${pw}@localhost:5432/sakila" --handle @sakila_pg >/dev/null
-"$sq" add "mysql://sakila:${pw}@localhost:3306/sakila" --handle @sakila_my >/dev/null
-"$sq" add "sqlserver://sakila:${pw}@localhost:1433?database=sakila" --handle @sakila_ms >/dev/null
-"$sq" add "clickhouse://sakila:${pw}@$address?database=sakila" --handle @sakila_ch >/dev/null
+"$sq" add "postgres://sakila:${pw}@localhost:5432/sakila" --handle @sakila/pg >/dev/null
+"$sq" add "mysql://sakila:${pw}@localhost:3306/sakila" --handle @sakila/my >/dev/null
+"$sq" add "sqlserver://sakila:${pw}@localhost:1433?database=sakila" --handle @sakila/ms >/dev/null
+"$sq" add "clickhouse://sakila:${pw}@$address?database=sakila" --handle @sakila/ch >/dev/null
 "$sq" add "$work/payments.duckdb" --handle @duck >/dev/null
-"$sq" add "$work/sakila.db" --handle @sakila_sl3 >/dev/null
+"$sq" add "$work/sakila.db" --handle @sakila/sl3 >/dev/null
 "$sq" add "$work/actor.csv" --handle @actor >/dev/null
 
 "$sq" sql --src=@duck 'CREATE TABLE payment (paid_at TIMESTAMPTZ)' >/dev/null
-"$sq" sql --src=@sakila_ch \
+"$sq" sql --src=@sakila/ch \
   "CREATE TABLE events (received_at DateTime64(0, 'America/Denver')) ENGINE = Memory" >/dev/null
 
 version="$("$sq" version --json | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')"
@@ -95,36 +96,37 @@ gen() {
   } | sed -E \
     -e "s|$work|/path/to|g" \
     -e 's/^(ComputerNamePhysicalNetBIOS|MachineName|ServerName): .*/\1: <hostname>/' \
+    -e 's/^ProcessID: .*/ProcessID: 1/' \
     >"$here/$name.yaml"
   printf '%s\n' "$name.yaml"
 }
 
 # /docs/inspect/source
-gen source-sakila_pg inspect @sakila_pg --yaml
-gen source-sakila_pg-overview inspect @sakila_pg --yaml --overview
-gen source-sakila_pg-overview-reveal inspect @sakila_pg --yaml --overview --reveal
-gen source-sakila_pg-overview-verbose inspect @sakila_pg --yaml --overview --verbose
-gen source-sakila_my-overview inspect @sakila_my --yaml --overview
+gen source-sakila_pg inspect @sakila/pg --yaml
+gen source-sakila_pg-overview inspect @sakila/pg --yaml --overview
+gen source-sakila_pg-overview-reveal inspect @sakila/pg --yaml --overview --reveal
+gen source-sakila_pg-overview-verbose inspect @sakila/pg --yaml --overview --verbose
+gen source-sakila_my-overview inspect @sakila/my --yaml --overview
 gen source-actor inspect @actor --yaml
 
 # /docs/inspect/table
-gen table-sakila_pg-film inspect @sakila_pg.film --yaml
-gen table-sakila_pg-actor_info inspect @sakila_pg.actor_info --yaml
-gen table-sakila_my-actor inspect @sakila_my.actor --yaml
-gen table-sakila_my-rental inspect @sakila_my.rental --yaml
-gen table-sakila_ms-film inspect @sakila_ms.film --yaml
-gen table-sakila_ch-film inspect @sakila_ch.film --yaml
+gen table-sakila_pg-film inspect @sakila/pg.film --yaml
+gen table-sakila_pg-actor_info inspect @sakila/pg.actor_info --yaml
+gen table-sakila_my-actor inspect @sakila/my.actor --yaml
+gen table-sakila_my-rental inspect @sakila/my.rental --yaml
+gen table-sakila_ms-film inspect @sakila/ms.film --yaml
+gen table-sakila_ch-film inspect @sakila/ch.film --yaml
 gen table-duck-payment inspect @duck.payment --yaml
-gen table-sakila_ch-events inspect @sakila_ch.events --yaml
+gen table-sakila_ch-events inspect @sakila/ch.events --yaml
 
 # /docs/inspect/dbprops
-gen dbprops-sakila_pg inspect @sakila_pg --dbprops --yaml
-gen dbprops-sakila_sl3 inspect @sakila_sl3 --dbprops --yaml
-gen dbprops-sakila_ms inspect @sakila_ms --dbprops --yaml
+gen dbprops-sakila_pg inspect @sakila/pg --dbprops --yaml
+gen dbprops-sakila_sl3 inspect @sakila/sl3 --dbprops --yaml
+gen dbprops-sakila_ms inspect @sakila/ms --dbprops --yaml
 
 # /docs/inspect/catalogs
-gen catalogs-sakila_pg inspect @sakila_pg --catalogs --yaml
+gen catalogs-sakila_pg inspect @sakila/pg --catalogs --yaml
 
 # /docs/inspect/schemata
-gen schemata-sakila_pg inspect @sakila_pg --schemata --yaml
-gen schemata-sakila_my inspect @sakila_my --schemata --yaml
+gen schemata-sakila_pg inspect @sakila/pg --schemata --yaml
+gen schemata-sakila_my inspect @sakila/my --schemata --yaml

@@ -82,7 +82,7 @@ func TestCreateAndDropTable(t *testing.T) {
 	// Safety net: if an assertion below fails, the inline DropTable never
 	// executes and the table must still be reaped (ifExists makes this a
 	// no-op on the happy path).
-	defer func() { _ = drvr.DropTable(ctx, db, tablefq.From(tblName), true) }()
+	defer func() { _ = drvr.DropTable(ctx, db, tablefq.New(tblName), true) }()
 
 	// Verify table exists
 	exists, err := drvr.TableExists(ctx, db, tblName)
@@ -105,7 +105,7 @@ func TestCreateAndDropTable(t *testing.T) {
 	assert.Equal(t, "Test", name.String)
 
 	// Drop the table
-	err = drvr.DropTable(ctx, db, tablefq.From(tblName), false)
+	err = drvr.DropTable(ctx, db, tablefq.New(tblName), false)
 	require.NoError(t, err, "DropTable should succeed")
 
 	// Verify table no longer exists
@@ -138,7 +138,7 @@ func TestTypeMappings(t *testing.T) {
 
 	err := drvr.CreateTable(ctx, db, tblDef)
 	require.NoError(t, err)
-	defer func() { _ = drvr.DropTable(ctx, db, tablefq.From(tblName), true) }()
+	defer func() { _ = drvr.DropTable(ctx, db, tablefq.New(tblName), true) }()
 
 	// Insert test data
 	testTime := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -238,7 +238,7 @@ func TestSakilaCrossDatabase(t *testing.T) {
 		// Safety net: if an assertion below fails, the inline DropTable at
 		// the end of this subtest never executes and the table must still
 		// be reaped (ifExists makes this a no-op on the happy path).
-		defer func() { _ = oraDrvr.DropTable(ctx, oraDB, tablefq.From(testTableName), true) }()
+		defer func() { _ = oraDrvr.DropTable(ctx, oraDB, tablefq.New(testTableName), true) }()
 
 		// Insert data into Oracle (use uppercase table name)
 		insertSQL := fmt.Sprintf(
@@ -291,7 +291,7 @@ func TestSakilaCrossDatabase(t *testing.T) {
 		}
 
 		// Cleanup
-		err = oraDrvr.DropTable(ctx, oraDB, tablefq.From(testTableName), true)
+		err = oraDrvr.DropTable(ctx, oraDB, tablefq.New(testTableName), true)
 		require.NoError(t, err, "Failed to drop Oracle test table")
 	})
 }

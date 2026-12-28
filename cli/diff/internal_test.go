@@ -175,6 +175,7 @@ func TestFoldsTableNameCase(t *testing.T) {
 	}
 	for _, typ := range []drivertype.Type{
 		drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.Oracle, drivertype.ClickHouse, drivertype.CSV,
+		drivertype.BigQuery,
 	} {
 		require.False(t, foldsTableNameCase(typ), typ)
 	}

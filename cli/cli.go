@@ -288,7 +288,6 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	addCmd(ru, rootCmd, newExploreCmd(registry))
 	addCmd(ru, rootCmd, newPingCmd())
 	addCmd(ru, rootCmd, newSQLCmd())
-	addCmd(ru, rootCmd, newScratchCmd())
 
 	tblCmd := addCmd(ru, rootCmd, newTblCmd())
 	addCmd(ru, tblCmd, newTblCopyCmd())

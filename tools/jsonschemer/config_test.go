@@ -54,6 +54,8 @@ func TestConfigSchema(t *testing.T) {
 			`{handle: "@db", driver: databricks, location: example, options: {driver.databricks.ansi-mode: false}}`, true},
 		{"cassandra", sources +
 			`{handle: "@db", driver: cassandra, location: example, options: {driver.cassandra.allow-full-scan: true}}`, true},
+		{"bigquery", sources +
+			`{handle: "@db", driver: bigquery, location: example, options: {driver.bigquery.max-bytes-billed: 0}}`, true},
 		{"missing version", "options: {}", false},
 		{"invalid version", "config.version: v01.2.3", false},
 		{"invalid prerelease", "config.version: v1.2.3-01", false},

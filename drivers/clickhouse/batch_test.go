@@ -25,8 +25,8 @@ func TestBatchInsert_MultiBatch(t *testing.T) {
 	th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
 
 	// Create an empty copy of the payment table.
-	tblName := th.CopyTable(true, src, tablefq.From(sakila.TblPayment), tablefq.T{}, false)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	tblName := th.CopyTable(true, src, tablefq.New(sakila.TblPayment), tablefq.T{}, false)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	conn, err := db.Conn(th.Context)
 	require.NoError(t, err)
@@ -88,8 +88,8 @@ func TestBatchInsert_ContextCancel(t *testing.T) {
 
 	th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
 
-	tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, false)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, false)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	conn, err := db.Conn(th.Context)
 	require.NoError(t, err)
@@ -143,8 +143,8 @@ func TestBatchInsert_Empty(t *testing.T) {
 
 	th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
 
-	tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, false)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, false)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	conn, err := db.Conn(th.Context)
 	require.NoError(t, err)

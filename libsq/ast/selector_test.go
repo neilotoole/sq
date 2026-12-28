@@ -32,7 +32,7 @@ func TestParse_TableSegment(t *testing.T) {
 	}
 
 	a := mustParse(t, `@q.a, .b, @other.c | join(.b, .v) | join(@other.c, .v) | .a.v, .b.v`)
-	require.Equal(t, "a", NewInspector(a).FindFirstTableSelector().Table().Table)
+	require.Equal(t, "a", NewInspector(a).FindFirstTableSelector().Table())
 	require.Len(t, FindNodes[*JoinNode](a), 2)
 	require.Len(t, FindNodes[*TblColSelectorNode](a), 2)
 }
@@ -139,7 +139,7 @@ func TestQuotedSelectorUnescaping(t *testing.T) {
 				tblNodes := insp.FindNodes(typeTblSelectorNode)
 				require.Len(t, tblNodes, 1)
 				tblSel := tblNodes[0].(*TblSelectorNode)
-				require.Equal(t, tc.wantTbl, tblSel.Table().Table)
+				require.Equal(t, tc.wantTbl, tblSel.Table())
 				require.Equal(t, tc.wantHandle, tblSel.Handle())
 				return
 			}

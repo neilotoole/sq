@@ -2,6 +2,9 @@ package libsq
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -9,8 +12,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
 type versionProbeGrip struct {
@@ -36,11 +45,6 @@ func TestPipeline_tableDBSemver(t *testing.T) {
 	require.Equal(t, 2, grip.calls)
 }
 
-// taskerFunc adapts a plain func to the tasker interface.
-type taskerFunc func(context.Context) error
-
-func (f taskerFunc) executeTask(ctx context.Context) error { return f(ctx) }
-
 // recordPeak increments active, advances peak to the running maximum, and
 // returns the new active count. The caller must decrement active when its
 // task finishes.
@@ -54,13 +58,12 @@ func recordPeak(active, peak *atomic.Int32) int32 {
 	}
 }
 
-// TestPipeline_executeTasks_concurrentByDefault verifies that for a
-// multi-writer joindb (tasksSingleWriter false), executeTasks runs tasks
-// concurrently up to the errgroup limit. Each task blocks until a second
-// task is simultaneously in-flight, so the overlap is observed
+// TestRunConcurrently verifies that runConcurrently, which copies tables to a
+// multi-writer scratch DB, runs funcs concurrently. Each func blocks until a
+// second one is simultaneously in-flight, so the overlap is observed
 // deterministically rather than depending on sleep timing (which could flake
 // on a loaded runner).
-func TestPipeline_executeTasks_concurrentByDefault(t *testing.T) {
+func TestRunConcurrently(t *testing.T) {
 	const n = 4
 	var (
 		active, peak atomic.Int32
@@ -68,16 +71,16 @@ func TestPipeline_executeTasks_concurrentByDefault(t *testing.T) {
 		twoInFlight  = make(chan struct{})
 	)
 
-	tasks := make([]tasker, n)
-	for i := range tasks {
-		tasks[i] = taskerFunc(func(context.Context) error {
+	fns := make([]func(context.Context) error, n)
+	for i := range fns {
+		fns[i] = func(context.Context) error {
 			cur := recordPeak(&active, &peak)
 			defer active.Add(-1)
 			if cur >= 2 {
 				once.Do(func() { close(twoInFlight) })
 			}
-			// Block until two tasks are concurrently in-flight. The timeout is
-			// a safety valve: it fires only if executeTasks failed to run tasks
+			// Block until two funcs are concurrently in-flight. The timeout is
+			// a safety valve: it fires only if runConcurrently failed to run them
 			// concurrently, so the assertion below fails cleanly instead of the
 			// test hanging.
 			select {
@@ -85,41 +88,127 @@ func TestPipeline_executeTasks_concurrentByDefault(t *testing.T) {
 			case <-time.After(3 * time.Second):
 			}
 			return nil
-		})
+		}
 	}
 
-	p := &pipeline{tasks: tasks, tasksSingleWriter: false}
-	require.NoError(t, p.executeTasks(context.Background()))
-	require.Greater(t, peak.Load(), int32(1),
-		"a multi-writer joindb must allow concurrent task execution")
+	require.NoError(t, runConcurrently(t.Context(), fns))
+	require.Greater(t, peak.Load(), int32(1))
 }
 
-// TestPipeline_executeTasks_singleWriterSerialFallback verifies the defensive
-// serial fallback: when a single-writer joindb (tasksSingleWriter) has tasks
-// that are not joinCopyTasks (so copyTasksOf reports false), executeTasks runs
-// them one at a time via executeTasksSerial rather than concurrently, keeping
-// the single-writer invariant. Real join copies take the fan-in path instead
-// (concurrent reads, one serialized writer), covered by TestRunCopyFanIn_*.
-//
-// The sleep widens the window in which overlapping tasks would be observable,
-// so a broken (concurrent) fallback is reliably caught; under a correct serial
-// run the peak is structurally 1 regardless of the sleep, so this can't flake.
-func TestPipeline_executeTasks_singleWriterSerialFallback(t *testing.T) {
-	const n = 4
-	var active, peak atomic.Int32
+var errCopyStub = errors.New("stub read")
 
-	tasks := make([]tasker, n)
-	for i := range tasks {
-		tasks[i] = taskerFunc(func(context.Context) error {
-			recordPeak(&active, &peak)
-			defer active.Add(-1)
-			time.Sleep(20 * time.Millisecond)
-			return nil
-		})
+type copyStubDriver struct {
+	driver.SQLDriver
+	singleWriter bool
+}
+
+func (d *copyStubDriver) ErrWrapFunc() func(error) error {
+	return func(err error) error { return err }
+}
+
+func (d *copyStubDriver) Dialect() dialect.Dialect {
+	return dialect.Dialect{SingleWriter: d.singleWriter}
+}
+
+// copyStubGrip is a grip whose reads all fail, once two of them are in flight or
+// wait has passed. It can also be the scratch database that they're copied to.
+type copyStubGrip struct {
+	driver.Grip
+	src          *source.Source
+	drvr         copyStubDriver
+	twoInFlight  chan struct{}
+	wait         time.Duration
+	active, peak atomic.Int32
+}
+
+func (g *copyStubGrip) Source() *source.Source      { return g.src }
+func (g *copyStubGrip) SQLDriver() driver.SQLDriver { return &g.drvr }
+
+func (g *copyStubGrip) DB(context.Context) (*sql.DB, error) {
+	defer g.active.Add(-1)
+	if recordPeak(&g.active, &g.peak) == 2 {
+		close(g.twoInFlight)
+	}
+	select {
+	case <-g.twoInFlight:
+	case <-time.After(g.wait):
+	}
+	return nil, errCopyStub
+}
+
+// TestCopyReads_singleWriter verifies that copyReads doesn't write to a
+// single-writer scratch DB concurrently, which fails with "database is locked"
+// (gh975), and that it does for a multi-writer one. Both reads are of the same
+// source. The fan-in, for a single writer, reads a source's tables one at a time,
+// but the concurrent path overlaps them.
+func TestCopyReads_singleWriter(t *testing.T) {
+	testCases := []struct {
+		name         string
+		wait         time.Duration
+		singleWriter bool
+		wantPeak     int32
+	}{
+		// The first read waits this long for a second one that must not start.
+		{name: "single", singleWriter: true, wait: 200 * time.Millisecond, wantPeak: 1},
+		// The reads don't wait, unless the second one fails to start.
+		{name: "multi", singleWriter: false, wait: 10 * time.Second, wantPeak: 2},
 	}
 
-	p := &pipeline{tasks: tasks, tasksSingleWriter: true}
-	require.NoError(t, p.executeTasks(context.Background()))
-	require.Equal(t, int32(1), peak.Load(),
-		"single-writer non-copy tasks must run serially via executeTasksSerial")
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			from := &copyStubGrip{
+				src:         &source.Source{Handle: "@from"},
+				twoInFlight: make(chan struct{}),
+				wait:        tc.wait,
+			}
+			to := &copyStubGrip{
+				src:  &source.Source{Handle: "@join"},
+				drvr: copyStubDriver{singleWriter: tc.singleWriter},
+			}
+			reads := make([]*plannedRead, 2)
+			for i := range reads {
+				tbl := tablefq.New(fmt.Sprintf("tbl%d", i))
+				reads[i] = &plannedRead{fromGrip: from, plan: &driver.TableReadPlan{}, fromTbl: tbl, toTbl: tbl}
+			}
+
+			require.ErrorIs(t, copyReads(t.Context(), to, reads), errCopyStub)
+			require.Equal(t, tc.wantPeak, from.peak.Load())
+		})
+	}
+}
+
+// TestPipeline_nameTable checks that a table keeps the name that it's given.
+func TestPipeline_nameTable(t *testing.T) {
+	a, err := ast.Parse(lg.Discard(), "@sakila.actor")
+	require.NoError(t, err)
+	tbl := ast.FindNodes[*ast.TblSelectorNode](a)[0]
+
+	p := newPipeline(&QueryContext{})
+	name := tablefq.T{Schema: "alt", Table: "actor"}
+	require.NoError(t, p.nameTable(tbl, name))
+	require.NoError(t, p.nameTable(tbl, name))
+	err = p.nameTable(tbl, tablefq.New("actor"))
+	require.EqualError(t, err, `table {.actor} is already named "alt"."actor" in SQL: can't name it "actor"`)
+	require.Equal(t, name, p.tableNames[tbl])
+}
+
+// TestPipeline_clauseRefs_unresolvedGroupKey checks a group_by name that could
+// be a table's column or a result column. If the database would take it to be
+// the result column, it must not be left to the database. No query gets that
+// far, because resolveTakenNames asks first, so the test leaves that out.
+func TestPipeline_clauseRefs_unresolvedGroupKey(t *testing.T) {
+	a, err := ast.Parse(lg.Discard(), "@sakila.payment | .staff_id:amount, count:n | group_by(.amount)")
+	require.NoError(t, err)
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(&source.Source{Handle: "@sakila", Location: "x"}))
+	p := &pipeline{qc: &QueryContext{Collection: coll}, rc: &render.Context{}}
+	qm, err := buildSingleQueryModel(p.qc, a, nil)
+	require.NoError(t, err)
+
+	_, err = p.clauseRefs(qm, false, clauseGroupBy)
+	require.NoError(t, err, "another database takes the name to be the table's column")
+
+	qm.resultColsFirst = true
+	_, err = p.clauseRefs(qm, false, clauseGroupBy)
+	require.EqualError(t, err, "invalid query: can't tell whether {.amount} is a column or a result column")
 }

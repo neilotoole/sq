@@ -83,8 +83,8 @@ sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a reado
 - `VACUUM INTO`, which writes a copy of the database.
 - SQL that sets the `query_only` or `journal_mode` pragma, or runs `wal_checkpoint`.
 
-With `--insert`, it applies only to the source that's queried. If that's also the destination, it has
-no effect.
+With `--insert`, it applies only to the source that's queried. If that's also the destination, the
+query can't change it, but the results are still inserted.
 
 If the database is in [WAL mode](https://www.sqlite.org/wal.html), a `--readonly` command can leave
 `-wal` and `-shm` files next to it, because a read-only connection can't remove them. Don't delete a
@@ -103,6 +103,8 @@ You can use `sq` to create a new, empty, SQLite DB file.
 $ sq add --driver sqlite3 hello.db
 @hello  sqlite3  hello.db
 ```
+
+Then use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to create its tables with a SQL script.
 
 If the file goes missing later, some commands create it again, and others fail:
 

@@ -39,9 +39,9 @@ import (
 //   - Driver/DBDriver: drivertype.ClickHouse
 //   - DBVersion: ClickHouse server version from version()
 //   - DBProduct: "ClickHouse" plus version string
-//   - Schema/Catalog/Name/FQName: The database described: the source's schema
-//     override, or else the current database from currentDatabase().
-//     ClickHouse uses a single "database" concept that maps to both schema
+//   - Schema/Catalog/Name/FQName: The database described: the current database
+//     from currentDatabase(), which is the source's schema override if it has
+//     one. ClickHouse uses a single "database" concept that maps to both schema
 //     and catalog in sq's model.
 //   - User: Current user from currentUser()
 //   - Size: Total size of the described database, from system.tables
@@ -71,23 +71,20 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		md.DBSemver = v
 	}
 	md.DBProduct = "ClickHouse " + version
-	if src.Schema != "" {
-		// The override isn't applied to the connection, so currentDatabase()
-		// doesn't return it.
-		database = src.Schema
-	}
 	md.Schema = database
 	md.Catalog = database
 	md.Name = database
 	md.FQName = database
 	md.User = user
 
-	// Get database size.
+	// Get database size. For a database with no tables, the sum is NULL, or
+	// there's no row if the source sets
+	// empty_result_for_aggregation_by_empty_set. Either way, there's no size.
 	var size sql.NullInt64
 	err = db.QueryRowContext(ctx,
 		"SELECT SUM(total_bytes) FROM system.tables WHERE database = ?",
 		database).Scan(&size)
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, errw(err)
 	}
 	if size.Valid {

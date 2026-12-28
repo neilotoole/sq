@@ -26,6 +26,56 @@ with `mysql://`. For example:
 sq add 'mysql://sakila:p_ssW0rd@localhost/sakila'
 ```
 
+## SQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script, such as a dump from
+[`mysqldump`](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html) or
+[`mariadb-dump`](https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump):
+
+```shell
+$ sq sql --src @sakila/my --script sakila.sql
+```
+
+As in the databases' own clients, use `DELIMITER` around a statement with semicolons in its body,
+such as `CREATE PROCEDURE` or `CREATE TRIGGER`. If a procedure returns several results, they're all
+printed:
+
+```shell
+$ cat people.sql
+CREATE TABLE person (id INT, name VARCHAR(50));
+INSERT INTO person VALUES (1, 'Alice'), (2, 'Bob');
+DELIMITER //
+CREATE PROCEDURE report()
+BEGIN
+  SELECT * FROM person;
+  SELECT count(*) AS n FROM person;
+END//
+DELIMITER ;
+CALL report();
+
+$ sq sql --src @sakila/my --script people.sql
+id  name
+1   Alice
+2   Bob
+n
+2
+4 statements executed, 2 rows affected
+```
+
+- MySQL and MariaDB commit the open transaction at
+  [some statements](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html), such as
+  `CREATE TABLE`. If the script then fails, what came before that statement is kept, even if the
+  script starts with `BEGIN;`.
+- If a procedure fails after it has changed something, that change is kept, unless the script has a
+  transaction open.
+- After `SET autocommit = 0`, even a query can begin a transaction. If the script ends with that
+  transaction open, it's an error, although what the script committed before is kept.
+- Other commands of the `mysql` client, such as `source` and `\G`, are an error.
+- The `sql_mode` can't include `NO_BACKSLASH_ESCAPES`. It's not in the default. `sq` doesn't check
+  this, and can then find the wrong end of a string with a backslash in it.
+- If you stop `sq` with `Ctrl-C`, the server still finishes the statement that's running, and its
+  changes can be kept. The rest of the script doesn't run.
+
 ## Inspect field provenance
 
 `sq inspect` populates the fields below from the MySQL server variables and

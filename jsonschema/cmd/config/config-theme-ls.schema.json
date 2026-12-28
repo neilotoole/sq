@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev4/cmd/config/config-theme-ls.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/cmd/config/config-theme-ls.schema.json",
   "title": "sq config theme ls --json",
   "description": "Built-in and user color themes, with the active theme and problems marked inline.",
   "examples": [

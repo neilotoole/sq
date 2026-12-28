@@ -2,6 +2,7 @@
 package sqlserver
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -60,6 +61,31 @@ var _ driver.SQLDriver = (*driveri)(nil)
 // driveri is the SQL Server implementation of driver.Driver.
 type driveri struct {
 	log *slog.Logger
+
+	// schema is the schema override of the source that the driver was opened
+	// for, or empty. SQL Server can't change a session's default schema, so
+	// statements must name the schema: see qualify. It's set only on the driver
+	// that a grip returns, not on the one that Provider returns.
+	schema string
+}
+
+// withSchema returns a driver like d, but with schma, which may be empty, as its
+// schema override.
+func (d *driveri) withSchema(schma string) *driveri {
+	if schma == d.schema {
+		return d
+	}
+	return &driveri{log: d.log, schema: schma}
+}
+
+// qualify returns tbl with d's schema override, if tbl has no schema and d has
+// an override. Otherwise it returns tbl unchanged, and SQL Server looks for an
+// unqualified name in the user's default schema, and then in dbo.
+func (d *driveri) qualify(tbl tablefq.T) tablefq.T {
+	if tbl.Schema == "" {
+		tbl.Schema = d.schema
+	}
+	return tbl
 }
 
 // ConnParams implements driver.SQLDriver.
@@ -141,10 +167,9 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		// T-SQL doesn't require a semicolon between statements, so a SELECT or
 		// EXEC can be the start of another statement in the batch.
-		RowKeywords:    []string{"OUTPUT", "SELECT", "EXEC", "EXECUTE"},
-		Joins:          jointype.All(),
-		Catalog:        true,
-		CatalogConnect: true,
+		RowKeywords: []string{"OUTPUT", "SELECT", "EXEC", "EXECUTE"},
+		Joins:       jointype.All(),
+		Catalog:     true,
 	}
 }
 
@@ -180,6 +205,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.PreRender = append(r.PreRender, preRender)
 
 	r.FunctionNames[ast.FuncNameSchema] = "SCHEMA_NAME"
+	r.FunctionOverrides[ast.FuncNameSchema] = renderFuncSchema
 	r.FunctionNames[ast.FuncNameCatalog] = "DB_NAME"
 	// SQL Server computes AVG over an integer column using integer division,
 	// truncating the fractional part (e.g. the average of 1..200 returns 100,
@@ -238,7 +264,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 		return nil, err
 	}
 
-	g := &grip{log: d.log, db: db, src: src, drvr: d}
+	g := &grip{log: d.log, db: db, src: src, drvr: d.withSchema(src.Schema)}
 	g.semver.Prime(ver)
 	return g, nil
 }
@@ -323,7 +349,11 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	}
 	defer lg.WarnIfFuncError(d.log, lgm.CloseDB, db.Close)
 
-	affected, err = sqlz.ExecAffected(ctx, db, `DELETE FROM `+stringz.DoubleQuote(tbl))
+	// Use src's override rather than d's: d may be Provider's driver, or that of
+	// another source.
+	tblName := d.withSchema(src.Schema).qualify(tablefq.New(tbl))
+
+	affected, err = sqlz.ExecAffected(ctx, db, `DELETE FROM `+tblfmt(tblName))
 	if err != nil {
 		return affected, errz.Wrapf(errw(err), "truncate: failed to delete from %q", tbl)
 	}
@@ -334,7 +364,7 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		// quoting as sp_spaceused: bracket-quote so a name with a '.' resolves
 		// as one identifier (matching the DELETE above), then single-quote the
 		// literal. Raw single-quoting diverged from the DELETE for such names.
-		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+stringz.SingleQuote(bracketQuote(tbl))+`, RESEED, 1)`)
+		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(tblName.Render(bracketQuote))+`, RESEED, 1)`)
 		if err != nil {
 			if hasErrCode(err, errNoIdentityColumn) {
 				// The table has no identity column, so we can't reseed.
@@ -360,7 +390,7 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 	const queryTpl = "SELECT %s FROM %s ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"
 
 	enquote := d.Dialect().Enquote
-	tblNameQuoted := enquote(tblName)
+	tblNameQuoted := d.qualify(tablefq.New(tblName)).Render(enquote)
 
 	colsClause := "*"
 	if len(colNames) > 0 {
@@ -449,19 +479,31 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 
 // TableExists implements driver.SQLDriver.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT COUNT(*) FROM information_schema.tables
-WHERE table_schema = schema_name() AND table_name = @p1`
+	query := `SELECT COUNT(*) FROM information_schema.tables
+WHERE table_name = @p1 AND table_schema = `
+	args := []any{tbl}
+	if d.schema != "" {
+		query += `@p2`
+		args = append(args, d.schema)
+	} else {
+		query += `schema_name()`
+	}
 
 	var count int64
-	if err := db.QueryRowContext(ctx, query, tbl).Scan(&count); err != nil {
+	if err := db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
 		return false, errw(err)
 	}
 
 	return count == 1, nil
 }
 
-// CurrentSchema implements driver.SQLDriver.
+// CurrentSchema implements driver.SQLDriver. It returns d's schema override, if
+// it has one, or else the user's default schema.
 func (d *driveri) CurrentSchema(ctx context.Context, db sqlz.DB) (string, error) {
+	if d.schema != "" {
+		return canonicalSchemaName(ctx, db, d.schema)
+	}
+
 	var name string
 	if err := db.QueryRowContext(ctx, `SELECT SCHEMA_NAME()`).Scan(&name); err != nil {
 		return "", errw(err)
@@ -663,6 +705,7 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 
 	var args []any
 	q := "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE table_schema = "
+	schma = cmp.Or(schma, d.schema)
 	if schma == "" {
 		q += "SCHEMA_NAME()"
 	} else {
@@ -690,7 +733,7 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 
 // CreateTable implements driver.SQLDriver.
 func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-	stmt := buildCreateTableStmt(tblDef)
+	stmt := buildCreateTableStmt(d.qualify(tablefq.New(tblDef.Name)), tblDef)
 
 	_, err := db.ExecContext(ctx, stmt)
 	return errw(err)
@@ -698,7 +741,7 @@ func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Ta
 
 // AlterTableAddColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
-	q := `ALTER TABLE ` + stringz.DoubleQuote(tbl) + ` ADD ` +
+	q := `ALTER TABLE ` + tblfmt(d.qualify(tablefq.New(tbl))) + ` ADD ` +
 		stringz.DoubleQuote(col) + ` ` + dbTypeNameFromKind(knd)
 
 	_, err := db.ExecContext(ctx, q)
@@ -717,7 +760,7 @@ func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName
 	// verbatim. Bracket-quote each identifier part, then single-quote the
 	// whole literal so embedded ] or ' can't break out.
 	oldName := bracketQuote(schma) + "." + bracketQuote(tbl)
-	q := `exec sp_rename ` + stringz.SingleQuote(oldName) + `, ` + stringz.SingleQuote(newName)
+	q := `exec sp_rename ` + nstring(oldName) + `, ` + nstring(newName)
 	_, err = db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "alter table: failed to rename table %q to %q", tbl, newName)
 }
@@ -730,7 +773,7 @@ func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, c
 	}
 
 	oldName := bracketQuote(schma) + "." + bracketQuote(tbl) + "." + bracketQuote(col)
-	q := `exec sp_rename ` + stringz.SingleQuote(oldName) + `, ` + stringz.SingleQuote(newName)
+	q := `exec sp_rename ` + nstring(oldName) + `, ` + nstring(newName)
 	_, err = db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "alter table: failed to rename column {%s.%s.%s} to {%s}", schma, tbl, col, newName)
 }
@@ -744,8 +787,9 @@ func (d *driveri) AlterTableColumnKinds(_ context.Context, _ sqlz.DB, _ string, 
 func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 	fromTable, toTable tablefq.T, copyData bool,
 ) (int64, error) {
-	var stmt string
+	fromTable, toTable = d.qualify(fromTable), d.qualify(toTable)
 
+	var stmt string
 	if copyData {
 		stmt = fmt.Sprintf("SELECT * INTO %s FROM %s", tblfmt(toTable), tblfmt(fromTable))
 	} else {
@@ -766,12 +810,12 @@ func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifEx
 
 	// We don't want the catalog for this part.
 	tbl.Catalog = ""
-	tblID := tblfmt(tbl)
+	tblID := tblfmt(d.qualify(tbl))
 
 	if ifExists {
 		// OBJECT_ID takes the object name as a string literal; single-quote the
 		// (already identifier-quoted) tblID so an embedded ' can't break it.
-		stmt = `IF OBJECT_ID(` + stringz.SingleQuote(tblID) + `, 'U') IS NOT NULL DROP TABLE ` + tblID
+		stmt = `IF OBJECT_ID(` + nstring(tblID) + `, 'U') IS NOT NULL DROP TABLE ` + tblID
 	} else {
 		stmt = "DROP TABLE " + tblID
 	}
@@ -789,13 +833,14 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	tbl := d.qualify(tablefq.New(destTbl))
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tbl, destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}
 
 	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, nil),
-		newStmtExecFunc(stmt, db, destTbl), destColsMeta)
+		newStmtExecFunc(stmt, db, tbl), destColsMeta)
 	return execer, nil
 }
 
@@ -815,7 +860,8 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	query, err := buildUpdateStmt(destTbl, destColNames, where)
+	tbl := d.qualify(tablefq.New(destTbl))
+	query, err := buildUpdateStmt(tbl, destColNames, where)
 	if err != nil {
 		return nil, err
 	}
@@ -826,7 +872,7 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 	}
 
 	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, nil),
-		newStmtExecFunc(stmt, db, destTbl), destColsMeta)
+		newStmtExecFunc(stmt, db, tbl), destColsMeta)
 	return execer, nil
 }
 
@@ -840,7 +886,7 @@ func (d *driveri) getTableColsMeta(ctx context.Context, db sqlz.DB, tblName stri
 	const queryTpl = "SELECT %s FROM %s ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"
 
 	enquote := d.Dialect().Enquote
-	tblNameQuoted := enquote(tblName)
+	tblNameQuoted := d.qualify(tablefq.New(tblName)).Render(enquote)
 	colNamesQuoted := langz.Apply(colNames, enquote)
 	colsJoined := strings.Join(colNamesQuoted, driver.Comma)
 
@@ -878,7 +924,7 @@ func (d *driveri) getTableColsMeta(ctx context.Context, db sqlz.DB, tblName stri
 // newStmtExecFunc returns a StmtExecFunc that has logic to deal with
 // the "identity insert" error. If the error is encountered, setIdentityInsert
 // is called and stmt is executed again.
-func newStmtExecFunc(stmt *sql.Stmt, db sqlz.DB, tbl string) driver.StmtExecFunc {
+func newStmtExecFunc(stmt *sql.Stmt, db sqlz.DB, tbl tablefq.T) driver.StmtExecFunc {
 	return func(ctx context.Context, args ...any) (int64, error) {
 		res, err := stmt.ExecContext(ctx, args...)
 		if err == nil {
@@ -915,7 +961,7 @@ func newStmtExecFunc(stmt *sql.Stmt, db sqlz.DB, tbl string) driver.StmtExecFunc
 // The solution is "SET IDENTITY_INSERT tbl ON".
 //
 // See: https://docs.microsoft.com/en-us/sql/t-sql/statements/set-identity-insert-transact-sql?view=sql-server-ver15
-func setIdentityInsert(ctx context.Context, db sqlz.DB, tbl string, on bool) error {
+func setIdentityInsert(ctx context.Context, db sqlz.DB, tbl tablefq.T, on bool) error {
 	mode := "ON"
 	if !on {
 		mode = "OFF"
@@ -926,10 +972,16 @@ func setIdentityInsert(ctx context.Context, db sqlz.DB, tbl string, on bool) err
 	return errz.Wrapf(errw(err), "failed to SET IDENTITY INSERT %s %s", tblfmt(tbl), mode)
 }
 
-// tblfmt formats a table name for use in a query. The arg can be a string,
-// or a tablefq.T.
-func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, stringz.DoubleQuote)
+// tblfmt formats a table name for use in a query.
+func tblfmt(tbl tablefq.T) string {
+	return tbl.Render(stringz.DoubleQuote)
+}
+
+// nstring returns s as an NVARCHAR string literal. In a literal without the N
+// prefix, SQL Server replaces each character that isn't in the code page of the
+// database's collation with "?" or a similar character.
+func nstring(s string) string {
+	return "N" + stringz.SingleQuote(s)
 }
 
 // bracketQuote quotes a SQL Server identifier using [ ] delimiters, doubling
@@ -953,7 +1005,7 @@ func bracketQuote(s string) string {
 //nolint:lll
 func genDropSchemaObjectsStmt(schemaName string) string {
 	const tpl = `
-declare @SchemaName nvarchar(100) = %s
+declare @SchemaName sysname = N%s
 declare @SchemaID int = schema_id(@SchemaName)
 
 declare @n char(1)
@@ -962,39 +1014,39 @@ declare @stmt nvarchar(max)
 
 -- procedures
 select @stmt = isnull( @stmt + @n, '' ) +
-               'drop procedure [' + @SchemaName + '].[' + name + ']'
+               'drop procedure ' + quotename(@SchemaName) + '.' + quotename(name)
 from sys.procedures where schema_id = @SchemaID
 
 
 -- check constraints
 select @stmt = isnull( @stmt + @n, '' ) +
-               'alter table [' + @SchemaName + '].[' + object_name( parent_object_id ) + ']    drop constraint [' + name + ']'
+               'alter table ' + quotename(@SchemaName) + '.' + quotename(object_name(parent_object_id)) + ' drop constraint ' + quotename(name)
 from sys.check_constraints where schema_id = @SchemaID
 
 -- functions
 select @stmt = isnull( @stmt + @n, '' ) +
-               'drop function [' + @SchemaName + '].[' + name + ']'
+               'drop function ' + quotename(@SchemaName) + '.' + quotename(name)
 from sys.objects
 where schema_id = @SchemaID and type in ( 'FN', 'IF', 'TF' )
 --
 -- views
 select @stmt = isnull( @stmt + @n, '' ) +
-               'drop view [' + @SchemaName + '].[' + name + ']'
+               'drop view ' + quotename(@SchemaName) + '.' + quotename(name)
 from sys.views  where schema_id = @SchemaID
 --
 -- foreign keys
 select @stmt = isnull( @stmt + @n, '' ) +
-               'alter table [' + @SchemaName + '].[' + object_name( parent_object_id ) + '] drop constraint [' + name + ']'
+               'alter table ' + quotename(@SchemaName) + '.' + quotename(object_name(parent_object_id)) + ' drop constraint ' + quotename(name)
 from sys.foreign_keys where schema_id = @SchemaID
 
 -- tables
 select @stmt = isnull( @stmt + @n, '' ) +
-               'drop table [' + @SchemaName + '].[' + name + ']'
+               'drop table ' + quotename(@SchemaName) + '.' + quotename(name)
 from sys.tables where schema_id = @SchemaID
 
 -- user defined types
 select @stmt = isnull( @stmt + @n, '' ) +
-               'drop type [' + @SchemaName + '].[' + name + ']'
+               'drop type ' + quotename(@SchemaName) + '.' + quotename(name)
 from sys.types
 where schema_id = @SchemaID and is_user_defined = 1
 
@@ -1002,7 +1054,7 @@ exec sp_executesql @stmt
 `
 
 	// @SchemaName is assigned from a string literal; single-quote it so an
-	// embedded ' can't break out. (The inner dynamic SQL still bracket-quotes
-	// object names server-side.)
+	// embedded ' can't break out. In the inner dynamic SQL, quotename does the
+	// same for names that contain ].
 	return fmt.Sprintf(tpl, stringz.SingleQuote(schemaName))
 }

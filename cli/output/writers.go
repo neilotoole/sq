@@ -78,6 +78,12 @@ type RecordInsertWriter interface {
 type StmtExecWriter interface {
 	// StmtExecuted writes SQL statement execution details.
 	StmtExecuted(ctx context.Context, target *source.Source, affected int64, elapsed time.Duration) error
+
+	// ScriptExecuted writes the execution details of a script of stmts
+	// statements. Arg affected is the total number of rows affected. If it's
+	// dialect.RowsAffectedUnsupported, it's left out.
+	ScriptExecuted(ctx context.Context, target *source.Source, stmts int, affected int64,
+		elapsed time.Duration) error
 }
 
 // MetadataWriter can output metadata.
@@ -243,15 +249,27 @@ type Writers struct {
 	Record       RecordWriter
 	RecordInsert RecordInsertWriter
 	StmtExec     StmtExecWriter
-	Metadata     MetadataWriter
-	Source       SourceWriter
-	Error        ErrorWriter
-	Ping         PingWriter
-	Version      VersionWriter
-	Config       ConfigWriter
-	SQL          SQLWriter
-	Keyring      KeyringWriter
-	Theme        ThemeWriter
+
+	// StmtExecErr is like StmtExec, but writes to stderr. It's for when stdout
+	// has records.
+	StmtExecErr StmtExecWriter
+
+	// ScriptRecord returns the writer for the nth result of a script, from 1.
+	// It writes to the same output as Record. A RecordWriter can't be used for
+	// more than one result. If the output format needs a separator between
+	// results, ScriptRecord writes it. It returns an error if the format can't
+	// hold more than one.
+	ScriptRecord func(n int) (RecordWriter, error)
+
+	Metadata MetadataWriter
+	Source   SourceWriter
+	Error    ErrorWriter
+	Ping     PingWriter
+	Version  VersionWriter
+	Config   ConfigWriter
+	SQL      SQLWriter
+	Keyring  KeyringWriter
+	Theme    ThemeWriter
 }
 
 // KeyringRef is one row of "sq config keyring ls" output. Each row

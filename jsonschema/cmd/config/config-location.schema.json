@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev4/cmd/config/config-location.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/cmd/config/config-location.schema.json",
   "title": "sq config location --json",
   "description": "Location and origin of the configuration directory.",
   "examples": [

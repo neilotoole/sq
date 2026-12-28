@@ -146,7 +146,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		IntBool:        true,
 		MaxBatchValues: 250,
 		Ops:            dialect.DefaultOps(),
-		ExecModeFor:    dialect.DefaultExecModeFor,
+		ExecModeFor:    execModeFor,
 		Joins:          lo.Without(jointype.All(), jointype.FullOuter),
 		Catalog:        false,
 	}
@@ -180,7 +180,8 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.FunctionOverrides[ast.FuncNameSum] = render.FuncOverrideCastResult("DECIMAL(65, 30)")
 	r.FunctionOverrides[ast.FuncNameCatalog] = doRenderFuncCatalog
 	r.FunctionOverrides[ast.FuncNameRowNum] = renderFuncRowNum
-	r.RowNumGroupKeyIsAlias = d.rowNumGroupKeyIsAlias
+	r.RowNumGroupKey = true
+	r.InputHasCol = d.inputHasCol
 	r.FunctionOverrides[ast.FuncNameContains] = renderFuncContainsBinary
 	r.FunctionOverrides[ast.FuncNameStartsWith] = renderFuncStartsWithBinary
 	r.FunctionOverrides[ast.FuncNameEndsWith] = renderFuncEndsWithBinary
@@ -462,7 +463,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tablefq.New(destTbl), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -563,20 +564,20 @@ func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifEx
 	return errw(err)
 }
 
-// rowNumGroupKeyIsAlias checks whether the input has a column named name.
-// Preparing the SELECT lets the server resolve the name without executing
-// the query, including when from is a subquery. Only a missing column lets
-// GROUP BY fall back to the rownum() alias.
-func (d *driveri) rowNumGroupKeyIsAlias(ctx context.Context, db sqlz.Preparer, from, name string) (bool, error) {
+// inputHasCol implements render.Renderer.InputHasCol. Preparing the SELECT
+// lets the server resolve the name without executing the query, including when
+// from is a subquery. Only a missing column lets GROUP BY fall back to the
+// rownum() alias.
+func (d *driveri) inputHasCol(ctx context.Context, db sqlz.DB, from, name string) (bool, error) {
 	query := "SELECT " + d.Dialect().Enquote(name) + " " + from
 	stmt, err := db.PrepareContext(ctx, query)
 	if hasErrCode(err, errNumUnknownColumn) {
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
 		return false, errw(err)
 	}
-	return false, errw(stmt.Close())
+	return true, errw(stmt.Close())
 }
 
 // TableColumnTypes implements driver.SQLDriver.
@@ -701,12 +702,12 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 		cfg.DBName = src.Schema
 	}
 
-	connector, err := mysql.NewConnector(cfg)
+	impl, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, false, errw(err)
 	}
 
-	db = sql.OpenDB(connector)
+	db = sql.OpenDB(&connector{Connector: impl})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, tinyInt1IsBool, nil
 }
@@ -836,10 +837,9 @@ func doRetry(ctx context.Context, fn func() error) error {
 	return err
 }
 
-// tblfmt formats a table name for use in a query. The arg can be a string,
-// or a tablefq.T.
-func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, stringz.BacktickQuote)
+// tblfmt formats a table name for use in a query.
+func tblfmt(tbl tablefq.T) string {
+	return tbl.Render(stringz.BacktickQuote)
 }
 
 // catalogDef is the only catalog name that MySQL and MariaDB use: the value
@@ -848,12 +848,14 @@ const catalogDef = "def"
 
 const selectCatalog = `SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1`
 
+// doRenderFuncCatalog renders catalog(). As with CurrentCatalog, the result is
+// catalogDef when no database is selected, and so the lookup finds no row.
 func doRenderFuncCatalog(_ *render.Context, fn *ast.FuncNode) (string, error) {
 	if fn.FuncName() != ast.FuncNameCatalog {
 		// Shouldn't happen
 		return "", errz.Errorf("expected %s function, got %q", ast.FuncNameCatalog, fn.FuncName())
 	}
 
-	const frag = `(` + selectCatalog + `)`
+	const frag = `COALESCE((` + selectCatalog + `), '` + catalogDef + `')`
 	return frag, nil
 }

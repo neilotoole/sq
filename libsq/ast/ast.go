@@ -150,7 +150,7 @@ func matchJoinTarget(targets []*TblSelectorNode, handle string, tbl *TblSelector
 		return handle
 	}
 	for i, target := range targets {
-		if target != nil && target.Table().Table == tbl.Table().Table && source(target) == source(tbl) &&
+		if target != nil && target.Table() == tbl.Table() && source(target) == source(tbl) &&
 			(tbl.Alias() == "" || tbl.Alias() == target.Alias()) {
 			targets[i] = nil
 			return true

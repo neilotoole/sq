@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/drivers/bigquery"
 	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
@@ -47,7 +48,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret/op"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
-	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
 )
@@ -178,6 +178,10 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 			return errz.Wrapf(err, "failed to get absolute path for --%s", flag.FileOutput)
 		}
 
+		if err = checkScriptNotOutput(ru, fpath); err != nil {
+			return err
+		}
+
 		// Ensure the parent dir exists
 		err = os.MkdirAll(filepath.Dir(fpath), os.ModePerm)
 		if err != nil {
@@ -269,19 +273,9 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 
 	cfg, log := ru.Config, lg.FromContext(ctx)
 
-	var scratchSrcFunc driver.ScratchSrcFunc
-
-	// scratchSrc could be nil, and that's ok
-	scratchSrc := cfg.Collection.Scratch()
-	if scratchSrc == nil {
-		scratchSrcFunc = sqlite3.NewScratchSource
-	} else {
-		scratchSrcFunc = func(_ context.Context, _ string) (src *source.Source, clnup func() error, err error) {
-			// Grips opens a scratch source directly, so merge the base config
-			// options here. This is a clone, so Grips can't change the user's
-			// source.
-			return driver.SourceWithBaseOptions(scratchSrc, ru.Config.Options), nil, nil
-		}
+	scratchSrcFn := ru.ScratchSrcFn
+	if scratchSrcFn == nil {
+		scratchSrcFn = sqlite3.NewScratchSource
 	}
 
 	var err error
@@ -334,7 +328,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	ru.DriverRegistry = driver.NewRegistry(log)
 	dr := ru.DriverRegistry
 
-	ru.Grips = driver.NewGrips(dr, ru.Files, ru.SecretRegistry, scratchSrcFunc)
+	ru.Grips = driver.NewGrips(dr, ru.Files, ru.SecretRegistry, scratchSrcFn)
 	ru.Cleanup.AddC(ru.Grips)
 	ru.MDCache = mdcache.New(log, cfg.Collection, ru.Grips)
 	ru.Cleanup.AddC(ru.MDCache)
@@ -349,6 +343,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log})
 	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
 	dr.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: log})
+	dr.AddProvider(drivertype.BigQuery, &bigquery.Provider{Log: log})
 	csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.CSV, csvp)
 	dr.AddProvider(drivertype.TSV, csvp)
@@ -444,7 +439,11 @@ func cmdRequiresConfigLock(cmd *cobra.Command) bool {
 // However, in practice, most commands will invoke cmdMarkRequiresConfigLock
 // instead of explicitly invoking lockReloadConfig.
 func lockReloadConfig(cmd *cobra.Command) (unlock func(), err error) {
-	ctx := cmd.Context()
+	return lockReloadConfigContext(cmd.Context())
+}
+
+// lockReloadConfigContext is lockReloadConfig for the run in ctx.
+func lockReloadConfigContext(ctx context.Context) (unlock func(), err error) {
 	ru := run.FromContext(ctx)
 	if ru.ConfigStore == nil {
 		return nil, errz.New("config store is nil")

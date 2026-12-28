@@ -51,6 +51,44 @@ Default ports:
 If the port is omitted, `sq` auto-applies the default port: `9000` for
 non-secure connections, or `9440` when `secure=true` is specified.
 
+## SQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script:
+
+```shell
+$ sq sql --src @sakila/ch --script schema.sql
+```
+
+The script can have the data for an `INSERT` in another
+[format](https://clickhouse.com/docs/interfaces/formats), such as `CSV` or `JSONEachRow`. As in
+ClickHouse's own client, the data ends at a blank line, or at the end of the script, and not at a
+semicolon:
+
+```shell
+$ cat people.sql
+CREATE TABLE person (id Int32, name String) ENGINE = MergeTree ORDER BY id;
+INSERT INTO person FORMAT CSV
+1,Alice
+2,Bob
+
+SELECT * FROM person ORDER BY id;
+
+$ sq sql --src @sakila/ch --script people.sql
+id  name
+1   Alice
+2   Bob
+3 statements executed
+```
+
+- `INSERT ... FROM INFILE`, `INSERT` with `input()`, and `SELECT ... INTO OUTFILE` aren't supported.
+  They need ClickHouse's own client.
+- ClickHouse has no transactions by default. If a statement fails, what ran before it stays.
+- ClickHouse is slow at running many small `INSERT` statements. Put many rows in each one instead.
+- If a statement takes longer than five minutes, `sq` stops waiting for it, and the script fails. To
+  allow more time, add `read_timeout` to the source's location, such as `?read_timeout=1h`.
+- An `ALTER TABLE ... UPDATE` or `ALTER TABLE ... DELETE` can finish after the script has moved on.
+  Add `SETTINGS mutations_sync = 1` to a statement to wait for its changes.
+
 ## Notes
 
 ### Active schema & catalog
@@ -61,6 +99,27 @@ When executing a `sq` query, you can use `--src.schema` to specify the active sc
 
 ```shell
 sq --src.schema=system '.tables | .[0:3]'
+```
+
+The override, from `--src.schema` or the source's `schema` field, becomes the connection's current
+database. So native SQL, `schema()` and `--insert` use it too. The `sq tbl` commands don't have a
+`--src.schema` flag, but they use the `schema` field. If the database doesn't exist, `sq` can't
+connect.
+
+### Outer joins
+
+In a [left, right or full join](/docs/query/joins#join-types), some rows have no match in the other
+table. Most databases return null for the other table's columns. By default, ClickHouse returns the
+default value of the column's type instead, such as `0` or an empty string, unless the column's type
+is `Nullable`. So comparing with `null` doesn't find those rows
+([#2384](https://github.com/neilotoole/sq/issues/2384)).
+
+To get nulls, add ClickHouse's
+[`join_use_nulls`](https://clickhouse.com/docs/operations/settings/settings#join_use_nulls) setting
+to the source's location:
+
+```shell
+sq add 'clickhouse://user:password@host:9000/database?join_use_nulls=1' --handle @ch
 ```
 
 ### Table engine
@@ -165,13 +224,13 @@ and the `system.tables` catalog.
 
 #### Source-level fields
 
-| Field                       | Source                                                          |
-| --------------------------- | --------------------------------------------------------------- |
-| `name`, `schema`, `catalog` | Schema override or `currentDatabase()`                          |
-| `user`                      | `currentUser()`                                                 |
-| `db_product`                | `"ClickHouse " + version()`                                     |
-| `db_version`                | `version()`                                                     |
-| `size`                      | `SELECT SUM(total_bytes) FROM system.tables WHERE database = ?` |
+| Field                       | Source                                                            |
+| --------------------------- | ----------------------------------------------------------------- |
+| `name`, `schema`, `catalog` | `currentDatabase()`, which is the schema override if there is one |
+| `user`                      | `currentUser()`                                                   |
+| `db_product`                | `"ClickHouse " + version()`                                       |
+| `db_version`                | `version()`                                                       |
+| `size`                      | `SELECT SUM(total_bytes) FROM system.tables WHERE database = ?`   |
 
 #### Per-table fields
 

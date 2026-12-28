@@ -132,15 +132,17 @@ Input flags:
       --no-cache              Don't cache ingest data
 
 Driver flags:
-      --driver.csv.delim DELIM            Delimiter for ingest CSV data
-                                          (default "comma")
-      --driver.csv.empty-as-null          Treat ingest empty CSV fields as NULL
-                                          (default true)
-      --driver.csv.text-columns COLUMNS   Ingest these CSV columns as text
-      --driver.databricks.ansi-mode       Set the Databricks ansi_mode session
-                                          setting (default true)
-      --driver.cassandra.allow-full-scan  Allow queries that read a whole
-                                          Cassandra table
+      --driver.csv.delim DELIM                Delimiter for ingest CSV data
+                                              (default "comma")
+      --driver.csv.empty-as-null              Treat ingest empty CSV fields as
+                                              NULL (default true)
+      --driver.csv.text-columns COLUMNS       Ingest these CSV columns as text
+      --driver.databricks.ansi-mode           Set the Databricks ansi_mode
+                                              session setting (default true)
+      --driver.bigquery.max-bytes-billed INT  Max bytes that BigQuery can bill
+                                              for a query (default 10737418240)
+      --driver.cassandra.allow-full-scan      Allow queries that read a whole
+                                              Cassandra table
 
 Formatting flags:
       --format.decimal TYPE           Render decimal as string or number (JSON,

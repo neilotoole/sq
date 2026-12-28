@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/jointype"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -483,9 +484,7 @@ func TestQuery_join_cross_source_duplicate_user_alias(t *testing.T) {
 // Catalog/Schema overrides set on a source (in the config) are not leaked
 // into the SQL rendered against the join scratch DB. The scratch DB only
 // knows the bare table names copied into it; emitting `"X"."Y"."actor"`
-// against it would fail with `no such table`. The fix in joinCrossSource
-// normalizes each participant's AST table value to a scratch-local form
-// after the copy task is captured.
+// against it would fail with `no such table`.
 func TestQuery_join_cross_source_strips_catalog_schema(t *testing.T) {
 	t.Parallel()
 
@@ -493,9 +492,8 @@ func TestQuery_join_cross_source_strips_catalog_schema(t *testing.T) {
 	coll := th.NewCollection(sakila.Duck, sakila.SL3Whitespace)
 
 	// Simulate a source whose user-config carries explicit overrides.
-	// The values don't exist in the DuckDB database, but specifyTableFully
-	// still copies them onto the AST: DuckDB's dialect supports catalogs,
-	// so neither is dropped before the join.
+	// The values don't exist in the DuckDB database, but the read of its table
+	// has both.
 	src, err := coll.Get(sakila.Duck)
 	require.NoError(t, err)
 	src.Catalog = "fake_catalog"
@@ -512,6 +510,51 @@ func TestQuery_join_cross_source_strips_catalog_schema(t *testing.T) {
 		"join SQL leaked source-side catalog into the scratch-DB query: %s", res.SQL)
 	require.NotContains(t, res.SQL, "fake_schema",
 		"join SQL leaked source-side schema into the scratch-DB query: %s", res.SQL)
+
+	// The copy's name has neither. If the copy fails, the error has that name:
+	// see TestCopyTask_errorName.
+	names, err := libsq.CopyNames(th.Context, qc,
+		fmt.Sprintf(`%s.actor | join(%s.film_actor, .actor_id) | .first_name`, sakila.Duck, sakila.SL3Whitespace))
+	require.NoError(t, err)
+	require.Equal(t, map[tablefq.T]tablefq.T{
+		{Catalog: "fake_catalog", Schema: "fake_schema", Table: "actor"}: tablefq.New("actor"),
+		tablefq.New("film_actor"): tablefq.New("film_actor"),
+	}, names)
+}
+
+// TestQuery_join_schemaRead verifies that sq reads a table from the schema of the
+// source's override when it copies the table for a cross-source join, and when it
+// checks that the table has a column. DuckDB doesn't find the tables of
+// information_schema by their bare names.
+func TestQuery_join_schemaRead(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, query string }{
+		{
+			name:  "cross_source",
+			query: `.tables:t | left_join(@sakila_sl3.actor:a, .t.table_name == .a.first_name) | .t.table_type`,
+		},
+		{
+			name:  "column_check",
+			query: `.tables | join(.columns, .table_name) | .[0:3] | where(.tables.table_type != "x") | .table_type`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			coll := th.NewCollection(sakila.Duck, sakila.SL3)
+			src, err := coll.Get(sakila.Duck)
+			require.NoError(t, err)
+			src.Schema = "information_schema"
+
+			qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+			sink, err := th.QuerySLQWithContext(sakila.Duck+tc.query, qc)
+			require.NoError(t, err)
+			require.NotEmpty(t, sink.Recs)
+			require.Equal(t, []string{"table_type"}, sink.RecMeta.MungedNames())
+		})
+	}
 }
 
 // TestQuery_join_cross_source_case_insensitive_collision exercises the
