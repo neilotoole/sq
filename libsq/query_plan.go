@@ -1025,7 +1025,8 @@ func moveAggregateOrder(chunks []*planChunk, segs []*ast.SegmentNode, i int, kin
 		return chunks, false
 	}
 	order := segs[i]
-	next := aggregateOrderProjection(order, segs[i+1:], c.projNames, unknownCols)
+	bareUnique := c.has[segUnique] && !c.has[segRange] && !c.has[segJoin]
+	next := aggregateOrderProjection(order, segs[i+1:], c.projNames, unknownCols, unknownCols && !bareUnique)
 	if next < 0 {
 		return chunks, false
 	}
@@ -1040,24 +1041,33 @@ func moveAggregateOrder(chunks []*planChunk, segs []*ast.SegmentNode, i int, kin
 }
 
 // aggregateOrderProjection returns the index in following of the next projection,
-// if order names an aggregate alias of it that isn't in names, or -1. It looks past
-// a join only if pastJoin is true.
+// if order names an aggregate alias of it that isn't in names, or -1.
+//
+// If the columns of the rows aren't known, that is if unknownCols is true, it also
+// looks past a join, and past the row range ".[]", which does nothing.
+//
+// If keysFirst is true, or if it looks past one of those, it ignores an alias that's
+// also a column that the query groups by. The order_by then names that column, as in
+//
+//	.x | unique | order_by(.a) | join(.y, .k) | .x.a:b, count:a | group_by(.x.a)
 func aggregateOrderProjection(order *ast.SegmentNode, following []*ast.SegmentNode, names map[string]bool,
-	pastJoin bool,
+	unknownCols, keysFirst bool,
 ) int {
 	ob := order.Children()[0].(*ast.OrderByNode)
 	for i, seg := range following {
 		switch classifySegment(seg) {
-		case segWhere, segGroup, segOther:
-			// segOther is the row range ".[]", which does nothing.
+		case segWhere, segGroup:
 			continue
-		case segJoin:
-			if !pastJoin {
+		case segJoin, segOther:
+			// segOther is the row range ".[]".
+			if !unknownCols {
 				return -1
 			}
+			keysFirst = true
 		case segProject:
 			for _, term := range ob.Terms() {
 				if sel, ok := term.Selector().(*ast.ColSelectorNode); ok && !names[strings.ToLower(sel.ColName())] &&
+					(!keysFirst || !groupsByCol(following, sel.ColName())) &&
 					slices.ContainsFunc(seg.Children(), func(node ast.Node) bool {
 						col, ok := node.(ast.ResultColumn)
 						return ok && col.Alias() == sel.ColName() && aggregates(col)
@@ -1071,6 +1081,29 @@ func aggregateOrderProjection(order *ast.SegmentNode, following []*ast.SegmentNo
 		}
 	}
 	return -1
+}
+
+// groupsByCol returns true if segs has a group_by on a column named name, before
+// any unique or row range.
+func groupsByCol(segs []*ast.SegmentNode, name string) bool {
+	for _, seg := range segs {
+		switch classifySegment(seg) {
+		case segUnique, segRange:
+			return false
+		case segGroup:
+			for _, child := range seg.Children() {
+				groupBy, ok := child.(*ast.GroupByNode)
+				if ok && slices.ContainsFunc(groupBy.Children(), func(node ast.Node) bool {
+					col, ok := node.(ast.ResultColumn)
+					return ok && strings.EqualFold(naturalName(col), name)
+				}) {
+					return true
+				}
+			}
+		case segSource, segJoin, segWhere, segProject, segOrderBy, segOther:
+		}
+	}
+	return false
 }
 
 // checkJoin returns an error if c joins a table to the subquery that it

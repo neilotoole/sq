@@ -2158,6 +2158,29 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "46"), assertSinkCellString(1, 1, "45")},
 		},
 		{
+			// The count's alias is also the name of the group_by's column,
+			// which is what the order_by sorts on.
+			name:         "unique-order-by-group-key-join-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.customer_id-) | join(.customer:c, .customer_id) | .payment.customer_id:id, count:customer_id | group_by(.payment.customer_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "599"), assertSinkCellString(1, 0, "598"), assertSinkCellString(2, 0, "597"),
+			},
+		},
+		{
+			// The order_by sorts the groups, after the join, where a column
+			// needs its table's name.
+			name:            "unique-order-by-join-later-aggregate-alias-bare-col",
+			in:              `@sakila | .payment | unique | order_by(.n-, .customer_id) | join(.customer, .customer_id) | .payment.customer_id, count:n | group_by(.payment.customer_id)`,
+			wantErrContains: "column {.customer_id} doesn't name its table, in a join after unique or a row range",
+		},
+		{
+			// The order_by follows the join, so n could be a column of either.
+			name:            "unique-join-order-by-later-aggregate-alias",
+			in:              `@sakila | .payment | unique | join(.customer, .customer_id) | order_by(.n-) | .payment.customer_id, count:n | group_by(.payment.customer_id)`,
+			wantErrContains: "column {.n} is ambiguous, in a join after unique or a row range",
+		},
+		{
 			name:         "unique-projection-order-by-later-aggregate-alias",
 			in:           `@sakila | .payment | unique | .payment.staff_id | order_by(.n, .staff_id) | .staff_id, count:n | group_by(.payment.staff_id)`,
 			wantRecCount: 2,
