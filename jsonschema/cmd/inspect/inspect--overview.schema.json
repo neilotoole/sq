@@ -53,7 +53,7 @@
       "type": "string"
     },
     "db_properties": {
-      "description": "db_properties contains driver-specific settings in verbose output, when available. Values may be scalars, objects or arrays.",
+      "description": "db_properties contains driver-specific settings in verbose output, when available. Values may be scalars, objects, arrays or null.",
       "examples": [
         {
           "max_connections": 100,

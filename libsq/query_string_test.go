@@ -6,6 +6,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/sakila"
 )
 
 func TestQuery_string_backslashes(t *testing.T) { //nolint:tparallel // execQueryTestCase calls t.Parallel.
@@ -256,7 +257,7 @@ func TestQuery_string_contains(t *testing.T) {
 			// contains family's wasQuoted guard is otherwise untested.
 			name:            "contains/numeric-rhs-rejected",
 			in:              `@sakila | .actor | where(contains(.first_name, 42))`,
-			wantErrContains: "contains() second argument must be a quoted string literal",
+			wantErrContains: "contains() second argument must be a quoted string or a variable, got: ",
 		},
 		{
 			// ParseLikeArgs is shared by all six contains-family functions
@@ -266,7 +267,7 @@ func TestQuery_string_contains(t *testing.T) {
 			// are pinned separately under TestQuery_string_like.
 			name:            "contains/non-literal-pattern",
 			in:              `@sakila | .actor | where(contains(.first_name, .last_name))`,
-			wantErrContains: "contains() second argument must be a string literal, got *ast.ColSelectorNode",
+			wantErrContains: "contains() second argument must be a quoted string or a variable, got: .last_name",
 		},
 		{
 			// #640: a 1-arg function around the RHS is no longer
@@ -280,7 +281,7 @@ func TestQuery_string_contains(t *testing.T) {
 			// pinned separately by `contains/function-wrapped-literal-rhs-rejected`.
 			name:            "contains/function-wrapped-rhs-rejected",
 			in:              `@sakila | .actor | where(contains(.first_name, max(.last_name)))`,
-			wantErrContains: "contains() second argument must be a string literal, got *ast.FuncNode",
+			wantErrContains: "contains() second argument must be a quoted string or a variable, got: max(.last_name)",
 		},
 		{
 			// #640: the canonical silent-strip pre-fix case. Pre-fix a
@@ -295,7 +296,7 @@ func TestQuery_string_contains(t *testing.T) {
 			// 1-arg-function-over-literal input is reachable.
 			name:            "contains/function-wrapped-literal-rhs-rejected",
 			in:              `@sakila | .actor | where(contains(.first_name, _strftime("X")))`,
-			wantErrContains: "contains() second argument must be a string literal, got *ast.FuncNode",
+			wantErrContains: "contains() second argument must be a quoted string or a variable, got: _strftime(",
 		},
 		{
 			// #640: a 1-arg function around the column LHS is no longer
@@ -305,7 +306,7 @@ func TestQuery_string_contains(t *testing.T) {
 			// i-variants, plus like/ilike.
 			name:            "contains/function-wrapped-lhs-rejected",
 			in:              `@sakila | .actor | where(contains(max(.first_name), "X"))`,
-			wantErrContains: "contains() first argument must be a column selector",
+			wantErrContains: "contains() first argument must be a column, got: max(.first_name)",
 		},
 	}
 
@@ -389,7 +390,7 @@ func TestQuery_string_startswith(t *testing.T) {
 		{
 			name:            "startswith/non-literal-pattern",
 			in:              `@sakila | .actor | where(startswith(.last_name, .first_name))`,
-			wantErrContains: "startswith() second argument must be a string literal",
+			wantErrContains: "startswith() second argument must be a quoted string or a variable, got: ",
 		},
 	}
 
@@ -478,7 +479,7 @@ func TestQuery_string_endswith(t *testing.T) {
 		{
 			name:            "endswith/non-literal-pattern",
 			in:              `@sakila | .actor | where(endswith(.last_name, .first_name))`,
-			wantErrContains: "endswith() second argument must be a string literal",
+			wantErrContains: "endswith() second argument must be a quoted string or a variable, got: ",
 		},
 	}
 
@@ -589,7 +590,7 @@ func TestQuery_string_icontains(t *testing.T) {
 		{
 			name:            "icontains/non-literal-pattern",
 			in:              `@sakila | .actor | where(icontains(.first_name, .last_name))`,
-			wantErrContains: "icontains() second argument must be a string literal",
+			wantErrContains: "icontains() second argument must be a quoted string or a variable, got: ",
 		},
 	}
 
@@ -682,7 +683,7 @@ func TestQuery_string_istartswith(t *testing.T) {
 		{
 			name:            "istartswith/non-literal-pattern",
 			in:              `@sakila | .actor | where(istartswith(.last_name, .first_name))`,
-			wantErrContains: "istartswith() second argument must be a string literal",
+			wantErrContains: "istartswith() second argument must be a quoted string or a variable, got: ",
 		},
 	}
 
@@ -806,7 +807,7 @@ func TestQuery_string_iendswith(t *testing.T) {
 		{
 			name:            "iendswith/non-literal-pattern",
 			in:              `@sakila | .actor | where(iendswith(.last_name, .first_name))`,
-			wantErrContains: "iendswith() second argument must be a string literal",
+			wantErrContains: "iendswith() second argument must be a quoted string or a variable, got: ",
 		},
 	}
 
@@ -998,10 +999,10 @@ func TestQuery_string_like(t *testing.T) {
 		},
 		{
 			// Numeric (unquoted) literal RHS is still rejected post-#628;
-			// only string literals and column selectors are accepted.
+			// only quoted strings, variables and columns are accepted.
 			name:            "like/numeric-rhs-rejected",
 			in:              `@sakila | .actor | where(like(.first_name, 42))`,
-			wantErrContains: "like() second argument must be a quoted string literal or column selector",
+			wantErrContains: "like() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// A negative numeric literal is rejected like a positive one.
@@ -1015,7 +1016,7 @@ func TestQuery_string_like(t *testing.T) {
 			// dispatch path.
 			name:            "like/negative-numeric-rhs-rejected",
 			in:              `@sakila | .actor | where(like(.first_name, -42))`,
-			wantErrContains: "like() second argument must be a quoted string literal or column selector",
+			wantErrContains: "like() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// A binary-expression RHS (here, a comparison) is rejected:
@@ -1027,7 +1028,7 @@ func TestQuery_string_like(t *testing.T) {
 			// above only covers the unquoted-literal branch.
 			name:            "like/expression-rhs-rejected",
 			in:              `@sakila | .actor | where(like(.first_name, .last_name == .first_name))`,
-			wantErrContains: "like() second argument must be a string literal or column selector",
+			wantErrContains: "like() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// #640: pre-fix, a 1-arg function around a column on the RHS
@@ -1040,7 +1041,7 @@ func TestQuery_string_like(t *testing.T) {
 			// change against the column-RHS dispatch.
 			name:            "like/function-wrapped-rhs-rejected",
 			in:              `@sakila | .actor | where(like(.first_name, max(.last_name)))`,
-			wantErrContains: "like() second argument must be a string literal or column selector",
+			wantErrContains: "like() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// #640 mirror for the literal RHS dispatch: pre-fix a 1-arg
@@ -1052,7 +1053,7 @@ func TestQuery_string_like(t *testing.T) {
 			// realistic 1-arg-function-over-literal input.
 			name:            "like/function-wrapped-literal-rhs-rejected",
 			in:              `@sakila | .actor | where(like(.first_name, _strftime("X")))`,
-			wantErrContains: "like() second argument must be a string literal or column selector",
+			wantErrContains: "like() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// In an expression, `.actor` is a column, even if a table has that
@@ -1250,17 +1251,17 @@ func TestQuery_string_ilike(t *testing.T) {
 		},
 		{
 			// Numeric (unquoted) literal RHS is still rejected post-#628;
-			// only string literals and column selectors are accepted.
+			// only quoted strings, variables and columns are accepted.
 			name:            "ilike/numeric-rhs-rejected",
 			in:              `@sakila | .actor | where(ilike(.first_name, 42))`,
-			wantErrContains: "ilike() second argument must be a quoted string literal or column selector",
+			wantErrContains: "ilike() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// Mirror of like/expression-rhs-rejected for the ILIKE
 			// renderer path.
 			name:            "ilike/expression-rhs-rejected",
 			in:              `@sakila | .actor | where(ilike(.first_name, .last_name == .first_name))`,
-			wantErrContains: "ilike() second argument must be a string literal or column selector",
+			wantErrContains: "ilike() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// #640 mirror: 1-arg function around a column on the RHS is
@@ -1271,7 +1272,7 @@ func TestQuery_string_ilike(t *testing.T) {
 			// unwrapExpr stops at the FuncNode and the renderer rejects.
 			name:            "ilike/function-wrapped-rhs-rejected",
 			in:              `@sakila | .actor | where(ilike(.first_name, max(.last_name)))`,
-			wantErrContains: "ilike() second argument must be a string literal or column selector",
+			wantErrContains: "ilike() second argument must be a quoted string, a variable or a column, got: ",
 		},
 		{
 			// #640 mirror of like/function-wrapped-literal-rhs-rejected:
@@ -1279,7 +1280,7 @@ func TestQuery_string_ilike(t *testing.T) {
 			// walked through and the inner literal silently accepted.
 			name:            "ilike/function-wrapped-literal-rhs-rejected",
 			in:              `@sakila | .actor | where(ilike(.first_name, _strftime("X")))`,
-			wantErrContains: "ilike() second argument must be a string literal or column selector",
+			wantErrContains: "ilike() second argument must be a quoted string, a variable or a column, got: ",
 		},
 	}
 
@@ -1287,5 +1288,45 @@ func TestQuery_string_ilike(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			execQueryTestCase(t, tc)
 		})
+	}
+}
+
+// TestQuery_string_operand checks that contains, like and the similar functions
+// give the right result on either side of a comparison. Most render as a
+// comparison themselves, so without parentheses, SQLite and rqlite grouped
+// true = "first_name" LIKE 'AN%' from the left, and returned the wrong rows.
+// ClickHouse and Oracle returned the wrong rows or an error. SQL Server can't compare the result of one: see #2380.
+func TestQuery_string_operand(t *testing.T) {
+	t.Parallel()
+
+	for _, fn := range []struct {
+		call string
+		want int
+	}{
+		{`contains(.first_name, "AN")`, 26},
+		{`icontains(.first_name, "an")`, 26},
+		{`startswith(.first_name, "AN")`, 4},
+		{`istartswith(.first_name, "an")`, 4},
+		{`endswith(.first_name, "AN")`, 16},
+		{`iendswith(.first_name, "an")`, 16},
+		{`like(.first_name, "AN%")`, 4},
+		{`ilike(.first_name, "an%")`, 4},
+	} {
+		for _, tc := range []struct {
+			where string
+			want  int
+		}{
+			{`true == ` + fn.call, fn.want},
+			{fn.call + ` < true`, sakila.TblActorCount - fn.want},
+		} {
+			t.Run(tc.where, func(t *testing.T) {
+				execQueryTestCase(t, queryTestCase{
+					in:           `@sakila | .actor | where(` + tc.where + `)`,
+					onlyFor:      comparisonChainDrivers,
+					minDBVersion: comparisonChainMinVersion,
+					wantRecCount: tc.want,
+				})
+			})
+		}
 	}
 }

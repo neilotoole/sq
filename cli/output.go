@@ -68,7 +68,7 @@ command, sq falls back to "text". Available formats:
 
   text, csv, tsv, xlsx,
   json, jsona, jsonl,
-  markdown, html, xlsx, xml, yaml, raw`,
+  markdown, html, xml, yaml, raw`,
 	)
 
 	// OptFormatDecimal controls how decimal values render in output formats that

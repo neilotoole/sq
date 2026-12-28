@@ -79,11 +79,28 @@ func (d *sqDriver) Open(name string) (driver.Conn, error) {
 }
 
 // sqConn wraps stdlib.Conn so its Prepare returns sqStmt. The embedded
-// *stdlib.Conn keeps gorqlite.Connection's methods (notably
-// WriteParameterizedContext) reachable via conn.Raw, which the
-// writeAtomic helper depends on.
+// *stdlib.Conn keeps gorqlite.Connection's methods reachable via
+// conn.Raw, which the writeAtomic helper depends on.
 type sqConn struct {
 	*stdlib.Conn
+
+	// guard is the transport of the connection's requests. Every write must go
+	// through its write method. It's nil for a connection from sqDriver.Open.
+	guard *writeGuard
+}
+
+// WriteParameterizedContext shadows that of *gorqlite.Connection, to use c.guard.
+func (c *sqConn) WriteParameterizedContext(ctx context.Context, stmts []gorqlite.ParameterizedStatement,
+) (results []gorqlite.WriteResult, err error) {
+	err = c.guard.write(func() (err error) {
+		results, err = c.Conn.WriteParameterizedContext(ctx, stmts)
+		return err
+	})
+	if isUnconfirmedWrite(err) {
+		// The results have gorqlite's error, as if it were the first statement's.
+		return nil, err
+	}
+	return results, err
 }
 
 // Prepare implements driver.Conn.
@@ -99,7 +116,7 @@ func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
 	if !ok {
 		return s, nil
 	}
-	return &sqStmt{Stmt: ss, query: query}, nil
+	return &sqStmt{Stmt: ss, guard: c.guard, query: query}, nil
 }
 
 // sqStmt wraps stdlib.Stmt so its Query / QueryContext return sqRows and its
@@ -110,6 +127,9 @@ func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
 // sqStmt does, and never calls Exec.
 type sqStmt struct {
 	*stdlib.Stmt
+
+	// guard is that of the sqConn.
+	guard *writeGuard
 
 	// unified is the unifiedQuery argument of the next query, or nil.
 	unified *unifiedQuery
@@ -165,6 +185,10 @@ func (s *sqStmt) queryUnified(ctx context.Context, args []driver.NamedValue, str
 		results, err = s.Conn.RequestParameterizedContext(ctx, []gorqlite.ParameterizedStatement{stmt})
 		return err
 	}
+	if !isReadOnly(s.query) {
+		send := request
+		request = func() error { return s.guard.write(send) }
+	}
 	var err error
 	if strong {
 		err = withStrongConsistency(ctx, s.Conn, request)
@@ -182,7 +206,9 @@ func (s *sqStmt) queryUnified(ctx context.Context, args []driver.NamedValue, str
 	case results[0].Query != nil:
 		rows.QueryResult = *results[0].Query
 	case hasReturning(s.query):
-		// Before v10.11, the server looks for "RETURNING" with a space after it.
+		// The server returns the rows only if its own parser can read the statement,
+		// which it can't if a number has an underscore, such as 1_000. Before
+		// v10.10.0, it also needs a space after "RETURNING".
 		return nil, errz.New("rqlite: changes were kept, but the server didn't return the rows of the RETURNING clause")
 	}
 	return wrapRows(rows), nil
@@ -232,15 +258,17 @@ func errNotUTF8(what string) error {
 // SQLite rejects it within a transaction (gh1662).
 func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
 	var res driver.Result
+	exec := func() error {
+		return s.guard.write(func() (err error) {
+			res, err = s.Stmt.ExecContext(ctx, args)
+			return err
+		})
+	}
 	var err error
 	if isVacuum(s.query) {
-		err = withoutTransaction(ctx, s.Conn, func() error {
-			var execErr error
-			res, execErr = s.Stmt.ExecContext(ctx, args)
-			return execErr
-		})
+		err = withoutTransaction(ctx, s.Conn, exec)
 	} else {
-		res, err = s.Stmt.ExecContext(ctx, args)
+		err = exec()
 	}
 	if err != nil {
 		return res, err

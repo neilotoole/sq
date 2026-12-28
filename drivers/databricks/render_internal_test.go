@@ -97,6 +97,28 @@ func TestRenderStringLiteral(t *testing.T) {
 	}
 }
 
+// TestRenderMatchOperand checks that a function that renders as LIKE is in
+// parentheses on either side of a comparison. Databricks rejects a LIKE b = c.
+func TestRenderMatchOperand(t *testing.T) {
+	d := &driveri{}
+	r := d.Renderer()
+	for slq, want := range map[string]string{
+		`.actor | where(true == contains(.a, "x"))`: "WHERE true = (`a` LIKE '%x%' ESCAPE '|')",
+		`.actor | where(like(.a, "x%") != true)`:    "WHERE (`a` LIKE 'x%') != true",
+	} {
+		t.Run(slq, func(t *testing.T) {
+			a, err := ast.Parse(lg.Discard(), slq)
+			require.NoError(t, err)
+			where := ast.FindFirstNode[*ast.WhereNode](a)
+			require.NotNil(t, where)
+			rc := &render.Context{Renderer: r, Dialect: d.Dialect(), Fragments: &render.Fragments{}}
+			got, err := r.Where(rc, where)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+		})
+	}
+}
+
 // TestRenderLiteralAndArg checks the backslash escaping of a string literal
 // and of an --arg value, outside a function call.
 func TestRenderLiteralAndArg(t *testing.T) {

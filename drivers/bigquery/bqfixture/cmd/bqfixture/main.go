@@ -15,6 +15,12 @@
 //	                failed test in "go test -json" output, redacted for a
 //	                public log. Also print the tests still running when a test
 //	                binary timed out or exited early. It ignores the envar.
+//	opens <test.json>
+//	                Print how long each request took when the tests in
+//	                "go test -json" output opened a BigQuery source: the opens
+//	                that failed or were slow, and then statistics for each
+//	                request. It prints only times, the names of the requests
+//	                and the tests' packages. It ignores the envar.
 //
 // Errors are redacted too: they have no URL, email address or token.
 //
@@ -48,6 +54,7 @@ commands:
   sweep                 delete the run datasets that are more than 24 hours old
   drop <dataset>        delete one fixture dataset
   failures <test.json>  print each failed test's name, time and redacted error
+  opens <test.json>     print how long the requests took that opened the sources
 `
 
 func main() {
@@ -73,7 +80,7 @@ func newFixture(ctx context.Context, cfg *bqfixture.Config) (fixture, error) {
 
 // run runs the command in args, and returns the exit code.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, newFx newFixtureFunc) int {
-	wantArgs := map[string]int{"check-env": 1, "sweep": 1, "drop": 2, "failures": 2}
+	wantArgs := map[string]int{"check-env": 1, "sweep": 1, "drop": 2, "failures": 2, "opens": 2}
 	if len(args) == 0 || len(args) != wantArgs[args[0]] {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -82,9 +89,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newFx new
 	ctx, cancel := context.WithTimeout(ctx, cmdTimeout)
 	defer cancel()
 	var err error
-	if args[0] == "failures" {
+	switch args[0] {
+	case "failures":
 		err = writeFailures(stdout, args[1])
-	} else {
+	case "opens":
+		err = writeOpens(stdout, args[1])
+	default:
 		err = runFixture(ctx, args, stdout, newFx)
 	}
 	if err != nil {

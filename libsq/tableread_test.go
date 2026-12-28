@@ -261,6 +261,14 @@ func TestTableReadPlanner(t *testing.T) {
 			wantReads: []string{`SELECT "film_id", "original_language_id" FROM "film"`},
 		},
 		{
+			// It can't be a filter, so SQLite executes it. Without the
+			// parentheses, no actor matched.
+			name:      "string-function-operand",
+			in:        `.actor | where(true == startswith(.first_name, "AN")) | .actor_id`,
+			want:      `SELECT "actor_id" FROM "actor" WHERE true = (substr("first_name", 1, 2) = 'AN')`,
+			wantReads: []string{`SELECT "actor_id", "first_name" FROM "actor"`},
+		},
+		{
 			name: "null-arg-is-not-a-filter",
 			in:   `.film | where((.film_id == 1 || .film_id == $v) && $v == .original_language_id) | .film_id`,
 			args: map[string]any{"v": nil},

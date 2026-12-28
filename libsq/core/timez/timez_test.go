@@ -261,12 +261,10 @@ func TestFormatFunc(t *testing.T) {
 			"DateOnly":    time.DateOnly,
 			"DateTime":    time.DateTime,
 			"ISO8601":     timez.ISO8601,
-			"ISO8601Z":    timez.ISO8601Z,
 			"RFC1123":     time.RFC1123,
 			"RFC1123Z":    time.RFC1123Z,
 			"RFC3339":     time.RFC3339,
 			"RFC3339Nano": time.RFC3339Nano,
-			"RFC3339Z":    timez.RFC3339Z,
 			"RFC822":      time.RFC822,
 			"RFC822Z":     time.RFC822Z,
 			"RFC850":      time.RFC850,
@@ -277,6 +275,13 @@ func TestFormatFunc(t *testing.T) {
 			require.Equal(t, tm.Format(layout), timez.FormatFunc(name)(tm),
 				"named layout %q", name)
 		}
+	})
+
+	t.Run("utc", func(t *testing.T) {
+		// The "Z" layouts convert the time to UTC, which is 7 hours ahead of tm.
+		require.Equal(t, "2020-11-12T20:14:15.012Z", timez.FormatFunc("ISO8601Z")(tm))
+		require.Equal(t, "2020-11-12T20:14:15Z", timez.FormatFunc("RFC3339Z")(tm))
+		require.Equal(t, "2020-11-12T20:14:15Z", timez.FormatFunc("rfc3339z")(tm))
 	})
 
 	t.Run("strftime", func(t *testing.T) {

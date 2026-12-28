@@ -262,6 +262,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	// constraining precision or scale.
 	r.FunctionOverrides[ast.FuncNameSum] = render.FuncOverrideCastResult("NUMERIC")
 	render.RegisterILikeFamily(r)
+	r.QuoteString = quoteString
 	return r
 }
 

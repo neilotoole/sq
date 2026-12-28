@@ -66,18 +66,18 @@ $ sq sql --script schema.sql
 79 statements executed, 0 rows affected
 ```
 
-With `--script -`, `sq` reads the script from stdin:
+With `--script -`, `sq` reads the script from `stdin`:
 
 ```shell
 $ sq sql --src @hello --script - < schema.sql
 ```
 
-Without `--script -`, input on stdin is a [data source](/docs/query#stdin), and not SQL. If `sq`
-runs where stdin is an empty pipe, as in some job runners, add `</dev/null`.
+Without `--script -`, input on `stdin` is a [data source](/docs/query#stdin), and not SQL. If `sq`
+runs where `stdin` is an empty pipe, as in some job runners, add `</dev/null`.
 
 ### Results
 
-If a script has queries, their results are printed in order, and the summary goes to stderr. The
+If a script has queries, their results are printed in order, and the summary goes to `stderr`. The
 number of affected rows is the total that the statements report, including any rows that the script
 then rolls back. Rows that a procedure, an `EXECUTE` statement or the `WITH` clause of a query
 changes aren't counted, except on SQL Server and BigQuery, where the rows of a procedure or an

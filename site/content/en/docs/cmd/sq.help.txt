@@ -88,7 +88,6 @@ Available Commands:
   sql         Execute DB-native SQL query or statement
   diff        BETA: Compare sources, or tables
   tbl         Useful table actions (copy, truncate, drop)
-  db          Useful database actions
   config      Manage config
   driver      Manage drivers
   cache       Manage cache
@@ -204,6 +203,12 @@ General flags:
       --help     Show help
 
 Boolean flags accept =true or =false. For example, --verbose=false.
+
+Exit codes:
+  0    Success, including a query that finds no rows
+  1    Error. Also, a failed "sq ping", or a difference found by "sq diff"
+  2    Any error in "sq diff"
+  Any  If sq runs a program that fails, such as an editor, that program's code
 
 More help:
   sq help COMMAND           Get help for a command
