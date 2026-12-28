@@ -403,6 +403,7 @@ func TestGetPoolConfig_RewriteKeepsUserinfo(t *testing.T) {
 	// The text is what pgx reads, whether or not the location is marked as resolved.
 	for _, loc := range []location.Loc{
 		location.ParseLiteral(drivertype.Pg, pgURL), location.Parse(drivertype.None, pgURL),
+		location.ParseLiteral(drivertype.Pg, "postgresql://alice:p?ss@localhost/sakila"),
 	} {
 		for _, catalog := range []string{"", "my db/?#%", "a$$b$ c", "${env:X}"} {
 			for _, timeout := range []time.Duration{0, 10 * time.Second} {
@@ -421,6 +422,19 @@ func TestGetPoolConfig_RewriteKeepsUserinfo(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestGetPoolConfig_RewriteText checks the text that sq gives to pgx and to tools
+// such as pg_dump. The old value of a param that's replaced isn't left in it.
+func TestGetPoolConfig_RewriteText(t *testing.T) {
+	cfg, err := getPoolConfig(&source.Source{
+		Location: location.ParseLiteral(drivertype.Pg,
+			"postgres://h?connect_timeout=5&SEARCH_PATH=a&application_name=%41&dbname=old"),
+		Catalog: "new",
+		Options: options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+	}, true)
+	require.NoError(t, err)
+	require.Equal(t, "postgres://h/new?application_name=%41&connect_timeout=7", cfg.ConnString())
 }
 
 // TestGetPoolConfig_RewriteKeepsHost checks that an "@" in a param isn't read as the
