@@ -123,9 +123,9 @@ past drivers shipped without some of them. Work through the list.
      must the error it wraps ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's
      paths leaking them). `net/url` errors quote the whole URL, and their cause can quote part of a
      password as a port. Wrap `httpz.URLErrorReason(err)` instead of the `net/url` or dburl error.
-     If the driver's library parses the location itself, call `url.Parse` first, and if the driver
-     changes the location before passing it on, such as its scheme, mask the library's parse error
-     too.
+     If the driver's library parses the location itself, call `url.Parse` first, so that you can
+     give that reason. Don't show or wrap an error from the library's own parser: see
+     [Secrets in errors](#secrets-in-errors).
    - Add each form of location that the driver accepts to
      [`corpus.txt`](../testh/loccorpus/corpus.txt). For a SQL driver, also add a
      `TestConnect_Golden` that records what the driver passes to its library, as in
@@ -148,7 +148,9 @@ past drivers shipped without some of them. Work through the list.
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
    ([#741](https://github.com/neilotoole/sq/issues/741) was ClickHouse and Oracle missing it);
    and add the scheme to `locSchemes` in
-   [`cli/complete_location_test.go`](../cli/complete_location_test.go).
+   [`cli/complete_location_test.go`](../cli/complete_location_test.go). If the driver has no
+   location grammar, also add its params to `paramNames` in
+   [`secrets.go`](../libsq/source/location/secrets.go), so that errors can name them.
 6. **Tests** (see [Test handles](#test-handles)):
    - A handle constant in [`testh/sakila/sakila.go`](../testh/sakila/sakila.go), added on day one
      to the lists the shared suites loop over: `AllHandles()` and `SQLAll()`, plus
@@ -620,6 +622,28 @@ Databricks and BigQuery do, deferring a whole-location reference to connect time
 `sq add --store keyring` breaks ([#766](https://github.com/neilotoole/sq/issues/766)). `sq`
 resolves references when it opens the source (`driver.ResolveSourceSecrets`), so a driver
 needn't.
+
+#### Secrets in errors
+
+`sq` masks a source's secrets in errors and logs, so a driver returns the errors from connecting or
+running a query as usual. [Errors and logs](./LOCATIONS.md#errors-and-logs) has the rules. But `sq`
+can mask only the text that it knows is secret, so a driver has to do these itself:
+
+- **Parse the location before connecting,** with the library's own parser. Then you can tell a
+  parsing error from the errors that come later.
+- **Never show the library's parsing error.** It can quote any piece of the location, such as the
+  part of a password after an unescaped `@`. Return a fixed message, with a reason if you can
+  give one without quoting the location, and don't wrap the library's error.
+- **Add the password that the library reads to `Provider.Scrubber`.** It can come from outside the
+  location, such as from an envar or a password file. Leave it out if it's the same as the user, a
+  host, the database or the driver's name, because an error has to be able to name those. Set the
+  field where the driver is registered, in `cli/run.go` and `testh/testh.go`.
+
+See `configParseError` in [`errors.go`](../drivers/postgres/errors.go) and `registerPassword` in
+[`postgres.go`](../drivers/postgres/postgres.go). Only Postgres does all of this so far. Some
+drivers, such as ClickHouse and SQL Server, still show their library's parsing error, with the
+secrets that `sq` knows masked. Changing that is part of the work on the location model in
+[#2101](https://github.com/neilotoole/sq/issues/2101).
 
 #### Optional hooks
 

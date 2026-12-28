@@ -1,6 +1,7 @@
 package sqlserver_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -57,6 +58,19 @@ func TestDriver_TableExists_MSSQL(t *testing.T) {
 	exists, err = drvr.TableExists(th.Context, db, stringz.UniqTableName("no_exist"))
 	require.NoError(t, err)
 	require.False(t, exists)
+
+	// A synonym is not in information_schema.tables, but it's a valid table
+	// target for INSERT and other table operations (gh2360).
+	synName := stringz.UniqTableName("actor_syn")
+	_, err = db.ExecContext(th.Context, "CREATE SYNONYM "+synName+" FOR dbo."+sakila.TblActor)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "DROP SYNONYM "+synName)
+	})
+
+	exists, err = drvr.TableExists(th.Context, db, synName)
+	require.NoError(t, err)
+	require.True(t, exists)
 }
 
 func TestDriver_CurrentSchemaAndCatalog_MSSQL(t *testing.T) {

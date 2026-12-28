@@ -132,6 +132,20 @@ func newEscapedDollarCSVRun(t *testing.T, handle string) (tr *testrun.TestRun, f
 	return tr, fpath
 }
 
+// TestCmdPing_RegistersLibraryPassword checks that the password that pgx gets
+// from PGPASSWORD is added to the run's scrubber.
+func TestCmdPing_RegistersLibraryPassword(t *testing.T) {
+	tu.IsolatePostgres(t)
+	t.Setenv("PGPASSWORD", "envSecret9")
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	tr.Add(source.Source{
+		Handle:   "@pg",
+		Location: location.Parse(drivertype.Pg, "postgres://alice@127.0.0.1:1/sakila"),
+	})
+	require.Error(t, tr.Exec("ping", "@pg"))
+	require.Equal(t, "alice xxxxx", tr.Run.SecretRegistry.Scrubber().Scrub("alice envSecret9"))
+}
+
 // TestCmdPing_Expand_EscapedLocation verifies that `sq ping --expand`
 // resolves the location template exactly once. The driver must connect
 // using the original stored source (resolved inside pingSource);

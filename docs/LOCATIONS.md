@@ -7,6 +7,7 @@ or who change how `sq` reads one. For what users see, read [Secrets](https://sq.
 - [Using a `Loc`](#using-a-loc)
 - [Placeholders](#placeholders)
 - [What's shown for Postgres](#whats-shown-for-postgres)
+- [Errors and logs](#errors-and-logs)
 - [The Postgres grammar](#the-postgres-grammar)
 - [Checking the parser against pgx](#checking-the-parser-against-pgx)
 - [Adding a grammar](#adding-a-grammar)
@@ -156,6 +157,12 @@ ambiguous. `Ambiguous` is true if:
 - One of those three has a `=` in its value.
 - In a keyword string, any other safe param has a `=` in its value.
 
+If it's false, the whole error is shown, with the location's secrets masked. See
+[Errors and logs](#errors-and-logs). The exception is if a host that pgx reads has an `@` in it, as
+in `postgres:///d?host=h1,a%40b`, and isn't the path of a socket. Then too, the error gives only the
+reason. For an ambiguous location, masking isn't enough: a server can cut a long name short, and
+then what it quotes doesn't match.
+
 ### What can still show
 
 - **Part of a password, if the location looks ordinary.** In `postgres://alice:hun@ter2/sakila`,
@@ -165,6 +172,103 @@ ambiguous. `Ambiguous` is true if:
   know what the placeholder holds. `postgres://alice@h/d${env:Q}hunter2` is shown as it is. If `Q`
   is `?password=`, that's the password. So [Secrets](https://sq.io/docs/secrets#placeholders) tells
   users to put all of a secret in the placeholder.
+
+## Errors and logs
+
+A driver's library, the database, or a tool such as `pg_dump` can quote a location's secrets in an
+error. So `sq` also masks them in text that comes from elsewhere. In general, errors and logs mask
+what `sq ls -v --expand` masks, and show what it shows. `--reveal` doesn't apply to them.
+
+`driver.ResolveSourceSecrets`, which each command calls before it connects, adds the location's
+secrets to a [`Scrubber`](../libsq/core/secret/scrub.go), which the run's `secret.Registry` holds.
+`sq add` does it earlier, because a driver that rejects the location can quote part of it. For an
+HTTP URL, it does it before it sends a request to find the file's type. After that, each secret
+becomes `xxxxx` in:
+
+- **Error messages.** They're masked just before they're written, so the error itself doesn't
+  change. For an error's text in a command's output, call `Printing.ErrText` or `HumanErrText`, not
+  `err.Error()`.
+- **The log,** in the message and the attributes of each record. The log's handler does it, so code
+  that logs doesn't have to do anything. The exception is `Logger.With`: a secret that's added later
+  isn't masked in the attributes that the logger already has.
+- **What `pg_dump`, `pg_dumpall`, `pg_restore` and `psql` write to stderr,** as it arrives. Text at
+  the end that could be the start of a secret is held until more text comes, or the tool ends.
+  `execz.Exec` does it, with the scrubber that the command passes to it.
+
+Query results are never masked.
+
+### Which values are masked
+
+`Loc.RegisterSecrets`, in [`secrets.go`](../libsq/source/location/secrets.go), has the rules. These
+are for Postgres:
+
+| Rule                                                                                                             | Location                                     | Text                                               | Shown as                                           |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------- | -------------------------------------------------- |
+| 1. What's [masked in part](#masked-in-part) is masked, both as it's typed and decoded                            | `postgres://alice:hun%40ter2@h/d`            | `"hun%40ter2" "hun@ter2"`                          | `"xxxxx" "xxxxx"`                                  |
+| 2. The value of a param that `sq` doesn't know isn't masked if it's a boolean, punctuation or up to three digits | `postgres://h/d?jit=off&role=reader`         | `off, role "reader" does not exist`                | `off, role "xxxxx" does not exist`                 |
+| 3. The value of each setting in `options` is masked, unless the setting is on the safe list                      | `postgres://h/d?options=-c%20work_mem%3Dbig` | `invalid value for parameter "work_mem": "big"`    | `invalid value for parameter "work_mem": "xxxxx"`  |
+| 4. The value of a placeholder is masked, unless `sq ls -v --expand` shows it                                     | `postgres://alice:${env:PW}@${env:HOST}/d`   | The values of `PW` and `HOST`                      | `xxxxx`, and the value of `HOST`                   |
+| 5. A name isn't masked, even if a secret is the same                                                             | `postgres://alice:sales@h/sales`             | `database "sales" does not exist`                  | `database "sales" does not exist`                  |
+| 6. If the location is [masked in full](#masked-in-full), so is each word in it                                   | `postgres://alice:2024/Winter@h/d`           | `could not translate host name "alice" to address` | `could not translate host name "xxxxx" to address` |
+
+- **Rule 2** is also for a setting in `options`. It's for the value of a placeholder too, but not in
+  a password or a param that `sq` knows is secret. So if `PW` is `123`, that's masked for
+  `postgres://alice:${env:PW}@h/d`.
+- **Rule 3** is needed because the server quotes only the setting that it rejects. A value isn't
+  masked if `sq ls` shows it elsewhere in the location, as in `options=endpoint%3Dep-1` for the host
+  `ep-1.example.com`.
+- **Rules 1 and 4:** if a value has a URL in it, the password of that URL is masked on its own too.
+- **Rule 5:** the names are the user, the hosts, the database and `postgres`. A source doesn't add
+  its own names, but a value that another source in the same run added is masked everywhere.
+- **Rule 6** is for any [ambiguous](#errors) location, and replaces the others. A word is what's
+  between two delimiters, such as `/` and `@`. These are left out: `postgres`, the name of a param
+  that `sq` knows, and a value as in rule 2. The last two are masked if they're the value of a
+  placeholder, unless it's only punctuation.
+
+The Postgres driver also adds the password that pgx reads. That can come from outside the location,
+such as from `PGPASSWORD` or `~/.pgpass`.
+
+For the other drivers, `sq` masks the passwords and secret params that `Display` masks in a URL or a
+file path. A param with no `=`, as in `?hunter2`, is also masked, except as in rule 2, or if it's in
+the list `paramNames`, as `tls` is. If the location isn't ambiguous, rules 4 and 5 apply, with the
+driver's name in place of `postgres`.
+
+If the location is ambiguous, `sq` also masks each word after the first `:` that follows the `://`.
+These are left out: the driver's name, a value as in rule 2, and the text between a `?` or `&` and a
+`=`, if it's in `paramNames`.
+
+A server or proxy can quote the header of a request, which has the base64 form of `user:password`.
+So `sq` masks that form of each login in the location that's sent over HTTP. For ClickHouse, that
+includes a login in the `username` and `password` params, and the login in `http_proxy`. For DuckDB,
+it's the login of a proxy, as in `http_proxy_username` and `http_proxy_password`. A login with no
+password is masked only in ClickHouse's `http_proxy` and in the URL of a file, where the username can
+be an access token.
+
+### How a value is found
+
+- A value is found as it is, as Go or JSON writes it in quotes, and URL-encoded.
+- A value of eight characters or more is masked anywhere. A shorter one is masked only if it's a
+  whole word: `abc1` is masked in `token=abc1`, but not in `xabc12`.
+
+So an error can be harder to read. If the password is `password`, the error is `xxxxx authentication
+failed for user "alice"`.
+
+### What still shows in errors and logs
+
+- **The password in a SQL Server keyword string,** such as `server=db;password=hunter2`, if it's
+  typed there. To find it, `sq` has to split the string as the driver does. A password from a
+  placeholder is masked, except as in rule 2.
+- **The username in an HTTP URL,** which can be an access token.
+- **Part of a secret in a parsing error,** for a driver other than Postgres. If the driver's library
+  can't parse a location, `sq` can show the library's error, with the secrets masked. But the
+  library can split the location differently from `sq`, and quote only a piece of a secret.
+- **The login of a proxy in an envar,** such as `HTTP_PROXY`. It isn't part of a location.
+- **A secret that isn't quoted as it is,** such as one that a server cuts short.
+- **The query in an SLQ syntax error.** The error gives positions in the query, and masking would
+  make them wrong.
+
+The first three are part of the work on the location model in
+[#2101](https://github.com/neilotoole/sq/issues/2101).
 
 ## The Postgres grammar
 
@@ -251,10 +355,13 @@ aren't shown.
    `TestConnParams_Classified`, which checks each param that the driver's `ConnParams` returns.
 4. Go through the rules in `display.go`, which are written for pgx. Check each one against how your
    library reads a location that's typed wrong, and against what it quotes in its errors.
-5. Write a fuzz test like `FuzzParsePostgres`, and add each place where a password can be to
-   `FuzzLoc`.
-6. Add locations to [`corpus.txt`](../testh/loccorpus/corpus.txt), and update the golden files with
+5. Add your driver's rules to `RegisterSecrets`, so that [errors and logs](#errors-and-logs) mask
+   what `Display` masks, and add cases to `TestLoc_RegisterSecrets`. In the driver, do what
+   [Secrets in errors](./DRIVERS.md#secrets-in-errors) says.
+6. Write two fuzz tests that check against your driver's library: one like `FuzzParsePostgres`, and
+   one like `FuzzRegisterSecrets`. Also add each place where a password can be to `FuzzLoc`.
+7. Add locations to [`corpus.txt`](../testh/loccorpus/corpus.txt), and update the golden files with
    the command in the [driver ship checklist](./DRIVERS.md#driver-ship-checklist). Only lines for
    your driver should change. Check each one.
-7. Add the grammar and its rules to this page. If users will see a difference, update
+8. Add the grammar and its rules to this page. If users will see a difference, update
    [Secrets](https://sq.io/docs/secrets) too.

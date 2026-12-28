@@ -496,6 +496,15 @@ pre.chroma .language-json,
   }
 }
 
+// Nord colors the name in an HTML tag, but leaves its brackets almost white. Make
+// them match, as in XML.
+pre.chroma .language-html,
+[data-dark-mode] body pre.chroma .language-html {
+  .p {
+    color: #81a1c1;
+  }
+}
+
 // In a command's output, "..." stands for lines left out. It isn't valid JSON, but
 // don't color it as an error. See render-codeblock-shell.html.
 pre.chroma .language-shell .err,

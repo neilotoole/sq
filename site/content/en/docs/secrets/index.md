@@ -99,6 +99,14 @@ HANDLE      ACTIVE  DRIVER    LOCATION                                          
 @sakila/pg  active  postgres  postgres://alice:xxxxx@db.acme.com/sakila?sslmode=require&options=xxxxx
 ```
 
+`sq` also masks the password and secret parameters of a URL in errors and logs,
+even if it's the database or a tool such as `pg_dump` that quotes them. `--reveal`
+doesn't change that. So an ordinary word in an error can show as `xxxxx`, if it's
+the same as the password or a masked parameter. For example, if a Postgres location
+has `role=reader`, but there's no such role, the error is
+`role "xxxxx" does not exist`. Check a log before you share it, because `sq` can't
+recognize every form of a secret.
+
 `--reveal` is a display flip on data that `sq` already has loaded. It applies
 to every command that prints a source location, plus
 [`sq config keyring get`](/docs/cmd/config-keyring-get), where it controls

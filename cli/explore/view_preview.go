@@ -250,7 +250,7 @@ func (m *Model) previewView(width, height int) []string {
 		return nil
 	}
 	if p.err != nil {
-		return []string{pr.Error.Sprint(ansi.Truncate(stringz.Printable(p.err.Error()), width, "…"))}
+		return []string{pr.Error.Sprint(ansi.Truncate(stringz.Printable(pr.ErrText(p.err)), width, "…"))}
 	}
 	if len(p.rows) == 0 || len(p.meta) == 0 {
 		msg := "Loading rows…"

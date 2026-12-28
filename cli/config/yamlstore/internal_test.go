@@ -58,6 +58,8 @@ func Test_getConfigDirFromFlag(t *testing.T) {
 		{in: []string{"sq", "--" + flag.Config, "/home"}, wantOK: true, want: "/home"},
 		{in: []string{"sq", "some", "args"}, wantOK: false, want: ""},
 		{in: []string{"sq", "--some=value", "args"}, wantOK: false, want: ""},
+		{in: []string{"sq", "-h"}, wantOK: false, want: ""},
+		{in: []string{"sq", "-Ch", "--" + flag.Config, "/home"}, wantOK: true, want: "/home"},
 	}
 
 	for i, tc := range testCases {

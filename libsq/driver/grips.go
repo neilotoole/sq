@@ -224,16 +224,26 @@ func SourceWithBaseOptions(src *source.Source, base options.Options) *source.Sou
 // already resolved passes through unchanged, so accidental
 // double-resolution cannot reinterpret literal bytes as a template.
 //
+// The secrets in the resolved location are added to reg's scrubber,
+// whether or not the location changed, and also if it's invalid, so that
+// they can be masked in errors and logs. If a placeholder can't be
+// resolved, nothing is added: the other values haven't been used, and one
+// could be a user name.
+//
 // Exposed (rather than unexported) so callers and tests can drive the
 // resolution directly. Grips.doOpen calls it once at entry; drivers do
 // not need to call it themselves.
 func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 	src *source.Source,
 ) (*source.Source, error) {
-	if src == nil || src.Location.Resolved() {
+	if src == nil {
+		return nil, nil //nolint:nilnil
+	}
+	if src.Location.Resolved() {
 		// Already-resolved locations hold literal bytes, not template
 		// bytes; running them through resolution again would corrupt
 		// any '$' they contain.
+		src.Location.RegisterSecrets(reg.Scrubber(), nil)
 		return src, nil
 	}
 	refs, err := src.Location.Refs()
@@ -242,15 +252,17 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 	}
 
 	var resolved string
+	var values []string // The value of each placeholder.
 	if len(refs) == 0 {
 		if resolved = secret.Unescape(src.Location.Reveal()); resolved == src.Location.Reveal() {
+			src.Location.RegisterSecrets(reg.Scrubber(), nil)
 			return src, nil
 		}
 	} else {
 		if reg == nil {
 			return nil, errz.Errorf("resolve placeholders for %s: no secret registry provided", src.Handle)
 		}
-		if resolved, err = reg.Expand(ctx, src.Location.Reveal()); err != nil {
+		if resolved, values, err = reg.ExpandValues(ctx, src.Location.Reveal()); err != nil {
 			return nil, errz.Wrapf(err, "resolve secrets for %s", src.Handle)
 		}
 	}
@@ -268,17 +280,21 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 	// still-placeholder-shaped string must not be reinterpreted as a
 	// file path; it passes through for the driver to reject.
 	if resolved != src.Location.Reveal() {
-		if resolved, err = location.MungeForDriver(src.Type(), resolved); err != nil {
+		munged, err := location.MungeForDriver(src.Type(), resolved)
+		if err != nil {
+			location.ParseLiteral(src.Type(), resolved).RegisterSecrets(reg.Scrubber(), values)
 			// Don't echo the resolved location: it is secret material.
 			if len(refs) > 0 {
 				return nil, errz.Wrapf(err, "source %s: invalid location after resolving placeholders", src.Handle)
 			}
 			return nil, errz.Wrapf(err, "source %s: invalid location", src.Handle)
 		}
+		resolved = munged
 	}
 
 	clone := src.Clone()
 	clone.Location = location.ParseLiteral(src.Type(), resolved)
+	clone.Location.RegisterSecrets(reg.Scrubber(), values)
 	return clone, nil
 }
 

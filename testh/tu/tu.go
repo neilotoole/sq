@@ -618,6 +618,25 @@ func tempDirNameSegment(name string) string {
 	return seg
 }
 
+// IsolatePostgres hides the developer's Postgres settings from pgx until the test ends, because
+// they can change how a location is read. It unsets each envar that pgx reads, such as PGSSLMODE.
+// It also makes the home directory an empty temp dir, because pgx reads files there, such as
+// ".pgpass" and ".postgresql/root.crt".
+func IsolatePostgres(tb testing.TB) {
+	tb.Helper()
+	for _, kv := range os.Environ() {
+		// On Windows, case doesn't matter in the name of an envar.
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(strings.ToUpper(name), "PG") {
+			tb.Setenv(name, "") // Restores the envar when the test ends.
+			require.NoError(tb, os.Unsetenv(name))
+		}
+	}
+	home := TempDir(tb)
+	for _, name := range []string{"HOME", "USERPROFILE", "APPDATA"} { // The last two are for Windows.
+		tb.Setenv(name, home)
+	}
+}
+
 // TempFile returns the path to a temp file with the given name, in a unique
 // temp dir obtained from TempDir, which also governs the dir's removal. The
 // file is not created.

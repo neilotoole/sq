@@ -1384,6 +1384,42 @@ func TestCmdAdd_AmbiguousURLVerify(t *testing.T) {
 	require.Equal(t, []string{"@source"}, tr.Run.Config.Collection.Handles())
 }
 
+// TestCmdAdd_DetectTypeRegistersSecrets checks that a remote location's secrets
+// are added to the run's scrubber even if sq can't detect the driver type. By
+// then, sq has sent them in a request, and logged the response.
+func TestCmdAdd_DetectTypeRegistersSecrets(t *testing.T) {
+	var reqs atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, password, _ := r.BasicAuth(); password == "hunter2pass" {
+			reqs.Add(1)
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	loc := "http://alice:hunter2pass@" + srv.Listener.Addr().String() + "/x?token=tok3nvalue"
+	t.Setenv("SQ_TEST_ADD_DETECT", loc)
+
+	for _, arg := range []string{loc, "${env:SQ_TEST_ADD_DETECT}"} {
+		t.Run(tu.Name(arg), func(t *testing.T) {
+			reqs.Store(0)
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			require.Error(t, tr.Exec("add", "--handle", "@a", arg))
+			require.Positive(t, reqs.Load())
+			require.Equal(t, "alice xxxxx xxxxx",
+				tr.Run.SecretRegistry.Scrubber().Scrub("alice hunter2pass tok3nvalue"))
+		})
+	}
+}
+
+// TestCmdAdd_ErrorNamesDriver checks that an error still names the driver if the
+// password is the same word.
+func TestCmdAdd_ErrorNamesDriver(t *testing.T) {
+	tr := testrun.New(t.Context(), t, nil)
+	require.Error(t, tr.Exec("add", "--handle", "@m", "--driver.csv.delim=comma", "mysql://root:mysql@127.0.0.1:1/x"))
+	require.Contains(t, tr.ErrOut.String(), "option {driver.csv.delim} does not apply to mysql source @m")
+}
+
 func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
 	const canary = "SqAddCanary1561"
 
@@ -1577,6 +1613,19 @@ func TestCmdAdd_Rqlite_ConnParamDetection(t *testing.T) {
 			"failure must come from Ping enrichment, proving detection was skipped")
 		require.NotContains(t, err.Error(), "certificate could not be verified",
 			"detection's cert error would mean the placeholder gate did not fire")
+	})
+
+	t.Run("probe_registers_password", func(t *testing.T) {
+		// The probe fails, as the cert isn't trusted, so there's no ping.
+		var host string
+		server := httptest.NewTLSServer(newRqliteMockHandlerForCLI(&host, true))
+		t.Cleanup(server.Close)
+		host = server.Listener.Addr().String()
+
+		tr := testrun.New(t.Context(), t, nil)
+		err := tr.Exec("add", "--handle", "@rq_pw", "rqlite://alice:hunter2@"+host)
+		require.ErrorContains(t, err, "certificate could not be verified")
+		require.Equal(t, "alice xxxxx", tr.Run.SecretRegistry.Scrubber().Scrub("alice hunter2"))
 	})
 }
 

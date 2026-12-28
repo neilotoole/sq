@@ -110,9 +110,10 @@ func execDBRestoreCatalog(cmd *cobra.Command, args []string) error {
 	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		params := &postgres.ToolParams{
-			Verbose: verbose,
-			NoOwner: noOwner,
-			File:    dumpFile,
+			Verbose:  verbose,
+			NoOwner:  noOwner,
+			File:     dumpFile,
+			Scrubber: ru.SecretRegistry.Scrubber(),
 		}
 		execCmd, err = postgres.RestoreCatalogCmd(src, params)
 	default:
@@ -139,7 +140,7 @@ func execDBRestoreCatalog(cmd *cobra.Command, args []string) error {
 	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		lg.FromContext(cmd.Context()).Info("Executing external cmd", lga.Cmd, execCmd)
-		return execz.Exec(cmd.Context(), execCmd)
+		return execz.Exec(cmd.Context(), execCmd, ru.SecretRegistry.Scrubber())
 	default:
 		return errz.Errorf("%s: cmd not supported for %s", errPrefix, src.Type())
 	}
@@ -229,8 +230,9 @@ func execDBRestoreCluster(cmd *cobra.Command, args []string) error {
 	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		params := &postgres.ToolParams{
-			Verbose: verbose,
-			File:    dumpFile,
+			Verbose:  verbose,
+			File:     dumpFile,
+			Scrubber: ru.SecretRegistry.Scrubber(),
 		}
 		execCmd, err = postgres.RestoreClusterCmd(src, params)
 	default:
@@ -258,7 +260,7 @@ func execDBRestoreCluster(cmd *cobra.Command, args []string) error {
 	switch src.Type() { //nolint:exhaustive
 	case drivertype.Pg:
 		lg.FromContext(cmd.Context()).Info("Executing external cmd", lga.Cmd, execCmd)
-		return execz.Exec(cmd.Context(), execCmd)
+		return execz.Exec(cmd.Context(), execCmd, ru.SecretRegistry.Scrubber())
 	default:
 		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type())
 	}

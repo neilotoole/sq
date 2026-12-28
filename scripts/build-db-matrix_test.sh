@@ -77,7 +77,7 @@ echo "$out" | jq -e '[.[].tag] == ["18","9"]' >/dev/null
 
 # bookends on a single-tag engine is that one tag
 out=$(build '{"rqlite":["bookends"]}')
-echo "$out" | jq -e '[.[].tag] == ["10"]' >/dev/null
+echo "$out" | jq -e '[.[].tag] == ["10.11"]' >/dev/null
 
 # all: every entry in the engine's tags, in list order
 out=$(build '{"mysql":["all"]}')

@@ -54,7 +54,7 @@ func (d *details) section(title string) {
 }
 
 func (d *details) problem(err error) {
-	text := ansi.Wrap(stringz.Printable(err.Error()), d.width, "")
+	text := ansi.Wrap(stringz.Printable(d.pr.ErrText(err)), d.width, "")
 	for _, line := range strings.Split(text, "\n") {
 		d.lines = append(d.lines, d.pr.Error.Sprint(line))
 	}

@@ -1,6 +1,7 @@
 package location
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -429,6 +430,16 @@ func unescapePostgres(value string) string {
 		}
 	}
 	return sb.String()
+}
+
+// postgresOptionArg matches an arg in the value of param "options".
+var postgresOptionArg = regexp.MustCompile(`(?s)(?:\\.|[^\\[:space:]])+`)
+
+// SplitPostgresOptions returns the args in the value of param "options". As the server
+// does, it splits them at whitespace, unless there's a backslash before it. It leaves the
+// backslashes in.
+func SplitPostgresOptions(options string) []string {
+	return postgresOptionArg.FindAllString(options, -1)
 }
 
 // indexFrom returns the offset of the first byte of s, from offset i on, that's in
