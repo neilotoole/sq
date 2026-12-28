@@ -151,6 +151,14 @@ func TestShortForDriver_Template(t *testing.T) {
 			`${env:DATABASE_URL}xxxxx`,
 		},
 		{
+			"no driver, trailing fragment", drivertype.None,
+			`host=db password= synthetic ${env:PGOPTS}`, `host=db password= xxxxx ${env:PGOPTS}`,
+		},
+		{
+			"no driver, malformed", drivertype.None,
+			`host=db =x password=synthetic`, `xxxxx`,
+		},
+		{
 			"odbc fragment", drivertype.MSSQL,
 			`odbc:${env:ODBC_DSN}`, `odbc:${env:ODBC_DSN}`,
 		},

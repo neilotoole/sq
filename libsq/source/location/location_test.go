@@ -320,6 +320,7 @@ func TestShort(t *testing.T) {
 		{loc: "Server=host;Password=p_ssW0rd/x;Url=http://x", want: "Server=host;Password=xxxxx;Url=http://x"},
 		{loc: "postgres://sakila:p_ssW0rd@localhost:5432/sakila", want: "sakila@localhost:5432/sakila"},
 		{loc: "mysql://sakila:p_ssW0rd@localhost:3306/sakila", want: "sakila@localhost:3306/sakila"},
+		{loc: "mysql://:p_ssW0rd@localhost/sakila", want: "localhost/sakila"},
 		{loc: "oracle://sakila:p_ssW0rd@localhost:1521/sakila", want: "sakila@localhost:1521/sakila"},
 		{loc: "rqlite://sakila:p_ssW0rd@localhost:4001", want: "sakila@localhost:4001"},
 		{loc: "rqlite://sakila:p_ssW0rd@localhost:4001?tls=true", want: "sakila@localhost:4001"},
@@ -1170,6 +1171,11 @@ func TestStripSecrets(t *testing.T) {
 			want: "postgres://alice@localhost:5432/sakila",
 		},
 		{
+			name: "empty userinfo password dropped, with a placeholder elsewhere",
+			loc:  "mysql://alice:@localhost/sakila?charset=${env:CHARSET}",
+			want: "mysql://alice@localhost/sakila?charset=${env:CHARSET}",
+		},
+		{
 			name: "userinfo password and secret query value",
 			loc:  "postgres://alice:hunter2@localhost/sakila?sslpassword=abc&sslmode=require",
 			want: "postgres://alice@localhost/sakila?sslpassword=&sslmode=require",
@@ -1890,6 +1896,43 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 			loc:        "postgres://alice@db.example.com/sales?foo#bar=1#token=s3cret",
 			wantRedact: "postgres://xxxxx",
 		},
+		// The five above that are masked in full, with a driver that has no grammar.
+		{
+			name:       "MySQL credential param directly after hash",
+			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=s3cret",
+			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=xxxxx",
+			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=",
+		},
+		{
+			name:       "MySQL credential param after hash and semicolon",
+			loc:        "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
+			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
+			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
+		},
+		{
+			name:       "MySQL credential value after hash containing semicolon and question mark",
+			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
+			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
+			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+		},
+		{
+			name:       "MySQL credential param after multiple hashes",
+			loc:        "mysql://alice@db.example.com/sales?foo#x#token=ab#cd",
+			wantRedact: "mysql://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
+			wantStrip:  "mysql://alice@db.example.com/sales?#x#token=",
+		},
+		{
+			name:       "MySQL credential param after non-secret param and second hash",
+			loc:        "mysql://alice@db.example.com/sales?foo#bar=1#token=s3cret",
+			wantRedact: "mysql://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
+			wantStrip:  "mysql://alice@db.example.com/sales?#bar=1#token=",
+		},
+		{
+			name:       "MySQL empty credential value after hash",
+			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+		},
 		{
 			name:       "sqlite3 auth_pass containing hash",
 			loc:        "sqlite3:///data/app.db?_auth_pass=ab#cd",
@@ -2052,6 +2095,7 @@ func TestRedact_ImplausiblePort(t *testing.T) {
 		"postgres://[::1:hunter2/sakila",
 		"postgres://alice@2001:db8::/sakila", // pgx needs brackets.
 		"mysql://alice:hunter2/sakila",
+		"mysql://alice@[::1]hunter2/sakila",
 		"sqlserver://alice:hunter2?database=sakila",
 		"clickhouse://alice:hunter2/sakila",
 		"rqlite://alice:hunter2",
