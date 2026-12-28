@@ -137,10 +137,10 @@ type (
 	jsonErr struct{ s string }
 	// jsonPanic panics when it's encoded as JSON.
 	jsonPanic struct{ s string }
-	// nilPanic is an error that panics if it's nil. Don't use a type that dereferences the nil
+	// nilPanicError is an error that panics if it's nil. Don't use a type that dereferences the nil
 	// pointer instead: on Windows, recovering from that can crash the test binary, because of a Go
 	// bug (https://github.com/golang/go/issues/81238).
-	nilPanic struct{}
+	nilPanicError struct{}
 	// lazy is a slog.LogValuer.
 	lazy struct{ v any }
 	// fickle is a slog.LogValuer that returns another value the second time.
@@ -155,11 +155,11 @@ func (j *jsonPanic) String() string { return "jsonPanic" }
 
 func (j *jsonPanic) MarshalJSON() ([]byte, error) { panic("bad " + j.s) }
 
-func (e *nilPanic) Error() string {
+func (e *nilPanicError) Error() string {
 	if e == nil {
 		panic("nil error")
 	}
-	return "nilPanic"
+	return "nilPanicError"
 }
 
 func (l lazy) LogValue() slog.Value { return slog.AnyValue(l.v) }
@@ -222,7 +222,7 @@ func TestScrubber_Handler_Values(t *testing.T) {
 // without the scrubber.
 func TestScrubber_Handler_Unchanged(t *testing.T) {
 	err := errz.Wrap(errors.New("bad"), "open")
-	var nilErr *nilPanic
+	var nilErr *nilPanicError
 	var nilResp *http.Response
 
 	argLists := append(handlerArgs(),
