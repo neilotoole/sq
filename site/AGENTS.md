@@ -282,6 +282,10 @@ already matches it.
 
 ### Example handles
 
+Groups are optional, so don't suggest that a handle needs one. Where a page introduces handles, or
+shows how to add a first source, use a single name such as `@sales_db`. Where a page compares or
+joins several databases, use a group.
+
 Group related example sources under one name, with the database after the slash: `@sakila/pg`,
 `@sakila/my`, `@sakila/sl3`. Use a standalone handle such as `@actor` for an independent file. Don't
 add a source called `@sakila`: `sq` then refuses `@sakila/pg`, because a handle and a group can't

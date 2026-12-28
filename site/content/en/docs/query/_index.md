@@ -126,7 +126,7 @@ $ sq .actor
 {{< alert icon="👉" >}}
 You can override the [active source](/docs/source#active-source)
 for the current query using the [`--src`](/docs/source#source-override) flag, or override the source's
-[catalog and/or schema](/docs/concepts#schema--catalog) using [`--src.schema`](/docs/source#source-override),
+[catalog and/or schema](/docs/concepts#schema--catalog) using [`--src.schema`](/docs/source#override-the-schema),
 or even combine the two.
 
 ```shell
@@ -175,9 +175,9 @@ Use the `@stdin` handle, as in `@stdin.data`, if you set a different active sour
 [`--src`](/docs/source#source-override), or if the first table in a [join](#cross-source-joins)
 comes from another source.
 
-When you pipe in a SQLite or DuckDB database, [`--src.schema`](/docs/source#source-override) sets the
-schema of `@stdin`. If you also use `--src`, or the query reads another source instead, it sets the
-schema of that source.
+When you pipe in a SQLite or DuckDB database, [`--src.schema`](/docs/source#override-the-schema)
+sets the schema of `@stdin`. If you also use `--src`, or the query reads another source instead, it
+sets the schema of that source.
 
 `sq` detects the format of the piped data. If it can't, or it gets the format wrong, specify the
 driver with `--ingest.driver`. The driver must be one that reads files: a document driver such as

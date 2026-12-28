@@ -27,7 +27,7 @@ To run several, use a [SQL script](#sql-scripts).
 
 The `sql` command works similarly to the root [`sq`](/docs/cmd/sq) command.
 You can override the [active source](/docs/source#active-source) for the query using [`--src`](/docs/source#source-override),
-and override the active [catalog/schema](/docs/concepts#schema--catalog) using [`--src.schema`](/docs/source#source-override).
+and override the active [catalog/schema](/docs/concepts#schema--catalog) using [`--src.schema`](/docs/source#override-the-schema).
 
 Here's an example tying these together:
 
