@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +36,10 @@ type proxy struct {
 	upstream string
 	conns    []net.Conn
 	requests bytes.Buffer // What the clients sent.
+	changed  *sync.Cond   // For the fields below. It uses mu.
+	stalled  int          // The number of conns, from the first, that are stalled.
+	stallOn  string       // See stallOnText.
+	blocked  int          // The number of conns that wait because of either.
 	mu       sync.Mutex
 	wg       sync.WaitGroup
 	closed   bool
@@ -49,6 +54,7 @@ func newProxy(t *testing.T, loc *url.URL, tlsCfg *tls.Config) *proxy {
 		lis = tls.NewListener(lis, tlsCfg)
 	}
 	p := &proxy{lis: lis, upstream: loc.Host}
+	p.changed = sync.NewCond(&p.mu)
 	p.wg.Go(p.serve)
 	t.Cleanup(p.close)
 	return p
@@ -77,7 +83,7 @@ func (p *proxy) serve() {
 			_ = dst.Close()
 			_ = src.Close()
 		}
-		p.wg.Go(func() { forward(server, client, io.TeeReader(client, p)) })
+		p.wg.Go(func() { forward(server, client, io.TeeReader(client, &proxyRecorder{p: p, conn: client})) })
 		p.wg.Go(func() { forward(client, server, server) })
 	}
 }
@@ -96,11 +102,52 @@ func (p *proxy) add(client, server net.Conn) bool {
 	return true
 }
 
-// Write implements io.Writer. It records what a client sent.
-func (p *proxy) Write(b []byte) (int, error) {
+// proxyRecorder records what the client on conn sent.
+type proxyRecorder struct {
+	p    *proxy
+	conn net.Conn
+}
+
+// Write implements io.Writer. If the connection is stalled, it doesn't return until
+// p is closed, so the server doesn't get b.
+func (r *proxyRecorder) Write(b []byte) (int, error) {
+	r.p.mu.Lock()
+	defer r.p.mu.Unlock()
+	stalled := func() bool {
+		return slices.Contains(r.p.conns[:r.p.stalled], r.conn) ||
+			(r.p.stallOn != "" && bytes.Contains(b, []byte(r.p.stallOn)))
+	}
+	r.p.blocked++
+	defer func() { r.p.blocked-- }()
+	for stalled() {
+		if r.p.closed {
+			return 0, net.ErrClosed
+		}
+		r.p.changed.Wait()
+	}
+	return r.p.requests.Write(b)
+}
+
+// stall stops forwarding what the clients that are connected now send, as if the
+// server didn't answer. It forwards new connections.
+func (p *proxy) stall() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.requests.Write(b)
+	p.stalled = len(p.conns)
+}
+
+// hasBlocked returns true if a client has sent something that p doesn't forward.
+func (p *proxy) hasBlocked() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.blocked > 0
+}
+
+// stallOnText stops forwarding a connection when a client sends text on it.
+func (p *proxy) stallOnText(text string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stallOn = text
 }
 
 // received returns true if a client has sent a statement with that text.
@@ -118,6 +165,7 @@ func (p *proxy) close() {
 	for _, conn := range p.conns {
 		_ = conn.Close()
 	}
+	p.changed.Broadcast()
 	p.mu.Unlock()
 	p.wg.Wait()
 }
@@ -247,4 +295,57 @@ func TestMultipleHosts(t *testing.T) {
 	p2.close()
 	_, err = countActors(th, grip)
 	require.Error(t, err)
+}
+
+// TestUse_silentServer verifies that a USE statement doesn't wait for the
+// connections that it replaces, if they no longer get an answer.
+func TestUse_silentServer(t *testing.T) {
+	t.Parallel()
+	th := testh.New(t)
+	loc := cassURL(t, th)
+	p := newProxy(t, loc, nil)
+	grip, err := openHosts(th, loc, p.addr(), "timeout=30s")
+	require.NoError(t, err)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	conn, err := db.Conn(th.Context)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(th.Context, "USE system")
+	require.NoError(t, err)
+
+	// gocql sends each server a heartbeat every few seconds. Closing its session
+	// waits for the answer.
+	p.stall()
+	require.Eventually(t, p.hasBlocked, 20*time.Second, 10*time.Millisecond)
+	start := time.Now()
+	_, err = conn.ExecContext(th.Context, "USE system_schema")
+	require.NoError(t, err)
+	var name string
+	require.NoError(t, conn.QueryRowContext(th.Context,
+		"SELECT keyspace_name FROM keyspaces WHERE keyspace_name = 'system'").Scan(&name))
+	require.NoError(t, conn.Close())
+	require.Less(t, time.Since(start), 15*time.Second)
+}
+
+// TestUse_timeout verifies that the error doesn't say that a keyspace doesn't exist
+// if the server only didn't answer.
+func TestUse_timeout(t *testing.T) {
+	t.Parallel()
+	th := testh.New(t)
+	loc := cassURL(t, th)
+	p := newProxy(t, loc, nil)
+	grip, err := openHosts(th, loc, p.addr(), "timeout=2s")
+	require.NoError(t, err)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	p.stallOnText(`USE "system`)
+	_, err = db.ExecContext(th.Context, "USE system_schema")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "does not exist")
+	t.Log(err)
+
+	p.stallOnText("")
+	_, err = db.ExecContext(th.Context, "USE nope")
+	require.EqualError(t, err, "keyspace {nope} does not exist")
 }
