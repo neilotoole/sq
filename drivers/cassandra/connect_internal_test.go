@@ -268,17 +268,3 @@ func TestMissingTable(t *testing.T) {
 		}
 	}
 }
-
-// TestHostPolicy_AddHost checks that a host that's added again, as after a
-// reconnection, doesn't get more than its share of the statements.
-func TestHostPolicy_AddHost(t *testing.T) {
-	const addr1, addr2 = "127.0.0.1:1", "127.0.0.1:2"
-	first, second := newHost(t, addr1), newHost(t, addr2)
-	p := &hostPolicy{}
-	for _, host := range []*gocql.HostInfo{first, second, first, newHost(t, addr1), newHost(t, addr2)} {
-		p.AddHost(host)
-	}
-	require.Len(t, p.hosts, 2)
-	require.Same(t, first, p.hosts[0])
-	require.Same(t, second, p.hosts[1])
-}

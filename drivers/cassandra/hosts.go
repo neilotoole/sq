@@ -241,13 +241,12 @@ func (p *hostPolicy) Pick(gocql.ExecutableStatement) gocql.NextHost {
 }
 
 // AddHost implements gocql.HostStateNotifier. After gocql reconnects to a host,
-// it adds the host again, with another ID.
+// it adds the host again, with another ID and its own connection. Both stay,
+// because either may be the only one with a connection.
 func (p *hostPolicy) AddHost(host *gocql.HostInfo) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !slices.ContainsFunc(p.hosts, func(h *gocql.HostInfo) bool {
-		return h.ConnectAddressAndPort() == host.ConnectAddressAndPort()
-	}) {
+	if !slices.Contains(p.hosts, host) {
 		p.hosts = append(p.hosts, host)
 	}
 }
