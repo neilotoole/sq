@@ -639,6 +639,47 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.Pg, "${env:USER}:hunter2@h/d", true},
 		{drivertype.Pg, "${env:BASE} password=hunter2", true},
 		{drivertype.Pg, "${env:SCHEME}://alice:hunter2@h/d", true},
+		{drivertype.Pg, "${env:BASE} user=alice", false},
+		{drivertype.Pg, "${env:BASE}user=alice", true},
+
+		// An empty password isn't a secret.
+		{drivertype.MySQL, "mysql://root:@h/d", false},
+		{drivertype.MySQL, "mysql://root:@${env:H}/d", false},
+		{drivertype.MySQL, "mysql://root:@h/d?token=hunter2", true},
+		{drivertype.MySQL, "mysql://alice:hunter2:@h/d", true},
+		{drivertype.MSSQL, "server=h;user id=alice;password=;database=d", false},
+		{drivertype.CSV, "https://hunter2:@h/x.csv", true},
+
+		// If the password is a placeholder, the username isn't a token.
+		{drivertype.CSV, "https://alice:${env:PW}@h/x.csv", false},
+		{drivertype.CSV, "https://${env:USER}:${env:PW}@h/x.csv", false},
+		{drivertype.CSV, "https://alice:hunter2:${env:PW}@h/x.csv", true},
+		{drivertype.CSV, "https://alice:${env:PW}@h/x.csv?token=hunter2", true},
+
+		// The rest of the password follows the placeholder.
+		{drivertype.MySQL, "mysql://alice:${env:A}@hunter2@h/d", true},
+		{drivertype.MySQL, "alice:${env:PW}@tcp(h:3306)/d", false},
+
+		// A placeholder in quotes.
+		{drivertype.Pg, "host=h password='${env:PW}'", false},
+		{drivertype.MSSQL, "server=h;password={${env:PW}};database=d", false},
+		{drivertype.MSSQL, `server=h;password="${env:PW}";database=d`, false},
+		{drivertype.MSSQL, "server=h;password={${env:PW}hunter2};database=d", true},
+
+		// The secret has the text that masks a secret.
+		{drivertype.CSV, "https://h/x.csv?token=xxxxx", true},
+		{drivertype.CSV, "https://h/x.csv?token=xxxxxhunter2", true},
+		{drivertype.MySQL, "mysql://alice:xxxxx@h/d", true},
+		{drivertype.MySQL, "mysql://xxxxx@h/d", false},
+
+		// Only the path of a file can have a login in it. A server's keyword string can start
+		// with "/", because "sq add" takes it for a path.
+		{drivertype.CSV, "./data:10@home.csv", false},
+		{drivertype.XLSX, `C:\data\10:30@home.xlsx`, false},
+		{drivertype.DuckDB, "./x.duckdb?s3_secret_access_key=hunter2", true},
+		{drivertype.SQLite, "x:1@home.db", false},
+		{drivertype.MSSQL, "/home/alice/server=h;user id=alice;password=hunter2", true},
+		{drivertype.None, "./x.duckdb?s3_secret_access_key=hunter2", true},
 	}
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.typ, tc.text), func(t *testing.T) {
@@ -651,9 +692,8 @@ func TestLoc_HasSecret(t *testing.T) {
 // that there is one if it does, for a location that has no placeholder.
 func TestLoc_HasSecret_Corpus(t *testing.T) {
 	for _, tc := range loccorpus.Cases() {
-		if strings.Contains(tc.Location, "xxxxx") {
-			continue
-		}
+		// Display shows this as it is if it isn't a secret.
+		tc.Location = strings.ReplaceAll(tc.Location, "xxxxx", "yyyyy")
 		loc := location.Parse(tc.Type, tc.Location)
 		masked := strings.Contains(loc.Display(), "xxxxx")
 		if loc.HasSecret() {

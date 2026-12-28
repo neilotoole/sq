@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -15,12 +15,12 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 )
 
@@ -331,8 +331,12 @@ func outputFormatIsJSON(ru *run.Run) bool {
 //     stamping the Location into the keyring).
 //   - Contains a ${...} placeholder. The keyring entry would hold it as
 //     literal text, because a resolved value isn't expanded again.
-//   - Malformed location.
 //   - No secret in it.
+//   - Malformed location.
+//   - The path of a SQLite or DuckDB file isn't absolute. The path is made
+//     absolute again when the location is read from the keyring, and that
+//     breaks a location such as "sqlite3://file:/data/x.db". sq add doesn't
+//     save one, but sq.yml can be edited by hand.
 func migrateSkipReason(loc location.Loc) string {
 	refs, err := loc.Refs()
 	switch {
@@ -345,21 +349,19 @@ func migrateSkipReason(loc location.Loc) string {
 		return "has both a secret and a placeholder"
 	case len(refs) > 0:
 		return "already has a placeholder"
-	}
-
-	text := loc.Reveal()
-	if strings.Contains(text, "://") {
-		// The error can quote any part of the URL, including its password, so
-		// show only the reason.
-		if _, err = url.Parse(text); err != nil {
-			return "malformed location: " + httpz.URLErrorReason(err).Error()
-		}
-	}
-	if err = loc.Err(); err != nil {
-		return "malformed location: " + err.Error()
-	}
-	if !hasSecret(loc) {
+	case !loc.HasSecret():
 		return "no secret to migrate"
+	}
+	if err = checkMalformedLocation(loc); err != nil {
+		return err.Error()
+	}
+	if typ := loc.Type(); typ == drivertype.SQLite || typ == drivertype.DuckDB {
+		text := secret.Unescape(loc.Reveal())
+		path, _, _ := strings.Cut(strings.TrimPrefix(text, typ.String()+"://"), "?")
+		munged, mungeErr := location.MungeForDriver(typ, text)
+		if mungeErr != nil || munged != text && !filepath.IsAbs(path) {
+			return "location doesn't have an absolute file path"
+		}
 	}
 	return ""
 }

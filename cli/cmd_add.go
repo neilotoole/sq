@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -282,8 +283,11 @@ func validateAddArgs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if store == flag.AddStoreKeyring {
-		return validateKeyringLocation(location.Parse(driverFlagType(cmd), loc),
-			cmdFlagIsSetTrue(cmd, flag.PasswordPrompt))
+		typ := driverFlagType(cmd)
+		if typ == drivertype.None && location.IsSQL(loc) {
+			typ = drivertype.Type(location.Scheme(loc))
+		}
+		return validateKeyringLocation(location.Parse(typ, loc), cmdFlagIsSetTrue(cmd, flag.PasswordPrompt))
 	}
 	return nil
 }
@@ -729,13 +733,13 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ dri
 	}
 
 	// Route to keyring only when there's actually a secret to store —
-	// either in the URL, or a password supplied via -p —
+	// either in the location, or a password supplied via -p —
 	// OR when the user explicitly asked for it via --store keyring.
 	// Otherwise (config default of keyring + a source with no
 	// credentials, e.g. ./data.csv or postgres://alice@db/sakila),
 	// fall through to inline. The user's intent is "add this source";
 	// the keyring default shouldn't reject passwordless adds.
-	if useKeyring && (storeExplicit || len(passwd) > 0 || isURL(loc) && hasSecret(location.Parse(typ, loc))) {
+	if useKeyring && (storeExplicit || len(passwd) > 0 || location.Parse(typ, loc).HasSecret()) {
 		return applyKeyring(ctx, ru, typ, loc, passwd)
 	}
 
@@ -1001,19 +1005,42 @@ func driverTypeFromResolved(
 }
 
 // validateKeyringLocation returns an error if --store keyring has nothing to store
-// for loc. Arg hasPassword is true if there's a password to add to it, from
-// --password: a preview can check for that flag without reading the password.
+// for loc, or loc is malformed. Arg hasPassword is true if there's a password to add
+// to it, from --password: a preview can check for that flag without reading the
+// password. The error doesn't show loc.
 func validateKeyringLocation(loc location.Loc, hasPassword bool) error {
-	text := loc.Reveal()
-	if !isURL(text) || hasPassword && !isURLLocation(text) {
-		// Don't show loc: its password can't be masked reliably.
-		return errz.Errorf("--%s %s requires a URL location", flag.AddStore, flag.AddStoreKeyring)
-	}
-	if !hasPassword && !hasSecret(loc) {
+	if !hasPassword && !loc.HasSecret() {
 		return errz.Errorf(
-			"--%s %s requires a password or other secret in the URL, or --%s",
+			"--%s %s requires a password or other secret in the location, or --%s",
 			flag.AddStore, flag.AddStoreKeyring, flag.PasswordPrompt,
 		)
+	}
+	if err := checkMalformedLocation(loc); err != nil {
+		return err
+	}
+	if hasPassword && !isURLLocation(loc.Reveal()) {
+		return errz.Errorf("--%s %s requires a URL location", flag.AddStore, flag.AddStoreKeyring)
+	}
+	return nil
+}
+
+// checkMalformedLocation returns an error if loc's driver can't parse it. In the
+// keyring, a malformed location is hard to find and fix. The error says what's wrong,
+// but doesn't quote loc, because any part of it could be the password.
+func checkMalformedLocation(loc location.Loc) error {
+	switch loc.Type() { //nolint:exhaustive // the rest are checked with net/url
+	case drivertype.Pg:
+		// Postgres accepts some URLs that net/url doesn't, such as one with several hosts.
+		return loc.Err()
+	case drivertype.SQLite, drivertype.DuckDB:
+		return nil // It's a path, so "%" is only a character.
+	}
+	text := loc.Reveal()
+	if scheme, _, ok := strings.Cut(text, "://"); !ok || strings.ContainsAny(scheme, "=;/ ") {
+		return nil // It isn't a URL, but a param of a keyword string can be one.
+	}
+	if _, err := url.Parse(text); err != nil {
+		return errz.Wrap(httpz.URLErrorReason(err), "malformed location")
 	}
 	return nil
 }
@@ -1022,11 +1049,9 @@ func validateKeyringLocation(loc location.Loc, hasPassword bool) error {
 // opaque ID and returns "${keyring:<id>}" as the new Location.
 //
 // Preconditions enforced here (per the Form B contract):
-//   - loc must be a URL. --store keyring on a file path or other
-//     non-URL loc would create an orphan keyring entry with a
-//     nonsensical stored value, so reject early.
+//   - loc must not be malformed.
 //   - A secret must be available. Either:
-//     (a) loc already has one, in which case the URL is stored
+//     (a) loc already has one, in which case it is stored
 //     verbatim; or
 //     (b) passwd is non-empty (the caller has read -p / piped stdin),
 //     in which case it is spliced into loc's userinfo before storage,
@@ -1094,19 +1119,6 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 	return "${keyring:" + id + "}", id, nil
 }
 
-// hasSecret returns true if loc has a password or other secret in it. Unlike
-// [location.Loc.HasSecret], that includes the password "xxxxx".
-func hasSecret(loc location.Loc) bool {
-	return loc.HasSecret() || urlHasPassword(loc.Reveal())
-}
-
-// isURL returns true if loc is a valid URL. Unlike isURLLocation, it doesn't need a
-// host, so that includes the URL of a file, such as "duckdb:///data/x.duckdb".
-func isURL(loc string) bool {
-	_, err := url.Parse(loc)
-	return err == nil && strings.Contains(loc, "://")
-}
-
 // isURLLocation reports whether loc parses as a URL with a non-empty
 // scheme and host. File paths, sqlite/Excel/CSV paths, and any other
 // non-URL Location returns false.
@@ -1148,17 +1160,6 @@ func absolutizeFilePath(_ context.Context, scheme, path string) (string, error) 
 		return path, errz.Wrapf(err, "absolutize relative file path %q", path)
 	}
 	return abs, nil
-}
-
-// urlHasPassword reports whether loc parses as a URL with a non-empty
-// password in its userinfo component. Non-URL locs return false.
-func urlHasPassword(loc string) bool {
-	u, err := url.Parse(loc)
-	if err != nil || u.Scheme == "" || u.Host == "" || u.User == nil {
-		return false
-	}
-	_, has := u.User.Password()
-	return has
 }
 
 // detectConnParamsForAdd runs the driver's ConnParamDetector (if

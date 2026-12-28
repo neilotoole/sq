@@ -1,7 +1,9 @@
 package cli_test
 
 import (
+	"bufio"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -357,4 +359,26 @@ func TestCmdConfigExport_Output_ExistingFile(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		require.Equal(t, os.FileMode(0o600), tu.MustStat(t, out).Mode().Perm())
 	}
+}
+
+// TestCmdConfigExport_Output_NotRegularFile verifies that -o writes to a pipe or device, and
+// doesn't replace it with a file.
+func TestCmdConfigExport_Output_NotRegularFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mkfifo isn't available on Windows")
+	}
+	require.NoError(t, testrun.New(testh.New(t).Context, t, nil).Exec("config", "export", "-o", os.DevNull))
+
+	pipe := filepath.Join(tu.TempDir(t), "pipe")
+	require.NoError(t, exec.Command("mkfifo", pipe).Run())
+	// Opened for reading and writing, a pipe doesn't wait for the other end.
+	f, err := os.OpenFile(pipe, os.O_RDWR, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, f.Close()) })
+
+	require.NoError(t, testrun.New(testh.New(t).Context, t, nil).Exec("config", "export", "-o", pipe))
+	require.Equal(t, os.ModeNamedPipe, tu.MustStat(t, pipe).Mode().Type())
+	line, err := bufio.NewReader(f).ReadString('\n')
+	require.NoError(t, err)
+	require.NotEmpty(t, line)
 }

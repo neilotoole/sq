@@ -41,7 +41,7 @@ per-source if a keyring entry, envar, or file is missing.
 
 When --output is used, the file's mode is always set to 0600, even if it
 already exists, since the export may contain credentials regardless of
-whether --expand was set.`,
+whether --expand was set. On Windows, an existing file keeps its permissions.`,
 		RunE: execConfigExport,
 		Example: `  # Export to stdout (placeholders preserved)
   $ sq config export
@@ -110,12 +110,15 @@ func execConfigExport(cmd *cobra.Command, _ []string) error {
 		return errz.Errorf("config export: --%s is specified, but empty", flag.FileOutput)
 	}
 
-	if dst, ok := ioz.ReplaceablePath(fpath); ok {
-		if err = checkOutputNotDatabase(dst); err != nil {
-			return err
-		}
-		fpath = dst // If fpath is a symlink, keep it, and replace its target.
+	dst, ok := ioz.ReplaceablePath(fpath)
+	if !ok {
+		// It's a pipe, or a device such as /dev/stdout.
+		return errz.Wrap(os.WriteFile(fpath, data, ioz.RWPerms), "config export: write")
 	}
+	if err = checkOutputNotDatabase(dst); err != nil {
+		return err
+	}
+	fpath = dst // If fpath is a symlink, keep it, and replace its target.
 
 	// Create parent dirs at 0o700 (not os.ModePerm) because the export
 	// may contain credentials — restrict new dirs to the current user.

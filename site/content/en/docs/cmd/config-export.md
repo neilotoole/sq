@@ -23,9 +23,12 @@ dumped as they appear in the file.
 # Export to stdout (placeholders preserved)
 $ sq config export
 
-# Export to a file. Its mode is always set to 0600.
+# Export to a file
 $ sq config export -o sq.bak.yml
 ```
+
+The mode of the exported file is always set to `0600`, even if the file already exists. On Windows, an
+existing file keeps its permissions.
 
 ## `--expand`
 

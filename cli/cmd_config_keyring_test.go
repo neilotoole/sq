@@ -392,7 +392,7 @@ func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 		{
 			name:           "invalid param",
 			inLocation:     "postgres://db/sakila?password=hunter2&sslmode=%zz",
-			wantSkipReason: "malformed location",
+			wantSkipReason: "invalid postgres location",
 		},
 		{
 			name: "malformed placeholder is surfaced, not silently migrated",
@@ -422,20 +422,65 @@ func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 			wantKeyring: "postgres://alice:p$wd@db/sakila",
 		},
 		{
-			// An escaped placeholder ('$${env:HOME}' means the literal
-			// text '${env:HOME}') is skipped, not migrated: the braces
-			// make url.Parse reject the userinfo. The source keeps
-			// working via the connect-path unescape, so skipping is
-			// safe; migrating would have to unescape (see previous
-			// case).
-			name:           "escaped placeholder makes a malformed URL",
-			inLocation:     "postgres://alice:$${env:HOME}@db/sakila",
-			wantSkipReason: "malformed location",
+			// Go's URL parser rejects the braces, but the driver accepts them.
+			name:        "escaped placeholder",
+			inLocation:  "postgres://alice:$${env:HOME}@db/sakila",
+			wantKeyring: "postgres://alice:${env:HOME}@db/sakila",
+		},
+		{
+			name:        "several hosts",
+			inLocation:  "postgres://alice:hunter2@h1:5432,h2/sakila",
+			wantKeyring: "postgres://alice:hunter2@h1:5432,h2/sakila",
+		},
+		{
+			name:        "keyword string that has a URL",
+			typ:         drivertype.MSSQL,
+			inLocation:  "server=h;user id=alice;password=hunter2;app name=https://acme.com",
+			wantKeyring: "server=h;user id=alice;password=hunter2;app name=https://acme.com",
+		},
+		{
+			name:        "percent sign in a path",
+			typ:         drivertype.SQLite,
+			inLocation:  "sqlite3:///data/100%.db?_auth_pass=hunter2",
+			wantKeyring: "sqlite3:///data/100%.db?_auth_pass=hunter2",
+		},
+		{
+			name:           "valid but not to net/url",
+			typ:            drivertype.BigQuery,
+			inLocation:     "bigquery://acme.com:proj/sakila",
+			wantSkipReason: "no secret to migrate",
+		},
+		{
+			// The rest are only in a config that was edited by hand. sq resolves a relative path
+			// when it gets the location from the keyring, and these would change.
+			name:           "sqlite file uri",
+			typ:            drivertype.SQLite,
+			inLocation:     "sqlite3://file:/data/x.db?mode=ro&_auth_pass=hunter2",
+			wantSkipReason: "doesn't have an absolute file path",
+		},
+		{
+			name:           "sqlite memory",
+			typ:            drivertype.SQLite,
+			inLocation:     "sqlite3://:memory:?_auth_pass=hunter2",
+			wantSkipReason: "doesn't have an absolute file path",
+		},
+		{
+			name:           "duckdb without a path",
+			typ:            drivertype.DuckDB,
+			inLocation:     "duckdb://?s3_secret_access_key=hunter2",
+			wantSkipReason: "doesn't have an absolute file path",
+		},
+		{
+			name:        "duckdb memory",
+			typ:         drivertype.DuckDB,
+			inLocation:  "duckdb://:memory:?s3_secret_access_key=hunter2",
+			wantKeyring: "duckdb://:memory:?s3_secret_access_key=hunter2",
 		},
 		{
 			// url.Parse reads the start of the password as a port.
 			name:           "password with unescaped slash not shown",
-			inLocation:     "postgres://alice:s3cret/x@db/sakila",
+			typ:            drivertype.MySQL,
+			inLocation:     "mysql://alice:s3cret/x@db/sakila",
 			wantSkipReason: `malformed location: invalid port "xxxxx" after host`,
 		},
 	}

@@ -61,7 +61,11 @@ one of these reasons:
 - **`has both a secret and a placeholder`:** `sq` can't move the whole location, because it doesn't
   expand a placeholder that's in the keyring. To move only the secret, see
   [Keep only the password in the keyring](/docs/secrets#keep-only-the-password-in-the-keyring).
-- **`malformed location`** or **`malformed placeholder syntax`:** the output also says what's wrong.
+- **`malformed location`**, **`invalid postgres location`** or **`malformed placeholder syntax`:** the
+  output also says what's wrong.
+- **`location doesn't have an absolute file path`:** the location of a SQLite or DuckDB source was
+  edited by hand, and wouldn't work from the keyring. It must have the absolute path of the file, as in
+  `sqlite3:///data/sales.db`.
 
 If a skipped source has a secret, the secret stays in `sq.yml`, so `migrate` always lists the
 source. It lists the others only if you use `-v`.

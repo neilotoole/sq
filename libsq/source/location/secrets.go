@@ -30,8 +30,12 @@ func (l Loc) HasSecret() bool {
 		if p.err == nil && p.hasTail() {
 			// Display masks all that follows a placeholder at the start, even if it's only the
 			// name of the database, as in "${env:BASE}/sakila". So read the rest as if the
-			// placeholder is the start of a URL.
-			return Parse(drivertype.Pg, "postgres://h"+d.text[p.prefix:]).HasSecret()
+			// placeholder is the start of a URL or, if a space follows it, of a keyword string.
+			start := "postgres://h"
+			if strings.ContainsRune(pgSpace, rune(d.text[p.prefix])) {
+				start = "host=h"
+			}
+			return Parse(drivertype.Pg, start+d.text[p.prefix:]).HasSecret()
 		}
 		return p.masked() || slices.ContainsFunc(p.secrets(), func(pt part) bool {
 			// Part of a user is masked only in case a placeholder has the ":" before a password.
@@ -40,32 +44,56 @@ func (l Loc) HasSecret() bool {
 	}
 
 	mask := redactRaw
-	scheme, _, _ := strings.Cut(d.text, ":")
-	if isFileDBScheme(scheme) || filepath.IsAbs(d.text) || strings.HasPrefix(d.text, "/") {
-		mask = maskSecretQueryParams // It's the path of a file.
+	switch {
+	case d.isFilePath():
+		mask = maskSecretQueryParams
+	case d.typ != drivertype.None && strings.HasPrefix(d.text, "/"):
+		// A server's keyword string that "sq add" took for a path: see isFpath. Display doesn't
+		// mask the password in it.
+		mask = redactBestEffortDisplay
 	}
 
-	text := d.text
-	var masked string
+	// Look for the mask in the result. Don't compare it with the text, because masking can also
+	// escape parts of a URL.
+	const masked = "xxxxx"
+	text := strings.ReplaceAll(d.text, masked, "yyyyy")
+	text = strings.Replace(text, ":@", "@", 1) // An empty password is masked too.
 	if d.resolved {
-		masked = mask(text, nil)
-	} else {
-		// A placeholder in the password position is masked too.
-		text = withoutPasswordRefs(text)
-		masked = withPlaceholdersPreserved(text, mask)
+		return strings.Contains(mask(text, nil), masked)
 	}
-	// Don't compare the text itself, because masking can escape other parts of a URL.
-	return strings.Count(masked, "xxxxx") > strings.Count(text, "xxxxx")
+	return strings.Contains(withPlaceholdersPreserved(withoutPasswordRefs(text), mask), masked)
 }
 
-// withoutPasswordRefs returns text without each password that's only placeholders, and the ":"
-// before it. For example, "mysql://alice:${env:PW}@h" becomes "mysql://alice@h".
+// isFilePath returns true if the text is the path of a file, which can have params after it.
+func (d locData) isFilePath() bool {
+	typ := string(d.typ)
+	switch {
+	case d.typ == drivertype.None:
+		scheme, _, _ := strings.Cut(d.text, ":")
+		return isFileDBScheme(scheme) || filepath.IsAbs(d.text) || strings.HasPrefix(d.text, "/")
+	case isFileDBScheme(typ):
+		return true
+	case slices.Contains(dbSchemes, typ):
+		return false
+	default:
+		return !hasURLScheme(d.text)
+	}
+}
+
+// withoutPasswordRefs returns text without the placeholders that are masked because of where
+// they are, and not because there's a secret with them:
+//
+//   - A password that's only placeholders, with the ":" before it. In an HTTP URL, the username
+//     goes too, because it's masked in case it's a token, but here it isn't one.
+//   - The quotes or braces around a value that's only placeholders.
+//
+// For example, "mysql://alice:${env:PW}@h" becomes "mysql://alice@h".
 func withoutPasswordRefs(text string) string {
 	refs, err := secret.RefSpans(text)
 	if err != nil {
 		return text
 	}
-	var sb strings.Builder
+	var out string
 	pos := 0
 	for i := 0; i < len(refs); i++ {
 		start, end := refs[i][0], refs[i][1]
@@ -73,12 +101,37 @@ func withoutPasswordRefs(text string) string {
 			i++
 			end = refs[i][1]
 		}
-		if start > pos && text[start-1] == ':' && strings.HasPrefix(text[end:], "@") {
-			sb.WriteString(text[pos : start-1])
+		before, after := text[pos:start], text[end:]
+		if before == "" || after == "" {
+			continue
+		}
+		switch last := len(before) - 1; before[last:] + after[:1] {
+		case ":@":
+			if host, _, _ := strings.Cut(after[1:], "/"); strings.Contains(host, "@") {
+				continue // The password goes on, as in "alice:${env:PW}@hunter2@h".
+			}
+			out = withoutHTTPUser(out + before[:last])
 			pos = end
+		case "{}", `""`, "''":
+			out += before[:last] + text[start:end]
+			pos = end + 1
 		}
 	}
-	return sb.String() + text[pos:]
+	return out + text[pos:]
+}
+
+// withoutHTTPUser returns text, which is a URL up to the end of its username, without the
+// username if it's an HTTP URL.
+func withoutHTTPUser(text string) string {
+	if !hasHTTPScheme(text) {
+		return text
+	}
+	scheme, user, _ := strings.Cut(text, "://")
+	literal, err := secret.ReplaceRefs(user, func(int, secret.Ref) string { return "" })
+	if err != nil || strings.ContainsAny(literal, ":/?#@") {
+		return text
+	}
+	return scheme + "://"
 }
 
 // RegisterSecrets adds the secrets in l, which is resolved, to s. Arg refValues has the value of

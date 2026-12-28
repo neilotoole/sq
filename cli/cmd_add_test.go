@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -678,30 +679,6 @@ func TestCmdAdd_StoreKeyring_RequiresPassword(t *testing.T) {
 		"error should point at -p / --password as the recovery path")
 }
 
-// TestCmdAdd_StoreKeyring_RequiresURL verifies that --store=keyring
-// rejects a non-URL Location. File paths and similar have nothing
-// useful to store in keyring; allowing the flag would create an orphan
-// entry with a nonsensical value.
-func TestCmdAdd_StoreKeyring_RequiresURL(t *testing.T) {
-	gokeyring.MockInit()
-	th := testh.New(t)
-	tr := testrun.New(th.Context, t, nil)
-
-	csv := filepath.Join(tu.TempDir(t), "actor.csv")
-	require.NoError(t, os.WriteFile(csv, []byte("a,b\n1,2\n"), 0o600))
-
-	err := tr.Exec("add", csv,
-		"--handle", "@not_url", "--store", "keyring",
-		"--driver", "csv", "--skip-verify")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "--store",
-		"error should name the offending flag")
-	require.Contains(t, err.Error(), "keyring",
-		"error should name the offending --store value")
-	require.Contains(t, err.Error(), "URL",
-		"error should clarify a URL location is required")
-}
-
 // TestCmdAdd_Placeholder_AutoResolve_Env verifies that a bare placeholder
 // Location triggers add-time resolution to infer the driver. The
 // placeholder itself (not the resolved value) is what lands in YAML.
@@ -861,7 +838,7 @@ func TestCmdAdd_RemoteURLErrorsOmitCredentials(t *testing.T) {
 		{
 			name:    "keyring",
 			loc:     badURL,
-			wantMsg: "requires a URL location",
+			wantMsg: "malformed location",
 			args:    []string{"--handle", "@remote", "--driver", "csv", "--store", "keyring"},
 		},
 	} {
@@ -1329,7 +1306,7 @@ func TestCmdAdd_StoreKeyringMalformedURLOmitsPassword(t *testing.T) {
 	const canary = "SqAddCanary1561"
 	tr := testrun.New(context.Background(), t, nil).Hush()
 	err := tr.Exec("add", "postgres://alice:"+canary, "--handle", "@h", "--driver", "postgres", "--store", "keyring")
-	require.ErrorContains(t, err, "--store keyring requires a URL location")
+	require.ErrorContains(t, err, "invalid postgres location: ")
 	require.NotContains(t, err.Error(), canary)
 }
 
@@ -1936,10 +1913,14 @@ func TestCmdAdd_StoreKeyring_AnySecret(t *testing.T) {
 		{drivertype.Pg, "postgres://localhost/sakila?user=alice&password=hunter2"},
 		{drivertype.DuckDB, "duckdb:///data/x.duckdb?s3_secret_access_key=hunter2"},
 		{drivertype.CSV, "https://acme.com/x.csv?token=hunter2"},
+		// Go's URL parser rejects these, but the drivers accept them.
+		{drivertype.Pg, "postgres://alice:hunt^er{2}@localhost/sakila"},
+		{drivertype.Pg, "postgres://alice:hunter2@h1:5432,h2/sakila"},
+		{drivertype.SQLite, "sqlite3:///data/100%.db?_auth_pass=hunter2"},
 	}
 	for _, tc := range testCases {
 		for _, fromConfig := range []bool{false, true} {
-			t.Run(tu.Name(tc.typ, "config", fromConfig), func(t *testing.T) {
+			t.Run(tu.Name(tc.typ, tc.loc, "config", fromConfig), func(t *testing.T) {
 				gokeyring.MockInit()
 				tr := testrun.New(testh.New(t).Context, t, nil)
 				args := []string{"add", tc.loc, "--handle", "@h", "--driver", tc.typ.String(), "--skip-verify"}
@@ -1963,11 +1944,34 @@ func TestCmdAdd_StoreKeyring_AnySecret(t *testing.T) {
 // TestCmdAdd_StoreKeyring_NoSecret verifies the error if there's nothing to put in
 // the keyring.
 func TestCmdAdd_StoreKeyring_NoSecret(t *testing.T) {
+	testCases := []struct {
+		typ drivertype.Type
+		loc string
+	}{
+		{drivertype.CSV, "/data/x.csv"},
+		{drivertype.DuckDB, "duckdb:///data/x.duckdb?access_mode=read_only"},
+		{drivertype.Pg, "postgres://alice@db/sakila"},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.typ), func(t *testing.T) {
+			gokeyring.MockInit()
+			tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+			err := tr.Exec("add", tc.loc, "--handle", "@h", "--driver", tc.typ.String(),
+				"--skip-verify", "--store", "keyring")
+			require.EqualError(t, err, "--store keyring requires a password or other secret in the location, or --password")
+		})
+	}
+}
+
+// TestCmdAdd_StoreKeyringConfig_Malformed verifies that sq add doesn't save a secret in
+// sq.yml if secrets.store is keyring, but the location is malformed.
+func TestCmdAdd_StoreKeyringConfig_Malformed(t *testing.T) {
 	gokeyring.MockInit()
 	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
-	err := tr.Exec("add", "duckdb:///data/x.duckdb?access_mode=read_only",
-		"--handle", "@h", "--skip-verify", "--store", "keyring")
-	require.EqualError(t, err, "--store keyring requires a password or other secret in the URL, or --password")
+	tr.Run.Config.Options["secrets.store"] = "keyring"
+	err := tr.Exec("add", "mysql://alice:hunter2@db:port/sakila", "--handle", "@h", "--driver", "mysql", "--skip-verify")
+	require.EqualError(t, err, `malformed location: invalid port "xxxxx" after host`)
+	require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
 }
 
 // TestCmdAdd_Placeholder_PasswordRejected verifies that sq add doesn't ignore -p if
@@ -1990,6 +1994,7 @@ func TestCmdAdd_StoreKeyringConfig_WarnsSecretLeft(t *testing.T) {
 	const secretAndRef = "postgres://alice:hunter2@${env:DB_HOST}/sakila"
 	testCases := []struct {
 		name, store, loc string
+		typ              drivertype.Type // Postgres by default
 		want             string
 	}{
 		{
@@ -1999,13 +2004,16 @@ func TestCmdAdd_StoreKeyringConfig_WarnsSecretLeft(t *testing.T) {
 		},
 		{name: "inline", store: "inline", loc: secretAndRef},
 		{name: "no_secret", store: "keyring", loc: "postgres://alice:${env:DB_PW}@db/sakila"},
+		{name: "empty_password", store: "keyring", loc: "mysql://root:@${env:DB_HOST}/sakila", typ: drivertype.MySQL},
+		{name: "http_user", store: "keyring", loc: "https://alice:${env:PW}@acme.com/x.csv", typ: drivertype.CSV},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			gokeyring.MockInit()
 			tr := testrun.New(testh.New(t).Context, t, nil).Hush()
 			tr.Run.Config.Options["secrets.store"] = tc.store
-			require.NoError(t, tr.Exec("add", tc.loc, "--handle", "@h", "--driver", "postgres", "--skip-verify"))
+			typ := cmp.Or(tc.typ, drivertype.Pg)
+			require.NoError(t, tr.Exec("add", tc.loc, "--handle", "@h", "--driver", typ.String(), "--skip-verify"))
 			require.Equal(t, tc.want, tr.ErrOut.String())
 
 			src, err := tr.Run.Config.Collection.Get("@h")
