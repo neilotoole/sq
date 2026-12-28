@@ -76,10 +76,24 @@ var paramClasses = map[drivertype.Type]map[string]ParamClass{ //nolint:exhaustiv
 		"target_session_attrs":                ParamSafe,
 		"timezone":                            ParamSafe,
 	},
+	drivertype.MSSQL: {
+		"password": ParamSecret,
+		"app name": ParamSafe,
+		"user id":  ParamSafe,
+	},
+	drivertype.MySQL: {
+		"tls": ParamSafe,
+	},
+	drivertype.ClickHouse: {
+		"alt_hosts": ParamSafe,
+		"username":  ParamSafe,
+	},
 }
 
 // loginParams has what a param sets, for one that sets the user, password, host or
-// database by another name.
+// database by another name. The names are in lower case.
 var loginParams = map[drivertype.Type]map[string]string{ //nolint:exhaustive
-	drivertype.Pg: {"dbname": "database"}, // To pgx, "DBNAME" is another param.
+	drivertype.Pg:         {"dbname": "database"},
+	drivertype.MSSQL:      {"password": "password", "user id": "user"},
+	drivertype.ClickHouse: {"alt_hosts": "host", "username": "user"},
 }

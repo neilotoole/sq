@@ -16,6 +16,7 @@ var partKindNames = map[partKind]string{
 	partPort:     "port",
 	partDatabase: "database",
 	partParam:    "param",
+	partFragment: "fragment",
 }
 
 // partStrings returns each part of p as "kind=text", or "key=text" for a param.
@@ -54,7 +55,7 @@ func TestParse_Grammar(t *testing.T) {
 	} {
 		p, ok := locData{typ: tc.typ, text: tc.text}.parse()
 		require.Equal(t, tc.want, ok, "%s %q", tc.typ, tc.text)
-		require.Equal(t, tc.wantURL, ok && p.isURL(), "%s %q", tc.typ, tc.text)
+		require.Equal(t, tc.wantURL, p.isURL(), "%s %q", tc.typ, tc.text)
 	}
 }
 

@@ -15,8 +15,10 @@ type span struct{ start, end int }
 type syntax uint8
 
 const (
-	syntaxPostgresURL syntax = iota
+	syntaxNone syntax = iota // no grammar, or not known yet
+	syntaxPostgresURL
 	syntaxPostgresKeywords
+	syntaxURL // read as net/url does
 )
 
 // partKind is the kind of a part of a location.
@@ -28,7 +30,8 @@ const (
 	partHost
 	partPort
 	partDatabase
-	partParam // a URL's param, or a field of a keyword string
+	partParam    // a URL's param, or a field of a keyword string
+	partFragment // what follows the "#" of a URL
 )
 
 // part is a part of a location. It can be empty, as the password is in
@@ -36,13 +39,15 @@ const (
 // it has the delimiter before or, for the user, after it.
 type part struct {
 	// key is the decoded name of a param or field. But if that sets the user, password,
-	// host or database by another name, as "dbname" does, key is what it sets.
+	// host or database by another name, as "dbname" does, key is what it sets. It's empty
+	// for a bare part, unless sq knows its name.
 	key    string
 	span        // for a param or field, its value, including any quotes
 	whole  span // for a param or field, all of it, including its name
 	kind   partKind
 	class  ParamClass // for a param or field, from its name
 	quoted bool       // the value is in single quotes
+	bare   bool       // a param or field with no "=", or that the library drops. Its span is all of it
 }
 
 // parsed is a location's text, split into parts. If err is set, the rest can be
@@ -56,7 +61,7 @@ type parsed struct {
 	authority span   // a URL's userinfo and hosts
 	prefix    int    // the end of the placeholders that the text starts with, or 0
 	syntax    syntax
-	userinfo  bool // a URL that has an "@" before any "/"
+	userinfo  bool // a URL that has a user, which can be empty
 
 	// hide is true if the text parses, but a host or port in it could be part of the
 	// password: a param replaces a bad host or port, only some hosts have an "@", or
@@ -73,7 +78,7 @@ type syntaxError struct {
 
 // isURL returns true if p is a URL, not a keyword string.
 func (p parsed) isURL() bool {
-	return p.syntax == syntaxPostgresURL
+	return p.syntax == syntaxPostgresURL || p.syntax == syntaxURL
 }
 
 // grammarType returns the driver whose grammar reads d, or drivertype.None if there's
@@ -95,8 +100,9 @@ func (d locData) parse() (parsed, bool) {
 	if p.typ == drivertype.None {
 		return parsed{}, false
 	}
-	if !IsPostgresURL(d.text) {
-		p.syntax = syntaxPostgresKeywords
+	p.syntax = syntaxPostgresKeywords
+	if IsPostgresURL(d.text) {
+		p.syntax = syntaxPostgresURL
 	}
 
 	if p.err = p.setShape(d.text, d.resolved); p.err != nil || p.prefix > 0 {
@@ -107,6 +113,8 @@ func (d locData) parse() (parsed, bool) {
 		p.err = p.parsePostgresURL()
 	case syntaxPostgresKeywords:
 		p.err = p.parsePostgresKeywords()
+	case syntaxNone, syntaxURL:
+		// No driver that grammarType returns has these.
 	}
 	return p, true
 }
@@ -140,9 +148,13 @@ func (p *parsed) setShape(text string, resolved bool) *syntaxError {
 
 // addField adds a param of a URL, or a field of a keyword string.
 func (p *parsed) addField(name string, value, whole span, quoted bool) {
+	loginName := name
+	if p.typ != drivertype.Pg { // To pgx, "DBNAME" is another param.
+		loginName = strings.ToLower(name)
+	}
 	p.parts = append(p.parts, part{
 		kind:   partParam,
-		key:    cmp.Or(loginParams[p.typ][name], name),
+		key:    cmp.Or(loginParams[p.typ][loginName], name),
 		class:  ClassifyParam(p.typ, name),
 		span:   value,
 		whole:  whole,

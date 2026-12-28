@@ -35,8 +35,8 @@ func (p parsed) masked() bool {
 				pt.kind == partUser && strings.Contains(text, "?") {
 				return true
 			}
-		case partPort:
-			// If it isn't a valid port, err or hide is set.
+		case partPort, partFragment:
+			// If a port isn't valid, err or hide is set.
 		}
 	}
 	return p.isURL() && p.hasLateAt()
@@ -93,6 +93,9 @@ func (p parsed) value(pt part) string {
 			text = text[1 : len(text)-1]
 		}
 		text = unescapePostgres(text)
+	case syntaxURL:
+		text, _ = decodeURL(p.shape, pt.span, pt.kind == partParam)
+	case syntaxNone:
 	}
 	return text
 }
@@ -199,7 +202,7 @@ func (p parsed) secrets() []part {
 			if p.isSecret(pt) {
 				secrets = append(secrets, pt)
 			}
-		case partHost, partPort, partDatabase:
+		case partHost, partPort, partDatabase, partFragment:
 		}
 	}
 	return secrets
@@ -288,7 +291,7 @@ func (p parsed) short(text string) string {
 			rest.start = pt.end + 1
 		case partDatabase:
 			rest.end = pt.end
-		case partHost, partPort, partParam:
+		case partHost, partPort, partParam, partFragment:
 		}
 	}
 	if user != "" {

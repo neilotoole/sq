@@ -253,17 +253,12 @@ func decodePostgres(shape string, sp span) (string, *syntaxError) {
 		case ' ':
 			return "", &syntaxError{"space must be written as %20", i}
 		case '%':
-			digits := shape[i+1 : min(i+3, sp.end)]
-			if n := strings.IndexByte(digits, 0); n >= 0 && (n == 0 || isHexDigit(digits[0])) {
-				i += n // The placeholder supplies the other digits.
-				continue
-			}
-			c, err := strconv.ParseUint(digits, 16, 8)
-			if err != nil || len(digits) != 2 || c == 0 {
+			decoded, size := decodeEscape(shape[i:sp.end])
+			if size == 0 || decoded == "\x00" {
 				return "", &syntaxError{problemEscape, i}
 			}
-			sb.WriteByte(byte(c))
-			i += 2
+			sb.WriteString(decoded)
+			i += size - 1
 		default:
 			sb.WriteByte(shape[i])
 		}

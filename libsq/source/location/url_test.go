@@ -1,0 +1,348 @@
+package location_test
+
+import (
+	"net"
+	"net/url"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/go-sql-driver/mysql"
+	"github.com/microsoft/go-mssqldb/msdsn"
+	"github.com/sijms/go-ora/v2/configurations"
+	"github.com/stretchr/testify/require"
+	"github.com/xo/dburl"
+
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/loccorpus"
+)
+
+// Each fuzz test here checks that sq accepts every URL that a driver's library does, and
+// that both read it the same way. The only differences allowed are those that the functions
+// at the end of the file return true for.
+
+// addCorpus calls loccorpus.Setup, and adds the corpus's locations of type typ to f, as they
+// are and with their placeholders resolved.
+func addCorpus(f *testing.F, typ drivertype.Type) {
+	f.Helper()
+	reg := loccorpus.Setup(f)
+	for _, c := range loccorpus.Cases() {
+		if c.Type != typ {
+			continue
+		}
+		f.Add(c.Location)
+		if text, err := reg.Expand(f.Context(), c.Location); err == nil {
+			f.Add(text)
+		}
+	}
+}
+
+// parseURL returns the parts and params of text, which the library accepts. It returns false
+// if sq rejects text, and fails the test if that isn't an allowed difference.
+func parseURL(t *testing.T, typ drivertype.Type, text string) (parts, params url.Values, ok bool) {
+	t.Helper()
+	parts, params, err := location.ParseURL(typ, text)
+	if err == nil {
+		return parts, params, true
+	}
+
+	hosts := []string{typedHosts(text)}
+	if typ == drivertype.ClickHouse {
+		hosts = strings.Split(hosts[0], ",")
+	}
+	require.True(t, slices.ContainsFunc(hosts, hasLargePort) || slices.ContainsFunc(hosts, hasColonInHost) ||
+		typ == drivertype.ClickHouse && slices.ContainsFunc(hosts, hasTextBeforeBracket) ||
+		hasNULInFragment(text), "%s: %q", err, text)
+	return nil, nil, false
+}
+
+func FuzzParseURL_SQLServer(f *testing.F) {
+	addCorpus(f, drivertype.MSSQL)
+	f.Add("sqlserver://alice:hun%40ter2@[::1]:1433/SQL%20EXPRESS?App+Name=sq&dial%20timeout=1&a;b=c&TLSMin")
+	f.Fuzz(func(t *testing.T, text string) {
+		if !strings.HasPrefix(text, "sqlserver://") {
+			return // It isn't a URL.
+		}
+		cfg, err := msdsn.Parse(text)
+		if err != nil {
+			return
+		}
+		parts, params, ok := parseURL(t, drivertype.MSSQL, text)
+		if !ok {
+			return
+		}
+
+		// The rest is what splitConnectionStringURL does in go-mssqldb. A host with no port keeps
+		// its brackets.
+		want := map[string]string{}
+		if parts.Has("user") {
+			want["user id"] = parts.Get("user")
+		}
+		if parts.Has("password") {
+			want["password"] = parts.Get("password")
+		}
+		hostPort := parts.Get("host") + parts.Get("port")
+		host, port, err := net.SplitHostPort(hostPort)
+		if err != nil {
+			host = hostPort
+		}
+		want["server"] = host
+		if parts.Has("database") {
+			want["server"] += `\` + parts.Get("database")
+		}
+		if port != "" {
+			want["port"] = port
+		}
+		for name, values := range params {
+			want[strings.ToLower(name)] = values[0]
+		}
+		require.Equal(t, want, cfg.Parameters)
+	})
+}
+
+func FuzzParseURL_MySQL(f *testing.F) {
+	addCorpus(f, drivertype.MySQL)
+	f.Add("mysql://alice:hun%40ter2@[::1]:3306/a%20b?tls=skip-verify&a;b&parseTime=true#f")
+	f.Add("mysql://alice@./mysql.sock")
+	f.Fuzz(func(t *testing.T, text string) {
+		if !strings.HasPrefix(text, "mysql://") {
+			return // It's a DSN.
+		}
+		u, err := dburl.Parse(text)
+		// The library panics if there's a param named "strict".
+		if err != nil || strings.Contains(u.DSN, "strict") {
+			return
+		}
+		cfg, err := mysql.ParseDSN(u.DSN)
+		if err != nil {
+			return
+		}
+		parts, _, ok := parseURL(t, drivertype.MySQL, text)
+		if !ok {
+			return
+		}
+
+		// The rest is what GenMysql does in dburl, and what ParseDSN does with the result.
+		host, port, dbName := parts.Get("host"), parts.Get("port"), parts.Get("database")
+		isSocket := host+port == "." || host+port == "" && dbName != ""
+		if splitsDSN(dbName, isSocket) {
+			return
+		}
+		if isSocket {
+			if host == "" {
+				dbName = "/" + dbName
+			}
+			require.Equal(t, path.Join(host, dbName), cfg.Addr)
+			require.Empty(t, cfg.DBName) // There's no such socket, so all of it is the path.
+		} else {
+			host = trimBrackets(host)
+			if host == "" {
+				host = "localhost"
+			}
+			if port == "" || port == ":" {
+				port = ":3306"
+			}
+			addr := host + port
+			if _, _, err = net.SplitHostPort(addr); err != nil {
+				addr = net.JoinHostPort(addr, "3306")
+			}
+			require.Equal(t, addr, cfg.Addr)
+
+			dbName, _, _ = strings.Cut(dbName, "?")
+			dbName, err = url.PathUnescape(dbName) // It's decoded twice.
+			require.NoError(t, err)
+			require.Equal(t, dbName, cfg.DBName)
+		}
+
+		user, password := parts.Get("user"), parts.Get("password")
+		if hasColonInUser(user) || hasPasswordOnly(user, password) {
+			return
+		}
+		require.Equal(t, user, cfg.User)
+		require.Equal(t, password, cfg.Passwd)
+	})
+}
+
+func FuzzParseURL_ClickHouse(f *testing.F) {
+	addCorpus(f, drivertype.ClickHouse)
+	f.Add("clickhouse://a:b@h1:1,[fe80::1%25en0]:2,h3/d?username=c&password=d&database=e&hosts=h4,h5:5&alt_hosts=+h6,")
+	f.Add("//alice:hun%40ter2@h:9000/d?a;b&%zz&c#f")
+	f.Fuzz(func(t *testing.T, text string) {
+		opts, err := clickhouse.ParseDSN(text)
+		if err != nil {
+			return
+		}
+		parts, params, ok := parseURL(t, drivertype.ClickHouse, text)
+		if !ok {
+			return
+		}
+
+		// The rest is what fromDSN does in clickhouse-go.
+		want := map[string]string{}
+		for part, param := range map[string]string{"user": "username", "password": "password", "database": "database"} {
+			want[part] = parts.Get(part)
+			if params.Has(param) {
+				want[part] = params.Get(param)
+			}
+		}
+		require.Equal(t, want, map[string]string{
+			"user": opts.Auth.Username, "password": opts.Auth.Password, "database": opts.Auth.Database,
+		})
+
+		var hosts []string
+		for i, host := range parts["host"] {
+			hosts = append(hosts, host+parts["port"][i])
+		}
+		// The library splits the hosts after it decodes them.
+		addrs := strings.Split(strings.Join(hosts, ","), ",")
+		addrs = append(splitHosts(params.Get("hosts")), addrs...)
+		addrs = append(addrs, splitHosts(params.Get("alt_hosts"))...)
+		require.Equal(t, addrs, opts.Addr)
+	})
+}
+
+// splitHosts returns the hosts in a param of a ClickHouse URL.
+func splitHosts(list string) []string {
+	var hosts []string
+	for host := range strings.SplitSeq(list, ",") {
+		if host = strings.TrimSpace(host); host != "" {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
+}
+
+func FuzzParseURL_Oracle(f *testing.F) {
+	addCorpus(f, drivertype.Oracle)
+	f.Add("oracle://alice:hun%40ter2@[::1]:1521/svc/?Service+Name=a&server=h2:1522&SID=b&a;b#f")
+	f.Add("//alice:hunter2@:/?server=+,&server=h2:&service name=a")
+	f.Fuzz(func(t *testing.T, text string) {
+		u, err := url.Parse(text)
+		// The library reads the file that "wallet" names, and "connstr" replaces the rest.
+		if err != nil || len(paramValues(u.Query(), "WALLET")) > 0 || len(paramValues(u.Query(), "CONNSTR")) > 0 {
+			return
+		}
+		cfg, err := configurations.ParseConfig(text)
+		if err != nil {
+			return
+		}
+		parts, params, ok := parseURL(t, drivertype.Oracle, text)
+		if !ok {
+			return
+		}
+		require.Equal(t, parts.Get("user"), cfg.UserID)
+		require.Equal(t, parts.Get("password"), cfg.Password)
+
+		// If a param is there with its name in different cases, which one the library uses varies.
+		services := []string{strings.Trim(parts.Get("database"), "/")}
+		if values := paramValues(params, "SERVICE NAME"); len(values) > 0 {
+			services = nil
+			for _, list := range values {
+				services = append(services, list[0])
+			}
+		}
+		require.Contains(t, services, cfg.ServiceName)
+
+		host := trimBrackets(parts.Get("host"))
+		servers := []configurations.ServerAddr{{Addr: host, Port: oraclePort(parts.Get("port"))}}
+		if host == "" {
+			servers = nil
+			for _, list := range paramValues(params, "SERVER") {
+				i := slices.IndexFunc(list, func(server string) bool { return strings.TrimSpace(server) != "" })
+				if i < 0 {
+					continue
+				}
+				addr, port, err := net.SplitHostPort(strings.TrimSpace(list[i]))
+				require.NoError(t, err)
+				servers = append(servers, configurations.ServerAddr{Addr: addr, Port: oraclePort(port)})
+			}
+		}
+		require.Contains(t, servers, cfg.Servers[0])
+	})
+}
+
+// paramValues returns the values of each param whose name is upper, as go-ora compares them.
+func paramValues(params url.Values, upper string) [][]string {
+	var lists [][]string
+	for name, values := range params {
+		if strings.ToUpper(name) == upper {
+			lists = append(lists, values)
+		}
+	}
+	return lists
+}
+
+// oraclePort returns the number that go-ora reads port as.
+func oraclePort(port string) int {
+	n, err := strconv.Atoi(strings.TrimPrefix(port, ":"))
+	if err != nil {
+		return 1521
+	}
+	return n
+}
+
+// trimBrackets returns host without the brackets around an IPv6 address. Any other host can
+// have a "]" in it, but doesn't start with a "[".
+func trimBrackets(host string) string {
+	if strings.HasPrefix(host, "[") {
+		return host[1 : len(host)-1]
+	}
+	return host
+}
+
+// typedHosts returns the hosts and ports of a URL as they're typed.
+func typedHosts(text string) string {
+	_, rest, _ := strings.Cut(text, "//")
+	authority := rest[:strings.IndexAny(rest+"/", "/?#")]
+	return authority[strings.LastIndexByte(authority, '@')+1:]
+}
+
+// hasLargePort returns true if the port of a host is over 65535, so nothing can connect to
+// it. The exception is that go-ora uses port 1521 if the number is too long for an integer.
+func hasLargePort(host string) bool {
+	port := host[strings.LastIndexByte(host, ':')+1:]
+	_, err := strconv.ParseUint(port, 10, 16)
+	return err != nil && port != "" && strings.Trim(port, "0123456789") == ""
+}
+
+// hasColonInHost returns true if there's a ":" in a host that has no brackets. The libraries
+// take what's after the last one for the port, and then can't connect to the rest. It can be
+// part of the password, as in "alice:hunter2:3306/d".
+func hasColonInHost(host string) bool {
+	return !strings.HasPrefix(host, "[") && strings.Count(host, ":") > 1
+}
+
+// hasTextBeforeBracket returns true if an IPv6 address has text before it. ClickHouse's
+// library ignores that text, but it can be the password, as in "alice:hunter2[::1]:9000".
+func hasTextBeforeBracket(host string) bool {
+	return strings.LastIndexByte(host, '[') > 0
+}
+
+// hasNULInFragment returns true if there's a NUL after the "#", where net/url allows one. To
+// sq, that's part of a placeholder.
+func hasNULInFragment(text string) bool {
+	_, fragment, _ := strings.Cut(text, "#")
+	return strings.Contains(fragment, "\x00")
+}
+
+// splitsDSN returns true if the path of a MySQL URL has a delimiter in it that changes how
+// go-sql-driver splits the DSN, because dburl doesn't escape the path in it.
+func splitsDSN(dbName string, isSocket bool) bool {
+	return !isSocket && strings.Contains(dbName, "/") || isSocket && strings.Contains(dbName, "@")
+}
+
+// hasColonInUser returns true if there's a ":" in the user of a MySQL URL, typed as "%3A".
+// dburl doesn't escape it in the DSN, so there the password starts after it.
+func hasColonInUser(user string) bool {
+	return strings.Contains(user, ":")
+}
+
+// hasPasswordOnly returns true if a MySQL URL has a password but no user. dburl drops the
+// password.
+func hasPasswordOnly(user, password string) bool {
+	return user == "" && password != ""
+}

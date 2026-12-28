@@ -12,7 +12,6 @@ import (
 
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
-	"github.com/neilotoole/sq/testh/loccorpus"
 )
 
 func TestLoc_Err(t *testing.T) {
@@ -101,16 +100,7 @@ func TestLoc_Err(t *testing.T) {
 // FuzzParsePostgres checks that sq accepts every location that pgx does, other
 // than one in which each host has an "@", and that both read it the same way.
 func FuzzParsePostgres(f *testing.F) {
-	reg := loccorpus.Setup(f)
-	for _, c := range loccorpus.Cases() {
-		if c.Type != drivertype.Pg {
-			continue
-		}
-		f.Add(c.Location)
-		if text, err := reg.Expand(f.Context(), c.Location); err == nil {
-			f.Add(text)
-		}
-	}
+	addCorpus(f, drivertype.Pg)
 
 	// What pgx uses if there's no user or host, and for an empty host in a list.
 	defaults, err := pgconn.ParseConfig("")

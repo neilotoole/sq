@@ -189,7 +189,9 @@ func pieces(typ drivertype.Type, text string) []string {
 	for start := 0; start < len(text); {
 		end := indexFrom(text, start, delims)
 		word := text[start:end]
-		isName := end < len(text) && text[end] == '=' && ClassifyParam(typ, word) != ParamUnlisted
+		// The lists of params for the other drivers aren't complete, so paramNames has theirs.
+		isName := typ == drivertype.Pg && end < len(text) && text[end] == '=' &&
+			ClassifyParam(typ, word) != ParamUnlisted
 		if !isName && !isOrdinary(word) {
 			words = append(words, word)
 		}
