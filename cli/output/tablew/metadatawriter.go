@@ -361,8 +361,11 @@ type indexEntry struct {
 //   - PK-backing indexes (idx.Primary) are dropped: their existence
 //     is conveyed by the PK column, so listing them in INDEXES adds
 //     nothing.
-//   - UC-backing pairing is column-set based, not name based, so
-//     SQLite's auto-named sqlite_autoindex_* entries match cleanly.
+//   - UC-backing pairing prefers a unique index whose name matches the
+//     constraint's name, then falls back to the first unbound unique
+//     index over the same columns. The fallback handles databases
+//     that auto-name the backing index (e.g. SQLite's
+//     sqlite_autoindex_* entries).
 //   - At most one matching unique index is bound per UC. A schema
 //     may legitimately carry multiple unique indexes over the same
 //     columns (e.g. a UNIQUE constraint plus a manually-created
@@ -383,22 +386,53 @@ func indexEntriesByColumn(tbl *metadata.Table) map[string][]indexEntry {
 
 	// \x00 as the join separator can't appear in any real SQL
 	// identifier, so the keys are collision-free.
-	ucColKeys := make([]string, 0, len(tbl.UniqueConstraints))
+	type ucKey struct {
+		name string
+		cols string
+	}
+	ucKeys := make([]ucKey, 0, len(tbl.UniqueConstraints))
 	for _, uc := range tbl.UniqueConstraints {
 		if uc == nil {
 			continue
 		}
-		ucColKeys = append(ucColKeys, strings.Join(uc.Columns, "\x00"))
+		ucKeys = append(ucKeys, ucKey{
+			name: uc.Name,
+			cols: strings.Join(uc.Columns, "\x00"),
+		})
 	}
-	ucMatched := make([]bool, len(ucColKeys))
+	ucMatched := make([]bool, len(ucKeys))
 	isUCBacking := make(map[*metadata.Index]bool)
-	for _, idx := range tbl.Indexes {
-		if idx == nil || idx.Primary || !idx.Unique {
+
+	// First pass: bind indexes whose name matches the constraint's name.
+	// A schema such as SQLite's `email TEXT UNIQUE` plus `CREATE UNIQUE
+	// INDEX idx_solo_unique ON uc(email)` reports the user-created index
+	// before sqlite_autoindex_uc_1; matching by name picks the actual
+	// backing index regardless of list order.
+	for i, ucK := range ucKeys {
+		for _, idx := range tbl.Indexes {
+			if idx == nil || idx.Primary || !idx.Unique || isUCBacking[idx] {
+				continue
+			}
+			if idx.Name != ucK.name || strings.Join(idx.Columns, "\x00") != ucK.cols {
+				continue
+			}
+			isUCBacking[idx] = true
+			ucMatched[i] = true
+			break
+		}
+	}
+
+	// Second pass: for constraints with no name-matching index, keep the
+	// column-set fallback so auto-named backing indexes still pair up.
+	for i, ucK := range ucKeys {
+		if ucMatched[i] {
 			continue
 		}
-		k := strings.Join(idx.Columns, "\x00")
-		for i, ucK := range ucColKeys {
-			if ucMatched[i] || ucK != k {
+		for _, idx := range tbl.Indexes {
+			if idx == nil || idx.Primary || !idx.Unique || isUCBacking[idx] {
+				continue
+			}
+			if strings.Join(idx.Columns, "\x00") != ucK.cols {
 				continue
 			}
 			isUCBacking[idx] = true
