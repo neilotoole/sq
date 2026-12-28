@@ -384,6 +384,26 @@ body.home {
   border: none;
 }
 
+// Fade out a long line at the edges of its block, to show that there's more to scroll
+// to. The fade is as wide as the code's padding, so it only touches lines that run past
+// the padding.
+pre.chroma > code {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 1.5rem,
+    #000 calc(100% - 1.5rem),
+    transparent
+  );
+}
+
+// Make each line as wide as its text. Otherwise, the code's padding doesn't follow the
+// end of a long line, which would stay in the fade even when it's scrolled into view.
+pre.chroma .line {
+  min-width: 100%;
+  width: max-content;
+}
+
 // Nord's comment color (#616e87) is too faint to read on its background: 2.4:1
 // contrast. This tan has 4.6:1, and WCAG AA asks for 4.5:1. It isn't bluish like
 // Nord's, or gray, so that it doesn't blend in with field names or plain output.

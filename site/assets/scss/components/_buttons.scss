@@ -138,8 +138,6 @@ pre.chroma .btn-copy {
 
 // Leave space after the first line, so that its end can scroll clear of the button.
 pre.chroma .line:first-child {
-  width: max-content;
-  min-width: 100%;
   padding-right: 6.5rem;
 }
 
