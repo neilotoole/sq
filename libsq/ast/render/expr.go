@@ -209,14 +209,26 @@ func isPredicate(node ast.Node) bool {
 		op := binaryOperator(children)
 		return isComparisonOperator(op) || isLogicalOperator(op)
 	case *ast.FuncNode:
-		switch strings.ToLower(node.FuncName()) {
-		case ast.FuncNameContains, ast.FuncNameStartsWith, ast.FuncNameEndsWith,
-			ast.FuncNameIContains, ast.FuncNameIStartsWith, ast.FuncNameIEndsWith,
-			ast.FuncNameLike, ast.FuncNameILike:
-			return true
-		}
+		return isMatchFunc(node)
 	}
 	return false
+}
+
+// isMatchFunc reports whether node is a call of contains, like, or a similar
+// function. They render as a predicate, such as "a" LIKE '%x%'.
+func isMatchFunc(node ast.Node) bool {
+	fn, ok := node.(*ast.FuncNode)
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(fn.FuncName()) {
+	case ast.FuncNameContains, ast.FuncNameStartsWith, ast.FuncNameEndsWith,
+		ast.FuncNameIContains, ast.FuncNameIStartsWith, ast.FuncNameIEndsWith,
+		ast.FuncNameLike, ast.FuncNameILike:
+		return true
+	default:
+		return false
+	}
 }
 
 // operandNeedsParens reports whether child, an operand of the binary operator
@@ -238,13 +250,23 @@ func isPredicate(node ast.Node) bool {
 //   - An operator other than && and || whose operand is ~x or !x, as in
 //     ~.a + 1 or !.a == .b. SLQ binds ~ and ! tightest. Postgres and DuckDB
 //     bind ~ looser than +, and every database binds NOT looser than =.
+//   - An operator other than && and || whose operand is contains, like, or a
+//     similar function, as in true == contains(.a, "x"). These render as a
+//     comparison. SQLite and ClickHouse group true = "a" LIKE '%x%' as
+//     (true = "a") LIKE '%x%', and Oracle and BigQuery reject it.
 //
 // An operand that the user already parenthesized keeps those parentheses and
 // gets no more.
 func operandNeedsParens(op string, child ast.Node) bool {
+	if isMatchFunc(child) {
+		return op != "" && !isLogicalOperator(op)
+	}
 	expr, ok := child.(*ast.ExprNode)
 	if !ok || expr.HasParens() {
 		return false
+	}
+	if children := expr.Children(); len(children) == 1 {
+		return operandNeedsParens(op, children[0])
 	}
 	if isBareNot(expr) {
 		return op != "" && !isLogicalOperator(op)

@@ -6,6 +6,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/sakila"
 )
 
 func TestQuery_string_backslashes(t *testing.T) { //nolint:tparallel // execQueryTestCase calls t.Parallel.
@@ -1287,5 +1288,45 @@ func TestQuery_string_ilike(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			execQueryTestCase(t, tc)
 		})
+	}
+}
+
+// TestQuery_string_operand checks that contains, like and the similar functions
+// give the right result on either side of a comparison. Each renders as a
+// comparison itself, so without parentheses, SQLite, rqlite and ClickHouse
+// grouped true = "first_name" LIKE 'AN%' from the left, and returned the wrong
+// rows or an error. SQL Server can't compare the result of one: see #2380.
+func TestQuery_string_operand(t *testing.T) {
+	t.Parallel()
+
+	for _, fn := range []struct {
+		call string
+		want int
+	}{
+		{`contains(.first_name, "AN")`, 26},
+		{`icontains(.first_name, "an")`, 26},
+		{`startswith(.first_name, "AN")`, 4},
+		{`istartswith(.first_name, "an")`, 4},
+		{`endswith(.first_name, "AN")`, 16},
+		{`iendswith(.first_name, "an")`, 16},
+		{`like(.first_name, "AN%")`, 4},
+		{`ilike(.first_name, "an%")`, 4},
+	} {
+		for _, tc := range []struct {
+			where string
+			want  int
+		}{
+			{`true == ` + fn.call, fn.want},
+			{fn.call + ` != true`, sakila.TblActorCount - fn.want},
+		} {
+			t.Run(tc.where, func(t *testing.T) {
+				execQueryTestCase(t, queryTestCase{
+					in:           `@sakila | .actor | where(` + tc.where + `)`,
+					onlyFor:      comparisonChainDrivers,
+					minDBVersion: comparisonChainMinVersion,
+					wantRecCount: tc.want,
+				})
+			})
+		}
 	}
 }
