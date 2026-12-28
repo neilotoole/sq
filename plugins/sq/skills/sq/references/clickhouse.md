@@ -4,7 +4,7 @@
 
 ## Supported versions
 
-25.8, 26.3, 26.8 and 26.11 are tested in CI, using the
+25.8, 26.3, 26.8 and 26.12 are tested in CI, using the
 [sakiladb/clickhouse](https://github.com/sakiladb/clickhouse) images.
 
 **Canonical docs:** [ClickHouse driver](https://sq.io/docs/drivers/clickhouse/)

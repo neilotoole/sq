@@ -468,7 +468,7 @@ sq: sql: open.sql: transaction not committed
 Databricks has a three-level namespace: `catalog.schema.table`. The location's `catalog` and
 `schema` parameters set the source's catalog and schema; without them, the warehouse's defaults
 apply. SLQ's [`catalog()`](/docs/query/functions#catalog) and [`schema()`](/docs/query/functions#schema) report them,
-and [`--src.schema`](/docs/source#source-override) overrides them for one command:
+and [`--src.schema`](/docs/source#override-the-schema) overrides them for one command:
 
 ```shell
 $ sq '@sakila/dbx | schema(), catalog()'

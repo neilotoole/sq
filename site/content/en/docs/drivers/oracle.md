@@ -70,6 +70,16 @@ characters.
 `TNSNAMES.ora` aliases and Kerberos are not handled by `sq` directly. Use an
 Oracle URL location for `sq add`.
 
+## Compilation errors
+
+If a procedure, function, package, trigger or type has compilation errors, Oracle still creates it.
+`sq sql` then reports the first error:
+
+```shell
+$ sq sql --src @sakila/ora 'CREATE PROCEDURE p AS BEGIN nope; END;'
+sq: procedure P has compilation errors: line 1: PLS-00201: identifier 'NOPE' must be declared
+```
+
 ## SQL scripts
 
 Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script. As in SQL\*Plus, a statement
@@ -198,9 +208,9 @@ container table also appears in `ALL_TABLES`. When inspecting a single table or 
 **Synonyms** (resolving through `ALL_SYNONYMS` to base objects, including DB
 links) are not implemented yet.
 
-`DBProperties` always returns `db_name` and `current_schema` from
-`SYS_CONTEXT`. The `version` field prefers `v$instance` and falls back to
-`v$version` when `v$instance` is not readable.
+`--dbprops` and verbose JSON or YAML report the initialization parameters in `V$PARAMETER`.
+Without access to that view, the map contains `db_name` and `current_schema` from `SYS_CONTEXT`
+and `version` when it can be read from `V$INSTANCE` or `V$VERSION`.
 
 ### Inspect field provenance
 

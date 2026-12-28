@@ -134,6 +134,7 @@ func shortExamples(cmd *cobra.Command) string {
   $ sq add postgres://user@localhost/sakila -p`
 	case "inspect":
 		return `  $ sq inspect
+  $ sq inspect @pg1 --overview -v --yaml
   $ sq inspect @pg1.actor
   $ sq inspect --html @pg1 -o schema.html`
 	case "sql":

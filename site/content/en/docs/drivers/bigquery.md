@@ -137,7 +137,7 @@ result of each, use a [script](#sql-scripts).
 ### Other datasets
 
 A project is `sq`'s [catalog](/docs/concepts#schema--catalog), and a dataset is its schema. To query
-another dataset without adding a source, use [`--src.schema`](/docs/source#source-override):
+another dataset without adding a source, use [`--src.schema`](/docs/source#override-the-schema):
 
 ```shell
 $ sq --src @usa_names --src.schema samples '.shakespeare | count'

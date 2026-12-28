@@ -10,7 +10,7 @@ url: /docs/drivers/clickhouse
 
 The `sq` ClickHouse driver implements connectivity for
 [ClickHouse](https://clickhouse.com), an open-source columnar database focused on
-real-time analytics. The driver requires ClickHouse 25.8 or later, and is tested against 25.8, 26.3, 26.8 and 26.11.
+real-time analytics. The driver requires ClickHouse 25.8 or later, and is tested against 25.8, 26.3, 26.8 and 26.12.
 The driver implements all optional driver features.
 
 {{< alert icon="🐥" >}}
@@ -237,6 +237,10 @@ and the `system.tables` catalog.
 | `db_product`                | `"ClickHouse " + version()`                                       |
 | `db_version`                | `version()`                                                       |
 | `size`                      | `SELECT SUM(total_bytes) FROM system.tables WHERE database = ?`   |
+
+`--dbprops` and verbose JSON or YAML report the non-obsolete session settings from
+`system.settings`. Use `catalog` for the database being inspected, including a schema override.
+On servers that expose a `database` setting, that setting describes the session's database.
 
 #### Per-table fields
 

@@ -20,6 +20,8 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -802,9 +804,9 @@ func TestExecScript_StartCheck(t *testing.T) {
 			ctx, cancel := context.WithCancel(st.th.Context)
 			defer cancel()
 			var got []string
-			add := func(ctx context.Context, conn *sql.Conn, event string) {
+			add := func(ctx context.Context, db sqlz.DB, event string) {
 				var n int
-				require.NoError(t, conn.QueryRowContext(ctx, "SELECT count(*) FROM t").Scan(&n))
+				require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM t").Scan(&n))
 				got = append(got, fmt.Sprintf("%s %d", event, n))
 			}
 			grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
@@ -815,8 +817,8 @@ func TestExecScript_StartCheck(t *testing.T) {
 						add(ctx, conn, "end")
 					}, tc.startErr
 				}
-				support.Check = func(ctx context.Context, conn *sql.Conn) error {
-					add(ctx, conn, "check")
+				support.Check = func(ctx context.Context, db sqlz.DB) error {
+					add(ctx, db, "check")
 					return tc.checkErr
 				}
 			}}
@@ -827,6 +829,47 @@ func TestExecScript_StartCheck(t *testing.T) {
 				require.ErrorContains(t, err, tc.wantErr)
 			}
 			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestExecSQL_Check verifies that ExecSQL calls ScriptSupport.Check for a statement
+// that has completed, and only then.
+func TestExecSQL_Check(t *testing.T) {
+	const create = "CREATE TABLE t(a)"
+	for _, tc := range []struct {
+		name        string
+		stmt        string
+		classifyErr error
+		wantErr     string
+		wantChecks  int
+	}{
+		{"check", create, nil, "bad", 1},
+		{"failed", "CREATE TABLE t(", nil, "incomplete input", 0},
+		{"not_in_script", create, errors.New("not in a script"), "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScriptTest(t)
+			var checks int
+			grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
+				support.Classify = func(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
+					require.Equal(t, "CREATE", stmt.Verb)
+					return driver.StmtClass{}, tc.classifyErr
+				}
+				support.Check = func(ctx context.Context, db sqlz.DB) error {
+					checks++
+					var n int
+					require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM t").Scan(&n))
+					return errors.New("bad")
+				}
+			}}
+			_, err := libsq.ExecSQL(st.th.Context, grip, nil, tc.stmt)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+			require.Equal(t, tc.wantChecks, checks)
 		})
 	}
 }

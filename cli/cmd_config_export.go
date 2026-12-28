@@ -110,6 +110,13 @@ func execConfigExport(cmd *cobra.Command, _ []string) error {
 		return errz.Errorf("config export: --%s is specified, but empty", flag.FileOutput)
 	}
 
+	if dst, ok := ioz.ReplaceablePath(fpath); ok {
+		if err = checkOutputNotDatabase(dst); err != nil {
+			return err
+		}
+		fpath = dst // If fpath is a symlink, keep it, and replace its target.
+	}
+
 	// Create parent dirs at 0o700 (not os.ModePerm) because the export
 	// may contain credentials — restrict new dirs to the current user.
 	// Existing parent dirs keep their permissions; MkdirAll only sets
