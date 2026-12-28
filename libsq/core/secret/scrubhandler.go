@@ -86,7 +86,7 @@ func (s *Scrubber) scrubAttrs(attrs []slog.Attr) []slog.Attr {
 	return out
 }
 
-// scrubAttr returns a with its value scrubbed. The value is resolved, unless it's a stack trace.
+// scrubAttr returns a with its value scrubbed.
 func (s *Scrubber) scrubAttr(a slog.Attr) slog.Attr {
 	// A *errz.StackTrace is a slog.LogValuer, but the text handler looks for the type itself.
 	if st, ok := a.Value.Any().(*errz.StackTrace); ok {
@@ -104,9 +104,24 @@ func (s *Scrubber) scrubAttr(a slog.Attr) slog.Attr {
 		v = s.scrubAny(v)
 	default:
 	}
+
+	if a.Value.Kind() == slog.KindLogValuer {
+		// Keep it a slog.LogValuer: the text handler renames the key of an error, but not of a group,
+		// which is what most errors resolve to. Don't keep the original, because calling it again
+		// could return a different value.
+		v = slog.AnyValue(resolvedValue{v})
+	}
 	a.Value = v
 	return a
 }
+
+// resolvedValue is a slog.LogValuer that returns a value that's already resolved.
+type resolvedValue struct {
+	v slog.Value
+}
+
+// LogValue implements slog.LogValuer.
+func (r resolvedValue) LogValue() slog.Value { return r.v }
 
 // scrubAny returns v, which has kind slog.KindAny, scrubbed. If there's nothing to mask in v, the
 // handlers write the result as they would write v. The value in v is never changed.

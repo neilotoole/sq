@@ -139,6 +139,8 @@ type (
 	jsonPanic struct{ s string }
 	// lazy is a slog.LogValuer.
 	lazy struct{ v any }
+	// fickle is a slog.LogValuer that returns another value the second time.
+	fickle struct{ vals []string }
 )
 
 func (j *jsonErr) String() string { return "jsonErr" }
@@ -150,6 +152,12 @@ func (j *jsonPanic) String() string { return "jsonPanic" }
 func (j *jsonPanic) MarshalJSON() ([]byte, error) { panic("bad " + j.s) }
 
 func (l lazy) LogValue() slog.Value { return slog.AnyValue(l.v) }
+
+func (f *fickle) LogValue() slog.Value {
+	val := f.vals[0]
+	f.vals = f.vals[1:]
+	return slog.StringValue(val)
+}
 
 func TestScrubber_Handler_Values(t *testing.T) {
 	const pw = handlerPW
@@ -169,6 +177,7 @@ func TestScrubber_Handler_Values(t *testing.T) {
 		// The rest of the text is as the JSON handler writes it, without HTML escapes.
 		{"only in JSON", nested{&inner{"a<b", pw}}, `{"P":{"A":"a<b","B":"xxxxx"}}`},
 		{"LogValuer", lazy{lazy{pw}}, "xxxxx"},
+		{"LogValuer called once", &fickle{[]string{"clean", pw}}, "clean"},
 		{"LogValuer with a struct", lazy{struct{ A string }{pw}}, "{xxxxx}"},
 		{"nested groups", slog.GroupValue(slog.Group("a", "b", pw, "n", 1)), map[string]any{
 			"a": map[string]any{"b": "xxxxx", "n": 1.0},
@@ -217,6 +226,9 @@ func TestScrubber_Handler_Unchanged(t *testing.T) {
 		[]any{"resp", &http.Response{StatusCode: http.StatusOK}},
 	)
 	recordOnly := [][]any{{"stack", errz.Stacks(err)}, {"stack", errz.LastStack(err)}}
+	for _, key := range []string{"error", "stack"} {
+		argLists = append(argLists, []any{key, err}, []any{key, lazy{&http.Response{StatusCode: http.StatusOK}}})
+	}
 
 	pc, _, _, _ := runtime.Caller(0)
 	newRecord := func() slog.Record {
@@ -252,6 +264,38 @@ func TestScrubber_Handler_Unchanged(t *testing.T) {
 		for i, args := range recordOnly {
 			t.Run(fmt.Sprintf("%s/stack/%d", format, i), func(t *testing.T) {
 				requireSame(t, onRecord, args)
+			})
+		}
+	}
+}
+
+// TestScrubber_Handler_Layout verifies that the only change to these is the mask.
+func TestScrubber_Handler_Layout(t *testing.T) {
+	argLists := func(text string) [][]any {
+		err := errors.New("bad " + text)
+		return [][]any{
+			{"k", text},
+			{"error", err},
+			{"error", errz.Wrap(err, "open")},
+			{"error", errz.Combine(err, err)},
+			{"error", lazy{text}},
+			{"k", []string{"a", text}},
+			{slog.Group("g", "error", errz.Err(err), "k", text)},
+			{"resp", &http.Response{StatusCode: http.StatusOK, Header: http.Header{"X-Echo": {text}}}},
+		}
+	}
+
+	masked := argLists("xxxxx")
+	for format, newHandler := range logFormats {
+		for i, args := range argLists(handlerPW) {
+			t.Run(fmt.Sprintf("%s/%d", format, i), func(t *testing.T) {
+				got, want := &bytes.Buffer{}, &bytes.Buffer{}
+				gotRec, wantRec := slog.NewRecord(time.Time{}, 0, "m", 0), slog.NewRecord(time.Time{}, 0, "m", 0)
+				gotRec.Add(args...)
+				wantRec.Add(masked[i]...)
+				require.NoError(t, newScrubber(handlerPW).Handler(newHandler(got)).Handle(t.Context(), gotRec))
+				require.NoError(t, newHandler(want).Handle(t.Context(), wantRec))
+				require.Equal(t, want.String(), got.String())
 			})
 		}
 	}
