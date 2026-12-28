@@ -54,9 +54,10 @@ If the generated handle could include part of a URL password, `sq` uses `@source
 group instead. If that name is taken, it tries `@source2`, `@source3` and so on. It also logs a
 warning if [logging](/docs/config#logging) is on.
 
-When a URL is ambiguous, `sq add` and `sq ls` mask the entire location as `xxxxx`
-in redacted output, including JSON and YAML. This also applies to existing sources
-and sources with an explicit handle. The stored URL stays the same.
+When a URL is ambiguous, `sq add` and `sq ls` mask the entire location as `xxxxx`,
+or as `postgres://xxxxx` for Postgres, in redacted output, including JSON and YAML.
+This also applies to existing sources and sources with an explicit handle. The stored
+URL stays the same.
 
 You can usually omit `--driver` and let `sq` determine the driver type.
 Use `--active` to make the new source active. If there is no active source,

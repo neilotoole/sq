@@ -89,6 +89,16 @@ HANDLE      ACTIVE  DRIVER    LOCATION                                     OPTIO
 @sakila/pg  active  postgres  postgres://alice:hunter2@db.acme.com/sakila
 ```
 
+For Postgres, `sq` shows the value of a query parameter only if it knows that
+the value is safe to show, as for `sslmode`. It masks any other value, even if
+it isn't a secret. For example, `options` can set anything, so it's masked:
+
+```shell
+$ sq ls -v
+HANDLE      ACTIVE  DRIVER    LOCATION                                                                 OPTIONS
+@sakila/pg  active  postgres  postgres://alice:xxxxx@db.acme.com/sakila?sslmode=require&options=xxxxx
+```
+
 `--reveal` is a display flip on data that `sq` already has loaded. It applies
 to every command that prints a source location, plus
 [`sq config keyring get`](/docs/cmd/config-keyring-get), where it controls
@@ -136,6 +146,9 @@ location: postgres://alice:${env:DB_PW}@db.acme.com/sakila
 ```
 
 `sq` ships with four schemes: `keyring`, `env`, `file`, and `op`.
+
+Put all of a secret in the placeholder. `sq` can show text that's right next to
+a placeholder, because it can't tell that it's part of the secret.
 
 ### Literal dollar signs
 

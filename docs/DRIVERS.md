@@ -100,7 +100,9 @@ past drivers shipped without some of them. Work through the list.
    [`location.Loc`](../libsq/source/location/loc.go), which hides the location's secrets however
    it's printed, logged or encoded. Get its raw text from `src.Location.Reveal()`, and only to
    connect. Pass `src.Location` itself to logs and errors. Lint allows `Reveal` everywhere in
-   `drivers/`, so a review has to check where the text goes. Parsing is in
+   `drivers/`, so a review has to check where the text goes.
+   [Source locations](./LOCATIONS.md) says which method to use where, and how to add a grammar.
+   Only Postgres has one so far. For a driver without one, parsing and masking are in
    [`location.go`](../libsq/source/location/location.go):
    - Add the URL scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`. Add a scheme to
      `fileDBSchemes` only if its bare `scheme:path` form names a database file.
