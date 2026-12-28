@@ -183,6 +183,9 @@ const (
 	Arg      = "arg"
 	ArgUsage = "Set a string value to a variable"
 
+	ArgJSON      = "argjson"
+	ArgJSONUsage = "Set a JSON value to a variable: a number, boolean, null or string"
+
 	Config      = "config"
 	ConfigUsage = "Load config from here"
 

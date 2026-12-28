@@ -521,6 +521,9 @@ Things that have bitten contributors, beyond those covered above:
   or `rownum()-1` lexes as `rownum()` followed by the literal `-1`. A
   negative literal is parsed as unary minus, and `libsq/ast` folds it back
   into a literal.
+- **An arg reference means the same as a literal.** The renderer treats `$x` as the literal that's
+  equivalent to its value: a string for `--arg`, or a number, a boolean, `null` or a string for
+  `--argjson`. So `.a == $x` renders as `IS NULL` if `$x` is null.
 - **Arg references aren't aliases.** `:$x` is grammatically accepted (the
   `alias` rule's `ARG` branch) but rejected at AST-build time; an argument
   reference is a value placeholder, not a name. Use a plain or quoted alias

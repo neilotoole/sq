@@ -183,7 +183,7 @@ func (ru *Run) DB(ctx context.Context, src *source.Source, mode driver.AccessMod
 }
 
 // NewQueryContext returns a *libsq.QueryContext constructed from ru.
-func NewQueryContext(ru *Run, args map[string]string) *libsq.QueryContext {
+func NewQueryContext(ru *Run, args map[string]any) *libsq.QueryContext {
 	return &libsq.QueryContext{
 		Collection: ru.Config.Collection,
 		Grips:      ru.Grips,

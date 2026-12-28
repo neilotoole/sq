@@ -88,6 +88,11 @@ func TestLogCommand(t *testing.T) {
 			want: "slq",
 		},
 		{
+			name: "argjson_flag_before_cmd",
+			args: []string{"--argjson", "name", secret, "inspect", "@sakila"},
+			want: "slq",
+		},
+		{
 			name: "complete_arg_value_is_command_name",
 			args: []string{"__complete", "--arg", "name", "ls", ""},
 			want: "__complete",

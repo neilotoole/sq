@@ -691,11 +691,12 @@ These are optional, and only some drivers need them:
   ([#844](https://github.com/neilotoole/sq/issues/844),
   [#848](https://github.com/neilotoole/sq/issues/848)). SQLite, rqlite, DuckDB and Oracle use
   them.
-- **`Renderer.QuoteString`**: renders an SLQ string literal, an `--arg` value or a LIKE pattern. The
-  default doubles single quotes. ClickHouse, Databricks and BigQuery escape backslashes. MySQL and
-  MariaDB join quoted pieces with a backslash supplied by `QUOTE()` to preserve the connection
-  collation in both backslash modes. MySQL native functions with literal-only arguments, such as the
-  path in `JSON_VALUE()`, reject the resulting expression when the value contains a backslash.
+- **`Renderer.QuoteString`**: renders an SLQ string literal, an `--arg` value, an `--argjson` string
+  or a LIKE pattern. The default doubles single quotes. ClickHouse, Databricks and BigQuery escape
+  backslashes. MySQL and MariaDB join quoted pieces with a backslash supplied by `QUOTE()` to
+  preserve the connection collation in both backslash modes. MySQL native functions with
+  literal-only arguments, such as the path in `JSON_VALUE()`, reject the resulting expression when
+  the value contains a backslash.
 - **Name resolution** in the `Renderer`, for an engine that gives a name another meaning than the
   default SQL expects. `HavingAlias` (MySQL, MariaDB and BigQuery) names a result column in a
   `HAVING` by its alias. `ResultColsFirst` (BigQuery) is for an engine where a result column hides a

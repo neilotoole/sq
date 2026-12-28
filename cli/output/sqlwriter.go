@@ -5,10 +5,11 @@ package output
 // future render. Consumed by SQLWriter implementations and produced by
 // the slq command's --render-sql path.
 type SQLPayload struct {
-	// Args is the --arg map supplied to the query, if any.
+	// Args holds the query's --arg and --argjson variables, if any. Each
+	// value is a string, a json.Number, a bool, or nil for null.
 	// Values are already substituted into SQL; Args is reported so
 	// consumers can re-render later with different values.
-	Args map[string]string `json:"args,omitempty" yaml:"args,omitempty"`
+	Args map[string]any `json:"args,omitempty" yaml:"args,omitempty"`
 
 	// SLQ is the input SLQ query (post-preprocessing).
 	SLQ string `json:"slq" yaml:"slq"`
