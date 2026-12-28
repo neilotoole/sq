@@ -182,7 +182,8 @@ func TestExecScript_Error(t *testing.T) {
 			"s.sql:2: statement 2 failed (1 completed): ", "disallowed pragma", 0, 0,
 		},
 		{
-			"returning_lost", "INSERT INTO tbl VALUES (1) RETURNING\na;",
+			// SQLite can read 1_000, but rqlite's parser can't.
+			"returning_lost", "INSERT INTO tbl VALUES (1_000) RETURNING a;",
 			"s.sql:2: statement 2 failed (1 completed): ", "changes were kept, but the server didn't return the rows", 1, 0,
 		},
 		{

@@ -51,7 +51,7 @@ Run a script with `sq sql --src @rq --script schema.sql`. Each statement runs in
 so if one fails, what ran before it stays. `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` and `RELEASE` are
 errors: remove them from a `sqlite3` dump. A statement can take 10 seconds, unless the location has a
 higher `timeout`. Put many rows in each `INSERT`. Write `RETURNING` with a space after it: before
-rqlite 10.11, `sq` can't get the rows if a new line follows, and reports an error. Scripts need rqlite
+rqlite 10.10, `sq` can't get the rows if a new line follows, and reports an error. Scripts need rqlite
 7.18 or later, and a user with both the `query` and `execute` permissions.
 
 ## Notes

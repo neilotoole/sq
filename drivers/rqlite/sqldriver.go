@@ -182,7 +182,9 @@ func (s *sqStmt) queryUnified(ctx context.Context, args []driver.NamedValue, str
 	case results[0].Query != nil:
 		rows.QueryResult = *results[0].Query
 	case hasReturning(s.query):
-		// Before v10.11, the server looks for "RETURNING" with a space after it.
+		// The server returns the rows only if its own parser can read the statement,
+		// which it can't if a number has an underscore, such as 1_000. Before
+		// v10.10.0, it also needs a space after "RETURNING".
 		return nil, errz.New("rqlite: changes were kept, but the server didn't return the rows of the RETURNING clause")
 	}
 	return wrapRows(rows), nil
