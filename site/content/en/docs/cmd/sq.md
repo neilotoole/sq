@@ -88,6 +88,9 @@ has some consequences:
   the old content.
 - The new file has the old one's permissions, but not its extended attributes. Its access control
   list (ACL) is kept only on Linux.
+- If you don't own the old file, you become the owner of the new one. If you aren't in the old file's
+  group, the new file has a different group, and `sq` removes permissions as needed so that nobody
+  else gains access.
 
 The output can't be an existing SQLite or DuckDB database.
 

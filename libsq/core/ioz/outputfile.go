@@ -34,9 +34,10 @@ type OutputFile struct {
 // remove an open file, only Discard removes it.
 //
 // As with [os.Create], it's an error if path is an existing file that can't be
-// written. The file's permissions are kept, and its owner if possible. Its ACL
-// is kept only on Linux, and its other extended attributes are lost. The dir must
-// be writable too.
+// written. The file's permissions are kept, and its owner and group if possible.
+// If the group can't be kept, the permissions are reduced so that nobody gains
+// access. The ACL is kept only on Linux, and other extended attributes are lost.
+// The dir must be writable too.
 func NewOutputFile(ctx context.Context, path string) (*OutputFile, error) {
 	dst, ok := ReplaceablePath(path)
 	if !ok {
@@ -54,11 +55,9 @@ func NewOutputFile(ctx context.Context, path string) (*OutputFile, error) {
 	switch {
 	case err == nil:
 		perm = existing.Mode().Perm()
-		createPerm = perm
-		if acl = getACL(dst); acl != nil {
-			// The group bits are the ACL's mask, not what the group is allowed.
-			createPerm &^= 0o070
-		}
+		// At first, the temp file can have the wrong group.
+		createPerm = perm &^ 0o070
+		acl = getACL(dst)
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, errz.Err(err)
 	}
@@ -72,9 +71,22 @@ func NewOutputFile(ctx context.Context, path string) (*OutputFile, error) {
 	o := &OutputFile{File: f, tmp: tmp, dst: dst, stopRemove: func() bool { return true }}
 
 	if existing != nil {
-		keepOwner(tmp, existing)
-		if !setACL(tmp, acl) {
-			perm = createPerm
+		groupKept := keepOwner(tmp, existing)
+		switch {
+		case acl == nil && !groupKept:
+			// Members of the new group were in "other", and those of the old
+			// group now are. Allow only what both could do.
+			both := perm >> 3 & perm & 0o007
+			perm = perm&0o700 | both<<3 | both
+			fallthrough
+		case acl == nil:
+			if !setACL(tmp, nil) {
+				perm &^= 0o070
+			}
+		case !groupKept || !setACL(tmp, acl):
+			// Without the ACL, the permissions don't show who had access. With
+			// the wrong group, the ACL would give that group access.
+			perm &= 0o700
 		}
 		// This also restores any permissions that umask removed.
 		if err = chmodIfNeeded(tmp, perm); err != nil {
