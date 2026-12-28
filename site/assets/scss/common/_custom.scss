@@ -403,6 +403,47 @@ pre.chroma {
   border: none;
 }
 
+// Nord's comment color (#616e87) is too faint to read on its background: 2.4:1
+// contrast. This gray has 4.5:1, which is what WCAG AA asks for. It isn't bluish
+// like Nord's, so that it doesn't blend in with field names. These rules are here
+// because generate-syntax-css.sh overwrites _syntax.scss and _syntax-dark.scss.
+pre.chroma,
+[data-dark-mode] body pre.chroma {
+  .c,
+  .ch,
+  .cm,
+  .c1,
+  .cs {
+    color: #9c9c9c;
+  }
+}
+
+// Use Nord's brighter blue for field names, to set them apart from comments, and
+// yellow for true, false and null, which Nord colors the same as field names.
+pre.chroma code.language-yaml,
+pre.chroma code.language-json,
+[data-dark-mode] body pre.chroma code.language-yaml,
+[data-dark-mode] body pre.chroma code.language-json {
+  .nt {
+    color: #88c0d0;
+  }
+
+  .kc {
+    color: #ebcb8b;
+    font-weight: normal;
+  }
+}
+
+// Nord doesn't color plain YAML values. Use green, like quoted strings, which is
+// close to how sq colors YAML in a terminal.
+pre.chroma code.language-yaml,
+[data-dark-mode] body pre.chroma code.language-yaml {
+  .l,
+  .ld {
+    color: #a3be8c;
+  }
+}
+
 div.tabs-wrapper {
   background-color: transparent;
   margin-bottom: 1em;

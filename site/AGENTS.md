@@ -158,6 +158,7 @@ Uses Hugo's built-in Chroma (not highlight.js):
 - Themes: Nord (light and dark modes)
 - Generation: `generate-syntax-css.sh` creates SCSS files
 - Output: `assets/scss/components/_syntax.scss` and `_syntax-dark.scss`
+- Overrides: `assets/scss/common/_custom.scss`, because the generator overwrites its output files
 
 ### Link Checking
 
