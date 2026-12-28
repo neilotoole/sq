@@ -29,7 +29,7 @@
 "open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
 
 ### pg_j_2
-"open: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[\"host#x\":5432]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"open: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[\"host#x\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"host#x\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"host#x\":5432]"
 
 ### pg_j_3
 "open: user=\"alice\" password=\"s3cret\" host=\"localhost\" port=5432 database=\"original\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"s3cret\" host=\"localhost\" port=5432 database=\"original\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"s3cret\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
@@ -44,7 +44,7 @@
 "open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
 
 ### pg_j_7
-"open: user=\"alice\" password=\"s3cret?pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db\":5432]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"open: user=\"alice\" password=\"s3cret?pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db\":5432]\ntimeout: user=\"alice\" password=\"s3cret?pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db\":5432]\ncatalog: user=\"alice\" password=\"s3cret?pa55\" host=\"db\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db\":5432]"
 
 ### pg_j_8
 "open: user=\"alice\" password=\"s3cret#pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db\":5432]\ntimeout: user=\"alice\" password=\"s3cret#pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db\":5432]\ncatalog: user=\"alice\" password=\"s3cret#pa55\" host=\"db\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db\":5432]"
@@ -410,7 +410,7 @@
 "open: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"sakila\" timeout=0s params=map[\"application_name\":\"hostless\"] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"sakila\" timeout=10s params=map[\"application_name\":\"hostless\"] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[\"application_name\":\"hostless\"] fallbacks=[\"localhost\":5432]"
 
 ### pg_lit_206
-"open: user=\"alice\" password=\"p?ss\" host=\"localhost\" port=5432 database=\"sakila\" timeout=0s params=map[\"search_path\":\"reports\"] fallbacks=[\"localhost\":5432]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"open: user=\"alice\" password=\"p?ss\" host=\"localhost\" port=5432 database=\"sakila\" timeout=0s params=map[\"search_path\":\"reports\"] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"p?ss\" host=\"localhost\" port=5432 database=\"sakila\" timeout=10s params=map[\"search_path\":\"reports\"] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"p?ss\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
 
 ### pg_lit_207
 "open: user=\"localhost?dbname=sakila&application_name=sq\" password=\"\" host=\"cli\" port=5432 database=\"\" timeout=0s params=map[] fallbacks=[\"cli\":5432]\ntimeout: user=\"pguser\" password=\"\" host=\"localhost\" port=5432 database=\"sakila\" timeout=10s params=map[\"application_name\":\"sq@cli\"] fallbacks=[\"localhost\":5432]\ncatalog: user=\"pguser\" password=\"\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[\"application_name\":\"sq@cli\"] fallbacks=[\"localhost\":5432]"
@@ -527,7 +527,7 @@
 "open: user=\"pguser\" password=\"\" host=\"alice\" port=2024 database=\"\" timeout=0s params=map[] fallbacks=[\"alice\":2024]\ntimeout: user=\"pguser\" password=\"\" host=\"alice\" port=2024 database=\"\" timeout=10s params=map[] fallbacks=[\"alice\":2024]\ncatalog: user=\"pguser\" password=\"\" host=\"alice\" port=2024 database=\"cat\" timeout=0s params=map[] fallbacks=[\"alice\":2024]"
 
 ### pg_lit_52
-"open: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[\"host#x\":5432]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"open: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[\"host#x\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"host#x\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"host#x\":5432]"
 
 ### pg_lit_53
 "open: user=\"sakila\" password=\"abc_\\\";''\\\\'_*&-  9\\\"\\\"'' \" host=\"localhost\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]\ntimeout: user=\"sakila\" password=\"abc_\\\";''\\\\'_*&-  9\\\"\\\"'' \" host=\"localhost\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"sakila\" password=\"abc_\\\";''\\\\'_*&-  9\\\"\\\"'' \" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
@@ -710,13 +710,13 @@
 "open: user=\"u\" password=\"a&b\" host=\"h\" port=1 database=\"d\" timeout=0s params=map[] fallbacks=[\"h\":1]\ntimeout: user=\"u\" password=\"a&b\" host=\"h\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"h\":1]\ncatalog: user=\"u\" password=\"a&b\" host=\"h\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":1]"
 
 ### pg_pw_2
-"open: user=\"u\" password=\"a?b\" host=\"h\" port=1 database=\"d\" timeout=0s params=map[] fallbacks=[\"h\":1]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"open: user=\"u\" password=\"a?b\" host=\"h\" port=1 database=\"d\" timeout=0s params=map[] fallbacks=[\"h\":1]\ntimeout: user=\"u\" password=\"a?b\" host=\"h\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"h\":1]\ncatalog: user=\"u\" password=\"a?b\" host=\"h\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":1]"
 
 ### pg_pw_3
-"open: user=\"u\" password=\"a[b\" host=\"h\" port=1 database=\"d\" timeout=0s params=map[] fallbacks=[\"h\":1]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"open: user=\"u\" password=\"a[b\" host=\"h\" port=1 database=\"d\" timeout=0s params=map[] fallbacks=[\"h\":1]\ntimeout: user=\"u\" password=\"a[b\" host=\"h\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"h\":1]\ncatalog: user=\"u\" password=\"a[b\" host=\"h\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":1]"
 
 ### pg_pw_4
-"open: user=\"u\" password=\"a\\\\b\" host=\"h\" port=1 database=\"d\" timeout=0s params=map[] fallbacks=[\"h\":1]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"open: user=\"u\" password=\"a\\\\b\" host=\"h\" port=1 database=\"d\" timeout=0s params=map[] fallbacks=[\"h\":1]\ntimeout: user=\"u\" password=\"a\\\\b\" host=\"h\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"h\":1]\ncatalog: user=\"u\" password=\"a\\\\b\" host=\"h\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":1]"
 
 ### pg_pw_5
 "open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"u\" password=\"a@b\" host=\"h\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"h\":1]\ncatalog: user=\"u\" password=\"a@b\" host=\"h\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":1]"
@@ -842,7 +842,7 @@
 "open: user=\"alice\" password=\"pa\\nword\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"pa\\nword\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"pa\\nword\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"
 
 ### pg_val_newline_2
-"open: user=\"alice\" password=\"pa\\nword\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"open: user=\"alice\" password=\"pa\\nword\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"pa\\nword\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"pa\\nword\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"
 
 ### pg_val_quote_1
 "open: user=\"alice\" password=\"pa\\\"wo'rd\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"pa\\\"wo'rd\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"pa\\\"wo'rd\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"

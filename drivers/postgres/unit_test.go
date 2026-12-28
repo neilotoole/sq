@@ -1,13 +1,18 @@
 package postgres
 
 import (
+	"cmp"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/core/execz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -18,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // pgLoc is a sample postgres connection location for unit tests
@@ -387,4 +393,140 @@ func TestGetPoolConfig_PathlessURLTimeout(t *testing.T) {
 	require.Equal(t, "sakila", cfg.ConnConfig.Database)
 	require.Equal(t, "sq@cli", cfg.ConnConfig.RuntimeParams["application_name"])
 	require.Equal(t, 7*time.Second, cfg.ConnConfig.ConnectTimeout)
+}
+
+// TestGetPoolConfig_RewriteKeepsUserinfo checks that a password with a "?" in it is
+// kept when the database or timeout is changed, and that a catalog's name can have
+// any character in it.
+func TestGetPoolConfig_RewriteKeepsUserinfo(t *testing.T) {
+	const pgURL = "postgres://alice:p?ss@localhost/sakila"
+	// The text is what pgx reads, whether or not the location is marked as resolved.
+	for _, loc := range []location.Loc{
+		location.ParseLiteral(drivertype.Pg, pgURL), location.Parse(drivertype.None, pgURL),
+	} {
+		for _, catalog := range []string{"", "my db/?#%", "a$$b$ c", "${env:X}"} {
+			for _, timeout := range []time.Duration{0, 10 * time.Second} {
+				src := &source.Source{
+					Location: loc,
+					Catalog:  catalog,
+					Options:  options.Options{driver.OptConnOpenTimeout.Key(): timeout},
+				}
+				cfg, err := getPoolConfig(src, true)
+				require.NoError(t, err)
+				require.Equal(t, "alice", cfg.ConnConfig.User)
+				require.Equal(t, "p?ss", cfg.ConnConfig.Password)
+				require.Equal(t, "localhost", cfg.ConnConfig.Host)
+				require.Equal(t, cmp.Or(catalog, "sakila"), cfg.ConnConfig.Database)
+				require.Equal(t, timeout, cfg.ConnConfig.ConnectTimeout)
+			}
+		}
+	}
+}
+
+// TestGetPoolConfig_RewriteKeepsHost checks that an "@" in a param isn't read as the
+// end of the userinfo after another param is removed.
+func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
+	// Otherwise pgx can use the developer's password for a location with none.
+	t.Setenv("PGPASSWORD", "")
+	t.Setenv("PGPASSFILE", filepath.Join(tu.TempDir(t), "pgpass"))
+
+	for _, tc := range []struct {
+		loc, catalog, user, password, host string
+		tools                              bool
+	}{
+		{
+			loc:     "postgres://localhost?dbname=sakila&search_path=a/b&user=alice@corp",
+			catalog: "sakila", user: "alice@corp", host: "localhost", tools: true,
+		},
+		{
+			loc:     "postgres://h?dbname=d&search_path=/tmp&user=u&password=p@ss",
+			catalog: "d", user: "u", password: "p@ss", host: "h", tools: true,
+		},
+		{
+			loc:     "postgres://localhost:5432?user=alice&password=p@ss",
+			catalog: "x", user: "alice", password: "p@ss", host: "localhost",
+		},
+		{
+			loc:     "postgres://localhost?user=alice&password=p@ss",
+			catalog: "x", user: "alice", password: "p@ss", host: "localhost",
+		},
+	} {
+		for _, timeout := range []time.Duration{0, 10 * time.Second} {
+			t.Run(tc.loc+"/"+timeout.String(), func(t *testing.T) {
+				src := &source.Source{
+					Location: location.ParseLiteral(drivertype.Pg, tc.loc),
+					Catalog:  tc.catalog,
+					Options:  options.Options{driver.OptConnOpenTimeout.Key(): timeout},
+				}
+				check := func(cfg *pgconn.Config) {
+					t.Helper()
+					require.Equal(t, tc.user, cfg.User)
+					require.Equal(t, tc.password, cfg.Password)
+					require.Equal(t, tc.host, cfg.Host)
+					require.Equal(t, tc.catalog, cfg.Database)
+					require.Equal(t, timeout, cfg.ConnectTimeout)
+					require.NotContains(t, cfg.RuntimeParams, "search_path")
+				}
+
+				poolCfg, err := getPoolConfig(src, true)
+				require.NoError(t, err)
+				check(&poolCfg.ConnConfig.Config)
+				if !tc.tools {
+					return
+				}
+
+				for _, newCmd := range []func() (*execz.Cmd, error){
+					func() (*execz.Cmd, error) { return DumpCatalogCmd(src, &ToolParams{}) },
+					func() (*execz.Cmd, error) { return RestoreCatalogCmd(src, &ToolParams{}) },
+					func() (*execz.Cmd, error) { return ExecCmd(src, &ExecToolParams{}) },
+				} {
+					cmd, err := newCmd()
+					require.NoError(t, err)
+					cfg, err := pgconn.ParseConfig(cmd.Args[slices.Index(cmd.Args, "-d")+1])
+					require.NoError(t, err)
+					check(cfg)
+				}
+			})
+		}
+	}
+}
+
+// TestGetPoolConfig_KeywordString checks that a keyword string still works if
+// nothing in it has to change, and is an error otherwise.
+func TestGetPoolConfig_KeywordString(t *testing.T) {
+	for _, loc := range []string{
+		"host=h user=alice password=p@ss dbname=sakila",
+		"host=h user=alice password=p@ss dbname=sakila application_name=postgres://x",
+	} {
+		src := &source.Source{Location: location.ParseLiteral(drivertype.Pg, loc), Catalog: "sakila"}
+		cfg, err := getPoolConfig(src, false)
+		require.NoError(t, err)
+		require.Equal(t, loc, cfg.ConnString())
+
+		_, err = getPoolConfig(src, true) // Sets the timeout.
+		require.EqualError(t, err, "invalid PostgreSQL connection string")
+		src.Catalog = "other"
+		_, err = getPoolConfig(src, false)
+		require.EqualError(t, err, "invalid PostgreSQL connection string")
+	}
+}
+
+// TestGetPoolConfig_RewriteUnparsed checks two URLs that sq can't edit by its own
+// reading of them: the first is ambiguous, and the second doesn't parse. Without an
+// override, the second doesn't connect.
+func TestGetPoolConfig_RewriteUnparsed(t *testing.T) {
+	for loc, password := range map[string]string{
+		"postgres://h:1/d?user=u&password=p&application_name=@": "p",
+		"postgres://u:a@b@h:1/d":                                "a@b",
+	} {
+		for _, catalog := range []string{"", "x"} {
+			src := &source.Source{Location: location.ParseLiteral(drivertype.Pg, loc), Catalog: catalog}
+			cfg, err := getPoolConfig(src, true)
+			require.NoError(t, err)
+			require.Equal(t, "u", cfg.ConnConfig.User)
+			require.Equal(t, password, cfg.ConnConfig.Password)
+			require.Equal(t, "h", cfg.ConnConfig.Host)
+			require.Equal(t, cmp.Or(catalog, "d"), cfg.ConnConfig.Database)
+		}
+	}
 }

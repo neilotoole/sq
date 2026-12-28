@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -972,7 +973,7 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 	if err != nil {
 		return nil, err
 	}
-	// Check only the config that will be used. When parsePoolConfig rewrites
+	// Check only the config that will be used. When rewriteUnparsed changes
 	// the location, it escapes each '@' in the password.
 	if err = checkHosts(poolCfg.ConnConfig); err != nil {
 		return nil, err
@@ -998,13 +999,78 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		return poolCfg, nil
 	}
 
+	// pgx reads the text as it is, even if src's location isn't resolved.
+	text := src.Location.Reveal()
+	loc := location.ParseLiteral(drivertype.Pg, text)
+	// Don't look for "://", because "host=h dbname=postgres://x" is a keyword string.
+	isURL := strings.HasPrefix(text, "postgres://") || strings.HasPrefix(text, "postgresql://")
+	if isURL && !loc.Ambiguous() {
+		text, err = rewriteURL(loc, src.Catalog, timeout, setCatalog, setTimeout, catalogOnly)
+	} else {
+		text, err = rewriteUnparsed(src, timeout, setCatalog, setTimeout, catalogOnly)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	poolCfg, err = pgxpool.ParseConfig(text)
+	if err != nil {
+		return nil, configParseError(err)
+	}
+	return poolCfg, nil
+}
+
+// rewriteURL returns the text of loc, a URL that sq reads as pgx does, with the
+// overrides of parsePoolConfig.
+func rewriteURL(loc location.Loc, catalog string, timeout time.Duration,
+	setCatalog, setTimeout, catalogOnly bool,
+) (string, error) {
+	var err error
+	if setCatalog {
+		if loc, err = loc.WithDatabase(catalog); err != nil {
+			return "", err
+		}
+	}
+
+	var add []string
+	if setTimeout {
+		add = append(add, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
+	}
+	loc, err = loc.EditParams(func(key, value string) (string, bool) {
+		switch {
+		// pgx gives both spellings of the database param precedence over the path.
+		case setCatalog && (key == "dbname" || key == "database"),
+			setTimeout && key == "connect_timeout",
+			catalogOnly && strings.EqualFold(key, "search_path"):
+			return "", false
+		case catalogOnly && key == "options":
+			return withoutSearchPath(value), true
+		default:
+			return value, true
+		}
+	}, add...)
+	if err != nil {
+		return "", err
+	}
+	return loc.Reveal(), nil
+}
+
+// rewriteUnparsed returns the text of src's location with the overrides of
+// parsePoolConfig. It's for a keyword string, and for a URL in which sq can't tell
+// what the password is. It parses the location with dburl, which doesn't read it as
+// pgx does. With an override, that lets some URLs connect that don't without one,
+// such as "postgres://u:a@b@h/d" and "postgres://localhost?user=alice&password=p@ss".
+// It can go once sq rejects both of those, and changes keyword strings in another way.
+func rewriteUnparsed(src *source.Source, timeout time.Duration,
+	setCatalog, setTimeout, catalogOnly bool,
+) (string, error) {
 	var base, query string
 	if setCatalog || setTimeout {
 		// pgx reads a literal # as data. Escape it before the generic URL
 		// parser can treat the rest of the connection string as a fragment.
 		u, parseErr := dburl.Parse(strings.ReplaceAll(src.Location.Reveal(), "#", "%23"))
 		if parseErr != nil {
-			return nil, configParseError(parseErr)
+			return "", configParseError(parseErr)
 		}
 		switch {
 		case setCatalog:
@@ -1025,7 +1091,7 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		var found bool
 		_, query, found = strings.Cut(rest, "?")
 		if !found {
-			return poolCfg, nil
+			return src.Location.Reveal(), nil
 		}
 		base = strings.TrimSuffix(src.Location.Reveal(), "?"+query)
 	}
@@ -1060,11 +1126,7 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 	if len(params) > 0 {
 		base += "?" + strings.Join(params, "&")
 	}
-	poolCfg, err = pgxpool.ParseConfig(base)
-	if err != nil {
-		return nil, configParseError(err)
-	}
-	return poolCfg, nil
+	return base, nil
 }
 
 // Postgres splits startup options on unescaped whitespace, then removes
