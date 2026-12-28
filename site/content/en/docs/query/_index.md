@@ -685,7 +685,8 @@ answer
 ## Predefined variables
 
 Use `--arg` to pass a value to a query. For example, `--arg first TOM` sets `$first` to `TOM`. The
-value is always a string, so `--arg id 38` sets `$id` to `"38"`.
+value is always a string, so `--arg id 38` sets `$id` to `"38"`. There's no way yet to pass a number
+or a boolean ([#2423](https://github.com/neilotoole/sq/issues/2423)).
 
 This flag form may look unusual: the name and the value are separate, and you repeat the flag for
 each variable. It's designed to match [jq's `--arg`](https://jqlang.org/manual/#--arg).
