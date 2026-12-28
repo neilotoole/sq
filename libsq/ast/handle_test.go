@@ -43,7 +43,7 @@ func TestExtractHandles(t *testing.T) {
 			want:  []string{"@sakila_ms", "@sakila_pg"},
 		},
 		{
-			input: "@missing_first.actor | @missing_later",
+			input: "@missing_first.actor | join(@missing_later.film, .actor_id)",
 			want:  []string{"@missing_first", "@missing_later"},
 		},
 		{

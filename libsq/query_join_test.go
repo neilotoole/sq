@@ -781,6 +781,67 @@ var (
 	}
 )
 
+// TestQuery_join_listedTables verifies that a table listed before a join must be
+// one that a join reads. The two can name the same source in different ways: by
+// its handle, as @active, or not at all, which means the leftmost table's source.
+func TestQuery_join_listedTables(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		query   string
+		wantErr string
+	}{
+		{query: `.actor, .film_actor | join(.film_actor, .actor_id)`},
+		{query: `.actor, .film_actor | join(@sakila_sl3.film_actor, .actor_id)`},
+		{query: `.actor, .film_actor | join(@active.film_actor, .actor_id)`},
+		{query: `.actor, @sakila_sl3.film_actor | join(.film_actor, .actor_id)`},
+		{query: `.actor, @active.film_actor | join(.film_actor, .actor_id)`},
+		{query: `@sakila_duck.actor, .film_actor | join(@sakila_duck.film_actor, .actor_id)`},
+		{query: `@sakila_duck.actor, @sakila_sl3.film_actor | join(@active.film_actor, .actor_id)`},
+		{query: `.actor, .film_actor:fa | join(.film_actor:fa, .actor_id)`},
+		{query: `.actor, .film_actor | join(.film_actor:fa, .actor_id)`},
+		{query: `.actor, .film_actor, .film | join(.film_actor, .actor_id) | join(.film, .film_id)`},
+
+		{query: `.actor, .film_actor`, wantErr: "table .film_actor has no matching join"},
+		{query: `.actor, .film | join(.film_actor, .actor_id)`, wantErr: "table .film has no matching join"},
+		{
+			query:   `.actor, .film_actor, .film_actor | join(.film_actor, .actor_id)`,
+			wantErr: "table .film_actor has no matching join",
+		},
+		{
+			query:   `.actor, .film_actor:x | join(.film_actor:y, .actor_id)`,
+			wantErr: "table .film_actor has no matching join",
+		},
+		{
+			query:   `.actor, @sakila_duck.film_actor | join(.film_actor, .actor_id)`,
+			wantErr: "table @sakila_duck.film_actor has no matching join",
+		},
+		{
+			// The join reads the table of the leftmost table's source.
+			query:   `@sakila_duck.actor, @sakila_sl3.film_actor | join(.film_actor, .actor_id)`,
+			wantErr: "table @sakila_sl3.film_actor has no matching join",
+		},
+	} {
+		t.Run(tu.Name(tc.query), func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			coll := th.NewCollection(sakila.SL3, sakila.Duck)
+			_, err := coll.SetActive(sakila.SL3, false)
+			require.NoError(t, err)
+
+			qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+			sink, err := th.QuerySLQWithContext(tc.query+" | .[0:3]", qc)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 3)
+		})
+	}
+}
+
 // TestQuery_join_unqualified_uses_leftmost_source verifies that a join
 // table without a handle belongs to the source of the leftmost table, not
 // to the active source or to the source of the preceding join table. The

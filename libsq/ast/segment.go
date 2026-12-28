@@ -199,3 +199,85 @@ func (s *SegmentNode) Next() *SegmentNode {
 
 	return nil
 }
+
+// segmentElemKind is the kind of an element of a segment.
+type segmentElemKind int
+
+const (
+	// elemClause is an element that must be its segment's only one, such as a
+	// handle, where() or a row range.
+	elemClause segmentElemKind = iota
+	elemTable
+	elemColumn
+)
+
+// verifySegments returns an error if an element of a is where a query would
+// ignore it:
+//
+//   - A comma can only separate tables, as in ".a, .b | join(.b, .id)", or
+//     columns. Any other element must be its segment's only one.
+//   - A source or table can only be named at the start of the query, as in
+//     "@src | .tbl", "@src.tbl" or ".tbl", or in a join. Naming the source
+//     again, as in "@src | @src.tbl", is harmless, and is allowed.
+//
+// It must run before the narrow functions, which need valid segments.
+func verifySegments(a *AST) error {
+	for i, seg := range a.segs {
+		elems := seg.Children()
+		if len(elems) == 0 {
+			continue
+		}
+
+		// A selector is a table in the first segment, or in the one after a
+		// handle: see narrowTblSel.
+		var handle string
+		if first := a.segs[0].Children(); i == 1 && len(first) > 0 {
+			if node, ok := first[0].(*HandleNode); ok {
+				handle = node.Handle()
+			}
+		}
+		selKind := elemColumn
+		if i == 0 || handle != "" {
+			selKind = elemTable
+		}
+
+		var firstKind segmentElemKind
+		for j, elem := range elems {
+			var kind segmentElemKind
+			switch elem := elem.(type) {
+			case *HandleNode:
+				if i > 0 {
+					return errorf("invalid query: {%s} isn't at the start of the query", segmentElemText(elem))
+				}
+			case *TblSelectorNode:
+				if i > 0 && elem.Handle() != handle {
+					return errorf("invalid query: {%s} isn't at the start of the query", segmentElemText(elem))
+				}
+				kind = elemTable
+			case *SelectorNode:
+				kind = selKind
+			case ResultColumn:
+				kind = elemColumn
+			default:
+			}
+
+			if j == 0 {
+				firstKind = kind
+				continue
+			}
+			if kind != firstKind || kind == elemClause {
+				return errorf("invalid query: {%s} can't share a segment with {%s}",
+					segmentElemText(elem), segmentElemText(elems[0]))
+			}
+		}
+	}
+	return nil
+}
+
+// segmentElemText returns the text of an element of a segment.
+func segmentElemText(elem Node) string {
+	if tbl, ok := elem.(*TblSelectorNode); ok {
+		return tbl.Handle() + tbl.Text()
+	}
+	return elem.Text()
+}

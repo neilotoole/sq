@@ -944,10 +944,7 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 			}
 			continue
 		case segSource:
-			if len(chunks) > 1 {
-				return nil, errz.Errorf("invalid query: table selector {%s} can't follow a subquery",
-					seg.Text())
-			}
+			// It's at the start of the query: see ast's verifySegments.
 			cur.add(seg, kind)
 			continue
 		case segProject:

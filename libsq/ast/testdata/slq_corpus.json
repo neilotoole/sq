@@ -64,6 +64,10 @@
     "result": "ok"
   },
   {
+    "query": ".a",
+    "result": "ok"
+  },
+  {
     "query": ".a != .b <= .c",
     "result": "ok"
   },
@@ -224,6 +228,46 @@
     "result": "ok"
   },
   {
+    "query": ".a | .v, .a.w, count, sum(.v):s, .v + 1, \"x\", $x",
+    "result": "ok"
+  },
+  {
+    "query": ".a | .v, @o.b",
+    "result": "invalid query: {@o.b} isn't at the start of the query"
+  },
+  {
+    "query": ".a | .v, unique",
+    "result": "invalid query: {unique} can't share a segment with {.v}"
+  },
+  {
+    "query": ".a | @o",
+    "result": "invalid query: {@o} isn't at the start of the query"
+  },
+  {
+    "query": ".a | @o.b",
+    "result": "invalid query: {@o.b} isn't at the start of the query"
+  },
+  {
+    "query": ".a | join(.b, .v), .a.v",
+    "result": "invalid query: {.a.v} can't share a segment with {join(.b,.v)}"
+  },
+  {
+    "query": ".a | unique, .v",
+    "result": "invalid query: {.v} can't share a segment with {unique}"
+  },
+  {
+    "query": ".a | where(.v > 1) | order_by(.v-) | unique | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": ".a | where(.v > 1), order_by(.v-)",
+    "result": "invalid query: {order_by(.v-)} can't share a segment with {where(.v>1)}"
+  },
+  {
+    "query": ".a | where(.v > 1), where(.w > 1)",
+    "result": "invalid query: {where(.w>1)} can't share a segment with {where(.v>1)}"
+  },
+  {
     "query": ".a || .b || .c",
     "result": "ok"
   },
@@ -232,20 +276,60 @@
     "result": "line 1, col 3: unexpected '#'"
   },
   {
-    "query": ".a, .b | join(.c, .v)",
-    "result": "table .b has no matching join"
+    "query": ".a, .[0:3]",
+    "result": "invalid query: {.[0:3]} can't share a segment with {.a}"
   },
   {
-    "query": ".a, .b, .b | join(.b, .v)",
-    "result": "table .b has no matching join"
+    "query": ".a, .b | join(.b, .v)",
+    "result": "ok"
   },
   {
-    "query": ".a, .b, .c | join(.b, .v)",
-    "result": "table .c has no matching join"
+    "query": ".a, .b, join(.b, .v)",
+    "result": "invalid query: {join(.b,.v)} can't share a segment with {.a}"
   },
   {
-    "query": ".a, .b:x | join(.b:y, .v)",
-    "result": "table .b has no matching join"
+    "query": ".a, .b.zzz | join(.b, .v)",
+    "result": "table selector .b.zzz must have only one name"
+  },
+  {
+    "query": ".a, .v + 1",
+    "result": "invalid query: {.v+1} can't share a segment with {.a}"
+  },
+  {
+    "query": ".a, 1",
+    "result": "invalid query: {1} can't share a segment with {.a}"
+  },
+  {
+    "query": ".a, @o",
+    "result": "invalid query: {@o} can't share a segment with {.a}"
+  },
+  {
+    "query": ".a, @o.b | join(@o.b, .v)",
+    "result": "ok"
+  },
+  {
+    "query": ".a, count",
+    "result": "invalid query: {count} can't share a segment with {.a}"
+  },
+  {
+    "query": ".a, group_by(.v)",
+    "result": "invalid query: {group_by(.v)} can't share a segment with {.a}"
+  },
+  {
+    "query": ".a, join(.b, .v)",
+    "result": "invalid query: {join(.b,.v)} can't share a segment with {.a}"
+  },
+  {
+    "query": ".a, order_by(.v)",
+    "result": "invalid query: {order_by(.v)} can't share a segment with {.a}"
+  },
+  {
+    "query": ".a, unique",
+    "result": "invalid query: {unique} can't share a segment with {.a}"
+  },
+  {
+    "query": ".a, where(.v > 1)",
+    "result": "invalid query: {where(.v>1)} can't share a segment with {.a}"
   },
   {
     "query": ".actor",
@@ -365,7 +449,7 @@
   },
   {
     "query": ".actor | .[0:5] | count | @sakila.film",
-    "result": "ok"
+    "result": "invalid query: {@sakila.film} isn't at the start of the query"
   },
   {
     "query": ".actor | .[0:5] | group_by(.rn) | order_by(.RN-) | rownum():rn, count:n",
@@ -605,10 +689,6 @@
   },
   {
     "query": ".actor | 1000-.actor_id:actor_id | order_by(.actor_id) | .[0:3]",
-    "result": "ok"
-  },
-  {
-    "query": ".actor | @nope",
     "result": "ok"
   },
   {
@@ -1289,7 +1369,7 @@
   },
   {
     "query": ".amount,.x | unique",
-    "result": "table .x has no matching join"
+    "result": "ok"
   },
   {
     "query": ".b == 1 || .a == null",
@@ -1321,19 +1401,19 @@
   },
   {
     "query": ".customer_id, count:n | group_by(.customer_id) | having(_stddev(.n) > 40)",
-    "result": "ok"
+    "result": "invalid query: {count:n} can't share a segment with {.customer_id}"
   },
   {
     "query": ".customer_id, count:n, \"FROM \\\"A\\\"                  AS \\\"B\\\"\":txt | group_by(.customer_id) | having(.n > 40) | .[0:3] | .customer_id",
-    "result": "ok"
+    "result": "invalid query: {count:n} can't share a segment with {.customer_id}"
   },
   {
     "query": ".customer_id,count:n | group_by(.customer_id)",
-    "result": "ok"
+    "result": "invalid query: {count:n} can't share a segment with {.customer_id}"
   },
   {
     "query": ".customer_id,count:n | order_by(.n-,.customer_id) | group_by(.customer_id) | unique",
-    "result": "ok"
+    "result": "invalid query: {count:n} can't share a segment with {.customer_id}"
   },
   {
     "query": ".data",
@@ -1501,11 +1581,11 @@
   },
   {
     "query": ".first_name,.actor_id | order_by(.actor_id-)",
-    "result": "table .actor_id has no matching join"
+    "result": "ok"
   },
   {
     "query": ".first_name,.x | unique",
-    "result": "table .x has no matching join"
+    "result": "ok"
   },
   {
     "query": ".first_name:a | unique",
@@ -1529,11 +1609,11 @@
   },
   {
     "query": ".id,.fn | order_by(.actor_id-,.id) | .id,.fn:actor_id | .[0:3]",
-    "result": "table .fn has no matching join"
+    "result": "ok"
   },
   {
     "query": ".id,.fn:actor_id | .[0:3]",
-    "result": "table .fn has no matching join"
+    "result": "ok"
   },
   {
     "query": ".images | .data | .[0]",
@@ -1541,27 +1621,27 @@
   },
   {
     "query": ".l,.x | order_by(.x-) | .x:x,.y | .[0:3]",
-    "result": "table .x has no matching join"
+    "result": "ok"
   },
   {
     "query": ".l,.x | order_by(.x-,.y) | group_by(.x,.y) | .x:x,.y,count:n | .[0:3]",
-    "result": "table .x has no matching join"
+    "result": "ok"
   },
   {
     "query": ".l,count:z | group_by(.l) | .[0:3]",
-    "result": "ok"
+    "result": "invalid query: {count:z} can't share a segment with {.l}"
   },
   {
     "query": ".l:w,.x+1:z | .[0:3]",
-    "result": "ok"
+    "result": "invalid query: {.x+1:z} can't share a segment with {.l}"
   },
   {
     "query": ".l:y,count:n | group_by(.l) | .[0:3]",
-    "result": "ok"
+    "result": "invalid query: {count:n} can't share a segment with {.l}"
   },
   {
     "query": ".last_name,.actor_id | order_by(.actor_id-) | .actor.actor_id:actor_id,.first_name | .[0:3]",
-    "result": "table .actor_id has no matching join"
+    "result": "ok"
   },
   {
     "query": ".lb | where(.name == \"\" || .name == \"a\")",
@@ -1801,23 +1881,23 @@
   },
   {
     "query": ".s:z,1:c | order_by(.z-)",
-    "result": "ok"
+    "result": "invalid query: {1:c} can't share a segment with {.s}"
   },
   {
     "query": ".s:z,count:n | group_by(.z)",
-    "result": "ok"
+    "result": "invalid query: {count:n} can't share a segment with {.s}"
   },
   {
     "query": ".s:z,count:n | group_by(.z) | having(max(.c)==1)",
-    "result": "ok"
+    "result": "invalid query: {count:n} can't share a segment with {.s}"
   },
   {
     "query": ".s:z,count:n | group_by(.z,.c)",
-    "result": "ok"
+    "result": "invalid query: {count:n} can't share a segment with {.s}"
   },
   {
     "query": ".s:z,count:n | unique",
-    "result": "ok"
+    "result": "invalid query: {count:n} can't share a segment with {.s}"
   },
   {
     "query": ".schemata | .catalog_name | unique",
@@ -1837,23 +1917,23 @@
   },
   {
     "query": ".staff_id, count:n, sum(.amount):n | group_by(.staff_id) | having(.N > 40)",
-    "result": "ok"
+    "result": "invalid query: {count:n} can't share a segment with {.staff_id}"
   },
   {
     "query": ".staff_id, rownum() + 1:rn, count:n | group_by(.staff_id) | having(.rn > 1)",
-    "result": "ok"
+    "result": "invalid query: {rownum()+1:rn} can't share a segment with {.staff_id}"
   },
   {
     "query": ".staff_id, rownum():rn, count:n | group_by(.staff_id) | having(.n > 1)",
-    "result": "ok"
+    "result": "invalid query: {rownum()} can't share a segment with {.staff_id}"
   },
   {
     "query": ".staff_id, rownum():rn, count:n | group_by(.staff_id) | having(.rn > 1)",
-    "result": "ok"
+    "result": "invalid query: {rownum()} can't share a segment with {.staff_id}"
   },
   {
     "query": ".staff_id:k, count:n | group_by(.staff_id) | having(sum(.k) > 2 && .k > 0)",
-    "result": "ok"
+    "result": "invalid query: {count:n} can't share a segment with {.staff_id}"
   },
   {
     "query": ".t | where(.a == \"{\\\"x\\\":2}\") | .c",
@@ -1877,11 +1957,11 @@
   },
   {
     "query": ".x+1:z,.l | order_by(.z-,.w)",
-    "result": "ok"
+    "result": "invalid query: {.l} can't share a segment with {.x+1:z}"
   },
   {
     "query": ".x, \"#\" # note\n| .b",
-    "result": "segment [0] has more than one element node type: [*ast.ExprElementNode, *ast.TblSelectorNode]"
+    "result": "invalid query: {\"#\"} can't share a segment with {.x}"
   },
   {
     "query": ".x,.actor.first_name:z,.l | .[0:3]",
@@ -1889,95 +1969,95 @@
   },
   {
     "query": ".x,.actor.first_name:z,1000-.x:l | order_by(.z-,.x)",
-    "result": "table selector .actor.first_name must have only one name"
+    "result": "invalid query: {1000-.x:l} can't share a segment with {.x}"
   },
   {
     "query": ".x,.l | .[0:3]",
-    "result": "table .l has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.l:w,.y:z | .[0:3]",
-    "result": "table .l has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.l:z | .[0:3]",
-    "result": "table .l has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y | order_by(.X-,.x) | .x:id,.y:X | .[0:3]",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y | order_by(.Z-,.x)",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y | order_by(.x,.y-)",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y | order_by(.x,.z-) | .x:x,.y:z | .[0:3]",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y | order_by(.y-,.x)",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y | order_by(.z-,.x) | 1000-.x:x,.y:z | .[0:3]",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y,.l | order_by(.y-)",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y:z,.l | order_by(.l-) | group_by(.l) | .l,count:z | .[0:3]",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y:z,.l | order_by(.n-,.z)",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y:z,.l | order_by(.z-) | group_by(.z) | .[0:3]",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y:z,.l | order_by(.z-,.w,.x)",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y:z,.l | order_by(.z-,.x)",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y:z,.l:q | order_by(.z-)",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y:z,.l:q | order_by(.z-,.actor.last_name)",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x,.y:z,.l:z | .[0:3]",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x:K_1,.l | .[0:3]",
-    "result": "table .l has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x:K_1,.l | order_by(.K_1-,.l)",
-    "result": "table .l has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x:x,.l:z | .[0:3]",
-    "result": "table .l has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x:x,.y | order_by(.x-) | .y | .[0:3]",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x:y | .[0:3]",
@@ -1985,23 +2065,23 @@
   },
   {
     "query": ".x:y,.y:x | .[0:3]",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".x:y,.y:x | order_by(.x)",
-    "result": "table .y has no matching join"
+    "result": "ok"
   },
   {
     "query": ".y:x,.l | order_by(.x-,.w)",
-    "result": "table .l has no matching join"
+    "result": "ok"
   },
   {
     "query": ".y:x,.l:w | .[0:3]",
-    "result": "table .l has no matching join"
+    "result": "ok"
   },
   {
     "query": ".y:x,.x:y | .[0:3]",
-    "result": "table .x has no matching join"
+    "result": "ok"
   },
   {
     "query": ".z:c | group_by(.c)",
@@ -2189,10 +2269,6 @@
   },
   {
     "query": "@inv.data | join(@ord.data, .ExternalID) | .Item, .Ordered | order_by(.Item)",
-    "result": "ok"
-  },
-  {
-    "query": "@missing_first.actor | @missing_later",
     "result": "ok"
   },
   {
@@ -2452,6 +2528,10 @@
     "result": "ok"
   },
   {
+    "query": "@q | .a",
+    "result": "ok"
+  },
+  {
     "query": "@q | .a\t́",
     "result": "line 1, col 9: unexpected '́'"
   },
@@ -2536,8 +2616,12 @@
     "result": "line 1, col 8: unexpected '#'"
   },
   {
-    "query": "@q | .a, .b",
-    "result": "table .b has no matching join"
+    "query": "@q | .a, .b | join(.b, .v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .a, sum(.v)",
+    "result": "invalid query: {sum(.v)} can't share a segment with {.a}"
   },
   {
     "query": "@q | .a.zzz",
@@ -2600,12 +2684,44 @@
     "result": "ok"
   },
   {
+    "query": "@q | @o | .a",
+    "result": "invalid query: {@o} isn't at the start of the query"
+  },
+  {
+    "query": "@q | @o.a",
+    "result": "invalid query: {@o.a} isn't at the start of the query"
+  },
+  {
+    "query": "@q | @q.a",
+    "result": "ok"
+  },
+  {
+    "query": "@q | count",
+    "result": "ok"
+  },
+  {
+    "query": "@q | count, .a",
+    "result": "invalid query: {.a} can't share a segment with {count}"
+  },
+  {
+    "query": "@q | schema(), catalog()",
+    "result": "ok"
+  },
+  {
     "query": "@q | 日\ŕ",
     "result": "line 1, col 6: unexpected '日'"
   },
   {
     "query": "@q | 日\r⃝",
     "result": "line 1, col 6: unexpected '日'"
+  },
+  {
+    "query": "@q, .a",
+    "result": "invalid query: {.a} can't share a segment with {@q}"
+  },
+  {
+    "query": "@q, @o | .a",
+    "result": "invalid query: {@o} can't share a segment with {@q}"
   },
   {
     "query": "@q.\"t\\\"1\" | .\"a\\\"b\", .\"c\\\\d\", .plain:\"c\\\\d\" | order_by(.\"a\\\"b\")",
@@ -2872,6 +2988,10 @@
     "result": "line 1, col 9: unexpected '日本'"
   },
   {
+    "query": "@q.a | @q.a",
+    "result": "invalid query: {@q.a} isn't at the start of the query"
+  },
+  {
     "query": "@q.a | _count(*)",
     "result": "ok"
   },
@@ -3068,8 +3188,8 @@
     "result": "ok"
   },
   {
-    "query": "@q.a, @other.b | join(.b, .v)",
-    "result": "table .b has no matching join"
+    "query": "@q.a, unique | .v",
+    "result": "invalid query: {unique} can't share a segment with {@q.a}"
   },
   {
     "query": "@q.a:t | .v",
@@ -7166,10 +7286,6 @@
   {
     "query": "@xyz | .\"❤️\"\t, )",
     "result": "line 1, col 16: unexpected ')'"
-  },
-  {
-    "query": "@zz | @aa.actor",
-    "result": "ok"
   },
   {
     "query": "catalog()",

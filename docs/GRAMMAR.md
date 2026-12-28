@@ -150,7 +150,13 @@ Grep `libsq/ast` for `verify*` and `narrow*` when a query parses but fails downs
 - A selector in the first segment or just after a bare handle names a table
   (`narrowTblSel`). Use one name for the table and put columns in a later segment:
   `@q | .a | .a.v`, not `@q | .a.v`. Each additional table in a table segment
-  must be the target of a subsequent join, as in `.a, .b | join(.b, .v)`.
+  must be the target of a subsequent join, as in `.a, .b | join(.b, .v)`. The join check needs
+  to know the sources, so it's in `libsq` (`checkListedTables`), not `libsq/ast`.
+- **A comma separates only tables or columns** (`verifySegments`). Any other element, such as
+  `where(...)`, `order_by(...)` or a row range, must be its segment's only one: `.a | unique`, not
+  `.a, unique`.
+- **A source or table is named only at the start, or in a join** (`verifySegments`): `.a | @other.b`
+  is an error.
 
 ## Element catalog
 
