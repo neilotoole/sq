@@ -120,16 +120,16 @@ func pruneStatusCell(r output.KeyringPruneRow) string {
 
 // Migrate implements output.KeyringWriter. It renders an aligned table.
 // By default only actionable rows (migrate / migrated / failed) are shown;
-// skipped sources are listed only when verbose output is enabled. When
-// nothing is actionable, a short message is printed instead of an empty
-// table.
+// a skipped source is listed only if its secret stays in sq.yml, or when
+// verbose output is enabled. When there's nothing to list, a short message
+// is printed instead of an empty table.
 func (w *keyringWriter) Migrate(rows []output.KeyringMigrateRow, _ bool) error {
 	display := make([]output.KeyringMigrateRow, 0, len(rows))
 	var skipped int
 	for _, r := range rows {
 		if r.Status == output.KeyringMigrateStatusSkip {
 			skipped++
-			if !w.pr.Verbose {
+			if !w.pr.Verbose && !r.SecretLeft {
 				continue
 			}
 		}
@@ -161,7 +161,8 @@ func (w *keyringWriter) Migrate(rows []output.KeyringMigrateRow, _ bool) error {
 }
 
 // colorMigrateRow pre-colors a migrate row's cells. A skipped row is muted in
-// full (it's benign and should recede behind the actionable rows); a
+// full (it's benign and should recede behind the actionable rows), unless its
+// secret stays in sq.yml: then its status and detail are a warning. A
 // migrate/migrated row gets a green status with a muted detail; a failed row
 // gets a red status and error. Pre-coloring (rather than a column transform)
 // is what lets the whole skip row be dimmed, and it stays aligned because the
@@ -170,6 +171,9 @@ func (w *keyringWriter) colorMigrateRow(r output.KeyringMigrateRow) (handle, sta
 	handle, status, detail = r.Handle, migrateStatusLabel(r.Status), migrateDetail(r)
 	switch r.Status {
 	case output.KeyringMigrateStatusSkip:
+		if r.SecretLeft {
+			return w.pr.Handle.Sprint(handle), w.pr.Warning.Sprint(status), w.pr.Warning.Sprint(detail)
+		}
 		return w.pr.Muted.Sprint(handle), w.pr.Muted.Sprint(status), w.pr.Muted.Sprint(detail)
 	case output.KeyringMigrateStatusFailed:
 		return w.pr.Handle.Sprint(handle), w.pr.Error.Sprint(status), w.pr.Error.Sprint(detail)

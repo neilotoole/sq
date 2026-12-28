@@ -41,6 +41,9 @@ There are also:
 - `Err`, which says why a location doesn't parse, without quoting it, such as `invalid postgres
   location: invalid port at byte 18`. It's nil for a driver that has no grammar.
 - `Ambiguous`, which says when not to show the library's error. See [Errors](#errors).
+- `HasSecret`, which says whether there's a secret in the text itself. That's anything that `Display`
+  masks, except for a placeholder, an empty password, or part of a file's path.
+  `sq config keyring migrate` and `sq add` use it to decide what goes in the keyring.
 - `WithDatabase` and `EditParams`, which change the database or params of a Postgres URL, and leave
   the rest of the text as it is. They return an error for a keyword string, or if the text has a
   placeholder.

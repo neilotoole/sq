@@ -241,7 +241,7 @@ func TestJSONSchemaFlagValidation(t *testing.T) {
 		{"add ./demo.db --handle bad", "invalid handle"},
 		{"add ./demo.db --handle @in", "handle reserved"},
 		{"add ./demo.db --store unsupported", "invalid --store"},
-		{"add ./demo.db --store keyring", "requires a URL"},
+		{"add ./demo.db --store keyring", "requires a password"},
 		{"add postgres://localhost/db --store keyring", "requires a password"},
 		{"add op://vault/item --store inline", "placeholder"},
 		{"add ${env:BAD", "parse placeholders"},
@@ -321,6 +321,9 @@ func TestJSONSchemaFlagNoIO(t *testing.T) {
 	for _, addArgs := range [][]string{
 		{"add", "--password", "--store", "keyring", "postgres://user@localhost/demo"},
 		{"add", "--driver", "sqlite3", filepath.Join(dir, "new.db")},
+		{"add", "--store", "keyring", "--driver", "duckdb", "./x.duckdb?s3_secret_access_key=hunter2"},
+		{"add", "--store", "keyring", "sqlite3:./x.db?_auth_pass=hunter2"},
+		{"add", "--store", "keyring", "postgres://alice:hunter2@h1:5432,h2/sakila"},
 	} {
 		out.Reset()
 		addArgs = append(addArgs, "--config", filepath.Join(dir, "config"), "--jsonschema")

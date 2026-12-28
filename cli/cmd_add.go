@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -282,22 +283,36 @@ func validateAddArgs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if store == flag.AddStoreKeyring {
-		return validateKeyringLocation(loc, cmdFlagIsSetTrue(cmd, flag.PasswordPrompt))
+		typ := driverFlagType(cmd)
+		if typ == drivertype.None && location.IsSQL(loc) {
+			typ = drivertype.Type(location.Scheme(loc))
+		}
+		return validateKeyringLocation(location.Parse(typ, loc), cmdFlagIsSetTrue(cmd, flag.PasswordPrompt))
 	}
 	return nil
 }
 
-// A placeholder points at an external store. The --store flag only applies
-// when sq owns the secret.
+// checkAddPlaceholder returns true if loc has a placeholder. That points at an
+// external store, so it's an error to use it with a flag that only applies when
+// sq owns the secret: --store, or --password.
 func checkAddPlaceholder(cmd *cobra.Command, loc string) (bool, error) {
 	hasPlaceholder, err := hasLocationPlaceholder(loc)
 	if err != nil {
 		return false, err
 	}
-	if hasPlaceholder && cmdFlagChanged(cmd, flag.AddStore) {
-		return false, errz.Errorf("--%s is not supported when the location is a ${...} placeholder", flag.AddStore)
+	if !hasPlaceholder {
+		return false, nil
 	}
-	return hasPlaceholder, nil
+	var name string
+	switch {
+	case cmdFlagChanged(cmd, flag.AddStore):
+		name = flag.AddStore
+	case cmdFlagIsSetTrue(cmd, flag.PasswordPrompt):
+		name = flag.PasswordPrompt
+	default:
+		return true, nil
+	}
+	return false, errz.Errorf("--%s is not supported when the location has a ${...} placeholder", name)
 }
 
 func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
@@ -488,6 +503,12 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	// leave a dangling ${keyring:<id>} in the saved config.
 	keyringRollbackID = ""
 
+	if hasPlaceholder && src.Location.HasSecret() &&
+		secret.OptSecretsStore.Get(options.FromContext(ctx)) == flag.AddStoreKeyring {
+		_, _ = fmt.Fprintf(ru.ErrOut, "sq: warning: %s: location has both a secret and a placeholder, "+
+			"so the secret is saved in sq.yml, not in the keyring\n", src.Handle)
+	}
+
 	if src, err = ru.Config.Collection.Get(src.Handle); err != nil {
 		return err
 	}
@@ -600,11 +621,16 @@ func requireKeyringEntries(ctx context.Context, loc location.Loc) error {
 // scheme. Only Postgres has a grammar, and with any other type, sq wouldn't use it to
 // check a Postgres URL for a password.
 func driverForHandle(cmd *cobra.Command) drivertype.Type {
-	val, _ := cmd.Flags().GetString(flag.AddDriver)
-	if typ := drivertype.Type(strings.TrimSpace(val)); typ == drivertype.Pg {
+	if typ := driverFlagType(cmd); typ == drivertype.Pg {
 		return typ
 	}
 	return drivertype.None
+}
+
+// driverFlagType returns the value of --driver, or drivertype.None if it isn't set.
+func driverFlagType(cmd *cobra.Command) drivertype.Type {
+	val, _ := cmd.Flags().GetString(flag.AddDriver)
+	return drivertype.Type(strings.TrimSpace(val))
 }
 
 // handleForAdd honors --handle and warns when the URL needs a generic handle.
@@ -707,13 +733,13 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ dri
 	}
 
 	// Route to keyring only when there's actually a secret to store —
-	// either an inline password in the URL, or one supplied via -p —
+	// either in the location, or a password supplied via -p,
 	// OR when the user explicitly asked for it via --store keyring.
 	// Otherwise (config default of keyring + a source with no
 	// credentials, e.g. ./data.csv or postgres://alice@db/sakila),
 	// fall through to inline. The user's intent is "add this source";
 	// the keyring default shouldn't reject passwordless adds.
-	if useKeyring && (storeExplicit || len(passwd) > 0 || urlHasPassword(loc)) {
+	if useKeyring && (storeExplicit || len(passwd) > 0 || location.Parse(typ, loc).HasSecret()) {
 		return applyKeyring(ctx, ru, typ, loc, passwd)
 	}
 
@@ -978,17 +1004,43 @@ func driverTypeFromResolved(
 	return ru.Files.DetectType(ctx, handle, resolved)
 }
 
-// A preview can check for a password flag without reading the password.
-func validateKeyringLocation(loc string, hasPassword bool) error {
-	if !isURLLocation(loc) {
-		// Don't show loc: its password can't be masked reliably.
-		return errz.Errorf("--%s %s requires a URL location", flag.AddStore, flag.AddStoreKeyring)
-	}
-	if !hasPassword && !urlHasPassword(loc) {
+// validateKeyringLocation returns an error if --store keyring has nothing to store
+// for loc, or loc is malformed. Arg hasPassword is true if there's a password to add
+// to it, from --password: a preview can check for that flag without reading the
+// password. The error doesn't show loc.
+func validateKeyringLocation(loc location.Loc, hasPassword bool) error {
+	if !hasPassword && !loc.HasSecret() {
 		return errz.Errorf(
-			"--%s %s requires a password: embed it in the URL or pass --%s",
+			"--%s %s requires a password or other secret in the location, or --%s",
 			flag.AddStore, flag.AddStoreKeyring, flag.PasswordPrompt,
 		)
+	}
+	if err := checkMalformedLocation(loc); err != nil {
+		return err
+	}
+	if hasPassword && !isURLLocation(loc.Reveal()) {
+		return errz.Errorf("--%s %s requires a URL location", flag.AddStore, flag.AddStoreKeyring)
+	}
+	return nil
+}
+
+// checkMalformedLocation returns an error if loc's driver can't parse it. In the
+// keyring, a malformed location is hard to find and fix. The error says what's wrong,
+// but doesn't quote loc, because any part of it could be the password.
+func checkMalformedLocation(loc location.Loc) error {
+	switch loc.Type() { //nolint:exhaustive // the rest are checked with net/url
+	case drivertype.Pg:
+		// Postgres accepts some URLs that net/url doesn't, such as one with several hosts.
+		return loc.Err()
+	case drivertype.SQLite, drivertype.DuckDB:
+		return nil // It's a path, so "%" is only a character.
+	}
+	text := loc.Reveal()
+	if scheme, _, ok := strings.Cut(text, "://"); !ok || strings.ContainsAny(scheme, "=;/ ") {
+		return nil // It isn't a URL, but a param of a keyword string can be one.
+	}
+	if _, err := url.Parse(text); err != nil {
+		return errz.Wrap(httpz.URLErrorReason(err), "malformed location")
 	}
 	return nil
 }
@@ -997,14 +1049,13 @@ func validateKeyringLocation(loc string, hasPassword bool) error {
 // opaque ID and returns "${keyring:<id>}" as the new Location.
 //
 // Preconditions enforced here (per the Form B contract):
-//   - loc must be a URL with scheme+host. --store keyring on a file
-//     path or other non-URL loc would create an orphan keyring entry
-//     with a nonsensical stored value, so reject early.
-//   - A password must be available. Either:
-//     (a) loc already has one in its userinfo, in which case the URL is
-//     stored verbatim; or
+//   - loc must not be malformed.
+//   - A secret must be available. Either:
+//     (a) loc already has one, in which case it is stored
+//     verbatim; or
 //     (b) passwd is non-empty (the caller has read -p / piped stdin),
-//     in which case it is spliced into loc's userinfo before storage.
+//     in which case it is spliced into loc's userinfo before storage,
+//     and loc must have a host.
 //
 // No prompting fallback. An earlier version called readPassword
 // silently when neither (a) nor (b) held; that path hung non-interactive
@@ -1019,15 +1070,8 @@ func validateKeyringLocation(loc string, hasPassword bool) error {
 func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc string, passwd []byte) (
 	newLoc, mintedID string, err error,
 ) {
-	if !isURLLocation(loc) {
-		// Don't show loc: its password can't be masked reliably.
-		return loc, "", errz.Errorf("--%s %s requires a URL location", flag.AddStore, flag.AddStoreKeyring)
-	}
-	if len(passwd) == 0 && !urlHasPassword(loc) {
-		return loc, "", errz.Errorf(
-			"--%s %s requires a password: embed it in the URL or pass --%s",
-			flag.AddStore, flag.AddStoreKeyring, flag.PasswordPrompt,
-		)
+	if err = validateKeyringLocation(location.Parse(typ, loc), len(passwd) > 0); err != nil {
+		return loc, "", err
 	}
 
 	// The typed loc is a placeholder template ('$$' means a literal
@@ -1047,18 +1091,16 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 	}
 
 	// The stored location is the bare keyring placeholder, which
-	// ValidateSource can't see into, so validate a Databricks location
-	// here, before it is stored.
-	if typ == drivertype.Databricks {
-		var drvr driver.Driver
-		if drvr, err = ru.DriverRegistry.DriverFor(typ); err != nil {
-			return loc, "", err
-		}
-		// loc is unescaped already, so it isn't a template.
-		probe := &source.Source{Location: location.ParseLiteral(typ, loc)}
-		if _, err = drvr.ValidateSource(probe); err != nil {
-			return loc, "", err
-		}
+	// ValidateSource can't see into, so validate the location here,
+	// before it is stored.
+	drvr, err := ru.DriverRegistry.DriverFor(typ)
+	if err != nil {
+		return loc, "", err
+	}
+	// loc is unescaped already, so it isn't a template.
+	probe := &source.Source{Location: location.ParseLiteral(typ, loc)}
+	if _, err = drvr.ValidateSource(probe); err != nil {
+		return loc, "", err
 	}
 
 	kr := keyring.NewStore()
@@ -1116,17 +1158,6 @@ func absolutizeFilePath(_ context.Context, scheme, path string) (string, error) 
 		return path, errz.Wrapf(err, "absolutize relative file path %q", path)
 	}
 	return abs, nil
-}
-
-// urlHasPassword reports whether loc parses as a URL with a non-empty
-// password in its userinfo component. Non-URL locs return false.
-func urlHasPassword(loc string) bool {
-	u, err := url.Parse(loc)
-	if err != nil || u.Scheme == "" || u.Host == "" || u.User == nil {
-		return false
-	}
-	_, has := u.User.Password()
-	return has
 }
 
 // detectConnParamsForAdd runs the driver's ConnParamDetector (if

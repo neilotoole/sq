@@ -86,44 +86,42 @@ $ sq ping @sales_db
 @sales_db      13ms  pong
 ```
 
-To always use the keyring when you add a source with a password, set
+This also works for a location with another secret in it, such as the access token of a CSV file on
+a website, or DuckDB's `s3_secret_access_key` parameter:
+
+```shell
+$ sq add 'https://acme.com/sales.csv?token=abc123' --handle @sales_csv --store keyring
+@sales_csv  csv  ${keyring:8q64fjvv7x}
+```
+
+To always use the keyring when you add a source with a password or other secret, set
 [`secrets.store`](/docs/config#secretsstore):
 
 ```shell
 $ sq config set secrets.store keyring
 ```
 
-If the password isn't in the `user:password` part of the URL, `sq add` still saves it in `sq.yml`.
-See [Other secrets](#other-secrets).
-
 ### Move existing passwords
 
-If `sq.yml` already contains passwords, use
-[`sq config keyring migrate`](/docs/cmd/config-keyring-migrate) to move them to the keyring. First,
-see what it would do:
-
-```shell
-$ sq config keyring migrate --all --dry-run -v
-HANDLE       STATUS   DETAIL
-@sales_db    migrate  ${keyring:<new-id>}
-@billing_db  skip     no password to migrate
-```
-
-Check each source that it would skip. `migrate` moves only a password in the `user:password` part
-of a URL, and it skips a location that already has a placeholder. In this example, the location of
-`@billing_db` ends with `?password=hunter2`, so that password would stay in `sq.yml`. To move it
-yourself, see [Other secrets](#other-secrets).
-
-Then run it again without `--dry-run`:
+If `sq.yml` already contains passwords or other secrets, use
+[`sq config keyring migrate`](/docs/cmd/config-keyring-migrate) to move them to the keyring:
 
 ```shell
 $ sq config keyring migrate --all
-HANDLE     STATUS   DETAIL
-@sales_db  migrate  ${keyring:<new-id>}
+HANDLE       STATUS   DETAIL
+@sales_db    migrate  ${keyring:<new-id>}
+@billing_db  skip     has both a secret and a placeholder
 Proceed with migration? [y/N] y
 HANDLE     STATUS    DETAIL
 @sales_db  migrated  ${keyring:j2k7m3pxtz}
 ```
+
+It moves the whole location of each source that has a secret. That's anything that `sq ls -v`
+[hides](#redaction).
+
+It can't move a location that already has a placeholder. Here, the location of `@billing_db` is
+`postgres://bob:hunter2@${env:DB_CLUSTER}.db.acme.com/billing`, so its password stays in `sq.yml`.
+To move only the password, see the next section.
 
 Older copies of `sq.yml` still contain the passwords. They can be in git, or in the
 [backup](/docs/config#upgrades) that `sq` makes when it upgrades the file. Delete the copies, or
@@ -172,17 +170,12 @@ HANDLE     ACTIVE  DRIVER    LOCATION                                  OPTIONS
 If several sources have the same password, they can all use `${keyring:sales_pw}`. When the
 password changes, you then update it in only one place.
 
-### Other secrets
-
-`--store keyring` and `migrate` are only for a password in the `user:password` part of a URL. If
-the secret is somewhere else, such as DuckDB's `s3_secret_access_key` parameter, create the keyring
-entry yourself, as above, and put its placeholder in the location:
+You can do the same for a secret that's somewhere else in the location. If it has special
+characters, [encode them](#url-encoding).
 
 ```yaml
 location: duckdb:///data/sales.duckdb?s3_secret_access_key=${keyring:s3_key}
 ```
-
-If the secret has special characters, [encode them](#url-encoding).
 
 ### Change a password
 
@@ -340,8 +333,10 @@ location: postgres://alice:${keyring:sales_pw}@${env:DB_CLUSTER}.db.acme.com/sal
 Put the whole secret in the placeholder. `sq` can show text that's right next to a placeholder,
 because it can't tell that it's part of the secret.
 
-If a location has any placeholder, `sq add` ignores `-p`. So, if you use a placeholder for the
-server, use one for the password too.
+If a location has any placeholder, you can't use `sq add` with `-p` or `--store`. So, if you use a
+placeholder for the server, use one for the password too. If you type the password in the location
+instead, `sq` saves it in `sq.yml`, even if [`secrets.store`](/docs/config#secretsstore) is
+`keyring`, and prints a warning.
 
 <span id="verifying-a-source"></span>
 <span id="verifying-placeholders-resolve"></span>
@@ -497,8 +492,7 @@ $ sq config export --output sq-backup.yml
 ```
 
 It doesn't hide passwords: a password that's in `sq.yml` is in the export too. On macOS and Linux,
-if `--output` creates a new file, only your user can read it. A file that's already there keeps its
-permissions.
+only your user can read the exported file, even if the file already existed.
 
 A placeholder stays as it is. The export doesn't have what's in your keyring, so on another
 computer, you'd need to create those keyring entries again:
