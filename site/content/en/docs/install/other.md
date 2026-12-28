@@ -24,7 +24,7 @@ check it. That's because the `sq` binaries aren't signed with an Apple developer
 allow it, run this in the directory that contains `sq`:
 
 ```shell
-xattr -d com.apple.quarantine sq
+$ xattr -d com.apple.quarantine sq
 ```
 
 This doesn't affect `sq` installed with Homebrew.
@@ -35,13 +35,13 @@ This doesn't affect `sq` installed with Homebrew.
 your other Nix packages. With `nix profile`:
 
 ```shell
-nix profile install nixpkgs#sq
+$ nix profile install nixpkgs#sq
 ```
 
 With `nix-env`:
 
 ```shell
-nix-env -f '<nixpkgs>' -iA sq
+$ nix-env -f '<nixpkgs>' -iA sq
 ```
 
 If you're not sure, run the [install script](#install-script) instead. The nixpkgs version can lag
@@ -80,15 +80,15 @@ append `-full`, as in `v0.59.0-full`.
 To keep a container running in the background, and open a shell in it when you need one:
 
 ```shell
-docker run -d --name sq-shell ghcr.io/neilotoole/sq
-docker exec -it sq-shell zsh
+$ docker run -d --name sq-shell ghcr.io/neilotoole/sq
+$ docker exec -it sq-shell zsh
 ```
 
 To do the same in Kubernetes, for example to work with a database inside the cluster:
 
 ```shell
-kubectl run sq-shell --image ghcr.io/neilotoole/sq
-kubectl exec -it sq-shell -- zsh
+$ kubectl run sq-shell --image ghcr.io/neilotoole/sq
+$ kubectl exec -it sq-shell -- zsh
 ```
 
 Both variants are signed with cosign, and have SLSA build provenance and an SPDX SBOM for each
@@ -101,7 +101,7 @@ Install Go, Git, GNU Make, and a C toolchain with CGo enabled. See the
 for platform setup.
 
 ```shell
-git clone https://github.com/neilotoole/sq && cd sq && make install
+$ git clone https://github.com/neilotoole/sq && cd sq && make install
 ```
 
 `make install` puts `sq` in the Go bin directory (`GOBIN` or `GOPATH/bin`). To build without
@@ -178,9 +178,9 @@ The old `neilotoole/sq` bucket is deprecated and will stop receiving updates. If
 shows `sq` in the Source column, switch to Scoop's main bucket:
 
 ```shell
-scoop uninstall sq
-scoop bucket rm sq
-scoop install sq
+$ scoop uninstall sq
+$ scoop bucket rm sq
+$ scoop install sq
 ```
 
 ## Packaging `sq` {#packaging}

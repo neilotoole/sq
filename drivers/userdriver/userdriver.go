@@ -110,8 +110,8 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	d.log.Debug("Validating source", lga.Src, src)
-	if string(src.Type) != d.def.Name {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", d.def.Name, src.Type)
+	if string(src.Type()) != d.def.Name {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", d.def.Name, src.Type())
 	}
 	return src, nil
 }

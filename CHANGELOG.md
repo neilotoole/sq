@@ -6,6 +6,139 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
+## Unreleased
+
+Highlights include a new [BigQuery driver](https://sq.io/docs/drivers/bigquery) (beta),
+[SQL scripts](https://sq.io/docs/cmd/sql#sql-scripts) on every SQL database, and
+[`--argjson`](https://sq.io/docs/query#numbers-booleans-and-null) for passing numbers and booleans
+to a query. This release also stops several commands from changing the wrong table or losing a file.
+
+> [!IMPORTANT]
+> **Before upgrading**, review the breaking changes (☢️). They affect some SLQ queries, sources with
+> a `schema` set, `--output`, Postgres sources that use `sslmode=verify-ca`, and scripts that read
+> the output of [`sq inspect`](https://sq.io/docs/inspect) or [`sq ls`](https://sq.io/docs/cmd/ls).
+
+### Added
+
+- 🐥 **[BigQuery](https://sq.io/docs/drivers/bigquery) driver** ([#85], [#2257]). Query, inspect and
+  write to Google BigQuery, and join its tables with other sources. By default, `sq` refuses a query
+  that would bill more than 10 GiB. To change the limit, set
+  [`driver.bigquery.max-bytes-billed`](https://sq.io/docs/drivers/bigquery#limit).
+  (🫡: [@chapmanjacobd](https://github.com/chapmanjacobd))
+- **[SQL scripts](https://sq.io/docs/cmd/sql#sql-scripts)** ([#430], [#2349]). `sq sql --script`
+  runs a script from a file or stdin, including `mysqldump` and plain-text `pg_dump` files. It works
+  on all of `sq`'s SQL databases. (🫡: [@c-nv-s](https://github.com/c-nv-s))
+- **[`--argjson`](https://sq.io/docs/query#numbers-booleans-and-null)** ([#2429]). Pass a number,
+  boolean or null to a query, as with jq's `--argjson`. `--arg` always passes a string.
+- **[Variables in row ranges](https://sq.io/docs/query#row-range)** ([#2452]). A row range can use
+  numbers set with `--argjson`, as in `.[0:$n]`.
+- **[`!` and `~` operators](https://sq.io/docs/query#operators)** ([#2328]). SLQ supports logical
+  not and bitwise not, as in `where(!(.actor_id > 2))`.
+  (🫡: [@devkartikrathi](https://github.com/devkartikrathi))
+- **Piped data in `sq inspect`** ([#1950]). `sq inspect` accepts `--ingest.header`,
+  `--driver.csv.delim` and `--driver.csv.empty-as-null`.
+  (🫡: [@arturbordignon](https://github.com/arturbordignon))
+- **[Theme browser](https://sq.io/docs/cmd/config-theme-browse)** ([#2305], [#2327]). The preview
+  updates when you save a theme file. You can also switch between dark and light colors, and delete
+  your own themes.
+
+### Changed
+
+- ☢️ **[SLQ queries](https://sq.io/docs/query#fundamentals)** ([#2301], [#2401], [#2403]). `sq` now
+  rejects a query if it would ignore part of it, such as the filter in
+  `.actor | where(.actor_id < 10), order_by(.last_name)`. Put each step in its own segment:
+  `.actor | .first_name`, not `.actor.first_name`. Some sorts by an aggregate that were ignored now
+  apply, or return an error if they aren't valid. (🫡: [@khoipn21](https://github.com/khoipn21))
+- ☢️ **[Schema overrides](https://sq.io/docs/source#source-override)** ([#2351], [#2354], [#2366],
+  [#2371]). `--insert`, [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy),
+  [`truncate`](https://sq.io/docs/cmd/tbl-truncate) and [`drop`](https://sq.io/docs/cmd/tbl-drop)
+  now change tables only in the schema that's set for the source, and fail if that schema doesn't
+  exist. Previously they could change a table of the same name in the default schema.
+  - On Oracle, ClickHouse and SQL Server, `--insert` into the source that `--src.schema` applies to
+    now writes to that schema.
+  - On Oracle and ClickHouse, the schema now also applies to native SQL, and every command that
+    opens the source fails if its `schema` doesn't exist.
+- ☢️ **[`--output`](https://sq.io/docs/output)** ([#2432]). `sq` now replaces the output file only
+  if the command succeeds, and refuses to overwrite a SQLite or DuckDB database. It needs permission
+  to create files in the output directory, so in Docker, mount the directory instead of a file.
+- ☢️ **[`sq sql --readonly`](https://sq.io/docs/cmd/sql)** ([#2311], [#2325]). On SQLite and DuckDB,
+  `--readonly` now blocks writes that it used to miss. On DuckDB, it's an error to use it with
+  `--insert` on one source, or with a file path that contains `#`. Even without `--readonly`, `sq`
+  won't open a DuckDB location where `access_mode=READ_ONLY` wouldn't take effect.
+- ☢️ 🔒 **Postgres `sslmode=verify-ca`** ([#2424]). If no root certificate is configured, `sq` now
+  also checks the server's host name, so some connections can now fail. Previously it accepted a
+  trusted certificate for any host
+  ([GHSA-w722-7wvf-5whx](https://github.com/jackc/pgx/security/advisories/GHSA-w722-7wvf-5whx)). To
+  check only the certificate authority, set `sslrootcert`.
+- ☢️ **Postgres locations** ([#2426]). `sq ls`, `sq inspect` and other commands now mask a
+  connection parameter unless it's known to be safe, such as `sslmode`. To see the values, add
+  `--reveal`.
+- ☢️ **`sq inspect` output** ([#2357], [#2288], [#2319]). `--dbprops` has changed on ClickHouse,
+  Oracle, rqlite, SQLite and DuckDB, as has the server version on rqlite and the row count of some
+  SQL Server views. The [upgrade guide](https://sq.io/docs/inspect/changelog/#unreleased) shows each
+  change. (🫡: [@helmipradita](https://github.com/helmipradita))
+- ☢️ **Oracle compilation errors** ([#2436]). `sq sql` now fails if a procedure, function, package,
+  trigger or type has compilation errors. Oracle still creates the object.
+- ☢️ 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore)** ([#2363]). This command now needs an
+  interactive terminal, and no longer has `--no-tui` or `--emit-handle`. In scripts, use
+  `sq inspect`.
+
+### Fixed
+
+- 🔒 **Passwords in output** ([#2332], [#2333], [#2334], [#2406], [#2409], [#2413], [#2426]). Fixed
+  some cases where `sq` could show a password or key in its own output or logs. Most are edge cases
+  that need a mistyped location or an uncommon setting, so few users are likely to be affected.
+- **Document sources** ([#2298], [#2388]). [JSON](https://sq.io/docs/drivers/json) values could be
+  stored in the wrong columns for some combinations of field names. `sq` also no longer fails on
+  empty JSON objects, on valid arrays of certain sizes, or if a document source has a `schema` set.
+  After upgrading, `sq` re-ingests cached files on first use.
+- **[Inserts](https://sq.io/docs/output#insert)** ([#1632], [#2387], [#2172]). `--insert` now works
+  for a query with duplicate column names, such as a join, and for `@active` when `--src` names a
+  writable source.
+  - 🫡: [@hedigrrr1](https://github.com/hedigrrr1), [@voida6](https://github.com/voida6),
+    [@Jelly-RayTian](https://github.com/Jelly-RayTian)
+- **`sq sql`** ([#2285], [#2303], [#2349], [#2395], [#2407], [#2415]). `--insert` now refuses
+  `WITH ... INSERT`, `UPDATE` and `DELETE`. Previously they could change the source's rows, then
+  fail. Without `--insert`, they now print the number of rows affected. Statements such as DuckDB's
+  `SUMMARIZE` and MySQL's `CHECK TABLE` now print their rows.
+  (🫡: [@Ayham970](https://github.com/Ayham970))
+- **Row ranges** ([#2452]). A range that ends before it starts, such as `.[5:2]`, now returns no
+  rows. Previously it returned too many, or failed. Also fixed `.[0:0]` on SQL Server and `.[100:]`
+  on Databricks.
+- **[Joins](https://sq.io/docs/query/joins) with `@active`** ([#2373]). A join that names the active
+  source both as `@active` and by its handle now runs in that source. A self-join written this way
+  needs table aliases.
+- **[Postgres](https://sq.io/docs/drivers/postgres)** ([#2410], [#2424], [#2426]). Fixed connections
+  with certain special characters in the password, and unreported errors when setting the schema.
+- **[SQL Server](https://sq.io/docs/drivers/sqlserver)** ([#2288], [#2319], [#2320]). `sq inspect`
+  no longer fails if the login can't read a view or definition, or if a view's rows can't be
+  counted.
+  - 🫡: [@helmipradita](https://github.com/helmipradita),
+    [@ump45nose](https://github.com/ump45nose)
+- **[Oracle](https://sq.io/docs/drivers/oracle)** ([#2404], [#2436]). `sq sql` no longer runs a
+  statement again after certain errors, or crashes on object types.
+- **[ClickHouse](https://sq.io/docs/drivers/clickhouse)** ([#2073], [#2227]). Fixed
+  `no rows in result set` errors with some server settings, and inserts into tables with certain
+  unusual column names.
+  - 🫡: [@thaildhe172591](https://github.com/thaildhe172591),
+    [@jakezwang](https://github.com/jakezwang)
+- **[rqlite](https://sq.io/docs/drivers/rqlite) and SQLite** ([#1665], [#1938], [#2399], [#2407]).
+  `sq inspect --catalogs` now works on both. On rqlite, `VACUUM` works, and a refused write is an
+  error.
+  - 🫡: [@rohan4naik](https://github.com/rohan4naik),
+    [@arturbordignon](https://github.com/arturbordignon)
+- **[Cassandra](https://sq.io/docs/drivers/cassandra)** ([#2293], [#2412]). On a port other than
+  9042, a lost connection no longer makes every later statement fail. The error for a refused sort
+  is clearer. (🫡: [@jamesainslie](https://github.com/jamesainslie))
+- **Ctrl-C** ([#2313], [#2324]). `sq` now stops promptly while it waits for piped input. Ctrl-C at a
+  password prompt no longer leaves the terminal's echo off.
+- **Output** ([#2068], [#2307], [#2326]). Fixed invalid XML for some column names, and the alignment
+  of progress bars.
+  - 🫡: [@amdadulbari](https://github.com/amdadulbari),
+    [@basil-k-aji-dev](https://github.com/basil-k-aji-dev)
+- **[`install.sh`](https://sq.io/docs/install)** ([#2377]). The script now stops before it changes
+  anything if a package has installed a different `sq`, such as Sequoia's.
+
 ## [v0.59.0] - 2026-12-24
 
 Highlights include a new [Cassandra driver](https://sq.io/docs/drivers/cassandra) (beta), much
@@ -2364,6 +2497,66 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2281]: https://github.com/neilotoole/sq/pull/2281
 [#2283]: https://github.com/neilotoole/sq/pull/2283
 [#2284]: https://github.com/neilotoole/sq/pull/2284
+[#85]: https://github.com/neilotoole/sq/issues/85
+[#430]: https://github.com/neilotoole/sq/issues/430
+[#1632]: https://github.com/neilotoole/sq/pull/1632
+[#1665]: https://github.com/neilotoole/sq/pull/1665
+[#1938]: https://github.com/neilotoole/sq/pull/1938
+[#1950]: https://github.com/neilotoole/sq/pull/1950
+[#2068]: https://github.com/neilotoole/sq/pull/2068
+[#2073]: https://github.com/neilotoole/sq/pull/2073
+[#2172]: https://github.com/neilotoole/sq/pull/2172
+[#2227]: https://github.com/neilotoole/sq/pull/2227
+[#2257]: https://github.com/neilotoole/sq/pull/2257
+[#2285]: https://github.com/neilotoole/sq/pull/2285
+[#2288]: https://github.com/neilotoole/sq/pull/2288
+[#2293]: https://github.com/neilotoole/sq/pull/2293
+[#2298]: https://github.com/neilotoole/sq/pull/2298
+[#2301]: https://github.com/neilotoole/sq/pull/2301
+[#2303]: https://github.com/neilotoole/sq/pull/2303
+[#2305]: https://github.com/neilotoole/sq/pull/2305
+[#2307]: https://github.com/neilotoole/sq/pull/2307
+[#2311]: https://github.com/neilotoole/sq/pull/2311
+[#2313]: https://github.com/neilotoole/sq/pull/2313
+[#2319]: https://github.com/neilotoole/sq/pull/2319
+[#2320]: https://github.com/neilotoole/sq/pull/2320
+[#2324]: https://github.com/neilotoole/sq/pull/2324
+[#2325]: https://github.com/neilotoole/sq/pull/2325
+[#2326]: https://github.com/neilotoole/sq/pull/2326
+[#2327]: https://github.com/neilotoole/sq/pull/2327
+[#2328]: https://github.com/neilotoole/sq/pull/2328
+[#2332]: https://github.com/neilotoole/sq/pull/2332
+[#2333]: https://github.com/neilotoole/sq/pull/2333
+[#2334]: https://github.com/neilotoole/sq/pull/2334
+[#2349]: https://github.com/neilotoole/sq/pull/2349
+[#2351]: https://github.com/neilotoole/sq/pull/2351
+[#2354]: https://github.com/neilotoole/sq/pull/2354
+[#2357]: https://github.com/neilotoole/sq/pull/2357
+[#2363]: https://github.com/neilotoole/sq/pull/2363
+[#2366]: https://github.com/neilotoole/sq/pull/2366
+[#2371]: https://github.com/neilotoole/sq/pull/2371
+[#2373]: https://github.com/neilotoole/sq/pull/2373
+[#2377]: https://github.com/neilotoole/sq/pull/2377
+[#2387]: https://github.com/neilotoole/sq/pull/2387
+[#2388]: https://github.com/neilotoole/sq/pull/2388
+[#2395]: https://github.com/neilotoole/sq/pull/2395
+[#2399]: https://github.com/neilotoole/sq/pull/2399
+[#2401]: https://github.com/neilotoole/sq/pull/2401
+[#2403]: https://github.com/neilotoole/sq/pull/2403
+[#2404]: https://github.com/neilotoole/sq/pull/2404
+[#2406]: https://github.com/neilotoole/sq/pull/2406
+[#2407]: https://github.com/neilotoole/sq/pull/2407
+[#2409]: https://github.com/neilotoole/sq/pull/2409
+[#2410]: https://github.com/neilotoole/sq/pull/2410
+[#2412]: https://github.com/neilotoole/sq/pull/2412
+[#2413]: https://github.com/neilotoole/sq/pull/2413
+[#2415]: https://github.com/neilotoole/sq/pull/2415
+[#2424]: https://github.com/neilotoole/sq/pull/2424
+[#2426]: https://github.com/neilotoole/sq/pull/2426
+[#2429]: https://github.com/neilotoole/sq/pull/2429
+[#2432]: https://github.com/neilotoole/sq/pull/2432
+[#2436]: https://github.com/neilotoole/sq/pull/2436
+[#2452]: https://github.com/neilotoole/sq/pull/2452
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

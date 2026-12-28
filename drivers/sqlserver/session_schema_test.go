@@ -140,7 +140,7 @@ func TestSchemaOverride_Writes(t *testing.T) {
 	require.Zero(t, count(tablefq.T{Schema: schma, Table: tblNew}))
 
 	// Truncate, with the grip's driver, and with the registry's, as the CLI does.
-	regDrvr, err := th.Registry().DriverFor(src.Type)
+	regDrvr, err := th.Registry().DriverFor(src.Type())
 	require.NoError(t, err)
 	for i, d := range []driver.SQLDriver{drvr, regDrvr.(driver.SQLDriver)} {
 		affected, err = d.Truncate(ctx, override, tbl, true)

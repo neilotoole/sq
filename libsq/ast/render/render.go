@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
@@ -20,8 +21,15 @@ type Context struct {
 	Renderer *Renderer
 
 	// The args map contains predefined variables that are
-	// substituted into the query. It may be empty or nil.
-	Args map[string]string
+	// substituted into the query. Each value is a string, a json.Number,
+	// a bool, or nil for null. It may be empty or nil.
+	Args map[string]any
+
+	// TableNames holds the name of each table in the query's SQL. The table's node
+	// has no schema or catalog: its name is the one that the user gave, or that of
+	// the table's copy in a scratch database. Rendering a table that isn't here is
+	// an error.
+	TableNames map[*ast.TblSelectorNode]tablefq.T
 
 	// Schema is the schema override of the source that the query is rendered
 	// for. It's empty if there's no override.
@@ -117,6 +125,15 @@ type Context struct {
 
 	// Dialect is the driver dialect.
 	Dialect dialect.Dialect
+}
+
+// tableName returns the name of tblSel in the query's SQL.
+func (rc *Context) tableName(tblSel *ast.TblSelectorNode) (tablefq.T, error) {
+	name, ok := rc.TableNames[tblSel]
+	if !ok {
+		return tablefq.T{}, errz.Errorf("table has no name in SQL: {%s}", tblSel.Text())
+	}
+	return name, nil
 }
 
 // GroupClause records the byte range [Start, End) of a rendered clause
@@ -533,6 +550,17 @@ type Renderer struct {
 	// Operator renders an operator fragment.
 	Operator func(rc *Context, op *ast.OperatorNode) (string, error)
 
+	// BitwiseNot returns the SQL for the SLQ expression ~x. The operand arg is
+	// the rendered x.
+	BitwiseNot func(operand string) string
+
+	// LogicalNot returns the SQL for the SLQ expression !x. The operand arg is
+	// the rendered x, in parentheses. The isPredicate arg is true if x is a
+	// predicate, such as a comparison, rather than a value, such as a column:
+	// in SQL Server, NOT applies only to a predicate. See
+	// LogicalNotValueEqualsZero.
+	LogicalNot func(operand string, isPredicate bool) string
+
 	// Distinct renders the DISTINCT fragment. Returns an
 	// empty string if n is nil.
 	Distinct func(rc *Context, n *ast.UniqueNode) (string, error)
@@ -644,6 +672,8 @@ func NewDefaultRenderer() *Renderer {
 		Where:               doWhere,
 		Expr:                doExpr,
 		Operator:            doOperator,
+		BitwiseNot:          doBitwiseNot,
+		LogicalNot:          doLogicalNot,
 		Distinct:            doDistinct,
 		Render:              doRender,
 	}
@@ -802,8 +832,6 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 			}
 		}
 		return d.Enquote(colName), nil
-	case *ast.TblSelectorNode:
-		return node.Table().Render(d.Enquote), nil
 	default:
 		return "", errz.Errorf(
 			"expected selector node type, but got %T: %s",

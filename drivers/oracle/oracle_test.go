@@ -12,6 +12,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/neilotoole/sq/drivers/oracle"
+	"github.com/neilotoole/sq/drivers/oracle/orshared"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -35,16 +36,28 @@ func TestSmoke(t *testing.T) {
 	assert.Equal(t, 1, result)
 }
 
-// TestOracle_DBProperties_BestEffort verifies DBProperties returns core fields
-// even when v$instance is not readable (version may come from v$version).
-func TestOracle_DBProperties_BestEffort(t *testing.T) {
+func TestOracle_DBProperties(t *testing.T) {
 	tu.SkipShort(t, true)
 	th, _, drvr, _, db := testh.NewWith(t, sakila.Ora)
 
 	props, err := drvr.DBProperties(th.Context, db)
 	require.NoError(t, err)
+	var count int
+	accessErr := db.QueryRowContext(th.Context, "SELECT COUNT(*) FROM V$PARAMETER").Scan(&count)
+	if accessErr == nil {
+		require.Len(t, props, count)
+		require.IsType(t, int64(0), props["db_block_size"])
+		require.IsType(t, false, props["resource_limit"])
+		require.NotContains(t, props, "current_schema")
+		require.NotContains(t, props, "version")
+		return
+	}
+	denied := orshared.IsErrTableNotExist(accessErr) ||
+		orshared.HasErrCode(accessErr, orshared.ErrCodeInsufficientPrivileges)
+	require.True(t, denied, "unexpected V$PARAMETER error: %v", accessErr)
 	require.NotEmpty(t, props["db_name"])
 	require.NotEmpty(t, props["current_schema"])
+	require.LessOrEqual(t, len(props), 3)
 	if v, ok := props["version"].(string); ok {
 		require.NotEmpty(t, v)
 	}

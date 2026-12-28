@@ -5,7 +5,7 @@ description: The fields of sq inspect output for a source
 lead: ""
 draft: false
 images: []
-weight: 1221
+weight: 1222
 toc: true
 url: /docs/inspect/source
 ---
@@ -25,7 +25,7 @@ Here's the Postgres [Sakila](https://github.com/neilotoole/sq/blob/master/docs/S
 database. Most of the tables are cut, marked by `# ...`.
 
 ```shell
-$ sq inspect @sakila_pg --yaml
+$ sq inspect @sakila/pg --yaml
 ```
 
 `sq` produces output similar to this, but without the comments:
@@ -33,7 +33,7 @@ $ sq inspect @sakila_pg --yaml
 <!-- dprint-ignore -->
 ```yaml
 # Source handle.
-handle: "@sakila_pg"
+handle: "@sakila/pg"
 # Source location, with the password redacted.
 location: postgres://sakila:xxxxx@localhost:5432/sakila
 # Base name of the source: the database name, or the file name.
@@ -57,7 +57,7 @@ db_semver: v18.7.0
 # The database user sq connects as.
 user: sakila
 # Size on disk, in bytes.
-size: 16897727
+size: 16864959
 # Number of tables, not counting views.
 table_count: 16
 # Number of views.
@@ -84,7 +84,7 @@ Full output: [`source-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/mas
 jq: `.handle` · string
 {.field-meta}
 
-The source's [handle](/docs/concepts#handle), such as `@sakila_pg`. Always present.
+The source's [handle](/docs/concepts#handle), such as `@sakila/pg`. Always present.
 
 ### `location` {#source-location}
 
@@ -94,14 +94,12 @@ jq: `.location` · string
 The source's [location](/docs/concepts#location): a connection string for a database, or a path or
 URL for a file. Always present.
 
-`sq` [redacts](/docs/secrets#redaction) the password, as `xxxxx`. Use `--reveal` to show it:
+`sq` [redacts](/docs/secrets#redaction) the password, and other values that could be secret, as
+`xxxxx`. Use `--reveal` to show them:
 
-```shell
-$ sq inspect @sakila_pg --yaml --overview --reveal
-```
-
-```yaml
-handle: "@sakila_pg"
+```shell {output=yaml}
+$ sq inspect @sakila/pg --yaml --overview --reveal
+handle: "@sakila/pg"
 location: postgres://sakila:p_ssW0rd@localhost:5432/sakila
 # ...
 ```
@@ -134,8 +132,8 @@ jq: `.schema` · string
 {.field-meta}
 
 The active [schema](/docs/concepts#schema--catalog), such as `public` on Postgres. It's the schema
-`sq` reads tables from. Use [`--src.schema`](/docs/source#source-override) to inspect a different
-one.
+`sq` reads tables from. Use [`--src.schema`](/docs/source#override-the-schema) to inspect a
+different one.
 
 ### `catalog` {#source-catalog}
 
@@ -148,12 +146,9 @@ itself.
 Databases differ in what they call a catalog and a schema. On MySQL, a database is a schema, and
 the catalog is always `def`:
 
-```shell
-$ sq inspect @sakila_my --yaml --overview
-```
-
-```yaml
-handle: "@sakila_my"
+```shell {output=yaml}
+$ sq inspect @sakila/my --yaml --overview
+handle: "@sakila/my"
 location: mysql://sakila:xxxxx@localhost:3306/sakila
 name: sakila
 name_fq: def.sakila
@@ -183,11 +178,8 @@ The driver type of the database that `sq` queries for this source. For a SQL sou
 as [`driver`](#source-driver). For a [document source](/docs/concepts#document-source), such as
 CSV or Excel, it's the database `sq` ingests the data into. Always present.
 
-```shell
+```shell {output=yaml}
 $ sq inspect @actor --yaml
-```
-
-```yaml
 handle: "@actor"
 # ...
 name: actor.csv
@@ -225,8 +217,8 @@ The database's product string, as the database reports it, such as
 jq: `.db_version` · string
 {.field-meta}
 
-The database's version, as the database reports it, such as `18.7`. Always present, but empty on
-[BigQuery](/docs/drivers/bigquery#inspect), which has no version.
+The server's version, such as `18.7`. Always present, but empty on a source without an available
+server version, such as [BigQuery](/docs/drivers/bigquery#inspect).
 
 ### `db_semver` {#source-db_semver}
 
@@ -235,6 +227,30 @@ jq: `.db_semver` · string
 
 The database's version in [semver](https://semver.org) form, such as `v18.7.0`, for comparing
 versions. Not present when `sq` can't derive a semver from [`db_version`](#source-db_version).
+
+### `db_dialect` {#source-db_dialect}
+
+jq: `.db_dialect` · object
+{.field-meta}
+
+Present when the SQL dialect belongs to a different product from the server. On rqlite,
+`.db_dialect.name` is `SQLite`, and `.db_dialect.version` and `.db_dialect.semver` describe the
+SQLite version used to run SQL. The flat `db_product`, `db_version`, and `db_semver` fields
+describe rqlite itself.
+
+```shell {output=yaml}
+$ sq inspect @sakila/rq --overview --yaml
+# ...
+db_product: rqlite v10.9.0
+db_version: v10.9.0
+db_semver: v10.9.0
+db_dialect:
+  name: SQLite
+  version: 3.54.1
+  semver: v3.54.1
+```
+
+Full output: [`source-sakila_rq-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_rq-overview.yaml)
 
 ### `user` {#source-user}
 
@@ -281,17 +297,16 @@ except with [`--overview`](#overview).
 jq: `.db_properties` · object
 {.field-meta}
 
-Properties of the database, as name-value pairs. Present only with `--verbose`. It's the same map
-that [`--dbprops`](/docs/inspect/dbprops) prints.
+Properties of the database, as name-value pairs. Present in verbose JSON and YAML when the driver
+returns properties. It's the same map that [`--dbprops`](/docs/inspect/dbprops) prints.
 
-```shell
-$ sq inspect @sakila_pg --yaml --overview --verbose
-```
+Use `--overview -v` to see the database version and settings together without per-table details.
 
-<!-- dprint-ignore -->
-```yaml
+```shell {output=yaml}
+$ sq inspect @sakila/pg --overview -v --yaml
 # ...
-size: 16897727
+db_version: "18.7"
+# ...
 db_properties:
   DateStyle: ISO, MDY
   IntervalStyle: postgres
@@ -309,15 +324,15 @@ user you're connected as, and how big it is, without the detail of every table. 
 `--overview` (`-O`) is for.
 
 Most of the work of `sq inspect` is reading each table's metadata. With `--overview`, `sq` skips
-that, so the output has no `tables`, `table_count` or `view_count`. The other fields are the same.
-On a database with many tables, `--overview` returns much faster.
+that, so the output omits the top-level `tables`, `table_count` and `view_count` fields.
+On a database with many tables, `--overview` returns much faster. To include
+[`db_properties`](#source-db_properties), use `--overview -v` with `--yaml` or `--json`.
+On SQLite and rqlite, the `table_list` pragma can still list tables and views under
+`db_properties.table_list`.
 
-```shell
-$ sq inspect @sakila_pg --yaml --overview
-```
-
-```yaml
-handle: "@sakila_pg"
+```shell {output=yaml}
+$ sq inspect @sakila/pg --yaml --overview
+handle: "@sakila/pg"
 location: postgres://sakila:xxxxx@localhost:5432/sakila
 name: sakila
 name_fq: sakila.public
@@ -329,7 +344,7 @@ db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpi
 db_version: "18.7"
 db_semver: v18.7.0
 user: sakila
-size: 16897727
+size: 16864959
 ```
 
 Full output: [`source-sakila_pg-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview.yaml)

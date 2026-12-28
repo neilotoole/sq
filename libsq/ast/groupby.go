@@ -83,11 +83,6 @@ func (v *parseTreeVisitor) VisitHaving(ctx *slq.HavingContext) any {
 		return errorf("only one having() clause allowed")
 	}
 
-	// Check that the preceding node is a GroupByNode.
-	if _, err := NodePrevSegmentChild[*GroupByNode](v.cur); err != nil {
-		return err
-	}
-
 	node := &HavingNode{}
 	node.ctx = ctx
 	node.text = ctx.GetText()

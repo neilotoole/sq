@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -544,8 +545,7 @@ func TestGetDBProperties_ExplicitReadOnly(t *testing.T) {
 	ctx := context.Background()
 	src := &source.Source{
 		Handle:   "@props",
-		Type:     drivertype.SQLite,
-		Location: Prefix + filepath.ToSlash(filepath.Join(tu.TempDir(t), "props.db")),
+		Location: location.Parse(drivertype.SQLite, Prefix+filepath.ToSlash(filepath.Join(tu.TempDir(t), "props.db"))),
 	}
 	drvr := &driveri{log: lgt.New(t)}
 
@@ -610,7 +610,7 @@ func TestCanReopenReadOnly(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.loc, func(t *testing.T) {
-			require.Equal(t, tc.want, (&driveri{}).CanReopenReadOnly(tc.loc))
+			require.Equal(t, tc.want, (&driveri{}).CanReopenReadOnly(location.Parse(drivertype.SQLite, tc.loc)))
 		})
 	}
 }

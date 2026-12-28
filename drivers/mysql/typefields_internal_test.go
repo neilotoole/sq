@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -759,8 +760,7 @@ func TestDoOpen_invalidTinyInt1IsBool(t *testing.T) {
 	for _, v := range []string{"maybe", "t"} {
 		src := &source.Source{
 			Handle:   "@my",
-			Type:     drivertype.MySQL,
-			Location: "mysql://sakila:p_ssW0rd@localhost:3306/sakila?tinyInt1IsBool=" + v,
+			Location: location.Parse(drivertype.MySQL, "mysql://sakila:p_ssW0rd@localhost:3306/sakila?tinyInt1IsBool="+v),
 		}
 		_, _, err := d.doOpen(context.Background(), src)
 		require.Error(t, err, v)

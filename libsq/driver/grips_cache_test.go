@@ -10,9 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -40,7 +42,7 @@ func (d *fakeDriver) Open(_ context.Context, src *source.Source, mode driver.Acc
 		return nil, errors.New("fakeDriver: forced open failure")
 	}
 	d.opens = append(d.opens, openRecord{
-		loc:      src.Location,
+		loc:      src.Location.Reveal(),
 		readOnly: mode.IsReadOnly(),
 		explicit: mode == driver.ModeReadOnlyExplicit,
 	})
@@ -87,6 +89,8 @@ func (g *fakeGrip) SQLDriver() driver.SQLDriver { return nil }
 
 func (g *fakeGrip) Source() *source.Source { return g.src }
 
+func (g *fakeGrip) QualifyTable(tblName string) tablefq.T { return tablefq.New(tblName) }
+
 func (g *fakeGrip) SourceMetadata(_ context.Context, _ bool) (*metadata.Source, error) {
 	return nil, errFakeGrip
 }
@@ -119,7 +123,7 @@ func newFakeGrips(reg *secret.Registry) (*driver.Grips, *fakeDriver) {
 
 func TestGrips_Reset(t *testing.T) {
 	gs, drvr := newFakeGrips(nil)
-	src := &source.Source{Handle: "@fake", Type: drivertype.Pg}
+	src := &source.Source{Handle: "@fake", Location: location.Parse(drivertype.Pg, "")}
 	first, err := gs.Open(t.Context(), src, driver.ModeReadOnly)
 	require.NoError(t, err)
 	require.NoError(t, gs.Reset())
@@ -143,8 +147,7 @@ func TestGrips_Open_ReadOnlyModeKeysCache(t *testing.T) {
 	newSrc := func() *source.Source {
 		return &source.Source{
 			Handle:   "@fake",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:pw@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:pw@db/sakila"),
 		}
 	}
 
@@ -227,7 +230,9 @@ func TestGrips_Open_ReadOnlyModeKeysCache(t *testing.T) {
 func TestGrips_Open_NamespaceKeysCache(t *testing.T) {
 	gs, drvr := newFakeGrips(nil)
 	ctx := context.Background()
-	src := &source.Source{Handle: "@fake", Type: drivertype.Pg, Location: "postgres://alice@db/sakila"}
+	src := &source.Source{
+		Handle: "@fake", Location: location.Parse(drivertype.Pg, "postgres://alice@db/sakila"),
+	}
 
 	original, err := gs.Open(ctx, src, driver.ModeReadOnly)
 	require.NoError(t, err)
@@ -277,8 +282,7 @@ func TestGrips_Open_CacheHitSkipsSecretResolution(t *testing.T) {
 	gs, drvr := newFakeGrips(reg)
 	src := &source.Source{
 		Handle:   "@fake",
-		Type:     drivertype.Pg,
-		Location: "postgres://alice:${keyring:pw}@db/sakila",
+		Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:pw}@db/sakila"),
 	}
 
 	ctx := context.Background()
@@ -311,8 +315,7 @@ func TestGrips_Open_ErrorNotCached(t *testing.T) {
 	newSrc := func() *source.Source {
 		return &source.Source{
 			Handle:   "@fake",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:pw@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:pw@db/sakila"),
 		}
 	}
 

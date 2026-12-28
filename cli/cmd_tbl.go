@@ -106,7 +106,7 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 	}
 
 	if _, ok := tblHandles[0].drvr.(driver.SQLDriver); !ok {
-		return errz.Errorf("driver type {%s} (%s) doesn't support dropping tables", tblHandles[0].src.Type,
+		return errz.Errorf("driver type {%s} (%s) doesn't support dropping tables", tblHandles[0].src.Type(),
 			tblHandles[0].src.Handle)
 	}
 
@@ -303,7 +303,7 @@ func execTblDrop(cmd *cobra.Command, args []string) (err error) {
 
 	for _, tblH := range tblHandles {
 		if _, ok := tblH.drvr.(driver.SQLDriver); !ok {
-			return errz.Errorf("driver type {%s} (%s) doesn't support dropping tables", tblH.src.Type, tblH.src.Handle)
+			return errz.Errorf("driver type {%s} (%s) doesn't support dropping tables", tblH.src.Type(), tblH.src.Handle)
 		}
 
 		var grip driver.Grip
@@ -380,7 +380,7 @@ func parseTableHandleArgs(dp driver.Provider, coll *source.Collection, args []st
 			return nil, err
 		}
 
-		drvr, err := dp.DriverFor(src.Type)
+		drvr, err := dp.DriverFor(src.Type())
 		if err != nil {
 			return nil, err
 		}

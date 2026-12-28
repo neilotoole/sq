@@ -38,6 +38,7 @@ follows is repo knowledge that is invisible in a diff.
 | **`errz`**                  | New code creates or returns an error with `fmt.Errorf` or `errors.New` (outside a package-level sentinel), or returns an external library's error unwrapped. See [Errors](#errors). |
 | **`context.Value`**         | A value that changes what a function returns is passed through `context.Value` to avoid changing a signature or interface. Thread it as a parameter.                                |
 | **Shell completion**        | A new command, or a new positional argument, has no `ValidArgsFunction` and no completion test. See [`cli/AGENTS.md`](../../../cli/AGENTS.md).                                      |
+| **`Loc.Reveal`**            | The result of a location's `Reveal()`, or a DSN made from it, reaches a log, an error or output. Lint can't see that in the files where it allows `Reveal`.                         |
 
 Those first three do not apply to code itself: string literals, test fixtures
 and sample data are exempt. An em dash inside a `testdata` CSV is data, not

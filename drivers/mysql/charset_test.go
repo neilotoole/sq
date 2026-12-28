@@ -25,10 +25,10 @@ func latin1Source(src *source.Source) *source.Source {
 	src2 := src.Clone()
 	src2.Handle = src.Handle + "_latin1"
 	sep := "?"
-	if strings.Contains(src2.Location, "?") {
+	if strings.Contains(src2.Location.Reveal(), "?") {
 		sep = "&"
 	}
-	src2.Location += sep + "charset=latin1"
+	src2.Location = src2.Location.WithText(src2.Location.Reveal() + sep + "charset=latin1")
 	return src2
 }
 

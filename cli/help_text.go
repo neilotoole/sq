@@ -2,13 +2,16 @@ package cli
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
@@ -116,7 +119,8 @@ func colorHelp(text string, pr *output.Printing) string {
 		line, newline := strings.CutSuffix(chunk, "\n")
 		switch line {
 		case "Usage:", "Aliases:", "Examples:", "Available Commands:", "Additional Commands:",
-			"Flags:", "Global Flags:", "Additional help topics:", "Commands:", "More help:":
+			"Flags:", "Global Flags:", "Additional help topics:", "Commands:", "More help:",
+			"Exit codes:":
 			section = line
 			line = pr.Header.Sprint(line)
 		default:
@@ -161,7 +165,7 @@ func colorHelpLine(line, section string, pr *output.Printing) string {
 		if strings.HasPrefix(line, "  sq ") {
 			return "  " + pr.Name.Sprint("sq") + line[4:]
 		}
-	case "Available Commands:", "Additional Commands:", "Additional help topics:":
+	case "Available Commands:", "Additional Commands:", "Additional help topics:", "Exit codes:":
 		if row, ok := strings.CutPrefix(line, "  "); ok {
 			name, _, _ := strings.Cut(row, " ")
 			return "  " + pr.Name.Sprint(name) + row[len(name):]
@@ -171,15 +175,46 @@ func colorHelpLine(line, section string, pr *output.Printing) string {
 			return "  " + pr.Name.Sprint(names)
 		}
 	case "Flags:", "Global Flags:":
-		if hint := strings.TrimLeft(line, " "); strings.HasPrefix(hint, "(default ") {
-			return strings.TrimSuffix(line, hint) + pr.Hint.Sprint(hint)
-		}
 		if m := helpFlagLine.FindStringSubmatch(line); m != nil {
 			return m[1] + pr.Name.Sprint(m[2]) + m[3] + pr.Name.Sprint(m[4]) +
-				pr.Muted.Sprint(m[5]) + m[6] + pr.Hint.Sprint(m[7])
+				pr.Muted.Sprint(m[5]) + m[6] + colorHelpDefault(m[7], pr)
+		}
+		// When the description wraps, the default is on a continuation
+		// line, either alone or after the last of the text.
+		if i := strings.Index(line, " (default "); i >= 0 && strings.HasSuffix(line, ")") {
+			return line[:i] + colorHelpDefault(line[i:], pr)
 		}
 	}
 	return line
+}
+
+// colorHelpDefault styles a hint such as ` (default "text")`. The value has
+// its type's color, with the attributes of the surrounding hint, so that it
+// is as subdued as the theme's hints are.
+func colorHelpDefault(hint string, pr *output.Printing) string {
+	const prefix, suffix = " (default ", ")"
+	value, ok := strings.CutPrefix(hint, prefix)
+	if !ok {
+		return pr.Hint.Sprint(hint)
+	}
+	value = strings.TrimSuffix(value, suffix)
+
+	var style *colorz.Style
+	if strings.HasPrefix(value, `"`) {
+		style = pr.String
+	} else if _, err := strconv.ParseFloat(value, 64); err == nil {
+		style = pr.Number
+	} else if _, err = strconv.ParseBool(value); err == nil {
+		style = pr.Bool
+	} else if _, err = time.ParseDuration(value); err == nil {
+		style = pr.Duration
+	} else {
+		return pr.Hint.Sprint(hint)
+	}
+
+	spec := style.Spec()
+	spec.Attrs |= pr.Hint.Spec().Attrs
+	return pr.Hint.Sprint(prefix) + colorz.NewStyle(spec).Sprint(value) + pr.Hint.Sprint(suffix)
 }
 
 // Match the shorthand, long name, value placeholder, description and default.

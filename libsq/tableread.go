@@ -110,15 +110,15 @@ func (p *pipeline) loadReads(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		name := grip.QualifyTable(tbl.Table())
 		planner, ok := grip.SQLDriver().(driver.TableReadPlanner)
 		if !ok {
-			qualifyTables(grip, tbl)
-			if otherCols[tbl], err = colNames(ctx, grip, tbl.Table()); err != nil {
+			if otherCols[tbl], err = colNames(ctx, grip, name); err != nil {
 				return err
 			}
 			continue
 		}
-		rt := &readTable{planner: planner, grip: grip, table: tbl.Table(), used: map[string]bool{}}
+		rt := &readTable{planner: planner, grip: grip, table: name, used: map[string]bool{}}
 		if rt.cols, err = planner.TableReadCols(ctx, grip, rt.table); err != nil {
 			return err
 		}
@@ -229,10 +229,6 @@ func (p *pipeline) wholeTableRead(qm *queryModel, rt *readTable) (*driver.TableR
 	}
 
 	if rr := qm.Range; rr != nil {
-		if rr.Limit < -1 {
-			// The range ends before it starts.
-			return nil, false
-		}
 		read.Offset, read.Limit = max(rr.Offset, 0), rr.Limit
 	}
 	return read, true
@@ -395,9 +391,16 @@ func (p *pipeline) stagedTableRead(qm *queryModel, tbl *ast.TblSelectorNode) (*d
 		read.Limit = 0
 	case rr.Limit > 0 && all && qm.Table == tbl && len(qm.Joins) == 0 &&
 		qm.OrderBy == nil && qm.Distinct == nil && !qm.aggregates():
-		read.Limit = max(rr.Offset, 0) + rr.Limit
+		read.Limit = rangeEnd(rr)
 	}
 	return read, terms
+}
+
+// rangeEnd returns the number of rows to read for rr, which must have a limit:
+// the rows that it skips, and the rows that it returns. The sum can't be more
+// than the largest int.
+func rangeEnd(rr *ast.RowRangeNode) int {
+	return min(max(rr.Offset, 0), math.MaxInt-rr.Limit) + rr.Limit
 }
 
 // planStagedRead plans the read of tbl, a table of the source named by handle,
@@ -411,12 +414,12 @@ func (p *pipeline) planStagedRead(ctx context.Context, qm *queryModel, tbl *ast.
 		if err != nil {
 			return nil, err
 		}
-		qualifyTables(grip, tbl)
-		plan, err := driver.PlanTableRead(ctx, grip, &driver.TableRead{Table: tbl.Table(), Limit: -1})
+		fromTbl := grip.QualifyTable(tbl.Table())
+		plan, err := driver.PlanTableRead(ctx, grip, &driver.TableRead{Table: fromTbl, Limit: -1})
 		if err != nil {
 			return nil, err
 		}
-		return &plannedRead{fromGrip: grip, fromTbl: tbl.Table(), plan: plan}, nil
+		return &plannedRead{fromGrip: grip, fromTbl: fromTbl, plan: plan}, nil
 	}
 
 	read, terms := p.stagedTableRead(qm, tbl)
@@ -564,13 +567,16 @@ func (p *pipeline) stageTables(ctx context.Context, qm *queryModel) error {
 		if err != nil {
 			return err
 		}
-		name := tbl.TblAliasOrName().Table
+		name := tbl.TblAliasOrName()
 		read.toTbl = tablefq.New(p.uniqueStagedName(name))
 		p.staged = append(p.staged, read)
-		tbl.SetTable(read.toTbl)
+		tbl.SetTable(read.toTbl.Table)
 		tbl.SetAlias("")
 		if name != read.toTbl.Table {
 			tbl.SetAlias(name)
+		}
+		if err = p.nameTable(tbl, read.toTbl); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -597,10 +603,11 @@ func (p *pipeline) uniqueStagedName(name string) string {
 func (p *pipeline) setTargetContext(ctx context.Context) {
 	drvr := p.target.sqlDriver()
 	p.rc = &render.Context{
-		Renderer: drvr.Renderer(),
-		Args:     p.qc.Args,
-		Schema:   p.target.source().Schema,
-		Dialect:  drvr.Dialect(),
+		Renderer:   drvr.Renderer(),
+		Args:       p.qc.Args,
+		TableNames: p.tableNames,
+		Schema:     p.target.source().Schema,
+		Dialect:    drvr.Dialect(),
 	}
 	if p.target.grip != nil {
 		p.rc.DBSemver = dbSemverOf(ctx, p.target.grip)

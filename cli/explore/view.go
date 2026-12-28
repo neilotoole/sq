@@ -137,7 +137,7 @@ func (m *Model) layout() browse.Layout {
 		rows = m.sources.rows(pr, f.NameLimit())
 		cursor, offset = m.sources.selected, &m.sources.offset
 		if s := m.sources.selectedSource(); s != nil {
-			f.Status = string(s.Type)
+			f.Status = string(s.Type())
 		}
 	} else {
 		f.Header = "TABLES"

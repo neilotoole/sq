@@ -88,8 +88,8 @@ For example, `sq` v0.57.0 introduced `rev1`. Published revisions are immutable, 
 several releases of `sq` can share a revision. Use the revision reported by your
 installed copy of `sq` when choosing JSON Schemas for a script.
 
-```sh
-sq version --json | jq '.jsonschema'
+```shell
+$ sq version --json | jq '.jsonschema'
 ```
 
 The `revision` and `catalog` fields identify the collection. The `global` object

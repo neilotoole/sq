@@ -1258,34 +1258,31 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 		handle      string
 		wantUser    bool // SQLite has no auth; SQL Server doesn't populate it.
 		wantSize    bool // every SAKILA DB has data, so size > 0 is expected.
-		wantProps   bool // DBProperties map should be non-empty.
 		wantFKs     bool // FK metadata. ClickHouse has no FK support.
 		wantPKIndex bool // PK-backing index surfaced as a [metadata.Index] entry.
 	}{
-		{handle: sakila.SL3, wantUser: false, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		{handle: sakila.Pg, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		{handle: sakila.My, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		{handle: sakila.Maria, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		{handle: sakila.MS, wantUser: false, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		{handle: sakila.CH, wantUser: true, wantSize: true, wantProps: true, wantFKs: false, wantPKIndex: false},
-		{handle: sakila.Ora, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
-		// DuckDB's getSourceMetadata doesn't populate Source.DBProperties
-		// today (the driver exposes DBProperties via its SQLDriver method
-		// but doesn't wire it into source-level inspect). DuckDB also
-		// doesn't surface PK-backing indexes via duckdb_indexes().
-		{handle: sakila.Duck, wantUser: false, wantSize: true, wantProps: false, wantFKs: true, wantPKIndex: false},
+		{handle: sakila.SL3, wantUser: false, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.Pg, wantUser: true, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.My, wantUser: true, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.Maria, wantUser: true, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.MS, wantUser: false, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.CH, wantUser: true, wantSize: true, wantFKs: false, wantPKIndex: false},
+		{handle: sakila.Ora, wantUser: true, wantSize: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.RQ, wantUser: false, wantSize: false, wantFKs: true, wantPKIndex: false},
+		// DuckDB leaves the PK information on Column.PrimaryKey.
+		{handle: sakila.Duck, wantUser: false, wantSize: true, wantFKs: true, wantPKIndex: false},
 		// Databricks has no indexes: its PK and FK are informational
 		// constraints. It reports no size: information_schema has none, and
 		// a DESCRIBE DETAIL per table would add a statement per table to
 		// inspect.
-		{handle: sakila.DBX, wantUser: true, wantSize: false, wantProps: true, wantFKs: true, wantPKIndex: false},
+		{handle: sakila.DBX, wantUser: true, wantSize: false, wantFKs: true, wantPKIndex: false},
 		// Cassandra finds a row by its primary key without an index, and has no
 		// foreign keys. It doesn't report the size of a table on every node.
-		{handle: sakila.Cass, wantUser: true, wantSize: false, wantProps: true, wantFKs: false, wantPKIndex: false},
+		{handle: sakila.Cass, wantUser: true, wantSize: false, wantFKs: false, wantPKIndex: false},
 		// BigQuery has no server properties and no indexes: its keys are
 		// informational constraints. sq reports neither the login's user nor the
 		// size of the dataset, only that of each table.
-		{handle: sakila.BQ, wantUser: false, wantSize: false, wantProps: false, wantFKs: true, wantPKIndex: false},
+		{handle: sakila.BQ, wantUser: false, wantSize: false, wantFKs: true, wantPKIndex: false},
 	}
 
 	for _, tc := range testCases {
@@ -1299,7 +1296,7 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 
 			// Always-populated fields.
 			require.NotEmpty(t, md.Handle, "Handle")
-			require.NotEmpty(t, md.Location, "Location")
+			require.NotEmpty(t, md.Location.Reveal(), "Location")
 			require.NotEmpty(t, md.Driver, "Driver")
 			require.NotEmpty(t, md.DBDriver, "DBDriver")
 			require.NotEmpty(t, md.Name, "Name")
@@ -1328,8 +1325,20 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 				require.NotNil(t, md.Size, "Size")
 				require.Positive(t, *md.Size, "Size")
 			}
-			if tc.wantProps {
-				require.NotEmpty(t, md.DBProperties, "DBProperties")
+			require.Empty(t, md.DBProperties, "DBProperties is loaded by inspect")
+			wantSemver := md.DBSemver
+			if tc.handle == sakila.RQ {
+				require.NotNil(t, md.DBDialect)
+				require.Equal(t, "SQLite", md.DBDialect.Name)
+				require.NotEmpty(t, md.DBDialect.Semver)
+				wantSemver = md.DBDialect.Semver
+			} else {
+				require.Nil(t, md.DBDialect)
+			}
+			if wantSemver != "" {
+				gotSemver, semverErr := grip.DBSemver(th.Context)
+				require.NoError(t, semverErr)
+				require.Equal(t, wantSemver, gotSemver)
 			}
 
 			// Per-table invariants. Every table/view returned from
@@ -1966,6 +1975,88 @@ func TestSQLDriver_TableMetadata_OracleOwner(t *testing.T) {
 	}
 }
 
+// TestGrip_QualifyTable checks the name that a query uses for a table, given the
+// source's overrides. The overrides name the source's own schema and catalog, so
+// that every engine can open it, and a query can find the table.
+func TestGrip_QualifyTable(t *testing.T) {
+	t.Parallel()
+
+	for _, handle := range sakila.SQLAll() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th, src, drvr, _, db := testh.NewWith(t, handle)
+			schma, err := drvr.CurrentSchema(th.Context, db)
+			require.NoError(t, err)
+
+			// A database without catalogs must ignore the override.
+			dia, catalog := drvr.Dialect(), "fake_catalog"
+			if dia.Catalog {
+				catalog, err = drvr.CurrentCatalog(th.Context, db)
+				require.NoError(t, err)
+			}
+			wantCatalog := catalog
+			if !dia.Catalog {
+				wantCatalog = ""
+			}
+			tbl := sakila.TblActor
+			catalogOnly := tablefq.New(tbl)
+			if src.Type() == drivertype.DuckDB {
+				// It isn't connected to the catalog, and could take CATALOG.TABLE to
+				// be SCHEMA.TABLE.
+				catalogOnly = tablefq.T{Catalog: catalog, Schema: "main", Table: tbl}
+			}
+
+			for _, tc := range []struct {
+				name, catalog, schema string
+				want                  tablefq.T
+			}{
+				{name: "none", want: tablefq.New(tbl)},
+				{name: "schema", schema: schma, want: tablefq.T{Schema: schma, Table: tbl}},
+				{name: "catalog", catalog: catalog, want: catalogOnly},
+				{
+					name: "both", catalog: catalog, schema: schma,
+					want: tablefq.T{Catalog: wantCatalog, Schema: schma, Table: tbl},
+				},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					src := src.Clone()
+					src.Handle += "_" + tc.name
+					src.Catalog, src.Schema = tc.catalog, tc.schema
+					th.Add(src)
+					grip := th.Open(src)
+					require.Equal(t, tc.want, grip.QualifyTable(tbl))
+
+					// The arg isn't parsed.
+					require.Equal(t, "main.actor", grip.QualifyTable("main.actor").Table)
+				})
+			}
+		})
+	}
+}
+
+// TestDefaultQualifyTable covers the drivers whose databases need a server.
+func TestDefaultQualifyTable(t *testing.T) {
+	for _, tc := range []struct {
+		catalog, schema string
+		hasCatalogs     bool
+		want            tablefq.T
+	}{
+		{want: tablefq.T{Table: "t"}},
+		{schema: "s", want: tablefq.T{Schema: "s", Table: "t"}},
+		{catalog: "c", want: tablefq.T{Table: "t"}},
+		{catalog: "c", schema: "s", want: tablefq.T{Schema: "s", Table: "t"}},
+		{hasCatalogs: true, want: tablefq.T{Table: "t"}},
+		{hasCatalogs: true, schema: "s", want: tablefq.T{Schema: "s", Table: "t"}},
+		// The name c.t would be read as SCHEMA.TABLE.
+		{hasCatalogs: true, catalog: "c", want: tablefq.T{Table: "t"}},
+		{hasCatalogs: true, catalog: "c", schema: "s", want: tablefq.T{Catalog: "c", Schema: "s", Table: "t"}},
+	} {
+		src := &source.Source{Catalog: tc.catalog, Schema: tc.schema}
+		require.Equal(t, tc.want, driver.DefaultQualifyTable(src, dialect.Dialect{Catalog: tc.hasCatalogs}, "t"))
+	}
+}
+
 // TestConfirmNotExist_catalogUnsupported verifies that ConfirmNotExist
 // leaves the source's catalog out of the table name on a driver whose SQL
 // can't qualify a name with a catalog, as a query against the source does.
@@ -1981,7 +2072,7 @@ func TestConfirmNotExist_catalogUnsupported(t *testing.T) {
 	require.NoError(t, err)
 
 	lookupErr := driver.NewNotExistError(errz.New("not found"), sakila.TblActor)
-	err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, src, sakila.TblActor, lookupErr)
+	err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, grip.QualifyTable(sakila.TblActor), lookupErr)
 	require.Error(t, err)
 	require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 	require.Contains(t, err.Error(), "can be queried")
@@ -2010,7 +2101,7 @@ func TestConfirmNotExist_catalogConnect(t *testing.T) {
 			require.NoError(t, err)
 
 			lookupErr := driver.NewNotExistError(errz.New("not found"), sakila.TblActor)
-			err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, src, sakila.TblActor, lookupErr)
+			err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, grip.QualifyTable(sakila.TblActor), lookupErr)
 			require.Error(t, err)
 			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 			require.Contains(t, err.Error(), "can be queried")

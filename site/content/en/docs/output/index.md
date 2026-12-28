@@ -39,7 +39,7 @@ Available formats:
 ```
 
 Output formats apply to queries (e.g. `sq .actor --json`) and to other commands
-(e.g. `sq inspect @sakila --yaml`). The available formats depend on the command.
+(e.g. `sq inspect @sakila/sl3 --yaml`). The available formats depend on the command.
 Use `sq help COMMAND flags` to see all supported formats, for example `sq help sql flags`.
 
 ## Modifiers
@@ -82,7 +82,7 @@ To change the colors themselves, choose a [theme](/docs/config/themes).
 
 ### NO_COLOR and FORCE_COLOR
 
-When stdout or stderr is not a terminal, `sq` normally omits ANSI color. Two
+When `stdout` or `stderr` is not a terminal, `sq` normally omits ANSI color. Two
 environment variables override that behavior:
 
 - [`NO_COLOR`](https://no-color.org/): any non-empty value disables color (the
@@ -177,9 +177,9 @@ On supported commands, replace `--json` with `--jsonschema` to see which fields
 the result contains and which are required. This works offline without running
 the command.
 
-```sh
-sq inspect @sales.orders --jsonschema
-sq inspect @sales --catalogs --jsonschema
+```shell
+$ sq inspect @sales.orders --jsonschema
+$ sq inspect @sales --catalogs --jsonschema
 ```
 
 See the [JSON Schema guide](/docs/jsonschema) to try a filter on sample output,
@@ -292,27 +292,27 @@ Option flags, such as `--ingest.header` or `--driver.databricks.ansi-mode`, appl
 sources that the query reads, not to the destination, unless the query reads the destination too.
 To set an option for the destination, use [`sq config set --src`](/docs/config#set).
 
-### Insert from stdin
+### Insert from `stdin`
 
 You can pipe a CSV or JSON file into `sq` and insert it straight into a database table.
 The piped data is the [`@stdin`](/docs/query#stdin) source, and its single table is `.data`.
-In these examples, `@sakila_sl3` is a SQLite database.
+In these examples, `@sakila/sl3` is a SQLite database.
 
 ```shell
 # Insert a CSV file
-$ cat actor.csv | sq '.data' --insert @sakila_sl3.actor_import
-200 rows inserted into @sakila_sl3.actor_import
+$ cat actor.csv | sq '.data' --insert @sakila/sl3.actor_import
+200 rows inserted into @sakila/sl3.actor_import
 
 # Insert a JSON array of objects
-$ echo '[{"first_name":"ALICE","last_name":"SMITH"},{"first_name":"BOB","last_name":"JONES"}]' | sq '.data' --insert @sakila_sl3.person
-2 rows inserted into @sakila_sl3.person
+$ echo '[{"first_name":"ALICE","last_name":"SMITH"},{"first_name":"BOB","last_name":"JONES"}]' | sq '.data' --insert @sakila/sl3.person
+2 rows inserted into @sakila/sl3.person
 ```
 
 If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
-with `--ingest.driver`.
-For example, `sq` doesn't detect a CSV or TSV file with only one or two columns.
+with `--ingest.driver`. For example, `sq` doesn't detect piped CSV or TSV data that has only one or
+two columns:
 
 ```shell
-$ printf 'name,score\nalice,90\nbob,85\n' | sq '.data' --ingest.driver csv --insert @sakila_sl3.score
-2 rows inserted into @sakila_sl3.score
+$ printf 'name,score\nalice,90\nbob,85\n' | sq '.data' --ingest.driver csv --insert @sakila/sl3.score
+2 rows inserted into @sakila/sl3.score
 ```

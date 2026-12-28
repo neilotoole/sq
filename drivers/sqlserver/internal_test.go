@@ -15,6 +15,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -23,9 +25,8 @@ func TestDoOpen_CatalogLogRedactsLiteralPassword(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ctx := lg.NewContext(t.Context(), log)
 	src := &source.Source{
-		Location:        "sqlserver://sa@localhost?password=${env:SYNTHETIC_MSSQL_PASSWORD}",
-		Catalog:         "reports",
-		SecretsResolved: true,
+		Location: location.ParseLiteral(drivertype.None, "sqlserver://sa@localhost?password=${env:SYNTHETIC_MSSQL_PASSWORD}"),
+		Catalog:  "reports",
 	}
 
 	drvr := &driveri{log: log}

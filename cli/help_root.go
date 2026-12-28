@@ -25,11 +25,19 @@ const rootExamples = `Examples:
   $ sq '@db.actor | .first_name, .last_name | .[0:5]'
 `
 
+const exitCodesHelp = `Exit codes:
+  0    Success, including a query that finds no rows
+  1    Error. Also, a failed "sq ping", or a difference found by "sq diff"
+  2    Any error in "sq diff"
+  Any  If sq runs a program that fails, such as an editor, that program's code
+`
+
 const moreHelp = `More help:
   sq help COMMAND           Get help for a command
   sq help flags             Browse all query and global flags
   sq help examples          See more examples
   sq help --all             Show the full reference
+  sq help --json            Describe all commands as JSON
 
 Documentation: https://sq.io
 `
@@ -43,7 +51,7 @@ func rootHelp(root *cobra.Command, topic string, full bool) string {
 	}
 	if full {
 		return root.Long + "\n\n" + rootUsage + "\nExamples:\n" + root.Example + "\n\n" +
-			rootCommands(root, true) + "\n" + rootFlagHelp(root) + "\n" + moreHelp
+			rootCommands(root, true) + "\n" + rootFlagHelp(root) + "\n" + exitCodesHelp + "\n" + moreHelp
 	}
 
 	var b strings.Builder
@@ -54,7 +62,7 @@ func rootHelp(root *cobra.Command, topic string, full bool) string {
 		root.Flag(flag.FileOutput), root.Flag(flag.ActiveSrc), root.Flag(OptVerbose.Flag().Name),
 	}
 	writeHelpFlags(&b, common, false)
-	b.WriteString("\n" + moreHelp)
+	b.WriteString("\n" + exitCodesHelp + "\n" + moreHelp)
 	return b.String()
 }
 
@@ -63,7 +71,7 @@ func rootHelp(root *cobra.Command, topic string, full bool) string {
 func rootCommands(root *cobra.Command, full bool) string {
 	groups := []struct{ label, names string }{
 		{"Sources", "add ls src group mv rm ping"},
-		{"Data", "inspect explore sql diff tbl db"},
+		{"Data", "inspect explore sql diff tbl"},
 		{"Settings", "config driver cache"},
 		{"Tools", "completion version jsonschema skill help"},
 	}

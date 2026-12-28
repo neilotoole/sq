@@ -1,8 +1,6 @@
-// Package tablefq holds the [T] type, a fully-qualified SQL table name of
-// the form CATALOG.SCHEMA.NAME. It lives in its own package so the type can
-// carry a terse name ([tablefq.T]) at the many call sites that reference it:
-// the driver interface (CopyTable, DropTable, and friends), the AST, and the
-// query pipeline all use [T].
+// Package tablefq holds the [T] type, the name of a table in SQL, of the form
+// CATALOG.SCHEMA.NAME. It lives in its own package so the type can carry a terse
+// name ([tablefq.T]) at the many call sites that reference it.
 package tablefq
 
 import (
@@ -11,8 +9,15 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
-// T is a fully-qualified table name, of the form CATALOG.SCHEMA.NAME,
-// e.g. "sakila"."public"."actor".
+// T is the name of a table in SQL, of the form CATALOG.SCHEMA.NAME, e.g.
+// "sakila"."public"."actor". An empty Catalog or Schema is left out of the SQL, and
+// the database finds the table as it normally would.
+//
+// A table's name as the user gave it is a string. For a query of the source that
+// has the table, only driver.Grip.QualifyTable turns that into a T, because it
+// knows the source's overrides. For a table's copy in a scratch database, use
+// [New]. To change a table, also pass the T from [New] to the driver of the open
+// source, which adds any overrides that it has to.
 //
 // T is comparable: because all fields are strings, two T values can be
 // compared with ==, and T can be used as a map key.
