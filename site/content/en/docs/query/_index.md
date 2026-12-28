@@ -778,6 +778,9 @@ get an error, or the wrong rows.
 | `null`            | `--argjson v null`        | `null`, so `$v == .x` and `.x == $v` find [nulls](#null-values). |
 | String            | `--argjson first '"TOM"'` | `"TOM"`, the same as `--arg first TOM`                           |
 
+In a [row range](#row-range), the number must be a whole number, and `sq` puts it into the SQL as an
+integer. For example, `2e1` becomes `20`.
+
 A JSON array or object is an error, and so is a value that isn't valid JSON.
 
 You can use `--arg` and `--argjson` together. If you set the same variable twice, the first value is

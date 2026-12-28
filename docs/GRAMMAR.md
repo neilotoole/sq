@@ -246,7 +246,7 @@ that some "obvious" errors are caught at AST-build time, not parse time.
 | `.[5:2]`             | no rows        | `LIMIT 0 OFFSET 5`  |
 
 [^1]: Rendered with `LIMIT 9223372036854775807` before the `OFFSET`, because MySQL requires a
-    `LIMIT` with an `OFFSET`.
+    `LIMIT` with an `OFFSET`. Databricks rejects a `LIMIT` that large, so it gets only the `OFFSET`.
 
 The grammar admits all of these forms in a single rule; the conversion to
 `{offset, limit}` happens in [`RowRangeNode`](../libsq/ast/range.go).
