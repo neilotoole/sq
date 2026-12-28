@@ -4,29 +4,10 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-
-	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 // This file has the rules for which parts of a location are shown. All output is
 // the original text with some spans replaced.
-
-// ParamClass says whether the value of a connection param can be shown.
-type ParamClass uint8
-
-const (
-	ParamUnlisted ParamClass = iota // not known, so it's masked
-	ParamSafe
-	ParamSecret
-)
-
-// ClassifyParam returns the class of a param of driver typ. Case doesn't matter.
-func ClassifyParam(typ drivertype.Type, key string) ParamClass {
-	if typ != drivertype.Pg {
-		return ParamUnlisted
-	}
-	return postgresParams[strings.ToLower(key)]
-}
 
 // masked returns true if the whole location is masked, because the text doesn't
 // parse, or because part of the password could be in any part of it.
@@ -58,7 +39,7 @@ func (p parsed) masked() bool {
 			// If it isn't a valid port, err or hide is set.
 		}
 	}
-	return p.url && p.hasLateAt()
+	return p.isURL() && p.hasLateAt()
 }
 
 // isNameRune returns true if r can be in the name of a param. NUL is part of a
@@ -100,17 +81,20 @@ func isIPv6(host string) bool {
 	return err == nil && addr.Is6()
 }
 
-// value returns the value of pt as pgx reads it, with a placeholder's bytes as NUL.
+// value returns the value of pt as the driver's library reads it, with a placeholder's
+// bytes as NUL.
 func (p parsed) value(pt part) string {
-	if p.url {
-		value, _ := decodePostgres(p.shape, pt.span)
-		return value
-	}
 	text := p.shape[pt.start:pt.end]
-	if pt.quoted {
-		text = text[1 : len(text)-1]
+	switch p.syntax {
+	case syntaxPostgresURL:
+		text, _ = decodePostgres(p.shape, pt.span)
+	case syntaxPostgresKeywords:
+		if pt.quoted {
+			text = text[1 : len(text)-1]
+		}
+		text = unescapePostgres(text)
 	}
-	return unescapePostgres(text)
+	return text
 }
 
 // hasLogin returns true if the value of pt has "://" in it, or a ":" with an "@"
@@ -175,7 +159,7 @@ func (p parsed) ambiguous() bool {
 		case "user", "host", "database":
 			return p.hasMore(pt)
 		default:
-			return !p.url && p.hasFields(pt) && ClassifyParam(drivertype.Pg, pt.key) == ParamSafe
+			return !p.isURL() && p.hasFields(pt) && pt.class == ParamSafe
 		}
 	})
 }
@@ -233,7 +217,7 @@ func (p parsed) userTail(user span) span {
 // isSecret returns true if the value of a param or field is masked.
 func (p parsed) isSecret(pt part) bool {
 	sp := pt.span
-	if p.url {
+	if p.isURL() {
 		sp = trimSpaces(p.shape, sp)
 	} else if pt.quoted {
 		sp = span{sp.start + 1, sp.end - 1}
@@ -245,7 +229,7 @@ func (p parsed) isSecret(pt part) bool {
 	if value == "" || isPlaceholders(value) {
 		return false
 	}
-	return ClassifyParam(drivertype.Pg, pt.key) != ParamSafe || p.hasMore(pt)
+	return pt.class != ParamSafe || p.hasMore(pt)
 }
 
 // isPortList returns true if the text at sp is a placeholder, or has only digits
@@ -255,8 +239,8 @@ func (p parsed) isPortList(sp span) bool {
 		return true
 	}
 	value := p.shape[sp.start:sp.end]
-	if p.url {
-		value, _ = decodePostgres(p.shape, sp)
+	if p.isURL() {
+		value = p.value(part{kind: partParam, span: sp})
 	}
 	return strings.Trim(value, "0123456789,") == ""
 }
@@ -273,7 +257,7 @@ func (p parsed) display(text string) string {
 			spans = append(spans, [2]int{pt.start, pt.end})
 		}
 		return maskSpans(text, spans)
-	case p.url:
+	case p.isURL():
 		scheme, _, _ := strings.Cut(text, "://")
 		return scheme + "://" + mask
 	default:
@@ -285,7 +269,7 @@ func (p parsed) display(text string) string {
 // shows it. If there's no user, there's no "@". For anything other than a URL, it
 // returns the same as display.
 func (p parsed) short(text string) string {
-	if !p.url || p.masked() {
+	if !p.isURL() || p.masked() {
 		return p.display(text)
 	}
 
@@ -322,7 +306,7 @@ func (p parsed) stripped(text string) string {
 	}
 
 	empty := ""
-	if !p.url {
+	if !p.isURL() {
 		empty = "''" // Without the quotes, the next field would become the value.
 	}
 	var spans [][2]int
@@ -338,7 +322,7 @@ func (p parsed) stripped(text string) string {
 	text = replaceSpans(text, spans, empty)
 
 	// If p has no placeholders, text is the same whether it's resolved or not.
-	d := locData{typ: drivertype.Pg, text: text, resolved: len(p.refs) == 0}
+	d := locData{typ: p.typ, text: text, resolved: len(p.refs) == 0}
 	if again, _ := d.parse(); again.masked() {
 		return ""
 	}

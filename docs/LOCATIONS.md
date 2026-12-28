@@ -122,7 +122,7 @@ Otherwise, only these parts are masked. "Param" also means a field of a keyword 
 | The value of `port`, if it isn't digits and commas, or one placeholder   | `port=hunter2 port=5432 host=h`              | `port=xxxxx port=5432 host=h`              | pgx uses the last one, and ignores the first |
 | The value of a safe param, if there's a `=` in it                        | `host=db;user=alice;password=hunter2`        | `host=xxxxx`                               | pgx reads all of it as the host              |
 
-- The safe list is `postgresParams` in [`postgres.go`](../libsq/source/location/postgres.go).
+- The safe list is in `paramClasses`, in [`params.go`](../libsq/source/location/params.go).
   `options` isn't on it, because it can set anything.
 - In a URL, a `=` in a value is typed as `%3D`. So `postgres://h/d?user=bob;password%3Dhunter2` is
   shown as `postgres://h/d?user=xxxxx`.
@@ -346,9 +346,10 @@ aren't shown.
 2. Write a parser in a file of its own, as in `postgres.go`, and call it from `locData.parse` in
    [`grammar.go`](../libsq/source/location/grammar.go). Write it by hand: it has to give byte
    offsets, and allow a placeholder in any part. An error has a fixed reason and an offset, and
-   never quotes the location.
-3. Give each param a class in `ClassifyParam`. It's safe only if its value can't be a secret. If you
-   aren't sure, or if it can set other params, leave it off the list. Add a test such as
+   never quotes the location. Also add your driver to `locData.grammarType` and `parsed.value`.
+3. Give each param a class in `paramClasses`. It's safe only if its value can't be a secret. If you
+   aren't sure, or if it can set other params, leave it off the list. If a param sets the user,
+   password, host or database by another name, add it to `loginParams`. Add a test such as
    `TestConnParams_Classified`, which checks each param that the driver's `ConnParams` returns.
 4. Go through the rules in `display.go`, which are written for pgx. Check each one against how your
    library reads a location that's typed wrong, and against what it quotes in its errors.

@@ -48,7 +48,7 @@ func PostgresSettings(l Loc) map[string]string {
 	for _, pt := range p.parts {
 		raw := p.shape[pt.start:pt.end]
 		val := unescapeKeyword(raw, pt.quoted)
-		if p.url {
+		if p.isURL() {
 			val, _ = decodePostgres(p.shape, pt.span)
 		}
 		switch pt.kind {
@@ -64,7 +64,7 @@ func PostgresSettings(l Loc) map[string]string {
 				settings[partKindNames[pt.kind]] = val
 			}
 		case partParam:
-			if p.url || pt.key != "user" || val != "" {
+			if p.isURL() || pt.key != "user" || val != "" {
 				settings[pt.key] = val
 			}
 		}

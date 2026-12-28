@@ -44,7 +44,7 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	p, ok := d.parse()
 	switch {
 	case ok && ambiguous:
-		names = []string{string(drivertype.Pg)}
+		names = []string{string(p.typ)}
 		values = append(values, p.ambiguousSecrets(d.text)...)
 	case ok:
 		names = p.names()
@@ -88,7 +88,7 @@ func (t shownText) hasLogin(password string) bool {
 // names returns the values in p that aren't masked, even if a secret is the same: the
 // driver, user, hosts and database.
 func (p parsed) names() []string {
-	names := []string{string(drivertype.Pg)}
+	names := []string{string(p.typ)}
 	var hosts []string
 	for _, pt := range p.parts {
 		value := p.value(pt)
@@ -112,7 +112,7 @@ func (p parsed) secretValues(text string, shown shownText) []string {
 	var values []string
 	for _, pt := range p.secrets() {
 		value := p.value(pt)
-		if pt.kind == partParam && ClassifyParam(drivertype.Pg, pt.key) == ParamUnlisted && isOrdinary(value) {
+		if pt.kind == partParam && pt.class == ParamUnlisted && isOrdinary(value) {
 			continue
 		}
 		typed := text[pt.start:pt.end]
@@ -120,15 +120,15 @@ func (p parsed) secretValues(text string, shown shownText) []string {
 			typed = typed[1 : len(typed)-1]
 		}
 		values = append(values, value, typed)
-		values = append(values, urlPasswords(drivertype.Pg, value)...)
-		if pt.key == "options" {
+		values = append(values, urlPasswords(p.typ, value)...)
+		if p.typ == drivertype.Pg && pt.key == "options" {
 			values = append(values, optionSecrets(value, shown)...)
 		}
 	}
 	return values
 }
 
-// optionSecrets returns the secrets in the value of param "options", such as
+// optionSecrets returns the secrets in the value of Postgres param "options", such as
 // "-c work_mem=64MB --role=x". The server quotes the value of a setting on its own. It also
 // quotes a word that it doesn't expect, such as the end of a value that has a space in it.
 func optionSecrets(options string, shown shownText) []string {
@@ -161,13 +161,13 @@ func optionSecrets(options string, shown shownText) []string {
 // ambiguousSecrets returns every word in text, which p was parsed from, that could be part of
 // the password, and text itself.
 func (p parsed) ambiguousSecrets(text string) []string {
-	if p.url {
+	if p.isURL() {
 		_, text, _ = strings.Cut(text, "://")
 	}
-	values := append([]string{text}, pieces(drivertype.Pg, text)...)
-	values = append(values, pieces(drivertype.Pg, decodeEscapes(text))...)
+	values := append([]string{text}, pieces(p.typ, text)...)
+	values = append(values, pieces(p.typ, decodeEscapes(text))...)
 	for _, pt := range p.parts {
-		values = append(values, pieces(drivertype.Pg, p.value(pt))...)
+		values = append(values, pieces(p.typ, p.value(pt))...)
 	}
 	return values
 }

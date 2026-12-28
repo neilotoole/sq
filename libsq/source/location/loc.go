@@ -143,9 +143,9 @@ func (l Loc) Err() error {
 		return nil
 	}
 	if p.err.offset < 0 {
-		return errz.Errorf("invalid %s location: %s", drivertype.Pg, p.err.problem)
+		return errz.Errorf("invalid %s location: %s", p.typ, p.err.problem)
 	}
-	return errz.Errorf("invalid %s location: %s at byte %d", drivertype.Pg, p.err.problem, p.err.offset+1)
+	return errz.Errorf("invalid %s location: %s at byte %d", p.typ, p.err.problem, p.err.offset+1)
 }
 
 // Kind returns the kind of location, as KindOf does.

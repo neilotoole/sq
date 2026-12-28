@@ -54,7 +54,35 @@ func TestParse_Grammar(t *testing.T) {
 	} {
 		p, ok := locData{typ: tc.typ, text: tc.text}.parse()
 		require.Equal(t, tc.want, ok, "%s %q", tc.typ, tc.text)
-		require.Equal(t, tc.wantURL, p.url, "%s %q", tc.typ, tc.text)
+		require.Equal(t, tc.wantURL, ok && p.isURL(), "%s %q", tc.typ, tc.text)
+	}
+}
+
+// TestGrammarType checks which driver's grammar reads a location.
+func TestGrammarType(t *testing.T) {
+	for _, tc := range []struct {
+		typ  drivertype.Type
+		text string
+		want drivertype.Type
+	}{
+		{drivertype.Pg, "postgres://h", drivertype.Pg},
+		{drivertype.Pg, "host=h", drivertype.Pg},
+		{drivertype.Pg, "mysql://h", drivertype.Pg},
+		{drivertype.Pg, "", drivertype.Pg},
+		{drivertype.None, "postgres://h", drivertype.Pg},
+		{drivertype.None, "postgresql://h", drivertype.Pg},
+		{drivertype.None, "host=h", drivertype.None},
+		{drivertype.None, "mysql://h", drivertype.None},
+		{drivertype.None, "/a/b.db", drivertype.None},
+		{drivertype.MySQL, "mysql://h", drivertype.None},
+		{drivertype.MySQL, "postgres://h", drivertype.None},
+	} {
+		d := locData{typ: tc.typ, text: tc.text}
+		require.Equal(t, tc.want, d.grammarType(), "%s %q", tc.typ, tc.text)
+
+		p, ok := d.parse()
+		require.Equal(t, tc.want != drivertype.None, ok, "%s %q", tc.typ, tc.text)
+		require.Equal(t, tc.want, p.typ, "%s %q", tc.typ, tc.text)
 	}
 }
 

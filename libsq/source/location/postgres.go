@@ -17,60 +17,6 @@ const (
 	problemPort   = "invalid port"
 )
 
-// postgresParams holds the class of each known param, by its name in lower case.
-// Param "options" isn't here, because it can set anything.
-var postgresParams = map[string]ParamClass{
-	"password":    ParamSecret,
-	"sslpassword": ParamSecret,
-
-	"user":                                ParamSafe,
-	"host":                                ParamSafe,
-	"hostaddr":                            ParamSafe,
-	"port":                                ParamSafe,
-	"dbname":                              ParamSafe,
-	"database":                            ParamSafe,
-	"application_name":                    ParamSafe,
-	"fallback_application_name":           ParamSafe,
-	"channel_binding":                     ParamSafe,
-	"client_encoding":                     ParamSafe,
-	"connect_timeout":                     ParamSafe,
-	"datestyle":                           ParamSafe,
-	"default_query_exec_mode":             ParamSafe,
-	"description_cache_capacity":          ParamSafe,
-	"gssencmode":                          ParamSafe,
-	"idle_in_transaction_session_timeout": ParamSafe,
-	"krbspn":                              ParamSafe,
-	"krbsrvname":                          ParamSafe,
-	"lock_timeout":                        ParamSafe,
-	"max_protocol_version":                ParamSafe,
-	"min_protocol_version":                ParamSafe,
-	"passfile":                            ParamSafe,
-	"pool_health_check_period":            ParamSafe,
-	"pool_max_conn_idle_time":             ParamSafe,
-	"pool_max_conn_lifetime":              ParamSafe,
-	"pool_max_conn_lifetime_jitter":       ParamSafe,
-	"pool_max_conns":                      ParamSafe,
-	"pool_min_conns":                      ParamSafe,
-	"pool_min_idle_conns":                 ParamSafe,
-	"pool_ping_timeout":                   ParamSafe,
-	"require_auth":                        ParamSafe,
-	"search_path":                         ParamSafe,
-	"service":                             ParamSafe,
-	"servicefile":                         ParamSafe,
-	"ssl":                                 ParamSafe,
-	"sslcert":                             ParamSafe,
-	"sslcertmode":                         ParamSafe,
-	"sslkey":                              ParamSafe,
-	"sslmode":                             ParamSafe,
-	"sslnegotiation":                      ParamSafe,
-	"sslrootcert":                         ParamSafe,
-	"sslsni":                              ParamSafe,
-	"statement_cache_capacity":            ParamSafe,
-	"statement_timeout":                   ParamSafe,
-	"target_session_attrs":                ParamSafe,
-	"timezone":                            ParamSafe,
-}
-
 // IsPostgresURL returns true if pgx reads text as a URL, not as a keyword string. It
 // doesn't look for "://", because "host=h dbname=postgres://x" is a keyword string.
 func IsPostgresURL(text string) bool {
@@ -188,17 +134,9 @@ func (p *parsed) addPostgresParams(i int) *syntaxError {
 		if _, err = decodePostgres(s, value); err != nil {
 			return err
 		}
-		p.addPostgresField(key, value, whole, false)
+		p.addField(key, value, whole, false)
 	}
 	return nil
-}
-
-// addPostgresField adds a param of a URL, or a field of a keyword string.
-func (p *parsed) addPostgresField(key string, value, whole span, quoted bool) {
-	if key == "dbname" {
-		key = "database"
-	}
-	p.parts = append(p.parts, part{kind: partParam, span: value, key: key, whole: whole, quoted: quoted})
 }
 
 // lastParam returns the last param named key, which is the one that counts.
@@ -411,7 +349,7 @@ func (p *parsed) parsePostgresKeywords() *syntaxError {
 		}
 		value.end = min(value.end, len(s)) // The text can end with a backslash.
 
-		p.addPostgresField(key, value, span{i, value.end}, quoted)
+		p.addField(key, value, span{i, value.end}, quoted)
 		i = value.end // After a quoted value, the next field needs no space.
 	}
 	return nil
