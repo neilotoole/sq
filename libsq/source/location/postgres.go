@@ -208,9 +208,13 @@ func (p *parsed) lastParam(key string) (part, bool) {
 // accepts that, but it means that the password has an "@" which isn't encoded, so
 // the rest of the password is in the host. Arg list is the decoded hosts of the
 // authority, and start is the offset of the first.
+//
+// It's not an error in the path of a socket, which can have an "@". But if that
+// isn't encoded, it can also be the one that ends the password: the password of
+// "alice:p@%2Fab@localhost" can be "p@/ab". So p.hide is set.
 func (p *parsed) checkPostgresHosts(start int, list string) *syntaxError {
 	some, all := hostsWithAt(list)
-	p.hide = some
+	p.hide = some || strings.Contains(p.shape[start:p.authority.end], "@")
 	param, ok := p.lastParam("host")
 	if !ok {
 		if all {

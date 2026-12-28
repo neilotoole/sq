@@ -39,6 +39,11 @@ var displayPostgresTests = []struct {
 	},
 	{"postgres://a%20b@h/d%2Fe", "=", "a%20b@h/d%2Fe", "=", false},
 	{
+		"postgres://alice:p@%2Fvar%2Fa%40b/d",
+		"postgres://alice:xxxxx@%2Fvar%2Fa%40b/d", "alice@%2Fvar%2Fa%40b/d",
+		"postgres://alice@%2Fvar%2Fa%40b/d", false,
+	},
+	{
 		"postgres://pé:hunter2@h/é",
 		"postgres://pé:xxxxx@h/é", "pé@h/é", "postgres://pé@h/é", false,
 	},
@@ -59,6 +64,7 @@ var displayPostgresTests = []struct {
 	{"postgres://alice:2024/Winter@db.example/sakila", "postgres://xxxxx", "=", "", true},
 	{"postgres://alice${env:X}/Winter@h/d", "postgres://xxxxx", "=", "", true},
 	{"postgres://u:hunter2@tail9@h,h2/d", "postgres://xxxxx", "=", "", true},
+	{"postgres://alice:p@%2Fab@localhost/d", "postgres://xxxxx", "=", "", true},
 	{"postgres://localhost:5432?user=alice&password=hun@ter2", "postgres://xxxxx", "=", "", true},
 	{"postgres://h1:1,h2:2?password=hun@ter2", "postgres://xxxxx", "=", "", true},
 	{"postgres://[::1]?password=hun@ter2", "postgres://xxxxx", "=", "", true},
@@ -375,8 +381,10 @@ func TestDisplayPostgres_NoType(t *testing.T) {
 // symbols in it, other than a part that pgx reads as the name of a param.
 func TestDisplayPostgres_Symbols(t *testing.T) {
 	symbols := []string{
-		"", ":", "@", "/", "?", "&", "=", "#", "%", "%40", "%3A", ";", "'", " ", "$", "{", "}", ",", `\`,
-		"+", "[", "]", "://",
+		"", ":", "@", "/", "?", "&", "=", "#", "%", "%40", "%3A", "%2F", "%5C", ";", "'", " ", "$", "{", "}",
+		",", `\`, "+", "[", "]", "://",
+		// After the "@", what looks like the path of a socket.
+		"@%2F", "@C%3A%5C",
 	}
 	for _, position := range postgresPositions {
 		if !position.whole {

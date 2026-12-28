@@ -525,22 +525,26 @@ func TestGetPoolConfig_KeywordString(t *testing.T) {
 	}
 }
 
-// TestGetPoolConfig_RewriteUnparsed checks two URLs that sq can't edit by its own
-// reading of them: the first is ambiguous, and the second doesn't parse. Without an
-// override, the second doesn't connect.
+// TestGetPoolConfig_RewriteUnparsed checks URLs that sq can't edit by its own
+// reading of them: the first two are ambiguous, and the third doesn't parse. Without
+// an override, the last two don't connect.
 func TestGetPoolConfig_RewriteUnparsed(t *testing.T) {
-	for loc, password := range map[string]string{
-		"postgres://h:1/d?user=u&password=p&application_name=@": "p",
-		"postgres://u:a@b@h:1/d":                                "a@b",
+	for _, tc := range []struct{ loc, user, password, host string }{
+		{"postgres://h:1/d?user=u&password=p&application_name=@", "u", "p", "h"},
+		{"postgres://alice:p@%2Fab@localhost/d", "alice", "p@/ab", "localhost"},
+		{"postgres://u:a@b@h:1/d", "u", "a@b", "h"},
 	} {
-		for _, catalog := range []string{"", "x"} {
-			src := &source.Source{Location: location.ParseLiteral(drivertype.Pg, loc), Catalog: catalog}
-			cfg, err := getPoolConfig(src, true)
+		for _, override := range []struct {
+			catalog string
+			timeout bool
+		}{{"x", false}, {"", true}, {"x", true}} {
+			src := &source.Source{Location: location.ParseLiteral(drivertype.Pg, tc.loc), Catalog: override.catalog}
+			cfg, err := getPoolConfig(src, override.timeout)
 			require.NoError(t, err)
-			require.Equal(t, "u", cfg.ConnConfig.User)
-			require.Equal(t, password, cfg.ConnConfig.Password)
-			require.Equal(t, "h", cfg.ConnConfig.Host)
-			require.Equal(t, cmp.Or(catalog, "d"), cfg.ConnConfig.Database)
+			require.Equal(t, tc.user, cfg.ConnConfig.User)
+			require.Equal(t, tc.password, cfg.ConnConfig.Password)
+			require.Equal(t, tc.host, cfg.ConnConfig.Host)
+			require.Equal(t, cmp.Or(override.catalog, "d"), cfg.ConnConfig.Database)
 		}
 	}
 }

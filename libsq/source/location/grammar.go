@@ -46,7 +46,8 @@ type parsed struct {
 	userinfo  bool   // a URL that has an "@" before any "/"
 
 	// hide is true if the text parses, but a host or port in it could be part of the
-	// password: a param replaces a bad host or port, or only some hosts have an "@".
+	// password: a param replaces a bad host or port, only some hosts have an "@", or
+	// an "@" in the authority's hosts isn't encoded.
 	hide bool
 }
 
