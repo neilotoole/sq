@@ -35,7 +35,8 @@ func (p parsed) masked() bool {
 		case partUser, partHost, partDatabase:
 			// The user of "localhost?password=p@ss" is "localhost?password=p".
 			if strings.Contains(text, "=") || p.hasLogin(pt) ||
-				pt.kind == partUser && strings.Contains(text, "?") {
+				pt.kind == partUser && strings.Contains(text, "?") ||
+				pt.kind == partDatabase && p.hasPathDelim(pt) {
 				return true
 			}
 		case partPort, partFragment:
@@ -58,6 +59,9 @@ func isNameRune(r rune) bool {
 // can be typed for the ":", as in Oracle's "alice/hunter2@h". A fragment counts as part of
 // the path, and so does a param that's masked whole, because either can be the end of a
 // password, as in "alice:hun@ter?2@h/d".
+//
+// An IPv6 address in brackets can't be a login, but "dba::2024" can: it's also a user, and the
+// start of a password.
 func (p parsed) hasLateAt() bool {
 	authority, rest := p.shape[p.authority.start:p.authority.end], p.shape[p.authority.end:]
 	path, _, _ := strings.Cut(rest, "?")
@@ -72,12 +76,13 @@ func (p parsed) hasLateAt() bool {
 		}
 		path = strings.Join(texts, "")
 	}
+	inBrackets := !p.bareIPv6 && p.everyHost(isIPv6)
 	if p.userinfo {
 		// An "@" in the value of a param is ordinary.
-		return strings.Contains(authority, ":") && containsAtSign(path) && !p.everyHost(isIPv6)
+		return strings.Contains(authority, ":") && containsAtSign(path) && !inBrackets
 	}
 	if colon := strings.IndexAny(authority, ":\x00"); colon >= 0 { // A placeholder can supply the ":".
-		return containsAtSign(authority[colon:]+rest) && !p.everyHost(isIPv6)
+		return containsAtSign(authority[colon:]+rest) && !inBrackets
 	}
 	// "%40" doesn't count, because the name of a database can have one.
 	return authority != "" && strings.Contains(path, "@") && !p.everyHost(func(host string) bool {
@@ -154,6 +159,17 @@ func (p parsed) hasLogin(pt part) bool {
 	default:
 		return false
 	}
+}
+
+// hasPathDelim returns true if the path of a MySQL URL has a "?" or "/" that's percent-encoded.
+// dburl decodes the path before go-sql-driver splits it, so in "sales%3Fapp_token%3Dx", what
+// follows the "?" is a param.
+func (p parsed) hasPathDelim(path part) bool {
+	if p.typ != drivertype.MySQL {
+		return false
+	}
+	typed, value := p.shape[path.start:path.end], p.value(path)
+	return strings.Contains(value, "?") || strings.Count(value, "/") > strings.Count(typed, "/")
 }
 
 // hasURLPassword returns true if there's a password before the "@" of a URL, and it

@@ -81,6 +81,17 @@ var displayURLTests = []struct {
 	},
 	{drivertype.MySQL, "mysql:///run/a@b.sock/d", "=", "/run/a@b.sock/d", "=", false},
 
+	// The path of any other driver's URL isn't decoded before the library splits it.
+	{drivertype.Oracle, "oracle://h:1/a%3Fb%3Dc%2Fd", "=", "h:1/a%3Fb%3Dc%2Fd", "=", false},
+
+	// An IPv6 address without brackets.
+	{
+		drivertype.MSSQL, "sqlserver://alice:hunter2@2001:db8::1234?database=s",
+		"sqlserver://alice:xxxxx@2001:db8::1234?database=s", "alice@2001:db8::1234/s",
+		"sqlserver://alice@2001:db8::1234?database=s", false,
+	},
+	{drivertype.MSSQL, "sqlserver://fe80::1:1433/x", "=", "fe80::1:1433/x", "=", false},
+
 	// A URL with no scheme.
 	{
 		drivertype.ClickHouse, "//alice:hunter2@h:9000/d?max_threads=4&x=hunter2",
@@ -236,6 +247,14 @@ var maskedURLs = []struct {
 	{drivertype.MySQL, "mysql://./run/a@b.sock/d"},
 	{drivertype.MySQL, "mysql://alice:pw@/run/a@b.sock/d"},
 	{drivertype.ClickHouse, "clickhouse://[::1],alice:2024/Winter@h/d"},
+	// go-sql-driver reads the path after it's decoded, so it can have params in it.
+	{drivertype.MySQL, "mysql://alice:pw@h:3306/sales%3Fapp_token%3Dhunter2"},
+	{drivertype.MySQL, "mysql://h/sales%3fhunter2?tls=true"},
+	{drivertype.MySQL, "mysql://alice:pw@/run/mysql.sock/sales%3Fapp_token%3Dhunter2"},
+	{drivertype.MySQL, "mysql://alice:pw@h/hunter2)%2Fsales"},
+	// The host is an IPv6 address, but it can also be a user and the start of a password.
+	{drivertype.MSSQL, "sqlserver://dba::2024/Winter@h"},
+	{drivertype.MSSQL, "sqlserver://alice:pw@dba::2024/Winter@h"},
 	// The name isn't one that sq knows.
 	{drivertype.MSSQL, "sqlserver://h?pass+word=hunter2"},
 	{drivertype.MySQL, "mysql://h/d?user%20id=alice"},

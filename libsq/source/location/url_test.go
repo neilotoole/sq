@@ -2,6 +2,7 @@ package location_test
 
 import (
 	"net"
+	"net/netip"
 	"net/url"
 	"path"
 	"slices"
@@ -59,6 +60,9 @@ func parseURL(t *testing.T, typ drivertype.Type, text string) (parts, params url
 	switch problem {
 	case "invalid port":
 		allowed = slices.ContainsFunc(hosts, hasLargePort) || slices.ContainsFunc(hosts, hasColonInHost)
+		if addr, err := netip.ParseAddr(hosts[0]); err == nil && typ == drivertype.MSSQL {
+			allowed = addr.Zone() != "" // go-mssqldb can connect to it if it has no zone.
+		}
 	case "invalid host":
 		allowed = typ == drivertype.ClickHouse && slices.ContainsFunc(hosts, hasTextBeforeBracket)
 	case "NUL isn't allowed":
@@ -71,6 +75,8 @@ func parseURL(t *testing.T, typ drivertype.Type, text string) (parts, params url
 func FuzzParseURL_SQLServer(f *testing.F) {
 	addCorpus(f, drivertype.MSSQL)
 	f.Add("sqlserver://alice:hun%40ter2@[::1]:1433/SQL%20EXPRESS?App+Name=sq&dial%20timeout=1&a;b=c&TLSMin")
+	f.Add("sqlserver://alice:pw@2001:db8::1234?database=s")
+	f.Add("sqlserver://fe80::1:1433/x")
 	f.Fuzz(func(t *testing.T, text string) {
 		if !strings.HasPrefix(text, "sqlserver://") {
 			return // It isn't a URL.
@@ -116,6 +122,8 @@ func FuzzParseURL_MySQL(f *testing.F) {
 	addCorpus(f, drivertype.MySQL)
 	f.Add("mysql://alice:hun%40ter2@[::1]:3306/a%20b?tls=skip-verify&a;b&parseTime=true#f")
 	f.Add("mysql://alice@./mysql.sock")
+	f.Add("mysql://alice:pw@h:3306/sales%3Fapp_token%3Dt0ken?x=1")
+	f.Add("mysql://alice:pw@h:3306/x)%2Fsales")
 	f.Fuzz(func(t *testing.T, text string) {
 		if !strings.HasPrefix(text, "mysql://") {
 			return // It's a DSN.
@@ -129,9 +137,16 @@ func FuzzParseURL_MySQL(f *testing.F) {
 		if err != nil {
 			return
 		}
-		parts, _, ok := parseURL(t, drivertype.MySQL, text)
+		parts, params, ok := parseURL(t, drivertype.MySQL, text)
 		if !ok {
 			return
+		}
+		for name := range cfg.Params {
+			if typed, err := url.QueryUnescape(name); err != nil || !params.Has(typed) {
+				require.True(t, hasParamInPath(parts.Get("database")), "param %q", name)
+				// It isn't one that sq can mask on its own.
+				require.Equal(t, "mysql://xxxxx", location.ParseLiteral(drivertype.MySQL, text).Display())
+			}
 		}
 
 		// The rest is what GenMysql does in dburl, and what ParseDSN does with the result.
@@ -342,6 +357,12 @@ func hasNULInFragment(text string) bool {
 // the path in the DSN, so go-sql-driver can take the "@" for the end of the login.
 func hasAtInPath(dbName string) bool {
 	return strings.Contains(dbName, "@")
+}
+
+// hasParamInPath returns true if there's a "?" in the path of a MySQL URL, typed as "%3F". dburl
+// doesn't escape it in the DSN, so go-sql-driver takes what's after it for params.
+func hasParamInPath(dbName string) bool {
+	return strings.Contains(dbName, "?")
 }
 
 // hasSlashInDatabase returns true if there's a "/" in the database of a MySQL URL. dburl doesn't

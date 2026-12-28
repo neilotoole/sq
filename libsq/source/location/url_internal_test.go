@@ -67,6 +67,17 @@ func TestParseURL_Err(t *testing.T) {
 		{drivertype.ClickHouse, "clickhouse://h1,,h2:/d", ""},
 		{drivertype.MySQL, "mysql://h1,h2:1/d", ""},
 
+		// Only go-mssqldb can use an IPv6 address without brackets, and not one with a zone.
+		{drivertype.MSSQL, "sqlserver://alice:pw@2001:db8::1234/x", ""},
+		{drivertype.MSSQL, "sqlserver://fe80::1:1433", ""},
+		{drivertype.MSSQL, "sqlserver://fe80::1%25en0", "invalid port at byte 18"},
+		{drivertype.MSSQL, "sqlserver://2001:db8::1234:70000", "invalid port at byte 18"},
+		{drivertype.MSSQL, "sqlserver://1.2.3.4:x", "invalid port at byte 21"},
+		{drivertype.MSSQL, "sqlserver://fe80::${env:H}", "invalid port at byte 18"},
+		{drivertype.MySQL, "mysql://2001:db8::1234/d", "invalid port at byte 14"},
+		{drivertype.ClickHouse, "clickhouse://2001:db8::1234/d", "invalid port at byte 19"},
+		{drivertype.Oracle, "oracle://2001:db8::1234/d", "invalid port at byte 15"},
+
 		// What a placeholder can supply.
 		{drivertype.MySQL, "mysql://[${env:H}]:1/d", ""},
 		{drivertype.MySQL, "mysql://[fe80::${env:H}]/d", ""},
@@ -253,6 +264,17 @@ func TestParseURL_Parts(t *testing.T) {
 			drivertype.ClickHouse, "//[::1]:1,[fe80::1%25a]b]",
 			[]wantPart{
 				{kind: partHost, text: "::1"}, {kind: partPort, text: "1"}, {kind: partHost, text: "fe80::1%25a]b"},
+			},
+		},
+
+		// Without brackets, all of it is the address, even if the end looks like a port.
+		{
+			drivertype.MSSQL, "sqlserver://a:b@fe80::1:1433/x",
+			[]wantPart{
+				{kind: partUser, text: "a"},
+				{kind: partPassword, text: "b"},
+				{kind: partHost, text: "fe80::1:1433"},
+				{kind: partDatabase, text: "x"},
 			},
 		},
 

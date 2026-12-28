@@ -239,14 +239,16 @@ func serverPieces(text string) []string {
 }
 
 // ambiguousURLSecrets is like ambiguousSecrets, for a URL that isn't Postgres's. It leaves out
-// the first word after the scheme, so that an error can name the user or host. If there's no
-// scheme, that word can be anything, so it's not left out.
+// the first word after the "//", so that an error can name the user or host. If there's no "//",
+// the first word can be anything, so it's not left out.
 func (p parsed) ambiguousURLSecrets(text string) []string {
 	text = text[p.authority.start:]
 	var values []string
 	for _, rest := range []string{
 		text, decodeEscapes(text),
 		decodeEscapes(strings.ReplaceAll(text, "+", " ")), // As in a param.
+		// As in a param in the path of a MySQL URL, which is decoded twice.
+		decodeEscapes(strings.ReplaceAll(decodeEscapes(text), "+", " ")),
 	} {
 		if p.authority.start > 0 {
 			end := indexFrom(rest, 0, wordDelims+"%") // The "%" can be of an encoded ":".

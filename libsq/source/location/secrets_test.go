@@ -376,6 +376,15 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.MySQL, "mysql://alice:20/mysql@h/d", nil, "mysql", "mysql"},
 		{drivertype.MySQL, "mysql://alice:20/x9@h/d?token=a+b9", nil, "a b9", "xxxxx"},
 		{drivertype.MySQL, "mysql://alice:20/é@h/d", nil, "é", "xxxxx"},
+		// go-sql-driver reads params in the path, and decodes them again.
+		{
+			drivertype.MySQL, "mysql://alice@h/sales%3Fapp_token%3Dt0ken", nil,
+			"alice sales?app_token=t0ken t0ken", "alice xxxxx?xxxxx xxxxx",
+		},
+		{
+			drivertype.MySQL, "mysql://alice@h/sales%3Fapp_token%3Dt0k%2565n%2Bx9", nil,
+			"alice t0ken x9", "alice xxxxx xxxxx",
+		},
 		{
 			drivertype.MySQL, "mysql://alice:20/x9@[::1]:3306/d", nil,
 			"[a] b arr[0] 2026-12-28T10:00:00.123", "[a] b arr[0] 2026-12-28T10:00:00.123",
@@ -917,6 +926,7 @@ func FuzzRegisterSecrets_URL(f *testing.F) {
 		"alice@db.example/sakila?SECRET=//u:PW@h/d",
 		"alice@db.example/sakila?SECRET=u:PW@h/d",
 		"alice@db.example/sakila?http_path=PW",
+		"alice@db.example/sakila%3Fapp_token%3DPW",
 	}
 	keywordTemplates := []string{
 		"server=db.example;user id=alice;password=PW;database=sakila",

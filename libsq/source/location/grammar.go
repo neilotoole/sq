@@ -65,6 +65,7 @@ type parsed struct {
 	prefix    int    // the end of the placeholders that the text starts with, or 0
 	syntax    syntax
 	userinfo  bool // a URL that has a user, which can be empty
+	bareIPv6  bool // a URL whose host is an IPv6 address without brackets
 
 	// hide is true if the text parses, but a host or port in it could be part of the
 	// password: a param replaces a bad host or port, only some hosts have an "@", or

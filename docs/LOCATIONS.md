@@ -114,17 +114,18 @@ If any part of a location could be the password, all of it is masked. It's then 
 and `xxxxx`, such as `mysql://xxxxx`. If it's a keyword string, or `sq` doesn't know the scheme,
 it's shown as `xxxxx`.
 
-| Rule                                                                                                         | Example                                        | Reason                                                          |
-| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- | --------------------------------------------------------------- |
-| 1. It doesn't parse                                                                                          | `mysql://alice:hunter2/sakila`                 | There's no `@db`, so the password is in place of the port       |
-| 2. The user, host or database has a `=` in it                                                                | `sqlserver://localhost&password=hun@ter2`      | The user is `localhost&password=hun`, and the host is `ter2`    |
-| 3. The password has `password=` in it, in any case                                                           | `sqlserver://localhost:1433&password=hun@ter2` | The same, but the password is `1433&password=hun`               |
-| 4. The user, host or database has a login in it: `://`, or a `:` with an `@` after it                        | `postgres://h/postgres://alice:hunter2@h/d`    | The database is another URL                                     |
-| 5. `sq` doesn't know the name of a param, and it has a character other than a letter, digit, `_`, `.` or `-` | `server=db;pass word=hunter2`                  | Names are shown, and part of a password could be in one         |
-| 6. There's an `@` after the hosts, and what's before it could be the start of a login                        | `mysql://alice:2024/Winter@db/sakila`          | The host is `alice`, but the password is probably `2024/Winter` |
-| 7. Postgres: a port isn't valid, but a param replaces it                                                     | `postgres://alice:hunter2/sakila?port=5432`    | As in rule 1, but pgx accepts it                                |
-| 8. Postgres: a host has an `@` in it                                                                         | `postgres://alice:hun@ter2@h1,h2/d`            | `ter2` is the end of the password                               |
-| 9. Postgres: the user has a `?`, or the password has a `?` or `#` with a `=` after it                        | `postgres://localhost:5432?pwd=hun@ter2`       | The password is `5432?pwd=hun`, and the host is `ter2`          |
+| Rule                                                                                                         | Example                                        | Reason                                                                            |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- | --------------------------------------------------------------------------------- |
+| 1. It doesn't parse                                                                                          | `mysql://alice:hunter2/sakila`                 | There's no `@db`, so the password is in place of the port                         |
+| 2. The user, host or database has a `=` in it                                                                | `sqlserver://localhost&password=hun@ter2`      | The user is `localhost&password=hun`, and the host is `ter2`                      |
+| 3. The password has `password=` in it, in any case                                                           | `sqlserver://localhost:1433&password=hun@ter2` | The same, but the password is `1433&password=hun`                                 |
+| 4. The user, host or database has a login in it: `://`, or a `:` with an `@` after it                        | `postgres://h/postgres://alice:hunter2@h/d`    | The database is another URL                                                       |
+| 5. `sq` doesn't know the name of a param, and it has a character other than a letter, digit, `_`, `.` or `-` | `server=db;pass word=hunter2`                  | Names are shown, and part of a password could be in one                           |
+| 6. There's an `@` after the hosts, and what's before it could be the start of a login                        | `mysql://alice:2024/Winter@db/sakila`          | The host is `alice`, but the password is probably `2024/Winter`                   |
+| 7. Postgres: a port isn't valid, but a param replaces it                                                     | `postgres://alice:hunter2/sakila?port=5432`    | As in rule 1, but pgx accepts it                                                  |
+| 8. Postgres: a host has an `@` in it                                                                         | `postgres://alice:hun@ter2@h1,h2/d`            | `ter2` is the end of the password                                                 |
+| 9. Postgres: the user has a `?`, or the password has a `?` or `#` with a `=` after it                        | `postgres://localhost:5432?pwd=hun@ter2`       | The password is `5432?pwd=hun`, and the host is `ter2`                            |
+| 10. MySQL: the path has a `?` or `/` in it, typed as `%3F` or `%2F`                                          | `mysql://h/sales%3Fapp_token%3Dt0ken`          | dburl decodes the path first, so go-sql-driver reads `app_token=t0ken` as a param |
 
 - Only rules 1 and 5 are for keyword strings too. Rules 2 to 4 are for a URL's own user, password,
   hosts and database. For the values of params, see [Masked in part](#masked-in-part).
@@ -153,8 +154,10 @@ it's shown as `xxxxx`.
   `sqlserver://alice:hunter2@h:1433?user id=me@corp` isn't masked in full.
 - If there's no login, a placeholder in the hosts counts as a `:`, since it can supply one.
 - The last row is for a `/` that's typed for the `:`, as in Oracle's `alice/hunter2@db`.
-- The rule doesn't apply if every host is an IPv6 address. The last row doesn't apply if there's no
-  host, as in `mysql:///run/a@b.sock/d`, or if every host of a Postgres URL is the path of a socket.
+- The rule doesn't apply if every host is an IPv6 address in brackets. Without them, as SQL Server
+  allows, it does: `dba::2024` can be a user and the start of a password. The last row doesn't apply
+  if there's no host, as in `mysql:///run/a@b.sock/d`, or if every host of a Postgres URL is the path
+  of a socket.
 
 ### Masked in part
 
@@ -435,6 +438,7 @@ location = ref {any} | url                  (* what follows the ref isn't parsed
 url      = [scheme ":"] "//" [user [":" password] "@"] host {"," host}
            ["/" path] ["?" [params]] ["#" fragment]
 host     = [name | "[" IPv6 address "]"] [":" port]
+         | IPv6 address                     (* only for SQL Server, and with no zone *)
 params   = [param] {"&" [param]}
 param    = ref {ref} | name "=" value | bare
 ```
@@ -457,6 +461,8 @@ param    = ref {ref} | name "=" value | bare
   libraries accept more, but can't connect with it, and it's usually part of a password, as in
   `mysql://alice:hunter2:3306/d`. There's one exception: if the port is too long for an integer,
   go-ora uses 1521.
+- go-mssqldb can also connect to an IPv6 address without brackets. All of it is the host, and there's
+  no port. In `sqlserver://fe80::1:1433`, the `1433` is the end of the address.
 
 ### SQL Server keyword strings
 
@@ -487,6 +493,10 @@ plain    = {any - ";"}                      (* doesn't start with "{" *)
 - Any ADO string is valid, unless it has a NUL or a malformed placeholder.
 - The value of `server`, or of a name that means the same, such as `Data Source`, is
   `[protocol:]host[\instance][,port]`.
+- `sq` reads those names and that value in the same way in both kinds of string, but go-mssqldb
+  doesn't. In an ODBC string, it ignores other names, such as `uid` for `user id`, and it splits the
+  value of `server` only at the `\`, so a `,1433` is part of the host or instance. That makes no
+  difference to the connection, because `sq` only decides what to mask.
 
 ## Checking the parsers against the libraries
 
@@ -495,17 +505,18 @@ tests, in [`libsq/source/location`](../libsq/source/location), give both the sam
 library accepts it, `sq` must accept it too, and read the same user, password, hosts, ports,
 database and, for some, params. `sq` can accept text that the library rejects.
 
-| Test                         | Library              | Differences that are allowed                                                                                                                                                                                                   |
-| ---------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `FuzzParsePostgres`          | pgx                  | `sq` rejects a location if every host has an `@`                                                                                                                                                                               |
-| `FuzzParseURL_SQLServer`     | go-mssqldb           | Only those for all URLs                                                                                                                                                                                                        |
-| `FuzzParseURL_MySQL`         | dburl, go-sql-driver | dburl drops a password that has no user. It doesn't encode a `:` in the user, or an `@` or `/` in the path, so go-sql-driver splits the location somewhere else. The test skips `strict`, a param that makes the library panic |
-| `FuzzParseURL_ClickHouse`    | clickhouse-go        | `sq` rejects an IPv6 host with text before the `[`, which the library ignores                                                                                                                                                  |
-| `FuzzParseURL_Oracle`        | go-ora               | Only those for all URLs. The test skips a location with a `wallet` or `connstr` param, which name a file or another location                                                                                                   |
-| `FuzzParseSQLServerKeywords` | go-mssqldb           | `sq` rejects a NUL                                                                                                                                                                                                             |
+| Test                         | Library              | Differences that are allowed                                                                                                                                                                                                                                                                             |
+| ---------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FuzzParsePostgres`          | pgx                  | `sq` rejects a location if every host has an `@`                                                                                                                                                                                                                                                         |
+| `FuzzParseURL_SQLServer`     | go-mssqldb           | Only those for all URLs                                                                                                                                                                                                                                                                                  |
+| `FuzzParseURL_MySQL`         | dburl, go-sql-driver | dburl drops a password that has no user. It doesn't encode a `:` in the user, or an `@`, `/` or `?` in the path, so go-sql-driver splits the location somewhere else. If it finds a param in the path, `sq` must mask all of the location. The test skips `strict`, a param that makes the library panic |
+| `FuzzParseURL_ClickHouse`    | clickhouse-go        | `sq` rejects an IPv6 host with text before the `[`, which the library ignores                                                                                                                                                                                                                            |
+| `FuzzParseURL_Oracle`        | go-ora               | Only those for all URLs. The test skips a location with a `wallet` or `connstr` param, which name a file or another location                                                                                                                                                                             |
+| `FuzzParseSQLServerKeywords` | go-mssqldb           | `sq` rejects a NUL                                                                                                                                                                                                                                                                                       |
 
 For all four `FuzzParseURL_` tests, `sq` can reject a port over 65535, a second `:` in a host that
-has no brackets, and a NUL in the fragment. In
+has no brackets, and a NUL in the fragment. For SQL Server, it can't reject that `:` if the host is
+an IPv6 address with no zone. In
 [`url_test.go`](../libsq/source/location/url_test.go), a function checks for each difference, and
 its comment gives the reason.
 

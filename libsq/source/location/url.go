@@ -18,11 +18,12 @@ type urlRules struct {
 	scheme    string // the only scheme, or "" for any
 	hostList  bool   // the hosts are a list, separated by commas
 	needsPort bool
+	bareIPv6  bool // the host can be an IPv6 address without brackets, if it has no port
 }
 
 // urlGrammars has the rules for each driver whose locations are read by parseURL.
 var urlGrammars = map[drivertype.Type]urlRules{ //nolint:exhaustive
-	drivertype.MSSQL:      {scheme: "sqlserver"},
+	drivertype.MSSQL:      {scheme: "sqlserver", bareIPv6: true},
 	drivertype.MySQL:      {scheme: "mysql"},
 	drivertype.ClickHouse: {hostList: true},
 	drivertype.Oracle:     {needsPort: true},
@@ -90,7 +91,11 @@ func (p *parsed) parseURL(rules urlRules) *syntaxError {
 		if rules.hostList {
 			host.end = indexFrom(s[:slash], i, ",")
 		}
-		if err := p.addURLHost(host, rules.needsPort); err != nil {
+		if text := s[host.start:host.end]; rules.bareIPv6 && isIPv6(text) && !strings.Contains(text, "%") {
+			// go-mssqldb takes all of it for the host, even if the end looks like a port.
+			p.bareIPv6 = true
+			p.parts = append(p.parts, part{kind: partHost, span: host})
+		} else if err := p.addURLHost(host, rules.needsPort); err != nil {
 			return err
 		}
 		i = host.end + 1

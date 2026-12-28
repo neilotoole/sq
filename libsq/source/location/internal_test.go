@@ -173,6 +173,21 @@ var parseTestCases = []struct {
 		},
 	},
 	{
+		// The fragment isn't part of the param.
+		loc: "sqlserver://sakila:p_ssW0rd@server?database=sakila#frag",
+		want: Fields{
+			DriverType: drivertype.MSSQL, Scheme: "sqlserver", User: dbuser, Pass: dbpass, Hostname: "server",
+			Name: "sakila", DSN: "sqlserver://sakila:p_ssW0rd@server?database=sakila#frag",
+		},
+	},
+	{
+		loc: "clickhouse://sakila:p_ssW0rd@server:9000?database=sakila#frag",
+		want: Fields{
+			DriverType: drivertype.ClickHouse, Scheme: "clickhouse", User: dbuser, Pass: dbpass, Hostname: "server", Port: 9000,
+			Name: "sakila", DSN: "clickhouse://sakila:p_ssW0rd@server:9000/?database=sakila#frag",
+		},
+	},
+	{
 		loc: "postgres://sakila:p_ssW0rd@localhost/sakila?sslmode=disable",
 		want: Fields{
 			DriverType: drivertype.Pg, Scheme: "postgres", User: dbuser, Pass: dbpass, Hostname: "localhost",
@@ -1121,14 +1136,15 @@ var secretPositions = []string{
 	"https://host/data.csv?x=1&%s",
 }
 
-// dsnPositions are scheme-less DSNs with "%s" in the password position. For those of
-// SQL Server, see sqlServerPositions.
+// dsnPositions are DSNs that only one driver reads, with "%s" in the position of a secret. For those
+// of SQL Server, see sqlServerPositions.
 var dsnPositions = []struct {
 	typ      drivertype.Type
 	position string
 }{
 	{drivertype.Pg, "host=db user=alice password=%s dbname=sakila"},
 	{drivertype.MySQL, "alice:%s@tcp(db:3306)/sakila"},
+	{drivertype.MySQL, "mysql://alice@db:3306/sakila%%3Fapp_token%%3D%s"},
 }
 
 // postgresPositions are Postgres locations with "%s" in a place where a password,

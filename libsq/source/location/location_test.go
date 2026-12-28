@@ -973,7 +973,6 @@ func TestParse_ErrorOmitsLocation(t *testing.T) {
 		"alice:/s3cret@tcp(db)/sakila",
 		"alice:s3cret/pa55:/x@tcp(db)/sakila",
 		"sqlserver://alice@db?database=sakila&x=%zzs3cret",
-		"sqlserver://alice:1234#s3cret@db/sakila",
 		"rqlite://alice:1234#s3cret@db/sakila",
 		"file://alice/s3cret@db/sakila",
 	} {

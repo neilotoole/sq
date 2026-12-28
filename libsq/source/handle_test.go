@@ -485,6 +485,12 @@ func TestSuggestHandle_Grammar(t *testing.T) {
 		{drivertype.ClickHouse, "clickhouse://alice:pw@h/sakila", "@sakila"},
 		{drivertype.ClickHouse, "http://alice:pw@h:8123/sakila", "@sakila"},
 		{drivertype.Oracle, "oracle://alice:pw@h:1521/sakila", "@sakila"},
+		{drivertype.MSSQL, "sqlserver://alice:pw@h?database=sakila#hunter2", "@sakila"},
+		{drivertype.ClickHouse, "clickhouse://alice:pw@h:9000?database=sakila#hunter2", "@sakila"},
+		{drivertype.MSSQL, "sqlserver://alice:pw@2001:db8::1234?database=sakila", "@sakila"},
+		// go-sql-driver reads what follows the "%3F" as params.
+		{drivertype.MySQL, "mysql://alice:pw@h:3306/sakila%3Fapp_token%3Dhunter2", "@source"},
+		{drivertype.None, "mysql://alice:pw@h:3306/sakila%3Fapp_token%3Dhunter2", "@source"},
 
 		{drivertype.MSSQL, "${env:SAKILA}", "@sakila"},
 		{drivertype.MySQL, "${env:SAKILA}", "@sakila"},
