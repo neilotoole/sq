@@ -234,6 +234,30 @@ func TestCmdHelp_Hidden(t *testing.T) {
 	require.NotContains(t, testComplete(t, nil, "help", "ma").stdout, "man")
 }
 
+// TestCmdHelp_Hidden_db checks that nothing lists the db commands, but that
+// they still have help and completion for anyone who uses them.
+func TestCmdHelp_Hidden_db(t *testing.T) {
+	const short = "Useful database actions"
+	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("help", "--all"))
+	require.NotContains(t, tr.Out.String(), short)
+
+	tr = tr.Reset()
+	require.NoError(t, tr.Exec("help"))
+	require.NotRegexp(t, `(?m)^  Data .* db\b`, tr.Out.String())
+
+	tr = tr.Reset()
+	require.NoError(t, tr.Exec("help", "--json"))
+	require.NotContains(t, tr.Out.String(), short)
+	require.NotContains(t, testComplete(t, nil, "d").stdout, short)
+	require.NotContains(t, testComplete(t, nil, "help", "d").stdout, short)
+
+	tr = tr.Reset()
+	require.NoError(t, tr.Exec("help", "db"))
+	require.Contains(t, tr.Out.String(), short)
+	require.Contains(t, testComplete(t, nil, "db", "").stdout, "exec")
+}
+
 func TestCmdHelp_Completion(t *testing.T) {
 	c := testComplete(t, nil, "help", "driver", "")
 	require.Contains(t, c.stdout, "ls")

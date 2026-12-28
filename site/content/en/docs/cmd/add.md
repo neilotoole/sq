@@ -15,16 +15,15 @@ Use `sq add` to add a data source. The source can be a SQL database, or a docume
 such as a CSV or Excel file. This action will add an entry to `sq`'s
 [config file](/docs/config).
 
-If you later want to change the source, generally the easiest solution is to
-`sq rm @handle` and then `sq add` again. However, you can also directly edit
-the config file (e.g. `vi ~/.config/sq/sq.yml`).
+To change the source's location or options later, use
+[`sq config edit @handle`](/docs/source#change). To rename it, use [`sq mv`](/docs/cmd/mv).
 
 A data source has three main elements:
 
 - `driver type`: such as `postgres`, or `csv`. You may also see this referred to as the _source type_
   or simply _type_.
-- `handle`: such as `@sakila/pg`. A handle always starts with `@`. The handle is used to refer
-  to the data source.
+- `handle`: such as `@sales_db` or `@sakila/pg`. A handle always starts with `@`. The handle is used
+  to refer to the data source.
 - `location`: such as `postgres://user:p_ssW0rd@localhost/sakila`. For
   a document source, _location_ may just be a file path, e.g. `/Users/neilotoole/sakila.csv`.
 
@@ -34,12 +33,15 @@ The format of the command is:
 sq add [--handle HANDLE] [--driver DRIVER] [--active] LOCATION
 ```
 
-For example, to add a postgres data source:
+For example, to add a Postgres data source:
 
 ```shell
-$ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila/pg
-@sakila/pg  postgres  sakila@localhost/sakila
+$ sq add postgres://alice:hunter2@db.acme.com/sales --handle @sales_db
+@sales_db  postgres  alice@db.acme.com/sales
 ```
+
+`sq` connects to the database before it adds the source. To add a source that you can't connect to
+right now, use `--skip-verify`.
 
 To add an Oracle data source (experimental):
 
@@ -76,13 +78,13 @@ $ sq add ~/customers.csv
 In the Postgres example above, the _location_ string includes the database password. That's a
 security hazard, because the password is visible on the command line and in your shell history.
 
-Instead, use `--password` (`-p`), and `sq` prompts you for the password. The prompt goes to stderr,
-so you can still pipe the JSON output to another command. If you supply the password through stdin,
-`sq` reads it without prompting.
+Instead, use `--password` (`-p`), and `sq` prompts you for the password. The prompt goes to
+`stderr`, so you can still pipe the JSON output to another command. If you supply the password
+through `stdin`, `sq` reads it without prompting.
 
 ```shell
 $ sq add 'postgres://user@localhost/sakila' -p
-Password: ****
+Password: [ENTER]
 ```
 
 You can also read the password from a file or a shell variable. For example:

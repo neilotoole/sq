@@ -126,7 +126,7 @@ $ sq .actor
 {{< alert icon="👉" >}}
 You can override the [active source](/docs/source#active-source)
 for the current query using the [`--src`](/docs/source#source-override) flag, or override the source's
-[catalog and/or schema](/docs/concepts#schema--catalog) using [`--src.schema`](/docs/source#source-override),
+[catalog and/or schema](/docs/concepts#schema--catalog) using [`--src.schema`](/docs/source#override-the-schema),
 or even combine the two.
 
 ```shell
@@ -175,9 +175,9 @@ Use the `@stdin` handle, as in `@stdin.data`, if you set a different active sour
 [`--src`](/docs/source#source-override), or if the first table in a [join](#cross-source-joins)
 comes from another source.
 
-When you pipe in a SQLite or DuckDB database, [`--src.schema`](/docs/source#source-override) sets the
-schema of `@stdin`. If you also use `--src`, or the query reads another source instead, it sets the
-schema of that source.
+When you pipe in a SQLite or DuckDB database, [`--src.schema`](/docs/source#override-the-schema)
+sets the schema of `@stdin`. If you also use `--src`, or the query reads another source instead, it
+sets the schema of that source.
 
 `sq` detects the format of the piped data. If it can't, or it gets the format wrong, specify the
 driver with `--ingest.driver`. The driver must be one that reads files: a document driver such as
@@ -554,6 +554,22 @@ three. On SQLite, `sq` renders this SQL.
 SELECT * FROM "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 2
 ```
 
+A range that ends before it starts, such as `.[5:2]`, returns no rows.
+
+Any number in the range can be a [variable](#numbers-booleans-and-null), set with `--argjson`. This
+is useful for getting one page of results at a time:
+
+```shell
+$ sq --argjson from 2 --argjson to 5 '.actor | .actor_id, .first_name | order_by(.actor_id) | .[$from:$to]'
+actor_id  first_name
+3         ED
+4         JENNIFER
+5         JOHNNY
+```
+
+The variable must be a whole number of zero or more. A string is an error, so `--arg` doesn't work
+here.
+
 To filter or count just those three rows, put `where` or `count` after the range.
 See [segment order](#segment-order).
 
@@ -761,6 +777,9 @@ get an error, or the wrong rows.
 | `true` or `false` | `--argjson active true`   | `true`                                                           |
 | `null`            | `--argjson v null`        | `null`, so `$v == .x` and `.x == $v` find [nulls](#null-values). |
 | String            | `--argjson first '"TOM"'` | `"TOM"`, the same as `--arg first TOM`                           |
+
+In a [row range](#row-range), the number must be a whole number, and `sq` puts it into the SQL as an
+integer. For example, `2e1` becomes `20`.
 
 A JSON array or object is an error, and so is a value that isn't valid JSON.
 

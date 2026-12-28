@@ -282,7 +282,11 @@ already matches it.
 
 ### Example handles
 
-Group related example sources under one name, with the database after the slash: `@sakila/pg`,
+Groups are optional, so don't suggest that a handle needs one. Use a single name, such as
+`@sales_db`, in an example that introduces handles or adds a first source, and throughout the
+Overview and Tutorial pages.
+
+Elsewhere, group related sources under one name, with the database after the slash: `@sakila/pg`,
 `@sakila/my`, `@sakila/sl3`. Use a standalone handle such as `@actor` for an independent file. Don't
 add a source called `@sakila`: `sq` then refuses `@sakila/pg`, because a handle and a group can't
 share a name.
@@ -320,6 +324,8 @@ usage syntax, and for a multi-line script such as an `if`, `while` or `case`, wh
 treat as one command.
 
 The site's copy button copies only the commands.
+
+In prose, put `stdin`, `stdout` and `stderr` in code format.
 
 ### Right-hand TOC
 

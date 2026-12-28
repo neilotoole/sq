@@ -18,7 +18,7 @@ as in `sq src @pg`, to make that source active.
 
 `sq src --json` returns a source object when a source is active. With no active
 source, JSON and YAML return `null` and text output is empty. If your script checks
-for empty stdout, switch to testing the parsed value.
+for empty `stdout`, switch to testing the parsed value.
 
 ```shell
 $ sq src --json | jq -r '.handle // "No active source"'

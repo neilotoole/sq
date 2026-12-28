@@ -27,7 +27,7 @@ usually a local file.
 | [MySQL](/docs/drivers/mysql)           | `9.7`, `8.4`, `5.7`, `5.6`      |
 | [MariaDB](/docs/drivers/mysql#mariadb) | `12`, `11.8`, `10.11`           |
 | [SQL Server](/docs/drivers/sqlserver)  | `2022`, `2019`, `2017`          |
-| [ClickHouse](/docs/drivers/clickhouse) | `26.11`, `26.8`, `26.3`, `25.8` |
+| [ClickHouse](/docs/drivers/clickhouse) | `26.12`, `26.8`, `26.3`, `25.8` |
 | [Oracle](/docs/drivers/oracle)         | `26ai` (formerly `23ai`), `21c` |
 | [Databricks](/docs/drivers/databricks) | `2026.48` (hosted)              |
 | [BigQuery](/docs/drivers/bigquery)     | No version (hosted)             |

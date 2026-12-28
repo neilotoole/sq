@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
@@ -38,8 +39,10 @@ type ScriptSupport struct {
 	Start func(conn *sql.Conn) (end func(ctx context.Context), err error)
 
 	// Check, if non-nil, is called after TxOpen, if that returned false. Its error is
-	// for a statement that completed, but whose result is bad all the same.
-	Check func(ctx context.Context, conn *sql.Conn) error
+	// for a statement that completed, but whose result is bad all the same. Without a
+	// script, libsq.ExecSQL calls Classify and then Check for its one statement. For a
+	// script, db is the script's connection.
+	Check func(ctx context.Context, db sqlz.DB) error
 
 	// CopyIn is required if Rules has CopyData. It runs stmt, such as "COPY t FROM
 	// STDIN", with data as its input, and returns the number of rows that it

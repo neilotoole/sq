@@ -17,6 +17,19 @@ func tblfmt(tbl tablefq.T) string {
 	return tbl.Render(stringz.DoubleQuote)
 }
 
+// quoteString returns s as a string constant. If s has a backslash, it's an
+// escape string, E'...', with each backslash doubled, as from libpq's
+// PQescapeLiteral. In a plain '...' string, a backslash is text only if the
+// server's standard_conforming_strings is on. If it's off, a backslash can hide
+// the closing quote, and the rest of s would run as SQL.
+func quoteString(s string) string {
+	if !strings.Contains(s, `\`) {
+		return stringz.SingleQuote(s)
+	}
+
+	return "E" + stringz.SingleQuote(strings.ReplaceAll(s, `\`, `\\`))
+}
+
 func dbTypeNameFromKind(knd kind.Kind) string {
 	switch knd { //nolint:exhaustive
 	default:

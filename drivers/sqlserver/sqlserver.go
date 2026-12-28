@@ -485,22 +485,31 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 
 // TableExists implements driver.SQLDriver.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	query := `SELECT COUNT(*) FROM information_schema.tables
-WHERE table_name = @p1 AND table_schema = `
+	tableSchema := `schema_name()`
+	synonymSchema := `schema_id()`
 	args := []any{tbl}
 	if d.schema != "" {
-		query += `@p2`
+		tableSchema = `@p2`
+		synonymSchema = `schema_id(@p2)`
 		args = append(args, d.schema)
-	} else {
-		query += `schema_name()`
 	}
+
+	// Synonyms aren't listed in information_schema.tables, but they can be
+	// the destination of an insert or other table operation (gh2360).
+	query := `SELECT COUNT(*) FROM (
+SELECT 1 AS found FROM information_schema.tables
+WHERE table_name = @p1 AND table_schema = ` + tableSchema + `
+UNION ALL
+SELECT 1 FROM sys.synonyms
+WHERE name = @p1 AND schema_id = ` + synonymSchema + `
+) AS matches`
 
 	var count int64
 	if err := db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
 		return false, errw(err)
 	}
 
-	return count == 1, nil
+	return count > 0, nil
 }
 
 // CurrentSchema implements driver.SQLDriver. It returns d's schema override, if

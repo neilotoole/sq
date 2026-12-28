@@ -308,7 +308,7 @@ Notes:
 - `op` is read-only: `--store op` is not a thing. To put a secret into
   1Password, use the `op` CLI directly.
 - "Item not found" surfaces as the standard `secret not found` message;
-  other failures (not signed in, network) surface `op`'s own stderr.
+  other failures (not signed in, network) surface `op`'s own `stderr`.
 
 **`sq add` shortcut.** [`sq add`](/docs/cmd/add) accepts the bare
 `op://<vault>/<item>/<field>` form that 1Password's "Copy Secret Reference"

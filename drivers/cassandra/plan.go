@@ -483,8 +483,12 @@ func (p *readPlanner) usesLimit(stmt *readStmt) bool {
 		(p.read.Limit >= 0 && p.read.CountAs == "" && p.appliesAll(stmt) && p.maxRows() <= math.MaxInt32)
 }
 
-// maxRows returns the number of rows to read for the read's limit.
+// maxRows returns the number of rows to read for the read's limit, which must
+// not be negative.
 func (p *readPlanner) maxRows() int64 {
+	if p.read.Offset > math.MaxInt-p.read.Limit {
+		return math.MaxInt64
+	}
 	return int64(p.read.Offset) + int64(p.read.Limit)
 }
 

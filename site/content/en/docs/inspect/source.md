@@ -132,8 +132,8 @@ jq: `.schema` · string
 {.field-meta}
 
 The active [schema](/docs/concepts#schema--catalog), such as `public` on Postgres. It's the schema
-`sq` reads tables from. Use [`--src.schema`](/docs/source#source-override) to inspect a different
-one.
+`sq` reads tables from. Use [`--src.schema`](/docs/source#override-the-schema) to inspect a
+different one.
 
 ### `catalog` {#source-catalog}
 

@@ -145,3 +145,25 @@ func TestQuoteString(t *testing.T) {
 		})
 	}
 }
+
+func TestRender_rowRange(t *testing.T) {
+	testCases := []struct {
+		name string
+		rr   *ast.RowRangeNode
+		want string
+	}{
+		{name: "none"},
+		{name: "rows", rr: &ast.RowRangeNode{Offset: 2, Limit: 3}, want: "LIMIT 3 OFFSET 2"},
+		{name: "empty", rr: &ast.RowRangeNode{Offset: 5}, want: "LIMIT 0 OFFSET 5"},
+		// Databricks rejects a LIMIT that's more than an int32.
+		{name: "no_end", rr: &ast.RowRangeNode{Offset: 2, Limit: -1}, want: "OFFSET 2"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := newRenderer().Range(nil, tc.rr)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

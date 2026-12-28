@@ -124,7 +124,7 @@ func TestRenderer_Strings(t *testing.T) {
 	t.Run("bad_args", func(t *testing.T) {
 		for _, name := range []string{"contains", "startswith", "endswith", "icontains", "istartswith", "iendswith"} {
 			_, err := render.ColExpr(newRenderContext(), resultCols(t, ".t | "+name+"(.x, .y)")[0])
-			require.ErrorContains(t, err, name+"() second argument must be a string literal")
+			require.ErrorContains(t, err, name+"() second argument must be a quoted string or a variable, got: .y")
 		}
 	})
 }
