@@ -128,11 +128,10 @@ func closeSession(session *gocql.Session) {
 const closeTimeout = 2 * time.Second
 
 // createSession returns a new session, unless ctx is done first: gocql's
-// CreateSession doesn't take a context. Each session has its own host policy and
-// noRefresh, and its own copy of cfg, which gocql may still use after ctx is done.
+// CreateSession doesn't take a context. Each session has its own host policy,
+// and its own copy of cfg, which gocql may still use after ctx is done.
 func createSession(ctx context.Context, cfg gocql.ClusterConfig) (*gocql.Session, error) {
 	cfg.PoolConfig.HostSelectionPolicy = gocql.SingleHostReadyPolicy(&hostPolicy{})
-	(&noRefresh{}).set(&cfg)
 
 	type result struct {
 		session *gocql.Session

@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -341,7 +342,7 @@ func TestLostConnections(t *testing.T) {
 				}
 				return count
 			}
-			// Twice, because the first time, gocql learns the ID of the server.
+			// Twice, because the first time, gocql adds the server again, with its own ID.
 			for range 2 {
 				before := lookups()
 				for _, p := range proxies {
@@ -360,6 +361,28 @@ func TestLostConnections(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestLostConnections_schemaChange checks that a schema change at the same time as
+// a refresh neither lets the refresh through nor fails.
+func TestLostConnections_schemaChange(t *testing.T) {
+	t.Parallel()
+	loc := cassURL(t, testh.New(t))
+	p := newProxy(t, loc, nil)
+	loc.Host = p.addr()
+	db, prevented := cassandra.OpenRefreshing(t, loc.String())
+	require.NoError(t, db.PingContext(t.Context()))
+	require.Zero(t, prevented.Load())
+
+	for i := range int32(3) {
+		p.drop()
+		require.Eventually(t, func() bool { return prevented.Load() == i+1 }, 30*time.Second, 10*time.Millisecond)
+		require.Eventually(t, func() bool {
+			var count int
+			err := db.QueryRowContext(t.Context(), queryCountActors).Scan(&count)
+			return err == nil && count == sakila.TblActorCount
+		}, 30*time.Second, 10*time.Millisecond)
 	}
 }
 

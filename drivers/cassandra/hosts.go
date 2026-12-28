@@ -8,7 +8,9 @@ import (
 	"maps"
 	"net"
 	"os"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,16 +43,22 @@ func useOnlyHosts(ctx context.Context, resolver *net.Resolver, cfg *gocql.Cluste
 
 	cfg.ConvictionPolicy = keepHosts{}
 	cfg.DisableInitialHostLookup = true
+	cfg.AddressTranslator = noRefresh{}
 	cfg.HostFilter = gocql.HostFilterFunc(func(host *gocql.HostInfo) bool {
-		// gocql looks up the other nodes if it has to reconnect.
+		// gocql looks up the other nodes in a refresh, which noRefresh prevents.
 		_, ok := names[host.ConnectAddressAndPort()]
 		return ok
 	})
 	return nil
 }
 
+// refreshFunc is the end of the name of the gocql method that looks up the address
+// of the server for a refresh. gocql calls it for nothing else, because
+// DisableInitialHostLookup is set.
+const refreshFunc = ".(*ringDescriber).getLocalHostInfo"
+
 // noRefresh is a gocql.AddressTranslator that keeps gocql from refreshing its
-// list of hosts. Each session needs its own: see createSession.
+// list of hosts.
 //
 // When gocql loses its control connection, it opens another, and then replaces
 // its hosts with the nodes that the server lists, even if DisableInitialHostLookup
@@ -60,44 +68,30 @@ func useOnlyHosts(ctx context.Context, resolver *net.Resolver, cfg *gocql.Cluste
 // left, and every later statement fails. There's no option to turn that off, but
 // gocql keeps its hosts if it can't translate the server's address.
 //
+// gocql also translates that address, with the same args, when it waits for the
+// nodes of a cluster to agree on a schema change. That can be at the same time as
+// a refresh, and it has to succeed. So only the caller tells them apart.
+//
 // This can go when gocql has a fix for
 // https://github.com/apache/cassandra-gocql-driver/issues/1721.
-type noRefresh struct {
-	mu sync.Mutex
-	// connected means that gocql has looked up the server of a new control
-	// connection. If it's replacing another, a refresh is next.
-	connected bool
-}
+type noRefresh struct{}
 
-var _ gocql.AddressTranslator = (*noRefresh)(nil)
-
-// set makes cfg use n.
-func (n *noRefresh) set(cfg *gocql.ClusterConfig) {
-	cfg.AddressTranslator = n
-	// Each of cfg.Hosts has a port, so gocql uses this one only for a node whose
-	// port it doesn't know. Translate can then tell them apart.
-	cfg.Port = 0
-}
+var _ gocql.AddressTranslator = noRefresh{}
 
 // Translate implements gocql.AddressTranslator. It returns the address as is,
-// except for the first one without a port after a new control connection. In a
-// refresh, that's the address of the server.
-//
-// gocql also translates such an address when it waits for the nodes of an older
-// cluster to agree on a schema change. If that comes first, gocql tries it again
-// after 200ms.
-func (n *noRefresh) Translate(addr net.IP, port int) (net.IP, int) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if port != 0 {
-		n.connected = true
-		return addr, port
+// except in a refresh. If gocql renames refreshFunc, TestLostConnections fails.
+func (noRefresh) Translate(addr net.IP, port int) (net.IP, int) {
+	var pcs [32]uintptr
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
+	for {
+		frame, more := frames.Next()
+		if strings.HasSuffix(frame.Function, refreshFunc) {
+			return nil, 0
+		}
+		if !more {
+			return addr, port
+		}
 	}
-	if n.connected {
-		n.connected = false
-		return nil, 0
-	}
-	return addr, port
 }
 
 const (
