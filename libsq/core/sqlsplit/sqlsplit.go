@@ -26,6 +26,12 @@ type Stmt struct {
 	// read before the next call to Next, which skips what's left of it.
 	CopyData *CopyData
 
+	// Lead is the whitespace and comments before the statement, as written. A database
+	// can give a comment there a meaning, such as a hint. It doesn't include what comes
+	// before an empty statement or a client command. With Rules.GoBatches, it's empty,
+	// because Text has the comments.
+	Lead string
+
 	// Text is the statement as written, from its first token to its last. The
 	// semicolon that ends it is included, if there is one, other than with
 	// Rules.SlashLines. If something else ends it, that isn't included. See
@@ -395,6 +401,7 @@ func (s *Splitter) next() (Stmt, error) {
 		scan    = verbScanner{rules: s.rules}
 		insert  insertScanner
 		tracker BlockTracker
+		lead    []byte
 		end     int // The end of the last token in s.buf.
 	)
 	if s.rules.NewBlock != nil {
@@ -448,7 +455,15 @@ func (s *Splitter) next() (Stmt, error) {
 		if isEnd && s.rules.SlashLines {
 			kind = tokDelim // The semicolon isn't part of the statement.
 		}
-		if kind == tokSpace || (!started && isEnd) {
+		if !started && (isEnd || kind == tokSpace) {
+			if isEnd || !isSpaceOrComment(tok) {
+				lead = lead[:0]
+			} else {
+				lead = append(lead, tok...)
+			}
+			continue
+		}
+		if kind == tokSpace {
 			continue
 		}
 		if kind == tokDelim {
@@ -456,7 +471,7 @@ func (s *Splitter) next() (Stmt, error) {
 		}
 
 		if !started {
-			stmt.Line = line
+			stmt.Line, stmt.Lead = line, string(lead)
 		}
 		end = len(s.buf)
 		if isEnd {
@@ -479,6 +494,17 @@ func (s *Splitter) next() (Stmt, error) {
 			end = len(s.buf)
 			return result()
 		}
+	}
+}
+
+// isSpaceOrComment returns false if tok, whose kind is tokSpace, is a client command,
+// or what token leaves of a byte order mark.
+func isSpaceOrComment(tok string) bool {
+	switch tok[0] {
+	case 'd', 'D', '\\':
+		return false
+	default:
+		return tok != bom[:1]
 	}
 }
 
