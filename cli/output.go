@@ -68,7 +68,7 @@ command, sq falls back to "text". Available formats:
 
   text, csv, tsv, xlsx,
   json, jsona, jsonl,
-  markdown, html, xlsx, xml, yaml, raw`,
+  markdown, html, xml, yaml, raw`,
 	)
 
 	// OptFormatDecimal controls how decimal values render in output formats that
@@ -382,7 +382,8 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	// Invoke getFormat to see if the format was specified
 	// via config or flag.
 	fm := getFormat(cmd, o)
-	outCfg = getOutputConfig(cmd, fs, clnup, fm, o, ru.Theme, stdout, stderr)
+	outCfg = getOutputConfig(cmd, fs, clnup, fm, o, ru.Theme, stdout, stderr,
+		ru.SecretRegistry.Scrubber())
 	log := lg.From(cmd)
 
 	// Package tablew has writer impls for each of the writer interfaces,
@@ -435,10 +436,10 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		// the slightly odd logic that determines format.
 
 	case format.TSV:
-		w.Ping = csvw.NewPingWriter(outCfg.out, csvw.Tab)
+		w.Ping = csvw.NewPingWriter(outCfg.out, outCfg.outPr, csvw.Tab)
 
 	case format.CSV:
-		w.Ping = csvw.NewPingWriter(outCfg.out, csvw.Comma)
+		w.Ping = csvw.NewPingWriter(outCfg.out, outCfg.outPr, csvw.Comma)
 
 	case format.YAML:
 		w.Config = yamlw.NewConfigWriter(outCfg.out, outCfg.outPr)
@@ -657,9 +658,12 @@ func colorableWriter(out io.Writer) io.Writer {
 // If palette is non-nil, it's the theme to apply; otherwise the built-in
 // default theme is used.
 //
+// The scrub arg, which may be nil, masks secrets in error text.
+//
 // See also: [OptMonochrome], [OptProgress], newWriters.
 func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup, //nolint:revive // Args may be nil.
 	fm format.Format, o options.Options, palette *theme.Palette, stdout, stderr io.Writer,
+	scrub *secret.Scrubber,
 ) (outCfg *outputConfig) {
 	if o == nil {
 		o = options.Options{}
@@ -729,6 +733,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 	pr.EnableColor(!monochrome)
 	progColors.EnableColor(!monochrome)
 
+	pr.Scrubber = scrub
 	outCfg.outPr = pr.Clone()
 	outCfg.errOutPr = pr.Clone()
 	pr = nil //nolint:wastedassign // Make sure we don't accidentally use pr again

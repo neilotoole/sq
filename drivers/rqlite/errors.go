@@ -587,9 +587,12 @@ func rewriteCertVerificationError(err error, src *source.Source) error {
 // (401), then the two TLS-mismatch signals (HTTP→HTTPS and
 // HTTPS→HTTP, mutually exclusive via the tls=true gate), then cert
 // verification (HTTPS with bad cert).
+//
+// An unconfirmed write is returned as is. The node got the request, so it isn't
+// a problem with connecting, and the user needs to know about the write.
 func enrichConnError(err error, src *source.Source) error {
-	if err == nil {
-		return nil
+	if err == nil || isUnconfirmedWrite(err) {
+		return err
 	}
 	for _, rewrite := range []func(error, *source.Source) error{
 		rewritePeerDiscoveryError,

@@ -2,12 +2,14 @@ package sqlite3
 
 import "C"
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -352,6 +354,16 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	err := db.QueryRowContext(ctx, query, tblMeta.Name, tblMeta.Name, tblMeta.Name).
 		Scan(&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schema)
 	if err != nil {
+		if isVTabOpenError(err) {
+			// The table may be a virtual table that can't be opened.
+			unreadable, vtabErr := getUnreadableVTab(ctx, db, tblName)
+			if vtabErr != nil {
+				return nil, vtabErr
+			}
+			if unreadable != nil {
+				return unreadable, nil
+			}
+		}
 		return nil, errw(err)
 	}
 	if !catalogName.Valid || !dbTableType.Valid {
@@ -612,8 +624,15 @@ func getIndexColumns(ctx context.Context, db sqlz.DB, idxName string) ([]string,
 // The expression then looks up the primary key column at the same key position:
 // fkl.seq counts from 0, and pk from 1. It yields an empty string if there's no
 // such column, for example because the parent table doesn't exist.
+//
+// A virtual parent is skipped, and so also yields an empty string:
+// pragma_table_info opens the table, and if SQLite can't open it, the whole
+// query fails (gh1693).
 const fkTargetColExpr = `COALESCE(fkl."to",
-  (SELECT ti.name FROM pragma_table_info(fkl."table") AS ti WHERE ti.pk = fkl.seq + 1),
+  (SELECT ti.name FROM pragma_table_info((
+    SELECT name FROM sqlite_master
+    WHERE name = fkl."table" COLLATE NOCASE AND type = 'table' AND NOT (` + isVTabClause + `)
+  )) AS ti WHERE ti.pk = fkl.seq + 1),
   '')`
 
 // getTableForeignKeys returns the outgoing foreign-key constraints
@@ -755,7 +774,35 @@ ORDER BY m.name, fkl.id, fkl.seq`
 // set Table.FQName; it is not used to select which schema
 // to introspect.
 // The supplied incr func should be invoked for each row read from the DB.
+//
+// A virtual table that can't be opened is included, with
+// [metadata.Table.Error] set.
 func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) ([]*metadata.Table, error) {
+	unreadable, err := getAllUnreadableVTabs(ctx, db, schemaName)
+	if err != nil {
+		return nil, err
+	}
+
+	excluded, err := tableNamesJSON(unreadable)
+	if err != nil {
+		return nil, err
+	}
+	tblMetas, err := getReadableTableMetadata(ctx, db, schemaName, excluded)
+	if err != nil || len(unreadable) == 0 {
+		return tblMetas, err
+	}
+
+	tblMetas = append(tblMetas, unreadable...)
+	slices.SortFunc(tblMetas, func(a, b *metadata.Table) int { return cmp.Compare(a.Name, b.Name) })
+	return tblMetas, nil
+}
+
+// getReadableTableMetadata implements [getAllTableMetadata] for the tables
+// that can be opened. Arg excluded is a JSON array of the names of the others.
+// They're left out because any one of them would fail the query that reads the
+// columns of all tables.
+func getReadableTableMetadata(ctx context.Context, db sqlz.DB, schemaName, excluded string,
+) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 	// This query returns a row for each column of each table,
 	// order by table name then col id (ordinal).
@@ -785,6 +832,7 @@ SELECT m.name as table_name, m.type, p.cid, p.name, p.type, p.'notnull' as 'notn
 COALESCE(m.sql, '') AS table_ddl,
 ` + noPKIndexExpr("m.name") + ` AS no_pk_index
 FROM sqlite_master AS m JOIN pragma_table_xinfo(m.name) AS p
+WHERE m.name NOT IN (SELECT value FROM json_each(?))
 ORDER BY m.name, p.cid
 `
 
@@ -799,7 +847,7 @@ ORDER BY m.name, p.cid
 		curTblMeta      *metadata.Table
 	)
 
-	rows, err := db.QueryContext(ctx, query)
+	rows, err := db.QueryContext(ctx, query, excluded)
 	if err != nil {
 		return nil, errw(err)
 	}

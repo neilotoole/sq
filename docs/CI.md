@@ -870,6 +870,7 @@ hang. Each target checks that, plus the function's own invariants:
 | `libsq/source/location` | `FuzzParse`               | no password, token or secret param in `ParseFields` errors, redacted or stripped output       |
 | `libsq/source/location` | `FuzzLoc`                 | no password in a `Loc`'s `String`, `Display`, `Short` or `Stripped`                           |
 | `libsq/source/location` | `FuzzParsePostgres`       | a Postgres location that pgx accepts is read the same way by `sq`                             |
+| `libsq/source/location` | `FuzzRegisterSecrets`     | no part of a Postgres password in text that quotes the location, once it's scrubbed           |
 | `libsq/source`          | `FuzzHandle`              | validators agree; specific diagnoses; `ParseTableHandle` output round-trips                   |
 | `libsq/source`          | `FuzzSuggestHandle`       | the handle suggested for any location is valid and not taken                                  |
 | `libsq/core/secret`     | `FuzzPlaceholders`        | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders               |

@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/devlog"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -209,5 +210,29 @@ func TestLocationSecrets_KeyringMigrate(t *testing.T) {
 			require.Contains(t, output, "${keyring:")
 			require.Contains(t, logs, "config keyring migrate") // The log has the command that ran.
 		})
+	}
+}
+
+// TestConnParams_NotMasked checks that if any part of a location could be the password, sq
+// still doesn't mask the name of a param that its driver suggests.
+func TestConnParams_NotMasked(t *testing.T) {
+	drvrs := testrun.New(t.Context(), t, nil).Run.DriverRegistry
+	for _, md := range drvrs.DriversMetadata() {
+		if !md.IsSQL {
+			continue
+		}
+		drvr, err := drvrs.SQLDriverFor(md.Type)
+		require.NoError(t, err)
+		params := drvr.ConnParams()
+		require.NotEmpty(t, params)
+
+		for name := range params {
+			loc := location.ParseLiteral(md.Type, "db://h:1/d?"+name+"=me@corp")
+			require.True(t, loc.Ambiguous())
+			s := &secret.Scrubber{}
+			loc.RegisterSecrets(s, nil)
+			require.Equal(t, name+" xxxxx", s.Scrub(name+" corp"),
+				"add %q, a param of %s, to paramNames in libsq/source/location/secrets.go", name, md.Type)
+		}
 	}
 }

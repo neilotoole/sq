@@ -112,7 +112,8 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 	var errOut io.Writer
 	var pr *output.Printing
 	if ru != nil && ru.Stdout != nil && ru.Stderr != nil {
-		outCfg := getOutputConfig(cmd, ru.Files, clnup, fm, opts, ru.Theme, ru.Stdout, ru.Stderr)
+		outCfg := getOutputConfig(cmd, ru.Files, clnup, fm, opts, ru.Theme, ru.Stdout, ru.Stderr,
+			ru.SecretRegistry.Scrubber())
 		if outCfg != nil {
 			errOut, pr = outCfg.errOut, outCfg.errOutPr
 		}
@@ -127,6 +128,9 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		// the fallback never writes ANSI codes to a redirected stderr.
 		pr = output.NewPrinting()
 		pr.EnableColor(false)
+		if ru != nil {
+			pr.Scrubber = ru.SecretRegistry.Scrubber()
+		}
 	}
 
 	// Execute the cleanup before we print the error.

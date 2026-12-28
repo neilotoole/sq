@@ -113,7 +113,7 @@
       "type": "string"
     },
     "db_properties": {
-      "description": "db_properties contains driver-specific settings in verbose output, when available. Values may be scalars, objects or arrays.",
+      "description": "db_properties contains driver-specific settings in verbose output, when available. Values may be scalars, objects, arrays or null.",
       "examples": [
         {
           "max_connections": 100,
@@ -728,6 +728,22 @@
         },
         "comment": {
           "description": "comment is the table comment. Omitted when empty.",
+          "type": "string",
+          "minLength": 1
+        },
+        "definition": {
+          "description": "definition is the statement that declares the table. It's reported only for a table that couldn't be read, for which it may be the only description available. Omitted otherwise.",
+          "examples": [
+            "CREATE VIRTUAL TABLE docs USING fts5(body)"
+          ],
+          "type": "string",
+          "minLength": 1
+        },
+        "error": {
+          "description": "error is the reason that the table couldn't be read, such as \"no such module: fts5\" for a SQLite virtual table whose module is unavailable. The table is still listed, but its columns and row count are unknown. Omitted if the table was read.",
+          "examples": [
+            "no such module: fts5"
+          ],
           "type": "string",
           "minLength": 1
         },

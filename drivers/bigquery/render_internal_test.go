@@ -110,6 +110,9 @@ func TestRenderer_Strings(t *testing.T) {
 		{`startswith(.x, "") == true`, "(LENGTH(`x`) >= 0) = true"},
 		{`like(.x, "a%") == false`, "(`x` LIKE 'a%') = false"},
 		{`ilike(.x, "a%") == null`, "(LOWER(`x`) LIKE LOWER('a%')) IS NULL"},
+		{`-contains(.x, "a")`, "-(STRPOS(`x`, 'a') > 0)"},
+		{`~contains(.x, "a")`, "~(STRPOS(`x`, 'a') > 0)"},
+		{`+startswith(.x, "")`, "+(LENGTH(`x`) >= 0)"},
 		{`(contains(.x, "a")) == false`, "(STRPOS(`x`, 'a') > 0) = false"},
 		{`contains(.x, "a") && .y == 1`, "STRPOS(`x`, 'a') > 0 AND `y` = 1"},
 	}

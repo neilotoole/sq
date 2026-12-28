@@ -15,7 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/execz"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -236,7 +238,94 @@ func TestRedactConnectError(t *testing.T) {
 	))
 	require.EqualError(t, err, "failed to connect to PostgreSQL: no such host, connection refused")
 
+	err = redactConnectError(fmt.Errorf("%s: %w", quoted,
+		&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ENETUNREACH)}))
+	require.EqualError(t, err, "failed to connect to PostgreSQL: "+syscall.ENETUNREACH.Error())
+
 	require.EqualError(t, redactConnectError(errors.New(quoted)), "failed to connect to PostgreSQL")
+}
+
+// TestPing_RegistersLibraryPassword checks that a password that isn't in the
+// location, but that pgx reads from elsewhere, is masked too.
+func TestPing_RegistersLibraryPassword(t *testing.T) {
+	tu.IsolatePostgres(t)
+	t.Setenv("PGPASSWORD", "envSecret9")
+	s := &secret.Scrubber{}
+	drvr, err := (&Provider{Log: lgt.New(t), Scrubber: s}).DriverFor(drivertype.Pg)
+	require.NoError(t, err)
+	src := &source.Source{
+		Handle:   "@pg",
+		Location: location.ParseLiteral(drivertype.Pg, "postgres://alice@127.0.0.1:1/sakila"),
+	}
+	require.Error(t, drvr.Ping(t.Context(), src, driver.ModeReadOnly))
+	require.Equal(t, "alice xxxxx", s.Scrub("alice envSecret9"))
+}
+
+func TestToolCmds_RegisterPassword(t *testing.T) {
+	tu.IsolatePostgres(t)
+	t.Setenv("PGPASSWORD", "envSecret9")
+	src := &source.Source{
+		Handle:   "@pg",
+		Location: location.ParseLiteral(drivertype.Pg, "postgres://alice@127.0.0.1:1/d"),
+	}
+
+	for name, newCmd := range map[string]func(s *secret.Scrubber) (*execz.Cmd, error){
+		"dump_catalog": func(s *secret.Scrubber) (*execz.Cmd, error) {
+			return DumpCatalogCmd(src, &ToolParams{Scrubber: s})
+		},
+		"restore_catalog": func(s *secret.Scrubber) (*execz.Cmd, error) {
+			return RestoreCatalogCmd(src, &ToolParams{Scrubber: s})
+		},
+		"dump_cluster": func(s *secret.Scrubber) (*execz.Cmd, error) {
+			return DumpClusterCmd(src, &ToolParams{Scrubber: s})
+		},
+		"restore_cluster": func(s *secret.Scrubber) (*execz.Cmd, error) {
+			return RestoreClusterCmd(src, &ToolParams{Scrubber: s})
+		},
+		"exec": func(s *secret.Scrubber) (*execz.Cmd, error) {
+			return ExecCmd(src, &ExecToolParams{Scrubber: s})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &secret.Scrubber{}
+			_, err := newCmd(s)
+			require.NoError(t, err)
+			require.Equal(t, "alice xxxxx", s.Scrub("alice envSecret9"))
+		})
+	}
+}
+
+// TestRegisterPassword checks that a password isn't masked if it's the same as a
+// name that errors have to be able to show.
+func TestRegisterPassword(t *testing.T) {
+	tu.IsolatePostgres(t)
+	for _, tc := range []struct {
+		password string
+		want     string
+	}{
+		{"hunter2", "xxxxx"},
+		{"alice", "alice"},
+		{"sakila", "sakila"},
+		{"db1.example", "db1.example"},
+		{"db2.example", "db2.example"},
+		{"postgres", "postgres"},
+	} {
+		t.Run(tc.password, func(t *testing.T) {
+			cfg, err := pgconn.ParseConfig("postgres://alice@db1.example,db2.example/sakila?sslmode=disable")
+			require.NoError(t, err)
+			cfg.Password = tc.password
+
+			s := &secret.Scrubber{}
+			registerPassword(s, cfg)
+			require.Equal(t, tc.want, s.Scrub(tc.password))
+			registerPassword(nil, cfg)
+		})
+	}
+}
+
+func TestWithSchema_KeepsScrubber(t *testing.T) {
+	d := &driveri{log: lgt.New(t), scrubber: &secret.Scrubber{}}
+	require.Same(t, d.scrubber, d.withSchema("reports").scrubber)
 }
 
 func TestGetPoolConfig_InvalidSSLModeEnvar(t *testing.T) {
