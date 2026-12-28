@@ -281,7 +281,7 @@ func TestMetadata_SourceMetadata(t *testing.T) {
 	require.NotNil(t, md)
 
 	require.Equal(t, sakila.CH, md.Handle)
-	require.NotEmpty(t, md.Location)
+	require.NotEmpty(t, md.Location.Reveal())
 	require.Equal(t, "sakila", md.Name)
 	require.Equal(t, md.Name, md.FQName)
 	require.Equal(t, md.Name, md.Schema)
@@ -1067,10 +1067,10 @@ func TestMetadata_TableVanished(t *testing.T) {
 				scanSrc := src.Clone()
 				scanSrc.Handle += "_" + tc.name
 				sep := "?"
-				if strings.Contains(scanSrc.Location, "?") {
+				if strings.Contains(scanSrc.Location.Reveal(), "?") {
 					sep = "&"
 				}
-				scanSrc.Location += sep + tc.dsnParams
+				scanSrc.Location = scanSrc.Location.WithText(scanSrc.Location.Reveal() + sep + tc.dsnParams)
 				scanDB = th.OpenDB(scanSrc)
 			}
 

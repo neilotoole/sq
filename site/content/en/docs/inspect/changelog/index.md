@@ -2,7 +2,7 @@
 title: Inspect output changelog
 linkTitle: Output changelog
 description: Changes to sq inspect output by release, and how to update your scripts.
-weight: 1226
+weight: 1227
 preview_revision: rev4
 toc: true
 url: /docs/inspect/changelog
@@ -47,6 +47,11 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
   `db_dialect.semver`. ([#2357])
 - DuckDB and rqlite now include [`db_properties`](/docs/inspect/source#source-db_properties) in
   verbose JSON and YAML. Use `--overview -v` for the version and settings together. ([#2357])
+- With `--expand`, [`location`](/docs/inspect/source#source-location) now masks a secret parameter,
+  such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder such as
+  `${a:b}`.
+  Before, the value was shown. To show it, add `--reveal`. Other expanded text of that shape can be
+  escaped, such as `$%7Ba:b%7D`, or the whole location can be masked as `xxxxx`. ([#2409])
 
 ### Table output
 
@@ -361,3 +366,4 @@ each revision.
 [#2319]: https://github.com/neilotoole/sq/pull/2319
 [#2351]: https://github.com/neilotoole/sq/pull/2351
 [#2357]: https://github.com/neilotoole/sq/pull/2357
+[#2409]: https://github.com/neilotoole/sq/pull/2409

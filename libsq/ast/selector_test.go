@@ -9,6 +9,30 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+// TestParse_TableSegment verifies that a table selector must have only one name.
+// See also libsq's TestQuery_join_listedTables.
+func TestParse_TableSegment(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  string
+	}{
+		{`@q | .a.zzz`, `.zzz`},
+		{`@q | .main.a`, `.a`},
+		{`.a."two words"`, `."two words"`},
+		{`.a, .b.zzz | join(.b, .v)`, `.zzz`},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := Parse(lgt.New(t), tc.input)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+
+	a := mustParse(t, `@q.a, .b, @other.c | join(.b, .v) | join(@other.c, .v) | .a.v, .b.v`)
+	require.Equal(t, "a", NewInspector(a).FindFirstTableSelector().Table())
+	require.Len(t, FindNodes[*JoinNode](a), 2)
+	require.Len(t, FindNodes[*TblColSelectorNode](a), 2)
+}
+
 func TestColumnAlias(t *testing.T) {
 	t.Parallel()
 
@@ -111,7 +135,7 @@ func TestQuotedSelectorUnescaping(t *testing.T) {
 				tblNodes := insp.FindNodes(typeTblSelectorNode)
 				require.Len(t, tblNodes, 1)
 				tblSel := tblNodes[0].(*TblSelectorNode)
-				require.Equal(t, tc.wantTbl, tblSel.Table().Table)
+				require.Equal(t, tc.wantTbl, tblSel.Table())
 				require.Equal(t, tc.wantHandle, tblSel.Handle())
 				return
 			}

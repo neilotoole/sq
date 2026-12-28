@@ -13,6 +13,8 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -33,7 +35,7 @@ func TestFetchServerVersion(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		loc := "rqlite://user:password@" + strings.TrimPrefix(srv.URL, "http://") + "?timeout=10"
-		version, err := fetchServerVersion(ctx, &source.Source{Location: loc})
+		version, err := fetchServerVersion(ctx, &source.Source{Location: location.Parse(drivertype.Rqlite, loc)})
 		require.NoError(t, err)
 		require.Equal(t, "v10.9.0", version)
 		req := <-seen
@@ -54,7 +56,7 @@ func TestFetchServerVersion(t *testing.T) {
 		}))
 		defer srv.Close()
 		version, err := fetchServerVersion(t.Context(), &source.Source{
-			Location: "rqlite://" + strings.TrimPrefix(srv.URL, "http://"),
+			Location: location.Parse(drivertype.Rqlite, "rqlite://"+strings.TrimPrefix(srv.URL, "http://")),
 		})
 		require.NoError(t, err)
 		require.Empty(t, version)
@@ -66,9 +68,13 @@ func TestFetchServerVersion(t *testing.T) {
 		}))
 		defer srv.Close()
 		loc := "rqlite://" + strings.TrimPrefix(srv.URL, "https://") + "?tls=true"
-		_, err := fetchServerVersion(t.Context(), &source.Source{Location: loc})
+		_, err := fetchServerVersion(t.Context(), &source.Source{
+			Location: location.Parse(drivertype.Rqlite, loc),
+		})
 		require.Error(t, err)
-		got, err := fetchServerVersion(t.Context(), &source.Source{Location: loc + "&insecure=true"})
+		got, err := fetchServerVersion(t.Context(), &source.Source{
+			Location: location.Parse(drivertype.Rqlite, loc+"&insecure=true"),
+		})
 		require.NoError(t, err)
 		require.Equal(t, "v10.9.0", got)
 	})
@@ -76,7 +82,7 @@ func TestFetchServerVersion(t *testing.T) {
 	t.Run("canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_, err := fetchServerVersion(ctx, &source.Source{Location: "rqlite://localhost"})
+		_, err := fetchServerVersion(ctx, &source.Source{Location: location.Parse(drivertype.Rqlite, "rqlite://localhost")})
 		require.ErrorIs(t, err, context.Canceled)
 	})
 }
@@ -95,7 +101,7 @@ func TestOverviewVersionProbe(t *testing.T) {
 		cancel(cause)
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
-	src := &source.Source{Location: "rqlite://" + strings.TrimPrefix(srv.URL, "http://")}
+	src := &source.Source{Location: location.Parse(drivertype.Rqlite, "rqlite://"+strings.TrimPrefix(srv.URL, "http://"))}
 	md, err := getSourceMetadata(ctx, src, db, true)
 	srv.Close()
 	require.ErrorIs(t, err, cause)

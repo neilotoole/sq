@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/microsoft/go-mssqldb/msdsn"
 
 	"github.com/neilotoole/sq/libsq/ast"
@@ -33,11 +34,6 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
-)
-
-const (
-	// dbDrvr is the backing SQL Server driver impl name.
-	dbDrvr = "sqlserver"
 )
 
 var _ driver.Provider = (*Provider)(nil)
@@ -167,10 +163,9 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		// T-SQL doesn't require a semicolon between statements, so a SELECT or
 		// EXEC can be the start of another statement in the batch.
-		RowKeywords:    []string{"OUTPUT", "SELECT", "EXEC", "EXECUTE"},
-		Joins:          jointype.All(),
-		Catalog:        true,
-		CatalogConnect: true,
+		RowKeywords: []string{"OUTPUT", "SELECT", "EXEC", "EXECUTE"},
+		Joins:       jointype.All(),
+		Catalog:     true,
 	}
 }
 
@@ -270,12 +265,13 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+// connInput returns the connection string that doOpen passes to go-mssqldb.
+func connInput(ctx context.Context, src *source.Source) (string, error) {
 	log := lg.FromContext(ctx)
-	loc := src.Location
+	loc := src.Location.Reveal()
 	cfg, err := msdsn.Parse(loc)
 	if err != nil {
-		return nil, errw(err)
+		return "", errw(err)
 	}
 	if src.Catalog != "" {
 		cfg.Database = src.Catalog
@@ -285,26 +281,34 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 			"Using catalog as database in connection string",
 			lga.Src, src,
 			lga.Catalog, src.Catalog,
-			lga.Conn, location.RedactLiteral(loc),
+			lga.Conn, location.ParseLiteral(drivertype.MSSQL, loc).Display(),
 		)
 	}
 
 	cfg.DialTimeout = driver.OptConnOpenTimeout.Get(src.Options)
-	loc = cfg.URL().String()
+	return cfg.URL().String(), nil
+}
 
-	db, err := sql.Open(dbDrvr, loc)
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+	loc, err := connInput(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+
+	impl, err := mssql.NewConnector(loc)
 	if err != nil {
 		return nil, errw(err)
 	}
 
+	db := sql.OpenDB(&connector{Connector: impl})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.MSSQL {
-		return nil, errz.Errorf("expected driver type %q but got %q", drivertype.MSSQL, src.Type)
+	if src.Type() != drivertype.MSSQL {
+		return nil, errz.Errorf("expected driver type %q but got %q", drivertype.MSSQL, src.Type())
 	}
 	return src, nil
 }
@@ -973,10 +977,9 @@ func setIdentityInsert(ctx context.Context, db sqlz.DB, tbl tablefq.T, on bool) 
 	return errz.Wrapf(errw(err), "failed to SET IDENTITY INSERT %s %s", tblfmt(tbl), mode)
 }
 
-// tblfmt formats a table name for use in a query. The arg can be a string,
-// or a tablefq.T.
-func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, stringz.DoubleQuote)
+// tblfmt formats a table name for use in a query.
+func tblfmt(tbl tablefq.T) string {
+	return tbl.Render(stringz.DoubleQuote)
 }
 
 // nstring returns s as an NVARCHAR string literal. In a literal without the N

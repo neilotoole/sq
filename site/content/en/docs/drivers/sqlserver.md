@@ -21,8 +21,90 @@ Use [`sq add`](/docs/cmd/add) to add a source. The location argument should
 start with `sqlserver://`. For example:
 
 ```shell
-sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila'
+sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila' --handle @sakila/ms
 ```
+
+`--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
+as `@sakila`.
+
+## SQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script, such as one that SQL Server
+Management Studio (SSMS) generates:
+
+```shell
+$ sq sql --src @sakila/ms --script schema.sql
+```
+
+As in `sqlcmd` and SSMS, a line with only `GO` ends a batch, and the server gets each batch as a
+whole. `GO 5` runs the batch five times. A script without `GO` is one batch. If a batch has several
+queries, all their results are printed:
+
+```shell
+$ cat people.sql
+CREATE TABLE person (id INT CONSTRAINT person_pk PRIMARY KEY, name VARCHAR(50));
+GO
+CREATE PROCEDURE report AS
+  SELECT * FROM person;
+  SELECT count(*) AS n FROM person;
+GO
+INSERT INTO person VALUES (1, 'Alice'), (2, 'Bob');
+EXEC report;
+GO
+
+$ sq sql --src @sakila/ms --script people.sql
+id  name
+1   Alice
+2   Bob
+n
+2
+3 statements executed, 2 rows affected
+```
+
+The summary and the errors count each batch as one statement. If it's known, an error in a batch
+shows the line where it is:
+
+```shell
+$ cat more.sql
+INSERT INTO person VALUES (3, 'Carol');
+INSERT INTO person VALUES (1, 'Alice');
+INSERT INTO person VALUES (4, 'Dan');
+GO
+EXEC report;
+
+$ sq sql --src @sakila/ms --script more.sql
+sq: sql: more.sql:2: statement 1 failed (0 completed): ERROR 2627: mssql: Violation of PRIMARY KEY constraint 'person_pk'. Cannot insert duplicate key in object 'dbo.person'. The duplicate key value is (1). (2627)
+```
+
+- Usually, a statement that fails doesn't end its batch: the server goes on with the next one, as
+  it does here with the `INSERT` of Dan. The script stops after that batch, as with `sqlcmd -b`.
+- To make a script all or nothing, begin it with `BEGIN TRANSACTION`, and end it with `COMMIT` in a
+  batch of its own, after a `GO`. Within one batch, the server can go on after an error and still
+  get to the `COMMIT`.
+- `USE`, `SET` and temporary tables last for the rest of the script. Variables last only until the
+  next `GO`.
+- The output of `PRINT`, and other messages that aren't errors, are only in the
+  [log](/docs/config#logging), at level `DEBUG`.
+- After `SET NOCOUNT ON`, the server doesn't say how many rows were changed, so they aren't
+  counted. The rows of an `OUTPUT` clause are counted only if that statement is the first in its
+  batch.
+- If a batch has an `EXEC`, or calls a procedure without it, an error in it shows the line where the
+  batch starts. The server has a line number for the error, but doesn't say whether that's a line of
+  the batch or of other SQL that the batch ran, such as the string in `EXEC('SELECT 1/0')`. The line
+  can still be wrong if a trigger runs SQL in a string.
+- If the connection is lost while a batch runs, that batch counts as failed, but the server may have
+  completed it. This includes a `COMMIT`.
+- After `SET NOEXEC ON`, the server doesn't run the batches that follow, but `sq` counts them as
+  executed. If the `COMMIT` of a transaction is one of them, the script fails with "transaction not
+  committed". The same goes for `PARSEONLY`, `FMTONLY` and the `SHOWPLAN` settings.
+- Other commands of `sqlcmd`, such as `:r` and `:setvar`, are an error. So is a line with only
+  `QUIT`, `RESET` or `ED`, which `sqlcmd` takes for a command even without the colon. If it's a name,
+  quote it, as in `[reset]`. `sq` doesn't replace variables such as `$(name)`.
+- Double quotes are for names, and not for strings, as in SSMS.
+- The script must be in UTF-8. SSMS can save a script in another encoding, such as UTF-16, which is
+  an error.
+- The server compiles a whole batch before it runs any of it. With tens of thousands of `INSERT`
+  statements, this takes minutes. Put a `GO` after every thousand or so.
 
 ## Notes
 
@@ -35,7 +117,7 @@ When executing a `sq` query, you can use `--src.schema` to specify the active sc
 
 ```shell
 $ sq src
-@sakila/ms19
+@sakila/ms
 
 $ sq --src.schema=INFORMATION_SCHEMA '.TABLES'
 TABLE_CATALOG  TABLE_SCHEMA          TABLE_NAME              TABLE_TYPE

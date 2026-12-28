@@ -232,14 +232,7 @@ func (c *Cache) fetchSourceMeta(ctx context.Context, handle string) (*metadata.S
 	// metadata: the source exists, so the error is for something in it, such
 	// as a SQLite view whose underlying table was dropped. Nil metadata would
 	// present the source as empty.
-	md, err := grip.SourceMetadata(ctx, false)
-	if err != nil {
-		return nil, err
-	}
-	if src := grip.Source(); md != nil && src != nil && src.SecretsResolved && md.Location == src.Location {
-		md.SecretsResolved = true
-	}
-	return md, nil
+	return grip.SourceMetadata(ctx, false)
 }
 
 func (c *Cache) gripForTable(ctx context.Context, tbl source.Table) (grip driver.Grip, err error) {

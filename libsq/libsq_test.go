@@ -158,7 +158,7 @@ func TestQuerySQL_Count(t *testing.T) { //nolint:tparallel
 			case int64:
 				require.Equal(t, int64(sakila.TblActorCount), v)
 			case decimal.Decimal:
-				require.Equal(t, drivertype.Oracle, src.Type)
+				require.Equal(t, drivertype.Oracle, src.Type())
 				// Exact equality (not v.IntPart(), which would truncate and hide a
 				// stray fractional count).
 				require.Equal(t, decimal.NewFromInt(int64(sakila.TblActorCount)), v)
@@ -299,7 +299,7 @@ func TestDBExecContext_DDL_CREATE(t *testing.T) {
 			// below fails, the table must still be reaped from the shared
 			// container. Helper.DropTable uses ifExists semantics, so it's
 			// a no-op if the table was never created.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tableName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tableName)) })
 
 			result, err := db.ExecContext(th.Context, tc.createSQL)
 			require.NoError(t, err)
@@ -681,7 +681,7 @@ func TestExecSQL_DDL_DML(t *testing.T) {
 			// executes, and the table must still be reaped from the shared
 			// container. Helper.DropTable uses ifExists semantics, so it's
 			// a no-op when the inline drop already ran.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tableName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tableName)) })
 
 			// Test CREATE TABLE
 			affected := th.ExecSQL(src, tc.createSQL)

@@ -155,7 +155,7 @@ func showCommandFlag(cmd *cobra.Command, f *pflag.Flag) bool {
 
 var helpPlaceholders = map[string]string{
 	"handle": "@HANDLE", "driver": "TYPE", "store": "MODE", "mode": "MODE", "catalog": "NAME",
-	"command": "SQL", "file": "FILE", "from": "FILE", "agent": "NAME",
+	"command": "SQL", "file": "FILE", "script": "FILE", "from": "FILE", "agent": "NAME",
 	"stop": "N", "unified": "N", "ping.timeout": "DURATION",
 	flag.ExplorePreviewRows: "N",
 	"format":                "NAME", "output": "FILE", "src": "@HANDLE", "src.schema": "SCHEMA",

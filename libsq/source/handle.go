@@ -199,27 +199,27 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 		return finalizeSuggestedHandle(coll, name), nil
 	}
 
-	if location.HasAmbiguousUserinfo(loc) {
+	if location.Parse(typ, loc).Ambiguous() {
 		// An explicit driver can skip detection, so validate the URL even
 		// when we won't use its name. A digit also fits a port placeholder.
 		masked, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "1" })
 		if err != nil {
 			return "", errz.New("parse location: invalid placeholder")
 		}
-		if _, err = location.Parse(masked); err != nil {
+		if _, err = location.ParseFields(masked); err != nil {
 			return "", err
 		}
 		return finalizeSuggestedHandle(coll, "source"), nil
 	}
 
-	locFields, err := location.Parse(loc)
+	locFields, err := location.ParseFields(loc)
 	if err != nil && strings.Contains(loc, "${") {
 		// net/url rejects the braces of a ${scheme:path} placeholder in
 		// the userinfo, for example a token placeholder in a Databricks
 		// location. The password never contributes to the handle, so
 		// parse the location with its password masked, which drops such
 		// a placeholder.
-		if redactedFields, redactedErr := location.Parse(location.Redact(loc)); redactedErr == nil {
+		if redactedFields, redactedErr := location.ParseFields(location.Parse(typ, loc).Display()); redactedErr == nil {
 			locFields, err = redactedFields, nil
 		}
 	}

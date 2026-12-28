@@ -13,7 +13,7 @@ import (
 // fetchServerVersion reads the version header from the node named by src.
 // The header can be present even on an unauthorized response.
 func fetchServerVersion(ctx context.Context, src *source.Source) (string, error) {
-	loc, _, err := locationWithDefaultPort(src.Location)
+	loc, _, err := locationWithDefaultPort(src.Location.Reveal())
 	if err != nil {
 		return "", err
 	}

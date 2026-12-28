@@ -26,6 +26,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -58,8 +59,7 @@ func TestDiff_SchemaOverride(t *testing.T) {
 	src := func(schema string) source.Source {
 		return source.Source{
 			Handle:   "@" + schema,
-			Type:     drivertype.DuckDB,
-			Location: "duckdb://" + path,
+			Location: location.Parse(drivertype.DuckDB, "duckdb://"+path),
 			Schema:   schema,
 		}
 	}
@@ -213,9 +213,9 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 
 			newSrc := func(handle string, stmts ...string) *source.Source {
 				src := &source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+					Handle: handle,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
 				if tc.duck {
 					// Create the file with its own connection, closed before
@@ -229,8 +229,8 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 						require.NoError(t, err)
 					}
 					require.NoError(t, db.Close())
-					src.Type = drivertype.DuckDB
-					src.Location = "duckdb://" + path
+					src.Location = src.Location.WithType(drivertype.DuckDB)
+					src.Location = src.Location.WithText("duckdb://" + path)
 					return src
 				}
 				for _, stmt := range stmts {
@@ -324,9 +324,9 @@ func TestExecTableDiff_HealthyFetchesNoTableNames(t *testing.T) {
 			// finds differences.
 			newSrc := func(handle string, rows int) *source.Source {
 				src := &source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+					Handle: handle,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
 				th.ExecSQL(src, "CREATE TABLE t (v INTEGER)")
 				for i := range rows {
@@ -404,8 +404,7 @@ func testExecTableDiffInterruptedListing(t *testing.T, leftTable string, rightMa
 	newSrc := func(handle string, stmts ...string) *source.Source {
 		src := &source.Source{
 			Handle:   handle,
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 		}
 		for _, stmt := range stmts {
 			th.ExecSQL(src, stmt)
@@ -494,8 +493,7 @@ func TestExecTableDiff_ConnMaxOpenOne_ProbeLookup(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@s",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + path,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+path),
 		Options:  options.Options{driver.OptConnMaxOpen.Key(): 1},
 	}
 	newConfig := func(ctx context.Context, t *testing.T) (*diff.Config, *bytes.Buffer) {
@@ -598,9 +596,9 @@ func TestExecTableDiff_StopQueryErrorNotDelayed(t *testing.T) {
 
 			newSrc := func(handle string, stmts ...string) *source.Source {
 				src := &source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+					Handle: handle,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 				}
 				for _, stmt := range stmts {
 					th.ExecSQL(src, stmt)

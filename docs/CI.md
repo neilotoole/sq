@@ -855,21 +855,30 @@ The `libsq` functions that parse user-supplied strings have Go native fuzz tests
 library, so these parsers must return a result or an error for any input string, never panic or
 hang. Each target checks that, plus the function's own invariants:
 
-| Package                 | Target                   | Checks, beyond no panic                                                              |
-| ----------------------- | ------------------------ | ------------------------------------------------------------------------------------ |
-| `libsq/ast`             | `FuzzParse`              | SLQ: an AST or an error; the `Inspector` queries libsq runs on a parsed query        |
-| `libsq/ast`             | `FuzzParseCatalogSchema` | `catalog.schema` round-trips when re-quoted                                          |
-| `libsq/ast`             | `FuzzJoinQueryArgs`      | joining query args matches re-lexing the whole query for each arg                    |
-| `libsq/source/location` | `FuzzParse`              | no password, token or secret param in `Parse` errors, redacted or stripped output    |
-| `libsq/source`          | `FuzzHandle`             | validators agree; specific diagnoses; `ParseTableHandle` output round-trips          |
-| `libsq/source`          | `FuzzSuggestHandle`      | the handle suggested for any location is valid and not taken                         |
-| `libsq/core/secret`     | `FuzzPlaceholders`       | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders      |
-| `libsq/core/secret`     | `FuzzExpand`             | fails exactly on parse errors; a resolved userinfo value survives URL parsing intact |
-| `libsq/core/stringz`    | `FuzzStringLiteral`      | SLQ string literal encoding round-trips                                              |
-| `libsq/core/stringz`    | `FuzzParseBool`          | round-trips                                                                          |
-| `libsq/core/timez`      | `FuzzParseTime`          | round-trips; `ParseDateOrTimestampUTC` agrees with the parser it delegates to        |
-| `libsq/core/datasize`   | `FuzzParseString`        | round-trips; `Opt.Process` accepts exactly what `ParseString` accepts                |
-| `libsq/core/options`    | `FuzzOptProcess`         | `Get` agrees on raw and processed values; processing again changes nothing           |
+| Package                 | Target                    | Checks, beyond no panic                                                                       |
+| ----------------------- | ------------------------- | --------------------------------------------------------------------------------------------- |
+| `libsq/ast`             | `FuzzParse`               | SLQ: an AST or an error; the `Inspector` queries libsq runs on a parsed query                 |
+| `libsq/ast`             | `FuzzParseCatalogSchema`  | `catalog.schema` round-trips when re-quoted                                                   |
+| `libsq/ast`             | `FuzzJoinQueryArgs`       | joining query args matches re-lexing the whole query for each arg                             |
+| `libsq/source/location` | `FuzzParse`               | no password, token or secret param in `ParseFields` errors, redacted or stripped output       |
+| `libsq/source/location` | `FuzzLoc`                 | no password in a `Loc`'s `String`, `Display`, `Short` or `Stripped`                           |
+| `libsq/source`          | `FuzzHandle`              | validators agree; specific diagnoses; `ParseTableHandle` output round-trips                   |
+| `libsq/source`          | `FuzzSuggestHandle`       | the handle suggested for any location is valid and not taken                                  |
+| `libsq/core/secret`     | `FuzzPlaceholders`        | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders               |
+| `libsq/core/secret`     | `FuzzExpand`              | fails exactly on parse errors; a resolved userinfo value survives URL parsing intact          |
+| `libsq/core/sqlsplit`   | `FuzzSplitter`            | SQLite scripts: always ends; returns all of the script, in order, except gaps                 |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_DuckDB`     | the same, for DuckDB                                                                          |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Postgres`   | the same, for Postgres, with the data of `COPY ... FROM STDIN`                                |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_MySQL`      | the same, for MySQL and MariaDB, with `DELIMITER`                                             |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_ClickHouse` | the same, for ClickHouse, with the data of `INSERT ... FORMAT`                                |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Cassandra`  | the same, for Cassandra, with batches                                                         |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Oracle`     | the same, for Oracle, with `/` lines                                                          |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_SQLServer`  | SQL Server scripts, split at `GO` lines: batches come in order, and none can be split further |
+| `libsq/core/stringz`    | `FuzzStringLiteral`       | SLQ string literal encoding round-trips                                                       |
+| `libsq/core/stringz`    | `FuzzParseBool`           | round-trips                                                                                   |
+| `libsq/core/timez`      | `FuzzParseTime`           | round-trips; `ParseDateOrTimestampUTC` agrees with the parser it delegates to                 |
+| `libsq/core/datasize`   | `FuzzParseString`         | round-trips; `Opt.Process` accepts exactly what `ParseString` accepts                         |
+| `libsq/core/options`    | `FuzzOptProcess`          | `Get` agrees on raw and processed values; processing again changes nothing                    |
 
 Each target sits next to the table test it is seeded from, sharing that test's case table, so
 `go test` runs every seed as an ordinary test case on every PR. Only the scheduled **Fuzz**

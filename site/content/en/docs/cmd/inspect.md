@@ -48,7 +48,18 @@ sq inspect @sales.orders --jsonschema -M > table.schema.json
 jq '.required' table.schema.json
 ```
 
-![sq_inspect_source_text_verbose.png](/images/sq_inspect_source_text_verbose.png)
+## Verbose output
+
+In the default text output, `--verbose` (`-v`) adds the details of each column:
+
+```shell
+$ sq inspect @sakila/pg.actor -v
+NAME   TYPE   ROWS  COLS  NAME         TYPE                         PK  AUTO  FK  INDEXES              UNIQUE
+actor  table  200   4     actor_id     integer                      pk
+                          first_name   character varying(45)
+                          last_name    character varying(45)                      idx_actor_last_name
+                          last_update  timestamp without time zone
+```
 
 ## Reference
 

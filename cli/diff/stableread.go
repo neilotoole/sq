@@ -26,7 +26,7 @@ func stableRead(ctx context.Context, ru *run.Run, td source.Table) dialect.Stabl
 		return dialect.StableRead{}
 	}
 
-	drvr, err := ru.DriverRegistry.SQLDriverFor(src.Type)
+	drvr, err := ru.DriverRegistry.SQLDriverFor(src.Type())
 	if err != nil {
 		lg.FromContext(ctx).Debug("Diff: no SQL driver for source; reading table as is",
 			lga.Src, src, lga.Err, err)

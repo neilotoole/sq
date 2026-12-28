@@ -375,9 +375,9 @@ Give it a few seconds to start, then add it as a source. With `-p`, `sq` asks fo
 that it doesn't end up in your shell history. The password is `p_ssW0rd`:
 
 ```shell
-$ sq add 'postgres://sakila@localhost/sakila' -p --handle @sakila_pg
+$ sq add 'postgres://sakila@localhost/sakila' -p --handle @sakila/pg
 Password: [ENTER]
-@sakila_pg  postgres  sakila@localhost/sakila
+@sakila/pg  postgres  sakila@localhost/sakila
 ```
 
 {{< alert icon="👉" >}}
@@ -388,7 +388,7 @@ to save it in your operating system's keyring instead. See [Secrets](/docs/secre
 You can query Postgres in the same way as SQLite:
 
 ```shell
-$ sq '@sakila_pg.actor | .[0:3]'
+$ sq '@sakila/pg.actor | .[0:3]'
 actor_id  first_name  last_name  last_update
 1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
 2         NICK        WAHLBERG   2006-02-15T04:34:33Z
@@ -398,7 +398,7 @@ actor_id  first_name  last_name  last_update
 You can also copy data from one database to another. This copies a table from Postgres to SQLite:
 
 ```shell
-$ sq @sakila_pg.actor --insert @tutorial_db.actor_pg
+$ sq @sakila/pg.actor --insert @tutorial_db.actor_pg
 200 rows inserted into @tutorial_db.actor_pg
 ```
 
@@ -413,10 +413,10 @@ $ docker stop sakila_pg
 Remove the tutorial's sources from `sq`. This doesn't delete the files:
 
 ```shell
-$ sq rm @tutorial_db @film @xl_demo @sakila_pg
+$ sq rm @tutorial_db @film @xl_demo @sakila/pg
 ```
 
-If you skipped the Postgres step, leave out `@sakila_pg`.
+If you skipped the Postgres step, leave out `@sakila/pg`.
 
 If you had a different active source before the tutorial, make it active again with
 [`sq src`](/docs/cmd/src), for example `sq src @sales`.

@@ -132,7 +132,6 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Ops:            dialect.DefaultOps(),
 		Joins:          jointype.All(),
 		Catalog:        true,
-		CatalogConnect: true,
 		TxSupport:      dialect.TxNone,
 
 		// databricks-sql-go reports a missing affected count as 0.
@@ -185,7 +184,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 
 	ver, err := driver.OpeningPing(ctx, src, db, d.DBSemver)
 	if err != nil {
-		return nil, diagnoseOpenErr(ctx, dsnPartsOf(src.Location), "open ping "+src.Handle, err)
+		return nil, diagnoseOpenErr(ctx, dsnPartsOf(src.Location.Reveal()), "open ping "+src.Handle, err)
 	}
 
 	g := &grip{log: d.log, db: db, src: src, drvr: d}
@@ -203,7 +202,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	}
 	ctx = options.NewContext(ctx, src.Options)
 
-	connector, err := newConnector(dsn, locationSecrets(src.Location))
+	connector, err := newConnector(dsn, locationSecrets(src.Location.Reveal()))
 	if err != nil {
 		return nil, errz.Wrapf(err, "databricks: open %s", src.Handle)
 	}
@@ -218,15 +217,15 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 // flags), so that an option set at any level reaches buildDSN.
 func srcDSN(ctx context.Context, src *source.Source) (string, error) {
 	o := options.Merge(options.FromContext(ctx), src.Options)
-	return buildDSN(src.Location, src.Catalog, src.Schema, o)
+	return buildDSN(src.Location.Reveal(), src.Catalog, src.Schema, o)
 }
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != Type {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	if src.Type() != Type {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
-	if err := validateTemplate(src.Location); err != nil {
+	if err := validateTemplate(src.Location.Reveal()); err != nil {
 		return nil, err
 	}
 	return src, nil
@@ -243,7 +242,8 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 	defer lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
 
 	if err = db.PingContext(ctx); err != nil {
-		return diagnoseOpenErr(ctx, dsnPartsOf(src.Location), "ping "+src.Handle, errz.Wrapf(err, "ping %s", src.Handle))
+		return diagnoseOpenErr(ctx, dsnPartsOf(src.Location.Reveal()), "ping "+src.Handle,
+			errz.Wrapf(err, "ping %s", src.Handle))
 	}
 	return nil
 }

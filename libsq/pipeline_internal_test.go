@@ -20,6 +20,8 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 type versionProbeGrip struct {
@@ -177,6 +179,21 @@ func TestCopyReads_singleWriter(t *testing.T) {
 	}
 }
 
+// TestPipeline_nameTable checks that a table keeps the name that it's given.
+func TestPipeline_nameTable(t *testing.T) {
+	a, err := ast.Parse(lg.Discard(), "@sakila.actor")
+	require.NoError(t, err)
+	tbl := ast.FindNodes[*ast.TblSelectorNode](a)[0]
+
+	p := newPipeline(&QueryContext{})
+	name := tablefq.T{Schema: "alt", Table: "actor"}
+	require.NoError(t, p.nameTable(tbl, name))
+	require.NoError(t, p.nameTable(tbl, name))
+	err = p.nameTable(tbl, tablefq.New("actor"))
+	require.EqualError(t, err, `table {.actor} is already named "alt"."actor" in SQL: can't name it "actor"`)
+	require.Equal(t, name, p.tableNames[tbl])
+}
+
 // TestPipeline_clauseRefs_unresolvedGroupKey checks a group_by name that could
 // be a table's column or a result column. If the database would take it to be
 // the result column, it must not be left to the database. No query gets that
@@ -185,7 +202,7 @@ func TestPipeline_clauseRefs_unresolvedGroupKey(t *testing.T) {
 	a, err := ast.Parse(lg.Discard(), "@sakila.payment | .staff_id:amount, count:n | group_by(.amount)")
 	require.NoError(t, err)
 	coll := &source.Collection{}
-	require.NoError(t, coll.Add(&source.Source{Handle: "@sakila", Location: "x"}))
+	require.NoError(t, coll.Add(&source.Source{Handle: "@sakila", Location: location.Parse(drivertype.None, "x")}))
 	p := &pipeline{qc: &QueryContext{Collection: coll}, rc: &render.Context{}}
 	qm, err := buildSingleQueryModel(p.qc, a, nil)
 	require.NoError(t, err)

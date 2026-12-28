@@ -44,7 +44,7 @@ sq add 'oracle://user:password@host:1521/service_name'
 For the [Sakila Oracle test image](https://hub.docker.com/repository/docker/sakiladb/oracle/general):
 
 ```shell
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila_ora
+sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila/ora
 ```
 
 ## Connection string format
@@ -70,7 +70,82 @@ characters.
 `TNSNAMES.ora` aliases and Kerberos are not handled by `sq` directly. Use an
 Oracle URL location for `sq add`.
 
+## SQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script. As in SQL\*Plus, a statement
+ends at a semicolon, and one that has PL/SQL ends at a line with only a `/`:
+
+```shell
+$ cat people.sql
+CREATE TABLE person (id NUMBER, name VARCHAR2(20));
+
+CREATE TRIGGER person_bi BEFORE INSERT ON person FOR EACH ROW
+BEGIN
+  :new.name := UPPER(:new.name);
+END;
+/
+
+INSERT INTO person VALUES (1, 'Alice');
+INSERT INTO person VALUES (2, 'Bob');
+COMMIT;
+SELECT * FROM person ORDER BY id;
+
+$ sq sql --src @sakila/ora --script people.sql
+ID  NAME
+1   ALICE
+2   BOB
+6 statements executed, 2 rows affected
+```
+
+In Oracle, a transaction starts with the first change, without a `BEGIN`. It ends at a `COMMIT` or
+`ROLLBACK`, and Oracle also commits it at each DDL statement, such as `CREATE TABLE`. Unlike
+SQL\*Plus, `sq` doesn't commit at the end of the script. If the script's last changes aren't
+committed, that's an error, and they're undone:
+
+```shell
+$ cat more.sql
+INSERT INTO person VALUES (3, 'Carol');
+
+$ sq sql --src @sakila/ora --script more.sql
+sq: sql: more.sql: transaction not committed
+```
+
+Some statements that don't change any rows start a transaction too, so a script with one of them
+also needs a `COMMIT` or `ROLLBACK` after it:
+
+- `EXPLAIN PLAN`, `SELECT ... FOR UPDATE` and `LOCK TABLE`.
+- `SET TRANSACTION`, `SET CONSTRAINTS` and `SAVEPOINT`.
+- A query over a database link.
+- Any query, after `ALTER SESSION SET ISOLATION_LEVEL = SERIALIZABLE`.
+
+If a script fails or is canceled, `sq` rolls back what it hasn't committed. If the server doesn't
+respond within 10 seconds, `sq` closes the connection, and then the server rolls back.
+
+These are different from SQL\*Plus:
+
+- SQL\*Plus commands, such as `SET`, `PROMPT`, `REM`, `@file` and `EXEC`, are an error.
+- So is a `/` after a statement that has already ended. SQL\*Plus would run that statement again.
+- `&name` isn't replaced. In a string, `&` has no special meaning.
+- A blank line doesn't end a statement. Neither does a semicolon or `/` in a string or a comment.
+- The last statement doesn't need a semicolon or `/`.
+- If a procedure, function, package, trigger or type that the script creates has compilation errors,
+  the rest of the script still runs, and then `sq` reports the first error. `sq` can miss that error
+  if PL/SQL in the script changes `CURRENT_SCHEMA`, as with `EXECUTE IMMEDIATE`, because it then
+  looks for the object in the wrong schema. An `ALTER SESSION` statement in the script is fine.
+- The output of `DBMS_OUTPUT` isn't shown.
+- In a string with a Windows line ending, the carriage return is kept. SQL\*Plus drops it.
+- A query that starts with two parentheses, or with a space after the first, fails with `ORA-00900`,
+  as `((SELECT 1 FROM dual))` does. The client library, `go-ora`, doesn't recognize it as a query.
+
+The rows that a PL/SQL block changes aren't in the count of affected rows, because Oracle doesn't
+report them.
+
 ## Notes
+
+### Object types
+
+`sq` can't read a column of an object type, `VARRAY` or nested table, because `go-ora` can't. A query
+that returns one is an error. Select its attributes, or use `TABLE()`.
 
 ### Schema and catalog
 
@@ -212,10 +287,10 @@ Oracle SQL rendering differs from several other SQL drivers:
 - `catalog()` renders as `SYS_CONTEXT('USERENV', 'DB_NAME')`, which yields
   the PDB name in multitenant deployments and the database name in non-CDB
   deployments. `schema()` renders as `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`.
-- `avg()` and `sum()` are wrapped in `CAST(... AS BINARY_DOUBLE)`, so that fractional results read
-  correctly. Without the cast, `sq` would treat them as `int`, because Oracle returns `NUMBER(38,
-  255)` whatever the operand type. The cost is that a large integer sum loses precision past about
-  15 to 17 significant digits. For an exact sum, use native SQL.
+- `avg()` is wrapped in `CAST(... AS BINARY_DOUBLE)`, and `sum()` in `CAST(... AS NUMBER(38, 6))`,
+  so that they return a `float` and a `decimal`, as on other databases. The cost is that a sum is
+  rounded to 6 decimal places, and fails if it has more than 32 digits before the decimal point. For
+  an exact sum, use native SQL.
 - Row ranges render using `OFFSET ... FETCH NEXT ... ROWS ONLY`, syntax that
   Oracle added in 12c. When a row range has no explicit sort, `sq` adds an
   Oracle-compatible `ORDER BY` expression before the row range.
@@ -224,6 +299,23 @@ Oracle SQL rendering differs from several other SQL drivers:
   clauses (e.g. `FROM "tbl" AS "alias"` becomes `FROM "tbl" "alias"`).
   Oracle accepts `FROM tbl alias` but rejects `FROM tbl AS alias`. Column
   aliases (e.g. `SELECT col AS alias`) are unaffected.
+
+### Column aliases before 23ai
+
+Before Oracle 23ai, `group_by` and `having` can't refer to an alias defined in the
+same `SELECT`. For example, with `count:n`, use `_count(*)` in the filter.
+
+```shell
+$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)'
+```
+
+For a computed group key such as `.amount + .staff_id:k`, put the calculation in a
+subquery. The range `.[0:]` keeps all rows and makes `k` an input column for the
+outer query. This uses the query's one allowed row range.
+
+```shell
+$ sq '.payment | .amount + .staff_id:k | .[0:] | .k, count:n | group_by(.k)'
+```
 
 ### Type mapping
 
@@ -292,12 +384,11 @@ For local development and integration tests, use
 
 ```shell
 docker run -d -p 1521:1521 sakiladb/oracle:latest
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila_ora
 ```
 
 The image uses Oracle Database Free with the Sakila sample schema. Startup can
-take several minutes; wait until the database is accepting connections before
-running `sq ping @sakila_ora` or integration tests.
+take several minutes. Once the database accepts connections, [add it as a source](#add-source), and
+check it with `sq ping @sakila/ora`.
 
 ### Requirements
 

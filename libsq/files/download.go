@@ -297,7 +297,7 @@ func (fs *Files) downloadPaths(src *source.Source) (dlDir, dlFile string, err er
 	// Note: we depend on internal knowledge of the downloader impl here,
 	// which is not great. It might be better to implement a function
 	// in pkg downloader.
-	dlDir = filepath.Join(cacheDir, downloadDirName, checksum.Sum([]byte(src.Location)))
+	dlDir = filepath.Join(cacheDir, downloadDirName, checksum.Sum([]byte(src.Location.Reveal())))
 	dlFile = filepath.Join(dlDir, "main", "body")
 	return dlDir, dlFile, nil
 }
@@ -322,7 +322,7 @@ func (fs *Files) downloaderFor(ctx context.Context, src *source.Source) (*downlo
 	}
 
 	c := fs.httpClientFor(ctx, src)
-	if dl, err = downloader.New(src.Handle, c, src.Location, dlDir); err != nil {
+	if dl, err = downloader.New(src.Handle, c, src.Location.Reveal(), dlDir); err != nil {
 		return nil, err
 	}
 	fs.downloaders[dlDir] = dl

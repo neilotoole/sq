@@ -11,6 +11,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -42,7 +43,7 @@ func TestMetadataWriter_CatalogColorReset(t *testing.T) {
 func TestSourceMetadata_nilSize(t *testing.T) {
 	src := &metadata.Source{
 		Handle: "@test", Driver: drivertype.SQLite, Name: "testdb",
-		FQName: "testdb", Location: "sqlite3:///tmp/testdb.db",
+		FQName: "testdb", Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/testdb.db"),
 		// Size left nil to simulate a driver that doesn't report it.
 	}
 
@@ -663,7 +664,7 @@ func TestTableWriter_UnknownRowCount(t *testing.T) {
 			buf.Reset()
 			src := &metadata.Source{
 				Handle: "@test", Driver: drivertype.SQLite, Name: "testdb", FQName: "testdb",
-				Location: "sqlite3:///tmp/testdb.db", TableCount: 3, Tables: newTables(),
+				Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/testdb.db"), TableCount: 3, Tables: newTables(),
 			}
 			require.NoError(t, NewMetadataWriter(buf, pr).SourceMetadata(src, true))
 			out := buf.String()

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/samber/lo"
 
@@ -244,17 +245,18 @@ func newRenderResult(sqlText string, dialect drivertype.Type, target string, inp
 	}, nil
 }
 
-// CheckSLQ parses query and checks that every source handle in it exists in
-// qc.Collection, without opening any source. It is for a caller that must
-// check a query before it opens something, such as an insert destination.
-// ExecSLQ and SLQ2SQL run the same check.
+// CheckSLQ parses query, and checks that every source handle in it exists in
+// qc.Collection, and that it doesn't list a table that it doesn't read. It
+// doesn't open any source. It is for a caller that must check a query before it
+// opens something, such as an insert destination. ExecSLQ and SLQ2SQL make the
+// same checks.
 func CheckSLQ(ctx context.Context, qc *QueryContext, query string) error {
 	a, err := ast.Parse(lg.FromContext(ctx), query)
 	if err != nil {
 		return err
 	}
 
-	return checkHandles(qc, a)
+	return checkSources(qc, a)
 }
 
 // SLQ2SQL renders a SLQ query into the SQL that would be executed
@@ -272,7 +274,7 @@ func SLQ2SQL(ctx context.Context, qc *QueryContext, query string) (*RenderResult
 	}
 
 	src := plan.target.source()
-	res, err := newRenderResult(plan.sql, src.Type, src.Handle, plan.inputHandles())
+	res, err := newRenderResult(plan.sql, src.Type(), src.Handle, plan.inputHandles())
 	if err != nil {
 		return nil, err
 	}
@@ -379,11 +381,29 @@ type sqlQuery struct {
 	// the query fails with it.
 	check func(recMeta record.Meta, rec record.Record) error
 
+	// more, if non-nil, is for a query that can have more than one result. The
+	// recw arg of querySQL gets the first.
+	more moreResults
+
 	text string
 	args []any
 
 	// hideSQL is set when text can contain inlined SLQ arguments.
 	hideSQL bool
+
+	// inScript is set for a statement of a script. If it fails to start, the
+	// error is the database's own: ScriptError says which statement it was.
+	inScript bool
+}
+
+// moreResults provides the writers for a query's results after the first.
+type moreResults interface {
+	// wait waits until the writer of the current result is done, and returns its
+	// error.
+	wait() error
+
+	// next returns the writer of the next result.
+	next() (RecordWriter, error)
 }
 
 // checkRecord calls q.check, if set.
@@ -431,11 +451,12 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	// The query runs with ctx, whose cancelFn is passed to recw.Open: if recw
 	// fails, as when the reader of sq's stdout goes away, it cancels the
 	// query, which may be blocked waiting for its next row. Until recw is
-	// opened, cancelFn is this function's to call.
+	// opened, cancelFn is this function's to call. If there can be more results,
+	// it always is, because a recw also calls cancelFn when it's done.
 	ctx, cancelFn := context.WithCancel(ctx)
-	var recwOpened bool
+	state := resultState{cancelFn: cancelFn}
 	defer func() {
-		if !recwOpened {
+		if !state.recwOpened || query.more != nil {
 			cancelFn()
 		}
 	}()
@@ -445,6 +466,42 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		return err
 	}
 
+	defer func() {
+		if state.rowsLocked {
+			log.Warn("Not closing rows after panic in rows.Scan: connection leaked")
+			return
+		}
+		sqlz.CloseRows(log, rows)
+	}()
+
+	for {
+		if err = writeResult(ctx, grip, rows, recw, hints, query, &state); err != nil {
+			return err
+		}
+		if query.more == nil {
+			return nil
+		}
+		if err = query.more.wait(); err != nil {
+			// The deferred rows.Close could otherwise wait for the rest of the
+			// results.
+			cancelFn()
+			return err
+		}
+		if !rows.NextResultSet() {
+			return errw(rows.Err())
+		}
+		if recw, err = query.more.next(); err != nil {
+			cancelFn()
+			return err
+		}
+	}
+}
+
+// resultState is what querySQL and writeResult share.
+type resultState struct {
+	// cancelFn cancels the query.
+	cancelFn context.CancelFunc
+
 	// rowsLocked is true if rows.Scan panicked. database/sql's Rows.Scan holds
 	// a read lock on the rows while it scans, and releases it only when Scan
 	// returns. After a panic in Scan, the lock is still held, and rows.Close
@@ -452,14 +509,21 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	// fails with an error instead of hanging, but the rows and their
 	// connection are never released. That only follows a driver bug, and sq
 	// usually exits right after a failed query.
-	var rowsLocked bool
-	defer func() {
-		if rowsLocked {
-			log.Warn("Not closing rows after panic in rows.Scan: connection leaked")
-			return
-		}
-		sqlz.CloseRows(log, rows)
-	}()
+	rowsLocked bool
+
+	// recwOpened is true if a RecordWriter has been opened, and so can call the
+	// query's cancelFn.
+	recwOpened bool
+}
+
+// writeResult writes the current result set of rows to recw. It's part of
+// querySQL.
+func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw RecordWriter,
+	hints map[int]kind.Kind, query sqlQuery, state *resultState,
+) (err error) {
+	cancelFn := state.cancelFn
+	log := lg.FromContext(ctx)
+	errw := grip.SQLDriver().ErrWrapFunc()
 
 	// guard runs step, a call into the database driver, and fails the query
 	// instead of crashing sq if step panics. See guardQueryStep.
@@ -546,8 +610,8 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 			return nil
 		})
 		if !scanned {
-			// rows.Scan panicked, and left the rows locked. See rowsLocked.
-			rowsLocked = true
+			// rows.Scan panicked, and left the rows locked. See resultState.
+			state.rowsLocked = true
 			return errz.Err(&RowsLeakedError{err: scanErr})
 		}
 		return scanErr
@@ -613,15 +677,28 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	// We use cancelFn to stop recw if a problem happens in this function.
-	recordCh, errCh, err := recw.Open(ctx, cancelFn, recMeta)
+	recwCancelFn := cancelFn
+	var done atomic.Bool
+	if query.more != nil {
+		// Once recw has all of its records, the next result still needs ctx.
+		recwCancelFn = func() {
+			if !done.Load() {
+				cancelFn()
+			}
+		}
+	}
+	recordCh, errCh, err := recw.Open(ctx, recwCancelFn, recMeta)
 	if err != nil {
 		// Cancel the query before the deferred rows.Close, which could
 		// otherwise wait for the driver to read the rest of the rows.
 		cancelFn()
 		return errw(err)
 	}
-	recwOpened = true
-	defer close(recordCh)
+	state.recwOpened = true
+	defer func() {
+		done.Store(err == nil)
+		close(recordCh)
+	}()
 
 	for hasNext {
 		// The current row has been scanned into scanRow.
@@ -692,9 +769,12 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 	if rc := query.rc; rc != nil && rc.Renderer.QueryError != nil {
 		err = rc.Renderer.QueryError(rc, handle, query.text, err)
 	}
-	if query.hideSQL {
+	switch {
+	case query.inScript:
+		err = errw(err)
+	case query.hideSQL:
 		err = errz.Wrapf(errw(err), "SQL query against %s failed", handle)
-	} else {
+	default:
 		err = errz.Wrapf(errw(err), "SQL query against %s failed: %s", handle, query.text)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {

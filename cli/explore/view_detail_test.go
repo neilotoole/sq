@@ -11,16 +11,18 @@ import (
 	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 func TestDetails_Source(t *testing.T) {
 	m := newTestModel(t)
-	m.focusedSrc.Location = "postgres://test:secret@localhost/db"
-	m.focusedSrc.Type = "postgres"
+	m.focusedSrc.Location = m.focusedSrc.Location.WithText("postgres://test:secret@localhost/db")
+	m.focusedSrc.Location = m.focusedSrc.Location.WithType("postgres")
 	size := int64(1024)
 	m.Update(sourceOverviewLoadedMsg{handle: "@test", meta: &metadata.Source{
-		DBProduct: "PostgreSQL 16", Location: "sensitive", Size: &size,
+		DBProduct: "PostgreSQL 16", Location: location.Parse(drivertype.None, "sensitive"), Size: &size,
 	}})
 	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"abc", "def"}})
 	v := m.content()

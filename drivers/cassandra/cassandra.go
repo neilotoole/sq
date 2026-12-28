@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	gocql "github.com/apache/cassandra-gocql-driver/v2"
+
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -20,7 +22,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -110,6 +111,8 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Joins:          jointype.All(),
 		MaxBatchValues: 1,
 		TxSupport:      dialect.TxNone,
+
+		IsRowsAffectedUnsupported: true,
 	}
 }
 
@@ -131,10 +134,10 @@ func (d *driveri) ExecErrClassifier() driver.ExecErrClassifier {
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != Type {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	if src.Type() != Type {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errz.Err(err)
 	}
@@ -142,7 +145,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 		// The location is checked when it's opened, with its secrets.
 		return src, nil
 	}
-	_, err = clusterConfig(src.Location, src.Schema)
+	_, err = clusterConfig(src.Location.Reveal(), src.Schema)
 	return src, err
 }
 
@@ -162,8 +165,13 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
+// connInput returns the config that doOpen builds its gocql connector from.
+func connInput(src *source.Source) (*gocql.ClusterConfig, error) {
+	return clusterConfig(src.Location.Reveal(), src.Schema)
+}
+
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
-	cfg, err := clusterConfig(src.Location, src.Schema)
+	cfg, err := connInput(src)
 	if err != nil {
 		return nil, err
 	}

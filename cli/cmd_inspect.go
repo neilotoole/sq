@@ -401,11 +401,9 @@ func writeSourceMetadata(ctx context.Context, ru *run.Run, src *source.Source, g
 	// expand decorator (see expand_writer.go) then applies --expand
 	// expansion centrally, so the displayed value is the stored
 	// template by default, or the expanded value when --expand is set.
-	// SecretsResolved is carried so the decorator skips re-expanding an
-	// already-resolved location (e.g. a stdin source), matching the
-	// guard on the source/group/collection expand paths.
+	// The decorator skips a location that's already resolved, such as that
+	// of a stdin source.
 	srcMeta.Location = src.Location
-	srcMeta.SecretsResolved = src.SecretsResolved
 	srcMeta.DBProperties = properties
 
 	return ru.Writers.Metadata.SourceMetadata(srcMeta, !overviewOnly)

@@ -158,7 +158,6 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
-		CatalogConnect: true,
 		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
 	}
 }
@@ -289,8 +288,10 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	var opts []stdlib.OptionOpenDB
 	if src.Schema != "" {
 		opts = append(opts, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
+			// Connections can open at the same time, so this must not assign to
+			// doOpen's variables.
 			var oldSearchPath string
-			if err = conn.QueryRow(ctx, "SHOW search_path").Scan(&oldSearchPath); err != nil {
+			if err := conn.QueryRow(ctx, "SHOW search_path").Scan(&oldSearchPath); err != nil {
 				return errw(err)
 			}
 
@@ -301,7 +302,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 			logSearchPathChange(log, src, poolCfg.ConnString(), oldSearchPath, newSearchPath)
 
-			_, err = conn.Exec(ctx, "SET search_path TO "+newSearchPath)
+			_, err := conn.Exec(ctx, "SET search_path TO "+newSearchPath)
 			return errw(err)
 		}))
 	}
@@ -309,7 +310,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	poolCfg.ConnConfig.ConnectTimeout = driver.OptConnOpenTimeout.Get(src.Options)
 
 	connector := stdlib.GetConnector(*poolCfg.ConnConfig, opts...)
-	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || location.HasAmbiguousUserinfo(src.Location) {
+	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || src.Location.Ambiguous() {
 		connector = redactingConnector{connector}
 	}
 	db := sql.OpenDB(connector)
@@ -321,7 +322,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSearchPath, newSearchPath string) {
 	log.Debug("Setting default schema (search_path) on Postgres DB connection",
 		lga.Src, src,
-		lga.Conn, location.RedactLiteral(connString),
+		lga.Conn, location.ParseLiteral(drivertype.Pg, connString).Display(),
 		lga.Catalog, src.Catalog,
 		lga.Schema, src.Schema,
 		lga.Old, oldSearchPath,
@@ -330,8 +331,8 @@ func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSe
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Pg {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Pg, src.Type)
+	if src.Type() != drivertype.Pg {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Pg, src.Type())
 	}
 	return src, nil
 }
@@ -981,7 +982,7 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 
 // parsePoolConfig implements getPoolConfig, without checking the hosts.
 func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
-	poolCfg, err := pgxpool.ParseConfig(src.Location)
+	poolCfg, err := pgxpool.ParseConfig(src.Location.Reveal())
 	if err != nil {
 		return nil, configParseError(err)
 	}
@@ -1001,7 +1002,7 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 	if setCatalog || setTimeout {
 		// pgx reads a literal # as data. Escape it before the generic URL
 		// parser can treat the rest of the connection string as a fragment.
-		u, parseErr := dburl.Parse(strings.ReplaceAll(src.Location, "#", "%23"))
+		u, parseErr := dburl.Parse(strings.ReplaceAll(src.Location.Reveal(), "#", "%23"))
 		if parseErr != nil {
 			return nil, configParseError(parseErr)
 		}
@@ -1017,7 +1018,7 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 	} else {
 		// Only the query can change. Keep the authority exactly as pgx
 		// parsed it, including any literal ? in userinfo.
-		_, rest, _ := strings.Cut(src.Location, "://")
+		_, rest, _ := strings.Cut(src.Location.Reveal(), "://")
 		if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
 			rest = rest[i+1:]
 		}
@@ -1026,7 +1027,7 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		if !found {
 			return poolCfg, nil
 		}
-		base = strings.TrimSuffix(src.Location, "?"+query)
+		base = strings.TrimSuffix(src.Location.Reveal(), "?"+query)
 	}
 
 	// pgx gives both database query spellings precedence over the path.

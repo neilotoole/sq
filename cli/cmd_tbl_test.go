@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -42,7 +43,7 @@ func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
 			// an assertion below fails, the table must still be reaped from
 			// the shared container. Helper.DropTable uses ifExists semantics,
 			// so it's a no-op if the table was never created.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(destTbl1)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(destTbl1)) })
 			tr1 := testrun.New(th.Context, t, nil).Add(*src)
 			err := tr1.Exec("tbl", "copy", "--data=false", srcTblHandle, src.Handle+"."+destTbl1)
 			require.NoError(t, err)
@@ -51,7 +52,7 @@ func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
 
 			// --data=true
 			destTbl2 := stringz.UniqTableName(sakila.TblActor)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(destTbl2)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(destTbl2)) })
 			tr2 := testrun.New(th.Context, t, nil).Add(*src)
 			err = tr2.Exec("tbl", "copy", "--data=true", srcTblHandle, src.Handle+"."+destTbl2)
 			require.NoError(t, err)
@@ -80,13 +81,13 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			// dropAfter=true registers an ifExists drop at creation time, so
 			// the table is reaped even if an assertion below fails; it's a
 			// no-op after the "tbl drop" command drops the table.
-			destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
 			require.NoError(t, err) // verify that the table exists
 			// Oracle returns identifiers in their stored case (upper for
 			// unquoted), so compare table names case-insensitively.
-			if src.Type == drivertype.Oracle {
+			if src.Type() == drivertype.Oracle {
 				require.True(t, strings.EqualFold(destTblName, tblMeta.Name),
 					"table name got %q want ~%q", tblMeta.Name, destTblName)
 			} else {
@@ -114,14 +115,13 @@ func TestCmdTblTruncate_Placeholder(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
-	destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
-	t.Setenv("SQ_TEST_SL3_LOC", src.Location)
+	destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
+	t.Setenv("SQ_TEST_SL3_LOC", src.Location.Reveal())
 
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
-		Location: "${env:SQ_TEST_SL3_LOC}",
+		Location: location.Parse(drivertype.SQLite, "${env:SQ_TEST_SL3_LOC}"),
 	})
 
 	err := tr.Exec("tbl", "truncate", handle+"."+destTblName)
@@ -151,7 +151,7 @@ func TestCmdTblTruncate(t *testing.T) {
 				th.BQWritable() // The commands below write to the source.
 			}
 
-			destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
 			require.NoError(t, err) // verify that the table exists
@@ -271,8 +271,7 @@ func TestCmdTbl_SchemaOverride_DuckDB(t *testing.T) {
 	th := testh.New(t)
 	src := source.Source{
 		Handle:   "@duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + filepath.Join(tu.TempDir(t), "sales.duckdb"),
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(tu.TempDir(t), "sales.duckdb")),
 	}
 	run := func(schma string, args ...string) (string, error) {
 		t.Helper()
@@ -342,7 +341,10 @@ func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
 	th := testh.New(t)
 	dir := tu.TempDir(t)
 	newSrc := func(handle, name string) source.Source {
-		return source.Source{Handle: handle, Type: drivertype.DuckDB, Location: "duckdb://" + filepath.Join(dir, name)}
+		return source.Source{
+			Handle:   handle,
+			Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(dir, name)),
+		}
 	}
 	sales, shop := newSrc("@sales", "sales.duckdb"), newSrc("@shop", "shop.duckdb")
 	run := func(srcs []source.Source, args ...string) (string, error) {

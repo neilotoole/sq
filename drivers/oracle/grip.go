@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -42,6 +43,11 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
+}
+
 // TableMetadata implements driver.Grip.
 func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(
@@ -52,7 +58,7 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 
 	md, err := getObjectMetadata(ctx, g.db, g.src.Schema, tblName)
 	// A query can resolve a synonym that the table and view lookup omits.
-	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
+	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.QualifyTable(tblName), err)
 }
 
 // SourceMetadata implements driver.Grip.

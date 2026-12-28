@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -355,18 +356,6 @@ type InsertConnPreparer interface {
 	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
 }
 
-// TableQualifier is an optional interface implemented by a SQLDriver whose
-// database can't always tell if X in X.TABLE is a schema or a catalog. For
-// example, DuckDB takes it to be either.
-type TableQualifier interface {
-	// QualifyTable returns the name to use for tbl in a query. The catalog and
-	// schema of tbl, if any, are the overrides of the source. The driver must be
-	// that of the source's Grip, because it may need to know the name of the
-	// database. The driver that Provider returns doesn't, and returns tbl
-	// unchanged.
-	QualifyTable(tbl tablefq.T) tablefq.T
-}
-
 // BackingGripper is an optional interface implemented by the Grip of a document
 // source, such as CSV. The document is ingested into a database, which has a
 // Grip of its own.
@@ -398,8 +387,8 @@ type ReadOnlyConflictDetector interface {
 	// location that expresses no access preference, or one that is
 	// already compatible with read-only access, returns ok=false.
 	// Implementations must not perform I/O: this is a pure inspection
-	// of the location string.
-	DetectReadOnlyConflict(loc string) (conflict string, ok bool)
+	// of the location's text.
+	DetectReadOnlyConflict(loc location.Loc) (conflict string, ok bool)
 }
 
 // ReadOnlyEscapeDetector is an optional interface implemented by a driver whose
@@ -418,7 +407,7 @@ type ReadOnlyEscapeDetector interface {
 	//
 	// This protects against mistakes. It's no guarantee for SQL that's meant to
 	// get around it.
-	DetectReadOnlyEscape(loc, stmt string) (escape string, err error)
+	DetectReadOnlyEscape(loc location.Loc, stmt string) (escape string, err error)
 }
 
 // ReadOnlyReopener is an optional interface implemented by a driver whose
@@ -433,8 +422,8 @@ type ReadOnlyReopener interface {
 	// returns false for an in-memory database, whose data is discarded when
 	// it's closed, for a location that demands write access, and for an
 	// invalid location. Implementations must not perform I/O: this is a pure
-	// inspection of the location string.
-	CanReopenReadOnly(loc string) bool
+	// inspection of the location's text.
+	CanReopenReadOnly(loc location.Loc) bool
 }
 
 // Metadata holds driver metadata.
@@ -582,9 +571,9 @@ func NewNotExistError(err error, name string) error {
 // ConfirmNotExist is for a driver whose table metadata lookup can miss a table
 // that a query finds: the lookup may search only the catalog's tables and
 // views, missing a synonym, or ignore the source's schema and catalog
-// overrides, which a query applies. If lookupErr, the error of the lookup of
-// table tblName in src, is a NotExistError, ConfirmNotExist queries the table
-// as a query against src would, with the overrides, and reads no rows:
+// overrides, which a query applies. The tbl arg is the table's name in a query,
+// from [Grip.QualifyTable]. If lookupErr, the error of the lookup of the table,
+// is a NotExistError, ConfirmNotExist queries tbl, and reads no rows:
 //
 //   - If the query fails as not found, the table doesn't exist, and lookupErr
 //     is returned.
@@ -598,22 +587,9 @@ func NewNotExistError(err error, name string) error {
 // The query can't tell a missing table from a view whose table is missing,
 // which also fails as not found. So the driver's lookup should search where
 // a query does, and find such a view.
-func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *source.Source,
-	tblName string, lookupErr error,
-) error {
+func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl tablefq.T, lookupErr error) error {
 	if !errz.Has[*NotExistError](lookupErr) {
 		return lookupErr
-	}
-	// Name the table as a query against src does. A dialect without
-	// catalogs leaves the catalog out. With a catalog override and no schema
-	// override, that's catalog.table, unless the driver connects to the
-	// catalog, where the name is unqualified (sq#1840), or is a TableQualifier.
-	tbl := tablefq.T{Schema: src.Schema, Table: tblName}
-	if dia := drvr.Dialect(); dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
-		tbl.Catalog = src.Catalog
-	}
-	if q, ok := drvr.(TableQualifier); ok {
-		tbl = q.QualifyTable(tbl)
 	}
 	query := "SELECT * FROM " + tbl.Render(drvr.Dialect().Enquote) + " WHERE 1=0"
 	rows, err := db.QueryContext(ctx, query)
@@ -626,7 +602,7 @@ func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *sourc
 
 	switch err = drvr.ErrWrapFunc()(err); {
 	case err == nil:
-		return errz.Errorf("metadata of {%s} not found, but it can be queried", tblName)
+		return errz.Errorf("metadata of {%s} not found, but it can be queried", tbl.Table)
 	case errz.Has[*NotExistError](err):
 		return lookupErr
 	default:

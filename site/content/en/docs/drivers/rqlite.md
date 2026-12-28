@@ -203,6 +203,54 @@ HTTP. Usually set automatically at add time: see
 Valid only in combination with `tls=true`. See
 [Self-signed certificates](#self-signed-certificates).
 
+## SQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script:
+
+```shell
+$ cat people.sql
+CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT);
+INSERT INTO person (name) VALUES ('Alice'), ('Bob') RETURNING id;
+SELECT * FROM person;
+
+$ sq sql --src @rq --script people.sql
+id
+1
+2
+id  name
+1   Alice
+2   Bob
+3 statements executed, 2 rows affected
+```
+
+rqlite runs each statement in its own transaction, so if a statement fails, what ran before it stays.
+A script can't have `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` or `RELEASE`. The `sqlite3` tool's
+`.dump` command writes a `BEGIN TRANSACTION` and a `COMMIT`, so remove them from a dump before you run
+it:
+
+```text
+sq: sql: dump.sql:2: statement 2 failed (1 completed): BEGIN is not supported: rqlite runs each statement in its own transaction
+```
+
+- If a statement takes longer than 10 seconds, `sq` stops waiting for it, and the script fails. To
+  allow more time, use the [`timeout`](#timeout) parameter.
+- If `sq` stops waiting for a statement, or is interrupted, rqlite can still complete it. In a
+  cluster, `sq` sends a statement that timed out to the other nodes too, so an `INSERT` can run more
+  than once.
+- Each statement is a request to the server, so it's faster to insert many rows with each `INSERT`.
+- `PRAGMA foreign_keys` doesn't change whether rqlite enforces foreign keys. Start the server with its
+  `-fk` option to enforce them.
+- Temporary tables, and some `PRAGMA` settings, such as `case_sensitive_like`, apply to the rest of
+  the script. They're shared with the server's other clients, and stay after the script ends.
+- After a `PRAGMA` or `CREATE TEMP`, the script's queries run where its writes do. Until such a query
+  ends, the server can't do any other writes.
+- In a script, `random()` gives the same value for every row of a statement's result, because rqlite
+  replaces the function with a value before it runs the statement.
+- If a `RETURNING` clause has a new line or a tab right after the word `RETURNING`, rqlite before 10.11
+  makes the changes, but doesn't return the rows. `sq` reports that as an error. Use a space there.
+- A script needs rqlite 7.18 or later. If the server requires a login, the user needs both the `query`
+  and `execute` permissions, even for a script that only has queries.
+
 ## Writes
 
 {{< alert icon="👉" >}}

@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func newConfigExportCmd() *cobra.Command {
@@ -86,7 +87,7 @@ func execConfigExport(cmd *cobra.Command, _ []string) error {
 	// yamlw renders YAML with the same encoder sq uses for `config ls -y`
 	// and friends, honoring the configured Printing (color-on-terminal,
 	// monochrome when --output is set or stdout is not a TTY).
-	rendered, err := yamlw.MarshalToString(ru.Writers.PrOut, cfg)
+	rendered, err := yamlw.MarshalToString(ru.Writers.PrOut, cfg.Record(location.Loc.Reveal))
 	if err != nil {
 		return errz.Wrap(err, "config export")
 	}
@@ -149,14 +150,14 @@ func exportExpandConfig(ctx context.Context, ru *run.Run, cfg *config.Config) (*
 	}
 
 	for _, src := range clone.Collection.Sources() {
-		resolved, err := ru.SecretRegistry.Expand(ctx, src.Location)
+		resolved, err := ru.SecretRegistry.Expand(ctx, src.Location.Reveal())
 		if err != nil {
 			return nil, errz.Wrapf(err, "config export: %s", src.Handle)
 		}
 		// The export is itself a config (a template), so re-escape the
 		// resolved literal: import then round-trips byte-identically.
 		// See the "Templates vs literals" section of package secret.
-		src.Location = secret.Escape(resolved)
+		src.Location = src.Location.WithText(secret.Escape(resolved))
 	}
 
 	return clone, nil

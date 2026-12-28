@@ -11,10 +11,12 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/postgres"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -48,9 +50,9 @@ func newReadOnlySource(t *testing.T) (source.Source, *atomic.Int64) {
 	}()
 
 	return source.Source{
-		Handle:   "@ro",
-		Type:     testh.ReadOnlyType,
-		Location: "postgres://sakila:" + readOnlyTestPassword + "@" + ln.Addr().String() + "/sakila",
+		Handle: "@ro",
+		Location: location.Parse(testh.ReadOnlyType,
+			"postgres://sakila:"+readOnlyTestPassword+"@"+ln.Addr().String()+"/sakila"),
 	}, conns
 }
 
@@ -102,6 +104,22 @@ func TestCmd_ReadOnlyDestNoConnect(t *testing.T) {
 				"--insert", roHandle + ".actor_copy",
 			},
 		},
+		// With --src, @active is the source that --src names, and not the
+		// active source in the config, which here is writable.
+		{
+			name: "slq_src_schema_insert_active",
+			args: []string{
+				"--src", roHandle, "--src.schema", "other", ".actor",
+				"--insert", source.ActiveHandle + ".actor_copy",
+			},
+		},
+		{
+			name: "sql_src_schema_insert_active",
+			args: []string{
+				"sql", "--src", roHandle, "--src.schema", "other", "SELECT * FROM actor",
+				"--insert", source.ActiveHandle + ".actor_copy",
+			},
+		},
 		{name: "tbl_copy", args: []string{"tbl", "copy", roHandle + ".actor", roHandle + ".actor_copy"}},
 		{name: "tbl_drop", args: []string{"tbl", "drop", roHandle + ".actor"}},
 		{name: "tbl_truncate", args: []string{"tbl", "truncate", roHandle + ".actor"}},
@@ -138,13 +156,45 @@ func TestCmdTbl_ReadOnlyCheckedFirst(t *testing.T) {
 		t.Run(cmdName, func(t *testing.T) {
 			th := testh.New(t)
 			duckSrc := th.Source(sakila.Duck)
-			tbl := th.CopyTable(true, duckSrc, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+			tbl := th.CopyTable(true, duckSrc, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 			tr := useReadOnlyDriver(t, testrun.New(th.Context, t, nil)).Add(*duckSrc, roSrc)
 			err := tr.Exec("tbl", cmdName, duckSrc.Handle+"."+tbl, roSrc.Handle+".actor")
 			requireUnsupported(t, err)
 			require.Equal(t, int64(sakila.TblActorCount), th.RowCount(duckSrc, tbl))
 			require.Zero(t, conns.Load(), "nothing may connect to the read-only source")
+		})
+	}
+}
+
+// TestCmd_InsertActive_SrcFlag verifies that --insert=@active.tbl with --src
+// inserts into the source that --src names, although the active source in the
+// config is a document, which is read-only (gh2376).
+func TestCmd_InsertActive_SrcFlag(t *testing.T) {
+	testCases := []struct {
+		name  string
+		cmd   string
+		query string
+	}{
+		{name: "slq", cmd: "slq", query: ".actor | .[0:5]"},
+		{name: "sql", cmd: "sql", query: "SELECT * FROM actor LIMIT 5"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src, csvSrc := th.Source(sakila.SL3), th.Source(sakila.CSVActor)
+			destTbl := stringz.UniqSuffix("copy")
+
+			tr := testrun.New(th.Context, t, nil).Add(*src, *csvSrc).Hush()
+			require.NoError(t, tr.Exec("src", csvSrc.Handle))
+			err := tr.Reset().Exec(tc.cmd, "--src", src.Handle,
+				"--insert", source.ActiveHandle+"."+destTbl, tc.query)
+			require.NoError(t, err)
+
+			sink, err := th.QuerySQL(src, nil, "SELECT * FROM "+destTbl)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 5)
 		})
 	}
 }

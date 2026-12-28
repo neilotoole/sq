@@ -157,7 +157,8 @@ func TestCmdInspect_DuckDBRepository(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "repo.duckdb")
 	require.NoError(t, ioz.CopyFile(path, proj.Abs("drivers/duckdb/testdata/empty.duckdb"), true))
 	src := testh.MakeDuckDBSource("@repo", path)
-	src.Location += "?custom_extension_repository=https%3A%2F%2Fsample%3Asynthetic%40example.invalid%2Frepo"
+	src.Location = src.Location.WithText(src.Location.Reveal() +
+		"?custom_extension_repository=https%3A%2F%2Fsample%3Asynthetic%40example.invalid%2Frepo")
 	tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
 	require.NoError(t, tr.Exec("inspect", src.Handle, "--overview", "-v", "--json", "-M"))
 	require.NotContains(t, tr.OutString(), "synthetic")
@@ -168,7 +169,10 @@ func TestCmdInspect_DuckDBRepository(t *testing.T) {
 
 func TestCmdInspect_DBPropertiesOnlyWhenRequested(t *testing.T) {
 	th := testh.New(t)
-	src := source.Source{Handle: "@badprops", Type: drivertype.SQLite, Location: "sqlite3://" + tu.TempFile(t, "props.db")}
+	src := source.Source{
+		Handle:   "@badprops",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "props.db")),
+	}
 	db := th.OpenDB(&src)
 	_, err := db.ExecContext(th.Context, "CREATE TABLE pragma_pragma_list(name)")
 	require.NoError(t, err)
@@ -216,8 +220,7 @@ func TestCmdInspect_EnrichmentMetadata_JSON(t *testing.T) {
 	const handle = "@enrich_test"
 	src := source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + dbPath,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+dbPath),
 	}
 
 	th := testh.New(t)
@@ -429,9 +432,9 @@ func TestCmdInspect_json_yaml(t *testing.T) { //nolint:tparallel
 
 					srcMeta := &metadata.Source{}
 					require.NoError(t, tf.unmarshalFn(tr.Out.Bytes(), srcMeta))
-					require.Equal(t, src.Type, srcMeta.Driver)
+					require.Equal(t, src.Type(), srcMeta.Driver)
 					require.Equal(t, src.Handle, srcMeta.Handle)
-					require.Equal(t, location.Redact(src.Location), srcMeta.Location)
+					require.Equal(t, src.Location.Display(), srcMeta.Location.Reveal())
 
 					gotTableNames := srcMeta.TableNames()
 					gotTableNames = lo.Intersect(gotTableNames, possibleTbls)
@@ -468,7 +471,7 @@ func TestCmdInspect_json_yaml(t *testing.T) { //nolint:tparallel
 
 						srcMeta := &metadata.Source{}
 						require.NoError(t, tf.unmarshalFn(tr2.Out.Bytes(), srcMeta))
-						require.Equal(t, src.Type, srcMeta.Driver)
+						require.Equal(t, src.Type(), srcMeta.Driver)
 						require.Equal(t, src.Handle, srcMeta.Handle)
 						require.Nil(t, srcMeta.Tables)
 						require.Zero(t, srcMeta.TableCount)
@@ -538,9 +541,9 @@ func TestCmdInspect_text(t *testing.T) { //nolint:tparallel
 			require.NoError(t, err)
 
 			output := tr.Out.String()
-			require.Contains(t, output, src.Type)
+			require.Contains(t, output, src.Type())
 			require.Contains(t, output, src.Handle)
-			require.Contains(t, output, location.Redact(src.Location))
+			require.Contains(t, output, src.Location.Display())
 
 			for _, wantTblName := range tc.wantTbls {
 				require.Contains(t, output, wantTblName)
@@ -572,9 +575,9 @@ func TestCmdInspect_text(t *testing.T) { //nolint:tparallel
 				)
 				require.NoError(t, err)
 				output := tr2.Out.String()
-				require.Contains(t, output, src.Type)
+				require.Contains(t, output, src.Type())
 				require.Contains(t, output, src.Handle)
-				require.Contains(t, output, location.Redact(src.Location))
+				require.Contains(t, output, src.Location.Display())
 			})
 
 			t.Run("inspect_dbprops", func(t *testing.T) {
@@ -919,7 +922,7 @@ func TestCmdInspect_smoke(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
 	require.Equal(t, drivertype.SQLite, md.Driver)
 	require.Equal(t, sakila.SL3, md.Handle)
-	require.Equal(t, src.RedactedLocation(), md.Location)
+	require.Equal(t, src.Location.Display(), md.Location.Reveal())
 	require.Equal(t, sakila.AllTblsViews(), md.TableNames())
 
 	// Try one more source for good measure
@@ -934,7 +937,7 @@ func TestCmdInspect_smoke(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
 	require.Equal(t, drivertype.CSV, md.Driver)
 	require.Equal(t, sakila.CSVActor, md.Handle)
-	require.Equal(t, src.Location, md.Location)
+	require.Equal(t, src.Location.Reveal(), md.Location.Reveal())
 	require.Equal(t, []string{source.MonotableName}, md.TableNames())
 }
 
@@ -1000,8 +1003,8 @@ func TestCmdInspect_stdin(t *testing.T) {
 			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
 			require.Equal(t, tc.wantType, md.Driver)
 			require.Equal(t, source.StdinHandle, md.Handle)
-			require.True(t, strings.HasPrefix(md.Location, tc.wantLocPrefix),
-				"expected Location to start with %q, got %q", tc.wantLocPrefix, md.Location)
+			require.True(t, strings.HasPrefix(md.Location.Reveal(), tc.wantLocPrefix),
+				"expected Location to start with %q, got %q", tc.wantLocPrefix, md.Location.Reveal())
 			require.Contains(t, md.TableNames(), tc.wantTblContains)
 		})
 	}
@@ -1549,13 +1552,12 @@ func TestCmdInspect_FlagActiveSchema_Placeholder(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
-	t.Setenv("SQ_TEST_SL3_LOC", src.Location)
+	t.Setenv("SQ_TEST_SL3_LOC", src.Location.Reveal())
 
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
-		Location: "${env:SQ_TEST_SL3_LOC}",
+		Location: location.Parse(drivertype.SQLite, "${env:SQ_TEST_SL3_LOC}"),
 	})
 
 	err := tr.Exec("inspect", handle, "--src.schema", "main", "--json")
@@ -1799,8 +1801,7 @@ func TestInspect_LocationOverride_NoLeak(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@leak",
-		Type:     drivertype.SQLite,
-		Location: placeholder,
+		Location: location.Parse(drivertype.SQLite, placeholder),
 	}))
 	require.NoError(t, tr.Exec("inspect", "@leak", "--overview", "--yaml"),
 		"inspect without --expand must succeed (driver resolves internally)")
@@ -1818,8 +1819,7 @@ func TestInspect_LocationOverride_NoLeak(t *testing.T) {
 	tr = testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@leak",
-		Type:     drivertype.SQLite,
-		Location: placeholder,
+		Location: location.Parse(drivertype.SQLite, placeholder),
 	}))
 	require.NoError(t, tr.Exec("inspect", "@leak", "--overview", "--yaml", "--expand"),
 		"inspect with --expand must succeed")
@@ -1846,8 +1846,7 @@ func TestInspect_LocationOverride_NoLeak_MissingFile(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil).Hush()
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@leak",
-		Type:     drivertype.SQLite,
-		Location: "${keyring:" + keyringID + "}",
+		Location: location.Parse(drivertype.SQLite, "${keyring:"+keyringID+"}"),
 	}))
 	err := tr.Exec("inspect", "@leak", "--overview", "--yaml")
 	require.Error(t, err)
@@ -1887,7 +1886,7 @@ func TestInspect_DuckDB_DoesNotModifyMtime(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.Duck)
-	path := strings.TrimPrefix(src.Location, "duckdb://")
+	path := strings.TrimPrefix(src.Location.Reveal(), "duckdb://")
 
 	statBefore, err := os.Stat(path)
 	require.NoError(t, err)

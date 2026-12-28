@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -59,7 +60,7 @@ func isSQLiteFamily(typ drivertype.Type) bool {
 // wantUUIDResultKind returns the kind that a query result reports for a
 // column created from kind.UUID on src.
 func wantUUIDResultKind(src *source.Source) kind.Kind {
-	switch src.Type { //nolint:exhaustive // Remaining SQL engines store text.
+	switch src.Type() { //nolint:exhaustive // Remaining SQL engines store text.
 	case drivertype.Pg, drivertype.MSSQL, drivertype.DuckDB, drivertype.ClickHouse,
 		drivertype.SQLite, drivertype.Rqlite:
 		return kind.UUID
@@ -72,7 +73,7 @@ func wantUUIDResultKind(src *source.Source) kind.Kind {
 // wantUUIDColType returns the column type that inspect reports for a column
 // created from kind.UUID on src. The comparison is case-insensitive.
 func wantUUIDColType(src *source.Source) string {
-	switch src.Type { //nolint:exhaustive // Only SQL engines are created into.
+	switch src.Type() { //nolint:exhaustive // Only SQL engines are created into.
 	case drivertype.Pg:
 		return "uuid"
 	case drivertype.MSSQL:
@@ -150,7 +151,7 @@ func TestKindUUID_RoundTrip(t *testing.T) {
 			// Uppercase input: the native UUID types return canonical
 			// lowercase text. The text-backed engines (SQLite, rqlite,
 			// MySQL, MariaDB and Oracle) store the text as given.
-			if isNativeUUIDType(src.Type) {
+			if isNativeUUIDType(src.Type()) {
 				require.Equal(t, uuidUpperLow, sink.Recs[5][1])
 			} else {
 				require.Equal(t, uuidUpper, sink.Recs[5][1])
@@ -162,7 +163,7 @@ func TestKindUUID_RoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, sink.Recs, 1)
 
-			if isSQLiteFamily(src.Type) {
+			if isSQLiteFamily(src.Type()) {
 				// COLLATE NOCASE: the lowercase filter matches the value
 				// stored in uppercase.
 				slq = fmt.Sprintf(`%s.%s | where(.u == "%s")`, handle, tblDef.Name, uuidUpperLow)
@@ -192,7 +193,7 @@ func requireUUIDDest(t *testing.T, th *testh.Helper, destSrc *source.Source, des
 	}
 	require.NotNil(t, colU)
 	gotType := colU.ColumnType
-	if destSrc.Type == drivertype.ClickHouse {
+	if destSrc.Type() == drivertype.ClickHouse {
 		gotType = strings.TrimSuffix(strings.TrimPrefix(gotType, "Nullable("), ")")
 	}
 	require.True(t, strings.EqualFold(wantUUIDColType(destSrc), gotType),
@@ -207,7 +208,7 @@ func requireUUIDDest(t *testing.T, th *testh.Helper, destSrc *source.Source, des
 	require.Equal(t, uuidCanonical, sink.Recs[0][0])
 	require.Nil(t, sink.Recs[0][1])
 
-	if isSQLiteFamily(destSrc.Type) {
+	if isSQLiteFamily(destSrc.Type()) {
 		// Inspect doesn't report the collation, so check COLLATE NOCASE
 		// with an uppercase comparison.
 		query = fmt.Sprintf("SELECT %s FROM %s WHERE %s = '%s'",
@@ -258,7 +259,7 @@ func TestKindUUID_Insert(t *testing.T) {
 				th.BQWritable() // The --insert below writes to the dest.
 			}
 			destTbl := stringz.UniqTableName("test_uuid_insert")
-			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
+			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.New(destTbl)) })
 
 			tr := testrun.New(th.Context, t, nil).Add(*originSrc, *destSrc).Hush()
 			err := tr.Exec("sql", "--src", originSrc.Handle,
@@ -276,12 +277,12 @@ func TestKindUUID_Insert(t *testing.T) {
 		csvPath := filepath.Join(tu.TempDir(t), "uuid.csv")
 		csvData := "id,u,n\n1," + strings.ToUpper(uuidCanonical) + ",\n"
 		require.NoError(t, os.WriteFile(csvPath, []byte(csvData), 0o600))
-		csvSrc := &source.Source{Handle: "@uuid_csv", Type: drivertype.CSV, Location: csvPath}
+		csvSrc := &source.Source{Handle: "@uuid_csv", Location: location.Parse(drivertype.CSV, csvPath)}
 
 		th := testh.New(t)
 		destSrc := th.Source(sakila.Duck)
 		destTbl := stringz.UniqTableName("test_uuid_insert")
-		th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
+		th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.New(destTbl)) })
 
 		tr := testrun.New(th.Context, t, nil).Add(*csvSrc, *destSrc).Hush()
 		err := tr.Exec("sql", "--src", csvSrc.Handle,
@@ -312,8 +313,7 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 			require.NoError(t, os.WriteFile(csvPath, []byte(csvData), 0o600))
 			csvSrc := &source.Source{
 				Handle:   "@uuid_empty_csv",
-				Type:     drivertype.CSV,
-				Location: csvPath,
+				Location: location.Parse(drivertype.CSV, csvPath),
 				Options: options.Options{
 					csv.OptEmptyAsNull.Key():     false,
 					driver.OptIngestHeader.Key(): true,
@@ -330,7 +330,7 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 				th.BQWritable() // The --insert below writes to the dest.
 			}
 			destTbl := stringz.UniqTableName("test_uuid_insert_empty")
-			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
+			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.New(destTbl)) })
 
 			tr := testrun.New(th.Context, t, nil).Add(*csvSrc, *destSrc).Hush()
 			err := tr.Exec("sql", "--src", csvSrc.Handle,
@@ -338,7 +338,7 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 			require.NoError(t, err)
 
 			var wantEmpty any
-			switch destSrc.Type { //nolint:exhaustive // Only SQL engines are created into.
+			switch destSrc.Type() { //nolint:exhaustive // Only SQL engines are created into.
 			case drivertype.SQLite, drivertype.Rqlite, drivertype.MySQL:
 				// Also MariaDB.
 				wantEmpty = ""
@@ -464,13 +464,13 @@ func TestKindUUID_CrossSourceJoinDeclaredBinary(t *testing.T) {
 
 	uTbl := stringz.UniqTableName("test_uuid_binary_u")
 	th.ExecSQL(uSrc, fmt.Sprintf("CREATE TABLE %q (uid INTEGER, u UUID COLLATE BINARY)", uTbl))
-	th.Cleanup.Add(func() { th.DropTable(uSrc, tablefq.From(uTbl)) })
+	th.Cleanup.Add(func() { th.DropTable(uSrc, tablefq.New(uTbl)) })
 	th.ExecSQL(uSrc, fmt.Sprintf("INSERT INTO %q (uid, u) VALUES (1, 'local-code')", uTbl))
 
 	sTbl := stringz.UniqTableName("test_uuid_binary_s")
 	for _, src := range []*source.Source{uSrc, otherSrc} {
 		th.ExecSQL(src, fmt.Sprintf("CREATE TABLE %q (sid INTEGER, s TEXT)", sTbl))
-		th.Cleanup.Add(func() { th.DropTable(src, tablefq.From(sTbl)) })
+		th.Cleanup.Add(func() { th.DropTable(src, tablefq.New(sTbl)) })
 		th.ExecSQL(src, fmt.Sprintf("INSERT INTO %q (sid, s) VALUES (10, 'LOCAL-CODE')", sTbl))
 	}
 
@@ -509,12 +509,12 @@ func TestKindUUID_InsertDeclaredUUIDNonUUID(t *testing.T) {
 
 	srcTbl := stringz.UniqTableName("test_uuid_declared")
 	th.ExecSQL(slSrc, fmt.Sprintf("CREATE TABLE %q (id INTEGER, u UUID)", srcTbl))
-	th.Cleanup.Add(func() { th.DropTable(slSrc, tablefq.From(srcTbl)) })
+	th.Cleanup.Add(func() { th.DropTable(slSrc, tablefq.New(srcTbl)) })
 	th.ExecSQL(slSrc, fmt.Sprintf("INSERT INTO %q (id, u) VALUES (1, ?), (2, ?)", srcTbl),
 		uuidCanonical, legacy)
 
 	destTbl := stringz.UniqTableName("test_uuid_declared_dest")
-	th.Cleanup.Add(func() { th.DropTable(duckSrc, tablefq.From(destTbl)) })
+	th.Cleanup.Add(func() { th.DropTable(duckSrc, tablefq.New(destTbl)) })
 	tr := testrun.New(th.Context, t, nil).Add(*slSrc, *duckSrc).Hush()
 	err := tr.Exec("sql", "--src", slSrc.Handle, "--insert", duckSrc.Handle+"."+destTbl,
 		fmt.Sprintf("SELECT id, u FROM %q ORDER BY id", srcTbl))
@@ -522,7 +522,7 @@ func TestKindUUID_InsertDeclaredUUIDNonUUID(t *testing.T) {
 	require.Contains(t, err.Error(), legacy)
 
 	castTbl := stringz.UniqTableName("test_uuid_declared_cast")
-	th.Cleanup.Add(func() { th.DropTable(duckSrc, tablefq.From(castTbl)) })
+	th.Cleanup.Add(func() { th.DropTable(duckSrc, tablefq.New(castTbl)) })
 	tr = testrun.New(th.Context, t, nil).Add(*slSrc, *duckSrc).Hush()
 	err = tr.Exec("sql", "--src", slSrc.Handle, "--insert", duckSrc.Handle+"."+castTbl,
 		fmt.Sprintf("SELECT id, CAST(u AS TEXT) AS u FROM %q ORDER BY id", srcTbl))

@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -269,8 +270,7 @@ func TestDoOpen_HonorsReadOnlyContext(t *testing.T) {
 	tmp := filepath.Join(tu.TempDir(t), "doesnotexist.duckdb")
 	src := &source.Source{
 		Handle:   "@test_ro",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + tmp,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+tmp),
 	}
 
 	ctx := context.Background()
@@ -293,8 +293,7 @@ func TestPing_ReadOnly_MissingFile(t *testing.T) {
 	tmp := filepath.Join(tu.TempDir(t), "doesnotexist.duckdb")
 	src := &source.Source{
 		Handle:   "@test_ping_ro",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + tmp,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+tmp),
 	}
 
 	prov := &duckdb.Provider{}
@@ -358,7 +357,7 @@ func TestDetectReadOnlyConflict(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotConflict, gotOK := detector.DetectReadOnlyConflict(tc.in)
+			gotConflict, gotOK := detector.DetectReadOnlyConflict(location.Parse(drivertype.DuckDB, tc.in))
 			require.Equal(t, tc.wantOK, gotOK)
 			require.Equal(t, tc.wantConflict, gotConflict)
 		})
@@ -402,7 +401,7 @@ func TestCanReopenReadOnly(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.loc, func(t *testing.T) {
-			require.Equal(t, tc.want, reopener.CanReopenReadOnly(tc.loc))
+			require.Equal(t, tc.want, reopener.CanReopenReadOnly(location.Parse(drivertype.DuckDB, tc.loc)))
 		})
 	}
 }

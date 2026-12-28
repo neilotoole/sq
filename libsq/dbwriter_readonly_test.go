@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 )
 
@@ -54,7 +55,9 @@ func TestDBWriter_ReadOnlyDest(t *testing.T) {
 		return false, nil
 	}
 
-	grip := roGrip{t: t, src: &source.Source{Handle: "@ro", Type: testh.ReadOnlyType}}
+	grip := roGrip{t: t, src: &source.Source{
+		Handle: "@ro", Location: location.Parse(testh.ReadOnlyType, ""),
+	}}
 	w := libsq.NewDBWriter("msg", grip, "tbl", 1, libsq.DBWriterPreWriteHook{Write: hook})
 
 	ctx, cancelFn := context.WithCancel(context.Background())
@@ -81,7 +84,7 @@ func TestLazyDBWriter_ReadOnlyDest(t *testing.T) {
 		return nil, errors.New("openDest must not be called")
 	}
 
-	destSrc := &source.Source{Handle: "@ro", Type: testh.ReadOnlyType}
+	destSrc := &source.Source{Handle: "@ro", Location: location.Parse(testh.ReadOnlyType, "")}
 	w := libsq.NewLazyDBWriter("msg", destSrc, roSQLDriver{}, openDest, "tbl", 1)
 
 	ctx, cancelFn := context.WithCancel(context.Background())

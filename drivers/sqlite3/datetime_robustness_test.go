@@ -30,7 +30,7 @@ func TestQueryRailsDatetime(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+tbl+" (id INTEGER PRIMARY KEY, created_at datetime(6))")
 	require.NoError(t, err)
-	th.Cleanup.Add(func() { th.DropTable(src, tablefq.From(tbl)) })
+	th.Cleanup.Add(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	_, err = db.ExecContext(th.Context,
 		"INSERT INTO "+tbl+" (id, created_at) VALUES (1, '2024-01-15 12:34:56.123456'), (2, 'not-a-date')")

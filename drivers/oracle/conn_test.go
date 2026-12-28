@@ -1,0 +1,259 @@
+package oracle_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"io"
+	"net"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/drivers/oracle"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/sakila"
+)
+
+// TestExecScript_BadConn verifies that what a script didn't commit isn't there
+// after a statement that makes go-ora mark the connection as bad, or panic. The
+// server commits when go-ora closes a connection.
+func TestExecScript_BadConn(t *testing.T) {
+	t.Parallel()
+
+	const badCursor = "DECLARE\n  c SYS_REFCURSOR;\nBEGIN\n  CLOSE c;\nEND;\n/\n"
+	const goOraPanic = "go-ora can't read the server's response: "
+	// The function fails at row 300 of a query, which isn't among the first that
+	// go-ora gets.
+	const function = "CREATE FUNCTION tbl_f(n NUMBER) RETURN NUMBER AS\n  c SYS_REFCURSOR;\nBEGIN\n" +
+		"  IF n = 300 THEN\n    CLOSE c;\n  END IF;\n  RETURN n;\nEND;\n/\n"
+	raise := func(code string) string {
+		return "DECLARE\n  e EXCEPTION;\n  PRAGMA EXCEPTION_INIT(e, -" + code + ");\nBEGIN\n  RAISE e;\nEND;\n/\n"
+	}
+
+	testCases := []struct {
+		name    string
+		setup   string // Statements before the INSERT.
+		script  string // What fails.
+		wantErr string
+	}{
+		{"cursor", "", badCursor, "ORA-01001: "},
+		{"cursor_label", "", "<<a>>\n" + badCursor, "ORA-01001: "},
+		{
+			"cursor_call", "CREATE PROCEDURE tbl_p AS\n  c SYS_REFCURSOR;\nBEGIN\n  CLOSE c;\nEND;\n/\n",
+			"CALL tbl_p();", "ORA-01001: ",
+		},
+		{"cursor_first_rows", function, "SELECT tbl_f(299 + LEVEL) FROM dual CONNECT BY LEVEL <= 9;", "ORA-01001: "},
+		{"cursor_later_rows", function, "SELECT tbl_f(LEVEL) FROM dual CONNECT BY LEVEL <= 999;", "ORA-01001: "},
+		{"not_logged_on", "", raise("1012"), "ORA-01012: "},
+		// The server closes the connection.
+		{"end_of_file", "", raise("3113"), "connection to the server was lost"},
+		{"killed", "", raise("28"), "ORA-00028: "},
+		{"varray", "", "SELECT sys.odcinumberlist(1, 2) AS a FROM dual;", goOraPanic},
+		{
+			"object", "CREATE TYPE tbl_t AS OBJECT (a NUMBER);\n/\n", "SELECT tbl_t(1) AS a FROM dual;",
+			goOraPanic,
+		},
+		{
+			"varray_later_rows", "",
+			"SELECT CASE WHEN LEVEL > 300 THEN sys.odcinumberlist(1) END AS a FROM dual CONNECT BY LEVEL <= 999;",
+			"TTC error: ", // go-ora doesn't panic, but loses its place in the server's response.
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := newScriptTest(t)
+			script := "CREATE TABLE tbl(a NUMBER);\n" + tc.setup +
+				"INSERT INTO tbl VALUES (1);\nCOMMIT;\nINSERT INTO tbl VALUES (2);\n" + tc.script
+			start := time.Now()
+			_, err := st.exec(st.th.Context, script)
+			require.Less(t, time.Since(start), time.Minute)
+			require.ErrorContains(t, err, " failed (")
+			require.Equal(t, 1, st.rowCount(t))
+			require.ErrorContains(t, err, tc.wantErr)
+			requireNoLocks(t, st)
+		})
+	}
+}
+
+// requireNoLocks requires that no session has uncommitted changes to st.tbl.
+func requireNoLocks(t *testing.T, st *scriptTest) {
+	t.Helper()
+	// If go-ora can't tell the server to roll back, that takes a moment.
+	conn, err := st.db.Conn(st.th.Context)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, conn.Close()) }()
+	tx, err := conn.BeginTx(st.th.Context, nil)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, tx.Rollback()) }()
+	_, err = tx.ExecContext(st.th.Context, "LOCK TABLE "+st.tbl+" IN EXCLUSIVE MODE WAIT 30")
+	require.NoError(t, err)
+}
+
+// TestQuery_Panic verifies that a query isn't a crash if go-ora panics, and that
+// the connection isn't used again.
+func TestQuery_Panic(t *testing.T) {
+	t.Parallel()
+	st := newScriptTest(t)
+	st.db.SetMaxOpenConns(1)
+	for range 2 {
+		_, err := st.th.QuerySQL(st.grip.Source(), st.db, "SELECT sys.odcinumberlist(1, 2) AS a FROM dual")
+		require.ErrorContains(t, err, "go-ora can't read the server's response: ")
+		sink, err := st.th.QuerySQL(st.grip.Source(), st.db, "SELECT 'x' AS a FROM dual")
+		require.NoError(t, err)
+		require.Equal(t, "x", sink.Recs[0][0])
+	}
+}
+
+// TestExecScript_ConnLost verifies that a script ends soon if the server doesn't
+// answer any more, and that the server then rolls back.
+func TestExecScript_ConnLost(t *testing.T) {
+	shortenCloseTimeout(t)
+
+	const block = "BEGIN\n  UPDATE tbl SET a = 3; -- LOST\nEND;\n/\n"
+	const update = "UPDATE /* LOST */ tbl SET a = 3;"
+	testCases := []struct {
+		name    string
+		script  string
+		silent  bool // The network connection stays open.
+		wantErr string
+	}{
+		{"query_closed", block, false, "connection to the server was lost"},
+		{"exec_closed", update, false, "connection to the server was lost"},
+		{"query_silent", block, true, context.Canceled.Error()},
+		{"exec_silent", update, true, context.Canceled.Error()},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScriptTest(t)
+			_, err := st.exec(st.th.Context, "CREATE TABLE tbl(a NUMBER);")
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithCancel(st.th.Context)
+			defer cancel()
+			src := st.th.Source(sakila.Ora).Clone()
+			loc, err := url.Parse(src.Location.Reveal())
+			require.NoError(t, err)
+			loc.Host = startProxy(t, loc.Host, "LOST", tc.silent, cancel)
+			src.Handle += "_proxy"
+			src.Location = location.Parse(src.Type(), loc.String())
+			st.grip = st.th.Open(st.th.Add(src))
+
+			start := time.Now()
+			_, err = st.exec(ctx, "INSERT INTO tbl VALUES (2);\n"+tc.script)
+			require.ErrorContains(t, err, tc.wantErr)
+			require.Less(t, time.Since(start), 20*time.Second)
+			require.Zero(t, st.rowCount(t))
+			requireNoLocks(t, st)
+		})
+	}
+}
+
+// shortenCloseTimeout changes CloseTimeout for t, which must not be parallel.
+func shortenCloseTimeout(t *testing.T) {
+	t.Helper()
+	timeout := *oracle.CloseTimeout
+	*oracle.CloseTimeout = time.Second
+	t.Cleanup(func() { *oracle.CloseTimeout = timeout })
+}
+
+// TestExecScript_CancelRows verifies that sq stops waiting for the next rows of a
+// query when the script is canceled.
+func TestExecScript_CancelRows(t *testing.T) {
+	shortenCloseTimeout(t)
+	st := newScriptTest(t)
+	// From row 100, which isn't among the first that go-ora gets, the function waits
+	// until tbl_stop has a row.
+	_, err := st.exec(st.th.Context, "CREATE TABLE tbl(a NUMBER);\nCREATE TABLE tbl_stop(a NUMBER);\n"+
+		"CREATE FUNCTION tbl_f(n NUMBER) RETURN NUMBER AS\n  stopped NUMBER;\nBEGIN\n"+
+		"  FOR i IN 1..600 LOOP\n    SELECT count(*) INTO stopped FROM tbl_stop;\n"+
+		"    EXIT WHEN n < 100 OR stopped > 0;\n    DBMS_SESSION.SLEEP(0.1);\n  END LOOP;\n  RETURN n;\nEND;\n")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(st.th.Context)
+	defer cancel()
+	st.onQuery = func() { time.AfterFunc(500*time.Millisecond, cancel) }
+	start := time.Now()
+	_, err = st.exec(ctx, "INSERT INTO tbl VALUES (1);\nSELECT tbl_f(LEVEL) FROM dual CONNECT BY LEVEL <= 200;")
+	elapsed := time.Since(start)
+	st.th.ExecSQL(st.grip.Source(), "INSERT INTO "+st.tbl+"_stop VALUES (1)")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Less(t, elapsed, 20*time.Second)
+	require.Zero(t, st.rowCount(t))
+	requireNoLocks(t, st)
+}
+
+// startProxy starts a proxy for the server at addr, and returns its address. Once a
+// client sends something with marker in it, that client gets no more from the
+// server. If silent is true, onSilent is called. Otherwise, the connections are
+// closed.
+func startProxy(t *testing.T, addr, marker string, silent bool, onSilent func()) string {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+
+	serve := func(client net.Conn) {
+		defer func() { _ = client.Close() }()
+		server, err := net.Dial("tcp", addr)
+		if err != nil {
+			return
+		}
+		defer func() { _ = server.Close() }()
+		go func() {
+			_, _ = io.Copy(client, server)
+			_ = client.Close()
+		}()
+		buf := make([]byte, 64*1024)
+		for {
+			n, err := client.Read(buf)
+			if err != nil {
+				return
+			}
+			if bytes.Contains(buf[:n], []byte(marker)) {
+				if silent {
+					onSilent()
+					_, _ = io.Copy(io.Discard, client) // Until the client closes it.
+				}
+				return
+			}
+			if _, err = server.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+	}
+	go func() {
+		for {
+			client, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			go serve(client)
+		}
+	}()
+	return lis.Addr().String()
+}
+
+// TestConn_Schema verifies that a connection has the schema of its source, which is
+// what a script starts with.
+func TestConn_Schema(t *testing.T) {
+	t.Parallel()
+	st := newScriptTest(t)
+	src := st.th.Source(sakila.Ora).Clone()
+	src.Handle += "_schema"
+	src.Schema = "sys"
+	db, err := st.th.Open(st.th.Add(src)).DB(st.th.Context)
+	require.NoError(t, err)
+	for want, db := range map[string]*sql.DB{"": st.db, "SYS": db} {
+		conn, err := db.Conn(st.th.Context)
+		require.NoError(t, err)
+		require.NoError(t, conn.Raw(func(driverConn any) error {
+			require.Equal(t, want, oracle.ConnSchema(driverConn))
+			return nil
+		}))
+		require.NoError(t, conn.Close())
+	}
+}

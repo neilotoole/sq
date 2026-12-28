@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -11,10 +12,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/jsonw"
+	"github.com/neilotoole/sq/cli/output/yamlw"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -109,21 +114,20 @@ func TestSource_Clone(t *testing.T) {
 	t.Run("full_source", func(t *testing.T) {
 		var size int64 = 1024
 		src := &metadata.Source{
-			Handle:          "@sakila",
-			Location:        "postgres://localhost/sakila",
-			Name:            "sakila",
-			FQName:          "sakila.public",
-			Schema:          "public",
-			Catalog:         "sakila",
-			Driver:          drivertype.Pg,
-			DBDriver:        drivertype.Pg,
-			DBProduct:       "PostgreSQL 14.0",
-			DBVersion:       "14.0",
-			User:            "postgres",
-			Size:            &size,
-			TableCount:      10,
-			ViewCount:       5,
-			SecretsResolved: true,
+			Handle:     "@sakila",
+			Location:   location.ParseLiteral(drivertype.Pg, "postgres://localhost/sakila"),
+			Name:       "sakila",
+			FQName:     "sakila.public",
+			Schema:     "public",
+			Catalog:    "sakila",
+			Driver:     drivertype.Pg,
+			DBDriver:   drivertype.Pg,
+			DBProduct:  "PostgreSQL 14.0",
+			DBVersion:  "14.0",
+			User:       "postgres",
+			Size:       &size,
+			TableCount: 10,
+			ViewCount:  5,
 			DBProperties: map[string]any{
 				"max_connections": 100,
 				"version":         "14.0",
@@ -141,7 +145,7 @@ func TestSource_Clone(t *testing.T) {
 		require.NotNil(t, got)
 		require.NotSame(t, src, got)
 		require.Equal(t, src.Handle, got.Handle)
-		require.Equal(t, src.Location, got.Location)
+		require.Equal(t, src.Location.Reveal(), got.Location.Reveal())
 		require.Equal(t, src.Name, got.Name)
 		require.Equal(t, src.FQName, got.FQName)
 		require.Equal(t, src.Schema, got.Schema)
@@ -155,7 +159,7 @@ func TestSource_Clone(t *testing.T) {
 		require.NotSame(t, src.Size, got.Size, "Size must be a deep copy, not a shared pointer")
 		require.Equal(t, src.TableCount, got.TableCount)
 		require.Equal(t, src.ViewCount, got.ViewCount)
-		require.Equal(t, src.SecretsResolved, got.SecretsResolved)
+		require.Equal(t, src.Location.Resolved(), got.Location.Resolved())
 
 		// Verify DBProperties is a deep copy
 		require.Equal(t, src.DBProperties, got.DBProperties)
@@ -188,7 +192,7 @@ func TestSource_Clone(t *testing.T) {
 }
 
 func TestSource_DBDialect(t *testing.T) {
-	src := &metadata.Source{DBSemver: "v10.9.0"}
+	src := &metadata.Source{Location: location.Loc{}.MarshalAs(""), DBSemver: "v10.9.0"}
 	jsonData, err := json.Marshal(src)
 	require.NoError(t, err)
 	require.NotContains(t, string(jsonData), `"db_dialect"`)
@@ -205,6 +209,97 @@ func TestSource_DBDialect(t *testing.T) {
 	require.Equal(t, src.DBDialect, clone.DBDialect)
 	clone.DBDialect.Name = "Other"
 	require.Equal(t, "SQLite", src.DBDialect.Name)
+}
+
+// TestSource_PrintsNoSecret checks each way that a source can end up in a
+// message or a log. The log handlers must show it, not an encoding error.
+func TestSource_PrintsNoSecret(t *testing.T) {
+	md := metadata.Source{
+		Handle:   "@a",
+		Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
+		Driver:   drivertype.Pg,
+	}
+	for _, got := range []string{md.String(), fmt.Sprintf("%+v", md), fmt.Sprintf("%#v", &md)} {
+		require.NotContains(t, got, "hunter2")
+		require.Contains(t, got, "postgres://u:xxxxx@h/d")
+	}
+
+	buf := &bytes.Buffer{}
+	for _, h := range []slog.Handler{slog.NewJSONHandler(buf, nil), slog.NewTextHandler(buf, nil)} {
+		buf.Reset()
+		slog.New(h).Info("msg", "md", &md)
+		require.Contains(t, buf.String(), "postgres://u:xxxxx@h/d")
+		require.NotContains(t, buf.String(), "ERROR")
+	}
+
+	var nilMD *metadata.Source
+	require.Equal(t, "null", nilMD.String())
+	require.True(t, nilMD.LogValue().Equal(slog.Value{}))
+}
+
+// TestSource_Encode_Error checks that a source isn't encoded unless the text of
+// its location was chosen.
+func TestSource_Encode_Error(t *testing.T) {
+	md := &metadata.Source{Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d")}
+	_, err := json.Marshal(md)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "hunter2")
+	_, err = ioz.MarshalYAML(md)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "hunter2")
+}
+
+// TestSource_Decode checks that what the writers output can be decoded, and that
+// the location has the driver's type, though "location" comes before "driver".
+func TestSource_Decode(t *testing.T) {
+	size := int64(7)
+	want := &metadata.Source{
+		Handle:       "@a",
+		Location:     location.Parse(drivertype.Pg, "postgres://u@h/d"),
+		Name:         "d",
+		FQName:       "d.public",
+		Schema:       "public",
+		Catalog:      "d",
+		Driver:       drivertype.Pg,
+		DBDriver:     drivertype.Pg,
+		DBProduct:    "PostgreSQL 16.4",
+		DBVersion:    "16.4",
+		DBSemver:     "v16.4.0",
+		DBDialect:    &metadata.Dialect{Name: "Postgres", Version: "16.4", Semver: "v16.4.0"},
+		User:         "u",
+		Size:         &size,
+		TableCount:   1,
+		ViewCount:    2,
+		Tables:       []*metadata.Table{{Name: "t", RowCount: 3, Columns: []*metadata.Column{{Name: "c"}}}},
+		DBProperties: map[string]any{"a": "b"},
+	}
+
+	// Fail if a new field isn't set above, and so isn't checked.
+	val := reflect.ValueOf(want).Elem()
+	for i := range val.NumField() {
+		require.False(t, val.Field(i).IsZero(), "field %s isn't set", val.Type().Field(i).Name)
+	}
+
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	for _, tc := range []struct {
+		name  string
+		newFn func(io.Writer, *output.Printing) output.MetadataWriter
+		dec   func([]byte, any) error
+	}{
+		{"json", jsonw.NewMetadataWriter, json.Unmarshal},
+		{"yaml", yamlw.NewMetadataWriter, ioz.UnmarshallYAML},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := &bytes.Buffer{}
+			require.NoError(t, tc.newFn(buf, pr).SourceMetadata(want, true))
+
+			got := &metadata.Source{}
+			require.NoError(t, tc.dec(buf.Bytes(), got))
+			require.Equal(t, want, got)
+			require.Equal(t, got.Driver, got.Location.Type())
+		})
+	}
 }
 
 func TestSource_TableNames(t *testing.T) {

@@ -1,7 +1,9 @@
 package cassandra
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -27,10 +29,15 @@ func TestExecModeFor(t *testing.T) {
 		{cql: "UPDATE t SET a = 1 WHERE id = 1 if a = 2", want: query},
 		{cql: "BEGIN BATCH INSERT INTO t (id) VALUES (1) IF NOT EXISTS; APPLY BATCH", want: query},
 
+		{cql: "INSERT INTO t (id) VALUES (1) -- a\r IF NOT EXISTS", want: query},
+		{cql: "BEGIN BATCH DELETE FROM t WHERE id = 1; UPDATE t SET a = 1 WHERE id = 1 IF a = 2; APPLY BATCH;", want: query},
+
 		// These only look conditional.
 		{cql: "CREATE TABLE IF NOT EXISTS t (id int PRIMARY KEY)", want: exec},
 		{cql: `INSERT INTO t ("IF", b, c) VALUES ('it''s IF', $$ IF $$, 1) -- IF`, want: exec},
 		{cql: "DELETE FROM t WHERE iffy = 1", want: exec},
+		{cql: "CREATE FUNCTION f() RETURNS int LANGUAGE java AS $$ if (true) return 1; $$", want: exec},
+		{cql: "BEGIN BATCH INSERT INTO t (id, b) VALUES (1, 'IF'); APPLY BATCH;", want: exec},
 	}
 	for i, tc := range testCases {
 		t.Run(tu.Name(i, tc.cql), func(t *testing.T) {
@@ -82,4 +89,14 @@ func TestAggregatesTable(t *testing.T) {
 			require.Equal(t, tc.want, aggregatesTable(tc.cql))
 		})
 	}
+}
+
+// TestKeywords_manyComments verifies that the time for a statement with many
+// comments isn't quadratic.
+func TestKeywords_manyComments(t *testing.T) {
+	const n = 100_000
+	start := time.Now()
+	words := keywords("SELECT " + strings.Repeat("a, -- b\n", n) + "c FROM t // d")
+	require.Len(t, words, n+4)
+	require.Less(t, time.Since(start), 2*time.Second)
 }

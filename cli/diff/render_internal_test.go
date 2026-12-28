@@ -8,12 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 func TestRenderSourceMeta2YAML_FieldCoverage(t *testing.T) {
 	src := &metadata.Source{
-		Handle: "@test", Location: "postgres://alice@localhost/test", Name: "test",
+		Handle: "@test", Location: location.Parse(drivertype.Pg, "postgres://alice@localhost/test"), Name: "test",
 		FQName: "test.public", Schema: "public", Catalog: "test_catalog",
 		Driver: "postgres", DBDriver: "sqlite3", DBProduct: "product", DBVersion: "1.2.3",
 		DBSemver: "v1.2.3", DBDialect: &metadata.Dialect{Name: "SQLite", Semver: "v3.54.1"},
@@ -22,6 +24,7 @@ func TestRenderSourceMeta2YAML_FieldCoverage(t *testing.T) {
 	}
 	rendered, err := renderSourceMeta2YAML(src)
 	require.NoError(t, err)
+	src.Location = src.Location.MarshalAs(src.Location.Display())
 	full, err := ioz.MarshalYAML(src)
 	require.NoError(t, err)
 	var want, got map[string]any
@@ -58,13 +61,13 @@ func TestRenderSourceMeta2YAML_LocationRedaction(t *testing.T) {
 	const loc = "postgres://alice@localhost/db?password=${env:SYNTHETIC_PASSWORD}"
 
 	t.Run("template", func(t *testing.T) {
-		got, err := renderSourceMeta2YAML(&metadata.Source{Location: loc})
+		got, err := renderSourceMeta2YAML(&metadata.Source{Location: location.Parse(drivertype.None, loc)})
 		require.NoError(t, err)
 		require.Contains(t, got, "location: "+loc+"\n")
 	})
 
 	t.Run("resolved", func(t *testing.T) {
-		got, err := renderSourceMeta2YAML(&metadata.Source{Location: loc, SecretsResolved: true})
+		got, err := renderSourceMeta2YAML(&metadata.Source{Location: location.ParseLiteral(drivertype.None, loc)})
 		require.NoError(t, err)
 		require.Contains(t, got, "location: postgres://alice@localhost/db?password=xxxxx\n")
 		require.NotContains(t, got, "SYNTHETIC_PASSWORD")
