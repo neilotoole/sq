@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"io"
 	"net"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/oracle"
+	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -77,6 +81,93 @@ func TestExecScript_BadConn(t *testing.T) {
 			requireNoLocks(t, st)
 		})
 	}
+}
+
+// TestConn_RunsOnce verifies that a statement without a script runs once, and that
+// the error has the reason, if go-ora takes the error for a bad connection.
+// database/sql runs a statement again if the error is ErrBadConn.
+func TestConn_RunsOnce(t *testing.T) {
+	t.Parallel()
+	const lost = "connection to the server was lost"
+	const autonomous = "PRAGMA AUTONOMOUS_TRANSACTION;\n"
+	const insert = "BEGIN\n  INSERT INTO tbl VALUES (1);\n  COMMIT;\n  RAISE e;\nEND;"
+	exception := func(code string) string {
+		return "  e EXCEPTION;\n  PRAGMA EXCEPTION_INIT(e, -" + code + ");\n"
+	}
+	function := func(code string) string {
+		return "CREATE FUNCTION tbl_f RETURN NUMBER AS\n" + exception(code) + autonomous + insert
+	}
+	procedure := func(code string) string {
+		return "CREATE PROCEDURE tbl_p AS\n" + exception(code) + insert
+	}
+
+	testCases := []struct {
+		name    string
+		setup   string
+		stmt    string
+		wantErr string
+	}{
+		{"block", "", "DECLARE\n" + exception("1001") + insert, "ORA-01001: "},
+		{"call", procedure("1001"), "CALL tbl_p()", "ORA-01001: "},
+		{"call_killed", procedure("28"), "CALL tbl_p()", "ORA-00028: "},
+		{"call_not_logged_on", procedure("1012"), "CALL tbl_p()", "ORA-01012: "},
+		// The server closes the connection.
+		{"block_end_of_file", "", "DECLARE\n" + exception("3113") + insert, lost},
+		{"call_end_of_file", procedure("3113"), "CALL tbl_p()", lost},
+		{"select", function("1001"), "SELECT tbl_f() FROM dual", "ORA-01001: "},
+		{
+			"with", "", "WITH FUNCTION f RETURN NUMBER IS\n" + exception("1012") + autonomous + insert +
+				"\nSELECT f() FROM dual", "ORA-01012: ",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := newScriptTest(t)
+			run := func(stmt string) error {
+				stmt = strings.ReplaceAll(stmt, "tbl", st.tbl)
+				mode, err := st.grip.SQLDriver().Dialect().ExecModeFor(stmt)
+				require.NoError(t, err)
+				if mode == dialect.ExecModeQuery {
+					_, err = st.th.QuerySQL(st.grip.Source(), nil, stmt)
+					return err
+				}
+				_, err = libsq.ExecSQL(st.th.Context, st.grip, nil, stmt)
+				return err
+			}
+			require.NoError(t, run("CREATE TABLE tbl(a NUMBER)"))
+			if tc.setup != "" {
+				require.NoError(t, run(tc.setup))
+			}
+			err := run(tc.stmt)
+			require.ErrorContains(t, err, tc.wantErr)
+			require.NotErrorIs(t, err, sqldriver.ErrBadConn)
+			require.Equal(t, 1, st.rowCount(t))
+		})
+	}
+}
+
+// TestConn_LostWhileIdle verifies what happens to a statement on a connection that
+// was lost since the last one. A SELECT runs again on a new connection.
+func TestConn_LostWhileIdle(t *testing.T) {
+	t.Parallel()
+	st := newScriptTest(t)
+	st.db.SetMaxOpenConns(1)
+	_, err := st.db.ExecContext(st.th.Context, "CREATE TABLE "+st.tbl+"(a NUMBER)")
+	require.NoError(t, err)
+	lose := func() {
+		conn, err := st.db.Conn(st.th.Context)
+		require.NoError(t, err)
+		require.NoError(t, conn.Raw(oracle.CloseNetConn))
+		require.NoError(t, conn.Close())
+	}
+
+	lose()
+	require.Zero(t, st.rowCount(t))
+	lose()
+	_, err = st.db.ExecContext(st.th.Context, "INSERT INTO "+st.tbl+" VALUES (1)")
+	require.ErrorContains(t, err, "connection to the server was lost")
+	require.Zero(t, st.rowCount(t))
 }
 
 // requireNoLocks requires that no session has uncommitted changes to st.tbl.

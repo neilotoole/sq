@@ -50,6 +50,10 @@ func (c *goConnector) connect(ctx context.Context) (*conn, error) {
 	connector.Dialer(d)
 	inner, err := connector.Connect(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			// go-ora closes the network connection, and returns the error of that.
+			return nil, ctx.Err()
+		}
 		return nil, err //nolint:wrapcheck // See above.
 	}
 	oraConn, ok := inner.(*goora.Connection)
@@ -86,13 +90,17 @@ func (d *dialer) DialContext(ctx context.Context, netw, addr string) (net.Conn, 
 // tests.
 var closeTimeout = 10 * time.Second
 
-// conn is a go-ora connection. There are two things that it does differently.
+// conn is a go-ora connection. There are three things that it does differently.
 //
 // The server commits the open transaction when go-ora closes a connection, because
 // go-ora logs off first. For that, it's enough that go-ora or database/sql takes an
 // error to mean that the connection is bad. So, while a script runs, conn rolls
 // back before it closes. If it can't, it drops the network connection, and then the
 // server rolls back.
+//
+// go-ora can return only ErrBadConn for a query, although the server ran it.
+// database/sql then runs it again, up to two times. That's wrong for a CALL, for
+// example. So conn returns the reason instead. See callErr.
 //
 // If go-ora panics, as it does for a value that it can't read, conn returns an
 // error. It also drops the network connection, because it's not known what the next
@@ -201,18 +209,24 @@ func (c *conn) IsValid() bool { return !c.dropped.Load() && c.Connection.IsValid
 func (c *conn) ExecContext(ctx context.Context, query string, args []sqldriver.NamedValue) (
 	res sqldriver.Result, err error,
 ) {
+	if c.isBad() {
+		return nil, sqldriver.ErrBadConn
+	}
 	stop := c.dropIfStuck(ctx)
 	defer stop()
 	err = c.guard(func() (err error) {
 		res, err = c.Connection.ExecContext(ctx, query, args)
 		return err
 	})
-	return res, c.scriptErr(ctx, err)
+	return res, c.callErr(ctx, err)
 }
 
 // QueryContext implements [sqldriver.QueryerContext]. It does what go-ora's does,
 // other than its queries with a special meaning, which sq doesn't use.
 func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.NamedValue) (sqldriver.Rows, error) {
+	if c.isBad() {
+		return nil, sqldriver.ErrBadConn
+	}
 	stop := c.dropIfStuck(ctx)
 	r := &rows{ctx: ctx, conn: c, stop: stop, stmt: goora.NewStmt(query, c.Connection)}
 	err := c.guard(func() error {
@@ -228,23 +242,65 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 	})
 	if err != nil {
 		defer stop()
-		err = c.scriptErr(ctx, err) // Closing the statement loses the server's error.
+		cause := c.callErr(ctx, err) // Closing the statement loses the server's error.
 		_ = c.guard(r.stmt.Close)
-		return nil, err
+		if c.scriptTx == nil && isConnErr(err) && isSelect(query) &&
+			!hasErrCode(cause, errCodeInvalidCursor) {
+			return nil, repeatableError{cause}
+		}
+		return nil, cause
 	}
 	return r, nil
 }
 
-// scriptErr returns err, which is from go-ora, unless a script is running and err
-// says only that the connection is bad. It then returns the reason. That can be as
-// little as closing a cursor that isn't open. Arg ctx is what the statement runs with.
-func (c *conn) scriptErr(ctx context.Context, err error) error {
+// isBad returns true if go-ora can't send a statement, because the connection
+// is bad already. ErrBadConn is right then: database/sql uses another connection. A
+// script has only one.
+func (c *conn) isBad() bool { return c.scriptTx == nil && !c.IsValid() }
+
+// errCodeInvalidCursor is ORA-01001. go-ora takes it for a bad connection, but it
+// can be as little as a block that closes a cursor that isn't open.
+const errCodeInvalidCursor = 1001
+
+// repeatableError is for a query that database/sql can run again on another
+// connection, because errors.Is says that it's ErrBadConn. If it fails each time,
+// the user sees the cause.
+type repeatableError struct{ error }
+
+// Is implements the interface used by errors.Is.
+func (e repeatableError) Is(target error) bool { return target == sqldriver.ErrBadConn }
+
+// Unwrap implements the interface used by errors.Is and errors.As.
+func (e repeatableError) Unwrap() error { return e.error }
+
+// isSelect returns true if query starts with SELECT. It's false for a WITH clause,
+// which can have a PL/SQL function.
+func isSelect(query string) bool {
+	const verb = "SELECT"
+	query = strings.TrimSpace(query)
+	return len(query) > len(verb) && strings.EqualFold(query[:len(verb)], verb)
+}
+
+// isConnErr returns true if err, which is from go-ora, says only that there's a
+// problem with the connection.
+func isConnErr(err error) bool {
+	if errors.Is(err, sqldriver.ErrBadConn) || errors.Is(err, io.EOF) {
+		return true
+	}
+	opErr, ok := errors.AsType[*net.OpError](err)
+	return ok && !opErr.Timeout()
+}
+
+// callErr returns err, which is from go-ora, unless it says only that the
+// connection is bad. It then returns the reason. Arg ctx is what the statement runs
+// with.
+func (c *conn) callErr(ctx context.Context, err error) error {
 	switch {
-	case err == nil, c.scriptTx == nil:
-		return err
+	case err == nil:
+		return nil
 	case c.dropped.Load() && ctx.Err() != nil:
 		return ctx.Err() // It's dropIfStuck that dropped it.
-	case !errors.Is(err, sqldriver.ErrBadConn) && !errors.Is(err, io.EOF):
+	case !isConnErr(err):
 		return err
 	}
 	if oraErr := c.lastOracleError(); oraErr != nil {
@@ -301,7 +357,7 @@ func (r *rows) Next(dest []sqldriver.Value) error {
 		return err
 	})
 	if err != nil {
-		return r.conn.scriptErr(r.ctx, err)
+		return r.conn.callErr(r.ctx, err)
 	}
 	return end
 }
@@ -309,7 +365,7 @@ func (r *rows) Next(dest []sqldriver.Value) error {
 // Close implements [sqldriver.Rows].
 func (r *rows) Close() error {
 	defer r.stop()
-	return r.conn.scriptErr(r.ctx, r.conn.guard(func() error {
+	return r.conn.callErr(r.ctx, r.conn.guard(func() error {
 		return errors.Join(r.DataSet.Close(), r.stmt.Close())
 	}))
 }

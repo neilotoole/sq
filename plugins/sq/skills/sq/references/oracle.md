@@ -49,6 +49,11 @@ for `sq add`.
 - Unquoted identifiers are stored **uppercase** in Oracle; cross-source inserts to
   case-sensitive destinations (Postgres, ClickHouse) map column names case-insensitively.
 
+## Compilation errors
+
+If `sq sql 'CREATE PROCEDURE ...'` fails with `has compilation errors`, Oracle has still created the
+object. Use `CREATE OR REPLACE` to fix it.
+
 ## SQL scripts
 
 Run a script with `sq sql --src @or --script schema.sql`. A statement ends at a semicolon, or, if it

@@ -22,3 +22,7 @@ var CloseTimeout = &closeTimeout
 
 // ConnSchema returns the schema of a connection of the driver.
 func ConnSchema(driverConn any) string { return driverConn.(*conn).schema }
+
+// CloseNetConn closes the network connection of a connection of the driver, as if
+// it had been lost.
+func CloseNetConn(driverConn any) error { return driverConn.(*conn).netConn.Close() }

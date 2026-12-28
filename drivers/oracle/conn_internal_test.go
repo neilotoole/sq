@@ -1,6 +1,8 @@
 package oracle
 
 import (
+	"context"
+	"net"
 	"reflect"
 	"testing"
 
@@ -22,4 +24,28 @@ func TestConn_LastOracleError(t *testing.T) {
 	require.IsType(t, []byte{}, network.SummaryObject{}.ErrorMessage)
 
 	require.NoError(t, (&conn{Connection: &goora.Connection{}}).lastOracleError())
+}
+
+// TestGoConnector_Canceled verifies the error if ctx is canceled while the
+// server doesn't answer.
+func TestGoConnector_Canceled(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, lis.Close()) }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		conn, err := lis.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		// go-ora has sent something, so it's waiting for the answer.
+		_, _ = conn.Read(make([]byte, 1))
+		cancel()
+		<-t.Context().Done()
+	}()
+
+	_, err = (&goConnector{dsn: "oracle://u:p@" + lis.Addr().String() + "/x"}).Connect(ctx)
+	require.ErrorIs(t, err, context.Canceled)
 }

@@ -193,12 +193,12 @@ func (s *script) startSchemaArgs() (name, userenv string) {
 // check implements driver.ScriptSupport.Check. If PL/SQL doesn't compile, Oracle
 // still creates the object. The statement succeeds, with a warning that go-ora
 // doesn't pass on. So this looks for the errors of what the script compiled.
-func (s *script) check(ctx context.Context, conn *sql.Conn) error {
+func (s *script) check(ctx context.Context, db sqlz.DB) error {
 	if len(s.compiled) == 0 {
 		return nil
 	}
 	name, userenv := s.startSchemaArgs()
-	rows, err := conn.QueryContext(ctx, `SELECT CASE owner WHEN COALESCE(:1, SYS_CONTEXT('USERENV', :2))
+	rows, err := db.QueryContext(ctx, `SELECT CASE owner WHEN COALESCE(:1, SYS_CONTEXT('USERENV', :2))
   THEN 1 ELSE 0 END, owner, type, name, line, text
 FROM all_errors WHERE attribute = 'ERROR' ORDER BY owner, type, name, sequence`, name, userenv)
 	if err != nil {
