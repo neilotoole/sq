@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -55,7 +57,7 @@ func TestFlagActiveSchema_DocumentSource(t *testing.T) {
 					err := tr.Exec(argsFn(src.Handle, "--src.schema="+val)...)
 					require.Error(t, err)
 					require.Equal(t,
-						src.Handle+": driver {"+src.Type.String()+"} does not support --src.schema",
+						src.Handle+": driver {"+src.Type().String()+"} does not support --src.schema",
 						err.Error())
 				})
 			}
@@ -305,12 +307,13 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 			wantErr: duckNope,
 		},
 		{
-			// @active is named, but the query reads only the table's source.
+			// A query that names one source, and then the table of another, is an
+			// error, as without the flag.
 			name:    "active_handle_unused",
 			active:  sakila.SL3,
 			query:   "@active | " + sakila.Duck + ".actor",
 			schema:  "nope",
-			wantErr: duckNope,
+			wantErr: "invalid query: {@active} isn't used",
 		},
 		{
 			name:    "ambiguous",
@@ -318,14 +321,6 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 			query:   sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id)",
 			schema:  "main",
 			wantErr: "--src.schema is ambiguous: the query reads " + sakila.Duck + " and " + sakila.SL3,
-		},
-		{
-			// An unknown source is reported even if the query doesn't read it.
-			name:    "unknown_source_unread",
-			active:  sakila.CSVActor,
-			query:   "@nope | " + sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id)",
-			schema:  "main",
-			wantErr: "unknown source @nope",
 		},
 		{
 			// A join without a preceding table isn't ambiguous: the pipeline
@@ -341,7 +336,7 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 			// the flag.
 			name:    "unknown_sources_query_order",
 			active:  sakila.SL3,
-			query:   "@zz | @aa.actor",
+			query:   "@zz.actor | join(@aa.film_actor, .actor_id)",
 			schema:  "main",
 			wantErr: "unknown source @zz",
 		},
@@ -401,8 +396,7 @@ func TestFlagActiveSchema_QuerySourceDuckDB(t *testing.T) {
 	for _, handle := range []string{"@shop", "@p"} {
 		src := source.Source{
 			Handle:   handle,
-			Type:     drivertype.DuckDB,
-			Location: "duckdb://" + filepath.Join(dir, handle[1:]+".duckdb"),
+			Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(dir, handle[1:]+".duckdb")),
 		}
 		tr.Add(src)
 		require.NoError(t, testrun.New(ctx, t, tr).Hush().Exec("sql", "--src", handle,
@@ -442,7 +436,7 @@ func TestFlagActiveSchema_ErrorsMatchWithoutFlag(t *testing.T) {
 			active: sakila.SL3,
 			args:   []string{"@zz.x", "--insert", "@nope.t", "--render-sql"},
 		},
-		{name: "unknown_sources", active: sakila.SL3, args: []string{"@zz | @aa.actor"}},
+		{name: "unknown_sources", active: sakila.SL3, args: []string{"@zz.actor | join(@aa.film_actor, .actor_id)"}},
 		{name: "parse_error_bad_stdin", active: sakila.SL3, stdin: "x\n", args: []string{".actor | join(.x"}},
 		{name: "active_handle_no_active", args: []string{"@active.actor"}},
 		{name: "table_no_active", args: []string{".actor"}},
@@ -486,4 +480,29 @@ func TestFlagActiveSchema_ErrorsMatchWithoutFlag(t *testing.T) {
 			require.Equal(t, errWithout.Error(), errWith.Error())
 		})
 	}
+}
+
+// TestStdinSource_LiteralPath checks that the path of the temp file that a
+// database on stdin is copied to isn't treated as a template, even if it looks
+// like one.
+func TestStdinSource_LiteralPath(t *testing.T) {
+	tu.SkipWindows(t, "a file name can't contain a colon")
+
+	// tu.TempDir, and so the run, uses GOTMPDIR.
+	const dirName = "a$$b${env:X}"
+	dir := filepath.Join(tu.TempDir(t), dirName)
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	t.Setenv("GOTMPDIR", dir)
+
+	f, err := os.Open(proj.Abs(sakila.PathSL3)) // The run closes it.
+	require.NoError(t, err)
+	tr := testrun.New(context.Background(), t, nil).Hush()
+	tr.Run.Stdin = f
+	require.NoError(t, tr.Exec("--csv", "--no-header", ".actor | count"))
+	require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+
+	src, err := tr.Run.Config.Collection.Get(source.StdinHandle)
+	require.NoError(t, err)
+	require.True(t, src.Location.Resolved())
+	require.Contains(t, src.Location.Reveal(), dirName)
 }

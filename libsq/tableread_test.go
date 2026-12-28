@@ -38,6 +38,7 @@ type plannerDriver struct {
 	kinds       map[string]kind.Kind // The kinds of columns to report.
 	unordered   string               // The name of a column to report as unordered.
 	skipOrder   bool
+	tbls        []tablefq.T // The tables that the planner was given.
 }
 
 // DriverFor implements driver.Provider.
@@ -46,7 +47,7 @@ func (d *plannerDriver) DriverFor(drivertype.Type) (driver.Driver, error) { retu
 // Open implements driver.Driver.
 func (d *plannerDriver) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	src = src.Clone()
-	src.Type = drivertype.SQLite
+	src.Location = src.Location.WithType(drivertype.SQLite)
 	grip, err := d.SQLDriver.Open(ctx, src, mode)
 	if err != nil {
 		return nil, err
@@ -72,6 +73,7 @@ func (g *plannerGrip) SQLDriver() driver.SQLDriver { return g.drvr }
 func (d *plannerDriver) TableReadCols(ctx context.Context, grip driver.Grip, tbl tablefq.T) (
 	[]driver.TableReadCol, error,
 ) {
+	d.tbls = append(d.tbls, tbl)
 	db, err := grip.DB(ctx)
 	if err != nil {
 		return nil, err
@@ -101,6 +103,7 @@ func (d *plannerDriver) TableReadCols(ctx context.Context, grip driver.Grip, tbl
 func (d *plannerDriver) PlanTableRead(_ context.Context, _ driver.Grip, read *driver.TableRead) (
 	*driver.TableReadPlan, error,
 ) {
+	d.tbls = append(d.tbls, read.Table)
 	enquote := d.Dialect().Enquote
 	plan := &driver.TableReadPlan{Complete: read.Whole}
 	var err error
@@ -193,7 +196,8 @@ func newPlannerContext(t *testing.T, drvr *plannerDriver) (*testh.Helper, *libsq
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 
 	src := th.Source(sakila.SL3).Clone()
-	src.Handle, src.Type = "@pl", plannerType
+	src.Handle = "@pl"
+	src.Location = src.Location.WithType(plannerType)
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(src))
 	require.NoError(t, coll.Add(th.Source(sakila.SL3)))
@@ -212,7 +216,7 @@ func TestTableReadPlanner(t *testing.T) {
 	testCases := []struct {
 		name string
 		in   string
-		args map[string]string
+		args map[string]any
 
 		// want is the SQL of the query, on the source or the scratch database.
 		want string
@@ -237,7 +241,7 @@ func TestTableReadPlanner(t *testing.T) {
 		{
 			name: "or-chain-is-in",
 			in:   `.actor | where(.first_name == "NICK" && (.actor_id == 2 || .actor_id == $id)) | count:n`,
-			args: map[string]string{"id": "44"},
+			args: map[string]any{"id": "44"},
 			want: `SELECT count(*) AS "n" FROM "actor" WHERE "first_name" = (?) AND "actor_id" IN (?, ?)`,
 		},
 		{
@@ -255,6 +259,20 @@ func TestTableReadPlanner(t *testing.T) {
 			want: `SELECT "film_id" FROM "film" ` +
 				`WHERE ("film_id" = 1 OR "film_id" IS NULL) AND "original_language_id" IS NULL`,
 			wantReads: []string{`SELECT "film_id", "original_language_id" FROM "film"`},
+		},
+		{
+			name: "null-arg-is-not-a-filter",
+			in:   `.film | where((.film_id == 1 || .film_id == $v) && $v == .original_language_id) | .film_id`,
+			args: map[string]any{"v": nil},
+			want: `SELECT "film_id" FROM "film" ` +
+				`WHERE ("film_id" = 1 OR "film_id" IS NULL) AND "original_language_id" IS NULL`,
+			wantReads: []string{`SELECT "film_id", "original_language_id" FROM "film"`},
+		},
+		{
+			name: "number-arg-is-a-filter",
+			in:   `.actor | where($id == .actor_id) | .first_name`,
+			args: map[string]any{"id": json.Number("44")},
+			want: `SELECT "first_name" FROM "actor" WHERE "actor_id" = (?)`,
 		},
 		{
 			// The term that the read applies isn't evaluated again. The limit
@@ -346,7 +364,7 @@ func TestTableReadPlanner(t *testing.T) {
 			// compares the text. The read applies neither filter.
 			name: "operand-in-the-form-of-a-record",
 			in:   `.actor | where(.last_update != $t && .last_update < "2020-06-11T02:50:54Z") | .actor_id | .[0:1]`,
-			args: map[string]string{"t": "2020-02-15T06:59:28Z"},
+			args: map[string]any{"t": "2020-02-15T06:59:28Z"},
 			drvr: plannerDriver{skipFilters: []string{"last_update"}},
 			want: `SELECT "actor_id" FROM "actor" WHERE "last_update" != '2020-02-15 06:59:28+00:00' ` +
 				`AND "last_update" < '2020-06-11 02:50:54+00:00' LIMIT 1 OFFSET 0`,
@@ -440,6 +458,36 @@ func TestTableReadPlanner(t *testing.T) {
 	}
 }
 
+// TestTableReadPlanner_schema checks that the planner is given the source's
+// schema override, which is Cassandra's keyspace, with the name of each table,
+// and that the scratch database's query doesn't have it.
+func TestTableReadPlanner_schema(t *testing.T) {
+	t.Parallel()
+	for _, query := range []string{
+		`@pl.actor`,
+		`@pl.actor | join(.film_actor, .actor_id) | .first_name | .[0:3]`,
+		`@pl.actor | .[0:3] | join(.actor, .actor_id) | .actor.actor_id`,
+		`@pl.actor:a | join(@sakila_sl3.actor, .actor_id) | .a.first_name | .[0:3]`,
+	} {
+		t.Run(query, func(t *testing.T) {
+			t.Parallel()
+			drvr := &plannerDriver{}
+			th, qc := newPlannerContext(t, drvr)
+			src, err := qc.Collection.Get("@pl")
+			require.NoError(t, err)
+			src.Schema = "ks"
+
+			res, err := libsq.SLQ2SQL(th.Context, qc, query)
+			require.NoError(t, err)
+			require.NotContains(t, res.SQL, "ks")
+			require.NotEmpty(t, drvr.tbls)
+			for _, tbl := range drvr.tbls {
+				require.Equal(t, "ks", tbl.Schema, tbl)
+			}
+		})
+	}
+}
+
 // requireSameAsSQLite requires that query returns the same records from the
 // planner source of qc as from SQLite.
 func requireSameAsSQLite(t *testing.T, th *testh.Helper, qc *libsq.QueryContext, query string) {
@@ -476,6 +524,19 @@ func TestTableReadPlanner_aggregateKind(t *testing.T) {
 	}
 }
 
+// TestTableReadPlanner_argInvalid checks that the planner isn't given a value
+// that libsq.QueryContext.Args doesn't allow.
+func TestTableReadPlanner_argInvalid(t *testing.T) {
+	t.Parallel()
+	for _, val := range []any{json.Number("01"), json.Number("1 OR 1=1"), 1} {
+		drvr := &plannerDriver{}
+		_, qc := newPlannerContext(t, drvr)
+		qc.Args = map[string]any{"v": val}
+		_, err := libsq.SLQ2SQL(t.Context(), qc, `.actor | where(.actor_id == $v) | .actor_id`)
+		require.ErrorContains(t, err, "query variable $v", "%T: %v", val, val)
+	}
+}
+
 // TestTableReadPlanner_errors checks that a query that can't be right fails.
 func TestTableReadPlanner_errors(t *testing.T) {
 	t.Parallel()
@@ -507,7 +568,7 @@ func TestTableReadPlanner_errors(t *testing.T) {
 		// SQLite would filter on x.
 		{in: `.actor | .first_name:x, .last_name:X | where(.X == "WAHLBERG")`, wantErr: `column {X} not found`},
 		{in: `.actor | .actor_id | order_by(.ACTOR.actor_id)`, wantErr: `column {ACTOR.actor_id} not found`},
-		{in: `.actor | where(.actor_id == $nope)`, wantErr: `no --arg value found for query variable $nope`},
+		{in: `.actor | where(.actor_id == $nope)`, wantErr: `no --arg or --argjson value found for query variable $nope`},
 		{
 			in:      `.actor | .first_name, .actor_id + 1:n | order_by(.first_name)`,
 			drvr:    plannerDriver{unordered: "first_name"},

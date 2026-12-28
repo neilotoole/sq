@@ -48,7 +48,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret/op"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
-	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
 )
@@ -170,30 +169,6 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 		ru.Stdin = f
 	}
 
-	// During execution, --output redirects stdout to the destination file.
-	// Completion must leave that file alone.
-	if !completing && cmdFlagChanged(ru.Cmd, flag.FileOutput) && !cmdRequiresPlainStdout(ru.Cmd) {
-		fpath, _ := ru.Cmd.Flags().GetString(flag.FileOutput)
-		fpath, err := filepath.Abs(fpath)
-		if err != nil {
-			return errz.Wrapf(err, "failed to get absolute path for --%s", flag.FileOutput)
-		}
-
-		// Ensure the parent dir exists
-		err = os.MkdirAll(filepath.Dir(fpath), os.ModePerm)
-		if err != nil {
-			return errz.Wrapf(err, "failed to make parent dir for --%s", flag.FileOutput)
-		}
-
-		f, err := os.Create(fpath)
-		if err != nil {
-			return errz.Wrapf(err, "failed to open file specified by flag --%s", flag.FileOutput)
-		}
-
-		ru.Cleanup.AddC(f) // Make sure the file gets closed eventually
-		ru.Stdout = f
-	}
-
 	cmdOpts, err := getOptionsFromCmd(ru.Cmd)
 	if err != nil {
 		return err
@@ -223,6 +198,13 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 		ru.SecretRegistry.Register("op", op.NewResolver())
 
 		if err = FinishRunInit(ctx, ru); err != nil {
+			return err
+		}
+	}
+
+	// Completion must leave the --output file alone.
+	if !completing {
+		if err = initOutputFile(ctx, ru); err != nil {
 			return err
 		}
 	}
@@ -270,19 +252,9 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 
 	cfg, log := ru.Config, lg.FromContext(ctx)
 
-	var scratchSrcFunc driver.ScratchSrcFunc
-
-	// scratchSrc could be nil, and that's ok
-	scratchSrc := cfg.Collection.Scratch()
-	if scratchSrc == nil {
-		scratchSrcFunc = sqlite3.NewScratchSource
-	} else {
-		scratchSrcFunc = func(_ context.Context, _ string) (src *source.Source, clnup func() error, err error) {
-			// Grips opens a scratch source directly, so merge the base config
-			// options here. This is a clone, so Grips can't change the user's
-			// source.
-			return driver.SourceWithBaseOptions(scratchSrc, ru.Config.Options), nil, nil
-		}
+	scratchSrcFn := ru.ScratchSrcFn
+	if scratchSrcFn == nil {
+		scratchSrcFn = sqlite3.NewScratchSource
 	}
 
 	var err error
@@ -335,7 +307,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	ru.DriverRegistry = driver.NewRegistry(log)
 	dr := ru.DriverRegistry
 
-	ru.Grips = driver.NewGrips(dr, ru.Files, ru.SecretRegistry, scratchSrcFunc)
+	ru.Grips = driver.NewGrips(dr, ru.Files, ru.SecretRegistry, scratchSrcFn)
 	ru.Cleanup.AddC(ru.Grips)
 	ru.MDCache = mdcache.New(log, cfg.Collection, ru.Grips)
 	ru.Cleanup.AddC(ru.MDCache)

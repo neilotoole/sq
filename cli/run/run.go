@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -75,6 +76,11 @@ type Run struct {
 	// ConfigStore manages config persistence.
 	ConfigStore config.Store
 
+	// OutputFile is the file that Stdout writes to if --output is set, or else
+	// nil. It isn't closed by [Run.Close]: once the run is closed, the CLI
+	// either commits or discards it.
+	OutputFile *ioz.OutputFile
+
 	// Stdin typically is os.Stdin, but can be changed for testing.
 	Stdin *os.File
 
@@ -98,6 +104,12 @@ type Run struct {
 	// A provider added to DriverRegistry directly would be dropped, because
 	// the command's pre-run rebuilds the registry.
 	ExtraDriverProviders map[drivertype.Type]driver.Provider
+
+	// ScratchSrcFn returns the source of each scratch DB that sq creates. If nil,
+	// cli.FinishRunInit uses SQLite. sq itself never sets it: tests use it to
+	// have sq use DuckDB. The ingest cache still expects SQLite, so with another
+	// database, a run can't use a document source that an earlier run cached.
+	ScratchSrcFn driver.ScratchSrcFunc
 
 	// SecretRegistry resolves ${scheme:path} placeholders in source Locations
 	// at connect time. Initialized once per run by preRun.
@@ -128,8 +140,8 @@ type Run struct {
 	Theme *theme.Palette
 
 	// ThemeBackground is the result of terminal background detection for
-	// this run, if it ran. It's for diagnostics, such as "sq config theme
-	// ls".
+	// this run, if it ran. It's for the theme browser, and for diagnostics,
+	// such as "sq config theme ls".
 	ThemeBackground *termz.Background
 
 	// Cleanup holds cleanup functions, except log closing, which
@@ -177,7 +189,7 @@ func (ru *Run) DB(ctx context.Context, src *source.Source, mode driver.AccessMod
 }
 
 // NewQueryContext returns a *libsq.QueryContext constructed from ru.
-func NewQueryContext(ru *Run, args map[string]string) *libsq.QueryContext {
+func NewQueryContext(ru *Run, args map[string]any) *libsq.QueryContext {
 	return &libsq.QueryContext{
 		Collection: ru.Config.Collection,
 		Grips:      ru.Grips,

@@ -17,7 +17,6 @@ import (
 	"github.com/neilotoole/sq/cli/output/internal/mermaid"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -220,11 +219,6 @@ func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Sou
 	fmt.Fprintf(buf, "# %s\n\n", mdCode(md.Handle))
 	w.writeProvenance(buf)
 
-	loc := md.Location
-	if w.pr.Redact {
-		loc = location.Redact(loc)
-	}
-
 	buf.WriteString("| Property | Value |\n| --- | --- |\n")
 	writeKVRow(buf, "Name", md.Name)
 	if md.FQName != "" && md.FQName != md.Name {
@@ -234,6 +228,9 @@ func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Sou
 	writeKVRow(buf, "DB product", md.DBProduct)
 	writeKVRow(buf, "DB version", md.DBVersion)
 	writeKVRow(buf, "DB semver", md.DBSemver)
+	if md.DBDialect != nil {
+		writeKVRow(buf, "DB dialect", strings.TrimSpace(md.DBDialect.Name+" "+md.DBDialect.Version))
+	}
 	writeKVRow(buf, "Schema", md.Schema)
 	writeKVRow(buf, "Catalog", md.Catalog)
 	writeKVRow(buf, "Size", stringz.FormatSize(md.Size))
@@ -241,7 +238,7 @@ func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Sou
 		writeKVRow(buf, "Tables", strconv.FormatInt(md.TableCount, 10))
 		writeKVRow(buf, "Views", strconv.FormatInt(md.ViewCount, 10))
 	}
-	writeKVRow(buf, "Location", loc)
+	writeKVRow(buf, "Location", w.pr.LocText()(md.Location))
 }
 
 // writeTableHeading writes a heading (at the given '#' level) for tbl,

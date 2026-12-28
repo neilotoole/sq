@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -47,7 +48,9 @@ func checkConfigLockScope(t *testing.T, tr *testrun.TestRun) *lockCheckStore {
 // under the config lock, and releases the lock before it writes output, which
 // can block on a secret. See #2206.
 func TestCmdMv_ConfigLock(t *testing.T) {
-	newSrc := source.Source{Handle: "@prod/new", Type: drivertype.Pg, Location: "postgres://localhost/new"}
+	newSrc := source.Source{
+		Handle: "@prod/new", Location: location.Parse(drivertype.Pg, "postgres://localhost/new"),
+	}
 
 	testCases := []struct {
 		name string
@@ -69,7 +72,9 @@ func TestCmdMv_ConfigLock(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := noLockWaitContext(t)
-			src := source.Source{Handle: tc.handle, Type: drivertype.Pg, Location: "postgres://localhost/dev"}
+			src := source.Source{
+				Handle: tc.handle, Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),
+			}
 			if src.Handle == "" {
 				src.Handle = "@dev/db"
 			}
@@ -179,7 +184,9 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 
 		ctx := noLockWaitContext(t)
 		tr := testrun.New(ctx, t, nil).Add(
-			source.Source{Handle: "@dev/db", Type: drivertype.Pg, Location: "postgres://localhost/dev"},
+			source.Source{
+				Handle: "@dev/db", Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),
+			},
 		)
 		require.NoError(t, testrun.New(ctx, t, tr).Exec("group", "dev"))
 		stale := testrun.New(ctx, t, tr)
@@ -209,7 +216,7 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 
 		src, err := testrun.New(ctx, t, tr).Run.Config.Collection.Get("@x")
 		require.NoError(t, err)
-		require.Equal(t, csvPath, src.Location)
+		require.Equal(t, csvPath, src.Location.Reveal())
 	})
 
 	// A handle that can't be added is rejected before the ping, which creates a
@@ -217,7 +224,9 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 	t.Run("conflict_before_ping", func(t *testing.T) {
 		ctx := noLockWaitContext(t)
 		tr := testrun.New(ctx, t, nil).Add(
-			source.Source{Handle: "@prod/db", Type: drivertype.Pg, Location: "postgres://localhost/prod"},
+			source.Source{
+				Handle: "@prod/db", Location: location.Parse(drivertype.Pg, "postgres://localhost/prod"),
+			},
 		)
 		dbPath := filepath.Join(tu.TempDir(t), "new.db")
 

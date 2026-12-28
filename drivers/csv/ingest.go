@@ -324,7 +324,7 @@ var namedDelimiters = map[string]rune{
 // "comma" otherwise) if the option is absent or null.
 func getDelimiter(src *source.Source) (rune, error) {
 	opt := OptDelim
-	if src.Type == drivertype.TSV {
+	if src.Type() == drivertype.TSV {
 		opt = OptDelimTSV
 	}
 

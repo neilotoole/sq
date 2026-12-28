@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -27,8 +28,8 @@ func TestDiffUsesBaseConfigOptions(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil).Hush()
 	tr.Run.Config.Options = options.Options{"ingest.header": true}
 	tr.Add(
-		source.Source{Handle: "@c1", Type: drivertype.CSV, Location: c1},
-		source.Source{Handle: "@c2", Type: drivertype.CSV, Location: c2},
+		source.Source{Handle: "@c1", Location: location.Parse(drivertype.CSV, c1)},
+		source.Source{Handle: "@c2", Location: location.Parse(drivertype.CSV, c2)},
 	)
 
 	err := tr.Reset().Exec("diff", "--data", "@c1.data", "@c2.data")

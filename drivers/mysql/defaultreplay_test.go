@@ -131,7 +131,7 @@ func TestDefaultReplay(t *testing.T) {
 			tbl2 := stringz.UniqTableName("default_replay_rt")
 			th.ExecSQL(src, "CREATE TABLE "+tbl2+" (row_id INT NOT NULL PRIMARY KEY, "+
 				strings.Join(redecl, ", ")+") CHARACTER SET utf8mb4")
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl2)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl2)) })
 
 			th.ExecSQL(src, "INSERT INTO "+tbl+" (row_id) VALUES (1)")
 			th.ExecSQL(src, "INSERT INTO "+tbl2+" (row_id) VALUES (1)")
@@ -185,7 +185,7 @@ func createReplayTable(t *testing.T, th *testh.Helper, src *source.Source, db *s
 	}
 	th.ExecSQL(src, "CREATE TABLE "+tbl+" (row_id INT NOT NULL PRIMARY KEY, "+strings.Join(defs, ", ")+
 		") CHARACTER SET utf8mb4")
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 	for _, c := range cols {
 		if c.latin1 {
 			addColumnLatin1(t, th, db, tbl, c.name+" "+c.decl)
