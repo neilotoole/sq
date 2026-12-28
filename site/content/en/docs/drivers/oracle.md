@@ -70,6 +70,16 @@ characters.
 `TNSNAMES.ora` aliases and Kerberos are not handled by `sq` directly. Use an
 Oracle URL location for `sq add`.
 
+## Compilation errors
+
+If a procedure, function, package, trigger or type has compilation errors, Oracle still creates it.
+`sq sql` then reports the first error:
+
+```shell
+$ sq sql --src @sakila/ora 'CREATE PROCEDURE p AS BEGIN nope; END;'
+sq: procedure P has compilation errors: line 1: PLS-00201: identifier 'NOPE' must be declared
+```
+
 ## SQL scripts
 
 Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script. As in SQL\*Plus, a statement
