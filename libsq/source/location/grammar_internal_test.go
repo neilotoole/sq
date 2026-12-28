@@ -1,0 +1,104 @@
+package location
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+)
+
+// partKindNames names the kinds of part. A param is named by its key instead.
+var partKindNames = map[partKind]string{
+	partUser:     "user",
+	partPassword: "password",
+	partHost:     "host",
+	partPort:     "port",
+	partDatabase: "database",
+	partParam:    "param",
+}
+
+// partStrings returns each part of p as "kind=text", or "key=text" for a param.
+func partStrings(p parsed, text string) []string {
+	var got []string
+	for _, pt := range p.parts {
+		name := pt.key
+		if pt.kind != partParam {
+			name = partKindNames[pt.kind]
+		}
+		got = append(got, name+"="+text[pt.start:pt.end])
+	}
+	return got
+}
+
+// TestParse_Grammar checks which locations there's a grammar for.
+func TestParse_Grammar(t *testing.T) {
+	for _, tc := range []struct {
+		typ     drivertype.Type
+		text    string
+		want    bool
+		wantURL bool
+	}{
+		{drivertype.Pg, "postgres://h/d", true, true},
+		{drivertype.Pg, "postgresql://h/d", true, true},
+		{drivertype.Pg, "host=h", true, false},
+		{drivertype.Pg, "host=h dbname=postgres://h/d", true, false},
+		{drivertype.Pg, "", true, false},
+		{drivertype.None, "postgres://h/d", true, true},
+		{drivertype.None, "postgresql://h/d", true, true},
+		{drivertype.None, "host=h", false, false},
+		{drivertype.None, "${env:DSN}", false, false},
+		{drivertype.None, "", false, false},
+		{drivertype.MySQL, "mysql://h/d", false, false},
+		{drivertype.MySQL, "postgres://h/d", false, false},
+	} {
+		p, ok := locData{typ: tc.typ, text: tc.text}.parse()
+		require.Equal(t, tc.want, ok, "%s %q", tc.typ, tc.text)
+		require.Equal(t, tc.wantURL, p.url, "%s %q", tc.typ, tc.text)
+	}
+}
+
+// TestParse_Prefix checks that nothing after a leading placeholder is parsed,
+// because the placeholder can supply the scheme or more.
+func TestParse_Prefix(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want int
+	}{
+		{"${env:BASE}/db", 11},
+		{"${env:DSN}", 10},
+		{"${env:A} host=h", 8},
+		{"${env:A}${env:B}@h", 16},
+		{"$${env:A}=b", 0},
+		{" ${env:A} host=h", 0},
+	} {
+		d := locData{typ: drivertype.Pg, text: tc.text}
+		p, ok := d.parse()
+		require.True(t, ok, tc.text)
+		require.Equal(t, tc.want, p.prefix, tc.text)
+		require.Equal(t, tc.want > 0, len(p.parts) == 0, tc.text)
+		require.Nil(t, p.err, tc.text)
+
+		d.resolved = true
+		p, ok = d.parse()
+		require.True(t, ok, tc.text)
+		require.Zero(t, p.prefix, tc.text)
+	}
+}
+
+func TestParse_Shape(t *testing.T) {
+	const text = "postgres://é:${env:P@/w}@h/$${x:y}"
+	d := locData{typ: drivertype.Pg, text: text}
+	p, ok := d.parse()
+	require.True(t, ok)
+	require.Nil(t, p.err)
+	require.Equal(t, "postgres://é:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00@h/$${x:y}", p.shape)
+	require.Equal(t, []span{{14, 25}}, p.refs)
+
+	// The text of a resolved location has no placeholders.
+	d.resolved = true
+	p, ok = d.parse()
+	require.True(t, ok)
+	require.Equal(t, text, p.shape)
+	require.Empty(t, p.refs)
+}

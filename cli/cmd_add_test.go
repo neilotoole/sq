@@ -1259,6 +1259,70 @@ func TestCmdAdd_MalformedURLOmitsPassword(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_PostgresKeywordsOmitPassword checks that the handle has no password in it
+// if --driver says that a location is for Postgres, and the location isn't a URL.
+func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
+	const canary = "SqAddCanary2101"
+	for _, tc := range []struct {
+		loc      string
+		wantWarn bool
+	}{
+		{"${env:PG_BASE}?user=alice&password=" + canary, true},
+		{"host=db user=alice password=" + canary + " dbname=${env:DB}", false},
+		// Without a placeholder, sq add makes it an absolute path.
+		{"host=db user=alice password=" + canary, true},
+	} {
+		for _, format := range []string{"--text", "--verbose", "--json", "--yaml"} {
+			t.Run(tu.Name(tc.loc, format), func(t *testing.T) {
+				var log bytes.Buffer
+				ctx := lg.NewContext(context.Background(),
+					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				tr := testrun.New(ctx, t, nil)
+				for _, handle := range []string{"@source", "@source2"} {
+					require.NoError(t, tr.Reset().Exec("add", "--driver", "postgres", "--skip-verify", tc.loc, format))
+					src, err := tr.Run.Config.Collection.Get(handle)
+					require.NoError(t, err)
+					require.Contains(t, src.Location.Reveal(), tc.loc)
+					require.Contains(t, tr.Out.String(), handle)
+					require.NotContains(t, tr.Out.String(), canary)
+					require.NotContains(t, tr.ErrOut.String(), canary)
+				}
+				require.Equal(t, []string{"@source", "@source2"}, tr.Run.Config.Collection.Handles())
+				require.Equal(t, tc.wantWarn, strings.Contains(log.String(), "Using a generic handle"))
+				require.NotContains(t, log.String(), canary)
+			})
+		}
+	}
+
+	t.Run("verify", func(t *testing.T) {
+		t.Setenv("SQ_TEST_DB", "sakila")
+		var log bytes.Buffer
+		ctx := lg.NewContext(context.Background(),
+			slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		tr := testrun.New(ctx, t, nil).Hush()
+		err := tr.Exec("add", "--driver", "postgres",
+			"host=127.0.0.1 port=1 user=alice password="+canary+" dbname=${env:SQ_TEST_DB}")
+		require.ErrorContains(t, err, "ping @source")
+		require.NotContains(t, fmt.Sprintf("%+v", err), canary)
+		require.NotContains(t, tr.Out.String(), canary)
+		require.NotContains(t, tr.ErrOut.String(), canary)
+		require.NotContains(t, log.String(), canary)
+	})
+
+	for _, tc := range []struct{ driver, loc, want string }{
+		{"postgres", "${env:PG_DSN}", "@pg_dsn"},
+		{" postgres ", "host=db password=" + canary + " dbname=${env:DB}", "@source"},
+		// A Postgres URL is checked in the same way if --driver is wrong.
+		{"mysql", "postgres://h/d;password=" + canary, "@source"},
+	} {
+		t.Run(tu.Name(tc.driver, tc.loc), func(t *testing.T) {
+			tr := testrun.New(context.Background(), t, nil)
+			require.NoError(t, tr.Exec("add", "--driver", tc.driver, "--skip-verify", tc.loc))
+			require.Equal(t, []string{tc.want}, tr.Run.Config.Collection.Handles())
+		})
+	}
+}
+
 // TestCmdAdd_StoreKeyringMalformedURLOmitsPassword verifies that sq add
 // --store keyring doesn't show the location that it rejects.
 func TestCmdAdd_StoreKeyringMalformedURLOmitsPassword(t *testing.T) {

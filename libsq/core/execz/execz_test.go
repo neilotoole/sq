@@ -96,7 +96,7 @@ func TestCmd_LogValue_Locations(t *testing.T) {
 	}{
 		{loc: "postgres://alice:hunter2@h/d", want: "postgres://alice:xxxxx@h/d"},
 		{loc: "postgresql://alice:hunter2@h/d", want: "postgresql://alice:xxxxx@h/d"},
-		{loc: "postgresql://alice:hun/ter2@h/d", want: "xxxxx"},
+		{loc: "postgresql://alice:hun/ter2@h/d", want: "postgresql://xxxxx"},
 		{loc: "host=h user=alice password=hunter2", want: "xxxxx"},
 		{loc: "host=h password='a hunter2' dbname=d", want: "xxxxx"},
 		{loc: "host=h dbname=postgres://alice:hunter2@h/d", want: "xxxxx"},

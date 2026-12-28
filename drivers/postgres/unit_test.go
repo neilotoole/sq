@@ -1,13 +1,18 @@
 package postgres
 
 import (
+	"cmp"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/core/execz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -18,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // pgLoc is a sample postgres connection location for unit tests
@@ -63,6 +69,15 @@ func TestDriver_StaticMetadata(t *testing.T) {
 	require.Contains(t, params, "connect_timeout")
 
 	require.NotNil(t, d.ErrWrapFunc())
+}
+
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	d := &driveri{log: lg.Discard()}
+	for key := range d.ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.Pg, key), key)
+	}
 }
 
 // TestDriver_Renderer verifies the postgres-specific renderer overrides.
@@ -378,4 +393,250 @@ func TestGetPoolConfig_PathlessURLTimeout(t *testing.T) {
 	require.Equal(t, "sakila", cfg.ConnConfig.Database)
 	require.Equal(t, "sq@cli", cfg.ConnConfig.RuntimeParams["application_name"])
 	require.Equal(t, 7*time.Second, cfg.ConnConfig.ConnectTimeout)
+}
+
+// TestGetPoolConfig_RewriteKeepsUserinfo checks that a password with a "?" in it is
+// kept when the database or timeout is changed, and that a catalog's name can have
+// any character in it.
+func TestGetPoolConfig_RewriteKeepsUserinfo(t *testing.T) {
+	const pgURL = "postgres://alice:p?ss@localhost/sakila"
+	// The text is what pgx reads, whether or not the location is marked as resolved.
+	for _, loc := range []location.Loc{
+		location.ParseLiteral(drivertype.Pg, pgURL), location.Parse(drivertype.None, pgURL),
+		location.ParseLiteral(drivertype.Pg, "postgresql://alice:p?ss@localhost/sakila"),
+	} {
+		for _, catalog := range []string{"", "my db/?#%", "a$$b$ c", "${env:X}"} {
+			for _, timeout := range []time.Duration{0, 10 * time.Second} {
+				src := &source.Source{
+					Location: loc,
+					Catalog:  catalog,
+					Options:  options.Options{driver.OptConnOpenTimeout.Key(): timeout},
+				}
+				cfg, err := getPoolConfig(src, true)
+				require.NoError(t, err)
+				require.Equal(t, "alice", cfg.ConnConfig.User)
+				require.Equal(t, "p?ss", cfg.ConnConfig.Password)
+				require.Equal(t, "localhost", cfg.ConnConfig.Host)
+				require.Equal(t, cmp.Or(catalog, "sakila"), cfg.ConnConfig.Database)
+				require.Equal(t, timeout, cfg.ConnConfig.ConnectTimeout)
+			}
+		}
+	}
+}
+
+// TestGetPoolConfig_RewriteKeepsMaskedParam checks that a URL is still changed as pgx
+// reads it if a param is masked because it has a "=" in it. dburl can't parse this one.
+func TestGetPoolConfig_RewriteKeepsMaskedParam(t *testing.T) {
+	const loc = "postgres://alice:p?ss@h/d?application_name=a%3Db"
+	for _, tc := range []struct {
+		catalog            string
+		includeConnTimeout bool
+		want               string
+	}{
+		{"x", false, "postgres://alice:p?ss@h/x?application_name=a%3Db"},
+		{"", true, loc + "&connect_timeout=7"},
+		{"x", true, "postgres://alice:p?ss@h/x?application_name=a%3Db&connect_timeout=7"},
+	} {
+		cfg, err := getPoolConfig(&source.Source{
+			Location: location.ParseLiteral(drivertype.Pg, loc),
+			Catalog:  tc.catalog,
+			Options:  options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+		}, tc.includeConnTimeout)
+		require.NoError(t, err, tc.want)
+		require.Equal(t, tc.want, cfg.ConnString())
+		require.Equal(t, "alice", cfg.ConnConfig.User)
+		require.Equal(t, "p?ss", cfg.ConnConfig.Password)
+		require.Equal(t, "h", cfg.ConnConfig.Host)
+		require.Equal(t, "a=b", cfg.ConnConfig.RuntimeParams["application_name"])
+	}
+}
+
+// TestGetPoolConfig_RewriteText checks the text that sq gives to pgx and to tools
+// such as pg_dump. The old value of a param that's replaced isn't left in it.
+func TestGetPoolConfig_RewriteText(t *testing.T) {
+	cfg, err := getPoolConfig(&source.Source{
+		Location: location.ParseLiteral(drivertype.Pg,
+			"postgres://h?connect_timeout=5&SEARCH_PATH=a&application_name=%41&dbname=old"),
+		Catalog: "new",
+		Options: options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+	}, true)
+	require.NoError(t, err)
+	require.Equal(t, "postgres://h/new?application_name=%41&connect_timeout=7", cfg.ConnString())
+}
+
+// TestGetPoolConfig_RewriteKeepsHost checks that an "@" in a param isn't read as the
+// end of the userinfo after another param is removed.
+func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
+	// Otherwise pgx can use the developer's password for a location with none.
+	t.Setenv("PGPASSWORD", "")
+	t.Setenv("PGPASSFILE", filepath.Join(tu.TempDir(t), "pgpass"))
+	t.Setenv("PGPORT", "")
+
+	for _, tc := range []struct {
+		loc, catalog, user, password, host string
+		tools                              bool
+	}{
+		{
+			loc:     "postgres://localhost?dbname=sakila&search_path=a/b&user=alice@corp",
+			catalog: "sakila", user: "alice@corp", host: "localhost", tools: true,
+		},
+		{
+			loc:     "postgres://h?dbname=d&search_path=/tmp&user=u&password=p@ss",
+			catalog: "d", user: "u", password: "p@ss", host: "h", tools: true,
+		},
+		{
+			loc:     "postgres://h:5432?dbname=d&search_path=/tmp&user=u&password=p@ss",
+			catalog: "d", user: "u", password: "p@ss", host: "h", tools: true,
+		},
+		{
+			loc:     "postgres://h:5432/d?search_path=/tmp&user=u&password=p@ss",
+			catalog: "d", user: "u", password: "p@ss", host: "h", tools: true,
+		},
+		{
+			loc:     "postgres://localhost:5432?user=alice&password=p@ss",
+			catalog: "x", user: "alice", password: "p@ss", host: "localhost",
+		},
+		{
+			loc:     "postgres://localhost?user=alice&password=p@ss",
+			catalog: "x", user: "alice", password: "p@ss", host: "localhost",
+		},
+	} {
+		for name, timeout := range map[string]time.Duration{"none": 0, "0s": 0, "10s": 10 * time.Second} {
+			t.Run(tc.loc+"/"+name, func(t *testing.T) {
+				includeConnTimeout := name != "none"
+				src := &source.Source{
+					Location: location.ParseLiteral(drivertype.Pg, tc.loc),
+					Catalog:  tc.catalog,
+					Options:  options.Options{driver.OptConnOpenTimeout.Key(): timeout},
+				}
+				check := func(cfg *pgconn.Config) {
+					t.Helper()
+					require.Equal(t, tc.user, cfg.User)
+					require.Equal(t, tc.password, cfg.Password)
+					require.Equal(t, tc.host, cfg.Host)
+					require.Equal(t, uint16(5432), cfg.Port)
+					require.Equal(t, tc.catalog, cfg.Database)
+					require.Equal(t, timeout, cfg.ConnectTimeout)
+					require.NotContains(t, cfg.RuntimeParams, "search_path")
+				}
+
+				poolCfg, err := getPoolConfig(src, includeConnTimeout)
+				require.NoError(t, err)
+				check(&poolCfg.ConnConfig.Config)
+				if !tc.tools || !includeConnTimeout {
+					return
+				}
+
+				for _, newCmd := range []func() (*execz.Cmd, error){
+					func() (*execz.Cmd, error) { return DumpCatalogCmd(src, &ToolParams{}) },
+					func() (*execz.Cmd, error) { return RestoreCatalogCmd(src, &ToolParams{}) },
+					func() (*execz.Cmd, error) { return ExecCmd(src, &ExecToolParams{}) },
+				} {
+					cmd, err := newCmd()
+					require.NoError(t, err)
+					cfg, err := pgconn.ParseConfig(cmd.Args[slices.Index(cmd.Args, "-d")+1])
+					require.NoError(t, err)
+					check(cfg)
+				}
+			})
+		}
+	}
+}
+
+// TestGetPoolConfig_KeywordString checks that a keyword string still works if
+// nothing in it has to change, and is an error otherwise.
+func TestGetPoolConfig_KeywordString(t *testing.T) {
+	for _, loc := range []string{
+		"host=h user=alice password=p@ss dbname=sakila",
+		"host=h user=alice password=p@ss dbname=sakila application_name=postgres://x",
+		"host=h user=alice password=a://b?c dbname=sakila",
+		"host=h user=alice password=a://b?c&&e dbname=sakila",
+	} {
+		src := &source.Source{Location: location.ParseLiteral(drivertype.Pg, loc), Catalog: "sakila"}
+		cfg, err := getPoolConfig(src, false)
+		require.NoError(t, err, loc)
+		require.Equal(t, loc, cfg.ConnString())
+
+		_, err = getPoolConfig(src, true) // Sets the timeout.
+		require.EqualError(t, err, "invalid PostgreSQL connection string", loc)
+
+		// The commands of "sq db" pass true. If there's no timeout, nothing changes.
+		src.Options = options.Options{driver.OptConnOpenTimeout.Key(): time.Duration(0)}
+		cfg, err = getPoolConfig(src, true)
+		require.NoError(t, err, loc)
+		require.Equal(t, loc, cfg.ConnString())
+
+		src.Catalog = "other"
+		for _, includeConnTimeout := range []bool{false, true} {
+			_, err = getPoolConfig(src, includeConnTimeout)
+			require.EqualError(t, err, "invalid PostgreSQL connection string", loc)
+		}
+	}
+}
+
+// TestGetPoolConfig_RewriteUnparsed checks URLs that sq can't edit by its own
+// reading of them: the first two are ambiguous, and the third doesn't parse. Without
+// an override, the last two don't connect.
+func TestGetPoolConfig_RewriteUnparsed(t *testing.T) {
+	for _, tc := range []struct{ loc, user, password, host string }{
+		{"postgres://h:1/d?user=u&password=p&application_name=@", "u", "p", "h"},
+		{"postgres://alice:p@%2Fab@localhost/d", "alice", "p@/ab", "localhost"},
+		{"postgres://u:a@b@h:1/d", "u", "a@b", "h"},
+	} {
+		for _, override := range []struct {
+			catalog string
+			timeout bool
+		}{{"x", false}, {"", true}, {"x", true}} {
+			src := &source.Source{Location: location.ParseLiteral(drivertype.Pg, tc.loc), Catalog: override.catalog}
+			cfg, err := getPoolConfig(src, override.timeout)
+			require.NoError(t, err)
+			require.Equal(t, tc.user, cfg.ConnConfig.User)
+			require.Equal(t, tc.password, cfg.ConnConfig.Password)
+			require.Equal(t, tc.host, cfg.ConnConfig.Host)
+			require.Equal(t, cmp.Or(override.catalog, "d"), cfg.ConnConfig.Database)
+		}
+	}
+}
+
+// TestGetPoolConfig_DatabaseWithAt checks that a URL whose database has an "@" still
+// connects, though it's masked in full.
+func TestGetPoolConfig_DatabaseWithAt(t *testing.T) {
+	const loc = "postgres://h1,h2/my@db?user=alice&password=p@ss"
+	for _, tc := range []struct {
+		catalog            string
+		includeConnTimeout bool
+		want               string
+	}{
+		{"", false, loc},
+		{"x", false, "postgres://h1,h2/x?user=alice&password=p@ss"},
+		{"my@db", false, loc},
+		{"", true, loc + "&connect_timeout=7"},
+		{"x", true, "postgres://h1,h2/x?user=alice&password=p@ss&connect_timeout=7"},
+	} {
+		cfg, err := getPoolConfig(&source.Source{
+			Location: location.ParseLiteral(drivertype.Pg, loc),
+			Catalog:  tc.catalog,
+			Options:  options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+		}, tc.includeConnTimeout)
+		require.NoError(t, err, tc.want)
+		require.Equal(t, tc.want, cfg.ConnString())
+		require.Equal(t, "alice", cfg.ConnConfig.User)
+		require.Equal(t, "p@ss", cfg.ConnConfig.Password)
+		require.Equal(t, "h1", cfg.ConnConfig.Host)
+		require.Equal(t, cmp.Or(tc.catalog, "my@db"), cfg.ConnConfig.Database)
+	}
+}
+
+// TestGetPoolConfig_RewriteUnparsedText checks the text that sq gives to pgx for an
+// ambiguous URL whose search_path is removed. The other params keep their text.
+func TestGetPoolConfig_RewriteUnparsedText(t *testing.T) {
+	const loc = "postgres://h:1/d?user=a@b& o%70tions =-csearch_path%3Da%20-cb.c%3D1+2%20-cd.e%3D3&application_name=%41"
+	for _, catalog := range []string{"d", "x"} {
+		cfg, err := getPoolConfig(&source.Source{
+			Location: location.ParseLiteral(drivertype.Pg, loc), Catalog: catalog,
+		}, false)
+		require.NoError(t, err)
+		require.Equal(t, "postgres://h:1/"+catalog+
+			"?user=a@b&options=-cb.c%3D1%2B2%20-cd.e%3D3&application_name=%41", cfg.ConnString())
+	}
 }

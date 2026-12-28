@@ -1132,10 +1132,42 @@ var dsnPositions = []struct {
 	{drivertype.MySQL, "alice:%s@tcp(db:3306)/sakila"},
 }
 
+// postgresPositions are Postgres locations with "%s" in a place where a password,
+// or part of one, can be. If whole is set, it's all of the password.
+var postgresPositions = []struct {
+	format string
+	whole  bool
+}{
+	{"postgres://alice:%s@h/d", true},
+	{"postgres://alice:x?%s@h/d", false},
+	{"postgres://alice:x@%s@h/d", false},
+	{"postgres://alice:%s/d", true},
+	{"postgres://h/d?foo=%s", true},
+	{"postgres://h/d?%s", false},
+	{"postgres://h?password=%s@x", false},
+	{"postgres://alice@h/d#password=%s", true},
+	{"host=h password='a %s'", false},
+	{"host=h foo=%s", true},
+	{"host=h;password=%s", true},
+	{"host=h password='%s", true},
+	{"postgres://h:1?user=a&password=x@%s", false},
+	{"postgres://h1:1,h2:2?password=x@%s", false},
+	{"postgres://[::1]?password=x@%s", false},
+	{"postgres://h/d?dbname=postgres://u:%s@h", true},
+	{"postgres://h/d?host=u%%3A%s%%40h", true},
+	{"host=h dbname=postgres://u:%s@h", true},
+	{"host=u:%s@h", true},
+	{"user=u:%s@h", true},
+	{"host=u:%s", true},
+	{"user=u:%s", true},
+	{"postgres://h/d?host=u:%s", true},
+	{"postgres://h/d?user=u:%s", true},
+}
+
 // FuzzLoc checks that, with a password in any of secretPositions, a Loc's
 // String, Display, Short and Stripped don't contain it, whether the text is a
 // template or resolved. Short also mustn't contain the password of any of
-// dsnPositions.
+// dsnPositions. For postgresPositions, it checks Err and Format too.
 //
 // It only tries passwords made of letters. Part of a password that has characters
 // such as ':', '@' or "${" can be shown in some forms of location.
@@ -1193,6 +1225,15 @@ func FuzzLoc(f *testing.F) {
 		}
 		for _, dsn := range dsnPositions {
 			check("Short", Loc.Short, dsn.typ, dsn.position)
+		}
+		for _, position := range postgresPositions {
+			for name, fn := range map[string]func(Loc) string{
+				"String": Loc.String, "Display": Loc.Display, "Short": Loc.Short, "Stripped": Loc.Stripped,
+				"Err": func(l Loc) string { return fmt.Sprintf("%+v", l.Err()) },
+				"%+v": func(l Loc) string { return fmt.Sprintf("%+v", l) },
+			} {
+				check(name, fn, drivertype.Pg, position.format)
+			}
 		}
 	})
 }

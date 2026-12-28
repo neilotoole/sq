@@ -3547,6 +3547,18 @@
 ### pg_spec_20
 "sourceHash: 1cee8c6a\ndownload dir: 94e85b84"
 
+### pg_spec_21
+"sourceHash: 50a532e0\ndownload dir: a4ff39a2"
+
+### pg_spec_22
+"sourceHash: 694d2b71\ndownload dir: 9542afbf"
+
+### pg_spec_23
+"sourceHash: 455fd36b\ndownload dir: 2860db31"
+
+### pg_spec_24
+"sourceHash: 1c42506c\ndownload dir: 25c84239"
+
 ### pg_spec_3
 "sourceHash: 5ea7c895\ndownload dir: 4df769b9"
 

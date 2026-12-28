@@ -27,7 +27,8 @@ a change that can break a script.
 Most of these changes affect SQL Server, or Oracle and ClickHouse sources that set a schema. On SQL
 Server, check any script that adds up the row counts of views or reads the indexes of partitioned
 tables. On Oracle and ClickHouse, the database properties now match the schema you set, and a source
-whose saved schema doesn't exist is now an error.
+whose saved schema doesn't exist is now an error. On Postgres, check any script that reads
+connection parameters from `location`.
 
 ### All commands
 
@@ -38,12 +39,17 @@ This change affects every `sq inspect` command.
 
 ### Source output
 
-This change affects `sq inspect @sales --expand` ([field reference](/docs/inspect/source)).
+These changes affect `sq inspect @sales` ([field reference](/docs/inspect/source)).
 
-- [`location`](/docs/inspect/source#source-location) now masks a secret parameter, such as
-  `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as `${a:b}`.
-  Before, the value was shown. To show it, add `--reveal`. Other expanded text of that shape can be
-  escaped, such as `$%7Ba:b%7D`, or the whole location can be masked as `xxxxx`. ([#2409])
+- ☢️ Postgres: [`location`](/docs/inspect/source#source-location) now shows the value of a connection
+  parameter only if `sq` knows that it's safe to show, as for `sslmode`. Any other value, such as
+  that of `options`, is now `xxxxx`. A location that's masked in full is now `postgres://xxxxx`, not
+  `xxxxx`. To get the text, add `--reveal`. ([#2426])
+- With `--expand`, [`location`](/docs/inspect/source#source-location) now masks a secret parameter,
+  such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as
+  `${a:b}`. Before, the value was shown. To show it, add `--reveal`. On databases other than
+  Postgres, other expanded text of that shape can be escaped, such as `$%7Ba:b%7D`, or the whole
+  location can be masked as `xxxxx`. ([#2409])
 
 ### Table output
 
@@ -337,3 +343,4 @@ each revision.
 [#2319]: https://github.com/neilotoole/sq/pull/2319
 [#2351]: https://github.com/neilotoole/sq/pull/2351
 [#2409]: https://github.com/neilotoole/sq/pull/2409
+[#2426]: https://github.com/neilotoole/sq/pull/2426

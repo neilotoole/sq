@@ -116,7 +116,7 @@ func TestFiles_NewReader_HTTP_Final(t *testing.T) {
 	require.Equal(t, body, string(got))
 }
 
-// TestFiles_NewReader_ErrorTypes covers the TypeSQL error branch of newReader
+// TestFiles_NewReader_ErrorTypes covers the KindSQL error branch of newReader
 // and the missing-file error path.
 func TestFiles_NewReader_ErrorTypes(t *testing.T) {
 	ctx, fs := newTestFiles(t)

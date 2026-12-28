@@ -175,14 +175,14 @@ func (c *Cmd) redactedArg(arg string) string {
 			continue
 		}
 		if !urlPrefix.MatchString(arg) {
-			// Mask all of a connection string such as "host=h password='a b'",
-			// because Display can miss part of a quoted password.
+			// Mask all of a connection string such as "server=h;password={a;b}",
+			// because Display can miss part of a quoted password in one for SQL Server.
 			return stringz.Redacted
 		}
 		return loc.Display()
 	}
 
-	if location.TypeOf(arg).IsURL() {
+	if location.KindOf(arg).IsURL() {
 		return location.ParseLiteral(drivertype.None, arg).Display()
 	}
 	return arg

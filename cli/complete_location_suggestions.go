@@ -184,8 +184,9 @@ func (s *locSuggestions) Locations() []string {
 		loc := src.Location.Stripped()
 		if _, err := parseSourceLoc(src.Location.WithText(loc)); err != nil {
 			// Log the handle, not the location: the location failed to
-			// parse, and both Display and Stripped keep a secret under
-			// a query key they don't recognize (gh1561).
+			// parse, and for a driver other than Postgres, both Display
+			// and Stripped keep a secret under a query key that they
+			// don't recognize (gh1561).
 			s.log.Warn("Parse source location",
 				lga.Handle, src.Handle, lga.Scheme, location.Scheme(loc), lga.Err, err)
 			return nil

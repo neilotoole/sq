@@ -94,7 +94,8 @@ jq: `.location` · string
 The source's [location](/docs/concepts#location): a connection string for a database, or a path or
 URL for a file. Always present.
 
-`sq` [redacts](/docs/secrets#redaction) the password, as `xxxxx`. Use `--reveal` to show it:
+`sq` [redacts](/docs/secrets#redaction) the password, and other values that could be secret, as
+`xxxxx`. Use `--reveal` to show them:
 
 ```shell {output=yaml}
 $ sq inspect @sakila/pg --yaml --overview --reveal
