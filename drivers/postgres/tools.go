@@ -146,7 +146,6 @@ func RestoreCatalogCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	addConnString(cmd, p.flag(flagDBName), cfg)
 
 	if p.File != "" {
-		cmd.UsesOutputFile = p.File
 		cmd.Args = append(cmd.Args, p.File)
 	}
 

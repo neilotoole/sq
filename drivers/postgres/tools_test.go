@@ -1,6 +1,10 @@
 package postgres
 
 import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func toolSrc() *source.Source {
@@ -113,10 +118,32 @@ func TestRestoreCatalogCmd(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "pg_restore", cmd.Name)
 	require.True(t, cmd.CmdDirPath)
-	require.Equal(t, "in.dump", cmd.UsesOutputFile)
+	require.Empty(t, cmd.UsesOutputFile) // The dump is the input.
 	require.True(t, slices.Contains(cmd.Args, "--no-owner"))
 	require.True(t, slices.Contains(cmd.Args, "--create"))
 	require.Equal(t, "in.dump", cmd.Args[len(cmd.Args)-1])
+}
+
+// TestRestoreCatalogCmd_KeepsDump checks that the dump is still there, and
+// unchanged, after a restore that fails.
+func TestRestoreCatalogCmd_KeepsDump(t *testing.T) {
+	for _, verbose := range []bool{false, true} {
+		t.Run(fmt.Sprintf("verbose_%v", verbose), func(t *testing.T) {
+			dir := tu.TempDir(t)
+			dump := filepath.Join(dir, "sakila.dump")
+			require.NoError(t, os.WriteFile(dump, []byte("the only backup"), 0o600))
+
+			cmd, err := RestoreCatalogCmd(toolSrc(), &ToolParams{File: dump, Verbose: verbose})
+			require.NoError(t, err)
+			cmd.Name = filepath.Join(dir, "no-such-tool") // So that it fails.
+			cmd.Stdout, cmd.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
+			require.Error(t, execz.Exec(t.Context(), cmd))
+
+			got, err := os.ReadFile(dump)
+			require.NoError(t, err)
+			require.Equal(t, "the only backup", string(got))
+		})
+	}
 }
 
 func TestDumpClusterCmd(t *testing.T) {
