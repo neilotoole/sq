@@ -151,11 +151,13 @@ There is already a [feature request](https://github.com/neilotoole/sq/issues/86)
 add [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite/index) support.
 {{< /alert >}}
 
-### Unreadable virtual tables
+### Unreadable tables and views
 
 A virtual table can be read only if `sq` has the module and tokenizer that the table uses. For
 example, `sq` can't read a table that uses the SpatiaLite extension, or an FTS4 table that uses the
-`icu` tokenizer.
+`icu` tokenizer. A virtual table whose content table is missing or whose own data is damaged may
+open, but then fail when it is counted. A view can't be read if its query reads a table that is
+missing or unreadable.
 
 [`sq inspect`](/docs/inspect) lists such a table with the reason, and prints a warning to `stderr`:
 
@@ -242,5 +244,5 @@ functions, and the database file itself.
 | ------------ | -------------------------------------------------------------------------------------- |
 | `row_count`  | live `SELECT COUNT(*) FROM "tbl"`; `-1` if the table has an `error`                    |
 | `size`       | not reported: SQLite does not expose per-table storage                                 |
-| `error`      | SQLite's error, for a [virtual table](#unreadable-virtual-tables) that can't be opened |
+| `error`      | SQLite's error, for a [table or view](#unreadable-tables-and-views) that can't be read |
 | `definition` | `sql` from `sqlite_master`, only if the table has an `error`                           |

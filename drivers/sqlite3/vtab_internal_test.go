@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -31,12 +32,12 @@ func TestProbeVTab_ErrorNotAboutTable(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	tblMeta, err := probeVTab(ctx, db, "main", "vt", ddl)
+	tblMeta, err := probeVTab(ctx, db, "main", "vt", ddl, sqlz.TableTypeTable)
 	require.NoError(t, err)
 	require.Nil(t, tblMeta, "the table can be opened")
 
 	// The table was dropped after it was listed.
-	tblMeta, err = probeVTab(ctx, db, "main", "dropped", ddl)
+	tblMeta, err = probeVTab(ctx, db, "main", "dropped", ddl, sqlz.TableTypeTable)
 	require.True(t, errz.Has[*driver.NotExistError](err))
 	require.True(t, isNotExistFor(err, "dropped"))
 	require.Nil(t, tblMeta)
@@ -50,7 +51,7 @@ func TestProbeVTab_ErrorNotAboutTable(t *testing.T) {
 	_, err = lock.ExecContext(ctx, `BEGIN EXCLUSIVE`)
 	require.NoError(t, err)
 
-	tblMeta, err = probeVTab(ctx, db, "main", "vt", ddl)
+	tblMeta, err = probeVTab(ctx, db, "main", "vt", ddl, sqlz.TableTypeTable)
 	var sqliteErr sqlite3.Error
 	require.ErrorAs(t, err, &sqliteErr)
 	require.Equal(t, sqlite3.ErrBusy, sqliteErr.Code)

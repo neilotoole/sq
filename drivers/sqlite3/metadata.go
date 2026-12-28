@@ -355,12 +355,19 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		Scan(&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schema)
 	if err != nil {
 		if isVTabOpenError(err) {
-			// The table may be a virtual table that can't be opened.
+			// The table may be a virtual table or view that can't be read.
 			unreadable, vtabErr := getUnreadableVTab(ctx, db, tblName)
 			if vtabErr != nil {
 				return nil, vtabErr
 			}
 			if unreadable != nil {
+				incoming, fkErr := getTableIncomingFKs(ctx, db, unreadable.Name)
+				if fkErr != nil {
+					return nil, fkErr
+				}
+				if len(incoming) > 0 {
+					unreadable.FK = metadata.NewFKGroup(nil, incoming)
+				}
 				return unreadable, nil
 			}
 		}
@@ -1155,7 +1162,7 @@ func countTblsIndividually(ctx context.Context, db sqlz.DB, names []string, coun
 			"SELECT COUNT(*) FROM "+stringz.DoubleQuote(name)).Scan(&count)
 		if err != nil {
 			wrapped := errw(err)
-			if errz.Has[*driver.NotExistError](wrapped) {
+			if isNotExistFor(wrapped, name) {
 				counts[i] = -1
 				continue
 			}

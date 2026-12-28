@@ -147,3 +147,42 @@ func TestMetadata_UnreadableVTab_Canceled(t *testing.T) {
 	_, err = grip.TableMetadata(ctx, "no_module")
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+// TestMetadata_UnreadableViewAndDamagedFTS verifies that a view reading a
+// missing table, and an FTS5 table whose content table is missing, are listed
+// with their error rather than failing inspection or being left out.
+// See: https://github.com/neilotoole/sq/issues/2482
+func TestMetadata_UnreadableViewAndDamagedFTS(t *testing.T) {
+	src := testh.UnreadableVTabSource(t, "@vtab")
+	setup := testh.New(t)
+	setup.Add(src)
+	setup.ExecSQL(src, `CREATE TABLE film (id INTEGER PRIMARY KEY)`)
+	setup.ExecSQL(src, `CREATE VIEW film_ids AS SELECT id FROM film`)
+	setup.ExecSQL(src, `DROP TABLE film`)
+	setup.ExecSQL(src, `CREATE TABLE post (body TEXT)`)
+	setup.ExecSQL(src, `CREATE VIRTUAL TABLE post_fts USING fts5(body, content='post')`)
+	setup.ExecSQL(src, `DROP TABLE post`)
+	setup.ExecSQL(src, `CREATE TABLE actor (id INTEGER PRIMARY KEY)`)
+
+	th := testh.New(t)
+	th.Add(src)
+	srcMeta, err := th.SourceMetadata(src)
+	require.NoError(t, err)
+
+	view := srcMeta.Table("film_ids")
+	require.NotNil(t, view)
+	require.Equal(t, sqlz.TableTypeView, view.TableType)
+	require.Equal(t, int64(-1), view.RowCount)
+	require.Contains(t, view.Error, "no such table: main.film")
+	require.NotEmpty(t, view.ViewDefinition)
+
+	fts := srcMeta.Table("post_fts")
+	require.NotNil(t, fts)
+	require.Equal(t, sqlz.TableTypeVirtual, fts.TableType)
+	require.Equal(t, int64(-1), fts.RowCount)
+	require.Contains(t, fts.Error, "no such table: main.post")
+
+	// The readable tables are still listed and counted.
+	require.Equal(t, int64(0), srcMeta.Table("actor").RowCount)
+	require.Equal(t, int64(2), srcMeta.Table("plain").RowCount)
+}

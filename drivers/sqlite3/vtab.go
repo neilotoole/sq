@@ -27,31 +27,39 @@ import (
 // statement, so the match is exact.
 const isVTabClause = `type = 'table' AND substr("sql", 0, 21) == 'CREATE VIRTUAL TABLE'`
 
-// getUnreadableVTab returns metadata for tblName, with [metadata.Table.Error]
-// set, if tblName is a virtual table that can't be opened. Otherwise, it
-// returns nil. The name is matched ignoring case, as SQLite does.
-func getUnreadableVTab(ctx context.Context, db sqlz.DB, tblName string) (*metadata.Table, error) {
-	const q = `SELECT name, sql, (SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)
-FROM sqlite_master WHERE name = ? COLLATE NOCASE AND ` + isVTabClause
+// isUnreadableCandidateClause is a SQL condition that's true for a
+// sqlite_master row that sq probes individually, because opening or counting
+// it can fail while the rest of the database is readable: a virtual table
+// (its module may be unavailable, or its data damaged) or a view (its query
+// may read a table that is missing or unreadable). Ordinary tables are read
+// in bulk.
+const isUnreadableCandidateClause = `(type = 'view' OR (` + isVTabClause + `))`
 
-	var name, ddl, schemaName string
-	err := db.QueryRowContext(ctx, q, tblName).Scan(&name, &ddl, &schemaName)
+// getUnreadableVTab returns metadata for tblName, with [metadata.Table.Error]
+// set, if tblName is a virtual table or view that can't be opened or counted.
+// Otherwise, it returns nil. The name is matched ignoring case, as SQLite does.
+func getUnreadableVTab(ctx context.Context, db sqlz.DB, tblName string) (*metadata.Table, error) {
+	const q = `SELECT name, sql, type, (SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)
+FROM sqlite_master WHERE name = ? COLLATE NOCASE AND ` + isUnreadableCandidateClause
+
+	var name, ddl, dbType, schemaName string
+	err := db.QueryRowContext(ctx, q, tblName).Scan(&name, &ddl, &dbType, &schemaName)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return nil, nil //nolint:nilnil // Documented: not an unreadable virtual table.
+		return nil, nil //nolint:nilnil // Documented: not an unreadable table or view.
 	case err != nil:
 		return nil, errw(err)
 	}
 
-	return probeVTab(ctx, db, schemaName, name, ddl)
+	return probeVTab(ctx, db, schemaName, name, ddl, dbType)
 }
 
-// getAllUnreadableVTabs returns metadata for each virtual table in db that
-// can't be opened, with [metadata.Table.Error] set.
+// getAllUnreadableVTabs returns metadata for each virtual table or view in db
+// that can't be opened or counted, with [metadata.Table.Error] set.
 func getAllUnreadableVTabs(ctx context.Context, db sqlz.DB, schemaName string) ([]*metadata.Table, error) {
-	const q = `SELECT name, sql FROM sqlite_master WHERE ` + isVTabClause + ` ORDER BY name`
+	const q = `SELECT name, sql, type FROM sqlite_master WHERE ` + isUnreadableCandidateClause + ` ORDER BY name`
 
-	type vtab struct{ name, ddl string }
+	type vtab struct{ name, ddl, dbType string }
 	var vtabs []vtab
 
 	rows, err := db.QueryContext(ctx, q)
@@ -61,7 +69,7 @@ func getAllUnreadableVTabs(ctx context.Context, db sqlz.DB, schemaName string) (
 	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 	for rows.Next() {
 		var v vtab
-		if err = rows.Scan(&v.name, &v.ddl); err != nil {
+		if err = rows.Scan(&v.name, &v.ddl, &v.dbType); err != nil {
 			return nil, errw(err)
 		}
 		vtabs = append(vtabs, v)
@@ -72,7 +80,7 @@ func getAllUnreadableVTabs(ctx context.Context, db sqlz.DB, schemaName string) (
 
 	var unreadable []*metadata.Table
 	for _, v := range vtabs {
-		tblMeta, err := probeVTab(ctx, db, schemaName, v.name, v.ddl)
+		tblMeta, err := probeVTab(ctx, db, schemaName, v.name, v.ddl, v.dbType)
 		if err != nil {
 			if isNotExistFor(err, v.name) {
 				// Dropped by concurrent DDL since it was listed.
@@ -101,20 +109,28 @@ func tableNamesJSON(tbls []*metadata.Table) (string, error) {
 	return string(b), nil
 }
 
-// probeVTab tries to open the virtual table tblName, whose declaration is ddl.
-// If it opens, probeVTab returns nil. If SQLite can't open it, the returned
-// metadata has the reason in [metadata.Table.Error]. Any other failure, such as
-// a canceled context or a locked database, says nothing about the table, and is
-// returned as an error.
-func probeVTab(ctx context.Context, db sqlz.DB, schemaName, tblName, ddl string) (*metadata.Table, error) {
+// probeVTab tries to open the virtual table or view tblName, whose declaration
+// is ddl and whose sqlite_master type is dbType. If it can be opened, and a
+// virtual table can also be counted, probeVTab returns nil. Otherwise the
+// returned metadata has the reason in [metadata.Table.Error]. Any other
+// failure, such as a canceled context or a locked database, says nothing about
+// the table, and is returned as an error.
+func probeVTab(ctx context.Context, db sqlz.DB, schemaName, tblName, ddl, dbType string) (*metadata.Table, error) {
+	quoted := stringz.DoubleQuote(tblName)
 	// Preparing the statement is enough to make SQLite open the table.
-	rows, err := db.QueryContext(ctx, "SELECT 1 FROM "+stringz.DoubleQuote(tblName)+" LIMIT 0")
+	rows, err := db.QueryContext(ctx, "SELECT 1 FROM "+quoted+" LIMIT 0")
 	if err == nil {
 		err = rows.Err()
 		sqlz.CloseRows(lg.FromContext(ctx), rows)
 	}
+	if err == nil && dbType == sqlz.TableTypeTable {
+		// A virtual table can open, yet fail when it is read: an FTS table
+		// whose content table is missing, or whose own data is damaged.
+		var count int64
+		err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quoted).Scan(&count)
+	}
 	if err == nil {
-		return nil, nil //nolint:nilnil // Documented: the table can be opened.
+		return nil, nil //nolint:nilnil // Documented: the table or view can be read.
 	}
 	if ctx.Err() != nil {
 		return nil, errz.Err(ctx.Err())
@@ -125,7 +141,7 @@ func probeVTab(ctx context.Context, db sqlz.DB, schemaName, tblName, ddl string)
 		return nil, wrapped
 	}
 
-	return &metadata.Table{
+	tblMeta := &metadata.Table{
 		Name:        tblName,
 		FQName:      schemaName + "." + tblName,
 		TableType:   sqlz.TableTypeVirtual,
@@ -133,7 +149,13 @@ func probeVTab(ctx context.Context, db sqlz.DB, schemaName, tblName, ddl string)
 		Error:       strings.TrimSpace(err.Error()),
 		Definition:  ddl,
 		RowCount:    -1, // Unknown.
-	}, nil
+	}
+	if dbType == sqlz.TableTypeView {
+		tblMeta.TableType = sqlz.TableTypeView
+		tblMeta.DBTableType = sqlz.TableTypeView
+		tblMeta.ViewDefinition = ddl
+	}
+	return tblMeta, nil
 }
 
 // isVTabOpenError reports whether err has a code that SQLite returns if it can't
