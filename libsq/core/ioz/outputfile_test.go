@@ -146,6 +146,24 @@ func TestOutputFile_RemovedWhenCanceled(t *testing.T) {
 	}, 10*time.Second, 5*time.Millisecond)
 }
 
+// TestOutputFile_AlreadyCanceled verifies that opening the file doesn't race with
+// removing it.
+func TestOutputFile_AlreadyCanceled(t *testing.T) {
+	t.Parallel()
+	dir := tu.TempDir(t)
+	fpath := filepath.Join(dir, "out")
+	require.NoError(t, os.WriteFile(fpath, []byte("old"), 0o600))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 200 {
+		o, err := ioz.NewOutputFile(ctx, fpath)
+		require.NoError(t, err)
+		require.ErrorIs(t, o.Commit(ctx), context.Canceled)
+	}
+	requireContent(t, fpath, "old")
+	requireDirLen(t, dir, 1)
+}
+
 func TestReplaceablePath_NotRegular(t *testing.T) {
 	t.Parallel()
 	_, ok := ioz.ReplaceablePath(tu.TempDir(t))

@@ -1,31 +1,28 @@
 package cli
 
 import (
+	"bytes"
 	"context"
-	"net/url"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/drivers/duckdb"
-	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/execz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
-	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/source"
-	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 // initOutputFile handles --output, if it's set. It redirects ru.Stdout to the
 // file, except for a command that handles --output itself. The file isn't
 // replaced until the command has succeeded: see execute.
 func initOutputFile(ctx context.Context, ru *run.Run) error {
-	if !cmdFlagChanged(ru.Cmd, flag.FileOutput) {
+	if !cmdFlagChanged(ru.Cmd, flag.FileOutput) || cmdRequiresPlainStdout(ru.Cmd) {
 		return nil
 	}
 
@@ -35,12 +32,6 @@ func initOutputFile(ctx context.Context, ru *run.Run) error {
 		return errz.Wrapf(err, "failed to get absolute path for --%s", flag.FileOutput)
 	}
 
-	if err = checkOutputNotDatabase(ctx, ru, fpath); err != nil {
-		return err
-	}
-	if cmdRequiresPlainStdout(ru.Cmd) {
-		return nil
-	}
 	if err = checkScriptNotOutput(ru, fpath); err != nil {
 		return err
 	}
@@ -50,61 +41,70 @@ func initOutputFile(ctx context.Context, ru *run.Run) error {
 		return errz.Wrapf(err, "failed to make parent dir for --%s", flag.FileOutput)
 	}
 
-	if ru.OutputFile, err = ioz.NewOutputFile(ctx, fpath); err != nil {
-		return errz.Wrapf(err, "failed to open file specified by flag --%s", flag.FileOutput)
+	if ru.OutputFile, err = openOutputFile(ctx, fpath); err != nil {
+		return err
 	}
 	ru.Stdout = ru.OutputFile.File
 	return nil
 }
 
-// checkOutputNotDatabase returns an error if outPath, the value of --output, is
-// the database file of a SQLite or DuckDB source in the config, whether or not
-// the command uses that source. Otherwise, the output would replace the database.
-func checkOutputNotDatabase(ctx context.Context, ru *run.Run, outPath string) error {
-	out, err := os.Stat(outPath)
-	if err != nil || !out.Mode().IsRegular() {
-		return nil //nolint:nilerr // There's no database to replace.
-	}
-
-	for _, src := range ru.Config.Collection.Sources() {
-		if typ := src.Type(); typ != drivertype.SQLite && typ != drivertype.DuckDB {
-			continue
-		}
-		resolved, err := driver.ResolveSourceSecrets(ctx, ru.SecretRegistry, src)
-		if err != nil {
-			// If the command uses src, opening it returns the error.
-			lg.FromContext(ctx).Warn("Can't check if output is the source's database",
-				lga.Src, src, lga.Err, err)
-			continue
-		}
-		db, err := os.Stat(databaseFilePath(resolved))
-		if err == nil && os.SameFile(db, out) { // SameFile also sees through links.
-			return errz.Errorf("--%s is the database file of source %s", flag.FileOutput, src.Handle)
+// openOutputFile opens the file at fpath, the value of --output. The caller must
+// call commitOutputFile or Discard.
+func openOutputFile(ctx context.Context, fpath string) (*ioz.OutputFile, error) {
+	if dst, ok := ioz.ReplaceablePath(fpath); ok {
+		if err := checkOutputNotDatabase(dst); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	out, err := ioz.NewOutputFile(ctx, fpath)
+	return out, errz.Wrapf(err, "failed to open file specified by flag --%s", flag.FileOutput)
 }
 
-// databaseFilePath returns the path of the database file of src, a SQLite or
-// DuckDB source with a resolved location, or empty string if it has none.
-func databaseFilePath(src *source.Source) string {
-	if src.Type() == drivertype.DuckDB {
-		fpath, _ := duckdb.PathFromLocation(src)
-		return fpath
-	}
-
-	fpath, err := sqlite3.PathFromLocation(src)
-	if err != nil {
-		return ""
-	}
-	// SQLite also accepts a URI, as in "sqlite3://file:/path/to/sakila.db".
-	if uriPath, ok := strings.CutPrefix(fpath, "file:"); ok {
-		if fpath, err = url.PathUnescape(uriPath); err != nil {
-			return ""
+// commitOutputFile moves out to its destination.
+func commitOutputFile(ctx context.Context, out *ioz.OutputFile) error {
+	if dst := out.Path(); dst != "" {
+		// Check again: the command itself can have created a database there, as
+		// with --insert.
+		if err := checkOutputNotDatabase(dst); err != nil {
+			out.Discard()
+			return err
 		}
-		fpath = filepath.FromSlash(ioz.FilePathFromURI(filepath.ToSlash(fpath)))
 	}
-	return fpath
+	return errz.Wrap(out.Commit(ctx), "write output")
+}
+
+// checkOutputNotDatabase returns an error if fpath, the file that --output would
+// replace, is a SQLite or DuckDB database. It goes by the file's content, so it
+// doesn't matter whether the database is a source, or how it's specified.
+func checkOutputNotDatabase(fpath string) error {
+	f, err := os.Open(fpath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+			// The file can be writable, but not readable.
+			return nil
+		}
+		return errz.Err(err)
+	}
+	defer func() { _ = f.Close() }()
+
+	header := make([]byte, 16)
+	n, err := io.ReadFull(f, header)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return errz.Err(err)
+	}
+	header = header[:n]
+
+	var name string
+	switch {
+	case bytes.HasPrefix(header, []byte("SQLite format 3\x00")):
+		name = "SQLite"
+	case len(header) >= 12 && string(header[8:12]) == "DUCK":
+		// The first 8 bytes are a checksum.
+		name = "DuckDB"
+	default:
+		return nil
+	}
+	return errz.Errorf("--%s is an existing %s database", flag.FileOutput, name)
 }
 
 // execDump executes the native dump command that newCmd returns for dumpFile, the
@@ -115,8 +115,8 @@ func execDump(ctx context.Context, dumpFile string, newCmd func(dumpFile string)
 	if dumpFile != "" {
 		if _, ok := ioz.ReplaceablePath(dumpFile); ok {
 			var err error
-			if out, err = ioz.NewOutputFile(ctx, dumpFile); err != nil {
-				return errz.Wrapf(err, "failed to open file specified by flag --%s", flag.FileOutput)
+			if out, err = openOutputFile(ctx, dumpFile); err != nil {
+				return err
 			}
 			defer out.Discard()
 			dumpFile = out.File.Name()
@@ -131,5 +131,5 @@ func execDump(ctx context.Context, dumpFile string, newCmd func(dumpFile string)
 	if err = execz.Exec(ctx, execCmd); err != nil || out == nil {
 		return err
 	}
-	return errz.Wrap(out.Commit(ctx), "write output")
+	return commitOutputFile(ctx, out)
 }

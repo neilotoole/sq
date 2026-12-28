@@ -57,6 +57,11 @@ func main() {
 	// the editor, as it does "code --wait". SIGTERM always stops sq.
 	stopCh := make(chan os.Signal, 1)
 	shelleditor.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
+	// SIGHUP arrives when the terminal closes. Under nohup it's ignored, and
+	// Notify would undo that.
+	if !signal.Ignored(syscall.SIGHUP) {
+		shelleditor.Notify(stopCh, syscall.SIGHUP)
+	}
 
 	go func() {
 		<-stopCh

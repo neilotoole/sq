@@ -218,7 +218,7 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		// The output can replace a file that the command read, such as a CSV
 		// source. Closing the run closed that file: Windows can't replace an
 		// open file.
-		err = errz.Wrap(ru.OutputFile.Commit(ctx), "write output")
+		err = commitOutputFile(ctx, ru.OutputFile)
 	}
 	return err
 }

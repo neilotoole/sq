@@ -79,7 +79,8 @@ $ sq '@people.data | where(.age > 45)' --csv -o people.csv
 ```
 
 `sq` writes to a temporary file in the same directory, so you need permission to create files there.
-The output can't be the database file of a SQLite or DuckDB source in your config.
+If you run `sq` in a container, mount the output's directory, not only the file. The output can't be
+an existing SQLite or DuckDB database.
 
 ## Render SQL
 

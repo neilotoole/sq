@@ -61,8 +61,7 @@ func NewOutputFile(ctx context.Context, path string) (*OutputFile, error) {
 	if err != nil {
 		return nil, errz.Err(err)
 	}
-	o := &OutputFile{File: f, tmp: tmp, dst: dst}
-	o.stopRemove = context.AfterFunc(ctx, func() { _ = os.Remove(tmp) })
+	o := &OutputFile{File: f, tmp: tmp, dst: dst, stopRemove: func() bool { return true }}
 
 	if existing != nil {
 		keepOwner(tmp, existing)
@@ -72,7 +71,15 @@ func NewOutputFile(ctx context.Context, path string) (*OutputFile, error) {
 			return nil, errz.Err(err)
 		}
 	}
+	// Do this last: if ctx is already done, the file is removed at once.
+	o.stopRemove = context.AfterFunc(ctx, func() { _ = os.Remove(tmp) })
 	return o, nil
+}
+
+// Path returns the path of the file that Commit replaces, or empty string if the
+// output is written directly to its destination.
+func (o *OutputFile) Path() string {
+	return o.dst
 }
 
 // Commit closes the file, and moves it to its destination. If that fails, or ctx
