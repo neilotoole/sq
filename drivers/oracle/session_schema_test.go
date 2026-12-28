@@ -79,10 +79,15 @@ func TestSchemaOverride_Writes(t *testing.T) {
 	require.NoError(t, err)
 	drvr := grip.SQLDriver()
 
-	// SYS has this synonym, which ALL_OBJECTS doesn't list for the test login.
-	exists, err := drvr.TableExists(th.Context, db, "KU$_JOBSTATUS")
+	// A synonym in the override's schema counts as a table. Which synonyms SYS
+	// has depends on the server's version, so ask for one.
+	var syn sql.NullString
+	require.NoError(t, db.QueryRowContext(th.Context,
+		`SELECT MIN(synonym_name) FROM all_synonyms WHERE owner = 'SYS'`).Scan(&syn))
+	require.True(t, syn.Valid, "the login should see a synonym in SYS")
+	exists, err := drvr.TableExists(th.Context, db, syn.String)
 	require.NoError(t, err)
-	require.True(t, exists)
+	require.True(t, exists, syn.String)
 	exists, err = drvr.TableExists(th.Context, db, tbl)
 	require.NoError(t, err)
 	require.False(t, exists)
