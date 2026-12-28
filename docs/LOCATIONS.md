@@ -238,9 +238,11 @@ These are left out: the driver's name, a value as in rule 2, and the text betwee
 `=`, if it's in `paramNames`.
 
 A server or proxy can quote the header of a request, which has the base64 form of `user:password`.
-So `sq` masks that form of each login that it sends over HTTP. For ClickHouse, that includes a login
-in the `username` and `password` params, and the login in `http_proxy`. A login with no password is
-masked only in `http_proxy` and in the URL of a file, where the username can be an access token.
+So `sq` masks that form of each login in the location that's sent over HTTP. For ClickHouse, that
+includes a login in the `username` and `password` params, and the login in `http_proxy`. For DuckDB,
+it's the login of a proxy, as in `http_proxy_username` and `http_proxy_password`. A login with no
+password is masked only in ClickHouse's `http_proxy` and in the URL of a file, where the username can
+be an access token.
 
 ### How a value is found
 
@@ -260,6 +262,7 @@ failed for user "alice"`.
 - **Part of a secret in a parsing error,** for a driver other than Postgres. If the driver's library
   can't parse a location, `sq` can show the library's error, with the secrets masked. But the
   library can split the location differently from `sq`, and quote only a piece of a secret.
+- **The login of a proxy in an envar,** such as `HTTP_PROXY`. It isn't part of a location.
 - **A secret that isn't quoted as it is,** such as one that a server cuts short.
 - **The query in an SLQ syntax error.** The error gives positions in the query, and masking would
   make them wrong.

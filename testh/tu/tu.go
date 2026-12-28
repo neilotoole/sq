@@ -625,7 +625,8 @@ func tempDirNameSegment(name string) string {
 func IsolatePostgres(tb testing.TB) {
 	tb.Helper()
 	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "PG") {
+		// On Windows, case doesn't matter in the name of an envar.
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(strings.ToUpper(name), "PG") {
 			tb.Setenv(name, "") // Restores the envar when the test ends.
 			require.NoError(tb, os.Unsetenv(name))
 		}

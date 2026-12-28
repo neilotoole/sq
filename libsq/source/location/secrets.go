@@ -408,6 +408,9 @@ func (d locData) maskedSecrets(shown shownText) []string {
 // httpLogins returns the logins in a URL as an HTTP client sends them, because a server or
 // proxy can quote the header.
 func (d locData) httpLogins() []string {
+	if d.typ == drivertype.DuckDB {
+		return d.duckDBProxyLogins()
+	}
 	u, err := url.Parse(d.text)
 	if err != nil {
 		return nil
@@ -433,6 +436,35 @@ func (d locData) httpLogins() []string {
 	isFile := hasHTTPScheme(d.text) && d.typ != drivertype.ClickHouse
 	if password != "" || isFile && user != "" {
 		logins = append(logins, basicAuth(user, password))
+	}
+	return logins
+}
+
+// duckDBProxyLogins is httpLogins for DuckDB, whose httpfs and azure extensions send a login to a
+// proxy. It's in two params, and case doesn't matter in their names.
+func (d locData) duckDBProxyLogins() []string {
+	_, query, _ := strings.Cut(d.text, "?")
+	query, _, _ = strings.Cut(query, "#")
+	params, _ := url.ParseQuery(query)
+	values := map[string][]string{}
+	for name, v := range params {
+		name = strings.ToLower(name)
+		values[name] = append(values[name], v...)
+	}
+
+	var logins []string
+	for _, names := range [][2]string{
+		{"http_proxy_username", "http_proxy_password"},
+		{"azure_proxy_user_name", "azure_proxy_password"},
+	} {
+		for _, password := range values[names[1]] {
+			if password == "" {
+				continue
+			}
+			for _, user := range values[names[0]] {
+				logins = append(logins, basicAuth(user, password))
+			}
+		}
 	}
 	return logins
 }

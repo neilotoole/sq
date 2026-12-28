@@ -579,6 +579,41 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			drivertype.ClickHouse, "http://h:8123/d?password=p%40ss2", nil,
 			"Basic ZGVmYXVsdDpwQHNzMg==", "Basic xxxxx",
 		},
+		// An empty param replaces the login before the "@" too: "default:pw1" and "alice:".
+		{
+			drivertype.ClickHouse, "http://alice:pw1@h:8123/d?username=", nil,
+			"Basic ZGVmYXVsdDpwdzE=", "Basic xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "http://alice:pw1@h:8123/d?password=", nil,
+			"Basic YWxpY2U6cHcx Basic YWxpY2U6", "Basic YWxpY2U6cHcx Basic YWxpY2U6",
+		},
+		// If a param is repeated, the library reads the first: "carol:pw2" and "bob:pw1".
+		{
+			drivertype.ClickHouse, "http://h:8123/d?username=carol&username=dave&password=pw2&password=pw3", nil,
+			"Basic Y2Fyb2w6cHcy", "Basic xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "http://h:8123/d?http_proxy=http://bob:pw1@p1&http_proxy=http://bob:pw2@p2", nil,
+			"Basic Ym9iOnB3MQ==", "Basic xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "http://h:8123/d?http_proxy=&http_proxy=http://bob:pw1@p1", nil,
+			"Basic Ym9iOnB3MQ==", "Basic Ym9iOnB3MQ==",
+		},
+		// DuckDB's proxy logins: "bob:p@ss1", "bob:pw2", and "bob:" with no password.
+		{
+			drivertype.DuckDB, "duckdb:///x.duckdb?HTTP_PROXY_USERNAME=bob&http_proxy_password=p%40ss1", nil,
+			"Proxy-Authorization: Basic Ym9iOnBAc3Mx", "Proxy-Authorization: Basic xxxxx",
+		},
+		{
+			drivertype.DuckDB, "duckdb:///x.duckdb?azure_proxy_user_name=bob&azure_proxy_password=pw2", nil,
+			"Proxy-Authorization: Basic Ym9iOnB3Mg==", "Proxy-Authorization: Basic xxxxx",
+		},
+		{
+			drivertype.DuckDB, "duckdb:///x.duckdb?http_proxy_username=bob", nil,
+			"Proxy-Authorization: Basic Ym9iOg==", "Proxy-Authorization: Basic Ym9iOg==",
+		},
 	}
 
 	for i, tc := range testCases {
