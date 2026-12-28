@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -422,7 +423,7 @@ func TestExecStmt(t *testing.T) {
 		{"INSERT INTO tbl VALUES (1)", 1, nil},
 		{"SELECT a FROM tbl;", 0, []int{1}},
 		{"(SELECT 1 AS x FROM dual)", 0, []int{1}},
-		{"<<a>> BEGIN NULL; END;", 0, nil},
+		{"<<a>> BEGIN NULL; END;", dialect.RowsAffectedUnsupported, nil},
 	} {
 		got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.tbl))
 		require.NoError(t, err, tc.stmt)

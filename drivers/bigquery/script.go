@@ -61,7 +61,7 @@ func (s *script) start(sqlConn *sql.Conn) (end func(ctx context.Context), err er
 // affected implements driver.ScriptSupport.Affected.
 func (s *script) affected() int64 {
 	if s.conn == nil {
-		return 0 // Without a session, BigQuery's client doesn't say.
+		return dialect.RowsAffectedUnsupported // Without a session, BigQuery's client doesn't say.
 	}
 	return s.conn.session.affected
 }

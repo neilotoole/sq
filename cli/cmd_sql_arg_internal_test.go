@@ -38,6 +38,7 @@ func TestSplitSQLArg(t *testing.T) {
 		// With the SQL mode NO_BACKSLASH_ESCAPES, this is valid.
 		{"backslash", sqlsplit.MySQL(), `SELECT 'a\'`, sqlArg{unsplit: true}, ""},
 		{"partial", sqlsplit.MySQL(), "PARTIAL; END", sqlArg{unsplit: true}, ""},
+		{"partial_second", sqlsplit.MySQL(), "SELECT 1; PARTIAL; END", sqlArg{unsplit: true}, ""},
 		{"copy", sqlsplit.Postgres(), "COPY t FROM STDIN;\n1\n2\n\\.\n", sqlArg{}, "COPY t FROM STDIN;"},
 		{
 			"copy_several", sqlsplit.Postgres(), "COPY t FROM STDIN;\n1\n\\.\nSELECT 1",

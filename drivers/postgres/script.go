@@ -31,9 +31,8 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 // classifyStmt implements driver.ScriptSupport.Classify.
 func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 	if s := stmt.Verb; s == "SELECT" && len(stmt.Text) >= len(s) && strings.EqualFold(stmt.Text[:len(s)], s) {
-		// "SELECT a INTO t FROM u" creates a table. A name can be INTO only in quotes. After
-		// a WITH, which this isn't for, it could be that of an INSERT.
-		isInto, err := sqlsplit.HasWord(stmt, sqlsplit.Postgres(), "INTO")
+		// After a WITH, which this isn't for, an INTO could be that of an INSERT.
+		isInto, err := isSelectInto(stmt)
 		return driver.StmtClass{Query: !isInto}, err
 	}
 	if stmt.Verb != "COPY" {
@@ -44,6 +43,22 @@ func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 		err = errz.New("COPY ... TO STDOUT is not supported")
 	}
 	return driver.StmtClass{ChangesRows: intoTable}, err
+}
+
+// isSelectInto returns true if stmt, which starts with SELECT, creates a table, as in
+// "SELECT a INTO t FROM u".
+func isSelectInto(stmt sqlsplit.Stmt) (bool, error) {
+	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.Postgres())
+	if err != nil {
+		return false, err
+	}
+	for i, tok := range toks {
+		// After one of these, it's a name.
+		if strings.EqualFold(tok, "INTO") && toks[i-1] != "." && !strings.EqualFold(toks[i-1], "AS") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // txOpen implements driver.ScriptSupport.TxOpen.

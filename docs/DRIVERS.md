@@ -700,8 +700,9 @@ These are optional, and only some drivers need them:
     `InsertData`, the data is part of the statement. `QueryArgs` is for a `database/sql` driver
     that needs options for the queries of a script. rqlite's chooses the server's endpoint. Leave them
     nil otherwise. For a single statement, `sq` calls `QueryArgs` only if `Classify` sets
-    `StmtClass.QueryArgs`, for a query that doesn't work without the options. `StmtClass.QueryAlone` is for a statement
-    whose rows aren't printed in a script, but are for a single statement, such as Databricks's `SET`.
+    `StmtClass.QueryArgs`, for a query that doesn't work without the options.
+    `StmtClass.QueryAlone` is for a statement whose rows aren't printed in a script, but are for a
+    single statement, such as Databricks's `SET`.
   - `IsPartial` is for a dialect where a statement can have semicolons in its body that the rules
     split at, unless the script says otherwise. MySQL's returns true for the start of a
     `CREATE PROCEDURE` with a `BEGIN ... END` body, which needs `DELIMITER` in a script. `sq` then

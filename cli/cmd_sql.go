@@ -305,12 +305,12 @@ func splitSQLArg(drvr driver.SQLDriver, input string) (arg sqlArg, err error) {
 	support := scripter.ScriptSupport()
 	splitter := sqlsplit.New(strings.NewReader(input), support.Rules)
 	arg.stmt, err = splitter.Next()
-	if err == nil && support.IsPartial != nil && support.IsPartial(arg.stmt) {
-		return sqlArg{unsplit: true}, nil
-	}
 	// Check all of it before any of it runs.
-	for err == nil {
-		if _, err = splitter.Next(); err == nil {
+	for stmt := arg.stmt; err == nil; {
+		if support.IsPartial != nil && support.IsPartial(stmt) {
+			return sqlArg{unsplit: true}, nil
+		}
+		if stmt, err = splitter.Next(); err == nil {
 			arg.several = true
 		}
 	}

@@ -41,7 +41,7 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 // "CREATE PROCEDURE p() BEGIN SELECT 1;".
 func isPartial(stmt sqlsplit.Stmt) bool {
 	toks, err := sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
-	if err != nil || slices.Index(toks, ";") != len(toks)-1 {
+	if err != nil || len(toks) == 0 || slices.Index(toks, ";") != len(toks)-1 {
 		return false
 	}
 	toks, ok := routineBody(toks)

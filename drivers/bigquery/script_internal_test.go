@@ -16,6 +16,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
 // firstStmt returns the first statement of script.
@@ -591,7 +592,7 @@ func TestScriptSupport_NoStart(t *testing.T) {
 	f, s, conn, end := newScriptFake(t, testConfig())
 	end(t.Context()) // Without a session from here on.
 	s.conn = nil
-	require.Zero(t, s.affected())
+	require.Equal(t, dialect.RowsAffectedUnsupported, s.affected(), "it isn't known")
 
 	f.handle(routeGet, func(r *fakeReq) fakeResp {
 		if r.N == 1 {

@@ -90,7 +90,8 @@ SELECT * FROM read_parquet('s3://bucket/key.parquet');
 ```
 
 DuckDB does not autoload `excel` for `COPY ... TO 'file.xlsx'`, so that
-statement works only with `INSTALL excel` and `LOAD excel` ahead of it. It's simpler to use `sq`'s own [`--xlsx`](/docs/output#xlsx) output:
+statement works only with `INSTALL excel` and `LOAD excel` ahead of it.
+It's simpler to use `sq`'s own [`--xlsx`](/docs/output#xlsx) output:
 
 ```shell
 $ sq --xlsx .actor > actor.xlsx
