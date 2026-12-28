@@ -191,6 +191,26 @@ func TestSource_Clone(t *testing.T) {
 	})
 }
 
+func TestSource_DBDialect(t *testing.T) {
+	src := &metadata.Source{Location: location.Loc{}.MarshalAs(""), DBSemver: "v10.9.0"}
+	jsonData, err := json.Marshal(src)
+	require.NoError(t, err)
+	require.NotContains(t, string(jsonData), `"db_dialect"`)
+	require.Nil(t, src.Clone().DBDialect)
+
+	src.DBDialect = &metadata.Dialect{Name: "SQLite", Version: "3.54.1", Semver: "v3.54.1"}
+	jsonData, err = json.Marshal(src)
+	require.NoError(t, err)
+	require.Contains(t, string(jsonData), `"db_dialect":{"name":"SQLite","version":"3.54.1","semver":"v3.54.1"}`)
+	yamlData, err := ioz.MarshalYAML(src)
+	require.NoError(t, err)
+	require.Contains(t, string(yamlData), "db_semver: v10.9.0\ndb_dialect:\n  name: SQLite\n")
+	clone := src.Clone()
+	require.Equal(t, src.DBDialect, clone.DBDialect)
+	clone.DBDialect.Name = "Other"
+	require.Equal(t, "SQLite", src.DBDialect.Name)
+}
+
 // TestSource_PrintsNoSecret checks each way that a source can end up in a
 // message or a log. The log handlers must show it, not an encoding error.
 func TestSource_PrintsNoSecret(t *testing.T) {
@@ -245,6 +265,7 @@ func TestSource_Decode(t *testing.T) {
 		DBProduct:    "PostgreSQL 16.4",
 		DBVersion:    "16.4",
 		DBSemver:     "v16.4.0",
+		DBDialect:    &metadata.Dialect{Name: "Postgres", Version: "16.4", Semver: "v16.4.0"},
 		User:         "u",
 		Size:         &size,
 		TableCount:   1,

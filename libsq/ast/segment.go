@@ -252,7 +252,7 @@ func verifyAllRows(seg *SegmentNode) error {
 		return nil
 	}
 	for i, elem := range elems {
-		if rr := elem.RowRange(); rr == nil || rr.COLON() != nil || len(rr.AllNN()) > 0 {
+		if rr := elem.RowRange(); rr == nil || rr.COLON() != nil || len(rr.AllRowRangeBound()) > 0 {
 			continue
 		}
 		// Name the first element last, as verifySegments does.

@@ -53,7 +53,8 @@ You can probably guess what's going on above. This query has 5 _segments_:
 | ------------ | -------- | ----------------------- | ------------------------- | --------- |
 | `@sakila/pg` | `.actor` | `where(.actor_id < 10)` | `.first_name, .last_name` | `.[0:3]`  |
 
-A query on a table starts with the source and the table. You can leave out the source to use the
+A query on a table starts with the source's [handle](/docs/concepts#handle), such as `@sakila/pg`,
+and then the table, such as `.actor`. You can leave out the handle to use the
 [active source](/docs/source#active-source). Each segment after that does one thing. You can list
 columns with commas, as in `.first_name, .last_name`, but a filter, a join, a sort or a row range
 needs its own segment.
@@ -125,7 +126,7 @@ $ sq .actor
 {{< alert icon="👉" >}}
 You can override the [active source](/docs/source#active-source)
 for the current query using the [`--src`](/docs/source#source-override) flag, or override the source's
-[catalog and/or schema](/docs/concepts#schema--catalog) using [`--src.schema`](/docs/source#source-override),
+[catalog and/or schema](/docs/concepts#schema--catalog) using [`--src.schema`](/docs/source#override-the-schema),
 or even combine the two.
 
 ```shell
@@ -174,9 +175,9 @@ Use the `@stdin` handle, as in `@stdin.data`, if you set a different active sour
 [`--src`](/docs/source#source-override), or if the first table in a [join](#cross-source-joins)
 comes from another source.
 
-When you pipe in a SQLite or DuckDB database, [`--src.schema`](/docs/source#source-override) sets the
-schema of `@stdin`. If you also use `--src`, or the query reads another source instead, it sets the
-schema of that source.
+When you pipe in a SQLite or DuckDB database, [`--src.schema`](/docs/source#override-the-schema)
+sets the schema of `@stdin`. If you also use `--src`, or the query reads another source instead, it
+sets the schema of that source.
 
 `sq` detects the format of the piped data. If it can't, or it gets the format wrong, specify the
 driver with `--ingest.driver`. The driver must be one that reads files: a document driver such as
@@ -265,16 +266,19 @@ actor_id  first_name  last_name  last_update
 105       SIDNEY      CROWE      2006-02-15T04:34:33Z
 ```
 
-There's no "not" operator. Use the opposite comparison instead, such as `!=` for `==`, or `>=` for
-`<`. For a [string function](/docs/query/functions#string-functions), compare the result with
-`false`. That doesn't work on [SQL Server](https://github.com/neilotoole/sq/issues/2380), or on
-Oracle before 23ai:
+Use `!` (not) to negate a condition. It applies only to what comes right after it, so put a
+comparison in parentheses:
 
 ```shell
 # Count the actors whose first name doesn't contain "ANG".
-$ sq '.actor | where(contains(.first_name, "ANG") == false) | count'
+$ sq '.actor | where(!contains(.first_name, "ANG")) | count'
 count
 197
+
+$ sq '.actor | where(!(.actor_id > 2))'
+actor_id  first_name  last_name  last_update
+1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
+2         NICK        WAHLBERG   2006-02-15T04:34:33Z
 ```
 
 ### Null values
@@ -328,10 +332,14 @@ ACE GOLDFINGER    9.98
 | `*`      | Multiply                              |
 | `/`      | Divide                                |
 | `%`      | Remainder (not on Oracle or BigQuery) |
+| `~`      | Bitwise not, as in `~.actor_id`       |
 
 Dividing one integer by another depends on the database. For example, `7/2` is `3` on SQLite,
 Postgres and SQL Server, but `3.5` on MySQL, ClickHouse and Oracle. To keep the fraction on any of
 them, write one of the numbers as a decimal, as in `7/2.0`.
+
+For a positive number, `~` returns a negative one: `~5` is `-6`. On ClickHouse, the result for an
+unsigned column is unsigned too. For example, `~.actor_id` is `65530` for a `UInt16` value of `5`.
 
 For a remainder on Oracle or BigQuery, call the database's own `mod` function, as in
 `_mod(.actor_id, 100)`. See [proprietary functions](/docs/query/functions#proprietary-functions).
@@ -546,6 +554,22 @@ three. On SQLite, `sq` renders this SQL.
 SELECT * FROM "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 2
 ```
 
+A range that ends before it starts, such as `.[5:2]`, returns no rows.
+
+Any number in the range can be a [variable](#numbers-booleans-and-null), set with `--argjson`. This
+is useful for getting one page of results at a time:
+
+```shell
+$ sq --argjson from 2 --argjson to 5 '.actor | .actor_id, .first_name | order_by(.actor_id) | .[$from:$to]'
+actor_id  first_name
+3         ED
+4         JENNIFER
+5         JOHNNY
+```
+
+The variable must be a whole number of zero or more. A string is an error, so `--arg` doesn't work
+here.
+
 To filter or count just those three rows, put `where` or `count` after the range.
 See [segment order](#segment-order).
 
@@ -753,6 +777,9 @@ get an error, or the wrong rows.
 | `true` or `false` | `--argjson active true`   | `true`                                                           |
 | `null`            | `--argjson v null`        | `null`, so `$v == .x` and `.x == $v` find [nulls](#null-values). |
 | String            | `--argjson first '"TOM"'` | `"TOM"`, the same as `--arg first TOM`                           |
+
+In a [row range](#row-range), the number must be a whole number, and `sq` puts it into the SQL as an
+integer. For example, `2e1` becomes `20`.
 
 A JSON array or object is an error, and so is a value that isn't valid JSON.
 

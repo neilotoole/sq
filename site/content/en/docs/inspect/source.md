@@ -132,8 +132,8 @@ jq: `.schema` · string
 {.field-meta}
 
 The active [schema](/docs/concepts#schema--catalog), such as `public` on Postgres. It's the schema
-`sq` reads tables from. Use [`--src.schema`](/docs/source#source-override) to inspect a different
-one.
+`sq` reads tables from. Use [`--src.schema`](/docs/source#override-the-schema) to inspect a
+different one.
 
 ### `catalog` {#source-catalog}
 
@@ -217,8 +217,8 @@ The database's product string, as the database reports it, such as
 jq: `.db_version` · string
 {.field-meta}
 
-The database's version, as the database reports it, such as `18.7`. Always present, but empty on
-[BigQuery](/docs/drivers/bigquery#inspect), which has no version.
+The server's version, such as `18.7`. Always present, but empty on a source without an available
+server version, such as [BigQuery](/docs/drivers/bigquery#inspect).
 
 ### `db_semver` {#source-db_semver}
 
@@ -227,6 +227,30 @@ jq: `.db_semver` · string
 
 The database's version in [semver](https://semver.org) form, such as `v18.7.0`, for comparing
 versions. Not present when `sq` can't derive a semver from [`db_version`](#source-db_version).
+
+### `db_dialect` {#source-db_dialect}
+
+jq: `.db_dialect` · object
+{.field-meta}
+
+Present when the SQL dialect belongs to a different product from the server. On rqlite,
+`.db_dialect.name` is `SQLite`, and `.db_dialect.version` and `.db_dialect.semver` describe the
+SQLite version used to run SQL. The flat `db_product`, `db_version`, and `db_semver` fields
+describe rqlite itself.
+
+```shell {output=yaml}
+$ sq inspect @sakila/rq --overview --yaml
+# ...
+db_product: rqlite v10.9.0
+db_version: v10.9.0
+db_semver: v10.9.0
+db_dialect:
+  name: SQLite
+  version: 3.54.1
+  semver: v3.54.1
+```
+
+Full output: [`source-sakila_rq-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_rq-overview.yaml)
 
 ### `user` {#source-user}
 
@@ -273,13 +297,16 @@ except with [`--overview`](#overview).
 jq: `.db_properties` · object
 {.field-meta}
 
-Properties of the database, as name-value pairs. Present only with `--verbose`. It's the same map
-that [`--dbprops`](/docs/inspect/dbprops) prints.
+Properties of the database, as name-value pairs. Present in verbose JSON and YAML when the driver
+returns properties. It's the same map that [`--dbprops`](/docs/inspect/dbprops) prints.
+
+Use `--overview -v` to see the database version and settings together without per-table details.
 
 ```shell {output=yaml}
-$ sq inspect @sakila/pg --yaml --overview --verbose
+$ sq inspect @sakila/pg --overview -v --yaml
 # ...
-size: 16864959
+db_version: "18.7"
+# ...
 db_properties:
   DateStyle: ISO, MDY
   IntervalStyle: postgres
@@ -297,8 +324,11 @@ user you're connected as, and how big it is, without the detail of every table. 
 `--overview` (`-O`) is for.
 
 Most of the work of `sq inspect` is reading each table's metadata. With `--overview`, `sq` skips
-that, so the output has no `tables`, `table_count` or `view_count`. The other fields are the same.
-On a database with many tables, `--overview` returns much faster.
+that, so the output omits the top-level `tables`, `table_count` and `view_count` fields.
+On a database with many tables, `--overview` returns much faster. To include
+[`db_properties`](#source-db_properties), use `--overview -v` with `--yaml` or `--json`.
+On SQLite and rqlite, the `table_list` pragma can still list tables and views under
+`db_properties.table_list`.
 
 ```shell {output=yaml}
 $ sq inspect @sakila/pg --yaml --overview

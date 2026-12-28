@@ -109,6 +109,10 @@ type scriptFake struct {
 	// hangs is the statement that never ends, if any.
 	hangs string
 
+	// onHang is called when the client asks for the status of hangs. By then, it knows the
+	// job and the session.
+	onHang func()
+
 	// refuse returns the error for a job, if it isn't nil and the job is to fail.
 	refuse func(q *bq.JobConfigurationQuery) *bq.ErrorProto
 }
@@ -149,6 +153,7 @@ func newScriptFake(t *testing.T, cfg config) (f *scriptFake, s *script, conn *sq
 			return respErr(http.StatusNotFound, "notFound", "Not found: Job "+r.ID)
 		}
 		if stmt == f.hangs {
+			f.onHang()
 			job := queryJob(r.ID, "RUNNING", 0, nil)
 			job.Statistics.SessionInfo = session
 			return respOK(job)
@@ -285,7 +290,7 @@ func TestScript_TxOpen(t *testing.T) {
 	} {
 		t.Run(strings.Join(tc.stmts, "; "), func(t *testing.T) {
 			f, s, conn, end := newScriptFake(t, testConfig())
-			f.txAfter["BEGIN TRANSACTION"], f.txAfter["COMMIT"] = true, false
+			f.txAfter["BEGIN TRANSACTION"], f.txAfter["COMMIT"], f.txAfter[abortStmt] = true, false, false
 			for _, stmt := range tc.stmts {
 				_, err := conn.ExecContext(t.Context(), stmt)
 				require.NoError(t, err)
@@ -318,7 +323,7 @@ func TestScript_Interrupted(t *testing.T) {
 		require.NoError(t, err)
 
 		ctx, cancel := context.WithCancel(t.Context())
-		time.AfterFunc(50*time.Millisecond, cancel)
+		f.onHang = cancel
 		start := time.Now()
 		if query {
 			_, err = conn.QueryContext(ctx, f.hangs) //nolint:rowserrcheck,sqlclosecheck // There are no rows.
@@ -379,7 +384,7 @@ func TestScript_FirstInterrupted(t *testing.T) {
 	f, _, conn, end := newScriptFake(t, testConfig())
 	f.hangs = "SELECT slow"
 	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(50*time.Millisecond, cancel)
+	f.onHang = cancel
 	_, err := conn.ExecContext(ctx, f.hangs)
 	require.ErrorIs(t, err, context.Canceled)
 
@@ -412,7 +417,7 @@ func TestScript_EndSession(t *testing.T) {
 		"always_busy": {errs: slices.Repeat([]*bq.ErrorProto{busy}, 1000), wantLog: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, _, conn, end := newScriptFake(t, testConfig())
+			f, s, conn, end := newScriptFake(t, testConfig())
 			f.txAfter["BEGIN TRANSACTION"], f.txAfter[abortStmt] = true, false
 			stmt := "INSERT a"
 			if tc.openTx {
@@ -428,6 +433,9 @@ func TestScript_EndSession(t *testing.T) {
 				}
 				tries++
 				return e
+			}
+			if name == "always_busy" {
+				s.conn.connector.waits.endSession = shortWait
 			}
 			logCtx, log := logContext(t)
 			end(logCtx)
@@ -466,12 +474,14 @@ func TestScript_RateLimit(t *testing.T) {
 	})
 
 	t.Run("gives_up", func(t *testing.T) {
-		f, _, conn, _ := newScriptFake(t, testConfig())
+		f, s, conn, _ := newScriptFake(t, testConfig())
+		const limit = time.Second // Enough for a third try.
+		s.conn.connector.waits.rateLimit = limit
 		f.refuse = func(*bq.JobConfigurationQuery) *bq.ErrorProto { return limited }
 		start := time.Now()
 		_, err := conn.ExecContext(t.Context(), "ALTER a")
 		require.ErrorContains(t, err, limited.Message)
-		require.GreaterOrEqual(t, time.Since(start), testWaits.rateLimit)
+		require.GreaterOrEqual(t, time.Since(start), limit)
 		require.Greater(t, len(f.statements()), 2)
 	})
 
@@ -551,7 +561,7 @@ func TestScript_LostResponse(t *testing.T) {
 	_, err := conn.ExecContext(t.Context(), "CREATE a")
 	require.NoError(t, err)
 
-	const visibleAfter = 200 * time.Millisecond // More than testWaits.interrupted.
+	const visibleAfter = 2 * shortWait // More than testWaits.interrupted.
 	var sentAt time.Time
 	f.handle(routeInsert, func(r *fakeReq) fakeResp {
 		if sentAt.IsZero() {

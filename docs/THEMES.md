@@ -146,7 +146,8 @@ The base elements apply to all output:
 
 In `sq help` and `--help` output, `header` styles section headings and `name` styles command
 and flag names. `muted` styles example comments, shell prompts and flag value placeholders
-such as `FILE`. In the full reference, `hint` styles flag defaults.
+such as `FILE`. In the full reference, `hint` styles flag defaults. The default value itself has
+the color of its type (`string`, `number`, `bool` or `duration`) and the attributes of `hint`.
 
 ### Data kinds
 

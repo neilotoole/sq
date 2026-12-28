@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/samber/lo"
@@ -58,7 +59,8 @@ var _ driver.SQLDriver = (*driveri)(nil)
 
 // driveri is the MySQL implementation of driver.Driver.
 type driveri struct {
-	log *slog.Logger
+	log           *slog.Logger
+	retryInterval *time.Duration
 }
 
 // ConnParams implements driver.SQLDriver.
@@ -109,8 +111,17 @@ func (d *driveri) ErrWrapFunc() func(error) error {
 }
 
 // DBProperties implements driver.SQLDriver.
-func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	return getDBProperties(ctx, db)
+func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (props map[string]any, err error) {
+	interval := tuning.OptMaxRetryInterval.Get(options.FromContext(ctx))
+	if d.retryInterval != nil {
+		interval = *d.retryInterval
+	}
+	err = doRetryWithInterval(ctx, interval, func() error {
+		var readErr error
+		props, readErr = getDBProperties(ctx, db)
+		return readErr
+	})
+	return props, err
 }
 
 // DriverMetadata implements driver.Driver.
@@ -179,6 +190,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.FunctionOverrides[ast.FuncNameSum] = render.FuncOverrideCastResult("DECIMAL(65, 30)")
 	r.FunctionOverrides[ast.FuncNameCatalog] = doRenderFuncCatalog
 	r.FunctionOverrides[ast.FuncNameRowNum] = renderFuncRowNum
+	r.BitwiseNot = renderBitwiseNot
 	r.RowNumGroupKey = true
 	r.InputHasCol = d.inputHasCol
 	r.FunctionOverrides[ast.FuncNameContains] = renderFuncContainsBinary
@@ -820,7 +832,10 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 // is done, fn's error is returned if it wraps ctx's cause, and otherwise the
 // cause (see causeErr).
 func doRetry(ctx context.Context, fn func() error) error {
-	maxRetryInterval := tuning.OptMaxRetryInterval.Get(options.FromContext(ctx))
+	return doRetryWithInterval(ctx, tuning.OptMaxRetryInterval.Get(options.FromContext(ctx)), fn)
+}
+
+func doRetryWithInterval(ctx context.Context, maxRetryInterval time.Duration, fn func() error) error {
 	err := retry.Do(ctx, maxRetryInterval, fn, isRetryable)
 	if err == nil {
 		return nil

@@ -243,12 +243,17 @@ that some "obvious" errors are caught at AST-build time, not parse time.
 | `.[10:15]`           | rows 10 to 14  | `LIMIT 5 OFFSET 10` |
 | `.[0:15]` / `.[:15]` | first 15 rows  | `LIMIT 15 OFFSET 0` |
 | `.[10:]`             | from row 10 on | `OFFSET 10`[^1]     |
+| `.[5:2]`             | no rows        | `LIMIT 0 OFFSET 5`  |
 
 [^1]: Rendered with `LIMIT 9223372036854775807` before the `OFFSET`, because MySQL requires a
-    `LIMIT` with an `OFFSET`.
+    `LIMIT` with an `OFFSET`. Databricks rejects a `LIMIT` that large, so it gets only the `OFFSET`.
 
-The grammar admits all five forms in a single rule; the conversion to
-`{offset, limit}` happens in [`VisitRowRange`](../libsq/ast/range.go).
+The grammar admits all of these forms in a single rule; the conversion to
+`{offset, limit}` happens in [`RowRangeNode`](../libsq/ast/range.go).
+
+Any number in a range can be a variable, as in `.[0:$n]`. The query plan depends on the offset and
+limit, so [`parseQuery`](../libsq/parse.go) sets them from the variables' values (see
+`RowRangeNode.Resolve`) before planning. The planner and the renderers see only numbers.
 
 ## Lexical layer
 
@@ -373,7 +378,7 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 ```text
 (expr)                     -- parens (tightest)
 selector / literal / arg / func(...)
-unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
+unary  -x  +x  ~x  !x      -- ~ is bitwise not, ! is logical not (see below)
 *  /  %
 +  -
 <<  >>  &                   -- bitwise
@@ -420,6 +425,11 @@ chain such as `"a" = 1 < 2` differently or rejected it
   renders as `"a" % (-100)*10`, and `-.a * 2` as `(-"a")*2`. SQL Server reads
   the flat `"a" % -100*10` as `"a" % -(100*10)`, a different value, and
   `-"a"*2` as `-("a"*2)`, which can overflow where `(-"a")*2` doesn't.
+
+- A `~x` or `!x` that is an operand of any operator other than `&&` and `||`:
+  `~.a + 1` renders as `(~"a")+1`, and `!.a == .b` as `(NOT ("a")) = "b"`.
+  SLQ binds both operators tightest, but Postgres and DuckDB bind `~` looser
+  than `+`, and SQL binds `NOT` looser than `=`.
 
 Operands the user parenthesized get no more. When a new operator or pairing could group
 differently in some database, add parentheses. ClickHouse and Oracle have no bitwise operators at
@@ -511,12 +521,18 @@ Things that have bitten contributors, beyond those covered above:
 - **Rendering adjacent minus signs.** The renderer joins an expression's parts without whitespace,
   so `.v - -1` would render `"v"--1`, and `--` starts a SQL comment. `libsq/ast/render` separates
   them ([#1530](https://github.com/neilotoole/sq/issues/1530)).
-- **Unary operators.** `-x` and `+x` work on any expression. `~x` and `!x`
-  parse, but `libsq/ast` rejects them ("unsupported operator"), since
-  ClickHouse and Oracle have no `~` operator, and only some databases have
-  `!` (MySQL does, as a synonym for `NOT`; Postgres doesn't). The renderer
-  parenthesizes a unary operand that starts with a sign (`- -x` renders
-  `-(-x)`), because Oracle rejects consecutive signs.
+- **Unary operators.** `-x`, `+x`, `~x` and `!x` work on any expression.
+  `!x` renders as `NOT (x)`, since only some databases have `!` (MySQL does,
+  as a synonym for `NOT`; Postgres doesn't). SQL Server, and Oracle before
+  23ai, apply `NOT` only to a predicate, so `!.bit_col` renders as
+  `("bit_col") = 0` on both (`Renderer.LogicalNot`). ClickHouse and Oracle have
+  no `~` operator, so `~x` renders as `bitNot(x)` and `-(x)-1` there
+  (`Renderer.BitwiseNot`). MySQL's `~` returns an unsigned integer, so `~x`
+  renders as `CAST(~(x) AS SIGNED)`, to match the other databases. The
+  renderer parenthesizes a unary operand that starts with a sign (`- -x`
+  renders `-(-x)`), because Oracle rejects consecutive signs, and `~-x` and
+  `-~x` render as `~(-x)` and `-(~x)`, because Postgres reads `~-` and `-~`
+  as single operators.
 - **Number tokens are unsigned.** `NUMBER` must not absorb a leading `-`,
   or `rownum()-1` lexes as `rownum()` followed by the literal `-1`. A
   negative literal is parsed as unary minus, and `libsq/ast` folds it back
