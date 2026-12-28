@@ -56,6 +56,7 @@ func TestCmdHelp_color(t *testing.T) {
 	require.Contains(t, full, "values"+hint(pr.String, `"yyyy-mm-dd"`))
 	require.Contains(t, full, "Print header row"+hint(pr.Bool, "true"))
 	require.Contains(t, full, "for a query"+hint(pr.Number, "10737418240"))
+	require.Contains(t, help("help ping --all"), "timeout duration"+hint(pr.Duration, "10s"))
 	for line := range strings.Lines(full) {
 		if strings.Contains(line, "(default ") {
 			require.Regexp(t, `\x1b\[[\d;]*m ?\(default `, line)
@@ -109,6 +110,13 @@ func TestCmdHelp_theme(t *testing.T) {
 		require.NoError(t, tr.Exec(strings.Fields(args)...))
 		require.Contains(t, tr.Out.String(), "\x1b[31mUsage:", args)
 	}
+
+	// A default value keeps its own attributes, as well as the hint's.
+	tr := testrun.New(t.Context(), t, nil).Hush().UseColorEnv()
+	writeUserTheme(t, tr, "mine", "styles:\n  number: { fg: red, attrs: [bold] }\n  hint: { attrs: [italic] }\n")
+	tr.Run.Config.Options[cli.OptTheme.Key()] = "mine"
+	require.NoError(t, tr.Exec("help", "--all"))
+	require.Contains(t, tr.Out.String(), "\x1b[1;3;31m10737418240\x1b[")
 
 	for _, args := range []string{"--help", "help", "help --format text", "inspect --jsonschema --help"} {
 		tr := testrun.New(t.Context(), t, nil).Hush().UseColorEnv()
