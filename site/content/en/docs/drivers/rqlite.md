@@ -244,9 +244,9 @@ sq: sql: dump.sql:2: statement 2 failed (1 completed): BEGIN is not supported: r
   the script. They're shared with the server's other clients, and stay after the script ends.
 - After a `PRAGMA` or `CREATE TEMP`, the script's queries run where its writes do. Until such a query
   ends, the server can't do any other writes.
-- In a script, `random()` gives the same value for every row of a statement's result, because rqlite
-  replaces the function with a value before it runs the statement.
-- If a `RETURNING` clause has a new line or a tab right after the word `RETURNING`, rqlite before 10.11
+- In a script, `random()` gives the same value for every row of a statement's result on rqlite before
+  10.10, which replaces the function with a value before it runs the statement.
+- If a `RETURNING` clause has a new line or a tab right after the word `RETURNING`, rqlite before 10.10
   makes the changes, but doesn't return the rows. `sq` reports that as an error. Use a space there.
 - A script needs rqlite 7.18 or later. If the server requires a login, the user needs both the `query`
   and `execute` permissions, even for a script that only has queries.
