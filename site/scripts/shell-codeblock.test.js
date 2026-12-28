@@ -72,6 +72,30 @@ test("output is colored in the labeled language", () => {
   expect(outputs(html)).toEqual(['handle: "@sakila/pg"\nsize: 42']);
 });
 
+test("the markup has what the copy button and color rules look for", () => {
+  const { html } = render("shell", "$ sq version\nsq v1");
+  expect(html).toMatch(
+    /<div class="highlight"><pre [^>]*class="chroma"><code class="language-shell" [^>]*><span class="transcript">/,
+  );
+});
+
+test.each([
+  [
+    "json",
+    '{"size": 42}',
+    ['<span class="nt">&#34;size&#34;</span>', '<span class="mi">42</span>'],
+  ],
+  ["diff", "-1  a\n+1  b", ['<span class="gd">-1  a', '<span class="gi">+1  b']],
+  ["yml", "size: 42", ['<span class="nt">size</span>', '<span class="language-yaml">']],
+  ["YAML", "size: 42", ['<span class="nt">size</span>', '<span class="language-yaml">']],
+])("output=%s colors the output", (lang, output, want) => {
+  const { html } = render(`shell {output=${lang}}`, "$ sq version\n" + output);
+  expect(outputs(html)).toEqual([output]);
+  for (const token of want) {
+    expect(html).toContain(token);
+  }
+});
+
 test("output without a label is plain text", () => {
   const { html } = render("shell", "$ sq .actor\nactor_id  name\n1         'PENELOPE'");
   expect(outputs(html)).toEqual(["actor_id  name\n1         'PENELOPE'"]);
@@ -83,10 +107,40 @@ test.each([
   ["an open single quote", "$ sq '.actor\n  | .first_name\n  | .[0:3]'"],
   ["an open double quote", '$ sq sql "SELECT \\"name\\"\n  FROM actor"'],
   ["a quote inside a comment", "$ sq '.actor # it is\n  | .[0:3]'  # don't stop here"],
+  ["a backslash in double quotes", '$ sq sql "SELECT 1 \\\n  FROM actor"'],
+  ["a pipe", "$ sq .actor --json |\n  jq ."],
+  ["a pipe and a comment", "$ sq .actor --json | # don't stop\n  jq ."],
+  ["&&", "$ sq ping &&\n  sq ls"],
+  ["a heredoc", "$ cat <<'EOF' > a.txt\nit's # text\nEOF"],
+  ["a line with a $ in quotes", "$ echo 'a\n$ b'"],
 ])("a command continues after %s", (_, cmd) => {
   const { html } = render("shell", cmd + "\nresult");
   expect(text(html)).toBe(cmd + "\nresult");
   expect(outputs(html)).toEqual(["result"]);
+});
+
+test.each([
+  ["an escaped backslash", "$ echo a\\\\"],
+  ["a backslash in a comment", "$ echo a # b \\"],
+  ["a quote in a comment after a semicolon", "$ echo a;# don't"],
+  ["a here-string", "$ cat <<< $PASSWORD"],
+])("a command doesn't continue after %s", (_, cmd) => {
+  const { html, log } = render("shell", cmd + "\nresult");
+  expect(outputs(html)).toEqual(["result"]);
+  expect(log).not.toContain("isn't finished");
+});
+
+test("an indented prompt starts a command", () => {
+  const { html } = render("shell", "  $ one\n  1");
+  expect(copied(html)).toBe("one");
+  expect(outputs(html)).toEqual(["  1"]);
+});
+
+test("comments and blank lines at the end are kept", () => {
+  const code = "$ one\na: 1\n\n# ...";
+  const { html } = render("shell {output=yaml}", code);
+  expect(text(html)).toBe(code);
+  expect(outputs(html)).toEqual(["a: 1\n\n# ..."]);
 });
 
 test("a comment belongs to the command below it, or else to the output", () => {
@@ -106,6 +160,8 @@ test.each([
   ["a multi-line command", "$ sq '.actor\n  | .[0:3]'\nactor_id", "sq '.actor\n  | .[0:3]'"],
   ["several commands", "# First\n$ one\n1\n\n# Second\n$ two\n2", "one\ntwo"],
   ["a comment after a command", "$ sq ls    # list sources", "sq ls"],
+  ["a heredoc", "$ cat <<EOF\n  # text\nEOF", "cat <<EOF\n  # text\nEOF"],
+  ["a line with a $ in quotes", "$ echo 'a\n$ b'", "echo 'a\n$ b'"],
   ["a # in quotes", `$ sq '.a # b' "c # d" # e`, `sq '.a # b' "c # d"`],
   [
     "characters special to HTML",
@@ -128,6 +184,22 @@ test("an unknown output language fails the build", () => {
   const { status, log } = render("shell {output=ymal}", "$ sq version\nsq v1");
   expect(status).not.toBe(0);
   expect(log).toContain('no highlighter for output="ymal"');
+});
+
+test.each([
+  ["ouput=yaml", "ouput"],
+  ["hl_lines=[2]", "hl_lines"],
+  ['id="demo"', "id"],
+])("the attribute %s fails the build", (attr, name) => {
+  const { status, log } = render(`shell {${attr}}`, "$ sq version\nsq v1");
+  expect(status).not.toBe(0);
+  expect(log).toContain(`can't have the attribute "${name}"`);
+});
+
+test("a block without a prompt keeps its options", () => {
+  const { html, status } = render("shell {hl_lines=[2]}", "one\ntwo");
+  expect(status).toBe(0);
+  expect(html).toContain('class="line hl"');
 });
 
 test("an unclosed quote gives a warning", () => {

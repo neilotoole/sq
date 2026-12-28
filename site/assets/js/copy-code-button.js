@@ -29,6 +29,9 @@ document.querySelectorAll(".highlight").forEach((highlightDiv) => {
   createCopyButton(highlightDiv);
 });
 
+// Each button's timer for removing its "Copied" label.
+const copiedTimers = new WeakMap();
+
 async function copyCodeToClipboard(button, highlightDiv) {
   // render-codeblock-shell.html sets data-copy to a block's commands, without
   // their output. Copy all of any other block.
@@ -48,7 +51,11 @@ async function copyCodeToClipboard(button, highlightDiv) {
   button.blur();
   if (copied) {
     button.classList.add("copied");
-    setTimeout(() => button.classList.remove("copied"), 1500);
+    clearTimeout(copiedTimers.get(button));
+    copiedTimers.set(
+      button,
+      setTimeout(() => button.classList.remove("copied"), 1500),
+    );
   }
 }
 
@@ -57,9 +64,13 @@ function copyCodeBlockExecCommand(codeToCopy, highlightDiv) {
   textArea.className = "copyable-text-area";
   textArea.value = codeToCopy;
   highlightDiv.insertBefore(textArea, highlightDiv.firstChild);
-  textArea.focus({ preventScroll: true });
-  textArea.select();
-  const copied = document.execCommand("copy");
-  highlightDiv.removeChild(textArea);
-  return copied;
+  try {
+    textArea.focus({ preventScroll: true });
+    textArea.select();
+    return document.execCommand("copy");
+  } catch (_) {
+    return false;
+  } finally {
+    highlightDiv.removeChild(textArea);
+  }
 }

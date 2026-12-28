@@ -356,7 +356,11 @@ $ sq '@sakila/bq.orders'
 Order ID  Price ___  Price ____1
 1         9.99       9.25
 2         20         18.5
+```
 
+Each renamed column has its original name in its description:
+
+```shell {output=json}
 $ sq inspect @sakila/bq.orders --json | jq -c '.columns[] | [.name, .comment]'
 ["Order ID",null]
 ["Price ___","Price ($)"]

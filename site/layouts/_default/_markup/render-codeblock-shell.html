@@ -8,11 +8,14 @@
     ```
 
   A command starts at a line that begins with "$ ". It continues while a line ends
-  with a backslash, or while a quote is still open. Blank lines and # comments just
-  above a command belong to it. Everything else is output. The output attribute
-  names the output's language. Without it, output is plain text.
+  with a backslash, |, || or &&, while a quote is still open, or until a heredoc
+  ends. Blank lines and # comments just above a command belong to it. Everything
+  else is output, so output can't have a line that begins with "$ ", or have only
+  comments before the next command. The output attribute names the output's
+  language. Without it, output is plain text.
 
-  A block without a "$ " line is rendered as usual, all as shell.
+  A block without a "$ " line is rendered as usual, all as shell. Other attributes,
+  such as hl_lines, work only on those blocks.
 
   The output's span has a language-* class, for the color rules in _custom.scss.
   The code element's data-copy attribute is what copy-code-button.js copies: only
@@ -20,18 +23,22 @@
   terminal. By default, zsh gives an error for a pasted comment.
 */ -}}
 {{- $src := .Inner | strings.TrimRight "\n" -}}
-{{- $lang := .Attributes.output | default "text" -}}
+{{- $lang := .Attributes.output | default "text" | lower -}}
+{{- if eq $lang "yml" -}}{{- $lang = "yaml" -}}{{- end -}}
 {{- if not (transform.CanHighlight $lang) -}}
   {{- errorf "shell code block: no highlighter for output=%q: %s" $lang .Position -}}
 {{- end -}}
 {{- if not (findRE `(?m)^\s*\$ ` $src 1) -}}
   {{- (transform.HighlightCodeBlock .).Wrapped -}}
 {{- else -}}
-  {{- /* Quoted strings, escaped characters and comments. What's left of a command
-        after removing these has a quote only if that quote is still open. */ -}}
-  {{- $closed := `'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?:^|\s)#[^\n]*` -}}
-  {{- /* A comment that isn't in quotes. $1 is anything else that could hold a #. */ -}}
-  {{- $comment := `('[^']*'|"(?:\\.|[^"\\])*"|\\.)|\s+#[^\n]*` -}}
+  {{- range $name, $_ := merge .Attributes .Options -}}
+    {{- if ne $name "output" -}}
+      {{- errorf "shell code block: a block with a \"$ \" command can't have the attribute %q: %s" $name $.Position -}}
+    {{- end -}}
+  {{- end -}}
+  {{- /* Find comments, by also matching what can hold a # that doesn't start one:
+        $1 is a closed quote or an escaped character, and $2 is a separator. */ -}}
+  {{- $comment := `((?s:'[^']*'|"(?:\\.|[^"\\])*")|\\[^\n])|\s+#[^\n]*|([;|&(])#[^\n]*` -}}
   {{- $copy := slice -}}
   {{- $segs := slice -}}
   {{- $isCmd := false -}}
@@ -39,6 +46,7 @@
   {{- $above := slice -}}
   {{- $cmd := "" -}}
   {{- $open := false -}}
+  {{- $heredoc := "" -}}
   {{- range $line := split $src "\n" -}}
     {{- $starts := and (not $open) (findRE `^\s*\$ ` $line 1) -}}
     {{- if or $open $starts -}}
@@ -53,9 +61,24 @@
       {{- $above = slice -}}
       {{- $buf = $buf | append $line -}}
       {{- $cmd = cond $open (printf "%s\n%s" $cmd $line) $line -}}
-      {{- $open = or (findRE `['"]` (replaceRE $closed "" $cmd) 1) (findRE `\\$` $line 1) -}}
-      {{- if not $open -}}
-        {{- $copy = $copy | append ($cmd | replaceRE `^\s*\$ ` "" | replaceRE $comment "$1") -}}
+      {{- if $heredoc -}}
+        {{- $open = ne (trim $line " \t") $heredoc -}}
+        {{- if not $open -}}
+          {{- $copy = $copy | append ($cmd | replaceRE `^\s*\$ ` "") -}}
+          {{- $heredoc = "" -}}
+        {{- end -}}
+      {{- else -}}
+        {{- /* Without closed quotes, escapes and comments, a quote is still open, and
+              a backslash at the end is a continuation. */ -}}
+        {{- $rest := replaceRE $comment "$2" $cmd -}}
+        {{- $open = findRE `['"]|(?:\\|\|\s*|&&\s*)$` $rest 1 -}}
+        {{- with findRESubmatch `(?:^|[^<])<<-?\s*\\?['"]?(\w+)` $line 1 -}}
+          {{- $heredoc = index . 0 1 -}}
+          {{- $open = true -}}
+        {{- end -}}
+        {{- if not $open -}}
+          {{- $copy = $copy | append ($cmd | replaceRE `^\s*\$ ` "" | replaceRE $comment "${1}${2}") -}}
+        {{- end -}}
       {{- end -}}
     {{- else if findRE `^\s*(#.*)?$` $line 1 -}}
       {{- /* Belongs to the next line, whether that's a command or output. */ -}}
@@ -72,7 +95,7 @@
     {{- end -}}
   {{- end -}}
   {{- if $open -}}
-    {{- warnf "shell code block: a command has an unclosed quote or a trailing backslash, so its output is colored as shell: %s" .Position -}}
+    {{- warnf "shell code block: a command isn't finished, for example because of an unclosed quote, so its output is colored as shell: %s" .Position -}}
     {{- $copy = $copy | append ($cmd | replaceRE `^\s*\$ ` "") -}}
   {{- end -}}
   {{- range $above -}}{{- $buf = $buf | append . -}}{{- end -}}

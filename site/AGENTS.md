@@ -310,6 +310,12 @@ Without the label, output is plain text. The label applies to all the output in 
 name any language that Hugo highlights. `layouts/_default/_markup/render-codeblock-shell.html` does
 the coloring. It works only on `shell` blocks, not `sh`.
 
+A command can continue on the next line after a backslash, `|`, `||` or `&&`, inside quotes, or in a
+heredoc. Any other line below a command is output, until the next `$`. So give every command a `$`,
+and don't show output that has a line starting with `$`.
+
+The site's copy button copies only the commands.
+
 ### Right-hand TOC
 
 Every docs page shows the right-hand "On this page" TOC, so the layout is the same from

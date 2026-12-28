@@ -121,7 +121,7 @@ If an object has no `required` list, any of its fields can be missing.
 A command can have more than one JSON Schema, because its arguments and flags can change the output.
 For example, `sq inspect` leaves out the tables if you add `--overview`:
 
-```shell
+```shell {output=json}
 $ sq inspect @tutorial_db --jsonschema | jq '.properties | has("tables")'
 true
 

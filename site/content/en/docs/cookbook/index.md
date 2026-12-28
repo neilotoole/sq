@@ -123,7 +123,11 @@ $ cat actor.jsona
 [2, "NICK", "WAHLBERG", "2006-02-15T04:34:33Z"]
 [3, "ED", "CHASE", "2006-02-15T04:34:33Z"]
 [...]
+```
 
+Add the file as a source, and import its data:
+
+```shell
 $ sq add actor.jsona --handle @actor_jsona
 @actor_jsona  jsona  actor.jsona
 
@@ -142,7 +146,11 @@ $ cat actor.jsonl
 {"actor_id": 2, "first_name": "NICK", "last_name": "WAHLBERG", "last_update": "2006-02-15T04:34:33Z"}
 {"actor_id": 3, "first_name": "ED", "last_name": "CHASE", "last_update": "2006-02-15T04:34:33Z"}
 [...]
+```
 
+Add the file as a source, and import its data:
+
+```shell
 $ sq add actor.jsonl --handle @actor_jsonl
 @actor_jsonl  jsonl  actor.jsonl
 
