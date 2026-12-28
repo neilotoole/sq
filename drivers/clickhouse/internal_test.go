@@ -523,8 +523,8 @@ func TestParseSemver(t *testing.T) {
 	}
 }
 
-// TestInvalidLocation_OmitsCredentials checks the URL, the quoted parse
-// error cause and the opening debug log. No server is contacted.
+// TestInvalidLocation_OmitsCredentials checks the error and the opening debug
+// log. No server is contacted.
 func TestInvalidLocation_OmitsCredentials(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -538,8 +538,7 @@ func TestInvalidLocation_OmitsCredentials(t *testing.T) {
 	_, validationErr := d.ValidateSource(src)
 	_, openErr := d.Open(lg.NewContext(context.Background(), log), src, driver.ModeReadOnly)
 	for _, err := range []error{validationErr, openErr} {
-		require.ErrorContains(t, err, "parse clickhouse location")
-		require.ErrorContains(t, err, "invalid port")
+		require.EqualError(t, err, "invalid source location for @ch: invalid port at byte 47")
 	}
 	for _, msg := range []string{
 		validationErr.Error(), fmt.Sprintf("%+v", validationErr),

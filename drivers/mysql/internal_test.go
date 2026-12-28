@@ -137,11 +137,11 @@ func TestDSNFromLocation_ErrorOmitsSecrets(t *testing.T) {
 		wantReason string
 	}{
 		{"mysql://alice:s3cret@db:x/sakila", "invalid port"},
-		{"mysql://alice:s3cret@db:3306/sakila\n", "invalid control character"},
+		{"mysql://alice:s3cret@db:3306/sakila\n", "control character isn't allowed"},
 		{"mysql://alice:s3cret/pa55@db/sakila", "invalid port"},
 		{"mysql://alice:s3cret", "invalid port"},
-		{"mysql://alice:%zzs3cret@db/sakila", "invalid URL escape"},
-		{"mysql://alice:s3cret@db/sakila?parseTime=maybe", "invalid bool value: maybe"},
+		{"mysql://alice:%zzs3cret@db/sakila", "invalid percent-encoding"},
+		{"mysql://alice:s3cret@db/sakila?parseTime=maybe", "invalid param {parseTime}"},
 		{"mysql://alice:1234/x@s3cret/z@db", "invalid source location"},
 		{"mysqlx://alice:s3cret", "invalid source location"},
 	}

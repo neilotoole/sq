@@ -1,8 +1,11 @@
 package location
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -142,10 +145,46 @@ func (l Loc) Err() error {
 	if !ok || p.err == nil {
 		return nil
 	}
-	if p.err.offset < 0 {
-		return errz.Errorf("invalid %s location: %s", p.typ, p.err.problem)
+	return errz.Errorf("invalid %s location: %s", p.typ, p.err.reason())
+}
+
+// InvalidReason returns why the library of l's driver can't parse l, which is resolved, or "" if
+// sq can't tell. It never quotes l, other than the name of a param. Arg libErr is the library's
+// error, which can quote a secret, and accepts returns true if the library can parse text.
+//
+// If libErr's text is one of known, that's the reason. Otherwise, if l doesn't parse, it's the
+// reason that Err gives. Otherwise, it's "invalid param {name}" for the first param without which
+// the library accepts l. If libErr is about a file, the reason that the OS gives is added.
+//
+// A param isn't named if it has no "=", or if l is Ambiguous, because its name can then be part of
+// a password.
+func (l Loc) InvalidReason(libErr error, accepts func(text string) bool, known ...string) string {
+	if libErr != nil && slices.Contains(known, libErr.Error()) {
+		return libErr.Error()
 	}
-	return errz.Errorf("invalid %s location: %s at byte %d", p.typ, p.err.problem, p.err.offset+1)
+	d := l.data()
+	p, ok := d.parse()
+	switch {
+	case !ok:
+		return ""
+	case p.err != nil:
+		return p.err.reason()
+	case p.ambiguous():
+		return ""
+	}
+
+	for _, pt := range p.parts {
+		if pt.kind != partParam || pt.bare || !accepts(d.text[:pt.whole.start]+d.text[pt.whole.end:]) {
+			continue
+		}
+		name, _, _ := strings.Cut(d.text[pt.whole.start:pt.whole.end], "=")
+		reason := "invalid param {" + strings.TrimSpace(name) + "}"
+		if pathErr, ok := errors.AsType[*fs.PathError](libErr); ok {
+			reason += ": " + pathErr.Err.Error() // Not all of it, which has the path.
+		}
+		return reason
+	}
+	return ""
 }
 
 // Kind returns the kind of location, as KindOf does.

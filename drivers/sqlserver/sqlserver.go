@@ -24,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -41,6 +42,9 @@ var _ driver.Provider = (*Provider)(nil)
 // Provider is the SQL Server implementation of driver.Provider.
 type Provider struct {
 	Log *slog.Logger
+
+	// Scrubber gets the password that the library reads from a source's location. It can be nil.
+	Scrubber *secret.Scrubber
 }
 
 // DriverFor implements driver.Provider.
@@ -49,14 +53,15 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
 }
 
 var _ driver.SQLDriver = (*driveri)(nil)
 
 // driveri is the SQL Server implementation of driver.Driver.
 type driveri struct {
-	log *slog.Logger
+	log      *slog.Logger
+	scrubber *secret.Scrubber
 
 	// schema is the schema override of the source that the driver was opened
 	// for, or empty. SQL Server can't change a session's default schema, so
@@ -71,7 +76,7 @@ func (d *driveri) withSchema(schma string) *driveri {
 	if schma == d.schema {
 		return d
 	}
-	return &driveri{log: d.log, schema: schma}
+	return &driveri{log: d.log, scrubber: d.scrubber, schema: schma}
 }
 
 // qualify returns tbl with d's schema override, if tbl has no schema and d has
@@ -266,39 +271,71 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-// connInput returns the connection string that doOpen passes to go-mssqldb.
-func connInput(ctx context.Context, src *source.Source) (string, error) {
-	log := lg.FromContext(ctx)
-	loc := src.Location.Reveal()
-	cfg, err := msdsn.Parse(loc)
+// connInput returns the connection string that doOpen passes to go-mssqldb, and the config that
+// go-mssqldb reads from src's location.
+func connInput(ctx context.Context, src *source.Source) (string, msdsn.Config, error) {
+	connStr, cfg, err := connString(src, src.Location.Reveal())
 	if err != nil {
-		return "", errw(err)
+		return "", cfg, locationError(src, err)
 	}
 	if src.Catalog != "" {
-		cfg.Database = src.Catalog
-		loc = cfg.URL().String()
-
-		log.Debug(
+		lg.FromContext(ctx).Debug(
 			"Using catalog as database in connection string",
 			lga.Src, src,
 			lga.Catalog, src.Catalog,
-			lga.Conn, location.ParseLiteral(drivertype.MSSQL, loc).Display(),
+			lga.Conn, location.ParseLiteral(drivertype.MSSQL, connStr).Display(),
 		)
 	}
+	return connStr, cfg, nil
+}
 
+// connString returns the connection string for loc, which is the text of src's location or like it,
+// and the config that go-mssqldb reads from loc. The error can quote loc.
+func connString(src *source.Source, loc string) (connStr string, cfg msdsn.Config, err error) {
+	defer func() {
+		// Config.URL panics for "server=np:db;protocol=tcp".
+		if r := recover(); r != nil {
+			err = errz.Errorf("go-mssqldb: %v", r)
+		}
+	}()
+
+	if cfg, err = msdsn.Parse(loc); err != nil {
+		return "", cfg, errz.Err(err)
+	}
+	if src.Catalog != "" {
+		cfg.Database = src.Catalog
+	}
 	cfg.DialTimeout = driver.OptConnOpenTimeout.Get(src.Options)
-	return cfg.URL().String(), nil
+	return cfg.URL().String(), cfg, nil
+}
+
+// locationError returns the error for src if go-mssqldb can't parse its location, or the
+// connection string for it. Arg err is go-mssqldb's error.
+func locationError(src *source.Source, err error) error {
+	accepts := func(text string) bool {
+		connStr, _, parseErr := connString(src, text)
+		if parseErr == nil {
+			_, parseErr = msdsn.Parse(connStr) // As mssql.NewConnector does.
+		}
+		return parseErr == nil
+	}
+	return driver.LocationError(src, err, accepts,
+		"database must be specified when ApplicationIntent is ReadOnly")
 }
 
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
-	loc, err := connInput(ctx, src)
+	connStr, cfg, err := connInput(ctx, src)
 	if err != nil {
 		return nil, err
 	}
+	d.scrubber.AddExcept(
+		[]string{string(drivertype.MSSQL), cfg.User, cfg.Host, cfg.Instance, cfg.Database},
+		cfg.Password, cfg.ChangePassword,
+	)
 
-	impl, err := mssql.NewConnector(loc)
+	impl, err := mssql.NewConnector(connStr)
 	if err != nil {
-		return nil, errw(err)
+		return nil, locationError(src, err)
 	}
 
 	db := sql.OpenDB(&connector{Connector: impl})

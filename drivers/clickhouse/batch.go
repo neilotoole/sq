@@ -25,17 +25,8 @@ import (
 // batchOptions returns the options of the native connection that NewBatchInsert
 // opens for src.
 func batchOptions(src *source.Source) (*chv2.Options, error) {
-	loc, _, err := connLocation(src)
-	if err != nil {
-		return nil, err
-	}
-
-	// Parse the DSN to get native connection options.
-	opts, err := chv2.ParseDSN(loc)
-	if err != nil {
-		return nil, errz.Wrapf(err, "parse clickhouse DSN for batch insert")
-	}
-	return opts, nil
+	_, opts, _, err := connLocation(src)
+	return opts, err
 }
 
 // NewBatchInsert implements driver.SQLDriver. It uses clickhouse-go's native

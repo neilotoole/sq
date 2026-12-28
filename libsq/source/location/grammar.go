@@ -2,6 +2,7 @@ package location
 
 import (
 	"cmp"
+	"strconv"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -76,6 +77,14 @@ type parsed struct {
 type syntaxError struct {
 	problem string
 	offset  int // -1 if unknown
+}
+
+// reason returns the problem, and where it is, if that's known.
+func (e *syntaxError) reason() string {
+	if e.offset < 0 {
+		return e.problem
+	}
+	return e.problem + " at byte " + strconv.Itoa(e.offset+1)
 }
 
 // isURL returns true if p is a URL, not a keyword string.

@@ -13,12 +13,14 @@ import (
 	"strings"
 	"time"
 
+	goora "github.com/sijms/go-ora/v2"
+	"github.com/sijms/go-ora/v2/configurations"
+
 	"github.com/neilotoole/sq/drivers/internal/dbprops"
 	"github.com/neilotoole/sq/drivers/oracle/orshared"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -26,6 +28,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -39,6 +42,10 @@ import (
 // Provider is the Oracle implementation of driver.Provider.
 type Provider struct {
 	Log *slog.Logger
+
+	// Scrubber gets the passwords that go-ora reads from a source's location, or from the wallet
+	// that it names. It can be nil.
+	Scrubber *secret.Scrubber
 }
 
 // DriverFor implements driver.Provider.
@@ -47,14 +54,15 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
 }
 
 var _ driver.SQLDriver = (*driveri)(nil)
 
 // driveri is the Oracle implementation of driver.Driver.
 type driveri struct {
-	log *slog.Logger
+	log      *slog.Logger
+	scrubber *secret.Scrubber
 }
 
 // ConnParams implements driver.SQLDriver.
@@ -252,15 +260,39 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-// connInput returns the DSN that doOpen passes to go-ora.
-func connInput(src *source.Source) (string, error) {
-	// go-ora doesn't parse the location until it connects, and its error for an
-	// invalid URL quotes all of it, including the password.
-	if _, err := url.Parse(src.Location.Reveal()); err != nil {
-		return "", errz.Wrapf(httpz.URLErrorReason(err), "invalid source location for %s", src.Handle)
+// connInput returns the DSN that doOpen passes to go-ora, and the config that go-ora reads from it.
+func connInput(src *source.Source) (string, *configurations.ConnectionConfig, error) {
+	dsn, cfg, err := parseLocation(src.Location.Reveal())
+	if err != nil {
+		accepts := func(text string) bool {
+			_, _, parseErr := parseLocation(text)
+			return parseErr == nil
+		}
+		return "", nil, driver.LocationError(src, err, accepts, "empty connection servers")
 	}
+	return dsn, cfg, nil
+}
 
-	return dsnFromLocation(src.Location.Reveal())
+// parseLocation implements connInput for loc, the text of a location. The error can quote loc.
+func parseLocation(loc string) (string, *configurations.ConnectionConfig, error) {
+	dsn, err := dsnFromLocation(loc)
+	if err != nil {
+		return "", nil, err
+	}
+	cfg, err := goora.ParseConfig(dsn)
+	if err != nil {
+		return "", nil, errz.Err(err)
+	}
+	return dsn, cfg, nil
+}
+
+// registerPasswords adds the passwords in cfg, which can be from a wallet, to d's scrubber.
+func (d *driveri) registerPasswords(cfg *configurations.ConnectionConfig) {
+	names := []string{string(drivertype.Oracle), cfg.UserID, cfg.ServiceName, cfg.SID}
+	for _, server := range cfg.Servers {
+		names = append(names, server.Addr)
+	}
+	d.scrubber.AddExcept(names, cfg.Password, cfg.OSPassword)
 }
 
 // doOpen opens a connection to the Oracle database. If src has a schema
@@ -269,10 +301,11 @@ func connInput(src *source.Source) (string, error) {
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
-	dsn, err := connInput(src)
+	dsn, cfg, err := connInput(src)
 	if err != nil {
 		return nil, err
 	}
+	d.registerPasswords(cfg)
 
 	var connector sqldriver.Connector = &goConnector{dsn: dsn}
 	if src.Schema != "" {
@@ -297,13 +330,13 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 // TIME ZONE values aren't affected by the option.
 //
 // It returns an error if loc sets the option to something that isn't a time zone
-// name. go-ora ignores such a value, and uses the server's offset.
+// name. go-ora ignores such a value, and uses the server's offset. The error can quote loc.
 func dsnFromLocation(loc string) (string, error) {
 	const param = "SERVER LOCATION"
 
 	u, err := url.Parse(loc)
 	if err != nil {
-		// doOpen has already rejected a location that isn't a valid URL.
+		// go-ora gives the error for this, when it parses the DSN.
 		return loc, nil //nolint:nilerr
 	}
 

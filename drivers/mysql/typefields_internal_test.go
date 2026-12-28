@@ -400,7 +400,8 @@ func TestTinyInt1Bool(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := tinyInt1Bool(tc.loc, tc.o)
+			src := &source.Source{Handle: "@my", Location: location.ParseLiteral(drivertype.MySQL, tc.loc)}
+			got, err := tinyInt1Bool(src, tc.o)
 			if tc.wantErr {
 				require.Error(t, err)
 				require.NotContains(t, err.Error(), "p_ssW0rd")

@@ -41,7 +41,8 @@ func (c *goConnector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 func (c *goConnector) connect(ctx context.Context) (*conn, error) {
 	cfg, err := goora.ParseConfig(c.dsn)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // As from sql.Open: the caller wraps it.
+		// The error can quote the DSN. The driver parsed it before, so a wallet has changed since.
+		return nil, errz.New("invalid Oracle location")
 	}
 	connector, ok := goora.NewConnector(c.dsn).(*goora.OracleConnector)
 	if !ok {

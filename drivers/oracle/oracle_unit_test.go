@@ -269,10 +269,10 @@ func TestDriveri_MalformedLocation(t *testing.T) {
 		wantReason string
 	}{
 		{"port", "oracle://alice:s3cret@127.0.0.1:x/sakila", "invalid port"},
-		{"newline", "oracle://alice:s3cret@127.0.0.1:1521/sakila\n", "invalid control character"},
+		{"newline", "oracle://alice:s3cret@127.0.0.1:1521/sakila\n", "control character isn't allowed"},
 		{"slash_in_password", "oracle://alice:s3cret/pa55@127.0.0.1/sakila", "invalid port"},
 		{"no_host", "oracle://alice:s3cret", "invalid port"},
-		{"bad_escape", "oracle://alice:%zzs3cret@127.0.0.1/sakila", "invalid URL escape"},
+		{"bad_escape", "oracle://alice:%zzs3cret@127.0.0.1/sakila", "invalid percent-encoding"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
