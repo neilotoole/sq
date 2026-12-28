@@ -458,14 +458,26 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 
 // TableExists implements driver.SQLDriver. It looks in the current schema,
 // which isn't the login's own if the source has a schema override.
+//
+// A synonym in that schema counts, because rows can be inserted through it, and
+// a table can't be created with its name. ALL_OBJECTS doesn't list a synonym in
+// another user's schema, but ALL_SYNONYMS does if the login can use the object
+// it refers to. A public synonym doesn't count: it isn't in the schema, which
+// can have a table of the same name.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT COUNT(*) FROM all_objects
-WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
-  AND object_name = :1
-  AND object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')`
+	const query = `SELECT
+  (SELECT COUNT(*) FROM all_objects
+    WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+      AND object_name = :1
+      AND object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW'))
+  + (SELECT COUNT(*) FROM all_synonyms
+    WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+      AND synonym_name = :2)
+FROM dual`
 
 	var count int
-	err := db.QueryRowContext(ctx, query, strings.ToUpper(tbl)).Scan(&count)
+	name := strings.ToUpper(tbl)
+	err := db.QueryRowContext(ctx, query, name, name).Scan(&count)
 	if err != nil {
 		return false, errw(err)
 	}
