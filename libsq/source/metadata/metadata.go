@@ -86,7 +86,7 @@ type Source struct { //nolint:govet // field alignment
 	Tables []*Table `json:"tables" yaml:"tables"`
 
 	// DBProperties contains driver-specific settings in verbose output, when available.
-	// Values may be scalars, objects or arrays.
+	// Values may be scalars, objects, arrays or null.
 	DBProperties map[string]any `json:"db_properties,omitempty" yaml:"db_properties,omitempty"`
 }
 
