@@ -18,10 +18,24 @@ you can use `sq sql` to execute DB-native SQL queries or statements.
 $ sq sql 'SELECT * FROM actor WHERE actor_id < 5'
 ```
 
-{{< alert icon="👉" >}}
-The SQL argument must be a single query or statement. Behavior is undefined for more than one.
-To run several, use a [SQL script](#sql-scripts).
-{{< /alert >}}
+The SQL can have several statements. They run in order, as in a [SQL script](#sql-scripts), and all
+their results are printed:
+
+```shell
+$ sq sql "CREATE TABLE person (id INT, name TEXT);
+INSERT INTO person VALUES (1, 'Alice'), (2, 'Bob');
+SELECT * FROM person"
+id  name
+1   Alice
+2   Bob
+3 statements executed, 2 rows affected
+```
+
+If a statement fails, the changes of the statements before it are kept, on Postgres too. To undo
+them, put the statements between `BEGIN` and `COMMIT`, if the database has transactions. See
+[errors and transactions](#errors-and-transactions).
+
+With `--insert`, the SQL must be a single query.
 
 ## Active source & schema
 

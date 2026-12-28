@@ -151,6 +151,35 @@ There is already a [feature request](https://github.com/neilotoole/sq/issues/86)
 add [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite/index) support.
 {{< /alert >}}
 
+### Unreadable virtual tables
+
+A virtual table can be read only if `sq` has the module and tokenizer that the table uses. For
+example, `sq` can't read a table that uses the SpatiaLite extension, or an FTS4 table that uses the
+`icu` tokenizer.
+
+[`sq inspect`](/docs/inspect) lists such a table with the reason, and prints a warning to `stderr`:
+
+```shell
+$ sq inspect @docs
+SOURCE  DRIVER   NAME     FQ NAME       SIZE   TABLES  VIEWS  LOCATION
+@docs   sqlite3  docs.db  docs.db.main  8.0KB  2       0      sqlite3:///home/alice/docs.db
+
+NAME    TYPE     ROWS  COLS
+page    table    2     id, title
+search  virtual        unknown tokenizer: icu
+sq: warning: failed to read @docs.search: unknown tokenizer: icu
+```
+
+In JSON and YAML, the table has an [`error`](/docs/inspect/table#table-error) field, and a
+[`definition`](/docs/inspect/table#table-definition) field with the statement that declares it. For
+text output, add `--verbose` to see the declaration.
+
+If you inspect the table by name, as in `sq inspect @docs.search`, `sq` prints the same details, but
+the command fails. With `--output`, it doesn't write the file. A query on the table also fails.
+
+[`sq diff`](/docs/diff) compares the declarations and errors of such tables. With `--data`, it fails,
+because it can't read the rows.
+
 ## UUID
 
 SQLite has no UUID type, but `sq` reports a column declared `UUID` or `UUID TEXT` as kind `uuid`.
@@ -209,7 +238,9 @@ functions, and the database file itself.
 
 ### Per-table fields
 
-| Field       | Source                                                 |
-| ----------- | ------------------------------------------------------ |
-| `row_count` | live `SELECT COUNT(*) FROM "tbl"`                      |
-| `size`      | not reported: SQLite does not expose per-table storage |
+| Field        | Source                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `row_count`  | live `SELECT COUNT(*) FROM "tbl"`; `-1` if the table has an `error`                    |
+| `size`       | not reported: SQLite does not expose per-table storage                                 |
+| `error`      | SQLite's error, for a [virtual table](#unreadable-virtual-tables) that can't be opened |
+| `definition` | `sql` from `sqlite_master`, only if the table has an `error`                           |

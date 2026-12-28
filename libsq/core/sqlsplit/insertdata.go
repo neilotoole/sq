@@ -224,7 +224,7 @@ func unquoteName(tok string) string {
 // checkEnd returns an error if the statement ends without the data that it needs.
 func (i *insertScanner) checkEnd() error {
 	if (i.source == "FORMAT" && !i.hasData) || (i.source == "VALUES" && !i.hasValues) {
-		return errNoInsertData()
+		return errz.Err(ErrInsertNoData)
 	}
 	return nil
 }
@@ -247,9 +247,9 @@ func (s *Splitter) scanInsert(scan *verbScanner, insert *insertScanner, kind tok
 	return s.readInsertData()
 }
 
-func errNoInsertData() error {
-	return errz.New("INSERT has no data")
-}
+// ErrInsertNoData is the error for an INSERT whose data should follow it, but
+// doesn't. If it's sent like that, ClickHouse waits for the data.
+var ErrInsertNoData = errors.New("INSERT has no data")
 
 // readInsertData reads the data that follows a clause such as "FORMAT CSV", and
 // appends it to s.buf. It ends before a blank line, or else at the end of the
@@ -262,7 +262,7 @@ func (s *Splitter) readInsertData() error {
 		}
 	}
 	if s.peek(";") {
-		return errNoInsertData()
+		return errz.Err(ErrInsertNoData)
 	}
 	// The database skips these too, and then waits if there's nothing else.
 	for _, c := range []string{"\r", "\n"} {
@@ -287,7 +287,7 @@ func (s *Splitter) readInsertData() error {
 			s.buf = s.buf[:len(s.buf)-1]
 		}
 		if len(s.buf) == start {
-			return errNoInsertData()
+			return errz.Err(ErrInsertNoData)
 		}
 		return nil
 	}

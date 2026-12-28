@@ -152,13 +152,13 @@ func shortExamples(cmd *cobra.Command) string {
   $ sq config set format json`
 	case "config set":
 		return `  $ sq config set format json
-  $ sq config set --src @sakila conn.max-open 50
+  $ sq config set --src @sakila/pg conn.max-open 50
   $ sq config set conn.max-open --help`
 	case "config keyring create", "config keyring update":
 		return "  $ " + cmd.CommandPath() + " my_db_pw -p"
 	case "config keyring migrate":
 		return `  $ sq config keyring migrate --all --dry-run
-  $ sq config keyring migrate @sakila`
+  $ sq config keyring migrate @sakila/pg`
 	case "config export":
 		return "  $ sq config export -o sq.bak.yml"
 	case "tbl copy":

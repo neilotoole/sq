@@ -66,8 +66,8 @@ DuckDB's extension directory (`~/.duckdb` by default), so it needs network acces
 version.
 
 Extensions outside that list, such as `spatial` and community extensions, need an explicit `INSTALL`
-and `LOAD`. Do that in a [SQL script](/docs/cmd/sql#sql-scripts), ahead of the statements that need
-the extension:
+and `LOAD`. Do that in the same [`sq sql`](/docs/cmd/sql) argument or
+[SQL script](/docs/cmd/sql#sql-scripts), ahead of the statements that need the extension:
 
 ```sql
 INSTALL spatial;
@@ -75,9 +75,8 @@ LOAD spatial;
 SELECT ST_AsText(ST_Point(1, 2)) AS point;
 ```
 
-An argument to `sq sql` can't do this, because it's designed for a single statement. A `LOAD`
-followed by another statement in the same call can run, but `sq` doesn't print the rows of a query
-after the `LOAD`. `--insert` does write them.
+With `--insert`, the SQL must be a single query, so it can't have a `LOAD` first. Instead,
+save the query's result with `CREATE TABLE ... AS`, and then copy that table.
 
 ```sql
 -- Query a Parquet file directly (statically linked)
@@ -91,8 +90,8 @@ SELECT * FROM read_parquet('s3://bucket/key.parquet');
 ```
 
 DuckDB does not autoload `excel` for `COPY ... TO 'file.xlsx'`, so that
-statement works only in a SQL script that has `INSTALL excel` and `LOAD excel`
-first. It's simpler to use `sq`'s own [`--xlsx`](/docs/output#xlsx) output:
+statement works only with `INSTALL excel` and `LOAD excel` ahead of it.
+It's simpler to use `sq`'s own [`--xlsx`](/docs/output#xlsx) output:
 
 ```shell
 $ sq --xlsx .actor > actor.xlsx

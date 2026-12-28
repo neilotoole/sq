@@ -317,3 +317,30 @@ func TestSplitter_MatchesRqlite(t *testing.T) {
 		want = want[n:]
 	}
 }
+
+// TestExecStmt tests statements that run by themselves, and not in a script.
+func TestExecStmt(t *testing.T) {
+	st := newScriptTest(t)
+	for _, tc := range []struct {
+		stmt     string
+		affected int64
+		wantRecs []int // The number of records in each result.
+	}{
+		{"CREATE TABLE tbl(a INT)", 0, nil},
+		{"INSERT INTO tbl VALUES (1), (2)", 2, nil},
+		{"DELETE FROM tbl WHERE a = 1 RETURNING a", 1, []int{1}},
+		{"SELECT a FROM tbl", 0, []int{1}},
+		{"PRAGMA table_info(tbl)", 0, []int{1}},
+		{"PRAGMA cache_size = -2000", 0, nil},
+	} {
+		got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.tbl))
+		require.NoError(t, err, tc.stmt)
+		require.Equal(t, libsq.StmtResult{Results: len(tc.wantRecs), Affected: tc.affected}, got, tc.stmt)
+		var recs []int
+		for _, sink := range sinks {
+			recs = append(recs, len(sink.Recs))
+		}
+		require.Equal(t, tc.wantRecs, recs, tc.stmt)
+	}
+	require.Equal(t, 1, st.rowCount(t))
+}

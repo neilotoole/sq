@@ -62,6 +62,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret/file"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/core/secret/op"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -1095,6 +1096,23 @@ func (h *Helper) QuerySQL(src *source.Source, db sqlz.DB, query string, args ...
 		return nil, err
 	}
 	return sink, nil
+}
+
+// ExecStmt runs text, which has one statement, with libsq.ExecStmt. It returns a sink for
+// each result.
+func (h *Helper) ExecStmt(grip driver.Grip, text string) (res libsq.StmtResult, sinks []*RecordSink, err error) {
+	h.T.Helper()
+	scripter, ok := grip.SQLDriver().(driver.Scripter)
+	require.True(h.T, ok)
+	stmt, err := sqlsplit.New(strings.NewReader(text), scripter.ScriptSupport().Rules).Next()
+	require.NoError(h.T, err)
+
+	res, err = libsq.ExecStmt(h.Context, grip, stmt, func(int) (libsq.RecordWriter, error) {
+		sink := &RecordSink{}
+		sinks = append(sinks, sink)
+		return output.NewRecordWriterAdapter(h.Context, sink), nil
+	})
+	return res, sinks, err
 }
 
 // QuerySLQ executes the SLQ query. Args are predefined variables for

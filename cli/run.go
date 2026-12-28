@@ -454,7 +454,7 @@ func lockReloadConfigContext(ctx context.Context) (unlock func(), err error) {
 	err = lock.Lock(ctx, lockTimeout)
 	bar.Stop()
 	if err != nil {
-		return nil, errz.Wrap(err, "acquire config lock")
+		return nil, config.WrapDirErr(err, filepath.Dir(lock.String()), "acquire config lock")
 	}
 
 	if ru.ConfigStore.Exists() {
@@ -507,8 +507,8 @@ func lockUpdateConfig(cmd *cobra.Command, fn func(cfg *config.Config) error) err
 	return ru.ConfigStore.Save(ctx, ru.Config)
 }
 
-// newProgressLockFunc returns a new lockfile.LockFunc that that acquires lock,
-// and displays a progress bar while doing so.
+// newProgressLockFunc returns a new lockfile.LockFunc that acquires lock, which
+// is the config lock, and displays a progress bar while doing so.
 func newProgressLockFunc(lock lockfile.Lockfile, msg string, timeout time.Duration) lockfile.LockFunc {
 	return func(ctx context.Context) (unlock func(), err error) {
 		bar := progress.FromContext(ctx).NewTimeoutWaiter(
@@ -518,7 +518,7 @@ func newProgressLockFunc(lock lockfile.Lockfile, msg string, timeout time.Durati
 		err = lock.Lock(ctx, timeout)
 		bar.Stop()
 		if err != nil {
-			return nil, errz.Wrap(err, msg)
+			return nil, config.WrapDirErr(err, filepath.Dir(lock.String()), msg)
 		}
 		return func() {
 			if err = lock.Unlock(); err != nil {

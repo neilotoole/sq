@@ -228,6 +228,113 @@ func ExecScript(ctx context.Context, grip driver.Grip, r io.Reader, opts ScriptO
 	return res, nil
 }
 
+// StmtResult says what the statement of ExecStmt did.
+type StmtResult struct {
+	// Results is the number of results. See ScriptResult.Results.
+	Results int
+
+	// Affected is the number of rows that the database reports as affected. It's
+	// dialect.RowsAffectedUnsupported if that's not known, although some may be.
+	Affected int64
+}
+
+// ErrStmtClass is the error of ExecStmt for a statement that
+// driver.ScriptSupport.Classify refuses. The statement hasn't run.
+var ErrStmtClass = errors.New("statement can't be classified")
+
+// ExecStmt runs stmt, which was split from its SQL with the Rules of the driver of grip,
+// a driver.Scripter. Whether it's a query or not, ExecStmt writes all its results, each
+// to a writer from newRecordWriter. See ScriptOpts.NewRecordWriter.
+//
+// Compare to ExecScript: stmt isn't in a script, so its changes are committed if that's
+// what the database does for a statement by itself, and a transaction that it begins is
+// lost. The connection isn't used again. The error is like that of ExecSQL or QuerySQL.
+//
+// The returned StmtResult is valid even if there's an error. The caller is responsible
+// for closing grip.
+func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
+	newRecordWriter func(n int) (RecordWriter, error),
+) (res StmtResult, err error) {
+	dlct := grip.SQLDriver().Dialect()
+	scripter, ok := grip.SQLDriver().(driver.Scripter)
+	if !ok {
+		return res, errz.Errorf("SQL scripts are not supported for %s", dlct.Type)
+	}
+	support := scripter.ScriptSupport()
+	class, err := support.Classify(stmt)
+	if err != nil {
+		return res, errz.Err(errors.Join(ErrStmtClass, err))
+	}
+	class.Query = class.Query || class.QueryAlone
+	mode, modeErr := dlct.ExecModeFor(stmt.Text)
+
+	db, err := grip.DB(ctx)
+	if err != nil {
+		return res, err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return res, errz.Err(err)
+	}
+	defer func() { closeQueryConn(lg.FromContext(ctx), conn, err) }()
+
+	var scriptRes ScriptResult
+	x := &scriptExec{
+		grip:     grip,
+		conn:     conn,
+		opts:     ScriptOpts{NewRecordWriter: newRecordWriter},
+		res:      &scriptRes,
+		support:  support,
+		noScript: true,
+		isStmt:   modeErr == nil && mode != dialect.ExecModeQuery,
+	}
+	if class.QueryArgs && support.QueryArgs != nil {
+		if x.queryArgs, err = support.QueryArgs(conn); err != nil {
+			return res, err
+		}
+	}
+
+	stmt.Text = stmt.Lead + stmt.Text
+	switch {
+	case stmt.CopyData != nil:
+		x.bar = newScriptBar(ctx, 0)
+		defer x.bar.Stop()
+		res.Affected, err = x.copyIn(ctx, stmt)
+	case class.Query:
+		res.Affected, err = x.queryAffected(ctx, stmt.Text, class)
+		if !class.ChangesRows {
+			res.Affected = 0
+		}
+	default:
+		res.Affected, err = ExecSQL(ctx, grip, conn, stmt.Text)
+	}
+	res.Results = scriptRes.Results
+	if err == nil && res.Affected == 0 && (dlct.IsRowsAffectedUnsupported ||
+		(res.Results == 0 && support.Affected == nil && mayChangeUncounted(stmt, class))) {
+		res.Affected = dialect.RowsAffectedUnsupported
+	}
+	return res, err
+}
+
+// mayChangeUncounted returns true if stmt can change rows without a count of them. It
+// can do that by running other code, for example.
+func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
+	if class.ChangesRows {
+		return false
+	}
+	switch stmt.Verb {
+	case "", "SELECT", "WITH", "CALL", "EXECUTE", "DECLARE":
+		return true
+	case "ALTER":
+		return class.Query // For example, it's about a partition in MySQL.
+	case "BEGIN":
+		// Without a semicolon in it, it begins a transaction.
+		return strings.Contains(strings.TrimSuffix(stmt.Text, ";"), ";")
+	default:
+		return false
+	}
+}
+
 // checkStmt is for stmt, which has completed on db without a script. If its result is
 // bad all the same, checkStmt returns an error. See driver.ScriptSupport.Check.
 func checkStmt(ctx context.Context, grip driver.Grip, db sqlz.DB, stmt string) error {
@@ -269,6 +376,12 @@ type scriptExec struct {
 
 	// queryArgs is from driver.ScriptSupport.QueryArgs.
 	queryArgs []any
+
+	// noScript is true if there's one statement, which isn't in a script.
+	noScript bool
+
+	// isStmt is that of sqlQuery.
+	isStmt bool
 }
 
 func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
@@ -290,10 +403,7 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 	case stmt.CopyData != nil:
 		affected, err = x.copyIn(ctx, stmt)
 	case class.Query:
-		affected, err = x.query(ctx, stmt.Text, class)
-		if x.support.Affected != nil {
-			affected = x.support.Affected()
-		}
+		affected, err = x.queryAffected(ctx, stmt.Text, class)
 	default:
 		affected, err = x.execStmt(ctx, stmt.Text)
 	}
@@ -333,6 +443,16 @@ func (x *scriptExec) copyIn(ctx context.Context, stmt sqlsplit.Stmt) (affected i
 	return affected, err
 }
 
+// queryAffected calls query, and returns the number of rows that stmt changed, if it's
+// of a class that changes any.
+func (x *scriptExec) queryAffected(ctx context.Context, stmt string, class driver.StmtClass) (int64, error) {
+	written, err := x.query(ctx, stmt, class)
+	if x.support.Affected != nil {
+		return x.support.Affected(), err
+	}
+	return written, err
+}
+
 // query runs stmt, which is of the given class, waits until all of its records are
 // written, and returns how many there are.
 func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtClass) (written int64, err error) {
@@ -346,7 +466,7 @@ func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtCl
 		return 0, err
 	}
 	err = querySQL(ctx, x.grip, x.conn, recw, nil,
-		sqlQuery{text: stmt, args: x.queryArgs, more: results, inScript: true})
+		sqlQuery{text: stmt, args: x.queryArgs, more: results, inScript: !x.noScript, isStmt: x.isStmt})
 	waitErr := results.wait()
 	if err != nil {
 		return results.written, PreferWriterErr(err, waitErr)

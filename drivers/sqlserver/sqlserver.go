@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -410,6 +411,15 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	// another source.
 	tblName := d.withSchema(src.Schema).qualify(tablefq.New(tbl))
 
+	// Look up the table to reseed before deleting, so that nothing is deleted if
+	// the lookup fails.
+	var reseedName string
+	if reset {
+		if reseedName, err = baseTableName(ctx, db, tblName); err != nil {
+			return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
+		}
+	}
+
 	affected, err = sqlz.ExecAffected(ctx, db, `DELETE FROM `+tblfmt(tblName))
 	if err != nil {
 		return affected, errz.Wrapf(errw(err), "truncate: failed to delete from %q", tbl)
@@ -421,7 +431,7 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		// quoting as sp_spaceused: bracket-quote so a name with a '.' resolves
 		// as one identifier (matching the DELETE above), then single-quote the
 		// literal. Raw single-quoting diverged from the DELETE for such names.
-		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(tblName.Render(bracketQuote))+`, RESEED, 1)`)
+		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(reseedName)+`, RESEED, 1)`)
 		if err != nil {
 			if hasErrCode(err, errNoIdentityColumn) {
 				// The table has no identity column, so we can't reseed.
@@ -1018,7 +1028,54 @@ func newStmtExecFunc(stmt *sql.Stmt, db sqlz.DB, tbl tablefq.T) driver.StmtExecF
 	}
 }
 
-// setIdentityInsert enables (or disables) "identity insert" for tbl on db.
+// baseTableName returns the quoted name of the table that tbl refers to: if tbl
+// is a synonym, that's the synonym's base object, with its database and schema,
+// and otherwise it's tbl. Some statements, such as SET IDENTITY_INSERT and DBCC
+// CHECKIDENT, don't accept a synonym. It's an error if the base object is on
+// another server, or if SQL Server can't describe a query of the synonym, because
+// the base object doesn't exist, say.
+//
+// It asks SQL Server which table a query of the synonym reads, because
+// sys.synonyms has only the text of the synonym's definition. If that doesn't
+// name a schema, SQL Server doesn't look for the object as it would for that
+// name in a statement: the schema depends on the synonym's schema, among other
+// things, and the user may not be allowed to see the object. So the text could
+// mean another table.
+func baseTableName(ctx context.Context, db sqlz.DB, tbl tablefq.T) (string, error) {
+	// The last arg of the function, 2, means that if the base object is a view,
+	// the result has the view, rather than the tables that it reads. There's a row
+	// for each column, or for each error, of which 11529 only says that there are
+	// others.
+	const query = `SELECT d.source_server, d.source_database, d.source_schema, d.source_table, d.error_message
+FROM sys.synonyms AS s OUTER APPLY (
+SELECT TOP 1 * FROM sys.dm_exec_describe_first_result_set(@p2, NULL, 2)
+ORDER BY IIF(source_table IS NULL, 1, 0), IIF(error_number = 11529, 1, 0), column_ordinal
+) AS d
+WHERE s.object_id = OBJECT_ID(@p1)`
+
+	name := tbl.Render(bracketQuote)
+	var server, catalog, schma, table, errMsg sql.NullString
+	err := db.QueryRowContext(ctx, query, name, "SELECT * FROM "+name).
+		Scan(&server, &catalog, &schma, &table, &errMsg)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return name, nil // Not a synonym.
+	case err != nil:
+		return "", errw(err)
+	case server.String != "":
+		return "", errz.Errorf("synonym %s refers to an object on another server", name)
+	case catalog.String == "" || schma.String == "" || table.String == "":
+		if errMsg.String == "" {
+			return "", errz.Errorf("can't find what synonym %s refers to", name)
+		}
+		return "", errz.Errorf("can't find what synonym %s refers to: %s", name, errMsg.String)
+	default:
+		return tablefq.T{Catalog: catalog.String, Schema: schma.String, Table: table.String}.Render(bracketQuote), nil
+	}
+}
+
+// setIdentityInsert enables (or disables) "identity insert" for tbl on db. If
+// tbl is a synonym, that's for the table it refers to.
 // SQLServer is fussy about inserting values to the identity col. This
 // error can be returned from the driver:
 //
@@ -1033,8 +1090,13 @@ func setIdentityInsert(ctx context.Context, db sqlz.DB, tbl tablefq.T, on bool) 
 		mode = "OFF"
 	}
 
-	query := fmt.Sprintf("SET IDENTITY_INSERT %s %s", tblfmt(tbl), mode)
-	_, err := db.ExecContext(ctx, query)
+	name, err := baseTableName(ctx, db, tbl)
+	if err != nil {
+		return errz.Wrapf(err, "failed to SET IDENTITY INSERT %s %s", tblfmt(tbl), mode)
+	}
+
+	query := fmt.Sprintf("SET IDENTITY_INSERT %s %s", name, mode)
+	_, err = db.ExecContext(ctx, query)
 	return errz.Wrapf(errw(err), "failed to SET IDENTITY INSERT %s %s", tblfmt(tbl), mode)
 }
 

@@ -149,7 +149,12 @@ func runCopyFanIn(ctx context.Context, readers []func(context.Context) error,
 func newJoinDestTableHook(destTbl tablefq.T) DBWriterPreWriteHook {
 	write := func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
 		destTblDef := schema.NewTable(destTbl.Table, recMeta.Names(), recMeta.Kinds())
-		if err := destGrip.SQLDriver().CreateTable(ctx, tx, destTblDef); err != nil {
+		drvr := destGrip.SQLDriver()
+		createTable := drvr.CreateTable
+		if joinCreator, ok := drvr.(driver.JoinTableCreator); ok {
+			createTable = joinCreator.CreateJoinTable
+		}
+		if err := createTable(ctx, tx, destTblDef); err != nil {
 			return true, errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTbl)
 		}
 		return true, nil
@@ -223,7 +228,12 @@ func (b *copyBuffer) Open(_ context.Context, cancelFn context.CancelFunc, recMet
 	chan<- record.Record, <-chan error, error,
 ) {
 	b.recCh = make(chan record.Record, b.bufSize)
-	b.meta = recMeta
+	// QuerySQL keeps converting rows after Open, and converting a row can set
+	// the kind of a column whose kind was unknown (record.SetKindIfUnknown).
+	// Keep the metadata as it was at Open, before any row is converted, so the
+	// destination table is created from the same kinds the writer received.
+	// See sq#1629.
+	b.meta = recMeta.Clone()
 	b.cancelFn = cancelFn
 	close(b.metaReady)
 	return b.recCh, b.errCh, nil

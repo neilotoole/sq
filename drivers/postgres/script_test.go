@@ -510,3 +510,47 @@ func countStmts(ctx context.Context, conn *pgconn.PgConn, script string) (int, e
 	results, err := conn.Exec(ctx, script).ReadAll()
 	return len(results), err
 }
+
+// TestExecStmt tests statements that run by themselves, and not in a script.
+func TestExecStmt(t *testing.T) {
+	tu.SkipShort(t, true)
+	st := newScriptTest(t)
+	for _, tc := range []struct {
+		stmt     string
+		affected int64
+		wantRecs []int // The number of records in each result.
+	}{
+		{"CREATE TABLE tbl(a INT)", 0, nil},
+		{"INSERT INTO tbl VALUES (1), (2)", 2, nil},
+		{"INSERT INTO tbl VALUES (3) RETURNING a", 1, []int{1}},
+		{"DELETE FROM tbl WHERE a = 3 RETURNING a", 1, []int{1}},
+		{"(SELECT a FROM tbl)", 0, []int{2}},
+		{"/*+ SeqScan(t) */ SELECT a FROM tbl;", 0, []int{2}},
+		{"CREATE TABLE tbl2 AS SELECT a FROM tbl", 2, nil},
+		{"SELECT INTO tbl3 FROM tbl", 2, nil},
+		{"SELECT a AS \"into\" INTO tbl4 FROM tbl", 2, nil},
+		{"SELECT a AS \"into\" FROM tbl", 0, []int{2}},
+		{"COPY tbl FROM STDIN;\n7\n8\n\\.\n", 2, nil},
+		{"BEGIN", 0, nil},
+	} {
+		got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.schema+".t"))
+		require.NoError(t, err, tc.stmt)
+		require.Equal(t, libsq.StmtResult{Results: len(tc.wantRecs), Affected: tc.affected}, got, tc.stmt)
+		var recs []int
+		for _, sink := range sinks {
+			recs = append(recs, len(sink.Recs))
+		}
+		require.Equal(t, tc.wantRecs, recs, tc.stmt)
+	}
+	require.Equal(t, int64(4), st.rowCount(t))
+}
+
+// TestExecScript_NoImplicitTx verifies that each statement commits by itself. If the
+// statements were sent together, Postgres would undo the first.
+func TestExecScript_NoImplicitTx(t *testing.T) {
+	tu.SkipShort(t, true)
+	st := newScriptTest(t)
+	_, err := st.exec("CREATE TABLE t(a INT); INSERT INTO t VALUES (1); INSERT INTO nope VALUES (2)")
+	require.ErrorContains(t, err, "statement 4 failed (3 completed)")
+	require.Equal(t, int64(1), st.rowCount(t))
+}

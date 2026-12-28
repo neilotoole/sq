@@ -30,7 +30,7 @@ $ sq config export -o sq.bak.yml
 ## `--expand`
 
 `--expand` resolves every `${scheme:path}` [placeholder](/docs/secrets#placeholders) (`keyring`,
-`env`, `file`) and splices the fetched value into the exported `location`. The result is a fully
+`env`, `file`, `op`) and splices the fetched value into the exported `location`. The result is a fully
 self-contained snapshot suitable for moving between machines, at the cost of writing every
 referenced secret in plaintext (which is the intent of `--expand` anyway).
 
@@ -38,17 +38,16 @@ Because the exported file is itself a config, its locations are templates: any `
 resolved value is written as
 [`$$`](/docs/secrets#literal-dollar-signs), so that the export connects
 byte-identically when used as `sq.yml`. To see resolved values in raw literal form, use
-the display commands, e.g. `sq ls -v --expand`.
+the display commands, e.g. `sq ls -v --expand --reveal`.
 
 ```shell
 $ sq config export --expand -o sq.bak.yml
 ```
 
-If a referenced keyring entry, environment variable, or file is missing,
+If a referenced keyring entry, envar, file, or 1Password field is missing,
 the export errors with the failing source's handle.
 
-For the broader picture (how `--expand` differs from `--reveal`, the
-placeholder grammar, the threat model), see
+For how placeholders work, and how `--expand` differs from `--reveal`, see
 [Secrets](/docs/secrets#expanding-placeholders).
 
 See the [config](/docs/config) section for an overview of `sq`

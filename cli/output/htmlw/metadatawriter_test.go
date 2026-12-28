@@ -411,3 +411,28 @@ func TestHTMLERD_UnknownRowCount(t *testing.T) {
 	require.NoError(t, w.TableMetadata(tbl))
 	require.Contains(t, buf.String(), `<p class="summary">table · 0 rows</p>`)
 }
+
+// TestMetadataWriter_tableError verifies that a table with an Error shows
+// the error under its heading, in both source and single-table output.
+func TestMetadataWriter_tableError(t *testing.T) {
+	bad := &metadata.Table{Name: "bad", TableType: "virtual", RowCount: -1, Error: "no such module: <sq_missing>"}
+	ok := &metadata.Table{
+		Name: "ok", TableType: "table",
+		Columns: []*metadata.Column{{Name: "id", ColumnType: "INTEGER"}},
+	}
+	const want = `<p class="error"><strong>Error:</strong> no such module: &lt;sq_missing&gt;</p>`
+
+	buf := &bytes.Buffer{}
+	w := htmlw.NewMetadataWriter(buf, output.NewPrinting(), false)
+	require.NoError(t, w.TableMetadata(bad))
+	require.Contains(t, buf.String(), want)
+
+	buf.Reset()
+	src := &metadata.Source{
+		Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
+		Tables: []*metadata.Table{bad, ok},
+	}
+	require.NoError(t, w.SourceMetadata(src, true))
+	require.Contains(t, buf.String(), want)
+	require.Equal(t, 1, bytes.Count(buf.Bytes(), []byte(`<p class="error">`)))
+}
