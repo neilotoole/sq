@@ -97,11 +97,11 @@ func TestScrubber_Catalog(t *testing.T) {
 	require.NoError(t, err)
 
 	src := &source.Source{Handle: "@h", Catalog: "master", Location: location.ParseLiteral(drivertype.MSSQL,
-		"sqlserver://sa:sakila@127.0.0.1:1?database=sakila")}
+		"sqlserver://sa:sakila@127.0.0.1:1?database=sakila&change%20password=hunter2")}
 	require.Error(t, drvr.Ping(t.Context(), src, driver.ModeReadOnly)) // The port is closed.
 
 	const text = `Cannot open database "sakila", or "master"`
-	require.Equal(t, text, scrubber.Scrub(text))
+	require.Equal(t, text+": xxxxx", scrubber.Scrub(text+": hunter2"))
 }
 
 // TestInvalidEPAEnvar checks that the location isn't blamed for a bad value of the envar that

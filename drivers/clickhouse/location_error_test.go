@@ -77,9 +77,9 @@ func TestScrubber_Schema(t *testing.T) {
 	require.NoError(t, err)
 
 	src := &source.Source{Handle: "@h", Schema: "other", Location: location.ParseLiteral(drivertype.ClickHouse,
-		"clickhouse://alice:sakila@127.0.0.1:1/sakila")}
+		"clickhouse://alice:sakila@127.0.0.1:1/sakila?http_proxy=http://bob:hunter2@127.0.0.1:1")}
 	require.Error(t, drvr.Ping(t.Context(), src, driver.ModeReadOnly)) // The port is closed.
 
 	const text = "Database sakila does not exist, or other"
-	require.Equal(t, text, scrubber.Scrub(text))
+	require.Equal(t, text+": xxxxx", scrubber.Scrub(text+": hunter2"))
 }
