@@ -599,6 +599,10 @@ func TestQuery_backslash(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, setting, stringz.Val(sink.Recs[0][0]))
 
+			// Before version 10, a string constant in a subquery's result has no
+			// type, and comparing it is an error, with or without a backslash.
+			canMatchLiteralCol := th.DBSemverAtLeast(sakila.Pg, "v10.0.0")
+
 			for _, text := range []string{
 				`a\`,
 				`\`,
@@ -609,12 +613,18 @@ func TestQuery_backslash(t *testing.T) {
 				`\x41\101`,
 			} {
 				lit := stringz.EncodeStringLiteral(text)
-				for _, query := range []string{
+				queries := []string{
 					// The text as a value: it must come back unchanged, and equal itself.
 					`.actor | .[0:1] | ` + lit + `:x`,
-					`.actor | .[0:1] | ` + lit + `:x | where(.x == $v)`,
-					`.actor | .[0:1] | ` + lit + `:x | where(contains(.x, ` + lit + `))`,
-				} {
+					`.actor | where(` + lit + ` == $v) | .[0:1] | ` + lit + `:x`,
+				}
+				if canMatchLiteralCol {
+					queries = append(queries,
+						`.actor | .[0:1] | `+lit+`:x | where(.x == $v)`,
+						`.actor | .[0:1] | `+lit+`:x | where(contains(.x, `+lit+`))`,
+					)
+				}
+				for _, query := range queries {
 					sink, err := th.QuerySLQWithContext(src.Handle+query, &libsq.QueryContext{
 						Collection: coll, Grips: th.Grips(), Args: map[string]any{"v": text},
 					})
