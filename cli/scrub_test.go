@@ -222,11 +222,17 @@ func TestCmdAdd_InvalidLocationScrubbed(t *testing.T) {
 			want:   "unknown param {xxxxx}",
 		},
 		{
-			// The driver checks the params in random order, so the error can name either.
+			// The other param is valid, because the driver checks them in random order.
 			name:   "unescaped ampersand",
-			loc:    "cassandra://alice@127.0.0.1:1/ks?password=hun&ter2pass",
+			loc:    "cassandra://alice@127.0.0.1:1/ks?timeout=1s&ter2pass",
 			secret: "ter2pass",
-			want:   "unknown param {",
+			want:   "unknown param {xxxxx}",
+		},
+		{
+			name:   "param with no value",
+			loc:    "cassandra://alice:hunter2pass@127.0.0.1:1/ks?tls",
+			secret: "hunter2pass",
+			want:   "param {tls}: ",
 		},
 		{
 			name:   "unescaped question mark",

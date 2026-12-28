@@ -1,6 +1,7 @@
 package location
 
 import (
+	"cmp"
 	"encoding/base64"
 	"net/url"
 	"regexp"
@@ -188,7 +189,7 @@ func pieces(typ drivertype.Type, text string) []string {
 	for start := 0; start < len(text); {
 		end := indexFrom(text, start, delims)
 		word := text[start:end]
-		isName := end < len(text) && text[end] == '=' && ClassifyParam(drivertype.Pg, word) != ParamUnlisted
+		isName := end < len(text) && text[end] == '=' && ClassifyParam(typ, word) != ParamUnlisted
 		if !isName && !isOrdinary(word) {
 			words = append(words, word)
 		}
@@ -202,7 +203,8 @@ var paramNameRegex = regexp.MustCompile(`[?&][^?&=]*=`)
 
 // paramNames has the names of params, in lower case, for the drivers that have no grammar: what
 // each driver's ConnParams returns, and the common names of the params for a login. An error can
-// quote these. Any other name could be part of a password, as in "alice:pa?ss=word@h".
+// quote these. Any other name could be part of a password, as in "alice:pa?ss=word@h". When a
+// driver gets a grammar, take its names out.
 var paramNames = []string{
 	// Login.
 	"database", "fedauth", "password", "pwd", "server", "uid", "user", "user id", "userid", "username",
@@ -244,6 +246,7 @@ var paramNames = []string{
 // digits, or if it's empty. Such a value is unlikely to be a secret, and masking it would make
 // other text hard to read.
 func isOrdinary(value string) bool {
+	value = strings.TrimSpace(value) // As the scrubber does.
 	if isPunctuation(value) {
 		return true
 	}
@@ -286,8 +289,8 @@ func (d locData) names() []string {
 
 // maskedSecrets returns the passwords and secret params that Display masks in a URL or a file
 // path, for a driver that has no grammar. Each is as it's typed, and as net/url decodes it.
-// The password of a URL is also as HTTP sends it. Display also masks the username of an HTTP
-// URL, and the password in a keyword string, but those aren't here yet.
+// A login is also as HTTP sends it. Display also masks the username of an HTTP URL, and the
+// password in a keyword string, but those aren't here yet.
 func (d locData) maskedSecrets(shown shownText) []string {
 	var values []string
 	logins := redactRawUserinfoSpans(d.text)
@@ -303,8 +306,11 @@ func (d locData) maskedSecrets(shown shownText) []string {
 	}
 	for _, sp := range secretQueryAndFragmentSpans(d.text, nil, hasURLScheme(d.text)) {
 		value := d.text[sp[0]:sp[1]]
-		if d.text[sp[0]-1] != '=' && isOrdinary(value) {
-			continue // A param with no "=", such as "?1".
+		if d.text[sp[0]-1] != '=' { // A param with no "=", such as "?1" or "?tls".
+			name := decodeEscapes(strings.ReplaceAll(value, "+", " "))
+			if isOrdinary(name) || slices.Contains(paramNames, strings.ToLower(name)) {
+				continue
+			}
 		}
 		// To net/url, a "#" ends the value, but another library can take it for part of it.
 		beforeHash, _, _ := strings.Cut(value, "#")
@@ -315,14 +321,44 @@ func (d locData) maskedSecrets(shown shownText) []string {
 			values = append(values, urlPasswords(d.typ, decoded)...)
 		}
 	}
-	// An HTTP client sends the login as base64, which a server or proxy can quote.
-	if u, err := url.Parse(d.text); err == nil {
-		if password, _ := u.User.Password(); password != "" {
-			login := u.User.Username() + ":" + password
-			values = append(values, base64.StdEncoding.EncodeToString([]byte(login)))
-		}
+	return append(values, d.httpLogins()...)
+}
+
+// httpLogins returns the logins in a URL as an HTTP client sends them, because a server or
+// proxy can quote the header.
+func (d locData) httpLogins() []string {
+	u, err := url.Parse(d.text)
+	if err != nil {
+		return nil
 	}
-	return values
+	var logins []string
+	user := u.User.Username()
+	password, _ := u.User.Password()
+	if d.typ == drivertype.ClickHouse {
+		params := u.Query()
+		if proxy, err := url.Parse(params.Get("http_proxy")); err == nil && proxy.User != nil {
+			proxyPassword, _ := proxy.User.Password()
+			logins = append(logins, basicAuth(proxy.User.Username(), proxyPassword))
+		}
+		if params.Has("username") {
+			user = params.Get("username")
+		}
+		if params.Has("password") {
+			password = params.Get("password")
+		}
+		user = cmp.Or(user, "default") // As ClickHouse's library does.
+	}
+	// The username of a file's URL can be a token.
+	isFile := hasHTTPScheme(d.text) && d.typ != drivertype.ClickHouse
+	if password != "" || isFile && user != "" {
+		logins = append(logins, basicAuth(user, password))
+	}
+	return logins
+}
+
+// basicAuth returns a login as it is in the header of an HTTP request.
+func basicAuth(user, password string) string {
+	return base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
 }
 
 // ambiguousSecrets returns every piece of a URL that could be part of the password, for a

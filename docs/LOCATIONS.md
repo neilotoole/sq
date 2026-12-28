@@ -229,11 +229,18 @@ The Postgres driver also adds the password that pgx reads. That can come from ou
 such as from `PGPASSWORD` or `~/.pgpass`.
 
 For the other drivers, `sq` masks the passwords and secret params that `Display` masks in a URL or a
-file path. A param with no `=`, as in `?hunter2`, is also masked, except as in rule 2. So is the
-base64 form of the `user:password` before the `@`, which is how HTTP sends it. If the location is
-ambiguous, so is each word after the first `:` that follows the `://`. These are left out: a value
-as in rule 2, and the text between a `?` or `&` and a `=`, if it's in the list `paramNames`. If the
-location isn't ambiguous, rules 4 and 5 apply, with the driver's name in place of `postgres`.
+file path. A param with no `=`, as in `?hunter2`, is also masked, except as in rule 2, or if it's in
+the list `paramNames`, as `tls` is. If the location isn't ambiguous, rules 4 and 5 apply, with the
+driver's name in place of `postgres`.
+
+If the location is ambiguous, `sq` also masks each word after the first `:` that follows the `://`.
+These are left out: the driver's name, a value as in rule 2, and the text between a `?` or `&` and a
+`=`, if it's in `paramNames`.
+
+A server or proxy can quote the header of a request, which has the base64 form of `user:password`.
+So `sq` masks that form of each login that it sends over HTTP. For ClickHouse, that includes a login
+in the `username` and `password` params, and the login in `http_proxy`. A login with no password is
+masked only in `http_proxy` and in the URL of a file, where the username can be an access token.
 
 ### How a value is found
 
@@ -253,8 +260,7 @@ failed for user "alice"`.
 - **Part of a secret in a parsing error,** for a driver other than Postgres. If the driver's library
   can't parse a location, `sq` can show the library's error, with the secrets masked. But the
   library can split the location differently from `sq`, and quote only a piece of a secret.
-- **A secret that isn't quoted as it is,** such as one that a server cuts short, or the base64 form
-  of a login in ClickHouse's `username` and `password` params.
+- **A secret that isn't quoted as it is,** such as one that a server cuts short.
 - **The query in an SLQ syntax error.** The error gives positions in the query, and masking would
   make them wrong.
 

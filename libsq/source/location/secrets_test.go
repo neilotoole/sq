@@ -299,6 +299,18 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		},
 		{drivertype.CSV, "https://h.example/a.csv?hunter2", nil, "hunter2", "xxxxx"},
 		{drivertype.CSV, "https://h.example/a.csv?1", nil, "1 row", "1 row"},
+		// Decoded, all but the last of these are ordinary.
+		{drivertype.CSV, "https://h.example/a.csv?%2E", nil, "dial tcp 127.0.0.1:1", "dial tcp 127.0.0.1:1"},
+		{drivertype.CSV, "https://h.example/a.csv?%31", nil, "1 row", "1 row"},
+		{drivertype.CSV, "https://h.example/a.csv?1+", nil, "1 row", "1 row"},
+		{drivertype.CSV, "https://h.example/a.csv?o%66f", nil, "off", "off"},
+		{drivertype.CSV, "https://h.example/a.csv?hunter%32", nil, "hunter%32 hunter2", "xxxxx xxxxx"},
+		// The name of a param that sq knows, with no value.
+		{
+			drivertype.Cassandra, "cassandra://alice:pw9@h/ks?tls&T%4CS_ca&tlsx", nil,
+			"param {tls}: pw9, T%4CS_ca TLS_ca tlsx", "param {tls}: xxxxx, T%4CS_ca TLS_ca xxxxx",
+		},
+		{drivertype.MSSQL, "sqlserver://h.example:1433?user+id", nil, "user id", "user id"},
 		{drivertype.Rqlite, "rqlite://127.0.0.1:1?password=123", nil, "123", "xxxxx"},
 		// The "?" is part of a file's name.
 		{drivertype.CSV, "/data/what?me.csv", nil, "me.csv", "me.csv"},
@@ -367,8 +379,8 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		},
 		{
 			drivertype.MSSQL, "sqlserver://h.example:1433?database=sales&user id=me@corp.com", nil,
-			`Login failed for user 'x', column "id" does not exist, me@corp.com sales`,
-			`Login failed for user 'x', column "id" does not exist, xxxxx@xxxxx xxxxx`,
+			`Login failed for user 'x', column "id" of database does not exist, me@corp.com sales`,
+			`Login failed for user 'x', column "id" of database does not exist, xxxxx@xxxxx xxxxx`,
 		},
 		{
 			drivertype.MSSQL, "sqlserver://h.example:1433?User%20ID=me@x9&app+name=y9", nil,
@@ -398,7 +410,9 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.MySQL, "mysql://alice:pa?ss=word@h/d", nil, "ss word", "xxxxx xxxxx"},
 		{drivertype.MySQL, "mysql://alice:pa?uid@h/d", nil, "uid", "xxxxx"},
 		{drivertype.MySQL, "mysql://alice:pa/uid=word@h/d", nil, "uid", "xxxxx"},
-		// For Postgres, sq knows the names of its own params only.
+		// For each driver, sq knows the names of its own params only.
+		{drivertype.MySQL, "mysql://alice:20/x#host=abc@h/d", nil, "host abc", "xxxxx xxxxx"},
+		{drivertype.MySQL, "mysql://alice:20/x?sslmode=abc@h/d", nil, "sslmode", "xxxxx"},
 		{pg, "postgres://alice:2024/x?uid=word@h/d", nil, "uid", "xxxxx"},
 		{pg, "postgres://alice@h/d?x=http://u:2024?uid%3Dword@h", nil, "uid", "xxxxx"},
 		// The login in the header of an HTTP request: "alice:p@ss1" and "alice:hunter2".
@@ -410,8 +424,43 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			drivertype.CSV, "https://alice:hunter2@h.example/a.csv", nil,
 			"Authorization: Basic YWxpY2U6aHVudGVyMg==", "Authorization: Basic xxxxx",
 		},
-		// "alice:", which has no password.
+		// "alice:", which has no password. For a file, the username can be a token.
 		{drivertype.Rqlite, "rqlite://alice@h", nil, "Basic YWxpY2U6", "Basic YWxpY2U6"},
+		{drivertype.ClickHouse, "http://alice@h:8123/d", nil, "Basic YWxpY2U6", "Basic YWxpY2U6"},
+		{drivertype.CSV, "https://alice@h.example/a.csv", nil, "Basic YWxpY2U6", "Basic xxxxx"},
+		{drivertype.None, "HTTPS://alice@h.example/a.csv", nil, "Basic YWxpY2U6", "Basic xxxxx"},
+		// The login of a proxy: "bob:p@ss1", and "bob:" with no password.
+		{
+			drivertype.ClickHouse, "http://h:8123/d?http_proxy=http%3A%2F%2Fbob%3Ap%2540ss1%40proxy", nil,
+			"Proxy-Authorization: Basic Ym9iOnBAc3Mx", "Proxy-Authorization: Basic xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "http://h:8123/d?http_proxy=http://bob:p%2540ss1@proxy:3128/x@y", nil,
+			"Proxy-Authorization: Basic Ym9iOnBAc3Mx", "Proxy-Authorization: Basic xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "http://h:8123/d?http_proxy=http://bob@proxy", nil,
+			"Proxy-Authorization: Basic Ym9iOg==", "Proxy-Authorization: Basic xxxxx",
+		},
+		// ClickHouse's params take precedence over the login before the "@", each on its own:
+		// "carol:p@ss2", "alice:p@ss2" and "carol:pw1".
+		{
+			drivertype.ClickHouse, "http://alice:pw1@h:8123/d?username=carol&password=p%40ss2", nil,
+			"Basic Y2Fyb2w6cEBzczI=", "Basic xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "http://alice:pw1@h:8123/d?password=p%40ss2", nil,
+			"Basic YWxpY2U6cEBzczI=", "Basic xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "http://alice:pw1@h:8123/d?username=carol", nil,
+			"Basic Y2Fyb2w6cHcx", "Basic xxxxx",
+		},
+		// "default:p@ss2". If there's no username, ClickHouse's library sends "default".
+		{
+			drivertype.ClickHouse, "http://h:8123/d?password=p%40ss2", nil,
+			"Basic ZGVmYXVsdDpwQHNzMg==", "Basic xxxxx",
+		},
 	}
 
 	for i, tc := range testCases {
