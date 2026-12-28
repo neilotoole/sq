@@ -2168,6 +2168,24 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// As above, where the group_by names the column by its alias.
+			name:         "unique-order-by-group-key-alias-join-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.staff_id-) | join(.staff:s, .staff_id) | .payment.staff_id:id, count:staff_id | group_by(.id) | .[0:2]`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7992"),
+				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "8057"),
+			},
+		},
+		{
+			// As above, where the group_by reads the column in a function.
+			name:         "unique-order-by-all-rows-group-key-func-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.staff_id-) | .[] | .staff_id:id, count:staff_id | group_by(_abs(.staff_id)) | .[0:2]`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "7992"), assertSinkCellString(1, 1, "8057")},
+		},
+		{
 			// The order_by sorts the groups, after the join, where a column
 			// needs its table's name.
 			name:            "unique-order-by-join-later-aggregate-alias-bare-col",

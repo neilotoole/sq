@@ -487,6 +487,53 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// With no join, range or ".[]", the order_by moves even if it names
+			// a grouped column: it still sorts on that column.
+			name: "unique-order-by-group-key-aggregate-alias",
+			in:   `@sakila | .payment | unique | order_by(.customer_id-) | .customer_id:id, count:customer_id | group_by(.customer_id)`,
+			want: []string{
+				`@sakila | .payment | unique`,
+				`.customer_id:id,count:customer_id | order_by(.customer_id-) | group_by(.customer_id)`,
+			},
+		},
+		{
+			// The group_by reads customer_id in a function.
+			name: "range-order-by-group-key-func-aggregate-alias",
+			in:   `@sakila | .payment | .[0:50] | order_by(.customer_id-) | count:customer_id | group_by(_abs(.CUSTOMER_ID))`,
+			want: []string{
+				`@sakila | .payment | .[0:50]`,
+				`order_by(.customer_id-)`,
+				`count:customer_id | group_by(_abs(.CUSTOMER_ID))`,
+			},
+		},
+		{
+			// The group_by names customer_id by its alias.
+			name: "unique-order-by-group-key-alias-join-aggregate-alias",
+			in:   `@sakila | .payment | unique | order_by(.customer_id-) | join(.customer:c, .customer_id) | .payment.customer_id:id, count:customer_id | group_by(.id) | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | unique | order_by(.customer_id-)`,
+				`join(.customer:c,.customer_id) | .payment.customer_id:id,count:customer_id | group_by(.id) | .[0:3]`,
+			},
+		},
+		{
+			// The group_by is after a row range that follows the aggregate.
+			name: "unique-order-by-join-aggregate-alias-range-group-key",
+			in:   `@sakila | .payment | unique | order_by(.customer_id-) | join(.customer:c, .customer_id) | count:customer_id | .[0:3] | group_by(.payment.customer_id)`,
+			want: []string{
+				`@sakila | .payment | unique | order_by(.customer_id-)`,
+				`join(.customer:c,.customer_id) | count:customer_id | .[0:3] | group_by(.payment.customer_id)`,
+			},
+		},
+		{
+			// Only the aggregate reads amount, so the order_by names its alias.
+			name: "range-order-by-aggregate-alias-of-its-column",
+			in:   `@sakila | .payment | .[0:50] | order_by(.amount-) | .customer_id, sum(.amount):amount | group_by(.customer_id)`,
+			want: []string{
+				`@sakila | .payment | .[0:50]`,
+				`.customer_id,sum(.amount):amount | order_by(.amount-) | group_by(.customer_id)`,
+			},
+		},
+		{
 			// The order_by doesn't move past ".[]" after a projection: the
 			// where could then only read the columns that it selects.
 			name: "unique-projection-order-by-all-rows-aggregate",
