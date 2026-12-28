@@ -302,20 +302,16 @@ func TestCmdSLQ_OutputFlag(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
 	tr := testrun.New(th.Context, t, nil).Add(*src)
-	outputFile, err := os.CreateTemp("", t.Name())
-	require.NoError(t, err)
+	outputFile := filepath.Join(tu.TempDir(t), "out.csv")
 
-	t.Cleanup(func() {
-		assert.NoError(t, outputFile.Close())
-		assert.NoError(t, os.Remove(outputFile.Name()))
-	})
-
-	err = tr.Exec("slq",
+	err := tr.Exec("slq",
 		"--header=false", "--csv", fmt.Sprintf("%s.%s", src.Handle, sakila.TblActor),
-		"--output", outputFile.Name())
+		"--output", outputFile)
 	require.NoError(t, err)
 
-	recs, err := csv.NewReader(outputFile).ReadAll()
+	got, err := os.ReadFile(outputFile)
+	require.NoError(t, err)
+	recs, err := csv.NewReader(bytes.NewReader(got)).ReadAll()
 	require.NoError(t, err)
 	require.Equal(t, sakila.TblActorCount, len(recs))
 }

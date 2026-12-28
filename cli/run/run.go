@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -74,6 +75,11 @@ type Run struct {
 
 	// ConfigStore manages config persistence.
 	ConfigStore config.Store
+
+	// OutputFile is the file that Stdout writes to if --output is set, or else
+	// nil. It isn't closed by [Run.Close]: once the run is closed, the CLI
+	// either commits or discards it.
+	OutputFile *ioz.OutputFile
 
 	// Stdin typically is os.Stdin, but can be changed for testing.
 	Stdin *os.File

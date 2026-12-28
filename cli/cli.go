@@ -102,6 +102,9 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		PrintError(ctx, ru, err)
 	}()
 
+	// This does nothing if the output has been committed.
+	defer func() { ru.OutputFile.Discard() }()
+
 	rootCmd, _ := newCommandTree(ru)
 	rawArgs := args
 	completion := len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd)
@@ -211,6 +214,12 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	}
 	lg.WarnIfCloseError(log, "Problem closing run", ru)
 
+	if err == nil && ru.OutputFile != nil {
+		// The output can replace a file that the command read, such as a CSV
+		// source. Closing the run closed that file: Windows can't replace an
+		// open file.
+		err = errz.Wrap(ru.OutputFile.Commit(ctx), "write output")
+	}
 	return err
 }
 

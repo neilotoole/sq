@@ -70,6 +70,17 @@ But you can also use `--output` (`-o`) to specify a file:
 $ sq --csv .actor -o actor.csv
 ```
 
+If the file already exists, `sq` replaces it only when the command succeeds. If the command fails
+or is canceled, the file is unchanged. That means the output can also be a file that the query
+reads. For example, to remove rows from a CSV file:
+
+```shell
+$ sq '@people.data | where(.age > 45)' --csv -o people.csv
+```
+
+`sq` writes to a temporary file in the same directory, so you need permission to create files there.
+The output can't be the database file of a SQLite or DuckDB source in your config.
+
 ## Render SQL
 
 Use `--render-sql` to print the SQL that `sq` would execute against the

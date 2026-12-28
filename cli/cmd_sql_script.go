@@ -111,8 +111,8 @@ func execSQLScript(cmd *cobra.Command, args []string) error {
 }
 
 // checkScriptNotOutput returns an error if "sq sql --script" would read its script
-// from the file at outPath, the value of --output. It must be called before that
-// file is created, because that would empty the script.
+// from the file at outPath, the value of --output. Otherwise, the output would
+// replace the script.
 func checkScriptNotOutput(ru *run.Run, outPath string) error {
 	if ru.Cmd.Name() != "sql" || !cmdFlagChanged(ru.Cmd, flag.SQLScript) {
 		return nil
@@ -126,7 +126,7 @@ func checkScriptNotOutput(ru *run.Run, outPath string) error {
 		script, err = ru.Stdin.Stat()
 	}
 	if err != nil || script == nil || !script.Mode().IsRegular() {
-		// Creating the output can't harm the script. If the script can't be
+		// The output can't replace the script. If the script can't be
 		// read, execSQLScript returns the error.
 		return nil //nolint:nilerr
 	}

@@ -605,21 +605,16 @@ func TestCmdInspect_pngERD(t *testing.T) {
 	src := th.Source(sakila.SL3)
 	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 
-	outputFile, err := os.CreateTemp("", t.Name()+"*.png")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, outputFile.Close())
-		require.NoError(t, os.Remove(outputFile.Name()))
-	})
+	outputFile := filepath.Join(tu.TempDir(t), "out")
 
 	require.NoError(t, tr.Exec(
-		"inspect", "--format="+format.PNGERD.String(), "-o", outputFile.Name(),
+		"inspect", "--format="+format.PNGERD.String(), "-o", outputFile,
 	))
 
 	// Nothing should have been written to stdout.
 	require.Empty(t, tr.Out.String())
 
-	got, err := os.ReadFile(outputFile.Name())
+	got, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(string(got), "\x89PNG\r\n\x1a\n"),
 		"output file should start with the PNG magic bytes")
@@ -718,21 +713,16 @@ func TestCmdInspect_OutputFlag(t *testing.T) {
 	src := th.Source(sakila.SL3)
 	tr := testrun.New(th.Context, t, nil).Add(*src)
 
-	outputFile, err := os.CreateTemp("", t.Name())
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, outputFile.Close())
-		require.NoError(t, os.Remove(outputFile.Name()))
-	})
+	outputFile := filepath.Join(tu.TempDir(t), "out")
 
 	require.NoError(t, tr.Exec(
-		"inspect", "--"+format.Markdown.String(), "-o", outputFile.Name(),
+		"inspect", "--"+format.Markdown.String(), "-o", outputFile,
 	))
 
 	// Nothing should have been written to stdout.
 	require.Empty(t, tr.Out.String())
 
-	got, err := os.ReadFile(outputFile.Name())
+	got, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 	out := string(got)
 	require.Contains(t, out, "# `"+src.Handle+"`\n")
