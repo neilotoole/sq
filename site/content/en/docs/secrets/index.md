@@ -15,8 +15,8 @@ only your user can read it. But the password is still easy to leak: for example,
 file to git, or copy it to another computer.
 
 Instead, you can keep the password in your operating system's keyring, an environment variable
-(_envar_), a file, or 1Password. `sq.yml` then has only a placeholder, and `sq` gets the password
-when it connects.
+(_envar_), a file, or 1Password. `sq.yml` then contains only a placeholder, and `sq` gets the
+password when it connects.
 
 Wherever the password is, `sq` [hides it](#redaction) in its output.
 
@@ -151,8 +151,8 @@ $ sq config keyring update sales_pw -p
 Password: [ENTER]
 ```
 
-If you used `--store keyring` or `migrate`, the keyring entry has the whole location, and not only
-the password. So type the whole location at the prompt, with the new password in it, such as
+If you used `--store keyring` or `migrate`, the keyring entry contains the whole location, and not
+only the password. So type the whole location at the prompt, with the new password in it, such as
 `postgres://alice:NEW_PASSWORD@db.acme.com/sales`. If the password has special characters,
 [encode them](#url-encoding).
 
@@ -181,15 +181,15 @@ A keyring entry is an _orphan_ if no source in your config uses it. If you don't
 delete it with [`sq config keyring rm`](/docs/cmd/config-keyring-rm). To delete all the orphans at
 once, use [`sq config keyring prune`](/docs/cmd/config-keyring-prune).
 
-If you have more than one config directory, check the list before you prune. They all share one
-keyring, but `sq` checks only the current config. So an orphan here could still be in use in another
-one.
+If you have more than one config directory, check the list before you prune. They all share your
+user account's single keyring, but `sq` checks only the current config. So a keyring entry that's an
+orphan here could still be in use by another config.
 
 <span id="env"></span>
 
 ## Envars
 
-`${env:NAME}` is the value of the environment variable `NAME`. It can be part of the location:
+`${env:NAME}` loads the value of the environment variable `NAME`. It can be part of the location:
 
 ```yaml
 location: postgres://alice:${env:SALES_PW}@db.acme.com/sales
@@ -201,7 +201,11 @@ Or all of it:
 location: ${env:SALES_DB_LOCATION}
 ```
 
-The envar then has the whole location, such as `postgres://alice:hunter2@db.acme.com/sales`.
+The envar then contains the whole location. For example:
+
+```text
+postgres://alice:hunter2@db.acme.com/sales
+```
 
 You can use more than one, and not only for secrets. Here, `DB_CLUSTER` chooses the server:
 
@@ -220,11 +224,13 @@ isn't set in another terminal, or in a cron job. If it's missing, `sq`
 
 ## Files
 
-`${file:PATH}` is what's in a file, without the newline at the end:
+`${file:PATH}` loads the contents of the file at `PATH`:
 
 ```yaml
 location: postgres://alice:${file:/run/secrets/sales_pw}@db.acme.com/sales
 ```
+
+If the file ends with a newline, `sq` leaves it out.
 
 The path can start with `~/`, for your home directory. If you give `sq add` a relative path, it
 saves the absolute path. If you edit `sq.yml` yourself, a relative path is an error.
@@ -235,7 +241,7 @@ A file URL also works, if it has no host: `${file:///run/secrets/sales_pw}`.
 
 ## 1Password
 
-`${op://VAULT/ITEM/FIELD}` is a field in 1Password. This is 1Password's own
+`${op://VAULT/ITEM/FIELD}` loads the value of a field in 1Password. It's 1Password's own
 [secret reference](https://developer.1password.com/docs/cli/secret-reference-syntax/), so a section
 name works too: `${op://VAULT/ITEM/SECTION/FIELD}`.
 
@@ -243,45 +249,57 @@ name works too: `${op://VAULT/ITEM/SECTION/FIELD}`.
 location: postgres://alice:${op://Private/sales/password}@db.acme.com/sales
 ```
 
-`sq` uses 1Password's command-line tool, [`op`](https://developer.1password.com/docs/cli/). You
-need version 2 or later, and you need to be signed in. `sq` asks `op` for each field only once in
-each command, so you don't get several prompts for the same one.
+`sq` gets the value from 1Password's command-line tool, `op`. **You need to install `op` yourself:**
+it doesn't come with `sq`, and it's separate from the 1Password app. Follow 1Password's
+[instructions](https://developer.1password.com/docs/cli/get-started/) to install it and sign in.
+Then check that you have version 2 or later:
 
-If the field has the whole location, you can paste the reference that you copy from 1Password:
+```shell
+$ op --version
+2.43.0
+```
+
+After that, `sq` runs `op` for you when it connects. It asks for each field only once in each
+command, so you don't get several prompts for the same one.
+
+If the field contains the whole location, you can paste the reference that you copy from 1Password:
 
 ```shell
 $ sq add 'op://Private/sales/dsn' --handle @sales_db
 @sales_db  postgres  ${op://Private/sales/dsn}
 ```
 
-If the field has only the password, this is an error, because `sq` can't tell which database it's
-for. Put the placeholder in a location instead, as in the first example.
+If the field contains only the password, this is an error, because `sq` can't tell which database
+it's for. Put the placeholder in a location instead, as in the first example.
 
 `sq` only reads from 1Password. To save a password there, use 1Password or `op`.
 
 ## Placeholders
 
 A placeholder can be any part of a location, or all of it. A location can have several placeholders,
-of different types: for example,
-`postgres://alice:${keyring:sales_pw}@${env:DB_CLUSTER}.db.acme.com/sales`.
+of different types:
 
-Put the whole secret in the placeholder.
-`sq` can show text that's right next to a placeholder, because it can't tell that it's part of the
-secret.
+```yaml
+location: postgres://alice:${keyring:sales_pw}@${env:DB_CLUSTER}.db.acme.com/sales
+```
+
+Put the whole secret in the placeholder. `sq` can show text that's right next to a placeholder,
+because it can't tell that it's part of the secret.
 
 <span id="verifying-a-source"></span>
 
 ### If a secret can't be found
 
-If `sq` can't get the value of a placeholder, it can't connect, and the error names the
-placeholder:
+`sq` needs the secret to connect to the source. If the secret is missing, any command that connects
+fails, and prints an error that says which placeholder is the problem. For example, if the envar
+`SALES_PW` isn't set:
 
 ```shell
 $ sq ping @sales_db
 @sales_db        0s  fail  resolve secrets for @sales_db: resolve ${env:SALES_PW}: secret not found
 ```
 
-`sq add` also needs the value. To add a source before its secret exists, use both `--driver` and
+`sq add` fails in the same way. To add a source before its secret exists, use both `--driver` and
 `--skip-verify`:
 
 ```shell
