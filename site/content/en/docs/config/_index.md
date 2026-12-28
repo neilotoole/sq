@@ -56,7 +56,7 @@ collection:
   sources:
     - handle: "@sales_db"
       driver: postgres
-      # The password is in the OS keyring, not in this file
+      # The password is stored in the OS keyring
       location: postgres://alice:${keyring:sales_pw}@db.acme.com/sales
       # Config for this source only
       options:
@@ -78,8 +78,10 @@ $ sq config location
 /Users/alice/.config/sq
 ```
 
-To use another directory, set envar `SQ_CONFIG`, or use the `--config` flag for one command. If you
-use both, the flag wins:
+To use another directory, set envar `SQ_CONFIG`, or use the `--config` flag for one command. Give the
+path of the directory, not of the file: `sq` looks for `sq.yml` directly inside it. If the directory
+or file doesn't exist, `sq` creates it when it first saves your config. If you use both the envar and
+the flag, the flag wins:
 
 ```shell
 $ export SQ_CONFIG=/tmp/sq
