@@ -224,12 +224,11 @@ func SourceWithBaseOptions(src *source.Source, base options.Options) *source.Sou
 // already resolved passes through unchanged, so accidental
 // double-resolution cannot reinterpret literal bytes as a template.
 //
-// The secrets in the returned source's location are added to reg's
-// scrubber, whether or not the location changed, so that they can be
-// masked in errors and logs. If the resolved location is invalid, the
-// value of each placeholder is added. If a placeholder can't be resolved,
-// nothing is: the other values haven't been used, and one could be a user
-// name.
+// The secrets in the resolved location are added to reg's scrubber,
+// whether or not the location changed, and also if it's invalid, so that
+// they can be masked in errors and logs. If a placeholder can't be
+// resolved, nothing is added: the other values haven't been used, and one
+// could be a user name.
 //
 // Exposed (rather than unexported) so callers and tests can drive the
 // resolution directly. Grips.doOpen calls it once at entry; drivers do
@@ -281,14 +280,16 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 	// still-placeholder-shaped string must not be reinterpreted as a
 	// file path; it passes through for the driver to reject.
 	if resolved != src.Location.Reveal() {
-		if resolved, err = location.MungeForDriver(src.Type(), resolved); err != nil {
-			reg.Scrubber().Add(values...)
+		munged, err := location.MungeForDriver(src.Type(), resolved)
+		if err != nil {
+			location.ParseLiteral(src.Type(), resolved).RegisterSecrets(reg.Scrubber(), values)
 			// Don't echo the resolved location: it is secret material.
 			if len(refs) > 0 {
 				return nil, errz.Wrapf(err, "source %s: invalid location after resolving placeholders", src.Handle)
 			}
 			return nil, errz.Wrapf(err, "source %s: invalid location", src.Handle)
 		}
+		resolved = munged
 	}
 
 	clone := src.Clone()

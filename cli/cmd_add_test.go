@@ -1384,6 +1384,34 @@ func TestCmdAdd_AmbiguousURLVerify(t *testing.T) {
 	require.Equal(t, []string{"@source"}, tr.Run.Config.Collection.Handles())
 }
 
+// TestCmdAdd_DetectTypeRegistersSecrets checks that a remote location's secrets
+// are added to the run's scrubber even if sq can't detect the driver type. By
+// then, sq has sent them in a request, and logged the response.
+func TestCmdAdd_DetectTypeRegistersSecrets(t *testing.T) {
+	var reqs atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, password, _ := r.BasicAuth(); password == "hunter2pass" {
+			reqs.Add(1)
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	loc := "http://alice:hunter2pass@" + srv.Listener.Addr().String() + "/x?token=tok3nvalue"
+	t.Setenv("SQ_TEST_ADD_DETECT", loc)
+
+	for _, arg := range []string{loc, "${env:SQ_TEST_ADD_DETECT}"} {
+		t.Run(tu.Name(arg), func(t *testing.T) {
+			reqs.Store(0)
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			require.Error(t, tr.Exec("add", "--handle", "@a", arg))
+			require.Positive(t, reqs.Load())
+			require.Equal(t, "alice xxxxx xxxxx",
+				tr.Run.SecretRegistry.Scrubber().Scrub("alice hunter2pass tok3nvalue"))
+		})
+	}
+}
+
 func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
 	const canary = "SqAddCanary1561"
 

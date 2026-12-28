@@ -424,6 +424,8 @@ func TestResolveSourceSecrets_Scrubber(t *testing.T) {
 			"PW":   "p@ss1",
 			"DSN":  "mysql://alice:p%40ss1@h/d",
 			"BAD":  "jdbc:databricks://dbc.example:443;AuthMech=11;httpPath=/sql/1.0/warehouses/abc;PWD=hunter2",
+			"H":    "dbc.example",
+			"P":    "8443",
 		})
 		return reg
 	}
@@ -461,13 +463,24 @@ func TestResolveSourceSecrets_Scrubber(t *testing.T) {
 	})
 
 	t.Run("invalid_once_resolved", func(t *testing.T) {
-		reg := newRegistry()
-		src := &source.Source{Handle: "@a", Location: location.Parse(drivertype.Databricks, "${env:BAD}")}
-		_, err := driver.ResolveSourceSecrets(t.Context(), reg, src)
-		require.ErrorContains(t, err, "invalid location after resolving placeholders")
-		bad, err := reg.ResolveScheme(t.Context(), "env", "BAD")
+		bad, err := newRegistry().ResolveScheme(t.Context(), "env", "BAD")
 		require.NoError(t, err)
-		require.Equal(t, "bad: xxxxx", reg.Scrubber().Scrub("bad: "+bad))
+
+		for _, tc := range []struct {
+			loc, in, want string
+		}{
+			{"${env:BAD}", "bad: " + bad, "bad: xxxxx"},
+			{"https://token:${env:PW}@${env:H}:${env:P}/bad", "p@ss1 dbc.example 8443", "xxxxx dbc.example 8443"},
+			{"https://token:hun$$ter2@dbc.example:8443/bad", "hun$ter2 dbc.example 8443", "xxxxx dbc.example 8443"},
+		} {
+			t.Run(tu.Name(tc.loc), func(t *testing.T) {
+				reg := newRegistry()
+				src := &source.Source{Handle: "@a", Location: location.Parse(drivertype.Databricks, tc.loc)}
+				_, err := driver.ResolveSourceSecrets(t.Context(), reg, src)
+				require.ErrorContains(t, err, "source @a: invalid location")
+				require.Equal(t, tc.want, reg.Scrubber().Scrub(tc.in))
+			})
+		}
 	})
 
 	t.Run("not_found", func(t *testing.T) {
