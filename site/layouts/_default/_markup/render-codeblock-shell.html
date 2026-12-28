@@ -1,0 +1,83 @@
+{{- /*
+  render-codeblock-shell.html colors a command and its output separately, in one
+  fenced ```shell block:
+
+    ```shell {output=yaml}
+    $ sq inspect @sakila/pg --overview --yaml
+    handle: "@sakila/pg"
+    ```
+
+  A command starts at a line that begins with "$ ". It continues while a line ends
+  with a backslash, or while a quote is still open. Blank lines and # comments just
+  above a command belong to it. Everything else is output. The output attribute
+  names the output's language. Without it, output is plain text.
+
+  A block without a "$ " line is rendered as usual, all as shell.
+
+  The output's span has a language-* class, for the color rules in _custom.scss.
+*/ -}}
+{{- $src := .Inner | strings.TrimRight "\n" -}}
+{{- $lang := .Attributes.output | default "text" -}}
+{{- if not (transform.CanHighlight $lang) -}}
+  {{- errorf "shell code block: no highlighter for output=%q: %s" $lang .Position -}}
+{{- end -}}
+{{- if not (findRE `(?m)^\s*\$ ` $src 1) -}}
+  {{- (transform.HighlightCodeBlock .).Wrapped -}}
+{{- else -}}
+  {{- /* Quoted strings, escaped characters and comments. What's left of a command
+        after removing these has a quote only if that quote is still open. */ -}}
+  {{- $closed := `'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?:^|\s)#[^\n]*` -}}
+  {{- $segs := slice -}}
+  {{- $isCmd := false -}}
+  {{- $buf := slice -}}
+  {{- $above := slice -}}
+  {{- $cmd := "" -}}
+  {{- $open := false -}}
+  {{- range $line := split $src "\n" -}}
+    {{- $starts := and (not $open) (findRE `^\s*\$ ` $line 1) -}}
+    {{- if or $open $starts -}}
+      {{- if and $starts (not $isCmd) -}}
+        {{- with $buf -}}
+          {{- $segs = $segs | append (dict "cmd" false "text" (delimit . "\n")) -}}
+        {{- end -}}
+        {{- $buf = slice -}}
+        {{- $isCmd = true -}}
+      {{- end -}}
+      {{- range $above -}}{{- $buf = $buf | append . -}}{{- end -}}
+      {{- $above = slice -}}
+      {{- $buf = $buf | append $line -}}
+      {{- $cmd = cond $open (printf "%s\n%s" $cmd $line) $line -}}
+      {{- $open = or (findRE `['"]` (replaceRE $closed "" $cmd) 1) (findRE `\\$` $line 1) -}}
+    {{- else if findRE `^\s*(#.*)?$` $line 1 -}}
+      {{- /* Belongs to the next line, whether that's a command or output. */ -}}
+      {{- $above = $above | append $line -}}
+    {{- else -}}
+      {{- if $isCmd -}}
+        {{- $segs = $segs | append (dict "cmd" true "text" (delimit $buf "\n")) -}}
+        {{- $buf = slice -}}
+        {{- $isCmd = false -}}
+      {{- end -}}
+      {{- range $above -}}{{- $buf = $buf | append . -}}{{- end -}}
+      {{- $above = slice -}}
+      {{- $buf = $buf | append $line -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if $open -}}
+    {{- warnf "shell code block: a command has an unclosed quote or a trailing backslash, so its output is colored as shell: %s" .Position -}}
+  {{- end -}}
+  {{- range $above -}}{{- $buf = $buf | append . -}}{{- end -}}
+  {{- $segs = $segs | append (dict "cmd" $isCmd "text" (delimit $buf "\n")) -}}
+
+  {{- $html := "" -}}
+  {{- range $segs -}}
+    {{- $h := transform.Highlight (printf "%s\n" .text) (cond .cmd "shell" $lang) -}}
+    {{- $h = replaceRE `(?s)^.*?<code[^>]*>(.*)</code>.*$` `${1}` $h -}}
+    {{- if .cmd -}}
+      {{- $h = replaceRE `(<span class="cl">(?:<span class="\w+"></span>)*\s*)\$ ` `${1}<span class="gp">$$</span> ` $h -}}
+    {{- else -}}
+      {{- $h = printf `<span class="language-%s">%s</span>` $lang $h -}}
+    {{- end -}}
+    {{- $html = printf "%s%s" $html $h -}}
+  {{- end -}}
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-shell" data-lang="shell">{{ $html | safeHTML }}</code></pre></div>
+{{- end -}}

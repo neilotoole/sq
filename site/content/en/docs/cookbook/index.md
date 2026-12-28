@@ -115,7 +115,7 @@ The above snippet will:
 
 ## Import JSON Array to database
 
-```shell
+```shell {output=json}
 $ wget https://github.com/neilotoole/sq/raw/master/drivers/json/testdata/actor.jsona
 
 $ cat actor.jsona
@@ -134,7 +134,7 @@ $ sq '@actor_jsona.data | .[0:10]' --insert @sakila/sl3.actor_jsona
 
 ## Import JSON Lines to database
 
-```shell
+```shell {output=json}
 $ wget https://github.com/neilotoole/sq/raw/master/drivers/json/testdata/actor.jsonl
 
 $ cat actor.jsonl

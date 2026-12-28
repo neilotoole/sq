@@ -119,8 +119,8 @@ pre {
   color: $color-btn-text;
 }
 
-.btn-copy:focus::after,
-.btn-copy:active::after {
+// Set by copy-code-button.js for a moment after copying.
+.btn-copy.copied::after {
   content: "Copied";
   display: block;
   color: $color-btn-text;

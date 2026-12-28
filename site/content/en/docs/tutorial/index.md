@@ -187,7 +187,7 @@ PENELOPE    GUINESS    ANGELS LIFE
 So far, the output has been text for reading. For a script, you might want
 [JSON](/docs/output#json):
 
-```shell
+```shell {output=json}
 $ sq '.actor | .first_name, .last_name | .[0:2]' --json
 [
   {
@@ -319,7 +319,7 @@ $ sq sql "UPDATE person SET username = 'caesar' WHERE uid = 6"
 
 [`sq diff`](/docs/diff) shows what's different between two tables:
 
-```shell
+```shell {output=diff}
 $ sq diff @tutorial_db.person_backup @tutorial_db.person --data
 --- @tutorial_db.person_backup
 +++ @tutorial_db.person

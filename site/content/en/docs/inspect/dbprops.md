@@ -25,12 +25,8 @@ databases.
 
 Postgres reports its server settings:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/pg --dbprops --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 DateStyle: ISO, MDY
 IntervalStyle: postgres
 TimeZone: UTC
@@ -46,12 +42,8 @@ Full output: [`dbprops-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/ma
 
 SQLite reports its pragmas. Some values are lists:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/sl3 --dbprops --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 analysis_limit: 0
 application_id: 0
 auto_vacuum: 0
@@ -74,12 +66,8 @@ Full output: [`dbprops-sakila_sl3.yaml`](https://github.com/neilotoole/sq/blob/m
 SQL Server reports its configuration options and its server properties together, so names in
 both styles appear:
 
-```shell
+```shell {output=yaml}
 $ sq inspect @sakila/ms --dbprops --yaml
-```
-
-<!-- dprint-ignore -->
-```yaml
 ADR Cleaner Thread Count: 1
 ADR Preallocation Factor: 4
 ADR cleaner retry timeout (min): 15

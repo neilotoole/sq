@@ -294,6 +294,22 @@ edit those files by hand.
 When you change a handle on a page, change it in all of the page's commands, output and
 screenshots. The `@sakila_*` handles in the Go tests are separate, and stay as they are.
 
+### Commands and their output
+
+Put a command and its output in one `shell` block, and start each command with `$`. If the output is
+YAML, JSON or a diff, add an `output` label so that it gets its own colors:
+
+````markdown
+```shell {output=yaml}
+$ sq inspect @sakila/pg --overview --yaml
+handle: "@sakila/pg"
+```
+````
+
+Without the label, output is plain text. The label applies to all the output in the block, and can
+name any language that Hugo highlights. `layouts/_default/_markup/render-codeblock-shell.html` does
+the coloring. It works only on `shell` blocks, not `sh`.
+
 ### Right-hand TOC
 
 Every docs page shows the right-hand "On this page" TOC, so the layout is the same from

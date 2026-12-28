@@ -398,7 +398,7 @@ The exported file is itself a config, so any `$` in a resolved value is written 
   location: postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sakila
 ```
 
-```shell
+```shell {output=yaml}
 # Default: placeholder preserved
 $ sq config export | grep '@sakila/pg' -A1
 - handle: '@sakila/pg'

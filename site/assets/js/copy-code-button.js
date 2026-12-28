@@ -30,34 +30,33 @@ document.querySelectorAll(".highlight").forEach((highlightDiv) => {
 });
 
 async function copyCodeToClipboard(button, highlightDiv) {
-  const codeToCopy = highlightDiv.querySelector(".chroma > code").innerText;
+  const codeToCopy = highlightDiv.querySelector(".chroma > code").textContent;
+  let copied = true;
   try {
-    const result = await navigator.permissions.query({ name: "clipboard-write" });
-    if (result.state === "granted" || result.state === "prompt") {
-      await navigator.clipboard.writeText(codeToCopy);
-    } else {
-      copyCodeBlockExecCommand(codeToCopy, highlightDiv);
-    }
+    // Don't check navigator.permissions first: Safari doesn't support
+    // "clipboard-write" there, and throws an error.
+    await navigator.clipboard.writeText(codeToCopy);
   } catch (_) {
-    copyCodeBlockExecCommand(codeToCopy, highlightDiv);
-  } finally {
-    button.blur();
+    // For example, navigator.clipboard is undefined if the page isn't served
+    // over HTTPS or from localhost.
+    copied = copyCodeBlockExecCommand(codeToCopy, highlightDiv);
+  }
+
+  button.blur();
+  if (copied) {
+    button.classList.add("copied");
+    setTimeout(() => button.classList.remove("copied"), 1500);
   }
 }
 
 function copyCodeBlockExecCommand(codeToCopy, highlightDiv) {
-  const textArea = document.createElement("textArea");
-  textArea.contentEditable = "true";
-  textArea.readOnly = "false";
+  const textArea = document.createElement("textarea");
   textArea.className = "copyable-text-area";
   textArea.value = codeToCopy;
   highlightDiv.insertBefore(textArea, highlightDiv.firstChild);
-  const range = document.createRange();
-  range.selectNodeContents(textArea);
-  const sel = window.getSelection();
-  sel.removeAllRanges();
-  sel.addRange(range);
-  textArea.setSelectionRange(0, 999999);
-  document.execCommand("copy");
+  textArea.focus({ preventScroll: true });
+  textArea.select();
+  const copied = document.execCommand("copy");
   highlightDiv.removeChild(textArea);
+  return copied;
 }
