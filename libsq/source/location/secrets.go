@@ -1,7 +1,6 @@
 package location
 
 import (
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -18,21 +17,21 @@ import (
 // If l is Ambiguous, that includes every word that could be part of the password, other than
 // the driver's name. Otherwise, a value isn't added if it's the same as the user, host,
 // database or driver, because an error has to be able to name those. Nor is the value of a
-// placeholder that Display shows.
+// placeholder, if Display shows it, or if it's too ordinary to be a secret.
 func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	d := l.data()
 	shown := newShownText(l)
 	ambiguous := l.Ambiguous()
 
 	var values []string
-	for _, v := range refValues {
-		if ambiguous || !shown.has(v) {
-			values = append(values, v)
+	for _, ref := range refValues {
+		// The driver can change the text of l, as when a URL is taken for a file path. Then an
+		// error might not quote the value of the placeholder, but the password in it is the same.
+		for _, v := range append(urlPasswords(ref), ref) {
+			if ambiguous || !isOrdinary(v) && !shown.has(v) {
+				values = append(values, v)
+			}
 		}
-		// The driver can change the text of l, as when a URL is taken for a file path. Then
-		// Display might not show the value, and an error might not quote it, but the password
-		// in it is the same.
-		values = append(values, urlPasswords(v)...)
 	}
 
 	var names []string
@@ -47,11 +46,11 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	case ambiguous:
 		// Not d.names, because ParseFields can take part of the password for the host or name.
 		names = []string{string(d.typ)}
-		values = append(values, d.urlSecrets()...)
+		values = append(values, d.maskedSecrets()...)
 		values = append(values, d.ambiguousSecrets()...)
 	default:
 		names = d.names()
-		values = append(values, d.urlSecrets()...)
+		values = append(values, d.maskedSecrets()...)
 	}
 	s.AddExcept(names, values...)
 }
@@ -120,19 +119,23 @@ func optionSecrets(options string, shown shownText) []string {
 	var values []string
 	for _, arg := range SplitPostgresOptions(options) {
 		arg = unescapePostgres(arg)
-		name, value, isSetting := strings.Cut(arg, "=")
-		switch {
-		case isSetting:
-			if strings.HasPrefix(name, "-c") || strings.HasPrefix(name, "--") {
-				name = strings.ReplaceAll(name[2:], "-", "_") // As the server does.
-			}
-		case strings.HasPrefix(arg, "-"):
-			continue
-		default:
-			name, value = "", arg
+		if strings.HasPrefix(arg, "-") && len(arg) <= 2 {
+			continue // A flag.
 		}
+		setting := arg
+		if strings.HasPrefix(arg, "-c") || strings.HasPrefix(arg, "--") {
+			setting = arg[2:]
+		}
+		name, value, ok := strings.Cut(setting, "=")
+		if !ok {
+			name, value = "", setting
+		}
+		name = strings.ReplaceAll(name, "-", "_") // As the server does.
 		if ClassifyParam(drivertype.Pg, name) != ParamSafe && !isOrdinary(value) && !shown.has(value) {
 			values = append(values, value)
+			if !ok {
+				values = append(values, arg)
+			}
 		}
 		values = append(values, urlPasswords(value)...)
 	}
@@ -149,7 +152,6 @@ func (p parsed) ambiguousSecrets(text string) []string {
 	values = append(values, pieces(decodeEscapes(text))...)
 	for _, pt := range p.parts {
 		values = append(values, pieces(p.value(pt))...)
-		values = append(values, pieces(pt.key+"=")...)
 	}
 	return values
 }
@@ -206,35 +208,28 @@ func (d locData) names() []string {
 	return names
 }
 
-// urlSecrets returns the password and secret params of a URL, for a driver that has no
-// grammar. Each is as it's typed, and as net/url decodes it.
-func (d locData) urlSecrets() []string {
+// maskedSecrets returns the passwords and secret params that Display masks in a URL or a file
+// path, for a driver that has no grammar. Each is as it's typed, and as net/url decodes it.
+// Display also masks the username of an HTTP URL, and the password in a keyword string, but
+// those aren't here yet.
+func (d locData) maskedSecrets() []string {
 	var values []string
-	if start, end, ok := userinfoPassword(d.text); ok {
-		password := d.text[start:end]
+	for _, sp := range redactRawUserinfoSpans(d.text) {
+		password := d.text[sp[0]:sp[1]]
 		values = append(values, password, decodeEscapes(password))
 	}
-
-	_, query, _ := strings.Cut(d.text, "?")
-	for param := range strings.SplitSeq(query, "&") {
-		key, value, _ := strings.Cut(param, "=")
-		if !IsSecretQueryParam(unescapeQueryKey(key)) {
-			continue
-		}
+	for _, sp := range secretQueryAndFragmentSpans(d.text, nil, hasURLScheme(d.text)) {
+		value := d.text[sp[0]:sp[1]]
 		// To net/url, a "#" ends the value, but another library can take it for part of it.
 		beforeHash, _, _ := strings.Cut(value, "#")
-		values = append(values, value, decodeQueryValue(value), beforeHash, decodeQueryValue(beforeHash))
+		for _, typed := range []string{value, beforeHash} {
+			decoded := decodeEscapes(strings.ReplaceAll(typed, "+", " "))
+			values = append(values, typed, decoded)
+			values = append(values, urlPasswords(typed)...)
+			values = append(values, urlPasswords(decoded)...)
+		}
 	}
 	return values
-}
-
-// decodeQueryValue returns value, from a URL's query, as net/url decodes it. If it has an
-// invalid escape, only the valid ones are decoded.
-func decodeQueryValue(value string) string {
-	if decoded, err := url.QueryUnescape(value); err == nil {
-		return decoded
-	}
-	return decodeEscapes(value)
 }
 
 // ambiguousSecrets returns every piece of a URL that could be part of the password, for a
@@ -244,6 +239,7 @@ func (d locData) ambiguousSecrets() []string {
 	var values []string
 	for _, text := range []string{rest, decodeEscapes(rest)} {
 		_, text, _ = strings.Cut(text, ":")
+		values = append(values, pieces(text)...)
 		if at := max(strings.LastIndexByte(text, '@'), strings.LastIndex(text, "%40")); at >= 0 {
 			values = append(values, text[:at])
 		}

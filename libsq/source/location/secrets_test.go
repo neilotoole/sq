@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/loccorpus"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestLoc_RegisterSecrets(t *testing.T) {
@@ -75,12 +76,30 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			"public.actor", "public.actor",
 		},
 		{
+			pg, "postgres://alice@h/d?options=-c%20search-path%3Dpublic", nil,
+			"public.actor", "public.actor",
+		},
+		{pg, "postgres://alice@h/d?options=-c%20statement-timeout%3D5min", nil, "5min", "5min"},
+		{pg, "postgres://alice@h/d?options=-csearch_path%3Dpublic", nil, "public", "public"},
+		{
+			pg, "postgres://alice@h/d?options=-chunter2%20-Winter9%20--on%20-e%20q7", nil,
+			"-chunter2 hunter2 -Winter9 --on -e q7", "xxxxx xxxxx xxxxx --on -e xxxxx",
+		},
+		{
 			pg, "postgres://alice@ep-cool-123.example/d?options=endpoint%3Dep-cool-123%20-c%20search_path%3Dpublic", nil,
 			"ep-cool-123.example public.actor", "ep-cool-123.example public.actor",
 		},
 		{
 			pg, "postgres://alice@db.example/sales?lock_timeout=postgres://u:hunter2@h/d", nil,
 			`"postgres://u:hunter2@h/d" hunter2 u`, `"xxxxx" xxxxx u`,
+		},
+		{
+			pg, "postgres://alice@h/d?lock_timeout=postgres://u:p1:q2@r3@h/d", nil,
+			"p1:q2@r3 p1 q2 r3", "xxxxx xxxxx xxxxx xxxxx",
+		},
+		{
+			pg, "postgres://alice@h/d?lock_timeout=postgres://u:12:%2541b9@h/d", nil,
+			"12:%41b9 12:Ab9", "xxxxx xxxxx",
 		},
 		{
 			pg, "postgres://alice@h/d?work_mem=alpha%3A%2F%2Fu%3As%2523cret99%40h%2Fd", nil,
@@ -93,6 +112,17 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		},
 		{pg, "postgres://alice:h1,h2@h1,h2:1/d", nil, "h1,h2", "h1,h2"},
 		{pg, "host=h1,h2 user=alice password=h2 dbname=sales", nil, "h1 h2 alice", "h1 h2 alice"},
+		{pg, "postgres://alice:h2@h1%2Ch2/d", nil, "h2", "h2"},
+		{pg, "host=h1,h2 user=alice password=h1,h2 dbname=sales", nil, "h1,h2", "h1,h2"},
+		{pg, "postgres://h/d?user=alice&password=alice", nil, "alice", "alice"},
+		{pg, "postgres://alice@h/d?dbname=sales&password=sales", nil, "sales", "sales"},
+		{pg, "postgres://alice:123@h/d", nil, "123", "xxxxx"},
+		{pg, "postgres://alice@h/d?password=123", nil, "123", "xxxxx"},
+		{pg, "postgres://alice@h/d?jit=TRUE&x=Off&y=123", nil, "TRUE Off 123", "TRUE Off 123"},
+		{pg, "postgres://alice@h/d?x=yes&y=no", nil, "yes no", "yes no"},
+		{pg, "postgres://alice@h/d?jit=off", []string{"off"}, "off", "off"},
+		{pg, "postgres://alice@h/d?application_name=my%20app", []string{" my app "}, "my app", "my app"},
+		{pg, "postgres://alice@h/d?application_name=my%20app", []string{"my%20app"}, "my%20app", "my%20app"},
 		// A safe setting can still have a login in it.
 		{
 			pg, `postgres://alice@h/d?options=-c%20search_path%3Dx://u:alpha9%5C%20beta9@h2`, nil,
@@ -115,11 +145,32 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			[]string{"postgres://alice:p%40ss1@h/d"},
 			"p@ss1 p%40ss1 p", "xxxxx xxxxx p",
 		},
+		// The "@" in the param isn't the end of the password.
+		{
+			pg, "postgres://alice:pw12@h.example:5444/sales?application_name=me@x",
+			[]string{"postgres://alice:pw12@h.example:5444/sales?application_name=me@x"},
+			"pw12 h.example:5444 sales me", "xxxxx h.example:5444 sales me",
+		},
+		{
+			pg, "postgres://alice@h.example:5444/sales?application_name=me@x",
+			[]string{"postgres://alice@h.example:5444/sales?application_name=me@x"},
+			"h.example:5444 sales me", "h.example:5444 sales me",
+		},
 
 		// Ambiguous.
 		{
 			pg, "postgres://alice:2024/Winter9@db.example/sales", nil,
 			"alice 2024 Winter9@db.example/sales Winter9", "xxxxx xxxxx xxxxx@xxxxx/xxxxx xxxxx",
+		},
+		{pg, "postgres://alice:2024/Winter9@h/d", nil, "alice:2024/Winter9@h/d", "xxxxx"},
+		{pg, "postgres://alice:123/x@h/d", []string{"123"}, "123", "xxxxx"},
+		{pg, "postgres://alice:2024/%41bc9@h/d", nil, "%41bc9 Abc9", "xxxxx xxxxx"},
+		// It's the name of a param, but there's no "=" after it.
+		{pg, "postgres://alice:2024/service@h/d", nil, "service", "xxxxx"},
+		{pg, `host=h;user=alice;password=hun1\ter2`, nil, "hun1ter2", "xxxxx"},
+		{
+			pg, `postgres://alice:2024/a1#b1:c1;d1,e1'f1"g1%20h1@h/d`, nil,
+			"a1 b1 c1 d1 e1 f1 g1 h1", "xxxxx xxxxx xxxxx xxxxx xxxxx xxxxx xxxxx xxxxx",
 		},
 		{
 			pg, "postgres://db.example?user=alice&password=hun1@ter2", nil,
@@ -191,6 +242,61 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			"token=p%40tok!123", "token=xxxxx",
 		},
 		{drivertype.MySQL, "mysql://alice:sales@h/sales", nil, "sales mysql", "sales mysql"},
+		{drivertype.MySQL, "mysql://alice:alice@h/d", nil, "alice", "alice"},
+		{drivertype.MySQL, "mysql://alice:h1@h1/d", nil, "h1", "h1"},
+		{drivertype.MySQL, "mysql://alice:mysql@h/d", nil, "mysql", "mysql"},
+		{
+			drivertype.MySQL, "mysql://alice:p1:q2@h/d",
+			[]string{"mysql://alice:p1:q2@h/d"},
+			"p1 q2", "xxxxx xxxxx",
+		},
+		// A login in a file path.
+		{
+			drivertype.CSV, "token:dapi12345678@h/sql/x", nil,
+			"open /me/token:dapi12345678@h/sql/x", "open /me/token:xxxxx@h/sql/x",
+		},
+		{
+			drivertype.DuckDB, "duckdb:///x/postgres:/u:hunter2pass@h/d", nil,
+			"/x/postgres:/u:hunter2pass@h/d", "/x/postgres:/u:xxxxx@h/d",
+		},
+		{
+			drivertype.DuckDB, "duckdb:///x/postgres:/u:a%2Fb1@h/d",
+			[]string{"postgres://u:a%2Fb1@h/d"},
+			"u:a%2Fb1@h", "u:xxxxx@h",
+		},
+		{
+			drivertype.BigQuery, "bigquery://example.com:proj/ds1?credentials_file=/home/me@x/c.json",
+			[]string{"bigquery://example.com:proj/ds1?credentials_file=/home/me@x/c.json"},
+			"example.com:proj ds1 me", "example.com:proj ds1 me",
+		},
+		// An "&" that isn't encoded ends the value, so the rest of it is a param of its own.
+		{
+			drivertype.Oracle, "oracle://alice@h:1521/svc?wallet password=hun1&ter2x", nil,
+			"unknown URL option: ter2x hun1", "unknown URL option: xxxxx xxxxx",
+		},
+		{
+			drivertype.DuckDB, "duckdb:///x/a.duckdb?motherduck_token=hun1&ter2x", nil,
+			"hun1 ter2x", "xxxxx xxxxx",
+		},
+		// A URL in a param.
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=http://bob:a1/p%41b9@proxy.example", nil,
+			"a1/p%41b9 a1/pAb9 p%41b9", "xxxxx xxxxx xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=http://bob:s3cret1@proxy.example", nil,
+			`"http://bob:s3cret1@proxy.example" s3cret1`, `"xxxxx" xxxxx`,
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?x=http%3A%2F%2Fbob:s3cret1%40proxy.example", nil,
+			`"http://bob:s3cret1@proxy.example" s3cret1`, `"xxxxx" xxxxx`,
+		},
+		{
+			drivertype.CSV, "https://h.example/a.csv?X-Amz-Date=20261228&X-Amz-Signature=abc123", nil,
+			"20261228 abc123", "20261228 xxxxx",
+		},
+		{drivertype.CSV, "https://h.example/a.csv?%74oken=a+b9", nil, "a b9", "xxxxx"},
+		{drivertype.CSV, "https://h.example/a.csv?token=p%40tok!1%zz", nil, "p@tok!1%zz", "xxxxx"},
 		// The value of a param ends at the "#", or doesn't, depending on who reads it.
 		{
 			drivertype.CSV, "https://h.example/a.csv?token=tok12#x9", nil,
@@ -207,12 +313,26 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		},
 		// There's no "@", so the password is in place of the port.
 		{drivertype.MySQL, "mysql://alice:hunter2/sales", nil, "alice hunter2", "alice xxxxx"},
+		{drivertype.MySQL, "mysql://alice:20%2F24/Win9@h/d", nil, "20%2F24", "xxxxx"},
+		{drivertype.MySQL, "mysql://alice:20?c9@h/d", nil, "c9", "xxxxx"},
+		{drivertype.MySQL, "mysql://alice:20/c9@h/d", nil, "20/c9", "xxxxx"},
+		{drivertype.MySQL, "mysql://alice:20/c9%40h/d", nil, "20/c9", "xxxxx"},
+		{drivertype.MySQL, "mysql://alice:20/c%219%40h/d", nil, "20/c%219", "xxxxx"},
+		{drivertype.MySQL, "mysql://alice:1/2?3#4@h/d", nil, "1 2 3 4", "xxxxx xxxxx xxxxx xxxxx"},
+		{drivertype.MySQL, "mysql://alice:20/mysql@h/d", nil, "mysql", "mysql"},
+		{drivertype.MySQL, "mysql://alice:20/x9@h/d?token=a+b9", nil, "a b9", "xxxxx"},
+		{
+			drivertype.Rqlite, "rqlite://127.0.0.1:1?timeout=Winter9x@h/d", nil,
+			`invalid timeout value "Winter9x@h/d"`, `invalid xxxxx value "xxxxx@xxxxx/xxxxx"`,
+		},
 	}
 
-	for _, tc := range testCases {
-		s := &secret.Scrubber{}
-		location.ParseLiteral(tc.typ, tc.loc).RegisterSecrets(s, tc.refs)
-		require.Equal(t, tc.want, s.Scrub(tc.in), "%s", tc.loc)
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.loc), func(t *testing.T) {
+			s := &secret.Scrubber{}
+			location.ParseLiteral(tc.typ, tc.loc).RegisterSecrets(s, tc.refs)
+			require.Equal(t, tc.want, s.Scrub(tc.in))
+		})
 	}
 }
 

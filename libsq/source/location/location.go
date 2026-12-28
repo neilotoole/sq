@@ -1923,34 +1923,28 @@ func stripSecretsRaw(loc string, sentinels []string) string {
 // userinfo, if present. A password composed entirely of sentinels is
 // kept.
 func stripUserinfoPassword(loc string, sentinels []string) string {
-	start, end, ok := userinfoPassword(loc)
-	if !ok || isOnlySentinels(loc[start:end], sentinels) {
+	schemeIdx := strings.Index(loc, "://")
+	if schemeIdx < 0 {
 		return loc
 	}
-	return loc[:start-1] + loc[end:]
-}
-
-// userinfoPassword returns the offsets of the password in the userinfo of loc,
-// a URL. It's false if there's no userinfo, or no ':' in it.
-func userinfoPassword(loc string) (start, end int, ok bool) {
-	scheme, rest, ok := strings.Cut(loc, "://")
-	if !ok {
-		return 0, 0, false
-	}
-	authority := rest
-	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
-		authority = rest[:i]
+	authority := loc[schemeIdx+3:]
+	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+		authority = authority[:end]
 	}
 	at := strings.LastIndexByte(authority, '@')
 	if at < 0 {
-		return 0, 0, false
+		return loc
 	}
-	colon := strings.IndexByte(authority[:at], ':')
+	userinfo := authority[:at]
+	colon := strings.IndexByte(userinfo, ':')
 	if colon < 0 {
-		return 0, 0, false
+		return loc
 	}
-	offset := len(scheme) + len("://")
-	return offset + colon + 1, offset + at, true
+	if isOnlySentinels(userinfo[colon+1:], sentinels) {
+		return loc
+	}
+	i := schemeIdx + 3
+	return loc[:i+colon] + loc[i+at:]
 }
 
 // replaceSecretQueryValues sets the value of each secret-bearing
