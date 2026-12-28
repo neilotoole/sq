@@ -40,12 +40,12 @@ you. If it can't, or you want to be explicit, use the `--driver` flag, such as `
 
 ```shell
 # Explicit
-$ sq add --driver=sqlite3 ./sakila.db
-@sakila  sqlite3  sakila.db
+$ sq add --driver=sqlite3 ./sakila.db --handle @sakila/sl3
+@sakila/sl3  sqlite3  sakila.db
 
 # Auto-detected
-$ sq add ./sakila.db
-@sakila  sqlite3  sakila.db
+$ sq add ./sakila.db --handle @sakila/sl3
+@sakila/sl3  sqlite3  sakila.db
 ```
 
 `sq` has driver-type detection for [SQLite](/docs/drivers/sqlite), [Excel](/docs/drivers/xlsx),
