@@ -79,6 +79,14 @@ func TestSchemaOverride_Writes(t *testing.T) {
 	require.NoError(t, err)
 	drvr := grip.SQLDriver()
 
+	// SYS has this synonym, which ALL_OBJECTS doesn't list for the test login.
+	exists, err := drvr.TableExists(th.Context, db, "KU$_JOBSTATUS")
+	require.NoError(t, err)
+	require.True(t, exists)
+	exists, err = drvr.TableExists(th.Context, db, tbl)
+	require.NoError(t, err)
+	require.False(t, exists)
+
 	const noSuchTable = "ORA-00942"
 	_, err = drvr.Truncate(th.Context, override, tbl, false)
 	require.ErrorContains(t, err, noSuchTable)

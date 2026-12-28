@@ -758,6 +758,32 @@ func TestCmdSQL_Insert(t *testing.T) {
 	}
 }
 
+// TestCmdSQL_Insert_Synonym verifies that --insert can write to a table through
+// a synonym. On SQL Server, the rows have a value for the table's identity
+// column. See #2360.
+func TestCmdSQL_Insert_Synonym(t *testing.T) {
+	t.Parallel()
+
+	for _, handle := range []string{sakila.MS, sakila.Ora} {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(handle)
+			tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, false)
+			syn := stringz.UniqTableName("actor_syn")
+			th.ExecSQL(src, "CREATE SYNONYM "+syn+" FOR "+tbl)
+			t.Cleanup(func() { th.ExecSQL(src, "DROP SYNONYM "+syn) })
+
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			err := tr.Exec("sql", "--insert="+src.Handle+"."+syn,
+				"SELECT "+strings.Join(sakila.TblActorCols(), ", ")+" FROM "+sakila.TblActor)
+			require.NoError(t, err)
+			require.EqualValues(t, sakila.TblActorCount, th.RowCount(src, tbl))
+		})
+	}
+}
+
 func TestCmdSQL_SelectFromUserDriver(t *testing.T) {
 	t.Parallel()
 
