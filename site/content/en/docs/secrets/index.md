@@ -458,11 +458,12 @@ To see one keyring entry, use [`sq config keyring get`](/docs/cmd/config-keyring
 It's not only the password. `sq` also hides:
 
 - Parameters that are secret, such as Postgres's `sslpassword` or DuckDB's `s3_secret_access_key`.
-- The user in an HTTP URL, because it can be an access token.
+- The user in the HTTP URL of a file, because it can be an access token.
 - The whole location, if `sq` can't tell which part is the password.
 
-For Postgres, `sq` hides the value of every parameter, unless it knows that it's safe to show. So
-you can see `xxxxx` for something that isn't secret, such as `options` here:
+For Postgres, SQL Server, MySQL, ClickHouse and Oracle, `sq` hides the value of every parameter,
+unless it knows that it's safe to show. So you can see `xxxxx` for something that isn't secret, such
+as `options` here:
 
 ```shell
 $ sq ls -v
