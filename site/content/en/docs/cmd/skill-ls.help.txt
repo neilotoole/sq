@@ -10,7 +10,7 @@ Examples:
 
 Global flags:
       --help                 Show help
-      --config PATH          Load config from here
+      --config DIR           Use the config in this directory
       --debug.pprof MODE     pprof profiling mode (default "off")
       --error.format FORMAT  Error output format (default "text")
   -E, --error.stack          Print error stack trace to stderr

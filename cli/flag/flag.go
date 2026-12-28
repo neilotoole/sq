@@ -187,7 +187,7 @@ const (
 	ArgJSONUsage = "Set a JSON value to a variable: a number, boolean, null or string"
 
 	Config      = "config"
-	ConfigUsage = "Load config from here"
+	ConfigUsage = "Use the config in this directory"
 
 	ThemeMode      = "mode"
 	ThemeModeUsage = "Show the theme's dark or light mode colors"
