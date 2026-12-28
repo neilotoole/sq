@@ -44,7 +44,7 @@ These changes affect `sq inspect @sales` ([field reference](/docs/inspect/source
 - ☢️ Postgres: [`location`](/docs/inspect/source#source-location) now shows the value of a connection
   parameter only if `sq` knows that it's safe to show, as for `sslmode`. Any other value, such as
   that of `options`, is now `xxxxx`. A location that's masked in full is now `postgres://xxxxx`, not
-  `xxxxx`. To get the text, add `--reveal`. ([#2101])
+  `xxxxx`. To get the text, add `--reveal`. ([#2426])
 - With `--expand`, [`location`](/docs/inspect/source#source-location) now masks a secret parameter,
   such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as
   `${a:b}`. Before, the value was shown. To show it, add `--reveal`. On databases other than
@@ -333,7 +333,6 @@ each revision.
 [#1949]: https://github.com/neilotoole/sq/pull/1949
 [#1984]: https://github.com/neilotoole/sq/pull/1984
 [#2058]: https://github.com/neilotoole/sq/pull/2058
-[#2101]: https://github.com/neilotoole/sq/issues/2101
 [#2137]: https://github.com/neilotoole/sq/pull/2137
 [#2182]: https://github.com/neilotoole/sq/pull/2182
 [#2236]: https://github.com/neilotoole/sq/pull/2236
@@ -344,3 +343,4 @@ each revision.
 [#2319]: https://github.com/neilotoole/sq/pull/2319
 [#2351]: https://github.com/neilotoole/sq/pull/2351
 [#2409]: https://github.com/neilotoole/sq/pull/2409
+[#2426]: https://github.com/neilotoole/sq/pull/2426
