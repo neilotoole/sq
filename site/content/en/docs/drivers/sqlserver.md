@@ -24,6 +24,9 @@ start with `sqlserver://`. For example:
 sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila' --handle @sakila/ms
 ```
 
+`--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
+as `@sakila`.
+
 ## Notes
 
 ### Active schema & catalog

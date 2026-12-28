@@ -21,6 +21,9 @@ with `postgres://`. For example:
 sq add 'postgres://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/pg
 ```
 
+`--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
+as `@sakila`.
+
 ### Non-default schema
 
 By default, the Postgres driver connects to the default `public` schema.

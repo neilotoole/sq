@@ -15,15 +15,20 @@ The driver implements all optional `sq` driver features.
 
 ## Add source
 
-Use [`sq add`](/docs/cmd/add) to add a source. The location argument is simply the
-filepath to the SQLite DB file. For example:
+Use [`sq add`](/docs/cmd/add) to add a source. The location is the path of the SQLite
+file, either relative or absolute:
 
 ```shell
-# Relative path
-$ sq add ./sakila.db --handle @sakila/sl3
+$ sq add ./sales.db
+@sales  sqlite3  sales.db
+```
 
-# Or an absolute path
-$ sq add /Users/neilotoole/sakila.db --handle @sakila/sl3
+`sq` makes a [handle](/docs/concepts#handle) from the file name. To choose your own, use `--handle`.
+This one is used in a later example:
+
+```shell
+$ sq add ./sakila.db --handle @sakila/sl3
+@sakila/sl3  sqlite3  sakila.db
 ```
 
 `sq` usually can [detect](/docs/detect#driver-type) that a file is a SQLite datafile, but in the event

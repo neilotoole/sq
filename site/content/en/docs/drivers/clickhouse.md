@@ -29,6 +29,9 @@ start with `clickhouse://`. For example:
 sq add 'clickhouse://default:@localhost:9000/sakila' --handle @sakila/ch
 ```
 
+`--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
+as `@sakila`.
+
 With authentication:
 
 ```shell

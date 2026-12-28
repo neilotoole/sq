@@ -26,6 +26,9 @@ with `mysql://`. For example:
 sq add 'mysql://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/my
 ```
 
+`--handle` is optional. Without it, `sq` [makes a handle](/docs/cmd/add) from the database name, such
+as `@sakila`.
+
 ## SQL scripts
 
 Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script, such as a dump from
