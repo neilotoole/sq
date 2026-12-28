@@ -3,7 +3,6 @@ package sqlite3
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
 	"testing"
 
 	sqlite3 "github.com/mattn/go-sqlite3"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestProbeVTab_ErrorNotAboutTable verifies that an error that says nothing
@@ -19,7 +19,7 @@ import (
 func TestProbeVTab_ErrorNotAboutTable(t *testing.T) {
 	const ddl = `CREATE VIRTUAL TABLE vt USING fts4(body)`
 	ctx := context.Background()
-	fp := filepath.Join(t.TempDir(), "vtab.db")
+	fp := tu.TempFile(t, "vtab.db")
 
 	setup, err := sql.Open(dbDrvr, fp)
 	require.NoError(t, err)

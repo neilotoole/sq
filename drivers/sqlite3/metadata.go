@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -768,7 +767,35 @@ ORDER BY m.name, fkl.id, fkl.seq`
 // set Table.FQName; it is not used to select which schema
 // to introspect.
 // The supplied incr func should be invoked for each row read from the DB.
+//
+// A virtual table that can't be opened is included, with
+// [metadata.Table.Error] set.
 func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) ([]*metadata.Table, error) {
+	unreadable, err := getAllUnreadableVTabs(ctx, db, schemaName)
+	if err != nil {
+		return nil, err
+	}
+
+	excluded, err := tableNamesJSON(unreadable)
+	if err != nil {
+		return nil, err
+	}
+	tblMetas, err := getReadableTableMetadata(ctx, db, schemaName, excluded)
+	if err != nil || len(unreadable) == 0 {
+		return tblMetas, err
+	}
+
+	tblMetas = append(tblMetas, unreadable...)
+	slices.SortFunc(tblMetas, func(a, b *metadata.Table) int { return cmp.Compare(a.Name, b.Name) })
+	return tblMetas, nil
+}
+
+// getReadableTableMetadata implements [getAllTableMetadata] for the tables
+// that can be opened. Arg excluded is a JSON array of the names of the others.
+// They're left out because any one of them would fail the query that reads the
+// columns of all tables.
+func getReadableTableMetadata(ctx context.Context, db sqlz.DB, schemaName, excluded string,
+) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 	// This query returns a row for each column of each table,
 	// order by table name then col id (ordinal).
@@ -802,22 +829,6 @@ WHERE m.name NOT IN (SELECT value FROM json_each(?))
 ORDER BY m.name, p.cid
 `
 
-	// A virtual table that can't be opened would fail the whole query above.
-	// Such tables are found first, excluded from the query (their names are
-	// bound as a JSON array), and added to the results at the end.
-	unreadable, err := getAllUnreadableVTabs(ctx, db, schemaName)
-	if err != nil {
-		return nil, err
-	}
-	excluded := make([]string, len(unreadable))
-	for i := range unreadable {
-		excluded[i] = unreadable[i].Name
-	}
-	excludedJSON, err := json.Marshal(excluded)
-	if err != nil {
-		return nil, errz.Err(err)
-	}
-
 	var (
 		tblMetas        []*metadata.Table
 		tblNames        []string
@@ -829,7 +840,7 @@ ORDER BY m.name, p.cid
 		curTblMeta      *metadata.Table
 	)
 
-	rows, err := db.QueryContext(ctx, query, string(excludedJSON))
+	rows, err := db.QueryContext(ctx, query, excluded)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -1001,11 +1012,6 @@ ORDER BY m.name, p.cid
 		if err != nil {
 			return nil, err
 		}
-	}
-
-	if len(unreadable) > 0 {
-		kept = append(kept, unreadable...)
-		slices.SortFunc(kept, func(a, b *metadata.Table) int { return cmp.Compare(a.Name, b.Name) })
 	}
 
 	return kept, nil

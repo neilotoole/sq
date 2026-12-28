@@ -37,7 +37,11 @@ func TestDiff_UnreadableVTab(t *testing.T) {
 	_, err := run("--data", src1.Handle, src2.Handle)
 	require.Error(t, err)
 	require.Equal(t, 2, errz.ExitCode(err))
-	require.ErrorContains(t, err, "no such module")
+	// A source diff reads tables concurrently, so either unreadable table can
+	// fail first. Check the message on a diff of one table.
+	_, err = run("--data", src1.Handle+".no_module", src2.Handle+".no_module")
+	require.Equal(t, 2, errz.ExitCode(err))
+	require.ErrorContains(t, err, testh.VTabNoModuleErr)
 
 	// A change to a readable table is still reported.
 	th.ExecSQL(src2, "ALTER TABLE plain ADD COLUMN extra TEXT")

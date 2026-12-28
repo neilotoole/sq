@@ -3,6 +3,7 @@ package sqlite3
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -84,6 +85,20 @@ func getAllUnreadableVTabs(ctx context.Context, db sqlz.DB, schemaName string) (
 		}
 	}
 	return unreadable, nil
+}
+
+// tableNamesJSON returns the names of tbls as a JSON array, for use as the
+// argument of SQLite's json_each function.
+func tableNamesJSON(tbls []*metadata.Table) (string, error) {
+	names := make([]string, len(tbls))
+	for i := range tbls {
+		names[i] = tbls[i].Name
+	}
+	b, err := json.Marshal(names)
+	if err != nil {
+		return "", errz.Err(err)
+	}
+	return string(b), nil
 }
 
 // probeVTab tries to open the virtual table tblName, whose declaration is ddl.

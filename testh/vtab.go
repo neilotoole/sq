@@ -42,12 +42,12 @@ func UnreadableVTabSource(tb testing.TB, handle string) *source.Source {
 
 	// SQLite refuses to create these tables, so write them directly to the
 	// schema, as if another tool that has the modules had created them.
-	_, err = db.Exec(`CREATE TABLE plain (id INTEGER PRIMARY KEY);
+	_, err = db.ExecContext(tb.Context(), `CREATE TABLE plain (id INTEGER PRIMARY KEY);
 INSERT INTO plain VALUES (1), (2);
 PRAGMA writable_schema = ON;
 INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES
-  ('table', 'no_module', 'no_module', 0, '` + VTabNoModuleDDL + `'),
-  ('table', 'no_tokenizer', 'no_tokenizer', 0, '` + VTabNoTokenizerDDL + `');
+  ('table', 'no_module', 'no_module', 0, '`+VTabNoModuleDDL+`'),
+  ('table', 'no_tokenizer', 'no_tokenizer', 0, '`+VTabNoTokenizerDDL+`');
 PRAGMA writable_schema = OFF;`)
 	require.NoError(tb, err)
 
