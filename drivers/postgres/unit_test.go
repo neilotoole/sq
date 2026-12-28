@@ -443,6 +443,7 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 	// Otherwise pgx can use the developer's password for a location with none.
 	t.Setenv("PGPASSWORD", "")
 	t.Setenv("PGPASSFILE", filepath.Join(tu.TempDir(t), "pgpass"))
+	t.Setenv("PGPORT", "")
 
 	for _, tc := range []struct {
 		loc, catalog, user, password, host string
@@ -457,6 +458,10 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 			catalog: "d", user: "u", password: "p@ss", host: "h", tools: true,
 		},
 		{
+			loc:     "postgres://h:5432?dbname=d&search_path=/tmp&user=u&password=p@ss",
+			catalog: "d", user: "u", password: "p@ss", host: "h", tools: true,
+		},
+		{
 			loc:     "postgres://localhost:5432?user=alice&password=p@ss",
 			catalog: "x", user: "alice", password: "p@ss", host: "localhost",
 		},
@@ -465,8 +470,9 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 			catalog: "x", user: "alice", password: "p@ss", host: "localhost",
 		},
 	} {
-		for _, timeout := range []time.Duration{0, 10 * time.Second} {
-			t.Run(tc.loc+"/"+timeout.String(), func(t *testing.T) {
+		for name, timeout := range map[string]time.Duration{"none": 0, "0s": 0, "10s": 10 * time.Second} {
+			t.Run(tc.loc+"/"+name, func(t *testing.T) {
+				includeConnTimeout := name != "none"
 				src := &source.Source{
 					Location: location.ParseLiteral(drivertype.Pg, tc.loc),
 					Catalog:  tc.catalog,
@@ -477,15 +483,16 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 					require.Equal(t, tc.user, cfg.User)
 					require.Equal(t, tc.password, cfg.Password)
 					require.Equal(t, tc.host, cfg.Host)
+					require.Equal(t, uint16(5432), cfg.Port)
 					require.Equal(t, tc.catalog, cfg.Database)
 					require.Equal(t, timeout, cfg.ConnectTimeout)
 					require.NotContains(t, cfg.RuntimeParams, "search_path")
 				}
 
-				poolCfg, err := getPoolConfig(src, true)
+				poolCfg, err := getPoolConfig(src, includeConnTimeout)
 				require.NoError(t, err)
 				check(&poolCfg.ConnConfig.Config)
-				if !tc.tools {
+				if !tc.tools || !includeConnTimeout {
 					return
 				}
 
@@ -511,6 +518,7 @@ func TestGetPoolConfig_KeywordString(t *testing.T) {
 	for _, loc := range []string{
 		"host=h user=alice password=p@ss dbname=sakila",
 		"host=h user=alice password=p@ss dbname=sakila application_name=postgres://x",
+		"host=h user=alice password=a://b?c dbname=sakila",
 	} {
 		src := &source.Source{Location: location.ParseLiteral(drivertype.Pg, loc), Catalog: "sakila"}
 		cfg, err := getPoolConfig(src, false)

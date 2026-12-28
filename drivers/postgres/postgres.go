@@ -1002,9 +1002,7 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 	// pgx reads the text as it is, even if src's location isn't resolved.
 	text := src.Location.Reveal()
 	loc := location.ParseLiteral(drivertype.Pg, text)
-	// Don't look for "://", because "host=h dbname=postgres://x" is a keyword string.
-	isURL := strings.HasPrefix(text, "postgres://") || strings.HasPrefix(text, "postgresql://")
-	if isURL && !loc.Ambiguous() {
+	if isURL(text) && !loc.Ambiguous() {
 		text, err = rewriteURL(loc, src.Catalog, timeout, setCatalog, setTimeout, catalogOnly)
 	} else {
 		text, err = rewriteUnparsed(src, timeout, setCatalog, setTimeout, catalogOnly)
@@ -1018,6 +1016,12 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		return nil, configParseError(err)
 	}
 	return poolCfg, nil
+}
+
+// isURL returns true if pgx reads text as a URL. It doesn't look for "://", because
+// "host=h dbname=postgres://x" is a keyword string.
+func isURL(text string) bool {
+	return strings.HasPrefix(text, "postgres://") || strings.HasPrefix(text, "postgresql://")
 }
 
 // rewriteURL returns the text of loc, a URL that sq reads as pgx does, with the
@@ -1088,12 +1092,19 @@ func rewriteUnparsed(src *source.Source, timeout time.Duration,
 		if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
 			rest = rest[i+1:]
 		}
+		var hosts string
 		var found bool
-		_, query, found = strings.Cut(rest, "?")
+		hosts, query, found = strings.Cut(rest, "?")
 		if !found {
 			return src.Location.Reveal(), nil
 		}
 		base = strings.TrimSuffix(src.Location.Reveal(), "?"+query)
+		if isURL(base) && !strings.Contains(hosts, "/") {
+			// pgx reads the text before the first "@" as the login, unless there's a
+			// "/" before it. The only "/" can be in the search_path that's removed
+			// below, so add one before the params.
+			base += "/"
+		}
 	}
 
 	// pgx gives both database query spellings precedence over the path.
