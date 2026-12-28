@@ -245,7 +245,8 @@ The number of rows in the table or view. Always present.
 A count of `-1` means the number of rows is unknown, as for a view on
 [Databricks](/docs/drivers/databricks#row-counts) or [BigQuery](/docs/drivers/bigquery#inspect), any
 [Cassandra](/docs/drivers/cassandra#inspect) table, a SQL Server view that can't be counted, such
-as most views that the login can't read, or a table with an [`error`](#table-error). Leave those out when you add up counts:
+as most views that the login can't read, or a table with an [`error`](#table-error). Leave those out
+when you add up counts:
 
 ```shell
 $ sq inspect @sakila/pg --json | jq '[.tables[].row_count | select(. >= 0)] | add'

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 )
 
@@ -66,6 +67,43 @@ func TestMetadata_UnreadableVTab_Only(t *testing.T) {
 	srcMeta, err := th.SourceMetadata(src)
 	require.NoError(t, err)
 	require.Equal(t, []string{"no_module", "no_tokenizer"}, srcMeta.TableNames())
+}
+
+// TestMetadata_UnreadableVTab_ForeignKey verifies that a table can be read if
+// its foreign key references a virtual table that can't be opened, without
+// naming the target column. SQLite can't be asked for that table's primary
+// key, so the target column is reported as empty.
+func TestMetadata_UnreadableVTab_ForeignKey(t *testing.T) {
+	th := testh.New(t)
+	src := th.Add(testh.UnreadableVTabSource(t, "@vtab"))
+	th.ExecSQL(src, `CREATE TABLE child (
+  id INTEGER PRIMARY KEY,
+  bad_id INTEGER REFERENCES NO_Module,
+  plain_id INTEGER REFERENCES plain
+)`)
+
+	srcMeta, err := th.SourceMetadata(src)
+	require.NoError(t, err)
+	require.Equal(t, []string{"child", "no_module", "no_tokenizer", "plain"}, srcMeta.TableNames())
+	tblMeta, err := th.TableMetadata(src, "child")
+	require.NoError(t, err)
+
+	for _, child := range []*metadata.Table{srcMeta.Table("child"), tblMeta} {
+		require.Empty(t, child.Error)
+		require.NotNil(t, child.FK)
+		got := map[string][]string{}
+		for _, fk := range child.FK.Outgoing {
+			got[fk.RefTable] = fk.RefColumns
+		}
+		require.Equal(t, map[string][]string{"no_module": {""}, "plain": {"id"}}, got)
+	}
+
+	// Inspecting the readable parent sweeps the foreign keys of all tables.
+	plain, err := th.TableMetadata(src, "plain")
+	require.NoError(t, err)
+	require.NotNil(t, plain.FK)
+	require.Len(t, plain.FK.Incoming, 1)
+	require.Equal(t, []string{"id"}, plain.FK.Incoming[0].RefColumns)
 }
 
 // TestMetadata_UnreadableVTab_Canceled verifies that a canceled context is

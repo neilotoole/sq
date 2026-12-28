@@ -624,8 +624,15 @@ func getIndexColumns(ctx context.Context, db sqlz.DB, idxName string) ([]string,
 // The expression then looks up the primary key column at the same key position:
 // fkl.seq counts from 0, and pk from 1. It yields an empty string if there's no
 // such column, for example because the parent table doesn't exist.
+//
+// A virtual parent is skipped, and so also yields an empty string:
+// pragma_table_info opens the table, and if SQLite can't open it, the whole
+// query fails (gh1693).
 const fkTargetColExpr = `COALESCE(fkl."to",
-  (SELECT ti.name FROM pragma_table_info(fkl."table") AS ti WHERE ti.pk = fkl.seq + 1),
+  (SELECT ti.name FROM pragma_table_info((
+    SELECT name FROM sqlite_master
+    WHERE name = fkl."table" COLLATE NOCASE AND type = 'table' AND NOT (` + isVTabClause + `)
+  )) AS ti WHERE ti.pk = fkl.seq + 1),
   '')`
 
 // getTableForeignKeys returns the outgoing foreign-key constraints
