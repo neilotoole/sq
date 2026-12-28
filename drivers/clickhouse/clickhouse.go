@@ -277,7 +277,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Type:                      Type,
 		Placeholders:              placeholders,
 		Enquote:                   enquoteClickHouse,
-		ExecModeFor:               dialect.DefaultExecModeFor,
+		ExecModeFor:               execModeFor,
 		MaxBatchValues:            10000,
 		Ops:                       dialect.DefaultOps(),
 		Joins:                     jointype.All(),

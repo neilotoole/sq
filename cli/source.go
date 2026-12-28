@@ -42,7 +42,7 @@ func peekActiveSrc(ru *run.Run) *source.Source {
 		s, _ := coll.Get(h)
 		return s
 	}
-	if ru.Stdin != nil {
+	if ru.Stdin != nil && !stdinIsScript(ru.Cmd) {
 		// On a stat error, peek at the configured source, as before.
 		// checkStdinSource reports the error, if nothing fails first.
 		if fi, err := ru.Stdin.Stat(); err == nil && stdinHasInput(fi) {
@@ -56,6 +56,16 @@ func peekActiveSrc(ru *run.Run) *source.Source {
 // redirected input. checkStdinSource reads stdin as a source only if so.
 func stdinHasInput(fi os.FileInfo) bool {
 	return os.ModeNamedPipe&fi.Mode() > 0 || fi.Size() > 0
+}
+
+// stdinIsScript returns true if cmd is like "sq sql --script -", which reads a SQL
+// script from stdin, so stdin isn't a data source.
+func stdinIsScript(cmd *cobra.Command) bool {
+	if cmd == nil || cmd.Name() != "sql" {
+		return false
+	}
+	fpath, err := cmd.Flags().GetString(flag.SQLScript)
+	return err == nil && isStdinScript(fpath)
 }
 
 // checkWritable returns a driver.FeatureUnavailableError if the
@@ -78,11 +88,12 @@ func checkWritable(dp driver.Provider, src *source.Source) error {
 // named by the --insert flag of ru.Cmd, if the flag is set. The query
 // commands call it before determineSources, which with --src.schema opens
 // the source the flag applies to, so that a read-only destination is
-// refused before any source is opened. The document drivers (CSV, JSON,
-// XLSX, etc.) are read-only: inserting into a document source would change
-// only its ingest cache, not the document. If the flag's value doesn't
-// parse, or names an unknown source, it returns nil: the caller reports that
-// error when it handles the flag.
+// refused before any source is opened. As determineSources hasn't applied
+// --src yet, the check does so for a destination given as @active. The
+// document drivers (CSV, JSON, XLSX, etc.) are read-only: inserting into a
+// document source would change only its ingest cache, not the document. If
+// the flag's value doesn't parse, or names an unknown source, it returns nil:
+// the caller reports that error when it handles the flag.
 func checkInsertDestWritable(ru *run.Run) error {
 	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
 		return nil
@@ -91,6 +102,9 @@ func checkInsertDestWritable(ru *run.Run) error {
 	destHandle, _, err := source.ParseTableHandle(insertTo)
 	if err != nil {
 		return nil //nolint:nilerr // The caller reports the parse error.
+	}
+	if destHandle == source.ActiveHandle && cmdFlagChanged(ru.Cmd, flag.ActiveSrc) {
+		destHandle, _ = ru.Cmd.Flags().GetString(flag.ActiveSrc)
 	}
 	destSrc, err := ru.Config.Collection.Get(destHandle)
 	if err != nil {
@@ -389,7 +403,7 @@ func activeSrcFromFlagsOrConfig(ru *run.Run) (*source.Source, error) {
 //
 // The catalog is checked only if src's driver has Dialect().Catalog. On any
 // other driver (SQLite, rqlite, MySQL, Oracle, etc.) SLQ ignores the catalog
-// (see specifyTableFully in libsq), so a catalog from the source's config
+// (see [driver.DefaultQualifyTable]), so a catalog from the source's config
 // has no effect, and must not make a valid --src.schema fail. The check is
 // skipped there, not rejected: if only the catalog is set, there is nothing
 // to verify, and the source isn't opened.
@@ -614,12 +628,17 @@ func readsStdin(reg *driver.Registry, typ drivertype.Type) bool {
 // is, that pipe is inspected, and if it has recognizable input, a new source
 // instance with handle @stdin is constructed and returned. If stdin is neither
 // a pipe nor a redirect of a non-empty file (see stdinHasInput), then
-// (nil,nil) is returned. An empty pipe is read, and fails type detection.
+// (nil,nil) is returned, as it is if stdin is a SQL script. An empty pipe is
+// read, and fails type detection.
 //
 // There's special handling for a SQLite db on stdin: the input is copied to
 // a temp file, and a Source returned with handle @stdin, but with the location
 // set to the temp file path.
 func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) {
+	if stdinIsScript(ru.Cmd) {
+		return nil, nil //nolint:nilnil
+	}
+
 	f := ru.Stdin
 	fi, err := f.Stat()
 	if err != nil {

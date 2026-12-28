@@ -7,6 +7,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -32,6 +33,11 @@ func (g *grip) SQLDriver() driver.SQLDriver {
 // Source implements driver.Grip.
 func (g *grip) Source() *source.Source {
 	return g.src
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return g.impl.QualifyTable(tblName)
 }
 
 var _ driver.BackingGripper = (*grip)(nil)

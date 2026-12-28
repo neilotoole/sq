@@ -60,7 +60,6 @@ func TestDialect(t *testing.T) {
 	require.Equal(t, jointype.All(), d.Joins)
 	require.Equal(t, dialect.TxNone, d.TxSupport)
 	require.True(t, d.Catalog)
-	require.True(t, d.CatalogConnect)
 
 	require.Equal(t, "(?, ?), (?, ?), (?, ?)", d.Placeholders(2, 3))
 	require.Equal(t, "(?)", d.Placeholders(1, 1))

@@ -145,7 +145,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		IntBool:        true,
 		MaxBatchValues: 250,
 		Ops:            dialect.DefaultOps(),
-		ExecModeFor:    dialect.DefaultExecModeFor,
+		ExecModeFor:    execModeFor,
 		Joins:          lo.Without(jointype.All(), jointype.FullOuter),
 		Catalog:        false,
 	}
@@ -701,12 +701,12 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 		cfg.DBName = src.Schema
 	}
 
-	connector, err := mysql.NewConnector(cfg)
+	impl, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, false, errw(err)
 	}
 
-	db = sql.OpenDB(connector)
+	db = sql.OpenDB(&connector{Connector: impl})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, tinyInt1IsBool, nil
 }

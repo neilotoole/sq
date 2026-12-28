@@ -10,6 +10,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -180,26 +181,24 @@ func TestExists_NameCase(t *testing.T) {
 	}
 }
 
-func TestQualifyTable(t *testing.T) {
-	d := &driveri{database: "Sales", catalog: "Sales", schema: "x"}
-	for _, tc := range []struct{ in, want tablefq.T }{
-		{tablefq.T{Table: "t"}, tablefq.T{Table: "t"}},
-		{tablefq.T{Schema: "alt", Table: "t"}, tablefq.T{Schema: "alt", Table: "t"}},
-		{tablefq.T{Schema: "sales", Table: "t"}, tablefq.T{Catalog: "Sales", Schema: "sales", Table: "t"}},
-		{tablefq.T{Schema: "TEMP", Table: "t"}, tablefq.T{Catalog: "Sales", Schema: "TEMP", Table: "t"}},
-		{tablefq.T{Schema: "system", Table: "t"}, tablefq.T{Catalog: "Sales", Schema: "system", Table: "t"}},
-		{
-			tablefq.T{Schema: "information_schema", Table: "tables"},
-			tablefq.T{Schema: "information_schema", Table: "tables"},
-		},
-		{tablefq.T{Catalog: "sales", Table: "t"}, tablefq.T{Catalog: "sales", Schema: "main", Table: "t"}},
-		{tablefq.T{Catalog: "other", Table: "t"}, tablefq.T{Catalog: "other", Schema: "main", Table: "t"}},
-		{
-			tablefq.T{Catalog: "sales", Schema: "sales", Table: "t"},
-			tablefq.T{Catalog: "sales", Schema: "sales", Table: "t"},
-		},
+func TestGrip_QualifyTable(t *testing.T) {
+	for _, tc := range []struct{ catalog, schema, wantCatalog, wantSchema string }{
+		{},
+		{schema: "alt", wantSchema: "alt"},
+		{schema: "main", wantSchema: "main"},
+		{schema: "sales", wantCatalog: "Sales", wantSchema: "sales"},
+		{schema: "TEMP", wantCatalog: "Sales", wantSchema: "TEMP"},
+		{schema: "system", wantCatalog: "Sales", wantSchema: "system"},
+		{schema: "information_schema", wantSchema: "information_schema"},
+		{schema: "pg_catalog", wantSchema: "pg_catalog"},
+		{catalog: "sales", wantCatalog: "sales", wantSchema: "main"},
+		{catalog: "other", wantCatalog: "other", wantSchema: "main"},
+		{catalog: "sales", schema: "sales", wantCatalog: "sales", wantSchema: "sales"},
 	} {
-		require.Equal(t, tc.want, d.QualifyTable(tc.in))
-		require.Equal(t, tc.in, (&driveri{}).QualifyTable(tc.in), "the name of the database isn't known")
+		g := &grip{
+			src:  &source.Source{Catalog: tc.catalog, Schema: tc.schema},
+			drvr: &driveri{database: "Sales"},
+		}
+		require.Equal(t, tablefq.T{Catalog: tc.wantCatalog, Schema: tc.wantSchema, Table: "t"}, g.QualifyTable("t"))
 	}
 }

@@ -55,7 +55,7 @@ invoking [`sq add`](/docs/cmd/add).
 
 ### Handle
 
-The _handle_ is how `sq` refers to a data source, such as `@sakila` or `@customer_csv`. It must
+The _handle_ is how `sq` refers to a data source, such as `@sales` or `@customer_csv`. It must
 begin with `@`. You can specify it when you add the source with [`sq add`](/docs/cmd/add).
 
 A handle can include a source [group](/docs/source#groups), such as `@prod/sales` or `@dev/sales`.
@@ -68,7 +68,7 @@ The _active source_ is the _source_ upon which `sq` acts if no other source is s
 By default, `sq` requires that the first element of a query is the source handle:
 
 ```shell
-$ sq '@sakila | .actor | .first_name, .last_name'
+$ sq '@sakila/pg | .actor | .first_name, .last_name'
 ```
 
 But if an active source is set, you can omit the handle:
@@ -126,7 +126,18 @@ have multiple tables, where each worksheet is effectively equivalent to a DB tab
 [`sq inspect`](/docs/cmd/inspect) returns metadata about a source. At a minimum, `sq inspect`
 is useful for a quick reminder of table and column names:
 
-![sq inspect source text](/images/sq_inspect_source_text.png)
+```shell
+$ sq inspect @sakila/pg
+SOURCE      DRIVER    NAME    FQ NAME        SIZE    TABLES  VIEWS  LOCATION
+@sakila/pg  postgres  sakila  sakila.public  16.1MB  16      7      postgres://sakila:xxxxx@localhost/sakila
+
+NAME                        TYPE   ROWS   COLS
+actor                       table  200    actor_id, first_name, last_name, last_update
+address                     table  603    address_id, address, address2, district, city_id, postal_code, phone, last_update
+category                    table  16     category_id, name, last_update
+city                        table  600    city_id, city, country_id, last_update
+...
+```
 
 `sq inspect` comes into its own when used with the `--json` flag, which outputs voluminous info
 on the data source. It is a frequent practice to combine `sq inspect`

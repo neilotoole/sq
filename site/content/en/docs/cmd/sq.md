@@ -82,9 +82,9 @@ tool.
 SELECT * FROM "actor" LIMIT 2 OFFSET 0
 ```
 
-With `--json` or `--yaml`, `sq` prints a
-structured payload containing the original SLQ, the rendered SQL, the
-dialect, the sources the query touches, and any `--arg` values:
+With `--json` or `--yaml`, `sq` prints a structured payload containing the original SLQ, the rendered
+SQL, the dialect, the sources the query touches, and any `--arg` values. Here, `@sakila/sl3` is the
+active source:
 
 ```yaml
 # $ sq --render-sql --yaml --arg first TOM '.actor | where(.first_name == $first) | .[0:2]'
@@ -94,9 +94,9 @@ slq: .actor | where(.first_name == $first) | .[0:2]
 sql: SELECT * FROM "actor" WHERE "first_name" = 'TOM' LIMIT 2 OFFSET 0
 dialect: sqlite3
 sources:
-  target: "@sakila"
+  target: "@sakila/sl3"
   inputs:
-    - "@sakila"
+    - "@sakila/sl3"
 ```
 
 For cross-source queries, the rendered SQL targets the synthetic join

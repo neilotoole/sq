@@ -50,6 +50,25 @@ func ExecuteCopyTasksFanIn(ctx context.Context, tasks []*JoinCopyTask) error {
 	return executeCopyTasksFanIn(ctx, tasks)
 }
 
+// ExecuteCopyTask is exported for testing.
+func ExecuteCopyTask(ctx context.Context, task *JoinCopyTask) error {
+	return task.executeTask(ctx)
+}
+
+// CopyNames returns the names of the tables that query copies to a scratch
+// database: a map of the name in the source's SQL to the name of the copy.
+func CopyNames(ctx context.Context, qc *QueryContext, query string) (map[tablefq.T]tablefq.T, error) {
+	plan, err := newQueryPlan(ctx, qc, query, nil)
+	if err != nil {
+		return nil, err
+	}
+	names := map[tablefq.T]tablefq.T{}
+	for _, read := range plan.reads {
+		names[read.fromTbl] = read.toTbl
+	}
+	return names, nil
+}
+
 // CloseQueryConn is exported for testing.
 func CloseQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
 	closeQueryConn(log, conn, queryErr)

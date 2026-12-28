@@ -112,9 +112,8 @@ func (d *driveri) Dialect() dialect.Dialect {
 		// A BIGNUMERIC has at least 38 digits on either side of the point.
 		IngestDecimal: kind.DecimalRange{IntegerDigits: 38, FractionalDigits: 38},
 
-		Catalog:        true,
-		CatalogConnect: true,
-		TxSupport:      dialect.TxNone,
+		Catalog:   true,
+		TxSupport: dialect.TxNone,
 		StableRead: dialect.StableRead{
 			OrderByColumns: true,
 			Unsortable:     unsortableType,

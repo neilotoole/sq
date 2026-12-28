@@ -113,6 +113,7 @@ classDiagram
             +DB(ctx) *sql.DB
             +Source() *Source
             +SQLDriver() SQLDriver
+            +QualifyTable(tblName) tablefq.T
             +SourceMetadata(ctx, noSchema) *metadata.Source
             +Close() error
         }
@@ -480,10 +481,11 @@ The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go) and
 - **`SQLDriver`** extends `Driver` with about thirty methods: the `Dialect` and `Renderer`, schema
   and catalog listing, `RecordMeta`, DDL (`CreateTable`, `AlterTableAddColumn`, `DropTable`, ...)
   and insert and update statements. Document drivers don't implement it.
-- **`Grip`** is an open source: its `*sql.DB`, its `SQLDriver` and its metadata. `driver.Grips`
-  caches connections by source handle, catalog and schema overrides, and access mode. It also
-  manages the scratch databases that document drivers ingest into (`OpenIngest`), and those that
-  execute queries, such as cross-source joins (`NewScratch`).
+- **`Grip`** is an open source: its `*sql.DB`, its `SQLDriver` and its metadata. Its `QualifyTable`
+  decides the name that a query uses for one of the source's tables. `driver.Grips` caches
+  connections by source handle, catalog and schema overrides, and access mode. It also manages the
+  scratch databases that document drivers ingest into (`OpenIngest`), and those that execute
+  queries, such as cross-source joins (`NewScratch`).
 
 Every driver `sq` ships is registered with the `driver.Registry` in `FinishRunInit`, in
 [`cli/run.go`](../cli/run.go), which is the definitive list. SQL drivers' providers take only a

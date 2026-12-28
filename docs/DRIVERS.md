@@ -268,7 +268,8 @@ and its type mapping is in `values.go` and `ddl.go`.
 
 Most also have:
 
-- **`grip.go`**: Database handle wrapper (`Grip` implementation). DuckDB keeps its grip in
+- **`grip.go`**: Database handle wrapper (`Grip` implementation), including the name that a query
+  uses for a table: see [Table names in queries](#table-names-in-queries). DuckDB keeps its grip in
   `duckdb.go`.
 - **`{driver}_test.go`**: Integration tests using the external test package.
 
@@ -462,11 +463,12 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   BigQuery), `$1` numbered (DuckDB, Postgres), `@p1` (SQL Server), or `:1` (Oracle).
 - **ExecModeFor**: Decides whether `sq sql` runs a statement as a query or as an exec. It must be
   set: `sq sql` calls it with no nil check. Most drivers use `dialect.DefaultExecModeFor`, which
-  classifies a statement such as `WITH ... DELETE` by what follows the `WITH` clause. Databricks
-  has its own (`execModeFor` in `drivers/databricks/exec.go`), which sends statements that return
-  rows on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query mode,
-  classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE` by its
-  literal statement. Cassandra's sends a conditional write, such as `INSERT ... IF NOT EXISTS`, to
+  classifies a statement such as `WITH ... DELETE` by what follows the `WITH` clause. Databricks has
+  its own (`execModeFor` in `drivers/databricks/exec.go`), which sends statements that return rows
+  on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query mode, classifies a
+  statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE` by its literal
+  statement. MySQL's sends statements such as `CHECK TABLE` to query mode, because they report
+  problems as rows. Cassandra's sends a conditional write, such as `INSERT ... IF NOT EXISTS`, to
   query mode, because it returns a row. BigQuery's sends several statements to query mode, because
   the last one may return rows.
 - **RowKeywords**: `sq sql --insert` refuses input before running it if every statement is one such
@@ -484,17 +486,8 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
 - **Joins**: The join types the engine supports. Every driver uses `jointype.All()` except MySQL,
   which has no full outer join.
 - **Catalog**: Whether the database has catalogs as well as schemas. Postgres, SQL Server, DuckDB,
-  Databricks and BigQuery (whose catalogs are projects) set it.
-- **CatalogConnect**: Postgres, SQL Server, Databricks and BigQuery connect to the catalog selected
-  in the source configuration or by `--src.schema`. Without a schema override, the table stays
-  unqualified so the connection uses the target catalog's default schema lookup. For a catalog-only
-  override, Postgres ignores `search_path` in the location, including assignments in `options`, even
-  when the catalog is unchanged. An explicit schema comes first in the existing search path. These
-  drivers interpret `catalog.table` as `schema.table`. DuckDB stays connected to the source
-  database, so it still needs the catalog in the table name. See
-  [#1840](https://github.com/neilotoole/sq/issues/1840). DuckDB can take `X` in `X.table` to be a
-  catalog or a schema, so its driver implements `driver.TableQualifier`, which says which one `X`
-  is: for a catalog-only override, the name is `catalog.main.table`.
+  Databricks and BigQuery (whose catalogs are projects) set it. See
+  [Table names in queries](#table-names-in-queries).
 - **MaxBatchValues**: The most placeholders in one batch insert statement, counted as rows ×
   columns: `DefaultNewBatchInsert` divides it by the column count to get the rows per batch.
   ClickHouse's own batch inserter reads it as rows per batch instead. DuckDB's uses the Appender
@@ -642,6 +635,37 @@ These are optional, and only some drivers need them:
   exclusive. Leave either bound empty if it doesn't apply. Oracle uses `Renderer.QueryError` to
   check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
   error code alone is ambiguous.
+- **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
+  Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, MySQL, ClickHouse and
+  Cassandra implement it, in the `script.go` of each.
+
+  `sq` runs a script as written. It sends the script's statements in order, on one connection,
+  without changing them, and sends nothing of its own until the last one has completed. In
+  particular, it never begins or commits a transaction: only the script does. Anything else must be
+  an option that's off by default. If something goes wrong, such as a transaction that's left open,
+  `sq` reports it and doesn't try to repair it. What isn't SQL, such as the `DELIMITER` command of
+  MySQL's client, isn't sent. `TestExecScript_SendsOnlyScript` checks what `libsq.ExecScript` sends.
+  Cassandra's `USE` is an exception: its client library refuses the statement, so the driver opens a
+  new session in that keyspace.
+
+  The one method of `driver.Scripter` returns a `driver.ScriptSupport`:
+  - `Rules` say how to split a script into statements. For another dialect, add its rules and tests
+    to `libsq/core/sqlsplit`, including a `sqlsplit.BlockTracker` if any statement has semicolons in
+    its body, as SQLite's `CREATE TRIGGER` does. If the database, or its own library, can split a
+    script, use it to test the rules, as `TestSplitter_MatchesDuckDB`,
+    `TestSplitter_MatchesPostgres`, `TestSplitter_MatchesMySQL`, `TestSplitter_MatchesClickHouse`,
+    `TestSplitter_MatchesRqlite` and `TestSplitter_MatchesCassandra` do.
+  - `Classify` says whether a statement returns rows and whether it changes them. Start with
+    `driver.DefaultStmtClass`, and handle only what differs.
+  - `TxOpen` asks the database whether a transaction is open, so that a script that leaves one open
+    is an error. It's called after the last statement. If the database has no transactions, or can't
+    keep one open between statements, return false. In the second case, `Classify` returns an error
+    for `BEGIN` and the like, as rqlite's does.
+  - `CopyIn` is for rules with `CopyData`, for statements such as Postgres's `COPY t FROM STDIN`
+    whose data is in the script. ClickHouse's `INSERT INTO t FORMAT CSV` doesn't need it: with
+    `InsertData`, the data is part of the statement. `QueryArgs` is for a `database/sql` driver
+    that needs options for the queries of a script. rqlite's chooses the server's endpoint. Leave them
+    nil otherwise.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.
@@ -676,6 +700,37 @@ A driver's renderer ([`libsq/ast/render`](../libsq/ast/render)) often needs over
 
 Add the driver's expected SQL to the query tests in `libsq/query_*_test.go` (see
 [Shared test suites](#shared-test-suites)).
+
+#### Table names in queries
+
+`Grip.QualifyTable` returns the name that a query uses for a table, given the source's `catalog` and
+`schema` overrides, which come from its configuration or `--src.schema`. Most drivers call
+`driver.DefaultQualifyTable`:
+
+- With a schema override, the name is `schema.table`, or `catalog.schema.table` if there's a catalog
+  override too, and the dialect has catalogs.
+- Otherwise it's just the table. Postgres, SQL Server, Databricks and BigQuery connect to the catalog
+  override. They would read `catalog.table` as `schema.table`. See
+  [#1840](https://github.com/neilotoole/sq/issues/1840). The database then finds the table as it
+  normally would: Postgres in the schemas of the server's `search_path`, SQL Server in the user's
+  default schema, and Databricks in the catalog's default schema. BigQuery has no default dataset in
+  that case, so a query of a table needs the schema override too.
+
+If only the catalog is set, Postgres ignores `search_path` in the location, including assignments in
+`options`, even when the catalog is unchanged. A schema override comes first in the existing search
+path.
+
+DuckDB has its own rule. It stays connected to the source's database, so it needs the catalog in the
+name. It can take `X` in `X.table` to be a catalog or a schema, so the name says which one `X` is: for a
+catalog override alone, it's `catalog.main.table`.
+
+A document driver, such as CSV, must return the name from the `Grip` of the database that the document
+is ingested into. The document source's own overrides don't apply there, so don't call
+`driver.DefaultQualifyTable` with it.
+
+The name is only for queries. A driver's methods that change a table, such as `DropTable`, get a plain
+name. If the table's schema has to be in the SQL, the driver adds it, as Postgres, SQL Server and DuckDB
+do.
 
 #### Engines without SQL
 

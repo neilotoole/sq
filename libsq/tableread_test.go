@@ -38,6 +38,7 @@ type plannerDriver struct {
 	kinds       map[string]kind.Kind // The kinds of columns to report.
 	unordered   string               // The name of a column to report as unordered.
 	skipOrder   bool
+	tbls        []tablefq.T // The tables that the planner was given.
 }
 
 // DriverFor implements driver.Provider.
@@ -72,6 +73,7 @@ func (g *plannerGrip) SQLDriver() driver.SQLDriver { return g.drvr }
 func (d *plannerDriver) TableReadCols(ctx context.Context, grip driver.Grip, tbl tablefq.T) (
 	[]driver.TableReadCol, error,
 ) {
+	d.tbls = append(d.tbls, tbl)
 	db, err := grip.DB(ctx)
 	if err != nil {
 		return nil, err
@@ -101,6 +103,7 @@ func (d *plannerDriver) TableReadCols(ctx context.Context, grip driver.Grip, tbl
 func (d *plannerDriver) PlanTableRead(_ context.Context, _ driver.Grip, read *driver.TableRead) (
 	*driver.TableReadPlan, error,
 ) {
+	d.tbls = append(d.tbls, read.Table)
 	enquote := d.Dialect().Enquote
 	plan := &driver.TableReadPlan{Complete: read.Whole}
 	var err error
@@ -436,6 +439,36 @@ func TestTableReadPlanner(t *testing.T) {
 			}
 			if !tc.skipExec {
 				requireSameAsSQLite(t, th, qc, tc.in)
+			}
+		})
+	}
+}
+
+// TestTableReadPlanner_schema checks that the planner is given the source's
+// schema override, which is Cassandra's keyspace, with the name of each table,
+// and that the scratch database's query doesn't have it.
+func TestTableReadPlanner_schema(t *testing.T) {
+	t.Parallel()
+	for _, query := range []string{
+		`@pl.actor`,
+		`@pl.actor | join(.film_actor, .actor_id) | .first_name | .[0:3]`,
+		`@pl.actor | .[0:3] | join(.actor, .actor_id) | .actor.actor_id`,
+		`@pl.actor:a | join(@sakila_sl3.actor, .actor_id) | .a.first_name | .[0:3]`,
+	} {
+		t.Run(query, func(t *testing.T) {
+			t.Parallel()
+			drvr := &plannerDriver{}
+			th, qc := newPlannerContext(t, drvr)
+			src, err := qc.Collection.Get("@pl")
+			require.NoError(t, err)
+			src.Schema = "ks"
+
+			res, err := libsq.SLQ2SQL(th.Context, qc, query)
+			require.NoError(t, err)
+			require.NotContains(t, res.SQL, "ks")
+			require.NotEmpty(t, drvr.tbls)
+			for _, tbl := range drvr.tbls {
+				require.Equal(t, "ks", tbl.Schema, tbl)
 			}
 		})
 	}

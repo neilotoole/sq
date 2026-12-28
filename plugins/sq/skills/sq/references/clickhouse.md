@@ -27,6 +27,15 @@ sq add -p 'clickhouse://user@host:9000/database' --handle @ch
 
 Default ports: native **9000** (non-TLS), **9440** (TLS when `secure=true`). If the port is omitted, `sq` applies the default for the security mode.
 
+## SQL scripts
+
+Run a script with `sq sql --src @ch --script schema.sql`. It can have the data for an `INSERT` in
+another format, as in `INSERT INTO t FORMAT CSV`. That data ends at a blank line, or at the end of
+the script, and not at a semicolon. `FROM INFILE`, `input()` and `INTO OUTFILE` aren't supported.
+ClickHouse has no transactions by default, so if a statement fails, what ran before it stays. Many
+small `INSERT` statements are slow: put many rows in each. A statement that takes over five minutes
+fails, unless the source's location has a longer `read_timeout`, such as `?read_timeout=1h`.
+
 ## Behavior notes (summary)
 
 - **Schema/catalog:** a ClickHouse "database" maps to `sq`'s [schema/catalog](https://sq.io/docs/concepts/#schema--catalog); use `--src.schema` when needed. It becomes the connection's current database, so native SQL and `schema()` follow it.

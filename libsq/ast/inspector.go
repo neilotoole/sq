@@ -107,33 +107,17 @@ func (in *Inspector) FindWhereClauses() ([]*WhereNode, error) {
 // FindColExprSegment returns the segment containing col expressions (such as
 // ".uid, .email"). This is typically the last segment. It's also possible that
 // there is no such segment (which usually results in a SELECT * FROM).
-func (in *Inspector) FindColExprSegment() (*SegmentNode, error) {
-	segs := in.ast.Segments()
-
-	// work backwards from the end
-	for i, seg := range slices.Backward(segs) {
-		elems := seg.Children()
-		numColExprs := 0
-
-		for _, elem := range elems {
-			if _, ok := elem.(ResultColumn); !ok {
-				if numColExprs > 0 {
-					return nil, errorf("found non-homogenous col expr segment [%d]: also has element %T", i, elem)
-				}
-
-				// else it's not a col expr segment, break
-				break
+func (in *Inspector) FindColExprSegment() *SegmentNode {
+	for _, seg := range slices.Backward(in.ast.Segments()) {
+		// If one element is a column, then all are: see verifySegments.
+		if elems := seg.Children(); len(elems) > 0 {
+			if _, ok := elems[0].(ResultColumn); ok {
+				return seg
 			}
-
-			numColExprs++
-		}
-
-		if numColExprs > 0 {
-			return seg, nil
 		}
 	}
 
-	return nil, nil //nolint:nilnil
+	return nil
 }
 
 // FindOrderByNode returns the OrderByNode, or nil if not found.

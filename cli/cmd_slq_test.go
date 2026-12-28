@@ -1919,8 +1919,8 @@ func TestCmdSLQ_UnknownHandle(t *testing.T) {
 
 	queries := []string{
 		"@nope.actor",
-		"@nope | " + src.Handle + ".actor",
-		src.Handle + ".actor | @nope",
+		"@nope | .actor",
+		"@nope",
 		src.Handle + ".actor | join(@nope.film, .actor_id)",
 	}
 
@@ -1952,7 +1952,7 @@ func TestCmdSLQ_UnknownHandle_ReportsFirst(t *testing.T) {
 	for mode, argsFn := range slqHandleTestModes {
 		t.Run(mode, func(t *testing.T) {
 			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
-			err := tr.Exec(append(argsFn(src), "@missing_first.actor | @missing_later")...)
+			err := tr.Exec(append(argsFn(src), "@missing_first.actor | join(@missing_later.film, .actor_id)")...)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "@missing_first")
 			require.NotContains(t, err.Error(), "@missing_later")
@@ -2041,7 +2041,7 @@ func TestCmdSLQ_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
 	}{
 		{
 			name:    "unknown_handle_first",
-			args:    func(string) []string { return []string{"@nope | " + src.Handle + ".actor"} },
+			args:    func(string) []string { return []string{"@nope | .actor"} },
 			wantErr: "unknown source @nope",
 		},
 		{

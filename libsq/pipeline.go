@@ -1,6 +1,7 @@
 package libsq
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,6 +38,11 @@ type pipeline struct {
 	// Preparing a table sets it for a column check or for rendering
 	// the final query.
 	rc *render.Context
+
+	// tableNames holds the name that each table has in targetSQL. Set it with
+	// nameTable or nameTables. A read of a table from its source, whose rows
+	// are copied to a scratch database, uses driver.Grip.QualifyTable instead.
+	tableNames map[*ast.TblSelectorNode]tablefq.T
 
 	// session is nil when planning without executing (SLQ2SQL).
 	session *querySession
@@ -86,11 +92,28 @@ type pipeline struct {
 	checkOnly bool
 }
 
+// newPipeline returns a pipeline for one query.
+func newPipeline(qc *QueryContext) *pipeline {
+	return &pipeline{qc: qc, tableNames: map[*ast.TblSelectorNode]tablefq.T{}}
+}
+
+// checkSources makes the checks of a that need qc.Collection, but don't open a
+// source. It also sets the handles of a's tables: see useSourceHandles.
+func checkSources(qc *QueryContext, a *ast.AST) error {
+	if err := checkHandles(qc, a); err != nil {
+		return err
+	}
+	if err := useSourceHandles(qc, a); err != nil {
+		return err
+	}
+	if err := checkStartSource(qc, a); err != nil {
+		return err
+	}
+	return checkListedTables(qc, a)
+}
+
 // checkHandles returns an error if a source handle in a isn't in
-// qc.Collection. The pipeline looks up only the handles it uses, so without
-// this check an unused unknown handle, such as @nope in
-// "@sakila.actor | @nope", would be ignored. The first unknown handle, in
-// query order, is reported.
+// qc.Collection. The first unknown handle, in query order, is reported.
 func checkHandles(qc *QueryContext, a *ast.AST) error {
 	for _, handle := range ast.NewInspector(a).FindHandles() {
 		if _, err := qc.Collection.Get(handle); err != nil {
@@ -123,6 +146,112 @@ func useSourceHandles(qc *QueryContext, a *ast.AST) error {
 	return nil
 }
 
+// checkStartSource returns an error if a starts with the handle of a source, and
+// then lists tables, but doesn't read that source, as in "@a | @b.tbl".
+//
+// The handles of a's tables must be those of its sources: see useSourceHandles.
+func checkStartSource(qc *QueryContext, a *ast.AST) error {
+	segs := a.Segments()
+	if len(segs) < 2 {
+		return nil
+	}
+	handles := childrenOf[*ast.HandleNode](segs[0])
+	tbls := childrenOf[*ast.TblSelectorNode](segs[1])
+	if len(handles) == 0 || len(tbls) == 0 {
+		return nil
+	}
+	src, err := qc.Collection.Get(handles[0].Handle())
+	if err != nil {
+		return err
+	}
+
+	// A join's table without a handle has the source of the first listed table.
+	for _, join := range ast.FindNodes[*ast.JoinNode](a) {
+		if join.Table() != nil {
+			tbls = append(tbls, join.Table())
+		}
+	}
+	if slices.ContainsFunc(tbls, func(tbl *ast.TblSelectorNode) bool { return tbl.Handle() == src.Handle }) {
+		return nil
+	}
+	return errz.Errorf("invalid query: {%s} isn't used", ast.ElementText(handles[0]))
+}
+
+// checkListedTables returns an error if a table segment lists a table that the
+// query doesn't read. The query reads the segment's first table. Each of the
+// others must be the table of a join that follows it, as in
+//
+//	.a, .b | join(.b, .id)
+//
+// The handles in a must be those of its sources: see useSourceHandles.
+func checkListedTables(qc *QueryContext, a *ast.AST) error {
+	// A table without a handle belongs to the source of the leftmost table.
+	var leftHandle string // Empty if that table has no handle either.
+	if left := ast.NewInspector(a).FindFirstTableSelector(); left != nil {
+		leftHandle = left.Handle()
+	}
+	handleOf := func(tbl *ast.TblSelectorNode) string {
+		return cmp.Or(tbl.Handle(), leftHandle, qc.Collection.ActiveHandle())
+	}
+
+	for i, seg := range a.Segments() {
+		tbls := childrenOf[*ast.TblSelectorNode](seg)
+		if len(tbls) < 2 {
+			continue
+		}
+
+		var joined []*ast.TblSelectorNode
+		for _, s := range a.Segments()[i+1:] {
+			for _, join := range childrenOf[*ast.JoinNode](s) {
+				if join.Table() != nil {
+					joined = append(joined, join.Table())
+				}
+			}
+		}
+		listed := slices.Clone(tbls[1:])
+		// A table without an alias matches any join of that table. Match those
+		// with an alias first, so that each gets the join with its alias.
+		slices.SortStableFunc(listed, func(a, b *ast.TblSelectorNode) int {
+			switch {
+			case (a.Alias() == "") == (b.Alias() == ""):
+				return 0
+			case a.Alias() != "":
+				return -1
+			default:
+				return 1
+			}
+		})
+		for _, tbl := range listed {
+			match := slices.IndexFunc(joined, func(j *ast.TblSelectorNode) bool {
+				return j.Table() == tbl.Table() && handleOf(j) == handleOf(tbl) &&
+					(tbl.Alias() == "" || tbl.Alias() == j.Alias())
+			})
+			if match < 0 {
+				text := ast.ElementText(tbl)
+				if !strings.HasPrefix(text, "@") {
+					// In "@a.t, .u" or "@a | .t, .u", the source of .u is @a.
+					text = cmp.Or(tbl.Handle(), leftHandle) + text
+				}
+				return errz.Errorf("table %s has no matching join", text)
+			}
+			// A join reads only one of the listed tables.
+			joined = slices.Delete(joined, match, match+1)
+		}
+	}
+	return nil
+}
+
+// childrenOf returns the children of seg that have type T.
+func childrenOf[T ast.Node](seg *ast.SegmentNode) []T {
+	var nodes []T
+	for _, child := range seg.Children() {
+		if node, ok := child.(T); ok {
+			nodes = append(nodes, node)
+		}
+	}
+	return nodes
+}
+
 // newQueryPlan parses query, and returns the plan to execute it. The session arg
 // is nil if the plan is only rendered.
 func newQueryPlan(ctx context.Context, qc *QueryContext, query string, session *querySession) (*queryPlan, error) {
@@ -133,10 +262,7 @@ func newQueryPlan(ctx context.Context, qc *QueryContext, query string, session *
 		return nil, err
 	}
 
-	if err = checkHandles(qc, a); err != nil {
-		return nil, err
-	}
-	if err = useSourceHandles(qc, a); err != nil {
+	if err = checkSources(qc, a); err != nil {
 		return nil, err
 	}
 
@@ -145,7 +271,8 @@ func newQueryPlan(ctx context.Context, qc *QueryContext, query string, session *
 	local := *qc
 	local.PreExecStmts = slices.Clip(qc.PreExecStmts)
 	local.PostExecStmts = slices.Clip(qc.PostExecStmts)
-	p := &pipeline{qc: &local, session: session}
+	p := newPipeline(&local)
+	p.session = session
 	if err = p.classifyFunctions(ctx, a); err != nil {
 		return nil, err
 	}
@@ -214,7 +341,8 @@ func (p *pipeline) classifyFunctions(ctx context.Context, a *ast.AST) error {
 // can put two filters in separate SELECTs where a scalar would leave
 // them in the same SELECT. Try other classifications only on failure.
 func (p *pipeline) checkInitialPlan(ctx context.Context, a *ast.AST, fns []*ast.FuncNode) error {
-	probe := &pipeline{qc: p.qc, checkOnly: true}
+	probe := newPipeline(p.qc)
+	probe.checkOnly = true
 	check := func() error {
 		_, err := probe.buildQueryModel(ctx, a)
 		if errors.Is(err, errNeedsMetadata) {
@@ -381,15 +509,18 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 		return "", nil, err
 	}
 
-	qualifyTables(fromGrip, tblSel)
+	if err = p.nameTables(fromGrip, tblSel); err != nil {
+		return "", nil, err
+	}
 
 	rndr := fromGrip.SQLDriver().Renderer()
 	p.rc = &render.Context{
-		Renderer: rndr,
-		Args:     p.qc.Args,
-		Schema:   src.Schema,
-		Dialect:  fromGrip.SQLDriver().Dialect(),
-		DBSemver: p.tableDBSemver(ctx, fromGrip),
+		Renderer:   rndr,
+		Args:       p.qc.Args,
+		TableNames: p.tableNames,
+		Schema:     src.Schema,
+		Dialect:    fromGrip.SQLDriver().Dialect(),
+		DBSemver:   p.tableDBSemver(ctx, fromGrip),
 	}
 
 	fromClause, err = rndr.FromTable(p.rc, tblSel)
@@ -400,22 +531,25 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 	return fromClause, fromGrip, nil
 }
 
-// qualifyTables changes the names of tbls, which are tables of grip's source, to
-// those that a query of that source uses: see driver.TableQualifier. Call it
-// before rendering a name. The source has to be open, so specifyTableFully
-// can't do this: a query that isn't valid shouldn't open a source.
-func qualifyTables(grip driver.Grip, tbls ...*ast.TblSelectorNode) {
+// nameTables sets the names of tbls, which are tables of grip's source, for SQL
+// that the source executes.
+func (p *pipeline) nameTables(grip driver.Grip, tbls ...*ast.TblSelectorNode) error {
 	for _, tbl := range tbls {
-		tbl.SetTable(qualifiedName(grip, tbl.Table()))
+		if err := p.nameTable(tbl, grip.QualifyTable(tbl.Table())); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
-// qualifiedName returns the name that a query of grip's source uses for tbl.
-func qualifiedName(grip driver.Grip, tbl tablefq.T) tablefq.T {
-	if q, ok := grip.SQLDriver().(driver.TableQualifier); ok {
-		return q.QualifyTable(tbl)
+// nameTable sets the name that tbl has in p.targetSQL. A table can be named more
+// than once, but not differently: SQL that's already rendered would be wrong.
+func (p *pipeline) nameTable(tbl *ast.TblSelectorNode, name tablefq.T) error {
+	if prev, ok := p.tableNames[tbl]; ok && prev != name {
+		return errz.Errorf("table {%s} is already named %s in SQL: can't name it %s", tbl.Text(), prev, name)
 	}
-	return tbl
+	p.tableNames[tbl] = name
+	return nil
 }
 
 // tableDBSemver keeps the version used when checking a group key, even
@@ -504,15 +638,18 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 		return "", err
 	}
 
-	qualifyTables(fromGrip, jc.tables()...)
+	if err = p.nameTables(fromGrip, jc.tables()...); err != nil {
+		return "", err
+	}
 
 	rndr := fromGrip.SQLDriver().Renderer()
 	p.rc = &render.Context{
-		Renderer: rndr,
-		Args:     p.qc.Args,
-		Schema:   src.Schema,
-		Dialect:  fromGrip.SQLDriver().Dialect(),
-		DBSemver: p.tableDBSemver(ctx, fromGrip),
+		Renderer:   rndr,
+		Args:       p.qc.Args,
+		TableNames: p.tableNames,
+		Schema:     src.Schema,
+		Dialect:    fromGrip.SQLDriver().Dialect(),
+		DBSemver:   p.tableDBSemver(ctx, fromGrip),
 	}
 
 	p.target = queryTarget{grip: fromGrip}
@@ -547,21 +684,12 @@ func (p *pipeline) joinCrossSource(ctx context.Context, qm *queryModel, jc *join
 		if err != nil {
 			return "", err
 		}
-		read.toTbl = tbl.TblAliasOrName()
+		read.toTbl = tablefq.New(tbl.TblAliasOrName())
 		p.staged = append(p.staged, read)
 
 		tbl.SyncTblNameAlias()
-
-		// specifyTableFully populated the AST node's table value with
-		// any Catalog/Schema overrides from the source. Those are
-		// source-side qualifiers and would render as
-		// "catalog"."schema"."table" against the scratch DB, which
-		// only knows the bare table name we copied into it. Normalize
-		// the AST table to scratch-local form before rendering the join
-		// below. The planned read already has the source-qualified
-		// fromTbl, so this doesn't affect the source-side fetch.
-		if t := tbl.Table(); t.Catalog != "" || t.Schema != "" {
-			tbl.SetTable(tablefq.New(t.Table))
+		if err = p.nameTable(tbl, read.toTbl); err != nil {
+			return "", err
 		}
 	}
 
@@ -610,7 +738,7 @@ func disambiguateTables(ctx context.Context, tbls []*ast.TblSelectorNode) error 
 		if tbl.Alias() != "" {
 			continue
 		}
-		name := tbl.Table().Table
+		name := tbl.Table()
 		key := strings.ToLower(name)
 		if used[key] {
 			continue
@@ -623,7 +751,7 @@ func disambiguateTables(ctx context.Context, tbls []*ast.TblSelectorNode) error 
 		if tbl.Alias() != "" || keepsBare[tbl] {
 			continue
 		}
-		name := tbl.Table().Table
+		name := tbl.Table()
 		n := 2
 		candidate := fmt.Sprintf("%s_%d", name, n)
 		for used[strings.ToLower(candidate)] {

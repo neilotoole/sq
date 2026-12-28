@@ -18,7 +18,7 @@ func TestParse_handleTableAlias_gh633(t *testing.T) {
 	tbls := FindNodes[*TblSelectorNode](a)
 	require.Len(t, tbls, 1)
 	require.Equal(t, "@sakila", tbls[0].Handle())
-	require.Equal(t, "actor", tbls[0].Table().Table)
+	require.Equal(t, "actor", tbls[0].Table())
 	require.Equal(t, "a", tbls[0].Alias(),
 		"alias on handleTable must be parsed, not dropped")
 
@@ -43,7 +43,7 @@ func TestExtractHandles(t *testing.T) {
 			want:  []string{"@sakila_ms", "@sakila_pg"},
 		},
 		{
-			input: "@missing_first.actor | @missing_later",
+			input: "@missing_first.actor | join(@missing_later.film, .actor_id)",
 			want:  []string{"@missing_first", "@missing_later"},
 		},
 		{

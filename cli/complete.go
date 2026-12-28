@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/mysql"
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -648,7 +649,26 @@ func getSchemaTargetViaQuery(cmd *cobra.Command, args []string) (*source.Source,
 		return active, nil //nolint:nilerr // The query is incomplete or invalid.
 	}
 
-	return qs.schemaTarget(getRun(cmd).Config.Collection, active)
+	ru := getRun(cmd)
+	target, targetErr := qs.schemaTarget(ru.Config.Collection, active)
+	if targetErr == nil && target == active {
+		return active, nil
+	}
+
+	// Check the rest of the query as if its unknown sources exist. One may exist
+	// only when the query runs, as @stdin does. Otherwise, targetErr reports it.
+	coll := ru.Config.Collection.Clone()
+	for _, handle := range qs.reads {
+		if !coll.IsExistingSource(handle) {
+			if err = coll.Add(&source.Source{Handle: handle}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err = libsq.CheckSLQ(cmd.Context(), &libsq.QueryContext{Collection: coll}, slq); err != nil {
+		return active, nil //nolint:nilerr // The query is invalid.
+	}
+	return target, targetErr
 }
 
 // getActiveSourceViaArgs returns the active source, either from the

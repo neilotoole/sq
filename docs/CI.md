@@ -866,6 +866,10 @@ hang. Each target checks that, plus the function's own invariants:
 | `libsq/source`          | `FuzzSuggestHandle`      | the handle suggested for any location is valid and not taken                            |
 | `libsq/core/secret`     | `FuzzPlaceholders`       | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders         |
 | `libsq/core/secret`     | `FuzzExpand`             | fails exactly on parse errors; a resolved userinfo value survives URL parsing intact    |
+| `libsq/core/sqlsplit`   | `FuzzSplitter`           | SQLite scripts: always ends; returns all of the script, in order, except gaps           |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_DuckDB`    | the same, for DuckDB                                                                    |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Postgres`  | the same, for Postgres, with the data of `COPY ... FROM STDIN`                          |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_MySQL`     | the same, for MySQL and MariaDB, with `DELIMITER`                                       |
 | `libsq/core/stringz`    | `FuzzStringLiteral`      | SLQ string literal encoding round-trips                                                 |
 | `libsq/core/stringz`    | `FuzzParseBool`          | round-trips                                                                             |
 | `libsq/core/timez`      | `FuzzParseTime`          | round-trips; `ParseDateOrTimestampUTC` agrees with the parser it delegates to           |

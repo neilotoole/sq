@@ -62,6 +62,12 @@ sq help inspect --json | jq '.commands.inspect.modes'
 sq inspect @sales.orders --jsonschema
 ```
 
+To list all the commands that support `--jsonschema`, look for the ones with a `modes` entry.
+
+```sh
+sq help --json | jq -r '.commands | to_entries[] | select(.value.modes) | .key'
+```
+
 Use `sq help --jsonschema` for the {{< jsonschema "help/help" >}} of the inventory
 itself. The inventory lists the JSON Schemas for [`sq.yml`](/docs/cmd/jsonschema-config),
 [errors](/docs/cmd/jsonschema-error) and
