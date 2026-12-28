@@ -7,81 +7,45 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
-	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
-func TestClassifyStmt(t *testing.T) {
-	for stmt, want := range map[string]driver.StmtClass{
-		"LOAD DATA INFILE 'x.csv' INTO TABLE t":                {ChangesRows: true},
-		"/*!40101 LOAD DATA INFILE 'x' INTO TABLE t */":        {ChangesRows: true},
-		"/*!40000 CHECK TABLE t */":                            {Query: true},
-		"CALL p()":                                             {Query: true},
-		"LOAD INDEX INTO CACHE t":                              {Query: true},
-		"DO sleep(0)":                                          {Query: true},
-		"HANDLER t READ FIRST":                                 {Query: true},
-		"SET a = 1":                                            {Query: true},
-		"SET statement = 1":                                    {Query: true},
-		"SET STATEMENT x=1 FOR INSERT INTO t VALUES (1)":       {ChangesRows: true},
-		"SET STATEMENT x=1, y=2 FOR DELETE FROM t RETURNING a": {Query: true, ChangesRows: true},
-		"SET STATEMENT x=1 FOR SELECT a FROM t FOR UPDATE":     {Query: true},
-		"SET STATEMENT x=SUBSTRING('60' FROM 1 FOR 2)+0 FOR INSERT INTO t VALUES (1)": {ChangesRows: true},
-		"ANALYZE DELETE FROM t":                           {Query: true},
-		"ANALYZE SELECT a FROM t":                         {Query: true},
-		"ANALYZE TABLE t UPDATE HISTOGRAM ON a":           {Query: true},
-		"INSERT INTO t VALUES (1)":                        {ChangesRows: true},
-		"DELETE FROM t RETURNING a":                       {Query: true, ChangesRows: true},
-		"WITH x AS (SELECT 1) SELECT * FROM x FOR UPDATE": {Query: true},
-	} {
-		s, err := sqlsplit.New(strings.NewReader(stmt), sqlsplit.MySQL()).Next()
-		require.NoError(t, err, stmt)
-		got, err := classifyStmt(s)
-		require.NoError(t, err, stmt)
-		require.Equal(t, want, got, stmt)
-	}
-}
+func TestIsPartial(t *testing.T) {
+	for input, want := range map[string]bool{
+		"CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END":                                     true,
+		"create definer=`event`@`%` procedure if not exists p() begin select 1; end":             true,
+		"CREATE FUNCTION f() RETURNS INT BEGIN DECLARE a INT; RETURN 1; END":                     true,
+		"CREATE PROCEDURE p() BEGIN SET @a = CASE WHEN 1 THEN 2 END; SELECT 1; END":              true,
+		"CREATE PROCEDURE p() IF (1) THEN SELECT 1; END IF":                                      true,
+		"CREATE PROCEDURE p() CASE 1 WHEN 1 THEN SELECT 1; END CASE":                             true,
+		"CREATE PROCEDURE p() a: LOOP SELECT 1; LEAVE a; END LOOP":                               true,
+		"CREATE PROCEDURE p() WHILE (0) DO SELECT 1; END WHILE":                                  true,
+		"CREATE PROCEDURE p() REPEAT SELECT 1; UNTIL 1 END REPEAT":                               true,
+		"CREATE TRIGGER r AFTER INSERT ON t FOR EACH ROW BEGIN SET @a = 1; END":                  true,
+		"/*!50003 CREATE*/ /*!50003 TRIGGER r AFTER INSERT ON t FOR EACH ROW BEGIN SET @a=1; */": true,
+		"CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO BEGIN DELETE FROM t; END":                     true,
+		"ALTER EVENT e DO BEGIN DELETE FROM t; END":                                              true,
+		"BEGIN NOT ATOMIC SELECT 1; SELECT 2; END":                                               true,
+		"FOR i IN 1..2 DO SELECT i; END FOR":                                                     true,
 
-func TestExecModeFor(t *testing.T) {
-	for stmt, want := range map[string]dialect.ExecMode{
-		"CHECK TABLE t":                                dialect.ExecModeQuery,
-		"-- a\n/*!40000 REPAIR TABLE t */; -- b":       dialect.ExecModeQuery,
-		"help 'select'":                                dialect.ExecModeQuery,
-		"ANALYZE TABLE t":                              dialect.ExecModeQuery,
-		"analyze local table t":                        dialect.ExecModeQuery,
-		"ANALYZE NO_WRITE_TO_BINLOG TABLES t, u":       dialect.ExecModeQuery,
-		"SELECT 1":                                     dialect.ExecModeQuery,
-		"ANALYZE":                                      dialect.ExecModeExec,
-		"ANALYZE SELECT * FROM t":                      dialect.ExecModeExec,
-		"ANALYZE INSERT INTO t TABLE u":                dialect.ExecModeExec,
-		"ANALYZE FORMAT=JSON DELETE FROM t":            dialect.ExecModeExec,
-		"ANALYZE TABLE t; INSERT INTO nope VALUES (1)": dialect.ExecModeExec,
-		"CHECK TABLE t;\nINSERT INTO t VALUES ('a":     dialect.ExecModeExec,
-		"/*!40000 CHECK TABLE t */; DELETE FROM t;":    dialect.ExecModeExec,
-		"INSERT INTO t VALUES ('CHECK TABLE t')":       dialect.ExecModeExec,
+		"BEGIN; SELECT 1":                                                           false,
+		"BEGIN WORK; SELECT 1":                                                      false,
+		"SELECT 1; SELECT 2":                                                        false,
+		"SELECT begin FROM t; SELECT 2":                                             false,
+		"CREATE TABLE event(begin INT); SELECT 1":                                   false,
+		"CREATE PROCEDURE p() SELECT 1; CALL p()":                                   false,
+		"CREATE FUNCTION f() RETURNS INT RETURN IF(1, 2, 3); SELECT f()":            false,
+		"CREATE FUNCTION f() RETURNS INT RETURN CASE WHEN 1 THEN 2 END; SELECT f()": false,
+		"CREATE TRIGGER r BEFORE INSERT ON t FOR EACH ROW SET NEW.a = REPEAT('x', 2); SELECT 1": false,
+		"CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO DELETE FROM t; SELECT 1":                     false,
+		"DROP PROCEDURE p; SELECT 1":                                false,
+		"DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1; END//":  false,
+		"DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1; END;//": false,
+		"CREATE PROCEDURE p() BEGIN END":                            false,
 	} {
-		got, err := execModeFor(stmt)
-		require.NoError(t, err, stmt)
-		require.Equal(t, want, got, stmt)
-	}
-}
-
-func TestIsRelease(t *testing.T) {
-	for stmt, want := range map[string]bool{
-		"COMMIT RELEASE":                     true,
-		"commit work and no chain release":   true,
-		"ROLLBACK /* a */ RELEASE":           true,
-		"COMMIT":                             false,
-		"COMMIT NO RELEASE":                  false,
-		"COMMIT AND CHAIN NO RELEASE":        false,
-		"ROLLBACK TO release":                false,
-		"ROLLBACK WORK TO SAVEPOINT release": false,
-		"RELEASE SAVEPOINT s":                false,
-		"SELECT 'COMMIT RELEASE'":            false,
-	} {
-		s, err := sqlsplit.New(strings.NewReader(stmt), sqlsplit.MySQL()).Next()
-		require.NoError(t, err, stmt)
-		got, err := isRelease(s)
-		require.NoError(t, err, stmt)
-		require.Equal(t, want, got, stmt)
+		t.Run(input, func(t *testing.T) {
+			stmt, err := sqlsplit.New(strings.NewReader(input), sqlsplit.MySQL()).Next()
+			require.NoError(t, err)
+			require.Equal(t, want, isPartial(stmt), stmt.Text)
+		})
 	}
 }

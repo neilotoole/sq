@@ -27,6 +27,7 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 			}
 			return classifyStmt(stmt)
 		},
+		IsPartial: isPartial,
 		TxOpen: func(ctx context.Context, conn *sql.Conn) (bool, error) {
 			if released {
 				return false, nil
@@ -34,6 +35,69 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 			return txOpen(ctx, conn)
 		},
 	}
+}
+
+// isPartial implements driver.ScriptSupport.IsPartial. For example, it returns true for
+// "CREATE PROCEDURE p() BEGIN SELECT 1;".
+func isPartial(stmt sqlsplit.Stmt) bool {
+	toks, err := sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+	if err != nil || slices.Index(toks, ";") != len(toks)-1 {
+		return false
+	}
+	toks, ok := routineBody(toks)
+	if !ok {
+		return false
+	}
+
+	depth := 0 // Of what an END closes.
+	for i, tok := range toks {
+		switch tok {
+		case "BEGIN", "CASE", "LOOP", "WHILE":
+			depth++
+		case "REPEAT":
+			if toks[i+1] != "(" { // There's also a function.
+				depth++
+			}
+		case "THEN", "DO":
+			// If nothing is open, it's that of an IF, or of MariaDB's FOR. The IF itself
+			// could be the function.
+			if depth == 0 {
+				depth++
+			}
+		case "END":
+			depth--
+		}
+	}
+	return depth > 0
+}
+
+// routineBody returns the part of a statement that can have the body of a routine. Arg
+// toks are the statement's tokens in upper case. If it can't have one, ok is false.
+func routineBody(toks []string) (body []string, ok bool) {
+	switch toks[0] {
+	case "CREATE", "ALTER":
+	case "BEGIN":
+		// Without a routine, MariaDB has "BEGIN NOT ATOMIC". Otherwise, it's a transaction.
+		return toks, len(toks) > 1 && toks[1] == "NOT"
+	case "CASE", "FOR", "IF", "LOOP", "REPEAT", "WHILE":
+		return toks, true // Only in MariaDB.
+	default:
+		return nil, false
+	}
+
+	for i, tok := range toks {
+		switch tok {
+		case "PROCEDURE", "FUNCTION", "TRIGGER":
+			return toks[i+1:], true
+		case "EVENT":
+			// It has a DO in front of its body.
+			do := slices.Index(toks, "DO")
+			return toks[do+1:], do > 0
+		case "DATABASE", "INDEX", "ROLE", "SCHEMA", "SEQUENCE", "SERVER", "TABLE", "TABLESPACE", "USER", "VIEW", "(":
+			return nil, false // What follows can be a name, such as "event".
+		}
+	}
+	return nil, false
 }
 
 // isRelease returns true if stmt is like "COMMIT RELEASE", which ends the
@@ -70,6 +134,15 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 		inner, ok, innerErr := setStatementFor(stmt)
 		if innerErr != nil || ok {
 			return inner, innerErr
+		}
+	case "CREATE":
+		// None returns rows, and "CREATE TABLE t AS SELECT 1" has a number of affected rows.
+		return class, nil
+	case "ALTER":
+		// So can this, but "ALTER TABLE t CHECK PARTITION p" returns rows.
+		var isPartition bool
+		if isPartition, err = sqlsplit.HasWord(stmt, sqlsplit.MySQL(), "PARTITION"); err != nil || !isPartition {
+			return class, err
 		}
 	default:
 	}

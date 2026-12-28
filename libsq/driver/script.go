@@ -28,6 +28,13 @@ type ScriptSupport struct {
 	// better. See DefaultStmtClass.
 	Classify func(stmt sqlsplit.Stmt) (StmtClass, error)
 
+	// IsPartial, if non-nil, returns true if stmt, which ends with the first semicolon in
+	// it, is only the start of a statement. It's for a database in which a script has to
+	// say that a statement has semicolons in its body, as with MySQL's DELIMITER command.
+	// The argument of "sq sql" may have such a statement without that, and is then sent
+	// whole.
+	IsPartial func(stmt sqlsplit.Stmt) bool
+
 	// TxOpen returns true if conn has a transaction open, whether or not it has
 	// changed anything. It's called once, after the script's last statement.
 	TxOpen func(ctx context.Context, conn *sql.Conn) (bool, error)

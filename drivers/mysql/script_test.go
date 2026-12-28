@@ -674,3 +674,52 @@ func countResults(ctx context.Context, db *sql.DB, script string) (int, error) {
 	}
 	return n, rows.Err()
 }
+
+// TestExecStmt tests statements that run by themselves, and not in a script.
+func TestExecStmt(t *testing.T) {
+	tu.SkipShort(t, true)
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		t.Run(handle, func(t *testing.T) {
+			st := newScriptTest(t, handle)
+			for _, tc := range []struct {
+				stmt     string
+				affected int64
+				wantRecs []int // The number of records in each result.
+			}{
+				{"CREATE TABLE tbl(a INT)", 0, nil},
+				{"INSERT INTO tbl VALUES (1), (2)", 2, nil},
+				{"CREATE TABLE tbl2 AS SELECT a FROM tbl", 2, nil},
+				{"(SELECT a FROM tbl)", 0, []int{2}},
+				{"CHECK TABLE tbl", 0, []int{1}},
+				{"UPDATE tbl SET a = 5 WHERE a = 1", 1, nil},
+			} {
+				got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.schema+".t"))
+				require.NoError(t, err, tc.stmt)
+				require.Equal(t, libsq.StmtResult{Results: len(tc.wantRecs), Affected: tc.affected}, got, tc.stmt)
+				var recs []int
+				for _, sink := range sinks {
+					recs = append(recs, len(sink.Recs))
+				}
+				require.Equal(t, tc.wantRecs, recs, tc.stmt)
+			}
+
+			// It's one statement, as with a DELIMITER command.
+			db, err := st.grip.DB(st.th.Context)
+			require.NoError(t, err)
+			_, err = db.ExecContext(st.th.Context, "CREATE PROCEDURE "+st.schema+".p() BEGIN SELECT 1; SELECT 2 UNION SELECT 3; END")
+			require.NoError(t, err)
+			got, sinks, err := st.th.ExecStmt(st.grip, "CALL "+st.schema+".p()")
+			require.NoError(t, err)
+			require.Equal(t, 2, got.Results)
+			require.Len(t, sinks[0].Recs, 1)
+			require.Len(t, sinks[1].Recs, 2)
+
+			if handle == sakila.Maria {
+				got, sinks, err = st.th.ExecStmt(st.grip, "DELETE FROM "+st.schema+".t RETURNING a")
+				require.NoError(t, err)
+				require.Equal(t, libsq.StmtResult{Results: 1, Affected: 2}, got)
+				require.Len(t, sinks[0].Recs, 2)
+			}
+		})
+	}
+}

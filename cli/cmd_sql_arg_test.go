@@ -1,0 +1,146 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/tu"
+)
+
+// newArgRun returns a TestRun whose active source has a table t, with one row.
+func newArgRun(t *testing.T, tr *testrun.TestRun) *testrun.TestRun {
+	t.Helper()
+	require.NoError(t, tr.Exec("sql", "--script", writeScript(t, "CREATE TABLE t(a INT); INSERT INTO t VALUES (1);")))
+	return tr.Reset()
+}
+
+// TestCmdSQL_Arg tests a SQL argument that has one or more statements.
+func TestCmdSQL_Arg(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		want    string
+		wantErr string // What's written to stderr.
+	}{
+		{
+			"two_queries",
+			[]string{"--csv", "SELECT 1 AS a; SELECT 2 AS b, 3 AS c"},
+			"a\n1\nb,c\n2,3\n", "2 statements executed, 0 rows affected\n",
+		},
+		{
+			"two_queries_json",
+			[]string{"--json", "SELECT 1 AS a; SELECT 2 AS b, 3 AS c"},
+			"[\n  {\n    \"a\": 1\n  }\n]\n[\n  {\n    \"b\": 2,\n    \"c\": 3\n  }\n]\n",
+			"{\n  \"target\": \"@new\",\n  \"statements\": 2,\n  \"rows_affected\": 0\n}\n",
+		},
+		{
+			"insert_then_query",
+			[]string{"--csv", "INSERT INTO t VALUES (2); SELECT a FROM t"},
+			"a\n1\n2\n", "2 statements executed, 1 row affected\n",
+		},
+		{
+			"query_then_insert",
+			[]string{"--csv", "SELECT a FROM t; INSERT INTO t VALUES (2);"},
+			"a\n1\n", "2 statements executed, 1 row affected\n",
+		},
+		{
+			"no_results",
+			[]string{"INSERT INTO t VALUES (2); INSERT INTO t VALUES (3)"},
+			"2 statements executed, 2 rows affected\n", "",
+		},
+		{
+			"tx",
+			[]string{"--csv", "BEGIN; INSERT INTO t VALUES (2); ROLLBACK; SELECT a FROM t"},
+			"a\n1\n", "4 statements executed, 1 row affected\n",
+		},
+		{"one_with_semicolon", []string{"--csv", "SELECT a FROM t; -- b"}, "a\n1\n", ""},
+		{"semicolons_in_string", []string{"--csv", "SELECT ';a;' AS a -- ; b\n/* ; */"}, "a\n;a;\n", ""},
+		{"returning", []string{"--csv", "DELETE FROM t WHERE a = 1 RETURNING a"}, "a\n1\n", ""},
+		{"insert", []string{"INSERT INTO t VALUES (2)"}, "1 row affected\n", ""},
+		{"insert_json", []string{"--json", "INSERT INTO t VALUES (2)"}, "{\n  \"target\": \"@new\",\n  \"rows_affected\": 1\n}\n", ""},
+		{
+			"trigger",
+			[]string{"CREATE TRIGGER r AFTER INSERT ON t BEGIN SELECT 1; SELECT 2; END"},
+			"0 rows affected\n", "",
+		},
+		{"begin", []string{"BEGIN"}, "0 rows affected\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tr := newArgRun(t, newScriptRun(t))
+			require.NoError(t, tr.Exec(append([]string{"sql"}, tc.args...)...))
+			require.Equal(t, tc.want, tr.Out.String())
+			require.Equal(t, tc.wantErr, tr.ErrOut.String())
+		})
+	}
+
+	t.Run("duckdb", func(t *testing.T) {
+		t.Parallel()
+		tr := newArgRun(t, newDuckScriptRun(t))
+		require.NoError(t, tr.Exec("sql", "--csv", "(SELECT 1 AS x)"))
+		require.Equal(t, "x\n1\n", tr.Out.String())
+		require.NoError(t, tr.Reset().Exec("sql", "--csv", "SET threads = 2; FROM t; DELETE FROM t RETURNING a"))
+		require.Equal(t, "a\n1\na\n1\n", tr.Out.String())
+	})
+}
+
+func TestCmdSQL_Arg_Errors(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		sql     string
+		want    string
+		wantOut string // What "SELECT a FROM t" returns afterward.
+	}{
+		{
+			"second_of_three", "INSERT INTO t VALUES (2);\nSELECT nope; INSERT INTO t VALUES (3)",
+			"sql: <sql>:2: statement 2 failed (1 completed): no such column: nope", "a\n1\n2\n",
+		},
+		{
+			"open_tx", "BEGIN; INSERT INTO t VALUES (2)",
+			"sql: <sql>: transaction not committed", "a\n1\n",
+		},
+		{"one", "SELECT nope", "SQL query against @new failed: SELECT nope: no such column: nope", "a\n1\n"},
+		{
+			// The database's error, and not that of the splitter.
+			"unterminated", "SELECT 'abc",
+			"SQL query against @new failed: SELECT 'abc: unrecognized token: \"'abc\"", "a\n1\n",
+		},
+		{"only_comment", "/* a */", "SQL string contains only comments or is invalid", "a\n1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tr := newArgRun(t, newScriptRun(t))
+			require.EqualError(t, tr.Exec("sql", tc.sql), tc.want)
+			require.NoError(t, tr.Reset().Exec("sql", "--csv", "SELECT a FROM t"))
+			require.Equal(t, tc.wantOut, tr.Out.String())
+		})
+	}
+}
+
+// TestCmdSQL_Arg_Insert verifies that --insert refuses several statements before it
+// runs any, or opens the destination.
+func TestCmdSQL_Arg_Insert(t *testing.T) {
+	t.Parallel()
+	destPath := filepath.Join(tu.TempDir(t), "dest.db")
+	tr := newArgRun(t, newScriptRun(t)).Add(source.Source{
+		Handle:   "@dest",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(destPath)),
+	})
+	err := tr.Exec("sql", "--src=@new", "--insert=@dest.out", "DELETE FROM t; SELECT 1")
+	require.EqualError(t, err, "sql: --insert can't be used with several statements")
+	_, err = os.Stat(destPath)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, tr.Reset().Exec("sql", "--src=@new", "--csv", "SELECT a FROM t;"))
+	require.Equal(t, "a\n1\n", tr.Out.String())
+}
