@@ -4,7 +4,6 @@ import (
 	"slices"
 
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
-	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
 // HandleNode models a source handle such as "@sakila".
@@ -44,11 +43,10 @@ func (v *parseTreeVisitor) VisitHandleTable(ctx *slq.HandleTableContext) any {
 
 	node.handle = ctx.HANDLE().GetText()
 
-	selTbl, err := extractSelVal(ctx.NAME())
-	if err != nil {
+	var err error
+	if node.tbl, err = extractSelVal(ctx.NAME()); err != nil {
 		return err
 	}
-	node.tbl = tablefq.New(selTbl)
 
 	if err = v.cur.AddChild(node); err != nil {
 		return err

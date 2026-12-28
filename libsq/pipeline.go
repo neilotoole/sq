@@ -419,7 +419,7 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 // that the source executes.
 func (p *pipeline) nameTables(grip driver.Grip, tbls ...*ast.TblSelectorNode) error {
 	for _, tbl := range tbls {
-		if err := p.nameTable(tbl, grip.QualifyTable(tbl.Table().Table)); err != nil {
+		if err := p.nameTable(tbl, grip.QualifyTable(tbl.Table())); err != nil {
 			return err
 		}
 	}
@@ -568,7 +568,7 @@ func (p *pipeline) joinCrossSource(ctx context.Context, qm *queryModel, jc *join
 		if err != nil {
 			return "", err
 		}
-		read.toTbl = tablefq.New(tbl.TblAliasOrName().Table)
+		read.toTbl = tablefq.New(tbl.TblAliasOrName())
 		p.staged = append(p.staged, read)
 
 		tbl.SyncTblNameAlias()
@@ -622,7 +622,7 @@ func disambiguateTables(ctx context.Context, tbls []*ast.TblSelectorNode) error 
 		if tbl.Alias() != "" {
 			continue
 		}
-		name := tbl.Table().Table
+		name := tbl.Table()
 		key := strings.ToLower(name)
 		if used[key] {
 			continue
@@ -635,7 +635,7 @@ func disambiguateTables(ctx context.Context, tbls []*ast.TblSelectorNode) error 
 		if tbl.Alias() != "" || keepsBare[tbl] {
 			continue
 		}
-		name := tbl.Table().Table
+		name := tbl.Table()
 		n := 2
 		candidate := fmt.Sprintf("%s_%d", name, n)
 		for used[strings.ToLower(candidate)] {
