@@ -6,20 +6,67 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 )
 
-// RowRangeNode models a range, effectively {OFFSET,LIMIT}.
+// RowRangeNode models a range, effectively {OFFSET,LIMIT}. If the range has a
+// query variable, as in ".[0:$n]", then Offset and Limit aren't set until
+// Resolve is called.
 type RowRangeNode struct {
+	// start and end are the range's bounds. A nil start is the first row, and
+	// a nil end is the last. For a single row, such as ".[3]", end is nil and
+	// single is true.
+	start, end *rowRangeBound
+
 	baseNode
+
+	// Offset is the number of rows to skip.
 	Offset int
-	Limit  int
+
+	// Limit is the number of rows to return, or -1 for no limit.
+	Limit int
+
+	single bool
 }
 
-func newRowRangeNode(ctx *slq.RowRangeContext, offset, limit int) *RowRangeNode {
-	rr := &RowRangeNode{}
-	rr.ctx = ctx
-	rr.text = ctx.GetText()
-	rr.Offset = offset
-	rr.Limit = limit
-	return rr
+// rowRangeBound is the start or end of a row range: arg if it's a query
+// variable, and otherwise num.
+type rowRangeBound struct {
+	arg *ArgNode
+	num int
+}
+
+// Resolve sets Offset and Limit from the bounds of the range. It calls value to
+// get the value of each query variable, which must not be negative.
+func (rr *RowRangeNode) Resolve(value func(arg *ArgNode) (int, error)) error {
+	for _, bound := range []*rowRangeBound{rr.start, rr.end} {
+		if bound == nil || bound.arg == nil {
+			continue
+		}
+		num, err := value(bound.arg)
+		if err != nil {
+			return err
+		}
+		bound.num = num
+	}
+	rr.setOffsetLimit()
+	return nil
+}
+
+// hasArg returns true if a bound of the range is a query variable.
+func (rr *RowRangeNode) hasArg() bool {
+	return (rr.start != nil && rr.start.arg != nil) || (rr.end != nil && rr.end.arg != nil)
+}
+
+func (rr *RowRangeNode) setOffsetLimit() {
+	rr.Offset, rr.Limit = 0, -1
+	if rr.start != nil {
+		rr.Offset = rr.start.num
+	}
+	switch {
+	case rr.single:
+		rr.Limit = 1
+	case rr.end != nil:
+		// A range that ends before it starts, such as [5:2], has no rows.
+		rr.Limit = max(rr.end.num-rr.Offset, 0)
+	}
 }
 
 // String implements ast.Node.
@@ -48,59 +95,52 @@ func (rr *RowRangeNode) SetParent(parent Node) error {
 func (v *parseTreeVisitor) VisitRowRange(ctx *slq.RowRangeContext) any {
 	// []      select all rows (no range)
 	// [1]     select row[1]
-	// [10:15] select rows 10 thru 15
-	// [0:15]  select rows 0 thru 15
-	// [:15]   same as above (0 thru 15)
+	// [10:15] select rows 10 thru 14
+	// [0:15]  select rows 0 thru 14
+	// [:15]   same as above (0 thru 14)
 	// [10:]   select all rows from 10 onwards
 
-	if ctx.COLON() == nil && len(ctx.AllNN()) == 0 {
+	bounds := ctx.AllRowRangeBound()
+	if ctx.COLON() == nil && len(bounds) == 0 {
 		// [] select all rows, aka no range
 		return nil
 	}
 
-	if ctx.COLON() == nil {
-		// [1] -- select row[1]
-		if len(ctx.AllNN()) != 1 {
-			return errorf("row range: expected one integer but got %d", len(ctx.AllNN()))
-		}
+	rr := &RowRangeNode{}
+	rr.ctx = ctx
+	rr.text = ctx.GetText()
 
-		i, _ := strconv.Atoi(ctx.AllNN()[0].GetText())
-		rr := newRowRangeNode(ctx, i, 1)
-		return v.cur.AddChild(rr)
+	switch {
+	case len(bounds) == 1 && ctx.COLON() == nil:
+		rr.start, rr.single = newRowRangeBound(bounds[0]), true
+	case len(bounds) == 1 && ctx.COLON().GetSymbol().GetTokenIndex() < bounds[0].GetStart().GetTokenIndex():
+		rr.end = newRowRangeBound(bounds[0])
+	case len(bounds) == 1:
+		rr.start = newRowRangeBound(bounds[0])
+	case len(bounds) == 2:
+		rr.start, rr.end = newRowRangeBound(bounds[0]), newRowRangeBound(bounds[1])
+	default:
+		return errorf("row range: expected one or two bounds but got %d", len(bounds))
 	}
 
-	// there's a colon... can only be one or two ints
-	if len(ctx.AllNN()) > 2 {
-		return errorf("row range: expected one or two integers but got %d", len(ctx.AllNN()))
+	if !rr.hasArg() {
+		rr.setOffsetLimit()
 	}
-
-	if len(ctx.AllNN()) == 2 {
-		// [10:15] -- select rows 10 thru 15
-		offset, _ := strconv.Atoi(ctx.AllNN()[0].GetText())
-		finish, _ := strconv.Atoi(ctx.AllNN()[1].GetText())
-		limit := finish - offset
-		rr := newRowRangeNode(ctx, offset, limit)
-		return v.cur.AddChild(rr)
-	}
-
-	// it's one of these two cases:
-	//   [:15]   (0 thru 15)
-	//   [10:]   select all rows from 10 onwards
-	// so we need to determine if the INT is before or after the colon
-	var offset int
-	limit := -1
-
-	if ctx.COLON().GetSymbol().GetTokenIndex() < ctx.AllNN()[0].GetSymbol().GetTokenIndex() {
-		// [:15]   (0 thru 15)
-		offset = 0
-		limit, _ = strconv.Atoi(ctx.AllNN()[0].GetText())
-	} else {
-		// [10:]   select all rows from 10 onwards
-		offset, _ = strconv.Atoi(ctx.AllNN()[0].GetText())
-	}
-
-	rr := newRowRangeNode(ctx, offset, limit)
 	return v.cur.AddChild(rr)
+}
+
+// VisitRowRangeBound implements slq.SLQVisitor. VisitRowRange handles the bounds.
+func (v *parseTreeVisitor) VisitRowRangeBound(_ *slq.RowRangeBoundContext) any {
+	return nil
+}
+
+func newRowRangeBound(ctx slq.IRowRangeBoundContext) *rowRangeBound {
+	if arg, ok := ctx.Arg().(*slq.ArgContext); ok {
+		return &rowRangeBound{arg: newArgNode(arg)}
+	}
+	// A number that's out of range becomes the largest int.
+	num, _ := strconv.Atoi(ctx.GetText())
+	return &rowRangeBound{num: num}
 }
 
 // verifyRowRange validates the RowRangeNode element.

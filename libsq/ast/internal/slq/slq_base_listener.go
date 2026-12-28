@@ -170,6 +170,12 @@ func (s *BaseSLQListener) EnterRowRange(ctx *RowRangeContext) {}
 // ExitRowRange is called when production rowRange is exited.
 func (s *BaseSLQListener) ExitRowRange(ctx *RowRangeContext) {}
 
+// EnterRowRangeBound is called when production rowRangeBound is entered.
+func (s *BaseSLQListener) EnterRowRangeBound(ctx *RowRangeBoundContext) {}
+
+// ExitRowRangeBound is called when production rowRangeBound is exited.
+func (s *BaseSLQListener) ExitRowRangeBound(ctx *RowRangeBoundContext) {}
+
 // EnterExprElement is called when production exprElement is entered.
 func (s *BaseSLQListener) EnterExprElement(ctx *ExprElementContext) {}
 

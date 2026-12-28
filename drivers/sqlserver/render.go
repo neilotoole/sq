@@ -2,6 +2,7 @@ package sqlserver
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -28,6 +29,11 @@ func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 
 	if rr.Limit < 0 && rr.Offset < 0 {
 		return "", nil
+	}
+
+	if rr.Limit == 0 {
+		// SQL Server rejects "FETCH NEXT 0 ROWS". Skip every row instead.
+		return fmt.Sprintf("OFFSET %d ROWS", uint64(math.MaxInt64)), nil
 	}
 
 	offset := max(rr.Offset, 0)

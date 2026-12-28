@@ -554,6 +554,22 @@ three. On SQLite, `sq` renders this SQL.
 SELECT * FROM "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 2
 ```
 
+A range that ends before it starts, such as `.[5:2]`, returns no rows.
+
+Any number in the range can be a [variable](#numbers-booleans-and-null), set with `--argjson`. This
+is useful for getting one page of results at a time:
+
+```shell
+$ sq --argjson from 2 --argjson to 5 '.actor | .actor_id, .first_name | order_by(.actor_id) | .[$from:$to]'
+actor_id  first_name
+3         ED
+4         JENNIFER
+5         JOHNNY
+```
+
+The variable must be a whole number of zero or more. A string is an error, so `--arg` doesn't work
+here.
+
 To filter or count just those three rows, put `where` or `count` after the range.
 See [segment order](#segment-order).
 

@@ -229,10 +229,6 @@ func (p *pipeline) wholeTableRead(qm *queryModel, rt *readTable) (*driver.TableR
 	}
 
 	if rr := qm.Range; rr != nil {
-		if rr.Limit < -1 {
-			// The range ends before it starts.
-			return nil, false
-		}
 		read.Offset, read.Limit = max(rr.Offset, 0), rr.Limit
 	}
 	return read, true
