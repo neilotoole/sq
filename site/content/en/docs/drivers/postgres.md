@@ -87,6 +87,10 @@ its changes. The rest of the script doesn't run.
 For many rows, `COPY` is much faster than an `INSERT` for each row, because `sq` sends each
 statement separately.
 
+For the same reason, the statements of a script, or of an argument to `sq sql`, aren't in one
+transaction. `psql -c` does put them in one. If all of them must succeed or none, start with `BEGIN;`
+and end with `COMMIT;`.
+
 - `COPY ... TO STDOUT` is an error. Use a query instead.
 - [`psql` commands](https://www.postgresql.org/docs/current/app-psql.html#APP-PSQL-META-COMMANDS),
   such as `\connect` and `\copy`, are an error. The exceptions are `\restrict` and `\unrestrict`,

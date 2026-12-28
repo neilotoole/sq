@@ -39,12 +39,11 @@ type ScriptSupport struct {
 	// changed anything. It's called once, after the script's last statement.
 	TxOpen func(ctx context.Context, conn *sql.Conn) (bool, error)
 
-	// Start, if non-nil, prepares conn for the script. libsq.ExecStmt, which runs a
-	// statement by itself, calls neither Start nor TxOpen, so the other functions must
-	// work without Start. It's called before the first
+	// Start, if non-nil, prepares conn for the script. It's called before the first
 	// statement, and must not send anything to the database. The function that it
 	// returns is called when the script has ended, whether or not it failed, and just
-	// before conn is closed.
+	// before conn is closed. libsq.ExecStmt, which runs a statement by itself, calls
+	// neither Start nor TxOpen, so the other functions must work without Start.
 	Start func(conn *sql.Conn) (end func(ctx context.Context), err error)
 
 	// Check, if non-nil, is called after TxOpen, if that returned false. Its error is

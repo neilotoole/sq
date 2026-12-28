@@ -32,8 +32,11 @@ func newSQLCmd() *cobra.Command {
 source's SQL dialect. Use flag --src=@HANDLE to specify an alternative
 source.
 
-Use --script to execute a SQL script, which can have any number of statements.
-If a statement fails, the script stops. Changes that it has committed are kept.`,
+The SQL can have several statements, except with --insert. They execute in
+order, and all their results are printed. Use --script to execute a SQL script
+from a file or stdin.
+
+If a statement fails, the ones after it don't execute. Changes that it has committed are kept.`,
 		RunE: execSQL,
 		Example: `  # Select from active source
   $ sq sql 'SELECT * FROM actor'
@@ -43,6 +46,9 @@ If a statement fails, the script stops. Changes that it has committed are kept.`
 
   # Drop table @sakila_pg.actor
   $ sq sql --src=@sakila_pg 'DROP TABLE actor'
+
+  # Execute several statements
+  $ sq sql 'DELETE FROM payment; SELECT count(*) FROM payment'
 
   # Execute a SQL script
   $ sq sql --script schema.sql
