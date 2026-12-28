@@ -74,6 +74,11 @@ These changes affect `sq inspect @sales.orders`, and each table listed by `sq in
 - SQL Server: `clause` of a [check constraint](/docs/inspect/table#check-constraints) can now be
   empty, and `definition` of a [trigger](/docs/inspect/table#triggers) can now be missing, if SQL
   Server hides them from the login. Before, `sq inspect` failed. ([#2288])
+- SQLite: a virtual table that `sq` can't read, such as one that needs a missing extension, is now
+  listed with an [`error`](/docs/inspect/table#table-error) and a
+  [`definition`](/docs/inspect/table#table-definition), and its `row_count` is `-1`. Before,
+  `sq inspect` failed for the whole source. If you need every table to be readable, check for
+  `error`. ([#2474])
 
 ### DB props output
 
@@ -375,3 +380,4 @@ each revision.
 [#2357]: https://github.com/neilotoole/sq/pull/2357
 [#2409]: https://github.com/neilotoole/sq/pull/2409
 [#2426]: https://github.com/neilotoole/sq/pull/2426
+[#2474]: https://github.com/neilotoole/sq/pull/2474
