@@ -101,6 +101,7 @@ func startPostgresQuoting(t *testing.T, key string) (addr string) {
 // quotes it in an error.
 func TestServerErrors_Scrubbed(t *testing.T) {
 	const password, workMem = "hunter2", "sup3rsecret"
+	tu.UnsetPostgresEnvars(t)
 
 	sqlCmds := [][]string{
 		{"sql", "--src", "@pg", "SELECT 1"},
@@ -153,6 +154,7 @@ func TestServerErrors_Scrubbed(t *testing.T) {
 // runs, such as pg_dump, quotes it on stderr.
 func TestToolErrors_Scrubbed(t *testing.T) {
 	tu.SkipWindows(t, "The stand-in tools are shell scripts")
+	tu.UnsetPostgresEnvars(t)
 
 	const script = `#!/bin/sh
 printf 'bad "%s" PGPASSWORD=%s\n' "$*" "$PGPASSWORD" >&2
@@ -163,7 +165,6 @@ exit 3
 		require.NoError(t, os.WriteFile(filepath.Join(binDir, tool), []byte(script), 0o700))
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("PGPASSWORD", "")
 
 	locs := []struct {
 		name, loc, secret, want string

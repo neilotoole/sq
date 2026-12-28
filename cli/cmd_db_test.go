@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestCmdDB_Placeholder_Resolved verifies that the db dump/restore/exec
@@ -65,6 +66,7 @@ func TestCmdDB_Placeholder_Resolved(t *testing.T) {
 // from PGPASSWORD is added to the run's scrubber.
 func TestCmdDB_RegistersLibraryPassword(t *testing.T) {
 	const handle = "@pg"
+	tu.UnsetPostgresEnvars(t)
 	t.Setenv("PGPASSWORD", "envSecret9")
 
 	for _, args := range [][]string{

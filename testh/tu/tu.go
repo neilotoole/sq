@@ -618,6 +618,18 @@ func tempDirNameSegment(name string) string {
 	return seg
 }
 
+// UnsetPostgresEnvars unsets each envar that pgx reads, such as PGSSLMODE, until the test
+// ends. Otherwise, the developer's settings can change how a location is read.
+func UnsetPostgresEnvars(tb testing.TB) {
+	tb.Helper()
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "PG") {
+			tb.Setenv(name, "") // Restores the envar when the test ends.
+			require.NoError(tb, os.Unsetenv(name))
+		}
+	}
+}
+
 // TempFile returns the path to a temp file with the given name, in a unique
 // temp dir obtained from TempDir, which also governs the dir's removal. The
 // file is not created.

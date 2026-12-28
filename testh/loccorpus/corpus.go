@@ -189,14 +189,7 @@ func Setup(tb testing.TB) *secret.Registry {
 	}
 
 	// pgx reads these, and the files under the home directory.
-	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "PG") {
-			tb.Setenv(name, "") // Restores the envar when the test ends.
-			if err := os.Unsetenv(name); err != nil {
-				tb.Fatal(err)
-			}
-		}
-	}
+	tu.UnsetPostgresEnvars(tb)
 	dir := tu.TempDir(tb)
 	tb.Setenv("HOME", dir)
 	for _, name := range []string{"PGPASSFILE", "PGSERVICEFILE"} {

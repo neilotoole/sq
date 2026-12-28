@@ -248,6 +248,7 @@ func TestRedactConnectError(t *testing.T) {
 // TestPing_RegistersLibraryPassword checks that a password that isn't in the
 // location, but that pgx reads from elsewhere, is masked too.
 func TestPing_RegistersLibraryPassword(t *testing.T) {
+	tu.UnsetPostgresEnvars(t)
 	t.Setenv("PGPASSWORD", "envSecret9")
 	s := &secret.Scrubber{}
 	drvr, err := (&Provider{Log: lgt.New(t), Scrubber: s}).DriverFor(drivertype.Pg)
@@ -261,6 +262,7 @@ func TestPing_RegistersLibraryPassword(t *testing.T) {
 }
 
 func TestToolCmds_RegisterPassword(t *testing.T) {
+	tu.UnsetPostgresEnvars(t)
 	t.Setenv("PGPASSWORD", "envSecret9")
 	src := &source.Source{
 		Handle:   "@pg",
@@ -296,6 +298,7 @@ func TestToolCmds_RegisterPassword(t *testing.T) {
 // TestRegisterPassword checks that a password isn't masked if it's the same as a
 // name that errors have to be able to show.
 func TestRegisterPassword(t *testing.T) {
+	tu.UnsetPostgresEnvars(t)
 	for _, tc := range []struct {
 		password string
 		want     string
