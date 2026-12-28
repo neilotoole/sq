@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -269,6 +270,18 @@ func TestCmdDBDump_OutputFile(t *testing.T) {
 			got, err := os.ReadFile(db)
 			require.NoError(t, err)
 			require.Equal(t, header, string(got))
+
+			// A failed dump doesn't remove a named pipe.
+			pipe := filepath.Join(dir, "pipe")
+			require.NoError(t, exec.Command("mkfifo", pipe).Run())
+			f, err := os.OpenFile(pipe, os.O_RDWR, 0) // So that the tool doesn't block.
+			require.NoError(t, err)
+			defer f.Close()
+			setExitCode("1")
+			require.Error(t, tr.Reset().Exec("db", "dump", name, "@pg", "-o", pipe))
+			fi, err := os.Lstat(pipe)
+			require.NoError(t, err)
+			require.NotZero(t, fi.Mode()&os.ModeNamedPipe)
 
 			// The printed command has the user's path.
 			require.NoError(t, tr.Reset().Exec("db", "dump", name, "@pg", "-o", fpath, "--print"))

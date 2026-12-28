@@ -97,6 +97,23 @@ func TestOutputFile_Symlink(t *testing.T) {
 	}
 }
 
+// TestReplaceablePath_RootedSymlink verifies that on Windows, a link to a path
+// with no drive letter is resolved on the link's own drive.
+func TestReplaceablePath_RootedSymlink(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.EvalSymlinks(tu.TempDir(t))
+	require.NoError(t, err)
+	target := filepath.Join(dir, "target")
+	require.NoError(t, os.WriteFile(target, nil, 0o600))
+	link := filepath.Join(dir, "link")
+	if err = os.Symlink(target[len(filepath.VolumeName(target)):], link); err != nil {
+		t.Skipf("can't create symlink: %v", err)
+	}
+	got, ok := ioz.ReplaceablePath(link)
+	require.True(t, ok)
+	require.Equal(t, target, got)
+}
+
 func TestOutputFile_Perms(t *testing.T) {
 	t.Parallel()
 	tu.SkipWindows(t, "Unix permissions")

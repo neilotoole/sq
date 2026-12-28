@@ -34,8 +34,9 @@ type OutputFile struct {
 // remove an open file, only Discard removes it.
 //
 // As with [os.Create], it's an error if path is an existing file that can't be
-// written. The file's permissions are kept, and its owner if possible. The dir
-// must be writable too.
+// written. The file's permissions are kept, and its owner if possible. Its ACL
+// is kept only on Linux, and its other extended attributes are lost. The dir must
+// be writable too.
 func NewOutputFile(ctx context.Context, path string) (*OutputFile, error) {
 	dst, ok := ReplaceablePath(path)
 	if !ok {
@@ -47,17 +48,24 @@ func NewOutputFile(ctx context.Context, path string) (*OutputFile, error) {
 	}
 
 	perm := os.FileMode(0o666) // As with os.Create, before umask.
+	createPerm := perm
+	var acl []byte
 	existing, err := statWritable(dst)
 	switch {
 	case err == nil:
 		perm = existing.Mode().Perm()
+		createPerm = perm
+		if acl = getACL(dst); acl != nil {
+			// The group bits are the ACL's mask, not what the group is allowed.
+			createPerm &^= 0o070
+		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, errz.Err(err)
 	}
 
 	// Don't use os.CreateTemp: its 0600 permissions ignore umask.
 	tmp := filepath.Join(filepath.Dir(dst), ".sq-output-"+strings.ToLower(rand.Text()))
-	f, err := os.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
+	f, err := os.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, createPerm)
 	if err != nil {
 		return nil, errz.Err(err)
 	}
@@ -65,8 +73,11 @@ func NewOutputFile(ctx context.Context, path string) (*OutputFile, error) {
 
 	if existing != nil {
 		keepOwner(tmp, existing)
+		if !setACL(tmp, acl) {
+			perm = createPerm
+		}
 		// This also restores any permissions that umask removed.
-		if err = os.Chmod(tmp, perm); err != nil {
+		if err = chmodIfNeeded(tmp, perm); err != nil {
 			o.Discard()
 			return nil, errz.Err(err)
 		}
@@ -155,7 +166,12 @@ func ReplaceablePath(path string) (dst string, ok bool) {
 		if err != nil {
 			return "", false
 		}
-		if !filepath.IsAbs(target) {
+		switch {
+		case filepath.IsAbs(target):
+		case filepath.VolumeName(target) == "" && target != "" && os.IsPathSeparator(target[0]):
+			// On Windows, a path such as \data\out.csv is on the link's volume.
+			target = filepath.VolumeName(dir) + target
+		default:
 			target = dir + string(filepath.Separator) + target
 		}
 		path = target
@@ -168,6 +184,20 @@ func isFDPath(path string) bool {
 	return strings.HasPrefix(path, "/proc/") ||
 		// On Linux, /dev/shm has regular files.
 		strings.HasPrefix(path, "/dev/") && !strings.HasPrefix(path, "/dev/shm/")
+}
+
+// chmodIfNeeded sets the permissions of the file at path, unless it has them
+// already. Some mounts, such as a FAT drive that's owned by root, give every file
+// the same permissions, and return an error from chmod.
+func chmodIfNeeded(path string, perm os.FileMode) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm() == perm {
+		return nil
+	}
+	return os.Chmod(path, perm)
 }
 
 // statWritable is like os.Stat, but returns an error if the file can't be opened

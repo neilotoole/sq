@@ -244,7 +244,7 @@ func checkSchemaFlagPosition(cmd *cobra.Command, args []string, pathLen int) err
 }
 
 // write uses the command's validation rules without running its hooks.
-// In particular, preRun would open input files and truncate --output.
+// In particular, preRun would open input files and the --output file.
 func (s commandRegistry) write(cmd *cobra.Command) error {
 	args := cmd.Flags().Args()
 	if err := cmd.ValidateArgs(args); err != nil {
