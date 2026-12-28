@@ -309,8 +309,8 @@ $ echo '[{"first_name":"ALICE","last_name":"SMITH"},{"first_name":"BOB","last_na
 ```
 
 If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
-with `--ingest.driver`.
-For example, `sq` doesn't detect a CSV or TSV file with only one or two columns.
+with `--ingest.driver`. For example, `sq` doesn't detect piped CSV or TSV data that has only one or
+two columns:
 
 ```shell
 $ printf 'name,score\nalice,90\nbob,85\n' | sq '.data' --ingest.driver csv --insert @sakila/sl3.score

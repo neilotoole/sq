@@ -38,6 +38,61 @@ category
 [...]
 ```
 
+## List foreign keys
+
+List the foreign keys in a source:
+
+```shell
+$ sq inspect @sakila/sl3 -j | jq -r '
+  .tables[]
+  | .fk.outgoing[]?
+  | "\(.table).\(.columns | join(",")) -> \(.ref_table).\(.ref_columns | join(","))"'
+address.city_id -> city.city_id
+city.country_id -> country.country_id
+customer.address_id -> address.address_id
+customer.store_id -> store.store_id
+[...]
+```
+
+Each line has the table and columns that declare the foreign key, then the table and columns that it
+points to. See [Foreign keys](/docs/inspect#foreign-key-relationships) in the inspect guide.
+
+If the database has schemas, this lists the foreign keys declared in the active schema. A foreign key
+that points to a table in another schema also has a `ref_schema` field, which this doesn't print.
+
+## List non-unique indexes
+
+List the indexes that aren't unique, with their columns:
+
+```shell
+$ sq inspect @sakila/sl3 -j | jq -r '
+  .tables[]
+  | .indexes[]?
+  | select(.unique == false)
+  | "\(.table).\(.name) (\(.columns | join(",")))"'
+actor.idx_actor_last_name (last_name)
+address.idx_fk_city_id (city_id)
+city.idx_fk_country_id (country_id)
+customer.idx_customer_last_name (last_name)
+[...]
+```
+
+If an index uses an expression, such as `lower(title)`, that column's name is blank. An index with only
+expressions isn't listed. See
+[Unique constraints and indexes](/docs/inspect#unique-constraints-and-indexes) in the inspect guide.
+
+## List partitioned tables
+
+List the tables in a ClickHouse source that are split into partitions. In this example, `@sakila/ch`
+has one, the `visits` table that the [inspect guide](/docs/inspect#layout) shows how to create:
+
+```shell
+$ sq inspect @sakila/ch -j | jq -r '.tables[] | select(.layout.partitioning) | .name'
+visits
+```
+
+This isn't useful for Cassandra, where every table is partitioned.
+
 ## Export all table data to CSV
 
 With `@sakila/sl3` as the active source:
