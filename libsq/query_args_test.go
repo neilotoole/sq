@@ -254,7 +254,10 @@ func TestQuery_argStringFunc(t *testing.T) {
 		{name: "missing", wantErr: "no --arg or --argjson value found for query variable $v"},
 	}
 
-	for _, fn := range []string{"contains", "like"} {
+	for _, fn := range []string{
+		"contains", "icontains", "startswith", "istartswith",
+		"endswith", "iendswith", "like", "ilike",
+	} {
 		for _, tc := range testCases {
 			_, err := libsq.SLQ2SQL(th.Context, &libsq.QueryContext{
 				Collection: th.NewCollection(src.Handle), Grips: th.Grips(), Args: tc.args,

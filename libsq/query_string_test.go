@@ -998,7 +998,7 @@ func TestQuery_string_like(t *testing.T) {
 		},
 		{
 			// Numeric (unquoted) literal RHS is still rejected post-#628;
-			// only string literals and column selectors are accepted.
+			// only quoted strings, variables and columns are accepted.
 			name:            "like/numeric-rhs-rejected",
 			in:              `@sakila | .actor | where(like(.first_name, 42))`,
 			wantErrContains: "like() second argument must be a quoted string, a variable or a column, got: ",
@@ -1250,7 +1250,7 @@ func TestQuery_string_ilike(t *testing.T) {
 		},
 		{
 			// Numeric (unquoted) literal RHS is still rejected post-#628;
-			// only string literals and column selectors are accepted.
+			// only quoted strings, variables and columns are accepted.
 			name:            "ilike/numeric-rhs-rejected",
 			in:              `@sakila | .actor | where(ilike(.first_name, 42))`,
 			wantErrContains: "ilike() second argument must be a quoted string, a variable or a column, got: ",
