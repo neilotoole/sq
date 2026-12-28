@@ -21,6 +21,8 @@ function createCopyButton(highlightDiv) {
   button.className = "btn btn-copy";
   button.type = "button";
   button.dataset.label = copyLabel(chromaDiv.querySelector("code"));
+  // On a touch screen, the button shows an icon instead of the label.
+  button.setAttribute("aria-label", button.dataset.label);
   button.addEventListener("click", () => copyCodeToClipboard(button, highlightDiv));
 
   chromaDiv.insertBefore(button, chromaDiv.firstChild);
@@ -58,18 +60,23 @@ async function copyCodeToClipboard(button, highlightDiv) {
     copied = copyCodeBlockExecCommand(codeToCopy, highlightDiv);
   }
 
-  button.blur();
   if (copied) {
     button.classList.add("copied");
+    button.setAttribute("aria-label", "Copied");
     clearTimeout(copiedTimers.get(button));
     copiedTimers.set(
       button,
-      setTimeout(() => button.classList.remove("copied"), 1500),
+      setTimeout(() => {
+        button.classList.remove("copied");
+        button.setAttribute("aria-label", button.dataset.label);
+      }, 1500),
     );
   }
 }
 
 function copyCodeBlockExecCommand(codeToCopy, highlightDiv) {
+  // Focus moves to the text area to copy, so put it back afterward.
+  const focused = document.activeElement;
   const textArea = document.createElement("textarea");
   textArea.className = "copyable-text-area";
   textArea.value = codeToCopy;
@@ -82,5 +89,6 @@ function copyCodeBlockExecCommand(codeToCopy, highlightDiv) {
     return false;
   } finally {
     highlightDiv.removeChild(textArea);
+    focused?.focus({ preventScroll: true });
   }
 }
