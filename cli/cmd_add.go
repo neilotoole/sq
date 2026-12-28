@@ -537,7 +537,7 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 
 		if !cmdFlagChanged(cmd, flag.Handle) {
 			var err error
-			if src.Handle, err = suggestHandleForAdd(cfg.Collection, typedLoc); err != nil {
+			if src.Handle, err = suggestHandleForAdd(cfg.Collection, driverForHandle(cmd), typedLoc); err != nil {
 				return err
 			}
 			if err = source.ValidNewHandle(src.Handle); err != nil {
@@ -593,26 +593,40 @@ func requireKeyringEntries(ctx context.Context, loc location.Loc) error {
 	return nil
 }
 
+// driverForHandle returns the type to suggest a handle for: drivertype.Pg if that's
+// the value of --driver, or else drivertype.None, which leaves it to the location's
+// scheme. Only Postgres has a grammar, and with any other type, sq wouldn't use it to
+// check a Postgres URL for a password.
+func driverForHandle(cmd *cobra.Command) drivertype.Type {
+	val, _ := cmd.Flags().GetString(flag.AddDriver)
+	if typ := drivertype.Type(strings.TrimSpace(val)); typ == drivertype.Pg {
+		return typ
+	}
+	return drivertype.None
+}
+
 // handleForAdd honors --handle and warns when the URL needs a generic handle.
 func handleForAdd(cmd *cobra.Command, coll *source.Collection, loc string) (string, error) {
 	if cmdFlagChanged(cmd, flag.Handle) {
 		handle, _ := cmd.Flags().GetString(flag.Handle)
 		return handle, nil
 	}
-	handle, err := suggestHandleForAdd(coll, loc)
+	typ := driverForHandle(cmd)
+	handle, err := suggestHandleForAdd(coll, typ, loc)
 	if err != nil {
 		return "", err
 	}
-	if location.Parse(drivertype.None, loc).Ambiguous() {
+	if location.Parse(typ, loc).Ambiguous() {
 		lg.FromContext(cmd.Context()).Warn("Using a generic handle: can't tell which part of the location is the password",
 			lga.Handle, handle)
 	}
 	return handle, nil
 }
 
-// suggestHandleForAdd returns a handle for loc that isn't used in coll.
-func suggestHandleForAdd(coll *source.Collection, loc string) (string, error) {
-	handle, err := source.SuggestHandle(coll, drivertype.None, loc)
+// suggestHandleForAdd returns a handle for loc that isn't used in coll. For typ, see
+// driverForHandle.
+func suggestHandleForAdd(coll *source.Collection, typ drivertype.Type, loc string) (string, error) {
+	handle, err := source.SuggestHandle(coll, typ, loc)
 	if err != nil {
 		return "", errz.Wrap(err, "unable to suggest a handle: use --handle flag")
 	}

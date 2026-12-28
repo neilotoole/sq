@@ -1023,7 +1023,7 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 	// pgx reads the text as it is, even if src's location isn't resolved.
 	text := src.Location.Reveal()
 	loc := location.ParseLiteral(drivertype.Pg, text)
-	if isURL(text) && !loc.Ambiguous() {
+	if location.IsPostgresURL(text) && !loc.Ambiguous() {
 		text, err = rewriteURL(loc, catalog, edit, add)
 	} else {
 		text, err = rewriteUnparsed(text, catalog, edit, add)
@@ -1037,12 +1037,6 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		return nil, configParseError(err)
 	}
 	return poolCfg, nil
-}
-
-// isURL returns true if pgx reads text as a URL. It doesn't look for "://", because
-// "host=h dbname=postgres://x" is a keyword string.
-func isURL(text string) bool {
-	return strings.HasPrefix(text, "postgres://") || strings.HasPrefix(text, "postgresql://")
 }
 
 // rewriteURL returns the text of loc, a URL that sq reads as pgx does, with its
@@ -1094,7 +1088,7 @@ func rewriteUnparsed(text, catalog string,
 		query, u.RawQuery, u.ForceQuery = u.RawQuery, "", false
 		base = u.String()
 	} else {
-		if !isURL(text) {
+		if !location.IsPostgresURL(text) {
 			return text, nil // A value in it can have a "://" and a "?".
 		}
 		// Only the query can change. Keep the authority exactly as pgx

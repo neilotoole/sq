@@ -138,7 +138,9 @@ string, it's the same as `Display`.
 
 If pgx can't connect, its error quotes the user, host and database. `Ambiguous` says if one of those
 could have a password in it. A connection error then gives only the reason, such as `connection
-refused`, and for a URL, `sq add` suggests the handle `@source`. It's true if:
+refused`, and for a URL, `sq add` suggests the handle `@source`. With `--driver postgres`, `sq add`
+also suggests that for any location that isn't a URL or a single placeholder, whether or not it's
+ambiguous. `Ambiguous` is true if:
 
 - The location is masked in full, or there's text after a placeholder at the start.
 - The value of a `user`, `host` or `database` param has a login in it.

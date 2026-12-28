@@ -419,16 +419,26 @@ func TestSuggestHandle_AmbiguousUserinfo(t *testing.T) {
 	}
 }
 
-// TestSuggestHandle_AmbiguousPostgres checks that the handle has no part of a
-// location that's masked, even if the mask is all that's left to make it from.
-func TestSuggestHandle_AmbiguousPostgres(t *testing.T) {
+// TestSuggestHandle_Postgres checks that the handle has no part of a location that's
+// masked, or that isn't a URL. Only a placeholder's name can be used.
+func TestSuggestHandle_Postgres(t *testing.T) {
 	const canary = "SqHandleCanary1816"
 	for _, tc := range []struct{ loc, want string }{
-		{"host=db;user=alice;password=" + canary, "@source"},
 		{"postgres://localhost?user=alice&password=x@" + canary, "@source"},
+		{"postgres://alice:x@localhost/sakila?application_name=" + canary, "@sakila"},
+		{"postgres://alice:" + canary + "@localhost:x/sakila", ""},
+
+		{"host=db;user=alice;password=" + canary, "@source"},
+		{"host=db user=alice password=" + canary, "@source"},
+		{"host=db user=alice password=" + canary + " dbname=${env:DB}", "@source"},
+		{"host=db user=alice password=" + canary + " sslrootcert=C:/x", "@source"},
+		{"host=db password=" + canary + " dbname=postgres://h/d", "@source"},
 		{"${env:BASE}/" + canary, "@source"},
-		// It needs a scheme that sq knows.
-		{"${env:SCHEME}://alice:" + canary + "@h/d", ""},
+		{"${env:SCHEME}://alice:" + canary + "@h/d", "@source"},
+		{"mysql://alice:x@localhost/" + canary, "@source"},
+
+		{"${env:PG_DSN}", "@pg_dsn"},
+		{"${keyring:abc}", "@h__keyring_abc_"},
 	} {
 		handle, err := source.SuggestHandle(&source.Collection{}, drivertype.Pg, tc.loc)
 		require.Equal(t, tc.want, handle, tc.loc)

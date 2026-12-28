@@ -64,9 +64,7 @@ type syntaxError struct {
 // If the text starts with a placeholder, nothing after it is parsed, because the
 // placeholder can supply anything, including the scheme.
 func (d locData) parse() (parsed, bool) {
-	p := parsed{
-		url: strings.HasPrefix(d.text, "postgres://") || strings.HasPrefix(d.text, "postgresql://"),
-	}
+	p := parsed{url: IsPostgresURL(d.text)}
 	if d.typ != drivertype.Pg && (d.typ != drivertype.None || !p.url) {
 		return parsed{}, false
 	}

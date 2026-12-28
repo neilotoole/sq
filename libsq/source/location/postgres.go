@@ -70,6 +70,12 @@ var postgresParams = map[string]ParamClass{
 	"timezone":                            ParamSafe,
 }
 
+// IsPostgresURL returns true if pgx reads text as a URL, not as a keyword string. It
+// doesn't look for "://", because "host=h dbname=postgres://x" is a keyword string.
+func IsPostgresURL(text string) bool {
+	return strings.HasPrefix(text, "postgres://") || strings.HasPrefix(text, "postgresql://")
+}
+
 // parsePostgresURL sets the parts of p, whose shape is a URL.
 func (p *parsed) parsePostgresURL() *syntaxError {
 	s := p.shape
