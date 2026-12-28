@@ -17,6 +17,8 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/execz"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -83,6 +85,32 @@ func TestCmd_LogValue_Variants(t *testing.T) {
 		got := logExec(t, &execz.Cmd{Name: "pg_dump", Env: []string{"BAREWORD"}})
 		require.Contains(t, got, "BAREWORD")
 	})
+}
+
+// TestCmd_LogValue_Locations checks that an arg listed in Locations has its
+// password masked, whether or not it looks like a URL that sq knows.
+func TestCmd_LogValue_Locations(t *testing.T) {
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{loc: "postgres://alice:hunter2@h/d", want: "postgres://alice:xxxxx@h/d"},
+		{loc: "postgresql://alice:hunter2@h/d", want: "postgresql://alice:xxxxx@h/d"},
+		{loc: "postgresql://alice:hun/ter2@h/d", want: "xxxxx"},
+		{loc: "host=h user=alice password=hunter2", want: "xxxxx"},
+		{loc: "host=h password='a hunter2' dbname=d", want: "xxxxx"},
+		{loc: "host=h dbname=postgres://alice:hunter2@h/d", want: "xxxxx"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.loc, func(t *testing.T) {
+			cmd := &execz.Cmd{
+				Name:      "pg_dump",
+				Args:      []string{"-c", "-d", tc.loc, "-f", "sakila.dump"},
+				Locations: []location.Loc{location.ParseLiteral(drivertype.Pg, tc.loc)},
+			}
+			require.Contains(t, cmd.LogValue().String(), "exec=pg_dump -c -d "+tc.want+" -f sakila.dump]")
+		})
+	}
 }
 
 // logExec logs cmd and returns the rendered log output.
