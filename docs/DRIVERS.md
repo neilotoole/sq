@@ -615,8 +615,8 @@ These are optional, and only some drivers need them:
   check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
   error code alone is ambiguous.
 - **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
-  Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, MySQL and ClickHouse implement
-  it, in the `script.go` of each.
+  Without it, `--script` is an error. SQLite, rqlite, DuckDB, Postgres, MySQL, ClickHouse and
+  Cassandra implement it, in the `script.go` of each.
 
   `sq` runs a script as written. It sends the script's statements in order, on one connection,
   without changing them, and sends nothing of its own until the last one has completed. In
@@ -624,14 +624,16 @@ These are optional, and only some drivers need them:
   an option that's off by default. If something goes wrong, such as a transaction that's left open,
   `sq` reports it and doesn't try to repair it. What isn't SQL, such as the `DELIMITER` command of
   MySQL's client, isn't sent. `TestExecScript_SendsOnlyScript` checks what `libsq.ExecScript` sends.
+  Cassandra's `USE` is an exception: its client library refuses the statement, so the driver opens a
+  new session in that keyspace.
 
   The one method of `driver.Scripter` returns a `driver.ScriptSupport`:
   - `Rules` say how to split a script into statements. For another dialect, add its rules and tests
     to `libsq/core/sqlsplit`, including a `sqlsplit.BlockTracker` if any statement has semicolons in
     its body, as SQLite's `CREATE TRIGGER` does. If the database, or its own library, can split a
     script, use it to test the rules, as `TestSplitter_MatchesDuckDB`,
-    `TestSplitter_MatchesPostgres`, `TestSplitter_MatchesMySQL`, `TestSplitter_MatchesClickHouse` and
-    `TestSplitter_MatchesRqlite` do.
+    `TestSplitter_MatchesPostgres`, `TestSplitter_MatchesMySQL`, `TestSplitter_MatchesClickHouse`,
+    `TestSplitter_MatchesRqlite` and `TestSplitter_MatchesCassandra` do.
   - `Classify` says whether a statement returns rows and whether it changes them. Start with
     `driver.DefaultStmtClass`, and handle only what differs.
   - `TxOpen` asks the database whether a transaction is open, so that a script that leaves one open

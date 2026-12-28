@@ -92,6 +92,11 @@ type Rules struct {
 	// digit, as in $1$it's$1$.
 	DollarTagDigits bool
 
+	// NoDollarTags means that a DollarQuotes string can't have a tag, and that "$"
+	// can't be part of a name. So a string can come right after a word, as in
+	// "AS$$a$$".
+	NoDollarTags bool
+
 	// EscapeStrings means that in a string such as E'it\'s', a backslash escapes
 	// the next character.
 	EscapeStrings bool
@@ -790,6 +795,9 @@ func (s *Splitter) readCurlyQuoted() error {
 // been read. The tag of $$a$$ is empty, and that of $x$a$x$ is "x". If what comes
 // next isn't a tag and a "$", ok is false.
 func (s *Splitter) peekDollarTag() (tag string, ok bool) {
+	if s.rules.NoDollarTags {
+		return "", s.peek("$")
+	}
 	for n := 1; ; n++ {
 		next, err := s.r.Peek(n)
 		if err != nil {
@@ -878,9 +886,10 @@ func isSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
 }
 
-// isWordByte is like the function of that name, but honors Rules.ASCIIWords.
+// isWordByte is like the function of that name, but honors Rules.ASCIIWords and
+// Rules.NoDollarTags.
 func (s *Splitter) isWordByte(c byte) bool {
-	return isWordByte(c) && (c < utf8.RuneSelf || !s.rules.ASCIIWords)
+	return isWordByte(c) && (c < utf8.RuneSelf || !s.rules.ASCIIWords) && (c != '$' || !s.rules.NoDollarTags)
 }
 
 // isWordByte returns true if c can be in an unquoted name, a keyword or a

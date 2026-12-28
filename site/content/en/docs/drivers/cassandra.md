@@ -223,8 +223,43 @@ ttl(first_name)  writetime(first_name)
 NULL             1798028627886443
 ```
 
-`sq sql` doesn't apply the full scan rule. `USE` isn't supported: qualify the table's name, or use
-`--src.schema`.
+`sq sql` doesn't apply the full scan rule. To query a table of another keyspace, qualify the table's
+name, or use `--src.schema`. `USE` has an effect only in a [script](#cql-scripts).
+
+### CQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a CQL script, such as the output of
+`cqlsh`'s `DESCRIBE KEYSPACE`:
+
+```shell
+$ cat shop.cql
+CREATE KEYSPACE shop WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};
+USE shop;
+CREATE TABLE person (id int PRIMARY KEY, name text);
+BEGIN BATCH
+  INSERT INTO person (id, name) VALUES (1, 'Alice');
+  INSERT INTO person (id, name) VALUES (2, 'Bob');
+APPLY BATCH;
+SELECT * FROM person;
+
+$ sq sql --src @sakila/cass --script shop.cql
+id  name
+1   Alice
+2   Bob
+5 statements executed
+```
+
+- A batch, from `BEGIN BATCH` to `APPLY BATCH`, is one statement.
+- `USE` applies to the rest of the script. If the script creates the keyspace, the source's location
+  can't name it, because it doesn't exist yet. Use a location without a keyspace, or with another
+  one.
+- A write with a condition, such as `INSERT ... IF NOT EXISTS`, prints a row that says whether it was
+  applied.
+- Commands for `cqlsh`, such as `SOURCE`, `COPY ... FROM 'a.csv'` and `CONSISTENCY`, aren't CQL, and
+  fail. Set the consistency in the source's [location](#connection-string).
+- If a statement fails, what ran before it stays.
+- `sq` waits for each statement before it sends the next, so a script with many thousands of `INSERT`
+  statements takes minutes. For a lot of data, [`--insert`](#writes) is faster.
 
 ## Writes
 

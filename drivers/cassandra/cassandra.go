@@ -110,6 +110,8 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Joins:          jointype.All(),
 		MaxBatchValues: 1,
 		TxSupport:      dialect.TxNone,
+
+		IsRowsAffectedUnsupported: true,
 	}
 }
 
