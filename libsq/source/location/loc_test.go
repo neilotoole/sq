@@ -167,7 +167,7 @@ func TestLoc_Zero(t *testing.T) {
 	require.Empty(t, loc.Stripped())
 	require.Empty(t, loc.Scheme())
 	require.Equal(t, ".", loc.Short())
-	require.Equal(t, location.TypeOf(""), loc.Kind())
+	require.Equal(t, location.KindOf(""), loc.Kind())
 	require.Empty(t, loc.LogValue().String())
 	require.Empty(t, fmt.Sprint(loc))
 	refs, err := loc.Refs()

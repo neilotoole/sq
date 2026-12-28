@@ -798,40 +798,40 @@ func isFpath(loc string) (fpath string, ok bool) {
 	return fpath, true
 }
 
-// Type is an enumeration of the various types of source location.
-type Type string
+// Kind is an enumeration of the various kinds of source location.
+type Kind string
 
 const (
-	TypeStdin   = "stdin"
-	TypeFile    = "local_file"
-	TypeSQL     = "sql"
-	TypeHTTP    = "http_file"
-	TypeUnknown = "unknown"
+	KindStdin   = "stdin"
+	KindFile    = "local_file"
+	KindSQL     = "sql"
+	KindHTTP    = "http_file"
+	KindUnknown = "unknown"
 )
 
-// TypeOf returns the type of loc, or locTypeUnknown if it
+// KindOf returns the kind of loc, or KindUnknown if it
 // can't be determined.
-func TypeOf(loc string) Type {
+func KindOf(loc string) Kind {
 	switch {
 	case loc == "@stdin":
 		// Convention: the "location" of stdin is always "@stdin"
-		return TypeStdin
+		return KindStdin
 	case IsSQL(loc):
-		return TypeSQL
+		return KindSQL
 	case hasHTTPScheme(loc):
-		return TypeHTTP
+		return KindHTTP
 	default:
 	}
 
 	if _, err := filepath.Abs(loc); err != nil {
-		return TypeUnknown
+		return KindUnknown
 	}
-	return TypeFile
+	return KindFile
 }
 
-// IsURL returns true if t is TypeHTTP or TypeSQL.
-func (t Type) IsURL() bool {
-	return t == TypeHTTP || t == TypeSQL
+// IsURL returns true if t is KindHTTP or KindSQL.
+func (t Kind) IsURL() bool {
+	return t == KindHTTP || t == KindSQL
 }
 
 func hasHTTPScheme(loc string) bool {

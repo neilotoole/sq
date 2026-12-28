@@ -155,7 +155,7 @@ func (c *Cmd) redactedArgs() []string {
 
 	args := make([]string, len(c.Args))
 	for i := range c.Args {
-		if location.TypeOf(c.Args[i]).IsURL() {
+		if location.KindOf(c.Args[i]).IsURL() {
 			args[i] = location.ParseLiteral(drivertype.None, c.Args[i]).Display()
 			continue
 		}

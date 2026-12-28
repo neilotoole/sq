@@ -625,7 +625,7 @@ func suggestHandleForAdd(coll *source.Collection, loc string) (string, error) {
 func hasLocationPlaceholder(loc string) (bool, error) {
 	refs, err := secret.ExtractRefs(loc)
 	if err != nil {
-		if location.TypeOf(loc) == location.TypeHTTP {
+		if location.KindOf(loc) == location.KindHTTP {
 			return false, errz.New("parse placeholders in remote location: invalid syntax")
 		}
 		return false, errz.Wrap(err, "parse placeholders in location")
@@ -747,7 +747,7 @@ func mungeLocationForType(ctx context.Context, typ drivertype.Type, loc string) 
 // driver-prefixed file-DB paths (sqlite3:, duckdb:) are covered
 // separately post-munge via fileDBPath.
 func checkFileLocationEscape(loc string, hasPlaceholder bool) error {
-	if hasPlaceholder || location.TypeOf(secret.Unescape(loc)) != location.TypeFile {
+	if hasPlaceholder || location.KindOf(secret.Unescape(loc)) != location.KindFile {
 		return nil
 	}
 	return checkPathEscape(loc)

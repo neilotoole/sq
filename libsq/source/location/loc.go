@@ -132,9 +132,9 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 	return secret.ExtractRefs(d.text)
 }
 
-// Kind returns the kind of location, as TypeOf does.
-func (l Loc) Kind() Type {
-	return TypeOf(l.data().text)
+// Kind returns the kind of location, as KindOf does.
+func (l Loc) Kind() Kind {
+	return KindOf(l.data().text)
 }
 
 // Scheme returns l's URL scheme if sq knows it, as the function Scheme does.

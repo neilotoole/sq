@@ -75,26 +75,26 @@ func TestLoc_Filename(t *testing.T) {
 	}
 }
 
-func TestTypeOf(t *testing.T) {
+func TestKindOf(t *testing.T) {
 	testCases := []struct {
 		loc  string
-		want location.Type
+		want location.Kind
 	}{
-		{loc: "@stdin", want: location.TypeStdin},
-		{loc: "postgres://sakila:p_ssW0rd@localhost/sakila", want: location.TypeSQL},
-		{loc: "sqlite3:///path/to/sakila.db", want: location.TypeSQL},
-		{loc: "http://acme.com/data.csv", want: location.TypeHTTP},
-		{loc: "https://acme.com/data.csv", want: location.TypeHTTP},
-		{loc: "HTTP://acme.com/data.csv", want: location.TypeHTTP},
-		{loc: "hTtPs://acme.com/data.csv", want: location.TypeHTTP},
-		{loc: "http:data.csv", want: location.TypeFile},
-		{loc: "/path/to/data.xlsx", want: location.TypeFile},
-		{loc: "relative/data.csv", want: location.TypeFile},
+		{loc: "@stdin", want: location.KindStdin},
+		{loc: "postgres://sakila:p_ssW0rd@localhost/sakila", want: location.KindSQL},
+		{loc: "sqlite3:///path/to/sakila.db", want: location.KindSQL},
+		{loc: "http://acme.com/data.csv", want: location.KindHTTP},
+		{loc: "https://acme.com/data.csv", want: location.KindHTTP},
+		{loc: "HTTP://acme.com/data.csv", want: location.KindHTTP},
+		{loc: "hTtPs://acme.com/data.csv", want: location.KindHTTP},
+		{loc: "http:data.csv", want: location.KindFile},
+		{loc: "/path/to/data.xlsx", want: location.KindFile},
+		{loc: "relative/data.csv", want: location.KindFile},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			require.Equal(t, tc.want, location.TypeOf(tc.loc))
+			require.Equal(t, tc.want, location.KindOf(tc.loc))
 		})
 	}
 }
@@ -110,12 +110,12 @@ func TestParse_HTTPInvalidPortOmitsCredentials(t *testing.T) {
 	require.NotContains(t, err.Error(), sig)
 }
 
-func TestType_IsURL(t *testing.T) {
-	require.True(t, location.Type(location.TypeHTTP).IsURL())
-	require.True(t, location.Type(location.TypeSQL).IsURL())
-	require.False(t, location.Type(location.TypeFile).IsURL())
-	require.False(t, location.Type(location.TypeStdin).IsURL())
-	require.False(t, location.Type(location.TypeUnknown).IsURL())
+func TestKind_IsURL(t *testing.T) {
+	require.True(t, location.Kind(location.KindHTTP).IsURL())
+	require.True(t, location.Kind(location.KindSQL).IsURL())
+	require.False(t, location.Kind(location.KindFile).IsURL())
+	require.False(t, location.Kind(location.KindStdin).IsURL())
+	require.False(t, location.Kind(location.KindUnknown).IsURL())
 }
 
 func TestWithPassword_InvalidLoc(t *testing.T) {

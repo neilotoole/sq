@@ -103,7 +103,7 @@ func TestBigQueryLocation(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
 			require.True(t, location.IsSQL(tc.loc))
-			require.Equal(t, location.Type(location.TypeSQL), location.TypeOf(tc.loc))
+			require.Equal(t, location.Kind(location.KindSQL), location.KindOf(tc.loc))
 
 			fields, err := location.ParseFields(tc.loc)
 			require.NoError(t, err)

@@ -111,7 +111,7 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 	}
 
 	var sum checksum.Checksum
-	if src.Location.Kind() == location.TypeHTTP {
+	if src.Location.Kind() == location.KindHTTP {
 		var ok bool
 		if sum, ok, err = fs.ingestedDownloadChecksum(src, ingestFilePath); err != nil {
 			return err
@@ -219,9 +219,9 @@ func (fs *Files) CachedBackingSourceFor(ctx context.Context, src *source.Source)
 	defer fs.mu.Unlock()
 
 	switch src.Location.Kind() {
-	case location.TypeFile:
+	case location.KindFile:
 		return fs.cachedBackingSourceForFile(ctx, src)
-	case location.TypeHTTP:
+	case location.KindHTTP:
 		return fs.cachedBackingSourceForRemoteFile(ctx, src)
 	default:
 		return nil, false, errz.Errorf("caching not applicable for source: %s", src.Handle)
@@ -245,9 +245,9 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 	defer fs.mu.Unlock()
 
 	switch src.Location.Kind() {
-	case location.TypeFile:
+	case location.KindFile:
 		return fs.cachedBackingSourceForFile(ctx, src)
-	case location.TypeHTTP:
+	case location.KindHTTP:
 		if !OptDownloadCache.Get(options.Merge(options.FromContext(ctx), src.Options)) {
 			return nil, false, nil
 		}

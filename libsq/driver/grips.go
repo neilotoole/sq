@@ -391,7 +391,7 @@ func (gs *Grips) OpenIngest(ctx context.Context, src *source.Source, allowCache 
 // it: if they disagreed, the ingest could go into the ingest cache while the
 // download isn't kept on disk.
 func downloadCacheEnabled(ctx context.Context, src *source.Source) bool {
-	if src.Location.Kind() != location.TypeHTTP {
+	if src.Location.Kind() != location.KindHTTP {
 		return true
 	}
 	return files.OptDownloadCache.Get(options.Merge(options.FromContext(ctx), src.Options))
@@ -406,7 +406,7 @@ func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source,
 ) (Grip, error) {
 	log := lg.FromContext(ctx)
 
-	if src.Location.Kind() == location.TypeHTTP {
+	if src.Location.Kind() == location.KindHTTP {
 		// The ingest reads src's download, which is in src's cache dir, and
 		// not in the private dir. Hold the lock of src's cache dir shared
 		// while the ingest reads it, so that clearing the cache doesn't
@@ -521,7 +521,7 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 	// exclusive. With the lock held shared, while another process holds it,
 	// the cache is checked against the download already on disk (see
 	// files.Files.CachedBackingSourceOnDisk).
-	remote := src.Location.Kind() == location.TypeHTTP
+	remote := src.Location.Kind() == location.KindHTTP
 	var impl Grip
 	unlock, excl, err := gs.files.CacheLockAcquireIngest(ctx, cacheDir, src.Handle, !remote,
 		func() (ok bool, err error) {
