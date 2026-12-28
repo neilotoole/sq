@@ -55,36 +55,30 @@ pre {
   position: relative;
 }
 
-// The copy button on a code block, from copy-code-button.js: an icon and a label, at the
-// end of the block's first line. The colors are for the code's own background, which is
-// the same in light and dark mode.
+// The copy button on a code block, from copy-code-button.js: an icon and a label, in
+// the block's top right corner. It fits in the code's padding, so that it doesn't cover
+// the first line. The colors are for the code's own background, which is the same in light
+// and dark mode.
 //
 // It's hidden until the mouse is over its block, or the keyboard focuses it. Hide it with
 // opacity, because the keyboard can't reach an element that has visibility: hidden.
-$copy-line-height: 1.5rem;
 $copy-icon: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linejoin='round'%3e%3crect x='5.5' y='5.5' width='9' height='9' rx='1.5'/%3e%3cpath d='M3 10.5h-.5a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1V3'/%3e%3c/svg%3e");
 $copied-icon: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='M2.5 8.5l3.5 3.5 7.5-8'/%3e%3c/svg%3e");
-
-@mixin copy-button-height($height) {
-  height: $height;
-  // Center it on the first line, which is below the code's 1.25rem padding.
-  top: calc(1.25rem + #{$font-size-sm * $line-height-base * 0.5} - #{$height * 0.5});
-}
 
 pre.chroma .btn-copy {
   &,
   &:hover,
   &:focus,
   &:active {
-    @include copy-button-height($copy-line-height);
-
     position: absolute;
+    top: 0;
     right: 0;
+    height: 1.5rem;
     z-index: 10;
     display: flex;
     align-items: center;
     gap: 0.4rem;
-    padding: 0 0.8rem 0 2rem;
+    padding: 0 0.5rem;
     border: 0;
     border-radius: 0;
     box-shadow: none;
@@ -94,16 +88,14 @@ pre.chroma .btn-copy {
     font-family: $font-family-monospace;
     font-size: 0.6rem;
     text-transform: uppercase;
-    // Fade out a long first line under the button.
-    background: linear-gradient(to right, rgba(#2e3440, 0), #2e3440 1.5rem) center / 100%
-      $copy-line-height no-repeat;
+    background: none;
   }
 
   // The icon has the same color as the label.
   &::before {
     content: "";
-    width: 1rem;
-    height: 1rem;
+    width: 0.8rem;
+    height: 0.8rem;
     background-color: currentColor;
     mask: $copy-icon center / contain no-repeat;
   }
@@ -118,7 +110,8 @@ pre.chroma .btn-copy {
 
   &:focus-visible {
     outline: 2px solid #88c0d0;
-    outline-offset: -1px;
+    // Keep the outline clear of the first line.
+    outline-offset: -4px;
     border-radius: $border-radius;
   }
 
@@ -136,11 +129,6 @@ pre.chroma .btn-copy {
   }
 }
 
-// Leave space after the first line, so that its end can scroll clear of the button.
-pre.chroma .line:first-child {
-  padding-right: 6.5rem;
-}
-
 pre.chroma:hover .btn-copy,
 pre.chroma .btn-copy:focus-visible,
 pre.chroma .btn-copy.copied {
@@ -148,9 +136,10 @@ pre.chroma .btn-copy.copied {
 }
 
 // A touch screen has no mouse to show the button, so always show it there, but without
-// the label, which would cover too much of the code. Some Android browsers say that a
-// touch screen can hover, so check for a coarse pointer too.
+// the label, and at the end of the first line, where it's easier to tap. Some Android
+// browsers say that a touch screen can hover, so check for a coarse pointer too.
 @media screen and (hover: none), screen and (pointer: coarse) {
+  // Leave space after the first line, so that its end can scroll clear of the icon.
   pre.chroma .line:first-child {
     padding-right: 2.25rem;
   }
@@ -160,9 +149,13 @@ pre.chroma .btn-copy.copied {
     &:hover,
     &:focus,
     &:active {
-      @include copy-button-height(2.75rem);
-
+      // Center it on the first line, which is below the code's 1.25rem padding.
+      top: calc(1.25rem + #{$font-size-sm * $line-height-base * 0.5} - 1.375rem);
+      height: 2.75rem;
       padding: 0 0.8125rem 0 2rem;
+      // Fade out a long first line under the icon.
+      background: linear-gradient(to right, rgba(#2e3440, 0), #2e3440 1.5rem) center / 100% 1.5rem
+        no-repeat;
       opacity: 1;
     }
 
