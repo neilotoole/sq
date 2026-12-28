@@ -64,28 +64,7 @@ city                        table  600    city_id, city, country_id, last_update
 ```
 
 <span id="--verbose"></span>For more detail, add `--verbose` (`-v`). It lists each column's type,
-and its keys and indexes:
-
-```shell
-$ sq inspect @sakila/pg --verbose
-SOURCE      DRIVER    NAME    FQ NAME        SIZE    TABLES  VIEWS  LOCATION
-@sakila/pg  postgres  sakila  sakila.public  16.1MB  16      7      postgres://sakila:xxxxx@localhost/sakila
-
-NAME                        TYPE   ROWS   COLS  NAME                  TYPE                         PK  AUTO  FK                       INDEXES                                                                         UNIQUE
-actor                       table  200    4     actor_id              integer                      pk
-                                                first_name            character varying(45)
-                                                last_name             character varying(45)                                           idx_actor_last_name
-                                                last_update           timestamp without time zone
-address                     table  603    8     address_id            integer                      pk
-                                                address               character varying(50)
-                                                address2              character varying(50)
-                                                district              character varying(20)
-                                                city_id               smallint                               city(city_id)            idx_fk_city_id
-                                                postal_code           character varying(10)
-                                                phone                 character varying(20)
-                                                last_update           timestamp without time zone
-...
-```
+and its keys and indexes. There's an example in [Inspect a table](#inspect-table).
 
 A large schema can take a few seconds or longer to inspect. If you only need details of the source
 itself, use [`--overview`](#source-overview).

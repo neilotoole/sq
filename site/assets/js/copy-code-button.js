@@ -30,7 +30,10 @@ document.querySelectorAll(".highlight").forEach((highlightDiv) => {
 });
 
 async function copyCodeToClipboard(button, highlightDiv) {
-  const codeToCopy = highlightDiv.querySelector(".chroma > code").textContent;
+  // render-codeblock-shell.html sets data-copy to a block's commands, without
+  // their output. Copy all of any other block.
+  const code = highlightDiv.querySelector(".chroma > code");
+  const codeToCopy = code.dataset.copy || code.textContent;
   let copied = true;
   try {
     // Don't check navigator.permissions first: Safari doesn't support

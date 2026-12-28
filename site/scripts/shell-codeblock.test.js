@@ -35,11 +35,22 @@ function render(info, code) {
 
 const entities = { "&lt;": "<", "&gt;": ">", "&#34;": '"', "&#39;": "'", "&amp;": "&" };
 
+function decode(s) {
+  return s.replace(/&(lt|gt|amp|#34|#39);/g, (entity) => entities[entity]);
+}
+
 function text(html) {
-  return html
-    .replace(/<[^>]+>/g, "")
-    .replace(/&(lt|gt|amp|#34|#39);/g, (entity) => entities[entity])
-    .trimEnd();
+  let out = "";
+  const onText = (chunk) => {
+    out += chunk.text;
+  };
+  new HTMLRewriter().onDocument({ text: onText }).transform(html);
+  return decode(out).trimEnd();
+}
+
+// What the copy button copies.
+function copied(html) {
+  return decode(html.match(/ data-copy="([^"]*)"/)[1]);
 }
 
 // The text of each output part. An output part is the only span with a
@@ -90,10 +101,26 @@ test("a comment belongs to the command below it, or else to the output", () => {
   expect(html).toContain('<span class="c1"># Second');
 });
 
+test.each([
+  ["one command", "$ sq version\nsq v1", "sq version"],
+  ["a multi-line command", "$ sq '.actor\n  | .[0:3]'\nactor_id", "sq '.actor\n  | .[0:3]'"],
+  ["several commands", "# First\n$ one\n1\n\n# Second\n$ two\n2", "one\ntwo"],
+  ["a comment after a command", "$ sq ls    # list sources", "sq ls"],
+  ["a # in quotes", `$ sq '.a # b' "c # d" # e`, `sq '.a # b' "c # d"`],
+  [
+    "characters special to HTML",
+    `$ sq '.a | where(.b < 1 && .c == "x")'`,
+    `sq '.a | where(.b < 1 && .c == "x")'`,
+  ],
+])("the copy button copies only commands: %s", (_, code, want) => {
+  expect(copied(render("shell", code).html)).toBe(want);
+});
+
 test("a block without a prompt is all shell", () => {
   const { html } = render("shell", "brew install sq\nsq version");
   expect(html).toContain('data-lang="shell"');
   expect(html).not.toContain('class="gp"');
+  expect(html).not.toContain("data-copy");
   expect(outputs(html)).toEqual([]);
 });
 

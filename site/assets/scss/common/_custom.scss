@@ -427,20 +427,23 @@ pre.chroma .gp,
 [data-dark-mode] body pre.chroma .gp {
   color: #d48d77;
   font-weight: bold;
+  user-select: none;
 }
 
 pre.chroma .language-text,
 pre.chroma .language-yaml,
-pre.chroma .language-shell > span[class^="language-"],
+pre.chroma .transcript > span[class^="language-"],
 [data-dark-mode] body pre.chroma .language-text,
 [data-dark-mode] body pre.chroma .language-yaml,
-[data-dark-mode] body pre.chroma .language-shell > span[class^="language-"] {
+[data-dark-mode] body pre.chroma .transcript > span[class^="language-"] {
   color: #aeb6c4;
 }
 
-// Draw a faint line between a command and its output. The code element grows with
-// its longest line, so that the line still reaches the edge when a block scrolls.
-pre.chroma code.language-shell {
+// Draw a faint line between a command and its output. The transcript grows with its
+// longest line, so that the line still reaches the edge when a block scrolls. Don't
+// set the width on the code element: it's what scrolls, and if it grew, the pre
+// would scroll instead, and take the copy button with it.
+pre.chroma .transcript {
   display: block;
   min-width: 100%;
   width: max-content;
