@@ -907,12 +907,20 @@ func TestComplete_argValue(t *testing.T) {
 		require.Equal(t, want, testComplete(t, tr, "--arg", "name", value, "@"))
 	}
 	require.Equal(t, want, testComplete(t, tr, "--arg", "name", "-M", "--arg", "name", "TOM", "@"))
+	require.Equal(t, want, testComplete(t, tr, "--argjson", "n", "-1", "@"))
+	require.Equal(t, want, testComplete(t, tr, "--argjson", "n:-1", "@"))
+	require.Equal(t, want, testComplete(t, tr, "--argjson=n:-1", "@"))
+	require.Equal(t, want, testComplete(t, tr, "--argjson", "n", "-1", "--arg", "name", "TOM", "@"))
 
 	for _, args := range [][]string{
 		{"--arg", "-"},
 		{"--arg", "name", "-"},
 		{"--arg", "name", "@"},
 		{"slq", sakila.SL3 + ".actor", "--arg", "name", ""},
+		{"--argjson", ""},
+		{"--argjson", "n", "-"},
+		{"--argjson", "n", "@"},
+		{"slq", sakila.SL3 + ".actor", "--argjson", "n", ""},
 	} {
 		got := testComplete(t, tr, args...)
 		require.Empty(t, got.values)
@@ -932,6 +940,10 @@ func TestComplete_argValueInDiagnostics(t *testing.T) {
 		{"slq", "--unknown", "--arg", "name", value},
 		{"slq", "--unknown", "--arg=name:" + value},
 		{"inspect", "--arg=name:" + value, ""},
+		{"--argjson", "name", value, "slq", "--unknown", ""},
+		{"slq", "--argjson=name:" + value, "--unknown", ""},
+		{"slq", "--unknown", "--argjson", "name", value},
+		{"slq", "--unknown", "--argjson=name:" + value},
 	} {
 		got := testComplete(t, nil, args...)
 		require.Empty(t, got.values)

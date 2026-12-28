@@ -689,8 +689,9 @@ These are optional, and only some drivers need them:
   ([#844](https://github.com/neilotoole/sq/issues/844),
   [#848](https://github.com/neilotoole/sq/issues/848)). SQLite, rqlite, DuckDB and Oracle use
   them.
-- **`Renderer.QuoteString`**: renders an SLQ string literal, an `--arg` value or a LIKE pattern. The
-  default doubles single quotes. ClickHouse, Databricks and BigQuery escape backslashes. MySQL and
+- **`Renderer.QuoteString`**: renders an SLQ string literal, an `--arg` value, an `--argjson` string
+  or a LIKE pattern. The default doubles single quotes. ClickHouse, Databricks and BigQuery escape
+  backslashes. MySQL and
   MariaDB join quoted pieces with a backslash supplied by `QUOTE()` to preserve the connection
   collation in both backslash modes. MySQL native functions with literal-only arguments, such as the
   path in `JSON_VALUE()`, reject the resulting expression when the value contains a backslash.

@@ -28,7 +28,7 @@ func (p *pipeline) resolveReads() error {
 	for m := p.root; m != nil; m = m.Inner {
 		for _, arg := range ast.FindNodes[*ast.ArgNode](m.AST) {
 			if _, ok := p.qc.Args[arg.Key()]; !ok {
-				return errz.Errorf("no --arg value found for query variable %s", arg.Text())
+				return errz.Errorf("no --arg or --argjson value found for query variable %s", arg.Text())
 			}
 		}
 		// A SELECT that selects every column needs them all if the query that
@@ -477,13 +477,13 @@ func unwrapNode(node ast.Node) ast.Node {
 	}
 }
 
-// literalValue returns the value of a literal, or of an --arg, as a value of
-// driver.TableReadFilter.Vals. It returns false for NULL.
+// literalValue returns the value of a literal, or of a query variable, as a
+// value of driver.TableReadFilter.Vals. It returns false for NULL.
 func (p *pipeline) literalValue(node ast.Node) (any, bool) {
 	switch node := node.(type) {
 	case *ast.ArgNode:
 		val, ok := p.qc.Args[node.Key()]
-		return val, ok
+		return val, ok && val != nil
 	case *ast.LiteralNode:
 		text := node.Text()
 		switch node.LiteralType() {

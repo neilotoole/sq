@@ -629,7 +629,7 @@ func TestAggregate(t *testing.T) {
 			".id, max(." + tc.col + "):m | .[0:5] | max(.m)",
 			"max(." + tc.col + "):m, .id | group_by(.id) | having(.m == $x)",
 		} {
-			sink, err := th.QuerySLQ(src.Handle+"."+tbl+" | where(.id == 1) | "+query, map[string]string{"x": tc.arg})
+			sink, err := th.QuerySLQ(src.Handle+"."+tbl+" | where(.id == 1) | "+query, map[string]any{"x": tc.arg})
 			require.NoError(t, err, query)
 			require.Len(t, sink.Recs, 1, query)
 			require.Equal(t, tc.kind, sink.RecMeta[0].Kind(), query)
@@ -638,7 +638,7 @@ func TestAggregate(t *testing.T) {
 	}
 
 	sink, err := th.QuerySLQ(src.Handle+"."+tbl+" | .id, max(.db):m | group_by(.id) | having(.m == $x)",
-		map[string]string{"x": "Infinity"})
+		map[string]any{"x": "Infinity"})
 	require.NoError(t, err)
 	require.Len(t, sink.Recs, 1)
 	require.Equal(t, int64(2), sink.Recs[0][0])

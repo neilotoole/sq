@@ -63,7 +63,7 @@ func TestOracleGroupAliasHint(t *testing.T) {
 	// Keep the driver error available and don't include bound values.
 	version, err := th.Open(src).DBSemver(th.Context)
 	require.NoError(t, err)
-	_, err = th.QuerySLQ(query+"having(.n > $limit)", map[string]string{"limit": "123456789"})
+	_, err = th.QuerySLQ(query+"having(.n > $limit)", map[string]any{"limit": "123456789"})
 	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
 	require.ErrorIs(t, err, errors.ErrUnsupported)
 	require.ErrorAs(t, err, &fe)

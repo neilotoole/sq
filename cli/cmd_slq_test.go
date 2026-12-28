@@ -612,6 +612,108 @@ func TestCmdSLQ_FlagArgForms(t *testing.T) {
 	}
 }
 
+func TestCmdSLQ_ArgJSON(t *testing.T) {
+	t.Parallel()
+
+	const query = ".actor | where(.actor_id + $n == 39) | .actor_id"
+	for name, args := range map[string][]string{
+		"space_before":     {"--argjson", "n", "1", query},
+		"space_after":      {query, "--argjson", "n", "1"},
+		"space_before_slq": {"--argjson", "n", "1", "slq", query},
+		"slq_space_before": {"slq", "--argjson", "n", "1", query},
+		"colon_before":     {"--argjson", "n:1", query},
+		"colon_after":      {query, "--argjson", "n:1"},
+		"equals_before":    {"--argjson=n:1", query},
+		"equals_after":     {query, "--argjson=n:1"},
+		"whitespace":       {"--argjson", "n", " 1\n", query},
+		"with_arg":         {"--arg", "x", "a", "--argjson", "n", "1", "--arg", "y", "b", query},
+		// The first value wins, in command-line order.
+		"argjson_then_arg":     {"--argjson", "n", "1", "--arg", "n", "2", query},
+		"argjson_then_argjson": {"--argjson", "n", "1", "--argjson", "n", "2", query},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3)).Hush()
+			require.NoError(t, tr.Exec(append(args, "--csv", "--no-header")...))
+			require.Equal(t, [][]string{{"38"}}, tr.BindCSV())
+		})
+	}
+
+	t.Run("arg_then_argjson", func(t *testing.T) {
+		t.Parallel()
+
+		tr := testrun.New(t.Context(), t, nil).Hush()
+		require.NoError(t, tr.Exec("--arg", "n", "a", "--argjson", "n", "1", "--csv", "--no-header", "$n"))
+		require.Equal(t, [][]string{{"a"}}, tr.BindCSV())
+	})
+}
+
+func TestCmdSLQ_ArgJSON_types(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+	require.NoError(t, tr.Exec("--render-sql", "--json",
+		"--argjson", "i", "12345678901234567890",
+		"--argjson", "d", "-1.50",
+		"--argjson", "b", "true",
+		"--argjson", "z", "null",
+		"--argjson", "s", `"O'B\u00e9:\"x\""`,
+		"$i:i, $d:d, $b:b, $z:z, $s:s"))
+
+	var got output.SQLPayload
+	dec := json.NewDecoder(tr.Out)
+	dec.UseNumber()
+	require.NoError(t, dec.Decode(&got))
+	const wantSQL = `SELECT 12345678901234567890 AS "i", -1.50 AS "d", true AS "b", NULL AS "z", 'O''Bé:"x"' AS "s"`
+	require.Equal(t, wantSQL, got.SQL)
+	require.Equal(t, map[string]any{
+		"i": json.Number("12345678901234567890"), "d": json.Number("-1.50"), "b": true, "z": nil, "s": `O'Bé:"x"`,
+	}, got.Args)
+}
+
+func TestCmdSLQ_ArgJSON_invalid(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ value, wantErr string }{
+		{"canary", "not valid JSON"},
+		{"", "not valid JSON"},
+		{" ", "not valid JSON"},
+		{"nan", "not valid JSON"},
+		{"01", "not valid JSON"},
+		{"+1", "not valid JSON"},
+		{"1 2", "not valid JSON"},
+		{"1; canary", "not valid JSON"},
+		{"'canary'", "not valid JSON"},
+		{"\"canary\xff\"", "not valid JSON"},
+		{`["canary"]`, "a JSON array isn't supported"},
+		{`{"canary":1}`, "a JSON object isn't supported"},
+	} {
+		// The value is invalid even if the query doesn't use it, or an earlier
+		// flag sets the variable. It's reported before the unknown source.
+		for _, args := range [][]string{
+			{"--argjson", "n", tc.value, "--src", "@nope", "$n"},
+			{"--argjson", "n", tc.value, "--src", "@nope", "1"},
+			{"--arg", "n", "a", "--argjson", "n", tc.value, "--src", "@nope", "$n"},
+		} {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			err := tr.Exec(args...)
+			require.EqualError(t, err, "invalid --argjson value for $n: "+tc.wantErr, "%q", args)
+			require.NotContains(t, tr.ErrOut.String(), "canary")
+		}
+	}
+
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	require.ErrorContains(t, tr.Exec(".actor", "--argjson", "n"), "--argjson key value")
+	tr = testrun.New(t.Context(), t, nil).Hush()
+	require.ErrorContains(t, tr.Exec("--argjson", "bad.key", "1", ".actor"), "invalid --argjson key: bad.key")
+	tr = testrun.New(t.Context(), t, nil).Hush()
+	require.ErrorContains(t, tr.Exec("--argjson", "n", "1"), "maybe check flag --argjson usage")
+}
+
 func TestCmdSLQ_StringLiteralAndArg(t *testing.T) {
 	t.Parallel()
 
@@ -824,6 +926,21 @@ func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 			name: "two arg flags",
 			in:   []string{"--arg", "name", "TOM", "--arg", "eyes", "blue", ".actor"},
 			want: []string{"--arg", "name:TOM", "--arg", "eyes:blue", ".actor"},
+		},
+		{
+			name: "argjson flag",
+			in:   []string{"--argjson", "id", "-38", "--arg", "name", "--argjson", ".actor"},
+			want: []string{"--argjson", "id:-38", "--arg", "name:--argjson", ".actor"},
+		},
+		{
+			name: "argjson joined name and value",
+			in:   []string{"--argjson", `s:"a"`, "--argjson=n:1", ".actor"},
+			want: []string{"--argjson", `s:"a"`, "--argjson=n:1", ".actor"},
+		},
+		{
+			name:    "invalid argjson name",
+			in:      []string{"--argjson", "na me", "1", ".actor"},
+			wantErr: true,
 		},
 		{
 			name: "two arg flags with interspersed flag",
@@ -1226,8 +1343,17 @@ func TestCmdSLQ_ArgLogging(t *testing.T) {
 		canary = "slq_arg_log_canary"
 		value  = canary + " O'Brien"
 	)
-	for _, handle := range sakila.SQLEmbedded() {
-		t.Run(handle, func(t *testing.T) {
+	jsonValue, err := json.Marshal(value)
+	require.NoError(t, err)
+
+	for _, tc := range []struct{ handle, flag, value string }{
+		{sakila.SL3, "--arg", value},
+		{sakila.Duck, "--arg", value},
+		{sakila.SL3, "--argjson", string(jsonValue)},
+		{sakila.Duck, "--argjson", string(jsonValue)},
+	} {
+		handle := tc.handle
+		t.Run(handle+tc.flag, func(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(handle)
 			query := src.Handle + ".actor | .[0] | "
@@ -1241,7 +1367,7 @@ func TestCmdSLQ_ArgLogging(t *testing.T) {
 
 			t.Run("execute", func(t *testing.T) {
 				tr, logs := newRun(t)
-				require.NoError(t, tr.Exec("--csv", "--no-header", "--arg", "label", value, query+"$label:label"))
+				require.NoError(t, tr.Exec("--csv", "--no-header", tc.flag, "label", tc.value, query+"$label:label"))
 				require.Equal(t, [][]string{{value}}, tr.BindCSV())
 				require.Contains(t, logs.String(), `"msg":"Execute SQL query","src":{"handle":"`+src.Handle+`"`)
 				require.NotContains(t, logs.String(), canary)
@@ -1249,7 +1375,7 @@ func TestCmdSLQ_ArgLogging(t *testing.T) {
 
 			t.Run("failed_execution", func(t *testing.T) {
 				tr, logs := newRun(t)
-				err := tr.Exec("slq", "--arg", "label", value, query+"_sq_missing_function($label):label")
+				err := tr.Exec("slq", tc.flag, "label", tc.value, query+"_sq_missing_function($label):label")
 				failure := "SQL query against " + src.Handle + " failed"
 				require.ErrorContains(t, err, failure)
 				require.NotContains(t, err.Error(), failure+": SELECT")
@@ -1273,7 +1399,7 @@ func TestCmdSLQ_ArgLogging(t *testing.T) {
 
 			t.Run("render_sql", func(t *testing.T) {
 				tr, logs := newRun(t)
-				require.NoError(t, tr.Exec("--render-sql", "--json", "--arg", "label", value, query+"$label:label"))
+				require.NoError(t, tr.Exec("--render-sql", "--json", tc.flag, "label", tc.value, query+"$label:label"))
 				var got output.SQLPayload
 				require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
 				require.Equal(t, value, got.Args["label"])

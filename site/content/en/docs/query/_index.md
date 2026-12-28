@@ -685,7 +685,8 @@ answer
 ## Predefined variables
 
 Use `--arg` to pass a value to a query. For example, `--arg first TOM` sets `$first` to `TOM`. The
-value is always a string, so `--arg id 38` sets `$id` to `"38"`.
+value is always a string, so `--arg id 38` sets `$id` to `"38"`. To pass a number, a boolean or
+null, use [`--argjson`](#numbers-booleans-and-null).
 
 This flag form may look unusual: the name and the value are separate, and you repeat the flag for
 each variable. It's designed to match [jq's `--arg`](https://jqlang.org/manual/#--arg).
@@ -722,6 +723,41 @@ $ sq --arg first TOM --arg last MIRANDA '.actor | where(.first_name == $first &&
 actor_id  first_name  last_name  last_update
 42        TOM         MIRANDA    2006-02-15T04:34:33Z
 ```
+
+### Numbers, booleans and null
+
+Use `--argjson` to pass a JSON value, as with [jq's `--argjson`](https://jqlang.org/manual/#--argjson).
+The variable then means the same as that value typed into the query:
+
+```shell
+$ sq --argjson max 3 '.actor | where(.actor_id < $max) | .actor_id, .first_name'
+actor_id  first_name
+1         PENELOPE
+2         NICK
+```
+
+With `--render-sql`, you can see that the SQL has the number `3`, and not the string `'3'`:
+
+```shell {output=sql}
+$ sq --render-sql --argjson max 3 '.actor | where(.actor_id < $max) | .actor_id, .first_name'
+SELECT "actor_id", "first_name" FROM "actor" WHERE "actor_id" < 3
+```
+
+Use `--argjson` for a number, even where `--arg` seems to work. Many databases convert the string that
+`--arg` passes when they compare it with a number, but not always. Depending on the database, you can
+get an error, or the wrong rows.
+
+| Value             | Example                   | In the query                                                     |
+| ----------------- | ------------------------- | ---------------------------------------------------------------- |
+| Number            | `--argjson n -1.50`       | `-1.50`. It keeps all of its digits.                             |
+| `true` or `false` | `--argjson active true`   | `true`                                                           |
+| `null`            | `--argjson v null`        | `null`, so `$v == .x` and `.x == $v` find [nulls](#null-values). |
+| String            | `--argjson first '"TOM"'` | `"TOM"`, the same as `--arg first TOM`                           |
+
+A JSON array or object is an error, and so is a value that isn't valid JSON.
+
+You can use `--arg` and `--argjson` together. If you set the same variable twice, the first value is
+used.
 
 ## Joins
 

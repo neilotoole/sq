@@ -216,7 +216,7 @@ func TestTableReadPlanner(t *testing.T) {
 	testCases := []struct {
 		name string
 		in   string
-		args map[string]string
+		args map[string]any
 
 		// want is the SQL of the query, on the source or the scratch database.
 		want string
@@ -241,7 +241,7 @@ func TestTableReadPlanner(t *testing.T) {
 		{
 			name: "or-chain-is-in",
 			in:   `.actor | where(.first_name == "NICK" && (.actor_id == 2 || .actor_id == $id)) | count:n`,
-			args: map[string]string{"id": "44"},
+			args: map[string]any{"id": "44"},
 			want: `SELECT count(*) AS "n" FROM "actor" WHERE "first_name" = (?) AND "actor_id" IN (?, ?)`,
 		},
 		{
@@ -259,6 +259,20 @@ func TestTableReadPlanner(t *testing.T) {
 			want: `SELECT "film_id" FROM "film" ` +
 				`WHERE ("film_id" = 1 OR "film_id" IS NULL) AND "original_language_id" IS NULL`,
 			wantReads: []string{`SELECT "film_id", "original_language_id" FROM "film"`},
+		},
+		{
+			name: "null-arg-is-not-a-filter",
+			in:   `.film | where((.film_id == 1 || .film_id == $v) && $v == .original_language_id) | .film_id`,
+			args: map[string]any{"v": nil},
+			want: `SELECT "film_id" FROM "film" ` +
+				`WHERE ("film_id" = 1 OR "film_id" IS NULL) AND "original_language_id" IS NULL`,
+			wantReads: []string{`SELECT "film_id", "original_language_id" FROM "film"`},
+		},
+		{
+			name: "number-arg-is-a-filter",
+			in:   `.actor | where($id == .actor_id) | .first_name`,
+			args: map[string]any{"id": json.Number("44")},
+			want: `SELECT "first_name" FROM "actor" WHERE "actor_id" = (?)`,
 		},
 		{
 			// The term that the read applies isn't evaluated again. The limit
@@ -350,7 +364,7 @@ func TestTableReadPlanner(t *testing.T) {
 			// compares the text. The read applies neither filter.
 			name: "operand-in-the-form-of-a-record",
 			in:   `.actor | where(.last_update != $t && .last_update < "2020-06-11T02:50:54Z") | .actor_id | .[0:1]`,
-			args: map[string]string{"t": "2020-02-15T06:59:28Z"},
+			args: map[string]any{"t": "2020-02-15T06:59:28Z"},
 			drvr: plannerDriver{skipFilters: []string{"last_update"}},
 			want: `SELECT "actor_id" FROM "actor" WHERE "last_update" != '2020-02-15 06:59:28+00:00' ` +
 				`AND "last_update" < '2020-06-11 02:50:54+00:00' LIMIT 1 OFFSET 0`,
@@ -541,7 +555,7 @@ func TestTableReadPlanner_errors(t *testing.T) {
 		// SQLite would filter on x.
 		{in: `.actor | .first_name:x, .last_name:X | where(.X == "WAHLBERG")`, wantErr: `column {X} not found`},
 		{in: `.actor | .actor_id | order_by(.ACTOR.actor_id)`, wantErr: `column {ACTOR.actor_id} not found`},
-		{in: `.actor | where(.actor_id == $nope)`, wantErr: `no --arg value found for query variable $nope`},
+		{in: `.actor | where(.actor_id == $nope)`, wantErr: `no --arg or --argjson value found for query variable $nope`},
 		{
 			in:      `.actor | .first_name, .actor_id + 1:n | order_by(.first_name)`,
 			drvr:    plannerDriver{unordered: "first_name"},

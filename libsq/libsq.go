@@ -42,9 +42,11 @@ type QueryContext struct {
 	// Grips mediates access to driver.Grip instances.
 	Grips *driver.Grips
 
-	// Args defines variables that are substituted into the query.
-	// May be nil or empty.
-	Args map[string]string
+	// Args defines variables that are substituted into the query. A value
+	// has the same meaning in the query as the equivalent SLQ literal. It must
+	// be a string, a json.Number, a bool, or nil for null; rendering a value of
+	// any other type is an error. May be nil or empty.
+	Args map[string]any
 
 	// WriteHandle, when non-empty, is the handle of a source the caller has
 	// already opened read-write (the --insert destination). A source in the

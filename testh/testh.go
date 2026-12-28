@@ -1099,7 +1099,7 @@ func (h *Helper) QuerySQL(src *source.Source, db sqlz.DB, query string, args ...
 
 // QuerySLQ executes the SLQ query. Args are predefined variables for
 // substitution.
-func (h *Helper) QuerySLQ(query string, args map[string]string) (*RecordSink, error) {
+func (h *Helper) QuerySLQ(query string, args map[string]any) (*RecordSink, error) {
 	// h.init()
 	// We need to ensure that each of the handles in the query is loaded.
 	a, err := ast.Parse(h.Log(), query)

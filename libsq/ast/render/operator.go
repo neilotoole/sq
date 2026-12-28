@@ -18,7 +18,7 @@ func doOperator(rc *Context, op *ast.OperatorNode) (string, error) {
 
 	// The null can be either operand: doExpr renders null == .x with the
 	// operands swapped, as "x" IS NULL.
-	if isNullLiteral(ast.NodeNextSibling(op)) || isNullLiteral(ast.NodePrevSibling(op)) {
+	if isNull(rc, ast.NodeNextSibling(op)) || isNull(rc, ast.NodePrevSibling(op)) {
 		switch op.Text() {
 		case "==":
 			val = "IS"
@@ -35,16 +35,23 @@ func doOperator(rc *Context, op *ast.OperatorNode) (string, error) {
 	return val, nil
 }
 
-// isNullLiteral reports whether node is the null literal, possibly wrapped
-// in expressions, as in (null). It doesn't look inside a function call: an
+// isNull reports whether node is the null literal, or a query variable whose
+// value is null, possibly wrapped in expressions, as in (null). It doesn't look inside a function call: an
 // operand such as _abs(null) is a function, not null, so 1 != _abs(null)
 // must render as != rather than IS NOT.
-func isNullLiteral(node ast.Node) bool {
+func isNull(rc *Context, node ast.Node) bool {
 	if node == nil {
 		return false
 	}
-	lit, ok := unwrapExpr(node).(*ast.LiteralNode)
-	return ok && lit.LiteralType() == ast.LiteralNull
+	switch node := unwrapExpr(node).(type) {
+	case *ast.LiteralNode:
+		return node.LiteralType() == ast.LiteralNull
+	case *ast.ArgNode:
+		val, ok := rc.Args[node.Key()]
+		return ok && val == nil
+	default:
+		return false
+	}
 }
 
 func operatorHasSpace(op string) bool {
