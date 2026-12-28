@@ -381,6 +381,10 @@ See [`sq version`](/docs/cmd/version#update-check) for when `sq` checks for a ne
 
 {{< readfile file="../cmd/options/format.time.number.help.txt" code="true" lang="text" >}}
 
+### `format.decimal`
+
+{{< readfile file="../cmd/options/format.decimal.help.txt" code="true" lang="text" >}}
+
 ### `format.excel.datetime`
 
 {{< readfile file="../cmd/options/format.excel.datetime.help.txt" code="true" lang="text" >}}
