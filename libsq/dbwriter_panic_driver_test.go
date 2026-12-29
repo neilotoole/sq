@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	sqldriver "database/sql/driver"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -692,6 +693,124 @@ func TestDBWriter_PanicInCleanup(t *testing.T) {
 				_, err = waitWithin(t, w, 10*time.Second)
 				require.ErrorIs(t, err, wantErr)
 				require.ErrorContains(t, err, "batch insert: clean up: panic: bug")
+				require.Zero(t, sdb.commits.Load())
+			})
+		}
+	}
+}
+
+// TestDBWriter_PanicSlowInserterCounts verifies the counts of a write without
+// transactions if the writer panics while a batch is executing, and the batch
+// doesn't end in time. It may still be written.
+func TestDBWriter_PanicSlowInserterCounts(t *testing.T) {
+	t.Parallel()
+	grip, sdb, drvr := newScripted(t, dialect.TxNone)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var execs, munges int
+	sdb.exec = func() error { // Each batch has one row.
+		if execs++; execs == 2 {
+			close(entered)
+			<-release
+		}
+		return nil
+	}
+	drvr.munge = func(record.Record) error {
+		if munges++; munges == 3 {
+			<-entered
+			panic("bug")
+		}
+		return nil
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := libsq.NewDBWriter("test", grip, noTxTbl, 3)
+	w.SetPanicWait(stuckWait)
+	recCh, err := openWithin(ctx, t, w, cancel)
+	require.NoError(t, err)
+	for i := range 3 {
+		recCh <- noTxRecord(i)
+	}
+
+	check := func() {
+		written, err := waitWithin(t, w, 10*time.Second)
+		require.ErrorContains(t, err, "write records: panic: bug")
+		require.ErrorContains(t, err, "stop batch insert: did not return within")
+		partial, ok := errz.As[*libsq.PartialWriteError](err)
+		require.True(t, ok)
+		require.EqualValues(t, 1, partial.Written)
+		require.EqualValues(t, 1, partial.Unconfirmed)
+		require.EqualValues(t, 1, written)
+	}
+	check()
+
+	// The batch is then written, but what Wait returns must stay consistent.
+	close(release)
+	require.Eventually(t, func() bool { return grip.db.Stats().InUse == 0 }, 10*time.Second, time.Millisecond)
+	check()
+}
+
+// TestDBWriter_PanicBlocksCleanup verifies that the write fails if the inserter
+// panics and its cleanup then blocks, whatever the writer is doing at the time,
+// and that the tx isn't rolled back until the cleanup returns. The inserter's
+// counts are final once it has panicked.
+func TestDBWriter_PanicBlocksCleanup(t *testing.T) {
+	t.Parallel()
+	mungeErr := errz.New("munge failed")
+	for _, txSupport := range []dialect.TxSupport{dialect.TxFull, dialect.TxNone} {
+		for _, when := range []string{"writing", "flushing", "stopping"} {
+			t.Run(txSupport.String()+"/"+when, func(t *testing.T) {
+				t.Parallel()
+				grip, sdb, drvr := newScripted(t, txSupport)
+				release := make(chan struct{})
+				drvr.insert = func(ctx context.Context, recCh <-chan []any) error {
+					<-recCh
+					switch when {
+					case "flushing":
+						<-recCh // Closed, once the writer has no more records.
+					case "stopping":
+						<-ctx.Done()
+					}
+					panic("bug")
+				}
+				drvr.cleanup = func(sqlz.DB) error {
+					<-release
+					return nil
+				}
+				munges := 0
+				drvr.munge = func(record.Record) error {
+					if munges++; munges == 2 {
+						return mungeErr
+					}
+					return nil
+				}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				w := libsq.NewDBWriter("test", grip, noTxTbl, 2)
+				w.SetPanicWait(stuckWait)
+				recCh, err := openWithin(ctx, t, w, cancel)
+				require.NoError(t, err)
+				recCh <- noTxRecord(0)
+				switch when {
+				case "flushing":
+					close(recCh)
+				case "stopping":
+					recCh <- noTxRecord(1)
+				}
+
+				_, err = waitWithin(t, w, 10*time.Second)
+				require.ErrorContains(t, err, "batch insert: panic: bug")
+				require.ErrorContains(t, err, "stop batch insert: did not return within")
+				require.Equal(t, when == "stopping", errors.Is(err, mungeErr))
+				require.Zero(t, sdb.rollbacks.Load(), "the tx must not end while the inserter uses it")
+				if partial, ok := errz.As[*libsq.PartialWriteError](err); ok {
+					require.Zero(t, partial.Unconfirmed)
+				}
+
+				close(release)
+				require.Eventually(t, func() bool { return grip.db.Stats().InUse == 0 }, 10*time.Second, time.Millisecond)
+				require.Equal(t, txSupport == dialect.TxFull, sdb.rollbacks.Load() == 1)
 				require.Zero(t, sdb.commits.Load())
 			})
 		}

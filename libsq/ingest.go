@@ -107,7 +107,7 @@ func (w *DBWriter) prepareIngest(ctx context.Context, conn *sql.Conn, db sqlz.DB
 	}
 	s.written += w.bi.Written()
 	s.acked += w.bi.Acknowledged()
-	w.bi = bi
+	w.bi, w.sent, w.biDone = bi, 0, false
 	return nil
 }
 

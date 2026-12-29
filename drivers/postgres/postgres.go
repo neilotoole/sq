@@ -893,7 +893,6 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 // returning the names of the table's columns in ordinal order. If schma is empty,
 // it uses the current schema.
 func getTableColumnNames(ctx context.Context, db sqlz.DB, schma, tblName string) ([]string, error) {
-	log := lg.FromContext(ctx)
 	const query = `SELECT column_name FROM information_schema.columns
 	WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA())
 	AND table_name = $1
@@ -903,31 +902,8 @@ func getTableColumnNames(ctx context.Context, db sqlz.DB, schma, tblName string)
 	if err != nil {
 		return nil, errw(err)
 	}
-
-	var colNames []string
-	var colName string
-
-	for rows.Next() {
-		err = rows.Scan(&colName)
-		if err != nil {
-			sqlz.CloseRows(log, rows)
-			return nil, errw(err)
-		}
-
-		colNames = append(colNames, colName)
-	}
-
-	if err = rows.Err(); err != nil {
-		sqlz.CloseRows(log, rows)
-		return nil, errw(err)
-	}
-
-	err = rows.Close()
-	if err != nil {
-		return nil, errw(err)
-	}
-
-	return colNames, nil
+	colNames, err := sqlz.RowsScanColumn[string](ctx, rows)
+	return colNames, errw(err)
 }
 
 // RecordMeta implements driver.SQLDriver.

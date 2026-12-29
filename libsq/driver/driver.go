@@ -173,7 +173,8 @@ type SQLDriver interface {
 	// NewBatchInsert constructor. If the inserter's goroutine panics, it
 	// must report that on ErrCh before it closes ErrCh, because the caller
 	// takes a closed ErrCh to mean that every record was inserted, and
-	// commits: see RunBatchInsert. The src
+	// commits. It should send any error only once its counts are final: see
+	// RunBatchInsert. The src
 	// arg provides access to the source DSN, which some drivers need
 	// to open native connections. Batch size is computed internally
 	// by each driver.

@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 
@@ -19,13 +20,11 @@ func TestRunBatchInsert(t *testing.T) {
 	var (
 		insertErr  = errors.New("insert failed")
 		cleanupErr = errors.New("cleanup failed")
-		block      = make(chan struct{})
 		ok         = func() error { return nil }
 		fails      = func(err error) func() error { return func() error { return err } }
+		exits      = func() error { runtime.Goexit(); return nil }
 		panics     = func(msg string) func() error { return func() error { panic(msg) } }
 	)
-	t.Cleanup(func() { close(block) })
-
 	testCases := []struct {
 		name            string
 		insert, cleanup func() error
@@ -57,8 +56,10 @@ func TestRunBatchInsert(t *testing.T) {
 			name: "both_panic", insert: panics("bug"), cleanup: panics("other"),
 			wantErr: "batch insert: panic: bug", wantPanic: true,
 		},
+		{name: "insert_exits", insert: exits, cleanup: ok, wantErr: "batch insert: did not finish"},
+		{name: "cleanup_exits", insert: ok, cleanup: exits, wantErr: "batch insert: did not finish"},
 		{
-			name: "cleanup_blocks", insert: panics("bug"), cleanup: func() error { <-block; return nil },
+			name: "insert_panics_cleanup_exits", insert: panics("bug"), cleanup: exits,
 			wantErr: "batch insert: panic: bug", wantPanic: true,
 		},
 	}
@@ -87,5 +88,44 @@ func TestRunBatchInsert(t *testing.T) {
 			require.EqualError(t, errs[0], tc.wantErr)
 			require.Equal(t, tc.wantPanic, errz.Has[*errz.PanicError](errs[0]))
 		})
+	}
+}
+
+// TestRunBatchInsert_CleanupBlocks verifies that RunBatchInsert sends a panic in
+// insert without waiting for cleanup, which may never return, and that it closes
+// errCh only once cleanup has returned.
+func TestRunBatchInsert_CleanupBlocks(t *testing.T) {
+	const timeout = 10 * time.Second
+	started, release := make(chan struct{}), make(chan struct{})
+	errCh := make(chan error, 1)
+	go driver.RunBatchInsert(lg.Discard(), errCh, func() error { panic("bug") }, func() error {
+		close(started)
+		<-release
+		return nil
+	})
+
+	select {
+	case err := <-errCh:
+		require.EqualError(t, err, "batch insert: panic: bug")
+	case <-time.After(timeout):
+		t.Fatal("the panic wasn't sent")
+	}
+	select {
+	case <-started:
+	case <-time.After(timeout):
+		t.Fatal("cleanup wasn't called")
+	}
+	select {
+	case <-errCh:
+		t.Fatal("errCh was closed before cleanup returned")
+	default:
+	}
+
+	close(release)
+	select {
+	case err, open := <-errCh:
+		require.False(t, open, "got: %v", err)
+	case <-time.After(timeout):
+		t.Fatal("errCh wasn't closed")
 	}
 }

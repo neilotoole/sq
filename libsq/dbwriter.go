@@ -64,6 +64,18 @@ type DBWriter struct {
 	// every replacement batch.
 	biCancel context.CancelFunc
 
+	// sent is the number of records sent to bi. Only ingest replaces bi, and then
+	// it's reset.
+	sent int64
+
+	// biDone is set when bi sends an error, or closes its ErrCh. Its counts are
+	// then final.
+	biDone bool
+
+	// lateCounts are the counts of bi if it didn't stop in time after a panic: see
+	// drainInserter.
+	lateCounts *insertCounts
+
 	// overdue is non-nil if a step of cleanUp didn't return in time. It's closed
 	// once the last step that cleanUp was given returns.
 	overdue <-chan struct{}
@@ -483,6 +495,7 @@ func (w *DBWriter) writeTx(ctx, biCtx context.Context, conn *sql.Conn, tx *sql.T
 			// done. Without this case, a failure isn't seen until the next
 			// record arrives, and the source query may never produce one
 			// (gh1841).
+			w.biDone = true
 			if err == nil {
 				err = errz.Errorf("%s: batch insert to %s stopped early", w.msg, w.destTbl)
 			}
@@ -626,6 +639,7 @@ func (w *DBWriter) writeNoTx(ctx, biCtx context.Context, conn *sql.Conn) {
 			// RecordCh is closed only if an insert fails or ctx is done,
 			// and the source query may never produce the next record
 			// (gh1841).
+			w.biDone = true
 			if err == nil {
 				err = errz.Errorf("%s: batch insert to %s stopped early", w.msg, w.destTbl)
 			}
@@ -661,16 +675,8 @@ func (w *DBWriter) endSuccess(ctx context.Context) {
 		return
 	}
 
-	close(w.bi.RecordCh)
-	var errs []error
-	for err := range w.bi.ErrCh {
-		if err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if len(errs) > 0 {
-		// The inserter has finished, so endFailure only reports errs.
-		w.endFailure(ctx, errs...)
+	if err := w.flushBatch(); err != nil {
+		w.endFailure(ctx, err)
 		return
 	}
 
@@ -709,7 +715,8 @@ func (w *DBWriter) reportFailure(ctx context.Context, causes ...error) {
 	w.checkPanic(causes...)
 	if w.bi != nil {
 		w.biCancel()
-		for _, err := range w.drainInserter(ctx) {
+		errs, overdueErr := w.drainInserter(ctx)
+		for _, err := range append(errs, overdueErr) {
 			// The inserter's error adds nothing if it's a cause already
 			// recorded, or the cancellation that stopped it.
 			if err == nil || slices.ContainsFunc(causes, func(c error) bool { return errors.Is(c, err) }) {
@@ -737,7 +744,8 @@ func (w *DBWriter) reportFailure(ctx context.Context, causes ...error) {
 // path, a PartialWriteError that wraps causes with what was written. It
 // returns nil if causes holds no error.
 //
-// The counts come from the batch inserter itself, not from its errors:
+// The counts come from the batch inserter itself (see insertCounts), not from
+// its errors:
 // endFailure drops an inserter error that only reports the cancellation
 // that stopped it, while the batch the cancellation interrupted is still
 // unconfirmed.
@@ -752,9 +760,8 @@ func (w *DBWriter) partialWriteErr(causes ...error) error {
 		Table:          w.destTbl,
 		MayHaveCreated: w.mayHaveCreated,
 	}
-	if w.bi != nil {
-		pwe.Written, pwe.Unconfirmed = w.bi.Acknowledged(), w.bi.Unconfirmed()
-	}
+	counts := w.insertCounts()
+	pwe.Written, pwe.Unconfirmed = counts.acked, counts.unconfirmed
 	if w.ingest != nil {
 		pwe.Written += w.ingest.acked
 	}
@@ -778,7 +785,9 @@ type PartialWriteError struct {
 	// acknowledged.
 	Written int64
 
-	// Unconfirmed is the number of rows in a batch whose outcome is unknown.
+	// Unconfirmed is the number of rows in a batch whose outcome is unknown. If
+	// the batch inserter didn't stop in time after a panic, it's the number of rows
+	// that may still be written.
 	Unconfirmed int64
 
 	// MayHaveCreated is true if a pre-write hook created, or may have
@@ -841,6 +850,28 @@ func (w *DBWriter) releaseConn(ctx context.Context) {
 	}
 }
 
+// insertCounts are the row counts of a batch inserter.
+type insertCounts struct {
+	// written, acked and unconfirmed are what the methods Written, Acknowledged
+	// and Unconfirmed of driver.BatchInsert return.
+	written, acked, unconfirmed int64
+}
+
+// insertCounts returns the counts of w.bi, which are all zero if that's nil. If the
+// inserter didn't stop in time, they don't change even if it's still writing.
+func (w *DBWriter) insertCounts() insertCounts {
+	switch {
+	case w.lateCounts != nil:
+		return *w.lateCounts
+	case w.bi != nil:
+		return insertCounts{
+			written: w.bi.Written(), acked: w.bi.Acknowledged(), unconfirmed: w.bi.Unconfirmed(),
+		}
+	default:
+		return insertCounts{}
+	}
+}
+
 // Wait implements RecordWriter.
 func (w *DBWriter) Wait() (written int64, err error) {
 	w.wg.Wait()
@@ -848,9 +879,7 @@ func (w *DBWriter) Wait() (written int64, err error) {
 		w.cancelFn()
 	}
 
-	if w.bi != nil {
-		written = w.bi.Written()
-	}
+	written = w.insertCounts().written
 	if w.ingest != nil {
 		written += w.ingest.written
 	}
@@ -915,31 +944,48 @@ func (w *DBWriter) stopInserter(ctx context.Context) error {
 	if w.bi == nil {
 		return nil
 	}
-	errs := w.drainInserter(ctx)
-	if w.overdue != nil {
-		return errz.Combine(errs...)
-	}
+	errs, overdueErr := w.drainInserter(ctx)
 	errs = slices.DeleteFunc(errs, func(err error) bool { return !errz.Has[*errz.PanicError](err) })
-	w.checkPanic(errs...)
-	return errz.Combine(errs...)
+	return errz.Combine(append(errs, overdueErr)...)
 }
 
 // drainInserter waits for the batch inserter to finish, once it's been told to
 // stop, and returns the errors that it sends. If it doesn't finish in time after a
-// panic, drainInserter returns only an error that says so: see cleanUp.
-func (w *DBWriter) drainInserter(ctx context.Context) []error {
-	var errs []error
+// panic, its own or the writer's, drainInserter also returns overdueErr, which says
+// so: see cleanUp.
+func (w *DBWriter) drainInserter(ctx context.Context) (errs []error, overdueErr error) {
 	errCh := w.bi.ErrCh
-	returned, err := w.cleanUp(ctx, "stop batch insert", func() error {
+	for !w.panicked {
+		err, open := <-errCh
+		w.biDone = true
+		if !open {
+			return errs, nil
+		}
+		errs = append(errs, err)
+		w.checkPanic(err) // If so, the inserter may never close errCh.
+	}
+
+	var lateErrs []error
+	returned, overdueErr := w.cleanUp(ctx, "stop batch insert", func() error {
 		for err := range errCh {
-			errs = append(errs, err)
+			lateErrs = append(lateErrs, err)
 		}
 		return nil
 	})
-	if !returned { // The step is still running, and could set errs.
-		return []error{err}
+	if returned {
+		w.biDone = true
+		return append(errs, lateErrs...), overdueErr
 	}
-	return errs
+
+	// The step is still running, and could set lateErrs. So is the inserter, but if
+	// it has sent an error, it's only cleaning up. Otherwise, it may still write any
+	// record that it was sent.
+	counts := w.insertCounts()
+	if !w.biDone {
+		counts.unconfirmed = max(w.sent-counts.acked, 0)
+	}
+	w.lateCounts = &counts
+	return errs, overdueErr
 }
 
 // checkPanic sets w.panicked if any of errs is from a panic.
@@ -1055,16 +1101,14 @@ func (w *DBWriter) cleanUp(ctx context.Context, name string, step func() error) 
 }
 
 // flushBatch finishes the current batch and waits for its statements to
-// close before the writer alters the table or commits the transaction.
+// close before the writer alters the table or commits the transaction. If the
+// inserter fails, flushBatch returns the error without waiting: the caller must
+// then fail the write, which waits for the inserter to stop.
 func (w *DBWriter) flushBatch() error {
 	close(w.bi.RecordCh)
-	var firstErr error
-	for err := range w.bi.ErrCh {
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
+	err := <-w.bi.ErrCh // Nil if ErrCh is closed.
+	w.biDone = true
+	return err
 }
 
 func (w *DBWriter) doInsert(ctx context.Context, conn *sql.Conn, db sqlz.DB, rec record.Record) error {
@@ -1083,11 +1127,13 @@ func (w *DBWriter) doInsert(ctx context.Context, conn *sql.Conn, db sqlz.DB, rec
 	case <-ctx.Done():
 		return errz.Err(ctx.Err())
 	case err = <-w.bi.ErrCh:
+		w.biDone = true
 		if err == nil {
 			return errz.Errorf("%s: batch insert to %s stopped early", w.msg, w.destTbl)
 		}
 		return err
 	case w.bi.RecordCh <- rec:
+		w.sent++
 		return nil
 	}
 }

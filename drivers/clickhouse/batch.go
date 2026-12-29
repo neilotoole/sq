@@ -455,18 +455,6 @@ func getInsertableColumnNames(ctx context.Context, db sqlz.DB, tbl string) ([]st
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
-
-	var names []string
-	for rows.Next() {
-		var name string
-		if err = rows.Scan(&name); err != nil {
-			return nil, errw(err)
-		}
-		names = append(names, name)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
-	return names, nil
+	names, err := sqlz.RowsScanColumn[string](ctx, rows)
+	return names, errw(err)
 }
