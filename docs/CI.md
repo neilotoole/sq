@@ -1058,10 +1058,10 @@ the skipping inside the workflow. To gate a PR on another Main Pipeline job, add
 `needs:`.
 
 On the release path, `publish`, `docker-publish`, and `docker-publish-full` depend on `lint`,
-`test-nix`, `test-windows-full`, their respective `binaries-*` jobs, `db-release`,
-`db-release-databricks` and `db-release-bigquery`. Each Docker Hub mirror depends on the GHCR job
-for its variant. `test-race`, `release-provenance`, the `test-install` jobs and the site publish
-gate nothing.
+`release-verify`, `release-scripts`, `test-nix`, `test-windows-full`, their respective `binaries-*`
+jobs, `db-release`, `db-release-databricks` and `db-release-bigquery`. Each Docker Hub mirror
+depends on the GHCR job for its variant. `test-race`, `release-provenance`, the `test-install` jobs
+and the site publish gate nothing.
 
 ## Troubleshooting
 
