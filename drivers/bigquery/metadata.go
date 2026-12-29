@@ -52,7 +52,7 @@ func sourceMetadata(ctx context.Context, c *connector, src *source.Source, noSch
 		if md.Schema == "" {
 			return md, nil
 		}
-		if _, err := c.dataset().Metadata(ctx); err != nil {
+		if _, err := quick(ctx, c.waits, c.dataset().Metadata); err != nil {
 			return nil, datasetErr(md.Schema, err)
 		}
 		return md, nil
@@ -89,7 +89,7 @@ func sourceMetadata(ctx context.Context, c *connector, src *source.Source, noSch
 
 	if slices.Contains(tbls, nil) {
 		// If the dataset was deleted, so were its tables.
-		if _, err = c.dataset().Metadata(ctx); err != nil {
+		if _, err = quick(ctx, c.waits, c.dataset().Metadata); err != nil {
 			return nil, datasetErr(md.Schema, err)
 		}
 	}
@@ -110,7 +110,7 @@ func tableMetadata(ctx context.Context, c *connector, tbl string) (*metadata.Tab
 		return nil, err
 	}
 	bqTbl := c.dataset().Table(tbl)
-	bqMD, err := bqTbl.Metadata(ctx)
+	bqMD, err := c.tableMD(ctx, bqTbl)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -233,10 +233,8 @@ func listTables(ctx context.Context, c *connector, dataset string) ([]listedTabl
 		MaxResults(pageSize).
 		Fields("nextPageToken", "tables(tableReference/tableId,type)")
 	for {
-		var page *bq.TableList
-		err := c.waits.retryRead(ctx, func(ctx context.Context) (err error) {
-			page, err = call.Context(ctx).Do()
-			return err
+		page, err := quickRead(ctx, c.waits, func(ctx context.Context) (*bq.TableList, error) {
+			return call.Context(ctx).Do()
 		})
 		if err != nil {
 			return nil, datasetErr(dataset, err)
@@ -256,21 +254,23 @@ func listTables(ctx context.Context, c *connector, dataset string) ([]listedTabl
 // listDatasets returns the names of the datasets in the source's project,
 // sorted. Hidden datasets, such as those that hold query results, are left out.
 func listDatasets(ctx context.Context, c *connector) ([]string, error) {
-	it := c.client.Datasets(ctx)
-	it.ProjectID = c.cfg.Project
-	it.PageInfo().MaxSize = pageSize
-	names := []string{}
-	for {
-		ds, err := it.Next()
-		if errors.Is(err, iterator.Done) {
-			slices.Sort(names)
-			return names, nil
+	return quick(ctx, c.waits, func(ctx context.Context) ([]string, error) {
+		it := c.client.Datasets(ctx)
+		it.ProjectID = c.cfg.Project
+		it.PageInfo().MaxSize = pageSize
+		names := []string{}
+		for {
+			ds, err := it.Next()
+			if errors.Is(err, iterator.Done) {
+				slices.Sort(names)
+				return names, nil
+			}
+			if err != nil {
+				return nil, errw(err)
+			}
+			names = append(names, ds.DatasetID)
 		}
-		if err != nil {
-			return nil, errw(err)
-		}
-		names = append(names, ds.DatasetID)
-	}
+	})
 }
 
 // requireDataset returns an error if the source has no dataset. That's so if its

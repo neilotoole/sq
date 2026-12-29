@@ -1,0 +1,479 @@
+package bigquery
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"database/sql"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	bq "google.golang.org/api/bigquery/v2"
+	"google.golang.org/api/option"
+
+	"github.com/neilotoole/sq/drivers/bigquery/internal/opentrace"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
+)
+
+// stallListener is a net.Listener that accepts connections, but never answers the
+// first ones, so that their TLS handshakes stall.
+type stallListener struct {
+	net.Listener
+
+	// left is the number of connections still to stall.
+	left atomic.Int64
+
+	// stalled counts the connections that were stalled.
+	stalled atomic.Int64
+
+	held []net.Conn
+	mu   sync.Mutex
+}
+
+// Accept implements net.Listener. It returns only the connections that don't stall.
+func (l *stallListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if l.left.Add(-1) < 0 {
+			return conn, nil
+		}
+		l.stalled.Add(1)
+		l.mu.Lock()
+		l.held = append(l.held, conn)
+		l.mu.Unlock()
+	}
+}
+
+// Close implements net.Listener.
+func (l *stallListener) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, conn := range l.held {
+		_ = conn.Close()
+	}
+	return l.Listener.Close()
+}
+
+// startStallTLS starts srv with TLS. The handshakes of its first n connections stall.
+func startStallTLS(t *testing.T, srv *httptest.Server, n int) *stallListener {
+	t.Helper()
+	lis := &stallListener{Listener: srv.Listener}
+	lis.left.Store(int64(n))
+	srv.Listener = lis
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return lis
+}
+
+// trustTestServers makes Google's libraries trust the certificate of an httptest.Server.
+// They copy http.DefaultTransport, both to sign in and for BigQuery.
+func trustTestServers(t *testing.T) {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+
+	prev := http.DefaultTransport
+	tr := prev.(*http.Transport).Clone()
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	http.DefaultTransport = tr
+	t.Cleanup(func() {
+		http.DefaultTransport = prev
+		tr.CloseIdleConnections()
+	})
+}
+
+// TestOpen_StalledHandshake verifies that an open succeeds within the default time limit even
+// if a TLS handshake stalls, whichever request it's for.
+func TestOpen_StalledHandshake(t *testing.T) {
+	require.Equal(t, 3*time.Second, defaultWaits.handshake)
+	trustTestServers(t)
+
+	for _, step := range loginSteps {
+		t.Run(step, func(t *testing.T) {
+			lc := newLoginChainTLS(t, step, 1)
+			c := lc.connector()
+			c.waits.handshake = time.Second
+			ctx, log := logCtx(t)
+			ctx, cancel := context.WithTimeout(ctx, driver.OptConnOpenTimeout.Default())
+			defer cancel()
+			_, err := c.open(ctx)
+			require.NoError(t, err)
+
+			require.EqualValues(t, 1, lc.lis.stalled.Load())
+			for _, s := range loginSteps {
+				want := 1
+				if s == opentrace.StepGitHubToken && step == opentrace.StepTokenExchange {
+					want = 2 // Google's library doesn't cache this token until it's exchanged.
+				}
+				require.Equal(t, want, lc.hits[s], s)
+			}
+			// The log has the handshake that stalled, and then the one that didn't.
+			names := stepNames(openSummary(t, log))
+			require.Equal(t, 2, strings.Count(strings.Join(names, ","), step), names)
+		})
+	}
+}
+
+// TestHandshakeRetrier checks what's sent again after a stalled handshake.
+func TestHandshakeRetrier(t *testing.T) {
+	t.Parallel()
+	// serve returns a client whose first n handshakes stall, and the requests' bodies.
+	serve := func(t *testing.T, n int, limit time.Duration) (*http.Client, string, *stallListener, *[]string) {
+		t.Helper()
+		var bodies []string
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(b))
+			_, _ = w.Write([]byte("pong"))
+		}))
+		lis := startStallTLS(t, srv, n)
+		return &http.Client{Transport: &handshakeRetrier{base: srv.Client().Transport, limit: limit}}, srv.URL, lis, &bodies
+	}
+	post := func(t *testing.T, ctx context.Context, c *http.Client, url string, body io.Reader) (string, error) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
+		require.NoError(t, err)
+		resp, err := c.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		return string(b), err
+	}
+
+	t.Run("body_sent_again", func(t *testing.T) {
+		t.Parallel()
+		c, url, lis, bodies := serve(t, 1, time.Second)
+		got, err := post(t, t.Context(), c, url, strings.NewReader("ping"))
+		require.NoError(t, err)
+		require.Equal(t, "pong", got)
+		require.Equal(t, []string{"ping"}, *bodies)
+		require.EqualValues(t, 1, lis.stalled.Load())
+	})
+
+	t.Run("gives_up", func(t *testing.T) {
+		t.Parallel()
+		c, url, lis, bodies := serve(t, 1000, 50*time.Millisecond)
+		_, err := post(t, t.Context(), c, url, strings.NewReader("ping"))
+		var netErr net.Error
+		require.ErrorAs(t, err, &netErr)
+		require.True(t, netErr.Timeout())
+		require.ErrorContains(t, err, "TLS handshake timeout")
+		require.True(t, isRetryable(err))
+		require.EqualError(t, errw(err), "bigquery: request failed: TLS handshake timeout")
+		require.EqualValues(t, handshakeTries, lis.stalled.Load())
+		require.Empty(t, *bodies)
+	})
+
+	t.Run("body_not_repeatable", func(t *testing.T) {
+		t.Parallel()
+		c, url, lis, _ := serve(t, 1000, 50*time.Millisecond)
+		// The struct hides the reader's type, so the request has no GetBody.
+		_, err := post(t, t.Context(), c, url, struct{ io.Reader }{strings.NewReader("ping")})
+		require.ErrorContains(t, err, "TLS handshake timeout")
+		require.EqualValues(t, 1, lis.stalled.Load())
+	})
+
+	t.Run("canceled", func(t *testing.T) {
+		t.Parallel()
+		c, url, lis, _ := serve(t, 1000, time.Minute)
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(50*time.Millisecond, cancel)
+		_, err := post(t, ctx, c, url, nil)
+		require.ErrorIs(t, err, context.Canceled)
+		require.LessOrEqual(t, lis.stalled.Load(), int64(1))
+	})
+
+	// The limit is only for the handshake, and not for the response.
+	t.Run("slow_response", func(t *testing.T) {
+		t.Parallel()
+		const limit = time.Second
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(limit + 200*time.Millisecond)
+			_, _ = w.Write([]byte("po"))
+			_ = http.NewResponseController(w).Flush()
+			time.Sleep(200 * time.Millisecond)
+			_, _ = w.Write([]byte("ng"))
+		}))
+		startStallTLS(t, srv, 0)
+		c := &http.Client{Transport: &handshakeRetrier{base: srv.Client().Transport, limit: limit}}
+		got, err := post(t, t.Context(), c, srv.URL, nil)
+		require.NoError(t, err)
+		require.Equal(t, "pong", got)
+	})
+}
+
+// TestUnanswered verifies that sq gives up on a request that should be quick, if BigQuery
+// doesn't answer it, even though the context has no deadline.
+func TestUnanswered(t *testing.T) {
+	t.Parallel()
+	never := func(r *fakeReq) fakeResp {
+		<-r.Ctx.Done()
+		return fakeResp{drop: true}
+	}
+	d := &driveri{}
+	tbl := func(*fakeReq) fakeResp {
+		return respOK(&bq.Table{Type: "TABLE", TableReference: tableRef("a"), Schema: schemaOf(col("a", "INTEGER"))})
+	}
+
+	for _, tc := range []struct {
+		name  string
+		route string // The one that isn't answered.
+		do    func(ctx context.Context, db *sql.DB) error
+	}{
+		{"ping", routeDatasetGet, func(ctx context.Context, db *sql.DB) error { return db.PingContext(ctx) }},
+		{"schema_exists", routeDatasetGet, func(ctx context.Context, db *sql.DB) error {
+			_, err := d.SchemaExists(ctx, db, "x")
+			return err
+		}},
+		{"catalog_exists", routeDatasets, func(ctx context.Context, db *sql.DB) error {
+			_, err := d.CatalogExists(ctx, db, "x")
+			return err
+		}},
+		{"list_schemas", routeDatasets, func(ctx context.Context, db *sql.DB) error {
+			_, err := d.ListSchemas(ctx, db)
+			return err
+		}},
+		{"list_tables", routeTables, func(ctx context.Context, db *sql.DB) error {
+			_, err := d.ListTableNames(ctx, db, "", true, true)
+			return err
+		}},
+		{"table_exists", routeTableGet, func(ctx context.Context, db *sql.DB) error {
+			_, err := d.TableExists(ctx, db, "a")
+			return err
+		}},
+		{"table_metadata", routeTableGet, func(ctx context.Context, db *sql.DB) error {
+			return withConnector(ctx, db, func(c *connector) error {
+				_, err := tableMetadata(ctx, c, "a")
+				return err
+			})
+		}},
+		{"dest_cols", routeTableGet, func(ctx context.Context, db *sql.DB) error {
+			_, err := readDestCols(ctx, db, "a", []string{"a"})
+			return err
+		}},
+		{"loader", routeTableGet, func(ctx context.Context, db *sql.DB) error {
+			return withConnector(ctx, db, func(c *connector) error {
+				_, err := newLoader(ctx, c, "a", []string{"a"})
+				return err
+			})
+		}},
+		{"copy_table", routeTableGet, func(ctx context.Context, db *sql.DB) error {
+			_, err := d.CopyTable(ctx, db, tablefq.New("a"), tablefq.New("b"), true)
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeBQ(t)
+			f.handle(routeTableGet, tbl)
+			db, c := openFake(t, f, testConfig())
+			_, err := c.open(t.Context())
+			require.NoError(t, err)
+
+			c.waits.retry = shortWait
+			f.handle(tc.route, never)
+			require.ErrorIs(t, tc.do(t.Context(), db), context.DeadlineExceeded)
+		})
+	}
+
+	// The table may have been created, so the error has to say so.
+	t.Run("create_table", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeBQ(t)
+		_, c := openFake(t, f, testConfig())
+		_, err := c.open(t.Context())
+		require.NoError(t, err)
+		c.waits.retry = shortWait
+		f.handle(routeTableNew, never)
+		err = c.createTable(t.Context(), c.dataset().Table("a"), nil)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, driver.ExecErrUnconfirmed, classifyExecErr(err, true))
+	})
+
+	// The open itself has a limit if its context has none.
+	t.Run("open", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeBQ(t)
+		f.handle(routeDatasetGet, never)
+		f.waits.retry = shortWait
+		_, c := openFake(t, f, testConfig())
+		_, err := c.open(t.Context())
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+
+	// But the option conn.open-timeout can be longer than that.
+	t.Run("open_timeout", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeBQ(t)
+		f.handle(routeDatasetGet, func(*fakeReq) fakeResp {
+			time.Sleep(2 * shortWait)
+			return respOK(&bq.Dataset{Location: "US"})
+		})
+		f.waits.retry = shortWait
+		_, c := openFake(t, f, testConfig())
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		_, err := c.open(ctx)
+		require.NoError(t, err)
+	})
+
+	// A poll that isn't answered doesn't keep sq from seeing that the statement is done.
+	t.Run("long_poll", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeBQ(t)
+		f.handle(routeInsert, func(r *fakeReq) fakeResp { return respOK(queryJob(insertedID(t, r), "RUNNING", 0, nil)) })
+		f.handle(routeResults, never)
+		db, c := openFake(t, f, testConfig())
+		_, err := c.open(t.Context())
+		require.NoError(t, err)
+		c.waits.poll = shortWait
+		f.handle(routeGet, func(r *fakeReq) fakeResp {
+			state := "RUNNING"
+			if r.N > 1 {
+				state = "DONE"
+			}
+			return respOK(queryJob(r.ID, state, 7, nil))
+		})
+		res, err := db.ExecContext(t.Context(), "DELETE FROM a WHERE TRUE")
+		require.NoError(t, err)
+		affected, err := res.RowsAffected()
+		require.NoError(t, err)
+		require.EqualValues(t, 7, affected)
+	})
+}
+
+// TestChildrenAffected verifies that the rows changed by a script's statements are added up
+// across pages, and that if a page doesn't arrive, there's a warning.
+func TestChildrenAffected(t *testing.T) {
+	t.Parallel()
+	for _, answered := range []bool{true, false} {
+		t.Run(strconv.FormatBool(answered), func(t *testing.T) {
+			t.Parallel()
+			f := newFakeBQ(t)
+			f.handle(routeGet, func(r *fakeReq) fakeResp { return respOK(queryJob(r.ID, "DONE", 0, nil)) })
+			f.handle(routeList, func(r *fakeReq) fakeResp {
+				require.Equal(t, "script", r.Query.Get("parentJobId"))
+				if r.Query.Get("pageToken") == "" {
+					return respOK(&bq.JobList{NextPageToken: "page2", Jobs: []*bq.JobListJobs{
+						{Statistics: queryJob("", "", 4, nil).Statistics},
+					}})
+				}
+				if !answered {
+					<-r.Ctx.Done()
+					return fakeResp{drop: true}
+				}
+				return respOK(&bq.JobList{Jobs: []*bq.JobListJobs{{Statistics: queryJob("", "", 1, nil).Statistics}}})
+			})
+			_, c := openFake(t, f, testConfig())
+			ctx, log := logContext(t)
+			client, err := c.open(ctx)
+			require.NoError(t, err)
+			job, err := client.JobFromID(ctx, "script")
+			require.NoError(t, err)
+
+			if answered {
+				require.EqualValues(t, 5, c.childrenAffected(ctx, job))
+				require.Empty(t, log.String())
+				return
+			}
+			c.waits.retry = time.Second // Enough for the first page.
+			require.Zero(t, c.childrenAffected(ctx, job))
+			require.Contains(t, log.String(), "Can't tell how many rows BigQuery job changed")
+		})
+	}
+}
+
+// TestUnanswered_Login is TestUnanswered for a login server that stops answering once
+// the source is open and the token has expired.
+func TestUnanswered_Login(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int64
+	ended := make(chan struct{})
+	login := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if hits.Add(1) > 1 {
+			// Google's library also signs in ahead of time, in the background, for up to 30
+			// seconds. The server's Close shouldn't wait for that.
+			select {
+			case <-r.Context().Done():
+			case <-ended:
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token": "tok3n", "token_type": "Bearer", "expires_in": 1}`))
+	}))
+	t.Cleanup(login.Close)
+	t.Cleanup(func() { close(ended) })
+	f := newFakeBQ(t)
+	cfg := testConfig()
+	cfg.CredentialsFile, _ = writeKeyFile(t, login.URL)
+	c := newConnector(cfg, option.WithEndpoint(f.srv.URL))
+	db := sql.OpenDB(c)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.PingContext(t.Context()))
+
+	time.Sleep(1100 * time.Millisecond) // Until the token has expired.
+	c.waits.retry = shortWait
+	start := time.Now()
+	_, err := (&driveri{}).ListTableNames(t.Context(), db, "", true, true)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(start), 10*time.Second, "the library's own limit is 30 seconds")
+	require.Greater(t, hits.Load(), int64(1))
+	require.Empty(t, f.requests(routeTables))
+}
+
+// TestSlowResult verifies that the limit on quick requests doesn't apply to a query's
+// result, which can take any time.
+func TestSlowResult(t *testing.T) {
+	t.Parallel()
+	interval := schemaOf(col("a", "INTERVAL"))
+	integer := schemaOf(col("a", "INTEGER"))
+	for _, tc := range []struct {
+		name   string
+		schema *bq.TableSchema
+		val    string
+	}{
+		{"client", integer, "1"},
+		{"raw", interval, "0-0 1 0:0:0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			slowly := func(resp fakeResp) fakeHandler {
+				return func(*fakeReq) fakeResp {
+					time.Sleep(2 * shortWait)
+					return resp
+				}
+			}
+			f := newFakeBQ(t)
+			f.handle(routeQuery, slowly(respOK(&bq.QueryResponse{JobReference: jobRef("job1")})))
+			f.handle(routeResults, slowly(resultPage("job1", tc.schema, "", rawRowOf(tc.val))))
+			db, c := openFake(t, f, testConfig())
+			_, err := c.open(t.Context())
+			require.NoError(t, err)
+			c.waits.retry = shortWait
+
+			rows, err := db.QueryContext(t.Context(), "SELECT 1")
+			require.NoError(t, err)
+			require.Equal(t, [][]string{{tc.val}}, scanAll(t, rows))
+		})
+	}
+}

@@ -319,7 +319,7 @@ func TestOpen_CredentialsFile_Valid(t *testing.T) {
 	db := sql.OpenDB(c)
 	defer func() { require.NoError(t, db.Close()) }()
 
-	// The raw read uses another client, with the same login.
+	// The raw read uses another client, which shares the login.
 	var got string
 	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT 1").Scan(&got))
 	require.Equal(t, "0-0 1 0:0:0", got)
@@ -328,7 +328,7 @@ func TestOpen_CredentialsFile_Valid(t *testing.T) {
 		require.Equal(t, "Bearer tok3n", r.Header.Get("Authorization"), r.Route)
 		require.Regexp(t, `^sq/`, r.Header.Get("User-Agent"), r.Route)
 	}
-	require.Positive(t, login.hits.Load())
+	require.EqualValues(t, 1, login.hits.Load())
 	require.Zero(t, decoyLogin.hits.Load())
 }
 

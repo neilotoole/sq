@@ -70,7 +70,9 @@ func (c *conn) BeginTx(context.Context, sqldriver.TxOptions) (sqldriver.Tx, erro
 // Ping implements driver.Pinger. It reads the dataset's metadata, which is
 // free. As in connector.open, a dataset that doesn't exist isn't an error.
 func (c *conn) Ping(ctx context.Context) error {
-	_, err := c.connector.checkDataset(ctx, c.connector.client)
+	_, err := quick(ctx, c.connector.waits, func(ctx context.Context) (string, error) {
+		return c.connector.checkDataset(ctx, c.connector.client)
+	})
 	return err
 }
 
