@@ -1,6 +1,6 @@
 ---
 title: Diff
-description: Diff
+description: Compare tables or whole databases, by structure or by rows.
 lead: ""
 draft: false
 images:
@@ -9,93 +9,289 @@ toc: true
 url: /docs/diff
 ---
 
-[`sq diff`](/docs/cmd/diff) compares metadata, or row data, for sources, or individual tables.
+[`sq diff`](/docs/cmd/diff) shows what's different between two tables, or between two databases. Use
+it to compare staging with production, to check that a copy is complete, or to see what a migration
+changed.
 
-![sq diff source default](sq_diff_src_default.png)
+For example, compare the rows of the `actor` table in two databases:
 
-`sq diff` takes as arguments either a pair of sources ("source diff"), or
-a pair of tables ("table diff"). For our examples, we'll use a pair of
-Postgres databases, `@sakila/prod` and `@sakila/staging`.
+```shell {output=diff}
+$ sq diff @sakila/prod.actor @sakila/staging.actor --data
+--- @sakila/prod.actor
++++ @sakila/staging.actor
+@@ -1,5 +1,4 @@
+ 1  PENELOPE  GUINESS       2006-02-15T04:34:33Z
+-2  NICK      WAHLBERG      2006-02-15T04:34:33Z
+ 3  ED        CHASE         2006-02-15T04:34:33Z
+ 4  JENNIFER  DAVIS         2006-02-15T04:34:33Z
+ 5  JOHNNY    LOLLOBRIGIDA  2006-02-15T04:34:33Z
+@@ -197,4 +197,5 @@
+ 197  REESE  WEST     2006-02-15T04:34:33Z
+ 198  MARY   KEITEL   2006-02-15T04:34:33Z
+ 199  JULIA  FAWCETT  2006-02-15T04:34:33Z
+-200  THORA  TEMPLE   2006-02-15T04:34:33Z
++200  THORA  KELLY    2006-02-15T04:34:33Z
++201  LIAM   FARRELL  2006-02-15T04:34:33Z
+```
+
+Lines with `-` are from the first table, and lines with `+` are from the second. The other lines are
+the same in both, and show you where the change is. Here, staging is missing actor `2`, has a
+different last name for actor `200`, and has an extra actor, `201`.
+
+If there's no difference, `sq diff` prints nothing.
+
+The two tables can be in different kinds of database, or in files. For example, compare a Postgres
+table with a CSV file that you exported from it. For a CSV file, the table's name is `data`:
+
+```shell
+$ sq diff @sakila/prod.actor @actor.data --data
+```
+
+Use `--data` here, because the structure is almost always different. Some rows can also look different
+when they aren't: see [Files and other kinds of database](#files-and-other-kinds-of-database).
+
+Give `sq diff` two tables or two sources, and not one of each.
 
 {{< alert icon="🐥" >}}
-`sq diff` is in beta release. There is still work to be done with performance,
-scalability, and testing. It is likely that the implementation will change
-based upon user feedback. If you find a bug, please open an
-[issue](https://github.com/neilotoole/sq/issues/new/choose).
-General feedback can be left on the [diff discussion](https://github.com/neilotoole/sq/discussions/238).
+`sq diff` is in beta. If you find a problem, please
+[open an issue](https://github.com/neilotoole/sq/issues/new/choose).
 {{< /alert >}}
 
-Use flags to specify the elements you want to compare. The available elements are:
+## Choose what to compare
 
-- `--overview`: source metadata, without schema (source diff only)
-- `--dbprops`: database/server properties (source diff only)
-- `--schema`: schema structure, for database or individual table
-- `--counts`: show row counts when using `--schema`
-- `--data`: row data values
-- `--all`: all of the above
+<span id="--schema"></span><span id="--counts"></span><span id="--overview"></span><span id="--dbprops"></span><span id="--all"></span>
+
+| Flag         | Short | What it compares                                          | Tables | Sources |
+| ------------ | ----- | --------------------------------------------------------- | ------ | ------- |
+| `--schema`   | `-S`  | Structure, such as columns and types                      | Yes    | Yes     |
+| `--counts`   | `-N`  | Number of rows in each table. Use it with `--schema`      | Yes    | Yes     |
+| `--data`     | `-d`  | [The rows themselves](#--data)                            | Yes    | Yes     |
+| `--overview` | `-O`  | Source details, such as its location and database version | No     | Yes     |
+| `--dbprops`  | `-B`  | Database and server settings                              | No     | Yes     |
+| `--all`      | `-a`  | All of the above that apply. It can be slow               | Yes    | Yes     |
+
+If you don't use any of these flags, `sq diff` compares the structure and row counts and, for
+sources, the overview. It doesn't compare the rows.
+
+You can combine the flags, except for `--all`. For example, `-SN` compares structure and row counts.
+
+- **`--schema`** compares columns, check constraints, triggers, comments and view definitions. It
+  doesn't compare indexes, foreign keys or unique constraints. To see those, use
+  [`sq inspect`](/docs/inspect).
+- **`--all`** includes the rows, but still stops after 3 differences in each table. To see all of
+  them, use `--all --stop 0`.
 
 {{< alert icon="👉" >}}
-Note that you can combine flags:
-
-```shell
-# Longhand
-$ sq diff @sakila/staging @sakila/prod --overview --dbprops --schema
-
-# Shorthand
-$ sq diff @sakila/staging @sakila/prod -OBS
-```
-
+If no flag applies, `sq diff` compares nothing, and exits with `0` even if there are differences.
+This happens if you use `--overview` or `--dbprops` with two tables, or `--counts` without
+`--schema`.
 {{< /alert >}}
 
-## Default behavior
+## Compare two tables {#default-behavior}
 
-For table diff, the default behavior is to diff table schema and row counts.
-Table row data is not compared.
+By default, `sq diff` compares the structure of the tables, and how many rows they have:
 
-```shell
-# Diff the "address" table in staging vs prod.
-$ sq diff @sakila/staging.address @sakila/prod.address
+```shell {output=diff}
+$ sq diff @sakila/prod.address @sakila/staging.address
+sq diff --schema @sakila/prod.address @sakila/staging.address
+--- @sakila/prod.address
++++ @sakila/staging.address
+@@ -2,7 +2,7 @@
+ name_fq: sakila.public.address
+ table_type: table
+ table_type_db: BASE TABLE
+-row_count: 603
++row_count: 604
+ column_count: 8
+ columns:
+ - name: address_id
+@@ -47,7 +47,7 @@
+   column_type: smallint
+   kind: int
+   nullable: false
+-- name: postal_code
++- name: zip_code
+   position: 6
+   primary_key: false
+   base_type: character varying
 ```
 
-![sq diff table default](sq_diff_table_default.png)
+Staging has one more row, and its `postal_code` column is named `zip_code`.
 
-In the example above, we see that the row counts differ, and also that
-the table structure is different: the column `zip_code` in `@sakila/staging`
-is named `postal_code` in `@sakila/prod`.
+If either row count is unknown, as it always is on [Cassandra](/docs/drivers/cassandra#inspect), the
+diff leaves out both. Use `--data` to compare the rows.
 
-For source diff, the default behavior is to diff the
-source overview, schema, and table row counts. Table row data is not compared.
+## Compare two databases
 
-```shell
-$ sq diff @sakila/staging @sakila/prod
+To compare all the tables in two sources, leave out the table names. `sq diff` matches the tables by
+name, and prints a separate diff for each one that's different.
+
+```shell {output=diff}
+$ sq diff @sakila/prod @sakila/staging --schema --counts -U1
+sq diff @sakila/prod.address @sakila/staging.address
+--- @sakila/prod.address
++++ @sakila/staging.address
+@@ -4,3 +4,3 @@
+ table_type_db: BASE TABLE
+-row_count: 603
++row_count: 604
+ column_count: 8
+@@ -49,3 +49,3 @@
+   nullable: false
+-- name: postal_code
++- name: zip_code
+   position: 6
+sq diff @sakila/prod.customer_list @sakila/staging.customer_list
+--- @sakila/prod.customer_list
++++ @sakila/staging.customer_list
+@@ -84,3 +84,3 @@
+       a.address,
+-      a.postal_code AS "zip code",
++      a.zip_code AS "zip code",
+       a.phone,
+sq diff @sakila/prod.staff_list @sakila/staging.staff_list
+--- @sakila/prod.staff_list
++++ @sakila/staging.staff_list
+@@ -77,3 +77,3 @@
+       a.address,
+-      a.postal_code AS "zip code",
++      a.zip_code AS "zip code",
+       a.phone,
 ```
 
-![sq diff source default](sq_diff_src_default.png)
+The renamed column also shows up in two views that use it. [`-U1`](#--unified-lines) shows only one
+line around each change.
 
-## Exit status
+To compare the settings of the two servers, use `--dbprops`:
 
-In a script, use the exit status to tell a difference from a failure. It's `0` if there's no
-difference, `1` if there is one, and `2` if `sq diff` reports an error.
-
-```shell
-sq diff @sakila/prod.actor @sakila/staging.actor --data > actor.diff
-case $? in
-  0) echo "No differences" ;;
-  1) echo "Rows differ: see actor.diff" ;;
-  *) echo "The comparison failed" ;;
-esac
+```shell {output=diff}
+$ sq diff @sakila/prod @sakila/staging --dbprops -U1
+sq diff --dbprops @sakila/prod @sakila/staging
+--- @sakila/prod
++++ @sakila/staging
+@@ -396,3 +396,3 @@
+ wal_writer_flush_after: 128
+-work_mem: 4096
++work_mem: 8192
+ xmlbinary: base64
 ```
 
-## `--data`
+### Check that a copy is complete
 
-To compare row data, use the `--data` (`-d`) flag.
+Use `--schema` and `--data` together:
 
 ```shell
-# Diff the rows of the "actor" table in staging vs prod.
-$ sq diff @sakila/staging.actor @sakila/prod.actor --data
+$ sq diff @sakila/prod @sakila/copy --schema --data
 ```
 
-![sq diff table data](sq_diff_table_data.png)
+You need both. By itself, `--data` doesn't show that an empty table is missing, or that a column has
+another name. Even together, they don't check [indexes and some constraints](#choose-what-to-compare).
+
+If the databases match, `sq diff` prints nothing, and its [exit status](#exit-status) is `0`. But
+some differences don't mean that the copy is wrong:
+
+- **Handles:** the overview includes each source's handle, so two different sources always differ in
+  it. That's why the command above doesn't include the overview, as `sq diff` does by default.
+- **Database names:** for some databases, such as Postgres, each table's full name includes the name
+  of the database. If the two names differ, `--schema` shows every table as different.
+- **Row order:** if a table doesn't have an integer primary key, the same rows in another order show
+  as changes. See [Row matching](#row-matching).
+
+## Compare rows {#--data}
+
+Use `--data` (`-d`) to compare the rows, as in the first example on this page. With two sources, it
+compares every table and view, which can be slow.
+
+Columns are compared in order, whatever their names. To find a column that was renamed or moved, use
+`--schema`.
+
+### Limit the number of differences {#--stop}
+
+By default, `sq diff --data` shows the first 3 differences in each table, because that's often enough
+to see what's wrong. To change the limit, use the `--stop` (`-n`) flag, or set the
+[`diff.stop`](/docs/config/#diffstop) config option.
+
+```shell
+# Show only the first difference.
+$ sq diff @sakila/prod.actor @sakila/staging.actor --data --stop 1
+
+# Show all differences.
+$ sq diff @sakila/prod.actor @sakila/staging.actor --data --stop 0
+```
+
+If there are more differences, the output ends with a note:
+
+```text
+… (stopped after 3 differences; more exist)
+```
+
+To find that out, `sq` reads up to 1,000 more rows after the last one shown. If none of them differ,
+it doesn't read any further, and the note says that instead:
+
+```text
+… (stopped after 3 differences; remaining rows not compared)
+```
+
+### Choose the row format {#--format}
+
+Use `--format` (`-f`) to print the rows in another format, such as JSON Lines:
+
+```shell {output=diff}
+$ sq diff @sakila/prod.actor @sakila/staging.actor --data --format jsonl -U1
+--- @sakila/prod.actor
++++ @sakila/staging.actor
+@@ -1,3 +1,2 @@
+ {"actor_id": 1, "first_name": "PENELOPE", "last_name": "GUINESS", "last_update": "2006-02-15T04:34:33Z"}
+-{"actor_id": 2, "first_name": "NICK", "last_name": "WAHLBERG", "last_update": "2006-02-15T04:34:33Z"}
+ {"actor_id": 3, "first_name": "ED", "last_name": "CHASE", "last_update": "2006-02-15T04:34:33Z"}
+@@ -199,2 +199,3 @@
+ {"actor_id": 199, "first_name": "JULIA", "last_name": "FAWCETT", "last_update": "2006-02-15T04:34:33Z"}
+-{"actor_id": 200, "first_name": "THORA", "last_name": "TEMPLE", "last_update": "2006-02-15T04:34:33Z"}
++{"actor_id": 200, "first_name": "THORA", "last_name": "KELLY", "last_update": "2006-02-15T04:34:33Z"}
++{"actor_id": 201, "first_name": "LIAM", "last_name": "FARRELL", "last_update": "2006-02-15T04:34:33Z"}
+```
+
+The formats are `text` (the default), `csv`, `tsv`, `json`, `jsona`, `jsonl`, `markdown`, `html`,
+`xml` and `yaml`. To change the default, set the [`diff.data.format`](/docs/config/#diffdataformat)
+config option.
+
+The format applies only to rows. Other differences, such as those from `--schema`, are always shown
+as YAML.
+
+### Changes too small to see
+
+By default, times are printed with any fractional seconds, such as `2024-01-01T12:00:00.1Z`, so that
+small changes show. If you've set [`format.datetime`](/docs/config/#formatdatetime) or
+[`format.time`](/docs/config/#formattime), that format is used instead, and a changed row can look
+the same in both tables. `sq diff` still reports the change:
+
+```shell {output=diff}
+$ sq config set format.datetime '%Y-%m-%d %H:%M'
+$ sq diff @sakila/prod.event @sakila/staging.event --data
+--- @sakila/prod.event
++++ @sakila/staging.event
+@@ -1,3 +1,3 @@
+-1  2024-01-01 12:00
++1  2024-01-01 12:00
+ 2  2024-01-02 12:00
+ 3  2024-01-03 12:00
+```
+
+Formats other than `text`, `csv` and `tsv` leave out the unchanged rows around such a change, and
+can sometimes leave out the changed row too. The [exit status](#exit-status) is still `1`.
+
+### Files and other kinds of database
+
+If you compare a table with a file, or with a table in another kind of database, the output can show
+changes that you don't expect:
+
+- **A file has no primary key,** so its rows are [matched by position](#matched-by-position). If one
+  row is missing from the file, every row after it can show as changed.
+- **The same value can be stored in different ways.** For example, one database has `true` where
+  another has `1`, and an empty string that you export to CSV comes back as `NULL`.
+- **Two values can look the same but have different types,** such as a decimal `1.5` and a
+  floating-point `1.5`. With `--format jsonl`, you can see the difference: the first is `"1.5"`, in
+  quotes.
 
 ### Row matching
 
@@ -114,14 +310,15 @@ both tables, but whose values differ, is shown as changed.
 For example, if staging is missing actor `2`, only that row is reported, and the rows after it
 still line up:
 
-```shell
-$ sq diff @sakila/prod.actor @sakila/staging.actor --data -U1
+```shell {output=diff}
+$ sq diff @sakila/prod.actor @sakila/staging.actor --data --stop 1 -U1
 --- @sakila/prod.actor
 +++ @sakila/staging.actor
 @@ -1,3 +1,2 @@
  1  PENELOPE  GUINESS   2006-02-15T04:34:33Z
 -2  NICK      WAHLBERG  2006-02-15T04:34:33Z
  3  ED        CHASE     2006-02-15T04:34:33Z
+… (stopped after 1 difference; more exist)
 ```
 
 #### Matched by position
@@ -136,10 +333,11 @@ The output ends with a note to tell you that the rows were matched this way:
 … (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)
 ```
 
-#### ClickHouse tables
+#### ClickHouse and BigQuery tables {#clickhouse-tables}
 
-If both tables are in ClickHouse and have the same columns in the same order, `sq` sorts the rows by
-every column before comparing them. The same rows then line up, whatever order they're stored in.
+If both tables are in ClickHouse, or both are in BigQuery, and they have the same columns in the
+same order, `sq` sorts the rows by every column before comparing them. The same rows then line up,
+whatever order they're stored in.
 
 There are some limits:
 
@@ -150,7 +348,7 @@ There are some limits:
   … (no usable primary key; rows sorted, then aligned by position, so an insert, a delete, or a changed value that moves a row shows as changes)
   ```
 
-- **Some columns are left out of the sort.** This happens if ClickHouse can't sort by the column's
+- **Some columns are left out of the sort.** This happens if the database can't sort by the column's
   type, or if the two tables' types sort differently, such as `Enum8` and `String`. Similar types
   are fine, such as two integer types, or a type and its `Nullable` version. Rows that differ only
   in a left-out column stay in the order they're stored in.
@@ -160,166 +358,62 @@ There are some limits:
   and exits `2`, rather than compare unsorted rows. It does the same if it can't read the table's
   metadata.
 
-#### Missing or unreadable tables
+## Missing or unreadable tables
 
-| Table                                                                           | Result                                                                    |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| In only one source                                                              | Treats the missing table as empty: every row is shown as removed or added |
-| In neither source                                                               | Reports an error and exits `2`                                            |
-| Listed but unreadable, such as a SQLite view whose underlying table was dropped | Reports an error and exits `2`                                            |
+| Table                                                                                         | Comparing structure                                             | Comparing rows (`--data`)                                     |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- |
+| In only one source                                                                            | Its whole structure shows as removed or added                   | Its rows show as removed or added, up to the [limit](#--stop) |
+| In neither source                                                                             | Error                                                           | Error                                                         |
+| A SQLite view whose underlying table was dropped                                              | Error                                                           | Error                                                         |
+| A SQLite [virtual table](/docs/drivers/sqlite#unreadable-virtual-tables) that `sq` can't open | Compares its definition, and the reason that `sq` can't open it | Error                                                         |
+
+If there's an error, the [exit status](#exit-status) is `2`.
+
+A CSV or JSON file has only one table, `data`. If you compare its structure with a source that has
+other tables, that's an error too.
 
 If you don't have permission to read a table, it can look as if the table doesn't exist:
 
-| Database               | Comparing schemas (the default) | Comparing row data |
-| ---------------------- | ------------------------------- | ------------------ |
-| SQL Server, ClickHouse | Permission error                | Permission error   |
-| Postgres               | Treated as missing              | Permission error   |
-| Oracle                 | Treated as missing              | Treated as missing |
+| Database               | Comparing structure (the default) | Comparing row data |
+| ---------------------- | --------------------------------- | ------------------ |
+| SQL Server, ClickHouse | Permission error                  | Permission error   |
+| Postgres               | Treated as missing                | Permission error   |
+| Oracle                 | Treated as missing                | Treated as missing |
 
-### `--stop`
+## Show more or fewer lines {#--unified-lines}
 
-By default, `sq diff --data` stops after 3 differences, because that's often enough to show what's
-wrong. To change the limit, use the `--stop` (`-n`) flag, or set the
-[`diff.stop`](/docs/config/#diffstop) config option.
+`sq diff` shows 3 unchanged lines before and after each change. To show more or fewer, use the
+`--unified` (`-U`) flag, as with `git diff`. To show only the changes, use `-U0`:
+
+```shell {output=diff}
+$ sq diff @sakila/prod.actor @sakila/staging.actor --data -U0
+--- @sakila/prod.actor
++++ @sakila/staging.actor
+@@ -2 +1,0 @@
+-2  NICK  WAHLBERG  2006-02-15T04:34:33Z
+@@ -200 +200,2 @@
+-200  THORA  TEMPLE   2006-02-15T04:34:33Z
++200  THORA  KELLY    2006-02-15T04:34:33Z
++201  LIAM   FARRELL  2006-02-15T04:34:33Z
+```
+
+To change the default, set the [`diff.lines`](/docs/config/#difflines) config option.
+
+## Exit status
+
+In a script, use the exit status to tell a difference from a failure. It's `0` if there's no
+difference, `1` if there is one, and `2` if `sq diff` reports an error.
 
 ```shell
-# Show the first 5 differing rows.
-$ sq diff @sakila/staging.actor @sakila/prod.actor --data --stop 5
-
-# Show only the first differing row, using the -n shorthand.
-$ sq diff @sakila/staging.actor @sakila/prod.actor --data -n1
-
-# Compare all rows.
-$ sq diff @sakila/staging.actor @sakila/prod.actor --data --stop 0
+status=0
+sq diff @sakila/prod.actor @sakila/staging.actor --data > actor.diff || status=$?
+case $status in
+  0) echo "No differences" ;;
+  1) echo "Rows differ: see actor.diff" ;;
+  *) echo "The comparison failed" ;;
+esac
 ```
 
-If there are more differences, the output ends with a note:
+The `|| status=$?` lets the script continue after a difference, even if it uses `set -e`.
 
-```text
-… (stopped after 3 differences; more exist)
-```
-
-To find that out, `sq` reads up to 1,000 more rows after the last one shown. If none of them differ,
-it doesn't read any further, and the note says that instead:
-
-```text
-… (stopped after 3 differences; remaining rows not compared)
-```
-
-### `--format`
-
-Use the `--format` (`-f`) flag with `--data` to specify the row data output format.
-
-![sq diff table data format](sq_diff_table_data_jsonl.png)
-
-The default is `text`. The available formats are: `text`, `csv`, `tsv`,`json`,
-`jsona`, `jsonl`, `markdown`, `html`, `xml`, `yaml`.
-
-You can change the
-default via [`sq config set diff.data.format`](/docs/config/#diffdataformat).
-
-#### Changes too small to see
-
-By default, times are printed with any fractional seconds, such as `2024-01-01T12:00:00.1Z`, so that
-small changes show. If you've set [`format.datetime`](/docs/config/#formatdatetime) or
-[`format.time`](/docs/config/#formattime), that format is used instead, and a changed row can look
-the same in both tables. `sq diff` still reports the change:
-
-```shell
-$ sq config set format.datetime '%Y-%m-%d %H:%M'
-$ sq diff @prod.event @staging.event --data
---- @prod.event
-+++ @staging.event
-@@ -1,3 +1,3 @@
--1  2024-01-01 12:00
-+1  2024-01-01 12:00
- 2  2024-01-02 12:00
- 3  2024-01-03 12:00
-```
-
-Formats other than `text`, `csv` and `tsv` leave out the unchanged rows around such a change, and
-can sometimes leave out the changed row too. The [exit status](#exit-status) is still `1`.
-
-{{< alert icon="👉" >}}
-The `--format` flag only works in conjunction with row data diff (`--data`). Metadata
-diff (e.g. `--schema`) is currently always output in YAML.
-{{< /alert >}}
-
-## `--schema`
-
-Use `--schema` (`-S`) to compare only schema/structure. This applies both
-to source diff and table diff.
-
-```shell
-# Compare the structure of every table/view in staging vs prod.
-$ sq diff @sakila/staging @sakila/prod --schema
-```
-
-![sq diff source schema](sq_diff_src_schema.png)
-
-### `--counts`
-
-Use `--counts` (`-N`) in conjunction with `--schema` to also see row counts.
-
-```shell
-# Show schema for each table, and row counts.
-$ sq diff @sakila/staging @sakila/prod --schema --counts
-
-# Shorthand
-$ sq diff @sakila/staging @sakila/prod -SN
-```
-
-## `--overview`
-
-Use `--overview` (`-O`) to diff high-level source metadata. This flag applies
-only to source diff. It compares
-the source definitions (handle, driver, location), as well as some high-level
-information about the database (product, version, etc.).
-
-```shell
-$ sq diff @sakila/staging @sakila/prod --overview
-```
-
-![sq diff source overview](sq_diff_src_overview.png)
-
-## `--dbprops`
-
-Use `--dbprops` (`-B`) to diff database/server properties. Applies only to source diff.
-
-```shell
-$ sq diff @sakila/staging @sakila/prod --dbprops
-```
-
-![sq diff dbprops](sq_diff_src_dbprops.png)
-
-## `--all`
-
-Use `--all` (`-a`) to diff every element in both sources. Use with caution with
-large tables.
-
-```shell
-$ sq diff @sakila/staging @sakila/prod --all
-```
-
-## `--unified` (lines)
-
-You can control the number of surrounding lines using the `--unified` (`-U`) flag.
-The default is `3`.
-
-```shell
-# Don't show any surrounding lines
-$ sq diff @sakila/staging.actor @sakila/prod.actor --data -U0
-
-# Show 5 surrounding lines
-$ sq diff @sakila/staging.actor @sakila/prod.actor --data -U5
-```
-
-![sq diff unified](sq_diff_unified.png)
-
-You can set the default number of lines
-via [`sq config set diff.lines`](/docs/config/#difflines).
-
-{{< alert icon="👉" >}}
-The `--unified` flag could easily have been named `--lines` or such, but we
-stick with `--unified` for alignment with the familiar `diff` and `git diff` commands.
-{{< /alert >}}
+For other commands, see [Errors](/docs/errors).

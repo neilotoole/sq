@@ -18,6 +18,10 @@ func TestPublicDefinitions(t *testing.T) {
 		"Partitioning", "SortKeyPart", "TimeZone", "Trigger", "TypeInfo", "TypeParams", "UniqueConstraint",
 	}
 	for path, want := range map[string][]string{
+		"config": {
+			"Options", "Source", "SourceOptions", "BigQueryOptions", "CSVOptions", "MySQLOptions",
+			"CassandraOptions", "DatabricksOptions",
+		},
 		"theme":                         {"color", "elementKey", "section", "style", "styles"},
 		"cmd/config/config-get":         {"VerboseOption"},
 		"cmd/config/config-ls":          {"VerboseOption"},
@@ -41,9 +45,9 @@ func TestPublicDefinitions(t *testing.T) {
 		"cmd/inspect/inspect--catalogs": {"Catalog"},
 		"cmd/inspect/inspect--schemata": {"Schema"},
 		"cmd/inspect/inspect--table":    table,
-		"cmd/inspect/inspect--source":   append(table, "Table"),
+		"cmd/inspect/inspect--source":   append(table, "Table", "Dialect"),
 		"cmd/inspect/inspect--dbprops":  nil,
-		"cmd/inspect/inspect--overview": nil,
+		"cmd/inspect/inspect--overview": {"Dialect"},
 	} {
 		var doc struct {
 			Defs map[string]struct{ Description string } `json:"$defs"`

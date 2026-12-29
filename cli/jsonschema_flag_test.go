@@ -55,6 +55,7 @@ func TestJSONSchemaFlag(t *testing.T) {
 		{"config/config-theme-ls", "config theme ls --jsonschema"},
 		{"config/config-theme-show", "config theme show --jsonschema missing --mode light"},
 		{"version/version", "version --jsonschema"},
+		{"config", "jsonschema config -M"},
 		{"error", "jsonschema error -M"},
 		{"theme", "jsonschema theme -M"},
 		{"help/help", "help --jsonschema"},
@@ -102,6 +103,7 @@ func TestJSONSchemaFlagCompact(t *testing.T) {
 		color bool
 	}{
 		{"jsonschema error -Mc", "error", "1", false},
+		{"jsonschema config -Mc", "config", "1", false},
 		{"jsonschema theme -Mc", "theme", "1", false},
 		{"config theme ls --jsonschema -Mc", "config/config-theme-ls", "1", false},
 		{"config theme show --jsonschema -Mc", "config/config-theme-show", "1", false},
@@ -204,6 +206,7 @@ func TestJSONSchemaGlobal(t *testing.T) {
 		require.Empty(t, stderr.String())
 	}
 	for _, args := range []string{
+		"jsonschema config extra", "jsonschema config --jsonschema",
 		"jsonschema theme extra", "jsonschema theme --jsonschema", "jsonschema unknown",
 		"jsonschema error extra", "jsonschema error --jsonschema",
 	} {
@@ -238,7 +241,7 @@ func TestJSONSchemaFlagValidation(t *testing.T) {
 		{"add ./demo.db --handle bad", "invalid handle"},
 		{"add ./demo.db --handle @in", "handle reserved"},
 		{"add ./demo.db --store unsupported", "invalid --store"},
-		{"add ./demo.db --store keyring", "requires a URL"},
+		{"add ./demo.db --store keyring", "requires a password"},
 		{"add postgres://localhost/db --store keyring", "requires a password"},
 		{"add op://vault/item --store inline", "placeholder"},
 		{"add ${env:BAD", "parse placeholders"},
@@ -318,6 +321,9 @@ func TestJSONSchemaFlagNoIO(t *testing.T) {
 	for _, addArgs := range [][]string{
 		{"add", "--password", "--store", "keyring", "postgres://user@localhost/demo"},
 		{"add", "--driver", "sqlite3", filepath.Join(dir, "new.db")},
+		{"add", "--store", "keyring", "--driver", "duckdb", "./x.duckdb?s3_secret_access_key=hunter2"},
+		{"add", "--store", "keyring", "sqlite3:./x.db?_auth_pass=hunter2"},
+		{"add", "--store", "keyring", "postgres://alice:hunter2@h1:5432,h2/sakila"},
 	} {
 		out.Reset()
 		addArgs = append(addArgs, "--config", filepath.Join(dir, "config"), "--jsonschema")

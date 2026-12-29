@@ -111,3 +111,28 @@ func TestUsage(t *testing.T) {
 	require.Equal(t, 1, run(context.Background(), []string{"sweep"}, &stdout, &stderr))
 	require.Contains(t, stderr.String(), dbxfixture.EnvVar)
 }
+
+func TestSpendUsage(t *testing.T) {
+	t.Setenv(dbxfixture.EnvVar, testLoc)
+	for _, args := range [][]string{
+		{"spend"},
+		{"spend", "--max-usd", "0"},
+		{"spend", "--max-usd", "-1"},
+		{"spend", "--max-usd", "NaN"},
+		{"spend", "--max-usd", "x"},
+		{"spend", "--max-usd", "20", "x"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			require.Equal(t, 2, run(context.Background(), args, &stdout, &stderr))
+			require.Empty(t, stdout.String())
+		})
+	}
+}
+
+func TestSpendStatus(t *testing.T) {
+	require.Equal(t, "under", spendStatus(0, 20))
+	require.Equal(t, "under", spendStatus(19.99, 20))
+	require.Equal(t, "over", spendStatus(20, 20))
+	require.Equal(t, "over", spendStatus(160.65, 20))
+}

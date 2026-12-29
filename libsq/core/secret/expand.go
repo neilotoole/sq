@@ -24,15 +24,21 @@ import (
 // On a resolver error or unknown scheme, Expand returns the underlying
 // error wrapped with context.
 func (r *Registry) Expand(ctx context.Context, template string) (string, error) {
+	text, _, err := r.ExpandValues(ctx, template)
+	return text, err
+}
+
+// ExpandValues is like Expand, and also returns the value of each placeholder, in order.
+func (r *Registry) ExpandValues(ctx context.Context, template string) (text string, values []string, err error) {
 	placeholders, err := findPlaceholders(template)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if len(placeholders) == 0 {
-		return unescapeDollar(template), nil
+		return unescapeDollar(template), nil, nil
 	}
 
-	resolved := make([]string, len(placeholders))
+	values = make([]string, len(placeholders))
 	for i, p := range placeholders {
 		v, err := r.ResolveScheme(ctx, p.scheme, p.path)
 		if err != nil {
@@ -45,17 +51,17 @@ func (r *Registry) Expand(ctx context.Context, template string) (string, error) 
 				// $, backticks, $(...), and other shell metacharacters
 				// can't expand; "--" stops flag parsing so a "-"-prefixed
 				// path isn't read as a flag.
-				return "", errz.Wrapf(err,
+				return "", nil, errz.Wrapf(err,
 					"resolve ${%s:%s} (run: sq config keyring create -p -- %s)",
 					p.scheme, p.path, shellQuoteSingle(p.path))
 			}
-			return "", errz.Wrapf(err, "resolve ${%s:%s}", p.scheme, p.path)
+			return "", nil, errz.Wrapf(err, "resolve ${%s:%s}", p.scheme, p.path)
 		}
-		resolved[i] = v
+		values[i] = v
 	}
 
 	userinfoIdx := userinfoPlaceholders(template, placeholders)
-	return spliceWithEncoding(template, placeholders, resolved, userinfoIdx), nil
+	return spliceWithEncoding(template, placeholders, values, userinfoIdx), values, nil
 }
 
 // userinfoSentinelFmt is the fmt template for the digit-only sentinel

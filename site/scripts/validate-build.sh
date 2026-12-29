@@ -258,7 +258,7 @@ if cmp -s "${SCHEMA_DIR}/revisions.json" <(curl -fsS "${BASE_URL%/}/jsonschema/r
 else
     print_fail "Schema revision inventory differs from the checkout"
 fi
-for schema in error.schema.json theme.schema.json schemacatalog.json cmd/driver/driver-ls.schema.json; do
+for schema in config.schema.json error.schema.json theme.schema.json schemacatalog.json cmd/driver/driver-ls.schema.json; do
     if cmp -s "${SCHEMA_DIR}/${schema}" <(curl -fsS "${BASE_URL%/}/jsonschema/${REVISION}/${schema}"); then
         print_pass "Schema file matches: ${schema}"
     else

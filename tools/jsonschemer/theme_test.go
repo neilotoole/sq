@@ -23,7 +23,7 @@ func TestThemeSchema(t *testing.T) {
 		t.Run(entry.Name(), func(t *testing.T) {
 			data, err := themes.FS.ReadFile(entry.Name())
 			require.NoError(t, err)
-			require.Contains(t, string(data), "# yaml-language-server: $schema=../jsonschema/theme.schema.json\n")
+			require.Contains(t, string(data), "# $schema: ../jsonschema/theme.schema.json\n")
 			input, err := yaml.YAMLToJSON(data)
 			require.NoError(t, err)
 			checkInstance(t, check, path, input, true)

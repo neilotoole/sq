@@ -28,11 +28,11 @@ import (
 // different sources overlap, which is where the cross-source win comes from.
 //
 // It is used when the join DB is single-writer (SQLite); a multi-writer joindb
-// uses the concurrent fused path instead (see pipeline.executeTasks).
+// uses the concurrent fused path instead (see copyReads).
 func executeCopyTasksFanIn(ctx context.Context, tasks []*joinCopyTask) error {
 	buffers := make([]*copyBuffer, len(tasks))
 	for i := range tasks {
-		// Size from the destination (join DB) options, matching execCopyTable,
+		// Size from the destination (join DB) options, matching executeTask,
 		// so tuning.record-buffer behaves consistently across the copy paths.
 		// The actual recCh is allocated lazily in copyBuffer.Open, so only about
 		// one buffer per concurrently-reading source is live at a time.
@@ -143,17 +143,18 @@ func runCopyFanIn(ctx context.Context, readers []func(context.Context) error,
 }
 
 // newJoinDestTableHook returns a DBWriter pre-write hook that creates the join
-// DB destination table destTbl from the incoming source record metadata. It is
-// shared by the fan-in writer and execCopyTable so the two copy paths create
-// join dest tables identically.
-func newJoinDestTableHook(destTbl tablefq.T) DBWriterPreWriteHook {
-	return func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
+// DB destination table destTbl from the incoming source record metadata. The
+// engine arg is the join DB's engine. The hook is shared by the fan-in writer
+// and executeTask so the two copy paths create join dest tables identically.
+func newJoinDestTableHook(engine driver.ScratchEngine, destTbl tablefq.T) DBWriterPreWriteHook {
+	write := func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
 		destTblDef := schema.NewTable(destTbl.Table, recMeta.Names(), recMeta.Kinds())
-		if err := destGrip.SQLDriver().CreateTable(ctx, tx, destTblDef); err != nil {
+		if err := engine.CreateCopyTable(ctx, tx, destTblDef); err != nil {
 			return true, errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTbl)
 		}
 		return true, nil
 	}
+	return DBWriterPreWriteHook{Write: write}
 }
 
 // copyBuffer is a [RecordWriter] that buffers records read from a source table
@@ -222,7 +223,12 @@ func (b *copyBuffer) Open(_ context.Context, cancelFn context.CancelFunc, recMet
 	chan<- record.Record, <-chan error, error,
 ) {
 	b.recCh = make(chan record.Record, b.bufSize)
-	b.meta = recMeta
+	// QuerySQL keeps converting rows after Open, and converting a row can set
+	// the kind of a column whose kind was unknown (record.SetKindIfUnknown).
+	// Keep the metadata as it was at Open, before any row is converted, so the
+	// destination table is created from the same kinds the writer received.
+	// See sq#1629.
+	b.meta = recMeta.Clone()
 	b.cancelFn = cancelFn
 	close(b.metaReady)
 	return b.recCh, b.errCh, nil
@@ -260,8 +266,7 @@ func (b *copyBuffer) finish(err error) {
 // writer is never left waiting, and returns any read error so the fan-in
 // cancels promptly.
 func readCopyTable(ctx context.Context, task *joinCopyTask, buf *copyBuffer) error {
-	query := "SELECT * FROM " + task.fromTbl.Render(task.fromGrip.SQLDriver().Dialect().Enquote)
-	err := QuerySQL(ctx, task.fromGrip, nil, buf, nil, query)
+	err := task.read(ctx, buf)
 	buf.finish(err)
 	if err != nil {
 		return errz.Wrapf(err, "read %s.%s failed", task.fromGrip.Source().Handle, task.fromTbl)
@@ -309,7 +314,7 @@ func writeCopyTable(ctx context.Context, task *joinCopyTask, buf *copyBuffer) er
 	// fast (low-latency) sources, for a negligible memory saving.
 	bufSize := tuning.OptRecBufSize.Get(task.toGrip.Source().Options)
 	inserter := NewDBWriter("Copy records", task.toGrip, task.toTbl.Table, bufSize,
-		newJoinDestTableHook(task.toTbl))
+		newJoinDestTableHook(task.toEngine, task.toTbl))
 
 	// wCancel drives a rollback of the inserter's tx: DBWriter watches its ctx
 	// and rolls back when it's canceled.

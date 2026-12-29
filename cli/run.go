@@ -15,6 +15,9 @@ import (
 	v0_54_0 "github.com/neilotoole/sq/cli/config/yamlstore/upgrades/v0.54.0" //nolint:revive
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/drivers/bigquery"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
@@ -45,7 +48,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret/op"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
-	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
 )
@@ -92,16 +94,24 @@ func initRun(ctx context.Context, ru *run.Run, args []string, cmd *cobra.Command
 		}
 	}
 
+	// The log masks the secrets that are added to this registry's scrubber. preRun registers the
+	// resolvers.
+	ru.SecretRegistry = secret.NewRegistry()
+	scrubber := ru.SecretRegistry.Scrubber()
+
 	log, logHandler, logCloser, logErr := defaultLogging(ctx, args, ru.Config)
 	ru.Cleanup = cleanup.New()
 	ru.LogCloser = logCloser
 	if logErr != nil {
-		stderrLog, h := stderrLogger()
+		_, h := stderrLogger()
+		h = scrubber.Handler(h)
 		_ = logbuf.Flush(ctx, h)
-		return stderrLog, logErr
+		return slog.New(h), logErr
 	}
 
 	if logHandler != nil {
+		logHandler = scrubber.Handler(logHandler)
+		log = slog.New(logHandler)
 		if err := logbuf.Flush(ctx, logHandler); err != nil {
 			return log, err
 		}
@@ -167,30 +177,6 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 		ru.Stdin = f
 	}
 
-	// During execution, --output redirects stdout to the destination file.
-	// Completion must leave that file alone.
-	if !completing && cmdFlagChanged(ru.Cmd, flag.FileOutput) && !cmdRequiresPlainStdout(ru.Cmd) {
-		fpath, _ := ru.Cmd.Flags().GetString(flag.FileOutput)
-		fpath, err := filepath.Abs(fpath)
-		if err != nil {
-			return errz.Wrapf(err, "failed to get absolute path for --%s", flag.FileOutput)
-		}
-
-		// Ensure the parent dir exists
-		err = os.MkdirAll(filepath.Dir(fpath), os.ModePerm)
-		if err != nil {
-			return errz.Wrapf(err, "failed to make parent dir for --%s", flag.FileOutput)
-		}
-
-		f, err := os.Create(fpath)
-		if err != nil {
-			return errz.Wrapf(err, "failed to open file specified by flag --%s", flag.FileOutput)
-		}
-
-		ru.Cleanup.AddC(f) // Make sure the file gets closed eventually
-		ru.Stdout = f
-	}
-
 	cmdOpts, err := getOptionsFromCmd(ru.Cmd)
 	if err != nil {
 		return err
@@ -211,15 +197,28 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 	// Help and embedded skills need writers but no drivers or cache.
 	// --version runs execVersion instead and needs the cache.
 	if cmd.Name() != "help" && (!isSkillCmd(cmd) || cmd.Flags().Changed(flag.Version)) {
-		// Build the secret registry before FinishRunInit constructs ru.Grips,
+		// Set up the secret registry before FinishRunInit constructs ru.Grips,
 		// which captures the registry to resolve placeholders in source Locations.
-		ru.SecretRegistry = secret.NewRegistry()
+		// Don't replace the one from initRun: the log uses its scrubber. There's
+		// none if initRun wasn't called, as in tests.
+		if ru.SecretRegistry == nil {
+			ru.SecretRegistry = secret.NewRegistry()
+		}
 		ru.SecretRegistry.Register("keyring", keyring.NewStore())
 		ru.SecretRegistry.Register("env", env.NewResolver())
 		ru.SecretRegistry.Register("file", file.NewResolver())
 		ru.SecretRegistry.Register("op", op.NewResolver())
 
-		if err = FinishRunInit(ctx, ru); err != nil {
+		// The options in ctx don't include those from flags.
+		initCtx := options.NewContext(ctx, options.Merge(options.FromContext(ctx), cmdOpts))
+		if err = FinishRunInit(initCtx, ru); err != nil {
+			return err
+		}
+	}
+
+	// Completion must leave the --output file alone.
+	if !completing {
+		if err = initOutputFile(ctx, ru); err != nil {
 			return err
 		}
 	}
@@ -260,6 +259,9 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 // TODO: This run.Run initialization mechanism is a bit of a mess.
 // There's logic in initRun, preRun, FinishRunInit, as well as testh.Helper.init.
 // Surely the init logic can be consolidated.
+//
+// The options in ctx should include those from flags, because some of them
+// determine how ru is set up, such as driver.OptJoinEngine.
 func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	if ru.Cleanup == nil {
 		ru.Cleanup = cleanup.New()
@@ -267,16 +269,12 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 
 	cfg, log := ru.Config, lg.FromContext(ctx)
 
-	var scratchSrcFunc driver.ScratchSrcFunc
-
-	// scratchSrc could be nil, and that's ok
-	scratchSrc := cfg.Collection.Scratch()
-	if scratchSrc == nil {
-		scratchSrcFunc = sqlite3.NewScratchSource
-	} else {
-		scratchSrcFunc = func(_ context.Context, _ string) (src *source.Source, clnup func() error, err error) {
-			return scratchSrc, nil, nil
-		}
+	engines := driver.ScratchEngines{Ingest: ru.IngestEngine, Join: sqlite3.ScratchEngine{}}
+	if engines.Ingest == nil {
+		engines.Ingest = sqlite3.ScratchEngine{}
+	}
+	if driver.OptJoinEngine.Get(options.FromContext(ctx)) == driver.JoinEngineDuckDB {
+		engines.Join = duckdb.ScratchEngine{}
 	}
 
 	var err error
@@ -322,10 +320,14 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	// files (such as a sqlite db file).
 	ru.Cleanup.AddE(ru.Files.Close)
 
+	if ru.UpdateChecker == nil {
+		ru.UpdateChecker = &updatecheck.Checker{CacheDir: ru.Files.CacheDir()}
+	}
+
 	ru.DriverRegistry = driver.NewRegistry(log)
 	dr := ru.DriverRegistry
 
-	ru.Grips = driver.NewGrips(dr, ru.Files, ru.SecretRegistry, scratchSrcFunc)
+	ru.Grips = driver.NewGrips(dr, ru.Files, ru.SecretRegistry, engines)
 	ru.Cleanup.AddC(ru.Grips)
 	ru.MDCache = mdcache.New(log, cfg.Collection, ru.Grips)
 	ru.Cleanup.AddC(ru.MDCache)
@@ -333,12 +335,14 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.SQLite, &sqlite3.Provider{Log: log})
 	dr.AddProvider(drivertype.Rqlite, &rqlite.Provider{Log: log})
 	dr.AddProvider(drivertype.DuckDB, &duckdb.Provider{Log: log})
-	dr.AddProvider(drivertype.Pg, &postgres.Provider{Log: log})
-	dr.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: log})
-	dr.AddProvider(drivertype.MySQL, &mysql.Provider{Log: log})
-	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log})
-	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log})
+	dr.AddProvider(drivertype.Pg, &postgres.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
+	dr.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
+	dr.AddProvider(drivertype.MySQL, &mysql.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
+	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
+	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
 	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
+	dr.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: log})
+	dr.AddProvider(drivertype.BigQuery, &bigquery.Provider{Log: log})
 	csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.CSV, csvp)
 	dr.AddProvider(drivertype.TSV, csvp)
@@ -434,7 +438,11 @@ func cmdRequiresConfigLock(cmd *cobra.Command) bool {
 // However, in practice, most commands will invoke cmdMarkRequiresConfigLock
 // instead of explicitly invoking lockReloadConfig.
 func lockReloadConfig(cmd *cobra.Command) (unlock func(), err error) {
-	ctx := cmd.Context()
+	return lockReloadConfigContext(cmd.Context())
+}
+
+// lockReloadConfigContext is lockReloadConfig for the run in ctx.
+func lockReloadConfigContext(ctx context.Context) (unlock func(), err error) {
 	ru := run.FromContext(ctx)
 	if ru.ConfigStore == nil {
 		return nil, errz.New("config store is nil")
@@ -454,7 +462,7 @@ func lockReloadConfig(cmd *cobra.Command) (unlock func(), err error) {
 	err = lock.Lock(ctx, lockTimeout)
 	bar.Stop()
 	if err != nil {
-		return nil, errz.Wrap(err, "acquire config lock")
+		return nil, config.WrapDirErr(err, filepath.Dir(lock.String()), "acquire config lock")
 	}
 
 	if ru.ConfigStore.Exists() {
@@ -480,8 +488,35 @@ func lockReloadConfig(cmd *cobra.Command) (unlock func(), err error) {
 	}, nil
 }
 
-// newProgressLockFunc returns a new lockfile.LockFunc that that acquires lock,
-// and displays a progress bar while doing so.
+// lockUpdateConfig acquires the config lock, reloads config, calls fn to
+// change it, saves it, and releases the lock. It may replace ru.Config and
+// ru.Writers.Source (but no other writer), so the caller should read them only
+// after it returns.
+//
+// Unlike with cmdMarkRequiresConfigLock, the lock isn't held while the command
+// writes output, which can be slow: --expand can resolve secrets.
+func lockUpdateConfig(cmd *cobra.Command, fn func(cfg *config.Config) error) error {
+	unlock, err := lockReloadConfig(cmd)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	if err = refreshSourceRedaction(cmd); err != nil {
+		return err
+	}
+
+	ctx := cmd.Context()
+	ru := run.FromContext(ctx)
+	if err = fn(ru.Config); err != nil {
+		return err
+	}
+
+	return ru.ConfigStore.Save(ctx, ru.Config)
+}
+
+// newProgressLockFunc returns a new lockfile.LockFunc that acquires lock, which
+// is the config lock, and displays a progress bar while doing so.
 func newProgressLockFunc(lock lockfile.Lockfile, msg string, timeout time.Duration) lockfile.LockFunc {
 	return func(ctx context.Context) (unlock func(), err error) {
 		bar := progress.FromContext(ctx).NewTimeoutWaiter(
@@ -491,7 +526,7 @@ func newProgressLockFunc(lock lockfile.Lockfile, msg string, timeout time.Durati
 		err = lock.Lock(ctx, timeout)
 		bar.Stop()
 		if err != nil {
-			return nil, errz.Wrap(err, msg)
+			return nil, config.WrapDirErr(err, filepath.Dir(lock.String()), msg)
 		}
 		return func() {
 			if err = lock.Unlock(); err != nil {

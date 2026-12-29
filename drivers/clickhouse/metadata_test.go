@@ -26,6 +26,27 @@ import (
 
 var _ clickhouse.Provider // Ensure package is imported
 
+func TestClickHouse_DBProperties(t *testing.T) {
+	t.Parallel()
+	th, _, drvr, _, db := testh.NewWith(t, sakila.CH)
+	props, err := drvr.DBProperties(th.Context, db)
+	require.NoError(t, err)
+	require.Greater(t, len(props), 1000)
+	require.IsType(t, "", props["max_threads"])
+	require.IsType(t, false, props["join_use_nulls"])
+	require.NotContains(t, props, "version")
+
+	var database string
+	err = db.QueryRowContext(th.Context,
+		"SELECT value FROM system.settings WHERE name = 'database' AND NOT is_obsolete").Scan(&database)
+	if err == nil {
+		require.Equal(t, database, props["database"])
+	} else {
+		require.ErrorIs(t, err, sql.ErrNoRows)
+		require.NotContains(t, props, "database")
+	}
+}
+
 // TestKindFromClickHouseType tests type mapping from ClickHouse to sq kinds.
 func TestKindFromClickHouseType(t *testing.T) {
 	testCases := []struct {
@@ -213,6 +234,41 @@ func TestTableTypeFromEngine(t *testing.T) {
 	}
 }
 
+// TestMetadata_SourceMetadata_SchemaOverride verifies that the source's schema
+// override, which names a database, selects the database that is described, and
+// not the connection's current database.
+func TestMetadata_SourceMetadata_SchemaOverride(t *testing.T) {
+	const dbName = "information_schema"
+	th := testh.New(t)
+	src := th.Source(sakila.CH).Clone()
+	src.Handle += "_override"
+	src.Schema = dbName
+	th.Add(src)
+
+	grip := th.Open(src)
+	for _, noSchema := range []bool{true, false} {
+		md, err := grip.SourceMetadata(th.Context, noSchema)
+		require.NoError(t, err)
+		require.Equal(t, dbName, md.Schema)
+		require.Equal(t, dbName, md.Catalog)
+		require.Equal(t, dbName, md.Name)
+		require.Equal(t, dbName, md.FQName)
+		if noSchema {
+			require.Empty(t, md.Tables)
+			continue
+		}
+
+		require.Contains(t, md.TableNames(), "schemata")
+		require.NotContains(t, md.TableNames(), sakila.TblActor)
+		for _, tbl := range md.Tables {
+			require.Equal(t, dbName+"."+tbl.Name, tbl.FQName)
+			if tbl.Name == "schemata" {
+				require.NotEmpty(t, tbl.ViewDefinition)
+			}
+		}
+	}
+}
+
 // TestMetadata_SourceMetadata tests source metadata retrieval.
 func TestMetadata_SourceMetadata(t *testing.T) {
 	tu.SkipShort(t, true)
@@ -225,7 +281,7 @@ func TestMetadata_SourceMetadata(t *testing.T) {
 	require.NotNil(t, md)
 
 	require.Equal(t, sakila.CH, md.Handle)
-	require.NotEmpty(t, md.Location)
+	require.NotEmpty(t, md.Location.Reveal())
 	require.Equal(t, "sakila", md.Name)
 	require.Equal(t, md.Name, md.FQName)
 	require.Equal(t, md.Name, md.Schema)
@@ -1011,10 +1067,10 @@ func TestMetadata_TableVanished(t *testing.T) {
 				scanSrc := src.Clone()
 				scanSrc.Handle += "_" + tc.name
 				sep := "?"
-				if strings.Contains(scanSrc.Location, "?") {
+				if strings.Contains(scanSrc.Location.Reveal(), "?") {
 					sep = "&"
 				}
-				scanSrc.Location += sep + tc.dsnParams
+				scanSrc.Location = scanSrc.Location.WithText(scanSrc.Location.Reveal() + sep + tc.dsnParams)
 				scanDB = th.OpenDB(scanSrc)
 			}
 

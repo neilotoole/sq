@@ -68,7 +68,7 @@ command, sq falls back to "text". Available formats:
 
   text, csv, tsv, xlsx,
   json, jsona, jsonl,
-  markdown, html, xlsx, xml, yaml, raw`,
+  markdown, html, xml, yaml, raw`,
 	)
 
 	// OptFormatDecimal controls how decimal values render in output formats that
@@ -190,8 +190,8 @@ sampled, and reported on exit. If zero, memory usage sampling is disabled.`,
 		nil,
 		false,
 		"Embed assets (Mermaid.js) in HTML output for offline use",
-		`When true, sq inspect's HTML output inlines all assets — notably the
-Mermaid.js library — so the document is fully self-contained and renders
+		`When true, sq inspect's HTML output inlines all assets, notably the
+Mermaid.js library, so the document is fully self-contained and renders
 offline. When false (default), Mermaid.js is loaded from a CDN, producing a
 much smaller file that requires internet access to render the diagram.`,
 		options.TagOutput,
@@ -366,6 +366,12 @@ If zero, no progress bar is rendered.`,
 	options.TagOutput,
 )
 
+// progressEnabled applies the same options to the TUI and stderr progress
+// bars. Like progress.New, it treats a zero bar limit as disabling all bars.
+func progressEnabled(o options.Options) bool {
+	return OptProgressMaxBars.Get(o) > 0 && (OptProgress.Get(o) || debugz.OptProgressDebugForce.Get(o))
+}
+
 // newWriters returns an output.Writers instance configured per defaults and/or
 // flags from ru.Cmd. The returned writers in [outputConfig] may differ from
 // ru.Stdout / ru.Stderr (e.g. decorated to support colorization).
@@ -376,7 +382,8 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	// Invoke getFormat to see if the format was specified
 	// via config or flag.
 	fm := getFormat(cmd, o)
-	outCfg = getOutputConfig(cmd, fs, clnup, fm, o, ru.Theme, stdout, stderr)
+	outCfg = getOutputConfig(cmd, fs, clnup, fm, o, ru.Theme, stdout, stderr,
+		ru.SecretRegistry.Scrubber())
 	log := lg.From(cmd)
 
 	// Package tablew has writer impls for each of the writer interfaces,
@@ -389,8 +396,9 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		Record:       tablew.NewRecordWriter(outCfg.out, outCfg.outPr),
 		RecordInsert: tablew.NewRecordInsertWriter(outCfg.out, outCfg.outPr),
 		StmtExec:     tablew.NewStmtExecWriter(outCfg.out, outCfg.outPr),
+		StmtExecErr:  tablew.NewStmtExecWriter(outCfg.errOut, outCfg.errOutPr),
 		Metadata:     tablew.NewMetadataWriter(outCfg.out, outCfg.outPr),
-		Source:       tablew.NewSourceWriter(outCfg.out, outCfg.outPr),
+		Source:       newSourceWriter(ru, fm, outCfg.out, outCfg.outPr),
 		Ping:         tablew.NewPingWriter(outCfg.out, outCfg.outPr),
 		Error: tablew.NewErrorWriter(outCfg.errOut, outCfg.errOutPr,
 			OptErrorStack.Get(o), OptErrorFormatTextVerbose.Get(o)),
@@ -411,8 +419,8 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	case format.JSON:
 		w.RecordInsert = jsonw.NewRecordInsertWriter(outCfg.out, outCfg.outPr)
 		w.StmtExec = jsonw.NewStmtExecWriter(outCfg.out, outCfg.outPr)
+		w.StmtExecErr = jsonw.NewStmtExecWriter(outCfg.errOut, outCfg.errOutPr)
 		w.Metadata = jsonw.NewMetadataWriter(outCfg.out, outCfg.outPr)
-		w.Source = jsonw.NewSourceWriter(outCfg.out, outCfg.outPr)
 		w.Version = jsonw.NewVersionWriter(outCfg.out, outCfg.outPr)
 		w.Ping = jsonw.NewPingWriter(outCfg.out, outCfg.outPr)
 		w.Config = jsonw.NewConfigWriter(outCfg.out, outCfg.outPr)
@@ -428,15 +436,14 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		// the slightly odd logic that determines format.
 
 	case format.TSV:
-		w.Ping = csvw.NewPingWriter(outCfg.out, csvw.Tab)
+		w.Ping = csvw.NewPingWriter(outCfg.out, outCfg.outPr, csvw.Tab)
 
 	case format.CSV:
-		w.Ping = csvw.NewPingWriter(outCfg.out, csvw.Comma)
+		w.Ping = csvw.NewPingWriter(outCfg.out, outCfg.outPr, csvw.Comma)
 
 	case format.YAML:
 		w.Config = yamlw.NewConfigWriter(outCfg.out, outCfg.outPr)
 		w.Metadata = yamlw.NewMetadataWriter(outCfg.out, outCfg.outPr)
-		w.Source = yamlw.NewSourceWriter(outCfg.out, outCfg.outPr)
 		w.Version = yamlw.NewVersionWriter(outCfg.out, outCfg.outPr)
 		w.Theme = yamlw.NewThemeWriter(outCfg.out, outCfg.outPr)
 		w.SQL = sqlw.NewYAMLWriter(outCfg.out, outCfg.outPr)
@@ -462,8 +469,21 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	if recwFn == nil {
 		// We can still continue, because w.Record was already set above.
 		log.Warn("No record writer impl for format", "format", fm)
+		recwFn = tablew.NewRecordWriter
 	} else {
 		w.Record = recwFn(outCfg.out, outCfg.outPr)
+	}
+	w.ScriptRecord = func(n int) (output.RecordWriter, error) {
+		if n > 1 {
+			if err := writeResultSeparator(outCfg.out, fm); err != nil {
+				return nil, err
+			}
+		}
+		recw := recwFn(outCfg.out, outCfg.outPr)
+		if rec, ok := outCfg.out.(*errRecorder); ok {
+			recw = &errCheckRecordWriter{RecordWriter: recw, rec: rec}
+		}
+		return recw, nil
 	}
 
 	if cmd != nil {
@@ -475,13 +495,75 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		// fallible resolver I/O that shouldn't be duplicated into every
 		// writer impl. See expand_writer.go for that rationale.) Any
 		// command that prints a location gets --expand for free; the
-		// decorators no-op when the flag is unset.
-		w.Source = &expandSourceWriter{w: w.Source, cmd: cmd, ru: ru}
+		// decorators no-op when the flag is unset. newSourceWriter
+		// decorates w.Source.
 		w.Ping = &expandPingWriter{w: w.Ping, cmd: cmd, ru: ru}
 		w.Metadata = &expandMetadataWriter{w: w.Metadata, cmd: cmd, ru: ru}
 	}
 
 	return w, outCfg
+}
+
+// writeResultSeparator writes what goes between two results of a script in
+// format fm, if anything. In most formats, a reader can tell where the next
+// result starts, or there's no way to show it. It returns an error if fm can't
+// hold a second result.
+func writeResultSeparator(out io.Writer, fm format.Format) error {
+	var sep string
+	switch fm { //nolint:exhaustive
+	case format.XLSX:
+		return errz.Errorf("%s output can't hold more than one result", fm)
+	case format.YAML:
+		// Without this, the two lists would be one.
+		sep = "---\n"
+	case format.Markdown:
+		// Without this, the second table would be more rows of the first.
+		sep = "\n"
+	default:
+		return nil
+	}
+	_, err := io.WriteString(out, sep)
+	return errz.Err(err)
+}
+
+// newSourceWriter returns the source writer for format fm, decorated to honor
+// --expand (see newWriters).
+func newSourceWriter(ru *run.Run, fm format.Format, out io.Writer, pr *output.Printing) output.SourceWriter {
+	var w output.SourceWriter
+	switch fm { //nolint:exhaustive
+	case format.JSON:
+		w = jsonw.NewSourceWriter(out, pr)
+	case format.YAML:
+		w = yamlw.NewSourceWriter(out, pr)
+	default:
+		w = tablew.NewSourceWriter(out, pr)
+	}
+
+	if ru.Cmd == nil {
+		return w
+	}
+	return &expandSourceWriter{w: w, cmd: ru.Cmd, ru: ru}
+}
+
+// refreshSourceRedaction replaces ru.Writers.Source with a writer that redacts
+// if secrets.reveal was on when ru.Writers was built, but is off in ru.Config,
+// which has since been reloaded. Otherwise the command could reveal a source
+// that was added after secrets.reveal was turned off.
+func refreshSourceRedaction(cmd *cobra.Command) error {
+	o, err := getOptionsFromCmd(cmd)
+	if err != nil {
+		return err
+	}
+
+	ru := run.FromContext(cmd.Context())
+	if ru.Writers.PrOut.Redact || secret.OptSecretsReveal.Get(o) {
+		return nil
+	}
+
+	pr := ru.Writers.PrOut.Clone()
+	pr.Redact = true
+	ru.Writers.Source = newSourceWriter(ru, getFormat(cmd, o), ru.Out, pr)
+	return nil
 }
 
 // getRecordWriterFunc returns a func that creates a new output.RecordWriter
@@ -576,9 +658,12 @@ func colorableWriter(out io.Writer) io.Writer {
 // If palette is non-nil, it's the theme to apply; otherwise the built-in
 // default theme is used.
 //
+// The scrub arg, which may be nil, masks secrets in error text.
+//
 // See also: [OptMonochrome], [OptProgress], newWriters.
 func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup, //nolint:revive // Args may be nil.
 	fm format.Format, o options.Options, palette *theme.Palette, stdout, stderr io.Writer,
+	scrub *secret.Scrubber,
 ) (outCfg *outputConfig) {
 	if o == nil {
 		o = options.Options{}
@@ -632,14 +717,10 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 
 	var (
 		prog       *progress.Progress
-		noProg     = !OptProgress.Get(o) || OptProgressMaxBars.Get(o) < 1
+		showProg   = progressEnabled(o)
 		forceProg  = debugz.OptProgressDebugForce.Get(o)
 		monochrome = OptMonochrome.Get(o)
 	)
-
-	if forceProg {
-		noProg = false
-	}
 
 	// Apply the theme resolved in preRun, if any (decision 58 of the theme
 	// design); otherwise pr keeps NewPrinting's built-in default theme. Every
@@ -652,6 +733,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 	pr.EnableColor(!monochrome)
 	progColors.EnableColor(!monochrome)
 
+	pr.Scrubber = scrub
 	outCfg.outPr = pr.Clone()
 	outCfg.errOutPr = pr.Clone()
 	pr = nil //nolint:wastedassign // Make sure we don't accidentally use pr again
@@ -674,7 +756,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		}
 
 		outCfg.errOutPr.EnableColor(colorize)
-		if ctx != nil && (forceProg || !noProg) {
+		if ctx != nil && showProg {
 			progColors.EnableColor(colorize)
 			prog = progress.New(ctx, outCfg.errOut, OptProgressMaxBars.Get(o), OptProgressDelay.Get(o), progColors)
 		}
@@ -687,7 +769,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		// because we'll just disable the colors directly.
 		outCfg.errOut = colorable.NewColorable(stderr.(*os.File))
 		outCfg.errOutPr.EnableColor(false)
-		if ctx != nil && !noProg {
+		if ctx != nil && showProg {
 			progColors.EnableColor(false)
 			prog = progress.New(ctx, outCfg.errOut, OptProgressMaxBars.Get(o), OptProgressDelay.Get(o), progColors)
 		}
@@ -723,7 +805,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		outCfg.outPr.EnableColor(false)
 	}
 
-	if !noProg && prog != nil && cmd != nil && ctx != nil {
+	if prog != nil && cmd != nil && ctx != nil {
 		// The progress bar is enabled.
 
 		// Be sure to stop the progress bar eventually.
@@ -805,6 +887,23 @@ func (r *errRecorder) Err() error {
 	r.errMu.Lock()
 	defer r.errMu.Unlock()
 	return r.err
+}
+
+// errCheckRecordWriter is a RecordWriter whose Close returns the error recorded
+// by rec, if the writer itself returns none. The text writer ignores write
+// errors. For a single query, it's enough to check rec when the command is done,
+// but a script must stop before its next statement.
+type errCheckRecordWriter struct {
+	output.RecordWriter
+	rec *errRecorder
+}
+
+// Close implements output.RecordWriter.
+func (w *errCheckRecordWriter) Close(ctx context.Context) error {
+	if err := w.RecordWriter.Close(ctx); err != nil {
+		return err
+	}
+	return errz.Err(w.rec.Err())
 }
 
 func getFormat(cmd *cobra.Command, o options.Options) format.Format {

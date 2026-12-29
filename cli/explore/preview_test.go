@@ -24,7 +24,7 @@ func TestPreview_CursorAndInspector(t *testing.T) {
 	p.rows[1][1] = "first\n\t\x1b[31m" + strings.Repeat("長", 80) + "tail"
 	press(m, "1", "j")
 	lines := m.previewView(30, 5)
-	require.Contains(t, lines[2], "▸first")
+	require.Contains(t, lines[2], "▸ first")
 	require.NotContains(t, lines[2], "tail")
 	press(m, "t")
 	require.Contains(t, m.previewView(40, 5)[0], "title s")
@@ -46,9 +46,9 @@ func TestPreview_CursorAndInspector(t *testing.T) {
 		}
 	}
 	press(m, "esc")
-	require.Contains(t, m.previewView(30, 5)[2], "▸first")
+	require.Contains(t, m.previewView(30, 5)[2], "▸ first")
 	press(m, "left")
-	require.Contains(t, m.previewView(30, 5)[2], "▸2")
+	require.Contains(t, m.previewView(30, 5)[2], "▸ 2")
 	m.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
 	require.Equal(t, 4, p.row)
 	require.Contains(t, m.previewView(30, 5)[4], "R3-5/24")
@@ -66,7 +66,6 @@ func TestPreview_Find(t *testing.T) {
 	press(m, "/", "q", "u", "é", "b", "e", "z")
 	require.Contains(t, m.content(), "no matches")
 	press(m, "backspace", "c", "enter")
-	require.Empty(t, m.finalHandle)
 	require.Contains(t, m.content(), "Preview only   /québec  1/2")
 	require.Equal(t, 4, p.row)
 	require.Equal(t, 3, p.col)
@@ -75,7 +74,7 @@ func TestPreview_Find(t *testing.T) {
 	press(m, "esc", "n")
 	require.Equal(t, 23, p.row)
 	require.Equal(t, 1, p.col)
-	require.Contains(t, m.content(), "▸québec")
+	require.Contains(t, m.content(), "▸ québec")
 	press(m, "n")
 	require.Equal(t, 4, p.row)
 	press(m, "N")
@@ -106,10 +105,10 @@ func TestPreview_Sort(t *testing.T) {
 	press(m, "right", "a")
 	require.Equal(t, []int{2, 6, 1, 5, 3, 4, 0}, p.order)
 	require.Contains(t, m.content(), "Preview only   ↑ title")
-	require.Contains(t, m.content(), "▸NULL")
+	require.Contains(t, m.content(), "▸ NULL")
 	press(m, "d")
 	require.Equal(t, []int{0, 4, 3, 1, 5, 6, 2}, p.order)
-	require.Contains(t, m.content(), "▸10")
+	require.Contains(t, m.content(), "▸ 10")
 	press(m, "G", "u")
 	require.Nil(t, p.order)
 	require.Zero(t, p.row)
@@ -211,14 +210,11 @@ func TestPreview_Copy(t *testing.T) {
 	require.Equal(t, "\"\"\nNULL", copied)
 	press(m, "c", "r", "esc")
 	require.Equal(t, "\"\"\nNULL", copied)
-	press(m, "y")
-	require.Equal(t, "@test.film", copied)
 	m.copyFn = func(string) error { return errors.New("no clipboard") }
 	press(m, "c", "c", "t")
 	require.Contains(t, m.content(), "copy to clipboard failed")
 	require.Contains(t, m.content(), "no clipboard")
 	require.NotNil(t, press(m, "q"))
-	require.Equal(t, "@test.film", m.finalHandle)
 }
 
 func TestPreview_CopyWhileLoading(t *testing.T) {
@@ -275,7 +271,7 @@ func TestPreview_FreezeLongTitle(t *testing.T) {
 	lines := m.previewView(36, 5)
 	require.Contains(t, lines[4], "2 frozen")
 	require.Contains(t, lines[1], "…")
-	require.Contains(t, lines[1], "│▸2020")
+	require.Contains(t, lines[1], "│ ▸ 2020")
 	require.Contains(t, m.previewView(80, 5)[1], strings.Repeat("界", 18))
 	require.NotContains(t, m.previewView(10, 5)[0], "│")
 	require.Contains(t, m.previewView(36, 5)[4], "2 frozen")
@@ -288,7 +284,6 @@ func TestPreview_FindWhileLoading(t *testing.T) {
 	p.meta, p.rows, p.done = nil, nil, false
 	require.Nil(t, press(m, "/", "q"))
 	require.Equal(t, previewFind, p.mode)
-	require.Empty(t, m.finalHandle)
 	require.Contains(t, m.content(), "/q")
 	m.Update(previewMetaLoadedMsg{recMeta: meta})
 	row := record.Record{int64(1), "Tokyo", nil, nil, nil, nil, nil}

@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func newConfigExportCmd() *cobra.Command {
@@ -29,18 +30,18 @@ config options, and active source/group state. Intended for backups.
 By default, output is a faithful copy of the live config: ${scheme:path}
 placeholders (keyring, env, file) are written verbatim. Inline values
 already present in source Locations (such as plaintext credentials in a
-conn string) are dumped as-is — exactly as they appear in your config file.
+conn string) are dumped as-is, exactly as they appear in your config file.
 
 With --expand, every ${scheme:path} placeholder is fetched from its
-resolver (keyring, env var, or file) and the resolved value is spliced
+resolver (keyring, envar, or file) and the resolved value is spliced
 into the exported Location. This produces a fully self-contained
 snapshot suitable for transferring between machines, at the cost of
 writing every referenced secret in plaintext. Resolution may fail
-per-source if a keyring entry, env var, or file is missing.
+per-source if a keyring entry, envar, or file is missing.
 
-When --output is used, the output file is created with mode 0600 (the
-same permission sq uses for the live config file), since the export
-may contain credentials regardless of whether --expand was set.`,
+When --output is used, the file's mode is always set to 0600, even if it
+already exists, since the export may contain credentials regardless of
+whether --expand was set. On Windows, an existing file keeps its permissions.`,
 		RunE: execConfigExport,
 		Example: `  # Export to stdout (placeholders preserved)
   $ sq config export
@@ -86,7 +87,7 @@ func execConfigExport(cmd *cobra.Command, _ []string) error {
 	// yamlw renders YAML with the same encoder sq uses for `config ls -y`
 	// and friends, honoring the configured Printing (color-on-terminal,
 	// monochrome when --output is set or stdout is not a TTY).
-	rendered, err := yamlw.MarshalToString(ru.Writers.PrOut, cfg)
+	rendered, err := yamlw.MarshalToString(ru.Writers.PrOut, cfg.Record(location.Loc.Reveal))
 	if err != nil {
 		return errz.Wrap(err, "config export")
 	}
@@ -109,6 +110,16 @@ func execConfigExport(cmd *cobra.Command, _ []string) error {
 		return errz.Errorf("config export: --%s is specified, but empty", flag.FileOutput)
 	}
 
+	dst, ok := ioz.ReplaceablePath(fpath)
+	if !ok {
+		// It's a pipe, or a device such as /dev/stdout.
+		return errz.Wrap(appendToFile(fpath, data), "config export: write")
+	}
+	if err = checkOutputNotDatabase(dst); err != nil {
+		return err
+	}
+	fpath = dst // If fpath is a symlink, keep it, and replace its target.
+
 	// Create parent dirs at 0o700 (not os.ModePerm) because the export
 	// may contain credentials — restrict new dirs to the current user.
 	// Existing parent dirs keep their permissions; MkdirAll only sets
@@ -117,10 +128,24 @@ func execConfigExport(cmd *cobra.Command, _ []string) error {
 		return errz.Wrap(err, "config export: create parent dir")
 	}
 
-	if err = ioz.WriteFileAtomic(fpath, data, ioz.RWPerms); err != nil {
+	if err = ioz.WriteFilePrivate(fpath, data); err != nil {
 		return errz.Wrap(err, "config export: write")
 	}
 	return nil
+}
+
+// appendToFile writes data to fpath, which must exist. It doesn't truncate it,
+// because on Linux /dev/stdout can be a file that already has other output in it.
+func appendToFile(fpath string, data []byte) error {
+	f, err := os.OpenFile(fpath, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return errz.Err(err)
+	}
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return errz.Err(err)
 }
 
 // exportExpandConfig returns a copy of cfg with every source's Location
@@ -149,14 +174,14 @@ func exportExpandConfig(ctx context.Context, ru *run.Run, cfg *config.Config) (*
 	}
 
 	for _, src := range clone.Collection.Sources() {
-		resolved, err := ru.SecretRegistry.Expand(ctx, src.Location)
+		resolved, err := ru.SecretRegistry.Expand(ctx, src.Location.Reveal())
 		if err != nil {
 			return nil, errz.Wrapf(err, "config export: %s", src.Handle)
 		}
 		// The export is itself a config (a template), so re-escape the
 		// resolved literal: import then round-trips byte-identically.
 		// See the "Templates vs literals" section of package secret.
-		src.Location = secret.Escape(resolved)
+		src.Location = src.Location.WithText(secret.Escape(resolved))
 	}
 
 	return clone, nil

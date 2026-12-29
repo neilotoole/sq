@@ -47,7 +47,7 @@ func (w *errorWriter) Error(systemErr, humanErr error) {
 			return
 		}
 	} else {
-		fmt.Fprintln(w.w, w.pr.Error.Sprintf("sq: %v", humanErr))
+		fmt.Fprintln(w.w, w.pr.Error.Sprintf("sq: %s", w.pr.ErrText(humanErr)))
 		if !w.stacktrace {
 			return
 		}
@@ -77,7 +77,7 @@ func (w *errorWriter) Error(systemErr, humanErr error) {
 
 		if stack.Error != nil {
 			w.pr.StackErrorType.Fprintln(buf, errz.SprintTreeTypes(stack.Error))
-			msg := stack.Error.Error()
+			msg := w.pr.ErrText(stack.Error)
 			if isParseErr {
 				// The message quotes the query's text, so show a control
 				// character in it as a symbol, as the rendering above does.

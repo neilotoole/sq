@@ -3,6 +3,7 @@ package source
 import (
 	"cmp"
 	"encoding/json"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 const (
@@ -23,6 +25,9 @@ const (
 
 // Collection is a set of sources. Typically it is loaded from config
 // at a start of a run. Collection's methods are safe for concurrent use.
+//
+// A Collection holds a mutex, so don't copy one: use [Collection.Clone]. It
+// can't be encoded directly: encode the result of [Collection.Record].
 type Collection struct {
 	// data holds the set's data.
 	data collData
@@ -34,44 +39,18 @@ type Collection struct {
 	mu sync.Mutex
 }
 
-// collData holds Collection data for the purposes of serialization
-// to YAML etc. (we don't want to expose collData's exported
-// fields directly on Collection.)
-//
-// This seemed like a good idea at the time, but probably wasn't.
+// collData holds the data of a [Collection]. Its fields are those of
+// [CollectionRecord], with the sources as *Source.
 type collData struct {
-	// ActiveSrc is the active source handle, or an empty string if none is active.
-	// The active source can be outside the selected group.
-	ActiveSrc string `yaml:"active.source" json:"active.source"`
-
-	// ActiveGroup is the active group path. Both "/" and an empty string indicate the root.
-	//
-	// The "correct" value is "/", but we also support empty string
-	// so that the zero value is useful.
-	ActiveGroup string `yaml:"active.group" json:"active.group"`
-
-	// ScratchSrc is the scratch database handle or an empty string.
-	ScratchSrc string `yaml:"scratch" json:"scratch"`
-
-	// Sources holds the collection's sources.
-	Sources []*Source `yaml:"sources" json:"sources"`
+	ActiveSrc   string
+	ActiveGroup string
+	Sources     []*Source
 }
 
-// Data returns the internal representation of the set data.
-// This is a filthy hack so that the internal data can be passed
-// directly to sq's colorizing json encoder (it can't handle colorization
-// of values that implement json.Marshaler).
-//
-// There are two long-term solutions here:
-//  1. The color encoder needs to be able to handle json.RawMessage.
-//  2. Refactor source.Collection so that it doesn't have this weird internal
-//     representation.
-//
-// The returned value is a point-in-time snapshot read under the lock,
-// but it shares the underlying Sources backing array with the
-// collection. Callers that need isolation from later mutation must
-// [Collection.Clone] first (as the source writers do).
-func (c *Collection) Data() any {
+// Record returns c as a [CollectionRecord], which can be encoded, writing each
+// location with text. The record is a point-in-time snapshot: changing it doesn't
+// change c. It returns nil if c is nil.
+func (c *Collection) Record(text func(location.Loc) string) *CollectionRecord {
 	if c == nil {
 		return nil
 	}
@@ -79,52 +58,58 @@ func (c *Collection) Data() any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	return c.data
+	return &CollectionRecord{
+		ActiveSrc:   c.data.ActiveSrc,
+		ActiveGroup: c.data.ActiveGroup,
+		Sources:     sourceRecords(c.data.Sources, text),
+	}
 }
 
-// MarshalJSON implements json.Marshaler.
-func (c *Collection) MarshalJSON() ([]byte, error) {
+// decode sets c's data from a [CollectionRecord] that unmarshal fills. As with
+// encoding/json, what the input doesn't have stays as it is, and a null is the
+// same as nothing. An error leaves c unchanged.
+//
+// It drops any nil source entries (a config whose sources list contains a null
+// element decodes to a nil *Record). This keeps the collection's no-nil-entry
+// invariant so readers don't have to.
+func (c *Collection) decode(unmarshal func(any) error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	return json.Marshal(c.data)
+	rec := &CollectionRecord{ActiveSrc: c.data.ActiveSrc, ActiveGroup: c.data.ActiveGroup}
+	if err := unmarshal(rec); err != nil {
+		return err
+	}
+
+	c.data.ActiveSrc, c.data.ActiveGroup = rec.ActiveSrc, rec.ActiveGroup
+	if rec.Sources != nil || c.data.Sources == nil {
+		c.data.Sources = lo.Compact(lo.Map(rec.Sources, func(r *Record, _ int) *Source {
+			return r.Source()
+		}))
+	}
+	return nil
+}
+
+// MarshalJSON implements json.Marshaler. It always returns an error: encode the
+// result of [Collection.Record] instead, which chooses how locations are written.
+func (c *Collection) MarshalJSON() ([]byte, error) {
+	return nil, errz.New("source: a Collection is encoded through its Record")
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (c *Collection) UnmarshalJSON(b []byte) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if err := json.Unmarshal(b, &c.data); err != nil {
-		return err
-	}
-
-	// Drop any nil source entries (a config whose sources list contains
-	// a null element unmarshals to a nil *Source). This keeps the
-	// collection's no-nil-entry invariant so readers don't have to.
-	c.data.Sources = lo.Compact(c.data.Sources)
-	return nil
+	return c.decode(func(v any) error { return json.Unmarshal(b, v) })
 }
 
-// MarshalYAML implements yaml.Marshaler.
+// MarshalYAML implements yaml.Marshaler. It always returns an error: encode the
+// result of [Collection.Record] instead, which chooses how locations are written.
 func (c *Collection) MarshalYAML() (any, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return c.data, nil
+	return nil, errz.New("source: a Collection is encoded through its Record")
 }
 
 // UnmarshalYAML implements yaml.Unmarshaler.
 func (c *Collection) UnmarshalYAML(unmarshal func(any) error) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if err := unmarshal(&c.data); err != nil {
-		return err
-	}
-
-	c.data.Sources = lo.Compact(c.data.Sources)
-	return nil
+	return c.decode(unmarshal)
 }
 
 // Sources returns a new slice containing the set's sources.
@@ -160,10 +145,12 @@ func (c *Collection) Visit(fn func(src *Source) error) error {
 
 // String returns a log/debug friendly representation.
 func (c *Collection) String() string {
-	return stringz.SprintJSON(c)
+	return stringz.SprintJSON(c.Record(location.Loc.String))
 }
 
-// Add adds src to s.
+// Add adds src to c. If the active group doesn't exist, even with src added, it's
+// reset to the root group: an older sq could leave it set to a group that was
+// removed.
 func (c *Collection) Add(src *Source) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -176,20 +163,44 @@ func (c *Collection) Add(src *Source) error {
 		return err
 	}
 
-	if c.isExistingHandle(src.Handle) {
-		return errz.Errorf("conflict: source with handle %s already exists", src.Handle)
-	}
-
-	if err := c.requireNoAncestorHandle(src.Group()); err != nil {
+	if err := c.requireCanAdd(src.Handle); err != nil {
 		return err
 	}
 
-	if c.isExistingGroup(src.Handle[1:]) {
-		return errz.Errorf("conflict: handle %s clashes with existing group %q",
-			src.Handle, src.Handle[1:])
+	c.data.Sources = append(c.data.Sources, src)
+	return c.replaceMissingActiveGroup(false, RootGroup)
+}
+
+// replaceMissingActiveGroup changes the active group if it doesn't exist. If it
+// existed before the current operation, which is what arg existed says, the
+// operation moved its last source, and dest becomes the active group. Otherwise,
+// it's reset to the root group.
+func (c *Collection) replaceMissingActiveGroup(existed bool, dest string) error {
+	if c.isExistingGroup(c.activeGroup()) {
+		return nil
+	}
+	if !existed {
+		dest = RootGroup
+	}
+	return c.setActiveGroup(dest)
+}
+
+// requireCanAdd returns an error if a source with the given handle can't be
+// added to c, because of an existing handle or group. It's case-sensitive: see
+// caseChecker.
+func (c *Collection) requireCanAdd(handle string) error {
+	if c.isExistingHandle(handle) {
+		return errz.Errorf("conflict: source with handle %s already exists", handle)
 	}
 
-	c.data.Sources = append(c.data.Sources, src)
+	if err := c.requireNoAncestorHandle(groupFromHandle(handle)); err != nil {
+		return err
+	}
+
+	if c.isExistingGroup(handle[1:]) {
+		return errz.Errorf("conflict: handle %s clashes with existing group %q",
+			handle, handle[1:])
+	}
 	return nil
 }
 
@@ -215,6 +226,166 @@ func (c *Collection) requireNoAncestorHandle(group string) error {
 		}
 	}
 	return nil
+}
+
+// ValidNewHandle checks whether a user can add a source with the given handle:
+// it must be a valid handle that isn't reserved, it can't conflict with an
+// existing handle or group, even if they differ by case, and any new name in it
+// must be lowercase.
+//
+// The case checks aren't in Add, because sq also uses Add for its own handles,
+// such as @stdin, and an existing config can have @STDIN.
+func (c *Collection) ValidNewHandle(handle string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if err := ValidNewHandle(handle); err != nil {
+		return err
+	}
+	// An exact conflict comes first: if @Actor exists, the problem with adding
+	// it again isn't that it's uppercase.
+	if err := c.requireCanAdd(handle); err != nil {
+		return err
+	}
+	if err := c.requireLowercase(handle, ""); err != nil {
+		return err
+	}
+	return c.newCaseChecker().check("", handle)
+}
+
+// requireLowercase returns an error if ref, a new handle or group, has a name
+// with an uppercase letter. New names must be lowercase, but sq used to allow
+// uppercase, and names that already exist can still be used. So these are
+// allowed:
+//
+//   - A group that already exists, as in @Dev/new if there's a group Dev. A
+//     source can't take the group's name, though: @Dev is a new name for it.
+//   - The last name in ref, if it's keep. For a rename, keep is the last name
+//     in the old handle or group, which moves to a new group: @MyData can
+//     become @prod/MyData.
+func (c *Collection) requireLowercase(ref, keep string) error {
+	refPath, isHandle := strings.CutPrefix(ref, "@")
+	kind := "group"
+	if isHandle {
+		kind = "handle"
+	}
+
+	names := strings.Split(refPath, "/")
+	for i, name := range names {
+		isLast := i == len(names)-1
+		if name == strings.ToLower(name) || isLast && name == keep {
+			continue
+		}
+		if isGroup := !isLast || !isHandle; isGroup && c.isExistingGroup(strings.Join(names[:i+1], "/")) {
+			continue
+		}
+		return errz.Errorf("invalid %s %q: new name %q must be lowercase", kind, ref, name)
+	}
+	return nil
+}
+
+// caseChecker checks new handles for a conflict with an existing handle or group
+// that differs only by case. On a case-insensitive filesystem, such handles share
+// a cache dir, so clearing one's cache clears the other's.
+//
+// A conflict that the config already has isn't an error, because an older sq
+// allowed them, and the user must be able to fix one name at a time. If there's
+// both @Prod and @prod/a, then @prod/b doesn't add a conflict, and if there's
+// both @Csv and @CSV, then @Csv can become @csv. But if there's both @Prod and
+// @Prod/x, which an even older sq allowed, then @Prod can't become @prod: names
+// that overlap exactly don't delete each other's cache.
+//
+// Groups that differ only by case are allowed: their sources have separate cache
+// dirs, and it lets a user move sources from Prod to prod one at a time.
+type caseChecker struct {
+	// handles and groups hold the names that a new handle can conflict with,
+	// without "@", keyed by the lowercase name.
+	handles, groups map[string][]string
+
+	// existingGroups are all the groups before any rename.
+	existingGroups map[string]bool
+}
+
+// newCaseChecker returns a caseChecker for adding a source to c, or for renaming
+// the sources in moving. Their old handles can't conflict.
+func (c *Collection) newCaseChecker(moving ...*Source) *caseChecker {
+	cc := &caseChecker{
+		handles:        map[string][]string{},
+		groups:         map[string][]string{},
+		existingGroups: map[string]bool{},
+	}
+	for _, g := range c.groups() {
+		cc.existingGroups[g] = true
+	}
+
+	others := c.without(moving...)
+	for _, h := range others.handles() {
+		key := strings.ToLower(h[1:])
+		cc.handles[key] = append(cc.handles[key], h[1:])
+	}
+	for _, g := range others.groups() {
+		key := strings.ToLower(g)
+		cc.groups[key] = append(cc.groups[key], g)
+	}
+	return cc
+}
+
+// check returns an error if newHandle, or a new group that it's in, differs only
+// by case from an existing handle, or if newHandle differs only by case from an
+// existing group. For a rename, oldHandle is the source's old handle: if it
+// already had the same conflict, that's not an error. Otherwise, it's empty.
+func (cc *caseChecker) check(oldHandle, newHandle string) error {
+	name, oldName := newHandle[1:], strings.TrimPrefix(oldHandle, "@")
+
+	if h, ok := newCaseConflict(cc.handles, name, oldName); ok {
+		return errz.Errorf("conflict: new handle %s differs only by case from existing handle @%s",
+			newHandle, h)
+	}
+	if g, ok := newCaseConflict(cc.groups, name, oldName); ok {
+		return errz.Errorf("conflict: new handle %s differs only by case from existing group %q",
+			newHandle, g)
+	}
+
+	for g := groupFromHandle(newHandle); g != ""; g = groupFromHandle("@" + g) {
+		if cc.existingGroups[g] {
+			continue
+		}
+		// If the old handle was below g, ignoring case, get g as it was there.
+		var oldG string
+		if len(oldName) > len(g) && oldName[len(g)] == '/' {
+			oldG = oldName[:len(g)]
+		}
+		if h, ok := newCaseConflict(cc.handles, g, oldG); ok {
+			return errz.Errorf("conflict: group %q differs only by case from existing handle @%s", g, h)
+		}
+	}
+	return nil
+}
+
+// newCaseConflict returns the first name in existing that differs only by case
+// from name, but didn't differ only by case from oldName. Arg existing is keyed
+// by the lowercase name.
+func newCaseConflict(existing map[string][]string, name, oldName string) (string, bool) {
+	return lo.Find(existing[strings.ToLower(name)], func(s string) bool {
+		hadConflict := s != oldName && strings.EqualFold(s, oldName)
+		return s != name && !hadConflict
+	})
+}
+
+// lowercaseNames returns the set of c's handles (without the "@") and groups, in
+// lowercase.
+func (c *Collection) lowercaseNames() map[string]bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	names := map[string]bool{}
+	for _, h := range c.handles() {
+		names[strings.ToLower(h[1:])] = true
+	}
+	for _, g := range c.groups() {
+		names[strings.ToLower(g)] = true
+	}
+	return names
 }
 
 // IsExistingSource returns true if handle already exists in the set.
@@ -250,9 +421,8 @@ func (c *Collection) Active() *Source {
 // RenameSource renames oldHandle to newHandle.
 // If the source was the active source, it remains so (under
 // the new handle).
-// If the source's group was the active group and oldHandle was
-// the only member of the group, newHandle's group becomes
-// the new active group.
+// If the source was the only one in the active group, or in a
+// subgroup of it, newHandle's group becomes the new active group.
 func (c *Collection) RenameSource(oldHandle, newHandle string) (*Source, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -270,25 +440,27 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 		return nil, err
 	}
 
+	oldHandle = src.Handle // The arg can be "@active".
 	if newHandle == oldHandle {
-		// no-op
-		return src, nil
+		// no-op, apart from the active group
+		return src, c.replaceMissingActiveGroup(false, RootGroup)
 	}
 
-	if c.isExistingHandle(newHandle) {
-		return nil, errz.Errorf("conflict: new handle %s already exists", newHandle)
-	}
-
-	if c.isExistingGroup(newHandle[1:]) {
-		return nil, errz.Errorf("conflict: new handle %s conflicts with existing group %q",
-			newHandle, newHandle[1:])
-	}
-
-	if err = c.requireNoAncestorHandle(groupFromHandle(newHandle)); err != nil {
+	// The rename removes oldHandle, so src itself can't conflict: check
+	// newHandle against the other sources only.
+	if err = c.without(src).requireNoConflict(newHandle); err != nil {
 		return nil, err
 	}
 
-	oldGroup := src.Group()
+	if err = c.requireLowercase(newHandle, path.Base(src.Handle[1:])); err != nil {
+		return nil, err
+	}
+
+	if err = c.newCaseChecker(src).check(oldHandle, newHandle); err != nil {
+		return nil, err
+	}
+
+	activeGroupExisted := c.isExistingGroup(c.activeGroup())
 
 	// Do the actual renaming of the handle.
 	src.Handle = newHandle
@@ -299,23 +471,47 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 		}
 	}
 
-	if oldGroup == c.activeGroup() {
-		// oldGroup was the active group
-		if err = c.requireGroupExists(oldGroup); err != nil {
-			// oldGroup no longer exists, so...
-			// we set the
-			if err = c.setActiveGroup(src.Group()); err != nil {
-				return nil, err
-			}
-		}
+	if err = c.replaceMissingActiveGroup(activeGroupExisted, src.Group()); err != nil {
+		return nil, err
 	}
 
 	return src, nil
 }
 
+// without returns a new collection that has c's sources, except srcs. It's for
+// checking a rename of srcs for conflicts: the rename removes their old
+// handles, so those can't conflict.
+func (c *Collection) without(srcs ...*Source) *Collection {
+	others := &Collection{}
+	others.data.Sources = lo.Without(c.data.Sources, srcs...)
+	return others
+}
+
+// requireNoConflict returns an error if a source with handle newHandle can't
+// be in c, because of an existing handle or group. It's case-sensitive: see
+// caseChecker.
+func (c *Collection) requireNoConflict(newHandle string) error {
+	if c.isExistingHandle(newHandle) {
+		return errz.Errorf("conflict: new handle %s already exists", newHandle)
+	}
+
+	if c.isExistingGroup(newHandle[1:]) {
+		return errz.Errorf("conflict: new handle %s conflicts with existing group %q",
+			newHandle, newHandle[1:])
+	}
+
+	return c.requireNoAncestorHandle(groupFromHandle(newHandle))
+}
+
 // RenameGroup renames oldGroup to newGroup. Each affected source
 // is returned. This effectively "moves" sources in oldGroup to newGroup,
-// by renaming those sources.
+// by renaming those sources. If the active source is one of them, it
+// remains active. If the active group is oldGroup or below it, the active
+// group is renamed too. If oldGroup had the only sources in the active group,
+// newGroup becomes the active group. If an error is returned, c is unchanged.
+//
+// Any new name in newGroup must be lowercase. The names below oldGroup stay as
+// they are.
 func (c *Collection) RenameGroup(oldGroup, newGroup string) ([]*Source, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -334,47 +530,76 @@ func (c *Collection) RenameGroup(oldGroup, newGroup string) ([]*Source, error) {
 		return nil, err
 	}
 
-	if err := c.requireNoAncestorHandle(newGroup); err != nil {
-		return nil, err
-	}
-
-	if newGroup == "/" {
-		newGroup = ""
-	}
-
-	oldHandles, err := c.handlesInGroup(oldGroup)
+	srcs, err := c.sourcesInGroup(oldGroup, false)
 	if err != nil {
 		return nil, err
 	}
 
-	var affectedSrcs []*Source
+	if newGroup == oldGroup {
+		// no-op, apart from the active group
+		return srcs, c.replaceMissingActiveGroup(false, RootGroup)
+	}
 
-	for _, oldHandle := range oldHandles {
-		// oldGroup is always the handle's leading segment after "@"
-		// (oldHandle came from handlesInGroup(oldGroup)), so rewriting
-		// the "@oldGroup" prefix rewrites only the renamed group segment
-		// and preserves any nested subgroup segments.
-		var newHandle string
-		if newGroup == "" {
-			// Renaming to root: drop the "@oldGroup/" prefix entirely.
-			newHandle = "@" + strings.TrimPrefix(oldHandle, "@"+oldGroup+"/")
-		} else {
-			newHandle = strings.Replace(oldHandle, oldGroup, newGroup, 1)
-		}
+	// The sources move together, so they can't conflict with each other's old
+	// handles: check against the sources outside oldGroup only. Check all of
+	// them before renaming any.
+	others := c.without(srcs...)
+	if err = others.requireNoAncestorHandle(newGroup); err != nil {
+		return nil, err
+	}
 
-		var src *Source
-		if src, err = c.renameSource(oldHandle, newHandle); err != nil {
+	// Each path below oldGroup, whether of a source or a group, begins with
+	// oldPrefix, and only that prefix changes.
+	oldPrefix, newPrefix := oldGroup+"/", newGroup+"/"
+	if newGroup == "/" || newGroup == "" {
+		newPrefix = ""
+	}
+
+	newHandles := make([]string, len(srcs))
+	for i, src := range srcs {
+		newHandles[i] = "@" + newPrefix + strings.TrimPrefix(src.Handle[1:], oldPrefix)
+		if err = ValidNewHandle(newHandles[i]); err != nil {
 			return nil, err
 		}
-
-		affectedSrcs = append(affectedSrcs, src)
+		if err = others.requireNoConflict(newHandles[i]); err != nil {
+			return nil, err
+		}
 	}
 
-	if c.data.ActiveGroup == oldGroup {
-		c.data.ActiveGroup = newGroup
+	if err = c.requireLowercase(newGroup, path.Base(oldGroup)); err != nil {
+		return nil, err
 	}
 
-	return affectedSrcs, nil
+	cc := c.newCaseChecker(srcs...)
+	for i, src := range srcs {
+		if err = cc.check(src.Handle, newHandles[i]); err != nil {
+			return nil, err
+		}
+	}
+
+	activeSrc := c.active()
+	activeGroupExisted := c.isExistingGroup(c.activeGroup())
+	for i, src := range srcs {
+		src.Handle = newHandles[i]
+	}
+	if activeSrc != nil {
+		c.data.ActiveSrc = activeSrc.Handle
+	}
+
+	// If the active group didn't exist, don't rename it: there could be an
+	// unrelated group with the new name.
+	if subgroup, ok := strings.CutPrefix(c.activeGroup()+"/", oldPrefix); ok && activeGroupExisted {
+		c.data.ActiveGroup = strings.TrimSuffix(newPrefix+subgroup, "/")
+		if c.data.ActiveGroup == "" {
+			c.data.ActiveGroup = "/"
+		}
+	}
+
+	if err = c.replaceMissingActiveGroup(activeGroupExisted, newGroup); err != nil {
+		return nil, err
+	}
+
+	return srcs, nil
 }
 
 // MoveHandleToGroup moves renames handle to be in toGroup.
@@ -395,12 +620,6 @@ func (c *Collection) MoveHandleToGroup(handle, toGroup string) (*Source, error) 
 
 	if err := ValidGroup(toGroup); err != nil {
 		return nil, err
-	}
-
-	if toGroup != "/" {
-		if err := c.requireNoAncestorHandle(toGroup); err != nil {
-			return nil, err
-		}
 	}
 
 	var newHandle string
@@ -442,23 +661,6 @@ func (c *Collection) active() *Source {
 	}
 
 	i, src := c.indexOf(c.data.ActiveSrc)
-	if i == -1 {
-		return nil
-	}
-
-	return src
-}
-
-// Scratch returns the scratch source, or nil.
-func (c *Collection) Scratch() *Source {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.data.ScratchSrc == "" {
-		return nil
-	}
-
-	i, src := c.indexOf(c.data.ScratchSrc)
 	if i == -1 {
 		return nil
 	}
@@ -544,27 +746,6 @@ func (c *Collection) setActive(handle string, force bool) (*Source, error) {
 	return nil, errz.Errorf(msgUnknownSrc, handle)
 }
 
-// SetScratch sets the scratch src to handle. If handle
-// is empty string, the scratch src is unset, and nil,nil
-// is returned.
-func (c *Collection) SetScratch(handle string) (*Source, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if handle == "" {
-		c.data.ScratchSrc = ""
-		return nil, nil //nolint:nilnil
-	}
-	for _, src := range c.data.Sources {
-		if src != nil && src.Handle == handle {
-			c.data.ScratchSrc = handle
-			return src, nil
-		}
-	}
-
-	return nil, errz.Errorf(msgUnknownSrc, handle)
-}
-
 // Remove removes from the set the src having handle.
 func (c *Collection) Remove(handle string) error {
 	c.mu.Lock()
@@ -619,15 +800,6 @@ func (c *Collection) remove(handle string) error {
 
 	if c.data.ActiveSrc == handle {
 		c.data.ActiveSrc = ""
-	}
-
-	if c.data.ScratchSrc == handle {
-		c.data.ScratchSrc = ""
-	}
-
-	if len(c.data.Sources) == 1 {
-		c.data.Sources = c.data.Sources[0:0]
-		return nil
 	}
 
 	pre := c.data.Sources[:i]
@@ -708,7 +880,6 @@ func (c *Collection) Clone() *Collection {
 	data := collData{
 		ActiveGroup: c.data.ActiveGroup,
 		ActiveSrc:   c.data.ActiveSrc,
-		ScratchSrc:  c.data.ScratchSrc,
 		Sources:     make([]*Source, 0, len(c.data.Sources)),
 	}
 
@@ -959,19 +1130,20 @@ func (c *Collection) tree(fromGroup string) (*Group, error) {
 	return group, nil
 }
 
-// Group models the hierarchical group structure of a set.
+// Group models the hierarchical group structure of a set. It can't be encoded
+// directly: encode the result of [Group.Record].
 type Group struct { //nolint:govet // field alignment
 	// Name is the full group path, such as "prod/eu". The root group is "/".
-	Name string `json:"name" yaml:"name"`
+	Name string
 
 	// Active is true if this is the active group in the set.
-	Active bool `json:"active" yaml:"active"`
+	Active bool
 
 	// Sources are the direct members of the group.
-	Sources []*Source `json:"sources,omitempty" yaml:"sources,omitempty"`
+	Sources []*Source
 
 	// Groups lists the immediate subgroups, each with its own sources and subgroups.
-	Groups []*Group `json:"groups,omitempty" yaml:"groups,omitempty"`
+	Groups []*Group
 }
 
 // Counts returns counts for g.
@@ -1024,21 +1196,33 @@ func (g *Group) AllSources() []*Source {
 	return srcs
 }
 
-// RedactGroup modifies g, cloning each descendant Source, and setting
-// the Source.Location field of each contained source to its redacted value.
-func RedactGroup(g *Group) {
+// Record returns g and its descendants as a [GroupRecord], which can be encoded,
+// writing each location with text. It returns nil if g is nil.
+func (g *Group) Record(text func(location.Loc) string) *GroupRecord {
 	if g == nil {
-		return
+		return nil
 	}
 
-	for i := range g.Sources {
-		g.Sources[i] = g.Sources[i].Clone()
-		g.Sources[i].Location = g.Sources[i].RedactedLocation()
+	rec := &GroupRecord{Name: g.Name, Active: g.Active, Sources: sourceRecords(g.Sources, text)}
+	if g.Groups != nil {
+		rec.Groups = make([]*GroupRecord, len(g.Groups))
+		for i := range g.Groups {
+			rec.Groups[i] = g.Groups[i].Record(text)
+		}
 	}
+	return rec
+}
 
-	for i := range g.Groups {
-		RedactGroup(g.Groups[i])
-	}
+// MarshalJSON implements json.Marshaler. It always returns an error: encode the
+// result of [Group.Record] instead, which chooses how locations are written.
+func (g Group) MarshalJSON() ([]byte, error) {
+	return nil, errz.New("source: a Group is encoded through its Record")
+}
+
+// MarshalYAML implements yaml.Marshaler. It always returns an error: encode the
+// result of [Group.Record] instead, which chooses how locations are written.
+func (g Group) MarshalYAML() (any, error) {
+	return nil, errz.New("source: a Group is encoded through its Record")
 }
 
 // AllGroups returns a new flattened slice of Groups containing g
@@ -1115,9 +1299,10 @@ func VerifyIntegrity(coll *Collection) (repaired bool, err error) {
 			activeSrc := coll.data.ActiveSrc
 			coll.data.ActiveSrc = ""
 			repaired = true
-			// Note that the caller will still need to save the collection
-			// to the config file for the repair to take effect.
-			return repaired, errz.Errorf("active source {%s} does not exist in collection: config has been repaired: please try again", activeSrc) //nolint:lll
+			// The error doesn't say that config has been repaired, because
+			// the caller still needs to save the collection to the config
+			// file for the repair to take effect.
+			return repaired, errz.Errorf("active source {%s} does not exist in collection", activeSrc)
 		}
 	}
 

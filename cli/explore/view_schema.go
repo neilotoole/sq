@@ -20,6 +20,7 @@ type schemaNodeKind int
 
 const (
 	nodeTable schemaNodeKind = iota
+	nodeTableGroup
 	nodeGroupColumns
 	nodeColumn
 	nodeGroupIndexes
@@ -30,20 +31,19 @@ const (
 	nodeUnique
 )
 
-// schemaNode is one row in the rendered tree. depth governs indentation,
-// expanded governs whether children are visible. children is computed
-// lazily: populated when toggleExpand fires for a kind that needs to
-// fetch (nodeTable) or built locally (nodeGroupColumns).
+// schemaNode is one row in the tree. Depth is relative to the table so
+// filtering can hide table group headings without rebuilding the children.
 type schemaNode struct {
 	// table metadata back-reference for nodeTable. Set by setTableMeta.
 	tableMeta *metadata.Table
+	group     *schemaNode // For grouped tables only.
 
 	// Identity for messages and detail-pane focus.
 	tableName string // set on nodeTable and descendants.
 
 	label string // rendered text, without depth indent.
 
-	// Children, populated on expand. nil means "not yet expanded".
+	// Table groups have children immediately. Tables get them on expand.
 	children []*schemaNode
 
 	kind  schemaNodeKind
@@ -56,16 +56,21 @@ type schemaNode struct {
 
 // schemaTree is the list of tables and their expandable groups.
 type schemaTree struct {
-	// root is the synthetic top-level container; its children are the
-	// visible top-level groups. We render starting at root.children.
-	root *schemaNode
+	tables  map[string]*schemaNode // Real tables and views, including hidden ones.
+	pending *fkTarget
 
-	handle string
+	handle       string
+	restoreGroup string // Heading to restore, retained if it disappeared on reload.
 
 	// filter is the active case-insensitive substring filter; "" = none.
 	filter string
 
-	// selected is the visible-row index of the cursor.
+	ordered []*schemaNode // Unique tables in driver order, used for filtering.
+	entries []*schemaNode // Top-level tables and group headings.
+	visible []*schemaNode // Selectable rows after expansion and filtering.
+	history []fkVisit
+
+	// selected is the visible-row index, or -1 after a group disappears.
 	selected, offset int
 
 	// loaded is true once setTableNames has been called.
@@ -77,20 +82,47 @@ type schemaTree struct {
 func (tr *schemaTree) setFilter(f string) {
 	current := tr.selectedNode()
 	tr.filter = f
-	tr.selected = max(0, slices.Index(tr.visibleNodes(), current))
+	if f == "" {
+		if g := tr.enclosingGroup(current); g != nil {
+			tr.setExpanded(g, true)
+		}
+	}
+	tr.rebuild(current)
 }
 
 func newSchemaTree(handle string) *schemaTree {
-	return &schemaTree{handle: handle, root: &schemaNode{}}
+	return &schemaTree{handle: handle}
 }
 
 // setTableNames replaces the list with unexpanded tables.
 func (tr *schemaTree) setTableNames(names []string) {
-	tr.root = &schemaNode{}
+	tr.tables = make(map[string]*schemaNode, len(names))
+	tr.ordered = make([]*schemaNode, 0, len(names))
 	for _, name := range names {
-		tr.root.children = append(tr.root.children, &schemaNode{kind: nodeTable, label: name, tableName: name})
+		// A temporary table can shadow a persistent one at the same address.
+		if tr.tables[name] != nil {
+			continue
+		}
+		n := &schemaNode{kind: nodeTable, label: name, tableName: name}
+		if name == "" {
+			n.label = `""`
+		}
+		tr.tables[name] = n
+		tr.ordered = append(tr.ordered, n)
 	}
-	tr.selected, tr.offset, tr.loaded = 0, 0, true
+	tr.entries = groupTables(tr.ordered)
+	tr.offset, tr.loaded = 0, true
+	var current *schemaNode
+	if tr.restoreGroup != "" {
+		for _, n := range tr.entries {
+			if n.kind == nodeTableGroup && n.label == tr.restoreGroup {
+				current = n
+				tr.restoreGroup = ""
+				break
+			}
+		}
+	}
+	tr.rebuild(current)
 }
 
 // setTableMeta fills in an expanded table without moving the cursor
@@ -105,15 +137,16 @@ func (tr *schemaTree) setTableMeta(tableName string, md *metadata.Table) {
 		return
 	}
 	current := tr.selectedNode()
-	n.children = buildTableChildren(md, 1)
-	if i := slices.Index(tr.visibleNodes(), current); i >= 0 {
-		tr.selected = i
-	}
+	tr.rememberBranch(n)
+	n.children = n.buildTableChildren()
+	tr.rebuild(current)
 }
 
 // buildTableChildren builds the per-table child nodes from metadata.
 // Empty groups are omitted.
-func buildTableChildren(md *metadata.Table, depth int) []*schemaNode {
+func (n *schemaNode) buildTableChildren() []*schemaNode {
+	md := n.tableMeta
+	depth := n.depth + 1
 	if md == nil {
 		return nil
 	}
@@ -123,14 +156,14 @@ func buildTableChildren(md *metadata.Table, depth int) []*schemaNode {
 			kind:      nodeGroupColumns,
 			label:     fmt.Sprintf("columns (%d)", len(md.Columns)),
 			depth:     depth,
-			tableName: md.Name,
+			tableName: n.tableName,
 		}
 		for _, c := range md.Columns {
 			g.children = append(g.children, &schemaNode{
 				kind:      nodeColumn,
 				label:     c.Name,
 				depth:     depth + 1,
-				tableName: md.Name,
+				tableName: n.tableName,
 			})
 		}
 		out = append(out, g)
@@ -140,29 +173,29 @@ func buildTableChildren(md *metadata.Table, depth int) []*schemaNode {
 			kind:      nodeGroupIndexes,
 			label:     fmt.Sprintf("indexes (%d)", len(md.Indexes)),
 			depth:     depth,
-			tableName: md.Name,
+			tableName: n.tableName,
 		}
 		for _, i := range md.Indexes {
 			g.children = append(g.children, &schemaNode{
 				kind:      nodeIndex,
 				label:     i.Name,
 				depth:     depth + 1,
-				tableName: md.Name,
+				tableName: n.tableName,
 			})
 		}
 		out = append(out, g)
 	}
 	if md.FK != nil && (len(md.FK.Outgoing) > 0 || len(md.FK.Incoming) > 0) {
 		label := fmt.Sprintf("fk (%d↗ %d↙)", len(md.FK.Outgoing), len(md.FK.Incoming))
-		g := &schemaNode{kind: nodeGroupFK, label: label, depth: depth, tableName: md.Name}
+		g := &schemaNode{kind: nodeGroupFK, label: label, depth: depth, tableName: n.tableName}
 		for _, fk := range md.FK.Outgoing {
 			g.children = append(g.children, &schemaNode{
-				kind: nodeFK, label: "↗ " + fk.RefTable, depth: depth + 1, tableName: md.Name,
+				kind: nodeFK, label: "↗ " + fkRefName(fk), depth: depth + 1, tableName: n.tableName,
 			})
 		}
 		for _, fk := range md.FK.Incoming {
 			g.children = append(g.children, &schemaNode{
-				kind: nodeFK, label: "↙ " + fk.Table, depth: depth + 1, tableName: md.Name,
+				kind: nodeFK, label: "↙ " + fk.Table, depth: depth + 1, tableName: n.tableName,
 			})
 		}
 		out = append(out, g)
@@ -172,14 +205,14 @@ func buildTableChildren(md *metadata.Table, depth int) []*schemaNode {
 			kind:      nodeGroupUniques,
 			label:     fmt.Sprintf("unique (%d)", len(md.UniqueConstraints)),
 			depth:     depth,
-			tableName: md.Name,
+			tableName: n.tableName,
 		}
 		for _, uc := range md.UniqueConstraints {
 			g.children = append(g.children, &schemaNode{
 				kind:      nodeUnique,
 				label:     uc.Name,
 				depth:     depth + 1,
-				tableName: md.Name,
+				tableName: n.tableName,
 			})
 		}
 		out = append(out, g)
@@ -193,29 +226,25 @@ func buildTableChildren(md *metadata.Table, depth int) []*schemaNode {
 }
 
 func (tr *schemaTree) table(name string) *schemaNode {
-	for _, n := range tr.root.children {
-		if n.tableName == name {
-			return n
-		}
-	}
-	return nil
+	return tr.tables[name]
 }
 
 func (tr *schemaTree) selectTable(name string) bool {
-	for i, n := range tr.visibleNodes() {
-		if n.kind == nodeTable && n.tableName == name {
-			tr.selected = i
-			return true
-		}
+	n := tr.table(name)
+	if n == nil {
+		return false
 	}
-	return false
+	if n.group != nil {
+		tr.setExpanded(n.group, true)
+	}
+	tr.rebuild(n)
+	return true
 }
 
-// visibleNodes keeps a matching subtree intact so opening a filtered
-// table still reveals all its columns. A matching descendant keeps its
-// ancestors visible too.
-func (tr *schemaTree) visibleNodes() []*schemaNode {
-	var out []*schemaNode
+// rebuild runs only when the tree or filter changes. Keep a matching
+// table's subtree intact so opening it still reveals all its columns.
+func (tr *schemaTree) rebuild(current *schemaNode) {
+	tr.visible = tr.visible[:0]
 	filter := strings.ToLower(tr.filter)
 	var visit func(*schemaNode, bool)
 	visit = func(n *schemaNode, matched bool) {
@@ -223,17 +252,30 @@ func (tr *schemaTree) visibleNodes() []*schemaNode {
 		if !matched && !matchesDescendant(n, filter) {
 			return
 		}
-		out = append(out, n)
+		tr.visible = append(tr.visible, n)
 		if n.expanded {
 			for _, child := range n.children {
 				visit(child, matched)
 			}
 		}
 	}
-	for _, n := range tr.root.children {
+	// Groups can straddle unrelated names. Search the original list so the
+	// first match is independent of which groups happen to be expanded.
+	roots := tr.entries
+	if filter != "" {
+		roots = tr.ordered
+	}
+	for _, n := range roots {
 		visit(n, filter == "")
 	}
-	return out
+	if tr.restoreGroup != "" {
+		if filter == "" || len(tr.visible) == 0 {
+			tr.selected = -1
+			return
+		}
+		tr.restoreGroup = ""
+	}
+	tr.selected = max(0, slices.Index(tr.visible, current))
 }
 
 func matchesDescendant(n *schemaNode, filter string) bool {
@@ -245,12 +287,12 @@ func matchesDescendant(n *schemaNode, filter string) bool {
 	return false
 }
 
-func (tr *schemaTree) visibleCount() int { return len(tr.visibleNodes()) }
+func (tr *schemaTree) visibleCount() int { return len(tr.visible) }
 
 // selectedNode returns the visible node at tr.selected.
 func (tr *schemaTree) selectedNode() *schemaNode {
-	vs := tr.visibleNodes()
-	if len(vs) == 0 {
+	vs := tr.visible
+	if len(vs) == 0 || tr.selected < 0 {
 		return nil
 	}
 	if tr.selected >= len(vs) {
@@ -259,13 +301,14 @@ func (tr *schemaTree) selectedNode() *schemaNode {
 	return vs[tr.selected]
 }
 
-// selectedTableName returns the nearest enclosing table's name, or "".
-func (tr *schemaTree) selectedTableName() string {
+// selectedTable returns the enclosing table, including tables with empty
+// names. Group headings and missing selections have no table.
+func (tr *schemaTree) selectedTable() *schemaNode {
 	n := tr.selectedNode()
-	if n == nil {
-		return ""
+	if n == nil || n.kind == nodeTableGroup {
+		return nil
 	}
-	return n.tableName
+	return tr.table(n.tableName)
 }
 
 // move adjusts the cursor by delta (positive = down). Clamps to range.
@@ -287,15 +330,39 @@ func (n *schemaNode) expandable() bool {
 	return n != nil && (n.kind == nodeTable || len(n.children) > 0)
 }
 
+func (n *schemaNode) expandAction() string {
+	if n.expanded {
+		return "collapse"
+	}
+	return "expand"
+}
+
 // toggleExpand shows the children once the table metadata is available.
 func (tr *schemaTree) toggleExpand() {
 	n := tr.selectedNode()
 	if !n.expandable() {
 		return
 	}
-	n.expanded = !n.expanded
-	if n.expanded && n.kind == nodeTable && n.tableMeta != nil && len(n.children) == 0 {
-		n.children = buildTableChildren(n.tableMeta, 1)
+	tr.setExpanded(n, !n.expanded)
+	tr.rebuild(n)
+}
+
+func (tr *schemaTree) rememberBranch(n *schemaNode) {
+	if len(tr.history) > 0 {
+		// Record only the branches touched since the last jump. A newly
+		// built subtree can change filter matches even after it's collapsed.
+		prev := tr.history[len(tr.history)-1].branches
+		if _, ok := prev[n]; !ok {
+			prev[n] = branchState{expanded: n.expanded, children: n.children}
+		}
+	}
+}
+
+func (tr *schemaTree) setExpanded(n *schemaNode, expanded bool) {
+	tr.rememberBranch(n)
+	n.expanded = expanded
+	if n.expanded && n.kind == nodeTable && n.tableMeta != nil && n.children == nil {
+		n.children = n.buildTableChildren()
 	}
 }
 
@@ -303,7 +370,7 @@ func (tr *schemaTree) rows(pr *output.Printing, limit int) []string {
 	if !tr.loaded {
 		return []string{"  " + pr.Hint.Sprint("Loading…")}
 	}
-	nodes := tr.visibleNodes()
+	nodes := tr.visible
 	if len(nodes) == 0 {
 		label := "No tables"
 		if tr.filter != "" {
@@ -313,8 +380,23 @@ func (tr *schemaTree) rows(pr *output.Printing, limit int) []string {
 	}
 	rows := make([]string, len(nodes))
 	for i, n := range nodes {
-		indent := strings.Repeat("  ", n.depth)
-		label := ansi.Truncate(stringz.Printable(n.label), limit-len(indent), "…")
+		if n.kind == nodeTableGroup {
+			rows[i] = marker(i == tr.selected) + n.groupRow(pr, limit)
+			continue
+		}
+		depth := n.depth
+		if tr.filter == "" && tr.enclosingGroup(n) != nil {
+			depth++
+		}
+		indent := strings.Repeat("  ", depth)
+		width := max(1, limit-len(indent))
+		tail := "…"
+		if n.group != nil {
+			// Keep the distinguishing number or date, even in a narrow list.
+			suffix := strings.TrimPrefix(n.label, strings.TrimSuffix(n.group.label, "*"))
+			tail += suffix[max(0, len(suffix)-width+1):]
+		}
+		label := ansi.Truncate(stringz.Printable(n.label), width, tail)
 		text := pr.Name.Sprint(label)
 		if n.depth == 1 {
 			text = pr.Muted.Sprint(label)
@@ -329,15 +411,11 @@ func (tr *schemaTree) rows(pr *output.Printing, limit int) []string {
 
 // selectedDetail returns the enclosing table and the selected column, if any.
 func (tr *schemaTree) selectedDetail() (*metadata.Table, *metadata.Column) {
-	n := tr.selectedNode()
-	if n == nil {
-		return nil, nil
-	}
-	table := tr.table(n.tableName)
+	table := tr.selectedTable()
 	if table == nil || table.tableMeta == nil {
 		return nil, nil
 	}
-	if n.kind == nodeColumn {
+	if n := tr.selectedNode(); n.kind == nodeColumn {
 		return table.tableMeta, table.tableMeta.Column(n.label)
 	}
 	return table.tableMeta, nil
@@ -355,5 +433,8 @@ func (tr *schemaTree) update(msg tea.KeyPressMsg, keys keyMap) {
 		tr.selected = max(0, tr.visibleCount()-1)
 	case key.Matches(msg, keys.Space, keys.Enter):
 		tr.toggleExpand()
+	}
+	if tr.selectedNode() != nil {
+		tr.restoreGroup = ""
 	}
 }

@@ -11,9 +11,10 @@ toc: true
 url: /docs/cmd/tbl-copy
 ---
 
-`sq tbl copy` copies a table within the same database, including its data by default. It uses
-the database's own table copy functionality, so it can't copy a table from one database to
-another. The [tutorial](/docs/tutorial#insert--modify) shows it in use.
+`sq tbl copy` copies a table within the same database, including its data by default. It uses the
+database's own table copy functionality, so it can't copy a table from one database to another. It
+doesn't support [Cassandra](/docs/drivers/cassandra#writes). The
+[tutorial](/docs/tutorial#insert--modify) shows it in use.
 
 ## Reference
 

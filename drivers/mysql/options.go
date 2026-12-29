@@ -6,6 +6,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
 // Values of OptTinyint1As.
@@ -60,13 +61,13 @@ func validTinyint1As(s string) error {
 }
 
 // tinyInt1Bool reports whether a signed TINYINT(1) column is read as bool,
-// for a source with location loc and options o: from OptTinyint1As if o sets
+// for source src and options o: from OptTinyint1As if o sets
 // it, at any level, else from the location's tinyInt1IsBool parameter, else
 // true, OptTinyint1As's default. A null value in o, as from a hand-edited
 // config, counts as not set. o is already merged, so a null at one level hides
 // a value set at a lower level. An invalid OptTinyint1As value, or an invalid
 // tinyInt1IsBool parameter, is an error.
-func tinyInt1Bool(loc string, o options.Options) (bool, error) {
+func tinyInt1Bool(src *source.Source, o options.Options) (bool, error) {
 	if OptTinyint1As.IsSet(o) && o[OptTinyint1As.Key()] != nil {
 		if _, err := OptTinyint1As.Process(o); err != nil {
 			return false, err
@@ -74,20 +75,26 @@ func tinyInt1Bool(loc string, o options.Options) (bool, error) {
 		return OptTinyint1As.Get(o) == Tinyint1AsBool, nil
 	}
 
+	b, err := tinyInt1Param(src.Location.Reveal())
+	if err != nil {
+		return false, locationError(src, err)
+	}
+	return b, nil
+}
+
+// tinyInt1Param returns the value of the tinyInt1IsBool parameter in loc, the
+// text of a location, or true if there's none. The error can quote loc.
+func tinyInt1Param(loc string) (bool, error) {
 	u, err := url.Parse(loc)
 	if err != nil {
-		// The parse error would include the location, and its password.
-		return false, errz.New("invalid source location")
+		return false, errz.Err(err)
 	}
 	// go-sql-driver applies each parameter in turn, so the last of several
 	// wins.
-	if vals := u.Query()[tinyInt1IsBoolParam]; len(vals) > 0 && vals[len(vals)-1] != "" {
-		v := vals[len(vals)-1]
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			return false, errz.Errorf("invalid %s value in source location: %q", tinyInt1IsBoolParam, v)
-		}
-		return b, nil
+	vals := u.Query()[tinyInt1IsBoolParam]
+	if len(vals) == 0 || vals[len(vals)-1] == "" {
+		return true, nil
 	}
-	return true, nil
+	b, err := strconv.ParseBool(vals[len(vals)-1])
+	return b, errz.Err(err)
 }

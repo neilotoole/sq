@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 )
 
@@ -184,19 +186,16 @@ func TestCmdConfigKeyringUpdate_Completion(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Add(
 		source.Source{
 			Handle:   "@a_upd",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${keyring:j2k7m3pxtz}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:j2k7m3pxtz}@db/sakila"),
 		},
 		source.Source{
 			Handle:   "@b_upd",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${keyring:abc456defg}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:abc456defg}@db/sakila"),
 		},
 		// env: must NOT appear in keyring-update completions.
 		source.Source{
 			Handle:   "@c_upd",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${env:DB_PW}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${env:DB_PW}@db/sakila"),
 		},
 	)
 
@@ -263,25 +262,21 @@ func TestCmdConfigKeyringRm_Completion(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Add(
 		source.Source{
 			Handle:   "@a",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${keyring:j2k7m3pxtz}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:j2k7m3pxtz}@db/sakila"),
 		},
 		source.Source{
 			Handle:   "@b",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${keyring:abc456defg}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:abc456defg}@db/sakila"),
 		},
 		// env: ref must NOT appear in keyring-rm completions.
 		source.Source{
 			Handle:   "@c",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${env:DB_PW}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${env:DB_PW}@db/sakila"),
 		},
 		// Source without a password (placeholder-free) must be ignored.
 		source.Source{
 			Handle:   "@d",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:hunter2@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:hunter2@db/sakila"),
 		},
 	)
 
@@ -300,19 +295,16 @@ func TestCmdConfigKeyringGet_Completion(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Add(
 		source.Source{
 			Handle:   "@a_g",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${keyring:j2k7m3pxtz}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:j2k7m3pxtz}@db/sakila"),
 		},
 		source.Source{
 			Handle:   "@b_g",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${keyring:abc456defg}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:abc456defg}@db/sakila"),
 		},
 		// env: ref must NOT appear in keyring-get completions.
 		source.Source{
 			Handle:   "@c_g",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${env:DB_PW}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${env:DB_PW}@db/sakila"),
 		},
 	)
 
@@ -328,39 +320,88 @@ func TestCmdConfigKeyringGet_Completion(t *testing.T) {
 func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 	tests := []struct {
 		name string
+		typ  drivertype.Type // Postgres by default
 		// inLocation is the source's Location before migrate runs.
 		inLocation string
-		// wantKeyring is the value the keyring entry should hold after
-		// a successful migration (i.e. the full DSN verbatim). Empty
-		// when the source should be skipped.
-		wantKeyring string
+		// wantLocation is the source's Location after a successful
+		// migration, with "ID" for the keyring entry's ID, and wantKeyring
+		// is the value of the entry, or each value with a "|" between them.
+		// Empty when the source should be skipped.
+		wantLocation, wantKeyring string
 		// wantSkipReason is a substring expected on stdout when the
 		// source is skipped. Empty when the source should be migrated.
 		wantSkipReason string
 	}{
 		{
-			name:        "url with password",
-			inLocation:  "postgres://alice:hunter2@db/sakila",
-			wantKeyring: "postgres://alice:hunter2@db/sakila",
+			name:         "url with password",
+			inLocation:   "postgres://alice:hunter2@db/sakila",
+			wantLocation: "postgres://alice:${keyring:ID}@db/sakila",
+			wantKeyring:  "hunter2",
 		},
 		{
 			// A scheme-bearing URL with a password but an empty host still
 			// carries an inline credential, so it must migrate (regression
 			// guard: the host check used to skip it, leaving the password
 			// in sq.yml).
-			name:        "url with password but empty host",
-			inLocation:  "postgres://alice:hunter2@/sakila",
-			wantKeyring: "postgres://alice:hunter2@/sakila",
+			name:         "url with password but empty host",
+			inLocation:   "postgres://alice:hunter2@/sakila",
+			wantLocation: "postgres://alice:${keyring:ID}@/sakila",
+			wantKeyring:  "hunter2",
 		},
 		{
 			name:           "url without password",
 			inLocation:     "postgres://alice@db/sakila",
-			wantSkipReason: "no password",
+			wantSkipReason: "no secret to migrate",
 		},
 		{
 			name:           "non-url",
+			typ:            drivertype.XLSX,
 			inLocation:     "/data/file.xlsx",
-			wantSkipReason: "no credentials",
+			wantSkipReason: "no secret to migrate",
+		},
+		{
+			name:         "password in a param",
+			inLocation:   "postgres://db/sakila?user=alice&password=hunter2",
+			wantLocation: "postgres://db/sakila?user=alice&password=${keyring:ID}",
+			wantKeyring:  "hunter2",
+		},
+		{
+			name:         "keyword string",
+			inLocation:   "host=db user=alice password=hunter2",
+			wantLocation: "host=db user=alice password=${keyring:ID}",
+			wantKeyring:  "hunter2",
+		},
+		{
+			// This is what an earlier sq showed for a password, and Display shows it as it is.
+			name:         "password is the mask",
+			inLocation:   "postgres://alice:xxxxx@db/sakila",
+			wantLocation: "postgres://alice:${keyring:ID}@db/sakila",
+			wantKeyring:  "xxxxx",
+		},
+		{
+			name:         "param with a secret",
+			typ:          drivertype.DuckDB,
+			inLocation:   "duckdb://" + absPath("/data/x.duckdb") + "?s3_secret_access_key=hunter2",
+			wantLocation: "duckdb://" + absPath("/data/x.duckdb") + "?s3_secret_access_key=${keyring:ID}",
+			wantKeyring:  "hunter2",
+		},
+		{
+			name:         "token of a data file",
+			typ:          drivertype.CSV,
+			inLocation:   "https://acme.com/x.csv?token=hunter2",
+			wantLocation: "https://acme.com/x.csv?token=${keyring:ID}",
+			wantKeyring:  "hunter2",
+		},
+		{
+			name:         "secret and placeholder",
+			inLocation:   "postgres://alice:hunter2@${env:DB_HOST}/sakila",
+			wantLocation: "postgres://alice:${keyring:ID}@${env:DB_HOST}/sakila",
+			wantKeyring:  "hunter2",
+		},
+		{
+			name:           "invalid param",
+			inLocation:     "postgres://db/sakila?password=hunter2&sslmode=%zz",
+			wantSkipReason: "invalid ",
 		},
 		{
 			name: "malformed placeholder is surfaced, not silently migrated",
@@ -375,9 +416,10 @@ func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 			wantSkipReason: "already",
 		},
 		{
-			name:        "url-encoded password preserved verbatim",
-			inLocation:  "postgres://alice:p%40ss%3Aword@db/sakila",
-			wantKeyring: "postgres://alice:p%40ss%3Aword@db/sakila",
+			name:         "url-encoded password is decoded",
+			inLocation:   "postgres://alice:p%40ss%3Aword@db/sakila",
+			wantLocation: "postgres://alice:${keyring:ID}@db/sakila",
+			wantKeyring:  "p@ss:word",
 		},
 		{
 			// The stored Location is a placeholder template: '$$' means a
@@ -385,20 +427,85 @@ func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 			// The keyring slot holds a literal value that Registry.Expand
 			// splices raw at connect time, so migrate must unescape, or
 			// the driver would receive the still-escaped bytes.
-			name:        "escaped dollar unescaped before keyring store",
-			inLocation:  "postgres://alice:p$$wd@db/sakila",
-			wantKeyring: "postgres://alice:p$wd@db/sakila",
+			name:         "escaped dollar unescaped before keyring store",
+			inLocation:   "postgres://alice:p$$wd@db/sakila",
+			wantLocation: "postgres://alice:${keyring:ID}@db/sakila",
+			wantKeyring:  "p$wd",
 		},
 		{
-			// An escaped placeholder ('$${env:HOME}' means the literal
-			// text '${env:HOME}') is skipped, not migrated: the braces
-			// make url.Parse reject the userinfo. The source keeps
-			// working via the connect-path unescape, so skipping is
-			// safe; migrating would have to unescape (see previous
-			// case).
-			name:           "escaped placeholder makes a malformed URL",
-			inLocation:     "postgres://alice:$${env:HOME}@db/sakila",
-			wantSkipReason: "malformed location",
+			// Go's URL parser rejects the braces, but the driver accepts them.
+			name:         "escaped placeholder",
+			inLocation:   "postgres://alice:$${env:HOME}@db/sakila",
+			wantLocation: "postgres://alice:${keyring:ID}@db/sakila",
+			wantKeyring:  "${env:HOME}",
+		},
+		{
+			name:         "several hosts",
+			inLocation:   "postgres://alice:hunter2@h1:5432,h2/sakila",
+			wantLocation: "postgres://alice:${keyring:ID}@h1:5432,h2/sakila",
+			wantKeyring:  "hunter2",
+		},
+		{
+			// sq ls masks a URL in a field, because it can have a login in it.
+			name:         "keyword string that has a URL",
+			typ:          drivertype.MSSQL,
+			inLocation:   "server=h;user id=alice;password=hunter2;app name=https://acme.com",
+			wantLocation: "server=h;user id=alice;password=${keyring:ID};app name=${keyring:ID}",
+			wantKeyring:  "hunter2|https://acme.com",
+		},
+		{
+			name:         "percent sign in a path",
+			typ:          drivertype.SQLite,
+			inLocation:   "sqlite3://" + absPath("/data/100%.db") + "?_auth_pass=hunter2",
+			wantLocation: "sqlite3://" + absPath("/data/100%.db") + "?_auth_pass=${keyring:ID}",
+			wantKeyring:  "hunter2",
+		},
+		{
+			name:           "valid but not to net/url",
+			typ:            drivertype.BigQuery,
+			inLocation:     "bigquery://acme.com:proj/sakila",
+			wantSkipReason: "no secret to migrate",
+		},
+		{
+			// The rest are only in a config that was edited by hand. sq resolves a relative path
+			// when it gets the location from the keyring, and these would change.
+			name:           "sqlite file uri",
+			typ:            drivertype.SQLite,
+			inLocation:     "sqlite3://file:/data/x.db?mode=ro&_auth_pass=hunter2",
+			wantSkipReason: "read differently",
+		},
+		{
+			// If link is a symlink, /data/link/../x.db isn't /data/x.db.
+			name:           "sqlite parent dir",
+			typ:            drivertype.SQLite,
+			inLocation:     "sqlite3://" + absPath("/data/link/../x.db") + "?_auth_pass=hunter2",
+			wantSkipReason: "read differently",
+		},
+		{
+			name:           "sqlite memory",
+			typ:            drivertype.SQLite,
+			inLocation:     "sqlite3://:memory:?_auth_pass=hunter2",
+			wantSkipReason: "read differently",
+		},
+		{
+			name:           "duckdb without a path",
+			typ:            drivertype.DuckDB,
+			inLocation:     "duckdb://?s3_secret_access_key=hunter2",
+			wantSkipReason: "read differently",
+		},
+		{
+			name:         "duckdb memory",
+			typ:          drivertype.DuckDB,
+			inLocation:   "duckdb://:memory:?s3_secret_access_key=hunter2",
+			wantLocation: "duckdb://:memory:?s3_secret_access_key=${keyring:ID}",
+			wantKeyring:  "hunter2",
+		},
+		{
+			// url.Parse reads the start of the password as a port.
+			name:           "password with unescaped slash not shown",
+			typ:            drivertype.MySQL,
+			inLocation:     "mysql://alice:s3cret/x@db/sakila",
+			wantSkipReason: "invalid ",
 		},
 	}
 	for _, tc := range tests {
@@ -408,8 +515,7 @@ func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 			tr := testrun.New(th.Context, t, nil)
 			tr.Add(source.Source{
 				Handle:   "@h",
-				Type:     "postgres",
-				Location: tc.inLocation,
+				Location: location.Parse(cmp.Or(tc.typ, drivertype.Pg), tc.inLocation),
 			})
 
 			// -v so skipped sources (and their reasons) appear in the output.
@@ -420,17 +526,14 @@ func TestCmdConfigKeyringMigrate_PerCase(t *testing.T) {
 
 			if tc.wantSkipReason != "" {
 				// Skipped: Location unchanged from input; no keyring entry written.
-				require.Equal(t, tc.inLocation, src.Location)
+				require.Equal(t, tc.inLocation, src.Location.Reveal())
 				require.Contains(t, tr.Out.String(), tc.wantSkipReason)
 				return
 			}
 
-			// Success: Location is a bare ${keyring:<crockford-id>}; keyring at that
-			// id holds the entire input DSN verbatim (no URL-decoding, no surgery).
-			id := extractKeyringID(t, src.Location)
-			got, err := gokeyring.Get("sq", id)
-			require.NoError(t, err)
-			require.Equal(t, tc.wantKeyring, got)
+			gotLoc, values := keyringValues(t, src.Location.Reveal())
+			require.Equal(t, tc.wantLocation, gotLoc)
+			require.Equal(t, tc.wantKeyring, strings.Join(values, "|"))
 		})
 	}
 }
@@ -441,15 +544,14 @@ func TestCmdConfigKeyringMigrate_DryRun(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   "@h_dr",
-		Type:     "postgres",
-		Location: "postgres://alice:hunter2@db/sakila",
+		Location: location.Parse("postgres", "postgres://alice:hunter2@db/sakila"),
 	})
 
 	require.NoError(t, tr.Exec("config", "keyring", "migrate", "--all", "--dry-run"))
 
 	// Source unchanged.
 	src, _ := tr.Run.Config.Collection.Get("@h_dr")
-	require.Equal(t, "postgres://alice:hunter2@db/sakila", src.Location)
+	require.Equal(t, "postgres://alice:hunter2@db/sakila", src.Location.Reveal())
 	// Dry-run mints no IDs and writes nothing to the keyring; the planned
 	// output uses the literal "<new-id>" stand-in.
 	require.Contains(t, tr.Out.String(), "@h_dr")
@@ -465,30 +567,25 @@ func TestCmdConfigKeyringLs(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle:   "@sakila_ls",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${keyring:@sakila_ls/password}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:@sakila_ls/password}@db/sakila"),
 		},
 		source.Source{
 			Handle:   "@prod_pg_ls",
-			Type:     drivertype.Pg,
-			Location: "${keyring:@prod_pg_ls/dsn}",
+			Location: location.Parse(drivertype.Pg, "${keyring:@prod_pg_ls/dsn}"),
 		},
 		// Non-keyring placeholders MUST NOT appear in keyring-ls output.
 		source.Source{
 			Handle:   "@env_ls",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${env:DB_PW}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${env:DB_PW}@db/sakila"),
 		},
 		source.Source{
 			Handle:   "@file_ls",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${file:/etc/sq/secret}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${file:/etc/sq/secret}@db/sakila"),
 		},
 		// Plain inline source — should NOT appear in ls output.
 		source.Source{
 			Handle:   "@plain_ls",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:hunter2@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:hunter2@db/sakila"),
 		},
 	)
 
@@ -524,14 +621,12 @@ func TestCmdConfigKeyringLs_HandleAndDriverColumns(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle:   "@cols_pg",
-			Type:     drivertype.Pg,
-			Location: "${keyring:abc1234567}",
+			Location: location.Parse(drivertype.Pg, "${keyring:abc1234567}"),
 		},
 		// Non-keyring source: must be filtered out entirely.
 		source.Source{
 			Handle:   "@cols_my",
-			Type:     drivertype.MySQL,
-			Location: "${env:MY_DSN}",
+			Location: location.Parse(drivertype.MySQL, "${env:MY_DSN}"),
 		},
 	)
 	require.NoError(t, tr.Exec("config", "keyring", "ls", "--no-header"))
@@ -557,13 +652,11 @@ func TestCmdConfigKeyringLs_SharedRefShowsMultipleRows(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle:   "@primary_sh",
-			Type:     drivertype.Pg,
-			Location: "${keyring:" + sharedID + "}",
+			Location: location.Parse(drivertype.Pg, "${keyring:"+sharedID+"}"),
 		},
 		source.Source{
 			Handle:   "@replica_sh",
-			Type:     drivertype.Pg,
-			Location: "${keyring:" + sharedID + "}",
+			Location: location.Parse(drivertype.Pg, "${keyring:"+sharedID+"}"),
 		},
 	)
 
@@ -590,8 +683,7 @@ func TestCmdConfigKeyringLs_CompositionFiltersNonKeyring(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   "@compo",
-		Type:     drivertype.Pg,
-		Location: "postgres://${env:DB_USER}:${keyring:abc1234567}@${env:DB_HOST}/sakila",
+		Location: location.Parse(drivertype.Pg, "postgres://${env:DB_USER}:${keyring:abc1234567}@${env:DB_HOST}/sakila"),
 	})
 
 	require.NoError(t, tr.Exec("config", "keyring", "ls", "--no-header"))
@@ -610,8 +702,7 @@ func TestCmdConfigKeyringLs_HeaderRow(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Add(
 		source.Source{
 			Handle:   "@hdr",
-			Type:     drivertype.Pg,
-			Location: "${keyring:hdr_id}",
+			Location: location.Parse(drivertype.Pg, "${keyring:hdr_id}"),
 		},
 	)
 
@@ -641,19 +732,16 @@ func TestCmdConfigKeyringLs_JSON(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Add(
 		source.Source{
 			Handle:   "@a_js",
-			Type:     drivertype.Pg,
-			Location: "${keyring:abc1}",
+			Location: location.Parse(drivertype.Pg, "${keyring:abc1}"),
 		},
 		source.Source{
 			Handle:   "@b_js",
-			Type:     drivertype.MySQL,
-			Location: "${keyring:abc2}",
+			Location: location.Parse(drivertype.MySQL, "${keyring:abc2}"),
 		},
 		// env: must be filtered out of the JSON array too.
 		source.Source{
 			Handle:   "@env_js",
-			Type:     drivertype.Pg,
-			Location: "${env:DSN}",
+			Location: location.Parse(drivertype.Pg, "${env:DSN}"),
 		},
 	)
 	require.NoError(t, tr.Exec("config", "keyring", "ls", "--json"))
@@ -819,13 +907,11 @@ func TestCmdConfigKeyringMigrate_JSON_DryRun(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   "@m_pw",
-		Type:     "postgres",
-		Location: "postgres://alice:hunter2@db/sakila",
+		Location: location.Parse("postgres", "postgres://alice:hunter2@db/sakila"),
 	})
 	tr.Add(source.Source{
 		Handle:   "@m_skip",
-		Type:     "postgres",
-		Location: "postgres://alice@db/sakila", // no password -> skip
+		Location: location.Parse("postgres", "postgres://alice@db/sakila"), // no password -> skip
 	})
 
 	require.NoError(t, tr.Exec("config", "keyring", "migrate", "--all", "--dry-run", "--json"))
@@ -852,7 +938,7 @@ func TestCmdConfigKeyringMigrate_JSON_DryRun(t *testing.T) {
 	}
 	require.Equal(t, "planned", byHandle["@m_pw"])
 	require.Equal(t, "skip", byHandle["@m_skip"])
-	require.Contains(t, reasons["@m_skip"], "password")
+	require.Equal(t, "no secret to migrate", reasons["@m_skip"])
 }
 
 // TestCmdConfigKeyringMigrate_JSON_Apply: applied JSON envelope reports
@@ -864,8 +950,7 @@ func TestCmdConfigKeyringMigrate_JSON_Apply(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   "@m_pw_apply",
-		Type:     "postgres",
-		Location: "postgres://alice:hunter2@db/sakila",
+		Location: location.Parse("postgres", "postgres://alice:hunter2@db/sakila"),
 	})
 
 	require.NoError(t, tr.Exec("config", "keyring", "migrate", "--all", "--json"))
@@ -912,8 +997,7 @@ func TestCmdConfigKeyringMigrate_RollbackOnSaveFailure(t *testing.T) {
 	const origLoc = "postgres://alice:hunter2@db/sakila"
 	tr.Add(source.Source{
 		Handle:   "@rb_src",
-		Type:     "postgres",
-		Location: origLoc,
+		Location: location.Parse("postgres", origLoc),
 	})
 	// Swap in a failing store AFTER initial setup so the source-add
 	// Save() above still succeeds. Now any further Save errors.
@@ -927,7 +1011,7 @@ func TestCmdConfigKeyringMigrate_RollbackOnSaveFailure(t *testing.T) {
 	// original DSN, not a ${keyring:...} placeholder.
 	src, getErr := tr.Run.Config.Collection.Get("@rb_src")
 	require.NoError(t, getErr)
-	require.Equal(t, origLoc, src.Location,
+	require.Equal(t, origLoc, src.Location.Reveal(),
 		"rollback must restore the original Location")
 
 	// JSON envelope carries the failed row with a "rolled back" hint.
@@ -948,13 +1032,11 @@ func TestCmdConfigKeyringMigrate_Completion(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Add(
 		source.Source{
 			Handle:   "@mig_a",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:hunter2@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:hunter2@db/sakila"),
 		},
 		source.Source{
 			Handle:   "@mig_b",
-			Type:     drivertype.Pg,
-			Location: "postgres://bob:s3cr3t@db/sakila2",
+			Location: location.Parse(drivertype.Pg, "postgres://bob:s3cr3t@db/sakila2"),
 		},
 	)
 
@@ -983,17 +1065,21 @@ func TestCmdConfigKeyringMigrate_HidesSkipsByDefault(t *testing.T) {
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(
-		source.Source{Handle: "@hide_pg", Type: drivertype.Pg, Location: "postgres://alice:hunter2@db/sakila"},
-		source.Source{Handle: "@hide_csv", Type: "csv", Location: "/data/file.csv"},
-		source.Source{Handle: "@hide_nopw", Type: drivertype.Pg, Location: "postgres://alice@db/sakila"},
+		source.Source{
+			Handle:   "@hide_pg",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:hunter2@db/sakila"),
+		},
+		source.Source{Handle: "@hide_csv", Location: location.Parse("csv", "/data/file.csv")},
+		source.Source{
+			Handle: "@hide_nopw", Location: location.Parse(drivertype.Pg, "postgres://alice@db/sakila"),
+		},
 	)
 
 	require.NoError(t, tr.Exec("config", "keyring", "migrate", "--all", "--yes"))
 
 	out := tr.Out.String()
 	require.Contains(t, out, "@hide_pg") // the migrating source is shown
-	require.NotContains(t, out, "no credentials")
-	require.NotContains(t, out, "no password")
+	require.NotContains(t, out, "no secret")
 	require.NotContains(t, out, "@hide_csv")
 	require.NotContains(t, out, "@hide_nopw")
 }
@@ -1006,8 +1092,10 @@ func TestCmdConfigKeyringMigrate_NothingToMigrate(t *testing.T) {
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(
-		source.Source{Handle: "@nm_csv", Type: "csv", Location: "/data/a.csv"},
-		source.Source{Handle: "@nm_nopw", Type: drivertype.Pg, Location: "postgres://alice@db/sakila"},
+		source.Source{Handle: "@nm_csv", Location: location.Parse("csv", "/data/a.csv")},
+		source.Source{
+			Handle: "@nm_nopw", Location: location.Parse(drivertype.Pg, "postgres://alice@db/sakila"),
+		},
 	)
 	// "n" on stdin would cancel if a prompt fired; it must not, because the
 	// command short-circuits before prompting when nothing is actionable.
@@ -1018,7 +1106,7 @@ func TestCmdConfigKeyringMigrate_NothingToMigrate(t *testing.T) {
 	require.Contains(t, tr.Out.String(), "Nothing to migrate")
 	csv, err := tr.Run.Config.Collection.Get("@nm_csv")
 	require.NoError(t, err)
-	require.Equal(t, "/data/a.csv", csv.Location)
+	require.Equal(t, "/data/a.csv", csv.Location.Reveal())
 }
 
 // TestCmdConfigKeyringMigrate_JSON_NothingActionable verifies that a JSON-mode
@@ -1028,7 +1116,7 @@ func TestCmdConfigKeyringMigrate_JSON_NothingActionable(t *testing.T) {
 	gokeyring.MockInit()
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
-	tr.Add(source.Source{Handle: "@js_csv", Type: "csv", Location: "/tmp/x.csv"})
+	tr.Add(source.Source{Handle: "@js_csv", Location: location.Parse("csv", "/tmp/x.csv")})
 	counter := &countingConfigStore{Store: tr.Run.ConfigStore}
 	tr.Run.ConfigStore = counter
 
@@ -1045,9 +1133,9 @@ func TestCmdConfigKeyringMigrate_AtomicSingleSave(t *testing.T) {
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(
-		source.Source{Handle: "@as_a", Type: "postgres", Location: "postgres://u:p1@db/a"},
-		source.Source{Handle: "@as_b", Type: "postgres", Location: "postgres://u:p2@db/b"},
-		source.Source{Handle: "@as_c", Type: "postgres", Location: "postgres://u:p3@db/c"},
+		source.Source{Handle: "@as_a", Location: location.Parse("postgres", "postgres://u:p1@db/a")},
+		source.Source{Handle: "@as_b", Location: location.Parse("postgres", "postgres://u:p2@db/b")},
+		source.Source{Handle: "@as_c", Location: location.Parse("postgres", "postgres://u:p3@db/c")},
 	)
 	counter := &countingConfigStore{Store: tr.Run.ConfigStore}
 	tr.Run.ConfigStore = counter
@@ -1059,7 +1147,7 @@ func TestCmdConfigKeyringMigrate_AtomicSingleSave(t *testing.T) {
 	for _, h := range []string{"@as_a", "@as_b", "@as_c"} {
 		src, err := tr.Run.Config.Collection.Get(h)
 		require.NoError(t, err)
-		require.Contains(t, src.Location, "${keyring:", "%s should be migrated", h)
+		require.Contains(t, src.Location.Reveal(), "${keyring:", "%s should be migrated", h)
 	}
 }
 
@@ -1075,8 +1163,8 @@ func TestCmdConfigKeyringMigrate_AtomicRollbackMultiSource(t *testing.T) {
 	const locA = "postgres://alice:hunter2@db/sakila"
 	const locB = "postgres://bob:s3cr3t@db/sakila2"
 	tr.Add(
-		source.Source{Handle: "@arb_a", Type: "postgres", Location: locA},
-		source.Source{Handle: "@arb_b", Type: "postgres", Location: locB},
+		source.Source{Handle: "@arb_a", Location: location.Parse("postgres", locA)},
+		source.Source{Handle: "@arb_b", Location: location.Parse("postgres", locB)},
 	)
 	// Fail the save (after the tr.Add setup save), so the single end-of-run
 	// save fails and the whole batch must roll back.
@@ -1088,10 +1176,10 @@ func TestCmdConfigKeyringMigrate_AtomicRollbackMultiSource(t *testing.T) {
 
 	a, err := tr.Run.Config.Collection.Get("@arb_a")
 	require.NoError(t, err)
-	require.Equal(t, locA, a.Location, "@arb_a must be rolled back")
+	require.Equal(t, locA, a.Location.Reveal(), "@arb_a must be rolled back")
 	b, err := tr.Run.Config.Collection.Get("@arb_b")
 	require.NoError(t, err)
-	require.Equal(t, locB, b.Location, "@arb_b must be rolled back")
+	require.Equal(t, locB, b.Location.Reveal(), "@arb_b must be rolled back")
 }
 
 // TestCmdConfigKeyringMigrate_JSON_SkipsPrompt verifies the documented
@@ -1109,8 +1197,7 @@ func TestCmdConfigKeyringMigrate_JSON_SkipsPrompt(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   "@js_prompt",
-		Type:     "postgres",
-		Location: "postgres://alice:hunter2@db/sakila",
+		Location: location.Parse("postgres", "postgres://alice:hunter2@db/sakila"),
 	})
 	// Pipe "n\n" so the y/N prompt — if reached — would answer "no".
 	tr.PipeStdin("n\n")
@@ -1128,7 +1215,7 @@ func TestCmdConfigKeyringMigrate_JSON_SkipsPrompt(t *testing.T) {
 
 	// Sanity: source's Location is now a placeholder.
 	src, _ := tr.Run.Config.Collection.Get("@js_prompt")
-	require.Contains(t, src.Location, "${keyring:")
+	require.Contains(t, src.Location.Reveal(), "${keyring:")
 }
 
 // TestCmdConfigKeyringMigrate_ConfigFormatJSON_SkipsPrompt verifies
@@ -1152,8 +1239,7 @@ func TestCmdConfigKeyringMigrate_ConfigFormatJSON_SkipsPrompt(t *testing.T) {
 
 	tr.Add(source.Source{
 		Handle:   "@cfg_json",
-		Type:     "postgres",
-		Location: "postgres://alice:hunter2@db/sakila",
+		Location: location.Parse("postgres", "postgres://alice:hunter2@db/sakila"),
 	})
 	// Pipe "n\n" so the y/N prompt (if reached) would answer "no".
 	tr.PipeStdin("n\n")
@@ -1175,7 +1261,7 @@ func TestCmdConfigKeyringMigrate_ConfigFormatJSON_SkipsPrompt(t *testing.T) {
 	// Sanity: source's Location is now a placeholder.
 	src, err := tr.Run.Config.Collection.Get("@cfg_json")
 	require.NoError(t, err)
-	require.Contains(t, src.Location, "${keyring:")
+	require.Contains(t, src.Location.Reveal(), "${keyring:")
 }
 
 // TestCmdConfigKeyringMigrate_PromptAbort verifies that answering "n" at the
@@ -1189,8 +1275,7 @@ func TestCmdConfigKeyringMigrate_PromptAbort(t *testing.T) {
 	const origLoc = "postgres://alice:hunter2@db/sakila"
 	tr.Add(source.Source{
 		Handle:   "@pa_src",
-		Type:     "postgres",
-		Location: origLoc,
+		Location: location.Parse("postgres", origLoc),
 	})
 
 	// Answer "no" at the prompt.
@@ -1202,10 +1287,10 @@ func TestCmdConfigKeyringMigrate_PromptAbort(t *testing.T) {
 	// Declining changes nothing; the source Location must be unchanged.
 	src, err := tr.Run.Config.Collection.Get("@pa_src")
 	require.NoError(t, err)
-	require.Equal(t, origLoc, src.Location, "abort must not modify the Location")
+	require.Equal(t, origLoc, src.Location.Reveal(), "abort must not modify the Location")
 
 	// No keyring entry written: Location still lacks a ${keyring:...} placeholder.
-	require.NotContains(t, src.Location, "${keyring:")
+	require.NotContains(t, src.Location.Reveal(), "${keyring:")
 
 	// The plan/prompt text must appear so the user can see what would run.
 	require.Contains(t, tr.Out.String(), "@pa_src")
@@ -1222,8 +1307,7 @@ func TestCmdConfigKeyringMigrate_PromptProceedEmptyAborts(t *testing.T) {
 	const origLoc = "postgres://alice:hunter2@db/sakila"
 	tr.Add(source.Source{
 		Handle:   "@pe_src",
-		Type:     "postgres",
-		Location: origLoc,
+		Location: location.Parse("postgres", origLoc),
 	})
 
 	// Empty input (just Enter) defaults to "no", which cancels (non-zero).
@@ -1233,8 +1317,8 @@ func TestCmdConfigKeyringMigrate_PromptProceedEmptyAborts(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get("@pe_src")
 	require.NoError(t, err)
-	require.Equal(t, origLoc, src.Location, "empty Enter must abort and leave Location unchanged")
-	require.NotContains(t, src.Location, "${keyring:")
+	require.Equal(t, origLoc, src.Location.Reveal(), "empty Enter must abort and leave Location unchanged")
+	require.NotContains(t, src.Location.Reveal(), "${keyring:")
 }
 
 // TestCmdConfigKeyringMigrate_PromptProceed verifies that answering "y" at the
@@ -1247,8 +1331,7 @@ func TestCmdConfigKeyringMigrate_PromptProceed(t *testing.T) {
 	const origLoc = "postgres://alice:hunter2@db/sakila"
 	tr.Add(source.Source{
 		Handle:   "@pp_src",
-		Type:     "postgres",
-		Location: origLoc,
+		Location: location.Parse("postgres", origLoc),
 	})
 
 	// Answer "yes" at the prompt.
@@ -1258,13 +1341,9 @@ func TestCmdConfigKeyringMigrate_PromptProceed(t *testing.T) {
 	src, err := tr.Run.Config.Collection.Get("@pp_src")
 	require.NoError(t, err)
 
-	// Location must now be a bare ${keyring:<id>} placeholder.
-	id := extractKeyringID(t, src.Location)
-
-	// The keyring entry must hold the original DSN verbatim.
-	got, err := gokeyring.Get("sq", id)
-	require.NoError(t, err)
-	require.Equal(t, origLoc, got)
+	gotLoc, values := keyringValues(t, src.Location.Reveal())
+	require.Equal(t, "postgres://alice:${keyring:ID}@db/sakila", gotLoc)
+	require.Equal(t, []string{"hunter2"}, values)
 }
 
 // TestCmdConfigKeyringMigrate_SingleHandle verifies that passing a single
@@ -1278,13 +1357,11 @@ func TestCmdConfigKeyringMigrate_SingleHandle(t *testing.T) {
 	const loc2 = "postgres://bob:secret99@db2/northwind"
 	tr.Add(source.Source{
 		Handle:   "@h1",
-		Type:     "postgres",
-		Location: loc1,
+		Location: location.Parse("postgres", loc1),
 	})
 	tr.Add(source.Source{
 		Handle:   "@h2",
-		Type:     "postgres",
-		Location: loc2,
+		Location: location.Parse("postgres", loc2),
 	})
 
 	require.NoError(t, tr.Exec("config", "keyring", "migrate", "@h1", "--yes"))
@@ -1292,15 +1369,14 @@ func TestCmdConfigKeyringMigrate_SingleHandle(t *testing.T) {
 	// @h1 must be migrated.
 	src1, err := tr.Run.Config.Collection.Get("@h1")
 	require.NoError(t, err)
-	id := extractKeyringID(t, src1.Location)
-	got, err := gokeyring.Get("sq", id)
-	require.NoError(t, err)
-	require.Equal(t, loc1, got)
+	gotLoc, values := keyringValues(t, src1.Location.Reveal())
+	require.Equal(t, "postgres://alice:${keyring:ID}@db/sakila", gotLoc)
+	require.Equal(t, []string{"hunter2"}, values)
 
 	// @h2 must be untouched.
 	src2, err := tr.Run.Config.Collection.Get("@h2")
 	require.NoError(t, err)
-	require.Equal(t, loc2, src2.Location, "@h2 must not be migrated when only @h1 was specified")
+	require.Equal(t, loc2, src2.Location.Reveal(), "@h2 must not be migrated when only @h1 was specified")
 }
 
 // TestCmdConfigKeyringMigrate_RequiresHandleOrAll verifies that running
@@ -1340,18 +1416,15 @@ func TestCmdConfigKeyringMigrate_MixedCollection(t *testing.T) {
 
 	tr.Add(source.Source{
 		Handle:   "@mc_eligible",
-		Type:     "postgres",
-		Location: eligibleLoc,
+		Location: location.Parse("postgres", eligibleLoc),
 	})
 	tr.Add(source.Source{
 		Handle:   "@mc_nopass",
-		Type:     "postgres",
-		Location: noPassLoc,
+		Location: location.Parse("postgres", noPassLoc),
 	})
 	tr.Add(source.Source{
 		Handle:   "@mc_file",
-		Type:     "xlsx",
-		Location: fileLoc,
+		Location: location.Parse("xlsx", fileLoc),
 	})
 
 	// -v so the skipped sources (and their reasons) appear in the output.
@@ -1360,25 +1433,23 @@ func TestCmdConfigKeyringMigrate_MixedCollection(t *testing.T) {
 	// The eligible source must be migrated.
 	srcEligible, err := tr.Run.Config.Collection.Get("@mc_eligible")
 	require.NoError(t, err)
-	id := extractKeyringID(t, srcEligible.Location)
-	got, err := gokeyring.Get("sq", id)
-	require.NoError(t, err)
-	require.Equal(t, eligibleLoc, got)
+	gotLoc, values := keyringValues(t, srcEligible.Location.Reveal())
+	require.Equal(t, "postgres://alice:${keyring:ID}@db/sakila", gotLoc)
+	require.Equal(t, []string{"hunter2"}, values)
 
 	// The no-password source must be unchanged.
 	srcNoPass, err := tr.Run.Config.Collection.Get("@mc_nopass")
 	require.NoError(t, err)
-	require.Equal(t, noPassLoc, srcNoPass.Location)
+	require.Equal(t, noPassLoc, srcNoPass.Location.Reveal())
 
 	// The file source must be unchanged.
 	srcFile, err := tr.Run.Config.Collection.Get("@mc_file")
 	require.NoError(t, err)
-	require.Equal(t, fileLoc, srcFile.Location)
+	require.Equal(t, fileLoc, srcFile.Location.Reveal())
 
 	// Skip reasons must appear in output.
 	out := tr.Out.String()
-	require.Contains(t, out, "no password")
-	require.Contains(t, out, "no credentials")
+	require.Equal(t, 2, strings.Count(out, "no secret to migrate"))
 }
 
 // TestCmdConfigKeyringLs_Statuses verifies the three-state classification:
@@ -1397,14 +1468,12 @@ func TestCmdConfigKeyringLs_Statuses(t *testing.T) {
 	tr.Add(
 		source.Source{
 			Handle:   "@ref_pg",
-			Type:     drivertype.Pg,
-			Location: "${keyring:ref1234567}",
+			Location: location.Parse(drivertype.Pg, "${keyring:ref1234567}"),
 		},
 		// A missing entry: source references it, but it is NOT in the keyring.
 		source.Source{
 			Handle:   "@missing_pg",
-			Type:     drivertype.Pg,
-			Location: "${keyring:gone7654321}",
+			Location: location.Parse(drivertype.Pg, "${keyring:gone7654321}"),
 		},
 	)
 
@@ -1437,16 +1506,14 @@ func TestCmdConfigKeyringRm_Completion_TolerantOfMalformedSource(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Add(
 		source.Source{
 			Handle:   "@good_completion",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${keyring:goodid}@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${keyring:goodid}@db/sakila"),
 		},
 		// Unclosed "${" — ExtractRefs returns an error. The completion
 		// function must skip this source rather than blow up or stop
 		// producing candidates altogether.
 		source.Source{
 			Handle:   "@bad_completion",
-			Type:     drivertype.Pg,
-			Location: "postgres://alice:${env:UNCLOSED@db/sakila",
+			Location: location.Parse(drivertype.Pg, "postgres://alice:${env:UNCLOSED@db/sakila"),
 		},
 	)
 
@@ -1479,8 +1546,7 @@ func TestCmdConfigKeyringPrune_MalformedSourceAbortsWithoutDeleting(t *testing.T
 	// and an unclosed ${ that makes ExtractRefs return an error.
 	tr.Add(source.Source{
 		Handle:   "@bad_src",
-		Type:     drivertype.Pg,
-		Location: "postgres://u:${keyring:keepme1234}@host/db?x=${env:UNCLOSED",
+		Location: location.Parse(drivertype.Pg, "postgres://u:${keyring:keepme1234}@host/db?x=${env:UNCLOSED"),
 	})
 
 	err := tr.Exec("config", "keyring", "prune")
@@ -1507,8 +1573,7 @@ func TestCmdConfigKeyringLs_MalformedSourceErrors(t *testing.T) {
 
 	tr.Add(source.Source{
 		Handle:   "@bad_ls",
-		Type:     drivertype.Pg,
-		Location: "postgres://u:${keyring:keepme1234}@host/db?x=${env:UNCLOSED",
+		Location: location.Parse(drivertype.Pg, "postgres://u:${keyring:keepme1234}@host/db?x=${env:UNCLOSED"),
 	})
 
 	err := tr.Exec("config", "keyring", "ls")
@@ -1527,8 +1592,7 @@ func TestCmdConfigKeyringPrune_DeletesOrphans(t *testing.T) {
 
 	tr.Add(source.Source{
 		Handle:   "@keep_pg",
-		Type:     drivertype.Pg,
-		Location: "${keyring:keep1234567}",
+		Location: location.Parse(drivertype.Pg, "${keyring:keep1234567}"),
 	})
 
 	require.NoError(t, tr.Exec("config", "keyring", "prune"))
@@ -1560,8 +1624,7 @@ func TestCmdConfigKeyringPrune_NothingToPrune(t *testing.T) {
 	require.NoError(t, keyring.NewStore().Set(th.Context, "keep7654321", "live"))
 	tr.Add(source.Source{
 		Handle:   "@keep2",
-		Type:     drivertype.Pg,
-		Location: "${keyring:keep7654321}",
+		Location: location.Parse(drivertype.Pg, "${keyring:keep7654321}"),
 	})
 
 	require.NoError(t, tr.Exec("config", "keyring", "prune"))
@@ -1710,4 +1773,49 @@ func (w *failingKeyringWriter) Migrate(_ []output.KeyringMigrateRow, _ bool) err
 
 func (w *failingKeyringWriter) Prune(_ []output.KeyringPruneRow, _ bool) error {
 	return errz.New("simulated prune writer failure")
+}
+
+// TestCmdConfigKeyringMigrate_ShowsSecretLeft verifies that migrate always shows a
+// source that it skips if its secret stays in sq.yml, and not only with -v.
+func TestCmdConfigKeyringMigrate_ShowsSecretLeft(t *testing.T) {
+	const left = "postgres://alice:hunter2@db:5432x/sakila"
+	const reason = "invalid postgres location"
+	add := func(tr *testrun.TestRun, handle, loc string) {
+		tr.Add(source.Source{Handle: handle, Location: location.Parse(drivertype.Pg, loc)})
+	}
+
+	t.Run("text", func(t *testing.T) {
+		gokeyring.MockInit()
+		tr := testrun.New(testh.New(t).Context, t, nil)
+		add(tr, "@left", left)
+		add(tr, "@none", "postgres://alice@db/sakila")
+
+		// Nothing can be migrated, so there's no prompt.
+		require.NoError(t, tr.Exec("config", "keyring", "migrate", "--all"))
+		out := tr.Out.String()
+		require.Contains(t, out, "@left")
+		require.Contains(t, out, reason)
+		require.NotContains(t, out, "@none")
+		require.NotContains(t, out, "hunter2")
+	})
+
+	t.Run("json", func(t *testing.T) {
+		gokeyring.MockInit()
+		tr := testrun.New(testh.New(t).Context, t, nil)
+		add(tr, "@left", left)
+		add(tr, "@none", "postgres://alice@db/sakila")
+		add(tr, "@moved", "postgres://alice:hunter2@db/sakila")
+
+		require.NoError(t, tr.Exec("config", "keyring", "migrate", "--all", "--json"))
+		var got struct {
+			Rows []output.KeyringMigrateRow `json:"rows"`
+		}
+		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
+		require.Len(t, got.Rows, 2)
+		require.Equal(t, "@moved", got.Rows[0].Handle)
+		require.Equal(t, output.KeyringMigrateStatusMigrated, got.Rows[0].Status)
+		require.Equal(t, "@left", got.Rows[1].Handle)
+		require.Equal(t, output.KeyringMigrateStatusSkip, got.Rows[1].Status)
+		require.Contains(t, got.Rows[1].Reason, reason)
+	})
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
 // execRecorder is a sqlz.DB that records the last statement passed
@@ -28,7 +29,7 @@ func (r *execRecorder) ExecContext(_ context.Context, query string, _ ...any) (s
 func TestKindUUID_CreateTable(t *testing.T) {
 	require.Equal(t, "UUID TEXT", DBTypeForKind(kind.UUID))
 
-	stmt := buildCreateTableStmt(&schema.Table{
+	stmt := buildCreateTableStmt(tablefq.New("t"), &schema.Table{
 		Name: "t",
 		Cols: []*schema.Column{{Name: "id", Kind: kind.UUID, NotNull: true, HasDefault: true}},
 	})

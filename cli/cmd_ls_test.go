@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // TestBug520_LsShowsPassword tests https://github.com/neilotoole/sq/issues/520.
@@ -74,24 +75,24 @@ func TestLs_ShortConnectionStrings(t *testing.T) {
 
 	tr := testrun.New(t.Context(), t, nil).Add(
 		source.Source{
-			Handle: "@mysqlfield", Type: drivertype.MSSQL,
-			Location: `Server=db;DSN="alice@example.com:synthetic/part@tcp(db:3306)/reports"`,
+			Handle:   "@mysqlfield",
+			Location: location.Parse(drivertype.MSSQL, `Server=db;DSN="alice@example.com:synthetic/part@tcp(db:3306)/reports"`),
 		},
 		source.Source{
-			Handle: "@urlfield", Type: drivertype.MSSQL,
-			Location: `Server=db;URL="https://example.test/report;access_token=synthetic"`,
+			Handle:   "@urlfield",
+			Location: location.Parse(drivertype.MSSQL, `Server=db;URL="https://example.test/report;access_token=synthetic"`),
 		},
 		source.Source{
-			Handle: "@pg", Type: drivertype.Pg,
-			Location: `${env:PG_DSN} password=synthetic dbname=reports`,
+			Handle:   "@pg",
+			Location: location.Parse(drivertype.Pg, `${env:PG_DSN} password=synthetic dbname=reports`),
 		},
 	)
 	require.NoError(t, tr.Exec("ls"))
 	got := tr.OutString()
 	require.NotContains(t, got, "synthetic")
-	require.Contains(t, got, `DSN="alice@example.com:xxxxx@tcp(db:3306)/reports"`)
-	require.Contains(t, got, `URL="https://example.test/report;access_token=xxxxx"`)
-	require.Contains(t, got, `${env:PG_DSN} password=xxxxx dbname=reports`)
+	require.Contains(t, got, "Server=db;DSN=xxxxx\n") // SQL Server has no such field, so all of it is masked.
+	require.Contains(t, got, "Server=db;URL=xxxxx")
+	require.Contains(t, got, `${env:PG_DSN}xxxxx`)
 }
 
 // TestRevealFlagConfigPrecedence tests
@@ -240,14 +241,13 @@ func TestExpandRevealMatrix(t *testing.T) {
 		},
 		{
 			// Shape B: the placeholder is embedded in the password field of a
-			// URL. Without --expand the redactor masks the password position
-			// (the placeholder text is consumed along with the credential).
-			// With --reveal the raw location is shown verbatim. With
+			// URL. Without --expand the placeholder is shown, because it isn't
+			// a secret. With --reveal the raw location is shown verbatim. With
 			// --expand the env var is resolved and then the password redacted
 			// (or shown with --reveal).
 			shape:      "B_composition_env",
 			loc:        composeLoc,
-			none:       []string{"postgres://alice:" + redactedPass + "@db/sakila"},
+			none:       []string{composeLoc},
 			reveal:     []string{composeLoc},
 			expand:     []string{"postgres://alice:" + redactedPass + "@db/sakila"},
 			revealExpd: []string{"postgres://alice:" + envPass + "@db/sakila"},
@@ -298,8 +298,7 @@ func TestExpandRevealMatrix(t *testing.T) {
 					tr := testrun.New(t.Context(), t, nil)
 					require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 						Handle:   "@matrix",
-						Type:     drivertype.Pg,
-						Location: c.loc,
+						Location: location.Parse(drivertype.Pg, c.loc),
 					}))
 
 					require.NoError(t, tr.Exec(combo.args...))
@@ -339,13 +338,11 @@ func TestExpandLenient_PartialFailure(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@ok",
-		Type:     drivertype.Pg,
-		Location: "${keyring:ok_id}",
+		Location: location.Parse(drivertype.Pg, "${keyring:ok_id}"),
 	}))
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@missing",
-		Type:     drivertype.Pg,
-		Location: "${keyring:missing_id}",
+		Location: location.Parse(drivertype.Pg, "${keyring:missing_id}"),
 	}))
 
 	require.NoError(t, tr.Exec("ls", "-v", "--expand"),
@@ -392,8 +389,7 @@ func TestExpand_PerCommandWiring(t *testing.T) {
 	makeSrc := func() *source.Source {
 		return &source.Source{
 			Handle:   "@h",
-			Type:     drivertype.Pg,
-			Location: placeholder,
+			Location: location.Parse(drivertype.Pg, placeholder),
 		}
 	}
 
@@ -574,8 +570,7 @@ func TestExpandCentral_GroupCmd(t *testing.T) {
 			tr := testrun.New(t.Context(), t, nil)
 			require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 				Handle:   "@group_expand",
-				Type:     drivertype.Pg,
-				Location: loc,
+				Location: location.Parse(drivertype.Pg, loc),
 			}))
 
 			require.NoError(t, tr.Exec(tc.args...))
@@ -595,12 +590,12 @@ func TestCmdLs_SignedHTTPQuery(t *testing.T) {
 		t.Run(format, func(t *testing.T) {
 			tr := testrun.New(t.Context(), t, nil)
 			tr.Add(source.Source{
-				Handle:   "@report",
-				Type:     drivertype.CSV,
-				Location: "https://example.test/data.csv?part=1&sig=${env:SQ_TEST_SIGNED_QUERY}&key=" + canary,
+				Handle: "@report",
+				Location: location.Parse(drivertype.CSV,
+					"https://example.test/data.csv?part=1&sig=${env:SQ_TEST_SIGNED_QUERY}&key="+canary),
 			})
 			require.NoError(t, tr.Exec("ls", format, "--expand"))
-			require.Contains(t, tr.OutString(), "part=1")
+			require.Contains(t, tr.OutString(), "part=xxxxx")
 			require.Contains(t, tr.OutString(), "sig=xxxxx")
 			require.Contains(t, tr.OutString(), "key=xxxxx")
 			require.NotContains(t, tr.OutString(), canary)

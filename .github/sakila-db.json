@@ -29,7 +29,7 @@
     "port": 9000,
     "env": "SQ_TEST_SRC__SAKILA_CH",
     "dsn": "clickhouse://sakila:p_ssW0rd@localhost:9000?database=sakila",
-    "tags": ["26.11", "26.8", "26.3", "25.8"]
+    "tags": ["26.12", "26.8", "26.3", "25.8"]
   },
   "oracle": {
     "port": 1521,
@@ -41,6 +41,15 @@
     "port": 4001,
     "env": "SQ_TEST_SRC__SAKILA_RQ",
     "dsn": "rqlite://sakila:p_ssW0rd@localhost:4001?disableClusterDiscovery=true",
-    "tags": ["10"]
+    "tags": ["10.11"]
+  },
+  "cassandra": {
+    "port": 9042,
+    "env": "SQ_TEST_SRC__SAKILA_CASS",
+    "dsn": "cassandra://sakila:p_ssW0rd@localhost:9042/sakila",
+    "container_env": {
+      "JVM_EXTRA_OPTS": "-Dcassandra.skip_wait_for_gossip_to_settle=0 -Dcassandra.config.allow_system_properties=true -Dcassandra.settings.materialized_views_enabled=true"
+    },
+    "tags": ["5", "4"]
   }
 }

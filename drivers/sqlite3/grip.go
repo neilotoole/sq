@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -26,6 +28,7 @@ type grip struct {
 	src      *source.Source
 	drvr     *driveri
 	semver   driver.SemverCache
+	readOnly bool
 
 	// closeOnce and closeErr are used to ensure that Close is only called once.
 	// This is particularly relevant to sqlite, as calling Close multiple times
@@ -46,6 +49,16 @@ func (g *grip) SQLDriver() driver.SQLDriver {
 // Source implements driver.Grip.
 func (g *grip) Source() *source.Source {
 	return g.src
+}
+
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, g.readOnly
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
 }
 
 // TableMetadata implements driver.Grip.
@@ -96,9 +109,10 @@ func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool) (*metadata.
 		return nil, err
 	}
 
-	const q = "SELECT sqlite_version(), (SELECT name FROM pragma_database_list ORDER BY seq limit 1);"
+	const q = `SELECT sqlite_version(), name, COALESCE(file, '') FROM pragma_database_list ORDER BY seq LIMIT 1`
 
-	err = g.db.QueryRowContext(ctx, q).Scan(&md.DBVersion, &md.Schema)
+	var dbFile string // Empty for an in-memory database.
+	err = g.db.QueryRowContext(ctx, q).Scan(&md.DBVersion, &md.Schema, &dbFile)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -112,23 +126,20 @@ func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool) (*metadata.
 
 	md.DBProduct = "SQLite3 v" + md.DBVersion
 
-	fi, err := os.Stat(fp)
-	if err != nil {
-		return nil, errw(err)
+	if dbFile != "" {
+		var fi os.FileInfo
+		if fi, err = os.Stat(fp); err != nil {
+			return nil, errw(err)
+		}
+		size := fi.Size()
+		md.Size = &size
 	}
 
-	size := fi.Size()
-	md.Size = &size
-	md.Name = fi.Name()
-	md.FQName = fi.Name() + "." + md.Schema
+	md.Name = filepath.Base(fp)
+	md.FQName = md.Name + "." + md.Schema
 	// SQLite doesn't support catalog, but we conventionally set it to "default"
-	md.Catalog = "default"
+	md.Catalog = defaultCatalog
 	md.Location = g.src.Location
-
-	md.DBProperties, err = getDBProperties(ctx, g.db)
-	if err != nil {
-		return nil, err
-	}
 
 	if noSchema {
 		return md, nil

@@ -25,9 +25,17 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
+
+// hangTimeout is how long a test in this file waits before it treats a diff as
+// hung. A passing diff takes about a second at most, but far longer on an
+// overloaded machine, so the limit is generous. Keep it well below the time
+// that the billion-row views in these tests take to read (over two minutes on
+// a fast machine): a diff that fails to cancel such a read must hit the limit.
+const hangTimeout = time.Minute
 
 // TestDiff_Data_ConnMaxOpen verifies that a data diff doesn't hang when a
 // source's conn.max-open is too low for the diff's concurrent data queries.
@@ -47,8 +55,8 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 		name string
 		// maxOpen is conn.max-open for each source. Zero leaves it unset.
 		maxOpen int
-		// baseMaxOpen is conn.max-open in base config. Drivers do not apply
-		// it to their pools yet. See #1687.
+		// baseMaxOpen is conn.max-open in base config, which applies to a
+		// source that doesn't set the option itself. See #2245.
 		baseMaxOpen int
 		// sameSrc diffs the source @left against itself, rather than against
 		// @right.
@@ -75,7 +83,13 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 			wantErr: "needs two connections",
 		},
 		{name: "same_source_max_open_2", maxOpen: 2, sameSrc: true, tables: []string{"t1", "t2"}},
-		{name: "same_source_base_max_open_1", baseMaxOpen: 1, sameSrc: true, tables: []string{"t1", "t2"}},
+		{
+			name:        "same_source_base_max_open_1",
+			baseMaxOpen: 1,
+			sameSrc:     true,
+			tables:      []string{"t1", "t2"},
+			wantErr:     "needs two connections",
+		},
 		{name: "same_source_all_tables_max_open_1", maxOpen: 1, sameSrc: true, wantErr: "needs two connections"},
 		{name: "same_source_all_tables_max_open_2", maxOpen: 2, sameSrc: true},
 		{name: "same_source_all_tables_max_open_3", maxOpen: 3, sameSrc: true},
@@ -111,7 +125,7 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 				}
 			}
 
-			ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+			ctx, cancel := context.WithTimeout(th.Context, hangTimeout)
 			defer cancel()
 			baseOpts := options.Options{tuning.OptRecBufSize.Key(): 16}
 			if tc.baseMaxOpen > 0 {
@@ -174,7 +188,7 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 
 			var r result
 			select {
-			case <-time.After(15 * time.Second):
+			case <-time.After(hangTimeout + 15*time.Second):
 				t.Fatal("diff didn't return")
 			case r = <-resultCh:
 			}
@@ -207,8 +221,7 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 func newSQLiteDiffSource(th *testh.Helper, dir, handle string, tables []string, rows, shift int) *source.Source {
 	src := &source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db")),
 	}
 	for i, tbl := range tables {
 		th.ExecSQL(src, "CREATE TABLE "+tbl+" (v INTEGER)")
@@ -227,7 +240,7 @@ func newCSVDiffSource(t *testing.T, dir, handle string, rows int) *source.Source
 	}
 	loc := filepath.Join(dir, strings.TrimPrefix(handle, "@")+".csv")
 	require.NoError(t, os.WriteFile(loc, []byte(sb.String()), 0o600))
-	return &source.Source{Handle: handle, Type: drivertype.CSV, Location: loc}
+	return &source.Source{Handle: handle, Location: location.Parse(drivertype.CSV, loc)}
 }
 
 // A data query error must cancel overview and schema work even when one source
@@ -238,13 +251,11 @@ func TestDiff_All_ConnMaxOpen_CancelsMetadata(t *testing.T) {
 	th := testh.New(t)
 	left := source.Source{
 		Handle:   "@left",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "left.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "left.db")),
 	}
 	right := source.Source{
 		Handle:   "@right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "right.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "right.db")),
 	}
 	th.ExecSQL(&left, `CREATE VIEW a_slow AS
 WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 1000000000)
@@ -255,7 +266,7 @@ SELECT i FROM seq`)
 SELECT CASE WHEN v = 2 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM b_values`)
 	right.Options = options.Options{driver.OptConnMaxOpen.Key(): 1}
 
-	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+	ctx, cancel := context.WithTimeout(th.Context, hangTimeout)
 	defer cancel()
 	tr := testrun.New(ctx, t, nil).Hush().Add(left, right)
 	err := tr.Exec("diff", "--all", "--stop", "0", left.Handle, right.Handle)
@@ -268,13 +279,11 @@ func TestDiff_Data_ConnMaxOpen_OneCappedSource(t *testing.T) {
 	th := testh.New(t)
 	left := source.Source{
 		Handle:   "@left",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "left.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "left.db")),
 	}
 	right := source.Source{
 		Handle:   "@right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "right.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "right.db")),
 	}
 	th.ExecSQL(&left, "PRAGMA user_version = 1")
 	left.Options = options.Options{driver.OptConnMaxOpen.Key(): 1}
@@ -287,7 +296,7 @@ SELECT sum(i) FROM seq)`)
 WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 3000000)
 SELECT CASE WHEN i = 2 THEN abs(-9223372036854775807 - 1) ELSE i END AS x FROM seq`)
 
-	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+	ctx, cancel := context.WithTimeout(th.Context, hangTimeout)
 	defer cancel()
 	tr := testrun.New(ctx, t, nil).Hush().Add(left, right)
 	err := tr.Exec("diff", "--data", "--stop", "0", left.Handle, right.Handle)
@@ -300,14 +309,12 @@ func TestExecSourceDiff_ConnMaxOpen_CancelsHunkWriter(t *testing.T) {
 	th := testh.New(t)
 	left := &source.Source{
 		Handle:   "@left",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "left.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "left.db")),
 		Options:  options.Options{driver.OptConnMaxOpen.Key(): 1},
 	}
 	right := &source.Source{
 		Handle:   "@right",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "right.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "right.db")),
 		Options:  options.Options{driver.OptConnMaxOpen.Key(): 1},
 	}
 	th.ExecSQL(left, "CREATE TABLE a (v INTEGER)")
@@ -322,7 +329,7 @@ func TestExecSourceDiff_ConnMaxOpen_CancelsHunkWriter(t *testing.T) {
 WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 3000000)
 SELECT CASE WHEN i = 2 THEN abs(-9223372036854775807 - 1) ELSE i END AS x FROM seq`)
 
-	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+	ctx, cancel := context.WithTimeout(th.Context, hangTimeout)
 	defer cancel()
 	ru := th.Run()
 	require.NoError(t, cli.FinishRunInit(ctx, ru))
@@ -352,13 +359,11 @@ func TestDiff_Data_ConnMaxOpenOne(t *testing.T) {
 	th := testh.New(t)
 	empty := source.Source{
 		Handle:   "@empty",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "empty.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "empty.db")),
 	}
 	src := source.Source{
 		Handle:   "@s",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(dir, "s.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, "s.db")),
 	}
 	th.ExecSQL(&empty, "PRAGMA user_version = 1")
 	th.ExecSQL(&src, "CREATE TABLE present (v TEXT)")
@@ -412,7 +417,7 @@ SELECT i FROM seq`)
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(th.Context, 15*time.Second)
+			ctx, cancel := context.WithTimeout(th.Context, hangTimeout)
 			defer cancel()
 			tr := testrun.New(ctx, t, nil).Hush().Add(empty, src)
 			err := tr.Exec("diff", tc.mode, "--stop", "0", tc.left, tc.right)

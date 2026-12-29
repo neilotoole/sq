@@ -15,7 +15,7 @@ fi
 
 # The group tree recurses through an optional array. Both validators
 # exercise valid and invalid descendants in the schema tests.
-go tool -modfile=tools/vacuum/go.mod vacuum schema lint --ignore-array-circle-ref \
+tools/vacuum/vacuum.sh schema lint --ignore-array-circle-ref \
   --no-banner --no-style --no-update-check --remote=false --fail-severity warn \
   --ignore-file tools/vacuum/recursive-layout.yaml -r tools/vacuum/jsonschema.yaml "${schemas[@]}"
 

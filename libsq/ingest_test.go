@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -52,7 +53,7 @@ type ingestDriver struct {
 	counts    []int
 }
 
-func (d *ingestDriver) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB, src *source.Source,
+func (d *ingestDriver) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn, db sqlz.DB, src *source.Source,
 	tbl string, names []string,
 ) (*driver.BatchInsert, error) {
 	if len(d.counts) > 0 && d.onRestart != nil {
@@ -60,7 +61,7 @@ func (d *ingestDriver) NewBatchInsert(ctx context.Context, msg string, db sqlz.D
 			return nil, err
 		}
 	}
-	return d.SQLDriver.NewBatchInsert(ctx, msg, db, src, tbl, names)
+	return d.SQLDriver.NewBatchInsert(ctx, msg, conn, db, src, tbl, names)
 }
 
 func (d *ingestDriver) AlterTableColumnKinds(ctx context.Context, db sqlz.DB, tbl string,
@@ -375,7 +376,7 @@ func openBlockedStdin(t *testing.T, th *testh.Helper, grip driver.Grip, typ driv
 	doc, err := provider.DriverFor(typ)
 	require.NoError(t, err)
 	src := &source.Source{
-		Handle: source.StdinHandle, Location: source.StdinHandle, Type: typ,
+		Handle: source.StdinHandle, Location: location.Parse(typ, source.StdinHandle),
 		Options: options.Options{driver.OptIngestSampleSize.Key(): 1, driver.OptIngestHeader.Key(): false},
 	}
 
@@ -414,7 +415,7 @@ type cancelOnlyDriver struct {
 	writableSQLDriver
 }
 
-func (cancelOnlyDriver) NewBatchInsert(ctx context.Context, _ string, _ sqlz.DB, _ *source.Source,
+func (cancelOnlyDriver) NewBatchInsert(ctx context.Context, _ string, _ *sql.Conn, _ sqlz.DB, _ *source.Source,
 	_ string, _ []string,
 ) (*driver.BatchInsert, error) {
 	errCh := make(chan error)
@@ -486,7 +487,7 @@ func TestIngestDecimalRanges(t *testing.T) {
 		{drivertype.ClickHouse, []string{"12345678901234.12345"}, kind.Text},
 		{drivertype.ClickHouse, []string{"123456789012345", "12345678901234.1234"}, kind.Text},
 	} {
-		d := th.SQLDriverFor(&source.Source{Type: tc.typ}).Dialect()
+		d := th.SQLDriverFor(&source.Source{Location: location.Parse(tc.typ, "")}).Dialect()
 		det := kind.NewDetectorWithDecimal(d.IngestDecimal)
 		for _, v := range tc.values {
 			det.Sample(v)
@@ -517,7 +518,7 @@ func TestIngest_JSONBatch(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "values.json")
 	data := `[{"a":1},{"b":{"x":2}},{"b":{"x":4},"a":3}]`
 	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
-	src := &source.Source{Handle: "@values", Location: path, Type: drivertype.JSON}
+	src := &source.Source{Handle: "@values", Location: location.Parse(drivertype.JSON, path)}
 	_, err = doc.Open(th.Context, src, driver.ModeReadOnly)
 	require.NoError(t, err)
 	require.Zero(t, begins.Load())
@@ -614,7 +615,7 @@ func TestIngest_ScratchDecimal(t *testing.T) {
 			path := filepath.Join(tu.TempDir(t), "values."+tc.typ.String())
 			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
 			src := &source.Source{
-				Handle: "@values", Location: path, Type: tc.typ,
+				Handle: "@values", Location: location.Parse(tc.typ, path),
 				Options: options.Options{driver.OptIngestSampleSize.Key(): 1, driver.OptIngestHeader.Key(): true},
 			}
 			_, err = doc.Open(ctx, src, driver.ModeReadOnly)

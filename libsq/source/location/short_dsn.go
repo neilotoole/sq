@@ -24,34 +24,23 @@ func shortDSN(loc string, typ drivertype.Type, sentinels []string) (string, bool
 	case drivertype.CSV, drivertype.TSV, drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX,
 		drivertype.SQLite, drivertype.DuckDB:
 		return "", false
-	case drivertype.Pg:
-		return renderDSN(loc, scanPostgres(loc, sentinels), sentinels), true
-	case drivertype.MSSQL:
-		return shortSQLServer(loc, sentinels), true
-	case drivertype.MySQL, drivertype.None, drivertype.Rqlite, drivertype.ClickHouse,
-		drivertype.Oracle, drivertype.Databricks:
+	case drivertype.None:
 		// Check for native MySQL DSNs and unrecognized keyword strings below.
+	case drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
+		drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks, drivertype.BigQuery:
+		// These have a grammar, so Loc.Short doesn't need this.
 	}
 
-	if strings.HasPrefix(loc, "odbc:") {
-		return shortSQLServer(loc, sentinels), true
+	if dsn, ok := strings.CutPrefix(loc, odbcPrefix); ok {
+		return odbcPrefix + renderDSN(dsn, scanDelimited(dsn, odbcSyntax), sentinels), true
 	}
-	if colon, at, dbStart, ok := mysqlDSNBounds(loc); ok {
-		if typ == drivertype.MySQL || !keywordKey.MatchString(strings.TrimSpace(loc)) {
-			return maskSpans(loc, mysqlDSNSpans(loc, colon, at, dbStart, sentinels)), true
-		}
+	if colon, at, dbStart, ok := mysqlDSNBounds(loc); ok && !keywordKey.MatchString(strings.TrimSpace(loc)) {
+		return maskSpans(loc, mysqlDSNSpans(loc, colon, at, dbStart, sentinels)), true
 	}
 	if !strings.Contains(loc, "=") {
 		return "", false
 	}
 	return shortUnknownDSN(loc, sentinels)
-}
-
-func shortSQLServer(loc string, sentinels []string) string {
-	if dsn, ok := strings.CutPrefix(loc, "odbc:"); ok {
-		return "odbc:" + renderDSN(dsn, scanDelimited(dsn, odbcSyntax), sentinels)
-	}
-	return renderDSN(loc, scanADO(loc), sentinels)
 }
 
 func renderDSN(loc string, fields []dsnField, sentinels []string) string {
@@ -432,7 +421,7 @@ func fieldSpans(loc string, f dsnField, sentinels []string) [][2]int {
 	var spans [][2]int
 	switch {
 	case hasURLScheme(content):
-		if hasAmbiguousUserinfo(content) {
+		if hasAmbiguousUserinfo(content, sentinels) {
 			return [][2]int{{start, end}}
 		}
 		spans = append(redactRawUserinfoSpans(content), urlDisplaySpans(content, sentinels)...)

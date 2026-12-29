@@ -46,9 +46,9 @@ func dbTypeForKind(k kind.Kind) string {
 	}
 }
 
-// tblfmt returns tbl, a table name or a tablefq.T, backtick-quoted.
-func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, stringz.BacktickQuote)
+// tblfmt returns tbl, backtick-quoted.
+func tblfmt(tbl tablefq.T) string {
+	return tbl.Render(stringz.BacktickQuote)
 }
 
 // createTableSQL returns the CREATE TABLE statement for tblDef. A column is
@@ -67,7 +67,7 @@ func createTableSQL(tblDef *schema.Table) string {
 	if tblDef.PKColName != "" {
 		defs = append(defs, "PRIMARY KEY ("+stringz.BacktickQuote(tblDef.PKColName)+")")
 	}
-	return "CREATE TABLE " + tblfmt(tblDef.Name) + " (" + strings.Join(defs, driver.Comma) + ")"
+	return "CREATE TABLE " + tblfmt(tablefq.New(tblDef.Name)) + " (" + strings.Join(defs, driver.Comma) + ")"
 }
 
 // CreateTable implements driver.SQLDriver.
@@ -134,7 +134,7 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	}
 	defer lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
 
-	if _, err = db.ExecContext(ctx, "TRUNCATE TABLE "+tblfmt(tbl)); err != nil {
+	if _, err = db.ExecContext(ctx, "TRUNCATE TABLE "+tblfmt(tablefq.New(tbl))); err != nil {
 		return 0, errw(err)
 	}
 	return dialect.RowsAffectedUnsupported, nil
@@ -166,7 +166,7 @@ func (d *driveri) DropSchema(ctx context.Context, db sqlz.DB, schemaName string)
 
 // AlterTableRename implements driver.SQLDriver.
 func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName string) error {
-	_, err := db.ExecContext(ctx, "ALTER TABLE "+tblfmt(tbl)+" RENAME TO "+tblfmt(newName))
+	_, err := db.ExecContext(ctx, "ALTER TABLE "+tblfmt(tablefq.New(tbl))+" RENAME TO "+tblfmt(tablefq.New(newName)))
 	return errw(err)
 }
 
@@ -175,7 +175,8 @@ func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName
 // table has the timeType feature, and a TIMESTAMP_NTZ column only if it has
 // timestampNtz; sq enables neither.
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
-	stmt := "ALTER TABLE " + tblfmt(tbl) + " ADD COLUMN " + stringz.BacktickQuote(col) + " " + dbTypeForKind(knd)
+	stmt := "ALTER TABLE " + tblfmt(tablefq.New(tbl)) + " ADD COLUMN " + stringz.BacktickQuote(col) +
+		" " + dbTypeForKind(knd)
 	_, err := db.ExecContext(ctx, stmt)
 	return errw(err)
 }
@@ -184,7 +185,7 @@ func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col 
 // column only on a table with column mapping, which tables that sq creates
 // don't have: on those, the error is the server's.
 func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, col, newName string) error {
-	stmt := "ALTER TABLE " + tblfmt(tbl) + " RENAME COLUMN " + stringz.BacktickQuote(col) +
+	stmt := "ALTER TABLE " + tblfmt(tablefq.New(tbl)) + " RENAME COLUMN " + stringz.BacktickQuote(col) +
 		" TO " + stringz.BacktickQuote(newName)
 	_, err := db.ExecContext(ctx, stmt)
 	return errw(err)

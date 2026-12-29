@@ -98,7 +98,7 @@ const (
 
 	InspectOverview      = "overview"
 	InspectOverviewShort = "O"
-	InspectOverviewUsage = "Show metadata only (no schema)"
+	InspectOverviewUsage = "Skip per-table details (-v adds settings in JSON/YAML)"
 
 	PasswordPrompt      = "password"
 	PasswordPromptShort = "p"
@@ -107,8 +107,8 @@ const (
 	// AddStore is the --store flag for sq add. It selects where the
 	// source's secret material lands when sq stores it. Valid values:
 	//   inline   — store the URL verbatim in the YAML config
-	//   keyring  — mint a keyring entry holding the full DSN, write a
-	//              bare ${keyring:<id>} placeholder as the YAML Location
+	//   keyring  — mint a keyring entry for each secret in the URL, and write
+	//              the URL to YAML with a ${keyring:<id>} placeholder for each
 	// Overrides the secrets.store config option for one invocation.
 	AddStore      = "store"
 	AddStoreUsage = "Where to store the source's secret: inline | keyring (overrides secrets.store)"
@@ -130,12 +130,16 @@ const (
 	SQLExec      = "exec"
 	SQLExecUsage = "Execute the SQL as a statement (as opposed to query)"
 
+	// SQLScript names the SQL script that "sq sql" runs.
+	SQLScript      = "script"
+	SQLScriptUsage = `Execute the SQL script in FILE, or stdin if "-"`
+
 	SQLQuery      = "query"
 	SQLQueryUsage = "Execute the SQL as a query (as opposed to statement)"
 
 	// SQLReadOnly is the canonical name for `sq sql --readonly`, which
 	// asks the driver to open the source in read-only mode (currently
-	// honored by DuckDB; other drivers ignore it).
+	// honored by DuckDB and SQLite; other drivers ignore it).
 	SQLReadOnly      = "readonly"
 	SQLReadOnlyUsage = "Open sources read-only, if the driver supports it"
 
@@ -159,6 +163,9 @@ const (
 	Version      = "version"
 	VersionUsage = "Print version info"
 
+	VersionCheck      = "check"
+	VersionCheckUsage = "Look up the latest sq release now"
+
 	XLSX      = "xlsx"
 	XLSXShort = "x"
 	XLSXUsage = "Output Excel XLSX"
@@ -176,11 +183,16 @@ const (
 	Arg      = "arg"
 	ArgUsage = "Set a string value to a variable"
 
+	ArgJSON      = "argjson"
+	ArgJSONUsage = "Set a JSON value to a variable: a number, boolean, null or string"
+
 	Config      = "config"
-	ConfigUsage = "Load config from here"
+	ConfigUsage = "Use the config in this directory"
 
 	ThemeMode      = "mode"
 	ThemeModeUsage = "Show the theme's dark or light mode colors"
+	// ThemeBrowseModeUsage is ThemeMode's usage for "sq config theme browse".
+	ThemeBrowseModeUsage = "Start with dark or light mode colors"
 
 	ConfigDelete      = "delete"
 	ConfigDeleteShort = "D"
@@ -188,7 +200,7 @@ const (
 
 	InspectDBProps      = "dbprops"
 	InspectDBPropsShort = "p"
-	InspectDBPropsUsage = "Show DB properties only"
+	InspectDBPropsUsage = "Show database properties only"
 
 	InspectCatalogs      = "catalogs"
 	InspectCatalogsShort = "C"
@@ -264,13 +276,6 @@ var OutputFormatFlags = []string{
 
 // Flags for `sq explore`.
 const (
-	ExploreEmitHandle      = "emit-handle"
-	ExploreEmitHandleShort = "q"
-	ExploreEmitHandleUsage = "Print only the selected address (e.g. @src.table) on quit"
-
-	ExploreNoTUI      = "no-tui"
-	ExploreNoTUIUsage = "Print the source overview without opening the browser"
-
 	ExplorePreviewRows      = "preview-rows"
 	ExplorePreviewRowsUsage = "Max rows fetched for the preview pane"
 )

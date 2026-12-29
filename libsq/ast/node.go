@@ -339,13 +339,13 @@ func nodesWithType(nodes []Node, typ reflect.Type) []Node {
 	return s
 }
 
-// FindNodes returns the nodes of type T in ast.
-func FindNodes[T Node](ast *AST) []T {
+// FindNodes returns the nodes of type T in root, including root itself.
+func FindNodes[T Node](root Node) []T {
 	var nodes []T
-	if ast == nil {
+	if ast, ok := root.(*AST); root == nil || (ok && ast == nil) {
 		return nodes
 	}
-	w := NewWalker(ast)
+	w := NewWalker(root)
 	w.AddVisitor(reflect.TypeFor[T](), func(_ *Walker, node Node) error {
 		nodes = append(nodes, node.(T))
 		return nil
@@ -367,55 +367,6 @@ func FindFirstNode[T Node](ast *AST) T {
 
 	_ = w.Walk()
 	return node
-}
-
-// NodePrevSegmentChild returns the first child of the
-// previous segment, where the child must be of type T, or
-// an error if the child is not of type T.
-func NodePrevSegmentChild[T Node](node Node) (T, error) {
-	var (
-		result T
-		parent Node
-		seg    *SegmentNode
-		ok     bool
-	)
-
-	if node == nil {
-		return result, errorf("node is nil")
-	}
-
-	seg, ok = node.(*SegmentNode)
-	if !ok {
-		for {
-			parent = node.Parent()
-			if parent == nil {
-				return result, errorf("unable to find segment in node {%T} ancestry", node)
-			}
-
-			seg, ok = parent.(*SegmentNode)
-			if ok {
-				break
-			}
-		}
-	}
-
-	prevSeg := seg.Prev()
-	if prevSeg == nil {
-		return result, errorf("expected preceding segment")
-	}
-
-	prevSegChildren := prevSeg.Children()
-	if len(prevSegChildren) == 0 {
-		return result, errorf("expected preceding segment to have children")
-	}
-
-	result, ok = prevSegChildren[0].(T)
-	if ok {
-		return result, nil
-	}
-
-	return result, errorf("expected preceding segment to have child of type {%T} but got {%T}",
-		result, prevSegChildren[0])
 }
 
 // Results from reflect.TypeOf for node types.

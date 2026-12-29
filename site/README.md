@@ -296,21 +296,27 @@ collection's source files and generation commands.
 
 Use `{{< jsonschema "driver/driver-ls" >}}` in Markdown to render a site-relative link to
 the schema's canonical path. Give the shortcode a path under `jsonschema/cmd/` and omit the
-`.schema.json` suffix. A missing schema or invalid canonical `$id` fails the Hugo build.
+`.schema.json` suffix. The link text is "JSON Schema", unless you give other text as a second
+argument. A missing schema or invalid canonical `$id` fails the Hugo build.
 
 The [JSON Schema guide](content/en/docs/jsonschema/index.md) uses
-`{{< jsonschema-catalog >}}` to build its table from `jsonschema/schemacatalog.json`.
-For command outputs the shortcode replaces the trailing `--json` in the catalog name
-with `--jsonschema` so readers can try the preview without running the command.
-Shared schemas such as `sq jsonschema error` already have a command that prints the schema.
+`{{< jsonschema-catalog "sq ls" "sq src" >}}` to list the commands in
+`jsonschema/schemacatalog.json`. The parameters choose the rows of the table. The shortcode links to
+the pages of the other commands below it, so a newly supported command appears without an edit.
+The shortcode also writes the text above the table, which depends on whether
+`jsonschema/REVISION` is a published revision or `dev`.
+For each row, the shortcode replaces the trailing `--json` in the catalog name with
+`--jsonschema`, so readers can print the JSON Schema without running the command.
 
 ### Publishing JSON Schemas
 
 After Hugo finishes, the production workflow builds `jsonschemer` and runs
 `site build` with the pinned development commit. It reconstructs each published collection
 from its original release tag and checks links, release history and the live inventory.
-Netlify receives that verified tree without rebuilding. Application versions and `latest`
-use HTTP 200 rewrites. The development snapshot uses the matching revision when possible.
+Netlify receives that verified tree without rebuilding. Both `/jsonschema` and `/jsonschema/`
+redirect to [the guide](https://sq.io/docs/jsonschema/) with HTTP 302. Application versions
+and `latest` use HTTP 200 rewrites. The development snapshot uses the matching revision when
+possible.
 
 The workflow rejects a stale release event or an unpublished numbered development revision.
 After a failure, leave the published release and tags intact. Resolve the discrepancy or wait

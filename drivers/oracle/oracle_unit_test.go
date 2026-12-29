@@ -14,6 +14,8 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/loccorpus"
 )
 
 // TestProvider_DriverFor verifies the provider returns the Oracle driver for
@@ -36,12 +38,14 @@ func TestDriveri_ValidateSource(t *testing.T) {
 	t.Parallel()
 	d := &driveri{log: slog.Default()}
 
-	src := &source.Source{Handle: "@ora", Type: drivertype.Oracle}
+	src := &source.Source{Handle: "@ora", Location: location.Parse(drivertype.Oracle, "")}
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
 	require.Same(t, src, got)
 
-	_, err = d.ValidateSource(&source.Source{Handle: "@bad", Type: drivertype.Pg})
+	_, err = d.ValidateSource(&source.Source{
+		Handle: "@bad", Location: location.Parse(drivertype.Pg, ""),
+	})
 	require.Error(t, err, "wrong source type must be rejected")
 }
 
@@ -76,6 +80,16 @@ func TestDriveri_ConnParams(t *testing.T) {
 	require.Contains(t, params, "SSL")
 	require.Contains(t, params, "wallet")
 	require.Contains(t, params, "CONNECTION TIMEOUT")
+	require.Contains(t, params, "SERVER LOCATION")
+}
+
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	t.Parallel()
+	for key := range (&driveri{}).ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.Oracle, key), key)
+	}
 }
 
 // TestDriveri_LocationShape confirms the location grammar segments.
@@ -242,3 +256,51 @@ func TestDriveri_CatalogExists_Empty(t *testing.T) {
 // Compile-time assertion mirroring the production var, kept local so the test
 // file documents the contract it exercises.
 var _ driver.SQLDriver = (*driveri)(nil)
+
+// TestDriveri_MalformedLocation verifies that a location that isn't a valid URL
+// is an error that doesn't show its password. The location is already resolved,
+// so its password could be from a ${env:NAME} placeholder. The test doesn't
+// connect: go-ora could read some of these as port 1521 of this computer.
+func TestDriveri_MalformedLocation(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name       string
+		loc        string
+		wantReason string
+	}{
+		{"port", "oracle://alice:s3cret@127.0.0.1:x/sakila", "invalid port"},
+		{"newline", "oracle://alice:s3cret@127.0.0.1:1521/sakila\n", "control character isn't allowed"},
+		{"slash_in_password", "oracle://alice:s3cret/pa55@127.0.0.1/sakila", "invalid port"},
+		{"no_host", "oracle://alice:s3cret", "invalid port"},
+		{"bad_escape", "oracle://alice:%zzs3cret@127.0.0.1/sakila", "invalid percent-encoding"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			src := &source.Source{Handle: "@ora", Location: location.Parse(drivertype.Oracle, tc.loc)}
+			_, _, err := connInput(src)
+			require.ErrorContains(t, err, tc.wantReason)
+			for _, s := range []string{"s3cret", "pa55", "%zz"} {
+				require.NotContains(t, err.Error(), s)
+			}
+		})
+	}
+}
+
+// TestConnInput_Errors checks the error for a location that the library can't parse, or that it would read
+// with another host or port than it seems to have. It doesn't connect.
+func TestConnInput_Errors(t *testing.T) {
+	const prefix = "invalid source location for @h"
+	testCases := []loccorpus.ErrorCase{
+		{Location: "oracle://a:12?hunter2@127.0.0.1:1/d", Want: prefix},
+		{Location: "oracle://a:pw@h/d", Want: prefix + ": host has no port at byte 15"},
+		{Location: "oracle://a:pw@:1/d", Want: prefix + ": empty connection servers"},
+	}
+	check := func(t *testing.T, _ context.Context, src *source.Source) error {
+		t.Helper()
+		_, _, err := connInput(src)
+		return err
+	}
+	loccorpus.CheckErrors(t, drivertype.Oracle, testCases, check)
+}

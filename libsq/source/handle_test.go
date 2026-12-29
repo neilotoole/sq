@@ -9,6 +9,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -216,7 +217,7 @@ func TestSuggestHandle_FromPlaceholder(t *testing.T) {
 		//
 		// Composition Locations (placeholders embedded inside a
 		// literal URL, e.g. postgres://...:${env:PW}@host/db) are
-		// also not covered here: location.Parse rejects them with
+		// also not covered here: location.ParseFields rejects them with
 		// "invalid userinfo" — a pre-existing limitation independent
 		// of this branch. Users with composition Locations need to
 		// pass --handle today.
@@ -392,8 +393,7 @@ func TestSuggestHandle(t *testing.T) {
 			for i := range tc.taken {
 				err := set.Add(&source.Source{
 					Handle:   tc.taken[i],
-					Type:     drivertype.SQLite,
-					Location: "/tmp/taken.db",
+					Location: location.Parse(drivertype.SQLite, "/tmp/taken.db"),
 				})
 				require.NoError(t, err)
 			}
@@ -419,11 +419,123 @@ func TestSuggestHandle_AmbiguousUserinfo(t *testing.T) {
 	}
 }
 
+// TestSuggestHandle_Postgres checks that the handle has no part of a location that's
+// masked, or that isn't a URL. Only a placeholder's name can be used.
+func TestSuggestHandle_Postgres(t *testing.T) {
+	const canary = "SqHandleCanary1816"
+	for _, tc := range []struct{ loc, want string }{
+		{"postgres://localhost?user=alice&password=x@" + canary, "@source"},
+		{"postgres://alice:x@localhost/sakila?application_name=" + canary, "@sakila"},
+		{"postgres://alice:" + canary + "@localhost:x/sakila", ""},
+		{"postgres://alice%3A" + canary + "@localhost/sakila", "@source"},
+		{"postgres://IAM%3Aalice:" + canary + "@localhost/dev", "@dev"},
+		{"postgres://alice/" + canary + "@db.example:5432/sakila", "@source"},
+
+		{"host=db;user=alice;password=" + canary, "@source"},
+		{"host=db user=alice password=" + canary, "@source"},
+		{"host=db user=alice password=" + canary + " dbname=${env:DB}", "@source"},
+		{"host=db user=alice password=" + canary + " sslrootcert=C:/x", "@source"},
+		{"host=db password=" + canary + " dbname=postgres://h/d", "@source"},
+		{"${env:BASE}/" + canary, "@source"},
+		{"${env:SCHEME}://alice:" + canary + "@h/d", "@source"},
+		{"mysql://alice:x@localhost/" + canary, "@source"},
+
+		{"${env:PG_DSN}", "@pg_dsn"},
+		{"${keyring:abc}", "@h__keyring_abc_"},
+	} {
+		handle, err := source.SuggestHandle(&source.Collection{}, drivertype.Pg, tc.loc)
+		require.Equal(t, tc.want, handle, tc.loc)
+		if tc.want == "" {
+			require.Error(t, err)
+			require.NotContains(t, fmt.Sprintf("%+v", err), canary)
+			continue
+		}
+		require.NoError(t, err)
+	}
+}
+
+// TestSuggestHandle_Grammar checks that for a driver whose locations sq can parse, the handle has
+// no part of a location that isn't one of the driver's URLs.
+func TestSuggestHandle_Grammar(t *testing.T) {
+	const placeholderURL = "${env:BASE}?user=alice&password=hunter2"
+	for _, tc := range []struct {
+		typ       drivertype.Type
+		loc, want string
+	}{
+		{drivertype.Pg, placeholderURL, "@source"},
+		{drivertype.MSSQL, placeholderURL, "@source"},
+		{drivertype.MySQL, placeholderURL, "@source"},
+		{drivertype.ClickHouse, placeholderURL, "@source"},
+		{drivertype.Oracle, placeholderURL, "@source"},
+		{drivertype.MSSQL, "server=db;user id=alice;password=hunter2", "@source"},
+		{drivertype.MSSQL, "odbc:server=db;password=hunter2", "@source"},
+		{drivertype.MSSQL, "postgres://alice:hunter2@h/d", "@source"},
+		{drivertype.MySQL, "postgres://alice:hunter2@h/d", "@source"},
+		{drivertype.MySQL, "alice:hunter2@tcp(h:3306)/sakila", "@source"},
+		{drivertype.MySQL, "alice:hunter2:/x@tcp(h:3306)/sakila", "@source"},
+		{drivertype.Oracle, "alice/hunter2@h", "@source"},
+		// ClickHouse's library accepts a URL with no scheme.
+		{drivertype.ClickHouse, "//alice:hunter2@h", "@source"},
+		{drivertype.ClickHouse, "//alice:hunter2@h:9000/d", "@source"},
+
+		{drivertype.Pg, "postgres://alice:pw@h/sakila", "@sakila"},
+		{drivertype.MSSQL, "sqlserver://alice:pw@h?database=sakila", "@sakila"},
+		{drivertype.MySQL, "mysql://alice:pw@h/sakila", "@sakila"},
+		{drivertype.MySQL, "mysql://alice:${env:PW}@h/sakila", "@sakila"},
+		{drivertype.MySQL, "mysql://${env:LOGIN}@h/sakila", "@sakila"},
+		{drivertype.ClickHouse, "clickhouse://alice:pw@h/sakila", "@sakila"},
+		{drivertype.ClickHouse, "http://alice:pw@h:8123/sakila", "@sakila"},
+		{drivertype.Oracle, "oracle://alice:pw@h:1521/sakila", "@sakila"},
+		{drivertype.MSSQL, "sqlserver://alice:pw@h?database=sakila#hunter2", "@sakila"},
+		{drivertype.ClickHouse, "clickhouse://alice:pw@h:9000?database=sakila#hunter2", "@sakila"},
+		{drivertype.MSSQL, "sqlserver://alice:pw@2001:db8::1234?database=sakila", "@sakila"},
+		// go-sql-driver reads what follows the "%3F" as params.
+		{drivertype.MySQL, "mysql://alice:pw@h:3306/sakila%3Fapp_token%3Dhunter2", "@source"},
+		{drivertype.None, "mysql://alice:pw@h:3306/sakila%3Fapp_token%3Dhunter2", "@source"},
+
+		{drivertype.MSSQL, "${env:SAKILA}", "@sakila"},
+		{drivertype.MySQL, "${env:SAKILA}", "@sakila"},
+		{drivertype.ClickHouse, "${env:SAKILA}", "@sakila"},
+		{drivertype.Oracle, "${env:SAKILA}", "@sakila"},
+		{drivertype.Oracle, "${keyring:abc}", "@h__keyring_abc_"},
+
+		// It's the rest of a path, even though it has an "@".
+		{drivertype.CSV, "${env:DIR}/me@corp.com/actor.csv", "@actor"},
+		{drivertype.None, "${env:DIR}/me@corp.com/actor.csv", "@actor"},
+		{drivertype.CSV, "${env:BASE}ter2@h/a.csv", "@source"},
+		{drivertype.CSV, "/data/host=db password=hunter2", "@source"},
+		{drivertype.DuckDB, "duckdb://https://h/me@1.2/x.duckdb", "@x"},
+
+		{drivertype.None, placeholderURL, "@source"},
+		{drivertype.None, "host=db password=hunter2 dbname=${env:DB}", "@source"},
+		{drivertype.None, "alice:hunter2@${env:H}", "@source"},
+		{drivertype.None, "//alice:hunter2@${env:H}", "@source"},
+		{drivertype.None, "${env:DIR}/actor.csv", "@actor"},
+		{drivertype.None, "${env:DIR}\\me@corp.com/actor.csv", "@actor"},
+		{drivertype.None, "a=b.csv", "@a_b"},
+		{drivertype.Cassandra, "cassandra://h/ks", "@ks"},
+		{drivertype.Cassandra, "alice:hunter2@h/ks", "@source"},
+		{drivertype.Rqlite, "rqlite://h:4001/ks#hunter2", "@ks"},
+		{drivertype.Databricks, "databricks://token:x@h:443/sql?catalog=main#hunter2", "@source"},
+	} {
+		t.Run(tu.Name(tc.typ, tc.loc), func(t *testing.T) {
+			handle, err := source.SuggestHandle(&source.Collection{}, tc.typ, tc.loc)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, handle)
+		})
+	}
+
+	// A URL that's invalid is still an error.
+	_, err := source.SuggestHandle(&source.Collection{}, drivertype.MySQL, "mysql://alice:hunter2@h:x/d")
+	require.ErrorContains(t, err, "parse location")
+	require.NotContains(t, err.Error(), "hunter2")
+}
+
 func TestSuggestHandle_AmbiguousUserinfoInGroup(t *testing.T) {
 	coll := &source.Collection{}
 	for _, h := range []string{"@prod/source", "@prod/source2/actor"} {
 		require.NoError(t, coll.Add(&source.Source{
-			Handle: h, Type: drivertype.CSV, Location: "/tmp/actor.csv",
+			Handle: h, Location: location.Parse(drivertype.CSV, "/tmp/actor.csv"),
 		}))
 	}
 	require.NoError(t, coll.SetActiveGroup("prod"))
@@ -717,19 +829,21 @@ func FuzzSuggestHandle(f *testing.F) {
 		for _, h := range []string{"@h", "@sakila", "@actor", "@prod/actor"} {
 			require.NoError(t, coll.Add(&source.Source{
 				Handle:   h,
-				Type:     drivertype.SQLite,
-				Location: "/tmp/taken.db",
+				Location: location.Parse(drivertype.SQLite, "/tmp/taken.db"),
 			}))
 		}
 
 		for _, group := range []string{"", "prod"} {
 			require.NoError(t, coll.SetActiveGroup(group))
-			for _, typ := range []drivertype.Type{drivertype.None, drivertype.Pg} {
+			for _, typ := range []drivertype.Type{
+				drivertype.None, drivertype.Pg, drivertype.MSSQL, drivertype.MySQL,
+				drivertype.ClickHouse, drivertype.Oracle,
+			} {
 				got, err := source.SuggestHandle(coll, typ, loc)
 				if err != nil {
 					continue
 				}
-				require.NoError(t, source.ValidHandle(got), "loc %q", loc)
+				require.NoError(t, coll.ValidNewHandle(got), "loc %q", loc)
 				require.False(t, coll.IsExistingSource(got), "suggested handle %q is taken", got)
 			}
 		}

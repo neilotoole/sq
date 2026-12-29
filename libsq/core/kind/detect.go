@@ -56,6 +56,25 @@ func (r DecimalRange) fits(s string) bool {
 	return len(whole)+len(fraction) <= r.SignificantDigits
 }
 
+// Holds returns true if a decimal column of this range stores the plain
+// decimal number s without losing digits, and compares it exactly with another
+// such number. The zero DecimalRange is that of SQLite, which stores a decimal
+// as an int64 or a float64.
+func (r DecimalRange) Holds(s string) bool {
+	if r != (DecimalRange{}) {
+		return r.fits(s)
+	}
+	if _, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return true
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || f == math.MinInt64 {
+		// The float64 of -9223372036854776000 equals the smallest int64.
+		return false
+	}
+	return FloatPreservesNumber(s, f)
+}
+
 // Detector is used to detect the kind of a stream of values.
 // The caller adds values via Sample and then invokes Detect.
 type Detector struct {

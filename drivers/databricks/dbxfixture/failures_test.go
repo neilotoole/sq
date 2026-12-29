@@ -14,6 +14,12 @@ import (
 // the token itself.
 const failuresLoc = "databricks://token:dapi%2Fs3cret%2B1@dbc-test.cloud.databricks.com:443/sql/1.0/warehouses/abc123"
 
+// testEvent is an event of "go test -json" output.
+type testEvent struct {
+	Action, Package, Test, OutputType, Output string
+	Elapsed                                   float64
+}
+
 // testJSON returns events as "go test -json" output.
 func testJSON(t *testing.T, events ...testEvent) string {
 	t.Helper()
@@ -25,44 +31,6 @@ func testJSON(t *testing.T, events ...testEvent) string {
 		sb.WriteByte('\n')
 	}
 	return sb.String()
-}
-
-func TestWriteFailures(t *testing.T) {
-	const pkg = "github.com/neilotoole/sq/libsq"
-	cfg, err := ParseLocation(failuresLoc)
-	require.NoError(t, err)
-
-	in := "not JSON\n" + testJSON(
-		t,
-		testEvent{Action: "build-output", Output: "a.go:1:1: a compile error\n"},
-		testEvent{Action: "run", Package: pkg, Test: "TestA/dbx"},
-		testEvent{Action: "output", Package: pkg, Test: "TestA/dbx", Output: "    a.go:1: a log line\n"},
-		testEvent{
-			Action: "output", Package: pkg, Test: "TestA/dbx", OutputType: "error",
-			Output: "    a.go:2: \n",
-		},
-		// Another test's output is interleaved.
-		testEvent{
-			Action: "output", Package: pkg, Test: "TestB", OutputType: "error",
-			Output: "    b.go:1: from B\n",
-		},
-		testEvent{
-			Action: "output", Package: pkg, Test: "TestA/dbx", OutputType: "error-continue",
-			Output: "        \tError:      \topen ping: context deadline exceeded\n",
-		},
-		testEvent{Action: "fail", Package: pkg, Test: "TestA/dbx", Elapsed: 10.02},
-		testEvent{Action: "fail", Package: pkg, Test: "TestA", Elapsed: 12},
-		testEvent{Action: "pass", Package: pkg, Test: "TestB", Elapsed: 1},
-		testEvent{Action: "fail", Package: pkg, Elapsed: 13},
-	)
-
-	var out bytes.Buffer
-	require.NoError(t, WriteFailures(&out, strings.NewReader(in), cfg))
-	require.Equal(t, `FAIL `+pkg+` TestA/dbx (10.02s)
-  |     a.go:2:
-  |         	Error:      	open ping: context deadline exceeded
-FAIL `+pkg+` TestA (12.00s)
-`, out.String())
 }
 
 // TestWriteFailures_Redact verifies that no form of the token, nor the
@@ -156,34 +124,6 @@ func TestWriteFailures_RedactNames(t *testing.T) {
 		"FAIL p T/## [error]x (0.00s)\n", out.String())
 }
 
-// TestWriteFailures_Unfinished verifies the output for tests that have no
-// result because the test binary timed out.
-func TestWriteFailures_Unfinished(t *testing.T) {
-	cfg, err := ParseLocation(failuresLoc)
-	require.NoError(t, err)
-	in := testJSON(
-		t,
-		testEvent{Action: "run", Package: "p", Test: "TestDone"},
-		testEvent{Action: "pass", Package: "p", Test: "TestDone"},
-		testEvent{Action: "bench", Package: "p", Test: "BenchmarkDone"},
-		testEvent{Action: "run", Package: "p", Test: "TestPaused"},
-		testEvent{Action: "pause", Package: "p", Test: "TestPaused"},
-		testEvent{Action: "run", Package: "p", Test: "TestResumed"},
-		testEvent{Action: "pause", Package: "p", Test: "TestResumed"},
-		testEvent{Action: "cont", Package: "p", Test: "TestResumed"},
-		testEvent{Action: "run", Package: "p", Test: "TestHang"},
-		testEvent{
-			Action: "output", Package: "p", Test: "TestHang", OutputType: "error",
-			Output: "    a.go:1: before the hang\n",
-		},
-		testEvent{Action: "output", Package: "p", Test: "TestHang", Output: "panic: test timed out after 4s\n"},
-		testEvent{Action: "fail", Package: "p", Elapsed: 4},
-	)
-	var out bytes.Buffer
-	require.NoError(t, WriteFailures(&out, strings.NewReader(in), cfg))
-	require.Equal(t, "UNFINISHED p TestResumed\nUNFINISHED p TestHang\n  |     a.go:1: before the hang\n", out.String())
-}
-
 // TestWriteFailures_NoConfig verifies that without a config, whose token it
 // couldn't redact, WriteFailures writes only names and times.
 func TestWriteFailures_NoConfig(t *testing.T) {
@@ -195,22 +135,4 @@ func TestWriteFailures_NoConfig(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, WriteFailures(&out, strings.NewReader(in), nil))
 	require.Equal(t, "FAIL p T (1.00s)\n", out.String())
-}
-
-func TestWriteFailures_Truncate(t *testing.T) {
-	cfg, err := ParseLocation(failuresLoc)
-	require.NoError(t, err)
-	in := testJSON(
-		t,
-		testEvent{
-			Action: "output", Package: "p", Test: "T", OutputType: "error",
-			Output: strings.Repeat("é\n", maxFailureText),
-		},
-		testEvent{Action: "fail", Package: "p", Test: "T"},
-	)
-	var out bytes.Buffer
-	require.NoError(t, WriteFailures(&out, strings.NewReader(in), cfg))
-	require.True(t, strings.HasSuffix(out.String(), "\n  | [truncated]\n"))
-	require.NotContains(t, out.String(), "\uFFFD")
-	require.Equal(t, strings.ToValidUTF8(out.String(), ""), out.String())
 }

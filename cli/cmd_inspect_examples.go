@@ -6,6 +6,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -44,7 +45,7 @@ func sakilaActor() *metadata.Table {
 func sakilaSource() *metadata.Source {
 	return &metadata.Source{
 		Handle:     "@sakila/pg",
-		Location:   "postgres://sakila@localhost/sakila",
+		Location:   location.Parse(drivertype.Pg, "postgres://sakila@localhost/sakila"),
 		Name:       "sakila",
 		FQName:     "sakila.public",
 		Catalog:    "sakila",
@@ -86,6 +87,8 @@ func exampleTableProperties() schemagen.PropertyExamples {
 	return schemagen.PropertyExamples{
 		"name_fq":       {"sakila.public.actor"},
 		"table_type_db": {"BASE TABLE", "VIEW"},
+		"error":         {"no such module: fts5"},
+		"definition":    {"CREATE VIRTUAL TABLE docs USING fts5(body)"},
 	}
 }
 

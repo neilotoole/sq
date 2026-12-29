@@ -5,10 +5,11 @@ package output
 // future render. Consumed by SQLWriter implementations and produced by
 // the slq command's --render-sql path.
 type SQLPayload struct {
-	// Args is the --arg map supplied to the query, if any.
+	// Args holds the query's --arg and --argjson variables, if any. Each
+	// value is a string, a json.Number, a bool, or nil for null.
 	// Values are already substituted into SQL; Args is reported so
 	// consumers can re-render later with different values.
-	Args map[string]string `json:"args,omitempty" yaml:"args,omitempty"`
+	Args map[string]any `json:"args,omitempty" yaml:"args,omitempty"`
 
 	// SLQ is the input SLQ query (post-preprocessing).
 	SLQ string `json:"slq" yaml:"slq"`
@@ -24,6 +25,20 @@ type SQLPayload struct {
 	// execute (Target) and which user-named handles the SLQ
 	// references (Inputs).
 	Sources SQLSources `json:"sources" yaml:"sources"`
+
+	// Reads holds the queries that read the input tables, for a source that
+	// can't execute SQL itself, such as Cassandra. SQL executes over the rows
+	// that they return.
+	Reads []SQLRead `json:"reads,omitempty" yaml:"reads,omitempty"`
+}
+
+// SQLRead is a query that reads an input table of a --render-sql payload.
+type SQLRead struct {
+	// Source is the handle of the source that the query would execute on.
+	Source string `json:"source" yaml:"source"`
+
+	// SQL is the query, in the source's own language.
+	SQL string `json:"sql" yaml:"sql"`
 }
 
 // SQLSources groups the source handles involved in a --render-sql
@@ -34,7 +49,8 @@ type SQLSources struct {
 	// executed against. For single-source queries this is the user
 	// source itself. For cross-source queries it is the synthetic
 	// join DB's handle (typically "@join_…"), distinct from any of
-	// the inputs in Inputs.
+	// the inputs in Inputs. That's also so for a query on one source that
+	// can't execute the SQL itself: see SQLPayload.Reads.
 	Target string `json:"target" yaml:"target"`
 
 	// Inputs is the set of input source handles referenced by the

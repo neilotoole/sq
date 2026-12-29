@@ -77,7 +77,8 @@ func TestSQLParser_Concurrent(t *testing.T) {
 			}
 			for j := range triggers {
 				stmt := triggers[(i+j)%len(triggers)]
-				_, err := sqlparser.RewriteCreateTriggerStmt(stmt, `"trg2"`, `"actor2"`)
+				_, err := sqlparser.RewriteCreateTriggerStmt(stmt, `"trg2"`,
+					map[string]string{"idx": `"idx2"`})
 				if !check(err, stmt) {
 					return
 				}

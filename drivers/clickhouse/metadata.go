@@ -39,11 +39,12 @@ import (
 //   - Driver/DBDriver: drivertype.ClickHouse
 //   - DBVersion: ClickHouse server version from version()
 //   - DBProduct: "ClickHouse" plus version string
-//   - Schema/Catalog/Name/FQName: Current database from currentDatabase().
-//     ClickHouse uses a single "database" concept that maps to both schema
+//   - Schema/Catalog/Name/FQName: The database described: the current database
+//     from currentDatabase(), which is the source's schema override if it has
+//     one. ClickHouse uses a single "database" concept that maps to both schema
 //     and catalog in sq's model.
 //   - User: Current user from currentUser()
-//   - Size: Total database size from system.tables
+//   - Size: Total size of the described database, from system.tables
 //   - Tables: Table metadata with TableCount/ViewCount (if noSchema is false)
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool) (*metadata.Source, error) {
 	md := &metadata.Source{
@@ -76,23 +77,18 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	md.FQName = database
 	md.User = user
 
-	// Get database size.
+	// Get database size. For a database with no tables, the sum is NULL, or
+	// there's no row if the source sets
+	// empty_result_for_aggregation_by_empty_set. Either way, there's no size.
 	var size sql.NullInt64
 	err = db.QueryRowContext(ctx,
 		"SELECT SUM(total_bytes) FROM system.tables WHERE database = ?",
 		database).Scan(&size)
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, errw(err)
 	}
 	if size.Valid {
 		md.Size = &size.Int64
-	}
-
-	// DBProperties surfaces driver-level session/version values via the
-	// shared SQLDriver helper.
-	md.DBProperties, err = getDBProperties(ctx, db)
-	if err != nil {
-		return nil, err
 	}
 
 	if noSchema {

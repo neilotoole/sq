@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -24,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // TestProvider_DriverFor verifies the Provider returns a driver for the
@@ -172,17 +174,23 @@ func TestSchemaCatalogUnsupported(t *testing.T) {
 	require.Error(t, d.CreateSchema(ctx, nil, "x"))
 	require.Error(t, d.DropSchema(ctx, nil, "x"))
 
-	// Catalogs are unsupported; the trio all report it as an error so a
-	// source configured with a catalog gets an accurate diagnostic.
+	// SQLite has no catalogs: the trio report the "default" placeholder, as
+	// --schemata, source metadata and SLQ catalog() do.
 	exists, err := d.CatalogExists(ctx, nil, "x")
-	require.Error(t, err)
+	require.NoError(t, err)
 	require.False(t, exists)
 
-	_, err = d.CurrentCatalog(ctx, nil)
-	require.Error(t, err)
+	exists, err = d.CatalogExists(ctx, nil, "default")
+	require.NoError(t, err)
+	require.True(t, exists)
 
-	_, err = d.ListCatalogs(ctx, nil)
-	require.Error(t, err)
+	current, err := d.CurrentCatalog(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, "default", current)
+
+	catalogs, err := d.ListCatalogs(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"default"}, catalogs)
 }
 
 // TestDBTypeForKind_Panic verifies the unknown-kind panic path.
@@ -543,8 +551,7 @@ func TestTruncatePing_DoOpenError(t *testing.T) {
 	ctx := context.Background()
 	src := &source.Source{
 		Handle:   "@rq",
-		Type:     drivertype.Rqlite,
-		Location: "rqlite://",
+		Location: location.Parse(drivertype.Rqlite, "rqlite://"),
 	}
 
 	_, err := d.Truncate(ctx, src, "t", true)
@@ -564,16 +571,40 @@ func TestStripURLError(t *testing.T) {
 
 	plain := errors.New("boom")
 	require.Equal(t, plain, stripURLError(plain))
+
+	// The cause of a parse error can quote part of the password.
+	_, err := url.Parse("http://alice:s3cret:12/x@host") //nolint:staticcheck // Invalid on purpose.
+	require.ErrorContains(t, err, "s3cret")
+	require.EqualError(t, stripURLError(err), `invalid port "xxxxx" after host`)
+
+	// The cause of a request error is kept as is, quotes included, because
+	// callers check its type.
+	cause := errors.New(`unknown authority "x"`)
+	require.Equal(t, cause, stripURLError(&url.Error{Op: "Get", URL: "https://host", Err: cause}))
 }
 
-// TestInsecureConnector_ConnectRedactsCreds verifies the insecure path's
+// TestPing_RewrittenURLErrorOmitsPassword verifies that pinging a source
+// doesn't show its password if its location is a valid rqlite:// URL, but not
+// a valid URL once its scheme is changed to http. net/url allows more than one
+// colon in the host only for some schemes.
+func TestPing_RewrittenURLErrorOmitsPassword(t *testing.T) {
+	d := &driveri{log: lgt.New(t)}
+	for _, loc := range []string{
+		"rqlite://alice:s3cret:12/x@127.0.0.1:1",
+		"rqlite://alice:s3cret:4001",
+	} {
+		src := &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, loc)}
+		err := d.Ping(context.Background(), src, driver.ModeReadWrite)
+		require.ErrorContains(t, err, "invalid port")
+		require.NotContains(t, err.Error(), "s3cret")
+	}
+}
+
+// TestConnector_ConnectRedactsCreds verifies that the
 // connect error does not echo the DSN password when the underlying URL
 // fails to parse (the parse fails before any network round-trip).
-func TestInsecureConnector_ConnectRedactsCreds(t *testing.T) {
-	c := &insecureConnector{
-		dsn:    "http://user:s3cret@\x7fbad-host:4001",
-		client: newInsecureHTTPClient(time.Second),
-	}
+func TestConnector_ConnectRedactsCreds(t *testing.T) {
+	c := newTestConnector("http://user:s3cret@\x7fbad-host:4001", newTransport(false))
 	_, err := c.Connect(context.Background())
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "s3cret")

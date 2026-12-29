@@ -88,6 +88,7 @@ const configSchemaFixture = `options:
   conn.max-open: 5
   conn.max-idle-time: 30s
   tuning.scan-buffer-limit: 64KB
+  tuning.buffer-spill-limit: 4096
 collection:
   sources:
     - handle: '@fixture'
@@ -119,7 +120,8 @@ func TestCmdConfigOutputParity(t *testing.T) {
 			path := filepath.Join(tr.Run.ConfigStore.Location(), "sq.yml")
 			require.NoError(t, os.WriteFile(path, []byte(configSchemaFixture), 0o600))
 			require.JSONEq(t, `{"verbose":true,"format":"json","future.option":"extension",`+
-				`"conn.max-open":5,"conn.max-idle-time":"30s","tuning.scan-buffer-limit":"64KB"}`,
+				`"conn.max-open":5,"conn.max-idle-time":"30s","tuning.scan-buffer-limit":"64KB",`+
+				`"tuning.buffer-spill-limit":"4KB"}`,
 				read("ls", "--verbose=false"))
 			require.JSONEq(t, `{"conn.max-idle-time":"30s","conn.max-open":0}`,
 				read("ls", "--src=@fixture", "--verbose=false"))
@@ -177,7 +179,9 @@ func testConfigOptionSchemas(t *testing.T, v outputValidator) {
 	for _, schema := range []string{get, list} {
 		// A consumer using this revision may encounter options added by a newer build.
 		v.validate(t, schema, []byte(`{"future.option":true}`))
-		for _, invalid := range []string{`{"conn.max-open":"5"}`, `{"format":0}`, `{"verbose":{"key":"verbose"}}`} {
+		for _, invalid := range []string{
+			`{"conn.max-open":"5"}`, `{"format":0}`, `{"verbose":{"key":"verbose"}}`, `{"tuning.buffer-spill-limit":4096}`,
+		} {
 			v.checkOutput(t, schema, []byte(invalid), false)
 		}
 	}

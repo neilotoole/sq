@@ -5,8 +5,6 @@ import (
 	"io"
 	"time"
 
-	"golang.org/x/mod/semver"
-
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/hostinfo"
 	"github.com/neilotoole/sq/cli/output"
@@ -29,12 +27,9 @@ func NewVersionWriter(out io.Writer, pr *output.Printing) output.VersionWriter {
 }
 
 // Version implements output.VersionWriter.
-func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi hostinfo.Info) error {
-	var newerAvailable bool
-
-	if latestVersion != "" {
-		newerAvailable = semver.Compare(latestVersion, bi.Version) > 0
-	}
+func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi hostinfo.Info) error {
+	latestVersion := ui.Latest
+	newerAvailable := latestVersion != "" && bi.OlderThan(latestVersion)
 
 	if !w.pr.Verbose {
 		fmt.Fprintf(w.out, "sq %s", bi.Version)
@@ -61,15 +56,26 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 	}
 
 	w.pr.Label.Fprint(w.out, "Latest version:        ")
-	if latestVersion == "" {
+	switch {
+	case latestVersion == "" && ui.Off != "":
+		w.pr.Muted.Fprintln(w.out, "unknown")
+	case latestVersion == "":
 		w.pr.Error.Fprintf(w.out, "unknown\n")
-	} else {
-		if newerAvailable {
-			w.pr.UpdateAvailable.Fprintln(w.out, latestVersion)
-		} else {
-			w.pr.Muted.Fprintln(w.out, latestVersion)
-		}
+	case newerAvailable:
+		w.pr.UpdateAvailable.Fprintln(w.out, latestVersion+" available")
+	default:
+		w.pr.Muted.Fprintln(w.out, latestVersion)
 	}
+
+	if newerAvailable && ui.Hint != "" {
+		w.labeled("Upgrade:               ", ui.Hint)
+	}
+
+	updateCheck := "on"
+	if ui.Off != "" {
+		updateCheck = "off (" + ui.Off + ")"
+	}
+	w.labeled("Update check:          ", updateCheck)
 
 	w.labeled("JSON Schema revision:  ", bi.JSONSchema.Revision)
 	w.labeled("JSON Schema catalog:   ", bi.JSONSchema.Catalog)

@@ -1,0 +1,61 @@
+name: Set up Go
+description: Install the Go version in go.mod and restore the shared Go cache.
+
+# actions/setup-go has a cache of its own, but any job can save it. The first job
+# to finish saves the entry for its key, even if it built only part of what the
+# others need, and every PR that changes go.mod saves its own copy for each OS.
+# Those copies pushed the repo over GitHub's 10 GB cache limit, which evicted
+# entries that were still in use.
+#
+# Here there is one entry per OS and set of dependencies. Only the jobs that pass
+# `save` write it, and only on master. All others just read it.
+inputs:
+  save:
+    description: >-
+      Whether to save the cache if there's no entry for these dependencies. Set it
+      only for one job per OS, on master.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Install Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+        cache: false
+
+    - name: Locate the Go cache
+      id: go
+      shell: bash
+      run: |
+        {
+          echo "modcache=$(go env GOMODCACHE)"
+          echo "gocache=$(go env GOCACHE)"
+        } >> "$GITHUB_OUTPUT"
+
+    # The key prefix is also in the jsonschema-diff job in main.yml.
+    #
+    # No restore-keys: a new entry starts empty, so it doesn't carry over modules
+    # that are no longer used.
+    - name: Restore the Go cache, and save it when the job succeeds
+      if: inputs.save == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.go.outputs.modcache }}
+          ${{ steps.go.outputs.gocache }}
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'tools/jsonschemer/go.mod', 'tools/jsonschemer/go.sum') }}
+
+    # restore-keys: after a go.mod change, the newest entry for the old
+    # dependencies still has most of what's needed.
+    - name: Restore the Go cache
+      if: inputs.save != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.go.outputs.modcache }}
+          ${{ steps.go.outputs.gocache }}
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'tools/jsonschemer/go.mod', 'tools/jsonschemer/go.sum') }}
+        restore-keys: |
+          go-${{ runner.os }}-${{ runner.arch }}-

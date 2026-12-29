@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/source"
@@ -53,12 +54,11 @@ func validateGroupArg(_ *cobra.Command, args []string) error {
 
 func execGroup(cmd *cobra.Command, args []string) error {
 	ru := run.FromContext(cmd.Context())
-	cfg := ru.Config
 
 	if len(args) == 0 {
 		// Get the active group
-		groupName := cfg.Collection.ActiveGroup()
-		tree, err := cfg.Collection.Tree(groupName)
+		groupName := ru.Config.Collection.ActiveGroup()
+		tree, err := ru.Config.Collection.Tree(groupName)
 		if err != nil {
 			return err
 		}
@@ -71,16 +71,16 @@ func execGroup(cmd *cobra.Command, args []string) error {
 	if group == "/" {
 		group = ""
 	}
-	if err := cfg.Collection.SetActiveGroup(group); err != nil {
+
+	err := lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		return cfg.Collection.SetActiveGroup(group)
+	})
+	if err != nil {
 		return err
 	}
 
-	if err := ru.ConfigStore.Save(cmd.Context(), cfg); err != nil {
-		return err
-	}
-
-	groupName := cfg.Collection.ActiveGroup()
-	tree, err := cfg.Collection.Tree(groupName)
+	groupName := ru.Config.Collection.ActiveGroup()
+	tree, err := ru.Config.Collection.Tree(groupName)
 	if err != nil {
 		return err
 	}

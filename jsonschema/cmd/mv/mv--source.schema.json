@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev3/cmd/mv/mv--source.schema.json",
+  "$id": "https://sq.io/jsonschema/rev5/cmd/mv/mv--source.schema.json",
   "title": "sq mv @pg @sakila/pg --json",
   "description": "The source with its new handle after a rename or move.",
   "examples": [
@@ -83,6 +83,14 @@
           "description": "Continue with stale download if refresh fails",
           "type": "boolean"
         },
+        "driver.bigquery.max-bytes-billed": {
+          "description": "Max bytes that BigQuery can bill for a query",
+          "type": "integer"
+        },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
+          "type": "boolean"
+        },
         "driver.csv.delim": {
           "description": "Delimiter for ingest CSV data",
           "type": "string"
@@ -132,7 +140,7 @@
           "type": "integer"
         },
         "retry.max-interval": {
-          "description": "Max interval between retries",
+          "description": "Max total time to spend retrying",
           "type": "string"
         }
       }

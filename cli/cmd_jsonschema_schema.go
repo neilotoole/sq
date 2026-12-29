@@ -6,6 +6,15 @@ import (
 	"github.com/neilotoole/sq/cli/schemagen"
 )
 
+func configFileContract() schemagen.Contract {
+	return schemagen.Contract{
+		Title:       "sq jsonschema config",
+		Description: "The sq.yml configuration file, including base options and data sources.",
+		Generate:    configFileSchema,
+		Examples:    configFileExamples(),
+	}
+}
+
 func errorContract() schemagen.Contract {
 	issue := schemagen.ModelOf[jsonw.ParseIssue]("ParseIssue", "A syntax error and its location in the input.").
 		WithConstraints(schemagen.Minimum("line", 1), schemagen.Minimum("col", 1),

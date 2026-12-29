@@ -173,6 +173,21 @@ var parseTestCases = []struct {
 		},
 	},
 	{
+		// The fragment isn't part of the param.
+		loc: "sqlserver://sakila:p_ssW0rd@server?database=sakila#frag",
+		want: Fields{
+			DriverType: drivertype.MSSQL, Scheme: "sqlserver", User: dbuser, Pass: dbpass, Hostname: "server",
+			Name: "sakila", DSN: "sqlserver://sakila:p_ssW0rd@server?database=sakila#frag",
+		},
+	},
+	{
+		loc: "clickhouse://sakila:p_ssW0rd@server:9000?database=sakila#frag",
+		want: Fields{
+			DriverType: drivertype.ClickHouse, Scheme: "clickhouse", User: dbuser, Pass: dbpass, Hostname: "server", Port: 9000,
+			Name: "sakila", DSN: "clickhouse://sakila:p_ssW0rd@server:9000/?database=sakila#frag",
+		},
+	},
+	{
 		loc: "postgres://sakila:p_ssW0rd@localhost/sakila?sslmode=disable",
 		want: Fields{
 			DriverType: drivertype.Pg, Scheme: "postgres", User: dbuser, Pass: dbpass, Hostname: "localhost",
@@ -233,6 +248,13 @@ var parseTestCases = []struct {
 		},
 	},
 	{
+		loc: "cassandra://sakila:p_ssW0rd@h1,h2:9042/sakila?consistency=ONE",
+		want: Fields{
+			DriverType: drivertype.Cassandra, Scheme: "cassandra", User: dbuser, Pass: dbpass, Hostname: "h1,h2",
+			Port: 9042, Name: "sakila", DSN: "h1,h2:9042?consistency=ONE&keyspace=sakila&password=p_ssW0rd&username=sakila",
+		},
+	},
+	{
 		// rqlite: full userinfo, port, and path.
 		loc: "rqlite://sakila:p_ssW0rd@server:4001/sakila",
 		want: Fields{
@@ -278,13 +300,13 @@ var parseTestCases = []struct {
 
 func TestParse(t *testing.T) {
 	for _, tc := range parseTestCases {
-		t.Run(tu.Name(1, Redact(tc.loc)), func(t *testing.T) {
+		t.Run(tu.Name(1, redact(tc.loc)), func(t *testing.T) {
 			if tc.windows && runtime.GOOS != "windows" {
 				return
 			}
 
 			tc.want.Loc = tc.loc // set this here rather than verbosely in the setup
-			got, gotErr := Parse(tc.loc)
+			got, gotErr := ParseFields(tc.loc)
 			if tc.wantErr {
 				require.Error(t, gotErr)
 				require.Nil(t, got)
@@ -298,7 +320,7 @@ func TestParse(t *testing.T) {
 }
 
 // TestRedactRaw_EdgeCases exercises redactRaw branches not reached via
-// the well-formed inputs in the external Redact tests: the empty-string
+// the well-formed inputs in the external redact tests: the empty-string
 // fast path and the http parse-error fallback to best-effort redaction.
 func TestRedactRaw_EdgeCases(t *testing.T) {
 	require.Equal(t, "", redactRaw("", nil))
@@ -339,14 +361,14 @@ func TestReplaceSecretQueryValues_UnescapeFallback(t *testing.T) {
 	require.Equal(t, "my%zzkey=plainval", got)
 }
 
-// TestRedact_NoRefsWithDollar covers the Redact branch where loc
+// TestRedact_NoRefsWithDollar covers the redact branch where loc
 // contains "${" but no well-formed placeholder ref, which the
 // table-driven external test doesn't hit.
 func TestRedact_NoRefsWithDollar(t *testing.T) {
 	// loc contains "${" but ExtractRefs finds no well-formed ref (the
-	// brace is unterminated), so Redact takes the redactRaw(loc, nil)
+	// brace is unterminated), so redact takes the redactRaw(loc, nil)
 	// path. The inline password must still be masked.
-	got := Redact("postgres://alice:hunter2@host/db?x=${")
+	got := redact("postgres://alice:hunter2@host/db?x=${")
 	require.NotContains(t, got, "hunter2")
 }
 
@@ -394,7 +416,7 @@ func TestIsFpath(t *testing.T) {
 		{loc: "sqlite:sakila.db", wantOK: false},
 		{loc: `sqlite3:C:\db`, wantOK: false},
 		{loc: "duckdb:foo.duckdb", wantOK: false},
-		// Scheme matching is case-sensitive, consistent with Parse and
+		// Scheme matching is case-sensitive, consistent with ParseFields and
 		// munging: an off-case "SQLITE3:" is not a DSN sq recognizes, so
 		// it stays a path and is absolutized (otherwise isFpath would
 		// disagree with the rest of the pipeline and skip absolutizing a
@@ -580,42 +602,46 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 	}{
 		{
 			name: "short_postgres",
-			got:  func(*testing.T) string { return Short("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			got: func(*testing.T) string {
+				return shortForDriver("postgres://u:${env:P}@h/"+digits+"${env:DB}", drivertype.None, false)
+			},
 			want: "u@h/" + digits + "${env:DB}",
 		},
 		{
 			name: "short_sqlserver",
-			got:  func(*testing.T) string { return Short("sqlserver://u:${env:P}@h?database=" + digits + "${env:DB}") },
+			got: func(*testing.T) string {
+				return shortForDriver("sqlserver://u:${env:P}@h?database="+digits+"${env:DB}", drivertype.None, false)
+			},
 			want: "u@h/" + digits + "${env:DB}",
 		},
 		{
 			name: "short_databricks",
 			got: func(*testing.T) string {
-				return Short("databricks://token:fake@ws.cloud.databricks.com:443/sql/1.0/warehouses/${env:WH}?catalog=" +
-					digits + "${env:CAT}")
+				return shortForDriver("databricks://token:fake@ws.cloud.databricks.com:443/sql/1.0/warehouses/${env:WH}?catalog="+
+					digits+"${env:CAT}", drivertype.None, false)
 			},
 			want: "ws/" + digits + "${env:CAT}",
 		},
 		{
 			name: "redact_postgres",
-			got:  func(*testing.T) string { return Redact("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			got:  func(*testing.T) string { return redact("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
 			want: "postgres://u:xxxxx@h/" + digits + "${env:DB}",
 		},
 		{
 			name: "redact_postgres_escaped",
-			got:  func(*testing.T) string { return Redact("postgres://u:${env:P}@h/" + escaped + "${env:DB}") },
+			got:  func(*testing.T) string { return redact("postgres://u:${env:P}@h/" + escaped + "${env:DB}") },
 			want: "postgres://u:xxxxx@h/" + escaped + "${env:DB}",
 		},
 		{
 			name: "strip_postgres",
-			got:  func(*testing.T) string { return StripSecrets("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			got:  func(*testing.T) string { return stripSecrets("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
 			want: "postgres://u:${env:P}@h/" + digits + "${env:DB}",
 		},
 		{
 			// Escaping "é" as "%C3%A9" supplies the digit that completes
 			// the first sentinel.
 			name: "redact_escaped_byte_before_digits",
-			got:  func(*testing.T) string { return Redact("postgres://u:${env:P}@h/é999" + digits[4:] + "${env:DB}") },
+			got:  func(*testing.T) string { return redact("postgres://u:${env:P}@h/é999" + digits[4:] + "${env:DB}") },
 			want: "postgres://u:xxxxx@h/%C3%A9999" + digits[4:] + "${env:DB}",
 		},
 		{
@@ -623,7 +649,7 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 			// digit. The placeholders must survive.
 			name: "strip_percent_before_placeholder",
 			got: func(*testing.T) string {
-				return StripSecrets("postgres://u:${env:P}@h/db?application_name=%2${env:HEX}")
+				return stripSecrets("postgres://u:${env:P}@h/db?application_name=%2${env:HEX}")
 			},
 			want: "postgres://u:${env:P}@h/db?application_name=%2${env:HEX}",
 		},
@@ -644,7 +670,7 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 			// whole sentinel, so the salt search mustn't run out.
 			name: "strip_decoded_tails_every_salt",
 			got: func(*testing.T) string {
-				return StripSecrets("postgres://u:${env:P}@h/db?" + decodedTailPairs)
+				return stripSecrets("postgres://u:${env:P}@h/db?" + decodedTailPairs)
 			},
 			want: "postgres://u:${env:P}@h/db?" + decodedTailPairs,
 		},
@@ -698,47 +724,47 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 	}{
 		{
 			name: "short_path",
-			got:  of(Short, "postgres://u:${env:P}@h/db%2${env:X}"),
+			got:  of(shortOf(false), "postgres://u:${env:P}@h/db%2${env:X}"),
 			want: "u@h/db%2${env:X}",
 		},
 		{
 			name: "redact_path",
-			got:  of(Redact, "postgres://u:${env:P}@h/db%2${env:X}"),
+			got:  of(redact, "postgres://u:${env:P}@h/db%2${env:X}"),
 			want: "postgres://u:xxxxx@h/db%2${env:X}",
 		},
 		{
 			name: "strip_path",
-			got:  of(StripSecrets, "postgres://u:${env:P}@h/db%2${env:X}"),
+			got:  of(stripSecrets, "postgres://u:${env:P}@h/db%2${env:X}"),
 			want: "postgres://u:${env:P}@h/db%2${env:X}",
 		},
 		{
 			name: "short_query",
-			got:  of(Short, "sqlserver://u:${env:P}@h?database=db%4${env:X}"),
+			got:  of(shortOf(false), "sqlserver://u:${env:P}@h?database=db%4${env:X}"),
 			want: "u@h/db%4${env:X}",
 		},
 		{
 			name: "redact_query",
-			got:  of(Redact, "postgres://u:${env:P}@h/db?application_name=%${env:X}"),
+			got:  of(redact, "postgres://u:${env:P}@h/db?application_name=%${env:X}"),
 			want: "postgres://u:xxxxx@h/db?application_name=%${env:X}",
 		},
 		{
 			name: "redact_secret_query",
-			got:  of(Redact, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
+			got:  of(redact, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
 			want: "postgres://u:xxxxx@h/db?password=xxxxx",
 		},
 		{
 			name: "strip_secret_query",
-			got:  of(StripSecrets, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
+			got:  of(stripSecrets, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
 			want: "postgres://u:${env:P}@h/db?password=",
 		},
 		{
 			name: "redact_userinfo",
-			got:  of(Redact, "postgres://u:%4${env:P}@h/db"),
+			got:  of(redact, "postgres://u:%4${env:P}@h/db"),
 			want: "postgres://u:xxxxx@h/db",
 		},
 		{
 			name: "strip_userinfo",
-			got:  of(StripSecrets, "postgres://u:%4${env:P}@h/db"),
+			got:  of(stripSecrets, "postgres://u:%4${env:P}@h/db"),
 			want: "postgres://u@h/db",
 		},
 		{
@@ -783,22 +809,22 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		},
 		{
 			name: "redact_escaped_byte_forms_tail",
-			got:  of(Redact, "postgres://u:demo@h/é900000000009999?password=${env:P}"),
+			got:  of(redact, "postgres://u:demo@h/é900000000009999?password=${env:P}"),
 			want: "postgres://u:xxxxx@h/%C3%A9900000000009999?password=${env:P}",
 		},
 		{
 			// Decoding the catalog and escaping "é" again forms a false copy
 			// of the warehouse sentinel, which ends with the start of the
-			// catalog sentinel. Short then falls back to formatting the
+			// catalog sentinel. shortForDriver then falls back to formatting the
 			// location as typed.
 			name: "short_false_sentinel_falls_back",
-			got: of(Short, "databricks://token:demo@h/sql/1.0/warehouses/${env:WH}"+
+			got: of(shortOf(false), "databricks://token:demo@h/sql/1.0/warehouses/${env:WH}"+
 				"?catalog=%C3%A9%39%39%390000000000%4${env:CAT}"),
 			want: "h",
 		},
 		{
 			name: "short_databricks_query",
-			got:  of(Short, "databricks://token:${env:PAT}@"+ws+"/sql/1.0/warehouses/abc?catalog=c%2${env:X}"),
+			got:  of(shortOf(false), "databricks://token:${env:PAT}@"+ws+"/sql/1.0/warehouses/abc?catalog=c%2${env:X}"),
 			want: "ws/c%2${env:X}",
 		},
 	}
@@ -1012,7 +1038,7 @@ func TestPartialEscapeStart(t *testing.T) {
 }
 
 // TestRedact_SentinelCollisionDoesNotMangleQueryParam verifies that
-// Redact's restoration step picks the right occurrence of the sentinel
+// redact's restoration step picks the right occurrence of the sentinel
 // even when loc legitimately contains the default-salt sentinel string.
 // Without the salt-bump in pickSentinelsFrom, the literal nonce in the
 // query parameter would be rewritten as the placeholder text on
@@ -1023,7 +1049,7 @@ func TestRedact_SentinelCollisionDoesNotMangleQueryParam(t *testing.T) {
 	// exactly match the first sentinel.
 	const nonce = "999900000000009999"
 	loc := "postgres://alice:" + placeholder + "@host/db?nonce=" + nonce
-	got := Redact(loc)
+	got := redact(loc)
 	// The query-parameter nonce must survive unchanged — it's a
 	// user-provided value, not a sentinel.
 	require.Contains(t, got, "nonce="+nonce,
@@ -1033,7 +1059,7 @@ func TestRedact_SentinelCollisionDoesNotMangleQueryParam(t *testing.T) {
 // TestRedact_BestEffortFallbackOnMalformed verifies that even when
 // neither secret.ExtractRefs nor the structured DSN parsers can handle
 // the input (because of malformed placeholders, broken ports, or
-// non-URL-shaped DSNs), Redact still masks credentials best-effort.
+// non-URL-shaped DSNs), redact still masks credentials best-effort.
 // Without this fallback, inputs like "postgres://alice:hunter2@host:bad/db"
 // or an ODBC string with "PWD=hunter2" would flow through error
 // messages and log lines verbatim.
@@ -1080,16 +1106,251 @@ func TestRedact_BestEffortFallbackOnMalformed(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Redact(tc.loc)
+			got := redact(tc.loc)
 			require.NotContains(t, got, tc.notLeaked,
-				"Redact must mask %q in malformed inputs; got: %s", tc.notLeaked, got)
+				"redact must mask %q in malformed inputs; got: %s", tc.notLeaked, got)
 		})
 	}
 }
 
-// FuzzParse checks Parse on arbitrary input: it returns fields or an
+// secretPositions are locations with "%s" in each position where FuzzParse
+// looks for a secret. FuzzParse is seeded with them, and FuzzLoc fills them.
+var secretPositions = []string{
+	// The password in the userinfo.
+	"postgres://alice:%s@host/db",
+	"rqlite://alice:%s@host",
+	"mysqlx://:%s@host:33060",
+	"https://alice:%s@host/data.csv",
+	// The username of an HTTP URL.
+	"https://%s@host/data.csv",
+	// The text after the first colon, if there's no userinfo.
+	"postgres://alice:%s",
+	"sqlserver://alice:%s",
+	"postgres://alice:%s/sakila",
+	// The value of a secret query param.
+	"postgres://alice@host/db?sslpassword=%s",
+	"postgres://alice@host/db?sslmode=require&password=%s",
+	"sqlite3:///data/sakila.db?_auth_pass=%s",
+	"https://host/data.csv?api_key=%s&x=1",
+	// A query param that has no value.
+	"https://host/data.csv?x=1&%s",
+}
+
+// dsnPositions are DSNs that only one driver reads, with "%s" in the position of a secret. For those
+// of SQL Server, see sqlServerPositions.
+var dsnPositions = []struct {
+	typ      drivertype.Type
+	position string
+}{
+	{drivertype.Pg, "host=db user=alice password=%s dbname=sakila"},
+	{drivertype.MySQL, "alice:%s@tcp(db:3306)/sakila"},
+	{drivertype.MySQL, "mysql://alice@db:3306/sakila%%3Fapp_token%%3D%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?motherduck_token=%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2&allowed_paths=%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2;%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?a%%zz%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?0%s"},
+	{drivertype.DuckDB, "duckdb:///a#b.duckdb?threads=2#%s"},
+	{drivertype.DuckDB, "duckdb://alice:12/%s@h/d"},
+	{drivertype.DuckDB, "duckdb://alice:12?threads=%s@h/d"},
+	{drivertype.DuckDB, "duckdb://https://alice:12/%s@h/x.duckdb"},
+	{drivertype.DuckDB, "duckdb://https://%s@h/x.duckdb"},
+	{drivertype.DuckDB, "duckdb://alice:12/%s%%40h/d"},
+	{drivertype.DuckDB, "/data/host=db password=%s"},
+	{drivertype.DuckDB, "postgres://alice:%s@h/d"},
+	{drivertype.SQLite, "sqlite3:///x.db?_auth_pass=%s"},
+	{drivertype.SQLite, "sqlite3:x.db?_AUTH_PASS=%s"},
+	{drivertype.SQLite, "/data/x.db?_auth_salt=%s"},
+	{drivertype.SQLite, "sqlite3:///data/alice:%s@h.db"},
+	{drivertype.CSV, "/data/alice:%s@h.csv"},
+	{drivertype.CSV, "sftp://alice:%s@h/a.csv"},
+	{drivertype.CSV, "sftp://alice:12/%s@h/a.csv"},
+	{drivertype.CSV, "${env:B}?sig=%s"},
+	{drivertype.CSV, "${env:B}/a.csv?0%s"},
+	{drivertype.CSV, "${env:B}&page=%s"},
+	{drivertype.CSV, "${env:B}%s@h/a.csv"},
+	{drivertype.CSV, "${env:B}/alice:%s@h.csv"},
+	{drivertype.CSV, "https://%s@h/a.csv"},
+	{drivertype.CSV, "https://h/a.csv?page=%s"},
+	{drivertype.CSV, "https://h/a.csv?%s="},
+	{drivertype.CSV, "h1,h2:9042?password=%s&username=alice"},
+	{drivertype.CSV, "AuthMech=3;UID=token;PWD=%s"},
+}
+
+// postgresPositions are Postgres locations with "%s" in a place where a password,
+// or part of one, can be. If whole is set, it's all of the password.
+var postgresPositions = []struct {
+	format string
+	whole  bool
+}{
+	{"postgres://alice:%s@h/d", true},
+	{"postgres://alice:x?%s@h/d", false},
+	{"postgres://alice:x@%s@h/d", false},
+	{"postgres://alice:%s/d", true},
+	{"postgres://h/d?foo=%s", true},
+	{"postgres://h/d?%s", false},
+	{"postgres://h?password=%s@x", false},
+	{"postgres://alice@h/d#password=%s", true},
+	{"host=h password='a %s'", false},
+	{"host=h foo=%s", true},
+	{"host=h;password=%s", true},
+	{"host=h password='%s", true},
+	{"postgres://h:1?user=a&password=x@%s", false},
+	{"postgres://h1:1,h2:2?password=x@%s", false},
+	{"postgres://[::1]?password=x@%s", false},
+	{"postgres://h/d?dbname=postgres://u:%s@h", true},
+	{"postgres://h/d?host=u%%3A%s%%40h", true},
+	{"host=h dbname=postgres://u:%s@h", true},
+	{"host=u:%s@h", true},
+	{"user=u:%s@h", true},
+	{"host=u:%s", true},
+	{"user=u:%s", true},
+	{"postgres://h/d?host=u:%s", true},
+	{"postgres://h/d?user=u:%s", true},
+}
+
+// urlPrefixes are the starts of the URLs that parseURL reads.
+var urlPrefixes = []struct {
+	typ    drivertype.Type
+	prefix string
+}{
+	{drivertype.MSSQL, "sqlserver://"},
+	{drivertype.MySQL, "mysql://"},
+	{drivertype.ClickHouse, "clickhouse://"},
+	{drivertype.ClickHouse, "http://"},
+	{drivertype.ClickHouse, "//"},
+	{drivertype.Oracle, "oracle://"},
+	{drivertype.Oracle, "//"},
+	{drivertype.Rqlite, "rqlite://"},
+	{drivertype.Cassandra, "cassandra://"},
+	{drivertype.Databricks, "databricks://"},
+	{drivertype.BigQuery, "bigquery://"},
+	{drivertype.CSV, "https://"},
+	{drivertype.None, "HTTP://"},
+}
+
+// urlPositions are like postgresPositions. Each goes after one of urlPrefixes.
+var urlPositions = []struct {
+	format string
+	whole  bool
+}{
+	{"alice:%s@h:1/d", true},
+	{"alice:%s", true},
+	{"alice:%s/d", true},
+	{"alice:%s:1/d", true},
+	{"alice:12?%s@h:1/d", false},
+	{"alice:12#%s@h:1/d", false},
+	{"alice:12/%s@h:1/d", false},
+	{"alice:12:%s@h:1/d", false},
+	{"alice/%s@h:1/d", false},
+	{"alice%%3A%s@h:1/d", false},
+	{"h:1?user=a&password=x@%s", false},
+	{"alice@h:1/d?foo=%s", true},
+	{"alice@h:1/d?password=%s", true},
+	{"alice@h:1/d?user=a;password=%s", true},
+	{"alice@h:1/d?catalog=a;password=%s", true},
+	{"alice@h:1/d?accessToken=%s", true},
+	{"alice:%s@h1:1,h2:1/d", true},
+	{"alice@h:1/d?a%%zz%s", false},
+	{"alice@h:1/d?0%s", false}, // With the "0", it isn't the name of a param.
+	{"alice@h:1/d#%s", true},
+	{"alice@h:1/d?a=b#password=%s", true},
+}
+
+// FuzzLoc checks that, with a password in any of secretPositions, a Loc's
+// String, Display, Short and Stripped don't contain it, whether the text is a
+// template or resolved. For the other positions, it checks Err and Format too.
+//
+// It only tries passwords made of letters. Part of a password that has characters
+// such as ':', '@' or "${" can be shown in some forms of location.
+func FuzzLoc(f *testing.F) {
+	for _, pw := range []string{"hunterhunter", "password", "postgres", "Zzzzzzzzzz"} {
+		f.Add(pw)
+	}
+
+	f.Fuzz(func(t *testing.T, input string) {
+		// Map each byte to a letter, so that no input is wasted.
+		const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+		b := []byte(input)
+		for i, c := range b {
+			if !strings.ContainsRune(letters, rune(c)) {
+				b[i] = letters[int(c)%len(letters)]
+			}
+		}
+		pw := string(b)
+		if len(pw) < 8 {
+			t.Skip("password is too short")
+		}
+
+		// Output can contain pw's text for other reasons: a password of
+		// "postgres" matches a scheme, for example. So it's a leak only if it
+		// goes away when another password is in the position.
+		other := strings.Repeat("z", len(pw))
+		if other == pw {
+			other = strings.Repeat("y", len(pw))
+		}
+
+		parsers := []func(drivertype.Type, string) Loc{Parse, ParseLiteral}
+		check := func(name string, fn func(Loc) string, typ drivertype.Type, position string) {
+			loc, otherLoc := fmt.Sprintf(position, pw), fmt.Sprintf(position, other)
+			parsers := parsers
+			if strings.HasPrefix(position, "${") {
+				parsers = parsers[:1] // If it's resolved, "${env:B}?x=y" is the name of a file.
+			}
+			for _, parse := range parsers {
+				got := fn(parse(typ, loc))
+				leaks := strings.Contains(got, pw) && !strings.Contains(fn(parse(typ, otherLoc)), pw)
+				require.False(t, leaks, "%s leaks the password in %s as %q: %s", name, position, typ, got)
+			}
+		}
+
+		// Short depends on the type, and these have different rules. The others
+		// don't read it.
+		types := []drivertype.Type{
+			drivertype.None, drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.CSV,
+		}
+		for _, position := range secretPositions {
+			for name, fn := range map[string]func(Loc) string{
+				"String": Loc.String, "Display": Loc.Display, "Stripped": Loc.Stripped,
+			} {
+				check(name, fn, drivertype.None, position)
+			}
+			for _, typ := range types {
+				check("Short", Loc.Short, typ, position)
+			}
+		}
+		checkAll := func(typ drivertype.Type, position string) {
+			for name, fn := range map[string]func(Loc) string{
+				"String": Loc.String, "Display": Loc.Display, "Short": Loc.Short, "Stripped": Loc.Stripped,
+				"Err": func(l Loc) string { return fmt.Sprintf("%+v", l.Err()) },
+				"%+v": func(l Loc) string { return fmt.Sprintf("%+v", l) },
+			} {
+				check(name, fn, typ, position)
+			}
+		}
+		for _, dsn := range dsnPositions {
+			checkAll(dsn.typ, dsn.position)
+		}
+		for _, position := range postgresPositions {
+			checkAll(drivertype.Pg, position.format)
+		}
+		for _, position := range sqlServerPositions {
+			checkAll(drivertype.MSSQL, position.format)
+		}
+		for _, url := range urlPrefixes {
+			for _, position := range urlPositions {
+				if position.format == "alice/%s@h:1/d" && hasHTTPScheme(url.prefix) && url.typ != drivertype.ClickHouse {
+					continue // In the URL of a file, it's an ordinary path.
+				}
+				checkAll(url.typ, url.prefix+position.format)
+			}
+		}
+	})
+}
+
+// FuzzParse checks ParseFields on arbitrary input: it returns fields or an
 // error, never both and never neither, and it doesn't panic. When loc
-// carries a URL password or a secret query value, neither Parse's error
+// carries a URL password or a secret query value, neither ParseFields's error
 // nor the redacted or short forms of loc may contain it.
 func FuzzParse(f *testing.F) {
 	for _, tc := range parseTestCases {
@@ -1105,33 +1366,60 @@ func FuzzParse(f *testing.F) {
 		"postgres://alice@db.example.com/sales?password=ab#cd1234",
 		"postgres://alice@db.example.com/sales?sslmode=require#x&password=s3cretpw",
 		"https://host/data.csv?api_key=k3yk3yk3y&x=1",
+		"postgres://alice:s3cretpw/pa55word@host/db",
+		"rqlite://alice:s3cretpw?pa55word@host/db",
+		"mysql://alice:s3cretpw#pa55word@host/db",
+		"sqlserver://alice:s3cretpw",
+		"postgres://alice:s3cretpw/sakila",
+		"postgres://alice:s3cretpw:5432/sakila",
+		"https://s3cretpw@host/data.csv",
+		"https://host/data.csv?x=1&s3cretpw",
+		"clickhouse://alice@host/db?http_proxy=http://bob:s3cretpw@proxy:3128",
 	} {
 		f.Add(loc)
 	}
+	for _, position := range secretPositions {
+		f.Add(fmt.Sprintf(position, "s3cretpw"))
+	}
 
 	f.Fuzz(func(t *testing.T, loc string) {
-		fields, err := Parse(loc)
+		fields, err := ParseFields(loc)
 		require.Equal(t, err == nil, fields != nil)
 		if fields != nil {
 			require.Equal(t, loc, fields.Loc)
 		}
 
 		parseErrText := func(loc string) string {
-			if _, err := Parse(loc); err != nil {
+			if _, err := ParseFields(loc); err != nil {
 				return err.Error()
 			}
 			return ""
 		}
+		// ParseFields's error must show nothing after the scheme, because a
+		// malformed location can have its password anywhere.
+		if _, rest, ok := strings.Cut(loc, "://"); ok {
+			parts := strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune(":/?#@&=", r) })
+			for _, part := range distinctive(loc, parts) {
+				require.False(t, leaksPassword(parseErrText, loc, part), "ParseFields error shows part of the location")
+			}
+		}
 		for _, secret := range distinctiveSecrets(loc) {
-			require.False(t, leaksPassword(parseErrText, loc, secret), "Parse error leaks a secret")
-			require.False(t, leaksPassword(RedactLiteral, loc, secret), "RedactLiteral leaks a secret")
-			require.False(t, leaksPassword(ShortLiteral, loc, secret), "ShortLiteral leaks a secret")
+			require.False(t, leaksPassword(parseErrText, loc, secret), "ParseFields error leaks a secret")
+			require.False(t, leaksPassword(redactLiteral, loc, secret), "redactLiteral leaks a secret")
+			require.False(t, leaksPassword(shortOf(true), loc, secret), "shortForDriver leaks a literal secret")
 			if !strings.Contains(loc, "${") {
-				require.False(t, leaksPassword(Redact, loc, secret), "Redact leaks a secret")
-				require.False(t, leaksPassword(Short, loc, secret), "Short leaks a secret")
+				require.False(t, leaksPassword(redact, loc, secret), "redact leaks a secret")
+				require.False(t, leaksPassword(shortOf(false), loc, secret), "shortForDriver leaks a secret")
+				require.False(t, leaksPassword(stripSecrets, loc, secret), "stripSecrets leaks a secret")
 			}
 		}
 	})
+}
+
+// shortOf returns shortForDriver for an unknown driver, as a func that
+// leaksPassword takes.
+func shortOf(literal bool) func(loc string) string {
+	return func(loc string) string { return shortForDriver(loc, drivertype.None, literal) }
 }
 
 // leaksPassword reports whether fn's output for loc contains pw because
@@ -1163,8 +1451,10 @@ func leaksPassword(fn func(string) string, loc, pw string) bool {
 }
 
 // distinctiveSecrets returns the secrets in loc, if it is a URL: the
-// password in its userinfo, and the value of each query parameter that
-// IsSecretQueryParam reports as secret. The text before "://" must be a
+// password in its userinfo, the username too if it's an HTTP URL, the text
+// after the first colon if there's no userinfo, the value of each query
+// parameter that IsSecretQueryParam reports as secret, and each parameter
+// that has no value. The text before "://" must be a
 // URL scheme, or empty: otherwise loc is more likely a file path, such
 // as "/a://b:c@d", than a URL.
 //
@@ -1178,10 +1468,7 @@ func leaksPassword(fn func(string) string, loc, pw string) bool {
 // its first '=', and a pair containing ';' is dropped. So in
 // "?x=a?token=b" the only key is "x".
 //
-// To keep FuzzParse free of false positives, a secret is returned only
-// if it is unlikely to appear in output for any other reason: it must
-// be at least six bytes, contain both a letter and a digit, contain no
-// percent-encoding, and occur exactly once in loc.
+// Only the secrets that distinctive accepts are returned.
 func distinctiveSecrets(loc string) []string {
 	if !hasURLScheme(loc) {
 		return nil
@@ -1191,16 +1478,35 @@ func distinctiveSecrets(loc string) []string {
 	var candidates []string
 	if at := strings.LastIndexByte(rest, '@'); at >= 0 && !isFileDBScheme(scheme) {
 		if userinfo := rest[:at]; !strings.ContainsAny(userinfo, "/?#") {
-			if _, pw, ok := strings.Cut(userinfo, ":"); ok {
+			username, pw, ok := strings.Cut(userinfo, ":")
+			if ok {
 				candidates = append(candidates, pw)
 			}
+			if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+				candidates = append(candidates, username)
+			}
 		}
+	}
+	// A comma separates hosts, and a bracket or a second colon can be part of an
+	// IPv6 host. BigQuery's domain-scoped projects have a colon.
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	if !strings.ContainsAny(authority, "@,[]") && strings.Count(authority, ":") == 1 &&
+		!isFileDBScheme(scheme) && scheme != "bigquery" {
+		_, port, _ := strings.Cut(authority, ":")
+		candidates = append(candidates, port)
 	}
 	beforeFragment, _, _ := strings.Cut(rest, "#")
 	if _, query, ok := strings.Cut(beforeFragment, "?"); ok {
 		for _, kv := range strings.Split(query, "&") {
 			key, val, ok := strings.Cut(kv, "=")
-			if !ok || strings.Contains(kv, ";") {
+			if strings.Contains(kv, ";") {
+				continue
+			}
+			if !ok {
+				candidates = append(candidates, kv)
 				continue
 			}
 			if unescaped, err := url.QueryUnescape(key); err == nil {
@@ -1212,7 +1518,15 @@ func distinctiveSecrets(loc string) []string {
 		}
 	}
 
-	var secrets []string
+	return distinctive(loc, candidates)
+}
+
+// distinctive returns the candidates that are unlikely to appear in output
+// for any reason other than a leak from loc, to keep FuzzParse free of false
+// positives. Each must be at least six bytes, contain both a letter and a
+// digit, contain no percent-encoding, and occur exactly once in loc.
+func distinctive(loc string, candidates []string) []string {
+	var found []string
 	for _, c := range candidates {
 		if len(c) < 6 || strings.Count(loc, c) != 1 || strings.ContainsAny(c, "%+") {
 			continue
@@ -1220,7 +1534,7 @@ func distinctiveSecrets(loc string) []string {
 		if !strings.ContainsFunc(c, unicode.IsLetter) || !strings.ContainsFunc(c, unicode.IsDigit) {
 			continue
 		}
-		secrets = append(secrets, c)
+		found = append(found, c)
 	}
-	return secrets
+	return found
 }

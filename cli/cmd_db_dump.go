@@ -117,45 +117,39 @@ func execDBDumpCatalog(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	var execCmd *execz.Cmd
-
-	switch src.Type { //nolint:exhaustive
-	case drivertype.Pg:
-		params := &postgres.ToolParams{
-			Verbose:   dumpVerbose,
-			NoOwner:   dumpNoOwner,
-			File:      dumpFile,
-			LongFlags: dumpLongFlags,
+	newCmd := func(dumpFile string) (*execz.Cmd, error) {
+		var execCmd *execz.Cmd
+		var err error
+		switch src.Type() { //nolint:exhaustive
+		case drivertype.Pg:
+			execCmd, err = postgres.DumpCatalogCmd(src, &postgres.ToolParams{
+				Verbose:   dumpVerbose,
+				NoOwner:   dumpNoOwner,
+				File:      dumpFile,
+				LongFlags: dumpLongFlags,
+				Scrubber:  ru.SecretRegistry.Scrubber(),
+			})
+		default:
+			return nil, errz.Errorf("%s: not supported for %s", errPrefix, src.Type())
 		}
-		execCmd, err = postgres.DumpCatalogCmd(src, params)
-	default:
-		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type)
-	}
+		if err != nil {
+			return nil, errz.Wrap(err, errPrefix)
+		}
 
-	if err != nil {
-		return errz.Wrap(err, errPrefix)
+		initDumpCmd(ru, src, execCmd, errPrefix)
+		return execCmd, nil
 	}
-
-	execCmd.NoProgress = !OptProgress.Get(src.Options)
-	execCmd.Label = src.Handle + ": " + execCmd.Name
-	execCmd.Stdin = ru.Stdin
-	execCmd.Stdout = ru.Stdout
-	execCmd.Stderr = ru.ErrOut
-	execCmd.ErrPrefix = errPrefix
 
 	if cmdFlagBool(cmd, flag.DBPrintToolCmd) || cmdFlagBool(cmd, flag.DBPrintLongToolCmd) {
+		execCmd, err := newCmd(dumpFile)
+		if err != nil {
+			return err
+		}
 		lg.FromContext(cmd.Context()).Info("Printing external cmd", lga.Cmd, execCmd)
 		_, err = fmt.Fprintln(ru.Out, execCmd.String())
 		return errz.Err(err)
 	}
-
-	switch src.Type { //nolint:exhaustive
-	case drivertype.Pg:
-		lg.FromContext(cmd.Context()).Info("Executing external cmd", lga.Cmd, execCmd)
-		return execz.Exec(cmd.Context(), execCmd)
-	default:
-		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type)
-	}
+	return execDump(cmd.Context(), dumpFile, ru.SecretRegistry.Scrubber(), newCmd)
 }
 
 func newDBDumpClusterCmd() *cobra.Command {
@@ -233,43 +227,47 @@ func execDBDumpCluster(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	var execCmd *execz.Cmd
-
-	switch src.Type { //nolint:exhaustive
-	case drivertype.Pg:
-		params := &postgres.ToolParams{
-			Verbose:   dumpVerbose,
-			NoOwner:   dumpNoOwner,
-			File:      dumpFile,
-			LongFlags: dumpLongFlags,
+	newCmd := func(dumpFile string) (*execz.Cmd, error) {
+		var execCmd *execz.Cmd
+		var err error
+		switch src.Type() { //nolint:exhaustive
+		case drivertype.Pg:
+			execCmd, err = postgres.DumpClusterCmd(src, &postgres.ToolParams{
+				Verbose:   dumpVerbose,
+				NoOwner:   dumpNoOwner,
+				File:      dumpFile,
+				LongFlags: dumpLongFlags,
+				Scrubber:  ru.SecretRegistry.Scrubber(),
+			})
+		default:
+			return nil, errz.Errorf("%s: not supported for %s", errPrefix, src.Type())
 		}
-		execCmd, err = postgres.DumpClusterCmd(src, params)
-	default:
-		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type)
+		if err != nil {
+			return nil, errz.Wrap(err, errPrefix)
+		}
+
+		initDumpCmd(ru, src, execCmd, errPrefix)
+		return execCmd, nil
 	}
 
-	if err != nil {
-		return errz.Wrap(err, errPrefix)
+	if cmdFlagBool(cmd, flag.DBPrintToolCmd) || cmdFlagBool(cmd, flag.DBPrintLongToolCmd) {
+		execCmd, err := newCmd(dumpFile)
+		if err != nil {
+			return err
+		}
+		lg.FromContext(cmd.Context()).Info("Printing external cmd", lga.Cmd, execCmd)
+		_, err = fmt.Fprintln(ru.Out, execCmd.String())
+		return errz.Err(err)
 	}
+	return execDump(cmd.Context(), dumpFile, ru.SecretRegistry.Scrubber(), newCmd)
+}
 
+// initDumpCmd sets the fields of execCmd that are the same for each command that dumps src.
+func initDumpCmd(ru *run.Run, src *source.Source, execCmd *execz.Cmd, errPrefix string) {
 	execCmd.NoProgress = !OptProgress.Get(src.Options)
 	execCmd.Label = src.Handle + ": " + execCmd.Name
 	execCmd.Stdin = ru.Stdin
 	execCmd.Stdout = ru.Stdout
 	execCmd.Stderr = ru.ErrOut
 	execCmd.ErrPrefix = errPrefix
-
-	if cmdFlagBool(cmd, flag.DBPrintToolCmd) || cmdFlagBool(cmd, flag.DBPrintLongToolCmd) {
-		lg.FromContext(cmd.Context()).Info("Printing external cmd", lga.Cmd, execCmd)
-		_, err = fmt.Fprintln(ru.Out, execCmd.String())
-		return errz.Err(err)
-	}
-
-	switch src.Type { //nolint:exhaustive
-	case drivertype.Pg:
-		lg.FromContext(cmd.Context()).Info("Executing external cmd", lga.Cmd, execCmd)
-		return execz.Exec(cmd.Context(), execCmd)
-	default:
-		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type)
-	}
 }

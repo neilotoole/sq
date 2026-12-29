@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-# Starts local Postgres, MySQL, MariaDB, SQL Server, ClickHouse, Oracle, and rqlite
-# (via the sakiladb/* docker images) for repo-wide integration tests.
+# Starts local Postgres, MySQL, MariaDB, SQL Server, ClickHouse, Oracle, rqlite, and
+# Cassandra (via the sakiladb/* docker images) for repo-wide integration tests.
 #
 # Usage: source its output to export the SQ_TEST_SRC__SAKILA_* DSN vars into the
 # current shell, then run the tests:
@@ -11,8 +11,8 @@
 #   make test
 #
 # Engine names are the keys of .github/sakila-db.json: postgres, mysql,
-# mariadb, sqlserver, clickhouse, oracle, rqlite. Tests for engines that aren't
-# started skip themselves, since their envar is unset.
+# mariadb, sqlserver, clickhouse, oracle, rqlite, cassandra. Tests for engines
+# that aren't started skip themselves, since their envar is unset.
 #
 # Progress and health-check status are written to stderr; stdout carries only
 # the `export ...` lines, so the output is safe to source.
@@ -41,6 +41,7 @@ cname() {
     clickhouse) echo sakiladb-ch ;;
     oracle) echo sakiladb-or ;;
     rqlite) echo sakiladb-rq ;;
+    cassandra) echo sakiladb-cass ;;
   esac
 }
 
@@ -53,7 +54,7 @@ platform() {
 
 engines=("$@")
 if [ ${#engines[@]} -eq 0 ]; then
-  engines=(postgres mysql mariadb sqlserver clickhouse oracle rqlite)
+  engines=(postgres mysql mariadb sqlserver clickhouse oracle rqlite cassandra)
 fi
 
 for engine in "${engines[@]}"; do
@@ -77,8 +78,14 @@ for engine in "${engines[@]}"; do
   cport=$(jq -r --arg e "$engine" '.[$e].container_port // .[$e].port' "$config")
   env=$(jq -r --arg e "$engine" '.[$e].env' "$config")
   dsn=$(jq -r --arg e "$engine" '.[$e].dsn' "$config")
+  vars=$(jq -r --arg e "$engine" '.[$e].container_env // {} | to_entries[] | "\(.key)=\(.value)"' "$config")
+  env_args=()
+  while IFS= read -r var; do
+    if [ -n "$var" ]; then env_args+=(--env "$var"); fi
+  done <<<"$vars"
+  # bash 3.2 treats an empty array as unset, hence the ${env_args[@]+...}.
   # shellcheck disable=SC2046
-  docker run -d --pull always $(platform "$engine") \
+  docker run -d --pull always $(platform "$engine") ${env_args[@]+"${env_args[@]}"} \
     -p "$port:$cport" --name "$(cname "$engine")" "sakiladb/$engine:$tag" &>/dev/null
   exports+=("export $env=\"$dsn\"")
 done

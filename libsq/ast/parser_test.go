@@ -190,7 +190,7 @@ func FuzzParse(f *testing.F) {
 		_ = insp.FindFirstTableSelector()
 		_ = insp.FindTableSegments()
 		_, _ = insp.FindWhereClauses()
-		_, _ = insp.FindColExprSegment()
+		_ = insp.FindColExprSegment()
 		_, _ = insp.FindOrderByNode()
 		_, _ = insp.FindGroupByNode()
 		_, _ = insp.FindHavingNode()

@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func TestDriverFor(t *testing.T) {
@@ -35,12 +36,14 @@ func TestDriverFor(t *testing.T) {
 func TestValidateSource(t *testing.T) {
 	d := &driveri{}
 
-	src := &source.Source{Handle: "@my", Type: drivertype.MySQL, Location: "mysql://x"}
+	src := &source.Source{Handle: "@my", Location: location.Parse(drivertype.MySQL, "mysql://x")}
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
 	require.Equal(t, src, got)
 
-	_, err = d.ValidateSource(&source.Source{Handle: "@bad", Type: drivertype.Pg})
+	_, err = d.ValidateSource(&source.Source{
+		Handle: "@bad", Location: location.Parse(drivertype.Pg, ""),
+	})
 	require.Error(t, err, "non-MySQL source type should be rejected")
 }
 
@@ -58,6 +61,14 @@ func TestConnParams(t *testing.T) {
 	require.Contains(t, params, "parseTime")
 	require.Contains(t, params, "tls")
 	require.Equal(t, collations, params["collation"])
+}
+
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	for key := range (&driveri{}).ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.MySQL, key), key)
+	}
 }
 
 func TestLocationShape(t *testing.T) {

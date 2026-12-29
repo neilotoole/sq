@@ -25,6 +25,7 @@ builds:
       - -X github.com/neilotoole/sq/cli/buildinfo.Version=v{{ .Version }}
       - -X github.com/neilotoole/sq/cli/buildinfo.Commit={{ .ShortCommit }}
       - -X github.com/neilotoole/sq/cli/buildinfo.Timestamp={{ .Date }}
+      - -X github.com/neilotoole/sq/cli/buildinfo.UpdateCheck=enabled
     tags:
       # Use Go's resolver for static Linux releases after crashes on Fedora (#138).
       # Omit netgo from dynamically linked builds so they can use system

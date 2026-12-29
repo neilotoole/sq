@@ -112,3 +112,18 @@ func TestStore_RegistryMemoizesKeyringResolution(t *testing.T) {
 	require.Equal(t, 1, counter.count,
 		"keyring backend must be hit once per path per run")
 }
+
+func TestStore_Exists(t *testing.T) {
+	gokeyring.MockInit()
+	ctx := t.Context()
+	store := keyring.NewStore()
+
+	ok, err := store.Exists(ctx, "a")
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	require.NoError(t, store.Set(ctx, "a", "secret"))
+	ok, err = store.Exists(ctx, "a")
+	require.NoError(t, err)
+	require.True(t, ok)
+}

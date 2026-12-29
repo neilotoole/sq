@@ -149,7 +149,7 @@ func TestIndexes_ExpressionArity_Postgres(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+tbl+" (a INT, b TEXT, c INT)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	_, err = db.ExecContext(th.Context,
 		"CREATE INDEX ix_mixed ON "+tbl+" (a, lower(b), c)")
@@ -189,7 +189,7 @@ func TestIndexes_IncludeFilter_Postgres(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+tbl+" (k INT, extra TEXT)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	_, err = db.ExecContext(th.Context,
 		"CREATE UNIQUE INDEX ix_inc ON "+tbl+" (k) INCLUDE (extra)")
@@ -202,6 +202,118 @@ func TestIndexes_IncludeFilter_Postgres(t *testing.T) {
 	require.NotNil(t, inc)
 	require.Equal(t, []string{"k"}, inc.Columns,
 		"INCLUDE column 'extra' must not appear in Index.Columns")
+}
+
+// Postgres allows different tables to reuse a foreign key name. Both
+// directions must agree with the full schema, even for identical column names.
+func TestForeignKey_ReusedName_Postgres(t *testing.T) {
+	t.Parallel()
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.Pg)
+	ctx := th.Context
+	schema := stringz.UniqSuffix("fk_names")
+	require.NoError(t, drvr.CreateSchema(ctx, db, schema))
+	t.Cleanup(func() { require.NoError(t, drvr.DropSchema(ctx, db, schema)) })
+
+	src = src.Clone()
+	src.Handle += "_fk_names"
+	src.Schema = schema
+	grip := th.Open(src)
+	_, err := th.OpenDB(src).ExecContext(ctx, `CREATE TABLE users (id int PRIMARY KEY);
+CREATE TABLE orgs (id int PRIMARY KEY);
+CREATE TABLE orders (owner_id int, CONSTRAINT fk_owner FOREIGN KEY (owner_id)
+  REFERENCES users(id) ON DELETE CASCADE);
+CREATE TABLE invoices (owner_id int, CONSTRAINT fk_owner FOREIGN KEY (owner_id)
+  REFERENCES orgs(id) ON UPDATE RESTRICT);
+CREATE TABLE shipments (owner_id int, CONSTRAINT fk_owner FOREIGN KEY (owner_id)
+  REFERENCES users(id) ON DELETE SET DEFAULT);`)
+	require.NoError(t, err)
+
+	all, err := grip.SourceMetadata(ctx, false)
+	require.NoError(t, err)
+	key := func(child, parent, onDelete, onUpdate string) *metadata.ForeignKey {
+		return &metadata.ForeignKey{
+			Name: "fk_owner", Table: child, Columns: []string{"owner_id"},
+			RefTable: parent, RefColumns: []string{"id"}, OnDelete: onDelete, OnUpdate: onUpdate,
+		}
+	}
+	orders := key("orders", "users", "CASCADE", "NO ACTION")
+	invoices := key("invoices", "orgs", "NO ACTION", "RESTRICT")
+	shipments := key("shipments", "users", "SET DEFAULT", "NO ACTION")
+	for name, want := range map[string]*metadata.FKGroup{
+		"orders":    {Outgoing: []*metadata.ForeignKey{orders}},
+		"invoices":  {Outgoing: []*metadata.ForeignKey{invoices}},
+		"shipments": {Outgoing: []*metadata.ForeignKey{shipments}},
+		"users":     {Incoming: []*metadata.ForeignKey{orders, shipments}},
+		"orgs":      {Incoming: []*metadata.ForeignKey{invoices}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			tbl, err := grip.TableMetadata(ctx, name)
+			require.NoError(t, err)
+			require.Equal(t, want, tbl.FK)
+			require.NotNil(t, all.Table(name))
+			require.Equal(t, want, all.Table(name).FK)
+		})
+	}
+}
+
+// A foreign key can also share a name with another table's primary or
+// unique key. Only the declaring table's columns belong to each constraint.
+func TestForeignKey_ConstraintScope_Postgres(t *testing.T) {
+	t.Parallel()
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.Pg)
+	ctx := th.Context
+	schema := stringz.UniqSuffix("fk_scope")
+	other := schema + "_other"
+	for _, name := range []string{schema, other} {
+		require.NoError(t, drvr.CreateSchema(ctx, db, name))
+		t.Cleanup(func() { require.NoError(t, drvr.DropSchema(ctx, db, name)) })
+	}
+
+	src = src.Clone()
+	src.Handle += "_fk_scope"
+	src.Schema = schema
+	grip := th.Open(src)
+	_, err := th.OpenDB(src).ExecContext(ctx, `CREATE TABLE users (
+  id int CONSTRAINT user_id PRIMARY KEY,
+  code int CONSTRAINT user_code UNIQUE,
+  manager int REFERENCES users(id)
+);
+CREATE TABLE `+other+`.users (id int PRIMARY KEY);
+CREATE TABLE orders (
+  owner_id int CONSTRAINT user_id REFERENCES `+other+`.users(id),
+  owner_code int CONSTRAINT user_code REFERENCES users(code)
+);
+CREATE TABLE `+other+`.orders (owner_id int REFERENCES users(id));`)
+	require.NoError(t, err)
+
+	users, err := grip.TableMetadata(ctx, "users")
+	require.NoError(t, err)
+	orders, err := grip.TableMetadata(ctx, "orders")
+	require.NoError(t, err)
+	all, err := grip.SourceMetadata(ctx, false)
+	require.NoError(t, err)
+	for _, tbl := range []*metadata.Table{orders, all.Table("orders")} {
+		require.NotNil(t, tbl)
+		require.NotNil(t, tbl.Column("owner_id"))
+		require.False(t, tbl.Column("owner_id").PrimaryKey)
+		require.NotNil(t, tbl.FK)
+		require.Len(t, tbl.FK.Outgoing, 2)
+		require.Equal(t, other, tbl.FK.Outgoing[1].RefSchema)
+	}
+	for _, tbl := range []*metadata.Table{users, all.Table("users")} {
+		require.NotNil(t, tbl)
+		require.Len(t, tbl.UniqueConstraints, 1)
+		require.Equal(t, []string{"code"}, tbl.UniqueConstraints[0].Columns)
+		require.NotNil(t, tbl.FK)
+		require.Len(t, tbl.FK.Incoming, 2)
+		require.Equal(t, "user_code", tbl.FK.Incoming[0].Name)
+		require.Len(t, tbl.FK.Outgoing, 1)
+		require.Equal(t, tbl.FK.Outgoing[0], tbl.FK.Incoming[1])
+	}
 }
 
 // TestForeignKey_CompositeOrdering_Postgres verifies that a composite FK
@@ -229,11 +341,11 @@ func TestForeignKey_CompositeOrdering_Postgres(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (a INT, b INT, PRIMARY KEY (b, a))")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		"CREATE TABLE "+child+" (x INT, y INT, FOREIGN KEY (x, y) REFERENCES "+parent+" (b, a))")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)
@@ -246,9 +358,7 @@ func TestForeignKey_CompositeOrdering_Postgres(t *testing.T) {
 }
 
 // TestForeignKey_OnDeleteOnUpdate_Postgres pins that the loader
-// populates OnDelete / OnUpdate from
-// information_schema.referential_constraints — sakila itself uses
-// default actions, so this exercises explicit non-default values.
+// translates explicit delete and update actions from pg_constraint.
 func TestForeignKey_OnDeleteOnUpdate_Postgres(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
@@ -262,12 +372,12 @@ func TestForeignKey_OnDeleteOnUpdate_Postgres(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (id INT PRIMARY KEY)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		"CREATE TABLE "+child+" (parent_id INT REFERENCES "+parent+
 			" (id) ON DELETE CASCADE ON UPDATE SET NULL)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)
@@ -294,11 +404,11 @@ func TestForeignKey_ReservedWordColumn_Postgres(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (id INT PRIMARY KEY)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		`CREATE TABLE `+child+` ("from" INT, FOREIGN KEY ("from") REFERENCES `+parent+` (id))`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)
@@ -324,7 +434,7 @@ func TestPostgres_CheckConstraints(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		`CREATE TABLE `+tbl+` (id INT, price NUMERIC, CONSTRAINT `+conName+` CHECK (price > 0))`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, tbl)
 	require.NoError(t, err)
@@ -364,7 +474,7 @@ func TestPostgres_QuotedTableName_Metadata(t *testing.T) {
 	qtbl := stringz.DoubleQuote(tbl)
 	_, err := db.ExecContext(th.Context, `CREATE TABLE `+qtbl+` (id INT PRIMARY KEY, name TEXT)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	_, err = db.ExecContext(th.Context, `INSERT INTO `+qtbl+` (id, name) VALUES (1, 'a'), (2, 'b')`)
 	require.NoError(t, err)
@@ -445,7 +555,7 @@ func TestPostgres_TempTableShadow_TableMetadata(t *testing.T) {
 	tbl := stringz.UniqTableName("shadow")
 	_, err := db.ExecContext(th.Context, `CREATE TABLE `+tbl+` (id INT PRIMARY KEY)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 	_, err = db.ExecContext(th.Context, `INSERT INTO `+tbl+` (id) VALUES (1), (2)`)
 	require.NoError(t, err)
 	_, err = db.ExecContext(th.Context, `COMMENT ON COLUMN `+tbl+`.id IS 'the real id'`)
@@ -515,7 +625,7 @@ func TestPostgres_ViewDefinition(t *testing.T) {
 
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(th.Context, `DROP VIEW IF EXISTS `+view)
-		th.DropTable(src, tablefq.From(tbl))
+		th.DropTable(src, tablefq.New(tbl))
 	})
 
 	viewMd, err := th.Open(src).TableMetadata(th.Context, view)
@@ -548,7 +658,7 @@ func TestPostgres_Triggers(t *testing.T) {
 	_, err := db.ExecContext(th.Context, `CREATE TABLE `+tbl+` (id INT)`)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		th.DropTable(src, tablefq.From(tbl))
+		th.DropTable(src, tablefq.New(tbl))
 		_, _ = db.ExecContext(th.Context, `DROP FUNCTION IF EXISTS `+fnName+`()`)
 	})
 
@@ -600,7 +710,7 @@ func TestPostgres_ViewInsteadOfTrigger(t *testing.T) {
 	// Register base-table cleanup FIRST (LIFO: view + trigger cleaned up first).
 	_, err := db.ExecContext(th.Context, `CREATE TABLE `+baseTbl+` (id INT)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(baseTbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(baseTbl)) })
 
 	_, err = db.ExecContext(th.Context,
 		`CREATE VIEW `+viewName+` AS SELECT id FROM `+baseTbl)
@@ -676,7 +786,7 @@ func TestPostgres_Matview(t *testing.T) {
 
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(th.Context, `DROP MATERIALIZED VIEW IF EXISTS `+mv)
-		th.DropTable(src, tablefq.From(tbl))
+		th.DropTable(src, tablefq.New(tbl))
 	})
 
 	// Per-table path.

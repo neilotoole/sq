@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
@@ -16,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -37,6 +39,7 @@ func TestFuncClassByDriver(t *testing.T) {
 		{drivertype.MSSQL, "count_big"},
 		{drivertype.Oracle, "listagg"},
 		{drivertype.Databricks, "collect_list"},
+		{drivertype.BigQuery, "approx_top_count"},
 	} {
 		t.Run(string(tc.typ), func(t *testing.T) {
 			drvr, err := th.Registry().SQLDriverFor(tc.typ)
@@ -59,18 +62,17 @@ func TestFuncClassByDriver(t *testing.T) {
 func TestQueryFuncClassScratch(t *testing.T) {
 	th := testh.New(t)
 	coll := th.NewCollection(sakila.SL3, sakila.Duck)
-	// The scratch callback supplies the database even when the collection
-	// has no scratch source. DuckDB's max(x, n) is an aggregate.
+	// The join DB is DuckDB, although both sources aren't. Its max(x, n) is an
+	// aggregate.
 	opens := 0
-	scratch := func(context.Context, string) (*source.Source, func() error, error) {
-		opens++
-		return &source.Source{
-			Type:     drivertype.DuckDB,
-			Handle:   source.ScratchHandle,
-			Location: "duckdb://:memory:",
-		}, nil, nil
+	scratch := testh.ScratchEngine{
+		ScratchEngine: duckdb.ScratchEngine{},
+		NewSourceFn: func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
+			opens++
+			return duckdb.ScratchEngine{}.NewSource(ctx, fpath)
+		},
 	}
-	grips := driver.NewGrips(th.Registry(), th.Files(), nil, scratch)
+	grips := driver.NewGrips(th.Registry(), th.Files(), nil, driver.ScratchEngines{Join: scratch})
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
 	q := sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id) | .[0:3] | _max(.film_id, 2)"
@@ -83,7 +85,9 @@ func TestQueryFuncClassScratch(t *testing.T) {
 func TestQueryFuncClassUnavailableActiveDriver(t *testing.T) {
 	th := testh.New(t)
 	coll := &source.Collection{}
-	require.NoError(t, coll.Add(&source.Source{Handle: "@missing", Type: "missing", Location: "missing://db"}))
+	require.NoError(t, coll.Add(&source.Source{
+		Handle: "@missing", Location: location.Parse("missing", "missing://db"),
+	}))
 	_, err := coll.SetActive("@missing", false)
 	require.NoError(t, err)
 	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
@@ -102,7 +106,7 @@ func TestQueryFuncClassValidation(t *testing.T) {
 	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
 		reg.AddProvider(typ, th.Registry().ProviderFor(typ))
 	}
-	grips := driver.NewGrips(reg, th.Files(), nil, nil)
+	grips := driver.NewGrips(reg, th.Files(), nil, driver.ScratchEngines{})
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
 	for _, suffix := range []string{
@@ -121,7 +125,7 @@ func TestQueryFuncClassValidation(t *testing.T) {
 		require.ErrorContains(t, err, "only one WHERE clause is supported, but found 2", suffix)
 	}
 	_, err := libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | _abs(.actor_id) | having(.actor_id > 1)")
-	require.ErrorContains(t, err, "expected preceding segment to have child of type {*ast.GroupByNode}")
+	require.ErrorContains(t, err, "{having(.actor_id>1)} isn't directly after group_by()")
 
 	_, err = libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+
 		".data | .[0:3] | join(.data:other, .actor_id) | _abs(.actor_id)")
@@ -185,26 +189,18 @@ func TestQueryFuncClassCachedSQL(t *testing.T) {
 func TestQueryFuncClassCachedDocument(t *testing.T) {
 	th := testh.New(t)
 	coll := th.NewCollection(sakila.CSVActor)
-	require.NoError(t, coll.Add(&source.Source{Handle: "@work", Type: drivertype.DuckDB, Location: "duckdb://:memory:"}))
-	scratch := func(ctx context.Context, name string) (*source.Source, func() error, error) {
-		if src := coll.Scratch(); src != nil {
-			return src.Clone(), nil, nil
-		}
-		return sqlite3.NewScratchSource(ctx, name)
-	}
 	reg := driver.NewRegistry(th.Log())
 	reg.AddProvider(drivertype.SQLite, th.Registry().ProviderFor(drivertype.SQLite))
 	reg.AddProvider(drivertype.DuckDB, th.Registry().ProviderFor(drivertype.DuckDB))
-	grips := driver.NewGrips(reg, th.Files(), nil, scratch)
+	grips := driver.NewGrips(reg, th.Files(), nil,
+		driver.ScratchEngines{Ingest: sqlite3.ScratchEngine{}, Join: duckdb.ScratchEngine{}})
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 	reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
 	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
 
-	// Ingest into SQLite, then change the configured scratch source.
-	// The cached CSV still runs on SQLite, where total is an aggregate.
+	// The CSV is ingested into SQLite, where total is an aggregate, although
+	// queries that no single source can execute run on DuckDB.
 	_, err := th.QuerySLQWithContext(sakila.CSVActor+".data | count", qc)
-	require.NoError(t, err)
-	_, err = coll.SetScratch("@work")
 	require.NoError(t, err)
 	fresh, err := grips.OpenEphemeral(th.Context)
 	require.NoError(t, err)
@@ -310,6 +306,8 @@ func TestQuery_func(t *testing.T) {
 				drivertype.ClickHouse: "SELECT avg(`actor_id`) AS `avg(.actor_id)` FROM `actor`",
 				drivertype.Databricks: "SELECT coalesce(avg(`actor_id`), avg(`actor_id`) * CAST(NULL AS DOUBLE)) " +
 					"AS `avg(.actor_id)` FROM `actor`",
+				drivertype.BigQuery: "SELECT CAST(avg(`actor_id`) AS FLOAT64) AS `ǃǃavgǃ28ǃ2eactor_idǃ29` " +
+					"FROM `actor` AS `sq_tbl_actor`",
 				drivertype.Oracle: `SELECT CAST(avg("ACTOR_ID") AS BINARY_DOUBLE) AS "AVG(.ACTOR_ID)" FROM "ACTOR"`,
 			},
 			// mysql's override above is only correct on MySQL >= 8.0.17; below
@@ -320,7 +318,11 @@ func TestQuery_func(t *testing.T) {
 			sinkFns: []SinkTestFunc{
 				assertSinkColName(0, "avg(.actor_id)"),
 				assertSinkColKind(0, kind.Float),
-				assertSinkColValue(0, float64(100.5)),
+				assertSinkColFloat(0, 100.5, map[drivertype.Type]float64{
+					// BigQuery averages in floating point, even over integers,
+					// so the row order changes the last digits.
+					drivertype.BigQuery: 1e-9,
+				}),
 			},
 		},
 		{
@@ -337,6 +339,8 @@ func TestQuery_func(t *testing.T) {
 				drivertype.ClickHouse: "SELECT avg(`amount`) AS `avg(.amount)` FROM `payment`",
 				drivertype.Databricks: "SELECT coalesce(avg(`amount`), avg(`amount`) * CAST(NULL AS DOUBLE)) " +
 					"AS `avg(.amount)` FROM `payment`",
+				drivertype.BigQuery: "SELECT CAST(avg(`amount`) AS FLOAT64) AS `ǃǃavgǃ28ǃ2eamountǃ29` " +
+					"FROM `payment` AS `sq_tbl_payment`",
 				drivertype.Oracle: `SELECT CAST(avg("AMOUNT") AS BINARY_DOUBLE) AS "AVG(.AMOUNT)" FROM "PAYMENT"`,
 			},
 			mysqlAvgVersionSQL: true,
@@ -361,7 +365,9 @@ func TestQuery_func(t *testing.T) {
 				drivertype.MSSQL:      `SELECT sum(CAST("actor_id" AS DECIMAL(38, 6))) AS "sum(.actor_id)" FROM "actor"`,
 				drivertype.ClickHouse: "SELECT CAST(sum(`actor_id`) AS Nullable(Decimal(38, 6))) AS `sum(.actor_id)` FROM `actor`",
 				drivertype.Databricks: "SELECT CAST(sum(`actor_id`) AS DECIMAL(38, 6)) AS `sum(.actor_id)` FROM `actor`",
-				drivertype.Oracle:     `SELECT CAST(sum("ACTOR_ID") AS NUMBER(38, 6)) AS "SUM(.ACTOR_ID)" FROM "ACTOR"`,
+				drivertype.BigQuery: "SELECT CAST(sum(`actor_id`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eactor_idǃ29` " +
+					"FROM `actor` AS `sq_tbl_actor`",
+				drivertype.Oracle: `SELECT CAST(sum("ACTOR_ID") AS NUMBER(38, 6)) AS "SUM(.ACTOR_ID)" FROM "ACTOR"`,
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
@@ -384,7 +390,9 @@ func TestQuery_func(t *testing.T) {
 				drivertype.MSSQL:      `SELECT sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment"`,
 				drivertype.ClickHouse: "SELECT CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment`",
 				drivertype.Databricks: "SELECT CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment`",
-				drivertype.Oracle:     `SELECT CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT"`,
+				drivertype.BigQuery: "SELECT CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` " +
+					"FROM `payment` AS `sq_tbl_payment`",
+				drivertype.Oracle: `SELECT CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT"`,
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
@@ -434,20 +442,45 @@ func TestQuery_func_schema(t *testing.T) {
 			},
 		},
 		{
-			name: "sqlserver-alt-no-change",
 			// SQL Server doesn't support changing the schema on a per-connection
-			// basis. So we expect the default schema to be returned.
-			in: `@sakila | schema()`,
+			// basis. So the override is rendered in the query. See #1744.
+			name: "sqlserver-alt",
+			in:   `@sakila | schema()`,
 			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
 				qc.Collection.Active().Schema = infoSchema
 			},
-			wantSQL:      `SELECT SCHEMA_NAME() AS "schema()"`,
+			wantSQL:      `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'information_schema')), N'information_schema') AS "schema()"`,
 			onlyFor:      []drivertype.Type{drivertype.MSSQL},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
 				assertSinkColName(0, "schema()"),
-				assertSinkColValue(0, "dbo"),
+				// The catalog's spelling, not the override's.
+				assertSinkColValue(0, "INFORMATION_SCHEMA"),
 			},
+		},
+		{
+			// There's no such schema, so the result is the override as given.
+			name: "sqlserver-alt-missing",
+			in:   `@sakila | schema()`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = "no'schema"
+			},
+			wantSQL:      `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'no''schema')), N'no''schema') AS "schema()"`,
+			onlyFor:      []drivertype.Type{drivertype.MSSQL},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "no'schema")},
+		},
+		{
+			name: "sqlserver-alt-table",
+			in:   `@sakila | .SCHEMATA | schema() | .[0:1]`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = "INFORMATION_SCHEMA"
+			},
+			wantSQL: `SELECT COALESCE(SCHEMA_NAME(SCHEMA_ID(N'INFORMATION_SCHEMA')), N'INFORMATION_SCHEMA') AS "schema()" ` +
+				`FROM "INFORMATION_SCHEMA"."SCHEMATA" ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`,
+			onlyFor:      []drivertype.Type{drivertype.MSSQL},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "INFORMATION_SCHEMA")},
 		},
 		{
 			name:         "postgres-default",
@@ -520,6 +553,28 @@ func TestQuery_func_schema(t *testing.T) {
 				assertSinkColName(0, "schema()"),
 				assertSinkColValue(0, "sakila"),
 			},
+		},
+		{
+			name: "clickhouse-alt",
+			in:   `@sakila | schema()`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = infoSchema
+			},
+			wantSQL:      "SELECT currentDatabase() AS `schema()`",
+			onlyFor:      []drivertype.Type{drivertype.ClickHouse},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, infoSchema)},
+		},
+		{
+			name: "oracle-alt",
+			in:   `@sakila | .DUAL | schema()`,
+			beforeRun: func(_ queryTestCase, _ *testh.Helper, qc *libsq.QueryContext) {
+				qc.Collection.Active().Schema = "sys"
+			},
+			wantSQL:      `SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS "schema()" FROM "SYS"."DUAL"`,
+			onlyFor:      []drivertype.Type{drivertype.Oracle},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "SYS")},
 		},
 		{
 			name:         "oracle-default",
@@ -596,7 +651,7 @@ func TestQuery_func_catalog(t *testing.T) {
 		{
 			name:         "mysql",
 			in:           `@sakila | catalog()`,
-			wantSQL:      "SELECT (SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1) AS `catalog()`", //nolint:lll
+			wantSQL:      "SELECT COALESCE((SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1), 'def') AS `catalog()`", //nolint:lll
 			onlyFor:      []drivertype.Type{drivertype.MySQL},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{

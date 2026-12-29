@@ -12,6 +12,8 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -28,15 +30,20 @@ func TestGrips_OpenIngest_stdinCacheDir(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, fs.Close()) })
 
 	var dbPaths []string
-	scratchSrcFn := func(_ context.Context, name string) (*source.Source, func() error, error) {
+	newSource := func(_ context.Context, name string) (*source.Source, func() error, error) {
 		dbPaths = append(dbPaths, name)
-		scratch := &source.Source{Handle: "@scratch", Type: drivertype.SQLite, Location: name}
+		scratch := &source.Source{
+			Handle: "@scratch", Location: location.Parse(drivertype.SQLite, name),
+		}
 		return scratch, func() error { return nil }, nil
 	}
-	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, scratchSrcFn)
+	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil,
+		driver.ScratchEngines{Ingest: testh.ScratchEngine{NewSourceFn: newSource}})
 	t.Cleanup(func() { require.NoError(t, gs.Close()) })
 
-	src := &source.Source{Handle: source.StdinHandle, Type: drivertype.CSV, Location: source.StdinHandle}
+	src := &source.Source{
+		Handle: source.StdinHandle, Location: location.Parse(drivertype.CSV, source.StdinHandle),
+	}
 	for i := range 2 {
 		var g driver.Grip
 		g, err = gs.OpenIngest(ctx, src, false, func(context.Context, driver.Grip) error {

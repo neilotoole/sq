@@ -151,7 +151,7 @@ func (d *fakeSQLDriver) Dialect() dialect.Dialect {
 	return dl
 }
 
-func (d *fakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *fakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	bi, err := driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
@@ -162,7 +162,7 @@ func (d *fakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, db sqlz.
 func (d *fakeSQLDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl string,
 	destColNames []string, numRows int,
 ) (*driver.StmtExecer, error) {
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColNames, numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tablefq.New(destTbl), destColNames, numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -367,6 +367,38 @@ func TestDBWriter_NoTx_Success(t *testing.T) {
 	require.Zero(t, begins.Load(), "BeginTx must not be called")
 	require.Zero(t, grip.db.Stats().InUse, "conn still in use after Wait returned")
 	require.NotContains(t, strings.ToLower(logBuf.String()), "rollback")
+}
+
+// TestDBWriter_NoTx_DuplicateColumnNames verifies that a DBWriter for a
+// destination without transactions inserts into the munged column names that
+// the create hook gave the table, when the records have duplicate column names,
+// as from a join (gh1630). SQLite accepts an INSERT that names a column twice,
+// and drops the second value, so check the stored values.
+func TestDBWriter_NoTx_DuplicateColumnNames(t *testing.T) {
+	grip, _, begins := newNoTxGrip(t, 200)
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "id", Kind: kind.Int}, "id"),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "id", Kind: kind.Int}, "id_1"),
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+
+	w := libsq.NewDBWriter("test", grip, noTxTbl, 16, libsq.DBWriterCreateTableIfNotExistsHook(noTxTbl))
+	recCh, _, err := w.Open(ctx, cancel, recMeta)
+	require.NoError(t, err)
+	recCh <- record.Record{int64(1), int64(100)} // recCh is buffered.
+	close(recCh)
+
+	written, err := waitWithin(t, w, 10*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), written)
+	require.Zero(t, begins.Load(), "BeginTx must not be called")
+
+	var id, id1 sql.NullInt64
+	require.NoError(t, grip.db.QueryRowContext(t.Context(), "SELECT id, id_1 FROM "+noTxTbl).Scan(&id, &id1))
+	require.Equal(t, sql.NullInt64{Int64: 1, Valid: true}, id)
+	require.Equal(t, sql.NullInt64{Int64: 100, Valid: true}, id1)
 }
 
 // TestDBWriter_NoTx_FailureBeforeSubmission verifies that a record that
@@ -604,22 +636,14 @@ func TestDBWriter_TxFull_Unchanged(t *testing.T) {
 // in a NOT NULL column doesn't, because the default munge func replaces it
 // with the column's zero value.
 //
-// The error states the rows written. ClickHouse's native batch inserter
-// counts a failed Send as unconfirmed unless the server rejected the batch
-// with an exception, as it does for a CHECK violation, so it reports no
-// unconfirmed rows. rqlite
-// uses the default batch inserter with the default classifier, which counts
-// the failed batch, whose statement was submitted, as unconfirmed.
+// The error states the rows written, and has no unconfirmed rows: both drivers
+// recognize the error for a CHECK violation as the server rejecting the batch.
 func TestDBWriter_NoOpPartialFailure(t *testing.T) {
 	const lastBatchRows = 5
 
 	testCases := []struct {
 		handle string
 		ddl    string
-
-		// wantUnconfirmed is the clause, if any, that the error has for the
-		// failed batch.
-		wantUnconfirmed string
 	}{
 		{
 			handle: sakila.CH,
@@ -627,9 +651,8 @@ func TestDBWriter_NoOpPartialFailure(t *testing.T) {
 ENGINE = MergeTree ORDER BY id`,
 		},
 		{
-			handle:          sakila.RQ,
-			ddl:             `CREATE TABLE %s (id INTEGER NOT NULL, v TEXT NOT NULL CHECK (v <> 'bad'))`,
-			wantUnconfirmed: fmt.Sprintf("; %d rows in an unconfirmed batch", lastBatchRows),
+			handle: sakila.RQ,
+			ddl:    `CREATE TABLE %s (id INTEGER NOT NULL, v TEXT NOT NULL CHECK (v <> 'bad'))`,
 		},
 	}
 
@@ -644,13 +667,13 @@ ENGINE = MergeTree ORDER BY id`,
 			// ClickHouse's native batch API counts MaxBatchValues in rows;
 			// the default batch insert counts it in values.
 			batchRows := dl.MaxBatchValues
-			if src.Type != drivertype.ClickHouse {
+			if src.Type() != drivertype.ClickHouse {
 				batchRows = dl.MaxBatchValues / 2
 			}
 
 			tbl := stringz.UniqTableName("notx_partial")
 			th.ExecSQL(src, fmt.Sprintf(tc.ddl, dl.Enquote(tbl)))
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			ctx, cancel := context.WithCancel(th.Context)
 			t.Cleanup(cancel)
@@ -680,8 +703,7 @@ ENGINE = MergeTree ORDER BY id`,
 
 			written, err := waitWithin(t, w, time.Minute)
 			require.Error(t, err)
-			wantPrefix := fmt.Sprintf("insert into %s: %d rows written%s: ", tbl, 2*batchRows,
-				tc.wantUnconfirmed)
+			wantPrefix := fmt.Sprintf("insert into %s: %d rows written: ", tbl, 2*batchRows)
 			require.True(t, strings.HasPrefix(err.Error(), wantPrefix),
 				"want prefix %q, got: %s", wantPrefix, err.Error())
 			require.Equal(t, 1, strings.Count(err.Error(), "rows written"), err.Error())
@@ -836,7 +858,7 @@ func TestBatchInsert_SuccessNoCount(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = conn.Close() })
 
-			bi, err := drvr.NewBatchInsert(ctx, "test", conn, nil, noTxTbl, noTxRecMeta().Names())
+			bi, err := drvr.NewBatchInsert(ctx, "test", conn, conn, nil, noTxTbl, noTxRecMeta().Names())
 			require.NoError(t, err)
 			for i := range numRecs {
 				bi.RecordCh <- noTxRecord(i)
@@ -869,7 +891,7 @@ func TestBatchInsert_CancelInFlight(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 
-	bi, err := drvr.NewBatchInsert(ctx, "test", conn, nil, noTxTbl, noTxRecMeta().Names())
+	bi, err := drvr.NewBatchInsert(ctx, "test", conn, conn, nil, noTxTbl, noTxRecMeta().Names())
 	require.NoError(t, err)
 	require.False(t, bi.InFlight())
 	for i := range 10 {
@@ -948,6 +970,32 @@ func TestDBWriter_NoTx_CreatedTableNamed(t *testing.T) {
 	}
 }
 
+// TestDBWriter_NoTx_HookSeesEarlierWrite verifies that without real
+// transactions, a hook's check sees what an earlier hook wrote: the second hook
+// finds the table that the first one created.
+func TestDBWriter_NoTx_HookSeesEarlierWrite(t *testing.T) {
+	grip, _, _ := newNoTxGrip(t, 200)
+	hook := libsq.DBWriterCreateTableIfNotExistsHook(noTxTbl)
+	written, err := writeNoTx(t, grip, 3, hook, hook)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), written)
+}
+
+// TestDBWriter_NoTx_CheckOnlyHook verifies that a hook can have no Write.
+func TestDBWriter_NoTx_CheckOnlyHook(t *testing.T) {
+	grip, _, _ := newNoTxGrip(t, 200)
+	createNoTxTable(t, grip.db)
+	var checked bool
+	hook := libsq.DBWriterPreWriteHook{Check: func(context.Context, driver.Grip, sqlz.DB) (bool, error) {
+		checked = true
+		return true, nil
+	}}
+	written, err := writeNoTx(t, grip, 3, hook)
+	require.NoError(t, err)
+	require.True(t, checked)
+	require.Equal(t, int64(3), written)
+}
+
 // TestDBWriter_NoTx_RowCountsSingular verifies that a count of 1 in the
 // partial-write error is singular: one row written, and a one-row batch
 // unconfirmed.
@@ -977,7 +1025,7 @@ func TestDBWriter_NoTx_CreateHookFails(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	w := libsq.NewDBWriter("test", grip, noTxTbl, 16, hook)
+	w := libsq.NewDBWriter("test", grip, noTxTbl, 16, libsq.DBWriterPreWriteHook{Write: hook})
 	_, _, openErr := w.Open(ctx, cancel, noTxRecMeta())
 	require.Error(t, openErr)
 	require.ErrorIs(t, openErr, hookErr)
@@ -1009,7 +1057,7 @@ func (d *limitedFakeSQLDriver) ParamSize(_ int, v any) int64 {
 	return 1
 }
 
-func (d *limitedFakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *limitedFakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	bi, err := driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)

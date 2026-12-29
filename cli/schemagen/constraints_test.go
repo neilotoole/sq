@@ -65,6 +65,27 @@ func TestConstraints(t *testing.T) {
 	}
 }
 
+func TestOrNull(t *testing.T) {
+	type item struct {
+		Name *string `json:"name"`
+	}
+	model := ModelOf[item]("Item", "An item.")
+	data, err := Contract{Root: model.WithConstraints(OrNull("name"))}.Schema("dev", io.Discard)
+	require.NoError(t, err)
+	var s struct {
+		Properties map[string]struct {
+			Type []string `json:"type"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	require.NoError(t, json.Unmarshal(data, &s))
+	require.Equal(t, []string{"string", "null"}, s.Properties["name"].Type)
+	require.Equal(t, []string{"name"}, s.Required)
+
+	_, err = Contract{Root: model.WithConstraints(OrNull(""))}.Schema("dev", io.Discard)
+	require.ErrorContains(t, err, "invalid constraint")
+}
+
 func TestOmittedCollections(t *testing.T) {
 	type entry struct {
 		List     []string       `json:"list,omitempty"`

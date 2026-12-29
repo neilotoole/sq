@@ -76,11 +76,8 @@ correct on both counts. PRs are welcome.
 */
 
 const (
-	// uxRedrawFreq is how often the progress bars are redrawn by mpb. The default
-	// value is 150ms, which gives pretty smooth animation. Note that this value
-	// is different from stateRefreshFreq, which is how often the state of the
-	// bars is sent to the mpb widgets.
-	uxRedrawFreq = 150 * time.Millisecond
+	// RedrawInterval is the time between progress bar and spinner frames.
+	RedrawInterval = 150 * time.Millisecond
 
 	// stateRefreshFreq is how often the state of the bars is updated and sent to
 	// the concrete mpb widgets. Note that every state update puts load on mpb,
@@ -150,7 +147,7 @@ func New(ctx context.Context, out io.Writer, maxBars int, delay time.Duration, c
 			mpb.WithOutput(out),
 			mpb.WithWidth(boxWidth),
 			mpb.WithAutoRefresh(), // Needed for color in Windows, apparently
-			mpb.WithRefreshRate(uxRedrawFreq),
+			mpb.WithRefreshRate(RedrawInterval),
 		},
 		// ticker is stopped when the goroutine spawned by
 		// Progress.startLifecycleLoop returns.

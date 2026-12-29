@@ -3,6 +3,7 @@ package cli_test
 import (
 	"testing"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/driver"
@@ -108,6 +109,22 @@ func TestDriverShape_ClickHouse(t *testing.T) {
 	require.Equal(t, driver.SegConnParams, shape.Segments[3].Kind)
 }
 
+func TestDriverShape_Cassandra(t *testing.T) {
+	th := testh.New(t)
+	drvr, err := th.Registry().SQLDriverFor(drivertype.Cassandra)
+	require.NoError(t, err)
+	shape := drvr.LocationShape()
+	require.NoError(t, shape.Validate())
+	require.Equal(t, drivertype.Cassandra, shape.Type)
+	require.Equal(t, []string{"cassandra"}, shape.Schemes)
+	require.Len(t, shape.Segments, 4)
+	require.Equal(t, driver.SegCredentials, shape.Segments[0].Kind)
+	require.Equal(t, driver.SegAuthority, shape.Segments[1].Kind)
+	require.Equal(t, driver.SegPathName, shape.Segments[2].Kind)
+	require.Equal(t, "keyspace", shape.Segments[2].Placeholder)
+	require.Equal(t, driver.SegConnParams, shape.Segments[3].Kind)
+}
+
 func TestDriverShape_Oracle(t *testing.T) {
 	th := testh.New(t)
 	drvr, err := th.Registry().SQLDriverFor(drivertype.Oracle)
@@ -153,4 +170,23 @@ func TestDriverShape_Databricks(t *testing.T) {
 	require.Equal(t, driver.SegConnParams, shape.Segments[3].Kind)
 	require.True(t, shape.Segments[3].Optional)
 	require.NotEmpty(t, drvr.ConnParams())
+}
+
+func TestDriverShape_BigQuery(t *testing.T) {
+	th := testh.New(t)
+	drvr, err := th.Registry().SQLDriverFor(drivertype.BigQuery)
+	require.NoError(t, err)
+	shape := drvr.LocationShape()
+	require.NoError(t, shape.Validate())
+	require.Equal(t, drivertype.BigQuery, shape.Type)
+	require.Equal(t, []string{"bigquery"}, shape.Schemes)
+	require.Len(t, shape.Segments, 3) // The login isn't in the location.
+	require.Equal(t, driver.SegAuthority, shape.Segments[0].Kind)
+	require.False(t, shape.Segments[0].Optional)
+	require.Equal(t, driver.SegPathName, shape.Segments[1].Kind)
+	require.False(t, shape.Segments[1].Optional)
+	require.Equal(t, "dataset", shape.Segments[1].Placeholder)
+	require.Equal(t, driver.SegConnParams, shape.Segments[2].Kind)
+	require.True(t, shape.Segments[2].Optional)
+	require.ElementsMatch(t, []string{"billing_project", "credentials_file"}, lo.Keys(drvr.ConnParams()))
 }

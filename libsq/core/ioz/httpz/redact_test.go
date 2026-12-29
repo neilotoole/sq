@@ -88,6 +88,40 @@ func TestRedactURL(t *testing.T) {
 		"the response's own header must not change")
 }
 
+// TestURLErrorReason verifies that URLErrorReason keeps the reason that a URL
+// didn't parse, but none of the URL, and that it doesn't modify the error.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestURLErrorReason(t *testing.T) {
+	const secret = "S3CRET"
+
+	require.NoError(t, httpz.URLErrorReason(nil))
+
+	plain := errors.New("plain")
+	require.Equal(t, plain, httpz.URLErrorReason(plain))
+
+	for _, tc := range []struct{ url, want string }{
+		{"mysql://alice:" + secret + "@db:x/sakila", `invalid port "xxxxx" after host`},
+		{"mysql://alice:" + secret + "/x@db/sakila", `invalid port "xxxxx" after host`},
+		{"mysql://alice:%zz" + secret + "@db/sakila", `invalid URL escape "xxxxx"`},
+		{"mysql://alice:" + secret + "@[::1/sakila", "missing ']' in host"},
+		{"mysql://alice:" + secret + "@db/sakila\n", "net/url: invalid control character in URL"},
+	} {
+		_, err := url.Parse(tc.url)
+		require.Error(t, err)
+		before := err.Error()
+		require.Contains(t, before, secret, "precondition: the error quotes the URL")
+
+		require.EqualError(t, httpz.URLErrorReason(err), tc.want)
+		require.EqualError(t, httpz.URLErrorReason(fmt.Errorf("wrapped: %w", err)), tc.want)
+		require.Equal(t, before, err.Error(), "the error must not be modified")
+	}
+
+	// An error with no *url.Error is masked too.
+	_, err := url.ParseQuery("password=%zz" + secret)
+	require.EqualError(t, httpz.URLErrorReason(err), `invalid URL escape "xxxxx"`)
+}
+
 // TestRedactURLError verifies that RedactURLError masks the URL of a
 // *url.Error, and the cause of a parse error, which can quote the URL.
 //

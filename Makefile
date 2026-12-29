@@ -143,7 +143,6 @@ deps: ## Install dev dependencies: bun packages (dprint, biome, JSON Schema) + G
 	@# what the build graph needs, not every module in go.sum.
 	@go list -deps -test ./... > /dev/null
 	@cd tools/jsonschemer && go list -deps -test ./... > /dev/null
-	@cd tools/vacuum && go mod download
 
 .PHONY: init
 init: deps ## One-time clone setup: install deps and activate the git hooks.
@@ -304,7 +303,8 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/test-install-sh.sh \
 		scripts/verify-docker-release.sh \
 		scripts/verify-schema-asset.sh \
-		tools/antlr4.sh
+		tools/antlr4.sh \
+		tools/vacuum/vacuum.sh
 
 .PHONY: lint-shell-site
 lint-shell-site: ## Check the site's shell scripts with the pinned ShellCheck release.

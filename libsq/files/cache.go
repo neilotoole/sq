@@ -111,7 +111,7 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 	}
 
 	var sum checksum.Checksum
-	if location.TypeOf(src.Location) == location.TypeHTTP {
+	if src.Location.Kind() == location.KindHTTP {
 		var ok bool
 		if sum, ok, err = fs.ingestedDownloadChecksum(src, ingestFilePath); err != nil {
 			return err
@@ -218,10 +218,10 @@ func (fs *Files) CachedBackingSourceFor(ctx context.Context, src *source.Source)
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
-	switch location.TypeOf(src.Location) {
-	case location.TypeFile:
+	switch src.Location.Kind() {
+	case location.KindFile:
 		return fs.cachedBackingSourceForFile(ctx, src)
-	case location.TypeHTTP:
+	case location.KindHTTP:
 		return fs.cachedBackingSourceForRemoteFile(ctx, src)
 	default:
 		return nil, false, errz.Errorf("caching not applicable for source: %s", src.Handle)
@@ -244,10 +244,10 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
-	switch location.TypeOf(src.Location) {
-	case location.TypeFile:
+	switch src.Location.Kind() {
+	case location.KindFile:
 		return fs.cachedBackingSourceForFile(ctx, src)
-	case location.TypeHTTP:
+	case location.KindHTTP:
 		if !OptDownloadCache.Get(options.Merge(options.FromContext(ctx), src.Options)) {
 			return nil, false, nil
 		}
@@ -374,12 +374,9 @@ func (fs *Files) cachedBackingSourceForFile(ctx context.Context, src *source.Sou
 	}
 
 	backingSrc := &source.Source{
-		Handle:   src.Handle + "_cached",
-		Location: "sqlite3://" + cacheDBPath,
-		Type:     drivertype.SQLite,
-		// The cache path is an internally constructed literal, not a
-		// placeholder template: mark it so resolution is a no-op.
-		SecretsResolved: true,
+		Handle: src.Handle + "_cached",
+		// The path isn't a template, even if it looks like it has a placeholder.
+		Location: location.ParseLiteral(drivertype.SQLite, "sqlite3://"+cacheDBPath),
 	}
 
 	lg.FromContext(ctx).Debug("Found cached backing source DB", lga.Src, src, "backing_src", backingSrc)
@@ -446,9 +443,17 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     driver.csv.delim reads as tab, not comma), which merged before v3
 //     was released.
 //   - v4 stores numbers that would lose digits as text (#1517).
+//   - v5 fixes the ingest of JSON and JSONL objects (#2296): values no longer
+//     go to the wrong columns when field names join to the same text (such as
+//     "ab" and "c", or "a" and "bc"), null isn't replaced with a generated
+//     number in a column named "", and there's no cached database without a
+//     table for a file of empty objects. Also the detection of a header row
+//     when every column is text (#2458), and reading the value of an XLSX
+//     number or date cell instead of the text that Excel displays (PR #2316),
+//     which merged before v5 was released.
 const (
-	cacheDBName        = "cache.v4.sqlite.db"
-	cacheChecksumsName = "checksums.v4.txt"
+	cacheDBName        = "cache.v5.sqlite.db"
+	cacheChecksumsName = "checksums.v5.txt"
 )
 
 // CacheDBPath returns the path of the cache DB in cacheDir, a dir returned
@@ -483,8 +488,8 @@ func (fs *Files) sourceHash(src *source.Source) string {
 
 	buf := bytes.Buffer{}
 	buf.WriteString(src.Handle)
-	buf.WriteString(string(src.Type))
-	buf.WriteString(src.Location)
+	buf.WriteString(string(src.Type()))
+	buf.WriteString(src.Location.Reveal())
 	buf.WriteString(src.Catalog)
 	buf.WriteString(src.Schema)
 

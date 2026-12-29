@@ -102,9 +102,12 @@ updates:
     labels: ["dependencies", "packaging"]
 
   # GitHub Actions used in .github/workflows/ (directory "/" is the repo root;
-  # Dependabot discovers all workflow files beneath it).
+  # Dependabot discovers all workflow files beneath it). It doesn't discover
+  # composite actions, so list those too.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/setup-go"
     schedule:
       interval: "weekly"
     labels: ["dependencies", "ci"]

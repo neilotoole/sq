@@ -15,7 +15,7 @@ import `sq`'s drivers or metadata types. The caller supplies a function that lis
 
 - **A tracked table changed.** A tracked table is any table that `Config.Ignore` doesn't exclude.
   The set of tracked table names must be the same before and after, and each one must have the same
-  row count.
+  row count. Cassandra doesn't report row counts, so only the names are compared there.
 - **A table the test created still exists.** `Config.Created` lists the tables the test created,
   and each one must be gone by the time `Verify` runs. Names are compared case-insensitively,
   because some databases (Oracle, for one) store unquoted identifiers in upper case.

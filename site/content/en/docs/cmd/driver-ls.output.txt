@@ -8,6 +8,8 @@ mysql       MySQL
 clickhouse  ClickHouse
 oracle      Oracle
 databricks  Databricks
+cassandra   Apache Cassandra
+bigquery    BigQuery
 csv         Comma-Separated Values
 tsv         Tab-Separated Values
 json        JSON

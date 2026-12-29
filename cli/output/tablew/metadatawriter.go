@@ -15,10 +15,10 @@ import (
 	"github.com/neilotoole/sq/cli/output/commonw"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/output/yamlw"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -93,7 +93,7 @@ func (w *mdWriter) doTableMeta(md *metadata.Table) error {
 		md.Name,
 		md.TableType,
 		formatRowCount(md.RowCount),
-		strings.Join(colNames, ", "),
+		w.colsCell(md, strings.Join(colNames, ", ")),
 	}
 	rows = append(rows, row)
 
@@ -129,17 +129,13 @@ func (w *mdWriter) doSourceMetaNoSchema(md *metadata.Source) error {
 	w.tbl.tblImpl.SetColTrans(4, w.tbl.pr.Muted.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(5, w.tbl.pr.Muted.SprintFunc())
 
-	loc := md.Location
-	if w.tbl.pr.Redact {
-		loc = location.Redact(loc)
-	}
 	row := []string{
 		md.Handle,
 		md.Driver.String(),
 		md.Name,
 		md.FQName,
 		w.tbl.pr.Number.Sprint(stringz.FormatSize(md.Size)),
-		loc,
+		w.tbl.pr.LocText()(md.Location),
 	}
 
 	w.tbl.tblImpl.SetHeader(headers)
@@ -238,7 +234,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 				tbl.Name,
 				tbl.TableType,
 				formatRowCount(tbl.RowCount),
-				"0",
+				w.colsCell(tbl, "0"),
 				"", "", "", "", "", "", "",
 			})
 			continue
@@ -248,7 +244,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 			tbl.Name,
 			tbl.TableType,
 			formatRowCount(tbl.RowCount),
-			strconv.Itoa(len(tbl.Columns)),
+			w.colsCell(tbl, strconv.Itoa(len(tbl.Columns))),
 			tbl.Columns[0].Name,
 			cmp.Or(tbl.Columns[0].ColumnType, tbl.Columns[0].BaseType),
 			getPK(tbl.Columns[0]),
@@ -278,7 +274,36 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 		}
 	}
 
-	return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
+	if err := w.tbl.appendRowsAndRenderAll(context.TODO(), rows); err != nil {
+		return err
+	}
+	return w.printErrorDefinitions(tbls)
+}
+
+// printErrorDefinitions prints the declaration of each table in tbls that
+// couldn't be read (see [metadata.Table.Error]). It may be the only
+// description of the table that's available.
+func (w *mdWriter) printErrorDefinitions(tbls []*metadata.Table) error {
+	pr := w.tbl.pr
+	for _, tbl := range tbls {
+		if tbl.Error == "" || tbl.Definition == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w.tbl.out, "\n%s: %s\n", pr.Name.Sprint(stringz.Printable(tbl.Name)),
+			pr.Muted.Sprint(stringz.Printable(tbl.Definition))); err != nil {
+			return errz.Err(err)
+		}
+	}
+	return nil
+}
+
+// colsCell returns the COLS cell for tbl: the reason that the table couldn't
+// be read, if it has one, or else cols.
+func (w *mdWriter) colsCell(tbl *metadata.Table, cols string) string {
+	if tbl.Error == "" {
+		return cols
+	}
+	return w.tbl.pr.Error.Sprint(stringz.Printable(tbl.Error))
 }
 
 // outgoingFKByColumn returns a column-name → []*ForeignKey lookup for
@@ -468,7 +493,7 @@ func (w *mdWriter) printTables(tables []*metadata.Table) error {
 			tbl.Name,
 			tbl.TableType,
 			formatRowCount(tbl.RowCount),
-			w.tbl.pr.Name.Sprint(strings.Join(colNames, ", ")),
+			w.colsCell(tbl, w.tbl.pr.Name.Sprint(strings.Join(colNames, ", "))),
 		}
 
 		rows = append(rows, row)
@@ -500,10 +525,6 @@ func (w *mdWriter) doSourceMetaFull(md *metadata.Source) error {
 	w.tbl.tblImpl.SetColTrans(6, w.tbl.pr.Number.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(7, w.tbl.pr.Muted.SprintFunc())
 
-	loc := md.Location
-	if w.tbl.pr.Redact {
-		loc = location.Redact(loc)
-	}
 	row = []string{
 		md.Handle,
 		md.Driver.String(),
@@ -512,7 +533,7 @@ func (w *mdWriter) doSourceMetaFull(md *metadata.Source) error {
 		w.tbl.pr.Number.Sprint(stringz.FormatSize(md.Size)),
 		strconv.FormatInt(md.TableCount, 10),
 		strconv.FormatInt(md.ViewCount, 10),
-		loc,
+		w.tbl.pr.LocText()(md.Location),
 	}
 
 	w.tbl.tblImpl.SetHeader(headers)

@@ -49,7 +49,7 @@ func createInsertTestTable(t *testing.T, th *testh.Helper, s *sakilaSource) stri
 		"DATA" BLOB,
 		"NOTES" CLOB)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(s.src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(s.src, tablefq.New(tbl)) })
 	return tbl
 }
 
@@ -425,7 +425,7 @@ func TestNewBatchInsert_MultiBatch(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 
-	bi, err := s.drvr.NewBatchInsert(th.Context, "insert", conn, s.src, tbl, insertTestCols)
+	bi, err := s.drvr.NewBatchInsert(th.Context, "insert", conn, conn, s.src, tbl, insertTestCols)
 	require.NoError(t, err)
 
 	for _, row := range want {
