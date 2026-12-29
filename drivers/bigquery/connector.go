@@ -44,7 +44,7 @@ type config struct {
 	MaxBytesBilled int64
 }
 
-// waits are the limits on waiting for BigQuery after a failure or a cancel.
+// waits are the limits on waiting for BigQuery, and the time between tries.
 type waits struct {
 	// longPoll, if non-nil, returns once a job is done. It can also return early, for any
 	// reason. It's called before each pause of pollStatus.
@@ -204,6 +204,7 @@ func (c *connector) open(ctx context.Context) (*bigquery.Client, error) {
 		return c.client, nil
 	}
 
+	callerCtx := ctx
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.waits.retry)
@@ -216,6 +217,7 @@ func (c *connector) open(ctx context.Context) (*bigquery.Client, error) {
 		lg.FromContext(ctx).Debug("Checked BigQuery dataset", logOpenSteps, trace.Summary(err).String())
 	}
 	if err != nil {
+		err = limitErr(callerCtx, ctx, c.waits.retry, err)
 		return nil, errz.Wrapf(errw(err), "open %s with %s", c.cfg.Handle, c.loginSource())
 	}
 	c.client, c.rest = client, rest
@@ -243,7 +245,7 @@ func (c *connector) newClients(ctx context.Context) (*bigquery.Client, *bq.Servi
 
 	// The clients outlive ctx.
 	ctx = context.WithoutCancel(ctx)
-	httpClient, err := newHTTPClient(ctx, c.waits.handshake, opts)
+	httpClient, endpoint, err := newHTTPClient(ctx, c.waits.handshake, opts)
 	if err != nil {
 		if c.cfg.CredentialsFile == "" && strings.Contains(err.Error(), "could not find default credentials") {
 			// Google's text goes on to link to its docs.
@@ -251,8 +253,9 @@ func (c *connector) newClients(ctx context.Context) (*bigquery.Client, *bq.Servi
 		}
 		return nil, nil, loginSetupErr(err)
 	}
-	// The HTTP client has the login, so these need only the endpoint, if c.opts has one.
-	opts = append(slices.Clone(c.opts), option.WithHTTPClient(httpClient))
+	// The HTTP client has the login. The endpoint has to be the one that it was made for, which
+	// the clients can't always tell from the HTTP client.
+	opts = append(slices.Clone(c.opts), option.WithHTTPClient(httpClient), option.WithEndpoint(endpoint))
 	client, err := bigquery.NewClient(ctx, c.cfg.BillingProject, opts...)
 	if err != nil {
 		return nil, nil, loginSetupErr(err)

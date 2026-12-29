@@ -2,7 +2,6 @@ package bigquery
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -10,7 +9,6 @@ import (
 	"cloud.google.com/go/bigquery"
 	"golang.org/x/sync/errgroup"
 	bq "google.golang.org/api/bigquery/v2"
-	"google.golang.org/api/iterator"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -254,23 +252,27 @@ func listTables(ctx context.Context, c *connector, dataset string) ([]listedTabl
 // listDatasets returns the names of the datasets in the source's project,
 // sorted. Hidden datasets, such as those that hold query results, are left out.
 func listDatasets(ctx context.Context, c *connector) ([]string, error) {
-	return quick(ctx, c.waits, func(ctx context.Context) ([]string, error) {
-		it := c.client.Datasets(ctx)
-		it.ProjectID = c.cfg.Project
-		it.PageInfo().MaxSize = pageSize
-		names := []string{}
-		for {
-			ds, err := it.Next()
-			if errors.Is(err, iterator.Done) {
-				slices.Sort(names)
-				return names, nil
-			}
-			if err != nil {
-				return nil, errw(err)
-			}
-			names = append(names, ds.DatasetID)
+	names := []string{}
+	call := c.rest.Datasets.List(c.cfg.Project).
+		MaxResults(pageSize).
+		Fields("nextPageToken", "datasets(datasetReference/datasetId)")
+	for {
+		page, err := quickRead(ctx, c.waits, func(ctx context.Context) (*bq.DatasetList, error) {
+			return call.Context(ctx).Do()
+		})
+		if err != nil {
+			return nil, errw(err)
 		}
-	})
+		for _, ds := range page.Datasets {
+			names = append(names, ds.DatasetReference.DatasetId)
+		}
+		if page.NextPageToken == "" {
+			break
+		}
+		call.PageToken(page.NextPageToken)
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 // requireDataset returns an error if the source has no dataset. That's so if its

@@ -9,11 +9,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -220,6 +222,114 @@ func TestHandshakeRetrier(t *testing.T) {
 	})
 }
 
+// TestHandshakeWatch checks which handshake is timed. The dial of an earlier request can go on
+// after that request has got another connection, and it still reports its events.
+func TestHandshakeWatch(t *testing.T) {
+	t.Parallel()
+	const limit = time.Second
+	for _, tc := range []struct {
+		name    string
+		events  func(tr *httptrace.ClientTrace)
+		stalled bool
+	}{
+		{"unfinished", func(tr *httptrace.ClientTrace) {
+			tr.GetConn("")
+			tr.TLSHandshakeStart()
+		}, true},
+		{"finished", func(tr *httptrace.ClientTrace) {
+			tr.GetConn("")
+			tr.TLSHandshakeStart()
+			// With an HTTPS proxy, this is followed by a request to the proxy, which can be slow.
+			tr.TLSHandshakeDone(tls.ConnectionState{}, nil)
+		}, false},
+		{"second_unfinished", func(tr *httptrace.ClientTrace) {
+			tr.GetConn("")
+			tr.TLSHandshakeStart()
+			tr.TLSHandshakeDone(tls.ConnectionState{}, nil)
+			tr.TLSHandshakeStart()
+		}, true},
+		{"other_connection", func(tr *httptrace.ClientTrace) {
+			tr.GetConn("")
+			tr.TLSHandshakeStart()
+			tr.GotConn(httptrace.GotConnInfo{})
+		}, false},
+		{"earlier_dial_ends", func(tr *httptrace.ClientTrace) {
+			tr.GetConn("")
+			tr.TLSHandshakeStart()
+			tr.GotConn(httptrace.GotConnInfo{})
+			tr.GetConn("")
+			tr.TLSHandshakeStart()
+			tr.TLSHandshakeDone(tls.ConnectionState{}, nil) // The first one.
+		}, true},
+		{"both_dials_end", func(tr *httptrace.ClientTrace) {
+			tr.GetConn("")
+			tr.TLSHandshakeStart()
+			tr.GotConn(httptrace.GotConnInfo{})
+			tr.GetConn("")
+			tr.TLSHandshakeStart()
+			tr.TLSHandshakeDone(tls.ConnectionState{}, nil)
+			tr.TLSHandshakeDone(tls.ConnectionState{}, nil)
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				w := &handshakeWatch{limit: limit, cancel: cancel}
+				tc.events(httptrace.ContextClientTrace(w.trace(ctx)))
+				time.Sleep(2 * limit)
+				require.Equal(t, tc.stalled, ctx.Err() != nil)
+				stalled, _ := w.stop()
+				require.Equal(t, tc.stalled, stalled)
+			})
+		})
+	}
+}
+
+// TestNewClients_Endpoint verifies that the requests go to the address that Google's library
+// chose for the HTTP client.
+func TestNewClients_Endpoint(t *testing.T) {
+	const (
+		regular = "https://bigquery.googleapis.com/bigquery/v2/"
+		mtls    = "https://bigquery.mtls.googleapis.com/bigquery/v2/"
+	)
+	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Metadata-Flavor", "Google")
+		_, _ = w.Write([]byte(`{"s2a": {"plaintext_address": "localhost:1"}}`))
+	}))
+	t.Cleanup(metadata.Close)
+
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"default", nil, regular},
+		{"mtls", map[string]string{"GOOGLE_API_USE_MTLS_ENDPOINT": "always"}, mtls},
+		{"universe", map[string]string{
+			"GOOGLE_CLOUD_UNIVERSE_DOMAIN": "example.goog",
+		}, "https://bigquery.example.goog/bigquery/v2/"},
+		// S2A is Google's service for mutual TLS on its own machines. The library gets the
+		// service's address only once per process.
+		{"s2a", map[string]string{
+			"EXPERIMENTAL_GOOGLE_API_USE_S2A": "true",
+			"GCE_METADATA_HOST":               strings.TrimPrefix(metadata.URL, "http://"),
+		}, mtls},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			cfg := testConfig()
+			cfg.CredentialsFile, _ = writeKeyFile(t, "http://localhost:1")
+			_, rest, err := newConnector(cfg).newClients(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, tc.want, rest.BasePath)
+		})
+	}
+}
+
 // TestUnanswered verifies that sq gives up on a request that should be quick, if BigQuery
 // doesn't answer it, even though the context has no deadline.
 func TestUnanswered(t *testing.T) {
@@ -228,6 +338,7 @@ func TestUnanswered(t *testing.T) {
 		<-r.Ctx.Done()
 		return fakeResp{drop: true}
 	}
+	noAnswer := "bigquery: no answer within " + shortWait.String()
 	d := &driveri{}
 	tbl := func(*fakeReq) fakeResp {
 		return respOK(&bq.Table{Type: "TABLE", TableReference: tableRef("a"), Schema: schemaOf(col("a", "INTEGER"))})
@@ -290,7 +401,17 @@ func TestUnanswered(t *testing.T) {
 
 			c.waits.retry = shortWait
 			f.handle(tc.route, never)
-			require.ErrorIs(t, tc.do(t.Context(), db), context.DeadlineExceeded)
+			err = tc.do(t.Context(), db)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.ErrorContains(t, err, noAnswer)
+
+			// If it's the caller's own limit that passes, the error is only that.
+			c.waits.retry = time.Minute
+			ctx, cancel := context.WithTimeout(t.Context(), shortWait)
+			defer cancel()
+			err = tc.do(ctx, db)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.NotContains(t, err.Error(), "no answer")
 		})
 	}
 
@@ -305,6 +426,7 @@ func TestUnanswered(t *testing.T) {
 		f.handle(routeTableNew, never)
 		err = c.createTable(t.Context(), c.dataset().Table("a"), nil)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.EqualError(t, err, noAnswer)
 		require.Equal(t, driver.ExecErrUnconfirmed, classifyExecErr(err, true))
 	})
 
@@ -317,6 +439,7 @@ func TestUnanswered(t *testing.T) {
 		_, c := openFake(t, f, testConfig())
 		_, err := c.open(t.Context())
 		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, noAnswer)
 	})
 
 	// But the option conn.open-timeout can be longer than that.
@@ -358,6 +481,77 @@ func TestUnanswered(t *testing.T) {
 		require.NoError(t, err)
 		require.EqualValues(t, 7, affected)
 	})
+}
+
+// TestUnavailable_Quick verifies that if BigQuery keeps refusing a request that should be quick, the
+// error is BigQuery's own, and not that the time limit has passed.
+func TestUnavailable_Quick(t *testing.T) {
+	t.Parallel()
+	d := &driveri{}
+	for _, tc := range []struct {
+		name  string
+		route string
+		do    func(ctx context.Context, db *sql.DB) error
+	}{
+		{"client", routeDatasetGet, func(ctx context.Context, db *sql.DB) error { return db.PingContext(ctx) }},
+		{"list_schemas", routeDatasets, func(ctx context.Context, db *sql.DB) error {
+			_, err := d.ListSchemas(ctx, db)
+			return err
+		}},
+		{"list_tables", routeTables, func(ctx context.Context, db *sql.DB) error {
+			_, err := d.ListTableNames(ctx, db, "", true, true)
+			return err
+		}},
+	} {
+		for _, refusal := range []fakeResp{
+			respErr(http.StatusServiceUnavailable, reasonBackend, "the server says why"),
+			respErr(http.StatusForbidden, reasonRateLimit, "the server says why"),
+		} {
+			t.Run(tc.name+"/"+strconv.Itoa(refusal.code), func(t *testing.T) {
+				t.Parallel()
+				f := newFakeBQ(t)
+				db, c := openFake(t, f, testConfig())
+				_, err := c.open(t.Context())
+				require.NoError(t, err)
+
+				c.waits.retry = time.Second // Enough for a few tries.
+				f.handle(tc.route, func(*fakeReq) fakeResp { return refusal })
+				err = tc.do(t.Context(), db)
+				require.ErrorContains(t, err, "bigquery: the server says why")
+
+				// If the caller gives up, the error is that.
+				c.waits.retry = time.Minute
+				ctx, cancel := context.WithCancel(t.Context())
+				time.AfterFunc(shortWait, cancel)
+				require.ErrorIs(t, tc.do(ctx, db), context.Canceled)
+			})
+		}
+	}
+}
+
+// TestListSchemas_SlowPages verifies that the limit on listing datasets is for each page.
+func TestListSchemas_SlowPages(t *testing.T) {
+	t.Parallel()
+	const pages = 4
+	f := newFakeBQ(t)
+	f.handle(routeDatasets, func(r *fakeReq) fakeResp {
+		time.Sleep(400 * time.Millisecond)
+		n, _ := strconv.Atoi(r.Query.Get("pageToken"))
+		list := &bq.DatasetList{Datasets: []*bq.DatasetListDatasets{
+			{DatasetReference: &bq.DatasetReference{DatasetId: "d" + strconv.Itoa(n)}},
+		}}
+		if n+1 < pages {
+			list.NextPageToken = strconv.Itoa(n + 1)
+		}
+		return respOK(list)
+	})
+	db, c := openFake(t, f, testConfig())
+	_, err := c.open(t.Context())
+	require.NoError(t, err)
+	c.waits.retry = time.Second
+	got, err := (&driveri{}).ListSchemas(t.Context(), db)
+	require.NoError(t, err)
+	require.Equal(t, []string{"d0", "d1", "d2", "d3"}, got)
 }
 
 // TestChildrenAffected verifies that the rows changed by a script's statements are added up
