@@ -25,6 +25,10 @@ func TestLocationArg_OmitsPassword(t *testing.T) {
 		"alice/hunter2@h",
 		"https://h/hooks/hunter2",
 		"password=hunter2",
+		"host=h\nuser=alice\npassword=hunter2",
+		"host=h\tpassword=hunter2",
+		"/data/x.duckdb?s3_secret_access_key=hunter2",
+		"h/d?token=hunter2",
 	} {
 		for _, args := range [][]string{
 			{"ping", loc},
@@ -52,6 +56,7 @@ func TestLocationArg_OmitsPassword(t *testing.T) {
 			{"sql", "--src", loc, "SELECT 1"},
 			{"add", "--handle", loc, "/tmp/x.csv"},
 			{"add", "--driver", loc, "/tmp/x.csv"},
+			{"add", "--driver", loc, "foo://h/d"},
 		} {
 			t.Run(args[0], func(t *testing.T) { // The log has the name of the test.
 				var log bytes.Buffer

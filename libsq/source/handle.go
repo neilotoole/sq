@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -113,7 +114,7 @@ func ValidGroup(group string) error {
 func RedactArg(arg string) string {
 	// Some commands add an "@" to the start of what the user typed.
 	typed := strings.TrimPrefix(arg, "@")
-	if !strings.ContainsAny(typed, ":@;&, ") {
+	if !strings.ContainsAny(typed, ":@;&,?") && !strings.ContainsFunc(typed, unicode.IsSpace) {
 		// It's not a location, unless it's only a password. A name can be typed wrong, as in "prod=eu".
 		if key, _, _ := strings.Cut(typed, "="); key == typed || !location.IsSecretQueryParam(key) {
 			return arg
