@@ -309,13 +309,6 @@ const (
 // the rollback discards every batch, whatever the class.
 type ExecErrClassifier func(err error, submitted bool) ExecErrClass
 
-// JoinTableCreator is an optional interface for drivers that need different
-// column declarations in temporary cross-source join tables than in ordinary
-// destination tables created by CreateTable.
-type JoinTableCreator interface {
-	CreateJoinTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error
-}
-
 // ExecErrClassifierProvider is an optional interface that a SQLDriver
 // implements to classify its batch insert errors, since what an error says
 // about the server's state is driver-specific. Without it, or if it returns
@@ -355,21 +348,12 @@ type InsertConnPreparer interface {
 	// conn, a connection to destSrc. The query, against querySrc, is still
 	// being read, and may be using the same database as destSrc. If querySrc
 	// is a document source, PrepareInsertConn gets the source of the database
-	// that it was ingested into (see BackingGripper).
+	// that it was ingested into (see Grip.BackingSource).
 	//
 	// Until the insert finishes, the caller must not open another connection
 	// to destSrc: for a SQLite source with cache=shared, that can undo the
 	// configuration.
 	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
-}
-
-// BackingGripper is an optional interface implemented by the Grip of a document
-// source, such as CSV. The document is ingested into a database, which has a
-// Grip of its own.
-type BackingGripper interface {
-	// BackingGrip returns the Grip of the database that the document was
-	// ingested into, which is the one that queries run against.
-	BackingGrip() Grip
 }
 
 // ReadOnlyConflictDetector is an optional interface implemented by

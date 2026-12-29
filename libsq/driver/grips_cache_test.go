@@ -89,6 +89,8 @@ func (g *fakeGrip) SQLDriver() driver.SQLDriver { return nil }
 
 func (g *fakeGrip) Source() *source.Source { return g.src }
 
+func (g *fakeGrip) BackingSource() (*source.Source, bool) { return g.src, false }
+
 func (g *fakeGrip) QualifyTable(tblName string) tablefq.T { return tablefq.New(tblName) }
 
 func (g *fakeGrip) SourceMetadata(_ context.Context, _ bool) (*metadata.Source, error) {

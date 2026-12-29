@@ -1067,18 +1067,29 @@ func TestExecStmt_SendsOnlyStmt(t *testing.T) {
 	}
 }
 
-// TestExecStmt_ClassifyError verifies that the error says that nothing has run.
+// TestExecStmt_ClassifyError verifies that the error says that nothing has run, and
+// whether the statement could run without ExecStmt.
 func TestExecStmt_ClassifyError(t *testing.T) {
-	cause := errors.New("not in a script")
-	st := newScriptTest(t)
-	grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
-		support.Classify = func(sqlsplit.Stmt) (driver.StmtClass, error) { return driver.StmtClass{}, cause }
-	}}
-	_, err := st.execStmt(t, grip, "CREATE TABLE t(a)")
-	require.ErrorIs(t, err, libsq.ErrStmtClass)
-	require.ErrorIs(t, err, cause)
-	_, err = st.exec("CREATE TABLE t(a)")
-	require.NoError(t, err, "the statement must not have run")
+	for _, tc := range []struct {
+		name  string
+		cause error
+		want  bool // Whether it's an ErrStmtClass.
+	}{
+		{"not_in_script", errors.New("not in a script"), true},
+		{"client_data", sqlsplit.NewClientDataError("COPY is not supported"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScriptTest(t)
+			grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
+				support.Classify = func(sqlsplit.Stmt) (driver.StmtClass, error) { return driver.StmtClass{}, tc.cause }
+			}}
+			_, err := st.execStmt(t, grip, "CREATE TABLE t(a)")
+			require.ErrorIs(t, err, tc.cause)
+			require.Equal(t, tc.want, errors.Is(err, libsq.ErrStmtClass))
+			_, err = st.exec("CREATE TABLE t(a)")
+			require.NoError(t, err, "the statement must not have run")
+		})
+	}
 }
 
 // TestExecStmt_QueryArgs verifies that ScriptSupport.QueryArgs is used only for a

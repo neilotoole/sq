@@ -207,6 +207,21 @@ func ApplyReadOnlyToLocation(loc string, explicit bool) (out string, changed boo
 	return Prefix + parts.path + "?" + query + accessModeKey + "=READ_ONLY", true
 }
 
+// opensReadOnly returns true if doOpen, given src and mode, opens the database
+// read-only.
+func opensReadOnly(src *source.Source, mode driver.AccessMode) bool {
+	loc := src.Location.Reveal()
+	if mode.IsReadOnly() {
+		loc, _ = ApplyReadOnlyToLocation(loc, mode == driver.ModeReadOnlyExplicit)
+	}
+	parts, ok := parseLocation(loc)
+	if !ok || parts.hashInPath || filePathFromLocation(loc) == "" {
+		return false
+	}
+	_, accessMode, _ := accessModeParam(parts.params)
+	return strings.EqualFold(accessMode, "READ_ONLY")
+}
+
 // checkReadOnlyPath returns an error if src must be opened read-only but can't
 // be, because its file path contains "#", and so duckdb-go ignores its params
 // (see parseLocation). Escaping the "#" doesn't help: duckdb-go doesn't

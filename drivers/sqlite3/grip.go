@@ -28,6 +28,7 @@ type grip struct {
 	src      *source.Source
 	drvr     *driveri
 	semver   driver.SemverCache
+	readOnly bool
 
 	// closeOnce and closeErr are used to ensure that Close is only called once.
 	// This is particularly relevant to sqlite, as calling Close multiple times
@@ -48,6 +49,11 @@ func (g *grip) SQLDriver() driver.SQLDriver {
 // Source implements driver.Grip.
 func (g *grip) Source() *source.Source {
 	return g.src
+}
+
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, g.readOnly
 }
 
 // QualifyTable implements driver.Grip.

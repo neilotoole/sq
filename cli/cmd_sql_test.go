@@ -16,6 +16,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/databricks"
+	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/drivers/userdriver"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -1948,8 +1949,11 @@ SELECT id, printf('row%0100d', id) AS s FROM n`
 							"?_cache_size=10&_busy_timeout=10000"),
 				}
 				tr := testrun.New(ctx, t, nil).Add(doc, ingestDB).Hush()
-				tr.Run.ScratchSrcFn = func(context.Context, string) (*source.Source, func() error, error) {
-					return ingestDB.Clone(), func() error { return nil }, nil
+				tr.Run.ScratchEngine = testh.ScratchEngine{
+					ScratchEngine: sqlite3.ScratchEngine{},
+					NewSourceFn: func(context.Context, string) (*source.Source, func() error, error) {
+						return ingestDB.Clone(), func() error { return nil }, nil
+					},
 				}
 
 				start := time.Now()

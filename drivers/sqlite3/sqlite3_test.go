@@ -1907,17 +1907,17 @@ func TestSourceMetadata_LocationWithConnParams(t *testing.T) {
 	require.Equal(t, filepath.Base(dbPath), md.Name)
 }
 
-// TestNewScratchSource_Resolved verifies that the scratch
+// TestScratchEngine_NewSource_Resolved verifies that the scratch
 // source's location is resolved: its Location is a literal file
 // path constructed internally (never a placeholder template), so the
 // connect path's '$$' unescape must not reinterpret it. Without the
 // marker, a scratch path containing a literal '$$' (e.g. a cache dir
 // under a directory named with '$$') would be silently rewritten.
-func TestNewScratchSource_Resolved(t *testing.T) {
+func TestScratchEngine_NewSource_Resolved(t *testing.T) {
 	ctx := testh.New(t).Context
 	fpath := filepath.Join(tu.TempDir(t), "scratch$$db.sqlite")
 
-	src, clnup, err := sqlite3.NewScratchSource(ctx, fpath)
+	src, clnup, err := sqlite3.ScratchEngine{}.NewSource(ctx, fpath)
 	require.NoError(t, err)
 	// The scratch DB file is only created on first open, which this
 	// test never does, so clnup's file removal may error: ignore it.
@@ -1932,20 +1932,20 @@ func TestNewScratchSource_Resolved(t *testing.T) {
 		"resolution must not alter the literal scratch path")
 }
 
-// TestNewScratchSource_RelaxedDurability verifies gh868: the scratch
+// TestScratchEngine_NewSource_RelaxedDurability verifies gh868: the scratch
 // (disposable) cache DB is opened with relaxed durability pragmas, so
 // large document ingests don't pay a per-INSERT fsync. The params must
 // be both present in the Location and actually applied on the connection
 // by the underlying driver.
-func TestNewScratchSource_RelaxedDurability(t *testing.T) {
+func TestScratchEngine_NewSource_RelaxedDurability(t *testing.T) {
 	th := testh.New(t)
 	fpath := filepath.Join(tu.TempDir(t), "scratch.sqlite")
 
 	// The scratch cleanup func isn't called: it would run before the helper
 	// closes the grip, and on Windows can't remove the open file. tu.TempDir
-	// removes the file. TestNewScratchSource_CleanupRemovesJournal covers the
+	// removes the file. TestScratchEngine_NewSource_CleanupRemovesJournal covers the
 	// cleanup func.
-	src, _, err := sqlite3.NewScratchSource(th.Context, fpath)
+	src, _, err := sqlite3.ScratchEngine{}.NewSource(th.Context, fpath)
 	require.NoError(t, err)
 
 	require.True(t, strings.HasSuffix(src.Location.Reveal(), "?_synchronous=OFF&_journal_mode=MEMORY"),
@@ -1965,12 +1965,12 @@ func TestNewScratchSource_RelaxedDurability(t *testing.T) {
 	require.Equal(t, "memory", strings.ToLower(journalMode), "journal_mode must be MEMORY")
 }
 
-// TestNewScratchSource_CleanupRemovesJournal verifies that the scratch
+// TestScratchEngine_NewSource_CleanupRemovesJournal verifies that the scratch
 // cleanup func targets SQLite's rollback journal sibling file
 // ("<fpath>-journal"), not the bogus "<fpath>/.db-journal" child path it
 // used previously. journal_mode=MEMORY means no journal is normally
 // created, so this guards the corrected path against regression (gh868).
-func TestNewScratchSource_CleanupRemovesJournal(t *testing.T) {
+func TestScratchEngine_NewSource_CleanupRemovesJournal(t *testing.T) {
 	th := testh.New(t)
 	fpath := filepath.Join(tu.TempDir(t), "scratch.sqlite")
 
@@ -1979,7 +1979,7 @@ func TestNewScratchSource_CleanupRemovesJournal(t *testing.T) {
 	journal := fpath + "-journal"
 	require.NoError(t, os.WriteFile(journal, []byte("journal"), 0o600))
 
-	_, clnup, err := sqlite3.NewScratchSource(th.Context, fpath)
+	_, clnup, err := sqlite3.ScratchEngine{}.NewSource(th.Context, fpath)
 	require.NoError(t, err)
 
 	require.NoError(t, clnup())

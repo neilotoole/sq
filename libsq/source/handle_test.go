@@ -830,7 +830,7 @@ func FuzzSuggestHandle(f *testing.F) {
 				if err != nil {
 					continue
 				}
-				require.NoError(t, source.ValidHandle(got), "loc %q", loc)
+				require.NoError(t, coll.ValidNewHandle(got), "loc %q", loc)
 				require.False(t, coll.IsExistingSource(got), "suggested handle %q is taken", got)
 			}
 		}

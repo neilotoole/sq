@@ -344,6 +344,12 @@ func TestCopyTarget(t *testing.T) {
 		{"COPY (SELECT a FROM t) TO STDOUT", false, true},
 		{"COPY t TO stdin", false, true},
 		{"COPY t TO 'stdout'", false, false},
+		{"COPY s.from TO STDOUT", false, true},
+		{"COPY (SELECT a / 100.) TO STDOUT", false, true},
+		{"COPY (SELECT round(a / 100.) FROM t WHERE b < 5.) TO STDOUT", false, true},
+		{"COPY s.to /* a */ (b) TO STDOUT", false, true},
+		{"COPY s.to FROM STDIN", true, false},
+		{"COPY s.from TO 'x.csv'", false, false},
 		{"COPY FROM DATABASE a TO b", true, false},
 		{"COPY t", false, false},
 	}

@@ -447,7 +447,8 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     go to the wrong columns when field names join to the same text (such as
 //     "ab" and "c", or "a" and "bc"), null isn't replaced with a generated
 //     number in a column named "", and there's no cached database without a
-//     table for a file of empty objects.
+//     table for a file of empty objects. Also the detection of a header row
+//     when every column is text (#2458), which merged before v5 was released.
 const (
 	cacheDBName        = "cache.v5.sqlite.db"
 	cacheChecksumsName = "checksums.v5.txt"

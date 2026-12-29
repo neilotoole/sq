@@ -29,7 +29,8 @@ SQLite and DuckDB. On rqlite, the server and SQLite versions now have separate f
 Server, check any script that adds up the row counts of views or reads the indexes of partitioned
 tables. On Oracle and ClickHouse, the database properties now match the schema you set, and a source
 whose saved schema doesn't exist is now an error. On Postgres, SQL Server, MySQL, ClickHouse and
-Oracle, check any script that reads connection parameters from `location`.
+Oracle, check any script that reads connection parameters from `location`. For CSV, TSV and Excel
+files, check the column names and row counts of tables whose columns are all text.
 
 ### All commands
 
@@ -81,6 +82,10 @@ These changes affect `sq inspect @sales.orders`, and each table listed by `sq in
   [`definition`](/docs/inspect/table#table-definition), and its `row_count` is `-1`. Before,
   `sq inspect` failed for the whole source. If you need every table to be readable, check for
   `error`. ([#2474])
+- ☢️ CSV, TSV and Excel: if every column is text, `sq` now takes the first row as the header, unless
+  it [looks like data](/docs/detect#header-row). The column names change from `A`, `B` to those in the
+  file, and the row count drops by one. If your file has no header, set `--ingest.header=false`.
+  ([#2458])
 
 ### DB props output
 
@@ -382,5 +387,6 @@ each revision.
 [#2357]: https://github.com/neilotoole/sq/pull/2357
 [#2409]: https://github.com/neilotoole/sq/pull/2409
 [#2426]: https://github.com/neilotoole/sq/pull/2426
+[#2458]: https://github.com/neilotoole/sq/issues/2458
 [#2474]: https://github.com/neilotoole/sq/pull/2474
 [#2493]: https://github.com/neilotoole/sq/pull/2493

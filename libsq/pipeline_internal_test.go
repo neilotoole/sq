@@ -173,7 +173,7 @@ func TestCopyReads_singleWriter(t *testing.T) {
 				reads[i] = &plannedRead{fromGrip: from, plan: &driver.TableReadPlan{}, fromTbl: tbl, toTbl: tbl}
 			}
 
-			require.ErrorIs(t, copyReads(t.Context(), to, reads), errCopyStub)
+			require.ErrorIs(t, copyReads(t.Context(), to, nil, reads), errCopyStub)
 			require.Equal(t, tc.wantPeak, from.peak.Load())
 		})
 	}

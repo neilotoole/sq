@@ -27,10 +27,13 @@ func classifyFunc(name string, _ int) ast.FuncClass {
 	}
 }
 
+// ingestDecimal is the range of the DECIMAL columns that the driver creates.
+var ingestDecimal = kind.DecimalRange{IntegerDigits: 29, FractionalDigits: 9}
+
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
-		IngestDecimal:  kind.DecimalRange{IntegerDigits: 29, FractionalDigits: 9},
+		IngestDecimal:  ingestDecimal,
 		ClassifyFunc:   classifyFunc,
 		Type:           drivertype.DuckDB,
 		Placeholders:   placeholders,

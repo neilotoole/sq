@@ -143,18 +143,13 @@ func runCopyFanIn(ctx context.Context, readers []func(context.Context) error,
 }
 
 // newJoinDestTableHook returns a DBWriter pre-write hook that creates the join
-// DB destination table destTbl from the incoming source record metadata. It is
-// shared by the fan-in writer and executeTask so the two copy paths create
-// join dest tables identically.
-func newJoinDestTableHook(destTbl tablefq.T) DBWriterPreWriteHook {
+// DB destination table destTbl from the incoming source record metadata. The
+// engine arg is the join DB's engine. The hook is shared by the fan-in writer
+// and executeTask so the two copy paths create join dest tables identically.
+func newJoinDestTableHook(engine driver.ScratchEngine, destTbl tablefq.T) DBWriterPreWriteHook {
 	write := func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
 		destTblDef := schema.NewTable(destTbl.Table, recMeta.Names(), recMeta.Kinds())
-		drvr := destGrip.SQLDriver()
-		createTable := drvr.CreateTable
-		if joinCreator, ok := drvr.(driver.JoinTableCreator); ok {
-			createTable = joinCreator.CreateJoinTable
-		}
-		if err := createTable(ctx, tx, destTblDef); err != nil {
+		if err := engine.CreateCopyTable(ctx, tx, destTblDef); err != nil {
 			return true, errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTbl)
 		}
 		return true, nil
@@ -319,7 +314,7 @@ func writeCopyTable(ctx context.Context, task *joinCopyTask, buf *copyBuffer) er
 	// fast (low-latency) sources, for a negligible memory saving.
 	bufSize := tuning.OptRecBufSize.Get(task.toGrip.Source().Options)
 	inserter := NewDBWriter("Copy records", task.toGrip, task.toTbl.Table, bufSize,
-		newJoinDestTableHook(task.toTbl))
+		newJoinDestTableHook(task.toEngine, task.toTbl))
 
 	// wCancel drives a rollback of the inserter's tx: DBWriter watches its ctx
 	// and rolls back when it's canceled.
