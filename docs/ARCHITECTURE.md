@@ -546,10 +546,10 @@ set:
 - `FunctionNames`, to rename an SLQ function: Postgres maps `schema()` to `current_schema` and
   `catalog()` to `current_database`; MySQL maps `schema()` to `DATABASE`.
 - `FunctionOverrides`, to render a function itself. SQLite and rqlite have no real schema
-  concept, so both render `schema()` as a SQL fragment,
-  `(SELECT name FROM pragma_database_list ORDER BY seq limit 1)`. Overrides also harmonize
-  results across engines: `avg()` is cast to a float and `sum()` to a decimal where the native
-  return type would differ ([#594](https://github.com/neilotoole/sq/issues/594),
+  concept, so both render `schema()` as a SQL fragment: SQLite as
+  `(SELECT name FROM pragma_database_list ORDER BY seq limit 1)`, and rqlite, whose only schema
+  is `main`, as `(SELECT 'main')`. Overrides also harmonize results across engines:
+  `avg()` is cast to a float and `sum()` to a decimal where the native return type would differ ([#594](https://github.com/neilotoole/sq/issues/594),
   [#839](https://github.com/neilotoole/sq/issues/839)).
 - `FunctionResultKinds` and `QuoteString`: see
   [DRIVERS.md](./DRIVERS.md#optional-hooks).
