@@ -46,8 +46,7 @@ func ValidHandle(handle string) error {
 }
 
 // ValidNewHandle checks whether a user can assign handle to a source.
-// Reserved handles are valid references, but cannot be assigned by users,
-// in any case: @STDIN is as confusing as @stdin.
+// Reserved handles are valid references, but cannot be assigned by users.
 //
 // It doesn't check that handle is lowercase, because that depends on which
 // names already exist. See [Collection.ValidNewHandle].
@@ -55,7 +54,7 @@ func ValidNewHandle(handle string) error {
 	if err := ValidHandle(handle); err != nil {
 		return err
 	}
-	if IsReservedHandle(strings.ToLower(handle)) {
+	if IsReservedHandle(handle) {
 		return errz.Errorf("handle reserved for system use: %s", handle)
 	}
 	return nil
@@ -324,10 +323,17 @@ func finalizeSuggestedHandle(coll *Collection, name string) string {
 	//  @actor
 	//  @actor2
 	//  @actor3
+	//
+	// A reserved name counts as taken: active.csv becomes @active2. In a
+	// group, the name can't be reserved, only the group can, and then every
+	// candidate would be.
 	candidate := base
 	for count := 1; ; count++ {
 		if count > 1 {
 			candidate = base + strconv.Itoa(count)
+		}
+		if g == "" && IsReservedHandle(candidate) {
+			continue
 		}
 		if !coll.isTakenIgnoringCase(candidate[1:]) {
 			return candidate

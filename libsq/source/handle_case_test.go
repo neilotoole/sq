@@ -1,6 +1,7 @@
 package source_test
 
 import (
+	"cmp"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,8 +42,25 @@ func TestCollection_ValidNewHandle(t *testing.T) {
 			handle: "@Prod/Eu/b", wantErr: `new name "Eu" must be lowercase`,
 		},
 		{name: "reserved", handle: "@stdin", wantErr: "reserved"},
-		{name: "reserved_uppercase", handle: "@STDIN", wantErr: "reserved"},
-		{name: "reserved_group_mixed_case", handle: "@Active/x", wantErr: "reserved"},
+		{name: "reserved_uppercase", handle: "@STDIN", wantErr: `new name "STDIN" must be lowercase`},
+		{name: "reserved_group_uppercase", handle: "@Active/x", wantErr: `new name "Active" must be lowercase`},
+		{name: "existing_group_like_reserved", existing: []string{"@Active/x"}, handle: "@Active/y"},
+		{
+			name: "handle_exists", existing: []string{"@Actor"},
+			handle: "@Actor", wantErr: "source with handle @Actor already exists",
+		},
+		{
+			name: "handle_and_its_other_case_exist", existing: []string{"@Csv", "@csv"},
+			handle: "@csv", wantErr: "source with handle @csv already exists",
+		},
+		{
+			name: "group_exists", existing: []string{"@Dev/x"},
+			handle: "@Dev", wantErr: `handle @Dev clashes with existing group "Dev"`,
+		},
+		{
+			name: "nests_under_uppercase_handle", existing: []string{"@Actor"},
+			handle: "@Actor/x", wantErr: `group "Actor" conflicts with existing handle @Actor`,
+		},
 		{
 			name: "handle_differs_by_case", existing: []string{"@Csv"},
 			handle: "@csv", wantErr: "new handle @csv differs only by case from existing handle @Csv",
@@ -54,6 +72,15 @@ func TestCollection_ValidNewHandle(t *testing.T) {
 		{
 			name: "group_differs_by_case_from_handle", existing: []string{"@Prod"},
 			handle: "@prod/eu/a", wantErr: `group "prod" differs only by case from existing handle @Prod`,
+		},
+		{
+			name: "existing_group_differs_by_case_from_handle", existing: []string{"@Prod", "@prod/a"},
+			handle: "@prod/b",
+		},
+		{
+			name:     "new_subgroup_of_existing_group_differs_by_case_from_handle",
+			existing: []string{"@prod/Eu", "@prod/a"},
+			handle:   "@prod/eu/a", wantErr: `group "prod/eu" differs only by case from existing handle @prod/Eu`,
 		},
 		{name: "groups_differ_by_case", existing: []string{"@Prod/a"}, handle: "@prod/b"},
 		{
@@ -154,6 +181,43 @@ func TestCollection_Rename_case(t *testing.T) {
 			rename: renameSource("@Csv", "@csv2"), want: []string{"@csv2", "@csv"},
 		},
 		{
+			name: "source_to_existing_handle", existing: []string{"@Actor", "@x"},
+			rename: renameSource("@x", "@Actor"), wantErr: "new handle @Actor already exists",
+		},
+		{
+			name: "source_takes_name_of_its_uppercase_group", existing: []string{"@Dev/x"},
+			rename: renameSource("@Dev/x", "@Dev"), wantErr: `new name "Dev" must be lowercase`,
+		},
+		{
+			name: "source_name_is_same_as_its_uppercase_group", existing: []string{"@Dev/Dev"},
+			rename: moveToGroup("@Dev/Dev", "/"), want: []string{"@Dev"},
+		},
+		{
+			name: "source_from_nested_group_to_new_uppercase_group", existing: []string{"@Prod/Eu/a", "@Prod/Eu/b"},
+			rename: renameSource("@Prod/Eu/a", "@prod/Eu/a"), wantErr: `new name "Eu" must be lowercase`,
+		},
+		{
+			name: "source_in_group_like_reserved", existing: []string{"@Active/x"},
+			rename: renameSource("@Active/x", "@Active/y"), want: []string{"@Active/y"},
+		},
+		{
+			name: "source_in_existing_group_that_differs_by_case_from_handle", existing: []string{"@Prod", "@prod/a"},
+			rename: renameSource("@prod/a", "@prod/b"), want: []string{"@Prod", "@prod/b"},
+		},
+		{
+			name: "source_to_new_group_that_differs_by_case_from_handle", existing: []string{"@Prod", "@a"},
+			rename:  moveToGroup("@a", "prod"),
+			wantErr: `group "prod" differs only by case from existing handle @Prod`,
+		},
+		{
+			name: "group_to_itself", existing: []string{"@Prod/a", "@prod/a", "@Prod/b"},
+			rename: renameGroup("prod", "prod"), want: []string{"@Prod/a", "@prod/a", "@Prod/b"},
+		},
+		{
+			name: "group_like_reserved_to_subgroup", existing: []string{"@In/a", "@In/b"},
+			rename: renameGroup("In", "In/sub"), want: []string{"@In/sub/a", "@In/sub/b"},
+		},
+		{
 			name: "group_to_lowercase", existing: []string{"@Dev/a", "@Dev/Sub/B"},
 			rename: renameGroup("Dev", "dev"), want: []string{"@dev/a", "@dev/Sub/B"},
 		},
@@ -197,12 +261,28 @@ func TestSuggestHandle_case(t *testing.T) {
 		name     string
 		existing []string
 		group    string
+		loc      string // default: /tmp/MyData.csv
 		want     string
 	}{
 		{name: "lowercase", want: "@mydata"},
 		{name: "handle_differs_by_case", existing: []string{"@MyData"}, want: "@mydata2"},
 		{name: "group_differs_by_case", existing: []string{"@MyData/x"}, want: "@mydata2"},
 		{name: "in_uppercase_group", existing: []string{"@Dev/x"}, group: "Dev", want: "@Dev/mydata"},
+		{name: "reserved", loc: "/tmp/active.csv", want: "@active2"},
+		{name: "reserved_uppercase", loc: "/tmp/STDIN.csv", want: "@stdin2"},
+		{name: "reserved_and_taken", existing: []string{"@active2"}, loc: "/tmp/active.csv", want: "@active3"},
+		{
+			name: "reserved_in_group", existing: []string{"@prod/x"}, group: "prod",
+			loc: "/tmp/active.csv", want: "@prod/active",
+		},
+		{
+			name: "in_group_like_reserved", existing: []string{"@Active/x"}, group: "Active",
+			want: "@Active/mydata",
+		},
+		{
+			name: "in_existing_group_that_differs_by_case_from_handle", existing: []string{"@Prod", "@prod/a"},
+			group: "prod", want: "@prod/mydata",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -210,10 +290,22 @@ func TestSuggestHandle_case(t *testing.T) {
 			coll := newCollection(t, tc.existing...)
 			require.NoError(t, coll.SetActiveGroup(tc.group))
 
-			got, err := source.SuggestHandle(coll, drivertype.None, "/tmp/MyData.csv")
+			got, err := source.SuggestHandle(coll, drivertype.None, cmp.Or(tc.loc, "/tmp/MyData.csv"))
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 			require.NoError(t, coll.ValidNewHandle(got))
 		})
 	}
+}
+
+// TestSuggestHandle_reservedActiveGroup verifies that SuggestHandle returns if
+// the active group is reserved, so that no name in it can be used.
+func TestSuggestHandle_reservedActiveGroup(t *testing.T) {
+	coll := newCollection(t, "@active/x")
+	require.NoError(t, coll.SetActiveGroup("active"))
+
+	got, err := source.SuggestHandle(coll, drivertype.None, "/tmp/actor.csv")
+	require.NoError(t, err)
+	require.Equal(t, "@active/actor", got)
+	require.ErrorContains(t, coll.ValidNewHandle(got), "reserved")
 }

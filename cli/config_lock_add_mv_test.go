@@ -176,8 +176,8 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 		require.Equal(t, "@actor", coll.ActiveHandle(), "the first source added stays active")
 	})
 
-	// Another run changes the active group, so that the handle suggested from
-	// the reloaded config is reserved.
+	// Another run changes the active group, so that the name suggested from the
+	// reloaded config is reserved, and another must be used.
 	t.Run("handle_reserved", func(t *testing.T) {
 		activeCSV := filepath.Join(tu.TempDir(t), "active.csv")
 		require.NoError(t, os.WriteFile(activeCSV, []byte("id,name\n1,alice\n"), 0o600))
@@ -192,9 +192,8 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 		stale := testrun.New(ctx, t, tr)
 		require.NoError(t, testrun.New(ctx, t, tr).Exec("group", "/"))
 
-		err := stale.Exec("add", activeCSV)
-		require.ErrorContains(t, err, "handle reserved for system use: @active")
-		require.Equal(t, []string{"@dev/db"}, testrun.New(ctx, t, tr).Run.Config.Collection.Handles())
+		require.NoError(t, stale.Exec("add", activeCSV))
+		require.Equal(t, []string{"@dev/db", "@active2"}, testrun.New(ctx, t, tr).Run.Config.Collection.Handles())
 	})
 
 	t.Run("handle_taken", func(t *testing.T) {

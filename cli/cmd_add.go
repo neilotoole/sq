@@ -365,12 +365,12 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if err = ru.Config.Collection.ValidNewHandle(handle); err != nil {
-		return err
-	}
-
 	if ru.Config.Collection.IsExistingSource(handle) {
 		return errz.Errorf("source handle already exists: %s", handle)
+	}
+
+	if err = ru.Config.Collection.ValidNewHandle(handle); err != nil {
+		return err
 	}
 
 	hasPlaceholder, err := checkAddPlaceholder(cmd, loc)
@@ -564,12 +564,13 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 				return err
 			}
 		}
-		if err := cfg.Collection.ValidNewHandle(src.Handle); err != nil {
-			return err
-		}
 
 		if cfg.Collection.IsExistingSource(src.Handle) {
 			return errz.Errorf("source handle already exists: %s", src.Handle)
+		}
+
+		if err := cfg.Collection.ValidNewHandle(src.Handle); err != nil {
+			return err
 		}
 
 		if err := cfg.Collection.Add(src); err != nil {

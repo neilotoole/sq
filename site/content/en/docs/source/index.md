@@ -51,8 +51,8 @@ sq: invalid handle "@Actor": new name "Actor" must be lowercase
 ```
 
 Older versions of `sq` allowed uppercase letters. If you have a handle such as `@MyData`, it still
-works, and so does a group such as `Dev`. To change one to lowercase, use [`sq mv`](#move), as in
-`sq mv @MyData @mydata` or `sq mv Dev dev`.
+works, and so does a group such as `Dev`: you can still add a source to it. To change one to
+lowercase, use [`sq mv`](#move), as in `sq mv @MyData @mydata` or `sq mv Dev dev`.
 
 A handle can't have the same name as a group. For example, if you have `@sakila/pg`, you can't add a
 source called `@sakila`:
@@ -61,6 +61,9 @@ source called `@sakila`:
 $ sq add ./actor.csv --handle @sakila
 sq: conflict: handle @sakila clashes with existing group "sakila"
 ```
+
+The same goes for names that differ only by case. If you have an old handle `@Actor`, you can't add
+`@actor`.
 
 A few handles, such as `@active` and `@stdin`, are reserved.
 

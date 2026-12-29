@@ -359,3 +359,32 @@ func TestParseEditedSource_TypeError(t *testing.T) {
 	_, err := parseEditedSource([]byte("handle: [x]\n"))
 	require.ErrorContains(t, err, "into Go struct field Source.Handle of type string")
 }
+
+// TestApplySourceEdit_UppercaseHandle verifies that a source with an uppercase
+// handle, which an older sq could save, can be edited without a rename.
+func TestApplySourceEdit_UppercaseHandle(t *testing.T) {
+	ctx := context.Background()
+	reg := &options.Registry{}
+	RegisterDefaultOpts(reg)
+	store := &yamlstore.Store{Path: filepath.Join(tu.TempDir(t), "sq.yml"), OptionsRegistry: reg}
+	cfg := config.New()
+	src := &source.Source{Handle: "@Data", Location: location.Parse(drivertype.CSV, "/tmp/data.csv")}
+	require.NoError(t, cfg.Collection.Add(src))
+	require.NoError(t, store.Save(ctx, cfg))
+
+	srcReg := &options.Registry{}
+	srcReg.Add(filterOptionsForSrc(src.Type(), reg.Opts()...)...)
+	before, err := sourceEditableText(ctx, src, srcReg, reg, false)
+	require.NoError(t, err)
+	after := strings.Replace(string(before), "/tmp/data.csv", "/tmp/data2.csv", 1)
+	require.NotEqual(t, string(before), after, "the edit changes the text")
+
+	ru := &run.Run{Config: cfg, ConfigStore: store, OptionsRegistry: reg}
+	require.NoError(t, applySourceEdit(ctx, ru, src, before, []byte(after)))
+
+	cfg2, err := store.Load(ctx)
+	require.NoError(t, err)
+	src2, err := cfg2.Collection.Get("@Data")
+	require.NoError(t, err)
+	require.Equal(t, "/tmp/data2.csv", src2.Location.Reveal())
+}

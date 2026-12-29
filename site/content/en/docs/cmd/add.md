@@ -22,8 +22,9 @@ A data source has three main elements:
 
 - `driver type`: such as `postgres`, or `csv`. You may also see this referred to as the _source type_
   or simply _type_.
-- `handle`: such as `@sales_db` or `@sakila/pg`. A handle always starts with `@`, and must be
-  lowercase. The handle is used to refer to the data source.
+- `handle`: such as `@sales_db` or `@sakila/pg`. A handle always starts with `@`, and new
+  names in it [must be lowercase](/docs/source#handles). The handle is used to refer to the data
+  source.
 - `location`: such as `postgres://user:p_ssW0rd@localhost/sakila`. For
   a document source, _location_ may just be a file path, e.g. `/Users/neilotoole/sakila.csv`.
 
