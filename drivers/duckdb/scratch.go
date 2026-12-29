@@ -14,10 +14,12 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -89,14 +91,50 @@ func (ScratchEngine) Literal(val any) (lit string, ok bool) {
 }
 
 // Holds implements driver.ScratchEngine.
-func (ScratchEngine) Holds(val any) bool {
+func (ScratchEngine) Holds(knd kind.Kind, val any) bool {
 	switch val := val.(type) {
+	case nil:
+		return true
 	case decimal.Decimal:
 		return ingestDecimal.Holds(val.String())
 	case time.Time:
-		// A TIMESTAMP has microseconds.
-		return val.Year() >= 0 && val.Year() <= 9999 && val.Nanosecond()%1000 == 0
+		return holdsTime(knd, val)
+	case string:
+		switch knd { //nolint:exhaustive // The others hold any string that sq gives them.
+		case kind.Time:
+			t, err := time.Parse(time.TimeOnly, val)
+			return err == nil && holdsTime(knd, t)
+		case kind.UUID:
+			// DuckDB returns a UUID in its canonical form.
+			canonical, err := uuidz.Canonical(val)
+			return err == nil && canonical == val
+		default:
+			return true
+		}
 	default:
-		return true
+		// See CreateCopyTable: a column of an unknown kind holds text.
+		return knd != kind.Unknown
 	}
+}
+
+// holdsTime returns true if a column of kind knd holds t without changing it.
+func holdsTime(knd kind.Kind, t time.Time) bool {
+	t = t.UTC()  // As DuckDB stores it.
+	switch knd { //nolint:exhaustive // The others aren't for times.
+	case kind.Date:
+		// A DATE has no time of day.
+		return holdsYear(t) && t.Equal(t.Truncate(24*time.Hour))
+	case kind.Datetime:
+		return holdsYear(t) && t.Nanosecond()%1000 == 0
+	case kind.Time:
+		return t.Nanosecond()%1000 == 0
+	default:
+		return false
+	}
+}
+
+// holdsYear returns true if t's year is one that duckdb-go accepts for a DATE or
+// a TIMESTAMP.
+func holdsYear(t time.Time) bool {
+	return t.Year() >= -290307 && t.Year() <= 294246
 }

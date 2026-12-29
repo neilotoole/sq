@@ -63,7 +63,7 @@ type pipeline struct {
 
 	// operands maps a value in the query to the one that the scratch database
 	// compares a column of reads with. See driver.TableReadCol.Operand.
-	operands map[ast.Node]any
+	operands map[ast.Node]scratchOperand
 
 	// tableRead is set if the query is a single read of a table, which its
 	// driver planned. It's executed in place of targetSQL.

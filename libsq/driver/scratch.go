@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/schema"
@@ -37,12 +38,12 @@ type ScratchEngine interface {
 
 	// Literal returns val, a value of a record, as SQL. A column of a table from
 	// CreateCopyTable that holds val must be equal to the result. If there's no
-	// SQL for val's type, ok is false.
+	// SQL for val, ok is false.
 	Literal(val any) (lit string, ok bool)
 
-	// Holds returns true if a column of a table from CreateCopyTable can hold val,
-	// a value of a record, without changing it.
-	Holds(val any) bool
+	// Holds returns true if a column of kind knd, in a table from CreateCopyTable,
+	// can hold val, a value of a record, without changing it.
+	Holds(knd kind.Kind, val any) bool
 }
 
 // ScratchRole is what a [Scratch] database is for.

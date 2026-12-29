@@ -12,18 +12,24 @@ import (
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/testsrc"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestGrip_BackingSource_readOnly verifies that Grip.BackingSource reports that
-// a database is open read-only if, and only if, a write to it fails.
+// a database is open read-only if, and only if, a write to it fails. A param such
+// as _query_only, which SQL can turn off again, doesn't count.
 func TestGrip_BackingSource_readOnly(t *testing.T) {
 	testCases := []struct {
 		name   string
 		typ    drivertype.Type
 		params string
-		mode   driver.AccessMode
-		want   bool
+		// loc, if set, is the whole location, of an in-memory database.
+		loc  string
+		mode driver.AccessMode
+		want bool
+		// wantWriteErr is true if a write fails even though want is false.
+		wantWriteErr bool
 	}{
 		{name: "sqlite_rw", typ: drivertype.SQLite, mode: driver.ModeReadWrite},
 		// The SQLite driver only keeps a file from being created.
@@ -35,6 +41,20 @@ func TestGrip_BackingSource_readOnly(t *testing.T) {
 			name: "sqlite_ro_explicit_param_rw", typ: drivertype.SQLite, params: "?mode=rw",
 			mode: driver.ModeReadOnlyExplicit, want: true,
 		},
+		// SQLite ignores what comes after a "#", but it uses the last mode before it.
+		{
+			name: "sqlite_ro_param_rw_fragment_ro", typ: drivertype.SQLite, params: "?mode=rw#x&mode=ro",
+			mode: driver.ModeReadOnly,
+		},
+		{
+			name: "sqlite_ro_param_ro_fragment", typ: drivertype.SQLite, params: "?mode=ro#x",
+			mode: driver.ModeReadOnly, want: true,
+		},
+		{name: "sqlite_rw_param_query_only", typ: drivertype.SQLite, params: "?_query_only=1", wantWriteErr: true},
+		{name: "sqlite_memory", typ: drivertype.SQLite, loc: "sqlite3://:memory:?mode=ro"},
+		{name: "sqlite_memory_immutable", typ: drivertype.SQLite, loc: "sqlite3://:memory:?immutable=1"},
+		{name: "sqlite_mode_memory", typ: drivertype.SQLite, loc: "sqlite3://x.db?mode=memory&immutable=1"},
+		{name: "sqlite_uri_memory_ro", typ: drivertype.SQLite, loc: "sqlite3://file::memory:?mode=ro", want: true},
 		{name: "duckdb_rw", typ: drivertype.DuckDB, mode: driver.ModeReadWrite},
 		{name: "duckdb_ro", typ: drivertype.DuckDB, mode: driver.ModeReadOnly, want: true},
 		{name: "duckdb_ro_explicit", typ: drivertype.DuckDB, mode: driver.ModeReadOnlyExplicit, want: true},
@@ -67,7 +87,11 @@ func TestGrip_BackingSource_readOnly(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, grip.Close())
 
-			src = &source.Source{Handle: "@test", Location: location.Parse(tc.typ, loc+tc.params)}
+			loc += tc.params
+			if tc.loc != "" {
+				loc = tc.loc
+			}
+			src = &source.Source{Handle: "@test", Location: location.Parse(tc.typ, loc)}
 			grip, err = th.DriverFor(src).Open(th.Context, src, tc.mode)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, grip.Close()) })
@@ -78,8 +102,8 @@ func TestGrip_BackingSource_readOnly(t *testing.T) {
 
 			db, err = grip.DB(th.Context)
 			require.NoError(t, err)
-			_, err = db.ExecContext(th.Context, "INSERT INTO t VALUES (1)")
-			if readOnly {
+			_, err = db.ExecContext(th.Context, "CREATE TABLE t2 (id INTEGER)")
+			if tc.want || tc.wantWriteErr {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
@@ -91,7 +115,7 @@ func TestGrip_BackingSource_readOnly(t *testing.T) {
 // TestGrip_BackingSource_document verifies that the backing source of a document
 // is the database that it was ingested into, which sq opens read-only.
 func TestGrip_BackingSource_document(t *testing.T) {
-	for _, handle := range []string{sakila.CSVActor, sakila.XLSX} {
+	for _, handle := range []string{sakila.CSVActor, sakila.XLSX, testsrc.PplUD} {
 		t.Run(handle, func(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(handle)

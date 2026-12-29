@@ -194,7 +194,8 @@ func connInput(src *source.Source, mode driver.AccessMode) (string, error) {
 }
 
 // opensReadOnly returns true if doOpen opens src read-only: mode is
-// driver.ModeReadOnlyExplicit, or src's location has mode=ro or immutable=1.
+// driver.ModeReadOnlyExplicit, or src's location has mode=ro or immutable=1. A
+// location with _query_only=1 doesn't count: SQL can turn that off again.
 func opensReadOnly(src *source.Source, mode driver.AccessMode) bool {
 	if mode == driver.ModeReadOnlyExplicit {
 		return true
@@ -203,10 +204,18 @@ func opensReadOnly(src *source.Source, mode driver.AccessMode) bool {
 	if err != nil {
 		return false
 	}
-	_, query, _ := strings.Cut(dsn, "?")
+	if !strings.HasPrefix(dsn, "file:") {
+		// An in-memory database. SQLite reads the params only of a URI.
+		return false
+	}
+	uri, _, _ := strings.Cut(dsn, "#")
+	_, query, _ := strings.Cut(uri, "?")
 	params, _ := url.ParseQuery(query)
-	modes := params["mode"]
-	return (len(modes) > 0 && modes[len(modes)-1] == "ro") || isImmutable(params)
+	var lastMode string // SQLite uses the last one.
+	if modes := params["mode"]; len(modes) > 0 {
+		lastMode = modes[len(modes)-1]
+	}
+	return lastMode == "ro" || (lastMode != "memory" && isImmutable(params))
 }
 
 // doOpen opens src. SQLite creates a missing database file when it opens

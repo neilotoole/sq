@@ -161,7 +161,8 @@ func TestJoinEngine_attach(t *testing.T) {
 
 // TestScratchEngine_values checks that a table from
 // driver.ScratchEngine.CreateCopyTable holds the values that the engine says it
-// holds, and that each is equal to its driver.ScratchEngine.Literal.
+// holds, without changing them, and that each is equal to its
+// driver.ScratchEngine.Literal.
 func TestScratchEngine_values(t *testing.T) {
 	engines := []struct {
 		engine driver.ScratchEngine
@@ -208,8 +209,34 @@ func TestScratchEngine_values(t *testing.T) {
 		},
 		{
 			kind: kind.Datetime, val: time.Date(12024, 1, 2, 3, 4, 5, 0, time.UTC),
+			notHeld: []drivertype.Type{drivertype.SQLite},
+		},
+		{
+			kind: kind.Datetime, val: time.Date(294246, 1, 2, 3, 4, 5, 0, time.UTC),
+			notHeld: []drivertype.Type{drivertype.SQLite},
+		},
+		{
+			// The year is 294247 in UTC.
+			kind: kind.Datetime, val: time.Date(294246, 12, 31, 23, 0, 0, 0, time.FixedZone("west", -5*60*60)),
 			notHeld: []drivertype.Type{drivertype.SQLite, drivertype.DuckDB},
 		},
+		{kind: kind.Date, val: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)},
+		{
+			kind: kind.Date, val: time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC),
+			notHeld: []drivertype.Type{drivertype.DuckDB},
+		},
+		{kind: kind.Time, val: "10:11:12"},
+		{kind: kind.Time, val: "10:11:12.123456"},
+		{
+			kind: kind.Time, val: "10:11:12.123456789",
+			notHeld: []drivertype.Type{drivertype.DuckDB},
+		},
+		{kind: kind.UUID, val: "8f3e9c2a-0000-4000-8000-0000000000ab"},
+		{
+			kind: kind.UUID, val: "8F3E9C2A-0000-4000-8000-0000000000AB",
+			notHeld: []drivertype.Type{drivertype.DuckDB},
+		},
+		{kind: kind.Unknown, val: int64(7), notHeld: []drivertype.Type{drivertype.DuckDB}},
 		{kind: kind.Bytes, val: []byte{0x00, 0xff, 'a', '\''}},
 		{kind: kind.Bytes, val: []byte{}},
 	}
@@ -233,11 +260,11 @@ func TestScratchEngine_values(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%v", tc.kind, tc.val), func(t *testing.T) {
 					for _, notHeld := range tc.notHeld {
 						if notHeld == typ {
-							require.False(t, engine.Holds(tc.val))
+							require.False(t, engine.Holds(tc.kind, tc.val))
 							return
 						}
 					}
-					require.True(t, engine.Holds(tc.val))
+					require.True(t, engine.Holds(tc.kind, tc.val))
 
 					tbl := tablefq.New(fmt.Sprintf("t%d", i))
 					w := libsq.NewDBWriter("test", grip, tbl.Table, 1, libsq.NewCopyTableHook(engine, tbl))
@@ -253,6 +280,14 @@ func TestScratchEngine_values(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, int64(1), affected)
 
+					sink := &testh.RecordSink{}
+					recw := output.NewRecordWriterAdapter(th.Context, sink)
+					require.NoError(t, libsq.QuerySQL(th.Context, grip, nil, recw, nil, "SELECT c FROM "+tbl.String()))
+					_, err = recw.Wait()
+					require.NoError(t, err)
+					require.Len(t, sink.Recs, 1)
+					requireSameValue(t, tc.val, sink.Recs[0][0])
+
 					lit, ok := engine.Literal(tc.val)
 					require.True(t, ok)
 					var count int
@@ -265,5 +300,30 @@ func TestScratchEngine_values(t *testing.T) {
 			_, ok := engine.Literal(struct{}{})
 			require.False(t, ok)
 		})
+	}
+
+	_, ok := sqlite3.ScratchEngine{}.Literal(math.NaN())
+	require.False(t, ok, "SQLite would read NaN as a column's name")
+}
+
+// requireSameValue checks that got, a value of a record, is the same as want,
+// whatever its form.
+func requireSameValue(t *testing.T, want, got any) {
+	t.Helper()
+	switch want := want.(type) {
+	case time.Time:
+		require.IsType(t, want, got)
+		require.True(t, want.Equal(got.(time.Time)), "want %v, got %v", want, got)
+	case decimal.Decimal:
+		require.IsType(t, want, got)
+		require.True(t, want.Equal(got.(decimal.Decimal)), "want %v, got %v", want, got)
+	case float64:
+		require.InDelta(t, want, got, 0) // NaN is equal to NaN.
+	default:
+		if tm, ok := got.(time.Time); ok {
+			// DuckDB's TIME, which some drivers return as text.
+			got = tm.Format("15:04:05.999999999")
+		}
+		require.Equal(t, want, got)
 	}
 }

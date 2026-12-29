@@ -462,6 +462,12 @@ func (p *pipeline) renderWhere(qm *queryModel) (string, error) {
 	return "WHERE " + strings.Join(exprs, " AND "), nil
 }
 
+// scratchOperand is a value that the scratch database compares a column with.
+type scratchOperand struct {
+	val  any
+	kind kind.Kind // The column's kind.
+}
+
 // checkScratch returns an error if the scratch database would have to order
 // values that it doesn't order as their source does (see
 // driver.TableReadCol.Unordered), or to compare a column with a value that it
@@ -486,7 +492,7 @@ func (p *pipeline) checkScratch() error {
 				}
 			}
 			for _, cmp := range comparisonsIn(c.node) {
-				if val, ok := p.operands[cmp.operand]; ok && !engine.Holds(val) {
+				if operand, ok := p.operands[cmp.operand]; ok && !engine.Holds(operand.kind, operand.val) {
 					// The value may be from --arg, so it isn't in the error.
 					return errz.Errorf("column {%s}: the scratch database (%s) can't exactly hold the value to compare it with",
 						selectorColName(cmp.sel), engineType)
@@ -504,7 +510,7 @@ func scratchCheck(from, to driver.Grip, engine driver.ScratchEngine) func(record
 	engineType := to.Source().Type()
 	return func(recMeta record.Meta, rec record.Record) error {
 		for i, val := range rec {
-			if !engine.Holds(val) {
+			if !engine.Holds(recMeta[i].Kind(), val) {
 				return errz.Errorf("%s: column {%s}: the scratch database (%s) can't hold %v exactly",
 					from.Source().Handle, recMeta[i].Name(), engineType, val)
 			}
@@ -592,8 +598,8 @@ func (p *pipeline) setTargetContext(ctx context.Context) {
 	if p.target.scratch == nil {
 		return
 	}
-	for node, val := range p.operands {
-		lit, ok := p.target.scratch.Engine().Literal(val)
+	for node, operand := range p.operands {
+		lit, ok := p.target.scratch.Engine().Literal(operand.val)
 		if !ok {
 			continue // Render the value as the query has it.
 		}

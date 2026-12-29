@@ -113,6 +113,8 @@ func (ScratchEngine) Literal(val any) (lit string, ok bool) {
 		return strconv.FormatInt(val, 10), true
 	case float64:
 		switch {
+		case math.IsNaN(val):
+			return "", false // SQLite has no NaN.
 		case math.IsInf(val, 1):
 			// SQLite has no literal for infinity, but reads this as one.
 			return "9e999", true
@@ -131,8 +133,9 @@ func (ScratchEngine) Literal(val any) (lit string, ok bool) {
 	}
 }
 
-// Holds implements driver.ScratchEngine.
-func (ScratchEngine) Holds(val any) bool {
+// Holds implements driver.ScratchEngine. What a SQLite column can hold depends
+// on the value, not on the column's kind.
+func (ScratchEngine) Holds(_ kind.Kind, val any) bool {
 	switch val := val.(type) {
 	case decimal.Decimal:
 		// The zero range is SQLite's.
