@@ -111,6 +111,7 @@ target = "assets/js/vendor/katex"
 [[module.mounts]]
 source = "node_modules/mermaid"
 target = "assets/js/vendor/mermaid"
+includeFiles = ["dist/mermaid.esm.min.mjs", "dist/chunks/mermaid.esm.min/*.mjs"]
 [[module.mounts]]
 source = "node_modules/@hyas/images/layouts"
 target = "layouts"
