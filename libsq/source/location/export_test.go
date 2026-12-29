@@ -178,3 +178,17 @@ func KeywordFields(l Loc) ([][2]string, error) {
 	}
 	return fields, nil
 }
+
+// PartValues returns the decoded value of each part of l, with its key. If l doesn't parse, or
+// there's no grammar for it, it returns the text.
+func PartValues(l Loc) []string {
+	p, ok := l.data().parse()
+	if !ok || p.err != nil {
+		return []string{l.Reveal()}
+	}
+	values := make([]string, len(p.parts))
+	for i, pt := range p.parts {
+		values[i] = pt.key + "=" + p.value(pt)
+	}
+	return values
+}

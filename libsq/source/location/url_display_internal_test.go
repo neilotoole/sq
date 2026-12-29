@@ -44,7 +44,7 @@ var displayURLTests = []struct {
 	{
 		drivertype.MSSQL,
 		"sqlserver://alice:${env:PW}@${env:H}:${env:P}?${env:MORE}&database=${env:DB}",
-		"sqlserver://alice:xxxxx@${env:H}:${env:P}?${env:MORE}&database=${env:DB}",
+		"sqlserver://alice:${env:PW}@${env:H}:${env:P}?${env:MORE}&database=${env:DB}",
 		"alice@${env:H}:${env:P}/${env:DB}",
 		"sqlserver://alice:${env:PW}@${env:H}:${env:P}?${env:MORE}&database=${env:DB}", false,
 	},
@@ -134,7 +134,7 @@ var displayURLTests = []struct {
 	{drivertype.Databricks, "databricks://t%6Fken@h:443/sql", "=", "h", "=", false},
 	{
 		drivertype.Databricks, "databricks://alice:${env:PW}@h:443/sql",
-		"databricks://alice:xxxxx@h:443/sql", "alice@h", "databricks://alice:${env:PW}@h:443/sql", false,
+		"databricks://alice:${env:PW}@h:443/sql", "alice@h", "databricks://alice:${env:PW}@h:443/sql", false,
 	},
 
 	// A MySQL URL with no host, or with ".", has the path of a socket.

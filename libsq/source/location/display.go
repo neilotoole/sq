@@ -286,14 +286,16 @@ func (p parsed) isFilePath(pt part) bool {
 }
 
 // secrets returns the text to mask, if the whole location isn't masked. Each is a
-// URL's password, the end of its user, its fragment, the value of a param or field, or a
+// URL's password that isn't only placeholders, the end of its user, its fragment, the value of a param or field, or a
 // password in the path of a file.
 func (p parsed) secrets() []part {
 	var secrets []part
 	for _, pt := range p.parts {
 		switch pt.kind {
 		case partPassword:
-			secrets = append(secrets, pt)
+			if !isPlaceholders(p.shape[pt.start:pt.end]) {
+				secrets = append(secrets, pt)
+			}
 		case partUser:
 			if pt.span = p.userTail(pt.span); pt.start < pt.end {
 				secrets = append(secrets, pt)
@@ -509,7 +511,7 @@ func (p parsed) stripped(text string) string {
 		if pt.kind == partPath {
 			return ""
 		}
-		if pt.kind != partParam && isPlaceholders(p.shape[pt.start:pt.end]) {
+		if pt.kind == partUser && isPlaceholders(p.shape[pt.start:pt.end]) {
 			continue
 		}
 		if pt.kind == partPassword || pt.kind == partFragment {

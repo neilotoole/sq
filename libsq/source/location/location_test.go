@@ -1445,9 +1445,9 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			want: "sqlite3:///data/app.db?_auth_pass=xxxxx",
 		},
 		{
-			name: "placeholder userinfo password still masked",
+			name: "placeholder userinfo password kept",
 			loc:  "postgres://alice:${keyring:pg-prod}@localhost/sakila?sslmode=require",
-			want: "postgres://alice:xxxxx@localhost/sakila?sslmode=require",
+			want: "postgres://alice:${keyring:pg-prod}@localhost/sakila?sslmode=require",
 		},
 		{
 			name: "placeholder in non-secret position untouched",
@@ -2208,7 +2208,7 @@ func TestRedact_HTTPUsername(t *testing.T) {
 		},
 		{
 			loc:        "https://${env:USR}:${env:PW}@example.com/data.csv",
-			wantRedact: "https://${env:USR}:xxxxx@example.com/data.csv",
+			wantRedact: "https://${env:USR}:${env:PW}@example.com/data.csv",
 			wantStrip:  "https://${env:USR}:${env:PW}@example.com/data.csv",
 		},
 		{

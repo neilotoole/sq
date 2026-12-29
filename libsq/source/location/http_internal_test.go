@@ -18,7 +18,7 @@ func TestDisplayHTTP(t *testing.T) {
 		},
 		{"https://ghp_x9@h/a.csv", "https://xxxxx@h/a.csv", "a.csv"},
 		{"https://${env:T}@h/a.csv?sig=${env:S}", "=", "a.csv"},
-		{"https://alice:${env:PW}@h/a.csv", "https://xxxxx:xxxxx@h/a.csv", "a.csv"},
+		{"https://alice:${env:PW}@h/a.csv", "https://xxxxx:${env:PW}@h/a.csv", "a.csv"},
 		{"https://h/npm/pkg@1.2/a.csv", "=", "a.csv"},
 		{"https://${env:HOST}/npm/pkg@1.2/a.csv", "=", "a.csv"},
 		{"https://h/report;token=summary/a=b.csv", "=", "a=b.csv"},
