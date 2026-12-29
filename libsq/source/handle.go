@@ -235,11 +235,11 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 	if err != nil && strings.Contains(loc, "${") {
 		// net/url rejects the braces of a ${scheme:path} placeholder in
 		// the userinfo, for example a token placeholder in a Databricks
-		// location. The password never contributes to the handle, so
-		// parse the location with its password masked, which drops such
-		// a placeholder.
-		if redactedFields, redactedErr := location.ParseFields(location.Parse(typ, loc).Display()); redactedErr == nil {
-			locFields, err = redactedFields, nil
+		// location. The user and password never contribute to the handle,
+		// so parse the location without them.
+		noLogin := location.Parse(typ, loc).WithoutLogin().Display()
+		if noLoginFields, noLoginErr := location.ParseFields(noLogin); noLoginErr == nil {
+			locFields, err = noLoginFields, nil
 		}
 	}
 	if err != nil {

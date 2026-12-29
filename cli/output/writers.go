@@ -312,7 +312,11 @@ type KeyringMigrateRow struct {
 	NewLocation string `json:"new_location,omitempty"` // populated for "migrated"
 	Error       string `json:"error,omitempty"`        // populated for "failed"
 
-	// SecretLeft is true for a "skip" if there's a secret in the source's location,
+	// Preview is what the location of a "planned" source will be, as Location.Display returns it, with
+	// "<new-id>" for the ID of each keyring entry. Only text output shows it.
+	Preview string `json:"-"`
+
+	// SecretLeft is true for a "skip" if there can be a secret in the source's location,
 	// which stays in sq.yml. Text output always shows such a source.
 	SecretLeft bool `json:"-"`
 }

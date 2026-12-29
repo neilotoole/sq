@@ -105,13 +105,12 @@ func TestCmdPing_KeyringPlaceholder_NoLeakInJSON(t *testing.T) {
 
 	// Ping will fail at the connect step; we don't care about success,
 	// we care that the resolved plaintext does NOT appear and that the
-	// output is redacted (xxxxx in the password slot).
+	// output has the placeholder.
 	_ = tr.Exec("ping", "@px_leak", "--json")
 	out := tr.Out.String()
 	require.NotContains(t, out, "totally-secret-pw",
 		"resolved password must not leak into ping output")
-	require.Contains(t, out, "xxxxx",
-		"password slot must be redacted in default (non-reveal) mode")
+	require.Contains(t, out, "${keyring:@px_leak/password}")
 }
 
 // newEscapedDollarCSVRun creates a CSV file whose name contains a

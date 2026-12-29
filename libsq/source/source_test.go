@@ -1049,9 +1049,9 @@ func TestSource_Location_Display_Placeholders(t *testing.T) {
 			// Placeholder in password position is masked like any password
 			// would be. The placeholder text is lost in the redacted form
 			// (use `sq config keyring ls` to enumerate references).
-			name: "password placeholder masked",
+			name: "password placeholder shown",
 			loc:  "postgres://alice:${keyring:my_db_pw}@db/sakila",
-			want: "postgres://alice:xxxxx@db/sakila",
+			want: "postgres://alice:${keyring:my_db_pw}@db/sakila",
 		},
 		{
 			// Placeholder in HOST: inline password must still be masked.

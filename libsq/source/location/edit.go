@@ -73,6 +73,18 @@ func (l Loc) EditParams(edit func(key, value string) (string, bool), add ...stri
 	return l.WithText(text), nil
 }
 
+// WithoutLogin returns a copy of l without the user and password before its host. It returns l if
+// that's not a URL, or doesn't parse. Its params can still have a secret.
+func (l Loc) WithoutLogin() Loc {
+	d := l.data()
+	p, ok := d.parse()
+	if !ok || p.err != nil || !p.userinfo {
+		return l
+	}
+	at := strings.LastIndexByte(p.shape[p.authority.start:p.authority.end], '@')
+	return l.WithText(d.text[:p.authority.start] + d.text[p.authority.start+at+1:])
+}
+
 // parseForEdit returns the parts of l, or an error if l can't be edited. The error
 // doesn't quote l.
 func (l Loc) parseForEdit() (parsed, error) {

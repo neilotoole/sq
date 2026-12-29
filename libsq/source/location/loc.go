@@ -142,8 +142,13 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 // If l isn't resolved, its placeholders can supply what's missing, so an error
 // doesn't mean that it can't be used.
 func (l Loc) Err() error {
-	p, ok := l.data().parse()
-	if !ok || p.err == nil {
+	p, _ := l.data().parse()
+	return p.invalid()
+}
+
+// invalid returns the error that Err returns.
+func (p parsed) invalid() error {
+	if p.err == nil {
 		return nil
 	}
 	kind := string(p.typ)
@@ -275,9 +280,9 @@ func (l Loc) LogValue() slog.Value {
 // if there's an "@" in it, and it doesn't start with a slash. In the HTTP URL of a file, the
 // username, the value of every param, and the fragment are masked.
 //
-// A placeholder isn't a secret, so it's kept, except in the password position,
-// or where a secret is part placeholder and part literal text. If l is resolved,
-// text shaped like a placeholder is masked like any other secret.
+// A placeholder isn't a secret, so it's kept, except where a secret is part placeholder
+// and part literal text. If l is resolved, text shaped like a placeholder is masked like any
+// other secret. If sq has no grammar for l, a placeholder for the password of a URL is masked too.
 //
 // If l has no driver type, the masking can miss part of a quoted password in a
 // keyword string: password={hunter;2} becomes password=xxxxx;2}.
