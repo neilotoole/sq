@@ -34,7 +34,8 @@ func (l Loc) HasSecret() bool {
 		}
 		return p.masked() || slices.ContainsFunc(p.secrets(), func(pt part) bool {
 			// Part of a user is masked only in case a placeholder has the ":" before a password.
-			return pt.kind != partUser && pt.start < pt.end && !isPlaceholders(p.shape[pt.start:pt.end])
+			return (pt.kind != partUser || p.isTokenUser(pt.span)) &&
+				pt.start < pt.end && !isPlaceholders(p.shape[pt.start:pt.end])
 		})
 	}
 
@@ -270,6 +271,8 @@ func (p parsed) names() []string {
 		switch {
 		case pt.kind == partParam && (pt.bare || pt.class != ParamSafe || p.hasBadServerPort(pt)):
 			// It has no value, or display masks it.
+		case pt.kind == partUser && p.isTokenUser(pt.span):
+			// Display masks it.
 		case pt.kind == partHost:
 			hosts = append(hosts, value)
 		case p.isServerField(pt):
@@ -294,7 +297,8 @@ func (p parsed) secretValues(text string, shown shownText) []string {
 	for _, pt := range p.secrets() {
 		value := p.value(pt)
 		isLogin := pt.kind == partUser || pt.kind == partPassword
-		if !isLogin && pt.class == ParamUnlisted && isOrdinary(value) {
+		if !isLogin && pt.class == ParamUnlisted && isOrdinary(value) &&
+			!isSecretURLParam(pt.key, hasHTTPScheme(text)) {
 			continue
 		}
 		typed := text[pt.start:pt.end]

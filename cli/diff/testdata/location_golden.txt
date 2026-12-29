@@ -185,7 +185,7 @@
 "template:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### dbx_j_43
-"template:\nhandle: \"\"\nlocation: databricks://bob@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://bob@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: databricks://xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### dbx_j_45
 "template:\nhandle: \"\"\nlocation: token@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"

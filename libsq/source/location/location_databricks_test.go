@@ -395,6 +395,16 @@ func TestShort_Databricks(t *testing.T) {
 			want: "alice%40example.com@" + ws + "/c",
 		},
 		{
+			name: "user_no_password", // It's probably the token.
+			loc:  "databricks://dapiSECRET@" + host + ":443" + wh + "?catalog=c",
+			want: "xxxxx@" + ws + "/c",
+		},
+		{
+			name: "user_empty_password",
+			loc:  "databricks://dapiSECRET:@" + host + ":443" + wh + "?catalog=c",
+			want: "xxxxx@" + ws + "/c",
+		},
+		{
 			name: "dot_only_host",
 			loc:  "databricks://token:dapiSECRET@.:443" + wh + "?catalog=c",
 			want: "./c",

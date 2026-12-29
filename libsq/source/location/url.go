@@ -22,6 +22,8 @@ type urlRules struct {
 	bareIPv6   bool // the host can be an IPv6 address without brackets, if it has no port
 	needsHost  bool // no host can be empty
 	noFragment bool // a "#" with text after it is an error
+	anyCase    bool // the scheme can have upper-case letters
+	semicolons bool // a ";" in a param is ordinary, but net/url drops the param
 }
 
 // urlGrammars has the rules for each driver whose locations are read by parseURL.
@@ -31,8 +33,19 @@ var urlGrammars = map[drivertype.Type]urlRules{ //nolint:exhaustive
 	drivertype.ClickHouse: {hostList: true},
 	drivertype.Oracle:     {needsPort: true},
 	drivertype.Rqlite:     {scheme: "rqlite", needsHost: true},
-	drivertype.Cassandra:  {scheme: "cassandra", hostList: true, needsHost: true, noFragment: true},
-	drivertype.Databricks: {scheme: "databricks", needsPort: true, needsHost: true, noFragment: true},
+	drivertype.Cassandra: {
+		scheme: "cassandra", anyCase: true, hostList: true, needsHost: true, noFragment: true,
+	},
+	drivertype.Databricks: {
+		scheme: "databricks", needsPort: true, needsHost: true, noFragment: true, semicolons: true,
+	},
+}
+
+// hasScheme returns true if text starts with scheme and "://". If anyCase is true, the letters
+// can be in upper or lower case.
+func hasScheme(text, scheme string, anyCase bool) bool {
+	typed, _, ok := strings.Cut(text, "://")
+	return ok && (typed == scheme || anyCase && strings.EqualFold(typed, scheme))
 }
 
 // urlStart matches the start of a URL, up to its authority. For a driver that takes any
@@ -54,7 +67,7 @@ func (p *parsed) parseURL(rules urlRules) *syntaxError {
 	s := p.shape
 	start := len(urlStart.FindString(s))
 	switch {
-	case rules.scheme != "" && !strings.HasPrefix(s, rules.scheme+"://"):
+	case rules.scheme != "" && !hasScheme(s, rules.scheme, rules.anyCase):
 		return &syntaxError{"doesn't start with '" + rules.scheme + "://'", -1}
 	case start == 0:
 		return &syntaxError{"no '://' after the scheme", -1}
@@ -111,7 +124,7 @@ func (p *parsed) parseURL(rules urlRules) *syntaxError {
 	}
 	for i := question + 1; i < hash; {
 		param := span{i, indexFrom(s[:hash], i, "&")}
-		p.addURLParam(param)
+		p.addURLParam(param, rules)
 		i = param.end + 1
 	}
 	if rules.noFragment && fragment.start < fragment.end {
@@ -185,7 +198,7 @@ func (p *parsed) addURLHost(sp span, rules urlRules) *syntaxError {
 
 // addURLParam adds the param that's at sp, unless it's empty, or is only placeholders, which
 // can supply any number of params.
-func (p *parsed) addURLParam(sp span) {
+func (p *parsed) addURLParam(sp span, rules urlRules) {
 	s := p.shape[:sp.end]
 	text := s[sp.start:]
 	if text == "" || isPlaceholders(text) {
@@ -196,9 +209,7 @@ func (p *parsed) addURLParam(sp span) {
 	value := span{min(eq+1, sp.end), sp.end}
 	name, badName := decodeURL(s, span{sp.start, eq}, true)
 	_, badValue := decodeURL(s, value, true)
-	// The Databricks driver splits the params itself, and to it, a ";" is ordinary.
-	dropped := badName != nil || badValue != nil ||
-		strings.Contains(text, ";") && p.typ != drivertype.Databricks
+	dropped := badName != nil || badValue != nil || strings.Contains(text, ";") && !rules.semicolons
 	if eq < sp.end && !dropped {
 		p.addField(name, value, sp, false)
 		return

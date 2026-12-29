@@ -263,6 +263,8 @@ func TestLoc_IsURL(t *testing.T) {
 		{drivertype.None, "mysql://h/d", true},
 		{drivertype.None, "/data.csv", false},
 		{drivertype.Rqlite, "rqlite://h", true},
+		{drivertype.Rqlite, "RQLITE://h", false},
+		{drivertype.Cassandra, "CASSANDRA://h/ks", true},
 		{drivertype.Databricks, "databricks://h/sql", true},
 		{drivertype.Databricks, "jdbc:databricks://h", false},
 		{drivertype.BigQuery, "bigquery://p/d", false}, // There's no grammar for it.

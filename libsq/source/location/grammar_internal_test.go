@@ -91,6 +91,8 @@ func TestGrammarType(t *testing.T) {
 		{drivertype.None, "MySQL://h", drivertype.None},
 		{drivertype.None, "rqlite://h", drivertype.Rqlite},
 		{drivertype.None, "cassandra://h", drivertype.Cassandra},
+		{drivertype.None, "CASSANDRA://h", drivertype.Cassandra},
+		{drivertype.None, "RQLITE://h", drivertype.None},
 		{drivertype.None, "databricks://h", drivertype.Databricks},
 		{drivertype.None, "jdbc:databricks://h", drivertype.None},
 		{drivertype.None, "bigquery://p/d", drivertype.None},

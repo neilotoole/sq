@@ -329,7 +329,16 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			"param {tls}: pw9, T%4CS_ca TLS_ca tlsx", "param {tls}: xxxxx, T%4CS_ca TLS_ca xxxxx",
 		},
 		{drivertype.MSSQL, "sqlserver://h.example:1433?user+id", nil, "user id", "user id"},
+		{drivertype.Rqlite, "rqlite://127.0.0.1:1?password=123", nil, "123", "xxxxx"},
+		{drivertype.Rqlite, "rqlite://h?Auth%5FToken=on&foo=123", nil, "on 123", "xxxxx 123"},
+		{drivertype.ClickHouse, "http://h:1/d?sig=123&foo=456", nil, "123 456", "xxxxx 456"},
+		{drivertype.MSSQL, "server=h;app_token=123;foo=456", nil, "123 456", "xxxxx 456"},
 		{drivertype.Databricks, "databricks://token:pw@h:443/sql?accessToken=123", nil, "123", "xxxxx"},
+		// With no password, the user is probably the token.
+		{drivertype.Databricks, "databricks://dapi1@h:443/sql", nil, "dapi1 h", "xxxxx h"},
+		{drivertype.Databricks, "databricks://dapi%2D1:@h:443/sql", nil, "dapi%2D1 dapi-1 h", "xxxxx xxxxx h"},
+		{drivertype.Databricks, "databricks://alice:pw9@h:443/sql", nil, "alice pw9", "alice xxxxx"},
+		{drivertype.Databricks, "databricks://token@h:443/sql", nil, "token h", "token h"},
 		// The "?" is part of a file's name.
 		{drivertype.CSV, "/data/what?me.csv", nil, "me.csv", "me.csv"},
 		// A URL in a param.
@@ -1181,6 +1190,13 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.Cassandra, "${env:HOSTS}/ks?tls=true", false},
 		{drivertype.Databricks, "${env:BASE}/sql?catalog=main", false},
 		{drivertype.Databricks, "databricks://token:${env:PW}@h:443/sql?catalog=main", false},
+		{drivertype.Databricks, "databricks://token@h:443/sql", false},
+		{drivertype.Databricks, "databricks://token:@h:443/sql", false},
+		{drivertype.Databricks, "databricks://${env:U}@h:443/sql", false},
+		{drivertype.Databricks, "databricks://dapi1@h:443/sql", true},
+		{drivertype.Databricks, "databricks://dapi1:@h:443/sql", true},
+		{drivertype.Databricks, "databricks://dapi${env:U}@h:443/sql", true},
+		{drivertype.Databricks, "databricks://alice:${env:PW}@h:443/sql", false},
 
 		// An empty password isn't a secret.
 		{drivertype.MySQL, "mysql://root:@h/d", false},

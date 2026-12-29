@@ -109,8 +109,8 @@ func (d locData) grammarType() drivertype.Type {
 		if IsPostgresURL(d.text) {
 			return drivertype.Pg
 		}
-		for typ := range urlGrammars {
-			if strings.HasPrefix(d.text, string(typ)+"://") {
+		for typ, rules := range urlGrammars {
+			if hasScheme(d.text, string(typ), rules.anyCase) {
 				return typ
 			}
 		}

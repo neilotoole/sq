@@ -74,6 +74,18 @@ var displayURLTests = []struct {
 		"rqlite://alice@h:4001?level=strong&foo=", false,
 	},
 	{drivertype.Rqlite, "rqlite://h/db?tls=true", "=", "h/db", "=", false},
+	// The path is empty.
+	{
+		drivertype.Rqlite, "rqlite://alice:pw@h:4001/?tls=true",
+		"rqlite://alice:xxxxx@h:4001/?tls=true", "alice@h:4001", "rqlite://alice@h:4001/?tls=true", false,
+	},
+	{drivertype.Rqlite, "rqlite://h/${env:DB}", "=", "h/${env:DB}", "=", false},
+	{drivertype.Cassandra, "cassandra://h1,h2/", "=", "h1,h2", "=", false},
+	{drivertype.MySQL, "mysql://alice@h/", "=", "alice@h/", "=", false},
+	{
+		drivertype.Cassandra, "Cassandra://alice:hunter2@h/ks",
+		"Cassandra://alice:xxxxx@h/ks", "alice@h/ks", "Cassandra://alice@h/ks", false,
+	},
 	{
 		drivertype.Cassandra, "cassandra://alice:hunter2@h1,h2:9042/ks?tls=true",
 		"cassandra://alice:xxxxx@h1,h2:9042/ks?tls=true", "alice@h1,h2:9042/ks",
@@ -89,15 +101,31 @@ var displayURLTests = []struct {
 		"databricks://token:xxxxx@h:443/sql?accessToken=xxxxx", "h",
 		"databricks://token@h:443/sql?accessToken=", false,
 	},
-	// The catalog or the user has a part that's masked.
+	// Part of the params is masked, or has a placeholder.
 	{
 		drivertype.Databricks, "databricks://token:p@h:443/sql?catalog=c;PWD%3Dhunter2&schema=${env:S}.x",
 		"databricks://token:xxxxx@h:443/sql?catalog=xxxxx&schema=${env:S}.x", "h/xxxxx.${env:S}%2Ex",
 		"databricks://token@h:443/sql?catalog=&schema=${env:S}.x", true,
 	},
+	// With no password, the user is probably the token.
+	{
+		drivertype.Databricks, "databricks://dapi1234@h:443/sql?catalog=c",
+		"databricks://xxxxx@h:443/sql?catalog=c", "xxxxx@h/c", "databricks://h:443/sql?catalog=c", false,
+	},
+	{
+		drivertype.Databricks, "databricks://dapi1234:@h:443/sql",
+		"databricks://xxxxx:xxxxx@h:443/sql", "xxxxx@h", "databricks://h:443/sql", false,
+	},
 	{
 		drivertype.Databricks, "databricks://${env:U}hunter2@h:443/sql",
-		"databricks://${env:U}xxxxx@h:443/sql", "${env:U}xxxxx@h", "databricks://${env:U}@h:443/sql", false,
+		"databricks://xxxxx@h:443/sql", "xxxxx@h", "databricks://h:443/sql", false,
+	},
+	{drivertype.Databricks, "databricks://${env:U}@h:443/sql", "=", "${env:U}@h", "=", false},
+	{drivertype.Databricks, "databricks://token@h:443/sql", "=", "h", "=", false},
+	{drivertype.Databricks, "databricks://t%6Fken@h:443/sql", "=", "h", "=", false},
+	{
+		drivertype.Databricks, "databricks://alice:${env:PW}@h:443/sql",
+		"databricks://alice:xxxxx@h:443/sql", "alice@h", "databricks://alice:${env:PW}@h:443/sql", false,
 	},
 
 	// A MySQL URL with no host, or with ".", has the path of a socket.
@@ -272,6 +300,9 @@ var maskedURLs = []struct {
 	{drivertype.Rqlite, "rqlite://alice:hun/ter2@h"},
 	{drivertype.Rqlite, "rqlite://alice:hunter2"},
 	{drivertype.Cassandra, "cassandra://alice:9042?hunter2@h/ks"},
+	{drivertype.Cassandra, "CASSANDRA://alice:hunter2"},
+	{drivertype.Rqlite, "RQLITE://alice:hunter2@h"},
+	{drivertype.Databricks, "Databricks://token:hunter2@h:443/sql"},
 	{drivertype.Databricks, "databricks://token:12/dapi1@h:443/sql"},
 	{drivertype.Databricks, "databricks://token:hunter2@h/sql"},
 	{drivertype.Databricks, "databricks://token:p@h:443/default;PWD=hunter2"},

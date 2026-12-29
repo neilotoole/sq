@@ -105,6 +105,7 @@ func TestParseURL_Err(t *testing.T) {
 		{drivertype.Rqlite, "rqlite://alice:pw@:4001", "no host at byte 19"},
 		{drivertype.Rqlite, "rqlite://alice:hunter2", "invalid port at byte 16"},
 		{drivertype.Rqlite, "http://alice:pw@h", "doesn't start with 'rqlite://'"},
+		{drivertype.Rqlite, "RQLITE://h", "doesn't start with 'rqlite://'"},
 		{drivertype.Rqlite, "rqlite://${env:HOST}", ""},
 		{drivertype.Rqlite, "rqlite://alice:pw@h?tls=true#x", ""},
 		{drivertype.Cassandra, "cassandra://alice:pw@h1,,h2/ks", "no host at byte 25"},
@@ -112,6 +113,8 @@ func TestParseURL_Err(t *testing.T) {
 		{drivertype.Cassandra, "cassandra://h1/ks#x", "fragment isn't allowed at byte 18"},
 		{drivertype.Cassandra, "cassandra://h1/ks#${env:X}", "fragment isn't allowed at byte 18"},
 		{drivertype.Cassandra, "cassandra://h1/ks#", ""},
+		{drivertype.Cassandra, "CASSANDRA://h1/ks", ""}, // net/url puts it in lower case.
+		{drivertype.Cassandra, "cassandras://h1/ks", "doesn't start with 'cassandra://'"},
 		{drivertype.Cassandra, "cassandra://alice:pw@h1,h2:9042/ks?tls=true", ""},
 		{drivertype.Cassandra, "cassandra://[::1],[::2]:9042/ks", ""},
 		{drivertype.Databricks, "databricks://token:pw@h/sql", "host has no port at byte 23"},

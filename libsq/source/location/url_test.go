@@ -300,9 +300,13 @@ func FuzzParseURL_NetURL(f *testing.F) {
 		f.Add(string(typ) + "://alice:hun%40ter2@[fe80::1%25en0]:443/a%2Fb?c=d&e;f&%zz#")
 		f.Add(string(typ) + "://alice@h?a#b")
 	}
+	f.Add("CASSANDRA://alice:hunter2@h:1/ks")
 	f.Fuzz(func(t *testing.T, text string) {
-		scheme, _, _ := strings.Cut(text, "://") // It has to be in lower case.
+		scheme, _, _ := strings.Cut(text, "://")
 		typ := drivertype.Type(scheme)
+		if strings.EqualFold(scheme, string(drivertype.Cassandra)) {
+			typ = drivertype.Cassandra // For the others, the scheme has to be in lower case.
+		}
 		switch typ { //nolint:exhaustive
 		case drivertype.Rqlite, drivertype.Databricks:
 		case drivertype.Cassandra:

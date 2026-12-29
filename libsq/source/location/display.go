@@ -261,12 +261,27 @@ func (p parsed) secrets() []part {
 }
 
 // userTail returns the part of a URL's user that's masked: if there's no password,
-// it's what follows the first placeholder, which can supply the ":".
+// it's what follows the first placeholder, which can supply the ":". For Databricks, see
+// isTokenUser.
 func (p parsed) userTail(user span) span {
+	if p.isTokenUser(user) {
+		return user
+	}
 	if len(p.refs) == 0 || p.refs[0].end > user.end || p.shape[user.end] == ':' {
 		return span{user.end, user.end}
 	}
 	return span{p.refs[0].end, user.end}
+}
+
+// isTokenUser returns true if the user of a Databricks URL is probably the access token, which
+// should be the password. The user is always "token", so if it's something else and there's no
+// password, the token was typed in its place.
+func (p parsed) isTokenUser(user span) bool {
+	if p.typ != drivertype.Databricks || p.hasURLPassword() {
+		return false
+	}
+	name := p.value(part{kind: partUser, span: user})
+	return name != "" && name != dbxPATUser && !isPlaceholders(name)
 }
 
 // isSecret returns true if the value of a param or field is masked.
@@ -330,8 +345,9 @@ func (p parsed) display(text string) string {
 // short returns a URL as "user@host:port/database", with each part as display
 // shows it. If there's no user, there's no "@". The database is the one that the driver's
 // library uses, which can be from a param. The path of a SQL Server URL is the instance, so
-// the database is shown only if there's no path. For Databricks, see shortDatabricks. For
-// anything other than a URL, it returns the same as display.
+// the database is shown only if there's no path. For rqlite and Cassandra, an empty path is left
+// out, with its "/". For Databricks, see shortDatabricks. For anything other than a URL, it
+// returns the same as display.
 func (p parsed) short(text string) string {
 	if !p.isURL() || p.masked() || p.prefix > 0 {
 		return p.display(text)
@@ -363,6 +379,9 @@ func (p parsed) short(text string) string {
 		user += "@"
 	}
 	short := user + text[rest.start:rest.end]
+	if path == "" && (p.typ == drivertype.Rqlite || p.typ == drivertype.Cassandra) {
+		short = strings.TrimSuffix(short, "/")
+	}
 	database, ok := p.databaseParam(text)
 	switch {
 	case !ok:
@@ -423,6 +442,10 @@ func (p parsed) stripped(text string) string {
 		}
 		if pt.kind == partPassword || pt.kind == partFragment {
 			pt.start-- // the ":" or "#"
+		}
+		if pt.kind == partUser && p.isTokenUser(pt.span) {
+			// Remove the "@" too. There's no password, but there can be a ":".
+			pt.end = p.authority.start + strings.LastIndexByte(p.shape[p.authority.start:p.authority.end], '@') + 1
 		}
 		spans = append(spans, [2]int{pt.start, pt.end})
 	}
