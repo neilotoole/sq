@@ -531,17 +531,6 @@ jobs:
           # base commit (github.event.pull_request.base.sha).
           fetch-depth: 0
 
-      # On a release tag, fail within seconds if CHANGELOG.md has no section
-      # for the version or the section references an undefined [#N]. db-release
-      # and publish wait on lint, so neither starts. The notes go to the run
-      # summary for review.
-      - name: Check release notes
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
-          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
-
       - name: ShellCheck
         run: make lint-shell
 
@@ -869,6 +858,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Fail within seconds if CHANGELOG.md has no section for the version or
+      # the section references an undefined [#N]. The db-release* and publish
+      # jobs wait on this job, so none of them start. Keep this step before Set
+      # up Go, which is slower and which the script doesn't need. The notes go
+      # to the run summary for review.
+      - name: Check release notes
+        shell: bash
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Set up Go
         uses: ./.github/actions/setup-go
 
@@ -883,23 +883,27 @@ jobs:
 
   db-release:
     # Every engine at every supported version, gating publish and
-    # docker-publish (gh #1133). Legs run in parallel, so this adds roughly
-    # 12 minutes of wall clock to a release, more when the legs queue behind
-    # the other release jobs (the account runs at most 20 jobs at once).
-    # fail-fast is off inside db-integration.yml, so one flaky leg can be
-    # rerun alone. Wait for lint and schema verification before starting the matrix.
+    # docker-publish (gh #1133). Legs run in parallel and take about 13 minutes
+    # in all, more when they queue behind the other release jobs (the account
+    # runs at most 40 jobs at once). fail-fast is off inside
+    # db-integration.yml, so one flaky leg can be rerun alone.
+    #
+    # Waits for release-verify, which checks the release notes and the schema
+    # release, but not for lint. These are the last tests to finish, so waiting
+    # for lint delayed the whole release by about 6 minutes (gh #2520). publish
+    # and docker-publish still need lint.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, release-verify]
+    needs: [release-verify]
     uses: ./.github/workflows/db-integration.yml
     with:
       selection: '{"*":["all"]}'
 
   db-release-databricks:
     # Databricks gates the release too, beside db-release (gh #698). It is
-    # hosted, so not part of the sakiladb matrix. Waits for lint and schema verification like
-    # db-release.
+    # hosted, so not part of the sakiladb matrix. Waits for release-verify, not
+    # lint, like db-release.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, release-verify]
+    needs: [release-verify]
     uses: ./.github/workflows/db-databricks.yml
     secrets:
       SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
@@ -907,7 +911,7 @@ jobs:
   db-release-bigquery:
     # BigQuery gates the release as Databricks does (gh #85).
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, release-verify]
+    needs: [release-verify]
     permissions:
       contents: read
       id-token: write # db-bigquery.yml signs in to Google with it.
