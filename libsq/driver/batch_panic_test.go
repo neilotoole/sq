@@ -116,8 +116,8 @@ func TestRunBatchInsert_CleanupBlocks(t *testing.T) {
 		t.Fatal("cleanup wasn't called")
 	}
 	select {
-	case <-errCh:
-		t.Fatal("errCh was closed before cleanup returned")
+	case err := <-errCh:
+		t.Fatalf("errCh was closed before cleanup returned: %v", err)
 	default:
 	}
 

@@ -64,14 +64,6 @@ type DBWriter struct {
 	// every replacement batch.
 	biCancel context.CancelFunc
 
-	// sent is the number of records sent to bi. Only ingest replaces bi, and then
-	// it's reset.
-	sent int64
-
-	// biDone is set when bi sends an error, or closes its ErrCh. Its counts are
-	// then final.
-	biDone bool
-
 	// lateCounts are the counts of bi if it didn't stop in time after a panic: see
 	// drainInserter.
 	lateCounts *insertCounts
@@ -98,9 +90,17 @@ type DBWriter struct {
 	txEnding bool
 	txEnded  bool
 
+	// biDone is set when bi sends an error, or closes its ErrCh. Its counts are
+	// then final.
+	biDone bool
+
 	// panicked is set if a panic failed the write: see checkPanic. Then the
 	// steps that end the write take at most panicWait each: see cleanUp.
 	panicked bool
+
+	// sent is the number of records sent to bi. Only ingest replaces bi, and then
+	// it's reset.
+	sent int64
 
 	// panicWait is defaultPanicWait, except in tests.
 	panicWait time.Duration
