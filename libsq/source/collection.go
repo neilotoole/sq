@@ -148,7 +148,9 @@ func (c *Collection) String() string {
 	return stringz.SprintJSON(c.Record(location.Loc.String))
 }
 
-// Add adds src to s.
+// Add adds src to c. If the active group doesn't exist, even with src added, it's
+// reset to the root group: an older sq could leave it set to a group that was
+// removed.
 func (c *Collection) Add(src *Source) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -166,7 +168,21 @@ func (c *Collection) Add(src *Source) error {
 	}
 
 	c.data.Sources = append(c.data.Sources, src)
-	return nil
+	return c.replaceMissingActiveGroup(false, RootGroup)
+}
+
+// replaceMissingActiveGroup changes the active group if it doesn't exist. If it
+// existed before the current operation, which is what arg existed says, the
+// operation moved its last source, and dest becomes the active group. Otherwise,
+// it's reset to the root group.
+func (c *Collection) replaceMissingActiveGroup(existed bool, dest string) error {
+	if c.isExistingGroup(c.activeGroup()) {
+		return nil
+	}
+	if !existed {
+		dest = RootGroup
+	}
+	return c.setActiveGroup(dest)
 }
 
 // requireCanAdd returns an error if a source with the given handle can't be
@@ -275,7 +291,9 @@ func (c *Collection) requireLowercase(ref, keep string) error {
 // A conflict that the config already has isn't an error, because an older sq
 // allowed them, and the user must be able to fix one name at a time. If there's
 // both @Prod and @prod/a, then @prod/b doesn't add a conflict, and if there's
-// both @Csv and @CSV, then @Csv can become @csv.
+// both @Csv and @CSV, then @Csv can become @csv. But if there's both @Prod and
+// @Prod/x, which an even older sq allowed, then @Prod can't become @prod: names
+// that overlap exactly don't delete each other's cache.
 //
 // Groups that differ only by case are allowed: their sources have separate cache
 // dirs, and it lets a user move sources from Prod to prod one at a time.
@@ -317,46 +335,57 @@ func (c *Collection) newCaseChecker(moving ...*Source) *caseChecker {
 // existing group. For a rename, oldHandle is the source's old handle: if it
 // already had the same conflict, that's not an error. Otherwise, it's empty.
 func (cc *caseChecker) check(oldHandle, newHandle string) error {
-	oldKey := strings.ToLower(strings.TrimPrefix(oldHandle, "@"))
-	name := newHandle[1:]
+	name, oldName := newHandle[1:], strings.TrimPrefix(oldHandle, "@")
 
-	if key := strings.ToLower(name); key != oldKey {
-		if h, ok := differsByCase(cc.handles[key], name); ok {
-			return errz.Errorf("conflict: new handle %s differs only by case from existing handle @%s",
-				newHandle, h)
-		}
-		if g, ok := differsByCase(cc.groups[key], name); ok {
-			return errz.Errorf("conflict: new handle %s differs only by case from existing group %q",
-				newHandle, g)
-		}
+	if h, ok := newCaseConflict(cc.handles, name, oldName); ok {
+		return errz.Errorf("conflict: new handle %s differs only by case from existing handle @%s",
+			newHandle, h)
+	}
+	if g, ok := newCaseConflict(cc.groups, name, oldName); ok {
+		return errz.Errorf("conflict: new handle %s differs only by case from existing group %q",
+			newHandle, g)
 	}
 
 	for g := groupFromHandle(newHandle); g != ""; g = groupFromHandle("@" + g) {
-		key := strings.ToLower(g)
-		if cc.existingGroups[g] || strings.HasPrefix(oldKey, key+"/") {
+		if cc.existingGroups[g] {
 			continue
 		}
-		if h, ok := differsByCase(cc.handles[key], g); ok {
+		// If the old handle was below g, ignoring case, get g as it was there.
+		var oldG string
+		if len(oldName) > len(g) && oldName[len(g)] == '/' {
+			oldG = oldName[:len(g)]
+		}
+		if h, ok := newCaseConflict(cc.handles, g, oldG); ok {
 			return errz.Errorf("conflict: group %q differs only by case from existing handle @%s", g, h)
 		}
 	}
 	return nil
 }
 
-// differsByCase returns the first of names that isn't name. The names are the
-// same as name, ignoring case.
-func differsByCase(names []string, name string) (string, bool) {
-	return lo.Find(names, func(s string) bool { return s != name })
+// newCaseConflict returns the first name in existing that differs only by case
+// from name, but didn't differ only by case from oldName. Arg existing is keyed
+// by the lowercase name.
+func newCaseConflict(existing map[string][]string, name, oldName string) (string, bool) {
+	return lo.Find(existing[strings.ToLower(name)], func(s string) bool {
+		hadConflict := s != oldName && strings.EqualFold(s, oldName)
+		return s != name && !hadConflict
+	})
 }
 
-// isTakenIgnoringCase returns true if there's a handle (without its "@") or a
-// group that's the same as name, ignoring case.
-func (c *Collection) isTakenIgnoringCase(name string) bool {
+// lowercaseNames returns the set of c's handles (without the "@") and groups, in
+// lowercase.
+func (c *Collection) lowercaseNames() map[string]bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	same := func(s string) bool { return strings.EqualFold(strings.TrimPrefix(s, "@"), name) }
-	return slices.ContainsFunc(c.handles(), same) || slices.ContainsFunc(c.groups(), same)
+	names := map[string]bool{}
+	for _, h := range c.handles() {
+		names[strings.ToLower(h[1:])] = true
+	}
+	for _, g := range c.groups() {
+		names[strings.ToLower(g)] = true
+	}
+	return names
 }
 
 // IsExistingSource returns true if handle already exists in the set.
@@ -411,6 +440,7 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 		return nil, err
 	}
 
+	oldHandle = src.Handle // The arg can be "@active".
 	if newHandle == oldHandle {
 		// no-op
 		return src, nil
@@ -441,11 +471,8 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 		}
 	}
 
-	if activeGroupExisted && !c.isExistingGroup(c.activeGroup()) {
-		// src was the only source in the active group, or below it.
-		if err = c.setActiveGroup(src.Group()); err != nil {
-			return nil, err
-		}
+	if err = c.replaceMissingActiveGroup(activeGroupExisted, src.Group()); err != nil {
+		return nil, err
 	}
 
 	return src, nil
@@ -564,8 +591,10 @@ func (c *Collection) RenameGroup(oldGroup, newGroup string) ([]*Source, error) {
 		if c.data.ActiveGroup == "" {
 			c.data.ActiveGroup = "/"
 		}
-	} else if activeGroupExisted && !c.isExistingGroup(c.activeGroup()) {
-		return srcs, c.setActiveGroup(newGroup)
+	}
+
+	if err = c.replaceMissingActiveGroup(activeGroupExisted, newGroup); err != nil {
+		return nil, err
 	}
 
 	return srcs, nil

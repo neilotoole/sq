@@ -329,6 +329,7 @@ func finalizeSuggestedHandle(coll *Collection, name string) string {
 	// A reserved name counts as taken: active.csv becomes @active2. In a
 	// group, the name can't be reserved, only the group can, and then every
 	// candidate would be.
+	taken := coll.lowercaseNames()
 	candidate := base
 	for count := 1; ; count++ {
 		if count > 1 {
@@ -337,7 +338,7 @@ func finalizeSuggestedHandle(coll *Collection, name string) string {
 		if g == "" && IsReservedHandle(candidate) {
 			continue
 		}
-		if !coll.isTakenIgnoringCase(candidate[1:]) {
+		if !taken[strings.ToLower(candidate[1:])] {
 			return candidate
 		}
 	}

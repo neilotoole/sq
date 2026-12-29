@@ -84,6 +84,10 @@ func TestCollection_ValidNewHandle(t *testing.T) {
 		},
 		{name: "groups_differ_by_case", existing: []string{"@Prod/a"}, handle: "@prod/b"},
 		{
+			name: "uppercase_and_differs_by_case", existing: []string{"@csv"},
+			handle: "@CSV", wantErr: `new name "CSV" must be lowercase`,
+		},
+		{
 			name: "same_name_in_groups_that_differ_by_case", existing: []string{"@Prod/a"},
 			handle: "@prod/a", wantErr: "differs only by case from existing handle @Prod/a",
 		},
@@ -212,6 +216,24 @@ func TestCollection_Rename_case(t *testing.T) {
 		{
 			name: "source_moves_below_its_own_uppercase_name", existing: []string{"@MyData"},
 			rename: renameSource("@MyData", "@MyData/csv"), wantErr: `new name "MyData" must be lowercase`,
+		},
+		{
+			name: "source_below_lowercase_form_of_its_name", existing: []string{"@MyData"},
+			rename: renameSource("@MyData", "@mydata/csv"), want: []string{"@mydata/csv"},
+		},
+		{
+			name: "source_to_lowercase_form_of_its_group", existing: []string{"@MyData/csv"},
+			rename: renameSource("@MyData/csv", "@mydata"), want: []string{"@mydata"},
+		},
+		{
+			// The old handle wasn't below @Prod, so this is a new conflict.
+			name: "source_name_begins_with_other_name", existing: []string{"@PRODuction", "@Prod"},
+			rename:  renameSource("@PRODuction", "@prod/x"),
+			wantErr: `group "prod" differs only by case from existing handle @Prod`,
+		},
+		{
+			name: "group_to_existing_uppercase_group", existing: []string{"@dev/x", "@Prod/a"},
+			rename: renameGroup("dev", "Prod"), want: []string{"@Prod/x", "@Prod/a"},
 		},
 		// These configs already have a conflict, which the rename doesn't add to.
 		{
@@ -434,4 +456,100 @@ func TestSuggestHandle_missingActiveGroup(t *testing.T) {
 			require.NoError(t, coll.ValidNewHandle(got))
 		})
 	}
+}
+
+// TestCollection_missingActiveGroup verifies that adding, renaming or removing a
+// source resets the active group if it doesn't exist, which an older sq could
+// cause, and that the active group is kept if the source is added to it.
+func TestCollection_missingActiveGroup(t *testing.T) {
+	testCases := []struct {
+		name string
+		do   func(*source.Collection) error
+		want string
+	}{
+		{
+			name: "add",
+			do:   func(coll *source.Collection) error { return coll.Add(newSource("@z")) }, want: "/",
+		},
+		{
+			name: "add_to_missing_group",
+			do:   func(coll *source.Collection) error { return coll.Add(newSource("@dev/z")) }, want: "dev",
+		},
+		{
+			name: "rename_source",
+			do: func(coll *source.Collection) error {
+				_, err := coll.RenameSource("@prod/x", "@staging/x")
+				return err
+			},
+			want: "/",
+		},
+		{
+			name: "rename_group",
+			do: func(coll *source.Collection) error {
+				_, err := coll.RenameGroup("prod", "staging")
+				return err
+			},
+			want: "/",
+		},
+		{
+			name: "remove", want: "/",
+			do: func(coll *source.Collection) error { return coll.Remove("@y") },
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			coll := &source.Collection{}
+			require.NoError(t, coll.UnmarshalJSON([]byte(`{"active.group":"dev","sources":[
+{"handle":"@prod/x","driver":"csv","location":"/tmp/x.csv"},
+{"handle":"@y","driver":"csv","location":"/tmp/y.csv"}]}`)))
+			require.Equal(t, "dev", coll.ActiveGroup())
+
+			require.NoError(t, tc.do(coll))
+			require.Equal(t, tc.want, coll.ActiveGroup())
+		})
+	}
+}
+
+// TestCollection_Rename_exactOverlap verifies that a source and a group with
+// exactly the same name, which a very old sq could save, can't be renamed to
+// differ only by case. On a case-insensitive filesystem, clearing the source's
+// cache would then clear the group's too.
+func TestCollection_Rename_exactOverlap(t *testing.T) {
+	newColl := func() *source.Collection {
+		coll := &source.Collection{}
+		require.NoError(t, coll.UnmarshalJSON([]byte(`{"sources":[
+{"handle":"@Prod","driver":"csv","location":"/tmp/x.csv"},
+{"handle":"@Prod/x","driver":"csv","location":"/tmp/y.csv"}]}`)))
+		return coll
+	}
+
+	_, err := newColl().RenameSource("@Prod", "@prod")
+	require.ErrorContains(t, err, `new handle @prod differs only by case from existing group "Prod"`)
+
+	_, err = newColl().RenameSource("@Prod/x", "@prod/x")
+	require.ErrorContains(t, err, `group "prod" differs only by case from existing handle @Prod`)
+
+	_, err = newColl().RenameGroup("Prod", "prod")
+	require.ErrorContains(t, err, `group "prod" differs only by case from existing handle @Prod`)
+
+	coll := newColl()
+	_, err = coll.RenameSource("@Prod", "@prod2")
+	require.NoError(t, err)
+	_, err = coll.RenameGroup("Prod", "prod")
+	require.NoError(t, err)
+	require.Equal(t, []string{"@prod2", "@prod/x"}, coll.Handles())
+}
+
+// TestCollection_RenameSource_activeAlias verifies that "@active" is resolved to
+// the source's handle, so that the source stays active.
+func TestCollection_RenameSource_activeAlias(t *testing.T) {
+	coll := newCollection(t, "@Csv", "@CSV")
+	_, err := coll.SetActive("@Csv", false)
+	require.NoError(t, err)
+
+	_, err = coll.RenameSource(source.ActiveHandle, "@csv")
+	require.NoError(t, err)
+	require.Equal(t, []string{"@csv", "@CSV"}, coll.Handles())
+	require.Equal(t, "@csv", coll.ActiveHandle())
 }
