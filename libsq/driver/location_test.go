@@ -85,8 +85,9 @@ func TestLocationError(t *testing.T) {
 			rejects("wallet"), "invalid param {wallet}: " + noFile,
 		},
 		{drivertype.Oracle, "oracle://a@h:1/d?wallet=/hunter2", fileErr, rejects("oracle"), ""},
+		{drivertype.Rqlite, "rqlite://a:hunter2@h/d?level=x", libErr, rejects("level"), "invalid param {level}"},
 		// sq has no grammar for these.
-		{drivertype.Rqlite, "rqlite://a:hunter2@h/d?level=x", libErr, rejects("level"), ""},
+		{drivertype.DuckDB, "duckdb://a:hunter2@h/d?level=x", libErr, rejects("level"), ""},
 		{drivertype.None, "a:hunter2", libErr, rejects("a"), ""},
 	}
 	for i, tc := range testCases {

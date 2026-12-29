@@ -10,15 +10,20 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
-// This file reads the URL of a driver whose library parses it with net/url, or with a copy
-// of that, as ClickHouse's does. See parse, parseAuthority and parseQuery in net/url's url.go.
+// This file reads the URL of a driver that parses it with net/url, or whose library does, and the
+// HTTP URL of a file. A library can have a copy of net/url, as ClickHouse's does. See parse,
+// parseAuthority and parseQuery in net/url's url.go.
 
 // urlRules is how a driver's URLs differ from the others.
 type urlRules struct {
-	scheme    string // the only scheme, or "" for any
-	hostList  bool   // the hosts are a list, separated by commas
-	needsPort bool
-	bareIPv6  bool // the host can be an IPv6 address without brackets, if it has no port
+	scheme     string // the only scheme, or "" for any
+	hostList   bool   // the hosts are a list, separated by commas
+	needsPort  bool
+	bareIPv6   bool // the host can be an IPv6 address without brackets, if it has no port
+	needsHost  bool // no host can be empty
+	noFragment bool // a "#" with text after it is an error
+	anyCase    bool // the scheme can have upper-case letters
+	semicolons bool // a ";" in a param is ordinary, but net/url drops the param
 }
 
 // urlGrammars has the rules for each driver whose locations are read by parseURL.
@@ -27,6 +32,23 @@ var urlGrammars = map[drivertype.Type]urlRules{ //nolint:exhaustive
 	drivertype.MySQL:      {scheme: "mysql"},
 	drivertype.ClickHouse: {hostList: true},
 	drivertype.Oracle:     {needsPort: true},
+	drivertype.Rqlite:     {scheme: "rqlite", needsHost: true},
+	drivertype.Cassandra: {
+		scheme: "cassandra", anyCase: true, hostList: true, needsHost: true, noFragment: true,
+	},
+	drivertype.Databricks: {
+		scheme: "databricks", needsPort: true, needsHost: true, noFragment: true, semicolons: true,
+	},
+}
+
+// httpRules has the rules for the HTTP URL of a file. Its scheme is checked by isFileURL.
+var httpRules = urlRules{needsHost: true}
+
+// hasScheme returns true if text starts with scheme and "://". If anyCase is true, the letters
+// can be in upper or lower case.
+func hasScheme(text, scheme string, anyCase bool) bool {
+	typed, _, ok := strings.Cut(text, "://")
+	return ok && (typed == scheme || anyCase && strings.EqualFold(typed, scheme))
 }
 
 // urlStart matches the start of a URL, up to its authority. For a driver that takes any
@@ -48,7 +70,7 @@ func (p *parsed) parseURL(rules urlRules) *syntaxError {
 	s := p.shape
 	start := len(urlStart.FindString(s))
 	switch {
-	case rules.scheme != "" && !strings.HasPrefix(s, rules.scheme+"://"):
+	case rules.scheme != "" && !hasScheme(s, rules.scheme, rules.anyCase):
 		return &syntaxError{"doesn't start with '" + rules.scheme + "://'", -1}
 	case start == 0:
 		return &syntaxError{"no '://' after the scheme", -1}
@@ -95,18 +117,25 @@ func (p *parsed) parseURL(rules urlRules) *syntaxError {
 			// go-mssqldb takes all of it for the host, even if the end looks like a port.
 			p.bareIPv6 = true
 			p.parts = append(p.parts, part{kind: partHost, span: host})
-		} else if err := p.addURLHost(host, rules.needsPort); err != nil {
+		} else if err := p.addURLHost(host, rules); err != nil {
 			return err
 		}
 		i = host.end + 1
 	}
 	if slash < question {
-		p.parts = append(p.parts, part{kind: partDatabase, span: path})
+		kind := partDatabase
+		if p.syntax == syntaxHTTP {
+			kind = partPath
+		}
+		p.parts = append(p.parts, part{kind: kind, span: path})
 	}
 	for i := question + 1; i < hash; {
 		param := span{i, indexFrom(s[:hash], i, "&")}
-		p.addURLParam(param)
+		p.addURLParam(param, rules)
 		i = param.end + 1
+	}
+	if rules.noFragment && fragment.start < fragment.end {
+		return &syntaxError{"fragment isn't allowed", hash}
 	}
 	if hash < len(s) {
 		p.parts = append(p.parts, part{kind: partFragment, span: fragment})
@@ -122,7 +151,7 @@ func isNotLoginRune(r rune) bool {
 }
 
 // addURLHost adds the host that's at sp, and its port if it has one.
-func (p *parsed) addURLHost(sp span, needsPort bool) *syntaxError {
+func (p *parsed) addURLHost(sp span, rules urlRules) *syntaxError {
 	s := p.shape[:sp.end]
 	colon := indexFrom(s, sp.start, ":")
 	if open := indexFrom(s, sp.start, "["); open < sp.end {
@@ -157,7 +186,10 @@ func (p *parsed) addURLHost(sp span, needsPort bool) *syntaxError {
 	} else if _, err := url.Parse("x://" + strings.ReplaceAll(text, "\x00", "0")); err != nil {
 		return &syntaxError{problemHost, host.start}
 	}
-	if needsPort && colon == sp.end && !hasRef {
+	if rules.needsHost && text == "" {
+		return &syntaxError{"no host", host.start}
+	}
+	if rules.needsPort && colon == sp.end && !hasRef {
 		return &syntaxError{"host has no port", host.start}
 	}
 
@@ -173,7 +205,7 @@ func (p *parsed) addURLHost(sp span, needsPort bool) *syntaxError {
 
 // addURLParam adds the param that's at sp, unless it's empty, or is only placeholders, which
 // can supply any number of params.
-func (p *parsed) addURLParam(sp span) {
+func (p *parsed) addURLParam(sp span, rules urlRules) {
 	s := p.shape[:sp.end]
 	text := s[sp.start:]
 	if text == "" || isPlaceholders(text) {
@@ -184,7 +216,10 @@ func (p *parsed) addURLParam(sp span) {
 	value := span{min(eq+1, sp.end), sp.end}
 	name, badName := decodeURL(s, span{sp.start, eq}, true)
 	_, badValue := decodeURL(s, value, true)
-	dropped := badName != nil || badValue != nil || strings.Contains(text, ";")
+	if p.syntax == syntaxHTTP && strings.Trim(s[value.start:], "=") == "" {
+		eq = sp.end // The name can be a token in base64, which can end with "=".
+	}
+	dropped := badName != nil || badValue != nil || strings.Contains(text, ";") && !rules.semicolons
 	if eq < sp.end && !dropped {
 		p.addField(name, value, sp, false)
 		return
