@@ -249,7 +249,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{
 			drivertype.DuckDB, "duckdb:///x/postgres:/u:hunter2pass@h.example/d",
 			[]string{"postgres://u:hunter2pass@h.example/d"},
-			"/x/postgres:/u:hunter2pass@h.example/d", "/x/postgres:/u:xxxxx@h.example/d",
+			"/x/postgres:/u:hunter2pass@h.example/d", "/xxxxx@xxxxx/xxxxx",
 		},
 		{
 			drivertype.SQLite, "sqlite3:///data/x/app.db?_auth_pass=k3y",
@@ -287,12 +287,12 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.CSV, "token:a1b2c3@h/u:d4e5f6@x", nil, "a1b2c3 d4e5f6", "xxxxx xxxxx"},
 		{
 			drivertype.DuckDB, "duckdb:///x/postgres:/u:hunter2pass@h/d", nil,
-			"/x/postgres:/u:hunter2pass@h/d", "/x/postgres:/u:xxxxx@h/d",
+			"/x/postgres:/u:hunter2pass@h/d", "/xxxxx@xxxxx/xxxxx",
 		},
 		{
 			drivertype.DuckDB, "duckdb:///x/postgres:/u:a%2Fb1@h/d",
 			[]string{"postgres://u:a%2Fb1@h/d"},
-			"u:a%2Fb1@h", "u:xxxxx@h",
+			"u:a%2Fb1@h", "xxxxx@xxxxx",
 		},
 		{
 			drivertype.BigQuery, "bigquery://example.com:proj/ds1?credentials_file=/home/me@x/c.json",

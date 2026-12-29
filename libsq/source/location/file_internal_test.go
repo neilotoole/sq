@@ -65,6 +65,15 @@ func TestDisplayFile(t *testing.T) {
 		{drivertype.DuckDB, "duckdb:///a#b.duckdb?threads=2", "=", "a#b.duckdb"},
 		{drivertype.DuckDB, "duckdb://https://h/x.duckdb", "=", "x.duckdb"},
 		{drivertype.DuckDB, "duckdb://https://h/me@1.2/x.duckdb", "=", "x.duckdb"},
+		// "sq add" cleans the path, so a URL in it has only one slash.
+		{drivertype.DuckDB, "duckdb:///cwd/https:/h/x.duckdb", "=", "x.duckdb"},
+		{drivertype.DuckDB, "duckdb:///cwd/https:/h/me@1.2/x.duckdb", "=", "x.duckdb"},
+		{drivertype.DuckDB, "duckdb:///data/ab:/x.duckdb", "=", "x.duckdb"},
+		{drivertype.DuckDB, "duckdb:///data/a:/me@corp/x.duckdb", "=", "x.duckdb"},
+		{drivertype.DuckDB, "duckdb:///data/a b:/me@corp/x.duckdb", "=", "x.duckdb"},
+		{drivertype.SQLite, "sqlite3://file:/a@b.db", "=", "a@b.db"},
+		{drivertype.SQLite, "sqlite3:///cwd/file:/a@b.db", "=", "a@b.db"},
+		{drivertype.SQLite, "sqlite3://C:/a@b.db", "=", "a@b.db"},
 		{drivertype.DuckDB, "duckdb://https://h/me%401.2/x.duckdb?temp_directory=a@b", "=", "x.duckdb"},
 		{
 			drivertype.DuckDB, "duckdb:///x.duckdb?extension_directory=/e/a=b&extension_directories=['/e/a=b']",
@@ -179,6 +188,13 @@ func TestDisplayFile_Masked(t *testing.T) {
 		{drivertype.DuckDB, "duckdb://https://u%3Ahun/ter2@h/x", "duckdb://xxxxx"},
 		{drivertype.DuckDB, "duckdb://https://p.example/https://u:hun/ter2@h/x", "duckdb://xxxxx"},
 		{drivertype.DuckDB, "duckdb://alice:hun/ter2@h/s3://b/x", "duckdb://xxxxx"},
+		// "sq add" cleans the path of a database, so there's only one slash.
+		{drivertype.DuckDB, "duckdb:///cwd/https:/hunter2@h/x", "duckdb://xxxxx"},
+		{drivertype.DuckDB, "duckdb:///cwd/https:/hunter2%40h/x", "duckdb://xxxxx"},
+		{drivertype.DuckDB, "duckdb:///cwd/postgres:/u:hun/ter2@h/d", "duckdb://xxxxx"},
+		{drivertype.DuckDB, "duckdb:///cwd/s3:/b/https:/hunter2@h/x", "duckdb://xxxxx"},
+		{drivertype.SQLite, "sqlite3:///cwd/file:/https:/hunter2@h/x", "sqlite3://xxxxx"},
+		{drivertype.SQLite, "sqlite3:///cwd/sqlite3+x:/u:hun?ter2@h", "sqlite3://xxxxx"},
 		// A server's connection string, with the driver of a file.
 		{drivertype.CSV, "host=db password=hunter2", "xxxxx"},
 		{drivertype.CSV, "/data/host=db password=hunter2", "xxxxx"},

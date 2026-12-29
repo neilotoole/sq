@@ -337,6 +337,9 @@
 ### dk_url_user_1
 "rw: https://hunter2@h.invalid/x.duckdb\nro: https://hunter2@h.invalid/x.duckdb?access_mode=READ_ONLY\nro_explicit: https://hunter2@h.invalid/x.duckdb?access_mode=READ_ONLY\n"
 
+### dk_url_user_2
+"rw: /data/https:/hunter2@h.invalid/x.duckdb\nro: /data/https:/hunter2@h.invalid/x.duckdb?access_mode=READ_ONLY\nro_explicit: /data/https:/hunter2@h.invalid/x.duckdb?access_mode=READ_ONLY\n"
+
 ### dk_val_ref_1
 "rw: /data/sakila.duckdb?motherduck_token=pa${a:b}word\nro: /data/sakila.duckdb?motherduck_token=pa${a:b}word&access_mode=READ_ONLY\nro_explicit: /data/sakila.duckdb?motherduck_token=pa${a:b}word&access_mode=READ_ONLY\n"
 

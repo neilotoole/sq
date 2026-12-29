@@ -36,6 +36,10 @@ var (
 	// SQLite URI.
 	pathStart = regexp.MustCompile(`^(?:[/\\]|\.\.?[/\\]|[A-Za-z]:[/\\]|file:|:memory:)`)
 
+	// hostStart matches what's before the host of a URL that's in a path. "sq add" cleans the path of
+	// a database, so "https://h" can be a directory named "https:" with "h" in it.
+	hostStart = regexp.MustCompile(`://|(?:^|[/\\])[A-Za-z][A-Za-z0-9+.-]+:/{1,2}`)
+
 	// passwordField and loginField match a field of a server's connection string. The string can
 	// follow a directory, because "sq add" makes a path absolute.
 	passwordField = regexp.MustCompile(fieldStart + `(?:password|pwd)\s*=`)
@@ -106,9 +110,14 @@ func (p parsed) hasPathLogin() bool {
 		return true
 	}
 	for rest := name; ; {
-		_, after, ok := strings.Cut(rest, "://")
-		if !ok {
+		at := hostStart.FindStringIndex(rest)
+		if at == nil {
 			break
+		}
+		start, after := strings.TrimLeft(rest[at[0]:at[1]], `/\`), rest[at[1]:]
+		if strings.EqualFold(start, "file:/") {
+			rest = after // It's a SQLite URI, which has no host.
+			continue
 		}
 		// If there's no ":" in the host, there's no password that can have a "/" in it, so an "@"
 		// after the host is part of a name, as in "https://h/me@1.2/x.duckdb".
