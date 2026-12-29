@@ -102,9 +102,9 @@ past drivers shipped without some of them. Work through the list.
    connect. Pass `src.Location` itself to logs and errors. Lint allows `Reveal` everywhere in
    `drivers/`, so a review has to check where the text goes.
    [Source locations](./LOCATIONS.md) says which method to use where, and how to add a grammar.
-   Postgres, SQL Server, MySQL, ClickHouse and Oracle have one. If your driver's library parses URLs
-   with `net/url`, you don't have to write a parser. For a driver without a grammar, parsing and
-   masking are in [`location.go`](../libsq/source/location/location.go):
+   Each driver has one, and a new driver needs one too. If your driver's library parses URLs with
+   `net/url`, you don't have to write a parser. Then, in
+   [`location.go`](../libsq/source/location/location.go):
    - Add the URL scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`. Add a scheme to
      `fileDBSchemes` only if its bare `scheme:path` form names a database file.
      Network drivers use `scheme://...`.
@@ -149,9 +149,7 @@ past drivers shipped without some of them. Work through the list.
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
    ([#741](https://github.com/neilotoole/sq/issues/741) was ClickHouse and Oracle missing it);
    and add the scheme to `locSchemes` in
-   [`cli/complete_location_test.go`](../cli/complete_location_test.go). If the driver has no
-   location grammar, also add its params to `paramNames` in
-   [`secrets.go`](../libsq/source/location/secrets.go), so that errors can name them.
+   [`cli/complete_location_test.go`](../cli/complete_location_test.go).
 6. **Tests** (see [Test handles](#test-handles)):
    - A handle constant in [`testh/sakila/sakila.go`](../testh/sakila/sakila.go), added on day one
      to the lists the shared suites loop over: `AllHandles()` and `SQLAll()`, plus

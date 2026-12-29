@@ -874,6 +874,7 @@ hang. Each target checks that, plus the function's own invariants:
 | `libsq/source/location` | `FuzzParseURL_MySQL`         | the same, for MySQL, dburl and go-sql-driver                                                  |
 | `libsq/source/location` | `FuzzParseURL_ClickHouse`    | the same, for ClickHouse and clickhouse-go                                                    |
 | `libsq/source/location` | `FuzzParseURL_Oracle`        | the same, for Oracle and go-ora                                                               |
+| `libsq/source/location` | `FuzzParseURL_NetURL`        | the same, for the URLs of rqlite, Cassandra, Databricks and files, and Go's `net/url`         |
 | `libsq/source/location` | `FuzzParseSQLServerKeywords` | the same, for a SQL Server keyword string and go-mssqldb                                      |
 | `libsq/source/location` | `FuzzRegisterSecrets`        | no part of a Postgres password in text that quotes the location, once it's scrubbed           |
 | `libsq/source/location` | `FuzzRegisterSecrets_URL`    | the same, for SQL Server, MySQL, ClickHouse and Oracle                                        |

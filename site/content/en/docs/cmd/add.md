@@ -55,17 +55,22 @@ choose your own, use a flag such as `--handle @reports`.
 
 If the generated handle could include part of a URL password, `sq` uses `@source` in the active
 group instead. If that name is taken, it tries `@source2`, `@source3` and so on. It also logs a
-warning if [logging](/docs/config#logging) is on. If `--driver` is `postgres`, `sqlserver`, `mysql`,
-`clickhouse` or `oracle`, `sq` also uses `@source` for any location that isn't a URL of that driver
-or a single placeholder. An example is a keyword string, such as
-`host=db user=alice dbname=${env:DB}`.
+warning if [logging](/docs/config#logging) is on. If `--driver` is the driver of a database server,
+such as `postgres`, `sq` also uses `@source` for any location that isn't a URL of that driver or a
+single placeholder. An example is a connection string, such as `host=db user=alice dbname=sales`.
 
 When a URL is ambiguous, `sq add` and `sq ls` mask the entire location as `xxxxx` in redacted
-output, including JSON and YAML. For those five drivers, they keep the scheme, as in
-`postgres://xxxxx`. This also applies to existing sources and sources with an explicit handle. The
+output, including JSON and YAML. If `sq` knows the scheme, they keep it, as in `postgres://xxxxx`. This also applies to existing sources and sources with an explicit handle. The
 stored URL stays the same.
 
-You can usually omit `--driver` and let `sq` determine the driver type.
+You can usually omit `--driver` and let `sq` determine the driver type. But if the location is a
+connection string that isn't a URL, you need it:
+
+```shell
+$ sq add --driver postgres 'host=db.acme.com user=alice password=hunter2 dbname=sales'
+```
+
+`--password` works only with a URL.
 Use `--active` to make the new source active. If there is no active source,
 `sq` does this automatically.
 
