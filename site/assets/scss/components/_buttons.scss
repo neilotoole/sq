@@ -77,8 +77,8 @@ pre.chroma .btn-copy {
     z-index: 10;
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    padding: 0 0.5rem;
+    gap: 0.3rem;
+    padding: 8px 10px 0 0;
     border: 0;
     border-radius: 0;
     box-shadow: none;
@@ -102,6 +102,9 @@ pre.chroma .btn-copy {
 
   &::after {
     content: attr(data-label);
+    position: relative;
+    top: 1px;
+    word-spacing: -0.15em;
   }
 
   &:hover {
