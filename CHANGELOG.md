@@ -15,7 +15,7 @@ to a query. This release also stops several commands from changing the wrong tab
 
 > [!IMPORTANT]
 > **Before upgrading**, review the breaking changes (☢️). They affect some SLQ queries, sources with
-> a `schema` set, CSV and Excel files with only text columns, `--output`, new source handles,
+> a `schema` set, Excel files, CSV files with only text columns, `--output`, new source handles,
 > Postgres sources that use `sslmode=verify-ca`, and scripts that run several statements with one
 > [`sq sql`](https://sq.io/docs/cmd/sql) command, or read the output of
 > [`sq inspect`](https://sq.io/docs/inspect) or [`sq ls`](https://sq.io/docs/cmd/ls).
@@ -70,6 +70,11 @@ to a query. This release also stops several commands from changing the wrong tab
   TSV or Excel sheet is text, `sq` now uses the first row as the header, unless it looks like data.
   Previously it named the columns `A`, `B`, `C`. If a file has no header, set
   `--ingest.header=false`.
+- ☢️ **[Excel](https://sq.io/docs/drivers/xlsx) values** ([#2316]). `sq` now reads the value of a
+  number or date cell, not the text that Excel displays. Previously a number could be rounded, and a
+  date could have the wrong century, or its day and month swapped. Your queries may now return
+  different values: a cell displayed as `13%` can be `0.125`.
+  (🫡: [@dmitriybabichev](https://github.com/dmitriybabichev))
 - ☢️ **[`--output`](https://sq.io/docs/output)** ([#2432]). `sq` now replaces the output file only
   if the command succeeds, and refuses to overwrite a SQLite or DuckDB database. It needs permission
   to create files in the output directory, so in Docker, mount the directory instead of a file.
@@ -86,14 +91,14 @@ to a query. This release also stops several commands from changing the wrong tab
   trusted certificate for any host
   ([GHSA-w722-7wvf-5whx](https://github.com/jackc/pgx/security/advisories/GHSA-w722-7wvf-5whx)). To
   check only the certificate authority, set `sslrootcert`.
-- ☢️ **Locations** ([#2426], [#2493]). For Postgres, SQL Server, MySQL, ClickHouse and Oracle,
-  `sq ls`, `sq inspect` and other commands now mask a connection parameter unless it's known to be
-  safe, such as `sslmode`. To see the values, add `--reveal`.
-- ☢️ **[Keyring](https://sq.io/docs/secrets#keyring)** ([#2491]).
+- ☢️ **Locations** ([#2426], [#2493], [#2506]). `sq ls`, `sq inspect` and other commands now mask a
+  database's connection parameter unless it's known to be safe, such as `sslmode`. In the URL of a
+  file, they mask every parameter. To see the values, add `--reveal`.
+- ☢️ **[Keyring](https://sq.io/docs/secrets#keyring) and passwords** ([#2491], [#2506]).
   [`sq config keyring migrate`](https://sq.io/docs/cmd/config-keyring-migrate) and
   `sq add --store keyring` now handle any secret in a location, such as `?password=`, not only a
-  password before the `@`. `sq add -p` is now an error if the location has a placeholder. Previously
-  `sq` ignored the password.
+  password before the `@`. `sq add -p` is now an error if the location has a placeholder, or is a
+  connection string instead of a URL. Previously `sq` ignored the password.
 - ☢️ **`sq inspect` output** ([#2357], [#2288], [#2319]). `--dbprops` has changed on ClickHouse,
   Oracle, rqlite, SQLite and DuckDB, as has the server version on rqlite and the row count of some
   SQL Server views. The [upgrade guide](https://sq.io/docs/inspect/changelog/#unreleased) shows each
@@ -110,32 +115,43 @@ to a query. This release also stops several commands from changing the wrong tab
 ### Fixed
 
 - 🔒 **Passwords in output** ([#2332], [#2333], [#2334], [#2406], [#2409], [#2413], [#2426], [#2463],
-  [#2493]). Fixed some cases where `sq` could show a password or key in its own output, errors or
-  logs. Most are edge cases that need a mistyped location or an uncommon setting, so few users are
-  likely to be affected. A word in an error can now show as `xxxxx` if it's the same as a password.
+  [#2493], [#2506]). Fixed some cases where `sq` could show a password or key in its own output,
+  errors or logs. Most are edge cases that need a mistyped location or an uncommon setting, so few
+  users are likely to be affected. A word in an error can now show as `xxxxx` if it's the same as a
+  password.
 - 🔒 **Backslashes in Postgres queries** ([#2465]). If the server's `standard_conforming_strings`
   setting was off, a string in a query lost its backslashes, and an untrusted `--arg` value could
   change the query. The setting is on by default, so few users are likely to be affected.
-- **Document sources** ([#2298], [#2388]). [JSON](https://sq.io/docs/drivers/json) values could be
-  stored in the wrong columns for some combinations of field names. `sq` also no longer fails on
-  empty JSON objects, on valid arrays of certain sizes, or if a document source has a `schema` set.
-  After upgrading, `sq` re-ingests cached files on first use.
+- **Document sources** ([#2298], [#2388], [#2502]). [JSON](https://sq.io/docs/drivers/json) values
+  could be stored in the wrong columns for some combinations of field names. `sq` also no longer
+  fails on empty JSON objects, on valid arrays of certain sizes, or if a document source has a
+  `schema` set. It no longer hangs on some files that have a line break in a column name. After
+  upgrading, `sq` re-ingests cached files on first use.
+  (🫡: [@drluckyspin](https://github.com/drluckyspin))
 - **[Inserts](https://sq.io/docs/output#insert)** ([#1632], [#2387], [#2172], [#2361], [#2476]).
   `--insert` now works for a query with duplicate column names, such as a join, for `@active` when
   `--src` names a writable source, and for a synonym on SQL Server or Oracle.
   - 🫡: [@hedigrrr1](https://github.com/hedigrrr1), [@voida6](https://github.com/voida6),
     [@Jelly-RayTian](https://github.com/Jelly-RayTian), [@ump45nose](https://github.com/ump45nose)
-- **`sq sql`** ([#2285], [#2303], [#2349], [#2395], [#2407], [#2415], [#2475]). `--insert` now
-  refuses `WITH ... INSERT`, `UPDATE` and `DELETE`. Previously they could change the source's rows,
-  then fail. Without `--insert`, they now print the number of rows affected. Statements with
-  `RETURNING`, and others such as DuckDB's `SUMMARIZE` and MySQL's `CHECK TABLE`, now print their
-  rows. (🫡: [@Ayham970](https://github.com/Ayham970))
+- **`sq sql`** ([#2285], [#2303], [#2349], [#2395], [#2407], [#2415], [#2475], [#2501]):
+  - `--insert` now refuses `WITH ... INSERT`, `UPDATE` and `DELETE`. Previously they could change
+    the source's rows, then fail. Without `--insert`, they now print the number of rows affected.
+  - Statements with `RETURNING`, and others such as DuckDB's `SUMMARIZE` and MySQL's `CHECK TABLE`,
+    now print their rows.
+  - A statement that needs the database's own client, such as `COPY ... TO STDOUT` on Postgres, is
+    now an error. Previously it could hang, or lose the data without an error.
+  - 🫡: [@Ayham970](https://github.com/Ayham970)
 - **Row ranges** ([#2452]). A range that ends before it starts, such as `.[5:2]`, now returns no
   rows. Previously it returned too many, or failed. Also fixed `.[0:0]` on SQL Server and `.[100:]`
   on Databricks.
 - **[`contains()`](https://sq.io/docs/query/functions#contains) and similar functions** ([#2473]).
   Fixed wrong results or errors on some databases if a comparison or arithmetic uses the function's
   result, as in `where(true == startswith(.first_name, "AN"))`.
+- **[Column aliases](https://sq.io/docs/query#column-aliases)** ([#2315]). Fixed some wrong results
+  on ClickHouse and DuckDB if an alias has the name of another column, as in
+  `.actor | .actor_id:first_name, .first_name:fn`. On DuckDB, a function in a `having` now uses the
+  column, not the alias, so a query can fail if that column isn't grouped.
+  (🫡: [@Lazorisnotgood](https://github.com/Lazorisnotgood))
 - **[Joins](https://sq.io/docs/query/joins)** ([#2318], [#2373]). A join across sources could change
   text to a number, such as `001` to `1`, if the column has no declared type, as SQLite allows. A
   join that names the active source both as `@active` and by its handle now runs in that source, and
@@ -168,6 +184,9 @@ to a query. This release also stops several commands from changing the wrong tab
 - **[Cassandra](https://sq.io/docs/drivers/cassandra)** ([#2293], [#2412]). On a port other than
   9042, a lost connection no longer makes every later statement fail. The error for a refused sort
   is clearer. (🫡: [@jamesainslie](https://github.com/jamesainslie))
+- **`sq add`** ([#2506]). `sq add` now accepts a connection string that isn't a URL, as in
+  `sq add --driver postgres 'host=db user=alice'`. Previously it saved the string as a file path, so
+  the source didn't work.
 - **`sq mv`** ([#2390], [#2492]). Fixed false conflicts when moving a source or renaming a group,
   such as `sq mv @sakila @sakila/sqlite`. (🫡: [@vantaflow](https://github.com/vantaflow))
 - **Flags** ([#2468], [#2483]). `-h` now works as the short form of `--header`. `--config` is now an
@@ -2560,6 +2579,8 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2307]: https://github.com/neilotoole/sq/pull/2307
 [#2311]: https://github.com/neilotoole/sq/pull/2311
 [#2313]: https://github.com/neilotoole/sq/pull/2313
+[#2315]: https://github.com/neilotoole/sq/pull/2315
+[#2316]: https://github.com/neilotoole/sq/pull/2316
 [#2318]: https://github.com/neilotoole/sq/pull/2318
 [#2319]: https://github.com/neilotoole/sq/pull/2319
 [#2320]: https://github.com/neilotoole/sq/pull/2320
@@ -2620,6 +2641,9 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2493]: https://github.com/neilotoole/sq/pull/2493
 [#2494]: https://github.com/neilotoole/sq/pull/2494
 [#2498]: https://github.com/neilotoole/sq/pull/2498
+[#2501]: https://github.com/neilotoole/sq/pull/2501
+[#2502]: https://github.com/neilotoole/sq/pull/2502
+[#2506]: https://github.com/neilotoole/sq/pull/2506
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
