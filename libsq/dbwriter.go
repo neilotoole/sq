@@ -298,7 +298,8 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 
 	// The tx must end, and its connection be back in the pool, before Wait
 	// returns: a caller may close the DB and delete its file next, which on
-	// Windows fails while the file is still open (gh1463).
+	// Windows fails while the file is still open (gh1463). The one exception is
+	// a tx that the database driver panicked while ending: see closeTxConn.
 	//
 	// So the tx is begun with a non-cancelable ctx, and the goroutine below is
 	// the only thing that ends it. With a cancelable ctx, database/sql's own
@@ -390,8 +391,10 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 			}
 
 			// When the inserter goroutine finishes, the tx has been committed
-			// or rolled back. Then:
-			// - we return conn to the pool
+			// or rolled back, unless the database driver panicked while doing
+			// so. Then:
+			// - we return conn to the pool, or leave it open after such a
+			//   panic: see closeTxConn
 			// - we close errCh (indicates that the DBWriter is done)
 			// - and mark wg as done, which the Wait method depends upon.
 			w.closeTxConn(ctx, conn)
