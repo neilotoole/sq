@@ -937,13 +937,13 @@ func resolveDriverType(
 		if err != nil {
 			return "", errz.Wrapf(err,
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
-				redactUntyped(loc), flag.AddDriver, flag.SkipVerify)
+				location.Parse(drivertype.None, loc).String(), flag.AddDriver, flag.SkipVerify)
 		}
 		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
 			// Show a generic error with the redacted template.
-			shown := redactUntyped(loc)
+			shown := location.Parse(drivertype.None, loc).String()
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
@@ -979,19 +979,6 @@ func resolveDriverType(
 		return "", errz.Errorf("unable to determine driver type: use --%s flag", flag.AddDriver)
 	}
 	return typ, nil
-}
-
-// redactUntyped returns loc as an error can show it if sq doesn't know its driver. With no driver
-// type, the location package can miss part of a password, unless loc is a URL. So this masks all
-// of any other text that can have a login in it, which has a "=" or "@".
-func redactUntyped(loc string) string {
-	if location.Scheme(loc) == "" {
-		text, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "" })
-		if err != nil || strings.ContainsAny(text, "=@") {
-			return "xxxxx"
-		}
-	}
-	return location.Parse(drivertype.None, loc).String()
 }
 
 // driverTypeFromResolved infers a driver type from a placeholder's

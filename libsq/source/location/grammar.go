@@ -16,15 +16,14 @@ type span struct{ start, end int }
 type syntax uint8
 
 const (
-	syntaxNone syntax = iota // no grammar
-	syntaxPostgresURL
+	syntaxPostgresURL syntax = iota
 	syntaxPostgresKeywords
 	syntaxURL      // read as net/url does
 	syntaxADO      // SQL Server's "server=db;password=..."
 	syntaxODBC     // SQL Server's "odbc:server=db;password={...}"
 	syntaxBigQuery // "bigquery://project/dataset?params"
 	syntaxFile     // the path of a file, which can have params for a database
-	syntaxHTTP     // the "http://" or "https://" URL of a file
+	syntaxHTTP     // the "http://" or "https://" URL of a file, or a URL with a scheme that sq doesn't know
 )
 
 // partKind is the kind of a part of a location.
@@ -60,7 +59,7 @@ type part struct {
 // parsed is a location's text, split into parts. If err is set, the rest can be
 // incomplete.
 type parsed struct {
-	typ       drivertype.Type // whose grammar this is, which can be from the scheme. See isFileURL
+	typ       drivertype.Type // whose grammar this is, which can be from the scheme. See grammarType
 	err       *syntaxError
 	shape     string // the text, with each byte of a placeholder as NUL
 	refs      []span // the placeholders
@@ -120,57 +119,46 @@ func IsServer(typ drivertype.Type) bool {
 	}
 }
 
-// grammarType returns the driver whose grammar reads d, or drivertype.None if there's
-// none, or if it's the URL of a file whose type isn't known: see isFileURL. If d has no type, the
-// scheme says which it is. There's none for a driver that the user defines.
+// grammarType returns the driver whose grammar reads d. If d has no type, the scheme says which it
+// is. If that doesn't either, it's drivertype.None, and d is read as a URL or the path of a file.
 func (d locData) grammarType() drivertype.Type {
-	switch {
-	case IsServer(d.typ), isFileDB(d.typ), isDocument(d.typ):
+	if d.typ != drivertype.None {
 		return d.typ
-	case d.typ == drivertype.None:
-		if IsPostgresURL(d.text) {
-			return drivertype.Pg
+	}
+	if IsPostgresURL(d.text) {
+		return drivertype.Pg
+	}
+	for _, typ := range []drivertype.Type{drivertype.BigQuery, drivertype.SQLite, drivertype.DuckDB} {
+		if hasScheme(d.text, string(typ), false) {
+			return typ
 		}
-		for _, typ := range []drivertype.Type{drivertype.BigQuery, drivertype.SQLite, drivertype.DuckDB} {
-			if hasScheme(d.text, string(typ), false) {
-				return typ
-			}
-		}
-		for typ, rules := range urlGrammars {
-			if hasScheme(d.text, string(typ), rules.anyCase) {
-				return typ
-			}
+	}
+	for typ, rules := range urlGrammars {
+		if hasScheme(d.text, string(typ), rules.anyCase) {
+			return typ
 		}
 	}
 	return drivertype.None
 }
 
-// isFileURL returns true if d is the HTTP URL of a document, or of a file whose type isn't known.
-// For the second, there's a grammar even though the type is drivertype.None.
-func (d locData) isFileURL() bool {
-	return hasHTTPScheme(d.text) && (isDocument(d.typ) || d.typ == drivertype.None)
-}
-
 // parse splits d's text into parts, in the same way as the library that connects
-// to it. It returns false if there's no grammar for d.
+// to it.
 //
 // If the text starts with a placeholder, nothing after it is parsed, because the
 // placeholder can supply anything, including the scheme. But for a file, it's read as the start of
 // the path if what follows it starts with a slash, or has no "@".
-func (d locData) parse() (parsed, bool) {
+func (d locData) parse() parsed {
 	p := parsed{typ: d.grammarType()}
 	switch {
-	case d.isFileURL():
+	case p.typ == drivertype.None && urlScheme.MatchString(d.text), isDocument(p.typ) && hasHTTPScheme(d.text):
 		p.syntax = syntaxHTTP
-	case p.typ == drivertype.None:
-		return parsed{}, false
 	case p.typ == drivertype.Pg && IsPostgresURL(d.text):
 		p.syntax = syntaxPostgresURL
 	case p.typ == drivertype.Pg:
 		p.syntax = syntaxPostgresKeywords
 	case p.typ == drivertype.BigQuery:
 		p.syntax = syntaxBigQuery
-	case isFileDB(p.typ), isDocument(p.typ):
+	case !IsServer(p.typ):
 		p.syntax = syntaxFile
 	case p.typ != drivertype.MSSQL || strings.HasPrefix(d.text, "sqlserver://"):
 		p.syntax = syntaxURL
@@ -187,7 +175,7 @@ func (d locData) parse() (parsed, bool) {
 		}
 	}
 	if p.err != nil || p.prefix > 0 {
-		return p, true
+		return p
 	}
 	switch p.syntax {
 	case syntaxPostgresURL:
@@ -197,7 +185,12 @@ func (d locData) parse() (parsed, bool) {
 	case syntaxURL:
 		p.err = p.parseURL(urlGrammars[p.typ])
 	case syntaxHTTP:
-		p.err = p.parseURL(httpRules)
+		p.err = p.parseURL(urlRules{needsHost: hasHTTPScheme(d.text)})
+		if !hasHTTPScheme(d.text) {
+			// The scheme can be part of the login, as in "token123://pw@h". And sq doesn't know what can be
+			// in the path, as in "foo://h;password=x".
+			p.hide = p.userinfo || passwordField.MatchString(p.shape[:indexFrom(p.shape, 0, "?#")])
+		}
 	case syntaxADO:
 		p.parseADO()
 	case syntaxODBC:
@@ -206,10 +199,8 @@ func (d locData) parse() (parsed, bool) {
 		p.err = p.parseBigQuery()
 	case syntaxFile:
 		p.err = p.parseFile()
-	case syntaxNone:
-		// There's no grammar, so it returned above.
 	}
-	return p, true
+	return p
 }
 
 // setShape sets the shape, refs and prefix of p. A delimiter that's inside a

@@ -136,15 +136,14 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 	return secret.ExtractRefs(d.text)
 }
 
-// Err returns why l doesn't parse, without quoting it, or nil if it does. It's also nil if sq
-// has no grammar for l, which is so for a driver that the user defines.
+// Err returns why l doesn't parse, without quoting it, or nil if it does.
 //
 // If l isn't resolved, its placeholders can supply what's missing, so an error
 // doesn't mean that it can't be used. If l is resolved, the error doesn't say where the problem is,
 // because the user can't see the resolved text.
 func (l Loc) Err() error {
 	d := l.data()
-	p, _ := d.parse()
+	p := d.parse()
 	if d.resolved && p.err != nil {
 		p.err = &syntaxError{p.err.problem, -1}
 	}
@@ -156,11 +155,14 @@ func (p parsed) invalid() error {
 	if p.err == nil {
 		return nil
 	}
-	kind := string(p.typ)
-	if p.syntax == syntaxHTTP {
-		kind = "HTTP"
+	switch {
+	case p.syntax == syntaxHTTP && hasHTTPScheme(p.shape):
+		return errz.Errorf("invalid HTTP location: %s", p.err.reason())
+	case p.typ == drivertype.None:
+		return errz.Errorf("invalid location: %s", p.err.reason())
+	default:
+		return errz.Errorf("invalid %s location: %s", p.typ, p.err.reason())
 	}
-	return errz.Errorf("invalid %s location: %s", kind, p.err.reason())
 }
 
 // InvalidReason returns why the library of l's driver can't parse l, which is resolved, or "" if
@@ -178,10 +180,8 @@ func (l Loc) InvalidReason(libErr error, accepts func(text string) bool, known .
 		return libErr.Error()
 	}
 	d := l.data()
-	p, ok := d.parse()
+	p := d.parse()
 	switch {
-	case !ok:
-		return ""
 	case p.err != nil:
 		return p.err.reason()
 	case p.ambiguous():
@@ -209,10 +209,10 @@ func (l Loc) Kind() Kind {
 
 // IsURL returns true if the grammar of l's driver reads l as a URL. The rest of it can be
 // invalid, but not its start: for MySQL, "MYSQL://h/d" isn't a URL. IsURL returns false if
-// there's no grammar for l, or if l starts with a placeholder.
+// l starts with a placeholder.
 func (l Loc) IsURL() bool {
-	p, ok := l.data().parse()
-	if !ok || p.prefix > 0 {
+	p := l.data().parse()
+	if p.prefix > 0 {
 		return false
 	}
 	// Any text of a driver that has only URLs is syntaxURL.
@@ -245,11 +245,7 @@ func (l Loc) Filename() (string, error) {
 // an unescaped '/', '?' or '#', "@host" is missing, or a Postgres URL has
 // "?dbname=postgres://user:password@host/db".
 func (l Loc) Ambiguous() bool {
-	d := l.data()
-	if p, ok := d.parse(); ok {
-		return p.ambiguous()
-	}
-	return isAmbiguous(d.text)
+	return l.data().parse().ambiguous()
 }
 
 // String returns the location for errors and logs. It's the same as Display, except that
@@ -257,13 +253,11 @@ func (l Loc) Ambiguous() bool {
 // its path and query can carry credentials.
 func (l Loc) String() string {
 	d := l.data()
-	if p, ok := d.parse(); ok {
-		if p.syntax == syntaxHTTP && !p.masked() {
-			return httpz.RedactURLString(d.text)
-		}
-		return p.display(d.text)
+	p := d.parse()
+	if p.syntax == syntaxHTTP && !p.masked() {
+		return httpz.RedactURLString(d.text)
 	}
-	return redactForDiagnostics(d.text, d.resolved)
+	return p.display(d.text)
 }
 
 // Format implements fmt.Formatter. Every verb formats the result of String.
@@ -279,27 +273,21 @@ func (l Loc) LogValue() slog.Value {
 // Display returns the location to show to the user, with each secret masked as
 // "xxxxx". If any part of l could be the password, that's the whole location.
 //
-// If sq has a grammar for l (see Err), a URL scheme that sq knows is still shown then. The
-// value of a param is shown only if ClassifyParam says that it's safe and there's no login
-// or "=" in it, and all that follows a placeholder at the start is masked. For a file, that's only
-// if there's an "@" in it, and it doesn't start with a slash. In the HTTP URL of a file, the
-// username, the value of every param, and the fragment are masked.
+// A URL scheme that sq knows is still shown then. The value of a param is shown only if
+// ClassifyParam says that it's safe and there's no login or "=" in it, and all that follows a
+// placeholder at the start is masked. For a file, that's only if there's an "@" in it, and it
+// doesn't start with a slash. In the HTTP URL of a file, the username, the value of every param, and
+// the fragment are masked.
+//
+// If l has no driver type, and its scheme doesn't say which it is, all of l is masked if it looks
+// like a connection string that has a password or a login, or if it's a URL with a login.
 //
 // A placeholder isn't a secret, so it's kept, except where a secret is part placeholder
 // and part literal text. If l is resolved, text shaped like a placeholder is masked like any
-// other secret. If sq has no grammar for l, a placeholder for the password of a URL is masked too.
-//
-// If l has no driver type, the masking can miss part of a quoted password in a
-// keyword string: password={hunter;2} becomes password=xxxxx;2}.
+// other secret.
 func (l Loc) Display() string {
 	d := l.data()
-	if p, ok := d.parse(); ok {
-		return p.display(d.text)
-	}
-	if d.resolved {
-		return redactLiteral(d.text)
-	}
-	return redact(d.text)
+	return d.parse().display(d.text)
 }
 
 // Short returns a short form of the location: the base name of a file, such as
@@ -310,10 +298,7 @@ func (l Loc) Display() string {
 // Short.
 func (l Loc) Short() string {
 	d := l.data()
-	if p, ok := d.parse(); ok {
-		return p.short(d.text)
-	}
-	return shortForDriver(d.text, d.typ, d.resolved)
+	return d.parse().short(d.text)
 }
 
 // Stripped returns the location with each secret removed instead of masked, for
@@ -321,23 +306,13 @@ func (l Loc) Short() string {
 // placeholder that's a whole secret is kept, unless l is resolved: then text shaped
 // like one is removed like any other secret.
 //
-// If sq has a grammar for l (see Err), it removes what Display masks, which can be more
-// than a secret: for Postgres, "host=db;user=alice" gives an empty host, because pgx reads
-// all of it as the host. It's also empty if Display masks all that follows a placeholder at
-// the start, as in "${env:BASE}/x", if it masks part of a file's path, or if it would mask all of
-// the result.
-//
-// Otherwise, it removes only the password and the secret query params of a URL: another
-// form, such as a keyword connection string with no driver type, keeps its password.
+// It removes what Display masks, which can be more than a secret: for Postgres,
+// "host=db;user=alice" gives an empty host, because pgx reads all of it as the host. It's also
+// empty if Display masks all that follows a placeholder at the start, as in "${env:BASE}/x", if it
+// masks part of a file's path, or if it would mask all of the result.
 func (l Loc) Stripped() string {
 	d := l.data()
-	if p, ok := d.parse(); ok {
-		return p.stripped(d.text)
-	}
-	if d.resolved {
-		return stripSecretsRaw(d.text, nil)
-	}
-	return stripSecrets(d.text)
+	return d.parse().stripped(d.text)
 }
 
 // Reveal returns the raw text, including any secret. Use it only where the text

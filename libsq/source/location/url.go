@@ -41,9 +41,6 @@ var urlGrammars = map[drivertype.Type]urlRules{ //nolint:exhaustive
 	},
 }
 
-// httpRules has the rules for the HTTP URL of a file. Its scheme is checked by isFileURL.
-var httpRules = urlRules{needsHost: true}
-
 // hasScheme returns true if text starts with scheme and "://". If anyCase is true, the letters
 // can be in upper or lower case.
 func hasScheme(text, scheme string, anyCase bool) bool {

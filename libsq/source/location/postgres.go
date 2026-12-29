@@ -17,6 +17,8 @@ const (
 	problemPort   = "invalid port"
 )
 
+const pgSpace = " \t\n\r\v\f"
+
 // IsPostgresURL returns true if pgx reads text as a URL, not as a keyword string. It
 // doesn't look for "://", because "host=h dbname=postgres://x" is a keyword string.
 func IsPostgresURL(text string) bool {

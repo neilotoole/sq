@@ -16,7 +16,7 @@ import (
 
 // Check boundaries against the parsers used to connect. These calls parse
 // synthetic connection strings locally and never open a database.
-func TestShortForDriver_Password(t *testing.T) {
+func TestShort_Password(t *testing.T) {
 	// Keep pgx independent of the developer's connection settings.
 	for _, entry := range os.Environ() {
 		if name, _, ok := strings.Cut(entry, "="); ok && strings.HasPrefix(name, "PG") {
@@ -128,7 +128,7 @@ func TestShortForDriver_Password(t *testing.T) {
 	}
 }
 
-func TestShortForDriver_Template(t *testing.T) {
+func TestShort_Template(t *testing.T) {
 	tests := []struct {
 		name      string
 		typ       drivertype.Type
@@ -153,7 +153,7 @@ func TestShortForDriver_Template(t *testing.T) {
 		},
 		{
 			"no driver, trailing fragment", drivertype.None,
-			`host=db password= synthetic ${env:PGOPTS}`, `host=db password= xxxxx ${env:PGOPTS}`,
+			`host=db password= synthetic ${env:PGOPTS}`, "xxxxx",
 		},
 		{
 			"no driver, malformed", drivertype.None,

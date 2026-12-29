@@ -183,10 +183,7 @@ func (s *locSuggestions) Locations() []string {
 		}
 		loc := src.Location.Stripped()
 		if _, err := parseSourceLoc(src.Location.WithText(loc)); err != nil {
-			// Log the handle, not the location: the location failed to
-			// parse, and for a driver that location has no grammar for,
-			// such as rqlite, both Display and Stripped keep a secret
-			// under a query key that they don't recognize (gh1561).
+			// Log the handle, not the location, because it doesn't parse.
 			s.log.Warn("Parse source location",
 				lga.Handle, src.Handle, lga.Scheme, location.Scheme(loc), lga.Err, err)
 			return nil

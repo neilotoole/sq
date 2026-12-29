@@ -34,8 +34,7 @@ func (l Loc) MoveSecrets(store func(value string) (placeholder string, err error
 	if d.resolved {
 		return Loc{}, errz.New("can't move the secrets of a resolved location")
 	}
-	d.typ = d.moveType()
-	p, _ := d.parse()
+	p := d.parse()
 	secrets, err := secretsToMove(p, d.text)
 	if err != nil || len(secrets) == 0 {
 		return l, err
@@ -69,20 +68,6 @@ func (l Loc) MoveSecrets(store func(value string) (placeholder string, err error
 	return l, errz.New("the location would be read differently with a placeholder for its secret")
 }
 
-// moveType returns the driver whose grammar says which parts of d are secrets. A driver that the
-// user defines reads documents. If there's no type, text with no scheme could be the path of a
-// database, which can have params.
-func (d locData) moveType() drivertype.Type {
-	switch {
-	case d.typ != drivertype.None && !IsServer(d.typ) && !isFileDB(d.typ):
-		return drivertype.CSV
-	case d.typ == drivertype.None && d.grammarType() == drivertype.None && !d.isFileURL():
-		return drivertype.SQLite
-	default:
-		return d.typ
-	}
-}
-
 const cantTell = "can't tell if the location has a secret, or which part it is"
 
 // secretsToMove returns the parts of text, which p was parsed from, that MoveSecrets replaces. None
@@ -99,7 +84,7 @@ func secretsToMove(p parsed, text string) ([]part, error) {
 			start := p.prefixStandIn()
 			tail, shift = len(start), p.prefix-len(start)
 			d := locData{typ: p.typ, text: start + text[p.prefix:]}
-			p, _ = d.parse()
+			p = d.parse()
 		}
 	}
 	if p.err != nil {
@@ -238,7 +223,7 @@ func (d locData) canMove(p parsed, secrets []part, values []string) bool {
 
 	before, after := render(nil), render(secrets)
 	moved := locData{typ: d.typ, text: after}
-	movedParts, _ := moved.parse()
+	movedParts := moved.parse()
 	if left, err := secretsToMove(movedParts, after); err != nil || len(left) > 0 {
 		return false
 	}
@@ -270,8 +255,8 @@ func sameParts(a, b locData) bool {
 	if a.text == b.text {
 		return true
 	}
-	pa, _ := a.parse()
-	pb, _ := b.parse()
+	pa := a.parse()
+	pb := b.parse()
 	return pa.err == nil && pb.err == nil && slices.EqualFunc(pa.parts, pb.parts, func(x, y part) bool {
 		return x.kind == y.kind && x.key == y.key && x.bare == y.bare && pa.value(x) == pb.value(y)
 	})

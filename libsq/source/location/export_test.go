@@ -12,7 +12,7 @@ import (
 // the text, if its parts aren't in order, or if the whole of a param or field
 // doesn't have its value at the end.
 func CheckSpans(l Loc) error {
-	p, _ := l.data().parse()
+	p := l.data().parse()
 	return checkSpans(p)
 }
 
@@ -40,7 +40,7 @@ func checkSpans(p parsed) error {
 // parts, and the test that uses it can't be in package location: loccorpus
 // imports that.
 func PostgresSettings(l Loc) map[string]string {
-	p, _ := l.data().parse()
+	p := l.data().parse()
 	settings := map[string]string{}
 	// As in pgx, there's one port for each host, and the lists are decoded after
 	// they're joined.
@@ -103,7 +103,7 @@ func parseURLText(typ drivertype.Type, text string, resolved bool) parsed {
 	p := parsed{typ: typ, syntax: syntaxURL}
 	rules := urlGrammars[typ]
 	if isDocument(typ) {
-		p.syntax, rules = syntaxHTTP, httpRules
+		p.syntax, rules = syntaxHTTP, urlRules{needsHost: true}
 	}
 	if p.err = p.setShape(text, resolved); p.err == nil {
 		p.err = p.parseURL(rules)
@@ -162,7 +162,7 @@ func KeywordFields(l Loc) ([][2]string, error) {
 	if err := l.Err(); err != nil {
 		return nil, err
 	}
-	p, _ := l.data().parse()
+	p := l.data().parse()
 	if err := checkSpans(p); err != nil {
 		return nil, err
 	}
@@ -179,11 +179,11 @@ func KeywordFields(l Loc) ([][2]string, error) {
 	return fields, nil
 }
 
-// PartValues returns the decoded value of each part of l, with its key. If l doesn't parse, or
-// there's no grammar for it, it returns the text.
+// PartValues returns the decoded value of each part of l, with its key. If l doesn't parse, it
+// returns the text.
 func PartValues(l Loc) []string {
-	p, ok := l.data().parse()
-	if !ok || p.err != nil {
+	p := l.data().parse()
+	if p.err != nil {
 		return []string{l.Reveal()}
 	}
 	values := make([]string, len(p.parts))

@@ -258,8 +258,7 @@ func TestParseFile_Parts(t *testing.T) {
 		{drivertype.CSV, "${env:A}/a?b=c#d", []string{"path=${env:A}/a", "b=c", "fragment=d"}},
 		{drivertype.CSV, "${env:A}${env:B}&b=c", []string{"path=${env:A}${env:B}", "b=c"}},
 	} {
-		p, ok := locData{typ: tc.typ, text: tc.text}.parse()
-		require.True(t, ok, tc.text)
+		p := locData{typ: tc.typ, text: tc.text}.parse()
 		require.Nil(t, p.err, tc.text)
 		require.Equal(t, tc.want, partStrings(p, tc.text), tc.text)
 		require.NoError(t, checkSpans(p), tc.text)

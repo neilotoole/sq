@@ -33,43 +33,44 @@ func partStrings(p parsed, text string) []string {
 	return got
 }
 
-// TestParse_Grammar checks which locations there's a grammar for.
+// TestParse_Grammar checks which locations are read as a URL.
 func TestParse_Grammar(t *testing.T) {
 	for _, tc := range []struct {
 		typ     drivertype.Type
 		text    string
-		want    bool
 		wantURL bool
 	}{
-		{drivertype.Pg, "postgres://h/d", true, true},
-		{drivertype.Pg, "postgresql://h/d", true, true},
-		{drivertype.Pg, "host=h", true, false},
-		{drivertype.Pg, "host=h dbname=postgres://h/d", true, false},
-		{drivertype.Pg, "", true, false},
-		{drivertype.None, "postgres://h/d", true, true},
-		{drivertype.None, "postgresql://h/d", true, true},
-		{drivertype.None, "host=h", false, false},
-		{drivertype.None, "${env:DSN}", false, false},
-		{drivertype.None, "", false, false},
-		{drivertype.MySQL, "mysql://h/d", true, true},
-		{drivertype.MySQL, "alice:pw@tcp(h)/d", true, true},
-		{drivertype.None, "alice:pw@tcp(h)/d", false, false},
-		{drivertype.MSSQL, "sqlserver://h", true, true},
-		{drivertype.MSSQL, "server=h", true, false},
-		{drivertype.MSSQL, "odbc:server=h", true, false},
-		{drivertype.MSSQL, "postgres://h/d", true, false},
-		{drivertype.MSSQL, "", true, false},
-		{drivertype.None, "server=h", false, false},
-		{drivertype.None, "odbc:server=h", false, false},
-		{drivertype.Rqlite, "rqlite://h", true, true},
-		{drivertype.Databricks, "jdbc:databricks://h", true, true},
-		{drivertype.BigQuery, "bigquery://p/d", true, true},
-		{drivertype.CSV, "HTTPS://h/a.csv", true, true},
-		{drivertype.None, "http://h/a.csv", true, true},
-		{"ppl", "https://h/a.ppl", false, false},
+		{drivertype.Pg, "postgres://h/d", true},
+		{drivertype.Pg, "postgresql://h/d", true},
+		{drivertype.Pg, "host=h", false},
+		{drivertype.Pg, "host=h dbname=postgres://h/d", false},
+		{drivertype.Pg, "", false},
+		{drivertype.None, "postgres://h/d", true},
+		{drivertype.None, "postgresql://h/d", true},
+		{drivertype.None, "host=h", false},
+		{drivertype.None, "${env:DSN}", false},
+		{drivertype.None, "", false},
+		{drivertype.MySQL, "mysql://h/d", true},
+		{drivertype.MySQL, "alice:pw@tcp(h)/d", true},
+		{drivertype.None, "alice:pw@tcp(h)/d", false},
+		{drivertype.MSSQL, "sqlserver://h", true},
+		{drivertype.MSSQL, "server=h", false},
+		{drivertype.MSSQL, "odbc:server=h", false},
+		{drivertype.MSSQL, "postgres://h/d", false},
+		{drivertype.MSSQL, "", false},
+		{drivertype.None, "server=h", false},
+		{drivertype.None, "odbc:server=h", false},
+		{drivertype.Rqlite, "rqlite://h", true},
+		{drivertype.Databricks, "jdbc:databricks://h", true},
+		{drivertype.BigQuery, "bigquery://p/d", true},
+		{drivertype.CSV, "HTTPS://h/a.csv", true},
+		{drivertype.None, "http://h/a.csv", true},
+		{"ppl", "https://h/a.ppl", true},
+		{"ppl", "foo://h/a.ppl", false},
+		{drivertype.None, "foo://h/a.csv", true},
+		{drivertype.None, "/a.csv", false},
 	} {
-		p, ok := locData{typ: tc.typ, text: tc.text}.parse()
-		require.Equal(t, tc.want, ok, "%s %q", tc.typ, tc.text)
+		p := locData{typ: tc.typ, text: tc.text}.parse()
 		require.Equal(t, tc.wantURL, p.isURL(), "%s %q", tc.typ, tc.text)
 	}
 }
@@ -127,14 +128,13 @@ func TestGrammarType(t *testing.T) {
 		{drivertype.CSV, "", drivertype.CSV},
 		{drivertype.CSV, "${env:URL}", drivertype.CSV},
 		{drivertype.JSONL, "HTTPS://h/a.jsonl", drivertype.JSONL},
-		{"ppl", "/a.xml", drivertype.None},
+		{"ppl", "/a.xml", "ppl"},
+		{drivertype.None, "foo://h", drivertype.None},
 	} {
 		d := locData{typ: tc.typ, text: tc.text}
 		require.Equal(t, tc.want, d.grammarType(), "%s %q", tc.typ, tc.text)
 
-		p, ok := d.parse()
-		wantOK := tc.want != drivertype.None || tc.text == "http://h"
-		require.Equal(t, wantOK, ok, "%s %q", tc.typ, tc.text)
+		p := d.parse()
 		require.Equal(t, tc.want, p.typ, "%s %q", tc.typ, tc.text)
 	}
 }
@@ -154,15 +154,13 @@ func TestParse_Prefix(t *testing.T) {
 		{" ${env:A} host=h", 0},
 	} {
 		d := locData{typ: drivertype.Pg, text: tc.text}
-		p, ok := d.parse()
-		require.True(t, ok, tc.text)
+		p := d.parse()
 		require.Equal(t, tc.want, p.prefix, tc.text)
 		require.Equal(t, tc.want > 0, len(p.parts) == 0, tc.text)
 		require.Nil(t, p.err, tc.text)
 
 		d.resolved = true
-		p, ok = d.parse()
-		require.True(t, ok, tc.text)
+		p = d.parse()
 		require.Zero(t, p.prefix, tc.text)
 	}
 }
@@ -170,16 +168,14 @@ func TestParse_Prefix(t *testing.T) {
 func TestParse_Shape(t *testing.T) {
 	const text = "postgres://é:${env:P@/w}@h/$${x:y}"
 	d := locData{typ: drivertype.Pg, text: text}
-	p, ok := d.parse()
-	require.True(t, ok)
+	p := d.parse()
 	require.Nil(t, p.err)
 	require.Equal(t, "postgres://é:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00@h/$${x:y}", p.shape)
 	require.Equal(t, []span{{14, 25}}, p.refs)
 
 	// The text of a resolved location has no placeholders.
 	d.resolved = true
-	p, ok = d.parse()
-	require.True(t, ok)
+	p = d.parse()
 	require.Equal(t, text, p.shape)
 	require.Empty(t, p.refs)
 }

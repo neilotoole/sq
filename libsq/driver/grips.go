@@ -295,12 +295,13 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 			// Check it first, because MungeForDriver can take a URL for a path.
 			unmunged := src.Clone()
 			unmunged.Location = location.ParseLiteral(src.Type(), resolved)
-			if err = checkLocation(unmunged); err != nil {
+			if checkErr := checkLocation(unmunged); checkErr != nil {
 				unmunged.Location.RegisterSecrets(reg.Scrubber(), values)
-				return nil, err
+				return nil, checkErr
 			}
 		}
-		munged, err := location.MungeForDriver(src.Type(), resolved)
+		var munged string
+		munged, err = location.MungeForDriver(src.Type(), resolved)
 		if err != nil {
 			location.ParseLiteral(src.Type(), resolved).RegisterSecrets(reg.Scrubber(), values)
 			// Don't echo the resolved location: it is secret material.

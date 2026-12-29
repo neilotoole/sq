@@ -1588,15 +1588,15 @@ func TestCmdAdd_DetectionMasksPassword(t *testing.T) {
 		{"alice:hun=ter2@tcp(${env:H})/db?parseTime=true", "xxxxx"},
 		{"alice/hunter2@${env:H}", "xxxxx"},
 		{"alice/hun://ter2@${env:H}", "xxxxx"},
-		{"${env:H}://alice:hunter2@h/d", "xxxxx"},
+		{"${env:H}://alice:hunter2@h/d", "${env:H}xxxxx"},
 		{"mongodb://alice:hunter2@${env:H}/d", "xxxxx"}, // sq doesn't know the scheme.
-		{"${env:H}/report@2024.xyz", "xxxxx"},           // It could be a login.
-		{"${env:H}?user=alice&password=hun&ter2", "xxxxx"},
-		{`${env:H}?user=alice;password="hun;ter2"`, "xxxxx"},
+		{"${env:H}?user=alice&password=hun&ter2", "${env:H}?user=xxxxx&password=xxxxx&xxxxx"},
+		{`${env:H}?user=alice;password="hun;ter2"`, "${env:H}?xxxxx"},
 
 		// These have no password, or one that's masked as before.
 		{"${env:H}", "${env:H}"},
 		{"${env:H}/data.xyz", "${env:H}/data.xyz"},
+		{"${env:H}/report@2024.xyz", "${env:H}/report@2024.xyz"},
 		{"postgres://alice:hunter2@h:x/${env:H}", "postgres://xxxxx"},
 	} {
 		for envar, wantErr := range map[string]string{
