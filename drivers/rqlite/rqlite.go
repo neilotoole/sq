@@ -684,8 +684,8 @@ func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Ta
 
 // defaultSchema is SQLite's name for the database that a connection opens. It's
 // the only schema of an rqlite source, because rqlite doesn't let a client attach
-// another database. The name is fixed, so sq doesn't ask the server for it:
-// rqlite v10.11.2 and later refuse PRAGMA database_list.
+// another database. So sq doesn't ask the server, which may refuse PRAGMA
+// database_list.
 const defaultSchema = "main"
 
 // CurrentSchema implements driver.SQLDriver. It returns [defaultSchema].
@@ -776,7 +776,7 @@ func (d *driveri) ListCatalogs(_ context.Context, _ sqlz.DB) ([]string, error) {
 // TableExists implements driver.SQLDriver. The name is matched
 // case-insensitively, as SQLite resolves identifiers (gh1311). If d has a schema
 // override, it's compared with [defaultSchema] here, because sl3shared.TableExists
-// would run PRAGMA database_list, which rqlite v10.11.2 and later refuse.
+// would run PRAGMA database_list, which the server may refuse.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
 	if d.schema != "" && !strings.EqualFold(d.schema, defaultSchema) {
 		return false, nil

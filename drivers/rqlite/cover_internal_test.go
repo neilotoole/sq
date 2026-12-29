@@ -502,7 +502,7 @@ func TestDetectConnParams_ExportedWrapper(t *testing.T) {
 }
 
 // TestSchemaMethods_NoQuery verifies that the driver doesn't ask the server for
-// the name of the schema: rqlite v10.11.2 and later refuse PRAGMA database_list.
+// the name of the schema, because it may refuse PRAGMA database_list.
 func TestSchemaMethods_NoQuery(t *testing.T) {
 	db := sql.OpenDB(&failConnector{err: errz.New("boom")})
 	t.Cleanup(func() { _ = db.Close() })

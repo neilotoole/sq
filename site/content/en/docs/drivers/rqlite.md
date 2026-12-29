@@ -341,7 +341,7 @@ is omitted. `db_dialect` still identifies SQLite.
 
 `--dbprops` and verbose JSON or YAML report SQLite pragmas over the rqlite query API. Each pragma
 is read separately. Pragmas that the server doesn't support, or doesn't let a query read, are omitted.
-rqlite v10.11.2 and later refuse some, such as `cache_size` and `compile_options`.
+rqlite v10.11.2 and later refuse some, such as `cache_size`.
 
 ### Per-table fields
 
