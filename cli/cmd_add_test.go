@@ -1336,7 +1336,8 @@ func TestCmdAdd_HandleOmitsPassword(t *testing.T) {
 			require.NoError(t, tr.Exec("add", "--skip-verify", "--driver", tc.driver, tc.loc))
 			src, err := tr.Run.Config.Collection.Get(tc.want)
 			require.NoError(t, err)
-			require.True(t, strings.HasSuffix(src.Location.Reveal(), tc.loc), src.Location.Reveal())
+			got := filepath.ToSlash(src.Location.Reveal()) // On Windows, a path has backslashes.
+			require.True(t, strings.HasSuffix(got, tc.loc), got)
 			require.NotContains(t, tr.Out.String()+tr.ErrOut.String(), "hunter2")
 		})
 	}
@@ -1563,7 +1564,8 @@ func TestCmdAdd_FileDetectionMasksQuotedPassword(t *testing.T) {
 					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 				tr := testrun.New(ctx, t, nil).Hush()
 				err := tr.Exec("add", "--skip-verify", loc+suffix)
-				require.ErrorIs(t, err, os.ErrNotExist)
+				// The reason that follows differs on Windows, where some of these can't be file names.
+				require.ErrorContains(t, err, "detect: open <location>: ")
 				for _, got := range []string{tr.Out.String(), tr.ErrOut.String(), log.String(), err.Error()} {
 					require.NotContains(t, got, "hun")
 					require.NotContains(t, got, "ter2")
