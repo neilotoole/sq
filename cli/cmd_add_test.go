@@ -353,6 +353,68 @@ func TestCmdAdd_SQLite_Path(t *testing.T) {
 	require.Equal(t, wantLoc, got["location"])
 }
 
+// TestCmdAdd_HandleCase verifies that sq add suggests a lowercase handle and
+// rejects a new uppercase one, but still adds to an uppercase group that the
+// config already has.
+func TestCmdAdd_HandleCase(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fpath := filepath.Join(tu.TempDir(t), "MyData.csv")
+	require.NoError(t, os.WriteFile(fpath, []byte("a,b\n1,2\n"), 0o600))
+
+	tr := testrun.New(ctx, t, nil)
+	require.NoError(t, tr.Exec("add", "-j", fpath))
+	require.Equal(t, "@mydata", tr.BindMap()["handle"])
+
+	err := testrun.New(ctx, t, tr).Exec("add", fpath, "--handle", "@Sales")
+	require.ErrorContains(t, err, `new name "Sales" must be lowercase`)
+
+	// An older sq could save a handle such as @Dev/x.
+	coll := tr.Run.Config.Collection
+	src, err := coll.Get("@mydata")
+	require.NoError(t, err)
+	old := src.Clone()
+	old.Handle = "@Dev/x"
+	require.NoError(t, coll.Add(old))
+	require.NoError(t, coll.SetActiveGroup("Dev"))
+	require.NoError(t, tr.Run.ConfigStore.Save(ctx, tr.Run.Config))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("add", "-j", fpath))
+	require.Equal(t, "@Dev/mydata", tr.BindMap()["handle"])
+
+	err = testrun.New(ctx, t, tr).Exec("add", fpath, "--handle", "@dev/X")
+	require.ErrorContains(t, err, `new name "X" must be lowercase`)
+	err = testrun.New(ctx, t, tr).Exec("add", fpath, "--handle", "@MYDATA")
+	require.ErrorContains(t, err, `new name "MYDATA" must be lowercase`)
+
+	require.NoError(t, testrun.New(ctx, t, tr).Exec("mv", "Dev", "dev"))
+}
+
+// TestCmdAdd_MissingActiveGroup verifies that sq add repairs a config whose
+// active group doesn't exist, which an older sq could save.
+func TestCmdAdd_MissingActiveGroup(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fpath := filepath.Join(tu.TempDir(t), "actor.csv")
+	require.NoError(t, os.WriteFile(fpath, []byte("a,b\n1,2\n"), 0o600))
+
+	tr := testrun.New(ctx, t, nil)
+	require.NoError(t, tr.Run.Config.Collection.UnmarshalJSON([]byte(`{"active.group":"dev","sources":[]}`)))
+	require.NoError(t, tr.Run.ConfigStore.Save(ctx, tr.Run.Config))
+
+	tr = testrun.New(ctx, t, tr)
+	require.Equal(t, "dev", tr.Run.Config.Collection.ActiveGroup())
+	require.NoError(t, tr.Exec("add", "-j", fpath))
+	require.Equal(t, "@actor", tr.BindMap()["handle"])
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("ls"))
+	require.Contains(t, tr.OutString(), "@actor")
+}
+
 func TestCmdAdd_Active(t *testing.T) {
 	t.Parallel()
 
