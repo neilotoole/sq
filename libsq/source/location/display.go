@@ -15,15 +15,17 @@ import (
 // masked returns true if the whole location is masked, because the text doesn't
 // parse, or because part of the password could be in any part of it.
 func (p parsed) masked() bool {
-	if p.err != nil || p.hide {
+	if p.err != nil || p.hide || p.hasPathLogin() {
 		return true
 	}
 	for _, pt := range p.parts {
 		text := p.shape[pt.start:pt.end]
 		switch pt.kind {
 		case partParam:
-			// If sq knows the name, it can have a space in it, as "user id" does.
-			if pt.class == ParamUnlisted && strings.ContainsFunc(pt.key, func(r rune) bool { return !isNameRune(r) }) {
+			// If sq knows the name, it can have a space in it, as "user id" does. The name of an HTTP
+			// param can have any character, as in "$limit" and "f[a]".
+			if !isDocument(p.typ) && pt.class == ParamUnlisted &&
+				strings.ContainsFunc(pt.key, func(r rune) bool { return !isNameRune(r) }) {
 				return true
 			}
 		case partPassword:
@@ -40,8 +42,8 @@ func (p parsed) masked() bool {
 				pt.kind == partDatabase && p.hasPathDelim(pt) {
 				return true
 			}
-		case partPort, partFragment:
-			// If a port isn't valid, err or hide is set.
+		case partPort, partFragment, partPath:
+			// If a port isn't valid, err or hide is set. For a path, see hasPathLogin.
 		}
 	}
 	// For BigQuery, parseBigQuery has its own rule, which sets hide.
@@ -110,9 +112,12 @@ func isIPv6(host string) bool {
 }
 
 // value returns the value of pt as the driver's library reads it, with a placeholder's
-// bytes as NUL.
+// bytes as NUL. The path of a file is as it's typed, even if it's in a SQLite "file:" URI.
 func (p parsed) value(pt part) string {
 	text := p.shape[pt.start:pt.end]
+	if pt.kind == partPath {
+		return text
+	}
 	switch p.syntax {
 	case syntaxPostgresURL:
 		text, _ = decodePostgres(p.shape, pt.span)
@@ -121,7 +126,7 @@ func (p parsed) value(pt part) string {
 			text = text[1 : len(text)-1]
 		}
 		text = unescapePostgres(text)
-	case syntaxURL, syntaxBigQuery:
+	case syntaxURL, syntaxBigQuery, syntaxFile:
 		decoded, err := decodeURL(p.shape, pt.span, pt.kind == partParam)
 		if err != nil { // net/url drops this param.
 			decoded = decodeEscapes(strings.ReplaceAll(text, "+", " "))
@@ -145,8 +150,8 @@ var windowsDrive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 // the library takes what follows it for the password.
 func (p parsed) hasLogin(pt part) bool {
 	value := p.value(pt)
-	if p.typ == drivertype.BigQuery && pt.kind == partParam {
-		// The value of credentials_file can be a Windows path, such as "C:\Users\a@b.com".
+	if p.isFilePath(pt) {
+		// It can be a Windows path, such as "C:\Users\a@b.com".
 		value = windowsDrive.ReplaceAllString(value, "")
 	}
 	_, after, colon := strings.Cut(value, ":")
@@ -219,7 +224,7 @@ func (p parsed) ambiguous() bool {
 		case "user", "host", "database":
 			return p.hasMore(pt)
 		default:
-			return !p.isURL() && p.hasFields(pt) && pt.class == ParamSafe
+			return p.isKeywords() && p.hasFields(pt) && pt.class == ParamSafe
 		}
 	})
 }
@@ -247,7 +252,7 @@ func (p parsed) hasFields(pt part) bool {
 	return strings.Contains(value, "=")
 }
 
-// isFilePath returns true if pt is a param whose value is the path of a file.
+// isFilePath returns true if pt is a param whose value is the path of a file or directory.
 func (p parsed) isFilePath(pt part) bool {
 	switch p.typ { //nolint:exhaustive
 	case drivertype.BigQuery:
@@ -257,12 +262,18 @@ func (p parsed) isFilePath(pt part) bool {
 		case "tls_ca", "tls_cert", "tls_key":
 			return true
 		}
+	case drivertype.DuckDB:
+		switch strings.ToLower(pt.key) {
+		case "extension_repository_directory", "home_directory", "secret_directory", "temp_directory":
+			return true
+		}
 	}
 	return false
 }
 
 // secrets returns the text to mask, if the whole location isn't masked. Each is a
-// URL's password, the end of its user, its fragment, or the value of a param or field.
+// URL's password, the end of its user, its fragment, the value of a param or field, or a
+// password in the path of a file.
 func (p parsed) secrets() []part {
 	var secrets []part
 	for _, pt := range p.parts {
@@ -281,6 +292,8 @@ func (p parsed) secrets() []part {
 			if text := p.shape[pt.start:pt.end]; text != "" && !isPlaceholders(text) {
 				secrets = append(secrets, pt)
 			}
+		case partPath:
+			secrets = append(secrets, p.pathPasswords(pt)...)
 		case partHost, partPort, partDatabase:
 		}
 	}
@@ -317,7 +330,7 @@ func (p parsed) isSecret(pt part) bool {
 		return pt.class == ParamUnlisted // Otherwise, it's only a name.
 	}
 	sp := pt.span
-	if p.isURL() {
+	if !p.isKeywords() {
 		sp = trimSpaces(p.shape, sp)
 	} else if pt.quoted {
 		sp = span{sp.start + 1, sp.end - 1}
@@ -361,7 +374,7 @@ func (p parsed) display(text string) string {
 	case p.syntax == syntaxPostgresURL:
 		scheme, _, _ := strings.Cut(text, "://")
 		return scheme + "://" + mask
-	case (p.syntax == syntaxURL || p.syntax == syntaxBigQuery) && Scheme(text) != "":
+	case (p.syntax == syntaxURL || p.syntax == syntaxBigQuery || p.syntax == syntaxFile) && Scheme(text) != "":
 		return Scheme(text) + "://" + mask
 	case text == "":
 		return ""
@@ -374,11 +387,14 @@ func (p parsed) display(text string) string {
 // shows it. If there's no user, there's no "@". The database is the one that the driver's
 // library uses, which can be from a param. The path of a SQL Server URL is the instance, so
 // the database is shown only if there's no path. For rqlite and Cassandra, an empty path is left
-// out, with its "/". For Databricks, see shortDatabricks. For anything other than a URL, it
-// returns the same as display.
+// out, with its "/". For Databricks, see shortDatabricks, and for a file, shortFile. For a keyword
+// string, it returns the same as display.
 func (p parsed) short(text string) string {
-	if !p.isURL() || p.masked() || p.prefix > 0 {
+	if p.isKeywords() || p.masked() || p.prefix > 0 {
 		return p.display(text)
+	}
+	if p.syntax == syntaxFile {
+		return p.shortFile(text)
 	}
 	if p.typ == drivertype.Databricks {
 		return p.shortDatabricks(text)
@@ -400,7 +416,7 @@ func (p parsed) short(text string) string {
 		case partDatabase:
 			rest.end = pt.end
 			path = text[pt.start:pt.end]
-		case partHost, partPort, partParam, partFragment:
+		case partHost, partPort, partParam, partFragment, partPath:
 		}
 	}
 	if user != "" {
@@ -453,7 +469,8 @@ func (p parsed) databaseParam(text string) (database string, ok bool) {
 
 // stripped returns text, which p was parsed from, without what display masks. It
 // returns "" if display masks all of it, or all that follows a placeholder, or if
-// it would mask all of the result.
+// it would mask all of the result. It also does if display masks part of a file's path, because
+// the rest is the path of another file.
 func (p parsed) stripped(text string) string {
 	if p.masked() || p.hasTail() {
 		return ""
@@ -465,6 +482,9 @@ func (p parsed) stripped(text string) string {
 	}
 	var spans [][2]int
 	for _, pt := range p.secrets() {
+		if pt.kind == partPath {
+			return ""
+		}
 		if pt.kind != partParam && isPlaceholders(p.shape[pt.start:pt.end]) {
 			continue
 		}

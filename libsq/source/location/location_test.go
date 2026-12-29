@@ -1156,9 +1156,9 @@ func TestStripSecrets(t *testing.T) {
 			want: "sqlite3:///data/app.db?_auth_pass=",
 		},
 		{
-			name: "benign fragment after non-secret query param preserved",
+			name: "sqlite3 fragment after non-secret query param removed",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2&mode=ro#frag",
-			want: "sqlite3:///data/app.db?_auth_pass=&mode=ro#frag",
+			want: "sqlite3:///data/app.db?_auth_pass=&mode=ro",
 		},
 		{
 			name: "fragment no query",
@@ -1290,17 +1290,17 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 		{
 			name: "sqlite3 hash tail after secret query param masked",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2#frag",
-			want: "sqlite3:///data/app.db?_auth_pass=xxxxx",
+			want: "sqlite3:///data/app.db?_auth_pass=xxxxx#xxxxx",
 		},
 		{
-			name: "sqlite3 benign fragment after non-secret query param preserved",
+			name: "sqlite3 fragment after non-secret query param masked",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2&mode=ro#frag",
-			want: "sqlite3:///data/app.db?_auth_pass=xxxxx&mode=ro#frag",
+			want: "sqlite3:///data/app.db?_auth_pass=xxxxx&mode=ro#xxxxx",
 		},
 		{
 			name: "duckdb s3 secret key",
 			loc:  "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=AKIA1&s3_secret_access_key=hunter2",
-			want: "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=AKIA1&s3_secret_access_key=xxxxx",
+			want: "duckdb:///data/x.duckdb?s3_region=xxxxx&s3_access_key_id=xxxxx&s3_secret_access_key=xxxxx",
 		},
 		{
 			name: "duckdb s3 secret key placeholder preserved",
@@ -1315,7 +1315,7 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 		{
 			name: "duckdb azure connection string unescaped",
 			loc:  "duckdb:///data/x.duckdb?azure_storage_connection_string=AccountName=x;AccountKey=hunter2",
-			want: "duckdb:///data/x.duckdb?azure_storage_connection_string=xxxxx",
+			want: "duckdb:///data/x.duckdb?xxxxx", // DuckDB doesn't read a param that has a ";".
 		},
 		{
 			name: "duckdb token query param",
@@ -1816,7 +1816,7 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 	require.Equal(t, "${env:ORIGIN}/data.csv?sig=xxxxx", location.Parse(drivertype.None, origin).Display())
 	require.Equal(t, "${env:ORIGIN}/data.csv?sig=", location.Parse(drivertype.None, origin).Stripped())
 	require.NotContains(t, location.Parse(drivertype.None, origin).Short(), "SignedCanary")
-	require.Equal(t, "data.csv?sig=xxxxx", location.Parse(drivertype.CSV, origin).Short())
+	require.Equal(t, "data.csv", location.Parse(drivertype.CSV, origin).Short())
 	const mysql = "${env:USER}:PasswordCanary?key=tail@tcp(db:3306)/reports"
 	require.Equal(t, "${env:USER}xxxxx", location.Parse(drivertype.MySQL, mysql).Short())
 	require.Equal(t, "${env:USER}:xxxxx@tcp(db:3306)/reports", location.Parse(drivertype.None, mysql).Short())
@@ -1941,7 +1941,7 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 		{
 			name:       "sqlite3 auth_pass containing hash",
 			loc:        "sqlite3:///data/app.db?_auth_pass=ab#cd",
-			wantRedact: "sqlite3:///data/app.db?_auth_pass=xxxxx",
+			wantRedact: "sqlite3:///data/app.db?_auth_pass=xxxxx#xxxxx",
 			wantStrip:  "sqlite3:///data/app.db?_auth_pass=",
 		},
 		{

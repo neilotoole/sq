@@ -326,8 +326,9 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			"bigquery://p/d?credentials_file=%7B%22client_secret%22%3A%22hunter2%22%7D", nil,
 			"open: hunter2", "open: xxxxx",
 		},
+		// Display masks what looks like a login in the path of a file.
+		{drivertype.SQLite, "sqlite3:exports/batch:2026@team.db", nil, "2026-12-28", "xxxxx-12-28"},
 		// It looks like a login, but Display shows it.
-		{drivertype.SQLite, "sqlite3:exports/batch:2026@team.db", nil, "2026-12-28", "2026-12-28"},
 		{drivertype.CSV, "https://h.example/photos/a:beta@v2/x.csv", nil, "beta", "beta"},
 		{drivertype.CSV, "https://h.example/photos/a:béta@v2/x.csv", nil, "béta", "béta"},
 		{drivertype.CSV, "https://h.example/photos/a:p%40b9@v2/x.csv", nil, "p%40b9", "p%40b9"},
@@ -395,7 +396,27 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		// net/url rejects these two.
 		{
 			drivertype.CSV, "ftp://alice:hunter2%zz@h.example/a.csv", nil,
-			"open ftp://alice:hunter2%zz@h.example/a.csv", "open ftp://alice:xxxxx@h.example/a.csv",
+			"open ftp://alice:hunter2%zz@h.example/a.csv", "open ftp://alice:xxxxx@xxxxx/xxxxx",
+		},
+		// It isn't an HTTP URL, so sq can't tell where the password ends.
+		{
+			drivertype.CSV, "sftp://u:hun/ter2@h/a.csv", nil,
+			"open sftp:/u:hun/ter2@h: no hun or ter2", "open sftp:/u:xxxxx@xxxxx: no xxxxx or xxxxx",
+		},
+		// DuckDB's error has the decoded value.
+		{
+			drivertype.DuckDB,
+			"duckdb:///tmp/x.duckdb?allowed_directories=%5B'https%3A%2F%2Fu%3Ahunter2%40b.example%2Fy'%5D", nil,
+			"config: allowed_directories=['https://u:hunter2@b.example/y']: hunter2",
+			"config: allowed_directories=xxxxx: xxxxx",
+		},
+		{
+			drivertype.DuckDB, "duckdb:///x/a.duckdb?threads=4&temp_directory=/t/hunter2&foo=true", nil,
+			"/x/a.duckdb a 4 /t/hunter2 true", "/x/a.duckdb a 4 /t/hunter2 true",
+		},
+		{
+			drivertype.SQLite, "sqlite3:x.db?_auth_pass=p%40ss1&foo=hunter3#hunter4", nil,
+			"x.db p@ss1 p%40ss1 hunter3 hunter4", "x.db xxxxx xxxxx xxxxx xxxxx",
 		},
 		{
 			drivertype.SQLite, `sqlite3://C:\data\app.db?_auth_pass=k3y`, nil,
@@ -1164,6 +1185,37 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.CSV, "/data/10:30@home.csv", false},
 		{drivertype.SQLite, "sqlite3:///data/10:30@home.db", false},
 		{drivertype.SQLite, "/data/x.db?_auth_pass=hunter2", true},
+		{drivertype.SQLite, "sqlite3:///x?mode=ro", false},
+		{drivertype.SQLite, "sqlite3:///data/x.db?_auth_user=alice&_auth_pass=hunter2&mode=ro", true},
+		{drivertype.SQLite, "sqlite3:///data/x.db?_auth_user=alice&mode=ro", false},
+		{drivertype.SQLite, "sqlite3:///data/x.db?_auth_pass=${env:PW}", false},
+		{drivertype.SQLite, "sqlite3://file:/data/a@b.db?mode=ro", false},
+		{drivertype.SQLite, "sqlite3://C:/data/x.db", false},
+		{drivertype.SQLite, ":memory:", false},
+		{drivertype.DuckDB, "duckdb://:memory:?threads=2", false},
+		{drivertype.DuckDB, "duckdb:///a#b.duckdb?threads=2", false},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?motherduck_token=x", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?allowed_paths=a", true},
+		{drivertype.DuckDB, "duckdb://https://h/x.duckdb", false},
+		{drivertype.DuckDB, "${env:DIR}/x.duckdb?threads=2", false},
+		{drivertype.DuckDB, "${env:DIR}/x.duckdb?motherduck_token=hunter2", true},
+		{drivertype.CSV, "/data/a=b?c#d.csv", false},
+		{drivertype.CSV, "${env:DIR}/actor.csv", false},
+		{drivertype.CSV, "${env:DIR}/me@corp/actor.csv", false},
+		{drivertype.CSV, "@stdin", false},
+		// Display masks all of these, because of the path.
+		{drivertype.DuckDB, "duckdb://alice:hun/ter2@h/d", false},
+		{drivertype.CSV, "/data/sftp://u:hun/ter2@h/a.csv", false},
+		{drivertype.CSV, "${env:BASE}ter2@h/a.csv", false},
+		// These are the URLs of something else.
+		{drivertype.CSV, "sftp://u:hunter2@h/a.csv", true},
+		{drivertype.DuckDB, "postgres://u:hunter2@h/d", true},
+		// The placeholder can be the start of an HTTP URL, whose ordinary params don't count.
+		{drivertype.CSV, "${env:URL}/a.csv?page=2", false},
+		{drivertype.CSV, "${env:URL}&page=2", false},
+		{drivertype.CSV, "${env:URL}/a.csv?sig=hunter2", true},
+		{drivertype.CSV, "${env:URL}/a.csv?hunter2", true},
+		{drivertype.CSV, "${env:URL}/a@b/${env:", true}, // It's malformed.
 		// Display escapes the space.
 		{drivertype.CSV, "https://h/my data.csv", false},
 		// The username of an HTTP URL can be a token.

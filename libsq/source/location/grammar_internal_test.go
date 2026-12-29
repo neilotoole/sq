@@ -17,6 +17,7 @@ var partKindNames = map[partKind]string{
 	partDatabase: "database",
 	partParam:    "param",
 	partFragment: "fragment",
+	partPath:     "path",
 }
 
 // partStrings returns each part of p as "kind=text", or "key=text" for a param.
@@ -112,7 +113,18 @@ func TestGrammarType(t *testing.T) {
 		{drivertype.Rqlite, "rqlite://h", drivertype.Rqlite},
 		{drivertype.Databricks, "https://h", drivertype.Databricks},
 		{drivertype.BigQuery, "bigquery://p/d", drivertype.BigQuery},
-		{drivertype.CSV, "mysql://h", drivertype.None},
+		{drivertype.None, "duckdb:///x", drivertype.DuckDB},
+		{drivertype.None, "sqlite3:///x", drivertype.SQLite},
+		{drivertype.None, "sqlite3:/x", drivertype.None},
+		{drivertype.None, "SQLITE3:///x", drivertype.None},
+		{drivertype.DuckDB, "mysql://h", drivertype.DuckDB},
+		{drivertype.SQLite, "/a/b.db", drivertype.SQLite},
+		{drivertype.CSV, "mysql://h", drivertype.CSV},
+		{drivertype.CSV, "/a.csv", drivertype.CSV},
+		{drivertype.CSV, "", drivertype.CSV},
+		{drivertype.CSV, "${env:URL}", drivertype.CSV},
+		{drivertype.JSONL, "HTTPS://h/a.jsonl", drivertype.None},
+		{"ppl", "/a.xml", drivertype.None},
 	} {
 		d := locData{typ: tc.typ, text: tc.text}
 		require.Equal(t, tc.want, d.grammarType(), "%s %q", tc.typ, tc.text)

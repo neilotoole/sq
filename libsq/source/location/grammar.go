@@ -23,6 +23,7 @@ const (
 	syntaxADO      // SQL Server's "server=db;password=..."
 	syntaxODBC     // SQL Server's "odbc:server=db;password={...}"
 	syntaxBigQuery // "bigquery://project/dataset?params"
+	syntaxFile     // the path of a file, which can have params for a database
 )
 
 // partKind is the kind of a part of a location.
@@ -36,6 +37,7 @@ const (
 	partDatabase
 	partParam    // a URL's param, or a field of a keyword string
 	partFragment // what follows the "#" of a URL
+	partPath     // the path of a file
 )
 
 // part is a part of a location. It can be empty, as the password is in
@@ -63,7 +65,7 @@ type parsed struct {
 	refs      []span // the placeholders
 	parts     []part // in order, without any placeholder that's a whole param or field
 	authority span   // a URL's userinfo and hosts. It's zero if the text isn't a URL
-	prefix    int    // the end of the placeholders that the text starts with, or 0
+	prefix    int    // the end of the placeholders that the text starts with, if it isn't parsed, or 0
 	syntax    syntax
 	userinfo  bool // a URL that has a user, which can be empty
 	bareIPv6  bool // a URL whose host is an IPv6 address without brackets
@@ -94,31 +96,45 @@ func (p parsed) isURL() bool {
 	return p.syntax == syntaxPostgresURL || p.syntax == syntaxURL || p.syntax == syntaxBigQuery
 }
 
-// HasGrammar returns true if sq has a grammar for the locations of driver typ.
-func HasGrammar(typ drivertype.Type) bool {
-	return locData{typ: typ}.grammarType() != drivertype.None
+// isKeywords returns true if p is a keyword string, whose fields aren't encoded as those of a URL
+// are.
+func (p parsed) isKeywords() bool {
+	return p.syntax == syntaxPostgresKeywords || p.syntax == syntaxADO || p.syntax == syntaxODBC
+}
+
+// IsServer returns true if typ's locations are of a server, not of a file. It returns false for
+// drivertype.None, and for a driver that the user defines, which reads files.
+func IsServer(typ drivertype.Type) bool {
+	switch typ { //nolint:exhaustive
+	case drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
+		drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks, drivertype.BigQuery:
+		return true
+	default:
+		return false
+	}
 }
 
 // grammarType returns the driver whose grammar reads d, or drivertype.None if there's
-// none. If d has no type, the scheme says which it is.
+// none. If d has no type, the scheme says which it is. There's none yet for the HTTP URL of a
+// document, or for a driver that the user defines.
 func (d locData) grammarType() drivertype.Type {
-	switch d.typ { //nolint:exhaustive
-	case drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
-		drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks, drivertype.BigQuery:
+	switch {
+	case IsServer(d.typ), isFileDB(d.typ), isDocument(d.typ) && !hasHTTPScheme(d.text):
 		return d.typ
-	case drivertype.None:
+	case d.typ == drivertype.None:
 		if IsPostgresURL(d.text) {
 			return drivertype.Pg
 		}
-		if hasScheme(d.text, string(drivertype.BigQuery), false) {
-			return drivertype.BigQuery
+		for _, typ := range []drivertype.Type{drivertype.BigQuery, drivertype.SQLite, drivertype.DuckDB} {
+			if hasScheme(d.text, string(typ), false) {
+				return typ
+			}
 		}
 		for typ, rules := range urlGrammars {
 			if hasScheme(d.text, string(typ), rules.anyCase) {
 				return typ
 			}
 		}
-	default:
 	}
 	return drivertype.None
 }
@@ -127,7 +143,8 @@ func (d locData) grammarType() drivertype.Type {
 // to it. It returns false if there's no grammar for d.
 //
 // If the text starts with a placeholder, nothing after it is parsed, because the
-// placeholder can supply anything, including the scheme.
+// placeholder can supply anything, including the scheme. But for a file, if there's no "@"
+// after it, it's read as the start of the path.
 func (d locData) parse() (parsed, bool) {
 	p := parsed{typ: d.grammarType()}
 	switch {
@@ -139,6 +156,8 @@ func (d locData) parse() (parsed, bool) {
 		p.syntax = syntaxPostgresKeywords
 	case p.typ == drivertype.BigQuery:
 		p.syntax = syntaxBigQuery
+	case isFileDB(p.typ), isDocument(p.typ):
+		p.syntax = syntaxFile
 	case p.typ != drivertype.MSSQL || strings.HasPrefix(d.text, "sqlserver://"):
 		p.syntax = syntaxURL
 	case strings.HasPrefix(d.text, odbcPrefix):
@@ -147,7 +166,11 @@ func (d locData) parse() (parsed, bool) {
 		p.syntax = syntaxADO
 	}
 
-	if p.err = p.setShape(d.text, d.resolved); p.err != nil || p.prefix > 0 {
+	p.err = p.setShape(d.text, d.resolved)
+	if p.syntax == syntaxFile && !containsAtSign(p.shape[p.prefix:]) {
+		p.prefix = 0
+	}
+	if p.err != nil || p.prefix > 0 {
 		return p, true
 	}
 	switch p.syntax {
@@ -163,6 +186,8 @@ func (d locData) parse() (parsed, bool) {
 		p.err = p.parseODBC()
 	case syntaxBigQuery:
 		p.err = p.parseBigQuery()
+	case syntaxFile:
+		p.err = p.parseFile()
 	case syntaxNone:
 		// There's no grammar, so it returned above.
 	}

@@ -73,8 +73,8 @@ func PostgresSettings(l Loc) map[string]string {
 			if p.isURL() || pt.key != "user" || val != "" {
 				settings[pt.key] = val
 			}
-		case partFragment:
-			// A Postgres URL has none.
+		case partFragment, partPath:
+			// A Postgres location has none.
 		}
 	}
 	return settings
@@ -133,7 +133,7 @@ func ParseURL(typ drivertype.Type, text string) (parts, params url.Values, err e
 		case partPort:
 			ports := parts["port"]
 			ports[len(ports)-1] = ":" + value
-		case partUser, partPassword, partDatabase, partFragment:
+		case partUser, partPassword, partDatabase, partFragment, partPath:
 			parts.Set(partKindNames[pt.kind], value)
 		case partParam:
 			name := span{pt.whole.start, pt.start - 1}

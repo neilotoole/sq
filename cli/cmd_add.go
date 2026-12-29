@@ -616,10 +616,10 @@ func requireKeyringEntries(ctx context.Context, loc location.Loc) error {
 	return nil
 }
 
-// driverForHandle returns the type to suggest a handle for: the value of --driver if sq has a
-// grammar for its locations, or else drivertype.None, which leaves it to the location's scheme.
+// driverForHandle returns the type to suggest a handle for: the value of --driver if it's the
+// driver of a server, or else drivertype.None, which leaves it to the location's scheme.
 func driverForHandle(cmd *cobra.Command) drivertype.Type {
-	if typ := driverFlagType(cmd); location.HasGrammar(typ) {
+	if typ := driverFlagType(cmd); location.IsServer(typ) {
 		return typ
 	}
 	return drivertype.None

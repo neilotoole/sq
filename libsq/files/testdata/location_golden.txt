@@ -1192,6 +1192,21 @@
 ### csv_p_9
 "sourceHash: ce205e44\ndownload dir: 7b5eafcc"
 
+### csv_path_1
+"sourceHash: 7c68ee76\ndownload dir: 5b045038"
+
+### csv_path_2
+"sourceHash: c038852c\ndownload dir: bf8bdf33"
+
+### csv_ref_1
+"sourceHash: 6103e52\ndownload dir: 8bb12d68"
+
+### csv_ref_2
+"sourceHash: a4a3ba37\ndownload dir: 48a9ef72"
+
+### csv_scheme_1
+"sourceHash: 9bf5e4aa\ndownload dir: 4099a1b8"
+
 ### csv_spec_1
 "sourceHash: cecdf7ed\ndownload dir: 8b4d07f0"
 
@@ -1786,6 +1801,9 @@
 ### dk_bare_scheme_1
 "sourceHash: 6cf79eec\ndownload dir: 23423f89"
 
+### dk_dirs_1
+"sourceHash: 8daad308\ndownload dir: fe8e73d0"
+
 ### dk_fileuri_1
 "sourceHash: 7a404add\ndownload dir: 280585e8"
 
@@ -2062,6 +2080,12 @@
 ### dk_lit_9
 "sourceHash: 6919dc09\ndownload dir: fa20cda4"
 
+### dk_login_1
+"sourceHash: 690e9a5\ndownload dir: bfd16135"
+
+### dk_login_2
+"sourceHash: 26139309\ndownload dir: ae168423"
+
 ### dk_memory_1
 "sourceHash: 3710740f\ndownload dir: ae14d08a"
 
@@ -2071,11 +2095,17 @@
 ### dk_noscheme_1
 "sourceHash: ff2f7785\ndownload dir: 726069a2"
 
+### dk_params_1
+"sourceHash: 92ad54ce\ndownload dir: 24cd0f81"
+
 ### dk_path_1
 "sourceHash: 6a1b2a19\ndownload dir: c131cafa"
 
 ### dk_relative_1
 "sourceHash: f69d690a\ndownload dir: aa688f5a"
+
+### dk_scheme_1
+"sourceHash: 94ea0556\ndownload dir: f672c338"
 
 ### dk_tmpl_param_1
 "sourceHash: 75c7d60d\ndownload dir: ec477136"
@@ -2088,6 +2118,9 @@
 
 ### dk_val_ref_1
 "sourceHash: 1bcf4c32\ndownload dir: 2d258199"
+
+### json_scheme_1
+"sourceHash: bed82ad0\ndownload dir: bb7e9f7f"
 
 ### ms_ado_1
 "sourceHash: 904d2863\ndownload dir: ee5b837b"
@@ -4837,6 +4870,9 @@
 ### sl_noscheme_1
 "sourceHash: 19dd4e46\ndownload dir: 7949808c"
 
+### sl_params_1
+"sourceHash: d0725dfb\ndownload dir: 6d70b61"
+
 ### sl_path_1
 "sourceHash: b159ea5\ndownload dir: 54267af4"
 
@@ -4869,4 +4905,7 @@
 
 ### xlsx_local_1
 "sourceHash: ff4ce8d7\ndownload dir: 95030265"
+
+### xlsx_scheme_1
+"sourceHash: ccd15aaf\ndownload dir: f1ed49fb"
 

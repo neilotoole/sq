@@ -592,7 +592,7 @@ func (p parsed) shortDatabricks(text string) string {
 			case name == "schema" && schema == "":
 				schema = value
 			}
-		case partPassword, partDatabase, partFragment:
+		case partPassword, partDatabase, partFragment, partPath:
 		}
 	}
 	return joinDatabricks(user, host, port, catalog, schema)

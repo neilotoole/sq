@@ -7,6 +7,9 @@
 ### dk_bare_scheme_1
 "rw: error: invalid duckdb location: \"duckdb:sakila.duckdb\"\nro: error: invalid duckdb location: \"duckdb:sakila.duckdb\"\nro_explicit: error: invalid duckdb location: \"duckdb:sakila.duckdb\"\n"
 
+### dk_dirs_1
+"rw: /tmp/x.duckdb?allowed_directories=%5B'https%3A%2F%2Fu%3Ahunter2%40b.invalid%2Fy'%5D\nro: /tmp/x.duckdb?allowed_directories=%5B'https%3A%2F%2Fu%3Ahunter2%40b.invalid%2Fy'%5D&access_mode=READ_ONLY\nro_explicit: /tmp/x.duckdb?allowed_directories=%5B'https%3A%2F%2Fu%3Ahunter2%40b.invalid%2Fy'%5D&access_mode=READ_ONLY\n"
+
 ### dk_fileuri_1
 "rw: error: invalid duckdb location: \"file:/data/sakila.duckdb?mode=ro\"\nro: error: invalid duckdb location: \"file:/data/sakila.duckdb?mode=ro\"\nro_explicit: error: invalid duckdb location: \"file:/data/sakila.duckdb?mode=ro\"\n"
 
@@ -283,6 +286,12 @@
 ### dk_lit_9
 "rw: path/to/sakila.db\nro: path/to/sakila.db?access_mode=READ_ONLY\nro_explicit: path/to/sakila.db?access_mode=READ_ONLY\n"
 
+### dk_login_1
+"rw: alice:hun/ter2@h.invalid/d\nro: alice:hun/ter2@h.invalid/d?access_mode=READ_ONLY\nro_explicit: alice:hun/ter2@h.invalid/d?access_mode=READ_ONLY\n"
+
+### dk_login_2
+"rw: https://alice:hun/ter2@h.invalid/x.duckdb\nro: https://alice:hun/ter2@h.invalid/x.duckdb?access_mode=READ_ONLY\nro_explicit: https://alice:hun/ter2@h.invalid/x.duckdb?access_mode=READ_ONLY\n"
+
 ### dk_memory_1
 "rw: error: invalid duckdb location: \":memory:\"\nro: error: invalid duckdb location: \":memory:\"\nro_explicit: error: invalid duckdb location: \":memory:\"\n"
 
@@ -292,11 +301,17 @@
 ### dk_noscheme_1
 "rw: error: invalid duckdb location: \"/data/sakila.duckdb\"\nro: error: invalid duckdb location: \"/data/sakila.duckdb\"\nro_explicit: error: invalid duckdb location: \"/data/sakila.duckdb\"\n"
 
+### dk_params_1
+"rw: /data/a#b.duckdb?threads=2&memory_limit=1GB&app_token=s3cret#t0ken\nro: /data/a#b.duckdb?threads=2&memory_limit=1GB&app_token=s3cret#t0ken\nro_explicit: error: duckdb: cannot open @dk_params_1 read-only: its file path contains '#'\n"
+
 ### dk_path_1
 "rw: /data/sakila.duckdb\nro: /data/sakila.duckdb?access_mode=READ_ONLY\nro_explicit: /data/sakila.duckdb?access_mode=READ_ONLY\n"
 
 ### dk_relative_1
 "rw: error: invalid duckdb location: \"data/sakila.duckdb\"\nro: error: invalid duckdb location: \"data/sakila.duckdb\"\nro_explicit: error: invalid duckdb location: \"data/sakila.duckdb\"\n"
+
+### dk_scheme_1
+"rw: error: invalid duckdb location: \"postgres://alice:hunter2@h.invalid/d\"\nro: error: invalid duckdb location: \"postgres://alice:hunter2@h.invalid/d\"\nro_explicit: error: invalid duckdb location: \"postgres://alice:hunter2@h.invalid/d\"\n"
 
 ### dk_tmpl_param_1
 "rw: /data/sakila.db?motherduck_token=s3cret\nro: /data/sakila.db?motherduck_token=s3cret&access_mode=READ_ONLY\nro_explicit: /data/sakila.db?motherduck_token=s3cret&access_mode=READ_ONLY\n"

@@ -706,6 +706,9 @@
 ### sl_noscheme_1
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
+### sl_params_1
+"rw: file://<tmp>/data/x.db?_auth_user=alice&_auth_pass=hunter2&_fk=1&mode=ro&app_token=s3cret&_txlock=immediate#t0ken\nro: file://<tmp>/data/x.db?_auth_user=alice&_auth_pass=hunter2&_fk=1&mode=ro&app_token=s3cret#t0ken\nro_explicit: file://<tmp>/data/x.db?_auth_user=alice&_auth_pass=hunter2&_fk=1&mode=ro&app_token=s3cret#t0ken\n"
+
 ### sl_path_1
 "rw: file://<tmp>/data/sakila.db?_txlock=immediate\nro: file://<tmp>/data/sakila.db?mode=rw\nro_explicit: file://<tmp>/data/sakila.db?mode=ro\n"
 

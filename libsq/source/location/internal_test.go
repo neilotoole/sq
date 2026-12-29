@@ -1145,6 +1145,27 @@ var dsnPositions = []struct {
 	{drivertype.Pg, "host=db user=alice password=%s dbname=sakila"},
 	{drivertype.MySQL, "alice:%s@tcp(db:3306)/sakila"},
 	{drivertype.MySQL, "mysql://alice@db:3306/sakila%%3Fapp_token%%3D%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?motherduck_token=%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2&allowed_paths=%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2;%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?a%%zz%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?0%s"},
+	{drivertype.DuckDB, "duckdb:///a#b.duckdb?threads=2#%s"},
+	{drivertype.DuckDB, "duckdb://alice:12/%s@h/d"},
+	{drivertype.DuckDB, "duckdb://alice:12?threads=%s@h/d"},
+	{drivertype.DuckDB, "duckdb://https://alice:12/%s@h/x.duckdb"},
+	{drivertype.DuckDB, "postgres://alice:%s@h/d"},
+	{drivertype.SQLite, "sqlite3:///x.db?_auth_pass=%s"},
+	{drivertype.SQLite, "sqlite3:x.db?_AUTH_PASS=%s"},
+	{drivertype.SQLite, "/data/x.db?_auth_salt=%s"},
+	{drivertype.SQLite, "sqlite3:///data/alice:%s@h.db"},
+	{drivertype.CSV, "/data/alice:%s@h.csv"},
+	{drivertype.CSV, "sftp://alice:%s@h/a.csv"},
+	{drivertype.CSV, "sftp://alice:12/%s@h/a.csv"},
+	{drivertype.CSV, "${env:B}?sig=%s"},
+	{drivertype.CSV, "${env:B}/a.csv?0%s"},
+	{drivertype.CSV, "${env:B}&page=%s"},
+	{drivertype.CSV, "${env:B}%s@h/a.csv"},
 }
 
 // postgresPositions are Postgres locations with "%s" in a place where a password,
@@ -1261,6 +1282,10 @@ func FuzzLoc(f *testing.F) {
 		parsers := []func(drivertype.Type, string) Loc{Parse, ParseLiteral}
 		check := func(name string, fn func(Loc) string, typ drivertype.Type, position string) {
 			loc, otherLoc := fmt.Sprintf(position, pw), fmt.Sprintf(position, other)
+			parsers := parsers
+			if strings.HasPrefix(position, "${") {
+				parsers = parsers[:1] // If it's resolved, "${env:B}?x=y" is the name of a file.
+			}
 			for _, parse := range parsers {
 				got := fn(parse(typ, loc))
 				leaks := strings.Contains(got, pw) && !strings.Contains(fn(parse(typ, otherLoc)), pw)
