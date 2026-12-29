@@ -106,8 +106,8 @@ location: postgres://sakila:p_ssW0rd@localhost:5432/sakila
 
 Full output: [`source-sakila_pg-overview-reveal.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview-reveal.yaml)
 
-If the location is a [placeholder](/docs/secrets#placeholders), such as `${keyring:...}`, you see the
-placeholder. Use `--expand` to see the real location, and add `--reveal` to see the password in it.
+If the location has a [placeholder](/docs/secrets#placeholders) in it, such as `${keyring:...}`, you
+see the placeholder. Use `--expand` to see its value, and add `--reveal` if that's a password.
 See [Expanding placeholders](/docs/secrets#expanding-placeholders).
 
 ### `name` {#source-name}

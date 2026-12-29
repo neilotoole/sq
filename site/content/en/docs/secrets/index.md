@@ -71,6 +71,8 @@ A keyring is where your operating system keeps passwords, encrypted. It's unlock
 [gnome-keyring]: https://wiki.gnome.org/Projects/GnomeKeyring
 [kwallet]: https://apps.kde.org/kwalletmanager5/
 
+<span id="keep-only-the-password-in-the-keyring"></span>
+
 ### Add a source
 
 Use `--store keyring`. With `-p`, `sq` prompts for the password, so it doesn't end up in your shell
@@ -79,21 +81,17 @@ history:
 ```shell
 $ sq add postgres://alice@db.acme.com/sales --handle @sales_db -p --store keyring
 Password: [ENTER]
-@sales_db  postgres  ${keyring:j2k7m3pxtz}
+@sales_db  postgres  alice@db.acme.com/sales
 ```
 
-`sq` saves the whole location in the keyring, not only the password. In `sq.yml`, the location is a
-placeholder with the ID of the keyring entry, `j2k7m3pxtz`:
+`sq` saves the password in the keyring. In `sq.yml`, a placeholder takes its place, with the ID of
+the keyring entry, `j2k7m3pxtz`:
 
 ```yaml
 - handle: "@sales_db"
   driver: postgres
-  location: ${keyring:j2k7m3pxtz}
+  location: postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sales
 ```
-
-The server and the user name are in the keyring too, so `sq.yml` and `sq ls -v` don't show them. To
-see them, use [`sq ls -v --expand`](#expanding-placeholders), or
-[keep only the password in the keyring](#keep-only-the-password-in-the-keyring) instead.
 
 To check that `sq` can get the password and connect, use [`sq ping`](/docs/cmd/ping):
 
@@ -107,8 +105,12 @@ CSV file on a website, or DuckDB's `s3_secret_access_key` parameter:
 
 ```shell
 $ sq add 'https://acme.com/sales.csv?token=abc123' --handle @sales_csv --store keyring
-@sales_csv  csv  ${keyring:8q64fjvv7x}
+@sales_csv  csv  sales.csv
 ```
+
+If there's more than one secret, each has its own keyring entry. `sq add` gives an error if it can't
+tell which part of the location is the secret. That's usually because the password has a special
+character in it, such as `/`, that isn't [encoded](#url-encoding).
 
 To always use the keyring when you add a source with a password or other secret, set
 [`secrets.store`](/docs/config#secretsstore):
@@ -125,49 +127,39 @@ If `sq.yml` already contains passwords or other secrets, use
 ```shell
 $ sq config keyring migrate --all
 HANDLE       STATUS   DETAIL
-@sales_db    migrate  ${keyring:<new-id>}
-@billing_db  skip     has both a secret and a placeholder
+@sales_db    migrate  postgres://alice:${keyring:<new-id>}@db.acme.com/sales
+@billing_db  migrate  postgres://bob:${keyring:<new-id>}@${env:DB_CLUSTER}.db.acme.com/billing
+@hr_db       skip     invalid mysql location: invalid port at byte 15
 Proceed with migration? [y/N] y
-HANDLE     STATUS    DETAIL
-@sales_db  migrated  ${keyring:j2k7m3pxtz}
+HANDLE       STATUS    DETAIL
+@sales_db    migrated  postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sales
+@billing_db  migrated  postgres://bob:${keyring:b1j5adn52w}@${env:DB_CLUSTER}.db.acme.com/billing
 ```
 
-It moves the whole location of each source that has a secret. That's anything that `sq ls -v`
-[hides](#redaction).
+It moves each password or other secret, and leaves the rest of the location in `sq.yml`. For a
+database server, a secret is anything that `sq ls -v` [hides](#redaction).
 
-It can't move a location that already has a placeholder. `migrate` puts the whole location in one
-keyring entry, and `sq` [doesn't look for placeholders](#placeholders) inside an entry. Here, the
-location of `@billing_db` is `postgres://bob:hunter2@${env:DB_CLUSTER}.db.acme.com/billing`, so its
-password stays in `sq.yml`. To move only the password, see the next section.
+If `sq` can't tell which part of a location is the secret, it lists the source as `skip`, and the
+secret stays in `sq.yml`. Here, the location of `@hr_db` is `mysql://carol:hunt/er2@db.acme.com/hr`.
+The `/` in the password isn't [encoded](#url-encoding), so `sq` can't read it. Correct the location
+with [`sq config edit @hr_db`](/docs/cmd/config-edit), and then run `migrate` again.
 
 Older copies of `sq.yml` still contain the passwords. They can be in git, or in the
 [backup](/docs/config#upgrades) that `sq` makes when it upgrades the file. Delete the copies, or
 change the passwords.
 
-### Keep only the password in the keyring
+### Share a password
 
-`--store keyring` and `migrate` put the whole location in the keyring. You can put only the
-password there instead, and keep the rest of the location in `sq.yml`. It takes a few more steps,
-but then:
-
-- **You can see where a source connects.** `sq ls -v` shows the server and the user name. With the
-  whole location in the keyring, it shows only `${keyring:j2k7m3pxtz}`, unless you add `--expand`.
-- **A password is easier to change.** You [type only the new password](#change-a-password), and not
-  the whole location.
-- **Sources can share a password.** They use the same placeholder, so when the password changes,
-  you update it in one place.
-- **You can use other placeholders too.** For example, an [envar](#env) can choose the server.
-
-First, save the password with [`sq config keyring create`](/docs/cmd/config-keyring-create). You
-don't need to open Keychain Access or a similar app: `sq` adds the entry to your OS keyring for
-you. Choose any name for it, such as `sales_pw`:
+Sources can share a keyring entry, so when the password changes, you update it in one place. First,
+save the password with [`sq config keyring create`](/docs/cmd/config-keyring-create). Choose any
+name for it, such as `sales_pw`:
 
 ```shell
 $ sq config keyring create sales_pw -p
 Password: [ENTER]
 ```
 
-Then add the source, with a placeholder where the password would be:
+Then add each source, with a placeholder where the password would be:
 
 ```shell
 $ sq add 'postgres://alice:${keyring:sales_pw}@db.acme.com/sales' --handle @sales_db
@@ -176,54 +168,36 @@ $ sq add 'postgres://alice:${keyring:sales_pw}@db.acme.com/sales' --handle @sale
 
 The single quotes stop your shell from replacing the `${…}` itself.
 
-If you've already added the source, use [`sq config edit @sales_db`](/docs/cmd/config-edit) instead.
-It opens the source's config in your editor. Change the location to:
-
-```yaml
-location: postgres://alice:${keyring:sales_pw}@db.acme.com/sales
-```
-
-Now `sq ls -v` shows everything except the password:
-
-```shell
-$ sq ls -v
-HANDLE     ACTIVE  DRIVER    LOCATION                                  OPTIONS
-@sales_db  active  postgres  postgres://alice:xxxxx@db.acme.com/sales
-```
-
-You can do the same for a secret that's somewhere else in the location. If it has special
-characters, [encode them](#url-encoding).
-
-```yaml
-location: duckdb:///data/sales.duckdb?s3_secret_access_key=${keyring:s3_key}
-```
+If you've already added a source, use [`sq config edit @sales_db`](/docs/cmd/config-edit) instead.
+It opens the source's config in your editor, where you can change the location.
 
 ### Change a password
 
-If only the password is in the keyring, update its keyring entry:
+[`sq ls -v`](/docs/cmd/ls) shows the ID of the source's keyring entry:
 
 ```shell
-$ sq config keyring update sales_pw -p
-Password: [ENTER]
+$ sq ls -v
+HANDLE     ACTIVE  DRIVER    LOCATION                                                  OPTIONS
+@sales_db  active  postgres  postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sales
 ```
 
-If you used `--store keyring` or `migrate`, the keyring entry contains the whole location, and not
-only the password. To see what it contains now, use
-[`sq config keyring get`](/docs/cmd/config-keyring-get) with `--reveal`:
-
-```shell
-$ sq config keyring get j2k7m3pxtz --reveal
-postgres://alice:hunter2@db.acme.com/sales
-```
-
-Then update the entry. Type the whole location at the prompt, with the new password in it, such as
-`postgres://alice:NEW_PASSWORD@db.acme.com/sales`. If the password has special characters,
-[encode them](#url-encoding).
+Update that entry, and type the new password at the prompt:
 
 ```shell
 $ sq config keyring update j2k7m3pxtz -p
 Password: [ENTER]
 ```
+
+If the password is the user's password in a URL, as here, type the real password. If it's anywhere
+else, type it as the location needs it: see [URL encoding](#url-encoding).
+
+<span id="whole-location"></span>
+
+In `sq` v0.59.0 and earlier, `--store keyring` and `migrate` put the whole location in the keyring.
+Such a source still works. In `sq ls -v`, its location is only a placeholder,
+`${keyring:j2k7m3pxtz}`. To change its password, update the entry with the whole location, such as
+`postgres://alice:NEW_PASSWORD@db.acme.com/sales`. To see what's in the entry now, use
+[`sq config keyring get`](/docs/cmd/config-keyring-get) with `--reveal`.
 
 <span id="managing-keyring-entries"></span>
 
@@ -368,8 +342,8 @@ that's ordinary text.
 
 If a location has any placeholder, you can't use `sq add` with `-p` or `--store`. So, if you use a
 placeholder for the server, use one for the password too. If you type the password in the location
-instead, `sq` saves it in `sq.yml`, even if [`secrets.store`](/docs/config#secretsstore) is
-`keyring`, and prints a warning.
+instead, `sq` saves it in `sq.yml`, unless [`secrets.store`](/docs/config#secretsstore) is
+`keyring`.
 
 <span id="verifying-a-source"></span>
 <span id="verifying-placeholders-resolve"></span>
@@ -401,7 +375,11 @@ them depends on where the placeholder is:
 - **The user or password** (`postgres://alice:${env:SALES_PW}@…`): save the real password. `sq`
   encodes it. If you encode it too, the password is wrong.
 - **Anywhere else, or the whole location:** `sq` uses the value as it is. If it's part of a URL,
-  encode it yourself. For example, a password of `a@b` is `a%40b`.
+  encode it yourself. For example, a password of `a@b` is `a%40b`. In a string of fields, such as
+  `host=db password=${env:SALES_PW}`, a value that has a space, a quote or a `;` in it can need
+  quotes around it, and a `\` before some characters.
+
+There's one exception. In a URL with several servers, if one has a port and the last doesn't, as in `db1:5432,db2`, `sq` uses the user and password as they are too.
 
 If you type the password at `sq add`'s `-p` prompt, `sq` always encodes it for you.
 
@@ -426,7 +404,8 @@ If you type the password at the `-p` prompt, or it comes from a placeholder, use
 
 ## How `sq` hides passwords
 
-When `sq` shows a location, it shows the password as `xxxxx`. If the password is in `sq.yml`, use
+When `sq` shows a location, it shows the password as `xxxxx`. A placeholder isn't a secret, so `sq`
+shows it. If the password is in `sq.yml`, use
 `--reveal` to see it:
 
 ```shell
@@ -452,23 +431,23 @@ Suppose that the password is in the keyring, so `sq.yml` contains only a placeho
 location: postgres://alice:${keyring:sales_pw}@db.acme.com/sales
 ```
 
-`--reveal` shows what's in `sq.yml`, so you see the placeholder, and not the password. To see the
-password, add `--expand`, which replaces each placeholder with its real value:
+`sq ls -v` shows the placeholder, and not the password. So does `--reveal`, because it shows what's
+in `sq.yml`. To see the password, add `--expand`, which replaces each placeholder with its real
+value:
 
 <div class="wide-table">
 
 | Command                      | Location that you see                                    |
 | ---------------------------- | -------------------------------------------------------- |
-| `sq ls -v`                   | `postgres://alice:xxxxx@db.acme.com/sales`               |
+| `sq ls -v`                   | `postgres://alice:${keyring:sales_pw}@db.acme.com/sales` |
 | `sq ls -v --reveal`          | `postgres://alice:${keyring:sales_pw}@db.acme.com/sales` |
 | `sq ls -v --expand`          | `postgres://alice:xxxxx@db.acme.com/sales`               |
 | `sq ls -v --expand --reveal` | `postgres://alice:hunter2@db.acme.com/sales`             |
 
 </div>
 
-`--expand` on its own still hides the password. It's more useful if the whole location is in the
-keyring: `sq ls -v` then shows only `${keyring:j2k7m3pxtz}`, and `--expand` shows you the server
-and the user name.
+`--expand` on its own still hides the password. It's more useful for a placeholder that isn't a
+secret, such as `${env:DB_CLUSTER}`, or that has the whole location in it.
 
 Both flags work with any command that shows a location, such as [`sq src`](/docs/cmd/src),
 [`sq ls`](/docs/cmd/ls) and [`sq inspect`](/docs/cmd/inspect). For [`sq ping`](/docs/cmd/ping), use

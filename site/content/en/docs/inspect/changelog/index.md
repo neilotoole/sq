@@ -64,6 +64,9 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
 - With `--expand`, [`location`](/docs/inspect/source#source-location) now masks a secret parameter,
   such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as
   `${a:b}`. Before, the value was shown. To show it, add `--reveal`. ([#2409], [#2493], [#2506])
+- [`location`](/docs/inspect/source#source-location) now shows a placeholder for a password, as in
+  `postgres://alice:${env:PW}@db.acme.com/sales`. Before, it was `xxxxx`. If your script looks for
+  `xxxxx`, allow for a placeholder too. ([#PRNUM])
 
 ### Table output
 

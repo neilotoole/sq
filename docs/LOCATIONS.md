@@ -65,9 +65,9 @@ There are also:
   location: invalid port at byte 15`. It's nil if no grammar reads the location.
 - `Ambiguous`, which says when an error could quote part of the password. See
   [Ambiguous locations](#ambiguous-locations).
-- `HasSecret`, which says whether there's a secret in the text itself. That's anything that `Display`
-  masks, except for a placeholder, an empty password, or part of a file's path.
-  `sq config keyring migrate` and `sq add` use it to decide what goes in the keyring.
+- `MoveSecrets`, which replaces each secret with a placeholder. `sq config keyring migrate` and
+  `sq add` use it to put the secrets in the keyring. See [Moving secrets](#moving-secrets).
+- `WithoutLogin`, which removes the user and password of a URL.
 - `WithDatabase` and `EditParams`, which change the database or params of a Postgres URL, and leave
   the rest of the text as it is. They return an error for a keyword string, or if the text has a
   placeholder.
@@ -175,7 +175,7 @@ Otherwise, only these parts are masked. "Param" also means a field of a keyword 
 
 | Part                                                                                                   | Example                                   | Shown as                          | Reason                                                                  |
 | ------------------------------------------------------------------------------------------------------ | ----------------------------------------- | --------------------------------- | ----------------------------------------------------------------------- |
-| The password of a URL, even if it's empty or a placeholder                                             | `mysql://alice:${env:PW}@h/d`             | `mysql://alice:xxxxx@h/d`         | Nothing in this position is ever shown                                  |
+| The password of a URL, even if it's empty, unless it's only placeholders                               | `mysql://alice:hunter${env:PW}@h/d`       | `mysql://alice:xxxxx@h/d`         | A placeholder isn't a secret, but what's next to it can be              |
 | If a URL has no password, what follows the first placeholder in its user                               | `mysql://${env:U}hunter2@h/d`             | `mysql://${env:U}xxxxx@h/d`       | `U` can be `alice:`                                                     |
 | The value of a param that isn't on the safe list                                                       | `mysql://h/d?foo=hunter2&tls=true`        | `mysql://h/d?foo=xxxxx&tls=true`  | `sq` can't tell if it's a secret                                        |
 | All of a param that has no `=`, or that the library drops                                              | `mysql://h/d?hunter2&x=1;y=hunter2&tls`   | `mysql://h/d?xxxxx&xxxxx&tls`     | It can be part of a password, or have other params in it                |
@@ -194,7 +194,8 @@ Otherwise, only these parts are masked. "Param" also means a field of a keyword 
   a secret.
 - A login or a `=` counts if it's encoded too. In `sqlserver://h?app name=x%3Bpassword%3Dhunter2`,
   the value of `app name` is masked.
-- A value that's empty, or only placeholders, is shown: `postgres://h/d?password=${env:PW}`.
+- The value of a param that's empty, or only placeholders, is shown:
+  `postgres://h/d?password=${env:PW}`.
 - In the value of `user`, or a param that means the same, any `:` counts as a login. In the value of
   `host`, a `:` counts unless it's before a port, or in an IPv6 address or the path of a socket. The
   server in a SQL Server keyword string can also start with a protocol, as in `tcp:db,1433`.
@@ -222,8 +223,6 @@ rqlite, Cassandra and Databricks follow the rules for a URL. These are different
 - The path is masked in full if it has the URL of something else in it, with a login, or if it's a
   server's connection string: `password=` or `pwd=`, and another field such as `user=`.
 - For HTTP, the name of a param can have any character, such as `$limit`.
-- `HasSecret` doesn't count the path of a file. Nor does it count a file's param that's probably
-  ordinary, such as `?page=2`, although `Display` masks it.
 
 ### Short and stripped
 
@@ -244,6 +243,29 @@ string, it's the same as `Display`. For two drivers, a `database` param matters 
 - It's empty if the location is masked in full, if there's text after a placeholder at the start, or
   if the result would be masked in full. `postgres://IAM%3Aalice@h/d` would be, so it's empty for
   `postgres://IAM%3Aalice:hunter2@h/d`.
+
+### Moving secrets
+
+`MoveSecrets` is in [`move.go`](../libsq/source/location/move.go). It saves each secret with a
+function that the caller supplies, and puts the placeholder that this returns in its place:
+
+| Location                                   | Result                                                     | Saved                 |
+| ------------------------------------------ | ---------------------------------------------------------- | --------------------- |
+| `postgres://alice:p%40ss@h/d?sslmode=x`    | `postgres://alice:${keyring:1}@h/d?sslmode=x`              | `p@ss`                |
+| `odbc:server=h;uid=alice;pwd={hun;ter2}`   | `odbc:server=h;uid=alice;pwd={${keyring:1}}`               | `hun;ter2`            |
+| `mysql://alice:hunter${env:PW}@h/d?foo=x9` | `mysql://alice:${keyring:1}${env:PW}@h/d?foo=${keyring:2}` | `hunter` and `x9`     |
+| `https://alice:hunter2@h/a.csv?page=2`     | `https://${keyring:1}:${keyring:2}@h/a.csv?page=2`         | `alice` and `hunter2` |
+
+- A secret is what `Display` masks. But an empty password isn't one, nor is part of a file's path, or
+  a file's param that's probably ordinary, such as `?page=2`.
+- The user or password of a URL is decoded before it's saved, because `Registry.Expand` encodes it.
+  `Expand` can't do that if `net/url` rejects the URL, as it does for the hosts `h1:5432,h2`. So then
+  it's saved as it's typed, and so is any other value.
+- If the location doesn't parse, or is masked in full, it returns an error and saves nothing.
+- Before it saves anything, it resolves the new location with stand-in values, as
+  `ResolveSourceSecrets` would, and compares each part with that of the old one. If any is different,
+  it returns an error. For example, `sqlite3://file:/data/x.db` isn't an absolute path, so `sq` changes
+  it when it resolves a placeholder.
 
 ### Ambiguous locations
 

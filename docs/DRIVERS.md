@@ -613,8 +613,8 @@ or `Schema` ([#652](https://github.com/neilotoole/sq/issues/652),
 #### Secret placeholders
 
 At `sq add`, `ValidateSource` may receive a location that still holds `${...}` secret
-references, such as `${env:PGPASS}`, or that is one whole reference, such as `${keyring:...}`
-from `sq add --store keyring`. Find references with `src.Location.Refs()` rather than looking for
+references, such as `${env:PGPASS}`, or `${keyring:...}` from `sq add --store keyring`. It can also be
+one whole reference. Find references with `src.Location.Refs()` rather than looking for
 `${`, since `$${` is an escape. Then either skip the checks that need the resolved text, as
 ClickHouse and rqlite do, or validate the template with each reference replaced by a stand-in, as
 Databricks and BigQuery do, deferring a whole-location reference to connect time. Otherwise

@@ -113,16 +113,16 @@ To keep credentials out of the config file entirely, pass `--store keyring`:
 
 ```shell
 $ sq add --store keyring postgres://alice:hunter2@db.acme.com/sales --handle @sales
-@sales  postgres  ${keyring:j2k7m3pxtz}
+@sales  postgres  alice@db.acme.com/sales
 ```
 
-`sq` mints a fresh opaque ID, writes the full conn string to the OS keyring at that
-ID, and stores a bare `${keyring:<id>}` placeholder as the YAML `location`:
+`sq` writes the password to the OS keyring at a fresh opaque ID. In the config file, a
+`${keyring:<id>}` placeholder takes its place:
 
 ```yaml
 - handle: "@sales"
   driver: postgres
-  location: ${keyring:j2k7m3pxtz}
+  location: postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sales
 ```
 
 This also works if the location has another secret in it, such as an access token.

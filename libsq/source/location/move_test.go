@@ -240,6 +240,7 @@ func TestLoc_MoveSecrets_Error(t *testing.T) {
 		{drivertype.MSSQL, "/home/alice/server=h;user id=alice;password=hunter2", cantTell},
 		{drivertype.CSV, "https://alice:12/hunter2@h/x.csv", cantTell},
 		{drivertype.CSV, "sftp://u:hunter2@h/a.csv", "unsupported scheme"},
+		{drivertype.DuckDB, "duckdb://alice:hun/ter2@h/d?s3_secret_access_key=hunter2", cantTell},
 		{drivertype.Pg, "${env:SCHEME}://alice:hunter2@h/d", ""},
 		{drivertype.Pg, "${env:BASE}user=alice", ""},
 		// The user has to be "token", so sq rejects this.

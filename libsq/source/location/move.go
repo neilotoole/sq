@@ -83,6 +83,8 @@ func (d locData) moveType() drivertype.Type {
 	}
 }
 
+const cantTell = "can't tell which part of the location is the secret"
+
 // secretsToMove returns the parts of text, which p was parsed from, that MoveSecrets replaces. None
 // has a placeholder in it. It returns an error if it can't tell.
 func (p parsed) secretsToMove(text string) ([]part, error) {
@@ -103,8 +105,9 @@ func (p parsed) secretsToMove(text string) ([]part, error) {
 	if p.err != nil {
 		return nil, p.invalid()
 	}
-	if !isFile && p.masked() {
-		return nil, errz.New("can't tell which part of the location is the secret")
+	masked := p.masked()
+	if !isFile && masked {
+		return nil, errz.New(cantTell)
 	}
 
 	var secrets []part
@@ -127,6 +130,9 @@ func (p parsed) secretsToMove(text string) ([]part, error) {
 			}
 			pt.start = ref.end
 		}
+	}
+	if masked && len(secrets) > 0 {
+		return nil, errz.New(cantTell) // There can be another in the path of the file.
 	}
 	return secrets, nil
 }
