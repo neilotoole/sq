@@ -1154,6 +1154,9 @@ var dsnPositions = []struct {
 	{drivertype.DuckDB, "duckdb://alice:12/%s@h/d"},
 	{drivertype.DuckDB, "duckdb://alice:12?threads=%s@h/d"},
 	{drivertype.DuckDB, "duckdb://https://alice:12/%s@h/x.duckdb"},
+	{drivertype.DuckDB, "duckdb://https://%s@h/x.duckdb"},
+	{drivertype.DuckDB, "duckdb://alice:12/%s%%40h/d"},
+	{drivertype.DuckDB, "/data/host=db password=%s"},
 	{drivertype.DuckDB, "postgres://alice:%s@h/d"},
 	{drivertype.SQLite, "sqlite3:///x.db?_auth_pass=%s"},
 	{drivertype.SQLite, "sqlite3:x.db?_AUTH_PASS=%s"},
@@ -1166,6 +1169,9 @@ var dsnPositions = []struct {
 	{drivertype.CSV, "${env:B}/a.csv?0%s"},
 	{drivertype.CSV, "${env:B}&page=%s"},
 	{drivertype.CSV, "${env:B}%s@h/a.csv"},
+	{drivertype.CSV, "${env:B}/alice:%s@h.csv"},
+	{drivertype.CSV, "h1,h2:9042?password=%s&username=alice"},
+	{drivertype.CSV, "AuthMech=3;UID=token;PWD=%s"},
 }
 
 // postgresPositions are Postgres locations with "%s" in a place where a password,

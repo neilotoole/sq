@@ -30,7 +30,11 @@ func FuzzLocation_DuckDB(f *testing.F) {
 		"duckdb:///x.duckdb?hunter2&&memory_limit=1GB%3Bpassword%3Dhunter3",
 		"duckdb:///x.duckdb?temp_directory=/t/a=b&secret_directory=C%3A%5Ca@b",
 		"duckdb://https://h/x.duckdb",
+		"duckdb://https://h/me@1.2/x.duckdb?s3_region=eu&s3_access_key_id=hunter2",
 		"duckdb://alice:hun/ter2@h/d",
+		"duckdb://alice:hun/ter2%40h/d",
+		"duckdb:///data/host=db password=hunter2",
+		"duckdb:///x.duckdb?extension_directories=['/a=b']&error_on_division_by_zero=true",
 		"duckdb:///data/10:30@home.duckdb?=1",
 	} {
 		f.Add(seed)

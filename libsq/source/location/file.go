@@ -35,7 +35,14 @@ var (
 	// pathStart matches the start of text that's a path, and not a login. The "file:" is that of a
 	// SQLite URI.
 	pathStart = regexp.MustCompile(`^(?:[/\\]|\.\.?[/\\]|[A-Za-z]:[/\\]|file:|:memory:)`)
+
+	// passwordField and loginField match a field of a server's connection string. The string can
+	// follow a directory, because "sq add" makes a path absolute.
+	passwordField = regexp.MustCompile(fieldStart + `(?:password|pwd)\s*=`)
+	loginField    = regexp.MustCompile(fieldStart + `(?:user|user\s+id|uid|username|host|server)\s*=`)
 )
+
+const fieldStart = `(?i)(?:^|[\s/\\;&?,]|odbc:)`
 
 // parseFile sets the parts of p, whose shape is the path of a file.
 //
@@ -84,10 +91,10 @@ func (p *parsed) parseFile() *syntaxError {
 }
 
 // hasPathLogin returns true if a login could be in the path of a file in a way that hides where
-// its password ends. That's if the path has a URL in it, or if it follows "duckdb://", or another
-// scheme, and doesn't start as a path does. In "duckdb://alice:hun/ter2@h/d", the password is
-// "hun/ter2". It can also have a "?" in it, so an "@" in a param counts, if there's a ":" where
-// that of a login would be.
+// its password ends. That's so for a server's connection string, for a path that has a URL with a
+// login in it, and for a path that follows "duckdb://", or another scheme, and doesn't start as a
+// path does. In "duckdb://alice:hun/ter2@h/d", the password is "hun/ter2". It can also have a "?"
+// in it, so an "@" in a param counts, if there's a ":" where that of a login would be.
 func (p parsed) hasPathLogin() bool {
 	if p.syntax != syntaxFile || len(p.parts) == 0 {
 		return false
@@ -95,15 +102,28 @@ func (p parsed) hasPathLogin() bool {
 	file := p.parts[0]
 	name, params := p.shape[file.start:file.end], p.shape[file.end:]
 
-	if _, rest, ok := strings.Cut(name, "://"); ok && !strings.HasPrefix(name, "file:///") {
-		host, _, _ := strings.Cut(rest, "/")
-		return strings.Contains(rest, "@") || strings.Contains(host, ":") && strings.Contains(params, "@")
+	if passwordField.MatchString(name) && loginField.MatchString(name) {
+		return true
 	}
-	if !strings.HasSuffix(p.shape[:file.start], "://") || pathStart.MatchString(name) {
+	for rest := name; ; {
+		_, after, ok := strings.Cut(rest, "://")
+		if !ok {
+			break
+		}
+		// If there's no ":" in the host, there's no password that can have a "/" in it, so an "@"
+		// after the host is part of a name, as in "https://h/me@1.2/x.duckdb".
+		host, _, _ := strings.Cut(after, "/")
+		host = decodeEscapes(host)
+		if strings.Contains(host, "@") || strings.Contains(host, ":") && containsAtSign(after+params) {
+			return true
+		}
+		rest = after
+	}
+	if !strings.HasSuffix(p.shape[:file.start], "://") || pathStart.MatchString(name) || urlScheme.MatchString(name) {
 		return false
 	}
 	_, rest, ok := strings.Cut(name, ":")
-	return ok && strings.Contains(rest+params, "@")
+	return ok && containsAtSign(rest+params)
 }
 
 // pathPasswords returns the parts of a file's path that are masked: each password in text such

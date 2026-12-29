@@ -1300,7 +1300,7 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 		{
 			name: "duckdb s3 secret key",
 			loc:  "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=AKIA1&s3_secret_access_key=hunter2",
-			want: "duckdb:///data/x.duckdb?s3_region=xxxxx&s3_access_key_id=xxxxx&s3_secret_access_key=xxxxx",
+			want: "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=xxxxx&s3_secret_access_key=xxxxx",
 		},
 		{
 			name: "duckdb s3 secret key placeholder preserved",

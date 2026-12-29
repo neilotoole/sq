@@ -266,7 +266,7 @@ func (l Loc) LogValue() slog.Value {
 // If sq has a grammar for l (see Err), a URL scheme that sq knows is still shown then. The
 // value of a param is shown only if ClassifyParam says that it's safe and there's no login
 // or "=" in it, and all that follows a placeholder at the start is masked. For a file, that's only
-// if there's an "@" in it.
+// if there's an "@" in it, and it doesn't start with a slash.
 //
 // A placeholder isn't a secret, so it's kept, except in the password position,
 // or where a secret is part placeholder and part literal text. If l is resolved,

@@ -36,6 +36,7 @@ func FuzzLocation_SQLite(f *testing.F) {
 		"sqlite3://file:/a#b?_auth_pass=hunter2",
 		"sqlite3://file::memory:?_auth_pass=a+b%2Bcd",
 		"sqlite3://alice:hun/ter2@h/d",
+		"sqlite3:///data/server=db;uid=alice;pwd=hunter2",
 		"sqlite3:///data/10:30@home.db?=1",
 	} {
 		f.Add(seed)

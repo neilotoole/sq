@@ -143,8 +143,8 @@ func (d locData) grammarType() drivertype.Type {
 // to it. It returns false if there's no grammar for d.
 //
 // If the text starts with a placeholder, nothing after it is parsed, because the
-// placeholder can supply anything, including the scheme. But for a file, if there's no "@"
-// after it, it's read as the start of the path.
+// placeholder can supply anything, including the scheme. But for a file, it's read as the start of
+// the path if what follows it starts with a slash, or has no "@".
 func (d locData) parse() (parsed, bool) {
 	p := parsed{typ: d.grammarType()}
 	switch {
@@ -167,8 +167,10 @@ func (d locData) parse() (parsed, bool) {
 	}
 
 	p.err = p.setShape(d.text, d.resolved)
-	if p.syntax == syntaxFile && !containsAtSign(p.shape[p.prefix:]) {
-		p.prefix = 0
+	if p.syntax == syntaxFile {
+		if rest := p.shape[p.prefix:]; !containsAtSign(rest) || rest[0] == '/' || rest[0] == '\\' {
+			p.prefix = 0
+		}
 	}
 	if p.err != nil || p.prefix > 0 {
 		return p, true

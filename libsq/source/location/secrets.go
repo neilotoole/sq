@@ -22,9 +22,9 @@ import (
 // in sq.yml, the secret is in that file.
 //
 // It's anything that Display masks, except for a placeholder, an empty password, part of a
-// file's path, such as "/data/10:30@home.csv", or an ordinary param of a document's URL. For a
-// driver that has a grammar, Display also masks some text that isn't a secret, because it can't
-// tell, and then HasSecret returns true too.
+// file's path, such as "/data/10:30@home.csv", or an ordinary param of a file, such as
+// "?schema=main". For a driver that has a grammar, Display also masks some other text that isn't a
+// secret, because it can't tell, and then HasSecret returns true too.
 func (l Loc) HasSecret() bool {
 	d := l.data()
 	if p, ok := d.parse(); ok {
@@ -70,11 +70,27 @@ func (p *parsed) fileHasSecret() bool {
 		p.err = p.parseFile() // Display masks the params too, so they aren't in p yet.
 	}
 	return p.err != nil || slices.ContainsFunc(p.secrets(), func(pt part) bool {
-		if pt.kind == partPath {
-			return false
-		}
-		return !isDocument(p.typ) || pt.kind != partParam || pt.bare || isSecretURLParam(pt.key, true)
+		return pt.kind != partPath && (pt.kind != partParam || p.isSecretFileParam(pt))
 	})
+}
+
+// isSecretFileParam returns true if pt, a param of a file that display masks, probably has a secret
+// in it. Display masks each param that sq doesn't know, but most are ordinary, such as
+// "?schema=main".
+func (p parsed) isSecretFileParam(pt part) bool {
+	if pt.bare || pt.class == ParamSecret || isSecretURLParam(pt.key, true) {
+		return true // If it's bare, it can be the end of a password, or of another param.
+	}
+	_, after, colon := strings.Cut(p.value(pt), ":")
+	return strings.Contains(after, "@") || colon && pt.key == "user" || p.hasFields(pt)
+}
+
+// canRegister returns true if the value of pt, a param of a file that display masks, can be masked
+// in an error. A short one is left out if it doesn't look like a secret, because it can be an
+// ordinary word, such as the "main" in "?schema=main".
+func (p parsed) canRegister(pt part) bool {
+	const minLen = 8
+	return p.isSecretFileParam(pt) || len(p.value(pt)) >= minLen
 }
 
 // withStart returns tail, which follows the placeholders that the location starts with, as if they
@@ -330,6 +346,9 @@ func (p parsed) secretValues(text string, shown shownText) []string {
 		isLogin := pt.kind == partUser || pt.kind == partPassword || pt.kind == partPath
 		if !isLogin && pt.class == ParamUnlisted && isOrdinary(value) &&
 			!isSecretURLParam(pt.key, hasHTTPScheme(text)) {
+			continue
+		}
+		if p.syntax == syntaxFile && pt.kind == partParam && !p.canRegister(pt) {
 			continue
 		}
 		typed := text[pt.start:pt.end]

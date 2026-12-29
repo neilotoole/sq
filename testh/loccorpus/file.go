@@ -37,8 +37,8 @@ func CheckFile(t *testing.T, typ drivertype.Type, text, start, query string) {
 
 	if (display == "xxxxx" || strings.HasSuffix(display, "://xxxxx")) && display != text {
 		// Part of a password could be in any part of it.
-		login := strings.Contains(start, ":") && strings.Contains(text, "@")
-		require.True(t, oddName || login, "%q", text)
+		login := strings.Contains(start, ":") && (strings.Contains(text, "@") || strings.Contains(text, "%40"))
+		require.True(t, oddName || login || passwordField.MatchString(start), "%q", text)
 		return
 	}
 
@@ -85,7 +85,10 @@ func newFileParams(typ drivertype.Type, query string) []fileParam {
 	return params
 }
 
-var paramName = regexp.MustCompile(`^[0-9A-Za-z_.-]*$`)
+var (
+	paramName     = regexp.MustCompile(`^[0-9A-Za-z_.-]*$`)
+	passwordField = regexp.MustCompile(`(?i)(?:password|pwd)\s*=`)
+)
 
 // oddName returns true if p's name can be part of a password, so that all of the location is
 // masked.

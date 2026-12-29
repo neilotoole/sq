@@ -415,8 +415,17 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			"/x/a.duckdb a 4 /t/hunter2 true", "/x/a.duckdb a 4 /t/hunter2 true",
 		},
 		{
-			drivertype.SQLite, "sqlite3:x.db?_auth_pass=p%40ss1&foo=hunter3#hunter4", nil,
-			"x.db p@ss1 p%40ss1 hunter3 hunter4", "x.db xxxxx xxxxx xxxxx xxxxx",
+			drivertype.SQLite, "sqlite3:x.db?_auth_pass=p%40ss1&foo=hunter33#hunter4", nil,
+			"x.db p@ss1 p%40ss1 hunter33 hunter4", "x.db xxxxx xxxxx xxxxx xxxxx",
+		},
+		// The value of a param that sq doesn't know can be an ordinary word, unless it's long.
+		{
+			drivertype.DuckDB, "duckdb:///x/a.duckdb?schema=main&allowed_paths=/tmp/abc", nil,
+			"table main.t in /tmp/abc", "table main.t in xxxxx",
+		},
+		{
+			drivertype.SQLite, "sqlite3:x.db?key=k3y&_key=word&k4y&foo=u:h2@h", nil,
+			"k3y word k4y h2 u:h2@h", "xxxxx word xxxxx xxxxx xxxxx",
 		},
 		{
 			drivertype.SQLite, `sqlite3://C:\data\app.db?_auth_pass=k3y`, nil,
@@ -1195,7 +1204,32 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.DuckDB, "duckdb://:memory:?threads=2", false},
 		{drivertype.DuckDB, "duckdb:///a#b.duckdb?threads=2", false},
 		{drivertype.DuckDB, "duckdb:///x.duckdb?motherduck_token=x", true},
-		{drivertype.DuckDB, "duckdb:///x.duckdb?allowed_paths=a", true},
+		{drivertype.DuckDB, "${env:DIR}/me@corp/x.duckdb?motherduck_token=hunter2", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?motherduck_token=${env:T}", false},
+
+		// Display masks the value of a param that sq doesn't know, but it isn't counted unless its
+		// name is one for a secret, or there's a login or another field in it.
+		{drivertype.DuckDB, "duckdb:///x.duckdb?allowed_paths=a", false},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?schema=main", false},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?s3_region=us-east-1", false},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?threads=4&custom_user_agent=x", false},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?allowed_paths=https%3A%2F%2Fh%2Fx", false},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?s3_access_key_id=${env:ID}&foo=${env:X}", false},
+		{drivertype.SQLite, "sqlite3:///x.db?_pragma=foreign_keys(1)", false},
+		{drivertype.SQLite, "sqlite3:///x.db?_key=x", false},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?user=alice", false},
+		{drivertype.SQLite, "sqlite3:///x.db?key=x", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?my_token=x", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?EXTRA_HTTP_HEADERS=x", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?allowed_directories=%5B'https%3A%2F%2Fu%3Ahunter2%40h%2Fy'%5D", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?allowed_paths=https%3A%2F%2Fhunter2%40h%2Fy", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2%3Bpassword%3Dhunter2", true},
+		{drivertype.SQLite, "sqlite3:///x.db?_auth_user=alice:hunter2", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2;schema=main", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?schema=%zz", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?hunter2", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2#x", true},
+		{drivertype.CSV, "${env:URL}/a.csv?u=https%3A%2F%2Fu%3Ahunter2%40h", true},
 		{drivertype.DuckDB, "duckdb://https://h/x.duckdb", false},
 		{drivertype.DuckDB, "${env:DIR}/x.duckdb?threads=2", false},
 		{drivertype.DuckDB, "${env:DIR}/x.duckdb?motherduck_token=hunter2", true},
@@ -1207,6 +1241,7 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.DuckDB, "duckdb://alice:hun/ter2@h/d", false},
 		{drivertype.CSV, "/data/sftp://u:hun/ter2@h/a.csv", false},
 		{drivertype.CSV, "${env:BASE}ter2@h/a.csv", false},
+		{drivertype.CSV, "/data/host=db password=hunter2", false},
 		// These are the URLs of something else.
 		{drivertype.CSV, "sftp://u:hunter2@h/a.csv", true},
 		{drivertype.DuckDB, "postgres://u:hunter2@h/d", true},
@@ -1363,7 +1398,8 @@ func TestLoc_HasSecret_Corpus(t *testing.T) {
 		masked := strings.Contains(loc.Display(), "xxxxx")
 		if loc.HasSecret() {
 			require.True(t, masked, "%s: %s", tc.Name, tc.Location)
-		} else if tc.Core && !strings.Contains(tc.Location, "${") {
+		} else if tc.Core && !strings.Contains(tc.Location, "${") && !strings.HasPrefix(tc.Name, "dk_fileuri") {
+			// DuckDB has no param "mode", so that's masked, but it isn't counted as a secret.
 			require.False(t, masked, "%s: %s", tc.Name, tc.Location)
 		}
 	}

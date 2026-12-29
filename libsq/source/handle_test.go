@@ -497,6 +497,13 @@ func TestSuggestHandle_Grammar(t *testing.T) {
 		{drivertype.ClickHouse, "${env:SAKILA}", "@sakila"},
 		{drivertype.Oracle, "${env:SAKILA}", "@sakila"},
 		{drivertype.Oracle, "${keyring:abc}", "@h__keyring_abc_"},
+
+		// It's the rest of a path, even though it has an "@".
+		{drivertype.CSV, "${env:DIR}/me@corp.com/actor.csv", "@actor"},
+		{drivertype.None, "${env:DIR}/me@corp.com/actor.csv", "@actor"},
+		{drivertype.CSV, "${env:BASE}ter2@h/a.csv", "@source"},
+		{drivertype.CSV, "/data/host=db password=hunter2", "@source"},
+		{drivertype.DuckDB, "duckdb://https://h/me@1.2/x.duckdb", "@x"},
 	} {
 		t.Run(tu.Name(tc.typ, tc.loc), func(t *testing.T) {
 			handle, err := source.SuggestHandle(&source.Collection{}, tc.typ, tc.loc)

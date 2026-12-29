@@ -19,6 +19,9 @@
 ### dk_j_1
 "rw: /tmp/${env:SQ_TEST_NOT_A_SECRET}/scratch.db\nro: /tmp/${env:SQ_TEST_NOT_A_SECRET}/scratch.db?access_mode=READ_ONLY\nro_explicit: /tmp/${env:SQ_TEST_NOT_A_SECRET}/scratch.db?access_mode=READ_ONLY\n"
 
+### dk_keywords_1
+"rw: /data/host=h.invalid password=hunter2\nro: /data/host=h.invalid password=hunter2?access_mode=READ_ONLY\nro_explicit: /data/host=h.invalid password=hunter2?access_mode=READ_ONLY\n"
+
 ### dk_lit_1
 "rw: /path/to/sakila.duckdb?access_mode=READ_ONLY\nro: /path/to/sakila.duckdb?access_mode=READ_ONLY\nro_explicit: /path/to/sakila.duckdb?access_mode=READ_ONLY\n"
 
@@ -292,6 +295,9 @@
 ### dk_login_2
 "rw: https://alice:hun/ter2@h.invalid/x.duckdb\nro: https://alice:hun/ter2@h.invalid/x.duckdb?access_mode=READ_ONLY\nro_explicit: https://alice:hun/ter2@h.invalid/x.duckdb?access_mode=READ_ONLY\n"
 
+### dk_login_3
+"rw: alice:hun/ter2%40h.invalid/d\nro: alice:hun/ter2%40h.invalid/d?access_mode=READ_ONLY\nro_explicit: alice:hun/ter2%40h.invalid/d?access_mode=READ_ONLY\n"
+
 ### dk_memory_1
 "rw: error: invalid duckdb location: \":memory:\"\nro: error: invalid duckdb location: \":memory:\"\nro_explicit: error: invalid duckdb location: \":memory:\"\n"
 
@@ -310,6 +316,9 @@
 ### dk_relative_1
 "rw: error: invalid duckdb location: \"data/sakila.duckdb\"\nro: error: invalid duckdb location: \"data/sakila.duckdb\"\nro_explicit: error: invalid duckdb location: \"data/sakila.duckdb\"\n"
 
+### dk_s3_1
+"rw: /data/x.duckdb?s3_region=us-east-1&s3_endpoint=h.invalid:9000&s3_access_key_id=AKIA1&s3_secret_access_key=hunter2\nro: /data/x.duckdb?s3_region=us-east-1&s3_endpoint=h.invalid:9000&s3_access_key_id=AKIA1&s3_secret_access_key=hunter2&access_mode=READ_ONLY\nro_explicit: /data/x.duckdb?s3_region=us-east-1&s3_endpoint=h.invalid:9000&s3_access_key_id=AKIA1&s3_secret_access_key=hunter2&access_mode=READ_ONLY\n"
+
 ### dk_scheme_1
 "rw: error: invalid duckdb location: \"postgres://alice:hunter2@h.invalid/d\"\nro: error: invalid duckdb location: \"postgres://alice:hunter2@h.invalid/d\"\nro_explicit: error: invalid duckdb location: \"postgres://alice:hunter2@h.invalid/d\"\n"
 
@@ -321,6 +330,12 @@
 
 ### dk_token_1
 "rw: /data/sakila.duckdb?motherduck_token=s3cret\nro: /data/sakila.duckdb?motherduck_token=s3cret&access_mode=READ_ONLY\nro_explicit: /data/sakila.duckdb?motherduck_token=s3cret&access_mode=READ_ONLY\n"
+
+### dk_url_path_1
+"rw: https://h.invalid/me@1.2/x.duckdb\nro: https://h.invalid/me@1.2/x.duckdb?access_mode=READ_ONLY\nro_explicit: https://h.invalid/me@1.2/x.duckdb?access_mode=READ_ONLY\n"
+
+### dk_url_user_1
+"rw: https://hunter2@h.invalid/x.duckdb\nro: https://hunter2@h.invalid/x.duckdb?access_mode=READ_ONLY\nro_explicit: https://hunter2@h.invalid/x.duckdb?access_mode=READ_ONLY\n"
 
 ### dk_val_ref_1
 "rw: /data/sakila.duckdb?motherduck_token=pa${a:b}word\nro: /data/sakila.duckdb?motherduck_token=pa${a:b}word&access_mode=READ_ONLY\nro_explicit: /data/sakila.duckdb?motherduck_token=pa${a:b}word&access_mode=READ_ONLY\n"

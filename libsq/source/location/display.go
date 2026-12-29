@@ -264,7 +264,8 @@ func (p parsed) isFilePath(pt part) bool {
 		}
 	case drivertype.DuckDB:
 		switch strings.ToLower(pt.key) {
-		case "extension_repository_directory", "home_directory", "secret_directory", "temp_directory":
+		case "ca_cert_file", "extension_directories", "extension_directory", "extension_repository_directory",
+			"home_directory", "secret_directory", "temp_directory":
 			return true
 		}
 	}
