@@ -46,7 +46,9 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		inner *subqueryInfo
 	)
 
-	frags := &render.Fragments{}
+	frags := &render.Fragments{
+		OuterJoin: slices.ContainsFunc(qm.Joins, func(j *ast.JoinNode) bool { return j.JoinType().IsOuter() }),
+	}
 
 	// After this switch, p.rc and p.target will be set.
 	switch {

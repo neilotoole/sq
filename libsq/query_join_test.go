@@ -274,7 +274,7 @@ func TestQuery_join_others(t *testing.T) {
 			wantSQL: `SELECT * FROM "actor" LEFT JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM `actor` LEFT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
-				drivertype.ClickHouse: "SELECT * FROM `actor` LEFT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
+				drivertype.ClickHouse: "SELECT * FROM `actor` LEFT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` SETTINGS join_use_nulls = 1",
 			},
 			wantRecCount:  sakila.TblFilmActorCount,
 			repeatReplace: []string{string(jointype.Left), jointype.LeftAlias},
@@ -288,7 +288,7 @@ func TestQuery_join_others(t *testing.T) {
 			wantSQL: `SELECT * FROM "actor" LEFT OUTER JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM `actor` LEFT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
-				drivertype.ClickHouse: "SELECT * FROM `actor` LEFT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
+				drivertype.ClickHouse: "SELECT * FROM `actor` LEFT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` SETTINGS join_use_nulls = 1",
 			},
 			wantRecCount:  sakila.TblFilmActorCount,
 			repeatReplace: []string{string(jointype.LeftOuter), jointype.LeftOuterAlias},
@@ -302,7 +302,7 @@ func TestQuery_join_others(t *testing.T) {
 			wantSQL: `SELECT * FROM "actor" RIGHT JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM `actor` RIGHT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
-				drivertype.ClickHouse: "SELECT * FROM `actor` RIGHT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
+				drivertype.ClickHouse: "SELECT * FROM `actor` RIGHT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` SETTINGS join_use_nulls = 1",
 			},
 			wantRecCount:  sakila.TblFilmActorCount,
 			repeatReplace: []string{string(jointype.Right), jointype.RightAlias},
@@ -316,7 +316,7 @@ func TestQuery_join_others(t *testing.T) {
 			wantSQL: `SELECT * FROM "actor" RIGHT OUTER JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM `actor` RIGHT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
-				drivertype.ClickHouse: "SELECT * FROM `actor` RIGHT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
+				drivertype.ClickHouse: "SELECT * FROM `actor` RIGHT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` SETTINGS join_use_nulls = 1",
 			},
 			wantRecCount:  sakila.TblFilmActorCount,
 			repeatReplace: []string{string(jointype.RightOuter), jointype.RightOuterAlias},
@@ -329,7 +329,7 @@ func TestQuery_join_others(t *testing.T) {
 			in:      `@sakila | .actor | full_outer_join(.film_actor, .actor_id)`,
 			wantSQL: `SELECT * FROM "actor" FULL OUTER JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id"`,
 			override: driverMap{
-				drivertype.ClickHouse: "SELECT * FROM `actor` FULL OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
+				drivertype.ClickHouse: "SELECT * FROM `actor` FULL OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` SETTINGS join_use_nulls = 1",
 			},
 			// Note that MySQL doesn't support full outer join.
 			onlyFor:       []drivertype.Type{drivertype.SQLite, drivertype.Rqlite, drivertype.Pg, drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle},

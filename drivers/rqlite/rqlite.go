@@ -164,9 +164,10 @@ func (d *driveri) ErrWrapFunc() func(error) error {
 }
 
 // DBProperties implements driver.SQLDriver. It reads SQLite pragmas through
-// the rqlite query API.
+// the rqlite query API. A pragma that the server refuses to read is omitted:
+// rqlite v10.11.2 and later let a query read only some of them.
 func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	return pragma.Properties(ctx, db, errw, nil)
+	return pragma.Properties(ctx, db, errw, isNotAuthorized)
 }
 
 // DriverMetadata implements driver.Driver.
@@ -431,9 +432,9 @@ func (d *driveri) Renderer() *render.Renderer {
 	// rqlite/SQLite has no real concept of schemas or catalogs; surface
 	// the same conventional values the sqlite3 driver uses so the
 	// rendered SQL doesn't fail on `schema()` / `catalog()`.
-	const schemaFrag = `(SELECT name FROM pragma_database_list ORDER BY seq limit 1)`
+	const schemaFrag = `(SELECT '` + defaultSchema + `')`
 	r.FunctionOverrides[ast.FuncNameSchema] = render.FuncOverrideString(schemaFrag)
-	const catalogFrag = `(SELECT 'default')`
+	const catalogFrag = `(SELECT '` + defaultCatalog + `')`
 	r.FunctionOverrides[ast.FuncNameCatalog] = render.FuncOverrideString(catalogFrag)
 
 	r.FunctionOverrides[ast.FuncNameContains] = renderFuncContainsInstr
@@ -681,47 +682,27 @@ func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Ta
 	return errw(stmt.Close())
 }
 
-// CurrentSchema implements driver.SQLDriver.
-func (d *driveri) CurrentSchema(ctx context.Context, db sqlz.DB) (string, error) {
-	const q = `SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1`
-	var name string
-	if err := db.QueryRowContext(ctx, q).Scan(&name); err != nil {
-		return "", errw(err)
-	}
-	return name, nil
+// defaultSchema is SQLite's name for the database that a connection opens. It's
+// the only schema of an rqlite source, because rqlite doesn't let a client attach
+// another database. So sq doesn't ask the server, which may refuse PRAGMA
+// database_list.
+const defaultSchema = "main"
+
+// CurrentSchema implements driver.SQLDriver. It returns [defaultSchema].
+func (d *driveri) CurrentSchema(_ context.Context, _ sqlz.DB) (string, error) {
+	return defaultSchema, nil
 }
 
-// SchemaExists implements driver.SQLDriver.
-func (d *driveri) SchemaExists(ctx context.Context, db sqlz.DB, schma string) (bool, error) {
-	if schma == "" {
-		return false, nil
-	}
-	const q = `SELECT COUNT(name) FROM pragma_database_list WHERE name = ?`
-	var count int
-	return count > 0, errw(db.QueryRowContext(ctx, q, schma).Scan(&count))
+// SchemaExists implements driver.SQLDriver. It returns true only for
+// [defaultSchema].
+func (d *driveri) SchemaExists(_ context.Context, _ sqlz.DB, schma string) (bool, error) {
+	return schma == defaultSchema, nil
 }
 
-// ListSchemas implements driver.SQLDriver.
-func (d *driveri) ListSchemas(ctx context.Context, db sqlz.DB) ([]string, error) {
-	const q = `SELECT name FROM pragma_database_list ORDER BY name`
-	rows, err := db.QueryContext(ctx, q)
-	if err != nil {
-		return nil, errw(err)
-	}
-	defer sqlz.CloseRows(d.log, rows)
-
-	var schemas []string
-	for rows.Next() {
-		var schma string
-		if err = rows.Scan(&schma); err != nil {
-			return nil, errw(err)
-		}
-		schemas = append(schemas, schma)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
-	return schemas, nil
+// ListSchemas implements driver.SQLDriver. It returns [defaultSchema] as the
+// only schema.
+func (d *driveri) ListSchemas(_ context.Context, _ sqlz.DB) ([]string, error) {
+	return []string{defaultSchema}, nil
 }
 
 // ListTableNames implements driver.SQLDriver. System tables
@@ -793,9 +774,14 @@ func (d *driveri) ListCatalogs(_ context.Context, _ sqlz.DB) ([]string, error) {
 }
 
 // TableExists implements driver.SQLDriver. The name is matched
-// case-insensitively, as SQLite resolves identifiers (gh1311).
+// case-insensitively, as SQLite resolves identifiers (gh1311). If d has a schema
+// override, it's compared with [defaultSchema] here, because sl3shared.TableExists
+// would run PRAGMA database_list, which the server may refuse.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	exists, err := sl3shared.TableExists(ctx, db, d.schema, tbl)
+	if d.schema != "" && !strings.EqualFold(d.schema, defaultSchema) {
+		return false, nil
+	}
+	exists, err := sl3shared.TableExists(ctx, db, "", tbl)
 	return exists, errw(err)
 }
 
