@@ -356,7 +356,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		if err != nil {
 			w.rollback(ctx, tx, err)
 			w.closeTxConn(ctx, conn)
-			return nil, nil, err
+			return nil, nil, errz.Combine(w.errs...)
 		}
 	}
 
@@ -379,7 +379,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	if err != nil {
 		w.rollback(ctx, tx, err)
 		w.closeTxConn(ctx, conn)
-		return nil, nil, err
+		return nil, nil, errz.Combine(w.errs...)
 	}
 
 	w.wg.Add(1)
@@ -852,8 +852,8 @@ func (w *DBWriter) logRollback(ctx context.Context, cause error) {
 }
 
 // rollbackTx rolls back tx, and returns any error, which it also logs. It does
-// nothing if tx has already been committed or rolled back, as when a panic
-// follows.
+// nothing once the tx's Commit or Rollback has been called, even if that call
+// panicked and the tx didn't end: see endTx.
 func (w *DBWriter) rollbackTx(ctx context.Context, tx *sql.Tx) error {
 	if w.txEnding {
 		return nil

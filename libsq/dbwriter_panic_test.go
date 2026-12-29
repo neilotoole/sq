@@ -287,7 +287,8 @@ func TestDBWriter_PanicEndingTx(t *testing.T) {
 		}()
 		select {
 		case err := <-done:
-			require.ErrorIs(t, err, insertErr)
+			require.ErrorIs(t, err, insertErr, "the error that caused the rollback must be reported too")
+			require.ErrorContains(t, err, prefix+"rollback tx: panic: rollback bug")
 		case <-time.After(10 * time.Second):
 			t.Fatal("Open didn't return")
 		}
