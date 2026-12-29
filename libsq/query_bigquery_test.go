@@ -224,6 +224,11 @@ func TestQuery_BigQuery_Names(t *testing.T) {
 				"group_by(.staff.last_name) | having(max(.amount) > 5)",
 		},
 		{
+			name: "having_expr_join", wantCount: 2,
+			in: ".payment | join(.customer, .customer_id) | .customer.store_id:amount, max(.amount):k, count:K | " +
+				"group_by(.customer.store_id) | having(.k > 11.5) | .[0:5] | where(.K > 0)",
+		},
+		{
 			name: "having_expr", wantCount: 1,
 			in: ".payment | 100-.staff_id:staff_id, (.staff_id+max(.amount)):k, count:K | " +
 				"group_by(.staff_id) | having(.k > 13.5) | .[0:5] | where(.K > 0)",
