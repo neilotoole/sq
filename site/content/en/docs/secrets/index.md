@@ -31,7 +31,8 @@ Instead, you can keep the password in your operating system's keyring, an enviro
 (_envar_), a separate file, or 1Password. `sq.yml` then contains only a placeholder, and `sq` gets
 the password when it connects.
 
-Wherever the password is, `sq` [hides it](#redaction) when it shows a location.
+Wherever you keep your secrets, `sq` [hides](#redaction) the ones that it recognizes when it shows
+a location.
 
 <span id="overview"></span>
 <span id="choosing-a-scheme"></span>
@@ -90,8 +91,8 @@ placeholder with the ID of the keyring entry, `j2k7m3pxtz`:
   location: ${keyring:j2k7m3pxtz}
 ```
 
-The server and the user name are in the keyring too, so `sq.yml` and `sq ls -v` don't show them. If
-you'd like to see them, you can
+The server and the user name are in the keyring too, so `sq.yml` and `sq ls -v` don't show them. To
+see them, use [`sq ls -v --expand`](#expanding-placeholders), or
 [keep only the password in the keyring](#keep-only-the-password-in-the-keyring) instead.
 
 To check that `sq` can get the password and connect, use [`sq ping`](/docs/cmd/ping):
@@ -101,8 +102,8 @@ $ sq ping @sales_db
 @sales_db      13ms  pong
 ```
 
-This also works for a location with another secret in it, such as the access token of a CSV file on
-a website, or DuckDB's `s3_secret_access_key` parameter:
+`--store keyring` also works for a location with another secret in it, such as the access token of a
+CSV file on a website, or DuckDB's `s3_secret_access_key` parameter:
 
 ```shell
 $ sq add 'https://acme.com/sales.csv?token=abc123' --handle @sales_csv --store keyring
@@ -150,7 +151,7 @@ password there instead, and keep the rest of the location in `sq.yml`. It takes 
 but then:
 
 - **You can see where a source connects.** `sq ls -v` shows the server and the user name. With the
-  whole location in the keyring, it shows only `${keyring:j2k7m3pxtz}`.
+  whole location in the keyring, it shows only `${keyring:j2k7m3pxtz}`, unless you add `--expand`.
 - **A password is easier to change.** You [type only the new password](#change-a-password), and not
   the whole location.
 - **Sources can share a password.** They use the same placeholder, so when the password changes,
@@ -166,8 +167,7 @@ $ sq config keyring create sales_pw -p
 Password: [ENTER]
 ```
 
-If you've already added the source, remove it with `sq rm @sales_db`. Then add it with a
-placeholder where the password would be:
+Then add the source, with a placeholder where the password would be:
 
 ```shell
 $ sq add 'postgres://alice:${keyring:sales_pw}@db.acme.com/sales' --handle @sales_db
@@ -175,6 +175,13 @@ $ sq add 'postgres://alice:${keyring:sales_pw}@db.acme.com/sales' --handle @sale
 ```
 
 The single quotes stop your shell from replacing the `${…}` itself.
+
+If you've already added the source, use [`sq config edit @sales_db`](/docs/cmd/config-edit) instead.
+It opens the source's config in your editor. Change the location to:
+
+```yaml
+location: postgres://alice:${keyring:sales_pw}@db.acme.com/sales
+```
 
 Now `sq ls -v` shows everything except the password:
 
@@ -402,7 +409,7 @@ If you type the password at `sq add`'s `-p` prompt, `sq` always encodes it for y
 
 In a location, `$$` means one `$`. That matters only if the location itself contains `$$`, or a
 `${` that isn't a placeholder. Write `$$$$` for `$$`, and `$${` for `${`. Any other `$`, as in
-`p$ssw0rd`, is fine as it is.
+`p$ssw0rd`, is fine as it is. In a URL's password, `{` isn't allowed, so write `$%7B` for `${`.
 
 ```yaml
 # The password is pa$$word
@@ -542,7 +549,7 @@ The location then has the password in it:
 location: postgres://alice:hunter2@db.acme.com/sales
 ```
 
-The export contains all of your passwords as plain text, so delete it when you've finished with
+The export contains your sources' passwords as plain text, so delete it when you've finished with
 it.
 
 If a secret is missing, `sq config export --expand` fails, so you don't get an export without some
