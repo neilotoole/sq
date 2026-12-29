@@ -582,9 +582,9 @@ type Renderer struct {
 	// InputHasCol, if non-nil, asks the database whether the input of a query
 	// has a column of the name, which it matches as the database does. The from
 	// arg is the FROM clause. It's nil by default. A database needs it if
-	// RowNumGroupKey or ResultColsFirst is true: a name in a GROUP BY can then
-	// be a result column's, and the query doesn't always show if it's the
-	// input's too.
+	// RowNumGroupKey, ResultColsFirst or HavingArgsPreferResult is true: a name
+	// in a GROUP BY or HAVING can then be a result column's, and the query
+	// doesn't always show if it's the input's too.
 	InputHasCol func(ctx context.Context, db sqlz.DB, from, name string) (bool, error)
 
 	// FromAliasPrefix, if non-empty, gives every table and subquery in a FROM
@@ -626,12 +626,18 @@ type Renderer struct {
 	// by default. BigQuery needs it.
 	ResultColsFirst bool
 
-	// SelectAliasesFirst means a SELECT alias can shadow an input column
-	// anywhere in the select list, as on ClickHouse.
+	// SelectAliasesFirst is true if a name in the select list that both a
+	// result column's alias and a column that the query reads have is the
+	// alias. Where the query shows which table the column is in, it's then named
+	// with its table. It's false by default. ClickHouse needs it.
 	SelectAliasesFirst bool
 
-	// HavingArgsPreferResult means a HAVING function argument can bind to
-	// a result alias before an input column of the same name, as on DuckDB.
+	// HavingArgsPreferResult is true if a name in the arguments of a HAVING's
+	// function that both a result column and a column that the query reads have
+	// is the result column. SLQ means the column that the query reads, so it's
+	// then named with its table. If the query doesn't show whether there is such
+	// a column, InputHasCol tells. It's false by default. DuckDB needs it. See
+	// ResultColsFirst for a database that does so for every name in a HAVING.
 	HavingArgsPreferResult bool
 
 	// DistinctOrderByPosition uses the select list position for a renamed

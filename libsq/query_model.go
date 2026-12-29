@@ -1,6 +1,7 @@
 package libsq
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"reflect"
@@ -1106,22 +1107,24 @@ func (qm *queryModel) inputHasCol(ctx context.Context, p *pipeline, grip driver.
 // resolveTakenNames finds out what the names in qm's group_by and having mean
 // that a result column has too, if the query doesn't show it: see
 // resolver.unknownNames. It asks the database, and records the answers in
-// qm.askedCols. Only a database whose GROUP BY and HAVING bind such a name to
-// the result column needs that: see render.Renderer.ResultColsFirst. It's an
-// error if more than one of the tables that qm joins has a column of the name.
+// qm.askedCols. Only a database that binds such a name to the result column
+// needs that, in GROUP BY and HAVING (see render.Renderer.ResultColsFirst), or
+// only in the arguments of a HAVING's functions (see
+// render.Renderer.HavingArgsPreferResult). It's an error if more than one of the
+// tables that qm joins has a column of the name.
 func (qm *queryModel) resolveTakenNames(ctx context.Context, p *pipeline) error {
 	if qm.GroupBy == nil && qm.Having == nil {
 		return nil
 	}
-	rndr := p.nameRenderer(qm)
-	if rndr == nil {
-		return nil
+	rndr, err := p.nameRenderer(ctx, qm)
+	if err != nil || rndr == nil {
+		return err
 	}
 	qm.resultColsFirst = rndr.ResultColsFirst
 	if !qm.resultColsFirst && !rndr.HavingArgsPreferResult {
 		return nil
 	}
-	if err := qm.askTakenNames(ctx, p); err != nil {
+	if err = qm.askTakenNames(ctx, p); err != nil {
 		return err
 	}
 	if name, tbls := qm.resolver().ambiguousKeys(); name != "" {
@@ -1156,6 +1159,9 @@ func (qm *queryModel) askTakenNames(ctx context.Context, p *pipeline) error {
 			}
 		}
 		return nil
+	}
+	if p.runsOnScratch(qm) {
+		return qm.askSources(ctx, p, names)
 	}
 
 	from, grip, err := qm.openInput(ctx, p)
@@ -1197,30 +1203,121 @@ func (qm *queryModel) askTakenNames(ctx context.Context, p *pipeline) error {
 	return nil
 }
 
-// nameRenderer returns the renderer for the source that executes qm. It doesn't
-// open the source and returns nil if the source isn't a SQL database or is staged.
-func (p *pipeline) nameRenderer(qm *queryModel) *render.Renderer {
-	tbl := qm.sourceTable()
-	if tbl == nil || p.qc.Grips == nil || qm.isCrossSource() || p.isStaged(tbl.Handle()) {
-		return nil
+// askSources implements askTakenNames for a query that the scratch database
+// executes. The tables aren't there yet, so it asks their sources.
+func (qm *queryModel) askSources(ctx context.Context, p *pipeline, names []string) error {
+	// A column is named with the name that its table gets.
+	if err := qm.disambiguateLevels(ctx); err != nil {
+		return err
 	}
-	handle := tbl.Handle()
-	if handle == "" {
-		handle = p.qc.Collection.ActiveHandle()
-	}
-	src, err := p.qc.Collection.Get(handle)
+	inputs, err := qm.sourceInputs(ctx, p)
 	if err != nil {
-		return nil
+		return err
+	}
+	for _, name := range names {
+		var found *inputCol
+		for _, in := range inputs {
+			i := slices.IndexFunc(in.cols, func(col string) bool { return strings.EqualFold(col, name) })
+			switch {
+			case i < 0:
+			case found != nil:
+				return errAmbiguousName(name, found.tbl, in.tbl)
+			default:
+				found = &inputCol{tbl: in.tbl, name: in.cols[i]}
+			}
+		}
+		qm.askedCols[strings.ToLower(name)] = found
+	}
+	return nil
+}
+
+// sourceInput is a table that a query reads, or the subquery that it reads from.
+type sourceInput struct {
+	// tbl is the table's name in the query, or empty for the subquery.
+	tbl  string
+	cols []string
+}
+
+// sourceInputs returns the tables that qm reads and joins, with the names of the
+// columns that they have in their sources. If qm reads from a subquery, that's
+// the first input.
+func (qm *queryModel) sourceInputs(ctx context.Context, p *pipeline) ([]sourceInput, error) {
+	var inputs []sourceInput
+	if qm.Inner != nil {
+		var subquery sourceInput
+		if lvl := qm.Inner.colsLevel(); len(lvl.Cols) > 0 {
+			subquery.cols = lvl.resultNames()
+		} else {
+			// The subquery selects all the columns of its own inputs.
+			nested, err := lvl.sourceInputs(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			for _, in := range nested {
+				subquery.cols = append(subquery.cols, in.cols...)
+			}
+		}
+		inputs = append(inputs, subquery)
+	}
+	for _, tbl := range qm.levelTables() {
+		cols, err := p.sourceColNames(ctx, tbl)
+		if err != nil {
+			return nil, err
+		}
+		inputs = append(inputs, sourceInput{tbl: tbl.TblAliasOrName(), cols: cols})
+	}
+	return inputs, nil
+}
+
+// runsOnScratch returns true if the scratch database executes qm, because qm
+// joins tables of several sources, or because its source can't execute it.
+func (p *pipeline) runsOnScratch(qm *queryModel) bool {
+	tbl := qm.sourceTable()
+	return tbl != nil && (qm.isCrossSource() || p.isStaged(tbl.Handle()))
+}
+
+// nameRenderer returns the renderer of the database that executes qm, to tell how
+// it binds the names in qm's group_by and having. It returns nil if there's none,
+// or if qm has no name that needs it.
+//
+// It doesn't open a SQL source. What executes a query on a document is only known
+// once the document is ingested, so that's only done for a having with a name that
+// the query doesn't settle.
+func (p *pipeline) nameRenderer(ctx context.Context, qm *queryModel) (*render.Renderer, error) {
+	tbl := qm.sourceTable()
+	if tbl == nil || p.qc.Grips == nil {
+		return nil, nil //nolint:nilnil
+	}
+	src, err := p.qc.Collection.Get(cmp.Or(tbl.Handle(), p.qc.Collection.ActiveHandle()))
+	if err != nil {
+		return nil, nil //nolint:nilerr,nilnil // Rendering reports it.
 	}
 	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(src))
 	if err != nil {
-		return nil
+		return nil, nil //nolint:nilerr,nilnil // Rendering reports it.
 	}
-	sqlDrvr, ok := drvr.(driver.SQLDriver)
-	if !ok {
-		return nil
+
+	onScratch := p.runsOnScratch(qm)
+	if sqlDrvr, ok := drvr.(driver.SQLDriver); ok && !onScratch {
+		return sqlDrvr.Renderer(), nil
 	}
-	return sqlDrvr.Renderer()
+	if len(qm.resolver().unknownNames()) == 0 {
+		return nil, nil //nolint:nilnil
+	}
+	if p.checkOnly {
+		return nil, errNeedsMetadata
+	}
+	if onScratch {
+		if err = p.setJoinTarget(ctx); err != nil {
+			return nil, err
+		}
+		return p.target.sqlDriver().Renderer(), nil
+	}
+	grip, err := p.openHandle(ctx, src.Handle)
+	if err != nil {
+		return nil, err
+	}
+	return grip.SQLDriver().Renderer(), nil
 }
 
 // discardUnusedOrderCols removes keys that were carried toward an outer query

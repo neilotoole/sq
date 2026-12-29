@@ -5,8 +5,16 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/duckdb"
+	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 )
 
@@ -61,4 +69,159 @@ func TestDuckDBHavingSourceColumnShadowing1635(t *testing.T) {
 	sink, err := th.QuerySLQ(query, nil)
 	require.NoError(t, err)
 	require.Len(t, sink.Recs, 4)
+}
+
+// TestClickHouseSelectAliasShadowing1635 checks what the select list reads, and
+// not only its SQL.
+func TestClickHouseSelectAliasShadowing1635(t *testing.T) {
+	t.Parallel()
+	th := testh.New(t)
+	sink, err := th.QuerySLQ(sakila.CH+".actor | order_by(.actor_id) | .actor_id:first_name, .first_name:fn | .[0:3]", nil)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 3)
+	for i, want := range []string{"PENELOPE", "NICK", "ED"} {
+		require.EqualValues(t, i+1, sink.Recs[i][0])
+		require.Equal(t, want, sink.Recs[i][1])
+	}
+}
+
+// TestHavingArgShadowing_scratch checks a name in the arguments of a HAVING's
+// function, if a scratch database executes the query: DuckDB must return what
+// SQLite does. The driver of the query's source doesn't tell how the name is bound,
+// and the scratch database doesn't have the tables yet when sq looks up the column.
+func TestHavingArgShadowing_scratch(t *testing.T) {
+	t.Parallel()
+
+	const (
+		pay  = "@pay.data"
+		join = pay + " | join(" + sakila.SL3 + ".customer, .customer_id) | "
+	)
+	scratches := []struct {
+		typ drivertype.Type
+		fn  driver.ScratchSrcFunc
+	}{
+		{typ: drivertype.SQLite, fn: sqlite3.NewScratchSource},
+		{typ: drivertype.DuckDB, fn: duckdb.NewScratchSource},
+	}
+
+	testCases := []struct {
+		name string
+		in   string
+
+		// planner is true if the query is on newPlannerContext's sources.
+		planner bool
+
+		// want is the number of rows.
+		want int
+
+		// wantErr is DuckDB's error. SQLite's is its own.
+		wantErr string
+	}{
+		{
+			name: "document-alias",
+			in:   pay + " | max(.staff_id):m, count:n | group_by(.customer_id) | having(_abs(.n) > 40)",
+			want: 5,
+		},
+		{
+			name: "document-column",
+			in:   pay + " | max(.staff_id):amount, count:n | group_by(_abs(.amount)) | having(_abs(.amount) > 9)",
+			want: 4,
+		},
+		{
+			name: "document-column-of-subquery",
+			in:   pay + " | unique | max(.staff_id):amount, count:n | group_by(_abs(.amount)) | having(_abs(.amount) > 9)",
+			want: 4,
+		},
+		{
+			name: "cross-source-alias",
+			in:   join + ".customer.last_name, max(.payment_id):m | group_by(.customer.last_name) | having(_abs(.m) > 16040)",
+			want: 1,
+		},
+		{
+			name: "cross-source-column",
+			in: join + ".customer.last_name, max(.payment_id):amount" +
+				" | group_by(.customer.last_name) | having(max(.amount) > 11)",
+			want: 10,
+		},
+		{
+			name: "cross-source-column-of-subquery",
+			in:   join + "unique | max(.staff_id):amount, count:n | group_by(_abs(.amount)) | having(_abs(.amount) > 9)",
+			want: 4,
+		},
+		{
+			// Two tables are named customer: the second gets another name.
+			name: "cross-source-column-of-renamed-table",
+			in: sakila.SL3 + ".customer | join(" + sakila.Duck + ".customer, .customer_id) | join(" + sakila.Duck +
+				".payment, .customer.customer_id == .payment.customer_id) | .customer.last_name, max(.payment_id):amount" +
+				" | group_by(.customer.last_name) | having(max(.amount) > 11)",
+			want: 10,
+		},
+		{
+			name: "cross-source-ambiguous",
+			in: join + ".customer.last_name, count:customer_id" +
+				" | group_by(.customer.last_name) | having(max(.customer_id) > 1)",
+			wantErr: "column {.customer_id} is ambiguous: a result column has that name, " +
+				"and so does a column of both {data} and {customer}",
+		},
+		{
+			name:    "staged-alias",
+			in:      ".payment | max(.staff_id):m, count:n | group_by(.customer_id) | having(_abs(.n) > 40)",
+			planner: true,
+			want:    5,
+		},
+		{
+			name:    "staged-column",
+			in:      ".payment | max(.staff_id):amount, count:n | group_by(_abs(.amount)) | having(_abs(.amount) > 9)",
+			planner: true,
+			want:    4,
+		},
+	}
+
+	for _, tc := range testCases {
+		for _, scratch := range scratches {
+			t.Run(tc.name+"/"+scratch.typ.String(), func(t *testing.T) {
+				t.Parallel()
+
+				var th *testh.Helper
+				var qc *libsq.QueryContext
+				if tc.planner {
+					th, qc = newPlannerContextScratch(t, &plannerDriver{}, scratch.fn)
+				} else {
+					th, qc = newScratchContext(t, scratch.fn)
+				}
+				sink, err := th.QuerySLQWithContext(tc.in, qc)
+				if tc.wantErr != "" {
+					require.Error(t, err)
+					if scratch.typ == drivertype.DuckDB {
+						require.ErrorContains(t, err, tc.wantErr)
+					}
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, sink.Recs, tc.want)
+			})
+		}
+	}
+}
+
+// newScratchContext returns a query context whose scratch databases are from
+// scratchFn. It has the sources sakila.SL3, sakila.Duck, and @pay, which is the
+// payment table as a CSV file.
+func newScratchContext(t *testing.T, scratchFn driver.ScratchSrcFunc) (*testh.Helper, *libsq.QueryContext) {
+	t.Helper()
+	th := testh.New(t, testh.OptReadOnly())
+	reg := driver.NewRegistry(th.Log())
+	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
+		reg.AddProvider(typ, th.Registry().ProviderFor(typ))
+	}
+	grips := driver.NewGrips(reg, th.Files(), nil, scratchFn)
+	t.Cleanup(func() { require.NoError(t, grips.Close()) })
+	reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
+
+	coll := th.NewCollection(sakila.SL3, sakila.Duck)
+	require.NoError(t, coll.Add(&source.Source{
+		Handle:   "@pay",
+		Location: location.Parse(drivertype.CSV, proj.Abs("drivers/csv/testdata/sakila-csv/payment.csv")),
+	}))
+	return th, &libsq.QueryContext{Collection: coll, Grips: grips}
 }

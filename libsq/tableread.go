@@ -94,13 +94,9 @@ func (p *pipeline) loadReads(ctx context.Context) error {
 	if !slices.ContainsFunc(tbls, func(tbl *ast.TblSelectorNode) bool { return p.isStaged(tbl.Handle()) }) {
 		return nil
 	}
-	for m := p.root; m != nil; m = m.Inner {
-		// The query can use a name that sq gives to a table.
-		if m.isCrossSource() {
-			if err := disambiguateTables(ctx, m.levelTables()); err != nil {
-				return err
-			}
-		}
+	// The query can use a name that sq gives to a table.
+	if err := p.root.disambiguateLevels(ctx); err != nil {
+		return err
 	}
 
 	p.reads = map[*ast.TblSelectorNode]*readTable{}
@@ -126,6 +122,37 @@ func (p *pipeline) loadReads(ctx context.Context) error {
 	}
 	p.otherCols = otherCols
 	return p.resolveReads()
+}
+
+// disambiguateLevels calls disambiguateTables for qm and each of its subqueries
+// that the scratch database joins the tables of.
+func (qm *queryModel) disambiguateLevels(ctx context.Context) error {
+	for m := qm; m != nil; m = m.Inner {
+		if m.isCrossSource() {
+			if err := disambiguateTables(ctx, m.levelTables()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// sourceColNames returns the names of the columns that tbl has in its source.
+func (p *pipeline) sourceColNames(ctx context.Context, tbl *ast.TblSelectorNode) ([]string, error) {
+	grip, err := p.openHandle(ctx, tbl.Handle())
+	if err != nil {
+		return nil, err
+	}
+	name := grip.QualifyTable(tbl.Table())
+	planner, ok := grip.SQLDriver().(driver.TableReadPlanner)
+	if !ok {
+		return colNames(ctx, grip, name)
+	}
+	cols, err := planner.TableReadCols(ctx, grip, name)
+	if err != nil {
+		return nil, err
+	}
+	return lo.Map(cols, func(col driver.TableReadCol, _ int) string { return col.Name }), nil
 }
 
 // openHandle returns the grip of the source named by handle.

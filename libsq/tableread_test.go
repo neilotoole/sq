@@ -183,6 +183,14 @@ func (d *plannerDriver) PlanTableRead(_ context.Context, _ driver.Grip, read *dr
 // Sakila SQLite database with the driver drvr. It also has sakila.SL3.
 func newPlannerContext(t *testing.T, drvr *plannerDriver) (*testh.Helper, *libsq.QueryContext) {
 	t.Helper()
+	return newPlannerContextScratch(t, drvr, sqlite3.NewScratchSource)
+}
+
+// newPlannerContextScratch is newPlannerContext, with scratch databases from
+// scratchFn.
+func newPlannerContextScratch(t *testing.T, drvr *plannerDriver, scratchFn driver.ScratchSrcFunc,
+) (*testh.Helper, *libsq.QueryContext) {
+	t.Helper()
 	th := testh.New(t, testh.OptReadOnly())
 	sl3 := &sqlite3.Provider{Log: th.Log()}
 	impl, err := sl3.DriverFor(drivertype.SQLite)
@@ -191,8 +199,9 @@ func newPlannerContext(t *testing.T, drvr *plannerDriver) (*testh.Helper, *libsq
 
 	reg := driver.NewRegistry(th.Log())
 	reg.AddProvider(drivertype.SQLite, sl3)
+	reg.AddProvider(drivertype.DuckDB, th.Registry().ProviderFor(drivertype.DuckDB))
 	reg.AddProvider(plannerType, drvr)
-	grips := driver.NewGrips(reg, th.Files(), secret.NewRegistry(), sqlite3.NewScratchSource)
+	grips := driver.NewGrips(reg, th.Files(), secret.NewRegistry(), scratchFn)
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 
 	src := th.Source(sakila.SL3).Clone()
