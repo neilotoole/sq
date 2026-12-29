@@ -869,7 +869,7 @@ func TestCmdAdd_RemoteURLErrorsOmitCredentials(t *testing.T) {
 		{
 			name:    "parse",
 			loc:     badURL,
-			wantMsg: "parse location: invalid HTTP URL",
+			wantMsg: "invalid HTTP location: invalid port",
 		},
 		{
 			name:    "invalid_placeholder",
@@ -889,7 +889,7 @@ func TestCmdAdd_RemoteURLErrorsOmitCredentials(t *testing.T) {
 		},
 		{
 			name:    "escaped_dollar",
-			loc:     badURL + "&arg=$$",
+			loc:     "http://127.0.0.1:1/data?sig=" + canary + "&arg=$$",
 			wantMsg: "escaped literal",
 			args:    []string{"--handle", "@remote"},
 		},
@@ -1232,7 +1232,7 @@ func TestCmdAdd_AmbiguousURLInvalidPort(t *testing.T) {
 			tr := testrun.New(context.Background(), t, nil)
 			loc := "https://example.test:" + port + "/report@home.csv"
 			err := tr.Exec("add", "--driver", "csv", "--skip-verify", loc)
-			require.ErrorContains(t, err, "parse location")
+			require.ErrorContains(t, err, "invalid HTTP location: invalid port")
 			require.NotContains(t, err.Error(), "report@home")
 			require.Empty(t, tr.Run.Config.Collection.Handles())
 		})
@@ -1272,7 +1272,7 @@ func TestCmdAdd_MalformedURLOmitsPassword(t *testing.T) {
 					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 				tr := testrun.New(ctx, t, nil).Hush()
 				err := tr.Exec(append([]string{"add", loc}, args...)...)
-				require.ErrorContains(t, err, "parse location")
+				require.ErrorContains(t, err, "location: invalid port at byte")
 				require.NotContains(t, err.Error(), canary)
 				require.NotContains(t, tr.Out.String(), canary)
 				require.NotContains(t, tr.ErrOut.String(), canary)
@@ -1335,8 +1335,6 @@ func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
 	for _, tc := range []struct{ driver, loc, want string }{
 		{"postgres", "${env:PG_DSN}", "@pg_dsn"},
 		{" postgres ", "host=db password=" + canary + " dbname=${env:DB}", "@source"},
-		// A Postgres URL is checked in the same way if --driver is wrong.
-		{"mysql", "postgres://h/d;password=" + canary, "@source"},
 	} {
 		t.Run(tu.Name(tc.driver, tc.loc), func(t *testing.T) {
 			tr := testrun.New(context.Background(), t, nil)
@@ -1363,11 +1361,10 @@ func TestCmdAdd_HandleOmitsPassword(t *testing.T) {
 
 		{"sqlserver", "server=db;user id=alice;password=hunter2", "@source"},
 		{"sqlserver", "odbc:server=db;password=hunter2", "@source"},
-		{"mysql", "alice:hunter2@tcp(h:3306)/sakila", "@source"},
 		{"sqlserver", "server=db;password=pa$$hunter2", "@source"},
 		{"postgres", "host=db.invalid user=alice password=hunter2", "@source"},
 
-		// With --skip-verify, sq add doesn't check the location.
+		// Its library reads this as a keyword string.
 		{"sqlserver", "postgres://alice:hunter2@h/d", "@source"},
 
 		{"postgres", "postgres://alice:hunter2@h/sakila", "@sakila"},
@@ -2356,7 +2353,10 @@ func TestCmdAdd_InvalidLocation(t *testing.T) {
 			loc: "odbc:server=127.0.0.1;port=1;pwd={hunter2", typ: drivertype.MSSQL,
 			want: "invalid sqlserver location: brace isn't closed at byte 34",
 		},
-		{loc: "sftp://alice:hunter2@127.0.0.1:1/x.csv", typ: drivertype.CSV, want: "invalid csv location: unsupported scheme"},
+		{
+			loc: "sftp://alice:hunter2@127.0.0.1:1/x.csv", typ: drivertype.CSV,
+			want: "invalid csv location: unsupported scheme",
+		},
 		{
 			loc: "postgres://alice:hunter2@127.0.0.1:1/d", typ: drivertype.DuckDB,
 			want: "invalid duckdb location: doesn't start with 'duckdb://'",

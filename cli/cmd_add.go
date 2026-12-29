@@ -380,6 +380,10 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		// A server's connection string, such as "host=db user=alice", isn't a path.
 		loc = location.Abs(loc)
 	}
+	hasPlaceholder, err := checkAddLocation(cmd, loc)
+	if err != nil {
+		return err
+	}
 	typedLoc := loc
 	handle, err := handleForAdd(cmd, ru.Config.Collection, loc)
 	if err != nil {
@@ -394,10 +398,6 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	hasPlaceholder, err := checkAddLocation(cmd, loc)
-	if err != nil {
-		return err
-	}
 	if hasPlaceholder {
 		// Resolve relative ${file:...} paths against the current working
 		// directory. The file resolver itself only accepts absolute paths
