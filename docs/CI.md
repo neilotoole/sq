@@ -139,7 +139,7 @@ The nightly DB runs skip Monday, because the weekly run is a superset of them.
 ```mermaid
 flowchart LR
   tag["push tag v*"] --> lint & rs[release-scripts] & tnix[test-nix full] & twin["test-windows-full ×3"] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & rv[release-verify]
-  lint & rv --> dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"] & dbb["db-release-bigquery"]
+  rv --> dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"] & dbb["db-release-bigquery"]
   lint & rs & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd & dbb --> publish
   lint & rs & tnix & twin & bamd & barm & dbr & dbd & dbb --> docker[docker-publish] & dfull[docker-publish-full]
   publish --> ti[test-install]
@@ -267,10 +267,13 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   golangci-lint runs use the prebuilt binary that `golangci-lint-action` installs, and the action
   caches their results between runs. Vacuum is a prebuilt binary too. Compiling either tool from
   source adds minutes to the job.
-  On a `v*` tag it first generates the [release notes](#release-notes), so a bad CHANGELOG
-  section fails within seconds.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags (see
   [Why six GoReleaser configs](#why-six-goreleaser-configs)).
+- `release-verify`: on `v*` tags. It first generates the [release notes](#release-notes), so a bad
+  CHANGELOG section fails within seconds, then runs the
+  [JSON Schema release checks](#json-schema-release-checks). The `db-release*` jobs wait for it, but
+  not for `lint`, which takes several minutes longer. If `lint` fails on a tag, the database tests
+  may already be running, but nothing is published.
 - `db-release`, `db-release-databricks`, `db-release-bigquery`, `publish`, `release-provenance`, and
   the `docker-publish*` and `test-install*` jobs: see [Release](#release).
 
@@ -569,7 +572,7 @@ break), and appends the link definitions the section uses. `publish` passes the 
 `disable: true`, which would make it ignore `--release-notes` too.
 
 The script fails if the tag has no section or the section references an undefined `[#N]`. It runs
-in `format.yml` on any Markdown change, in `lint` on the tag, and in `publish`.
+in `format.yml` on any Markdown change, in `release-verify` on the tag, and in `publish`.
 `scripts/release-notes_test.sh` checks it against published release bodies.
 
 ### Minimum macOS version
@@ -1055,10 +1058,10 @@ the skipping inside the workflow. To gate a PR on another Main Pipeline job, add
 `needs:`.
 
 On the release path, `publish`, `docker-publish`, and `docker-publish-full` depend on `lint`,
-`test-nix`, `test-windows-full`, their respective `binaries-*` jobs, `db-release`,
-`db-release-databricks` and `db-release-bigquery`. Each Docker Hub mirror depends on the GHCR job
-for its variant. `test-race`, `release-provenance`, the `test-install` jobs and the site publish
-gate nothing.
+`release-verify`, `release-scripts`, `test-nix`, `test-windows-full`, their respective `binaries-*`
+jobs, `db-release`, `db-release-databricks` and `db-release-bigquery`. Each Docker Hub mirror
+depends on the GHCR job for its variant. `test-race`, `release-provenance`, the `test-install` jobs
+and the site publish gate nothing.
 
 ## Troubleshooting
 

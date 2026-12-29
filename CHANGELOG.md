@@ -6,6 +6,20 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
+## [v0.60.1] - 2026-12-29
+
+> [!IMPORTANT]
+> **Upgrading from `v0.59.0` or earlier?** First review the breaking changes (☢️) in
+> [`v0.60.0`](https://github.com/neilotoole/sq/releases/tag/v0.60.0). It came out shortly before
+> this release, so they're easy to miss.
+
+### Fixed
+
+- **Hangs while writing to a database** ([#2515]). `sq` could hang if it hit an internal error during
+  an [`--insert`](https://sq.io/docs/output#insert), or while it loaded a file such as a CSV. In most
+  such cases, it now stops and reports the error. If the database supports transactions, `sq` also
+  rolls back the write. (🫡: [@drluckyspin](https://github.com/drluckyspin))
+
 ## [v0.60.0] - 2026-12-29
 
 `sq` can now execute arbitrary SQL scripts via
@@ -2513,6 +2527,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2473]: https://github.com/neilotoole/sq/pull/2473
 [#2498]: https://github.com/neilotoole/sq/pull/2498
 [#2506]: https://github.com/neilotoole/sq/pull/2506
+[#2515]: https://github.com/neilotoole/sq/pull/2515
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
@@ -2591,6 +2606,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
 [v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
+[v0.60.1]: https://github.com/neilotoole/sq/compare/v0.60.0...v0.60.1
 [v0.60.0]: https://github.com/neilotoole/sq/compare/v0.59.0...v0.60.0
 [v0.59.0]: https://github.com/neilotoole/sq/compare/v0.58.2...v0.59.0
 [v0.58.2]: https://github.com/neilotoole/sq/compare/v0.58.1...v0.58.2
