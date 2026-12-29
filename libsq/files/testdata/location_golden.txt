@@ -625,6 +625,18 @@
 ### csv_http_2
 "sourceHash: b7ca5517\ndownload dir: 8969b920"
 
+### csv_http_3
+"sourceHash: aaec082d\ndownload dir: 70c2771d"
+
+### csv_http_4
+"sourceHash: ac32d60d\ndownload dir: ee10ab5d"
+
+### csv_http_5
+"sourceHash: 934f052c\ndownload dir: e15ad702"
+
+### csv_http_6
+"sourceHash: c82f64a4\ndownload dir: 95aec3ec"
+
 ### csv_j_1
 "sourceHash: 8c47f102\ndownload dir: ee229715"
 

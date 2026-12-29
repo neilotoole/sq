@@ -293,7 +293,8 @@ func FuzzParseURL_Oracle(f *testing.F) {
 	})
 }
 
-// FuzzParseURL_NetURL is for the drivers of sq that parse a URL with net/url themselves.
+// FuzzParseURL_NetURL is for the drivers of sq that parse a URL with net/url themselves, and for
+// the URL of a file.
 func FuzzParseURL_NetURL(f *testing.F) {
 	for _, typ := range []drivertype.Type{drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks} {
 		addCorpus(f, typ)
@@ -301,14 +302,20 @@ func FuzzParseURL_NetURL(f *testing.F) {
 		f.Add(string(typ) + "://alice@h?a#b")
 	}
 	f.Add("CASSANDRA://alice:hunter2@h:1/ks")
+	addCorpus(f, drivertype.CSV)
+	f.Add("HTTPS://alice:hun%40ter2@[fe80::1%25en0]:443/a%2Fb.csv?c=d&e;f&%zz&c2VjcmV0==#g")
 	f.Fuzz(func(t *testing.T, text string) {
 		scheme, _, _ := strings.Cut(text, "://")
 		typ := drivertype.Type(scheme)
 		if strings.EqualFold(scheme, string(drivertype.Cassandra)) {
 			typ = drivertype.Cassandra // For the others, the scheme has to be in lower case.
 		}
+		pathPart := "database"
+		if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+			typ, pathPart = drivertype.CSV, "path"
+		}
 		switch typ { //nolint:exhaustive
-		case drivertype.Rqlite, drivertype.Databricks:
+		case drivertype.Rqlite, drivertype.Databricks, drivertype.CSV:
 		case drivertype.Cassandra:
 			if strings.Contains(typedHosts(text), ",") {
 				return // The driver splits it into hosts.
@@ -331,8 +338,8 @@ func FuzzParseURL_NetURL(f *testing.F) {
 		require.Equal(t, hasPassword, parts.Has("password"))
 		require.Equal(t, password, parts.Get("password"))
 		require.Equal(t, u.Host, parts.Get("host")+parts.Get("port"))
-		urlPath := parts.Get("database")
-		if parts.Has("database") {
+		urlPath := parts.Get(pathPart)
+		if parts.Has(pathPart) {
 			urlPath = "/" + urlPath
 		}
 		require.Equal(t, u.Path, urlPath)

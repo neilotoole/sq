@@ -24,7 +24,7 @@ func (p parsed) masked() bool {
 		case partParam:
 			// If sq knows the name, it can have a space in it, as "user id" does. The name of an HTTP
 			// param can have any character, as in "$limit" and "f[a]".
-			if !isDocument(p.typ) && pt.class == ParamUnlisted &&
+			if p.syntax != syntaxHTTP && !isDocument(p.typ) && pt.class == ParamUnlisted &&
 				strings.ContainsFunc(pt.key, func(r rune) bool { return !isNameRune(r) }) {
 				return true
 			}
@@ -64,14 +64,20 @@ func isNameRune(r rune) bool {
 // the path, and so does a param that's masked whole, because either can be the end of a
 // password, as in "alice:hun@ter?2@h/d".
 //
+// In the HTTP URL of a file, an "@" in the path is ordinary if there's no ":" before it, as in
+// "https://h/npm/pkg@1.2/a.csv". There, a placeholder for the host doesn't count as a ":".
+//
 // An IPv6 address in brackets can't be a login, but "dba::2024" can: it's also a user, and the
 // start of a password.
 func (p parsed) hasLateAt() bool {
 	authority, rest := p.shape[p.authority.start:p.authority.end], p.shape[p.authority.end:]
 	path, _, _ := strings.Cut(rest, "?")
-	if p.syntax == syntaxURL {
+	if p.syntax == syntaxURL || p.syntax == syntaxHTTP {
 		beforeHash, fragment, _ := strings.Cut(rest, "#")
 		path, _, _ = strings.Cut(beforeHash, "?")
+		if p.syntax == syntaxHTTP && !strings.Contains(authority, ":") {
+			path = "" // An "@" in it is ordinary.
+		}
 		texts := []string{path, "#", fragment}
 		for _, pt := range p.parts {
 			if pt.bare && pt.class == ParamUnlisted {
@@ -85,7 +91,11 @@ func (p parsed) hasLateAt() bool {
 		// An "@" in the value of a param is ordinary.
 		return strings.Contains(authority, ":") && containsAtSign(path) && !inBrackets
 	}
-	if colon := strings.IndexAny(authority, ":\x00"); colon >= 0 { // A placeholder can supply the ":".
+	delims := ":"
+	if p.syntax != syntaxHTTP {
+		delims += "\x00" // A placeholder can supply the ":".
+	}
+	if colon := strings.IndexAny(authority, delims); colon >= 0 {
 		return containsAtSign(authority[colon:]+rest) && !inBrackets
 	}
 	// "%40" doesn't count, because the name of a database can have one.
@@ -115,7 +125,7 @@ func isIPv6(host string) bool {
 // bytes as NUL. The path of a file is as it's typed, even if it's in a SQLite "file:" URI.
 func (p parsed) value(pt part) string {
 	text := p.shape[pt.start:pt.end]
-	if pt.kind == partPath {
+	if pt.kind == partPath && p.syntax == syntaxFile {
 		return text
 	}
 	switch p.syntax {
@@ -126,7 +136,7 @@ func (p parsed) value(pt part) string {
 			text = text[1 : len(text)-1]
 		}
 		text = unescapePostgres(text)
-	case syntaxURL, syntaxBigQuery, syntaxFile:
+	case syntaxURL, syntaxBigQuery, syntaxFile, syntaxHTTP:
 		decoded, err := decodeURL(p.shape, pt.span, pt.kind == partParam)
 		if err != nil { // net/url drops this param.
 			decoded = decodeEscapes(strings.ReplaceAll(text, "+", " "))
@@ -219,6 +229,9 @@ func (p parsed) ambiguous() bool {
 	if p.masked() || p.hasTail() {
 		return true
 	}
+	if p.syntax == syntaxHTTP {
+		return false // Display masks every param.
+	}
 	return slices.ContainsFunc(p.parts, func(pt part) bool {
 		switch pt.key {
 		case "user", "host", "database":
@@ -294,7 +307,9 @@ func (p parsed) secrets() []part {
 				secrets = append(secrets, pt)
 			}
 		case partPath:
-			secrets = append(secrets, p.pathPasswords(pt)...)
+			if p.syntax == syntaxFile {
+				secrets = append(secrets, p.pathPasswords(pt)...)
+			}
 		case partHost, partPort, partDatabase:
 		}
 	}
@@ -302,13 +317,13 @@ func (p parsed) secrets() []part {
 }
 
 // userTail returns the part of a URL's user that's masked: if there's no password,
-// it's what follows the first placeholder, which can supply the ":". For Databricks, see
+// it's what follows the first placeholder, which can supply the ":". For Databricks and HTTP, see
 // isTokenUser.
 func (p parsed) userTail(user span) span {
 	if p.isTokenUser(user) {
 		return user
 	}
-	if len(p.refs) == 0 || p.refs[0].end > user.end || p.shape[user.end] == ':' {
+	if p.syntax == syntaxHTTP || len(p.refs) == 0 || p.refs[0].end > user.end || p.shape[user.end] == ':' {
 		return span{user.end, user.end}
 	}
 	return span{p.refs[0].end, user.end}
@@ -316,8 +331,13 @@ func (p parsed) userTail(user span) span {
 
 // isTokenUser returns true if the user of a Databricks URL is probably the access token, which
 // should be the password. The user is always "token", so if it's something else and there's no
-// password, the token was typed in its place.
+// password, the token was typed in its place. The user in the HTTP URL of a file can always be a
+// token.
 func (p parsed) isTokenUser(user span) bool {
+	if p.syntax == syntaxHTTP {
+		name := p.shape[user.start:user.end]
+		return name != "" && !isPlaceholders(name)
+	}
 	if p.typ != drivertype.Databricks || p.hasURLPassword() {
 		return false
 	}
@@ -375,7 +395,7 @@ func (p parsed) display(text string) string {
 	case p.syntax == syntaxPostgresURL:
 		scheme, _, _ := strings.Cut(text, "://")
 		return scheme + "://" + mask
-	case (p.syntax == syntaxURL || p.syntax == syntaxBigQuery || p.syntax == syntaxFile) && Scheme(text) != "":
+	case (p.isURL() || p.syntax == syntaxFile) && Scheme(text) != "":
 		return Scheme(text) + "://" + mask
 	case text == "":
 		return ""
@@ -388,14 +408,17 @@ func (p parsed) display(text string) string {
 // shows it. If there's no user, there's no "@". The database is the one that the driver's
 // library uses, which can be from a param. The path of a SQL Server URL is the instance, so
 // the database is shown only if there's no path. For rqlite and Cassandra, an empty path is left
-// out, with its "/". For Databricks, see shortDatabricks, and for a file, shortFile. For a keyword
-// string, it returns the same as display.
+// out, with its "/". For Databricks, see shortDatabricks, and for a file, shortFile and shortHTTP.
+// For a keyword string, it returns the same as display.
 func (p parsed) short(text string) string {
 	if p.isKeywords() || p.masked() || p.prefix > 0 {
 		return p.display(text)
 	}
 	if p.syntax == syntaxFile {
 		return p.shortFile(text)
+	}
+	if p.syntax == syntaxHTTP {
+		return p.shortHTTP(text)
 	}
 	if p.typ == drivertype.Databricks {
 		return p.shortDatabricks(text)
@@ -493,7 +516,7 @@ func (p parsed) stripped(text string) string {
 			pt.start-- // the ":" or "#"
 		}
 		if pt.kind == partUser && p.isTokenUser(pt.span) {
-			// Remove the "@" too. There's no password, but there can be a ":".
+			// Remove the "@" too, and what's before it: a ":", or for HTTP, the password.
 			pt.end = p.authority.start + strings.LastIndexByte(p.shape[p.authority.start:p.authority.end], '@') + 1
 		}
 		spans = append(spans, [2]int{pt.start, pt.end})

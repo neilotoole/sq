@@ -1170,6 +1170,9 @@ var dsnPositions = []struct {
 	{drivertype.CSV, "${env:B}&page=%s"},
 	{drivertype.CSV, "${env:B}%s@h/a.csv"},
 	{drivertype.CSV, "${env:B}/alice:%s@h.csv"},
+	{drivertype.CSV, "https://%s@h/a.csv"},
+	{drivertype.CSV, "https://h/a.csv?page=%s"},
+	{drivertype.CSV, "https://h/a.csv?%s="},
 	{drivertype.CSV, "h1,h2:9042?password=%s&username=alice"},
 	{drivertype.CSV, "AuthMech=3;UID=token;PWD=%s"},
 }
@@ -1222,6 +1225,8 @@ var urlPrefixes = []struct {
 	{drivertype.Cassandra, "cassandra://"},
 	{drivertype.Databricks, "databricks://"},
 	{drivertype.BigQuery, "bigquery://"},
+	{drivertype.CSV, "https://"},
+	{drivertype.None, "HTTP://"},
 }
 
 // urlPositions are like postgresPositions. Each goes after one of urlPrefixes.
@@ -1334,6 +1339,9 @@ func FuzzLoc(f *testing.F) {
 		}
 		for _, url := range urlPrefixes {
 			for _, position := range urlPositions {
+				if position.format == "alice/%s@h:1/d" && hasHTTPScheme(url.prefix) && url.typ != drivertype.ClickHouse {
+					continue // In the URL of a file, it's an ordinary path.
+				}
 				checkAll(url.typ, url.prefix+position.format)
 			}
 		}

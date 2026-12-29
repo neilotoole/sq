@@ -150,6 +150,28 @@ func (p parsed) pathPasswords(file part) []part {
 	return passwords
 }
 
+// shortHTTP returns the last part of the decoded path of text, a file's URL that p was parsed from,
+// or the host if there's no path.
+func (p parsed) shortHTTP(text string) string {
+	base := func(s string, _ []string) string { return path.Base("/" + decodeEscapes(s)) }
+	var short string
+	for _, pt := range p.parts {
+		if pt.kind != partHost && pt.kind != partPath {
+			continue
+		}
+		name := text[pt.start:pt.end]
+		if len(p.refs) == 0 {
+			name = base(name, nil)
+		} else {
+			name = withPlaceholdersPreserved(name, base) // A placeholder can have a "/" in it.
+		}
+		if name != "/" {
+			short = name
+		}
+	}
+	return short
+}
+
 // shortFile returns the last part of the path in text, which p was parsed from, as display
 // shows it.
 func (p parsed) shortFile(text string) string {

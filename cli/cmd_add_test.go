@@ -1426,7 +1426,7 @@ func TestCmdAdd_DetectTypeRegistersSecrets(t *testing.T) {
 			tr := testrun.New(t.Context(), t, nil).Hush()
 			require.Error(t, tr.Exec("add", "--handle", "@a", arg))
 			require.Positive(t, reqs.Load())
-			require.Equal(t, "alice xxxxx xxxxx",
+			require.Equal(t, "xxxxx xxxxx xxxxx",
 				tr.Run.SecretRegistry.Scrubber().Scrub("alice hunter2pass tok3nvalue"))
 		})
 	}

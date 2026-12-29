@@ -24,6 +24,7 @@ const (
 	syntaxODBC     // SQL Server's "odbc:server=db;password={...}"
 	syntaxBigQuery // "bigquery://project/dataset?params"
 	syntaxFile     // the path of a file, which can have params for a database
+	syntaxHTTP     // the "http://" or "https://" URL of a file
 )
 
 // partKind is the kind of a part of a location.
@@ -37,7 +38,7 @@ const (
 	partDatabase
 	partParam    // a URL's param, or a field of a keyword string
 	partFragment // what follows the "#" of a URL
-	partPath     // the path of a file
+	partPath     // the path of a file, or of a file's URL without its first "/"
 )
 
 // part is a part of a location. It can be empty, as the password is in
@@ -59,7 +60,7 @@ type part struct {
 // parsed is a location's text, split into parts. If err is set, the rest can be
 // incomplete.
 type parsed struct {
-	typ       drivertype.Type // whose grammar this is, which can be known from the scheme
+	typ       drivertype.Type // whose grammar this is, which can be from the scheme. See isFileURL
 	err       *syntaxError
 	shape     string // the text, with each byte of a placeholder as NUL
 	refs      []span // the placeholders
@@ -93,7 +94,12 @@ func (e *syntaxError) reason() string {
 
 // isURL returns true if p is a URL, not a keyword string.
 func (p parsed) isURL() bool {
-	return p.syntax == syntaxPostgresURL || p.syntax == syntaxURL || p.syntax == syntaxBigQuery
+	switch p.syntax { //nolint:exhaustive
+	case syntaxPostgresURL, syntaxURL, syntaxBigQuery, syntaxHTTP:
+		return true
+	default:
+		return false
+	}
 }
 
 // isKeywords returns true if p is a keyword string, whose fields aren't encoded as those of a URL
@@ -115,11 +121,11 @@ func IsServer(typ drivertype.Type) bool {
 }
 
 // grammarType returns the driver whose grammar reads d, or drivertype.None if there's
-// none. If d has no type, the scheme says which it is. There's none yet for the HTTP URL of a
-// document, or for a driver that the user defines.
+// none, or if it's the URL of a file whose type isn't known: see isFileURL. If d has no type, the
+// scheme says which it is. There's none for a driver that the user defines.
 func (d locData) grammarType() drivertype.Type {
 	switch {
-	case IsServer(d.typ), isFileDB(d.typ), isDocument(d.typ) && !hasHTTPScheme(d.text):
+	case IsServer(d.typ), isFileDB(d.typ), isDocument(d.typ):
 		return d.typ
 	case d.typ == drivertype.None:
 		if IsPostgresURL(d.text) {
@@ -139,6 +145,12 @@ func (d locData) grammarType() drivertype.Type {
 	return drivertype.None
 }
 
+// isFileURL returns true if d is the HTTP URL of a document, or of a file whose type isn't known.
+// For the second, there's a grammar even though the type is drivertype.None.
+func (d locData) isFileURL() bool {
+	return hasHTTPScheme(d.text) && (isDocument(d.typ) || d.typ == drivertype.None)
+}
+
 // parse splits d's text into parts, in the same way as the library that connects
 // to it. It returns false if there's no grammar for d.
 //
@@ -148,6 +160,8 @@ func (d locData) grammarType() drivertype.Type {
 func (d locData) parse() (parsed, bool) {
 	p := parsed{typ: d.grammarType()}
 	switch {
+	case d.isFileURL():
+		p.syntax = syntaxHTTP
 	case p.typ == drivertype.None:
 		return parsed{}, false
 	case p.typ == drivertype.Pg && IsPostgresURL(d.text):
@@ -182,6 +196,8 @@ func (d locData) parse() (parsed, bool) {
 		p.err = p.parsePostgresKeywords()
 	case syntaxURL:
 		p.err = p.parseURL(urlGrammars[p.typ])
+	case syntaxHTTP:
+		p.err = p.parseURL(httpRules)
 	case syntaxADO:
 		p.parseADO()
 	case syntaxODBC:

@@ -252,7 +252,7 @@ func maskedInFull(loc string) string {
 	scheme, _, _ := strings.Cut(loc, "://")
 	switch scheme {
 	case "postgres", "sqlserver", "mysql", "clickhouse", "oracle", "rqlite", "cassandra", "databricks",
-		"bigquery":
+		"bigquery", "https":
 		return scheme + "://xxxxx"
 	default:
 		return "xxxxx"
@@ -1345,7 +1345,7 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 		{
 			name: "http url with token query param",
 			loc:  "https://acme.com/data.csv?token=abc&format=csv",
-			want: "https://acme.com/data.csv?token=xxxxx&format=csv",
+			want: "https://acme.com/data.csv?token=xxxxx&format=xxxxx",
 		},
 		{
 			name: "bare path with secret query param",
@@ -1774,7 +1774,7 @@ func TestScheme(t *testing.T) {
 func TestRedactSignedHTTPQuery(t *testing.T) {
 	const (
 		base = "https://example.test/data.csv?"
-		meta = "sv=2024-01-01&sp=r&X-Amz-Expires=300&part=a%2Fb"
+		meta = "sv=2024-01-01&part=a%2Fb"
 	)
 	for _, key := range []string{
 		"subscription-key", "security-token", "X-Amz-S3session-Token",
@@ -1785,20 +1785,15 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			prefix := base + meta + "&" + key + "="
 			loc := prefix + "SignedCanary%2Bvalue#top"
-			// A '#' doesn't end a secret value: see TestRedactAndStrip_FragmentSecrets.
-			require.Equal(t, prefix+"xxxxx", location.Parse(drivertype.None, loc).Display())
-			require.Equal(t, prefix+"xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
-			require.Equal(t, prefix, location.Parse(drivertype.None, loc).Stripped())
-
-			// The key is also found after a '#', but only in an HTTP URL.
-			frag := base + "part=1#top&" + key + "="
-			require.Equal(t, frag+"xxxxx", location.Parse(drivertype.None, frag+"SignedCanary").Display())
-			require.Equal(t, frag, location.Parse(drivertype.None, frag+"SignedCanary").Stripped())
+			masked := base + "sv=xxxxx&part=xxxxx&" + key + "=xxxxx#xxxxx"
+			require.Equal(t, masked, location.Parse(drivertype.None, loc).Display())
+			require.Equal(t, masked, location.ParseLiteral(drivertype.None, loc).Display())
+			require.Equal(t, base+"sv=&part=&"+key+"=", location.Parse(drivertype.None, loc).Stripped())
 		})
 	}
 
 	const mixed = "hTtPs://example.test/data.csv?sig=first&sig=second&key=&part=1"
-	require.Equal(t, "hTtPs://example.test/data.csv?sig=xxxxx&sig=xxxxx&key=&part=1",
+	require.Equal(t, "hTtPs://example.test/data.csv?sig=xxxxx&sig=xxxxx&xxxxx&part=xxxxx",
 		location.Parse(drivertype.None, mixed).Display())
 	const ref = base + "sig=${env:SIGNATURE}"
 	require.Equal(t, ref, location.Parse(drivertype.None, ref).Display())
@@ -2033,13 +2028,13 @@ func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
 	}{
 		{
 			loc:        "https://alice:pw@example.com/data.csv#password=ab#cd",
-			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv#password=xxxxx",
-			wantStrip:  "https://example.com/data.csv#password=",
+			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv#xxxxx",
+			wantStrip:  "https://example.com/data.csv",
 		},
 		{
 			loc:        "https://example.com/data.csv#x&sig=s3cret",
-			wantRedact: "https://example.com/data.csv#x&sig=xxxxx",
-			wantStrip:  "https://example.com/data.csv#x&sig=",
+			wantRedact: "https://example.com/data.csv#xxxxx",
+			wantStrip:  "https://example.com/data.csv",
 		},
 		{
 			loc:        "rqlite://localhost:4001/mydb#auth_token=s3cret",
@@ -2053,8 +2048,8 @@ func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
 		},
 		{
 			loc:        "https://example.com/data.csv#top",
-			wantRedact: "https://example.com/data.csv#top",
-			wantStrip:  "https://example.com/data.csv#top",
+			wantRedact: "https://example.com/data.csv#xxxxx",
+			wantStrip:  "https://example.com/data.csv",
 		},
 		{
 			loc:        "https://example.com/a%23b.csv",
@@ -2073,7 +2068,7 @@ func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
 
 	t.Run("hash in username", func(t *testing.T) {
 		const loc = "https://al#ice:s3cret@example.com/data.csv"
-		require.Equal(t, "https://xxxxx:xxxxx@example.com/data.csv", location.Parse(drivertype.None, loc).Display())
+		require.Equal(t, "https://xxxxx", location.Parse(drivertype.None, loc).Display())
 	})
 }
 
@@ -2193,8 +2188,8 @@ func TestRedact_HTTPUsername(t *testing.T) {
 		},
 		{
 			loc:        "https://t0ken:x-oauth-basic@example.com/data.csv?a=1",
-			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv?a=1",
-			wantStrip:  "https://example.com/data.csv?a=1",
+			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv?a=xxxxx",
+			wantStrip:  "https://example.com/data.csv?a=",
 		},
 		{
 			loc:        "https://t0ken%40corp@example.com/data.csv",
@@ -2224,8 +2219,8 @@ func TestRedact_HTTPUsername(t *testing.T) {
 		{
 			// An '@' in the path or query isn't userinfo.
 			loc:        "https://example.com/@alice/data.csv?by=@bob",
-			wantRedact: "https://example.com/@alice/data.csv?by=@bob",
-			wantStrip:  "https://example.com/@alice/data.csv?by=@bob",
+			wantRedact: "https://example.com/@alice/data.csv?by=xxxxx",
+			wantStrip:  "https://example.com/@alice/data.csv?by=",
 		},
 		{
 			// The username of a database is shown.
@@ -2243,7 +2238,7 @@ func TestRedact_HTTPUsername(t *testing.T) {
 	}
 
 	// In a resolved location, text shaped like a placeholder is literal.
-	require.Equal(t, "https://xxxxx:xxxxx@example.com/data.csv",
+	require.Equal(t, "https://xxxxx",
 		location.ParseLiteral(drivertype.None, "https://${env:TOKEN}@example.com/data.csv").Display())
 }
 
@@ -2262,18 +2257,18 @@ func TestRedact_ParamWithoutValue(t *testing.T) {
 		},
 		{
 			loc:        "https://example.com/data.csv?a=1&s3cret&b=2",
-			wantRedact: "https://example.com/data.csv?a=1&xxxxx&b=2",
-			wantStrip:  "https://example.com/data.csv?a=1&&b=2",
+			wantRedact: "https://example.com/data.csv?a=xxxxx&xxxxx&b=xxxxx",
+			wantStrip:  "https://example.com/data.csv?a=&&b=",
 		},
 		{
 			loc:        "https://example.com/data.csv?s3cret#top",
-			wantRedact: "https://example.com/data.csv?xxxxx#top",
-			wantStrip:  "https://example.com/data.csv?#top",
+			wantRedact: "https://example.com/data.csv?xxxxx#xxxxx",
+			wantStrip:  "https://example.com/data.csv?",
 		},
 		{
 			loc:        "https://example.com/data.csv?s3cret#token=s3cret",
-			wantRedact: "https://example.com/data.csv?xxxxx#token=xxxxx",
-			wantStrip:  "https://example.com/data.csv?#token=",
+			wantRedact: "https://example.com/data.csv?xxxxx#xxxxx",
+			wantStrip:  "https://example.com/data.csv?",
 		},
 		{
 			loc:        "clickhouse://alice@db:9000/sakila?s3cret",
@@ -2298,8 +2293,8 @@ func TestRedact_ParamWithoutValue(t *testing.T) {
 		},
 		{
 			loc:        "https://example.com/data.csv?a=1&",
-			wantRedact: "https://example.com/data.csv?a=1&",
-			wantStrip:  "https://example.com/data.csv?a=1&",
+			wantRedact: "https://example.com/data.csv?a=xxxxx&",
+			wantStrip:  "https://example.com/data.csv?a=&",
 		},
 		{
 			// A '?' can be part of a file's name.
@@ -2352,13 +2347,12 @@ func TestRedact_ParamWithUserinfo(t *testing.T) {
 		},
 		{
 			loc:        "https://example.com/get?from=https://bob:s3#cret@other.com/data.csv",
-			wantRedact: "https://example.com/get?from=xxxxx",
-			wantStrip:  "https://example.com/get?from=",
+			wantRedact: "https://xxxxx",
 		},
 		{
 			loc:        "https://example.com/get?from=https://other.com:8443/data.csv",
-			wantRedact: "https://example.com/get?from=https://other.com:8443/data.csv",
-			wantStrip:  "https://example.com/get?from=https://other.com:8443/data.csv",
+			wantRedact: "https://example.com/get?from=xxxxx",
+			wantStrip:  "https://example.com/get?from=",
 		},
 		{
 			loc:        "sqlserver://db:1433?user id=me@corp",

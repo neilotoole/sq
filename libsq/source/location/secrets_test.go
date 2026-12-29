@@ -264,7 +264,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.CSV, "/data/x/a.csv", []string{"/data/x"}, "/data/x/a.csv", "/data/x/a.csv"},
 		{
 			drivertype.CSV, "https://alice:hunter2@h.example/a.csv?token=tok12345", nil,
-			"alice hunter2 tok12345 a.csv", "alice xxxxx xxxxx a.csv",
+			"alice hunter2 tok12345 a.csv", "xxxxx xxxxx xxxxx a.csv",
 		},
 		{
 			drivertype.CSV, "https://h.example/a.csv?token=p%40tok!123", nil,
@@ -344,6 +344,13 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			"hun1 ter2x", "xxxxx xxxxx",
 		},
 		{drivertype.CSV, "https://h.example/a.csv?hunter2", nil, "hunter2", "xxxxx"},
+		{
+			drivertype.CSV, "https://h.example/a.csv?format=csv&year=2024&sig=x9&q=longervalue", nil,
+			"csv 2024 x9 longervalue", "csv 2024 xxxxx xxxxx",
+		},
+		{drivertype.CSV, "https://h.example/a.csv?page=", nil, "page", "page"},
+		{drivertype.CSV, "https://h.example/a.csv?c2VjcmV0==", nil, "c2VjcmV0==", "xxxxx"},
+		{drivertype.CSV, "https://h.example/a.csv#fr4gment", nil, "fr4gment", "xxxxx"},
 		{drivertype.CSV, "https://h.example/a.csv?1", nil, "1 row", "1 row"},
 		// Decoded, all but the last of these are ordinary.
 		{drivertype.CSV, "https://h.example/a.csv?%2E", nil, "dial tcp 127.0.0.1:1", "dial tcp 127.0.0.1:1"},
@@ -384,14 +391,14 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		},
 		{
 			drivertype.CSV, "https://h.example/a.csv?X-Amz-Date=20261228&X-Amz-Signature=abc123", nil,
-			"20261228 abc123", "20261228 xxxxx",
+			"20261228 abc123", "xxxxx xxxxx",
 		},
 		{drivertype.CSV, "https://h.example/a.csv?%74oken=a+b9", nil, "a b9", "xxxxx"},
-		{drivertype.CSV, "https://h.example/a.csv?token=p%40tok!1%zz", nil, "p@tok!1%zz", "xxxxx"},
+		{drivertype.CSV, "https://h.example/a.csv?token=p%40tok!1%zz", nil, "p@tok!1%zz", "xxxxx@xxxxx"},
 		// The value of a param ends at the "#", or doesn't, depending on who reads it.
 		{
 			drivertype.CSV, "https://h.example/a.csv?token=tok12#x9", nil,
-			"tok12 tok12#x9", "xxxxx xxxxx",
+			"tok12 tok12#x9", "xxxxx xxxxx#xxxxx",
 		},
 		// net/url rejects these two.
 		{
@@ -1175,6 +1182,12 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.DuckDB, "duckdb:///x.duckdb?access_mode=read_only", false},
 		{drivertype.CSV, "https://h/x.csv?token=hunter2", true},
 		{drivertype.CSV, "https://h/x.csv?page=2", false},
+		{drivertype.CSV, "https://h/x.csv?format=longervalue", false},
+		{drivertype.CSV, "https://h/x.csv?filter=a%3D1", false},
+		{drivertype.CSV, "https://h/x.csv?sig=x9", true},
+		{drivertype.CSV, "https://h/x.csv?hunter2", true},
+		{drivertype.CSV, "https://h/x.csv?page=", false},
+		{drivertype.CSV, "https://alice:12/hunter2@h/x.csv", true},
 		{drivertype.CSV, "/data/x.csv", false},
 		{drivertype.BigQuery, "bigquery://p/d?credentials_file=/k.json", false},
 		{drivertype.BigQuery, "bigquery://p/d?token=hunter2", true},
@@ -1208,7 +1221,7 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.DuckDB, "duckdb:///x.duckdb?motherduck_token=${env:T}", false},
 
 		// Display masks the value of a param that sq doesn't know, but it isn't counted unless its
-		// name is one for a secret, or there's a login or another field in it.
+		// name is one for a secret, or there's a login in it.
 		{drivertype.DuckDB, "duckdb:///x.duckdb?allowed_paths=a", false},
 		{drivertype.DuckDB, "duckdb:///x.duckdb?schema=main", false},
 		{drivertype.DuckDB, "duckdb:///x.duckdb?s3_region=us-east-1", false},
@@ -1223,7 +1236,8 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.DuckDB, "duckdb:///x.duckdb?EXTRA_HTTP_HEADERS=x", true},
 		{drivertype.DuckDB, "duckdb:///x.duckdb?allowed_directories=%5B'https%3A%2F%2Fu%3Ahunter2%40h%2Fy'%5D", true},
 		{drivertype.DuckDB, "duckdb:///x.duckdb?allowed_paths=https%3A%2F%2Fhunter2%40h%2Fy", true},
-		{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2%3Bpassword%3Dhunter2", true},
+		{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2%3Bpassword%3Dhunter2", false},
+		{drivertype.SQLite, "sqlite3:///x.db?_pragma=journal_mode=WAL", false},
 		{drivertype.SQLite, "sqlite3:///x.db?_auth_user=alice:hunter2", true},
 		{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2;schema=main", true},
 		{drivertype.DuckDB, "duckdb:///x.duckdb?schema=%zz", true},

@@ -10,9 +10,9 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
-// This file reads the URL of a driver that parses it with net/url, or whose library does. That
-// can be a copy of net/url, as in ClickHouse's. See parse, parseAuthority and parseQuery in
-// net/url's url.go.
+// This file reads the URL of a driver that parses it with net/url, or whose library does, and the
+// HTTP URL of a file. A library can have a copy of net/url, as ClickHouse's does. See parse,
+// parseAuthority and parseQuery in net/url's url.go.
 
 // urlRules is how a driver's URLs differ from the others.
 type urlRules struct {
@@ -40,6 +40,9 @@ var urlGrammars = map[drivertype.Type]urlRules{ //nolint:exhaustive
 		scheme: "databricks", needsPort: true, needsHost: true, noFragment: true, semicolons: true,
 	},
 }
+
+// httpRules has the rules for the HTTP URL of a file. Its scheme is checked by isFileURL.
+var httpRules = urlRules{needsHost: true}
 
 // hasScheme returns true if text starts with scheme and "://". If anyCase is true, the letters
 // can be in upper or lower case.
@@ -120,7 +123,11 @@ func (p *parsed) parseURL(rules urlRules) *syntaxError {
 		i = host.end + 1
 	}
 	if slash < question {
-		p.parts = append(p.parts, part{kind: partDatabase, span: path})
+		kind := partDatabase
+		if p.syntax == syntaxHTTP {
+			kind = partPath
+		}
+		p.parts = append(p.parts, part{kind: kind, span: path})
 	}
 	for i := question + 1; i < hash; {
 		param := span{i, indexFrom(s[:hash], i, "&")}
@@ -209,6 +216,9 @@ func (p *parsed) addURLParam(sp span, rules urlRules) {
 	value := span{min(eq+1, sp.end), sp.end}
 	name, badName := decodeURL(s, span{sp.start, eq}, true)
 	_, badValue := decodeURL(s, value, true)
+	if p.syntax == syntaxHTTP && strings.Trim(s[value.start:], "=") == "" {
+		eq = sp.end // The name can be a token in base64, which can end with "=".
+	}
 	dropped := badName != nil || badValue != nil || strings.Contains(text, ";") && !rules.semicolons
 	if eq < sp.end && !dropped {
 		p.addField(name, value, sp, false)

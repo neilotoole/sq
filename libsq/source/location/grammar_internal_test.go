@@ -64,6 +64,9 @@ func TestParse_Grammar(t *testing.T) {
 		{drivertype.Rqlite, "rqlite://h", true, true},
 		{drivertype.Databricks, "jdbc:databricks://h", true, true},
 		{drivertype.BigQuery, "bigquery://p/d", true, true},
+		{drivertype.CSV, "HTTPS://h/a.csv", true, true},
+		{drivertype.None, "http://h/a.csv", true, true},
+		{"ppl", "https://h/a.ppl", false, false},
 	} {
 		p, ok := locData{typ: tc.typ, text: tc.text}.parse()
 		require.Equal(t, tc.want, ok, "%s %q", tc.typ, tc.text)
@@ -123,14 +126,15 @@ func TestGrammarType(t *testing.T) {
 		{drivertype.CSV, "/a.csv", drivertype.CSV},
 		{drivertype.CSV, "", drivertype.CSV},
 		{drivertype.CSV, "${env:URL}", drivertype.CSV},
-		{drivertype.JSONL, "HTTPS://h/a.jsonl", drivertype.None},
+		{drivertype.JSONL, "HTTPS://h/a.jsonl", drivertype.JSONL},
 		{"ppl", "/a.xml", drivertype.None},
 	} {
 		d := locData{typ: tc.typ, text: tc.text}
 		require.Equal(t, tc.want, d.grammarType(), "%s %q", tc.typ, tc.text)
 
 		p, ok := d.parse()
-		require.Equal(t, tc.want != drivertype.None, ok, "%s %q", tc.typ, tc.text)
+		wantOK := tc.want != drivertype.None || tc.text == "http://h"
+		require.Equal(t, wantOK, ok, "%s %q", tc.typ, tc.text)
 		require.Equal(t, tc.want, p.typ, "%s %q", tc.typ, tc.text)
 	}
 }

@@ -97,11 +97,16 @@ func unescapeKeyword(raw string, quoted bool) string {
 	return sb.String()
 }
 
-// parseURLText returns the parts of text, read by the URL grammar of typ.
+// parseURLText returns the parts of text, read by the URL grammar of typ. That's of a file's URL if
+// typ is a document.
 func parseURLText(typ drivertype.Type, text string, resolved bool) parsed {
 	p := parsed{typ: typ, syntax: syntaxURL}
+	rules := urlGrammars[typ]
+	if isDocument(typ) {
+		p.syntax, rules = syntaxHTTP, httpRules
+	}
 	if p.err = p.setShape(text, resolved); p.err == nil {
-		p.err = p.parseURL(urlGrammars[typ])
+		p.err = p.parseURL(rules)
 	}
 	return p
 }

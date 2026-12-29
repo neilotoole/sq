@@ -596,7 +596,7 @@ func TestCmdLs_SignedHTTPQuery(t *testing.T) {
 					"https://example.test/data.csv?part=1&sig=${env:SQ_TEST_SIGNED_QUERY}&key="+canary),
 			})
 			require.NoError(t, tr.Exec("ls", format, "--expand"))
-			require.Contains(t, tr.OutString(), "part=1")
+			require.Contains(t, tr.OutString(), "part=xxxxx")
 			require.Contains(t, tr.OutString(), "sig=xxxxx")
 			require.Contains(t, tr.OutString(), "key=xxxxx")
 			require.NotContains(t, tr.OutString(), canary)

@@ -22,13 +22,13 @@ import (
 // in sq.yml, the secret is in that file.
 //
 // It's anything that Display masks, except for a placeholder, an empty password, part of a
-// file's path, such as "/data/10:30@home.csv", or an ordinary param of a file, such as
-// "?schema=main". For a driver that has a grammar, Display also masks some other text that isn't a
-// secret, because it can't tell, and then HasSecret returns true too.
+// file's path, such as "/data/10:30@home.csv", or an ordinary param of a file or its URL, such as
+// "?schema=main" or "?page=2". For a driver that has a grammar, Display also masks some other text
+// that isn't a secret, because it can't tell, and then HasSecret returns true too.
 func (l Loc) HasSecret() bool {
 	d := l.data()
 	if p, ok := d.parse(); ok {
-		if p.syntax == syntaxFile {
+		if p.syntax == syntaxFile || p.syntax == syntaxHTTP {
 			return p.fileHasSecret()
 		}
 		if p.err == nil && p.hasTail() {
@@ -62,32 +62,54 @@ func (l Loc) HasSecret() bool {
 	return strings.Contains(withPlaceholdersPreserved(withoutPasswordRefs(text), mask), masked)
 }
 
-// fileHasSecret is HasSecret for a file. The path never counts, even if display masks all of the
-// location because of it, unless it's the URL of something else.
+// fileHasSecret is HasSecret for a file, or its URL. The path of a file never counts, even if
+// display masks all of the location because of it, unless it's the URL of something else. The
+// username in a URL doesn't count if the password is a placeholder, because then it isn't a token.
 func (p *parsed) fileHasSecret() bool {
 	if p.err == nil && p.prefix > 0 {
 		p.prefix = 0
 		p.err = p.parseFile() // Display masks the params too, so they aren't in p yet.
 	}
-	return p.err != nil || slices.ContainsFunc(p.secrets(), func(pt part) bool {
-		return pt.kind != partPath && (pt.kind != partParam || p.isSecretFileParam(pt))
+	if p.err != nil || p.syntax == syntaxHTTP && p.masked() {
+		return true
+	}
+	passwordRef := slices.ContainsFunc(p.parts, func(pt part) bool {
+		return pt.kind == partPassword && isPlaceholders(p.shape[pt.start:pt.end])
+	})
+	return slices.ContainsFunc(p.secrets(), func(pt part) bool {
+		switch pt.kind { //nolint:exhaustive
+		case partPath:
+			return false
+		case partParam:
+			return p.isSecretFileParam(pt)
+		case partUser:
+			return !passwordRef
+		case partPassword:
+			return pt.start < pt.end && !passwordRef
+		default:
+			return true
+		}
 	})
 }
 
-// isSecretFileParam returns true if pt, a param of a file that display masks, probably has a secret
-// in it. Display masks each param that sq doesn't know, but most are ordinary, such as
-// "?schema=main".
+// isSecretFileParam returns true if pt, a param of a file or its URL that display masks, probably
+// has a secret in it. Display masks each param that sq doesn't know, but most are ordinary, such as
+// "?schema=main". So is one with an empty value, such as "?page=".
 func (p parsed) isSecretFileParam(pt part) bool {
+	if name, ok := strings.CutSuffix(p.shape[pt.start:pt.end], "="); ok && pt.bare && p.syntax == syntaxHTTP &&
+		!strings.ContainsAny(name, ";%") {
+		return false
+	}
 	if pt.bare || pt.class == ParamSecret || isSecretURLParam(pt.key, true) {
 		return true // If it's bare, it can be the end of a password, or of another param.
 	}
 	_, after, colon := strings.Cut(p.value(pt), ":")
-	return strings.Contains(after, "@") || colon && pt.key == "user" || p.hasFields(pt)
+	return strings.Contains(after, "@") || colon && pt.key == "user"
 }
 
-// canRegister returns true if the value of pt, a param of a file that display masks, can be masked
-// in an error. A short one is left out if it doesn't look like a secret, because it can be an
-// ordinary word, such as the "main" in "?schema=main".
+// canRegister returns true if the value of pt, a param of a file or its URL that display masks, can
+// be masked in an error. A short one is left out if it doesn't look like a secret, because it can
+// be an ordinary word, such as the "main" in "?schema=main".
 func (p parsed) canRegister(pt part) bool {
 	const minLen = 8
 	return p.isSecretFileParam(pt) || len(p.value(pt)) >= minLen
@@ -239,7 +261,7 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 		if p.typ != drivertype.Pg {
 			values = append(values, p.secretValues(d.text, shown)...)
 		}
-		if p.syntax == syntaxURL || p.syntax == syntaxBigQuery || p.syntax == syntaxFile {
+		if p.isURL() && p.syntax != syntaxPostgresURL || p.syntax == syntaxFile {
 			values = append(values, p.ambiguousURLSecrets(d.text)...)
 		} else {
 			values = append(values, p.ambiguousSecrets(d.text)...)
@@ -262,6 +284,9 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 		hosts := p.authority.start + strings.LastIndexByte(authority, '@') + 1
 		noHosts := locData{typ: p.typ, text: d.text[:hosts] + d.text[p.authority.end:]}
 		values = append(values, noHosts.httpLogins()...)
+	}
+	if p.syntax == syntaxHTTP {
+		values = append(values, d.httpLogins()...)
 	}
 	if p.typ == drivertype.DuckDB {
 		values = append(values, d.duckDBProxyLogins()...)
@@ -348,7 +373,7 @@ func (p parsed) secretValues(text string, shown shownText) []string {
 			!isSecretURLParam(pt.key, hasHTTPScheme(text)) {
 			continue
 		}
-		if p.syntax == syntaxFile && pt.kind == partParam && !p.canRegister(pt) {
+		if (p.syntax == syntaxFile || p.syntax == syntaxHTTP) && pt.kind == partParam && !p.canRegister(pt) {
 			continue
 		}
 		typed := text[pt.start:pt.end]
