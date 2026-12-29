@@ -186,7 +186,7 @@ SQLite or DuckDB file).
 Detection fails on a CSV or TSV with only one or two columns, and can pick CSV for a TSV whose
 values contain commas; name the driver with `--ingest.driver`. `sq` detects a header row when
 a first-row value is a different type from the values below and doesn't fit them. If every column is
-text (UUIDs count as text), it assumes a header unless a first-row value looks like data: blank, a
+text (UUIDs count as text), it assumes a header unless a first-row value looks like data: blank, `NULL`, a
 number, date, email or URL, or repeated in its column. When you know the answer, say so with
 `--ingest.header` or `--ingest.header=false`. Without the latter, headerless all-text data can lose
 its first row to the column names:

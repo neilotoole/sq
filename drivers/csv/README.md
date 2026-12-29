@@ -14,7 +14,7 @@ doesn't fit its column, such as `actor_id` above numbers, marks a header.
 
 The hard case is a file where every column is text. Any value fits a text column, so comparing types
 tells you nothing. `sq` then assumes a header, unless a value in the first row looks like data: it's
-blank, longer than 100 characters, repeated in its column, or a number, date, email address, URL or
+blank, a null marker, longer than 100 characters, repeated in its column, or a number, date, email address, URL or
 similar. See `isTextHeader`, and [#2458](https://github.com/neilotoole/sq/issues/2458) for the
 background.
 
@@ -65,7 +65,8 @@ header and again with its first three rows removed.
 
 ### What other tools do
 
-This is how each tool treats a file where every column is text, as of December 2026.
+This is how each tool treats a file where every column is text, as of December 2026. For ClickHouse,
+that's when it infers the schema: given column names, it looks for them in the first row.
 
 | Tool                  | First row is                      | Reference                                       |
 | --------------------- | --------------------------------- | ----------------------------------------------- |

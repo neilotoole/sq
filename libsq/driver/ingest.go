@@ -28,7 +28,8 @@ var OptIngestHeader = options.NewBool(
 	`Specifies whether ingested data has a header row or not.
 If not set, the ingester *may* try to detect if the input has a header.
 Generally it is best to leave this option unset and allow the ingester
-to detect the header.`,
+to detect the header. But if every column is text and there's no header, set
+it to false: otherwise the first row can be taken for the column names.`,
 	options.TagSource,
 	options.TagIngestMutate,
 )
@@ -148,7 +149,7 @@ func isTextHeader(rows [][]string, below []kind.Kind) (bool, error) {
 	}
 
 	for c, v := range rows[0] {
-		name := strings.TrimSpace(v)
+		name := strings.TrimSpace(strings.Map(plainSpace, v))
 		if name == "" || utf8.RuneCountInString(name) > maxHeaderNameLen || repeatsBelow(rows, c) {
 			return false, nil
 		}
@@ -159,11 +160,21 @@ func isTextHeader(rows [][]string, below []kind.Kind) (bool, error) {
 	return true, nil
 }
 
+// plainSpace maps every kind of space to ' ', for use with strings.Map. Some
+// locales write a narrow no-break space (U+202F) between a time and "PM".
+func plainSpace(r rune) rune {
+	if unicode.IsSpace(r) {
+		return ' '
+	}
+	return r
+}
+
 // repeatsBelow reports whether the first row's value in column c appears
-// again in that column.
+// again in that column, ignoring any space around the values.
 func repeatsBelow(rows [][]string, c int) bool {
+	name := strings.TrimSpace(rows[0][c])
 	return slices.ContainsFunc(rows[1:], func(row []string) bool {
-		return c < len(row) && row[c] == rows[0][c]
+		return c < len(row) && strings.TrimSpace(row[c]) == name
 	})
 }
 
@@ -173,47 +184,52 @@ var (
 	// expNumRegex matches a number with an exponent. The kind detector returns
 	// text for one that overflows float64, such as "1e309".
 	expNumRegex = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)[eE][+-]?\d+$`)
-
-	// dateRegexes match dates and times that contain letters, in layouts that
-	// the kind detector doesn't know, and so takes for text. A month and a year
-	// alone, such as "Jan 2024", don't match, as that's a common column name.
-	dateRegexes = []*regexp.Regexp{
-		// 01/02/2024 3:04 PM, 2024-01-02 10:00:00 UTC.
-		regexp.MustCompile(`^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}[ T]+\d{1,2}:\d{2}`),
-		// 3:04 PM.
-		regexp.MustCompile(`(?i)^\d{1,2}:\d{2}(:\d{2})? ?[ap]\.?m\.?$`),
-		// 1 Jan 2024, 1-Jan-24, 10/Oct/2023:13:55:36 +0000.
-		regexp.MustCompile(`(?i)^` + weekdayPattern + `\d{1,2}(st|nd|rd|th)?[ /-]+` + monthPattern +
-			`[ ,/-]+(\d{4}|\d{2})([ ,:T]+\d{1,2}:\d{2}.*)?$`),
-		// Jan 2 2024, Wednesday, January 3, 2024.
-		regexp.MustCompile(`(?i)^` + weekdayPattern + monthPattern +
-			`[ /-]+\d{1,2}(st|nd|rd|th)?[ ,/-]+\d{4}([ ,:T]+\d{1,2}:\d{2}.*)?$`),
-		// Jan 3 15:04:05, Wed Jan 3 15:04:05 UTC 2024.
-		regexp.MustCompile(`(?i)^` + weekdayPattern + monthPattern + ` +\d{1,2} +\d{1,2}:\d{2}`),
-	}
+	// nullRegex matches the ways that exports commonly write a null.
+	nullRegex = regexp.MustCompile(`^(?i:null|n/a|\\n)$`)
+	dateRegex = newDateRegex()
 )
 
-const (
-	// weekdayPattern matches an optional weekday and the separator after it.
-	weekdayPattern = `((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?[ ,]+)?`
-	// monthPattern matches the name of a month, or its abbreviation.
-	monthPattern = `(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|` +
-		`sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?`
-)
+// newDateRegex returns a regex for dates and times that contain letters, in
+// layouts that the kind detector doesn't know, and so takes for text. It
+// matches the whole value, so a name that only starts with a date doesn't
+// match. Nor does a month and a year alone, such as "Jan 2024", as that's a
+// common column name. Only English names of months and weekdays are known.
+func newDateRegex() *regexp.Regexp {
+	const (
+		weekday = `((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?[ ,]+)?`
+		month   = `(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|` +
+			`sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?`
+		day  = `\d{1,2}(st|nd|rd|th)?`
+		year = `(\d{4}|\d{2})`
+		zone = `( ?(z|((utc|gmt)?[+-]\d{1,2}(:?\d{2})?)|utc|gmt|[ecmp][sd]t|ak[sd]t|hst|bst|ist|wet|west|` +
+			`cet|cest|eet|eest|msk|sgt|hkt|jst|kst|ae[sd]t|nz[sd]t)( \([^)]*\))?)?`
+		// 15:04, 3:04:05 PM, 10.30.00.000000 AM, 3 PM.
+		clock = `(\d{1,2}([:.]\d{2}){1,2}([:.,]\d+)?( ?[ap]\.?m\.?)?|\d{1,2} ?[ap]\.?m\.?)` + zone
+		date  = `(` +
+			`\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|` + // 01/02/2024
+			day + `[ ./-]*` + month + `[ ,/-]*` + year + `|` + // 1 Jan 2024, 02JAN24
+			month + `[ /-]+` + day + `[ ,/-]+` + year + `|` + // January 2, 2024
+			`\d{4}[ ./-]*` + month + `[ ./-]*` + day + // 2024-Jan-02
+			`)`
+	)
+
+	return regexp.MustCompile(`^(?i:` + weekday + `(` +
+		date + `([ ,:t]+` + clock + `)?|` +
+		month + ` +\d{1,2} +` + clock + `( \d{4})?|` + // Jan 3 15:04:05 UTC 2024
+		clock + `|` +
+		`\d{8}t\d{4,6}(\.\d+)?` + zone + // 20240102T100000Z
+		`))$`)
+}
 
 // isDataValue reports whether s is more likely to be data than a column name:
 // it is of a kind other than text (UUID included), is a date or time in another
-// layout, is an email address or a URL, or has no letters, such as
+// layout, is a null marker such as "NULL" or "N/A", is an email address or a URL, or has no letters, such as
 // "01/02/2024", "$5.00" or a phone number.
 func isDataValue(s string) (bool, error) {
 	if !strings.ContainsFunc(s, unicode.IsLetter) ||
-		emailRegex.MatchString(s) || urlRegex.MatchString(s) || expNumRegex.MatchString(s) {
+		emailRegex.MatchString(s) || urlRegex.MatchString(s) || expNumRegex.MatchString(s) ||
+		nullRegex.MatchString(s) || dateRegex.MatchString(s) {
 		return true, nil
-	}
-	for _, re := range dateRegexes {
-		if re.MatchString(s) {
-			return true, nil
-		}
 	}
 
 	d := kind.NewHeaderDetector()
@@ -226,10 +242,10 @@ func isDataValue(s string) (bool, error) {
 }
 
 // hasValueBelow reports whether any row after the first has a non-blank
-// value in column c.
+// value in column c. A cell that has only spaces counts as blank.
 func hasValueBelow(rows [][]string, c int) bool {
 	for _, row := range rows[1:] {
-		if c < len(row) && row[c] != "" {
+		if c < len(row) && strings.TrimSpace(row[c]) != "" {
 			return true
 		}
 	}
@@ -341,7 +357,8 @@ taken by another column, ".Recurrence" increases until the name is free.`,
 //
 // For example, given a CSV file with header [actor_id, first_name, actor_id],
 // the columns might be renamed to [actor_id, first_name, actor_id_1].
-// A renamed column doesn't take a name that another column already has.
+// If two names are still the same after that, .Recurrence is increased for the
+// later one until its name is free.
 //
 // MungeIngestColNames should be invoked by each ingester impl that may
 // encounter duplicate col names in the ingest data.
@@ -371,46 +388,48 @@ func MungeIngestColNames(ctx context.Context, ogColNames []string) (colNames []s
 	return colNames, nil
 }
 
-// resolveColNameCollisions changes, in colNames, each renamed duplicate whose
-// new name another column already has. Given header [id, id, id_1], the default
-// template renames the second column to "id_1" too. Increasing the column's
-// Recurrence until its name is free gives [id, id_2, id_1]. Names are compared
-// without regard to case, as in newColumnRenameData. A column whose name can't
-// be made unique, such as when the template doesn't use Recurrence, is left as
-// it was.
+// resolveColNameCollisions changes colNames so that no two are the same,
+// ignoring case, if tpl allows it. For example, given header [id, id, id_1],
+// the default template renames the second column to "id_1" too. Increasing the
+// column's Recurrence until its name is free gives [id, id_2, id_1].
+//
+// A column whose name was unique in the header, that is, one whose Recurrence
+// is 0, takes precedence over a renamed duplicate. Among equals, the first
+// column does. Each column gets as many tries as there are columns, which is
+// enough if tpl gives a different name for each Recurrence. If none is free,
+// such as when tpl doesn't use Recurrence, the name is left as it was.
 //
 // The args cols and colNames are parallel: colNames is cols rendered with tpl.
 func resolveColNameCollisions(tpl *template.Template, cols []columnRenameTemplateData, colNames []string) error {
-	// Columns that aren't duplicates keep their names, wherever they are.
 	taken := make(map[string]bool, len(cols))
+	claim := func(i int, name string) bool {
+		key := strings.ToLower(name)
+		if taken[key] {
+			return false
+		}
+		taken[key] = true
+		colNames[i] = name
+		return true
+	}
+
+	var pending []int
 	for i := range cols {
-		if cols[i].Recurrence == 0 {
-			taken[strings.ToLower(colNames[i])] = true
+		if cols[i].Recurrence > 0 || !claim(i, colNames[i]) {
+			pending = append(pending, i)
 		}
 	}
 
-	for i := range cols {
-		if cols[i].Recurrence == 0 {
-			continue
-		}
-
-		// There are fewer than len(cols) other names to avoid, so if Recurrence
-		// changes the name, one of this many tries is free.
+	for _, i := range pending {
 		candidate := cols[i]
-		name := colNames[i]
-		for range cols {
-			if !taken[strings.ToLower(name)] {
-				colNames[i] = name
-				break
-			}
+		claimed := claim(i, colNames[i])
+		for try := 0; !claimed && try < len(cols); try++ {
 			candidate.Recurrence++
 			names, err := renderColNames(tpl, []columnRenameTemplateData{candidate})
 			if err != nil {
 				return err
 			}
-			name = names[0]
+			claimed = claim(i, names[0])
 		}
-		taken[strings.ToLower(colNames[i])] = true
 	}
 	return nil
 }

@@ -118,6 +118,12 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"text_slash_date", [][]string{{"01/02/2024", "web"}, {"02/03/2024", "db"}}, false},
 		{"text_thousands", [][]string{{"1,234", "web"}, {"5,678", "db"}}, false},
 		{"text_phone", [][]string{{"555-1234", "Al"}, {"555-9876", "Bo"}}, false},
+		{"text_null", [][]string{{"alice", "NULL"}, {"bob", "Oslo"}}, false},
+		{"text_null_lower", [][]string{{"alice", "null"}, {"bob", "Oslo"}}, false},
+		{"text_na", [][]string{{"alice", "n/a"}, {"bob", "Oslo"}}, false},
+		{"text_backslash_n", [][]string{{"alice", `\N`}, {"bob", "Oslo"}}, false},
+		{"text_repeat_padded", [][]string{{"France ", "Paris"}, {"Peru", "Lima"}, {"France", "Lyon"}}, false},
+		{"text_only_spaces_below", [][]string{{"Alice", "Paris"}, {" ", " "}}, false},
 		{"text_len_101", [][]string{{long101}, {"alice"}, {"bob"}}, false},
 		{"text_blank", [][]string{{"alice", ""}, {"bob", "Oslo"}, {"carol", "Rome"}}, false},
 		{"text_spaces", [][]string{{"alice", "  "}, {"bob", "Oslo"}, {"carol", "Rome"}}, false},
@@ -127,6 +133,10 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"text_url", [][]string{{"https://x.com/1"}, {"https://x.com/2"}}, false},
 		{"text_time", [][]string{{"11:30:00", "a"}, {"later", "b"}}, false},
 		{"typed_col_fits", [][]string{{"alice", "1"}, {"bob", "2"}, {"carol", "3"}}, false},
+
+		// Names that contain a null marker, or that are null below, are fine.
+		{"text_header_null_name", [][]string{{"nullable", "city"}, {"yes please", "Oslo"}}, true},
+		{"text_header_over_nulls", [][]string{{"name", "city"}, {"NULL", "Oslo"}, {"bob", "NULL"}}, true},
 
 		// Known limits of the all-text rule.
 		{"text_headerless_plain", [][]string{{"Afghanistan"}, {"Algeria"}, {"Angola"}}, true},
@@ -159,6 +169,18 @@ func TestMungeIngestColNames_Collision(t *testing.T) {
 		{name: "later_dup", in: []string{"id", "id", "id_1", "id"}, want: []string{"id", "id_2", "id_1", "id_3"}},
 		{name: "case_insensitive", in: []string{"id", "ID", "Id_1"}, want: []string{"id", "ID_2", "Id_1"}},
 		{name: "tpl_no_recurrence", tpl: "{{.Name}}", in: []string{"id", "id"}, want: []string{"id", "id"}},
+		{
+			name: "tpl_same_render", tpl: "{{.Name | snakecase}}{{with .Recurrence}}_{{.}}{{end}}",
+			in: []string{"First Name", "first_name"}, want: []string{"first_name", "first_name_1"},
+		},
+		{
+			name: "tpl_custom_suffix", tpl: "{{.Name}}{{with .Recurrence}}-{{.}}{{end}}",
+			in: []string{"id", "id", "id-1"}, want: []string{"id", "id-2", "id-1"},
+		},
+		{
+			name: "tpl_last_try", tpl: "{{.Name}}{{if ge .Recurrence 3}}_{{.Recurrence}}{{end}}",
+			in: []string{"id", "id"}, want: []string{"id", "id_3"},
+		},
 		{name: "tpl_alpha", tpl: "{{.Alpha}}", in: []string{"id", "id"}, want: []string{"A", "B"}},
 	}
 
@@ -202,7 +224,32 @@ func TestDetectHeaderRow_TextDates(t *testing.T) {
 		{"Wed Jan  3 15:04:05 UTC 2024", false},
 		{"Jan  3 15:04:05", false},
 		{"3:04 PM", false},
+		{"3:04\u202fPM", false}, // Narrow no-break space, as some locales use.
+		{"3:04:05 pm", false},
+		{"3:04 p.m.", false},
+		{"3 PM", false},
+		{"15:04 UTC", false},
+		{"1/2/24 3 PM", false},
+		{"Tue, 01/02/2024", false},
+		{"Wednesday 3 January 2024", false},
+		{"02JAN2024", false},
+		{"02.Jan.2024", false},
+		{"2024-Jan-02", false},
+		{"2024 Jan 2", false},
+		{"Jan-02-24", false},
+		{"Jan 2, 24", false},
+		{"02-JAN-24 10.30.00.000000 AM", false},
+		{"02-JAN-2024 10.30.00 AM", false},
+		{"Jan  2 2024 10:30:00:000AM", false},
+		{"20240102T100000Z", false},
+		{"Wed Jan 03 2024 15:04:05 GMT+0000 (Coordinated Universal Time)", false},
 
+		{"2024-01-02 10:00 to 11:00", true},
+		{"Jan 3 15:04 Failover Status", true},
+		{"10:00 open", true},
+		{"2024 May 10-12", true},
+		// Known limit: only English month names are recognized.
+		{"2 janvier 2024", true},
 		{"May", true},
 		{"March 2024", true},
 		{"Jan 2024 Sales", true},
