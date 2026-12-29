@@ -101,7 +101,8 @@ a placeholder ends at the first `}`. The parser ignores what's inside them, so t
 location had a placeholder, the error has no offset, because it would be one in the secret text.
 
 - `sq add` checks a location with no placeholders first, before it asks for a password or writes to
-  the keyring. It does so with `--skip-verify` too.
+  the keyring. It does so with `--skip-verify` too. If `sq add` has to detect the driver, it checks
+  the location, or the value of its placeholders, again when it knows the driver.
 - The secrets of a rejected location aren't added to the [`Scrubber`](#errors-and-logs). Nothing has
   used them, and the error doesn't quote them. All of the location is masked, so each word in it would
   be too, and that could be the source's handle.
@@ -109,6 +110,11 @@ location had a placeholder, the error has no offset, because it would be one in 
   source.
 - The parsers accept some text that a library rejects. The driver has to deal with that: see
   [Secrets in errors](./DRIVERS.md#secrets-in-errors).
+- One example is an `@` that isn't encoded in the password of a Postgres URL, as in
+  `postgres://alice:p@ss@db/sakila`. pgx can't connect to the host `ss@db`. But if `sq` has to change
+  the location first, such as for `--src.schema sales.public` or `sq db dump`, it encodes the `@`,
+  and that works. So the location is masked in full, but it's the driver that rejects it, and only
+  when `sq` hasn't changed it.
 
 ## What's shown
 

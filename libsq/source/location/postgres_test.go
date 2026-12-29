@@ -15,10 +15,7 @@ import (
 )
 
 func TestLoc_Err(t *testing.T) {
-	const (
-		prefix        = "invalid postgres location: "
-		atInAuthority = "host has an '@' in it"
-	)
+	const prefix = "invalid postgres location: "
 
 	for _, tc := range []struct {
 		loc  string
@@ -28,7 +25,6 @@ func TestLoc_Err(t *testing.T) {
 		{"postgres://alice:%zz@h/d", "invalid percent-encoding at byte 18"},
 		{"postgres://alice:a%00@h/d", "invalid percent-encoding at byte 19"},
 		{"postgres://alice:a b@h/d", "space must be written as %20 at byte 19"},
-		{"postgres://alice:a@b@h/d", atInAuthority + " at byte 20"},
 		{"postgres://[]/d", "invalid IPv6 host at byte 12"},
 		{"postgres://[::1]x/d", "invalid IPv6 host at byte 17"},
 		{"postgres://h/d?hunter2", "param must have one '=' at byte 16"},
@@ -60,13 +56,16 @@ func TestLoc_Err(t *testing.T) {
 		{"postgres://h:5${env:P}/d", "invalid port at byte 14"},
 		{"postgres://alice:${env:A}${env:B}/d", "invalid port at byte 18"},
 		{"postgres://h:1/d?port=1&port=x", "invalid port at byte 30"},
-		{"postgres://u:p@a@b,c%40d/d", atInAuthority + " at byte 16"},
-		{"postgres://u:p@a%40b/d", atInAuthority + " at byte 16"},
 		{"postgres://u:p@h/d?host=a%40b,c@d", "host has an '@' in it at byte 32"},
 		{"host=h =hunter2", "'=' has no keyword at byte 8"},
 		{"host=h ${env:K} =hunter2", "'=' has no keyword at byte 17"},
 		{"host=h user name=hunter2", "keyword has no '=' at byte 8"},
 		{`password='hunter2\'`, "quote isn't closed at byte 10"},
+
+		// The driver rejects these, unless sq changes them first.
+		{"postgres://alice:a@b@h/d", ""},
+		{"postgres://u:p@a@b,c%40d/d", ""},
+		{"postgres://u:p@a%40b/d", ""},
 
 		{"postgres://u:a@b@old:1/d?host=h", ""},
 		{"postgres://alice:x/d?port=5432", ""},
@@ -106,7 +105,7 @@ func TestLoc_Err(t *testing.T) {
 }
 
 // FuzzParsePostgres checks that sq accepts every location that pgx does, other
-// than one in which each host has an "@", and that both read it the same way.
+// than one in which each host has an "@" from a "host" param, and that both read it the same way.
 func FuzzParsePostgres(f *testing.F) {
 	addCorpus(f, drivertype.Pg)
 

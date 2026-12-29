@@ -338,25 +338,25 @@
 "open: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
 
 ### pg_lit_185
-"error: source @pg_lit_185: invalid postgres location: host has an '@' in it at byte 28"
+"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
 
 ### pg_lit_186
 "error: source @pg_lit_186: invalid postgres location: keyword has no '=' at byte 1"
 
 ### pg_lit_187
-"error: source @pg_lit_187: invalid postgres location: host has an '@' in it at byte 28"
+"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
 
 ### pg_lit_188
-"error: source @pg_lit_188: invalid postgres location: host has an '@' in it at byte 28"
+"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
 
 ### pg_lit_189
-"error: source @pg_lit_189: invalid postgres location: host has an '@' in it at byte 28"
+"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
 
 ### pg_lit_19
 "error: source @pg_lit_19: invalid postgres location: invalid percent-encoding"
 
 ### pg_lit_190
-"error: source @pg_lit_190: invalid postgres location: host has an '@' in it at byte 28"
+"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"alice\" password=\"synthetic@a@SYNTHETIC_SUFFIX,b\" host=\"c\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"c\":5432]\ncatalog: user=\"alice\" password=\"synthetic@a@SYNTHETIC_SUFFIX,b\" host=\"c\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"c\":5432]"
 
 ### pg_lit_191
 "error: source @pg_lit_191: invalid postgres location: host has an '@' in it at byte 47"
@@ -377,7 +377,7 @@
 "open: user=\"alice\" password=\"synthetic\" host=\"/var/run/a@b\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[]\ntimeout: user=\"alice\" password=\"synthetic\" host=\"/var/run/a@b\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[]\ncatalog: user=\"alice\" password=\"synthetic\" host=\"/var/run/a@b\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[]"
 
 ### pg_lit_197
-"error: source @pg_lit_197: invalid postgres location: host has an '@' in it at byte 28"
+"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"127.0.0.1\" port=1 database=\"db\" timeout=10s params=map[] fallbacks=[\"127.0.0.1\":1]\ncatalog: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"127.0.0.1\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"127.0.0.1\":1]"
 
 ### pg_lit_198
 "open: user=\"alice\" password=\"synthetic\" host=\"SYNTHETIC_SUFFIX@127.0.0.1\" port=1 database=\"db\" timeout=0s params=map[] fallbacks=[\"SYNTHETIC_SUFFIX@127.0.0.1\":1 \"127.0.0.1\":1 \"127.0.0.1\":1]\ntimeout: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"127.0.0.1\" port=1 database=\"db\" timeout=10s params=map[] fallbacks=[\"127.0.0.1\":1 \"127.0.0.1\":1 \"127.0.0.1\":1]\ncatalog: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"127.0.0.1\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"127.0.0.1\":1 \"127.0.0.1\":1 \"127.0.0.1\":1]"
@@ -644,7 +644,7 @@
 "error: source @pg_lit_87: invalid postgres location: space must be written as %20 at byte 17"
 
 ### pg_lit_88
-"error: source @pg_lit_88: invalid postgres location: host has an '@' in it at byte 27"
+"error: source @pg_lit_88: invalid postgres location: invalid port at byte 34"
 
 ### pg_lit_89
 "error: source @pg_lit_89: invalid postgres location: space must be written as %20 at byte 17"
@@ -719,7 +719,7 @@
 "open: user=\"u\" password=\"a\\\\b\" host=\"h\" port=1 database=\"d\" timeout=0s params=map[] fallbacks=[\"h\":1]\ntimeout: user=\"u\" password=\"a\\\\b\" host=\"h\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"h\":1]\ncatalog: user=\"u\" password=\"a\\\\b\" host=\"h\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":1]"
 
 ### pg_pw_5
-"error: source @pg_pw_5: invalid postgres location: host has an '@' in it at byte 16"
+"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"u\" password=\"a@b\" host=\"h\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"h\":1]\ncatalog: user=\"u\" password=\"a@b\" host=\"h\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":1]"
 
 ### pg_pw_6
 "error: source @pg_pw_6: invalid postgres location: invalid port at byte 14"
@@ -752,7 +752,7 @@
 "open: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"
 
 ### pg_spec_15
-"error: source @pg_spec_15: invalid postgres location: host has an '@' in it at byte 22"
+"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"u\" password=\"hunter2@tail9\" host=\"127.0.0.1\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"127.0.0.1\":1]\ncatalog: user=\"u\" password=\"hunter2@tail9\" host=\"127.0.0.1\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"127.0.0.1\":1]"
 
 ### pg_spec_16
 "open: user=\"alice\" password=\"xxxxx\" host=\"db\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db\":5432]\ntimeout: user=\"alice\" password=\"xxxxx\" host=\"db\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db\":5432]\ncatalog: user=\"alice\" password=\"xxxxx\" host=\"db\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db\":5432]"
