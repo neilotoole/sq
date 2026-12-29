@@ -265,7 +265,7 @@ func TestQuery_count(t *testing.T) {
 				drivertype.ClickHouse: "SELECT count(`actor_id`)+1 AS `n` FROM `actor`",
 			},
 			wantRecCount: 1,
-			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(201))},
+			sinkFns:      []SinkTestFunc{assertSinkCellInt(0, 0, 201)},
 		},
 		{
 			name:    "expr/arithmetic-star",
@@ -276,7 +276,7 @@ func TestQuery_count(t *testing.T) {
 				drivertype.ClickHouse: "SELECT (count(*)*2) AS `n` FROM `actor`",
 			},
 			wantRecCount: 1,
-			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(400))},
+			sinkFns:      []SinkTestFunc{assertSinkCellInt(0, 0, 400)},
 		},
 	}
 
