@@ -143,7 +143,7 @@ const (
 // all removed. For a listed table, not found is reported as an error, rather
 // than treating the table as empty. The same applies to a table whose source's
 // table names couldn't be fetched: a missing table can't be told apart from a
-// listed table that can't be read. See [diffTableData], [diffTableSchema] and
+// listed table that can't be read. See [diffTableData], [diffTableMeta] and
 // [errTableNoMeta].
 //
 // In a source diff, a table is listed if its exact name is in the side's table

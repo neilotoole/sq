@@ -44,12 +44,12 @@ func ExecSourceDiff(ctx context.Context, cfg *Config, src1, src2 *source.Source)
 		}))
 	}
 
-	if modes.Schema {
-		schemaDiffers, err := differsForSchema(ctx, cfg, modes.RowCount, src1, src2)
+	if modes.Schema || modes.RowCount {
+		tableDiffers, err := differsForTableMeta(ctx, cfg, src1, src2)
 		if err != nil {
 			return hasDiffs, err
 		}
-		differs = append(differs, schemaDiffers...)
+		differs = append(differs, tableDiffers...)
 	}
 
 	return diffdoc.Execute(ctx, cfg.Run.Out, cfg.Concurrency, append(differs, dataDiffers...))

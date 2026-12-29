@@ -72,7 +72,9 @@ type Modes struct {
 	// Schema compares table/schema structure.
 	Schema bool
 
-	// RowCount compares table row count when comparing schemata.
+	// RowCount compares the row count of each table. If Schema is also true,
+	// the counts are part of the schema diff. Otherwise, only the counts are
+	// compared, and an unknown count is an error.
 	RowCount bool
 
 	// Data compares each row in a table. Caution: this can be slow.

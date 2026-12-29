@@ -15,7 +15,7 @@ Use flags to specify the modes you want to compare. The available modes are:
   --overview   source metadata, without schema (source diff only)
   --dbprops    database/server properties (source diff only)
   --schema     schema structure, for database or individual table
-  --counts     show row counts when using --schema
+  --counts     row count of each table
   --data       row data values
   --all        all of the above
 
@@ -39,7 +39,9 @@ The default format can be changed via:
 The --format flag only applies with data diffs (--data). Metadata diffs are
 always output in YAML.
 
-Note that --overview and --dbprops only apply to source diffs, not table diffs.
+Flags --overview and --dbprops are not valid for table diffs. With --schema,
+unknown row counts are not compared. Without it, --counts returns an error if a
+table's row count is unknown.
 
 Flag --unified (-U) controls the number of lines to show surrounding a diff.
 The default (3) can be changed via:
@@ -73,6 +75,9 @@ Examples:
   # Diff sources, but only compare schema.
   $ sq diff @prod/sakila @staging/sakila --schema
 
+  # Compare only the row count of each table.
+  $ sq diff @prod/sakila @staging/sakila --counts
+
   # Compare schema table structure, and row counts.
   $ sq diff @prod/sakila @staging/sakila -SN
 
@@ -100,7 +105,7 @@ Comparison flags:
   -O, --overview   Compare source overview
   -B, --dbprops    Compare DB properties
   -S, --schema     Compare schema structure
-  -N, --counts     When comparing table schema structure, include row counts
+  -N, --counts     Compare the row count of each table
   -d, --data       Compare values of each data row (caution: may be slow)
   -a, --all        Compare everything (caution: may be slow)
 

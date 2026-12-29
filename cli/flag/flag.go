@@ -224,7 +224,7 @@ const (
 
 	DiffRowCount      = "counts"
 	DiffRowCountShort = "N"
-	DiffRowCountUsage = "When comparing table schema structure, include row counts"
+	DiffRowCountUsage = "Compare the row count of each table"
 
 	DiffData      = "data"
 	DiffDataShort = "d"

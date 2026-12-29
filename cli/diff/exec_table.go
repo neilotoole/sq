@@ -92,16 +92,20 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		}
 	}
 
-	if elems.Schema {
+	if elems.Schema || elems.RowCount {
+		title := "sq diff --schema %s %s"
+		if !elems.Schema {
+			title = "sq diff --counts %s %s"
+		}
 		doc := diffdoc.NewUnifiedDoc(
-			diffdoc.Titlef(cfg.Colors, "sq diff --schema %s %s", td1.String(), td2.String()),
+			diffdoc.Titlef(cfg.Colors, title, td1.String(), td2.String()),
 			getBufFactory(cfg),
 		)
 		differs = append(differs, diffdoc.NewDiffer(doc, func(ctx context.Context, cancel func(error)) {
 			var wg sync.WaitGroup
 			defer wg.Wait()
 			listed.probe.start(ctx, &wg, cancel)
-			diffTableSchema(ctx, cfg, elems.RowCount, td1, td2, listed, doc)
+			diffTableMeta(ctx, cfg, td1, td2, listed, doc)
 		}))
 	}
 

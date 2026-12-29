@@ -64,7 +64,7 @@ Give `sq diff` two tables or two sources, and not one of each.
 | Flag         | Short | What it compares                                          | Tables | Sources |
 | ------------ | ----- | --------------------------------------------------------- | ------ | ------- |
 | `--schema`   | `-S`  | Structure, such as columns and types                      | Yes    | Yes     |
-| `--counts`   | `-N`  | Number of rows in each table. Use it with `--schema`      | Yes    | Yes     |
+| `--counts`   | `-N`  | [Number of rows](#compare-row-counts) in each table       | Yes    | Yes     |
 | `--data`     | `-d`  | [The rows themselves](#--data)                            | Yes    | Yes     |
 | `--overview` | `-O`  | Source details, such as its location and database version | No     | Yes     |
 | `--dbprops`  | `-B`  | Database and server settings                              | No     | Yes     |
@@ -81,11 +81,7 @@ You can combine the flags, except for `--all`. For example, `-SN` compares struc
 - **`--all`** includes the rows, but still stops after 3 differences in each table. To see all of
   them, use `--all --stop 0`.
 
-{{< alert icon="👉" >}}
-If no flag applies, `sq diff` compares nothing, and exits with `0` even if there are differences.
-This happens if you use `--overview` or `--dbprops` with two tables, or `--counts` without
-`--schema`.
-{{< /alert >}}
+`--overview` and `--dbprops` work only with two sources. With two tables, they're an error.
 
 ## Compare two tables {#default-behavior}
 
@@ -120,6 +116,32 @@ Staging has one more row, and its `postal_code` column is named `zip_code`.
 
 If either row count is unknown, as it always is on [Cassandra](/docs/drivers/cassandra#inspect), the
 diff leaves out both. Use `--data` to compare the rows.
+
+### Compare row counts
+
+To compare only the number of rows, use `--counts` by itself:
+
+```shell {output=diff}
+$ sq diff @sakila/prod.address @sakila/staging.address --counts
+sq diff --counts @sakila/prod.address @sakila/staging.address
+--- @sakila/prod.address
++++ @sakila/staging.address
+@@ -1 +1 @@
+-row_count: 603
++row_count: 604
+```
+
+With two sources, it compares every table and view. A table that's in only one source shows as a
+difference, even if it's empty.
+
+If a table's row count is unknown, that's an error, and the [exit status](#exit-status) is `2`. This
+always happens with Cassandra tables and BigQuery views.
+
+{{< alert icon="👉" >}}
+On Oracle and ClickHouse, a row count can be wrong. Oracle's can be out of date, because it comes from
+the table's statistics. ClickHouse's can be approximate for some table engines, and it's always `0`
+for a view. Use `--data` to be sure.
+{{< /alert >}}
 
 ## Compare two databases
 
