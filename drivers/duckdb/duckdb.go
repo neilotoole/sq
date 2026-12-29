@@ -294,7 +294,7 @@ func schemaInitFn(ctx context.Context, schemaName string) func(sqldriver.ExecerC
 // a file path, with an optional query suffix.
 func dsnFromLocation(loc string) (string, error) {
 	if !strings.HasPrefix(loc, Prefix) {
-		return "", errz.Errorf("invalid duckdb location: %q", loc)
+		return "", errz.Errorf("invalid duckdb location: missing %q prefix", Prefix)
 	}
 	return loc[len(Prefix):], nil
 }

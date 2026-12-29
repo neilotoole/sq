@@ -20,7 +20,7 @@ import (
 // did parse one, it would connect to 127.0.0.1:1, which is closed. The locations that it would read
 // another way are in TestDSNFromLocation_Errors, which doesn't connect.
 func TestLocationErrors(t *testing.T) {
-	const prefix = "invalid source location for @h"
+	const prefix = "source @h: invalid mysql location"
 	const base = "mysql://a:pw@127.0.0.1:1/d"
 	testCases := []loccorpus.ErrorCase{
 		{Location: base + "?parseTime=hunter2", Want: prefix + ": invalid param {parseTime}"},

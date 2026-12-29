@@ -47,7 +47,7 @@
 "template:\nhandle: \"\"\nlocation: clickhouse://alice:xxxxx@db.example:9000/sakila?http_proxy=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://alice:xxxxx@db.example:9000/sakila?http_proxy=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_1
-"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ch_pw_1: invalid clickhouse location: invalid port at byte 16"
 
 ### ch_pw_10
 "template:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -62,25 +62,25 @@
 "template:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_2
-"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ch_pw_2: invalid clickhouse location: invalid port at byte 16"
 
 ### ch_pw_3
-"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ch_pw_3: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### ch_pw_4
-"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ch_pw_4: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### ch_pw_5
 "template:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ch_pw_6
-"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ch_pw_6: invalid clickhouse location: invalid port at byte 16"
 
 ### ch_pw_7
-"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ch_pw_7: invalid clickhouse location: invalid percent-encoding at byte 17"
 
 ### ch_pw_8
-"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ch_pw_8: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### ch_pw_9
 "template:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: clickhouse://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -134,10 +134,10 @@
 "template:\nhandle: \"\"\nlocation: ${env:LOC_PATH}\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: /data/sakila.db\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### dbx_dsn_1
-"template:\nhandle: \"\"\nlocation: token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_dsn_1: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_https_1
-"template:\nhandle: \"\"\nlocation: https://xxxxx:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: https://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: https://xxxxx:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_https_1: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_1
 "template:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/protocolv1/o/7474651956624955/0123-456789-abcdefgh\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/protocolv1/o/7474651956624955/0123-456789-abcdefgh\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -146,28 +146,28 @@
 "template:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?o=7474651956624955\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?o=7474651956624955\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### dbx_j_12
-"template:\nhandle: \"\"\nlocation: token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?o=7474651956624955\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?o=7474651956624955\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_12: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_13
-"template:\nhandle: \"\"\nlocation: https://xxxxx:xxxxx@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123?o=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: https://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: https://xxxxx:xxxxx@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123?o=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_13: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_14
-"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123?o=7474651956624955;AuthMech=3;UID=token;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123?o=7474651956624955;AuthMech=3;UID=token;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_14: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_15
 "template:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123%3Fo%3D7474651956624955\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123%3Fo%3D7474651956624955\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### dbx_j_16
-"template:\nhandle: \"\"\nlocation: token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123%3Fo%3D7474651956624955\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123%3Fo%3D7474651956624955\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_16: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_17
-"template:\nhandle: \"\"\nlocation: https://xxxxx:xxxxx@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123%3Fo%3D7474651956624955\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: https://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: https://xxxxx:xxxxx@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123%3Fo%3D7474651956624955\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_17: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_18
-"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123%3Fo%3D7474651956624955;AuthMech=3;UID=token;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123%3Fo%3D7474651956624955;AuthMech=3;UID=token;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_18: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_19
-"template:\nhandle: \"\"\nlocation: dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123?catalog=cat1&o=7474651956624955&schema=s\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123?catalog=cat1&o=7474651956624955&schema=s\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_19: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_21
 "template:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123/?o=7474651956624955&catalog=cat1\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123/?o=7474651956624955&catalog=cat1\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -182,13 +182,13 @@
 "template:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### dbx_j_38
-"template:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_38: invalid databricks location: host has no port at byte 29"
 
 ### dbx_j_43
 "template:\nhandle: \"\"\nlocation: databricks://xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### dbx_j_45
-"template:\nhandle: \"\"\nlocation: token@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: token@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_45: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_46
 "template:\nhandle: \"\"\nlocation: token:xxxxx@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -203,19 +203,19 @@
 "template:\nhandle: \"\"\nlocation: databricks://${env:U}:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### dbx_j_51
-"template:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_51: invalid databricks location: host has no port at byte 26"
 
 ### dbx_j_52
-"template:\nhandle: \"\"\nlocation: bob:xxxxx@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: bob:xxxxx@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_52: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_54
-"template:\nhandle: \"\"\nlocation: :xxxxx@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: :xxxxx@dbc-1.cloud.databricks.com/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_54: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_56
-"template:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_56: invalid databricks location: host has no port at byte 31"
 
 ### dbx_j_60
-"template:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: databricks://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_60: invalid databricks location: host has no port at byte 31"
 
 ### dbx_j_63
 "template:\nhandle: \"\"\nlocation: databricks://token:xxxxx@[2001:db8::1]:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://token:xxxxx@[2001:db8::1]:443/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -251,28 +251,28 @@
 "template:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?accessToken=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?accessToken=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### dbx_j_89
-"template:\nhandle: \"\"\nlocation: jdbc:spark://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;AuthMech=3;UID=token;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: jdbc:spark://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;AuthMech=3;UID=token;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_89: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_90
-"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;AuthMech=3;UID=token\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;AuthMech=3;UID=token\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_90: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_91
-"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_91: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_92
-"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;UID=token;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;UID=token;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_92: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_93
 "template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;AuthMech=3;UID=token;PWD=${env:PAT}\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?schema=default\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### dbx_j_96
-"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;AuthMech=11;Auth_Flow=1;OAuth2ClientId=id;OAuth2Secret=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;AuthMech=11;Auth_Flow=1;OAuth2ClientId=id;OAuth2Secret=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_96: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_97
-"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;AuthMech=3;UID=bob;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;AuthMech=3;UID=bob;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_j_97: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_jdbc_1
-"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;AuthMech=3;UID=token;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: jdbc:databricks://dbc-1.cloud.databricks.com:443/default;httpPath=/sql/1.0/warehouses/abc123;AuthMech=3;UID=token;PWD=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @dbx_jdbc_1: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_p_1
 "template:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?clientSecret=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: databricks://token:xxxxx@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?clientSecret=xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -353,7 +353,7 @@
 "template:\nhandle: \"\"\nlocation: odbc:server=db.example;user id=alice;password=xxxxx;t}}er2};database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: odbc:server=db.example;user id=alice;password=xxxxx;database=sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_1
-"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ms_pw_1: invalid sqlserver location: invalid port at byte 15"
 
 ### ms_pw_10
 "template:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -368,25 +368,25 @@
 "template:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_2
-"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ms_pw_2: invalid sqlserver location: invalid port at byte 15"
 
 ### ms_pw_3
-"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ms_pw_3: invalid sqlserver location: character must be percent-encoded at byte 16"
 
 ### ms_pw_4
-"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ms_pw_4: invalid sqlserver location: character must be percent-encoded at byte 16"
 
 ### ms_pw_5
 "template:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### ms_pw_6
-"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ms_pw_6: invalid sqlserver location: invalid port at byte 15"
 
 ### ms_pw_7
-"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ms_pw_7: invalid sqlserver location: invalid percent-encoding at byte 16"
 
 ### ms_pw_8
-"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @ms_pw_8: invalid sqlserver location: character must be percent-encoded at byte 16"
 
 ### ms_pw_9
 "template:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: sqlserver://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -416,7 +416,7 @@
 "template:\nhandle: \"\"\nlocation: \"mysql://alice:xxxxx@db.example/sakila?tls=true&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: \"mysql://alice:xxxxx@db.example/sakila?tls=true&app_token=xxxxx#xxxxx\"\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_1
-"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @my_pw_1: invalid mysql location: invalid port at byte 11"
 
 ### my_pw_10
 "template:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -431,25 +431,25 @@
 "template:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_2
-"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @my_pw_2: invalid mysql location: invalid port at byte 11"
 
 ### my_pw_3
-"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @my_pw_3: invalid mysql location: character must be percent-encoded at byte 12"
 
 ### my_pw_4
-"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @my_pw_4: invalid mysql location: character must be percent-encoded at byte 12"
 
 ### my_pw_5
 "template:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### my_pw_6
-"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @my_pw_6: invalid mysql location: invalid port at byte 11"
 
 ### my_pw_7
-"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @my_pw_7: invalid mysql location: invalid percent-encoding at byte 12"
 
 ### my_pw_8
-"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @my_pw_8: invalid mysql location: character must be percent-encoded at byte 12"
 
 ### my_pw_9
 "template:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: mysql://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -482,7 +482,7 @@
 "template:\nhandle: \"\"\nlocation: tcp://alice:xxxxx@db.example:1521/ORCLPDB1\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: tcp://alice:xxxxx@db.example:1521/ORCLPDB1\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_1
-"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @or_pw_1: invalid oracle location: invalid port at byte 12"
 
 ### or_pw_10
 "template:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -497,25 +497,25 @@
 "template:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_2
-"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @or_pw_2: invalid oracle location: invalid port at byte 12"
 
 ### or_pw_3
-"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @or_pw_3: invalid oracle location: character must be percent-encoded at byte 13"
 
 ### or_pw_4
-"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @or_pw_4: invalid oracle location: character must be percent-encoded at byte 13"
 
 ### or_pw_5
 "template:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### or_pw_6
-"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @or_pw_6: invalid oracle location: invalid port at byte 12"
 
 ### or_pw_7
-"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @or_pw_7: invalid oracle location: invalid percent-encoding at byte 13"
 
 ### or_pw_8
-"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @or_pw_8: invalid oracle location: character must be percent-encoded at byte 13"
 
 ### or_pw_9
 "template:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: oracle://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -572,16 +572,16 @@
 "template:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://u:xxxxx@h:1/d\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_pw_5
-"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @pg_pw_5: invalid postgres location: host has an '@' in it at byte 16"
 
 ### pg_pw_6
-"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @pg_pw_6: invalid postgres location: invalid port at byte 14"
 
 ### pg_pw_7
-"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @pg_pw_7: invalid postgres location: invalid percent-encoding at byte 15"
 
 ### pg_pw_8
-"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @pg_pw_8: invalid postgres location: space must be written as %20 at byte 15"
 
 ### pg_pw_9
 "template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -605,7 +605,7 @@
 "template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_15
-"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @pg_spec_15: invalid postgres location: host has an '@' in it at byte 22"
 
 ### pg_spec_16
 "template:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -656,7 +656,7 @@
 "template:\nhandle: \"\"\nlocation: ${env:BASE}xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.examplexxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_spec_9
-"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @pg_spec_9: invalid postgres location: invalid port at byte 18"
 
 ### pg_tmpl_at_1
 "template:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example:5432/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
@@ -713,7 +713,7 @@
 "template:\nhandle: \"\"\nlocation: postgres://alice:${env:LOC_SPACE}@db.example/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://alice:xxxxx@db.example/sakila\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
 
 ### pg_val_space_2
-"template:\nhandle: \"\"\nlocation: postgres://alice@db.example/sakila?password=${env:LOC_SPACE}\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: postgres://xxxxx\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"
+"template:\nhandle: \"\"\nlocation: postgres://alice@db.example/sakila?password=${env:LOC_SPACE}\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nerror: source @pg_val_space_2: invalid postgres location: space must be written as %20"
 
 ### rq_j_1
 "template:\nhandle: \"\"\nlocation: rqlite://:xxxxx@db.example:4001\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\nresolved:\nhandle: \"\"\nlocation: rqlite://:xxxxx@db.example:4001\nname: \"\"\nname_fq: \"\"\ndriver: \"\"\ndb_driver: \"\"\ndb_product: \"\"\ndb_version: \"\"\ntable_count: 0\nview_count: 0\n"

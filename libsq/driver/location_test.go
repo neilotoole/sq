@@ -18,7 +18,6 @@ import (
 )
 
 func TestLocationError(t *testing.T) {
-	const prefix = "invalid source location for @h"
 	const known = "a known problem"
 	libErr := errors.New("bad value 'hunter2'")
 	fileErr := fmt.Errorf("can't read hunter2: %w",
@@ -94,7 +93,7 @@ func TestLocationError(t *testing.T) {
 		t.Run(tu.Name(i, tc.loc), func(t *testing.T) {
 			src := &source.Source{Handle: "@h", Location: location.ParseLiteral(tc.typ, tc.loc)}
 			err := driver.LocationError(src, tc.libErr, tc.accepts, "another problem", known)
-			want := prefix
+			want := "source @h: invalid " + tc.typ.String() + " location"
 			if tc.want != "" {
 				want += ": " + tc.want
 			}

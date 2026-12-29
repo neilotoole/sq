@@ -164,7 +164,7 @@ func (p *parsed) checkPostgresHosts(start int, list string) *syntaxError {
 	if !ok {
 		if all {
 			// The "@" to encode can be the one before the host, so say where that starts.
-			return &syntaxError{"'@' in host: write it as %40 in a password", start}
+			return &syntaxError{"host has an '@' in it", start}
 		}
 		return nil
 	}
@@ -179,7 +179,7 @@ func (p *parsed) checkPostgresHosts(start int, list string) *syntaxError {
 	list, _ = decodePostgres(p.shape, param.span)
 	some, all = hostsWithAt(list)
 	if all {
-		return &syntaxError{"'@' in host", param.start + i}
+		return &syntaxError{"host has an '@' in it", param.start + i}
 	}
 	p.hide = p.hide || some
 	return nil

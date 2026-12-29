@@ -329,7 +329,7 @@ func Test_buildUpdateStmt(t *testing.T) {
 // TestConnInput_Errors checks the error for a location that the library can't parse, or that it would read
 // with another host or port than it seems to have. It doesn't connect.
 func TestConnInput_Errors(t *testing.T) {
-	const prefix = "invalid source location for @h"
+	const prefix = "source @h: invalid sqlserver location"
 	testCases := []loccorpus.ErrorCase{
 		{Location: "sqlserver://a:hunter2/x", Want: prefix + ": invalid port at byte 15"},
 		{Location: "server=h,hunter2", Want: prefix + ": invalid param {server}"},

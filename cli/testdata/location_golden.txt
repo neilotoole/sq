@@ -47,7 +47,7 @@
 "location: clickhouse://alice:hunter2@db.example:9000/sakila?http_proxy=http%3A%2F%2Fbob%3As3cret%40proxy%3A3128"
 
 ### add ch_pw_1
-"error: invalid source location for @ch_pw_1: invalid port at byte 16"
+"error: source @ch_pw_1: invalid clickhouse location: invalid port at byte 16"
 
 ### add ch_pw_10
 "location: clickhouse://u:a:b@h:1/d"
@@ -62,25 +62,25 @@
 "location: clickhouse://u:a&b@h:1/d"
 
 ### add ch_pw_2
-"error: invalid source location for @ch_pw_2: invalid port at byte 16"
+"error: source @ch_pw_2: invalid clickhouse location: invalid port at byte 16"
 
 ### add ch_pw_3
-"error: invalid source location for @ch_pw_3: character must be percent-encoded at byte 17"
+"error: source @ch_pw_3: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### add ch_pw_4
-"error: invalid source location for @ch_pw_4: character must be percent-encoded at byte 17"
+"error: source @ch_pw_4: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### add ch_pw_5
 "location: clickhouse://u:a@b@h:1/d"
 
 ### add ch_pw_6
-"error: invalid source location for @ch_pw_6: invalid port at byte 16"
+"error: source @ch_pw_6: invalid clickhouse location: invalid port at byte 16"
 
 ### add ch_pw_7
-"error: invalid source location for @ch_pw_7: invalid percent-encoding at byte 17"
+"error: source @ch_pw_7: invalid clickhouse location: invalid percent-encoding at byte 17"
 
 ### add ch_pw_8
-"error: invalid source location for @ch_pw_8: character must be percent-encoded at byte 17"
+"error: source @ch_pw_8: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### add ch_pw_9
 "location: clickhouse://u:12/b@h:1/d"

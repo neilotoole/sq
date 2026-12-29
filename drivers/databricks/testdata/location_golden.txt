@@ -2,52 +2,52 @@
 # Each case is the exact writer output, Go-quoted so ANSI escapes stay readable.
 
 ### dbx_bad_port_1
-"dsn: error: databricks: invalid location\ncatalog: error: databricks: invalid location"
+"error: source @dbx_bad_port_1: invalid databricks location: invalid port at byte 25"
 
 ### dbx_dsn_1
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_dsn_1: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_https_1
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_https_1: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_1
 "dsn: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/protocolv1/o/7474651956624955/0123-456789-abcdefgh?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/protocolv1/o/7474651956624955/0123-456789-abcdefgh?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_j_10
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_10: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_11
 "dsn: error: databricks: parameter o isn't supported\ncatalog: error: databricks: parameter o isn't supported"
 
 ### dbx_j_12
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_12: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_13
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_13: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_14
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_14: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_15
 "dsn: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123%3Fo%3D7474651956624955?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123%3Fo%3D7474651956624955?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_j_16
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_16: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_17
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_17: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_18
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_18: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_19
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_19: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_2
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_2: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_20
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_20: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_21
 "dsn: error: databricks: parameter o isn't supported\ncatalog: error: databricks: parameter o isn't supported"
@@ -77,7 +77,7 @@
 "dsn: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses%3Fproxy/wh1%3Fo%3D123?ansi_mode=true&catalog=main&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses%3Fproxy/wh1%3Fo%3D123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_j_3
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_3: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_30
 "dsn: error: databricks: parameter o isn't supported\ncatalog: error: databricks: parameter o isn't supported"
@@ -86,7 +86,7 @@
 "dsn: error: databricks: parameter o isn't supported\ncatalog: error: databricks: parameter o isn't supported"
 
 ### dbx_j_32
-"dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
+"error: source @dbx_j_32: invalid databricks location: host has no port at byte 31"
 
 ### dbx_j_33
 "dsn: token:$s3cret@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:$s3cret@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -104,13 +104,13 @@
 "dsn: token:$s3cret@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:$s3cret@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_j_38
-"dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
+"error: source @dbx_j_38: invalid databricks location: host has no port at byte 29"
 
 ### dbx_j_39
 "error: source @dbx_j_39: invalid location after resolving placeholders: databricks: invalid location"
 
 ### dbx_j_4
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_4: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_40
 "error: source @dbx_j_40: invalid location after resolving placeholders: databricks: invalid location"
@@ -125,10 +125,10 @@
 "dsn: error: databricks: userinfo user must be \"token\"\ncatalog: error: databricks: userinfo user must be \"token\""
 
 ### dbx_j_44
-"dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
+"error: source @dbx_j_44: invalid databricks location: host has no port at byte 20"
 
 ### dbx_j_45
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_45: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_46
 "dsn: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -143,31 +143,31 @@
 "dsn: error: databricks: userinfo user must be \"token\"\ncatalog: error: databricks: userinfo user must be \"token\""
 
 ### dbx_j_5
-"dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
+"error: source @dbx_j_5: invalid databricks location: host has no port at byte 14"
 
 ### dbx_j_50
 "dsn: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_j_51
-"dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
+"error: source @dbx_j_51: invalid databricks location: host has no port at byte 26"
 
 ### dbx_j_52
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_52: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_53
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_53: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_54
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_54: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_55
 "error: resolve secrets for @dbx_j_55: resolve ${keyring:dbx}: unknown secret scheme"
 
 ### dbx_j_56
-"dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
+"error: source @dbx_j_56: invalid databricks location: host has no port at byte 31"
 
 ### dbx_j_57
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_57: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_58
 "dsn: token:dapiSECRET@ws%25xyz.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@ws%25xyz.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -176,10 +176,10 @@
 "dsn: token:dapiSECRET@h%C3xyz.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@h%C3xyz.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_j_6
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_6: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_60
-"dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
+"error: source @dbx_j_60: invalid databricks location: host has no port at byte 31"
 
 ### dbx_j_61
 "dsn: token:dapiSECRET@[fe80::1%25$h.example]:443/sql/1.0/warehouses/abc123?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@[fe80::1%25$h.example]:443/sql/1.0/warehouses/abc123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -206,7 +206,7 @@
 "dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
 
 ### dbx_j_69
-"dsn: error: databricks: location has an invalid port\ncatalog: error: databricks: location has an invalid port"
+"error: source @dbx_j_69: invalid databricks location: invalid port at byte 58"
 
 ### dbx_j_7
 "dsn: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/protocolv1/o/7474651956624955/0123-456789-abcdefgh/?ansi_mode=true&catalog=c&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/protocolv1/o/7474651956624955/0123-456789-abcdefgh/?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -230,7 +230,7 @@
 "dsn: token:dapiSECRET@data.example.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@data.example.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_j_76
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_76: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_77
 "dsn: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123/?ansi_mode=true&catalog=c&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123/?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -239,7 +239,7 @@
 "dsn: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123/x?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123/x?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_j_79
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_79: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_8
 "dsn: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/endpoints/0123456789abcdef?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/endpoints/0123456789abcdef?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -269,22 +269,22 @@
 "dsn: error: databricks: parameter accessToken isn't supported: only personal access token (PAT) authentication is supported\ncatalog: error: databricks: parameter accessToken isn't supported: only personal access token (PAT) authentication is supported"
 
 ### dbx_j_88
-"dsn: error: databricks: invalid location\ncatalog: error: databricks: invalid location"
+"error: source @dbx_j_88: invalid databricks location: fragment isn't allowed at byte 87"
 
 ### dbx_j_89
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_89: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_9
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_9: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_90
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_90: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_91
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_91: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_92
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_92: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_93
 "dsn: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&enableTelemetry=false&schema=default&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -296,34 +296,34 @@
 "dsn: token:50%25dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&enableTelemetry=false&schema=default&userAgentEntry=sq\ncatalog: token:50%25dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_j_96
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_96: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_97
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_97: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_98
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_98: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_j_99
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_j_99: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_jdbc_1
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_jdbc_1: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_1
 "dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
 
 ### dbx_lit_10
-"dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
+"error: source @dbx_lit_10: invalid databricks location: host has no port at byte 29"
 
 ### dbx_lit_11
 "dsn: token:SENTINEL@[fe80::1%25x]y]:443?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:SENTINEL@[fe80::1%25x]y]:443?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_lit_12
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_12: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_13
-"dsn: error: databricks: invalid location\ncatalog: error: databricks: invalid location"
+"error: source @dbx_lit_13: invalid databricks location: invalid port at byte 20"
 
 ### dbx_lit_14
 "dsn: error: databricks: parameter catalog has an empty value\ncatalog: error: databricks: parameter catalog has an empty value"
@@ -332,7 +332,7 @@
 "dsn: token:dapiSECRET@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc%241?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc%241?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_lit_16
-"dsn: error: databricks: invalid location\ncatalog: error: databricks: invalid location"
+"error: source @dbx_lit_16: invalid databricks location: invalid port at byte 20"
 
 ### dbx_lit_17
 "dsn: error: databricks: malformed parameter\ncatalog: error: databricks: malformed parameter"
@@ -344,7 +344,7 @@
 "error: source @dbx_lit_19: invalid location after resolving placeholders: databricks: invalid location"
 
 ### dbx_lit_2
-"dsn: error: databricks: invalid location\ncatalog: error: databricks: invalid location"
+"error: source @dbx_lit_2: invalid databricks location: no host at byte 14"
 
 ### dbx_lit_20
 "error: source @dbx_lit_20: invalid location after resolving placeholders: databricks: invalid location"
@@ -386,7 +386,7 @@
 "error: source @dbx_lit_31: invalid location after resolving placeholders: databricks: JDBC URL has PWD but no UID"
 
 ### dbx_lit_32
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_32: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_33
 "dsn: token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443/sql/1.0/warehouses/0123456789abcdef?ansi_mode=true&catalog=cat1&enableTelemetry=false&schema=sakila&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443/sql/1.0/warehouses/0123456789abcdef?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -398,7 +398,7 @@
 "dsn: token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443/sql/1.0/warehouses/0123456789abcdef?ansi_mode=true&catalog=qa%3Beast&enableTelemetry=false&schema=a%3Db&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443/sql/1.0/warehouses/0123456789abcdef?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_lit_36
-"dsn: error: databricks: invalid location\ncatalog: error: databricks: invalid location"
+"error: source @dbx_lit_36: invalid databricks location: invalid host at byte 31"
 
 ### dbx_lit_37
 "dsn: token:dapiSECRET@[2001:db8::1]:443?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@[2001:db8::1]:443?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -410,7 +410,7 @@
 "dsn: token:dapiSECRET@h.example:443?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@h.example:443?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_lit_4
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_4: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_40
 "dsn: token:dapiSECRET@h.example:443?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@h.example:443?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -443,13 +443,13 @@
 "dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
 
 ### dbx_lit_5
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_5: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_50
 "dsn: token:dapiSECRET@.:443?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@.:443?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_lit_51
-"dsn: error: databricks: location has no port\ncatalog: error: databricks: location has no port"
+"error: source @dbx_lit_51: invalid databricks location: invalid port at byte 36"
 
 ### dbx_lit_52
 "dsn: token:dapiSECRET@x%E2%80%A8y.cloud.databricks.com:443?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@x%E2%80%A8y.cloud.databricks.com:443?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
@@ -467,34 +467,34 @@
 "dsn: token:dapiSECRET@x%E2%80%AEy.example:443?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@x%E2%80%AEy.example:443?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_lit_57
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_57: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_58
-"dsn: error: databricks: invalid location\ncatalog: error: databricks: invalid location"
+"error: source @dbx_lit_58: invalid databricks location: host has no port at byte 14"
 
 ### dbx_lit_59
-"dsn: error: databricks: invalid location\ncatalog: error: databricks: invalid location"
+"error: source @dbx_lit_59: invalid databricks location: host has no port at byte 14"
 
 ### dbx_lit_6
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_6: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_60
-"dsn: error: databricks: invalid location\ncatalog: error: databricks: invalid location"
+"error: source @dbx_lit_60: invalid databricks location: invalid port at byte 20"
 
 ### dbx_lit_61
 "dsn: token:fake@localhost:1/sql/1.0/warehouses/fake?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:fake@localhost:1/sql/1.0/warehouses/fake?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
 
 ### dbx_lit_62
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_62: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_63
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_63: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_64
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_64: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_65
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_65: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_66
 "dsn: error: databricks: location has no personal access token\ncatalog: error: databricks: location has no personal access token"
@@ -509,7 +509,7 @@
 "dsn: error: databricks: location has no personal access token\ncatalog: error: databricks: location has no personal access token"
 
 ### dbx_lit_7
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_7: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_lit_70
 "dsn: error: databricks: location has no personal access token\ncatalog: error: databricks: location has no personal access token"
@@ -551,7 +551,7 @@
 "error: parse placeholders for @dbx_lit_81: unclosed ${...} at offset 0"
 
 ### dbx_lit_9
-"dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
+"error: source @dbx_lit_9: invalid databricks location: doesn't start with 'databricks://'"
 
 ### dbx_p_1
 "dsn: error: databricks: parameter clientSecret isn't supported: only personal access token (PAT) authentication is supported\ncatalog: error: databricks: parameter clientSecret isn't supported: only personal access token (PAT) authentication is supported"

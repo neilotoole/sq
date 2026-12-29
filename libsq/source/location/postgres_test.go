@@ -17,7 +17,7 @@ import (
 func TestLoc_Err(t *testing.T) {
 	const (
 		prefix        = "invalid postgres location: "
-		atInAuthority = "'@' in host: write it as %40 in a password"
+		atInAuthority = "host has an '@' in it"
 	)
 
 	for _, tc := range []struct {
@@ -35,7 +35,7 @@ func TestLoc_Err(t *testing.T) {
 		{"postgres://h/d?a=b=c", "param must have one '=' at byte 16"},
 		{"postgres://h/d?port=hunter2", "invalid port at byte 21"},
 		{"postgres://h/d?port=65536", "invalid port at byte 21"},
-		{"postgres://h/d?host=bad@host", "'@' in host at byte 24"},
+		{"postgres://h/d?host=bad@host", "host has an '@' in it at byte 24"},
 		{"postgres://h1 , h2/d", "space must be written as %20 at byte 14"},
 		{"host=h hunter2", "keyword has no '=' at byte 8"},
 		{"host=h password='hunter2", "quote isn't closed at byte 17"},
@@ -62,7 +62,7 @@ func TestLoc_Err(t *testing.T) {
 		{"postgres://h:1/d?port=1&port=x", "invalid port at byte 30"},
 		{"postgres://u:p@a@b,c%40d/d", atInAuthority + " at byte 16"},
 		{"postgres://u:p@a%40b/d", atInAuthority + " at byte 16"},
-		{"postgres://u:p@h/d?host=a%40b,c@d", "'@' in host at byte 32"},
+		{"postgres://u:p@h/d?host=a%40b,c@d", "host has an '@' in it at byte 32"},
 		{"host=h =hunter2", "'=' has no keyword at byte 8"},
 		{"host=h ${env:K} =hunter2", "'=' has no keyword at byte 17"},
 		{"host=h user name=hunter2", "keyword has no '=' at byte 8"},
@@ -124,7 +124,7 @@ func FuzzParsePostgres(f *testing.F) {
 
 		loc := location.ParseLiteral(drivertype.Pg, text)
 		if err = loc.Err(); err != nil {
-			require.ErrorContains(t, err, "invalid postgres location: '@' in host")
+			require.ErrorContains(t, err, "invalid postgres location: host has an '@' in it")
 			for _, h := range append([]*pgconn.FallbackConfig{{Host: cfg.Host}}, cfg.Fallbacks...) {
 				require.Contains(t, h.Host, "@")
 			}

@@ -24,7 +24,7 @@ import (
 // did parse one, it would connect to 127.0.0.1:1, which is closed. The locations that it would read
 // another way are in TestConnInput_Errors, which doesn't connect.
 func TestLocationErrors(t *testing.T) {
-	const prefix = "invalid source location for @h"
+	const prefix = "source @h: invalid sqlserver location"
 	notPEM := filepath.Join(tu.TempDir(t), "hunter2.pem")
 	require.NoError(t, os.WriteFile(notPEM, []byte("x"), 0o600))
 	const base = "sqlserver://a:pw@127.0.0.1:1"
@@ -125,6 +125,6 @@ func TestInvalidEPAEnvar(t *testing.T) {
 
 	t.Setenv("MSSQL_USE_EPA", "true")
 	require.EqualError(t, ping(valid+"?encrypt=hunter2"),
-		"invalid source location for @h: invalid param {encrypt}")
+		"source @h: invalid sqlserver location: invalid param {encrypt}")
 	require.NotContains(t, ping(valid).Error(), "MSSQL_USE_EPA")
 }

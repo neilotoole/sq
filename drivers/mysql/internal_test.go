@@ -144,8 +144,8 @@ func TestDSNFromLocation_ErrorOmitsSecrets(t *testing.T) {
 		{"mysql://alice:s3cret", "invalid port"},
 		{"mysql://alice:%zzs3cret@db/sakila", "invalid percent-encoding"},
 		{"mysql://alice:s3cret@db/sakila?parseTime=maybe", "invalid param {parseTime}"},
-		{"mysql://alice:1234/x@s3cret/z@db", "invalid source location"},
-		{"mysqlx://alice:s3cret", "invalid source location"},
+		{"mysql://alice:1234/x@s3cret/z@db", "invalid mysql location"},
+		{"mysqlx://alice:s3cret", "invalid mysql location"},
 	}
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
@@ -255,7 +255,7 @@ func TestSupportsRenameColumn(t *testing.T) {
 // TestDSNFromLocation_Errors checks the error for a location that the library can't parse, or that it would read
 // with another host or port than it seems to have. It doesn't connect.
 func TestDSNFromLocation_Errors(t *testing.T) {
-	const prefix = "invalid source location for @h"
+	const prefix = "source @h: invalid mysql location"
 	testCases := []loccorpus.ErrorCase{
 		{Location: "mysql://a:hunter2/x@h/d", Want: prefix + ": invalid port at byte 11"},
 		{Location: "mysql://a", Want: prefix},

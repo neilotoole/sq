@@ -140,9 +140,14 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 // has no grammar for l, which is so for a driver that the user defines.
 //
 // If l isn't resolved, its placeholders can supply what's missing, so an error
-// doesn't mean that it can't be used.
+// doesn't mean that it can't be used. If l is resolved, the error doesn't say where the problem is,
+// because the user can't see the resolved text.
 func (l Loc) Err() error {
-	p, _ := l.data().parse()
+	d := l.data()
+	p, _ := d.parse()
+	if d.resolved && p.err != nil {
+		p.err = &syntaxError{p.err.problem, -1}
+	}
 	return p.invalid()
 }
 

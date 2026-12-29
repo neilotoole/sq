@@ -8,25 +8,25 @@
 "open: user=\"alice\" password=\"$s3cret\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"$s3cret\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"$s3cret\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"
 
 ### pg_j_10
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_j_10: invalid postgres location: invalid port at byte 18"
 
 ### pg_j_11
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_j_11: invalid postgres location: invalid port at byte 18"
 
 ### pg_j_12
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_j_12: invalid postgres location: invalid port at byte 18"
 
 ### pg_j_13
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_j_13: invalid postgres location: invalid port at byte 18"
 
 ### pg_j_14
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_j_14: invalid postgres location: invalid port at byte 18"
 
 ### pg_j_15
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_j_15: invalid postgres location: invalid percent-encoding at byte 18"
 
 ### pg_j_16
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_j_16: invalid postgres location: invalid port at byte 28"
 
 ### pg_j_2
 "open: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[\"host#x\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"host#x\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"host#x\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"host#x\":5432]"
@@ -41,7 +41,7 @@
 "open: user=\"alice\" password=\"secret\" host=\"localhost\" port=5432 database=\"original#archive\" timeout=0s params=map[\"application_name\":\"sq#catalog\"] fallbacks=[]\ntimeout: user=\"alice\" password=\"secret\" host=\"localhost\" port=5432 database=\"original#archive\" timeout=10s params=map[\"application_name\":\"sq#catalog\"] fallbacks=[]\ncatalog: user=\"alice\" password=\"secret\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[\"application_name\":\"sq#catalog\"] fallbacks=[]"
 
 ### pg_j_6
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_j_6: invalid postgres location: invalid port at byte 18"
 
 ### pg_j_7
 "open: user=\"alice\" password=\"s3cret?pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db\":5432]\ntimeout: user=\"alice\" password=\"s3cret?pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db\":5432]\ncatalog: user=\"alice\" password=\"s3cret?pa55\" host=\"db\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db\":5432]"
@@ -50,7 +50,7 @@
 "open: user=\"alice\" password=\"s3cret#pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db\":5432]\ntimeout: user=\"alice\" password=\"s3cret#pa55\" host=\"db\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db\":5432]\ncatalog: user=\"alice\" password=\"s3cret#pa55\" host=\"db\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db\":5432]"
 
 ### pg_j_9
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_j_9: invalid postgres location: invalid port at byte 18"
 
 ### pg_lit_1
 "open: user=\"pguser\" password=\"\" host=\"p\" port=5432 database=\"d\" timeout=0s params=map[] fallbacks=[\"p\":5432]\ntimeout: user=\"pguser\" password=\"\" host=\"p\" port=5432 database=\"d\" timeout=10s params=map[] fallbacks=[\"p\":5432]\ncatalog: user=\"pguser\" password=\"\" host=\"p\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"p\":5432]"
@@ -104,10 +104,10 @@
 "open: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
 
 ### pg_lit_114
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_114: invalid postgres location: keyword has no '=' at byte 14"
 
 ### pg_lit_115
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_115: invalid postgres location: keyword has no '=' at byte 14"
 
 ### pg_lit_116
 "open: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
@@ -137,7 +137,7 @@
 "open: user=\"pguser\" password=\"\" host=\"db.example.test\" port=5432 database=\"sakila\" timeout=0s params=map[\"key\":\"column\"] fallbacks=[\"db.example.test\":5432]\ntimeout: user=\"pguser\" password=\"\" host=\"db.example.test\" port=5432 database=\"sakila\" timeout=10s params=map[\"key\":\"column\"] fallbacks=[\"db.example.test\":5432]\ncatalog: user=\"pguser\" password=\"\" host=\"db.example.test\" port=5432 database=\"cat\" timeout=0s params=map[\"key\":\"column\"] fallbacks=[\"db.example.test\":5432]"
 
 ### pg_lit_124
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_124: invalid postgres location: param must have one '=' at byte 35"
 
 ### pg_lit_125
 "open: user=\"alice\" password=\"ab#cd\" host=\"db.example.com\" port=5432 database=\"sales\" timeout=0s params=map[] fallbacks=[\"db.example.com\":5432]\ntimeout: user=\"alice\" password=\"ab#cd\" host=\"db.example.com\" port=5432 database=\"sales\" timeout=10s params=map[] fallbacks=[\"db.example.com\":5432]\ncatalog: user=\"alice\" password=\"ab#cd\" host=\"db.example.com\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example.com\":5432]"
@@ -164,22 +164,22 @@
 "open: error: invalid PostgreSQL sslmode\ntimeout: error: invalid PostgreSQL sslmode\ncatalog: error: invalid PostgreSQL sslmode"
 
 ### pg_lit_132
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_132: invalid postgres location: param must have one '=' at byte 39"
 
 ### pg_lit_133
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_133: invalid postgres location: param must have one '=' at byte 39"
 
 ### pg_lit_134
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_134: invalid postgres location: param must have one '=' at byte 57"
 
 ### pg_lit_135
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_135: invalid postgres location: param must have one '=' at byte 57"
 
 ### pg_lit_136
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_136: invalid postgres location: param must have one '=' at byte 39"
 
 ### pg_lit_137
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_137: invalid postgres location: param must have one '=' at byte 39"
 
 ### pg_lit_138
 "open: user=\"alice\" password=\"s3cret\" host=\"db.example.com\" port=5432 database=\"sales#x\" timeout=0s params=map[] fallbacks=[\"db.example.com\":5432]\ntimeout: user=\"alice\" password=\"s3cret\" host=\"db.example.com\" port=5432 database=\"sales#x\" timeout=10s params=map[] fallbacks=[\"db.example.com\":5432]\ncatalog: user=\"alice\" password=\"s3cret\" host=\"db.example.com\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example.com\":5432]"
@@ -197,10 +197,10 @@
 "open: user=\"alice\" password=\"\" host=\"db.example.com\" port=5432 database=\"sales\" timeout=0s params=map[\"#x#token\":\"\"] fallbacks=[\"db.example.com\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"db.example.com\" port=5432 database=\"sales\" timeout=10s params=map[\"#x#token\":\"\"] fallbacks=[\"db.example.com\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"db.example.com\" port=5432 database=\"cat\" timeout=0s params=map[\"#x#token\":\"\"] fallbacks=[\"db.example.com\":5432]"
 
 ### pg_lit_142
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_142: invalid postgres location: param must have one '=' at byte 39"
 
 ### pg_lit_143
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_143: invalid postgres location: param must have one '=' at byte 39"
 
 ### pg_lit_144
 "open: error: invalid PostgreSQL sslmode\ntimeout: error: invalid PostgreSQL sslmode\ncatalog: error: invalid PostgreSQL sslmode"
@@ -209,46 +209,46 @@
 "open: error: invalid PostgreSQL sslmode\ntimeout: error: invalid PostgreSQL sslmode\ncatalog: error: invalid PostgreSQL sslmode"
 
 ### pg_lit_146
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_146: invalid postgres location: invalid port at byte 18"
 
 ### pg_lit_147
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_147: invalid postgres location: invalid port at byte 18"
 
 ### pg_lit_148
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_148: invalid postgres location: invalid port at byte 18"
 
 ### pg_lit_149
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_149: invalid postgres location: invalid port at byte 18"
 
 ### pg_lit_15
 "open: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"é999\" timeout=0s params=map[] fallbacks=[\"h\":5432]\ntimeout: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"é999\" timeout=10s params=map[] fallbacks=[\"h\":5432]\ncatalog: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":5432]"
 
 ### pg_lit_150
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_150: invalid postgres location: invalid port at byte 18"
 
 ### pg_lit_151
 "open: user=\"alice\" password=\"2024\" host=\"db.example\" port=5432 database=\"\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"2024\" host=\"db.example\" port=5432 database=\"\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"2024\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"
 
 ### pg_lit_152
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_152: invalid postgres location: invalid port"
 
 ### pg_lit_153
 "open: user=\"alice\" password=\"s3cret\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"s3cret\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"s3cret\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"
 
 ### pg_lit_154
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_154: invalid postgres location: invalid port at byte 25"
 
 ### pg_lit_155
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_155: invalid postgres location: invalid port at byte 26"
 
 ### pg_lit_156
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_156: invalid postgres location: invalid port at byte 18"
 
 ### pg_lit_157
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_157: invalid postgres location: invalid IPv6 host at byte 17"
 
 ### pg_lit_158
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_158: invalid postgres location: invalid IPv6 host at byte 12"
 
 ### pg_lit_159
 "open: user=\"alice\" password=\"\" host=\"db\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"db\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"db\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db\":5432]"
@@ -290,7 +290,7 @@
 "open: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[\"h\":5432]\ntimeout: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"h\":5432]\ncatalog: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":5432]"
 
 ### pg_lit_170
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_170: invalid postgres location: invalid port at byte 23"
 
 ### pg_lit_171
 "open: user=\"pguser\" password=\"\" host=\"/var/run\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[]\ntimeout: user=\"pguser\" password=\"\" host=\"/var/run\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[]\ncatalog: user=\"pguser\" password=\"\" host=\"/var/run\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[]"
@@ -320,7 +320,7 @@
 "open: user=\"pguser\" password=\"\\\"synthetic\" host=\"db\" port=5432 database=\"reports\" timeout=0s params=map[\"application_name\":\"worker\\\"\"] fallbacks=[\"db\":5432]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
 
 ### pg_lit_18
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_18: invalid postgres location: invalid percent-encoding"
 
 ### pg_lit_180
 "open: user=\"pguser\" password=\"synthetic tail\" host=\"/tmp/socket\" port=5432 database=\"sq\" timeout=0s params=map[] fallbacks=[]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
@@ -332,34 +332,34 @@
 "open: user=\"pguser\" password=\"synthetic\" host=\"db\" port=5433 database=\"\" timeout=0s params=map[] fallbacks=[]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
 
 ### pg_lit_183
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_183: invalid postgres location: keyword has no '='"
 
 ### pg_lit_184
 "open: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
 
 ### pg_lit_185
-"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
+"error: source @pg_lit_185: invalid postgres location: host has an '@' in it at byte 28"
 
 ### pg_lit_186
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_186: invalid postgres location: keyword has no '=' at byte 1"
 
 ### pg_lit_187
-"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
+"error: source @pg_lit_187: invalid postgres location: host has an '@' in it at byte 28"
 
 ### pg_lit_188
-"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
+"error: source @pg_lit_188: invalid postgres location: host has an '@' in it at byte 28"
 
 ### pg_lit_189
-"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_189: invalid postgres location: host has an '@' in it at byte 28"
 
 ### pg_lit_19
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_19: invalid postgres location: invalid percent-encoding"
 
 ### pg_lit_190
-"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"alice\" password=\"synthetic@a@SYNTHETIC_SUFFIX,b\" host=\"c\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"c\":5432]\ncatalog: user=\"alice\" password=\"synthetic@a@SYNTHETIC_SUFFIX,b\" host=\"c\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"c\":5432]"
+"error: source @pg_lit_190: invalid postgres location: host has an '@' in it at byte 28"
 
 ### pg_lit_191
-"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: error: invalid PostgreSQL connection string: host has an '@' in it\ncatalog: error: invalid PostgreSQL connection string: host has an '@' in it"
+"error: source @pg_lit_191: invalid postgres location: host has an '@' in it at byte 47"
 
 ### pg_lit_192
 "open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
@@ -377,7 +377,7 @@
 "open: user=\"alice\" password=\"synthetic\" host=\"/var/run/a@b\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[]\ntimeout: user=\"alice\" password=\"synthetic\" host=\"/var/run/a@b\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[]\ncatalog: user=\"alice\" password=\"synthetic\" host=\"/var/run/a@b\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[]"
 
 ### pg_lit_197
-"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"127.0.0.1\" port=1 database=\"db\" timeout=10s params=map[] fallbacks=[\"127.0.0.1\":1]\ncatalog: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"127.0.0.1\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"127.0.0.1\":1]"
+"error: source @pg_lit_197: invalid postgres location: host has an '@' in it at byte 28"
 
 ### pg_lit_198
 "open: user=\"alice\" password=\"synthetic\" host=\"SYNTHETIC_SUFFIX@127.0.0.1\" port=1 database=\"db\" timeout=0s params=map[] fallbacks=[\"SYNTHETIC_SUFFIX@127.0.0.1\":1 \"127.0.0.1\":1 \"127.0.0.1\":1]\ntimeout: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"127.0.0.1\" port=1 database=\"db\" timeout=10s params=map[] fallbacks=[\"127.0.0.1\":1 \"127.0.0.1\":1 \"127.0.0.1\":1]\ncatalog: user=\"alice\" password=\"synthetic@SYNTHETIC_SUFFIX\" host=\"127.0.0.1\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"127.0.0.1\":1 \"127.0.0.1\":1 \"127.0.0.1\":1]"
@@ -389,7 +389,7 @@
 "open: user=\"alice\" password=\"SENTINEL\" host=\"localhost\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"SENTINEL\" host=\"localhost\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"SENTINEL\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
 
 ### pg_lit_20
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_20: invalid postgres location: invalid percent-encoding"
 
 ### pg_lit_200
 "open: user=\"alice\" password=\"synthetic\" host=\"127.0.0.1\" port=1 database=\"db\" timeout=0s params=map[] fallbacks=[\"127.0.0.1\":1]\ntimeout: user=\"alice\" password=\"synthetic\" host=\"127.0.0.1\" port=1 database=\"db\" timeout=10s params=map[] fallbacks=[\"127.0.0.1\":1]\ncatalog: user=\"alice\" password=\"synthetic\" host=\"127.0.0.1\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"127.0.0.1\":1]"
@@ -398,7 +398,7 @@
 "open: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
 
 ### pg_lit_202
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_202: invalid postgres location: keyword has no '='"
 
 ### pg_lit_203
 "open: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"original\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]\ntimeout: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"original\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"alice\" password=\"\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
@@ -428,7 +428,7 @@
 "open: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"ks\" timeout=0s params=map[] fallbacks=[\"h\":5432]\ntimeout: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"ks\" timeout=10s params=map[] fallbacks=[\"h\":5432]\ncatalog: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":5432]"
 
 ### pg_lit_22
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_22: invalid postgres location: invalid percent-encoding"
 
 ### pg_lit_23
 "open: user=\"u\" password=\"\" host=\"h\" port=5432 database=\"db\" timeout=0s params=map[] fallbacks=[\"h\":5432]\ntimeout: user=\"u\" password=\"\" host=\"h\" port=5432 database=\"db\" timeout=10s params=map[] fallbacks=[\"h\":5432]\ncatalog: user=\"u\" password=\"\" host=\"h\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":5432]"
@@ -461,7 +461,7 @@
 "open: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"é9990000000000sakila\" timeout=0s params=map[] fallbacks=[\"h\":5432]\ntimeout: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"é9990000000000sakila\" timeout=10s params=map[] fallbacks=[\"h\":5432]\ncatalog: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":5432]"
 
 ### pg_lit_32
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_32: invalid postgres location: invalid percent-encoding"
 
 ### pg_lit_33
 "open: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"db\\xa1b2A4c3\" timeout=0s params=map[] fallbacks=[\"h\":5432]\ntimeout: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"db\\xa1b2A4c3\" timeout=10s params=map[] fallbacks=[\"h\":5432]\ncatalog: user=\"u\" password=\"s3cret\" host=\"h\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":5432]"
@@ -488,7 +488,7 @@
 "open: user=\"sakila\" password=\"p_ssW0rd\" host=\"localhost\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[]\ntimeout: user=\"sakila\" password=\"p_ssW0rd\" host=\"localhost\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[]\ncatalog: user=\"sakila\" password=\"p_ssW0rd\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[]"
 
 ### pg_lit_40
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_40: invalid postgres location: invalid port at byte 23"
 
 ### pg_lit_41
 "open: user=\"alice\" password=\"ab#cd1234\" host=\"db.example.com\" port=5432 database=\"sales\" timeout=0s params=map[] fallbacks=[\"db.example.com\":5432]\ntimeout: user=\"alice\" password=\"ab#cd1234\" host=\"db.example.com\" port=5432 database=\"sales\" timeout=10s params=map[] fallbacks=[\"db.example.com\":5432]\ncatalog: user=\"alice\" password=\"ab#cd1234\" host=\"db.example.com\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example.com\":5432]"
@@ -497,13 +497,13 @@
 "open: error: invalid PostgreSQL sslmode\ntimeout: error: invalid PostgreSQL sslmode\ncatalog: error: invalid PostgreSQL sslmode"
 
 ### pg_lit_43
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_43: invalid postgres location: invalid port at byte 18"
 
 ### pg_lit_44
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_44: invalid postgres location: invalid port at byte 18"
 
 ### pg_lit_45
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_45: invalid postgres location: invalid port at byte 18"
 
 ### pg_lit_46
 "open: user=\"sq\" password=\"p_ssW0rd\" host=\"localhost\" port=5432 database=\"sqtest\" timeout=0s params=map[] fallbacks=[]\ntimeout: user=\"sq\" password=\"p_ssW0rd\" host=\"localhost\" port=5432 database=\"sqtest\" timeout=10s params=map[] fallbacks=[]\ncatalog: user=\"sq\" password=\"p_ssW0rd\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[]"
@@ -512,16 +512,16 @@
 "open: user=\"sakila\" password=\"p_ssW0rd\" host=\"localhost\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]\ntimeout: user=\"sakila\" password=\"p_ssW0rd\" host=\"localhost\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"localhost\":5432]\ncatalog: user=\"sakila\" password=\"p_ssW0rd\" host=\"localhost\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"localhost\":5432]"
 
 ### pg_lit_48
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_48: invalid postgres location: space must be written as %20 at byte 20"
 
 ### pg_lit_49
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_49: invalid postgres location: invalid percent-encoding at byte 18"
 
 ### pg_lit_5
 "open: user=\"sakila\" password=\"p_ssW0rd\" host=\"localhost\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
 
 ### pg_lit_50
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_50: invalid postgres location: invalid port at byte 18"
 
 ### pg_lit_51
 "open: user=\"pguser\" password=\"\" host=\"alice\" port=2024 database=\"\" timeout=0s params=map[] fallbacks=[\"alice\":2024]\ntimeout: user=\"pguser\" password=\"\" host=\"alice\" port=2024 database=\"\" timeout=10s params=map[] fallbacks=[\"alice\":2024]\ncatalog: user=\"pguser\" password=\"\" host=\"alice\" port=2024 database=\"cat\" timeout=0s params=map[] fallbacks=[\"alice\":2024]"
@@ -581,7 +581,7 @@
 "open: user=\"pguser\" password=\"synthetic\\\\\" host=\"db\" port=5432 database=\"\" timeout=0s params=map[\"access_token\":\"example\" \"application_name\":\"report/preview\"] fallbacks=[\"db\":5432]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
 
 ### pg_lit_69
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_69: invalid postgres location: quote isn't closed at byte 18"
 
 ### pg_lit_7
 "open: user=\"sakila\" password=\"p_ssW0rd\" host=\"server\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
@@ -602,7 +602,7 @@
 "open: user=\"pguser\" password=\"\" host=\"pghost.example\" port=5432 database=\"\" timeout=0s params=map[\"application_name\":\"reports/annual;token=summary.csv\"] fallbacks=[\"pghost.example\":5432]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
 
 ### pg_lit_75
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_75: invalid postgres location: keyword has no '=' at byte 1"
 
 ### pg_lit_76
 "open: user=\"pguser\" password=\"synthetic\" host=\"/tmp/socket\" port=5432 database=\"reports\" timeout=0s params=map[] fallbacks=[]\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
@@ -617,7 +617,7 @@
 "open: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"
 
 ### pg_lit_8
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_8: invalid postgres location: invalid port at byte 31"
 
 ### pg_lit_80
 "open: user=\"alice\" password=\"hunter2\" host=\"db\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db\":5432]\ntimeout: user=\"alice\" password=\"hunter2\" host=\"db\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db\":5432]\ncatalog: user=\"alice\" password=\"hunter2\" host=\"db\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db\":5432]"
@@ -632,52 +632,52 @@
 "open: user=\"alice\" password=\"hunter2\" host=\"db\" port=5432 database=\"999900000000009999\" timeout=0s params=map[\"application_name\":\"sq\"] fallbacks=[\"db\":5432]\ntimeout: user=\"alice\" password=\"hunter2\" host=\"db\" port=5432 database=\"999900000000009999\" timeout=10s params=map[\"application_name\":\"sq\"] fallbacks=[\"db\":5432]\ncatalog: user=\"alice\" password=\"hunter2\" host=\"db\" port=5432 database=\"cat\" timeout=0s params=map[\"application_name\":\"sq\"] fallbacks=[\"db\":5432]"
 
 ### pg_lit_84
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_84: invalid postgres location: invalid port at byte 30"
 
 ### pg_lit_85
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_85: invalid postgres location: space must be written as %20 at byte 17"
 
 ### pg_lit_86
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_86: invalid postgres location: space must be written as %20 at byte 24"
 
 ### pg_lit_87
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_87: invalid postgres location: space must be written as %20 at byte 17"
 
 ### pg_lit_88
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_88: invalid postgres location: host has an '@' in it at byte 27"
 
 ### pg_lit_89
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_89: invalid postgres location: space must be written as %20 at byte 17"
 
 ### pg_lit_9
 "error: parse placeholders for @pg_lit_9: unclosed ${...} at offset 35"
 
 ### pg_lit_90
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_90: invalid postgres location: invalid port at byte 34"
 
 ### pg_lit_91
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_91: invalid postgres location: invalid port at byte 21"
 
 ### pg_lit_92
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_92: invalid postgres location: invalid port at byte 21"
 
 ### pg_lit_93
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_93: invalid postgres location: invalid port at byte 21"
 
 ### pg_lit_94
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_94: invalid postgres location: invalid port at byte 21"
 
 ### pg_lit_95
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_95: invalid postgres location: param must have one '=' at byte 49"
 
 ### pg_lit_96
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_96: invalid postgres location: invalid port at byte 28"
 
 ### pg_lit_97
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_lit_97: invalid postgres location: invalid port at byte 28"
 
 ### pg_lit_98
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_lit_98: invalid postgres location: invalid IPv6 host at byte 25"
 
 ### pg_lit_99
 "open: user=\"alice\" password=\"pw\" host=\"host\" port=5432 database=\"db#frag\" timeout=0s params=map[] fallbacks=[\"host\":5432]\ntimeout: user=\"alice\" password=\"pw\" host=\"host\" port=5432 database=\"db#frag\" timeout=10s params=map[] fallbacks=[\"host\":5432]\ncatalog: user=\"alice\" password=\"pw\" host=\"host\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"host\":5432]"
@@ -719,16 +719,16 @@
 "open: user=\"u\" password=\"a\\\\b\" host=\"h\" port=1 database=\"d\" timeout=0s params=map[] fallbacks=[\"h\":1]\ntimeout: user=\"u\" password=\"a\\\\b\" host=\"h\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"h\":1]\ncatalog: user=\"u\" password=\"a\\\\b\" host=\"h\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":1]"
 
 ### pg_pw_5
-"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"u\" password=\"a@b\" host=\"h\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"h\":1]\ncatalog: user=\"u\" password=\"a@b\" host=\"h\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"h\":1]"
+"error: source @pg_pw_5: invalid postgres location: host has an '@' in it at byte 16"
 
 ### pg_pw_6
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_pw_6: invalid postgres location: invalid port at byte 14"
 
 ### pg_pw_7
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_pw_7: invalid postgres location: invalid percent-encoding at byte 15"
 
 ### pg_pw_8
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_pw_8: invalid postgres location: space must be written as %20 at byte 15"
 
 ### pg_pw_9
 "open: user=\"pguser\" password=\"\" host=\"u\" port=12 database=\"b@h:1/d\" timeout=0s params=map[] fallbacks=[\"u\":12]\ntimeout: user=\"pguser\" password=\"\" host=\"u\" port=12 database=\"b@h:1/d\" timeout=10s params=map[] fallbacks=[\"u\":12]\ncatalog: user=\"pguser\" password=\"\" host=\"u\" port=12 database=\"cat\" timeout=0s params=map[] fallbacks=[\"u\":12]"
@@ -752,7 +752,7 @@
 "open: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"
 
 ### pg_spec_15
-"open: error: invalid PostgreSQL connection string: host has an '@' in it\ntimeout: user=\"u\" password=\"hunter2@tail9\" host=\"127.0.0.1\" port=1 database=\"d\" timeout=10s params=map[] fallbacks=[\"127.0.0.1\":1]\ncatalog: user=\"u\" password=\"hunter2@tail9\" host=\"127.0.0.1\" port=1 database=\"cat\" timeout=0s params=map[] fallbacks=[\"127.0.0.1\":1]"
+"error: source @pg_spec_15: invalid postgres location: host has an '@' in it at byte 22"
 
 ### pg_spec_16
 "open: user=\"alice\" password=\"xxxxx\" host=\"db\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db\":5432]\ntimeout: user=\"alice\" password=\"xxxxx\" host=\"db\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db\":5432]\ncatalog: user=\"alice\" password=\"xxxxx\" host=\"db\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db\":5432]"
@@ -803,7 +803,7 @@
 "open: user=\"alice\" password=\"s3cret\" host=\"db.examplexxxxx\" port=5432 database=\"\" timeout=0s params=map[] fallbacks=[\"db.examplexxxxx\":5432]\ntimeout: user=\"alice\" password=\"s3cret\" host=\"db.examplexxxxx\" port=5432 database=\"\" timeout=10s params=map[] fallbacks=[\"db.examplexxxxx\":5432]\ncatalog: user=\"alice\" password=\"s3cret\" host=\"db.examplexxxxx\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.examplexxxxx\":5432]"
 
 ### pg_spec_9
-"open: error: invalid PostgreSQL connection string: invalid port\ntimeout: error: invalid PostgreSQL connection string: invalid port\ncatalog: error: invalid PostgreSQL connection string: invalid port"
+"error: source @pg_spec_9: invalid postgres location: invalid port at byte 18"
 
 ### pg_tmpl_at_1
 "open: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"hunter2\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"
@@ -860,5 +860,5 @@
 "open: user=\"alice\" password=\"pa word\" host=\"db.example\" port=5432 database=\"sakila\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]\ntimeout: user=\"alice\" password=\"pa word\" host=\"db.example\" port=5432 database=\"sakila\" timeout=10s params=map[] fallbacks=[\"db.example\":5432]\ncatalog: user=\"alice\" password=\"pa word\" host=\"db.example\" port=5432 database=\"cat\" timeout=0s params=map[] fallbacks=[\"db.example\":5432]"
 
 ### pg_val_space_2
-"open: error: invalid PostgreSQL connection string\ntimeout: error: invalid PostgreSQL connection string\ncatalog: error: invalid PostgreSQL connection string"
+"error: source @pg_val_space_2: invalid postgres location: space must be written as %20"
 

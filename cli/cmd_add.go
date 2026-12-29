@@ -271,7 +271,7 @@ func validateAddArgs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = checkAddPlaceholder(cmd, loc); err != nil {
+	if _, err = checkAddLocation(cmd, loc); err != nil {
 		return err
 	}
 	if !cmdFlagChanged(cmd, flag.AddStore) {
@@ -309,6 +309,17 @@ func typeForKeyringCheck(loc string) drivertype.Type {
 	default:
 		return drivertype.None
 	}
+}
+
+// checkAddLocation returns an error if sq can't read loc, or if loc has a
+// placeholder and a flag that can't be used with one. See checkAddPlaceholder,
+// whose result it returns. A location with a placeholder is checked when that's
+// resolved. The error doesn't quote loc.
+func checkAddLocation(cmd *cobra.Command, loc string) (hasPlaceholder bool, err error) {
+	if hasPlaceholder, err = checkAddPlaceholder(cmd, loc); err != nil || hasPlaceholder {
+		return hasPlaceholder, err
+	}
+	return false, location.Parse(driverFlagType(cmd), loc).Err()
 }
 
 // checkAddPlaceholder returns true if loc has a placeholder. That points at an
@@ -383,7 +394,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	hasPlaceholder, err := checkAddPlaceholder(cmd, loc)
+	hasPlaceholder, err := checkAddLocation(cmd, loc)
 	if err != nil {
 		return err
 	}

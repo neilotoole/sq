@@ -5,13 +5,13 @@
 "rw: /data/sakila.duckdb?access_mode=READ_WRITE\nro: /data/sakila.duckdb?access_mode=READ_WRITE\nro_explicit: error: duckdb: cannot open @dk_access_mode_1 read-only: its location sets access_mode=READ_WRITE\n"
 
 ### dk_bare_scheme_1
-"rw: error: invalid duckdb location: \"duckdb:sakila.duckdb\"\nro: error: invalid duckdb location: \"duckdb:sakila.duckdb\"\nro_explicit: error: invalid duckdb location: \"duckdb:sakila.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_dirs_1
 "rw: /tmp/x.duckdb?allowed_directories=%5B'https%3A%2F%2Fu%3Ahunter2%40b.invalid%2Fy'%5D\nro: /tmp/x.duckdb?allowed_directories=%5B'https%3A%2F%2Fu%3Ahunter2%40b.invalid%2Fy'%5D&access_mode=READ_ONLY\nro_explicit: /tmp/x.duckdb?allowed_directories=%5B'https%3A%2F%2Fu%3Ahunter2%40b.invalid%2Fy'%5D&access_mode=READ_ONLY\n"
 
 ### dk_fileuri_1
-"rw: error: invalid duckdb location: \"file:/data/sakila.duckdb?mode=ro\"\nro: error: invalid duckdb location: \"file:/data/sakila.duckdb?mode=ro\"\nro_explicit: error: invalid duckdb location: \"file:/data/sakila.duckdb?mode=ro\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_fileuri_2
 "rw: file:/data/sakila.duckdb?mode=ro\nro: file:/data/sakila.duckdb?mode=ro&access_mode=READ_ONLY\nro_explicit: file:/data/sakila.duckdb?mode=ro&access_mode=READ_ONLY\n"
@@ -29,7 +29,7 @@
 "rw: /path/to/sakila.db\nro: /path/to/sakila.db?access_mode=READ_ONLY\nro_explicit: /path/to/sakila.db?access_mode=READ_ONLY\n"
 
 ### dk_lit_11
-"rw: error: invalid duckdb location: \"duckdb:foo.duckdb\"\nro: error: invalid duckdb location: \"duckdb:foo.duckdb\"\nro_explicit: error: invalid duckdb location: \"duckdb:foo.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_12
 "rw: /path/to/duck.duckdb\nro: /path/to/duck.duckdb?access_mode=READ_ONLY\nro_explicit: /path/to/duck.duckdb?access_mode=READ_ONLY\n"
@@ -41,10 +41,10 @@
 "rw: /data/sakila.duckdb?motherduck_token=tok123\nro: /data/sakila.duckdb?motherduck_token=tok123&access_mode=READ_ONLY\nro_explicit: /data/sakila.duckdb?motherduck_token=tok123&access_mode=READ_ONLY\n"
 
 ### dk_lit_15
-"rw: error: invalid duckdb location: \"duckdb:synthetic/part@tcp(localhost:3306)/db\"\nro: error: invalid duckdb location: \"duckdb:synthetic/part@tcp(localhost:3306)/db\"\nro_explicit: error: invalid duckdb location: \"duckdb:synthetic/part@tcp(localhost:3306)/db\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_16
-"rw: error: invalid duckdb location: \"duckdb:/exports/actor@tcp(backup)/report.db?token=sample&mode=ro\"\nro: error: invalid duckdb location: \"duckdb:/exports/actor@tcp(backup)/report.db?token=sample&mode=ro\"\nro_explicit: error: invalid duckdb location: \"duckdb:/exports/actor@tcp(backup)/report.db?token=sample&mode=ro\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_17
 "rw: \nro: \nro_explicit: \n"
@@ -56,13 +56,13 @@
 "rw: :memory:?access_mode=READ_ONLY\nro: :memory:?access_mode=READ_ONLY\nro_explicit: :memory:?access_mode=READ_ONLY\n"
 
 ### dk_lit_2
-"rw: error: invalid duckdb location: \"/path/to/sakila.duckdb?access_mode=READ_ONLY\"\nro: error: invalid duckdb location: \"/path/to/sakila.duckdb?access_mode=READ_ONLY\"\nro_explicit: error: invalid duckdb location: \"/path/to/sakila.duckdb?access_mode=READ_ONLY\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_20
-"rw: error: invalid duckdb location: \"duckdb::memory:\"\nro: error: invalid duckdb location: \"duckdb::memory:\"\nro_explicit: error: invalid duckdb location: \"duckdb::memory:\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_21
-"rw: error: invalid duckdb location: \"duckdb:C:\\\\Users\\\\x\\\\my.duckdb\"\nro: error: invalid duckdb location: \"duckdb:C:\\\\Users\\\\x\\\\my.duckdb\"\nro_explicit: error: invalid duckdb location: \"duckdb:C:\\\\Users\\\\x\\\\my.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_22
 "rw: x\nro: x?access_mode=READ_ONLY\nro_explicit: x?access_mode=READ_ONLY\n"
@@ -89,7 +89,7 @@
 "rw: /path/to/f.duckdb?access_mode=automatic\nro: /path/to/f.duckdb?access_mode=automatic\nro_explicit: /path/to/f.duckdb?access_mode=READ_ONLY\n"
 
 ### dk_lit_3
-"rw: error: invalid duckdb location: \"duckdb:/path/to/sakila.duckdb\"\nro: error: invalid duckdb location: \"duckdb:/path/to/sakila.duckdb\"\nro_explicit: error: invalid duckdb location: \"duckdb:/path/to/sakila.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_30
 "rw: /path/to/f.duckdb?threads=4&access_mode=AUTOMATIC\nro: /path/to/f.duckdb?threads=4&access_mode=AUTOMATIC\nro_explicit: /path/to/f.duckdb?access_mode=READ_ONLY&threads=4\n"
@@ -155,7 +155,7 @@
 "rw: /f.duckdb?access_mode=read_write\nro: /f.duckdb?access_mode=read_write\nro_explicit: error: duckdb: cannot open @dk_lit_49 read-only: its location sets access_mode=read_write\n"
 
 ### dk_lit_5
-"rw: error: invalid duckdb location: \"/path/to/sakila.duckdb\"\nro: error: invalid duckdb location: \"/path/to/sakila.duckdb\"\nro_explicit: error: invalid duckdb location: \"/path/to/sakila.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_50
 "rw: /f.duckdb?ACCESS_MODE=READ_ONLY\nro: /f.duckdb?ACCESS_MODE=READ_ONLY\nro_explicit: /f.duckdb?ACCESS_MODE=READ_ONLY\n"
@@ -245,10 +245,10 @@
 "rw: :memory:?threads=2\nro: :memory:?threads=2\nro_explicit: :memory:?threads=2\n"
 
 ### dk_lit_77
-"rw: error: invalid duckdb location: \"/b.duckdb\"\nro: error: invalid duckdb location: \"/b.duckdb\"\nro_explicit: error: invalid duckdb location: \"/b.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_78
-"rw: error: invalid duckdb location: \"/foo.duckdb\"\nro: error: invalid duckdb location: \"/foo.duckdb\"\nro_explicit: error: invalid duckdb location: \"/foo.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_79
 "rw: /path/to/foo.duckdb\nro: /path/to/foo.duckdb?access_mode=READ_ONLY\nro_explicit: /path/to/foo.duckdb?access_mode=READ_ONLY\n"
@@ -260,19 +260,19 @@
 "rw: foo.duckdb\nro: foo.duckdb?access_mode=READ_ONLY\nro_explicit: foo.duckdb?access_mode=READ_ONLY\n"
 
 ### dk_lit_81
-"rw: error: invalid duckdb location: \"duckdb:/foo.duckdb\"\nro: error: invalid duckdb location: \"duckdb:/foo.duckdb\"\nro_explicit: error: invalid duckdb location: \"duckdb:/foo.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_82
-"rw: error: invalid duckdb location: \"./foo.duckdb\"\nro: error: invalid duckdb location: \"./foo.duckdb\"\nro_explicit: error: invalid duckdb location: \"./foo.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_83
-"rw: error: invalid duckdb location: \"/path/to/foo.duckdb\"\nro: error: invalid duckdb location: \"/path/to/foo.duckdb\"\nro_explicit: error: invalid duckdb location: \"/path/to/foo.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_84
 "rw: C:/Users/neil/work/sq/drivers/duckdb/testdata/sakila.duckdb\nro: C:/Users/neil/work/sq/drivers/duckdb/testdata/sakila.duckdb?access_mode=READ_ONLY\nro_explicit: C:/Users/neil/work/sq/drivers/duckdb/testdata/sakila.duckdb?access_mode=READ_ONLY\n"
 
 ### dk_lit_85
-"rw: error: invalid duckdb location: \"/path/to/foo.duckdb?access_mode=READ_ONLY\"\nro: error: invalid duckdb location: \"/path/to/foo.duckdb?access_mode=READ_ONLY\"\nro_explicit: error: invalid duckdb location: \"/path/to/foo.duckdb?access_mode=READ_ONLY\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_86
 "rw: ?threads=2#access_mode=READ_ONLY\nro: ?threads=2#access_mode=READ_ONLY\nro_explicit: ?threads=2#access_mode=READ_ONLY\n"
@@ -281,7 +281,7 @@
 "rw: :memory:?access_mode=READ_ONLY;threads=2\nro: :memory:?access_mode=READ_ONLY;threads=2\nro_explicit: :memory:?access_mode=READ_ONLY;threads=2\n"
 
 ### dk_lit_88
-"rw: error: invalid duckdb location: \"/*\"\nro: error: invalid duckdb location: \"/*\"\nro_explicit: error: invalid duckdb location: \"/*\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_lit_89
 "rw: /x.duckdb\nro: /x.duckdb?access_mode=READ_ONLY\nro_explicit: /x.duckdb?access_mode=READ_ONLY\n"
@@ -299,13 +299,13 @@
 "rw: alice:hun/ter2%40h.invalid/d\nro: alice:hun/ter2%40h.invalid/d?access_mode=READ_ONLY\nro_explicit: alice:hun/ter2%40h.invalid/d?access_mode=READ_ONLY\n"
 
 ### dk_memory_1
-"rw: error: invalid duckdb location: \":memory:\"\nro: error: invalid duckdb location: \":memory:\"\nro_explicit: error: invalid duckdb location: \":memory:\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_memory_2
 "rw: :memory:\nro: :memory:\nro_explicit: :memory:\n"
 
 ### dk_noscheme_1
-"rw: error: invalid duckdb location: \"/data/sakila.duckdb\"\nro: error: invalid duckdb location: \"/data/sakila.duckdb\"\nro_explicit: error: invalid duckdb location: \"/data/sakila.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_params_1
 "rw: /data/a#b.duckdb?threads=2&memory_limit=1GB&app_token=s3cret#t0ken\nro: /data/a#b.duckdb?threads=2&memory_limit=1GB&app_token=s3cret#t0ken\nro_explicit: error: duckdb: cannot open @dk_params_1 read-only: its file path contains '#'\n"
@@ -314,13 +314,13 @@
 "rw: /data/sakila.duckdb\nro: /data/sakila.duckdb?access_mode=READ_ONLY\nro_explicit: /data/sakila.duckdb?access_mode=READ_ONLY\n"
 
 ### dk_relative_1
-"rw: error: invalid duckdb location: \"data/sakila.duckdb\"\nro: error: invalid duckdb location: \"data/sakila.duckdb\"\nro_explicit: error: invalid duckdb location: \"data/sakila.duckdb\"\n"
+"rw: error: invalid duckdb location: missing \"duckdb://\" prefix\nro: error: invalid duckdb location: missing \"duckdb://\" prefix\nro_explicit: error: invalid duckdb location: missing \"duckdb://\" prefix\n"
 
 ### dk_s3_1
 "rw: /data/x.duckdb?s3_region=us-east-1&s3_endpoint=h.invalid:9000&s3_access_key_id=AKIA1&s3_secret_access_key=hunter2\nro: /data/x.duckdb?s3_region=us-east-1&s3_endpoint=h.invalid:9000&s3_access_key_id=AKIA1&s3_secret_access_key=hunter2&access_mode=READ_ONLY\nro_explicit: /data/x.duckdb?s3_region=us-east-1&s3_endpoint=h.invalid:9000&s3_access_key_id=AKIA1&s3_secret_access_key=hunter2&access_mode=READ_ONLY\n"
 
 ### dk_scheme_1
-"rw: error: invalid duckdb location: \"postgres://alice:hunter2@h.invalid/d\"\nro: error: invalid duckdb location: \"postgres://alice:hunter2@h.invalid/d\"\nro_explicit: error: invalid duckdb location: \"postgres://alice:hunter2@h.invalid/d\"\n"
+"error: source @dk_scheme_1: invalid duckdb location: doesn't start with 'duckdb://'"
 
 ### dk_tmpl_param_1
 "rw: /data/sakila.db?motherduck_token=s3cret\nro: /data/sakila.db?motherduck_token=s3cret&access_mode=READ_ONLY\nro_explicit: /data/sakila.db?motherduck_token=s3cret&access_mode=READ_ONLY\n"
