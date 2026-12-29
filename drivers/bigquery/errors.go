@@ -207,7 +207,7 @@ func safeCause(err error) error {
 	case errors.Is(err, io.EOF):
 		return io.EOF
 	}
-	if err == nil || !networkErrRe.MatchString(err.Error()) && !isStatusText(err.Error()) {
+	if err == nil || !networkErrRe.MatchString(err.Error()) && statusOfText(err.Error()) == 0 {
 		return nil
 	}
 	if before, _, ok := strings.Cut(err.Error(), "malformed"); ok {
@@ -221,15 +221,15 @@ func safeCause(err error) error {
 // package that have no exported type. A login error starts with another word.
 var networkErrRe = regexp.MustCompile(`^(?:http|http2|net/http|stream error|connection error): `)
 
-// isStatusText returns true if s is the standard text of an HTTP error status.
+// statusOfText returns the HTTP error status whose standard text is s, or 0 if there's none.
 // That's the whole text of net/http's error if a proxy refuses to connect.
-func isStatusText(s string) bool {
+func statusOfText(s string) int {
 	for code := http.StatusBadRequest; code <= http.StatusNetworkAuthenticationRequired; code++ {
 		if s != "" && s == http.StatusText(code) {
-			return true
+			return code
 		}
 	}
-	return false
+	return 0
 }
 
 // authErrText returns the text of err, a login server's refusal.
@@ -338,11 +338,29 @@ func isRetryable(err error) bool {
 			http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
 		}, httpErr.Code)
 	}
-	if errz.IsErrContext(err) || errz.Has[*auth.Error](err) || errz.Has[*fs.PathError](err) {
+	if isContextErr(err) || errz.Has[*auth.Error](err) || errz.Has[*fs.PathError](err) {
 		return false
 	}
-	// A dropped connection, or another failure of the network.
-	return safeCause(err) != nil
+	cause := safeCause(err)
+	if cause == nil {
+		return false
+	}
+	// A dropped connection, or another failure of the network. But if a proxy asks for a login,
+	// it will again.
+	return statusOfText(cause.Error()) != http.StatusProxyAuthRequired
+}
+
+// isContextErr returns true if err is a context's error, or wraps one. Unlike errz.IsErrContext,
+// it returns false for the error of a connection that timed out, which package net makes match
+// context.DeadlineExceeded.
+//
+// Google's client can return a context's error together with that of the last try. It unwraps to
+// the latter, so that's the one that counts.
+func isContextErr(err error) bool {
+	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
+		err = next
+	}
+	return err == context.Canceled || err == context.DeadlineExceeded //nolint:errorlint // See above.
 }
 
 // outcomeError is the error of a job, with what it says about the job's rows.

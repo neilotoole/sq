@@ -245,16 +245,7 @@ func quick[T any](ctx context.Context, w waits, fn func(ctx context.Context) (T,
 // was no answer. The CLI leaves out the text of context.DeadlineExceeded, so on its own, that
 // wouldn't tell the user what failed.
 func limitErr(ctx, limited context.Context, limit time.Duration, err error) error {
-	if err == nil || ctx.Err() != nil || limited.Err() == nil {
-		return err
-	}
-	// Google's client returns the context's error with that of the last try, which is the one
-	// that it unwraps to.
-	cause := err
-	for next := errors.Unwrap(cause); next != nil; next = errors.Unwrap(cause) {
-		cause = next
-	}
-	if !errors.Is(cause, context.DeadlineExceeded) {
+	if ctx.Err() != nil || limited.Err() == nil || !isContextErr(err) {
 		return err
 	}
 	return newAPIError(err, "", "no answer within "+limit.String())
@@ -269,7 +260,7 @@ func quickRead[T any](ctx context.Context, w waits, fn func(ctx context.Context)
 	got, err := quick(ctx, w, func(ctx context.Context) (got T, err error) {
 		err = w.retryRead(ctx, func(ctx context.Context) error {
 			got, err = fn(ctx)
-			if err != nil && !errz.IsErrContext(err) {
+			if err != nil && !isContextErr(err) {
 				lastErr = err
 			}
 			return err

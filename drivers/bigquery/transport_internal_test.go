@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"cloud.google.com/go/bigquery"
 	"github.com/stretchr/testify/require"
 	bq "google.golang.org/api/bigquery/v2"
 	"google.golang.org/api/option"
@@ -147,9 +149,9 @@ func TestHandshakeRetrier(t *testing.T) {
 		lis := startStallTLS(t, srv, n)
 		return &http.Client{Transport: &handshakeRetrier{base: srv.Client().Transport, limit: limit}}, srv.URL, lis, &bodies
 	}
-	post := func(t *testing.T, ctx context.Context, c *http.Client, url string, body io.Reader) (string, error) {
+	post := func(t *testing.T, ctx context.Context, c *http.Client, srvURL string, body io.Reader) (string, error) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srvURL, body)
 		require.NoError(t, err)
 		resp, err := c.Do(req)
 		if err != nil {
@@ -162,8 +164,8 @@ func TestHandshakeRetrier(t *testing.T) {
 
 	t.Run("body_sent_again", func(t *testing.T) {
 		t.Parallel()
-		c, url, lis, bodies := serve(t, 1, time.Second)
-		got, err := post(t, t.Context(), c, url, strings.NewReader("ping"))
+		c, srvURL, lis, bodies := serve(t, 1, time.Second)
+		got, err := post(t, t.Context(), c, srvURL, strings.NewReader("ping"))
 		require.NoError(t, err)
 		require.Equal(t, "pong", got)
 		require.Equal(t, []string{"ping"}, *bodies)
@@ -172,8 +174,8 @@ func TestHandshakeRetrier(t *testing.T) {
 
 	t.Run("gives_up", func(t *testing.T) {
 		t.Parallel()
-		c, url, lis, bodies := serve(t, 1000, 50*time.Millisecond)
-		_, err := post(t, t.Context(), c, url, strings.NewReader("ping"))
+		c, srvURL, lis, bodies := serve(t, 1000, 50*time.Millisecond)
+		_, err := post(t, t.Context(), c, srvURL, strings.NewReader("ping"))
 		var netErr net.Error
 		require.ErrorAs(t, err, &netErr)
 		require.True(t, netErr.Timeout())
@@ -186,19 +188,19 @@ func TestHandshakeRetrier(t *testing.T) {
 
 	t.Run("body_not_repeatable", func(t *testing.T) {
 		t.Parallel()
-		c, url, lis, _ := serve(t, 1000, 50*time.Millisecond)
+		c, srvURL, lis, _ := serve(t, 1000, 50*time.Millisecond)
 		// The struct hides the reader's type, so the request has no GetBody.
-		_, err := post(t, t.Context(), c, url, struct{ io.Reader }{strings.NewReader("ping")})
+		_, err := post(t, t.Context(), c, srvURL, struct{ io.Reader }{strings.NewReader("ping")})
 		require.ErrorContains(t, err, "TLS handshake timeout")
 		require.EqualValues(t, 1, lis.stalled.Load())
 	})
 
 	t.Run("canceled", func(t *testing.T) {
 		t.Parallel()
-		c, url, lis, _ := serve(t, 1000, time.Minute)
+		c, srvURL, lis, _ := serve(t, 1000, time.Minute)
 		ctx, cancel := context.WithCancel(t.Context())
 		time.AfterFunc(50*time.Millisecond, cancel)
-		_, err := post(t, ctx, c, url, nil)
+		_, err := post(t, ctx, c, srvURL, nil)
 		require.ErrorIs(t, err, context.Canceled)
 		require.LessOrEqual(t, lis.stalled.Load(), int64(1))
 	})
@@ -318,6 +320,13 @@ func TestNewClients_Endpoint(t *testing.T) {
 		}, mtls},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// The computer may have settings of its own.
+			for _, k := range []string{
+				"GOOGLE_API_USE_MTLS_ENDPOINT", "GOOGLE_API_USE_MTLS", "GOOGLE_API_USE_CLIENT_CERTIFICATE",
+				"GOOGLE_CLOUD_UNIVERSE_DOMAIN", "EXPERIMENTAL_GOOGLE_API_USE_S2A",
+			} {
+				t.Setenv(k, "")
+			}
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}
@@ -514,7 +523,7 @@ func TestUnavailable_Quick(t *testing.T) {
 				_, err := c.open(t.Context())
 				require.NoError(t, err)
 
-				c.waits.retry = time.Second // Enough for a few tries.
+				c.waits.retry = 3 * time.Second // Enough for a few tries, even on a slow computer.
 				f.handle(tc.route, func(*fakeReq) fakeResp { return refusal })
 				err = tc.do(t.Context(), db)
 				require.ErrorContains(t, err, "bigquery: the server says why")
@@ -529,13 +538,103 @@ func TestUnavailable_Quick(t *testing.T) {
 	}
 }
 
+// openVia returns the DB of an open source, whose requests go through tr from then on.
+func openVia(t *testing.T, f *fakeBQ, tr http.RoundTripper) (*sql.DB, *connector) {
+	t.Helper()
+	db, c := openFake(t, f, testConfig())
+	c.opts = append(c.opts, option.WithHTTPClient(&http.Client{Transport: tr}))
+	client, rest, err := c.newClients(t.Context())
+	require.NoError(t, err)
+	c.client, c.rest = client, rest
+	return db, c
+}
+
+// quickCalls are calls that use quick or quickRead.
+var quickCalls = []struct {
+	do   func(ctx context.Context, db *sql.DB) error
+	name string
+}{
+	{name: "client", do: func(ctx context.Context, db *sql.DB) error { return db.PingContext(ctx) }},
+	{name: "list_schemas", do: func(ctx context.Context, db *sql.DB) error {
+		_, err := (&driveri{}).ListSchemas(ctx, db)
+		return err
+	}},
+	{name: "list_tables", do: func(ctx context.Context, db *sql.DB) error {
+		_, err := (&driveri{}).ListTableNames(ctx, db, "", true, true)
+		return err
+	}},
+}
+
+// TestConnectTimeout verifies that sq tries again if a connection times out, and that the error
+// says so if they all do. The error of package net matches context.DeadlineExceeded.
+func TestConnectTimeout(t *testing.T) {
+	t.Parallel()
+	for _, tc := range quickCalls {
+		for _, always := range []bool{false, true} {
+			t.Run(tc.name+"/"+strconv.FormatBool(always), func(t *testing.T) {
+				t.Parallel()
+				f := newFakeBQ(t)
+				f.handle(routeDatasets, func(*fakeReq) fakeResp { return respOK(&bq.DatasetList{}) })
+				f.handle(routeTables, func(*fakeReq) fakeResp { return respOK(&bq.TableList{}) })
+				var dials atomic.Int64
+				tr := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+					d := &net.Dialer{}
+					if dials.Add(1) == 1 || always {
+						d.Deadline = time.Now().Add(-time.Second)
+					}
+					return d.DialContext(ctx, network, addr)
+				}}
+				t.Cleanup(tr.CloseIdleConnections)
+				db, c := openVia(t, f, tr)
+				if !always {
+					require.NoError(t, tc.do(t.Context(), db))
+					require.EqualValues(t, 2, dials.Load())
+					return
+				}
+				c.waits.retry = 3 * time.Second
+				err := tc.do(t.Context(), db)
+				require.ErrorContains(t, err, "bigquery: request failed: dial tcp")
+				require.ErrorContains(t, err, "i/o timeout")
+				require.Greater(t, dials.Load(), int64(1))
+			})
+		}
+	}
+}
+
+// TestProxyLogin verifies that sq gives up at once if a proxy asks for a login.
+func TestProxyLogin(t *testing.T) {
+	t.Parallel()
+	for _, tc := range quickCalls {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var hits atomic.Int64
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(http.StatusProxyAuthRequired)
+			}))
+			t.Cleanup(proxy.Close)
+			proxyURL, err := url.Parse(proxy.URL)
+			require.NoError(t, err)
+			db, c := openVia(t, newFakeBQ(t), &http.Transport{Proxy: http.ProxyURL(proxyURL)})
+			// Only for HTTPS does the proxy get a CONNECT.
+			c.rest.BasePath = "https://bigquery.example.com/"
+			c.client, err = bigquery.NewClient(t.Context(), "p", append(c.opts, option.WithEndpoint(c.rest.BasePath))...)
+			require.NoError(t, err)
+
+			c.waits.retry = 3 * time.Second
+			require.ErrorContains(t, tc.do(t.Context(), db), "bigquery: request failed: Proxy Authentication Required")
+			require.EqualValues(t, 1, hits.Load())
+		})
+	}
+}
+
 // TestListSchemas_SlowPages verifies that the limit on listing datasets is for each page.
 func TestListSchemas_SlowPages(t *testing.T) {
 	t.Parallel()
 	const pages = 4
 	f := newFakeBQ(t)
 	f.handle(routeDatasets, func(r *fakeReq) fakeResp {
-		time.Sleep(400 * time.Millisecond)
+		time.Sleep(800 * time.Millisecond)
 		n, _ := strconv.Atoi(r.Query.Get("pageToken"))
 		list := &bq.DatasetList{Datasets: []*bq.DatasetListDatasets{
 			{DatasetReference: &bq.DatasetReference{DatasetId: "d" + strconv.Itoa(n)}},
@@ -548,7 +647,7 @@ func TestListSchemas_SlowPages(t *testing.T) {
 	db, c := openFake(t, f, testConfig())
 	_, err := c.open(t.Context())
 	require.NoError(t, err)
-	c.waits.retry = time.Second
+	c.waits.retry = 3 * time.Second // Less than all the pages take.
 	got, err := (&driveri{}).ListSchemas(t.Context(), db)
 	require.NoError(t, err)
 	require.Equal(t, []string{"d0", "d1", "d2", "d3"}, got)
@@ -588,7 +687,7 @@ func TestChildrenAffected(t *testing.T) {
 				require.Empty(t, log.String())
 				return
 			}
-			c.waits.retry = time.Second // Enough for the first page.
+			c.waits.retry = 3 * time.Second // Enough for the first page.
 			require.Zero(t, c.childrenAffected(ctx, job))
 			require.Contains(t, log.String(), "Can't tell how many rows BigQuery job changed")
 		})
@@ -623,12 +722,14 @@ func TestUnanswered_Login(t *testing.T) {
 	c := newConnector(cfg, option.WithEndpoint(f.srv.URL))
 	db := sql.OpenDB(c)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	require.NoError(t, db.PingContext(t.Context()))
+	// Only one request, so that it's sent before the token expires.
+	_, err := c.open(t.Context())
+	require.NoError(t, err)
 
 	time.Sleep(1100 * time.Millisecond) // Until the token has expired.
 	c.waits.retry = shortWait
 	start := time.Now()
-	_, err := (&driveri{}).ListTableNames(t.Context(), db, "", true, true)
+	_, err = (&driveri{}).ListTableNames(t.Context(), db, "", true, true)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Less(t, time.Since(start), 10*time.Second, "the library's own limit is 30 seconds")
 	require.Greater(t, hits.Load(), int64(1))
