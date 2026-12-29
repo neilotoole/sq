@@ -19,9 +19,12 @@ $ sq sql 'SELECT * FROM actor WHERE actor_id < 5'
 ```
 
 The SQL can have several statements. They run in order, as in a [SQL script](#sql-scripts), and all
-their results are printed:
+their results are printed. Here, they create a table in a new SQLite database:
 
 ```shell
+$ sq add --driver sqlite3 --active hello.db
+@hello  sqlite3  hello.db
+
 $ sq sql "CREATE TABLE pet (id INT, name TEXT);
 INSERT INTO pet VALUES (1, 'Rex'), (2, 'Tom');
 SELECT * FROM pet"
@@ -31,8 +34,8 @@ id  name
 3 statements executed, 2 rows affected
 ```
 
-If a statement fails, the changes of the statements before it are kept. To undo them instead, use a
-[transaction](#errors-and-transactions).
+If a statement fails, the changes of the statements before it are kept (on Oracle, only if they were
+committed). To undo them instead, use a [transaction](#errors-and-transactions).
 
 <span id="active-source--schema"></span>
 
@@ -53,10 +56,14 @@ address     BASE TABLE
 category    BASE TABLE
 ```
 
+On SQL Server, `--src.schema` doesn't change the schema that your SQL uses, so put the schema in the
+SQL instead. See [SQL Server](/docs/drivers/sqlserver#native-sql-and-the-default-schema).
+
 ## Insert the results into a table
 
 Use [`--insert`](/docs/output#insert) to write the results of a query to a table, in the same source
-or another one. `sq` creates the table if it doesn't exist. Here, `@hello` is the active source:
+or another one. `sq` creates the table if it doesn't exist, except on
+[Cassandra](/docs/drivers/cassandra#writes). Here, `@hello` is the active source:
 
 ```shell
 $ sq sql --insert @hello.old_pet 'SELECT * FROM pet WHERE id < 2'
@@ -79,7 +86,8 @@ sq: SQL stmt against @hello failed: DELETE FROM pet: attempt to write a readonly
 ## SQL scripts
 
 Use `--script` to run a SQL script, such as one that creates and fills a database. It can be of any
-length, and works with all of `sq`'s [SQL databases](/docs/drivers):
+length, and must be in the source's own SQL dialect. This works with all of `sq`'s
+[SQL databases](/docs/drivers), and most of their pages have a section on scripts:
 
 ```shell
 $ cat people.sql
@@ -98,15 +106,18 @@ n
 ```
 
 A script holds only SQL, or CQL for Cassandra. Commands of the database's own client, such as
-`.mode` in `sqlite3` or `\connect` in `psql`, are an error. The exceptions are `DELIMITER` for
-[MySQL and MariaDB](/docs/drivers/mysql#sql-scripts), and `GO` for
-[SQL Server](/docs/drivers/sqlserver#sql-scripts).
+`.mode` in `sqlite3` or `\connect` in `psql`, are an error. The exceptions are:
+
+- `DELIMITER` for [MySQL and MariaDB](/docs/drivers/mysql#sql-scripts).
+- `GO` for [SQL Server](/docs/drivers/sqlserver#sql-scripts).
+- `\restrict` and `\unrestrict` for [Postgres](/docs/drivers/postgres#sql-scripts). `pg_dump` writes
+  them, and `sq` skips them.
 
 ### Run a script from a file or `stdin`
 
 Use `--script FILE` to run a file, or `--script -` to read the script from `stdin`. For example,
-there are several ways to copy the Postgres database `sales` to the source `@dest`. You can save a
-dump of it, and run the file:
+there are several ways to copy the Postgres database `sales` to `@dest`, an empty Postgres database.
+You can save a dump of it, and run the file:
 
 ```shell
 $ pg_dump sales > sales.sql
@@ -134,13 +145,13 @@ $ sq src @dest
 $ sq sql --script sales.sql
 ```
 
-If you pipe in a script, don't leave out `--script -`. Without it, `sq` takes the input as
-[data to query](/docs/query#stdin), such as a CSV file, and not as SQL.
+If you pipe in a script, don't leave out `--script -`. Without it, `sq sql` needs the SQL as an
+argument, and takes the input as [data to query](/docs/query#stdin), such as a CSV file.
 
 ### Results
 
-The results are printed in order. The summary goes to `stderr`, so it isn't in the output if you
-redirect it to a file.
+The results are printed in order. If there are any, the summary goes to `stderr`, so it isn't in the
+output if you redirect it to a file. If there are none, the summary goes to `stdout`.
 
 What separates the results depends on the [format](/docs/output):
 
@@ -170,6 +181,9 @@ $ sq sql --script more.sql
 sq: sql: more.sql:2: statement 2 failed (1 completed): no such table: persons
 ```
 
+On SQL Server, each batch counts as one statement, and the rest of a batch can still run after an
+error. See [SQL Server](/docs/drivers/sqlserver#sql-scripts).
+
 `sq` doesn't add a transaction, so here Carol is still inserted. To make the script all or nothing,
 put a transaction in it:
 
@@ -180,30 +194,30 @@ INSERT INTO persons VALUES ('Dan');
 COMMIT;
 ```
 
-Now a failure undoes everything since the `BEGIN`. If a script begins a transaction but doesn't
-commit it, that's an error, and its changes are undone.
+Now a failure undoes everything since the `BEGIN`. If the transaction is still open when the script
+ends, that's an error, and its changes are undone.
 
 How to do this depends on the database:
 
 <div class="wide-table">
 
-| Database                                                                                                                                         | All or nothing                                                                                  |
-| ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| SQLite, [DuckDB](/docs/drivers/duckdb#sql-scripts), [Postgres](/docs/drivers/postgres#sql-scripts)                                               | `BEGIN;` and `COMMIT;`                                                                          |
-| [MySQL and MariaDB](/docs/drivers/mysql#sql-scripts)                                                                                             | `BEGIN;` and `COMMIT;`, but some statements, such as `CREATE TABLE`, commit what came before    |
-| [SQL Server](/docs/drivers/sqlserver#sql-scripts)                                                                                                | `BEGIN TRANSACTION`, with `COMMIT` in a batch of its own                                        |
-| [Oracle](/docs/drivers/oracle#sql-scripts)                                                                                                       | A final `COMMIT;`, without a `BEGIN`. Statements such as `CREATE TABLE` commit what came before |
-| [Databricks](/docs/drivers/databricks#transactions-in-a-script), [BigQuery](/docs/drivers/bigquery#transactions-in-a-script)                     | `BEGIN TRANSACTION;` and `COMMIT;`, with limits on what can be in between                       |
-| [ClickHouse](/docs/drivers/clickhouse#sql-scripts), [Cassandra](/docs/drivers/cassandra#cql-scripts), [rqlite](/docs/drivers/rqlite#sql-scripts) | Not possible: what ran before the failure stays                                                 |
+| Database                                                                                                                                         | All or nothing                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SQLite, [DuckDB](/docs/drivers/duckdb#sql-scripts), [Postgres](/docs/drivers/postgres#sql-scripts)                                               | `BEGIN;` and `COMMIT;`                                                                                                                                    |
+| [MySQL and MariaDB](/docs/drivers/mysql#sql-scripts)                                                                                             | `BEGIN;` and `COMMIT;`, but some statements, such as `CREATE TABLE`, commit what came before                                                              |
+| [SQL Server](/docs/drivers/sqlserver#sql-scripts)                                                                                                | `BEGIN TRANSACTION`, with `COMMIT` in a batch of its own                                                                                                  |
+| [Oracle](/docs/drivers/oracle#sql-scripts)                                                                                                       | No `BEGIN`. A script that changes rows needs a final `COMMIT;`, or it fails and they're undone. Statements such as `CREATE TABLE` commit what came before |
+| [Databricks](/docs/drivers/databricks#transactions-in-a-script), [BigQuery](/docs/drivers/bigquery#transactions-in-a-script)                     | `BEGIN TRANSACTION;` and `COMMIT;`, with limits on what can be in between                                                                                 |
+| [ClickHouse](/docs/drivers/clickhouse#sql-scripts), [Cassandra](/docs/drivers/cassandra#cql-scripts), [rqlite](/docs/drivers/rqlite#sql-scripts) | Not possible: what ran before the failure stays                                                                                                           |
 
 </div>
 
 ### Insert many rows
 
 `sq` sends each statement separately, so a script with an `INSERT` for each row can be slow. It's
-fastest to put many rows in each `INSERT`. On SQLite and MySQL, it also helps to put the statements
-between `BEGIN;` and `COMMIT;`, because the database then saves the changes once, and not after every
-statement.
+fastest to put many rows in each `INSERT`. On SQLite, DuckDB, Postgres and MySQL, it also helps to put
+the statements between `BEGIN;` and `COMMIT;`, because the database then saves the changes once, and
+not after every statement.
 
 ### Progress
 

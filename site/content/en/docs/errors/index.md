@@ -157,7 +157,7 @@ $ echo $?
 ### Empty input
 
 Some tools that run commands for you, such as some CI systems, connect an empty pipe to a command's
-`stdin`. `sq` then expects [data](/docs/query#stdin) from it, and fails:
+`stdin`. A query, or `sq sql`, then expects [data](/docs/query#stdin) from it, and fails:
 
 ```text
 sq: unable to detect type of stdin
@@ -173,5 +173,5 @@ If you are, `sq` can't tell what kind of data it is. See [Detect](/docs/detect#d
 
 ### AI agents
 
-If an AI agent runs `sq` for you, install the [`sq` skill](/docs/agent-skills), which covers this
-too.
+If an AI agent runs `sq` for you, install the [`sq` skill](/docs/agent-skills), which tells it how to
+check for errors.
