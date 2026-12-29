@@ -1191,6 +1191,9 @@ var urlPrefixes = []struct {
 	{drivertype.ClickHouse, "//"},
 	{drivertype.Oracle, "oracle://"},
 	{drivertype.Oracle, "//"},
+	{drivertype.Rqlite, "rqlite://"},
+	{drivertype.Cassandra, "cassandra://"},
+	{drivertype.Databricks, "databricks://"},
 }
 
 // urlPositions are like postgresPositions. Each goes after one of urlPrefixes.
@@ -1212,6 +1215,9 @@ var urlPositions = []struct {
 	{"alice@h:1/d?foo=%s", true},
 	{"alice@h:1/d?password=%s", true},
 	{"alice@h:1/d?user=a;password=%s", true},
+	{"alice@h:1/d?catalog=a;password=%s", true},
+	{"alice@h:1/d?accessToken=%s", true},
+	{"alice:%s@h1:1,h2:1/d", true},
 	{"alice@h:1/d?a%%zz%s", false},
 	{"alice@h:1/d?0%s", false}, // With the "0", it isn't the name of a param.
 	{"alice@h:1/d#%s", true},

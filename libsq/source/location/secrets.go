@@ -215,7 +215,7 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 		names = d.names()
 		values = append(values, d.maskedSecrets(shown)...)
 	}
-	if p.typ == drivertype.ClickHouse {
+	if p.typ == drivertype.ClickHouse || p.typ == drivertype.Rqlite { // They can use HTTP.
 		// Without the hosts, because net/url rejects a list of hosts that have ports.
 		authority := d.text[p.authority.start:p.authority.end]
 		hosts := p.authority.start + strings.LastIndexByte(authority, '@') + 1
@@ -478,17 +478,9 @@ var paramNames = []string{
 	"database", "fedauth", "password", "pwd", "server", "uid", "user", "user id", "userid", "username",
 	// BigQuery.
 	"billing_project", "credentials_file",
-	// Cassandra.
-	"consistency", "page_size", "timeout", "tls", "tls_ca", "tls_cert", "tls_key", "tls_skip_verify",
-	// Databricks.
-	"ansi_mode", "catalog", "enablemetricviewmetadata", "enabletelemetry", "maxdownloadthreads",
-	"maxrows", "query_tags", "schema", "statement_timeout", "telemetry_flush_interval", "timezone",
-	"use_cached_result", "usearrownativedecimal", "useragententry", "usecloudfetch",
 	// DuckDB.
 	"access_mode", "default_null_order", "default_order", "enable_external_access",
 	"enable_object_cache", "memory_limit", "temp_directory", "threads", "wal_autocheckpoint",
-	// rqlite.
-	"disableclusterdiscovery", "insecure", "level",
 	// SQLite.
 	"_auth", "_auth_crypt", "_auth_pass", "_auth_salt", "_auth_user", "_auto_vacuum", "_busy_timeout",
 	"_cache_size", "_case_sensitive_like", "_defer_foreign_keys", "_foreign_keys",

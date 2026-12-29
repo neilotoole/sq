@@ -470,8 +470,9 @@ func TestResolveSourceSecrets_Scrubber(t *testing.T) {
 			loc, in, want string
 		}{
 			{"${env:BAD}", "bad: " + bad, "bad: xxxxx"},
-			{"https://token:${env:PW}@${env:H}:${env:P}/bad", "p@ss1 dbc.example 8443", "xxxxx dbc.example 8443"},
-			{"https://token:hun$$ter2@dbc.example:8443/bad", "hun$ter2 dbc.example 8443", "xxxxx dbc.example 8443"},
+			// Each word is masked, because sq can't tell which is the password.
+			{"https://token:${env:PW}@${env:H}:${env:P}/bad", "p@ss1 dbc.example 8443", "xxxxx xxxxx xxxxx"},
+			{"https://token:hun$$ter2@dbc.example:8443/bad", "hun$ter2 dbc.example 8443", "xxxxx xxxxx xxxxx"},
 		} {
 			t.Run(tu.Name(tc.loc), func(t *testing.T) {
 				reg := newRegistry()

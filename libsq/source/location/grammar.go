@@ -102,7 +102,8 @@ func HasGrammar(typ drivertype.Type) bool {
 // none. If d has no type, the scheme says which it is.
 func (d locData) grammarType() drivertype.Type {
 	switch d.typ { //nolint:exhaustive
-	case drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle:
+	case drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
+		drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks:
 		return d.typ
 	case drivertype.None:
 		if IsPostgresURL(d.text) {

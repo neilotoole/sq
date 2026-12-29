@@ -136,7 +136,8 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 }
 
 // Err returns why l doesn't parse, without quoting it, or nil if it does. It's also nil if sq
-// has no grammar for l. It has one for Postgres, SQL Server, MySQL, ClickHouse and Oracle.
+// has no grammar for l. It has one for Postgres, SQL Server, MySQL, ClickHouse, Oracle, rqlite,
+// Cassandra and Databricks.
 //
 // If l isn't resolved, its placeholders can supply what's missing, so an error
 // doesn't mean that it can't be used.

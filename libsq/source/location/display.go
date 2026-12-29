@@ -330,11 +330,14 @@ func (p parsed) display(text string) string {
 // short returns a URL as "user@host:port/database", with each part as display
 // shows it. If there's no user, there's no "@". The database is the one that the driver's
 // library uses, which can be from a param. The path of a SQL Server URL is the instance, so
-// the database is shown only if there's no path. For anything other than a URL, it returns
-// the same as display.
+// the database is shown only if there's no path. For Databricks, see shortDatabricks. For
+// anything other than a URL, it returns the same as display.
 func (p parsed) short(text string) string {
 	if !p.isURL() || p.masked() || p.prefix > 0 {
 		return p.display(text)
+	}
+	if p.typ == drivertype.Databricks {
+		return p.shortDatabricks(text)
 	}
 
 	var user, path string

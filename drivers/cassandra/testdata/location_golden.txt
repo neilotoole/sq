@@ -100,6 +100,12 @@
 ### ca_lit_9
 "open: error: cassandra: invalid location: scheme must be {cassandra}\nschema: error: cassandra: invalid location: scheme must be {cassandra}"
 
+### ca_no_host_1
+"open: error: cassandra: invalid location: malformed URL\nschema: error: cassandra: invalid location: malformed URL"
+
+### ca_param_1
+"open: error: cassandra: invalid location: unknown param {app_token}\nschema: error: cassandra: invalid location: unknown param {app_token}"
+
 ### ca_tmpl_pw_1
 "open: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sakila\" auth=(user=\"alice\" password=\"s3cret\") tls=false\nschema: hosts=[\"h1.example:9042\"] port=9042 keyspace=\"sch\" auth=(user=\"alice\" password=\"s3cret\") tls=false"
 

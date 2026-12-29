@@ -308,6 +308,53 @@ var paramClasses = map[drivertype.Type]map[string]ParamClass{ //nolint:exhaustiv
 		"use_oob":                      ParamSafe,
 		"wallet":                       ParamSafe,
 	},
+	drivertype.Rqlite: {
+		"disableclusterdiscovery": ParamSafe,
+		"insecure":                ParamSafe,
+		"level":                   ParamSafe,
+		"timeout":                 ParamSafe,
+		"tls":                     ParamSafe,
+	},
+	drivertype.Cassandra: {
+		"consistency":     ParamSafe,
+		"page_size":       ParamSafe,
+		"timeout":         ParamSafe,
+		"tls":             ParamSafe,
+		"tls_ca":          ParamSafe,
+		"tls_cert":        ParamSafe,
+		"tls_key":         ParamSafe,
+		"tls_skip_verify": ParamSafe,
+	},
+	drivertype.Databricks: {
+		"accesstoken":  ParamSecret,
+		"clientsecret": ParamSecret,
+
+		"ansi_mode":                ParamSafe,
+		"catalog":                  ParamSafe,
+		"enablemetricviewmetadata": ParamSafe,
+		"enabletelemetry":          ParamSafe,
+		"maxdownloadthreads":       ParamSafe,
+		"maxrows":                  ParamSafe,
+		"query_tags":               ParamSafe,
+		"schema":                   ParamSafe,
+		"statement_timeout":        ParamSafe,
+		"telemetry_flush_interval": ParamSafe,
+		"timeout":                  ParamSafe,
+		"timezone":                 ParamSafe,
+		"use_cached_result":        ParamSafe,
+		"usearrownativedecimal":    ParamSafe,
+		"useragententry":           ParamSafe,
+		"usecloudfetch":            ParamSafe,
+
+		// The library knows these, but sq rejects them.
+		"authtype":                ParamSafe,
+		"clientid":                ParamSafe,
+		"enablegeospatialsupport": ParamSafe,
+		"o":                       ParamSafe,
+		"tokencache":              ParamSafe,
+		"usekernel":               ParamSafe,
+		"warehouseid":             ParamSafe,
+	},
 }
 
 // loginParams has what a param sets, for one that sets the user, password, host or
@@ -333,4 +380,5 @@ var loginParams = map[drivertype.Type]map[string]string{ //nolint:exhaustive
 	},
 	drivertype.ClickHouse: {"username": "user", "hosts": "host", "alt_hosts": "host"},
 	drivertype.Oracle:     {"server": "host", "service name": "database", "sid": "database"},
+	drivertype.Databricks: {"catalog": "database"},
 }

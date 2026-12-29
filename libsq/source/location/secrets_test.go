@@ -329,7 +329,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			"param {tls}: pw9, T%4CS_ca TLS_ca tlsx", "param {tls}: xxxxx, T%4CS_ca TLS_ca xxxxx",
 		},
 		{drivertype.MSSQL, "sqlserver://h.example:1433?user+id", nil, "user id", "user id"},
-		{drivertype.Rqlite, "rqlite://127.0.0.1:1?password=123", nil, "123", "xxxxx"},
+		{drivertype.Databricks, "databricks://token:pw@h:443/sql?accessToken=123", nil, "123", "xxxxx"},
 		// The "?" is part of a file's name.
 		{drivertype.CSV, "/data/what?me.csv", nil, "me.csv", "me.csv"},
 		// A URL in a param.
@@ -698,6 +698,19 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		},
 		{drivertype.Oracle, "oracle://alice:s1@h:1/d?service+name=s1&foo=sid&sid=x1", nil, "s1 sid x1", "s1 xxxxx x1"},
 		{drivertype.None, "oracle://alice:oracle@h:1/d", nil, "oracle", "oracle"},
+		{
+			drivertype.Databricks, "databricks://token:main@h.example:443/sql?catalog=main", nil,
+			"no such catalog: main", "no such catalog: main",
+		},
+		{
+			drivertype.Rqlite, "rqlite://alice:pw9@h.example?foo=hunter2x&level=strong", nil,
+			"foo hunter2x level strong", "foo xxxxx level strong",
+		},
+		// A Databricks location that isn't in sq's own form.
+		{
+			drivertype.Databricks, "jdbc:databricks://h.example:443/default;UID=token;PWD=dapi%2D1", nil,
+			"databricks: PWD=dapi%2D1 dapi-1", "databricks: xxxxx=xxxxx xxxxx",
+		},
 		// The login in the header of an HTTP request: "alice:p@?" and "alice:hunter2".
 		{
 			drivertype.Rqlite, "rqlite://alice:p%40%3F@h", nil,
@@ -901,6 +914,9 @@ func FuzzRegisterSecrets_URL(f *testing.F) {
 		{drivertype.ClickHouse, "//", "username", "password"},
 		{drivertype.Oracle, "oracle://", "user", "wallet+password"},
 		{drivertype.Oracle, "//", "user", "wallet+password"},
+		{drivertype.Rqlite, "rqlite://", "user", "password"},
+		{drivertype.Cassandra, "cassandra://", "user", "password"},
+		{drivertype.Databricks, "databricks://", "clientId", "accessToken"},
 	}
 	templates := []string{
 		"alice:PW@db.example/sakila",
@@ -927,6 +943,13 @@ func FuzzRegisterSecrets_URL(f *testing.F) {
 		"alice@db.example/sakila?SECRET=u:PW@h/d",
 		"alice@db.example/sakila?http_path=PW",
 		"alice@db.example/sakila%3Fapp_token%3DPW",
+		// A Databricks URL must have a port.
+		"token:PW@db.example:443/sql?catalog=sakila",
+		"token:pw@db.example:443/sql?SECRET=PW",
+		"token:pw@db.example:443/sql?catalog=sakila;SECRET=PW",
+		"token:pw@db.example:443/sql;SECRET=PW",
+		"token:pw@db.example:443/sql?PW",
+		"token:pw@db.example:443/sql#PW",
 	}
 	keywordTemplates := []string{
 		"server=db.example;user id=alice;password=PW;database=sakila",
@@ -1034,6 +1057,24 @@ func quoteURL(typ drivertype.Type, text string) string {
 		path := url.URL{Host: "h", Path: opts.HttpUrlPath}
 		return path.String() + "\n" + quoteValues(values)
 
+	case drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks:
+		u, err := url.Parse(text)
+		if err != nil {
+			return err.Error()
+		}
+		password, _ := u.User.Password()
+		values = []string{u.User.Username(), password, u.Host, u.Path}
+		for param := range strings.SplitSeq(u.RawQuery, "&") { // As the Databricks driver reads it.
+			name, value, _ := strings.Cut(param, "=")
+			for _, v := range []string{name, value} {
+				if decoded, err := url.QueryUnescape(v); err == nil {
+					values = append(values, decoded)
+				}
+			}
+		}
+		u.Fragment, u.RawFragment = "", "" // The drivers don't use it.
+		return u.String() + "\n" + quoteValues(values)
+
 	default:
 		// The library reads the file that "wallet" names, and "connstr" replaces the rest.
 		if u, err := url.Parse(text); err == nil &&
@@ -1133,6 +1174,13 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.MSSQL, "${env:BASE};database=d", false},
 		{drivertype.MSSQL, "${env:BASE};password=hunter2", true},
 		{drivertype.MSSQL, "${env:BASE};password=${env:PW}", false},
+
+		{drivertype.Rqlite, "${env:HOST}:4001?level=strong", false},
+		{drivertype.Rqlite, "rqlite://h?level=strong", false},
+		{drivertype.Rqlite, "rqlite://h?foo=hunter2", true},
+		{drivertype.Cassandra, "${env:HOSTS}/ks?tls=true", false},
+		{drivertype.Databricks, "${env:BASE}/sql?catalog=main", false},
+		{drivertype.Databricks, "databricks://token:${env:PW}@h:443/sql?catalog=main", false},
 
 		// An empty password isn't a secret.
 		{drivertype.MySQL, "mysql://root:@h/d", false},

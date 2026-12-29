@@ -406,6 +406,12 @@
 ### ca_lit_9
 "sourceHash: 509aa4c7\ndownload dir: 83554a25"
 
+### ca_no_host_1
+"sourceHash: d2009e16\ndownload dir: 717ca986"
+
+### ca_param_1
+"sourceHash: 8416b95e\ndownload dir: 6c285da9"
+
 ### ca_tmpl_pw_1
 "sourceHash: 7769aa8e\ndownload dir: edb92b3f"
 
@@ -1741,8 +1747,14 @@
 ### dbx_lit_9
 "sourceHash: c567db47\ndownload dir: a38afdf5"
 
+### dbx_no_host_1
+"sourceHash: fff2d414\ndownload dir: dd0fdac8"
+
 ### dbx_p_1
 "sourceHash: 81a0a784\ndownload dir: 6c3a84b4"
+
+### dbx_param_1
+"sourceHash: f1a47ef6\ndownload dir: 77fc1dd9"
 
 ### dbx_tmpl_1
 "sourceHash: 576a4fb1\ndownload dir: 4f5add5f"
@@ -4092,6 +4104,12 @@
 
 ### rq_lit_99
 "sourceHash: 5f9100f9\ndownload dir: 2a422ec"
+
+### rq_no_host_1
+"sourceHash: bee2b04d\ndownload dir: 8083443d"
+
+### rq_param_1
+"sourceHash: 1a8e73b7\ndownload dir: eee51e14"
 
 ### rq_tmpl_pw_1
 "sourceHash: 1b136eab\ndownload dir: 83ca6bde"

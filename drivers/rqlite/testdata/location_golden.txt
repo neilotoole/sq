@@ -424,6 +424,12 @@
 ### rq_lit_99
 "error: rqlite: location must start with \"rqlite://\""
 
+### rq_no_host_1
+"error: rqlite: parse location: invalid port \"xxxxx\" after host"
+
+### rq_param_1
+"dsn: http://alice:hunter2@db.invalid:4001?app_token=s3cret&level=strong\ntls=false insecure=false"
+
 ### rq_tmpl_pw_1
 "dsn: http://alice:s3cret@db.example:4001\ntls=false insecure=false"
 

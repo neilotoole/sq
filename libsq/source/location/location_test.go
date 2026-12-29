@@ -251,7 +251,7 @@ func TestWithPassword(t *testing.T) {
 func maskedInFull(loc string) string {
 	scheme, _, _ := strings.Cut(loc, "://")
 	switch scheme {
-	case "postgres", "sqlserver", "mysql", "clickhouse", "oracle":
+	case "postgres", "sqlserver", "mysql", "clickhouse", "oracle", "rqlite", "cassandra", "databricks":
 		return scheme + "://xxxxx"
 	default:
 		return "xxxxx"
@@ -329,8 +329,7 @@ func TestShort(t *testing.T) {
 		{loc: "rqlite://sakila:p_ssW0rd@localhost:4001?tls=true", want: "sakila@localhost:4001"},
 		{loc: "rqlite://localhost:4001", want: "localhost:4001"},
 		{loc: "rqlite://sakila:p_ssW0rd@localhost:4001?level=strong", want: "sakila@localhost:4001"},
-		// rqlite that fails url.ParseRequestURI: best-effort redaction, no leak.
-		{loc: "rqlite://alice:secret@[::1", want: "xxxxx"},
+		{loc: "rqlite://alice:secret@[::1", want: "rqlite://xxxxx"},
 		// HTTP URL with no usable path component: fall back to hostname.
 		{loc: "https://acme.com", want: "acme.com"},
 		{loc: "https://acme.com/", want: "acme.com"},
@@ -1821,8 +1820,8 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 	require.Equal(t, "${env:USER}xxxxx", location.Parse(drivertype.MySQL, mysql).Short())
 	require.Equal(t, "${env:USER}:xxxxx@tcp(db:3306)/reports", location.Parse(drivertype.None, mysql).Short())
 	for _, db := range []string{
-		"cassandra://db.example.test/sakila?key=column",
-		"cassandra://db.example.test/sakila?tls=true#key=column",
+		"vertica://db.example.test/sakila?key=column",
+		"vertica://db.example.test/sakila?tls=true#key=column",
 	} {
 		require.Equal(t, db, location.Parse(drivertype.None, db).Display())
 		require.Equal(t, db, location.Parse(drivertype.None, db).Stripped())
@@ -1903,40 +1902,40 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 		// The five above that are masked in full, and one with an empty value, with a
 		// driver that has no grammar.
 		{
-			name:       "Cassandra credential param directly after hash",
-			loc:        "cassandra://alice@db.example.com/sales?sslmode=require#password=s3cret",
-			wantRedact: "cassandra://alice@db.example.com/sales?sslmode=require#password=xxxxx",
-			wantStrip:  "cassandra://alice@db.example.com/sales?sslmode=require#password=",
+			name:       "no grammar, credential param directly after hash",
+			loc:        "vertica://alice@db.example.com/sales?sslmode=require#password=s3cret",
+			wantRedact: "vertica://alice@db.example.com/sales?sslmode=require#password=xxxxx",
+			wantStrip:  "vertica://alice@db.example.com/sales?sslmode=require#password=",
 		},
 		{
-			name:       "Cassandra credential param after hash and semicolon",
-			loc:        "cassandra://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
-			wantRedact: "cassandra://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
-			wantStrip:  "cassandra://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
+			name:       "no grammar, credential param after hash and semicolon",
+			loc:        "vertica://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
+			wantRedact: "vertica://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
+			wantStrip:  "vertica://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
 		},
 		{
-			name:       "Cassandra credential value after hash containing semicolon and question mark",
-			loc:        "cassandra://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
-			wantRedact: "cassandra://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
-			wantStrip:  "cassandra://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			name:       "no grammar, credential value after hash containing semicolon and question mark",
+			loc:        "vertica://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
+			wantRedact: "vertica://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
+			wantStrip:  "vertica://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
 		},
 		{
-			name:       "Cassandra credential param after multiple hashes",
-			loc:        "cassandra://alice@db.example.com/sales?foo#x#token=ab#cd",
-			wantRedact: "cassandra://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
-			wantStrip:  "cassandra://alice@db.example.com/sales?#x#token=",
+			name:       "no grammar, credential param after multiple hashes",
+			loc:        "vertica://alice@db.example.com/sales?foo#x#token=ab#cd",
+			wantRedact: "vertica://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
+			wantStrip:  "vertica://alice@db.example.com/sales?#x#token=",
 		},
 		{
-			name:       "Cassandra credential param after non-secret param and second hash",
-			loc:        "cassandra://alice@db.example.com/sales?foo#bar=1#token=s3cret",
-			wantRedact: "cassandra://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
-			wantStrip:  "cassandra://alice@db.example.com/sales?#bar=1#token=",
+			name:       "no grammar, credential param after non-secret param and second hash",
+			loc:        "vertica://alice@db.example.com/sales?foo#bar=1#token=s3cret",
+			wantRedact: "vertica://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
+			wantStrip:  "vertica://alice@db.example.com/sales?#bar=1#token=",
 		},
 		{
-			name:       "Cassandra empty credential value after hash",
-			loc:        "cassandra://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
-			wantRedact: "cassandra://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
-			wantStrip:  "cassandra://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			name:       "no grammar, empty credential value after hash",
+			loc:        "vertica://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantRedact: "vertica://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantStrip:  "vertica://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
 		},
 		{
 			name:       "sqlite3 auth_pass containing hash",
@@ -1947,7 +1946,7 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 		{
 			name:       "rqlite auth_token containing hash",
 			loc:        "rqlite://alice@localhost:4001/mydb?auth_token=ab#cd",
-			wantRedact: "rqlite://alice@localhost:4001/mydb?auth_token=xxxxx",
+			wantRedact: "rqlite://alice@localhost:4001/mydb?auth_token=xxxxx#xxxxx",
 			wantStrip:  "rqlite://alice@localhost:4001/mydb?auth_token=",
 		},
 		{
@@ -2043,13 +2042,13 @@ func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
 		},
 		{
 			loc:        "rqlite://localhost:4001/mydb#auth_token=s3cret",
-			wantRedact: "rqlite://localhost:4001/mydb#auth_token=xxxxx",
-			wantStrip:  "rqlite://localhost:4001/mydb#auth_token=",
+			wantRedact: "rqlite://localhost:4001/mydb#xxxxx",
+			wantStrip:  "rqlite://localhost:4001/mydb",
 		},
 		{
-			loc:        "databricks://example.com/path#token=s3cret",
-			wantRedact: "databricks://example.com/path#token=xxxxx",
-			wantStrip:  "databricks://example.com/path#token=",
+			loc:        "databricks://example.com:443/path#token=s3cret",
+			wantRedact: "databricks://xxxxx",
+			wantStrip:  "",
 		},
 		{
 			loc:        "https://example.com/data.csv#top",
@@ -2104,6 +2103,7 @@ func TestRedact_ImplausiblePort(t *testing.T) {
 		"mysql://alice@2001:db8::/sakila", // net/url needs them too.
 		"sqlserver://alice:hunter2?database=sakila",
 		"clickhouse://alice:hunter2/sakila",
+		"cassandra://alice@2001:db8::/sakila",
 		"rqlite://alice:hunter2",
 		"databricks://token:hunter2/sql/1.0/warehouses/abc",
 		"bigquery://alice:hunter2/sakila",
@@ -2138,7 +2138,6 @@ func TestRedact_PlausiblePort(t *testing.T) {
 		"postgres://alice@[::1]/sakila",
 		"postgres://alice@[::1]:5432/sakila",
 		"postgres://alice@[::1]:${env:PORT}/sakila",
-		"cassandra://alice@2001:db8::/sakila",
 		"postgres:///sakila?host=/var/run",
 		"bigquery://example.com:my-proj/sakila",
 		"bigquery://${env:DOMAIN}:my-proj/sakila",

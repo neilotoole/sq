@@ -68,6 +68,38 @@ var displayURLTests = []struct {
 		"oracle://alice@h:1521/svc?WALLET+PASSWORD=&SSL=true&CONNSTR=", false,
 	},
 
+	{
+		drivertype.Rqlite, "rqlite://alice:hunter2@h:4001?level=strong&foo=x9",
+		"rqlite://alice:xxxxx@h:4001?level=strong&foo=xxxxx", "alice@h:4001",
+		"rqlite://alice@h:4001?level=strong&foo=", false,
+	},
+	{drivertype.Rqlite, "rqlite://h/db?tls=true", "=", "h/db", "=", false},
+	{
+		drivertype.Cassandra, "cassandra://alice:hunter2@h1,h2:9042/ks?tls=true",
+		"cassandra://alice:xxxxx@h1,h2:9042/ks?tls=true", "alice@h1,h2:9042/ks",
+		"cassandra://alice@h1,h2:9042/ks?tls=true", false,
+	},
+	{
+		drivertype.Databricks, "databricks://token:dapi1@h:443/sql/1.0/warehouses/a?catalog=main&schema=s",
+		"databricks://token:xxxxx@h:443/sql/1.0/warehouses/a?catalog=main&schema=s", "h/main.s",
+		"databricks://token@h:443/sql/1.0/warehouses/a?catalog=main&schema=s", false,
+	},
+	{
+		drivertype.Databricks, "databricks://token:p@h:443/sql?accessToken=dapi1",
+		"databricks://token:xxxxx@h:443/sql?accessToken=xxxxx", "h",
+		"databricks://token@h:443/sql?accessToken=", false,
+	},
+	// The catalog or the user has a part that's masked.
+	{
+		drivertype.Databricks, "databricks://token:p@h:443/sql?catalog=c;PWD%3Dhunter2&schema=${env:S}.x",
+		"databricks://token:xxxxx@h:443/sql?catalog=xxxxx&schema=${env:S}.x", "h/xxxxx.${env:S}%2Ex",
+		"databricks://token@h:443/sql?catalog=&schema=${env:S}.x", true,
+	},
+	{
+		drivertype.Databricks, "databricks://${env:U}hunter2@h:443/sql",
+		"databricks://${env:U}xxxxx@h:443/sql", "${env:U}xxxxx@h", "databricks://${env:U}@h:443/sql", false,
+	},
+
 	// A MySQL URL with no host, or with ".", has the path of a socket.
 	{
 		drivertype.MySQL, "mysql://alice:hunter2@/var/run/mysql.sock/d",
@@ -237,6 +269,13 @@ var maskedURLs = []struct {
 	{drivertype.Oracle, "oracle://alice:pw@h/svc"},
 	{drivertype.ClickHouse, "clickhouse://alice:hunter2,h2/d"},
 
+	{drivertype.Rqlite, "rqlite://alice:hun/ter2@h"},
+	{drivertype.Rqlite, "rqlite://alice:hunter2"},
+	{drivertype.Cassandra, "cassandra://alice:9042?hunter2@h/ks"},
+	{drivertype.Databricks, "databricks://token:12/dapi1@h:443/sql"},
+	{drivertype.Databricks, "databricks://token:hunter2@h/sql"},
+	{drivertype.Databricks, "databricks://token:p@h:443/default;PWD=hunter2"},
+
 	// The fragment counts as part of the path.
 	{drivertype.MySQL, "mysql://alice#hunter2@h/d"},
 	{drivertype.MySQL, "mysql://alice:pw@h/d#hunter2@h2"},
@@ -314,6 +353,8 @@ func TestDisplayURL(t *testing.T) {
 	requireMasked(drivertype.ClickHouse, "//alice:hunter2/d", "xxxxx")
 	requireMasked(drivertype.Oracle, "alice:hunter2@h:1521/svc", "xxxxx")
 	requireMasked(drivertype.Oracle, "//alice:12?hunter2@h:1521/svc", "xxxxx")
+	requireMasked(drivertype.Databricks, "jdbc:databricks://h:443/default;PWD=hunter2", "xxxxx")
+	requireMasked(drivertype.Databricks, "token:hunter2@h:443/sql", "xxxxx")
 }
 
 // TestDisplayURL_Symbols is like TestDisplayPostgres_Symbols.

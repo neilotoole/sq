@@ -100,6 +100,31 @@ func TestParseURL_Err(t *testing.T) {
 		{drivertype.MySQL, "mysql://a@[/#%zz", "invalid percent-encoding at byte 14"},
 		{drivertype.MySQL, "mysql://a@h%20:x/d", "invalid port at byte 16"},
 
+		// The rules for rqlite, Cassandra and Databricks.
+		{drivertype.Rqlite, "rqlite://", "no host at byte 10"},
+		{drivertype.Rqlite, "rqlite://alice:pw@:4001", "no host at byte 19"},
+		{drivertype.Rqlite, "rqlite://alice:hunter2", "invalid port at byte 16"},
+		{drivertype.Rqlite, "http://alice:pw@h", "doesn't start with 'rqlite://'"},
+		{drivertype.Rqlite, "rqlite://${env:HOST}", ""},
+		{drivertype.Rqlite, "rqlite://alice:pw@h?tls=true#x", ""},
+		{drivertype.Cassandra, "cassandra://alice:pw@h1,,h2/ks", "no host at byte 25"},
+		{drivertype.Cassandra, "cassandra://h1,:9042/ks", "no host at byte 16"},
+		{drivertype.Cassandra, "cassandra://h1/ks#x", "fragment isn't allowed at byte 18"},
+		{drivertype.Cassandra, "cassandra://h1/ks#${env:X}", "fragment isn't allowed at byte 18"},
+		{drivertype.Cassandra, "cassandra://h1/ks#", ""},
+		{drivertype.Cassandra, "cassandra://alice:pw@h1,h2:9042/ks?tls=true", ""},
+		{drivertype.Cassandra, "cassandra://[::1],[::2]:9042/ks", ""},
+		{drivertype.Databricks, "databricks://token:pw@h/sql", "host has no port at byte 23"},
+		{drivertype.Databricks, "databricks://token:pw@h:443/sql#x", "fragment isn't allowed at byte 32"},
+		{drivertype.Databricks, "https://token:pw@h:443/sql", "doesn't start with 'databricks://'"},
+		{drivertype.Databricks, "jdbc:databricks://h:443/default;PWD=hunter2", "doesn't start with 'databricks://'"},
+		{drivertype.Databricks, "databricks://token:${env:PAT}@${env:HOST}/sql/1.0/warehouses/a", ""},
+		// These checks come after the others.
+		{drivertype.Databricks, "databricks:///sql#x", "no host at byte 14"},
+		{drivertype.Databricks, "databricks://:x/sql#x", "invalid port at byte 15"},
+		{drivertype.Databricks, "databricks://h/sql#x", "host has no port at byte 14"},
+		{drivertype.Databricks, "databricks://h:443/sql#%zz", "invalid percent-encoding at byte 24"},
+
 		// net/url doesn't check the fragment for control characters.
 		{drivertype.MySQL, "mysql://h/d#\n", ""},
 		{drivertype.MySQL, "mysql://h/d?a=\x7f", "control character isn't allowed at byte 15"},
@@ -117,6 +142,9 @@ func TestParseURL_Err(t *testing.T) {
 		{drivertype.MySQL, "mysql://"},
 		{drivertype.ClickHouse, "tcp://"},
 		{drivertype.Oracle, "oracle://"},
+		{drivertype.Rqlite, "rqlite://"},
+		{drivertype.Cassandra, "cassandra://"},
+		{drivertype.Databricks, "databricks://"},
 	} {
 		for _, tc := range []struct {
 			rest       string
@@ -232,6 +260,21 @@ func TestParseURL_Parts(t *testing.T) {
 				{kind: partParam, text: "Password", key: "password", class: ParamSecret, bare: true},
 				{kind: partParam, text: "1", key: strings.Repeat("\x00", len("${env:K}"))},
 				{kind: partParam, text: "${env:C}x", bare: true},
+			},
+		},
+
+		// The Databricks driver takes a ";" for part of a param's value. The others drop the param.
+		{
+			drivertype.Databricks, "databricks://token:p@h:443/sql?Catalog=a;b&o;=c&d;e",
+			[]wantPart{
+				{kind: partUser, text: "token"},
+				{kind: partPassword, text: "p"},
+				{kind: partHost, text: "h"},
+				{kind: partPort, text: "443"},
+				{kind: partDatabase, text: "sql"},
+				{kind: partParam, text: "a;b", key: "database", class: ParamSafe},
+				{kind: partParam, text: "c", key: "o;"},
+				{kind: partParam, text: "d;e", bare: true},
 			},
 		},
 

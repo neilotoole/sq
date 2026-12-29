@@ -10,15 +10,18 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
-// This file reads the URL of a driver whose library parses it with net/url, or with a copy
-// of that, as ClickHouse's does. See parse, parseAuthority and parseQuery in net/url's url.go.
+// This file reads the URL of a driver that parses it with net/url, or whose library does. That
+// can be a copy of net/url, as in ClickHouse's. See parse, parseAuthority and parseQuery in
+// net/url's url.go.
 
 // urlRules is how a driver's URLs differ from the others.
 type urlRules struct {
-	scheme    string // the only scheme, or "" for any
-	hostList  bool   // the hosts are a list, separated by commas
-	needsPort bool
-	bareIPv6  bool // the host can be an IPv6 address without brackets, if it has no port
+	scheme     string // the only scheme, or "" for any
+	hostList   bool   // the hosts are a list, separated by commas
+	needsPort  bool
+	bareIPv6   bool // the host can be an IPv6 address without brackets, if it has no port
+	needsHost  bool // no host can be empty
+	noFragment bool // a "#" with text after it is an error
 }
 
 // urlGrammars has the rules for each driver whose locations are read by parseURL.
@@ -27,6 +30,9 @@ var urlGrammars = map[drivertype.Type]urlRules{ //nolint:exhaustive
 	drivertype.MySQL:      {scheme: "mysql"},
 	drivertype.ClickHouse: {hostList: true},
 	drivertype.Oracle:     {needsPort: true},
+	drivertype.Rqlite:     {scheme: "rqlite", needsHost: true},
+	drivertype.Cassandra:  {scheme: "cassandra", hostList: true, needsHost: true, noFragment: true},
+	drivertype.Databricks: {scheme: "databricks", needsPort: true, needsHost: true, noFragment: true},
 }
 
 // urlStart matches the start of a URL, up to its authority. For a driver that takes any
@@ -95,7 +101,7 @@ func (p *parsed) parseURL(rules urlRules) *syntaxError {
 			// go-mssqldb takes all of it for the host, even if the end looks like a port.
 			p.bareIPv6 = true
 			p.parts = append(p.parts, part{kind: partHost, span: host})
-		} else if err := p.addURLHost(host, rules.needsPort); err != nil {
+		} else if err := p.addURLHost(host, rules); err != nil {
 			return err
 		}
 		i = host.end + 1
@@ -107,6 +113,9 @@ func (p *parsed) parseURL(rules urlRules) *syntaxError {
 		param := span{i, indexFrom(s[:hash], i, "&")}
 		p.addURLParam(param)
 		i = param.end + 1
+	}
+	if rules.noFragment && fragment.start < fragment.end {
+		return &syntaxError{"fragment isn't allowed", hash}
 	}
 	if hash < len(s) {
 		p.parts = append(p.parts, part{kind: partFragment, span: fragment})
@@ -122,7 +131,7 @@ func isNotLoginRune(r rune) bool {
 }
 
 // addURLHost adds the host that's at sp, and its port if it has one.
-func (p *parsed) addURLHost(sp span, needsPort bool) *syntaxError {
+func (p *parsed) addURLHost(sp span, rules urlRules) *syntaxError {
 	s := p.shape[:sp.end]
 	colon := indexFrom(s, sp.start, ":")
 	if open := indexFrom(s, sp.start, "["); open < sp.end {
@@ -157,7 +166,10 @@ func (p *parsed) addURLHost(sp span, needsPort bool) *syntaxError {
 	} else if _, err := url.Parse("x://" + strings.ReplaceAll(text, "\x00", "0")); err != nil {
 		return &syntaxError{problemHost, host.start}
 	}
-	if needsPort && colon == sp.end && !hasRef {
+	if rules.needsHost && text == "" {
+		return &syntaxError{"no host", host.start}
+	}
+	if rules.needsPort && colon == sp.end && !hasRef {
 		return &syntaxError{"host has no port", host.start}
 	}
 
@@ -184,7 +196,9 @@ func (p *parsed) addURLParam(sp span) {
 	value := span{min(eq+1, sp.end), sp.end}
 	name, badName := decodeURL(s, span{sp.start, eq}, true)
 	_, badValue := decodeURL(s, value, true)
-	dropped := badName != nil || badValue != nil || strings.Contains(text, ";")
+	// The Databricks driver splits the params itself, and to it, a ";" is ordinary.
+	dropped := badName != nil || badValue != nil ||
+		strings.Contains(text, ";") && p.typ != drivertype.Databricks
 	if eq < sp.end && !dropped {
 		p.addField(name, value, sp, false)
 		return

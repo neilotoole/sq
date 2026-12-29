@@ -550,8 +550,14 @@
 ### dbx_lit_9
 "dsn: error: databricks: location doesn't start with \"databricks://\"\ncatalog: error: databricks: location doesn't start with \"databricks://\""
 
+### dbx_no_host_1
+"dsn: error: databricks: invalid location\ncatalog: error: databricks: invalid location"
+
 ### dbx_p_1
 "dsn: error: databricks: parameter clientSecret isn't supported: only personal access token (PAT) authentication is supported\ncatalog: error: databricks: parameter clientSecret isn't supported: only personal access token (PAT) authentication is supported"
+
+### dbx_param_1
+"dsn: error: databricks: unknown parameter\ncatalog: error: databricks: unknown parameter"
 
 ### dbx_tmpl_1
 "dsn: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&enableTelemetry=false&userAgentEntry=sq\ncatalog: token:dapiSECRET@dbc-1.cloud.databricks.com:443/sql/1.0/warehouses/abc123?ansi_mode=true&catalog=cat&enableTelemetry=false&schema=sch&userAgentEntry=sq"
