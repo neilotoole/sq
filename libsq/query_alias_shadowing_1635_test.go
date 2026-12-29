@@ -156,11 +156,13 @@ func TestHavingArgShadowing_scratch(t *testing.T) {
 		join = pay + " | join(" + sakila.SL3 + ".customer, .customer_id) | "
 	)
 	scratches := []struct {
-		typ    drivertype.Type
-		engine driver.ScratchEngine
+		name    string
+		engines driver.ScratchEngines
 	}{
-		{typ: drivertype.SQLite, engine: sqlite3.ScratchEngine{}},
-		{typ: drivertype.DuckDB, engine: duckdb.ScratchEngine{}},
+		{name: "sqlite3", engines: driver.ScratchEngines{Ingest: sqlite3.ScratchEngine{}, Join: sqlite3.ScratchEngine{}}},
+		{name: "duckdb", engines: driver.ScratchEngines{Ingest: duckdb.ScratchEngine{}, Join: duckdb.ScratchEngine{}}},
+		// As driver.OptJoinEngine does.
+		{name: "duckdb_join", engines: driver.ScratchEngines{Ingest: sqlite3.ScratchEngine{}, Join: duckdb.ScratchEngine{}}},
 	}
 
 	testCases := []struct {
@@ -251,20 +253,20 @@ func TestHavingArgShadowing_scratch(t *testing.T) {
 
 	for _, tc := range testCases {
 		for _, scratch := range scratches {
-			t.Run(tc.name+"/"+scratch.typ.String(), func(t *testing.T) {
+			t.Run(tc.name+"/"+scratch.name, func(t *testing.T) {
 				t.Parallel()
 
 				var th *testh.Helper
 				var qc *libsq.QueryContext
 				if tc.planner {
-					th, qc = newPlannerContextWithEngine(t, &plannerDriver{}, scratch.engine)
+					th, qc = newPlannerContextWithEngine(t, &plannerDriver{}, scratch.engines.Join)
 				} else {
-					th, qc = newScratchContext(t, scratch.engine)
+					th, qc = newScratchContext(t, scratch.engines)
 				}
 				sink, err := th.QuerySLQWithContext(tc.in, qc)
 				if tc.wantErr != "" {
 					require.Error(t, err)
-					if scratch.typ == drivertype.DuckDB {
+					if scratch.engines.Join == (duckdb.ScratchEngine{}) {
 						require.ErrorContains(t, err, tc.wantErr)
 					}
 					return
@@ -277,16 +279,16 @@ func TestHavingArgShadowing_scratch(t *testing.T) {
 }
 
 // newScratchContext returns a query context whose scratch databases are
-// from engine. It has the sources sakila.SL3, sakila.Duck, and @pay, which is the
+// from engines. It has the sources sakila.SL3, sakila.Duck, and @pay, which is the
 // payment table as a CSV file.
-func newScratchContext(t *testing.T, engine driver.ScratchEngine) (*testh.Helper, *libsq.QueryContext) {
+func newScratchContext(t *testing.T, engines driver.ScratchEngines) (*testh.Helper, *libsq.QueryContext) {
 	t.Helper()
 	th := testh.New(t, testh.OptReadOnly())
 	reg := driver.NewRegistry(th.Log())
 	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
 		reg.AddProvider(typ, th.Registry().ProviderFor(typ))
 	}
-	grips := driver.NewGrips(reg, th.Files(), nil, engine)
+	grips := driver.NewGrips(reg, th.Files(), nil, engines)
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 	reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
 

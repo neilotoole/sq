@@ -124,7 +124,8 @@ func TestJoinEngine_attach(t *testing.T) {
 			for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
 				reg.AddProvider(typ, th.Registry().ProviderFor(typ))
 			}
-			grips := driver.NewGrips(reg, th.Files(), nil, duckdb.ScratchEngine{})
+			grips := driver.NewGrips(reg, th.Files(), nil,
+				driver.ScratchEngines{Ingest: duckdb.ScratchEngine{}, Join: duckdb.ScratchEngine{}})
 			t.Cleanup(func() { _ = grips.Close() })
 			reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
 
@@ -174,11 +175,18 @@ func TestScratchEngine_values(t *testing.T) {
 
 	dec := decimal.RequireFromString
 	east := time.FixedZone("east", 5*60*60+30*60)
+	onlySQLite, onlyDuck := []drivertype.Type{drivertype.DuckDB}, []drivertype.Type{drivertype.SQLite}
 	testCases := []struct {
 		val any
+		// want is what the database returns for val, if that has another form.
+		want any
+		// wantDuck is the same for DuckDB, if that differs.
+		wantDuck any
 		// notHeld are the engines that can't hold val.
 		notHeld []drivertype.Type
 		kind    kind.Kind
+		// noLiteral is true if val has no literal that's equal to the column.
+		noLiteral bool
 	}{
 		{kind: kind.Text, val: "it's \"text\""},
 		{kind: kind.Text, val: ""},
@@ -192,10 +200,12 @@ func TestScratchEngine_values(t *testing.T) {
 		{kind: kind.Float, val: -1.5e300},
 		{kind: kind.Float, val: math.Inf(1)},
 		{kind: kind.Float, val: math.Inf(-1)},
-		{kind: kind.Float, val: math.NaN(), notHeld: []drivertype.Type{drivertype.SQLite}},
+		{kind: kind.Float, val: math.NaN(), notHeld: onlyDuck},
 		{kind: kind.Decimal, val: dec("10.50")},
 		{kind: kind.Decimal, val: dec("-0.25")},
 		{kind: kind.Decimal, val: dec("9007199254740993")},
+		// ClickHouse's driver returns a decimal as text.
+		{kind: kind.Decimal, val: "0.123456789", want: dec("0.123456789"), noLiteral: true},
 		{
 			kind: kind.Decimal, val: dec("0.12345678901234567890123"),
 			notHeld: []drivertype.Type{drivertype.SQLite, drivertype.DuckDB},
@@ -205,15 +215,15 @@ func TestScratchEngine_values(t *testing.T) {
 		{kind: kind.Datetime, val: time.Date(2024, 1, 2, 3, 4, 5, 0, east)},
 		{
 			kind: kind.Datetime, val: time.Date(2024, 1, 2, 3, 4, 5, 678901234, time.UTC),
-			notHeld: []drivertype.Type{drivertype.DuckDB},
+			notHeld: onlySQLite,
 		},
 		{
 			kind: kind.Datetime, val: time.Date(12024, 1, 2, 3, 4, 5, 0, time.UTC),
-			notHeld: []drivertype.Type{drivertype.SQLite},
+			notHeld: onlyDuck,
 		},
 		{
 			kind: kind.Datetime, val: time.Date(294246, 1, 2, 3, 4, 5, 0, time.UTC),
-			notHeld: []drivertype.Type{drivertype.SQLite},
+			notHeld: onlyDuck,
 		},
 		{
 			// The year is 294247 in UTC.
@@ -223,20 +233,28 @@ func TestScratchEngine_values(t *testing.T) {
 		{kind: kind.Date, val: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)},
 		{
 			kind: kind.Date, val: time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC),
-			notHeld: []drivertype.Type{drivertype.DuckDB},
+			notHeld: onlySQLite,
 		},
 		{kind: kind.Time, val: "10:11:12"},
 		{kind: kind.Time, val: "10:11:12.123456"},
 		{
 			kind: kind.Time, val: "10:11:12.123456789",
-			notHeld: []drivertype.Type{drivertype.DuckDB},
+			notHeld: onlySQLite,
 		},
 		{kind: kind.UUID, val: "8f3e9c2a-0000-4000-8000-0000000000ab"},
 		{
 			kind: kind.UUID, val: "8F3E9C2A-0000-4000-8000-0000000000AB",
-			notHeld: []drivertype.Type{drivertype.DuckDB},
+			notHeld: onlySQLite,
 		},
-		{kind: kind.Unknown, val: int64(7), notHeld: []drivertype.Type{drivertype.DuckDB}},
+		// DuckDB has no untyped column, so it holds these as text.
+		{kind: kind.Unknown, val: int64(math.MaxInt64), wantDuck: "9223372036854775807"},
+		{kind: kind.Unknown, val: 2.5, wantDuck: "2.5"},
+		{kind: kind.Unknown, val: true, want: int64(1), wantDuck: "true"},
+		{
+			kind: kind.Unknown, val: dec("1234567890123456789012345678901234567890"),
+			wantDuck: "1234567890123456789012345678901234567890", notHeld: onlyDuck, noLiteral: true,
+		},
+		{kind: kind.Unknown, val: []byte("ab"), notHeld: onlySQLite},
 		{kind: kind.Bytes, val: []byte{0x00, 0xff, 'a', '\''}},
 		{kind: kind.Bytes, val: []byte{}},
 	}
@@ -245,7 +263,7 @@ func TestScratchEngine_values(t *testing.T) {
 		t.Run(e.typ.String(), func(t *testing.T) {
 			typ, engine := e.typ, e.engine
 			th := testh.New(t)
-			grips := driver.NewGrips(th.Registry(), th.Files(), nil, engine)
+			grips := driver.NewGrips(th.Registry(), th.Files(), nil, driver.ScratchEngines{Join: engine})
 			t.Cleanup(func() { require.NoError(t, grips.Close()) })
 			scratch, err := grips.NewScratch(th.Context, driver.ScratchJoin)
 			require.NoError(t, err)
@@ -286,8 +304,18 @@ func TestScratchEngine_values(t *testing.T) {
 					_, err = recw.Wait()
 					require.NoError(t, err)
 					require.Len(t, sink.Recs, 1)
-					requireSameValue(t, tc.val, sink.Recs[0][0])
+					want := tc.val
+					switch {
+					case tc.wantDuck != nil && typ == drivertype.DuckDB:
+						want = tc.wantDuck
+					case tc.want != nil:
+						want = tc.want
+					}
+					requireSameValue(t, want, sink.Recs[0][0])
 
+					if tc.noLiteral {
+						return
+					}
 					lit, ok := engine.Literal(tc.val)
 					require.True(t, ok)
 					var count int
@@ -307,7 +335,7 @@ func TestScratchEngine_values(t *testing.T) {
 }
 
 // requireSameValue checks that got, a value of a record, is the same as want,
-// whatever its form.
+// whatever its form. A number or a bool isn't the same as its text.
 func requireSameValue(t *testing.T, want, got any) {
 	t.Helper()
 	switch want := want.(type) {

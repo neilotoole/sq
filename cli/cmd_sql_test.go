@@ -1949,7 +1949,7 @@ SELECT id, printf('row%0100d', id) AS s FROM n`
 							"?_cache_size=10&_busy_timeout=10000"),
 				}
 				tr := testrun.New(ctx, t, nil).Add(doc, ingestDB).Hush()
-				tr.Run.ScratchEngine = testh.ScratchEngine{
+				tr.Run.IngestEngine = testh.ScratchEngine{
 					ScratchEngine: sqlite3.ScratchEngine{},
 					NewSourceFn: func(context.Context, string) (*source.Source, func() error, error) {
 						return ingestDB.Clone(), func() error { return nil }, nil

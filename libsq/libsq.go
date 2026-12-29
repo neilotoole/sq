@@ -389,9 +389,10 @@ type sqlQuery struct {
 	// rc is set for a rendered SLQ query, never for raw SQL.
 	rc *render.Context
 
-	// check, if non-nil, is called with each record. If it returns an error,
-	// the query fails with it.
-	check func(recMeta record.Meta, rec record.Record) error
+	// newCheck, if non-nil, is called with a result's metadata before any of its
+	// records are read. It returns a function that's called with each record. If
+	// that returns an error, the query fails with it.
+	newCheck func(recMeta record.Meta) (check func(rec record.Record) error)
 
 	// more, if non-nil, is for a query that can have more than one result. The
 	// recw arg of querySQL gets the first.
@@ -419,14 +420,6 @@ type moreResults interface {
 
 	// next returns the writer of the next result.
 	next() (RecordWriter, error)
-}
-
-// checkRecord calls q.check, if set.
-func (q *sqlQuery) checkRecord(recMeta record.Meta, rec record.Record) error {
-	if q.check == nil {
-		return nil
-	}
-	return q.check(recMeta, rec)
 }
 
 // queryDB returns the DB that querySQL runs its query against: db, or grip's DB
@@ -596,6 +589,11 @@ func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw Rec
 		return errw(err)
 	}
 
+	var check func(record.Record) error
+	if query.newCheck != nil {
+		check = query.newCheck(recMeta)
+	}
+
 	// scanRow is used by rows.Scan to get the DB vals.
 	// It's relatively expensive to invoke NewScanRow, as it uses
 	// pkg reflect to build scanRow (and also some drivers munge
@@ -639,7 +637,10 @@ func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw Rec
 				i, recMeta[i].Name(), rec[i])
 		}
 
-		return rec, query.checkRecord(recMeta, rec)
+		if check != nil {
+			return rec, check(rec)
+		}
+		return rec, nil
 	}
 
 	// toRecord returns the row in scanRow as a Record. Every driver's row

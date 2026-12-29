@@ -66,7 +66,7 @@ func renderSLQ(t *testing.T, handler fakeHandler, slq string) (query string, ask
 	}
 	drvrs := driver.NewRegistry(lg.Discard())
 	drvrs.AddProvider(Type, providerFunc(func() driver.Driver { return newTestDriver(f) }))
-	grips := driver.NewGrips(drvrs, nil, nil, nil)
+	grips := driver.NewGrips(drvrs, nil, nil, driver.ScratchEngines{})
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 
 	src := testSource()

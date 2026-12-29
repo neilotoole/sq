@@ -107,7 +107,9 @@ func (jt *joinCopyTask) read(ctx context.Context, recw RecordWriter) error {
 	query := sqlQuery{text: jt.plan.Stmt, args: jt.plan.Args}
 	if jt.isNative {
 		lg.FromContext(ctx).Debug("Read table", lga.Src, jt.fromGrip.Source(), lga.SQL, jt.plan.Stmt)
-		query.check = scratchCheck(jt.fromGrip, jt.toGrip, jt.toEngine)
+	}
+	if jt.isNative || jt.toEngine.ChecksCopies() {
+		query.newCheck = scratchCheck(jt.fromGrip, jt.toGrip, jt.toEngine)
 	}
 	return querySQL(ctx, jt.fromGrip, nil, recw, nil, query)
 }
