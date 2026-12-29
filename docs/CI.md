@@ -649,9 +649,9 @@ gh release download "v$v" --repo neilotoole/sq --pattern checksums.txt \
 
 ### Docker images
 
-On a release tag such as `v0.58.0`, `docker-publish` and `docker-publish-full` build two multi-platform
+On a release tag such as `v0.58.1`, `docker-publish` and `docker-publish-full` build two multi-platform
 indexes of `linux/amd64` and `linux/arm64` for `ghcr.io/neilotoole/sq`.
-The slim variant uses `v0.58.0` and `latest`. The full variant uses `v0.58.0-full`
+The slim variant uses `v0.58.1` and `latest`. The full variant uses `v0.58.1-full`
 and `full`. Each release leg signs the index with keyless cosign, attests SLSA build
 provenance against the index, and scans each platform digest with Syft. It attests
 each platform's SPDX SBOM to that platform digest. `docker-publish-hub` mirrors
@@ -674,6 +674,32 @@ publishing the corresponding full image there. It contains the tagged ClickHouse
 source, its pinned submodules, and instructions for rebuilding with modified
 LGPL libraries. Keep each source tag available while its full image is available.
 Use the [source notice](../packages/docker/clickhouse-sources.md) to locate it.
+
+[`scripts/publish-clickhouse-source.sh`](../scripts/publish-clickhouse-source.sh) publishes the
+companion on ghcr.io, and `docker-publish-hub-full` copies it by digest. Cloning and packing
+ClickHouse takes over 15 minutes, so the script reuses an archive when it can:
+
+- A rerun keeps the release's own source tag.
+- A new release looks up the newest earlier release that has an archive. The archive's
+  `io.sq.packaging-revision` annotation names the `sq` commit it was published for. If the inputs
+  below are the same at that commit and at `HEAD`, the script uploads only a new manifest, which
+  points at the existing archive and names the new release's commit.
+- If an input has changed, there is no earlier archive, or its inputs can't be determined, the
+  script clones and packs ClickHouse.
+- A registry error fails the step. It is never treated as a missing archive.
+
+The inputs are:
+
+- The `clickhouse` entry in `packages/docker/cli-tools.json`. The other tools' pins don't count.
+- `packages/docker/clickhouse-relink.md`
+- `packages/docker/build-clickhouse-from-source.sh`
+- `packages/docker/licenses/clickhouse/`
+- `scripts/publish-clickhouse-source.sh` itself, so the next release after any edit to the script
+  does a full pack.
+
+If you make something else affect the archive, add it to `pack_inputs` in the script.
+`scripts/publish-clickhouse-source_test.sh` covers these cases with a stubbed `regctl`, and runs in
+`make lint` and the `lint` job.
 
 The [Docker CLI installer](../packages/docker/alpine-cli-tools-install.sh) downloads
 full-image archives using the versions and checksums in
