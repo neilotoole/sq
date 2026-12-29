@@ -36,7 +36,7 @@ func (l Loc) MoveSecrets(store func(value string) (placeholder string, err error
 	}
 	d.typ = d.moveType()
 	p, _ := d.parse()
-	secrets, err := p.secretsToMove(d.text)
+	secrets, err := secretsToMove(p, d.text)
 	if err != nil || len(secrets) == 0 {
 		return l, err
 	}
@@ -85,10 +85,9 @@ func (d locData) moveType() drivertype.Type {
 
 const cantTell = "can't tell if the location has a secret, or which part it is"
 
-// secretsToMove returns the parts of text, which q was parsed from, that MoveSecrets replaces. None
+// secretsToMove returns the parts of text, which p was parsed from, that MoveSecrets replaces. None
 // has a placeholder in it. It returns an error if it can't tell.
-func (q parsed) secretsToMove(text string) ([]part, error) {
-	p := q
+func secretsToMove(p parsed, text string) ([]part, error) {
 	isFile := p.syntax == syntaxFile
 	var tail, shift int // The start of the text in p, and what to add to an offset in p.
 	if p.err == nil && p.prefix > 0 {
@@ -149,7 +148,7 @@ func (p parsed) isMoved(pt part) bool {
 	case partUser:
 		// Otherwise, it's masked only in case a placeholder has the ":" before a password. In the URL of
 		// a file, it isn't a token if the password is a placeholder.
-		return p.isTokenUser(pt.span) && !(isFile && p.hasPlaceholderPassword())
+		return p.isTokenUser(pt.span) && (!isFile || !p.hasPlaceholderPassword())
 	default:
 		return true
 	}
@@ -240,7 +239,7 @@ func (d locData) canMove(p parsed, secrets []part, values []string) bool {
 	before, after := render(nil), render(secrets)
 	moved := locData{typ: d.typ, text: after}
 	movedParts, _ := moved.parse()
-	if left, err := movedParts.secretsToMove(after); err != nil || len(left) > 0 {
+	if left, err := secretsToMove(movedParts, after); err != nil || len(left) > 0 {
 		return false
 	}
 
