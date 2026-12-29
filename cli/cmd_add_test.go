@@ -1300,6 +1300,49 @@ func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_HandleOmitsPassword checks that for each driver whose locations sq can parse, the
+// handle has no password in it, and sq add stores the location as it was typed.
+func TestCmdAdd_HandleOmitsPassword(t *testing.T) {
+	const placeholderURL = "${env:BASE}?user=alice&password=hunter2"
+	for _, tc := range []struct{ driver, loc, want string }{
+		{"postgres", placeholderURL, "@source"},
+		{"sqlserver", placeholderURL, "@source"},
+		{"mysql", placeholderURL, "@source"},
+		{"clickhouse", placeholderURL, "@source"},
+		{"oracle", placeholderURL, "@source"},
+		{"sqlserver", "server=db;user id=alice;password=hunter2;database=${env:DB}", "@source"},
+		{"sqlserver", "odbc:server=db;password=hunter2;database=${env:DB}", "@source"},
+		{"mysql", "alice:hunter2@tcp(${env:H})/sakila", "@source"},
+		{"clickhouse", "//alice:hunter2@${env:H}", "@source"},
+
+		// Without a placeholder, sq add makes one of these an absolute path.
+		{"sqlserver", "server=db;user id=alice;password=hunter2", "@source"},
+		{"sqlserver", "odbc:server=db;password=hunter2", "@source"},
+		{"mysql", "alice:hunter2@tcp(h:3306)/sakila", "@source"},
+
+		// With --skip-verify, sq add doesn't check the location.
+		{"sqlserver", "postgres://alice:hunter2@h/d", "@source"},
+
+		{"postgres", "postgres://alice:hunter2@h/sakila", "@sakila"},
+		{"sqlserver", "sqlserver://alice:hunter2@h?database=sakila", "@sakila"},
+		{"mysql", "mysql://alice:hunter2@h/sakila", "@sakila"},
+		{"clickhouse", "clickhouse://alice:hunter2@h:9000/sakila", "@sakila"},
+		{"clickhouse", "http://alice:hunter2@h:8123/sakila", "@sakila"},
+		{"oracle", "oracle://alice:hunter2@h:1521/sakila", "@sakila"},
+		{"mysql", "${env:SAKILA}", "@sakila"},
+	} {
+		t.Run(tu.Name(tc.driver, tc.loc), func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			require.NoError(t, tr.Exec("add", "--skip-verify", "--driver", tc.driver, tc.loc))
+			src, err := tr.Run.Config.Collection.Get(tc.want)
+			require.NoError(t, err)
+			got := filepath.ToSlash(src.Location.Reveal()) // On Windows, a path has backslashes.
+			require.True(t, strings.HasSuffix(got, tc.loc), got)
+			require.NotContains(t, tr.Out.String()+tr.ErrOut.String(), "hunter2")
+		})
+	}
+}
+
 // TestCmdAdd_StoreKeyringMalformedURLOmitsPassword verifies that sq add
 // --store keyring doesn't show the location that it rejects.
 func TestCmdAdd_StoreKeyringMalformedURLOmitsPassword(t *testing.T) {
@@ -1439,6 +1482,96 @@ func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
 			require.NotContains(t, tr.ErrOut.String(), canary)
 			require.NotContains(t, log.String(), canary)
 		})
+	}
+}
+
+// TestCmdAdd_DetectionMasksPassword checks that if sq add can't tell which driver a location
+// with a placeholder is for, its errors and log don't show any of the password.
+func TestCmdAdd_DetectionMasksPassword(t *testing.T) {
+	t.Setenv("SQ_TEST_ADD_SET", "db")
+
+	for i, tc := range []struct{ loc, want string }{
+		// SQL Server
+		{`server=${env:H};password="hun;ter2"`, "xxxxx"},
+		{`server=${env:H};user id=alice;password="hun;database=ter2;x"`, "xxxxx"},
+		{`server=${env:H};password="hun://ter2;x"`, "xxxxx"},
+		{"server=${env:H};password=hun;ter2", "xxxxx"},
+		{"server=${env:H};password=hun;ter2=x", "xxxxx"},
+		{"server=${env:H};password={hun;database=ter2}", "xxxxx"},
+		{"odbc:server=${env:H};password={hun;ter2}", "xxxxx"},
+		{`odbc:server=${env:H};password="hun;database=ter2;pwd=x"`, "xxxxx"},
+
+		// Postgres
+		{"host=${env:H} password='hun;ter2' user=alice", "xxxxx"},
+		{"host=${env:H} password='hun ter2' user=alice", "xxxxx"},
+		{"host=${env:H} password=hun;ter2=x user=alice", "xxxxx"},
+		{"host=${env:H} password=hun;database=ter2", "xxxxx"},
+		{`host=${env:H} password=hun\ ter2 user=alice`, "xxxxx"},
+		{"user=${env:H} password=hun;database=ter2", "xxxxx"},
+		{"password='hun;database=ter2;pwd=x' dbname=${env:H}", "xxxxx"},
+
+		// Others
+		{"alice:hun/ter2@tcp(${env:H})/db", "xxxxx"},
+		{"alice:hun=ter2@tcp(${env:H})/db?parseTime=true", "xxxxx"},
+		{"alice/hunter2@${env:H}", "xxxxx"},
+		{"alice/hun://ter2@${env:H}", "xxxxx"},
+		{"${env:H}://alice:hunter2@h/d", "xxxxx"},
+		{"mongodb://alice:hunter2@${env:H}/d", "xxxxx"}, // sq doesn't know the scheme.
+		{"${env:H}/report@2024.xyz", "xxxxx"},           // It could be a login.
+		{"${env:H}?user=alice&password=hun&ter2", "xxxxx"},
+		{`${env:H}?user=alice;password="hun;ter2"`, "xxxxx"},
+
+		// These have no password, or one that's masked as before.
+		{"${env:H}", "${env:H}"},
+		{"${env:H}/data.xyz", "${env:H}/data.xyz"},
+		{"postgres://alice:hunter2@h:x/${env:H}", "postgres://xxxxx"},
+	} {
+		for envar, wantErr := range map[string]string{
+			"SQ_TEST_ADD_SET":   "could not infer driver from %s: ",
+			"SQ_TEST_ADD_UNSET": "resolve %s (pass --driver",
+		} {
+			loc := strings.ReplaceAll(tc.loc, "env:H", "env:"+envar)
+			t.Run(tu.Name(i, envar), func(t *testing.T) { // The log has the name of the test.
+				var log bytes.Buffer
+				ctx := lg.NewContext(t.Context(),
+					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				tr := testrun.New(ctx, t, nil).Hush()
+				err := tr.Exec("add", "--skip-verify", "--handle", "@h", loc)
+				require.ErrorContains(t, err, fmt.Sprintf(wantErr, strings.ReplaceAll(tc.want, "env:H", "env:"+envar)))
+				for _, got := range []string{tr.Out.String(), tr.ErrOut.String(), log.String(), err.Error()} {
+					require.NotContains(t, got, "hun")
+					require.NotContains(t, got, "ter2")
+				}
+			})
+		}
+	}
+}
+
+// TestCmdAdd_FileDetectionMasksQuotedPassword is like TestCmdAdd_DetectionMasksPassword, but the
+// location has no placeholder, so sq looks for a file with that name.
+func TestCmdAdd_FileDetectionMasksQuotedPassword(t *testing.T) {
+	for i, loc := range []string{
+		`server=db;password="hun;ter2"`,
+		"odbc:server=db;password={hun;ter2}",
+		"host=db password='hun;ter2' user=alice",
+		"alice:hun/ter2@tcp(h)/db",
+		"alice/hunter2@h",
+	} {
+		for _, suffix := range []string{"", "$$"} {
+			t.Run(tu.Name(i, suffix), func(t *testing.T) {
+				var log bytes.Buffer
+				ctx := lg.NewContext(t.Context(),
+					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				tr := testrun.New(ctx, t, nil).Hush()
+				err := tr.Exec("add", "--skip-verify", loc+suffix)
+				// The reason that follows differs on Windows, where some of these can't be file names.
+				require.ErrorContains(t, err, "detect: open <location>: ")
+				for _, got := range []string{tr.Out.String(), tr.ErrOut.String(), log.String(), err.Error()} {
+					require.NotContains(t, got, "hun")
+					require.NotContains(t, got, "ter2")
+				}
+			})
+		}
 	}
 }
 

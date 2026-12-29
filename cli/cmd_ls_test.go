@@ -90,8 +90,8 @@ func TestLs_ShortConnectionStrings(t *testing.T) {
 	require.NoError(t, tr.Exec("ls"))
 	got := tr.OutString()
 	require.NotContains(t, got, "synthetic")
-	require.Contains(t, got, `DSN="alice@example.com:xxxxx@tcp(db:3306)/reports"`)
-	require.Contains(t, got, `URL="https://example.test/report;access_token=xxxxx"`)
+	require.Contains(t, got, "Server=db;DSN=xxxxx\n") // SQL Server has no such field, so all of it is masked.
+	require.Contains(t, got, "Server=db;URL=xxxxx")
 	require.Contains(t, got, `${env:PG_DSN}xxxxx`)
 }
 

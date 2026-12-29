@@ -78,7 +78,7 @@ func (l Loc) EditParams(edit func(key, value string) (string, bool), add ...stri
 func (l Loc) parseForEdit() (parsed, error) {
 	p, ok := l.data().parse()
 	switch {
-	case !ok || !p.url:
+	case !ok || p.syntax != syntaxPostgresURL:
 		return parsed{}, errz.New("can't change location: not a Postgres URL")
 	case len(p.refs) > 0:
 		return parsed{}, errz.New("can't change location: it has a placeholder")

@@ -589,7 +589,7 @@ func ParseFields(loc string) (*Fields, error) {
 	case "sqlserver":
 		fields.DriverType = drivertype.MSSQL
 
-		u2, err := url.ParseRequestURI(loc)
+		u2, err := url.Parse(loc)
 		if err != nil {
 			return nil, parseError(loc, err)
 		}
@@ -612,7 +612,7 @@ func ParseFields(loc string) (*Fields, error) {
 			// ClickHouse also supports specifying the database via the
 			// ?database= query parameter (e.g.
 			// "clickhouse://localhost:9000?database=mydb").
-			u2, err := url.ParseRequestURI(loc)
+			u2, err := url.Parse(loc)
 			if err == nil {
 				fields.Name = u2.Query().Get("database")
 			}

@@ -16,6 +16,7 @@ var partKindNames = map[partKind]string{
 	partPort:     "port",
 	partDatabase: "database",
 	partParam:    "param",
+	partFragment: "fragment",
 }
 
 // partStrings returns each part of p as "kind=text", or "key=text" for a param.
@@ -49,12 +50,65 @@ func TestParse_Grammar(t *testing.T) {
 		{drivertype.None, "host=h", false, false},
 		{drivertype.None, "${env:DSN}", false, false},
 		{drivertype.None, "", false, false},
-		{drivertype.MySQL, "mysql://h/d", false, false},
-		{drivertype.MySQL, "postgres://h/d", false, false},
+		{drivertype.MySQL, "mysql://h/d", true, true},
+		{drivertype.MySQL, "alice:pw@tcp(h)/d", true, true},
+		{drivertype.None, "alice:pw@tcp(h)/d", false, false},
+		{drivertype.MSSQL, "sqlserver://h", true, true},
+		{drivertype.MSSQL, "server=h", true, false},
+		{drivertype.MSSQL, "odbc:server=h", true, false},
+		{drivertype.MSSQL, "postgres://h/d", true, false},
+		{drivertype.MSSQL, "", true, false},
+		{drivertype.None, "server=h", false, false},
+		{drivertype.None, "odbc:server=h", false, false},
+		{drivertype.Rqlite, "rqlite://h", false, false},
 	} {
 		p, ok := locData{typ: tc.typ, text: tc.text}.parse()
 		require.Equal(t, tc.want, ok, "%s %q", tc.typ, tc.text)
-		require.Equal(t, tc.wantURL, p.url, "%s %q", tc.typ, tc.text)
+		require.Equal(t, tc.wantURL, p.isURL(), "%s %q", tc.typ, tc.text)
+	}
+}
+
+// TestGrammarType checks which driver's grammar reads a location.
+func TestGrammarType(t *testing.T) {
+	for _, tc := range []struct {
+		typ  drivertype.Type
+		text string
+		want drivertype.Type
+	}{
+		{drivertype.Pg, "postgres://h", drivertype.Pg},
+		{drivertype.Pg, "host=h", drivertype.Pg},
+		{drivertype.Pg, "mysql://h", drivertype.Pg},
+		{drivertype.Pg, "", drivertype.Pg},
+		{drivertype.None, "postgres://h", drivertype.Pg},
+		{drivertype.None, "postgresql://h", drivertype.Pg},
+		{drivertype.None, "host=h", drivertype.None},
+		{drivertype.None, "sqlserver://h", drivertype.MSSQL},
+		{drivertype.None, "mysql://h", drivertype.MySQL},
+		{drivertype.None, "clickhouse://h", drivertype.ClickHouse},
+		{drivertype.None, "oracle://h", drivertype.Oracle},
+		{drivertype.None, "MySQL://h", drivertype.None},
+		{drivertype.None, "rqlite://h", drivertype.None},
+		{drivertype.None, "http://h", drivertype.None},
+		{drivertype.None, "//h", drivertype.None},
+		{drivertype.None, "/a/b.db", drivertype.None},
+		{drivertype.MSSQL, "sqlserver://h", drivertype.MSSQL},
+		{drivertype.MSSQL, "server=h", drivertype.MSSQL},
+		{drivertype.MSSQL, "odbc:server=h", drivertype.MSSQL},
+		{drivertype.MSSQL, "", drivertype.MSSQL},
+		{drivertype.MySQL, "mysql://h", drivertype.MySQL},
+		{drivertype.MySQL, "postgres://h", drivertype.MySQL},
+		{drivertype.MySQL, "", drivertype.MySQL},
+		{drivertype.ClickHouse, "http://h", drivertype.ClickHouse},
+		{drivertype.Oracle, "tcp://h", drivertype.Oracle},
+		{drivertype.Rqlite, "rqlite://h", drivertype.None},
+		{drivertype.CSV, "mysql://h", drivertype.None},
+	} {
+		d := locData{typ: tc.typ, text: tc.text}
+		require.Equal(t, tc.want, d.grammarType(), "%s %q", tc.typ, tc.text)
+
+		p, ok := d.parse()
+		require.Equal(t, tc.want != drivertype.None, ok, "%s %q", tc.typ, tc.text)
+		require.Equal(t, tc.want, p.typ, "%s %q", tc.typ, tc.text)
 	}
 }
 
