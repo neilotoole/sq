@@ -143,8 +143,8 @@ always output in YAML.
 Flags --overview and --dbprops are not valid for table diffs.
 
 Some row counts are unknown, such as those of Cassandra tables. With --schema,
-unknown counts are left out. If you use --counts without --schema, they cause an
-error, after everything else is compared.
+unknown counts are left out. If you use --counts without --schema, they are an
+error. The other differences are still printed, unless something else fails.
 
 Flag --unified (-U) controls the number of lines to show surrounding a diff.
 The default (3) can be changed via:

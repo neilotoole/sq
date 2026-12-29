@@ -168,6 +168,11 @@ func TestDiff_Counts_Unknown(t *testing.T) {
 			wantErr: "row count is unknown for table @vtab1.no_module",
 		},
 		{
+			// SQLite ignores the case of a table name, so it's the same table.
+			name: "same_table_other_case", args: []string{"--counts", src1.Handle + tbl, src1.Handle + ".NO_MODULE"},
+			wantErr: "row count is unknown for table @vtab1.no_module",
+		},
+		{
 			name: "source", args: []string{"--counts", src1.Handle, src2.Handle},
 			wantOut: wantOutSource, wantErr: wantErrSource,
 		},
@@ -188,6 +193,21 @@ func TestDiff_Counts_Unknown(t *testing.T) {
 			require.EqualError(t, err, tc.wantErr)
 		})
 	}
+}
+
+// TestDiff_Counts_Unknown_OtherError verifies that if a diff fails for another
+// reason, that error is returned, even if there are also unknown row counts.
+// Here, the data diff fails, because it can't read the tables.
+func TestDiff_Counts_Unknown_OtherError(t *testing.T) {
+	th := testh.New(t)
+	src1 := th.Add(testh.UnreadableVTabSource(t, "@vtab1"))
+	src2 := th.Add(testh.UnreadableVTabSource(t, "@vtab2"))
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src1, *src2)
+	err := tr.Exec("diff", "--counts", "--data", src1.Handle+".no_module", src2.Handle+".no_module")
+	require.Equal(t, 2, errz.ExitCode(err))
+	require.ErrorContains(t, err, testh.VTabNoModuleErr)
+	require.NotContains(t, err.Error(), "row count is unknown")
 }
 
 // TestExecTableDiff_CountsUnknown_Data verifies that a diff of row counts and

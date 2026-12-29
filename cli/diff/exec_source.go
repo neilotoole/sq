@@ -12,7 +12,8 @@ import (
 //
 // If cfg.Modes compares row counts without the schema, and a table's count is
 // unknown, an error is returned, but only after everything else is compared. So
-// hasDiffs can be true if err is non-nil.
+// hasDiffs can be true if err is non-nil. If anything else fails, that error is
+// returned instead, and it can stop the diff early.
 //
 // Contrast with [ExecTableDiff], which diffs two tables.
 func ExecSourceDiff(ctx context.Context, cfg *Config, src1, src2 *source.Source) (hasDiffs bool, err error) {

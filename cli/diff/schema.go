@@ -134,8 +134,9 @@ type unknownCounts struct {
 }
 
 // check reports whether the row count of td, whose metadata is md, is unknown,
-// and if so, adds td to u. If md is nil, td is absent from its source, and its
-// count isn't unknown.
+// and if so, adds the table to u. If md is nil, td is absent from its source, and
+// its count isn't unknown. The table is added by its name in md, because td's
+// name can differ in case, and the two sides of the diff can be the same table.
 func (u *unknownCounts) check(td source.Table, md *metadata.Table) bool {
 	if md == nil || md.RowCount >= 0 {
 		return false
@@ -146,7 +147,7 @@ func (u *unknownCounts) check(td source.Table, md *metadata.Table) bool {
 	if u.tables == nil {
 		u.tables = make(map[string]struct{})
 	}
-	u.tables[td.String()] = struct{}{}
+	u.tables[source.Table{Handle: td.Handle, Name: md.Name}.String()] = struct{}{}
 	return true
 }
 

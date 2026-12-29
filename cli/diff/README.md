@@ -20,8 +20,9 @@ what is compared:
 | `--data`     | row values                            | `tabledata.go` |
 
 With `--schema`, `--counts` adds the row count to the structure, and an unknown count is left out.
-Without `--schema`, only the counts are compared, and an unknown count is an error. That error is
-returned after the other differs finish, so that it doesn't cancel them (see `unknownCounts`).
+Without `--schema`, the counts have their own diff, and an unknown count is an error. That error is
+returned after the other differs finish, so that it doesn't cancel them (see `unknownCounts`). The
+data differs, for example, can run at the same time, with `--counts --data`.
 
 The metadata modes render each side to YAML (`render.go`) and diff the text. `--data` is
 different: it streams rows from both tables and compares them record by record. Most of the
