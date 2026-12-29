@@ -74,7 +74,8 @@ type Modes struct {
 
 	// RowCount compares the row count of each table. If Schema is also true,
 	// the counts are part of the schema diff. Otherwise, only the counts are
-	// compared, and an unknown count is an error.
+	// compared, and an unknown count is an error, returned after everything
+	// else is compared.
 	RowCount bool
 
 	// Data compares each row in a table. Caution: this can be slow.

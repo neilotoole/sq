@@ -131,22 +131,37 @@ sq diff --counts @sakila/prod.address @sakila/staging.address
 +row_count: 604
 ```
 
-With two sources, it compares every table and view. A table that's in only one source shows as a
+With two sources, it compares all their tables and views, except for Postgres
+[materialized views](#compare-two-databases). A table that's in only one source shows as a
 difference, even if it's empty.
 
-If a table's row count is unknown, that's an error, and the [exit status](#exit-status) is `2`. This
-always happens with Cassandra tables and BigQuery views.
+`sq` doesn't know the row count of:
 
-{{< alert icon="👉" >}}
-On Oracle and ClickHouse, a row count can be wrong. Oracle's can be out of date, because it comes from
-the table's statistics. ClickHouse's can be approximate for some table engines, and it's always `0`
-for a view. Use `--data` to be sure.
-{{< /alert >}}
+- Cassandra tables
+- BigQuery views, materialized views and external tables
+- Databricks views, and tables that aren't Delta tables
+- SQLite virtual tables that `sq` [can't open](/docs/drivers/sqlite#unreadable-virtual-tables)
+- SQL Server tables and views that `sq` can't count, for example because you don't have permission to
+  read them
+
+If you compare one of these with `--counts` by itself, that's an error. `sq diff` still compares the
+other tables and prints their differences. Then it lists the tables whose row counts are unknown, and
+its [exit status](#exit-status) is `2`.
+
+Some row counts can be wrong, so `--counts` can miss a difference, or show one that isn't there. Use
+`--data` to be sure.
+
+| Database   | Why a row count can be wrong                                                                                |
+| ---------- | ----------------------------------------------------------------------------------------------------------- |
+| BigQuery   | A table's count leaves out rows that were streamed in very recently                                         |
+| ClickHouse | It's `0` for `Distributed` tables and most views. A table's count can include deleted rows                  |
+| Oracle     | The count of a table or materialized view comes from its statistics, if it has any. They can be out of date |
 
 ## Compare two databases
 
 To compare all the tables in two sources, leave out the table names. `sq diff` matches the tables by
-name, and prints a separate diff for each one that's different.
+name, and prints a separate diff for each one that's different. Postgres materialized views are left
+out. To compare one, use its name, as in `@sakila/prod.my_view`.
 
 ```shell {output=diff}
 $ sq diff @sakila/prod @sakila/staging --schema --counts -U1

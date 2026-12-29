@@ -3,9 +3,7 @@ package diff
 import (
 	"fmt"
 
-	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
-	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
@@ -85,32 +83,14 @@ func renderTableMetaPair2YAML(showRowCounts bool, md1, md2 *metadata.Table) (bod
 	return body1, body2, nil
 }
 
-// renderRowCountPair2YAML returns YAML renderings of only the row counts of md1
-// and md2, the metadata of td1 and td2. A nil table, one that's absent from its
-// source, renders as empty, so that it differs from an empty table. If either
-// count is unknown (-1, see [metadata.Table.RowCount]), an error is returned:
-// there's nothing to compare, and the diff mustn't pass as finding no
-// differences.
-func renderRowCountPair2YAML(td1, td2 source.Table, md1, md2 *metadata.Table) (body1, body2 string, err error) {
-	if body1, err = renderRowCount2YAML(td1, md1); err != nil {
-		return "", "", err
+// renderRowCount2YAML returns a YAML rendering of only the row count of tm,
+// which must be known. A nil table, one that's absent from its source, renders
+// as empty, so that it differs from an empty table.
+func renderRowCount2YAML(tm *metadata.Table) string {
+	if tm == nil {
+		return ""
 	}
-	if body2, err = renderRowCount2YAML(td2, md2); err != nil {
-		return "", "", err
-	}
-	return body1, body2, nil
-}
-
-// renderRowCount2YAML renders one side for [renderRowCountPair2YAML].
-func renderRowCount2YAML(td source.Table, md *metadata.Table) (string, error) {
-	switch {
-	case md == nil:
-		return "", nil
-	case md.RowCount < 0:
-		return "", errz.Errorf("row count is unknown for table %s", td)
-	default:
-		return fmt.Sprintf("row_count: %d\n", md.RowCount), nil
-	}
+	return fmt.Sprintf("row_count: %d\n", tm.RowCount)
 }
 
 // renderTableMeta2YAML returns a YAML rendering of metadata.Table.

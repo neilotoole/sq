@@ -1,12 +1,18 @@
 package diff_test
 
 import (
+	"bytes"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/diff"
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/source"
@@ -108,30 +114,62 @@ func TestDiff_Counts(t *testing.T) {
 }
 
 // TestDiff_Counts_Unknown verifies that --counts without --schema fails if a
-// table's row count is unknown, because the counts can't be compared. With
-// --schema, the structure is still compared, and an unknown count is omitted.
+// table's row count is unknown, because the counts can't be compared. The error
+// comes after the other comparisons, so that their differences are still
+// printed, and it lists every such table. With --schema, the structure is still
+// compared, and an unknown count is omitted.
 func TestDiff_Counts_Unknown(t *testing.T) {
 	th := testh.New(t)
 	src1 := th.Add(testh.UnreadableVTabSource(t, "@vtab1"))
 	src2 := th.Add(testh.UnreadableVTabSource(t, "@vtab2"))
-	const tbl = ".no_module"
+	// Sorted by name, one of the tables that differ comes before the unreadable
+	// tables, and the other after them.
+	for _, stmt := range []string{"CREATE TABLE aaa (v INTEGER)", "CREATE TABLE zzz (v INTEGER)"} {
+		th.ExecSQL(src1, stmt)
+		th.ExecSQL(src2, stmt)
+	}
+	th.ExecSQL(src2, "INSERT INTO aaa VALUES (1)")
+	th.ExecSQL(src2, "INSERT INTO zzz VALUES (1)")
+
+	const (
+		tbl      = ".no_module"
+		wantDiff = `sq diff --counts @vtab1.%[1]s @vtab2.%[1]s
+--- @vtab1.%[1]s
++++ @vtab2.%[1]s
+@@ -1 +1 @@
+-row_count: 0
++row_count: 1
+`
+		wantErrSource = "row count is unknown for 4 tables: " +
+			"@vtab1.no_module, @vtab1.no_tokenizer, @vtab2.no_module, @vtab2.no_tokenizer"
+	)
+	wantOutSource := fmt.Sprintf(wantDiff, "aaa") + fmt.Sprintf(wantDiff, "zzz")
 
 	testCases := []struct {
 		name    string
 		args    []string
+		wantOut string
 		wantErr string // empty means no error, and no differences
 	}{
 		{
 			name: "table", args: []string{"--counts", src1.Handle + tbl, src2.Handle + tbl},
-			wantErr: "row count is unknown for table @vtab1.no_module",
+			wantErr: "row count is unknown for 2 tables: @vtab1.no_module, @vtab2.no_module",
 		},
 		{
 			name: "right_only", args: []string{"--counts", src1.Handle + ".plain", src2.Handle + tbl},
 			wantErr: "row count is unknown for table @vtab2.no_module",
 		},
 		{
+			name: "left_absent", args: []string{"--counts", src1.Handle + ".absent", src2.Handle + tbl},
+			wantErr: "row count is unknown for table @vtab2.no_module",
+		},
+		{
+			name: "same_table", args: []string{"--counts", src1.Handle + tbl, src1.Handle + tbl},
+			wantErr: "row count is unknown for table @vtab1.no_module",
+		},
+		{
 			name: "source", args: []string{"--counts", src1.Handle, src2.Handle},
-			wantErr: "row count is unknown for table @vtab1.",
+			wantOut: wantOutSource, wantErr: wantErrSource,
 		},
 		{name: "readable", args: []string{"--counts", src1.Handle + ".plain", src2.Handle + ".plain"}},
 		{name: "schema", args: []string{"--schema", "--counts", src1.Handle + tbl, src2.Handle + tbl}},
@@ -141,13 +179,68 @@ func TestDiff_Counts_Unknown(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*src1, *src2)
 			err := tr.Exec(append([]string{"diff"}, tc.args...)...)
+			require.Equal(t, tc.wantOut, tr.Out.String())
 			if tc.wantErr == "" {
 				require.NoError(t, err)
-				require.Empty(t, tr.Out.String())
 				return
 			}
 			require.Equal(t, 2, errz.ExitCode(err))
-			require.ErrorContains(t, err, tc.wantErr)
+			require.EqualError(t, err, tc.wantErr)
+		})
+	}
+}
+
+// TestExecTableDiff_CountsUnknown_Data verifies that a diff of row counts and
+// data still compares the rows if a row count is unknown, and then returns the
+// error. On Cassandra, for example, sq can read a table's rows, but the count is
+// always unknown. Here, the test sets the cached count of a SQLite table to
+// unknown.
+func TestExecTableDiff_CountsUnknown_Data(t *testing.T) {
+	testCases := []struct {
+		name      string
+		rowB      int // the only row of the right table; the left table's is 1
+		wantDiffs bool
+	}{
+		{name: "rows_same", rowB: 1, wantDiffs: false},
+		{name: "rows_differ", rowB: 2, wantDiffs: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			srcA := newSQLiteSource(t, th, "@unknown_a", "CREATE TABLE t (v INTEGER)", "INSERT INTO t VALUES (1)")
+			srcB := newSQLiteSource(t, th, "@unknown_b", "CREATE TABLE t (v INTEGER)",
+				fmt.Sprintf("INSERT INTO t VALUES (%d)", tc.rowB))
+
+			ru := th.Run()
+			require.NoError(t, cli.FinishRunInit(th.Context, ru))
+			require.NoError(t, ru.Config.Collection.Add(&srcA))
+			require.NoError(t, ru.Config.Collection.Add(&srcB))
+			out := &bytes.Buffer{}
+			ru.Out = out
+
+			tdA := source.Table{Handle: srcA.Handle, Name: "t"}
+			tdB := source.Table{Handle: srcB.Handle, Name: "t"}
+			mdA, _, err := ru.MDCache.TableMetaPair(th.Context, tdA, tdB)
+			require.NoError(t, err)
+			mdA.Meta.RowCount = -1
+
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			hasDiffs, err := diff.ExecTableDiff(th.Context, &diff.Config{
+				Run:              ru,
+				Modes:            &diff.Modes{RowCount: true, Data: true},
+				Lines:            3,
+				HunkMaxSize:      100,
+				Printing:         pr,
+				Colors:           pr.Diff.Clone(),
+				Concurrency:      2,
+				RecordHunkWriter: tablew.NewDiffWriter(pr),
+			}, &srcA, "t", &srcB, "t")
+			require.EqualError(t, err, "row count is unknown for table @unknown_a.t")
+			require.Equal(t, tc.wantDiffs, hasDiffs)
+			require.Equal(t, tc.wantDiffs, strings.Contains(out.String(), "-1\n+2\n"), out.String())
+			require.NotContains(t, out.String(), "row_count")
 		})
 	}
 }

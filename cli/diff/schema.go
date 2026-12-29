@@ -3,7 +3,10 @@ package diff
 import (
 	"context"
 	"io"
+	"maps"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -16,6 +19,7 @@ import (
 // Each compares the table's schema, its row count, or both, per cfg.Modes: see
 // [diffTableMeta].
 func differsForTableMeta(ctx context.Context, cfg *Config, src1, src2 *source.Source,
+	unknown *unknownCounts,
 ) (differs []*diffdoc.Differ, err error) {
 	tbls1, tbls2, err := cfg.Run.MDCache.TableNamesPair(ctx, src1, src2)
 	if err != nil {
@@ -45,7 +49,7 @@ func differsForTableMeta(ctx context.Context, cfg *Config, src1, src2 *source.So
 			getBufFactory(cfg),
 		)
 		differs = append(differs, diffdoc.NewDiffer(doc, func(ctx context.Context, _ func(error)) {
-			diffTableMeta(ctx, cfg, td1, td2, listed, doc)
+			diffTableMeta(ctx, cfg, td1, td2, listed, unknown, doc)
 		}))
 	}
 
@@ -55,14 +59,15 @@ func differsForTableMeta(ctx context.Context, cfg *Config, src1, src2 *source.So
 // diffTableMeta compares the table metadata of td1 and td2, writing the diff
 // to doc, which is sealed before the function returns. If cfg.Modes.Schema is
 // true, it compares the schema, with the row counts if cfg.Modes.RowCount is
-// also true. Otherwise, it compares only the row counts. A table without
+// also true. Otherwise, it compares only the row counts, or if either count is
+// unknown, adds the table to unknown and writes nothing. A table without
 // metadata is rendered as empty, so that a table that only one source has
 // diffs as all added or all removed. That applies only to a side whose
 // not-found error names the table, or whose metadata confirms that the table
 // is absent (per listed): otherwise, missing metadata is sealed into doc as an
 // error. See [errTableNoMeta].
 func diffTableMeta(ctx context.Context, cfg *Config,
-	td1, td2 source.Table, listed tableListing, doc *diffdoc.UnifiedDoc,
+	td1, td2 source.Table, listed tableListing, unknown *unknownCounts, doc *diffdoc.UnifiedDoc,
 ) {
 	msg := "Diff table schema "
 	if !cfg.Modes.Schema {
@@ -96,12 +101,15 @@ func diffTableMeta(ctx context.Context, cfg *Config,
 	}
 
 	if cfg.Modes.Schema {
-		body1, body2, err = renderTableMetaPair2YAML(cfg.Modes.RowCount, md1, md2)
+		if body1, body2, err = renderTableMetaPair2YAML(cfg.Modes.RowCount, md1, md2); err != nil {
+			return
+		}
 	} else {
-		body1, body2, err = renderRowCountPair2YAML(td1, td2, md1, md2)
-	}
-	if err != nil {
-		return
+		unknown1, unknown2 := unknown.check(td1, md1), unknown.check(td2, md2)
+		if unknown1 || unknown2 {
+			return
+		}
+		body1, body2 = renderRowCount2YAML(md1), renderRowCount2YAML(md2)
 	}
 
 	unified, err := diffdoc.ComputeUnified(ctx, td1.String(), td2.String(), cfg.Lines, body1, body2)
@@ -111,4 +119,49 @@ func diffTableMeta(ctx context.Context, cfg *Config,
 	}
 
 	_, err = io.Copy(doc, diffdoc.NewColorizer(ctx, cfg.Colors, strings.NewReader(unified)))
+}
+
+// unknownCounts collects the tables whose row counts are unknown (-1, see
+// [metadata.Table.RowCount]) in a diff of row counts without the schema. Such a
+// table can't be compared, and the diff mustn't pass as finding no differences.
+// But if its differ failed, that would cancel the other differs, and could hide
+// the differences that they find. So the differ adds the table here instead, and
+// after all the differs are done, the diff returns [unknownCounts.err]. The zero
+// value is ready to use, and it's safe for concurrent use.
+type unknownCounts struct {
+	tables map[string]struct{}
+	mu     sync.Mutex
+}
+
+// check reports whether the row count of td, whose metadata is md, is unknown,
+// and if so, adds td to u. If md is nil, td is absent from its source, and its
+// count isn't unknown.
+func (u *unknownCounts) check(td source.Table, md *metadata.Table) bool {
+	if md == nil || md.RowCount >= 0 {
+		return false
+	}
+
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.tables == nil {
+		u.tables = make(map[string]struct{})
+	}
+	u.tables[td.String()] = struct{}{}
+	return true
+}
+
+// err returns an error that lists the tables in u, or nil if there are none.
+func (u *unknownCounts) err() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+
+	names := slices.Sorted(maps.Keys(u.tables))
+	switch len(names) {
+	case 0:
+		return nil
+	case 1:
+		return errz.Errorf("row count is unknown for table %s", names[0])
+	default:
+		return errz.Errorf("row count is unknown for %d tables: %s", len(names), strings.Join(names, ", "))
+	}
 }

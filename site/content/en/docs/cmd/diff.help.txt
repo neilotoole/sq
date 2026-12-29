@@ -39,9 +39,11 @@ The default format can be changed via:
 The --format flag only applies with data diffs (--data). Metadata diffs are
 always output in YAML.
 
-Flags --overview and --dbprops are not valid for table diffs. With --schema,
-unknown row counts are not compared. Without it, --counts returns an error if a
-table's row count is unknown.
+Flags --overview and --dbprops are not valid for table diffs.
+
+Some row counts are unknown, such as those of Cassandra tables. With --schema,
+unknown counts are left out. If you use --counts without --schema, they cause an
+error, after everything else is compared.
 
 Flag --unified (-U) controls the number of lines to show surrounding a diff.
 The default (3) can be changed via:
