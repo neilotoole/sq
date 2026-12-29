@@ -129,6 +129,10 @@ differences between identical tables
   workers return rows in whatever order they read them.
 - ClickHouse reads a table's parts in parallel, so any table with more than one part, or with one
   large part, comes back in a different order each time.
+- DuckDB returns a table's rows in insertion order while `preserve_insertion_order` is on (the
+  default), but never guarantees the order of a `GROUP BY`, so a multi-threaded read of a view can
+  return its rows in a different order each time
+  ([#1804](https://github.com/neilotoole/sq/issues/1804)).
 
 So each side reads its table as its dialect's `dialect.StableRead` describes (`stableRead` and
 `stableOrders` in `stableread.go`):
@@ -291,11 +295,33 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   `STRUCT` columns are left out of the sort. Otherwise it works as for ClickHouse. The sort is free,
   and so is the read for no rows. BigQuery sorts the final result in a single worker, so the sort of
   a very large table can fail.
-- Every other driver reads the table as is. SQLite, DuckDB, MySQL and SQL Server returned the
+- **DuckDB** orders both queries by the tables' columns, in column order, but only if both tables are
+  in DuckDB and at least one of them is a view (`StableRead.OrderPair`). Two tables are read as they
+  are, and so is a DuckDB table or view compared with a table from another driver. Sorting a table
+  would lose its insertion order, which is what lines it up with the CSV file or SQLite table that it
+  was loaded from, and keeps a row added at the end of a copy from putting other rows out of step.
+  - Each column is followed by `ASC NULLS LAST`, and a `VARCHAR` column by `COLLATE C` before that
+    (`StableRead.SortClause`, rendered through `libsq.QueryContext.SortClauses`, because SLQ's
+    `order_by` can't express either). The two sources can have different `default_order`,
+    `default_null_order` and `default_collation` settings, which would otherwise sort them
+    differently. In a collation such as `NOCASE`, `abc` and `ABC` tie, and could come back in either
+    order. DuckDB permits `COLLATE` only on a `VARCHAR`, so a nested one, as in `VARCHAR[]`, sorts by
+    its own collation.
+  - Every DuckDB type can be ordered by. Every integer type sorts like every other, and so do both
+    floating-point types, every `DECIMAL`, and every `TIMESTAMP` without a time zone. The stored order
+    of a table is `rowid`. A view has none.
+  - If the metadata of either table can't be fetched, both are read as they are, rather than the diff
+    failing. DuckDB matches a table's name without regard to case, but the metadata lookup doesn't,
+    so that includes a table or view whose name is given in another case.
+  - A table on a source with `preserve_insertion_order=false` is still read in no fixed order. Sorting
+    wouldn't fix that: with the setting off, DuckDB 2.0 can return a large result out of order even
+    with an `ORDER BY` ([duckdb/duckdb#30665](https://github.com/duckdb/duckdb/issues/30665)), so a
+    large view on such a source can still differ from itself too.
+- Every other driver reads the table as is. SQLite, MySQL and SQL Server returned the
   same order on every repeated read tested, and MySQL and SQL Server also during concurrent scans
   of the same table.
 
-On every driver but ClickHouse and BigQuery, the order is stable, but it is still the order in which
+On every driver but ClickHouse and BigQuery, and DuckDB when it sorts, the order is stable, but it is still the order in which
 each table is stored, so two tables that hold the same rows in a different order still don't line
 up. For example, PostgreSQL writes an updated row's new version elsewhere in the table, and SQL
 Server writes a parallel `SELECT ... INTO` copy in a different order. The fallback note says so.
@@ -500,8 +526,9 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
   when compared with another database.
 - ClickHouse doesn't report a primary key, so its tables always fall back.
 - Positional matching pairs rows in each table's stored order, so two tables that hold the same rows
-  in a different order show as different, except two ClickHouse tables, or two BigQuery tables,
-  whose columns sort alike, which are sorted first (see [Stable reads](#stable-reads)).
+  in a different order show as different, except two ClickHouse tables, two BigQuery tables, or a
+  DuckDB view and another DuckDB view or table, whose columns sort alike, which are sorted first
+  (see [Stable reads](#stable-reads)).
 - The left start line in `@@` headers drifts after the first hunk once the two sides have
   different row counts. The diff body is correct, but `patch` applies such a diff without
   complaint and puts the later hunks' rows in the wrong place.

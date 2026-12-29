@@ -9,37 +9,79 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-// stableRead returns the dialect.StableRead of td's source: how its database
-// reads a table's rows in an order that repeats from one read to the next. The
+// stableRead returns the driver type and the dialect.StableRead of td's source:
+// how its database reads a table's rows in an order that repeats from one read to the next. The
 // positional path needs that, because it pairs the rows of the two tables in
 // the order they arrive. See sq#1598.
 //
-// It returns the zero value, which reads the table as is, if td's source isn't
+// It returns zero values, which read the table as is, if td's source isn't
 // a SQL source. A document source such as CSV is queried through sq's scratch
 // database (SQLite or DuckDB), whose plain table read is already stable.
-func stableRead(ctx context.Context, ru *run.Run, td source.Table) dialect.StableRead {
+func stableRead(ctx context.Context, ru *run.Run, td source.Table) (drivertype.Type, dialect.StableRead) {
 	src, err := ru.Config.Collection.Get(td.Handle)
 	if err != nil {
-		return dialect.StableRead{}
+		return "", dialect.StableRead{}
 	}
 
 	drvr, err := ru.DriverRegistry.SQLDriverFor(src.Type())
 	if err != nil {
 		lg.FromContext(ctx).Debug("Diff: no SQL driver for source; reading table as is",
 			lga.Src, src, lga.Err, err)
-		return dialect.StableRead{}
+		return "", dialect.StableRead{}
 	}
 
-	return drvr.Dialect().StableRead
+	d := drvr.Dialect()
+	return d.Type, d.StableRead
+}
+
+// orderPair reports whether to order a side's read, whose dialect.StableRead is
+// sr, in a diff of the tables whose metadata is md1 and md2 (nil if a table has
+// none). The two are of the same database type if sameType is true. See
+// dialect.StableRead.OrderPair.
+func orderPair(sr dialect.StableRead, sameType bool, md1, md2 *metadata.Table) bool {
+	if !sr.OrderByColumns || sr.OrderPair == nil {
+		return sr.OrderByColumns
+	}
+	return sameType && md1 != nil && md2 != nil && sr.OrderPair(md1.DBTableType, md2.DBTableType)
 }
 
 // orderTerm is one term of an SLQ order_by: a column, and its direction.
 type orderTerm struct {
-	col  string
-	desc bool
+	col string
+	// sortClause, if non-empty, is the SQL that follows the column in the
+	// rendered ORDER BY (see dialect.StableRead.SortClause).
+	sortClause string
+	desc       bool
+}
+
+// newOrderTerm returns the term for the column of the given name and database
+// type, per sr.SortClause.
+func newOrderTerm(sr dialect.StableRead, col, colType string, desc bool) orderTerm {
+	term := orderTerm{col: col, desc: desc}
+	if sr.SortClause != nil && !desc {
+		term.sortClause = sr.SortClause(colType)
+	}
+	return term
+}
+
+// sortClauses returns the libsq.QueryContext.SortClauses of a read that's
+// ordered by terms.
+func sortClauses(terms []orderTerm) map[string]string {
+	var clauses map[string]string
+	for _, term := range terms {
+		if term.sortClause == "" {
+			continue
+		}
+		if clauses == nil {
+			clauses = make(map[string]string, len(terms))
+		}
+		clauses[term.col] = term.sortClause
+	}
+	return clauses
 }
 
 // ascTerms returns an ascending orderTerm for each of cols.
@@ -207,11 +249,12 @@ func orderTerms(cols []*metadata.Column, sr dialect.StableRead, order []keyTerm,
 ) []orderTerm {
 	var terms []orderTerm
 	for _, k := range order {
-		terms = append(terms, orderTerm{col: cols[k.pos].Name, desc: k.desc})
+		col := cols[k.pos]
+		terms = append(terms, newOrderTerm(sr, col.Name, col.ColumnType, k.desc))
 	}
 	for _, col := range cols[n:] {
 		if sortable(sr, col) {
-			terms = append(terms, orderTerm{col: col.Name})
+			terms = append(terms, newOrderTerm(sr, col.Name, col.ColumnType, false))
 		}
 	}
 	if len(terms) < len(cols) {
@@ -295,7 +338,11 @@ func storedOrder(md *metadata.Table, sr dialect.StableRead) []orderTerm {
 	if slices.ContainsFunc(cols, func(col string) bool { return md.Column(col) != nil }) {
 		return nil
 	}
-	return ascTerms(cols)
+	var terms []orderTerm
+	for _, col := range cols {
+		terms = append(terms, newOrderTerm(sr, col, "", false))
+	}
+	return terms
 }
 
 // sortPrefix returns the leading positions of md's sort order (its

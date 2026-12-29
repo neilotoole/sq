@@ -363,12 +363,17 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 	// but that has no metadata or no result columns to give the order, fails
 	// if its table has any rows (see unsortedReadErr and sortedColumns).
 	query1, query2 := dataQuery(td1, pkColNames), dataQuery(td2, pkColNames)
-	var sorted1, sorted2, sameOrder bool
+	var terms1, terms2 []orderTerm
+	var sameOrder bool
 	var txStmts1, txStmts2 []string
 	var unsortedErr1, unsortedErr2 error
 
 	if pkColNames == nil {
-		sr1, sr2 := stableRead(ctx, cfg.Run, td1), stableRead(ctx, cfg.Run, td2)
+		type1, sr1 := stableRead(ctx, cfg.Run, td1)
+		type2, sr2 := stableRead(ctx, cfg.Run, td2)
+		sameType := type1 == type2
+		sr1.OrderByColumns = orderPair(sr1, sameType, md1, md2)
+		sr2.OrderByColumns = orderPair(sr2, sameType, md1, md2)
 		var mdErr1, mdErr2 error
 		if mdErr != nil {
 			// The pair's error doesn't say which side's fetch failed, so get
@@ -401,13 +406,12 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 			names2, unsortedErr2 = sortedColumns(ctx, cfg.newDataQueryContext(nil), td2)
 		}
 
-		var terms1, terms2 []orderTerm
 		terms1, terms2, sameOrder = stableOrders(md1, md2, names1, names2, sr1, sr2)
 		if len(terms1) > 0 {
-			query1, sorted1 = orderedDataQuery(td1, terms1), true
+			query1 = orderedDataQuery(td1, terms1)
 		}
 		if len(terms2) > 0 {
-			query2, sorted2 = orderedDataQuery(td2, terms2), true
+			query2 = orderedDataQuery(td2, terms2)
 		}
 		txStmts1, txStmts2 = sr1.TxStmts, sr2.TxStmts
 	}
@@ -464,7 +468,7 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 	// be reported, and the query cancels the diff at once. Otherwise, while the
 	// collation is blocked handing a pair to the exec goroutine, as when the hunk
 	// writer is slow, the error would wait for it.
-	query := func(td source.Table, q string, sorted bool, txStmts []string, unsortedErr error,
+	query := func(td source.Table, q string, terms []orderTerm, txStmts []string, unsortedErr error,
 		rs *dbResults, side *sideListing,
 	) {
 		if side.confirmedMissing || side.probeErr != nil {
@@ -473,7 +477,7 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 			return
 		}
 
-		err := cfg.execDataQuery(dbCtx, q, sorted, td, txStmts, unsortedErr, rs)
+		err := cfg.execDataQuery(dbCtx, q, terms, td, txStmts, unsortedErr, rs)
 		switch {
 		case err == nil:
 		case notFoundAbsent(ctx, err, td, side):
@@ -515,8 +519,8 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 	}
 
 	startTableReads(&wg, streamLimit,
-		func() { query(td1, query1, sorted1, txStmts1, unsortedErr1, rs1, listed.left) },
-		func() { query(td2, query2, sorted2, txStmts2, unsortedErr2, rs2, listed.right) })
+		func() { query(td1, query1, terms1, txStmts1, unsortedErr1, rs1, listed.left) },
+		func() { query(td2, query2, terms2, txStmts2, unsortedErr2, rs2, listed.right) })
 
 	// At this point, both of our DB query goroutines have kicked off. This next
 	// goroutine collates the records from rs1 and rs2 into record.Pair instances,
@@ -1363,21 +1367,22 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 }
 
 // execDataQuery executes query, one side of a table-data diff of table td,
-// sending its records to rs. If sorted is true, query orders the read of td
-// for a stable order (see stableRead), and an error is wrapped to say so: the
+// sending its records to rs. If there are terms, query orders the read of td
+// by them for a stable order (see stableOrders), and an error is wrapped to say so: the
 // user didn't write that ORDER BY, and the database's error, such as a sort
 // that exceeds a server limit, may not name the table.
 // If unsortedErr is set, the read fails with that error if td has any rows.
-func (cfg *Config) execDataQuery(ctx context.Context, query string, sorted bool,
+func (cfg *Config) execDataQuery(ctx context.Context, query string, terms []orderTerm,
 	td source.Table, txStmts []string, unsortedErr error, rs *dbResults,
 ) error {
 	qc := cfg.newDataQueryContext(txStmts)
+	qc.SortClauses = sortClauses(terms)
 	if unsortedErr != nil {
 		return readUnsorted(ctx, qc, query, td, unsortedErr, rs)
 	}
 
 	err := libsq.ExecSLQ(ctx, qc, query, rs)
-	if err == nil || !sorted || errors.Is(err, errz.ErrStop) || errz.IsContextStop(ctx) ||
+	if err == nil || len(terms) == 0 || errors.Is(err, errz.ErrStop) || errz.IsContextStop(ctx) ||
 		errz.Has[*driver.NotExistError](err) {
 		return err
 	}

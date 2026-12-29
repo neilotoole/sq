@@ -1555,41 +1555,147 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 	}
 }
 
+// newDuckDBSource returns a source for a new DuckDB database that stmts create.
+// The location's query is params, if it isn't empty.
+func newDuckDBSource(t *testing.T, handle, params string, stmts ...string) source.Source {
+	t.Helper()
+	fpath := filepath.Join(tu.TempDir(t), strings.TrimPrefix(handle, "@")+".duckdb")
+	db, err := sql.Open("duckdb", fpath)
+	require.NoError(t, err)
+	for _, stmt := range stmts {
+		_, err = db.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
+	require.NoError(t, db.Close())
+
+	loc := "duckdb://" + filepath.ToSlash(fpath)
+	if params != "" {
+		loc += "?" + params
+	}
+	return source.Source{Handle: handle, Location: location.Parse(drivertype.DuckDB, loc)}
+}
+
 // TestDiff_Data_StableRead_DuckDB verifies that a data diff of a keyless
 // DuckDB view against itself reports no differences (sq#1804). The order of a
 // GROUP BY is never guaranteed, so a multi-threaded read of the view can return
 // its rows in a different order each time, and the positional diff must read
 // both sides in the same order. The diff runs a few times, because an unordered
 // read only sometimes returns the rows in a different order.
-//
-// There's no case for a table: DuckDB returns a table's rows in insertion order
-// unless preserve_insertion_order is off, and with it off, DuckDB 2.0 ignores
-// the ORDER BY of a large result (duckdb/duckdb#30665).
 func TestDiff_Data_StableRead_DuckDB(t *testing.T) {
 	tu.SkipShort(t, true)
 
+	src := newDuckDBSource(t, "@duck", "",
+		"CREATE TABLE tbl AS SELECT range AS id FROM range(300000)",
+		"CREATE VIEW v AS SELECT id % 100000 AS g, count(*) AS n, sum(id) AS s FROM tbl GROUP BY g",
+	)
+
 	th := testh.New(t)
-	src := th.Source(sakila.Duck)
-	tbl := stringz.UniqTableName("sq1804_tbl")
-	view := stringz.UniqTableName("sq1804_view")
-
-	db, err := sql.Open("duckdb", strings.TrimPrefix(src.Location, "duckdb://"))
-	require.NoError(t, err)
-	for _, stmt := range []string{
-		"CREATE TABLE " + tbl + " AS SELECT range AS id FROM range(300000)",
-		"CREATE VIEW " + view +
-			" AS SELECT id % 100000 AS g, count(*) AS n, sum(id) AS s FROM " + tbl + " GROUP BY g",
-	} {
-		_, err = db.ExecContext(th.Context, stmt)
-		require.NoError(t, err)
-	}
-	require.NoError(t, db.Close())
-
 	for range 3 {
-		tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
-		err := tr.Exec("diff", "--data", "--stop", "0", src.Handle+"."+view, src.Handle+"."+view)
+		tr := testrun.New(th.Context, t, nil).Hush().Add(src)
+		err := tr.Exec("diff", "--data", "--stop", "0", "@duck.v", "@duck.v")
 		require.NoError(t, err, "a view must not differ from itself; got:\n%s", tr.Out.String())
 	}
+}
+
+// TestDiff_Data_StableRead_DuckDB_View verifies that two DuckDB relations that
+// hold the same rows in a different order line up if one of them is a view:
+// both are then sorted, in the same order, whatever the types of their columns
+// and the settings of their sources.
+func TestDiff_Data_StableRead_DuckDB_View(t *testing.T) {
+	const tbl = "CREATE TABLE tbl (k %s, s VARCHAR %s)"
+	const insert = "INSERT INTO tbl VALUES (1, 'abc'), (1, 'ABC'), (NULL, 'b'), (3, NULL), (1, 'Abc'), (2, 'b')"
+
+	testCases := []struct {
+		name string
+		// kType is the type of column k, and sOpt an option of column s, in the
+		// right side's table. The left side's are INTEGER, and none.
+		kType, sOpt string
+		// params are the settings in the right side's location.
+		params string
+		// left is the left side's relation: its view, or its table. The right
+		// side's is its view.
+		left string
+	}{
+		{name: "views", kType: "INTEGER", left: "v"},
+		{name: "view_and_table", kType: "INTEGER", left: "tbl"},
+		{name: "integer_types", kType: "BIGINT", left: "v"},
+		{name: "default_order", kType: "INTEGER", params: "default_order=DESC", left: "v"},
+		{name: "default_null_order", kType: "INTEGER", params: "default_null_order=nulls_first", left: "v"},
+		{name: "default_collation", kType: "INTEGER", params: "default_collation=NOCASE", left: "v"},
+		{name: "column_collation", kType: "INTEGER", sOpt: "COLLATE NOCASE", left: "v"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := newDuckDBSource(t, "@left", "",
+				fmt.Sprintf(tbl, "INTEGER", ""), insert,
+				"CREATE VIEW v AS SELECT * FROM tbl ORDER BY rowid")
+			right := newDuckDBSource(t, "@right", tc.params,
+				fmt.Sprintf(tbl, tc.kType, tc.sOpt), insert,
+				"CREATE VIEW v AS SELECT * FROM tbl ORDER BY rowid DESC")
+
+			tr := testrun.New(testh.New(t).Context, t, nil).Hush().Add(left, right)
+			err := tr.Exec("diff", "--data", "--stop", "0", "@left."+tc.left, "@right.v")
+			require.NoError(t, err, "the same rows must not differ; got:\n%s", tr.Out.String())
+		})
+	}
+}
+
+// TestDiff_Data_StableRead_DuckDB_Table verifies that a DuckDB table is read in
+// its insertion order, not sorted, if neither side of the diff is a DuckDB
+// view. It then lines up with a copy in a database whose read isn't sorted
+// either, and a row added at its end is the only difference.
+func TestDiff_Data_StableRead_DuckDB_Table(t *testing.T) {
+	const create = "CREATE TABLE people (name VARCHAR, n BIGINT)"
+	const insert = "INSERT INTO people VALUES ('zoe', 1), ('adam', 2), ('mike', 3), ('beth', 4)"
+
+	th := testh.New(t)
+	duck := newDuckDBSource(t, "@duck", "",
+		create, insert,
+		"CREATE TABLE people2 AS SELECT * FROM people",
+		"INSERT INTO people2 VALUES ('adam', 9)",
+		`CREATE TABLE "MiXed" AS SELECT * FROM people`,
+	)
+
+	csvPath := filepath.Join(tu.TempDir(t), "people.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte("name,n\nzoe,1\nadam,2\nmike,3\nbeth,4\n"), 0o600))
+	csv := source.Source{Handle: "@csv", Location: location.Parse(drivertype.CSV, csvPath)}
+
+	lite := source.Source{
+		Handle: "@lite",
+		Location: location.Parse(drivertype.SQLite,
+			"sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "people.db"))),
+	}
+	th.ExecSQL(&lite, "CREATE TABLE people (name TEXT, n INTEGER)")
+	th.ExecSQL(&lite, insert)
+
+	for _, tc := range []struct{ name, left, right string }{
+		{"csv", "@csv.data", "@duck.people"},
+		{"sqlite", "@duck.people", "@lite.people"},
+		{"itself", "@duck.people", "@duck.people"},
+		// The metadata lookup doesn't find the table by this name.
+		{"letter_case", "@duck.mixed", "@duck.mixed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Hush().Add(duck, csv, lite)
+			err := tr.Exec("diff", "--data", "--stop", "0", tc.left, tc.right)
+			require.NoError(t, err, "a copy must not differ; got:\n%s", tr.Out.String())
+		})
+	}
+
+	t.Run("added_row", func(t *testing.T) {
+		tr := testrun.New(th.Context, t, nil).Hush().Add(duck)
+		err := tr.Exec("diff", "--data", "--unified", "0", "--stop", "0", "@duck.people", "@duck.people2")
+		require.Equal(t, 1, errz.ExitCode(err))
+
+		var changes []string
+		for line := range strings.Lines(tr.Out.String()) {
+			if (line[0] == '+' || line[0] == '-') && !strings.HasPrefix(line, "+++") && !strings.HasPrefix(line, "---") {
+				changes = append(changes, strings.Join(strings.Fields(line), " "))
+			}
+		}
+		require.Equal(t, []string{"+adam 9"}, changes, tr.Out.String())
+	})
 }
 
 // TestDiff_Data_StopCancelsQueryAllDrivers verifies, on each SQL engine in the

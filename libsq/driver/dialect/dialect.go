@@ -195,6 +195,26 @@ type StableRead struct {
 	// Nil means that no table has such columns.
 	StoredOrder func(dbTableType string) []string
 
+	// OrderPair, if non-nil, limits which reads are ordered: only those of two
+	// tables of this same database type, and only if OrderPair returns true for
+	// their database table types, as reported in metadata.Table.DBTableType.
+	// Any other table is read as is, as is one that has no metadata. DuckDB
+	// sets it, because it returns a table's rows in a repeatable order with its
+	// default settings, but not a view's: ordering a table costs a sort, and
+	// loses the insertion order that lines it up with the file it was loaded
+	// from. It applies only when OrderByColumns is true. Nil means that every
+	// read is ordered.
+	OrderPair func(dbTableType1, dbTableType2 string) bool
+
+	// SortClause returns the SQL that follows a column of the given database
+	// type, as reported in metadata.Column.ColumnType, in the ORDER BY of an
+	// ascending read, such as "ASC NULLS LAST". A database whose settings can
+	// change how ORDER BY sorts uses it to sort every read alike, whatever the
+	// settings of its source. The type is empty for a column that StoredOrder
+	// returns. It applies only when OrderByColumns is true. Nil means that the
+	// column is followed only by its direction, if any.
+	SortClause func(colType string) string
+
 	// TxStmts are statements to execute in a transaction before the query,
 	// which then runs in the same transaction. A statement that changes a
 	// setting must scope it to the transaction (for example, SET LOCAL on

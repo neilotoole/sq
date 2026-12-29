@@ -333,11 +333,15 @@ The output ends with a note to tell you that the rows were matched this way:
 … (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)
 ```
 
-#### ClickHouse and BigQuery tables {#clickhouse-tables}
+#### ClickHouse and BigQuery tables, and DuckDB views {#clickhouse-tables}
 
 If both tables are in ClickHouse, or both are in BigQuery, and they have the same columns in the
 same order, `sq` sorts the rows by every column before comparing them. The same rows then line up,
 whatever order they're stored in.
+
+`sq` does the same if both are in DuckDB and at least one of them is a view, because DuckDB can
+return a view's rows in a different order each time. Two DuckDB tables aren't sorted: their rows
+are compared in the order they were inserted.
 
 There are some limits:
 
@@ -356,7 +360,7 @@ There are some limits:
   Rows that differ only in such values can come out in any order.
 - **The sort can fail**, for example if it exceeds a server limit. `sq diff` then reports an error
   and exits `2`, rather than compare unsorted rows. It does the same if it can't read the table's
-  metadata.
+  metadata, except in DuckDB, where it compares the rows unsorted.
 
 ## Missing or unreadable tables
 

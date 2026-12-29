@@ -45,16 +45,80 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    execModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
-		// DuckDB keeps a table's insertion order only while
-		// preserve_insertion_order is on, and never guarantees the order of a
-		// GROUP BY, so a multi-threaded read of a keyless table or view can
-		// return its rows in a different order each time. Every DuckDB type
-		// can appear in ORDER BY, so Unsortable is nil.
+		// DuckDB returns a table's rows in insertion order while
+		// preserve_insertion_order is on, as it is by default, but never
+		// guarantees the order of a GROUP BY, so a multi-threaded read of a
+		// view can return its rows in a different order each time. Only a diff
+		// with a view in it is sorted: see orderPair. Every DuckDB type can
+		// appear in ORDER BY, so Unsortable is nil.
 		StableRead: dialect.StableRead{
 			OrderByColumns: true,
+			OrderPair:      orderPair,
+			SortType:       sortType,
+			SortClause:     sortClause,
 			StoredOrder:    storedOrder,
 		},
 	}
+}
+
+// tableTypeTable is the metadata.Table.DBTableType of a DuckDB table, as
+// opposed to a view.
+const tableTypeTable = "TABLE"
+
+// orderPair reports whether either of two DuckDB tables is a view, the only
+// one whose rows can come back in a different order each time. It implements
+// dialect.StableRead.OrderPair.
+func orderPair(dbTableType1, dbTableType2 string) bool {
+	return dbTableType1 != tableTypeTable || dbTableType2 != tableTypeTable
+}
+
+// sortTypes maps a DuckDB type to the type that sortType returns for it, if
+// that's another type.
+var sortTypes = map[string]string{
+	"TINYINT":   "BIGINT",
+	"SMALLINT":  "BIGINT",
+	"INTEGER":   "BIGINT",
+	"HUGEINT":   "BIGINT",
+	"UTINYINT":  "BIGINT",
+	"USMALLINT": "BIGINT",
+	"UINTEGER":  "BIGINT",
+	"UBIGINT":   "BIGINT",
+	"UHUGEINT":  "BIGINT",
+	"BIGNUM":    "BIGINT",
+
+	"FLOAT": "DOUBLE",
+
+	"TIMESTAMP_S":  "TIMESTAMP",
+	"TIMESTAMP_MS": "TIMESTAMP",
+	"TIMESTAMP_NS": "TIMESTAMP",
+}
+
+// sortType returns the same type for each integer type, for each
+// floating-point type, for each DECIMAL type, whatever its precision and scale,
+// and for each TIMESTAMP type without a time zone, whatever its precision. Any
+// other two types that differ are taken to sort differently, as an ENUM, which
+// sorts by the position of its labels, does from a VARCHAR. It implements
+// dialect.StableRead.SortType.
+func sortType(colType string) string {
+	if strings.HasPrefix(colType, "DECIMAL(") && !strings.HasSuffix(colType, "]") {
+		return "DECIMAL"
+	}
+	if t, ok := sortTypes[colType]; ok {
+		return t
+	}
+	return colType
+}
+
+// sortClause returns the SQL that sorts a column the same way whatever the
+// default_order, default_null_order and default_collation settings of its
+// source. COLLATE C also tells apart the values that tie in the collation of a
+// VARCHAR column, such as 'abc' and 'ABC' in NOCASE. DuckDB permits COLLATE only
+// on a VARCHAR. It implements dialect.StableRead.SortClause.
+func sortClause(colType string) string {
+	if colType == "VARCHAR" {
+		return "COLLATE C ASC NULLS LAST"
+	}
+	return "ASC NULLS LAST"
 }
 
 // storedOrder returns the rowid pseudo-column for a DuckDB table, which
@@ -62,7 +126,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 // table type, such as a view, which has no rowid. It implements
 // dialect.StableRead.StoredOrder.
 func storedOrder(dbTableType string) []string {
-	if dbTableType == "TABLE" {
+	if dbTableType == tableTypeTable {
 		return []string{"rowid"}
 	}
 	return nil

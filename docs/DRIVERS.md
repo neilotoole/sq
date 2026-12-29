@@ -510,7 +510,10 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   PostgreSQL sets `TxStmts`, which turn off `synchronize_seqscans` and parallel
   scans for the read's transaction (this covers a sequential scan of a table, but not every
   view), and ClickHouse, which reads a table's parts in parallel, sets `OrderByColumns`,
-  `Unsortable`, `SortType` and `StoredOrder`. BigQuery sets the first three. See
+  `Unsortable`, `SortType` and `StoredOrder`. BigQuery sets the first three. DuckDB, whose
+  views have no fixed order but whose tables do, sets `OrderByColumns`, `SortType` and
+  `StoredOrder`, and also `OrderPair`, which limits the sort to two DuckDB tables of which at
+  least one is a view, and `SortClause`, which keeps a source's settings from changing the sort. See
   [#1598](https://github.com/neilotoole/sq/issues/1598) and the
   [`sq diff` internals](../cli/diff/README.md#stable-reads).
 

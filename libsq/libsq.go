@@ -48,6 +48,12 @@ type QueryContext struct {
 	// any other type is an error. May be nil or empty.
 	Args map[string]any
 
+	// SortClauses, if non-empty, maps the name of a column to the SQL that
+	// follows it in the ORDER BY of a query of one table, in place of its
+	// direction. SLQ can't express every sort: see
+	// dialect.StableRead.SortClause, from which sq diff sets it.
+	SortClauses map[string]string
+
 	// WriteHandle, when non-empty, is the handle of a source the caller has
 	// already opened read-write (the --insert destination). A source in the
 	// query that shares this handle (a self-insert, e.g.
