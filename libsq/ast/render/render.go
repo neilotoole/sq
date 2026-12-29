@@ -723,6 +723,10 @@ type Fragments struct {
 	//
 	// See also: Fragments.PreExecStmts.
 	PostExecStmts []string
+
+	// OuterJoin is true if From has an outer join. It's false if the outer join
+	// is only in a subquery that From reads: that subquery has its own Fragments.
+	OuterJoin bool
 }
 
 // doRender renders the supplied fragments into a SQL query.

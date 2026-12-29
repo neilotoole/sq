@@ -65,6 +65,29 @@ func enquoteClickHouse(s string) string {
 	return sb.String()
 }
 
+// settingJoinUseNulls is the ClickHouse setting that makes the columns of an
+// outer join's unmatched rows null.
+const settingJoinUseNulls = "join_use_nulls"
+
+// renderOuterJoinNulls returns a render.Renderer.Render function that calls
+// renderFn, and turns on settingJoinUseNulls for a SELECT that has an outer
+// join. By default, ClickHouse returns the default value of the column's type
+// for an unmatched row, such as 0, which looks like data. See #2384.
+//
+// The setting is part of the SELECT, rather than of the connection, so that it
+// doesn't affect native SQL, and --render-sql shows it.
+func renderOuterJoinNulls(
+	renderFn func(rc *render.Context, f *render.Fragments) (string, error),
+) func(rc *render.Context, f *render.Fragments) (string, error) {
+	return func(rc *render.Context, f *render.Fragments) (string, error) {
+		s, err := renderFn(rc, f)
+		if err != nil || !f.OuterJoin {
+			return s, err
+		}
+		return s + " SETTINGS " + settingJoinUseNulls + " = 1", nil
+	}
+}
+
 // dbTypeNameFromKind maps sq kind.Kind values to ClickHouse type names for use
 // in CREATE TABLE statements and other DDL operations.
 //
