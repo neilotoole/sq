@@ -227,6 +227,11 @@ func TestLocationSecrets_Invalid(t *testing.T) { //nolint:tparallel // MockInit 
 			"postgres://xxxxx", invalid + `: invalid port at byte 28`,
 		},
 		{
+			// The handle isn't masked, though it's the same as a word in the location.
+			drivertype.Pg, "postgres://alice@127.0.0.1:" + password + "/src",
+			"postgres://xxxxx", invalid + `: invalid port at byte 28`,
+		},
+		{
 			drivertype.Rqlite, "rqlite://alice@127.0.0.1:" + password,
 			"rqlite://xxxxx", invalid + `: invalid port at byte 26`,
 		},

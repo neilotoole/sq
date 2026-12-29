@@ -101,6 +101,9 @@ location had a placeholder, the error has no offset, because it would be one in 
 
 - `sq add` checks a location with no placeholders first, before it asks for a password or writes to
   the keyring. It does so with `--skip-verify` too.
+- The secrets of a rejected location aren't added to the [`Scrubber`](#errors-and-logs). Nothing has
+  used them, and the error doesn't quote them. All of the location is masked, so each word in it would
+  be too, and that could be the source's handle.
 - `sq` still loads a `sq.yml` that has such a location, so that the user can list, edit or remove the
   source.
 - The parsers accept some text that a library rejects. The driver has to deal with that: see
