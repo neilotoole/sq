@@ -54,12 +54,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
 
-	_ "github.com/ClickHouse/clickhouse-go/v2" // ClickHouse driver
+	chv2 "github.com/ClickHouse/clickhouse-go/v2" // Also registers the "clickhouse" database/sql driver.
 
+	"github.com/neilotoole/sq/drivers/internal/dbprops"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -70,10 +72,12 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -139,21 +143,49 @@ func locationWithDatabase(loc, dbName string) (string, error) {
 	return u.String(), nil
 }
 
-// connLocation returns the location that src's connections are opened with, and
-// the default port that it added, or zero. If src has a schema override, it's
-// the location's database, so it's the current database of every connection.
-// Anything that opens a connection must use this location: otherwise, it would
+// connLocation returns the location that src's connections are opened with, the options that
+// clickhouse-go reads from it, and the default port that it added, or zero. If src has a schema
+// override, it's the location's database, so it's the current database of every connection.
+// Anything that opens a connection must use this location or these options: otherwise, it would
 // read or write tables in another database than src's other connections.
-func connLocation(src *source.Source) (loc string, portAdded int, err error) {
-	if loc, portAdded, err = locationWithDefaultPort(src.Location); err != nil {
-		return "", 0, err
+func connLocation(src *source.Source) (loc string, opts *chv2.Options, portAdded int, err error) {
+	if loc, opts, portAdded, err = parseLocation(src.Location.Reveal(), src.Schema); err != nil {
+		return "", nil, 0, locationError(src, err)
 	}
-	if src.Schema != "" {
-		if loc, err = locationWithDatabase(loc, src.Schema); err != nil {
-			return "", 0, err
+	return loc, opts, portAdded, nil
+}
+
+// parseLocation implements connLocation for text, a location, and schma, which can be empty. The
+// error can quote text.
+func parseLocation(text, schma string) (loc string, opts *chv2.Options, portAdded int, err error) {
+	if loc, portAdded, err = locationWithDefaultPort(text); err != nil {
+		return "", nil, 0, err
+	}
+	if schma != "" {
+		if loc, err = locationWithDatabase(loc, schma); err != nil {
+			return "", nil, 0, err
 		}
 	}
-	return loc, portAdded, nil
+	if opts, err = chv2.ParseDSN(loc); err != nil {
+		return "", nil, 0, errz.Err(err)
+	}
+	return loc, opts, portAdded, nil
+}
+
+// locationError returns the error for src if its location can't be parsed. Arg err is the error
+// from clickhouse-go or net/url.
+func locationError(src *source.Source, err error) error {
+	accepts := func(text string) bool {
+		_, _, _, parseErr := parseLocation(text, src.Schema)
+		return parseErr == nil
+	}
+	return driver.LocationError(src, err, accepts,
+		"clickhouse [dsn parse]: https without TLS",
+		"clickhouse [dsn parse]: http with TLS specify",
+		"clickhouse [dsn parse]: tls_server_name must not be empty",
+		"clickhouse [dsn parse]: tls_server_name requires secure=true",
+		"block_buffer_size must be greater than 0",
+	)
 }
 
 // Provider is the ClickHouse implementation of driver.Provider.
@@ -166,6 +198,9 @@ type Provider struct {
 	// Log is the logger used by driver instances created by this provider.
 	// It should be set before registering the provider with the driver registry.
 	Log *slog.Logger
+
+	// Scrubber gets the passwords that clickhouse-go reads from a source's location. It can be nil.
+	Scrubber *secret.Scrubber
 }
 
 // DriverFor implements driver.Provider.
@@ -174,7 +209,7 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
 }
 
 var (
@@ -194,6 +229,9 @@ type driveri struct {
 	// log is the logger for driver operations. It is passed from the Provider
 	// when the driver is created via DriverFor.
 	log *slog.Logger
+
+	// scrubber is Provider.Scrubber.
+	scrubber *secret.Scrubber
 }
 
 // ConnParams implements driver.SQLDriver. It returns the ClickHouse-specific
@@ -278,7 +316,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Type:                      Type,
 		Placeholders:              placeholders,
 		Enquote:                   enquoteClickHouse,
-		ExecModeFor:               dialect.DefaultExecModeFor,
+		ExecModeFor:               execModeFor,
 		MaxBatchValues:            10000,
 		Ops:                       dialect.DefaultOps(),
 		Joins:                     jointype.All(),
@@ -596,6 +634,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.FunctionOverrides[ast.FuncNameSum] = render.FuncOverrideCastResult(
 		fmt.Sprintf("Nullable(Decimal(%d, %d))", render.AggDecimalPrecision, render.AggDecimalScale),
 	)
+	r.BitwiseNot = renderBitwiseNot
 	return r
 }
 
@@ -639,6 +678,54 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
+// connInput returns the location that doOpen passes to clickhouse-go, and the
+// options that clickhouse-go reads from it: see connLocation.
+func connInput(ctx context.Context, src *source.Source) (string, *chv2.Options, error) {
+	log := lg.FromContext(ctx)
+
+	// Apply default port if not specified. This is a fallback for legacy sources
+	// that may have been added before ValidateSource applied the default port.
+	// Unlike some other database drivers (e.g. pgx for Postgres), clickhouse-go
+	// does not apply a default port automatically.
+	loc, opts, portAdded, err := connLocation(src)
+	if err != nil {
+		return "", nil, err
+	}
+
+	if portAdded != 0 {
+		log.Debug(
+			"Applied default ClickHouse port at connection time",
+			lga.Src, src.Handle,
+			lga.Default, portAdded,
+		)
+	}
+
+	return loc, opts, nil
+}
+
+// registerPasswords adds the passwords in opts, for the server and a proxy, to
+// d's scrubber. Arg opts is from src's location.
+func (d *driveri) registerPasswords(src *source.Source, opts *chv2.Options) {
+	names := []string{string(Type), opts.Auth.Username, opts.Auth.Database}
+	if src.Schema != "" {
+		// The database in opts is the schema override, not the location's.
+		if _, locOpts, _, err := parseLocation(src.Location.Reveal(), ""); err == nil {
+			names = append(names, locOpts.Auth.Database)
+		}
+	}
+	for _, addr := range opts.Addr {
+		names = append(names, addr)
+		if host, _, err := net.SplitHostPort(addr); err == nil {
+			names = append(names, host)
+		}
+	}
+	d.scrubber.AddExcept(names, opts.Auth.Password)
+	if opts.HTTPProxyURL != nil {
+		password, _ := opts.HTTPProxyURL.User.Password()
+		d.scrubber.AddExcept(names, password)
+	}
+}
+
 // doOpen creates the underlying sql.DB connection to ClickHouse.
 // It handles default port application and connection pool configuration. If src
 // has a schema override, it's the current database of every connection, as on
@@ -649,24 +736,12 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 // and other methods that need temporary connections (e.g., Ping, Truncate).
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
-	log := lg.FromContext(ctx)
 
-	// Apply default port if not specified. This is a fallback for legacy sources
-	// that may have been added before ValidateSource applied the default port.
-	// Unlike some other database drivers (e.g. pgx for Postgres), clickhouse-go
-	// does not apply a default port automatically.
-	loc, portAdded, err := connLocation(src)
+	loc, opts, err := connInput(ctx, src)
 	if err != nil {
 		return nil, err
 	}
-
-	if portAdded != 0 {
-		log.Debug(
-			"Applied default ClickHouse port at connection time",
-			lga.Src, src.Handle,
-			lga.Default, portAdded,
-		)
-	}
+	d.registerPasswords(src, opts)
 
 	db, err := sql.Open("clickhouse", loc)
 	if err != nil {
@@ -680,8 +755,8 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != Type {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	if src.Type() != Type {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
 
 	// If the location contains a ${scheme:path} secret placeholder, skip
@@ -689,12 +764,12 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// placeholder. The same locationWithDefaultPort call runs at Open
 	// time on the resolved location, so the default port is still applied.
 	//
-	// Use secret.ExtractRefs rather than a "${"-substring scan: a literal
+	// Use Location.Refs rather than a "${"-substring scan: a literal
 	// "${" or escaped "$${...}" in src.Location is not actually a
 	// placeholder and shouldn't suppress the port-application path. A
 	// malformed-placeholder error here surfaces as ValidateSource's
 	// error rather than producing a confusing url.Parse failure later.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -704,9 +779,9 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 
 	// Apply default port if not specified. Unlike some other database drivers
 	// (e.g. pgx for Postgres), clickhouse-go does not apply a default port.
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+	loc, portAdded, err := locationWithDefaultPort(src.Location.Reveal())
 	if err != nil {
-		return nil, errw(err)
+		return nil, locationError(src, err)
 	}
 
 	if portAdded != 0 {
@@ -716,7 +791,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 			lga.Default, portAdded,
 		)
 		src = src.Clone()
-		src.Location = loc
+		src.Location = src.Location.WithText(loc)
 	}
 
 	return src, nil
@@ -733,27 +808,53 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 	return errz.Wrapf(db.PingContext(ctx), "ping %s", src.Handle)
 }
 
-// DBProperties implements driver.SQLDriver.
+// DBProperties implements driver.SQLDriver with the non-obsolete session settings.
 func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	return getDBProperties(ctx, db)
-}
-
-// getDBProperties returns the ClickHouse session/database properties surfaced
-// by SourceMetadata.DBProperties. It's called both via the SQLDriver.DBProperties
-// method and inline from getSourceMetadata so the same query pattern is shared.
-func getDBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	props := make(map[string]any)
-
-	var version, database string
-	err := db.QueryRowContext(ctx,
-		"SELECT version(), currentDatabase()").Scan(&version, &database)
+	rows, err := db.QueryContext(ctx, "SELECT name, value, type FROM system.settings WHERE NOT is_obsolete ORDER BY name")
 	if err != nil {
 		return nil, errw(err)
 	}
-	props["version"] = version
-	props["database"] = database
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
+	props := make(map[string]any)
+	for rows.Next() {
+		var name, value, typ string
+		if err = rows.Scan(&name, &value, &typ); err != nil {
+			return nil, errw(err)
+		}
+		props[name] = convertSetting(typ, value)
+		progress.Incr(ctx, 1)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, errw(err)
+	}
 	return props, nil
+}
+
+func convertSetting(typ, value string) any {
+	// Settings such as format_avro_schema_registry_url can include credentials.
+	if dbprops.IsSecretURL(value) {
+		return stringz.Redacted
+	}
+	switch typ {
+	case "Bool":
+		switch value {
+		case "1":
+			return true
+		case "0":
+			return false
+		}
+	case "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "NonZeroUInt64":
+		return dbprops.Integer(value)
+	case "Seconds", "Milliseconds":
+		if strings.ContainsAny(value, ".eE") {
+			return dbprops.Float(value)
+		}
+		return dbprops.Integer(value)
+	case "Float", "Double":
+		return dbprops.Float(value)
+	}
+	return value
 }
 
 // Truncate implements driver.Driver. It removes all rows from the specified

@@ -121,8 +121,8 @@ func isDMLKeyword(word string) bool {
 	}
 }
 
-// sqlTokens yields the tokens of sql that containsDML needs: each word in
-// upper case, and each ";", ",", "(" and ")". A word is a run of ASCII
+// sqlTokens yields the tokens of sql that containsDML and isVacuum need: each
+// word in upper case, and each ";", ",", "(" and ")". A word is a run of ASCII
 // letters, digits, underscores, dollar signs and non-ASCII characters: a
 // keyword or unquoted identifier, or part of a number, so 1.25 yields 1 and
 // 25. It skips whitespace, comments, string literals, quoted identifiers,
@@ -138,13 +138,13 @@ func isDMLKeyword(word string) bool {
 // front of SQLite treat it as whitespace. rqlite's SQLite driver
 // (go-sqlite3) trims it from the start of each statement after the first,
 // after which SQLite skips byte order marks there, so the scan drops them
-// from the start of a word after a split too. And when rqlite rewrites SQL
-// (as it does for SQL that calls random()), its parser treats it as
-// whitespace at the start of a token, and before rqlite v10.6.0 also inside
-// a word, so that "INSERT\u00a0INTO" runs as an INSERT. Where SQLite reads
-// the run as one word, the split doesn't change the result: a word
-// containing Unicode whitespace can't be valid where the scan looks for a
-// keyword, so the statement fails.
+// from the start of a word after a split too. And before v10.10.0, rqlite
+// rewrites a write that calls random(), and its parser treats it as
+// whitespace at the start of a token (before v10.6.0, also inside a word, so
+// that "INSERT\u00a0INTO" runs as an INSERT). Where SQLite reads the run as
+// one word, the split doesn't change the result: a word containing Unicode
+// whitespace can't be valid where the scan looks for a keyword, so the
+// statement fails.
 func sqlTokens(sql string) iter.Seq[string] {
 	if i := strings.IndexByte(sql, 0); i >= 0 {
 		sql = sql[:i]

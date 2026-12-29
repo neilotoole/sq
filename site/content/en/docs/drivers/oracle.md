@@ -38,13 +38,13 @@ SQL `BOOLEAN`. One known difference is that 21c has the native `JSON` type, whic
 Use [`sq add`](/docs/cmd/add) to add an Oracle source.
 
 ```shell
-sq add 'oracle://user:password@host:1521/service_name'
+$ sq add 'oracle://user:password@host:1521/service_name'
 ```
 
 For the [Sakila Oracle test image](https://hub.docker.com/repository/docker/sakiladb/oracle/general):
 
 ```shell
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila_ora
+$ sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila/ora
 ```
 
 ## Connection string format
@@ -60,8 +60,8 @@ Query parameters are passed through to `go-ora`. Useful examples include SSL,
 wallet, trace, and timeout settings:
 
 ```shell
-sq add 'oracle://user:password@host:1521/service_name?SSL=true'
-sq add 'oracle://user:password@host:1521/service_name?CONNECTION%20TIMEOUT=30'
+$ sq add 'oracle://user:password@host:1521/service_name?SSL=true'
+$ sq add 'oracle://user:password@host:1521/service_name?CONNECTION%20TIMEOUT=30'
 ```
 
 Quote the location string when it contains `?`, `&`, spaces, or shell-special
@@ -70,7 +70,92 @@ characters.
 `TNSNAMES.ora` aliases and Kerberos are not handled by `sq` directly. Use an
 Oracle URL location for `sq add`.
 
+## Compilation errors
+
+If a procedure, function, package, trigger or type has compilation errors, Oracle still creates it.
+`sq sql` then reports the first error:
+
+```shell
+$ sq sql --src @sakila/ora 'CREATE PROCEDURE p AS BEGIN nope; END;'
+sq: procedure P has compilation errors: line 1: PLS-00201: identifier 'NOPE' must be declared
+```
+
+## SQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script. As in SQL\*Plus, a statement
+ends at a semicolon, and one that has PL/SQL ends at a line with only a `/`:
+
+```shell
+$ cat people.sql
+CREATE TABLE person (id NUMBER, name VARCHAR2(20));
+
+CREATE TRIGGER person_bi BEFORE INSERT ON person FOR EACH ROW
+BEGIN
+  :new.name := UPPER(:new.name);
+END;
+/
+
+INSERT INTO person VALUES (1, 'Alice');
+INSERT INTO person VALUES (2, 'Bob');
+COMMIT;
+SELECT * FROM person ORDER BY id;
+
+$ sq sql --src @sakila/ora --script people.sql
+ID  NAME
+1   ALICE
+2   BOB
+6 statements executed, 2 rows affected
+```
+
+In Oracle, a transaction starts with the first change, without a `BEGIN`. It ends at a `COMMIT` or
+`ROLLBACK`, and Oracle also commits it at each DDL statement, such as `CREATE TABLE`. Unlike
+SQL\*Plus, `sq` doesn't commit at the end of the script. If the script's last changes aren't
+committed, that's an error, and they're undone:
+
+```shell
+$ cat more.sql
+INSERT INTO person VALUES (3, 'Carol');
+
+$ sq sql --src @sakila/ora --script more.sql
+sq: sql: more.sql: transaction not committed
+```
+
+Some statements that don't change any rows start a transaction too, so a script with one of them
+also needs a `COMMIT` or `ROLLBACK` after it:
+
+- `EXPLAIN PLAN`, `SELECT ... FOR UPDATE` and `LOCK TABLE`.
+- `SET TRANSACTION`, `SET CONSTRAINTS` and `SAVEPOINT`.
+- A query over a database link.
+- Any query, after `ALTER SESSION SET ISOLATION_LEVEL = SERIALIZABLE`.
+
+If a script fails or is canceled, `sq` rolls back what it hasn't committed. If the server doesn't
+respond within 10 seconds, `sq` closes the connection, and then the server rolls back.
+
+These are different from SQL\*Plus:
+
+- SQL\*Plus commands, such as `SET`, `PROMPT`, `REM`, `@file` and `EXEC`, are an error.
+- So is a `/` after a statement that has already ended. SQL\*Plus would run that statement again.
+- `&name` isn't replaced. In a string, `&` has no special meaning.
+- A blank line doesn't end a statement. Neither does a semicolon or `/` in a string or a comment.
+- The last statement doesn't need a semicolon or `/`.
+- If a procedure, function, package, trigger or type that the script creates has compilation errors,
+  the rest of the script still runs, and then `sq` reports the first error. `sq` can miss that error
+  if PL/SQL in the script changes `CURRENT_SCHEMA`, as with `EXECUTE IMMEDIATE`, because it then
+  looks for the object in the wrong schema. An `ALTER SESSION` statement in the script is fine.
+- The output of `DBMS_OUTPUT` isn't shown.
+- In a string with a Windows line ending, the carriage return is kept. SQL\*Plus drops it.
+- A query that starts with two parentheses, or with a space after the first, fails with `ORA-00900`,
+  as `((SELECT 1 FROM dual))` does. The client library, `go-ora`, doesn't recognize it as a query.
+
+The rows that a PL/SQL block changes aren't in the count of affected rows, because Oracle doesn't
+report them.
+
 ## Notes
+
+### Object types
+
+`sq` can't read a column of an object type, `VARRAY` or nested table, because `go-ora` can't. A query
+that returns one is an error. Select its attributes, or use `TABLE()`.
 
 ### Schema and catalog
 
@@ -120,12 +205,13 @@ table names.
 container table also appears in `ALL_TABLES`. When inspecting a single table or view,
 `sq` looks up its type in `ALL_OBJECTS` for the same owner.
 
-**Synonyms** (resolving through `ALL_SYNONYMS` to base objects, including DB
-links) are not implemented yet.
+`sq inspect` doesn't list or describe **synonyms**. Queries can use them, and `--insert` can write to
+a table through a synonym that's in the current schema. A public synonym isn't in that schema, so
+`--insert` creates a table of that name there instead.
 
-`DBProperties` always returns `db_name` and `current_schema` from
-`SYS_CONTEXT`. The `version` field prefers `v$instance` and falls back to
-`v$version` when `v$instance` is not readable.
+`--dbprops` and verbose JSON or YAML report the initialization parameters in `V$PARAMETER`.
+Without access to that view, the map contains `db_name` and `current_schema` from `SYS_CONTEXT`
+and `version` when it can be read from `V$INSTANCE` or `V$VERSION`.
 
 ### Inspect field provenance
 
@@ -272,7 +358,7 @@ If a source's `DATE` and `TIMESTAMP` values are in another time zone, name that 
 returns an error for anything else, such as a misspelled name or an offset like `-05:00`:
 
 ```shell
-sq add 'oracle://user:password@host:1521/service_name?SERVER%20LOCATION=America/New_York'
+$ sq add 'oracle://user:password@host:1521/service_name?SERVER%20LOCATION=America/New_York'
 ```
 
 Two things to know before you set `SERVER LOCATION`:
@@ -308,13 +394,12 @@ For local development and integration tests, use
 [`sakiladb/oracle`](https://github.com/sakiladb/oracle):
 
 ```shell
-docker run -d -p 1521:1521 sakiladb/oracle:latest
-sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila_ora
+$ docker run -d -p 1521:1521 sakiladb/oracle:latest
 ```
 
 The image uses Oracle Database Free with the Sakila sample schema. Startup can
-take several minutes; wait until the database is accepting connections before
-running `sq ping @sakila_ora` or integration tests.
+take several minutes. Once the database accepts connections, [add it as a source](#add-source), and
+check it with `sq ping @sakila/ora`.
 
 ### Requirements
 

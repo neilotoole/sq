@@ -32,29 +32,32 @@ func renderJoinType(jt jointype.Type) (string, error) {
 func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (string, error) {
 	enquote := rc.Dialect.Enquote
 
-	allTbls := make([]*ast.TblSelectorNode, len(joins)+1)
-	allTbls[0] = leftTbl
-	for i := range joins {
-		allTbls[i+1] = joins[i].Table()
-	}
-
-	// leftName is the name that the join's predicates use for the left
-	// table.
-	leftName := tableRef(rc, leftTbl)
-
+	// tblRefs holds the names that the join's predicates use for the tables: the
+	// left table, and then the table of each join.
+	tblRefs := make([]string, len(joins)+1)
 	var sql string
+	var err error
 	if rc.Subquery != "" {
 		// The left table is inside the subquery.
 		sql = FromSubquery(rc, rc.SubqueryCols.Alias)
-		leftName = rc.FromName(rc.SubqueryCols.Alias)
+		tblRefs[0] = rc.FromName(rc.SubqueryCols.Alias)
 	} else {
-		sql = AppendSQL("FROM ", leftTbl.Table().Render(enquote))
-		sql = AppendSQL(sql, tableAlias(rc, leftTbl))
+		if sql, err = namedTable(rc, leftTbl); err != nil {
+			return "", err
+		}
+		sql = AppendSQL("FROM ", sql)
+		if tblRefs[0], err = tableRef(rc, leftTbl); err != nil {
+			return "", err
+		}
+	}
+	for i := range joins {
+		if tblRefs[i+1], err = tableRef(rc, joins[i].Table()); err != nil {
+			return "", err
+		}
 	}
 
 	for i, join := range joins {
-		var s string
-		var err error
+		var s, tbl string
 		jt := join.JoinType()
 		if !lo.Contains(rc.Dialect.Joins, jt) {
 			return "", errz.Errorf("driver {%s} does not support join type {%s}",
@@ -64,9 +67,10 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 			return "", err
 		}
 
-		tbl := join.Table()
-		s = AppendSQL(s, tbl.Table().Render(enquote))
-		s = AppendSQL(s, tableAlias(rc, tbl))
+		if tbl, err = namedTable(rc, join.Table()); err != nil {
+			return "", err
+		}
+		s = AppendSQL(s, tbl)
 
 		if expr := join.Predicate(); expr != nil {
 			if !join.JoinType().HasPredicate() {
@@ -99,13 +103,9 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 							leftCol = name
 						}
 					}
-					leftTblName := tableRef(rc, allTbls[i])
-					if i == 0 {
-						leftTblName = leftName
-					}
-					text := leftTblName + "." + enquote(leftCol)
+					text := tblRefs[i] + "." + enquote(leftCol)
 					text += " = "
-					text += tableRef(rc, allTbls[i+1]) + "." + enquote(colName)
+					text += tblRefs[i+1] + "." + enquote(colName)
 					s = AppendSQL(s, text)
 					sql = AppendSQL(sql, s)
 					continue

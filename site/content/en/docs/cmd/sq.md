@@ -39,6 +39,9 @@ actor_id  first_name  last_name  last_update
 42        TOM         MIRANDA    2020-06-11T02:50:54Z
 ```
 
+The value is always a string. To pass a number, a boolean or null, use
+[`--argjson`](/docs/query/#numbers-booleans-and-null).
+
 ## Output
 
 `sq` can output results in many formats.
@@ -70,6 +73,30 @@ But you can also use `--output` (`-o`) to specify a file:
 $ sq --csv .actor -o actor.csv
 ```
 
+If the file already exists, `sq` replaces it only when the command succeeds. If the command fails
+or is canceled, the file is unchanged. That means the output can also be a file that the query
+reads. For example, to remove rows from a CSV file:
+
+```shell
+$ sq '@people.data | where(.age > 45)' --csv -o people.csv
+```
+
+`sq` writes to a temporary file in the same directory, and then renames it over the old file. That
+has some consequences:
+
+- You need permission to create files in the directory, and to replace the old file. In a shared
+  directory such as `/tmp`, you usually can't replace another user's file.
+- If you run `sq` in a container, mount the output's directory, not only the file.
+- Another hard link to the old file, or a program that already has it open (such as `tail -f`), keeps
+  the old content.
+- The new file has the old one's permissions, but not its extended attributes. Its access control
+  list (ACL) is kept only on Linux.
+- If you don't own the old file, you become the owner of the new one. If you aren't in the old file's
+  group, the new file has a different group, and `sq` removes permissions as needed so that nobody
+  else gains access.
+
+The output can't be an existing SQLite or DuckDB database.
+
 ## Render SQL
 
 Use `--render-sql` to print the SQL that `sq` would execute against the
@@ -82,9 +109,9 @@ tool.
 SELECT * FROM "actor" LIMIT 2 OFFSET 0
 ```
 
-With `--json` or `--yaml`, `sq` prints a
-structured payload containing the original SLQ, the rendered SQL, the
-dialect, the sources the query touches, and any `--arg` values:
+With `--json` or `--yaml`, `sq` prints a structured payload containing the original SLQ, the rendered
+SQL, the dialect, the sources the query touches, and any `--arg` and `--argjson`
+values. Here, `@sakila/sl3` is the active source:
 
 ```yaml
 # $ sq --render-sql --yaml --arg first TOM '.actor | where(.first_name == $first) | .[0:2]'
@@ -94,9 +121,9 @@ slq: .actor | where(.first_name == $first) | .[0:2]
 sql: SELECT * FROM "actor" WHERE "first_name" = 'TOM' LIMIT 2 OFFSET 0
 dialect: sqlite3
 sources:
-  target: "@sakila"
+  target: "@sakila/sl3"
   inputs:
-    - "@sakila"
+    - "@sakila/sl3"
 ```
 
 For cross-source queries, the rendered SQL targets the synthetic join

@@ -49,6 +49,26 @@ for `sq add`.
 - Unquoted identifiers are stored **uppercase** in Oracle; cross-source inserts to
   case-sensitive destinations (Postgres, ClickHouse) map column names case-insensitively.
 
+## Compilation errors
+
+If `sq sql 'CREATE PROCEDURE ...'` fails with `has compilation errors`, Oracle has still created the
+object. Use `CREATE OR REPLACE` to fix it.
+
+## SQL scripts
+
+Run a script with `sq sql --src @or --script schema.sql`. A statement ends at a semicolon, or, if it
+has PL/SQL, at a line with only `/`. Oracle starts a transaction at the first change, so a script
+that changes rows needs a final `COMMIT;`. Without one, the script fails with
+`transaction not committed`, and those changes are undone. That applies to `EXPLAIN PLAN`,
+`SELECT ... FOR UPDATE`, `LOCK TABLE`, `SET TRANSACTION`, `SET CONSTRAINTS` and queries over a
+database link too. DDL commits what came before it.
+
+SQL\*Plus commands (`SET`, `PROMPT`, `REM`, `@file`, `EXEC`, `SHOW ERRORS`) are an error, and so is
+a `/` after a statement that has already ended. Remove them first. `&name` isn't replaced. If a
+procedure, package or trigger has compilation errors, the script fails after its last statement.
+`DBMS_OUTPUT` isn't shown. A query that starts with `((`, or with a space after the first `(`, fails
+with `ORA-00900`: start it with `SELECT` or `(SELECT`.
+
 ## Behavior notes (summary)
 
 - Bind placeholders render as `:1`, `:2`, and so on.
@@ -58,7 +78,10 @@ for `sq add`.
   the values are in another zone, add `?SERVER%20LOCATION=America/New_York` (an IANA name, not an
   offset) to the location. It affects reads only.
 - `sq tbl` column-kind alteration is not implemented for Oracle yet.
-- Synonyms are not implemented yet.
+- `sq inspect` doesn't list synonyms. Queries can use them, and `--insert` can write through one in the
+  current schema, but not through a public synonym: it creates a table of that name instead.
+- A query that returns a column of an object type, `VARRAY` or nested table is an error. Select its
+  attributes, or use `TABLE()`.
 
 Local dev: `docker run -d -p 1521:1521 sakiladb/oracle:latest` (startup can take several
 minutes).

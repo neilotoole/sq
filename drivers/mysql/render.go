@@ -317,3 +317,11 @@ func renderFuncLikeBinary(rc *render.Context, fn *ast.FuncNode) (string, error) 
 func renderNoMergeHint(rc *render.Context, alias string) string {
 	return "/*+ NO_MERGE(" + rc.Dialect.Enquote(alias) + ") */"
 }
+
+// renderBitwiseNot implements render.Renderer.BitwiseNot. In MySQL and MariaDB,
+// ~ returns an unsigned 64-bit integer: ~1 is 18446744073709551614, so ~1 = -2
+// is false, and ~1 + 2 is out of range. The cast makes it -2, as on most other
+// databases.
+func renderBitwiseNot(operand string) string {
+	return "CAST(~(" + operand + ") AS SIGNED)"
+}

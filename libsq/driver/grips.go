@@ -172,7 +172,7 @@ func (gs *Grips) DriverOf(src *source.Source, mode AccessMode) (Driver, error) {
 	if ok {
 		return grip.SQLDriver(), nil
 	}
-	return gs.drvrs.DriverFor(src.Type)
+	return gs.drvrs.DriverFor(src.Type())
 }
 
 // RegisteredSQLDrivers returns the available SQL drivers without opening
@@ -205,7 +205,7 @@ func (gs *Grips) IsSQLSource(src *source.Source) bool {
 		return false
 	}
 
-	drvr, err := gs.drvrs.DriverFor(src.Type)
+	drvr, err := gs.drvrs.DriverFor(src.Type())
 	if err != nil {
 		return false
 	}
@@ -245,7 +245,7 @@ func SourceWithBaseOptions(src *source.Source, base options.Options) *source.Sou
 // to be resolved, and a silent passthrough would surface later as a
 // confusing "connection refused" or DSN-parse error from the driver.
 //
-// Detection uses secret.ExtractRefs rather than a `${`-substring scan
+// Detection uses location.Loc.Refs rather than a `${`-substring scan
 // so that literal "${" sequences (e.g. an escaped "$${env:X}" or a
 // password that happens to contain "${") don't trigger resolution.
 //
@@ -258,10 +258,16 @@ func SourceWithBaseOptions(src *source.Source, base options.Options) *source.Sou
 // canonical form passes through unchanged. The munged form exists
 // only on the returned clone; the stored template is never modified.
 //
-// ResolveSourceSecrets is idempotent: the returned clone is marked
-// SecretsResolved, and an already-resolved source passes through
-// unchanged, so accidental double-resolution cannot reinterpret
-// resolved literal bytes as a template.
+// ResolveSourceSecrets is idempotent: the returned clone's location is
+// resolved (see location.Loc.Resolved), and a source whose location is
+// already resolved passes through unchanged, so accidental
+// double-resolution cannot reinterpret literal bytes as a template.
+//
+// The secrets in the resolved location are added to reg's scrubber,
+// whether or not the location changed, and also if it's invalid, so that
+// they can be masked in errors and logs. If a placeholder can't be
+// resolved, nothing is added: the other values haven't been used, and one
+// could be a user name.
 //
 // Exposed (rather than unexported) so callers and tests can drive the
 // resolution directly. Grips.doOpen calls it once at entry; drivers do
@@ -269,27 +275,33 @@ func SourceWithBaseOptions(src *source.Source, base options.Options) *source.Sou
 func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 	src *source.Source,
 ) (*source.Source, error) {
-	if src == nil || src.SecretsResolved {
-		// Already-resolved Locations hold literal bytes, not template
+	if src == nil {
+		return nil, nil //nolint:nilnil
+	}
+	if src.Location.Resolved() {
+		// Already-resolved locations hold literal bytes, not template
 		// bytes; running them through resolution again would corrupt
 		// any '$' they contain.
+		src.Location.RegisterSecrets(reg.Scrubber(), nil)
 		return src, nil
 	}
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errz.Wrapf(err, "parse placeholders for %s", src.Handle)
 	}
 
 	var resolved string
+	var values []string // The value of each placeholder.
 	if len(refs) == 0 {
-		if resolved = secret.Unescape(src.Location); resolved == src.Location {
+		if resolved = secret.Unescape(src.Location.Reveal()); resolved == src.Location.Reveal() {
+			src.Location.RegisterSecrets(reg.Scrubber(), nil)
 			return src, nil
 		}
 	} else {
 		if reg == nil {
 			return nil, errz.Errorf("resolve placeholders for %s: no secret registry provided", src.Handle)
 		}
-		if resolved, err = reg.Expand(ctx, src.Location); err != nil {
+		if resolved, values, err = reg.ExpandValues(ctx, src.Location.Reveal()); err != nil {
 			return nil, errz.Wrapf(err, "resolve secrets for %s", src.Handle)
 		}
 	}
@@ -306,19 +318,22 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 	// (a secret value byte-identical to its own placeholder), the
 	// still-placeholder-shaped string must not be reinterpreted as a
 	// file path; it passes through for the driver to reject.
-	if resolved != src.Location {
-		if resolved, err = location.MungeForDriver(src.Type, resolved); err != nil {
+	if resolved != src.Location.Reveal() {
+		munged, err := location.MungeForDriver(src.Type(), resolved)
+		if err != nil {
+			location.ParseLiteral(src.Type(), resolved).RegisterSecrets(reg.Scrubber(), values)
 			// Don't echo the resolved location: it is secret material.
 			if len(refs) > 0 {
 				return nil, errz.Wrapf(err, "source %s: invalid location after resolving placeholders", src.Handle)
 			}
 			return nil, errz.Wrapf(err, "source %s: invalid location", src.Handle)
 		}
+		resolved = munged
 	}
 
 	clone := src.Clone()
-	clone.Location = resolved
-	clone.SecretsResolved = true
+	clone.Location = location.ParseLiteral(src.Type(), resolved)
+	clone.Location.RegisterSecrets(reg.Scrubber(), values)
 	return clone, nil
 }
 
@@ -332,7 +347,7 @@ func (gs *Grips) doOpen(ctx context.Context, src *source.Source, mode AccessMode
 		return nil, err
 	}
 
-	drvr, err := gs.drvrs.DriverFor(src.Type)
+	drvr, err := gs.drvrs.DriverFor(src.Type())
 	if err != nil {
 		return nil, err
 	}
@@ -369,7 +384,7 @@ func (gs *Grips) openNewCacheGrip(ctx context.Context, src *source.Source, cache
 	}
 	log.Debug("Opening scratch cache src", lga.Src, scratchSrc)
 
-	backingDrvr, err := gs.drvrs.DriverFor(scratchSrc.Type)
+	backingDrvr, err := gs.drvrs.DriverFor(scratchSrc.Type())
 	if err != nil {
 		lg.WarnIfFuncError(log, msgRemoveScratch, cleanFn)
 		return nil, nil, err
@@ -431,7 +446,7 @@ func (gs *Grips) OpenIngest(ctx context.Context, src *source.Source, allowCache 
 // it: if they disagreed, the ingest could go into the ingest cache while the
 // download isn't kept on disk.
 func downloadCacheEnabled(ctx context.Context, src *source.Source) bool {
-	if location.TypeOf(src.Location) != location.TypeHTTP {
+	if src.Location.Kind() != location.KindHTTP {
 		return true
 	}
 	return files.OptDownloadCache.Get(options.Merge(options.FromContext(ctx), src.Options))
@@ -446,7 +461,7 @@ func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source,
 ) (Grip, error) {
 	log := lg.FromContext(ctx)
 
-	if location.TypeOf(src.Location) == location.TypeHTTP {
+	if src.Location.Kind() == location.KindHTTP {
 		// The ingest reads src's download, which is in src's cache dir, and
 		// not in the private dir. Hold the lock of src's cache dir shared
 		// while the ingest reads it, so that clearing the cache doesn't
@@ -561,7 +576,7 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 	// exclusive. With the lock held shared, while another process holds it,
 	// the cache is checked against the download already on disk (see
 	// files.Files.CachedBackingSourceOnDisk).
-	remote := location.TypeOf(src.Location) == location.TypeHTTP
+	remote := src.Location.Kind() == location.KindHTTP
 	var impl Grip
 	unlock, excl, err := gs.files.CacheLockAcquireIngest(ctx, cacheDir, src.Handle, !remote,
 		func() (ok bool, err error) {
@@ -659,7 +674,7 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 // open. If an error is returned, grip is closed.
 func (gs *Grips) reopenReadOnly(ctx context.Context, grip Grip) (Grip, error) {
 	src := grip.Source()
-	drvr, err := gs.drvrs.DriverFor(src.Type)
+	drvr, err := gs.drvrs.DriverFor(src.Type())
 	if err != nil {
 		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseDB, grip)
 		return nil, err

@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/schematest"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -155,7 +156,7 @@ func TestSavedConfigSchema(t *testing.T) {
 		cfg.Options[opt.Key()] = opt.DefaultAny()
 	}
 	require.NoError(t, cfg.Collection.Add(&source.Source{
-		Handle: "@work/orders", Type: drivertype.CSV, Location: "/data/orders.csv",
+		Handle: "@work/orders", Location: location.Parse(drivertype.CSV, "/data/orders.csv"),
 		Options: options.Options{"ingest.header": false, "conn.max-open": 0},
 	}))
 	save()

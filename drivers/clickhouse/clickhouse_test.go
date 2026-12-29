@@ -641,7 +641,7 @@ func TestEmptyAggregation(t *testing.T) {
 			// empty, it's the database of src.
 			newSource := func(t *testing.T, handleSuffix, dbName string) *source.Source {
 				t.Helper()
-				u, err := url.Parse(src.Location)
+				u, err := url.Parse(src.Location.Reveal())
 				require.NoError(t, err)
 				q := u.Query()
 				if dbName != "" {
@@ -654,7 +654,7 @@ func TestEmptyAggregation(t *testing.T) {
 
 				tcSrc := src.Clone()
 				tcSrc.Handle += "_" + tc.name + handleSuffix
-				tcSrc.Location = u.String()
+				tcSrc.Location = tcSrc.Location.WithText(u.String())
 				return tcSrc
 			}
 

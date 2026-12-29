@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	pgx "github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/xo/dburl"
@@ -29,6 +30,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -44,6 +46,10 @@ import (
 // Provider is the postgres implementation of driver.Provider.
 type Provider struct {
 	Log *slog.Logger
+
+	// Scrubber gets the password that pgx connects with, which can be from
+	// outside the location, such as from PGPASSWORD or ~/.pgpass. It can be nil.
+	Scrubber *secret.Scrubber
 }
 
 // DriverFor implements driver.Provider.
@@ -52,14 +58,15 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
 }
 
 var _ driver.SQLDriver = (*driveri)(nil)
 
 // driveri is the postgres implementation of driver.Driver.
 type driveri struct {
-	log *slog.Logger
+	log      *slog.Logger
+	scrubber *secret.Scrubber
 
 	// schema is the schema override of the source that the driver was opened
 	// for, or empty. The session's search_path has it first, but then has the
@@ -76,7 +83,7 @@ func (d *driveri) withSchema(schma string) *driveri {
 	if schma == d.schema {
 		return d
 	}
-	return &driveri{log: d.log, schema: schma}
+	return &driveri{log: d.log, scrubber: d.scrubber, schema: schma}
 }
 
 // qualify returns tbl with d's schema override, if tbl has no schema and d has
@@ -158,7 +165,6 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
-		CatalogConnect: true,
 		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
 	}
 }
@@ -256,6 +262,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	// constraining precision or scale.
 	r.FunctionOverrides[ast.FuncNameSum] = render.FuncOverrideCastResult("NUMERIC")
 	render.RegisterILikeFamily(r)
+	r.QuoteString = quoteString
 	return r
 }
 
@@ -285,12 +292,15 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(d.scrubber, &poolCfg.ConnConfig.Config)
 
 	var opts []stdlib.OptionOpenDB
 	if src.Schema != "" {
 		opts = append(opts, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
+			// Connections can open at the same time, so this must not assign to
+			// doOpen's variables.
 			var oldSearchPath string
-			if err = conn.QueryRow(ctx, "SHOW search_path").Scan(&oldSearchPath); err != nil {
+			if err := conn.QueryRow(ctx, "SHOW search_path").Scan(&oldSearchPath); err != nil {
 				return errw(err)
 			}
 
@@ -301,7 +311,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 			logSearchPathChange(log, src, poolCfg.ConnString(), oldSearchPath, newSearchPath)
 
-			_, err = conn.Exec(ctx, "SET search_path TO "+newSearchPath)
+			_, err := conn.Exec(ctx, "SET search_path TO "+newSearchPath)
 			return errw(err)
 		}))
 	}
@@ -309,7 +319,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	poolCfg.ConnConfig.ConnectTimeout = driver.OptConnOpenTimeout.Get(src.Options)
 
 	connector := stdlib.GetConnector(*poolCfg.ConnConfig, opts...)
-	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || location.HasAmbiguousUserinfo(src.Location) {
+	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || src.Location.Ambiguous() {
 		connector = redactingConnector{connector}
 	}
 	db := sql.OpenDB(connector)
@@ -318,10 +328,22 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	return db, nil
 }
 
+// registerPassword adds the password in cfg to s, unless it's the same as the
+// user, the database, a host or "postgres", because an error has to be able to
+// name those. pgx can get the password from outside the location, such as from
+// PGPASSWORD or ~/.pgpass.
+func registerPassword(s *secret.Scrubber, cfg *pgconn.Config) {
+	names := []string{cfg.User, cfg.Database, cfg.Host, string(drivertype.Pg)}
+	for _, fallback := range cfg.Fallbacks {
+		names = append(names, fallback.Host)
+	}
+	s.AddExcept(names, cfg.Password)
+}
+
 func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSearchPath, newSearchPath string) {
 	log.Debug("Setting default schema (search_path) on Postgres DB connection",
 		lga.Src, src,
-		lga.Conn, location.RedactLiteral(connString),
+		lga.Conn, location.ParseLiteral(drivertype.Pg, connString).Display(),
 		lga.Catalog, src.Catalog,
 		lga.Schema, src.Schema,
 		lga.Old, oldSearchPath,
@@ -330,8 +352,8 @@ func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSe
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Pg {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Pg, src.Type)
+	if src.Type() != drivertype.Pg {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Pg, src.Type())
 	}
 	return src, nil
 }
@@ -971,7 +993,7 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 	if err != nil {
 		return nil, err
 	}
-	// Check only the config that will be used. When parsePoolConfig rewrites
+	// Check only the config that will be used. When rewriteUnparsed changes
 	// the location, it escapes each '@' in the password.
 	if err = checkHosts(poolCfg.ConnConfig); err != nil {
 		return nil, err
@@ -981,7 +1003,7 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 
 // parsePoolConfig implements getPoolConfig, without checking the hosts.
 func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
-	poolCfg, err := pgxpool.ParseConfig(src.Location)
+	poolCfg, err := pgxpool.ParseConfig(src.Location.Reveal())
 	if err != nil {
 		return nil, configParseError(err)
 	}
@@ -997,17 +1019,89 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		return poolCfg, nil
 	}
 
+	edit := func(key, value string) (string, bool) {
+		switch {
+		// pgx gives both spellings of the database param precedence over the path.
+		case setCatalog && (key == "dbname" || key == "database"),
+			setTimeout && key == "connect_timeout",
+			catalogOnly && strings.EqualFold(key, "search_path"):
+			return "", false
+		case catalogOnly && key == "options":
+			return withoutSearchPath(value), true
+		default:
+			return value, true
+		}
+	}
+	var catalog string
+	if setCatalog {
+		catalog = src.Catalog
+	}
+	var add []string
+	if setTimeout {
+		add = append(add, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
+	}
+
+	// pgx reads the text as it is, even if src's location isn't resolved.
+	text := src.Location.Reveal()
+	loc := location.ParseLiteral(drivertype.Pg, text)
+	if location.IsPostgresURL(text) && !loc.Ambiguous() {
+		text, err = rewriteURL(loc, catalog, edit, add)
+	} else {
+		text, err = rewriteUnparsed(text, catalog, edit, add)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	poolCfg, err = pgxpool.ParseConfig(text)
+	if err != nil {
+		return nil, configParseError(err)
+	}
+	return poolCfg, nil
+}
+
+// rewriteURL returns the text of loc, a URL that sq reads as pgx does, with its
+// database changed to catalog, unless that's empty. Its params are changed by edit,
+// and then add is appended: see location.Loc.EditParams.
+func rewriteURL(loc location.Loc, catalog string,
+	edit func(key, value string) (string, bool), add []string,
+) (string, error) {
+	var err error
+	if catalog != "" {
+		if loc, err = loc.WithDatabase(catalog); err != nil {
+			return "", err
+		}
+	}
+	if loc, err = loc.EditParams(edit, add...); err != nil {
+		return "", err
+	}
+	return loc.Reveal(), nil
+}
+
+// rewriteUnparsed returns text, a location, with the same changes as rewriteURL
+// makes. It's for a keyword string, and for a URL in which sq can't tell what the
+// password is. If catalog and add are both empty, a keyword string is returned as it
+// is. Otherwise, it's an error.
+//
+// To change a URL's database, or to append a param, this parses the URL with dburl,
+// which doesn't read it as pgx does. So some URLs connect with an override that don't
+// without one, such as "postgres://u:a@b@h/d" and
+// "postgres://localhost?user=alice&password=p@ss". This can go once sq rejects both of
+// those, and changes keyword strings in another way.
+func rewriteUnparsed(text, catalog string,
+	edit func(key, value string) (string, bool), add []string,
+) (string, error) {
 	var base, query string
-	if setCatalog || setTimeout {
+	if catalog != "" || len(add) > 0 {
 		// pgx reads a literal # as data. Escape it before the generic URL
 		// parser can treat the rest of the connection string as a fragment.
-		u, parseErr := dburl.Parse(strings.ReplaceAll(src.Location, "#", "%23"))
+		u, parseErr := dburl.Parse(strings.ReplaceAll(text, "#", "%23"))
 		if parseErr != nil {
-			return nil, configParseError(parseErr)
+			return "", configParseError(parseErr)
 		}
 		switch {
-		case setCatalog:
-			u.Path = "/" + src.Catalog
+		case catalog != "":
+			u.Path = "/" + catalog
 		case u.Path == "":
 			// Delimit the authority so an @ in the query stays in its value.
 			u.Path = "/"
@@ -1015,68 +1109,64 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		query, u.RawQuery, u.ForceQuery = u.RawQuery, "", false
 		base = u.String()
 	} else {
+		if !location.IsPostgresURL(text) {
+			return text, nil // A value in it can have a "://" and a "?".
+		}
 		// Only the query can change. Keep the authority exactly as pgx
 		// parsed it, including any literal ? in userinfo.
-		_, rest, _ := strings.Cut(src.Location, "://")
+		_, rest, _ := strings.Cut(text, "://")
 		if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
 			rest = rest[i+1:]
 		}
+		var hosts string
 		var found bool
-		_, query, found = strings.Cut(rest, "?")
+		hosts, query, found = strings.Cut(rest, "?")
 		if !found {
-			return poolCfg, nil
+			return text, nil
 		}
-		base = strings.TrimSuffix(src.Location, "?"+query)
+		base = strings.TrimSuffix(text, "?"+query)
+		if !strings.Contains(hosts, "/") {
+			// pgx reads the text before the first "@" as the login, unless there's a
+			// "/" before it. The only "/" can be in the search_path that's removed
+			// below, so add one before the params.
+			base += "/"
+		}
 	}
 
-	// pgx gives both database query spellings precedence over the path.
 	// Filter the raw query to preserve libpq parameter order and escapes.
 	var params []string
 	for param := range strings.SplitSeq(query, "&") {
 		if param == "" {
 			continue
 		}
+		// pgx already validated the escapes. Like libpq, it treats
+		// + literally and requires %20 for spaces.
 		key, value, _ := strings.Cut(param, "=")
 		key, _ = url.PathUnescape(strings.Trim(key, " "))
-		switch {
-		case setCatalog && (key == "dbname" || key == "database"),
-			setTimeout && key == "connect_timeout",
-			catalogOnly && strings.EqualFold(key, "search_path"):
+		value, _ = url.PathUnescape(strings.Trim(value, " "))
+		edited, keep := edit(key, value)
+		if !keep {
 			continue
-		case catalogOnly && key == "options":
-			// pgx already validated the escapes. Like libpq, it treats
-			// + literally and requires %20 for spaces.
-			opts, _ := url.PathUnescape(strings.Trim(value, " "))
-			if cleaned := withoutSearchPath(opts); cleaned != opts {
-				param = "options=" + strings.ReplaceAll(url.QueryEscape(cleaned), "+", "%20")
-			}
+		}
+		if edited != value {
+			param = strings.ReplaceAll(url.QueryEscape(key)+"="+url.QueryEscape(edited), "+", "%20")
 		}
 		params = append(params, param)
 	}
-	if setTimeout {
-		params = append(params, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
-	}
+	params = append(params, add...)
 	if len(params) > 0 {
 		base += "?" + strings.Join(params, "&")
 	}
-	poolCfg, err = pgxpool.ParseConfig(base)
-	if err != nil {
-		return nil, configParseError(err)
-	}
-	return poolCfg, nil
+	return base, nil
 }
 
-// Postgres splits startup options on unescaped whitespace, then removes
-// backslash escapes. Decode only for matching so other arguments keep
-// their original escapes.
-var (
-	startupArg    = regexp.MustCompile(`(?s)(?:\\.|[^\\[:space:]])+`)
-	startupEscape = regexp.MustCompile(`(?s)\\(.)`)
-)
+// startupEscape matches a backslash escape in startup options. Decode only
+// for matching so other arguments keep their original escapes.
+var startupEscape = regexp.MustCompile(`(?s)\\(.)`)
 
 // withoutSearchPath removes search_path assignments from a URL's options.
 func withoutSearchPath(opts string) string {
-	args := startupArg.FindAllString(opts, -1)
+	args := location.SplitPostgresOptions(opts)
 	keep := args[:0]
 	for i := 0; i < len(args); i++ {
 		start := i

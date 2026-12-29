@@ -15,10 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/execz"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -34,9 +37,8 @@ var (
 func TestLogSearchPathChange_RedactsLiteralPassword(t *testing.T) {
 	const password = "${env:SYNTHETIC_PG_PASSWORD}"
 	src := &source.Source{
-		Location:        "postgres://alice@localhost/db?password=" + password,
-		Schema:          "reports",
-		SecretsResolved: true,
+		Location: location.ParseLiteral(drivertype.None, "postgres://alice@localhost/db?password="+password),
+		Schema:   "reports",
 	}
 	poolCfg, err := getPoolConfig(src, false)
 	require.NoError(t, err)
@@ -65,7 +67,7 @@ func TestGetPoolConfig_ParseError(t *testing.T) {
 		{"invalid URL", base + "/db%xx", "invalid PostgreSQL connection string"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &source.Source{Handle: "@test", Location: tc.loc, SecretsResolved: true}
+			src := &source.Source{Handle: "@test", Location: location.ParseLiteral(drivertype.None, tc.loc)}
 			_, err := getPoolConfig(src, false)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "SYNTHETIC_SUFFIX")
@@ -106,7 +108,7 @@ func TestGetPoolConfig_HostWithAt(t *testing.T) {
 		{"postgres://alice:synthetic@/db?host=/var/run/a@b", ""},
 	} {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			src := &source.Source{Handle: "@test", Location: tc.loc, SecretsResolved: true}
+			src := &source.Source{Handle: "@test", Location: location.ParseLiteral(drivertype.None, tc.loc)}
 			_, err := getPoolConfig(src, false)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
@@ -143,7 +145,7 @@ func TestPing_ErrorOmitsPassword(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			drvr := &driveri{log: lgt.New(t)}
 			src := &source.Source{
-				Handle: "@test", Type: drivertype.Pg, Location: tc.loc, SecretsResolved: true,
+				Handle: "@test", Location: location.ParseLiteral(drivertype.Pg, tc.loc),
 			}
 
 			err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
@@ -161,17 +163,55 @@ func TestPing_ErrorOmitsPassword(t *testing.T) {
 	}
 }
 
+// TestPing_HidesSuspiciousValue checks that a connection error doesn't quote a
+// value that has more in it than its name says, such as a login. In a keyword string,
+// pgx reads all of "host;user=alice;password=hunter2" as the host.
+func TestPing_HidesSuspiciousValue(t *testing.T) {
+	for _, loc := range []string{
+		"host=127.0.0.1;user=alice;password=hunter2",
+		"host=127.0.0.1 port=1 user=alice;password=hunter2 sslmode=disable",
+		"host=127.0.0.1 port=1 dbname=postgres://alice:hunter2@h/d",
+		"host=127.0.0.1 port=1 user=alice:hunter2",
+		"postgres://alice:x@127.0.0.1:1/d?dbname=postgres://bob:hunter2@h/d",
+		"postgres://alice:x@127.0.0.1:1/d?user=bob%3Ahunter2%40h",
+		"postgres://127.0.0.1:1/d?user=bob%3Ahunter2%40h",
+		"postgres://127.0.0.1:1/d?user=bob:hunter2",
+		"postgres://127.0.0.1:1/d?user=bob;password%3Dhunter2",
+		"postgres://alice%3Ahunter2@127.0.0.1:1/d",
+		"postgres://alice%3Ahunter2:@127.0.0.1:1/d",
+		"postgres://127.0.0.1/hunter2@db?port=1",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			drvr := &driveri{log: lgt.New(t)}
+			src := &source.Source{Handle: "@test", Location: location.ParseLiteral(drivertype.Pg, loc)}
+			err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
+			require.ErrorContains(t, err, "ping @test: failed to connect to PostgreSQL")
+			require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+			for ; err != nil; err = errors.Unwrap(err) {
+				require.NotContains(t, err.Error(), "hunter2")
+			}
+		})
+	}
+}
+
 // TestPing_ErrorNamesHost checks that the error still has its detail if the
 // location isn't ambiguous.
 func TestPing_ErrorNamesHost(t *testing.T) {
-	drvr := &driveri{log: lgt.New(t)}
-	src := &source.Source{
-		Handle: "@test", Type: drivertype.Pg, Location: "postgres://alice:synthetic@127.0.0.1:1/db",
+	for _, loc := range []string{
+		"postgres://alice:synthetic@127.0.0.1:1/db",
+		"postgres://IAM%3Aalice:synthetic@127.0.0.1:1/db",
+		"host=127.0.0.1 port=1 dbname=db options='-c search_path=synthetic'",
+		"host=127.0.0.1 port=1 dbname=db sslpassword=synthetic=",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			drvr := &driveri{log: lgt.New(t)}
+			src := &source.Source{Handle: "@test", Location: location.Parse(drivertype.Pg, loc)}
+			err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
+			require.ErrorContains(t, err, "127.0.0.1:1")
+			require.ErrorContains(t, err, "database=db")
+			require.NotContains(t, err.Error(), "synthetic")
+		})
 	}
-	err := drvr.Ping(t.Context(), src, driver.ModeReadOnly)
-	require.ErrorContains(t, err, "127.0.0.1:1")
-	require.ErrorContains(t, err, "database=db")
-	require.NotContains(t, err.Error(), "synthetic")
 }
 
 func TestRedactConnectError(t *testing.T) {
@@ -198,12 +238,101 @@ func TestRedactConnectError(t *testing.T) {
 	))
 	require.EqualError(t, err, "failed to connect to PostgreSQL: no such host, connection refused")
 
+	err = redactConnectError(fmt.Errorf("%s: %w", quoted,
+		&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ENETUNREACH)}))
+	require.EqualError(t, err, "failed to connect to PostgreSQL: "+syscall.ENETUNREACH.Error())
+
 	require.EqualError(t, redactConnectError(errors.New(quoted)), "failed to connect to PostgreSQL")
+}
+
+// TestPing_RegistersLibraryPassword checks that a password that isn't in the
+// location, but that pgx reads from elsewhere, is masked too.
+func TestPing_RegistersLibraryPassword(t *testing.T) {
+	tu.IsolatePostgres(t)
+	t.Setenv("PGPASSWORD", "envSecret9")
+	s := &secret.Scrubber{}
+	drvr, err := (&Provider{Log: lgt.New(t), Scrubber: s}).DriverFor(drivertype.Pg)
+	require.NoError(t, err)
+	src := &source.Source{
+		Handle:   "@pg",
+		Location: location.ParseLiteral(drivertype.Pg, "postgres://alice@127.0.0.1:1/sakila"),
+	}
+	require.Error(t, drvr.Ping(t.Context(), src, driver.ModeReadOnly))
+	require.Equal(t, "alice xxxxx", s.Scrub("alice envSecret9"))
+}
+
+func TestToolCmds_RegisterPassword(t *testing.T) {
+	tu.IsolatePostgres(t)
+	t.Setenv("PGPASSWORD", "envSecret9")
+	src := &source.Source{
+		Handle:   "@pg",
+		Location: location.ParseLiteral(drivertype.Pg, "postgres://alice@127.0.0.1:1/d"),
+	}
+
+	for name, newCmd := range map[string]func(s *secret.Scrubber) (*execz.Cmd, error){
+		"dump_catalog": func(s *secret.Scrubber) (*execz.Cmd, error) {
+			return DumpCatalogCmd(src, &ToolParams{Scrubber: s})
+		},
+		"restore_catalog": func(s *secret.Scrubber) (*execz.Cmd, error) {
+			return RestoreCatalogCmd(src, &ToolParams{Scrubber: s})
+		},
+		"dump_cluster": func(s *secret.Scrubber) (*execz.Cmd, error) {
+			return DumpClusterCmd(src, &ToolParams{Scrubber: s})
+		},
+		"restore_cluster": func(s *secret.Scrubber) (*execz.Cmd, error) {
+			return RestoreClusterCmd(src, &ToolParams{Scrubber: s})
+		},
+		"exec": func(s *secret.Scrubber) (*execz.Cmd, error) {
+			return ExecCmd(src, &ExecToolParams{Scrubber: s})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &secret.Scrubber{}
+			_, err := newCmd(s)
+			require.NoError(t, err)
+			require.Equal(t, "alice xxxxx", s.Scrub("alice envSecret9"))
+		})
+	}
+}
+
+// TestRegisterPassword checks that a password isn't masked if it's the same as a
+// name that errors have to be able to show.
+func TestRegisterPassword(t *testing.T) {
+	tu.IsolatePostgres(t)
+	for _, tc := range []struct {
+		password string
+		want     string
+	}{
+		{"hunter2", "xxxxx"},
+		{"alice", "alice"},
+		{"sakila", "sakila"},
+		{"db1.example", "db1.example"},
+		{"db2.example", "db2.example"},
+		{"postgres", "postgres"},
+	} {
+		t.Run(tc.password, func(t *testing.T) {
+			cfg, err := pgconn.ParseConfig("postgres://alice@db1.example,db2.example/sakila?sslmode=disable")
+			require.NoError(t, err)
+			cfg.Password = tc.password
+
+			s := &secret.Scrubber{}
+			registerPassword(s, cfg)
+			require.Equal(t, tc.want, s.Scrub(tc.password))
+			registerPassword(nil, cfg)
+		})
+	}
+}
+
+func TestWithSchema_KeepsScrubber(t *testing.T) {
+	d := &driveri{log: lgt.New(t), scrubber: &secret.Scrubber{}}
+	require.Same(t, d.scrubber, d.withSchema("reports").scrubber)
 }
 
 func TestGetPoolConfig_InvalidSSLModeEnvar(t *testing.T) {
 	t.Setenv("PGSSLMODE", "SYNTHETIC_SSL_MODE")
-	_, err := getPoolConfig(&source.Source{Location: "postgres://alice@localhost/db"}, false)
+	_, err := getPoolConfig(&source.Source{
+		Location: location.Parse(drivertype.None, "postgres://alice@localhost/db"),
+	}, false)
 	require.ErrorContains(t, err, "sslmode")
 	require.NotContains(t, fmt.Sprintf("%+v", err), "SYNTHETIC_SSL_MODE")
 	require.Nil(t, errors.Unwrap(err))

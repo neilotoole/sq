@@ -9,14 +9,20 @@ import (
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/timez"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // Printing describes color and pretty-printing options.
 type Printing struct {
+	// Scrubber masks secrets in error text. It's nil-safe.
+	Scrubber *secret.Scrubber
+
 	// GeneratedAt is the time the output was generated (UTC). When non-zero,
 	// inspect's Markdown/HTML schema documents include a provenance line
 	// ("`sq inspect` @ `<timestamp>`"). A zero value omits it (e.g. in unit
@@ -439,6 +445,18 @@ func (pr *Printing) SetTheme(p *theme.Palette) {
 	pr.enableStyles(!pr.monochrome)
 }
 
+// LocText returns the function that writes a source location for output:
+// location.Loc.Display, which masks secrets, if pr.Redact is true, and otherwise
+// location.Loc.Reveal. Redact is false in a zero Printing. The lint rule that
+// limits which files may read a location's raw text doesn't see calls of the
+// returned function, so use it only for output that the user asked for.
+func (pr *Printing) LocText() func(location.Loc) string {
+	if pr.Redact {
+		return location.Loc.Display
+	}
+	return location.Loc.Reveal
+}
+
 // Theme returns the resolved theme pr's styles are built from.
 func (pr *Printing) Theme() *theme.Palette {
 	return pr.palette
@@ -534,6 +552,7 @@ func (pr *Printing) Clone() *Printing {
 	}
 
 	pr2 := &Printing{
+		Scrubber:               pr.Scrubber,
 		NewBufferFn:            pr.NewBufferFn,
 		monochrome:             pr.monochrome,
 		StripANSI:              pr.StripANSI,
@@ -567,6 +586,19 @@ func (pr *Printing) Clone() *Printing {
 	}
 
 	return pr2
+}
+
+// ErrText returns err's message, scrubbed, or "" if err is nil.
+func (pr *Printing) ErrText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return pr.Scrubber.Scrub(err.Error())
+}
+
+// HumanErrText returns errz.HumanMessage(err), scrubbed.
+func (pr *Printing) HumanErrText(err error) string {
+	return pr.Scrubber.Scrub(errz.HumanMessage(err))
 }
 
 // LogValue implements slog.LogValuer.

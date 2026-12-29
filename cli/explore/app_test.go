@@ -17,6 +17,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -292,6 +293,22 @@ func TestModel_ReloadAndErrors(t *testing.T) {
 	require.NotContains(t, m.content(), "stale")
 	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: "b", err: errors.New("missing table")})
 	require.Contains(t, m.content(), "missing table")
+}
+
+// scrubbing gives m's Printing a scrubber that masks values.
+func scrubbing(m *Model, values ...string) {
+	m.cfg.Pr.Scrubber = &secret.Scrubber{}
+	m.cfg.Pr.Scrubber.Add(values...)
+}
+
+func TestModel_NoticeScrubbed(t *testing.T) {
+	m := newTestModel(t)
+	scrubbing(m, "hunter2pass")
+	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"film"}})
+	m.schema.pending = &fkTarget{table: m.schema.table("film"), incoming: &metadata.ForeignKey{}}
+	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: "film", err: errors.New("bad hunter2pass")})
+	require.Contains(t, m.notice, "! bad xxxxx")
+	require.NotContains(t, m.notice, "hunter2pass")
 }
 
 func TestModel_Preview(t *testing.T) {

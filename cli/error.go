@@ -112,7 +112,8 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 	var errOut io.Writer
 	var pr *output.Printing
 	if ru != nil && ru.Stdout != nil && ru.Stderr != nil {
-		outCfg := getOutputConfig(cmd, ru.Files, clnup, fm, opts, ru.Theme, ru.Stdout, ru.Stderr)
+		outCfg := getOutputConfig(cmd, ru.Files, clnup, fm, opts, ru.Theme, ru.Stdout, ru.Stderr,
+			ru.SecretRegistry.Scrubber())
 		if outCfg != nil {
 			errOut, pr = outCfg.errOut, outCfg.errOutPr
 		}
@@ -127,6 +128,9 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		// the fallback never writes ANSI codes to a redirected stderr.
 		pr = output.NewPrinting()
 		pr.EnableColor(false)
+		if ru != nil {
+			pr.Scrubber = ru.SecretRegistry.Scrubber()
+		}
 	}
 
 	// Execute the cleanup before we print the error.
@@ -145,9 +149,10 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 }
 
 // commandErrorForLog removes sensitive subprocess diagnostics and omits
-// errors from commands using --arg. Both can include SQL or argument values.
+// errors from commands using --arg or --argjson. Both can include SQL or
+// argument values.
 func commandErrorForLog(cmd *cobra.Command, err error) error {
-	if cmdFlagChanged(cmd, flag.Arg) {
+	if cmdFlagChanged(cmd, flag.Arg) || cmdFlagChanged(cmd, flag.ArgJSON) {
 		return nil
 	}
 	return execz.ErrorForLog(err)
@@ -168,6 +173,8 @@ func humanizeError(err error) error {
 		return nil
 	}
 
+	scriptErr, isScriptErr := errors.AsType[*libsq.ScriptError](err)
+
 	switch {
 	// Friendlier messages for context errors. These take precedence
 	// over the HumanReadable check below: cancellation and timeout
@@ -184,6 +191,11 @@ func humanizeError(err error) error {
 	case errors.Is(err, context.Canceled) && keepCanceledErr(err):
 		// A canceled write that may have changed the destination keeps its
 		// message, which says what was written.
+	case errors.Is(err, context.Canceled) && isScriptErr && scriptErr.Line > 0:
+		// The statement, and those before it, may have changed the database.
+		err = errz.New("sql: " + scriptErr.Report())
+	case errors.Is(err, context.Canceled) && isScriptErr && scriptErr.Completed() > 0:
+		err = errz.New("sql: " + scriptErr.Report() + ": canceled")
 	case errors.Is(err, context.Canceled):
 		err = errz.New("canceled")
 	case errors.Is(err, context.DeadlineExceeded):
@@ -203,10 +215,14 @@ func humanizeError(err error) error {
 	// supplies its own concise user-facing message, replacing the full
 	// rendered chain (which remains in the log and in verbose output). The
 	// report of a failed --insert stays in front of it, so that the counts of
-	// the rows it wrote aren't lost with the chain (#1858, #2168).
+	// the rows it wrote aren't lost with the chain (#1858, #2168). For a SQL
+	// script, that's where it failed.
 	if hr, ok := errors.AsType[errz.HumanReadable](err); ok {
 		if pwe, ok := errors.AsType[*libsq.PartialWriteError](err); ok {
 			return errz.New(pwe.Report() + ": " + hr.HumanError())
+		}
+		if isScriptErr {
+			return errz.New("sql: " + scriptErr.Report() + ": " + hr.HumanError())
 		}
 		return errz.New(hr.HumanError())
 	}

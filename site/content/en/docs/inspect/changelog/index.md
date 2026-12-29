@@ -2,7 +2,7 @@
 title: Inspect output changelog
 linkTitle: Output changelog
 description: Changes to sq inspect output by release, and how to update your scripts.
-weight: 1226
+weight: 1227
 preview_revision: rev4
 toc: true
 url: /docs/inspect/changelog
@@ -24,10 +24,12 @@ a change that can break a script.
 
 ## Unreleased {#unreleased}
 
-Most of these changes affect SQL Server, or Oracle and ClickHouse sources that set a schema. On SQL
+Check the keys and value types your scripts read from `--dbprops` on ClickHouse, Oracle, rqlite,
+SQLite and DuckDB. On rqlite, the server and SQLite versions now have separate fields. On SQL
 Server, check any script that adds up the row counts of views or reads the indexes of partitioned
 tables. On Oracle and ClickHouse, the database properties now match the schema you set, and a source
-whose saved schema doesn't exist is now an error.
+whose saved schema doesn't exist is now an error. On Postgres, SQL Server, MySQL, ClickHouse and
+Oracle, check any script that reads connection parameters from `location`.
 
 ### All commands
 
@@ -35,6 +37,30 @@ This change affects every `sq inspect` command.
 
 - ☢️ Oracle and ClickHouse: it's now an error if the source's `schema` field names a schema that
   doesn't exist. Before, the output had no tables. Correct the field, or remove it. ([#2351])
+
+### Source output
+
+These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
+([field reference](/docs/inspect/source)).
+
+- ☢️ rqlite's `db_version`, `db_semver` and `db_product` now describe the server. If the version is
+  unavailable, allow for an empty `db_version` and a missing `db_semver`. ([#2357])
+- ☢️ Postgres, SQL Server, MySQL, ClickHouse and Oracle:
+  [`location`](/docs/inspect/source#source-location) now shows the value of a connection parameter
+  only if `sq` knows that it's safe to show, as for Postgres's `sslmode`. Any other value, such as
+  that of Postgres's `options`, is now `xxxxx`. More locations are now masked in full, and such a URL
+  now keeps its scheme, as in `mysql://xxxxx`. Before, it was `xxxxx`. To get the text, add
+  `--reveal`. ([#2426], [#2493])
+- rqlite's [`db_dialect`](/docs/inspect/source#source-db_dialect) now identifies SQLite. For the
+  SQLite version, switch from `db_version` to `db_dialect.version`, or from `db_semver` to
+  `db_dialect.semver`. ([#2357])
+- DuckDB and rqlite now include [`db_properties`](/docs/inspect/source#source-db_properties) in
+  verbose JSON and YAML. Use `--overview -v` for the version and settings together. ([#2357])
+- With `--expand`, [`location`](/docs/inspect/source#source-location) now masks a secret parameter,
+  such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as
+  `${a:b}`. Before, the value was shown. To show it, add `--reveal`. On databases other than
+  Postgres, SQL Server, MySQL, ClickHouse and Oracle, other expanded text of that shape can be
+  escaped, such as `$%7Ba:b%7D`, or the whole location can be masked as `xxxxx`. ([#2409], [#2493])
 
 ### Table output
 
@@ -50,15 +76,41 @@ These changes affect `sq inspect @sales.orders`, and each table listed by `sq in
 - SQL Server: `clause` of a [check constraint](/docs/inspect/table#check-constraints) can now be
   empty, and `definition` of a [trigger](/docs/inspect/table#triggers) can now be missing, if SQL
   Server hides them from the login. Before, `sq inspect` failed. ([#2288])
+- SQLite: a virtual table that `sq` can't read, such as one that needs a missing extension, is now
+  listed with an [`error`](/docs/inspect/table#table-error) and a
+  [`definition`](/docs/inspect/table#table-definition), and its `row_count` is `-1`. Before,
+  `sq inspect` failed for the whole source. If you need every table to be readable, check for
+  `error`. ([#2474])
 
 ### DB props output
 
-This change affects `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbprops)), and the
-`db_properties` field of `sq inspect @sales --verbose`.
+These changes affect `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbprops)) and
+`db_properties` in verbose source and overview output. For the source fields below, use
+`sq inspect @sales --overview`. The SQLite changes also apply to
+[document sources](/docs/concepts#document-source) backed by SQLite.
 
-- ☢️ Oracle and ClickHouse: if you set a schema with `--src.schema` or the source's `schema` field,
-  `current_schema` on Oracle and `database` on ClickHouse now report that schema. Before, they
-  reported the connection's own schema. ([#2351])
+- ☢️ ClickHouse `--dbprops` now lists non-obsolete session settings. The `version` key is gone and
+  `database` appears only on servers with that setting. Read `db_version` and `catalog` from the
+  overview. ([#2357])
+- ☢️ Oracle `--dbprops` now lists initialization parameters if the login can read `V$PARAMETER`.
+  Otherwise, it keeps the old fields. For either login, read `catalog`, `schema` and `db_version`
+  from the overview in place of `db_name`, `current_schema` and `version`. ([#2357])
+- ☢️ Oracle's `current_schema` and ClickHouse's `database`, when present, now reflect the schema
+  you set with `--src.schema` or the source's `schema` field. Before, they reported the connection's
+  default schema. ([#2351], [#2357])
+- ☢️ rqlite `--dbprops` now lists SQLite pragmas. Replace `sqlite_version` with
+  `db_dialect.version` from the overview. ([#2357])
+- ☢️ SQLite's `compile_options` and `module_list` now contain all values. Iterate over each array
+  instead of reading a single string. ([#2357])
+- ☢️ SQLite `--dbprops` now omits `pragma_list`. Use the keys of the properties object to list
+  the pragmas returned. ([#2357])
+- ☢️ SQLite `--dbprops` now fails if a table or view hides a pragma function it calls. Before,
+  it could print rows from that object. Use `--overview` without `-v` to skip properties. ([#2357])
+- ☢️ DuckDB `--dbprops` now returns numbers and booleans where it previously returned strings.
+  Update type checks and remove string conversions for those settings. ([#2357])
+- ☢️ DuckDB `--dbprops` now masks [recognized credentials](/docs/inspect/dbprops) with `xxxxx`.
+  Read credentials from your original configuration. ([#2357])
+- ClickHouse `--dbprops` now masks URLs containing recognized credentials with `xxxxx`. ([#2357])
 
 ### Catalogs output
 
@@ -327,3 +379,8 @@ each revision.
 [#2288]: https://github.com/neilotoole/sq/pull/2288
 [#2319]: https://github.com/neilotoole/sq/pull/2319
 [#2351]: https://github.com/neilotoole/sq/pull/2351
+[#2357]: https://github.com/neilotoole/sq/pull/2357
+[#2409]: https://github.com/neilotoole/sq/pull/2409
+[#2426]: https://github.com/neilotoole/sq/pull/2426
+[#2474]: https://github.com/neilotoole/sq/pull/2474
+[#2493]: https://github.com/neilotoole/sq/pull/2493

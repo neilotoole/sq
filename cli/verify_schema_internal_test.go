@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // openOptsDriver records the options of the source passed to Open, which then
@@ -40,10 +41,10 @@ func TestVerifySourceCatalogSchema_BaseOptions(t *testing.T) {
 		Grips:  driver.NewGrips(fakePingProvider{drvr: drvr}, nil, nil, nil),
 	}
 	src := &source.Source{
-		Handle:  "@fake",
-		Type:    drivertype.Pg,
-		Schema:  "public",
-		Options: options.Options{maxOpen: 7},
+		Handle:   "@fake",
+		Location: location.Parse(drivertype.Pg, ""),
+		Schema:   "public",
+		Options:  options.Options{maxOpen: 7},
 	}
 
 	err := verifySourceCatalogSchema(t.Context(), ru, src, driver.ModeReadOnly)

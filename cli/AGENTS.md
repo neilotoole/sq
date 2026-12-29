@@ -32,3 +32,17 @@ suggesting existing paths would only offer names the command rejects.
 
 Add a completion test with the command, using the `testComplete` helper (see
 the existing `*_Completion` tests).
+
+## Exit codes
+
+A command that returns an error exits with `1`. To use another code, wrap the error with
+`errz.WithExitCode`. If the command has already printed the problem as its result, as `sq ping`
+does, return `errz.ErrNoMsg`: `sq` exits with `1` and prints no error message.
+
+`sq diff` keeps `1` for a difference, so all its errors exit with `2`. If any other command
+returns an `*exec.ExitError`, even a wrapped one, `sq` exits with that program's code, or with `1`
+if a signal killed the program.
+
+Scripts depend on these codes. If you add or change one, update `exitCodesHelp` in
+[`help_root.go`](./help_root.go), the [Errors page](../site/content/en/docs/errors/index.md) and the
+[`sq` skill](../plugins/sq/skills/sq/SKILL.md).

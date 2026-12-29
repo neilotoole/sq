@@ -21,7 +21,8 @@ func errw(err error) error {
 		return driver.NewNotExistError(err, name)
 	}
 	if errors.Is(err, gocql.ErrUseStmt) {
-		return errz.New("cassandra: USE isn't supported")
+		// The driver executes a valid one itself: see conn.use.
+		return errz.New("cassandra: invalid USE statement")
 	}
 	if errors.Is(err, gocql.ErrTimeoutNoResponse) && !errz.Has[*timeoutError](err) {
 		return errz.Err(&timeoutError{err})

@@ -52,13 +52,14 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 
 	// The conn is open, and nothing else uses client yet. From here on, each
 	// request has the context of its query.
-	client.Transport = c.transport
+	guard := &writeGuard{inner: c.transport}
+	client.Transport = guard
 
 	// Wrap with sqConn (matching sqDriver.Open) so the
 	// ColumnTypeDatabaseTypeName enrichment from sqRows is in
 	// effect. Without this wrap, every column kind resolves to
 	// kind.Unknown.
-	return &sqConn{Conn: &stdlib.Conn{Connection: conn}}, nil
+	return &sqConn{Conn: &stdlib.Conn{Connection: conn}, guard: guard}, nil
 }
 
 // Driver implements driver.Connector. Returns sqDriver (the same

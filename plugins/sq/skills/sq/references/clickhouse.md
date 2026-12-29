@@ -4,7 +4,7 @@
 
 ## Supported versions
 
-25.8, 26.3, 26.8 and 26.11 are tested in CI, using the
+25.8, 26.3, 26.8 and 26.12 are tested in CI, using the
 [sakiladb/clickhouse](https://github.com/sakiladb/clickhouse) images.
 
 **Canonical docs:** [ClickHouse driver](https://sq.io/docs/drivers/clickhouse/)
@@ -26,6 +26,15 @@ sq add -p 'clickhouse://user@host:9000/database' --handle @ch
 **Connection pattern:** `clickhouse://username@hostname:port/database` with optional `?param=value`; use `-p` for the password.
 
 Default ports: native **9000** (non-TLS), **9440** (TLS when `secure=true`). If the port is omitted, `sq` applies the default for the security mode.
+
+## SQL scripts
+
+Run a script with `sq sql --src @ch --script schema.sql`. It can have the data for an `INSERT` in
+another format, as in `INSERT INTO t FORMAT CSV`. That data ends at a blank line, or at the end of
+the script, and not at a semicolon. `FROM INFILE`, `input()` and `INTO OUTFILE` aren't supported.
+ClickHouse has no transactions by default, so if a statement fails, what ran before it stays. Many
+small `INSERT` statements are slow: put many rows in each. A statement that takes over five minutes
+fails, unless the source's location has a longer `read_timeout`, such as `?read_timeout=1h`.
 
 ## Behavior notes (summary)
 
