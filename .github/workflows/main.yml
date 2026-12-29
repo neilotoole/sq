@@ -889,9 +889,9 @@ jobs:
     # db-integration.yml, so one flaky leg can be rerun alone.
     #
     # Waits for release-verify, which checks the release notes and the schema
-    # release, but not for lint. These are the last tests to finish, so waiting
-    # for lint delayed the whole release by about 6 minutes (gh #2520). publish
-    # and docker-publish still need lint.
+    # release, but not for lint. These are the last tests that publish waits
+    # for, and waiting for lint started them about 6 minutes later (gh #2520).
+    # publish and docker-publish still need lint.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [release-verify]
     uses: ./.github/workflows/db-integration.yml

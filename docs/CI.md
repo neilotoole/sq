@@ -273,7 +273,7 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   CHANGELOG section fails within seconds, then runs the
   [JSON Schema release checks](#json-schema-release-checks). The `db-release*` jobs wait for it, but
   not for `lint`, which takes several minutes longer. If `lint` fails on a tag, the database tests
-  are already running, but nothing is published.
+  may already be running, but nothing is published.
 - `db-release`, `db-release-databricks`, `db-release-bigquery`, `publish`, `release-provenance`, and
   the `docker-publish*` and `test-install*` jobs: see [Release](#release).
 

@@ -363,10 +363,11 @@ The tag run fails early if the section is missing or uses an
 `[#N]` reference with no link definition at the bottom of `CHANGELOG.md`.
 
 Pushing the tag triggers the release path of the **Main Pipeline**
-([`main.yml`](../.github/workflows/main.yml)): the full suites, every SQL engine at every supported
-version, Databricks and BigQuery, then the GoReleaser builds, `publish`, the Docker image, and the
-post-publish install checks. When the GitHub release is published, sq.io redeploys. For the
-job-by-job detail, see [`CI.md`](./CI.md#on-a-release-tag).
+([`main.yml`](../.github/workflows/main.yml)). The GoReleaser builds run alongside the tests: the
+full suites, every SQL engine at every supported version, Databricks and BigQuery. Once they all
+pass, `publish` and the Docker image jobs run, then the post-publish install checks. When the GitHub
+release is published, sq.io redeploys. For the job-by-job detail, see
+[`CI.md`](./CI.md#on-a-release-tag).
 
 ### Release asset names
 
