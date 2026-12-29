@@ -171,7 +171,7 @@ func (c *Collection) Add(src *Source) error {
 
 // requireCanAdd returns an error if a source with the given handle can't be
 // added to c, because of an existing handle or group. It's case-sensitive: see
-// requireNoCaseConflict.
+// caseChecker.
 func (c *Collection) requireCanAdd(handle string) error {
 	if c.isExistingHandle(handle) {
 		return errz.Errorf("conflict: source with handle %s already exists", handle)
@@ -234,7 +234,7 @@ func (c *Collection) ValidNewHandle(handle string) error {
 	if err := c.requireLowercase(handle, ""); err != nil {
 		return err
 	}
-	return c.requireNoCaseConflict(handle)
+	return c.newCaseChecker().check("", handle)
 }
 
 // requireLowercase returns an error if ref, a new handle or group, has a name
@@ -268,50 +268,85 @@ func (c *Collection) requireLowercase(ref, keep string) error {
 	return nil
 }
 
-// requireNoCaseConflict returns an error if newHandle, or a new group that it's
-// in, differs only by case from an existing handle, or if newHandle differs
-// only by case from an existing group. On a case-insensitive filesystem, such
-// handles share a cache dir, so clearing one's cache clears the other's.
+// caseChecker checks new handles for a conflict with an existing handle or group
+// that differs only by case. On a case-insensitive filesystem, such handles share
+// a cache dir, so clearing one's cache clears the other's.
 //
-// For a rename, moving is the sources that are being renamed: their old handles
-// can't conflict.
+// A conflict that the config already has isn't an error, because an older sq
+// allowed them, and the user must be able to fix one name at a time. If there's
+// both @Prod and @prod/a, then @prod/b doesn't add a conflict, and if there's
+// both @Csv and @CSV, then @Csv can become @csv.
 //
-// A group that already exists isn't checked. A config from an older sq can have
-// both @Prod and @prod/a, and @prod/b doesn't add a conflict to that.
-//
-// Groups that differ only by case are allowed: their sources have separate
-// cache dirs, and it lets a user move sources from Prod to prod one at a time.
-func (c *Collection) requireNoCaseConflict(newHandle string, moving ...*Source) error {
-	differ := func(a, b string) bool { return a != b && strings.EqualFold(a, b) }
+// Groups that differ only by case are allowed: their sources have separate cache
+// dirs, and it lets a user move sources from Prod to prod one at a time.
+type caseChecker struct {
+	// handles and groups hold the names that a new handle can conflict with,
+	// without "@", keyed by the lowercase name.
+	handles, groups map[string][]string
 
-	var newGroups []string
-	for g := groupFromHandle(newHandle); g != ""; g = groupFromHandle("@" + g) {
-		if !c.isExistingGroup(g) {
-			newGroups = append(newGroups, g)
-		}
+	// existingGroups are all the groups before any rename.
+	existingGroups map[string]bool
+}
+
+// newCaseChecker returns a caseChecker for adding a source to c, or for renaming
+// the sources in moving. Their old handles can't conflict.
+func (c *Collection) newCaseChecker(moving ...*Source) *caseChecker {
+	cc := &caseChecker{
+		handles:        map[string][]string{},
+		groups:         map[string][]string{},
+		existingGroups: map[string]bool{},
+	}
+	for _, g := range c.groups() {
+		cc.existingGroups[g] = true
 	}
 
 	others := c.without(moving...)
-	for _, existing := range others.handles() {
-		if differ(newHandle, existing) {
-			return errz.Errorf("conflict: new handle %s differs only by case from existing handle %s",
-				newHandle, existing)
+	for _, h := range others.handles() {
+		key := strings.ToLower(h[1:])
+		cc.handles[key] = append(cc.handles[key], h[1:])
+	}
+	for _, g := range others.groups() {
+		key := strings.ToLower(g)
+		cc.groups[key] = append(cc.groups[key], g)
+	}
+	return cc
+}
+
+// check returns an error if newHandle, or a new group that it's in, differs only
+// by case from an existing handle, or if newHandle differs only by case from an
+// existing group. For a rename, oldHandle is the source's old handle: if it
+// already had the same conflict, that's not an error. Otherwise, it's empty.
+func (cc *caseChecker) check(oldHandle, newHandle string) error {
+	oldKey := strings.ToLower(strings.TrimPrefix(oldHandle, "@"))
+	name := newHandle[1:]
+
+	if key := strings.ToLower(name); key != oldKey {
+		if h, ok := differsByCase(cc.handles[key], name); ok {
+			return errz.Errorf("conflict: new handle %s differs only by case from existing handle @%s",
+				newHandle, h)
 		}
-		for _, g := range newGroups {
-			if differ("@"+g, existing) {
-				return errz.Errorf("conflict: group %q differs only by case from existing handle %s",
-					g, existing)
-			}
+		if g, ok := differsByCase(cc.groups[key], name); ok {
+			return errz.Errorf("conflict: new handle %s differs only by case from existing group %q",
+				newHandle, g)
 		}
 	}
 
-	for _, existing := range others.groups() {
-		if differ(newHandle[1:], existing) {
-			return errz.Errorf("conflict: new handle %s differs only by case from existing group %q",
-				newHandle, existing)
+	for g := groupFromHandle(newHandle); g != ""; g = groupFromHandle("@" + g) {
+		key := strings.ToLower(g)
+		if cc.existingGroups[g] || strings.HasPrefix(oldKey, key+"/") {
+			continue
+		}
+		if h, ok := differsByCase(cc.handles[key], g); ok {
+			return errz.Errorf("conflict: group %q differs only by case from existing handle @%s", g, h)
 		}
 	}
 	return nil
+}
+
+// differsByCase returns the first of names that isn't name. The names are the
+// same as name, ignoring case.
+func differsByCase(names []string, name string) (string, bool) {
+	return lo.Find(names, func(s string) bool { return s != name })
 }
 
 // isTakenIgnoringCase returns true if there's a handle (without its "@") or a
@@ -357,9 +392,8 @@ func (c *Collection) Active() *Source {
 // RenameSource renames oldHandle to newHandle.
 // If the source was the active source, it remains so (under
 // the new handle).
-// If the source's group was the active group and oldHandle was
-// the only member of the group, newHandle's group becomes
-// the new active group.
+// If the source was the only one in the active group, or in a
+// subgroup of it, newHandle's group becomes the new active group.
 func (c *Collection) RenameSource(oldHandle, newHandle string) (*Source, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -392,11 +426,11 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 		return nil, err
 	}
 
-	if err = c.requireNoCaseConflict(newHandle, src); err != nil {
+	if err = c.newCaseChecker(src).check(oldHandle, newHandle); err != nil {
 		return nil, err
 	}
 
-	oldGroup := src.Group()
+	activeGroupExisted := c.isExistingGroup(c.activeGroup())
 
 	// Do the actual renaming of the handle.
 	src.Handle = newHandle
@@ -407,14 +441,10 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 		}
 	}
 
-	if oldGroup == c.activeGroup() {
-		// oldGroup was the active group
-		if err = c.requireGroupExists(oldGroup); err != nil {
-			// oldGroup no longer exists, so...
-			// we set the
-			if err = c.setActiveGroup(src.Group()); err != nil {
-				return nil, err
-			}
+	if activeGroupExisted && !c.isExistingGroup(c.activeGroup()) {
+		// src was the only source in the active group, or below it.
+		if err = c.setActiveGroup(src.Group()); err != nil {
+			return nil, err
 		}
 	}
 
@@ -432,7 +462,7 @@ func (c *Collection) without(srcs ...*Source) *Collection {
 
 // requireNoConflict returns an error if a source with handle newHandle can't
 // be in c, because of an existing handle or group. It's case-sensitive: see
-// requireNoCaseConflict.
+// caseChecker.
 func (c *Collection) requireNoConflict(newHandle string) error {
 	if c.isExistingHandle(newHandle) {
 		return errz.Errorf("conflict: new handle %s already exists", newHandle)
@@ -450,7 +480,8 @@ func (c *Collection) requireNoConflict(newHandle string) error {
 // is returned. This effectively "moves" sources in oldGroup to newGroup,
 // by renaming those sources. If the active source is one of them, it
 // remains active. If the active group is oldGroup or below it, the active
-// group is renamed too. If an error is returned, c is unchanged.
+// group is renamed too. If oldGroup had the only sources in the active group,
+// newGroup becomes the active group. If an error is returned, c is unchanged.
 //
 // Any new name in newGroup must be lowercase. The names below oldGroup stay as
 // they are.
@@ -512,13 +543,15 @@ func (c *Collection) RenameGroup(oldGroup, newGroup string) ([]*Source, error) {
 		return nil, err
 	}
 
-	for _, newHandle := range newHandles {
-		if err = c.requireNoCaseConflict(newHandle, srcs...); err != nil {
+	cc := c.newCaseChecker(srcs...)
+	for i, src := range srcs {
+		if err = cc.check(src.Handle, newHandles[i]); err != nil {
 			return nil, err
 		}
 	}
 
 	activeSrc := c.active()
+	activeGroupExisted := c.isExistingGroup(c.activeGroup())
 	for i, src := range srcs {
 		src.Handle = newHandles[i]
 	}
@@ -531,6 +564,8 @@ func (c *Collection) RenameGroup(oldGroup, newGroup string) ([]*Source, error) {
 		if c.data.ActiveGroup == "" {
 			c.data.ActiveGroup = "/"
 		}
+	} else if activeGroupExisted && !c.isExistingGroup(c.activeGroup()) {
+		return srcs, c.setActiveGroup(newGroup)
 	}
 
 	return srcs, nil
@@ -734,11 +769,6 @@ func (c *Collection) remove(handle string) error {
 
 	if c.data.ActiveSrc == handle {
 		c.data.ActiveSrc = ""
-	}
-
-	if len(c.data.Sources) == 1 {
-		c.data.Sources = c.data.Sources[0:0]
-		return nil
 	}
 
 	pre := c.data.Sources[:i]

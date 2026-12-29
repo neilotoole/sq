@@ -218,6 +218,21 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 		require.Equal(t, csvPath, src.Location.Reveal())
 	})
 
+	// Another run adds a source whose handle differs only by case. A new sq can't
+	// add @Csv, but an older one can.
+	t.Run("handle_taken_in_other_case", func(t *testing.T) {
+		ctx := noLockWaitContext(t)
+		tr := testrun.New(ctx, t, nil)
+		stale := testrun.New(ctx, t, tr)
+		testrun.New(ctx, t, tr).Add(
+			source.Source{Handle: "@Csv", Location: location.Parse(drivertype.CSV, csvPath)},
+		)
+
+		err := stale.Exec("add", csvPath, "--handle", "@csv")
+		require.ErrorContains(t, err, "differs only by case from existing handle @Csv")
+		require.Equal(t, []string{"@Csv"}, testrun.New(ctx, t, tr).Run.Config.Collection.Handles())
+	})
+
 	// A handle that can't be added is rejected before the ping, which creates a
 	// SQLite file that doesn't exist.
 	t.Run("conflict_before_ping", func(t *testing.T) {
@@ -231,6 +246,10 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 
 		err := testrun.New(ctx, t, tr).Exec("add", "sqlite3://"+filepath.ToSlash(dbPath), "--handle", "@prod")
 		require.ErrorContains(t, err, "clashes with existing group")
+		require.NoFileExists(t, dbPath)
+
+		err = testrun.New(ctx, t, tr).Exec("add", "sqlite3://"+filepath.ToSlash(dbPath), "--handle", "@New")
+		require.ErrorContains(t, err, "must be lowercase")
 		require.NoFileExists(t, dbPath)
 	})
 

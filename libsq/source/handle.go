@@ -309,12 +309,11 @@ func finalizeSuggestedHandle(coll *Collection, name string) string {
 		name = "h" + name
 	}
 
-	g := coll.ActiveGroup()
-	switch g {
-	case "/", "":
-		g = ""
-	default:
-		g += "/"
+	// If the active group no longer exists, which an older sq could cause, use
+	// the root group.
+	var g string
+	if active := coll.ActiveGroup(); active != RootGroup && coll.IsExistingGroup(active) {
+		g = active + "/"
 	}
 
 	base := "@" + g + name

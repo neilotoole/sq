@@ -210,6 +210,40 @@ func TestCollection_Rename_case(t *testing.T) {
 			wantErr: `group "prod" differs only by case from existing handle @Prod`,
 		},
 		{
+			name: "source_moves_below_its_own_uppercase_name", existing: []string{"@MyData"},
+			rename: renameSource("@MyData", "@MyData/csv"), wantErr: `new name "MyData" must be lowercase`,
+		},
+		// These configs already have a conflict, which the rename doesn't add to.
+		{
+			name: "source_with_case_conflict_to_lowercase", existing: []string{"@Csv", "@CSV"},
+			rename: renameSource("@Csv", "@csv"), want: []string{"@csv", "@CSV"},
+		},
+		{
+			name: "source_with_case_conflict_with_group_to_lowercase", existing: []string{"@Prod", "@PROD/x"},
+			rename: renameSource("@Prod", "@prod"), want: []string{"@prod", "@PROD/x"},
+		},
+		{
+			name: "group_with_case_conflict_with_source_to_lowercase", existing: []string{"@Prod", "@PROD/x"},
+			rename: renameGroup("PROD", "prod"), want: []string{"@Prod", "@prod/x"},
+		},
+		{
+			name: "source_from_group_with_case_conflict", existing: []string{"@Prod", "@PROD/x", "@PROD/y"},
+			rename: renameSource("@PROD/x", "@prod/x"), want: []string{"@Prod", "@prod/x", "@PROD/y"},
+		},
+		{
+			name: "merge_groups_with_case_conflict", existing: []string{"@Dev/Csv", "@dev/csv"},
+			rename: renameGroup("Dev", "dev"), want: []string{"@dev/Csv", "@dev/csv"},
+		},
+		// Another source's conflict doesn't excuse a new one.
+		{
+			name: "group_member_adds_case_conflict", existing: []string{"@Dev/a", "@Dev/Csv", "@prod/A"},
+			rename: renameGroup("Dev", "prod"), wantErr: "new handle @prod/a differs only by case from existing handle @prod/A",
+		},
+		{
+			name: "source_with_case_conflict_adds_another", existing: []string{"@Csv", "@CSV", "@Tsv"},
+			rename: renameSource("@Csv", "@tsv"), wantErr: "differs only by case from existing handle @Tsv",
+		},
+		{
 			name: "group_to_itself", existing: []string{"@Prod/a", "@prod/a", "@Prod/b"},
 			rename: renameGroup("prod", "prod"), want: []string{"@Prod/a", "@prod/a", "@Prod/b"},
 		},
@@ -308,4 +342,96 @@ func TestSuggestHandle_reservedActiveGroup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "@active/actor", got)
 	require.ErrorContains(t, coll.ValidNewHandle(got), "reserved")
+}
+
+// TestCollection_activeGroupRemoved verifies that the active group is reset when
+// its last source is moved out or removed, including one in a subgroup.
+func TestCollection_activeGroupRemoved(t *testing.T) {
+	testCases := []struct {
+		name     string
+		existing []string
+		active   string
+		do       func(*source.Collection) error
+		want     string
+	}{
+		{
+			name: "remove_only_source", existing: []string{"@Dev/x"}, active: "Dev",
+			do: func(coll *source.Collection) error { return coll.Remove("@Dev/x") }, want: "/",
+		},
+		{
+			name: "remove_group", existing: []string{"@dev/sub/x", "@y"}, active: "dev",
+			do: func(coll *source.Collection) error {
+				_, err := coll.RemoveGroup("dev/sub")
+				return err
+			},
+			want: "/",
+		},
+		{
+			name: "rename_source_in_subgroup", existing: []string{"@dev/sub/x"}, active: "dev",
+			do: func(coll *source.Collection) error {
+				_, err := coll.RenameSource("@dev/sub/x", "@x")
+				return err
+			},
+			want: "/",
+		},
+		{
+			name: "move_source_in_subgroup", existing: []string{"@dev/sub/x"}, active: "dev",
+			do: func(coll *source.Collection) error {
+				_, err := coll.MoveHandleToGroup("@dev/sub/x", "prod")
+				return err
+			},
+			want: "prod",
+		},
+		{
+			name: "rename_subgroup_to_root", existing: []string{"@dev/sub/x"}, active: "dev",
+			do: func(coll *source.Collection) error {
+				_, err := coll.RenameGroup("dev/sub", "/")
+				return err
+			},
+			want: "/",
+		},
+		{
+			name: "rename_subgroup", existing: []string{"@dev/sub/x"}, active: "dev",
+			do: func(coll *source.Collection) error {
+				_, err := coll.RenameGroup("dev/sub", "prod")
+				return err
+			},
+			want: "prod",
+		},
+		{
+			name: "active_group_still_exists", existing: []string{"@dev/sub/x", "@dev/y"}, active: "dev",
+			do: func(coll *source.Collection) error {
+				_, err := coll.RenameGroup("dev/sub", "prod")
+				return err
+			},
+			want: "dev",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			coll := newCollection(t, tc.existing...)
+			require.NoError(t, coll.SetActiveGroup(tc.active))
+			require.NoError(t, tc.do(coll))
+			require.Equal(t, tc.want, coll.ActiveGroup())
+			require.True(t, coll.IsExistingGroup(coll.ActiveGroup()))
+		})
+	}
+}
+
+// TestSuggestHandle_missingActiveGroup verifies that a config whose active group
+// doesn't exist, which an older sq could save, gets a handle in the root group.
+func TestSuggestHandle_missingActiveGroup(t *testing.T) {
+	for _, group := range []string{"Dev", "dev", "active"} {
+		t.Run(group, func(t *testing.T) {
+			coll := &source.Collection{}
+			require.NoError(t, coll.UnmarshalJSON([]byte(`{"active.group":"`+group+`","sources":[]}`)))
+			require.Equal(t, group, coll.ActiveGroup())
+
+			got, err := source.SuggestHandle(coll, drivertype.None, "/tmp/actor.csv")
+			require.NoError(t, err)
+			require.Equal(t, "@actor", got)
+			require.NoError(t, coll.ValidNewHandle(got))
+		})
+	}
 }
