@@ -924,6 +924,7 @@ Key considerations:
   scratch database. After the ingest, the scratch database is closed and reopened read-only, if
   its driver implements `driver.ReadOnlyReopener`, so that a query can't change the ingested data.
   An ingest func must not keep using the `Grip` that it's given after it returns.
+  The document's own `Grip` returns the scratch `Grip`'s `QualifyTable` and `BackingSource`.
   See `Open` in [`csv.go`](../drivers/csv/csv.go) and
   [`csv/ingest.go`](../drivers/csv/ingest.go).
 - **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It

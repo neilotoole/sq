@@ -442,16 +442,6 @@ func queryDB(ctx context.Context, grip driver.Grip, db sqlz.DB, recw RecordWrite
 	return grip.DB(ctx)
 }
 
-// queryDBSource returns the source of the database that grip's queries run
-// against. For a document source, that's the database that the document was
-// ingested into, and not grip.Source, which is the document.
-func queryDBSource(grip driver.Grip) *source.Source {
-	if bg, ok := grip.(driver.BackingGripper); ok {
-		return bg.BackingGrip().Source()
-	}
-	return grip.Source()
-}
-
 func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	recw RecordWriter, hints map[int]kind.Kind, query sqlQuery,
 ) error {
@@ -686,7 +676,8 @@ func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw Rec
 	}
 
 	if w, ok := recw.(*DBWriter); ok {
-		if err = w.setQuery(grip.Source(), queryDBSource(grip), recMeta); err != nil {
+		dbSrc, _ := grip.BackingSource()
+		if err = w.setQuery(grip.Source(), dbSrc, recMeta); err != nil {
 			return err
 		}
 	}

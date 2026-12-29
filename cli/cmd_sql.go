@@ -384,10 +384,7 @@ func checkReadOnlyEscape(grip driver.Grip, stmt string) error {
 	}
 
 	// The data of a document source is in another database.
-	dbSrc := grip.Source()
-	if bg, ok := grip.(driver.BackingGripper); ok {
-		dbSrc = bg.BackingGrip().Source()
-	}
+	dbSrc, _ := grip.BackingSource()
 	escape, err := detector.DetectReadOnlyEscape(dbSrc.Location, stmt)
 	if err != nil {
 		return err

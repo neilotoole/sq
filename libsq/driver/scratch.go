@@ -9,18 +9,42 @@ import (
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
-// ScratchSrcFunc is a function that returns the source of a new scratch
-// database, whose file is at path fpath. It doesn't create the file: opening
-// the source does. The source's location has no secret placeholders. The caller
-// is responsible for invoking cleanFn, which deletes the file, once it has
-// opened the source. A ScratchSrcFunc must be safe for concurrent use.
-type ScratchSrcFunc func(ctx context.Context, fpath string) (src *source.Source, cleanFn func() error, err error)
+// ScratchEngine is a type of database that sq can use for its scratch
+// databases: those that it ingests documents into, and those that execute a
+// query, such as a cross-source join. It has what sq needs to know of the
+// database beyond its [SQLDriver]. A ScratchEngine must be safe for concurrent
+// use.
+type ScratchEngine interface {
+	// NewSource returns the source of a new scratch database, whose file is at
+	// path fpath. It doesn't create the file: opening the source does. The
+	// source's location has no secret placeholders. The caller is responsible for
+	// invoking cleanFn, which deletes the file, once it has opened the source.
+	NewSource(ctx context.Context, fpath string) (src *source.Source, cleanFn func() error, err error)
+
+	// CreateCopyTable creates tblDef in db, a scratch database, for rows that are
+	// copied from a source. It differs from [SQLDriver.CreateTable] in that a
+	// column of kind.Unknown should, if the database allows it, hold each value as
+	// it is, whatever its type.
+	CreateCopyTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error
+
+	// Literal returns val, a value of a record, as SQL. A column of a table from
+	// CreateCopyTable that holds val must be equal to the result. If there's no
+	// SQL for val, ok is false.
+	Literal(val any) (lit string, ok bool)
+
+	// Holds returns true if a column of kind knd, in a table from CreateCopyTable,
+	// can hold val, a value of a record, without changing it.
+	Holds(knd kind.Kind, val any) bool
+}
 
 // ScratchRole is what a [Scratch] database is for.
 type ScratchRole string
@@ -40,6 +64,7 @@ const (
 // query can be planned and rendered for it. See [Grips.NewScratch].
 type Scratch struct {
 	gs      *Grips
+	engine  ScratchEngine
 	src     *source.Source
 	drvr    SQLDriver
 	cleanFn func() error
@@ -55,7 +80,7 @@ type Scratch struct {
 // [Scratch.Open].
 func (gs *Grips) NewScratch(ctx context.Context, role ScratchRole) (*Scratch, error) {
 	dir := filepath.Join(gs.files.TempDir(), fmt.Sprintf("%sdb_%s_%d", role, stringz.Uniq8(), os.Getpid()))
-	src, cleanFn, err := gs.scratchSrcFn(ctx, filepath.Join(dir, string(role)+".db"))
+	src, cleanFn, err := gs.scratchEngine.NewSource(ctx, filepath.Join(dir, string(role)+".db"))
 	if err != nil {
 		return nil, err
 	}
@@ -69,11 +94,22 @@ func (gs *Grips) NewScratch(ctx context.Context, role ScratchRole) (*Scratch, er
 	if !ok {
 		return nil, errz.Errorf("scratch db: driver {%s} is not a SQL driver", src.Type())
 	}
-	return &Scratch{gs: gs, src: src, drvr: sqlDrvr, cleanFn: cleanFn, role: role, dir: dir}, nil
+	return &Scratch{
+		gs:      gs,
+		engine:  gs.scratchEngine,
+		src:     src,
+		drvr:    sqlDrvr,
+		cleanFn: cleanFn,
+		role:    role,
+		dir:     dir,
+	}, nil
 }
 
 // Source returns the database's source. Its handle is unique.
 func (s *Scratch) Source() *source.Source { return s.src }
+
+// Engine returns the database's engine.
+func (s *Scratch) Engine() ScratchEngine { return s.engine }
 
 // SQLDriver returns the database's driver.
 func (s *Scratch) SQLDriver() SQLDriver { return s.drvr }

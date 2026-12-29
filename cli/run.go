@@ -264,9 +264,9 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 
 	cfg, log := ru.Config, lg.FromContext(ctx)
 
-	scratchSrcFn := ru.ScratchSrcFn
-	if scratchSrcFn == nil {
-		scratchSrcFn = sqlite3.NewScratchSource
+	scratchEngine := ru.ScratchEngine
+	if scratchEngine == nil {
+		scratchEngine = sqlite3.ScratchEngine{}
 	}
 
 	var err error
@@ -319,7 +319,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	ru.DriverRegistry = driver.NewRegistry(log)
 	dr := ru.DriverRegistry
 
-	ru.Grips = driver.NewGrips(dr, ru.Files, ru.SecretRegistry, scratchSrcFn)
+	ru.Grips = driver.NewGrips(dr, ru.Files, ru.SecretRegistry, scratchEngine)
 	ru.Cleanup.AddC(ru.Grips)
 	ru.MDCache = mdcache.New(log, cfg.Collection, ru.Grips)
 	ru.Cleanup.AddC(ru.MDCache)

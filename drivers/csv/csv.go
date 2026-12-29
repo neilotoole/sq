@@ -122,16 +122,14 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.impl.BackingSource()
+}
+
 // QualifyTable implements driver.Grip.
 func (g *grip) QualifyTable(tblName string) tablefq.T {
 	return g.impl.QualifyTable(tblName)
-}
-
-var _ driver.BackingGripper = (*grip)(nil)
-
-// BackingGrip implements driver.BackingGripper.
-func (g *grip) BackingGrip() driver.Grip {
-	return g.impl
 }
 
 // TableMetadata implements driver.Grip.

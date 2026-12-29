@@ -5,22 +5,16 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
-
-	"github.com/samber/lo"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
-	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
-	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
@@ -51,6 +45,9 @@ type queryPlan struct {
 	// unless target is a scratch database.
 	reads []*plannedRead
 
+	// joinEngine loads reads into target, if that's a scratch database.
+	joinEngine joinEngine
+
 	// query is the final query.
 	query sqlQuery
 }
@@ -79,14 +76,6 @@ func (qt queryTarget) sqlDriver() driver.SQLDriver {
 		return qt.scratch.SQLDriver()
 	}
 	return qt.grip.SQLDriver()
-}
-
-// open returns a grip on the database. If it's a scratch database, open creates it.
-func (qt queryTarget) open(ctx context.Context) (driver.Grip, error) {
-	if qt.scratch != nil {
-		return qt.scratch.Open(ctx)
-	}
-	return qt.grip, nil
 }
 
 // plannedRead is a read of a source's table, whose rows are loaded into a table
@@ -121,13 +110,9 @@ func (qp *queryPlan) execute(ctx context.Context, session *querySession, recw Re
 
 	// The sources are already open. The scratch database is opened after them, so
 	// that it's closed before them: see driver.Scratch.Open.
-	grip, err := qp.target.open(ctx)
+	grip, err := qp.openTarget(ctx)
 	if err != nil {
 		return err
-	}
-
-	if err = copyReads(ctx, grip, qp.reads); err != nil {
-		return errw(err)
 	}
 
 	if err = session.setup(ctx, grip, qp.qc, false); err != nil {
@@ -150,98 +135,13 @@ func (qp *queryPlan) execute(ctx context.Context, session *querySession, recw Re
 	return nil
 }
 
-// copyReads copies the rows of each of reads to a table of the scratch database
-// that grip is on.
-func copyReads(ctx context.Context, grip driver.Grip, reads []*plannedRead) error {
-	tasks := make([]*joinCopyTask, len(reads))
-	for i, read := range reads {
-		tasks[i] = &joinCopyTask{plannedRead: read, toGrip: grip}
+// openTarget returns a grip on qp.target. If that's a scratch database,
+// openTarget creates it, and loads qp.reads into it.
+func (qp *queryPlan) openTarget(ctx context.Context) (driver.Grip, error) {
+	if qp.target.scratch == nil {
+		return qp.target.grip, nil
 	}
-
-	switch {
-	case len(tasks) == 0:
-		return nil
-	case len(tasks) == 1:
-		return tasks[0].executeTask(ctx)
-	case grip.SQLDriver().Dialect().SingleWriter:
-		// A single-writer scratch DB (SQLite) permits only one write tx at a time.
-		// Fan the copies in: run the source reads concurrently but funnel them
-		// through a single serialized writer, so the copies don't contend on the
-		// write lock (gh975) yet still overlap their reads (#995).
-		return executeCopyTasksFanIn(ctx, tasks)
-	default:
-		// A multi-writer scratch DB tolerates concurrent writers, so the copies
-		// run concurrently up to the errgroup limit.
-		return runConcurrently(ctx, lo.Map(tasks, func(jt *joinCopyTask, _ int) func(context.Context) error {
-			return jt.executeTask
-		}))
-	}
-}
-
-// runConcurrently runs fns concurrently, up to the errgroup limit.
-func runConcurrently(ctx context.Context, fns []func(context.Context) error) error {
-	g, gCtx := errgroup.WithContext(ctx)
-	g.SetLimit(tuning.OptErrgroupLimit.Get(options.FromContext(ctx)))
-
-	for _, fn := range fns {
-		g.Go(func() error {
-			select {
-			case <-gCtx.Done():
-				return gCtx.Err()
-			default:
-			}
-			return fn(gCtx)
-		})
-	}
-
-	return g.Wait()
-}
-
-// joinCopyTask copies the rows of a read to a table of the scratch database that
-// toGrip is on.
-type joinCopyTask struct {
-	*plannedRead
-	toGrip driver.Grip
-}
-
-// read reads the rows to copy from the source, writing them to recw.
-func (jt *joinCopyTask) read(ctx context.Context, recw RecordWriter) error {
-	query := sqlQuery{text: jt.plan.Stmt, args: jt.plan.Args}
-	if jt.isNative {
-		lg.FromContext(ctx).Debug("Read table", lga.Src, jt.fromGrip.Source(), lga.SQL, jt.plan.Stmt)
-		query.check = scratchCheck(jt.fromGrip, jt.toGrip)
-	}
-	return querySQL(ctx, jt.fromGrip, nil, recw, nil, query)
-}
-
-// executeTask copies the rows of jt.fromTbl to jt.toTbl.
-func (jt *joinCopyTask) executeTask(ctx context.Context) error {
-	log := lg.FromContext(ctx)
-	destGrip, destTbl := jt.toGrip, jt.toTbl
-
-	inserter := NewDBWriter(
-		"Copy records",
-		destGrip,
-		destTbl.Table,
-		tuning.OptRecBufSize.Get(destGrip.Source().Options),
-		newJoinDestTableHook(destTbl),
-	)
-
-	queryErr := jt.read(ctx, inserter)
-	// Wait for the inserter even if the query failed: it may still be rolling
-	// back its tx, and the join DB may be closed and its file deleted next,
-	// which on Windows fails while the file is still open (gh1463).
-	affected, err := inserter.Wait() // Stop for the writer to finish processing
-	if queryErr != nil {
-		return errz.Wrapf(queryErr, "insert %s.%s failed", destGrip.Source().Handle, destTbl)
-	}
-	if err != nil {
-		return errz.Wrapf(err, "insert %s.%s failed", destGrip.Source().Handle, destTbl)
-	}
-	log.Debug("Copied rows to dest", lga.Count, affected,
-		lga.From, fmt.Sprintf("%s.%s", jt.fromGrip.Source().Handle, jt.fromTbl),
-		lga.To, fmt.Sprintf("%s.%s", destGrip.Source().Handle, destTbl))
-	return nil
+	return qp.joinEngine.open(ctx, qp.target.scratch, qp.reads)
 }
 
 // querySession keeps setup, any column checks that depend on it and the

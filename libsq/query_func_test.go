@@ -65,9 +65,12 @@ func TestQueryFuncClassScratch(t *testing.T) {
 	// The join DB is DuckDB, although both sources aren't. Its max(x, n) is an
 	// aggregate.
 	opens := 0
-	scratch := func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
-		opens++
-		return duckdb.NewScratchSource(ctx, fpath)
+	scratch := testh.ScratchEngine{
+		ScratchEngine: duckdb.ScratchEngine{},
+		NewSourceFn: func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
+			opens++
+			return duckdb.ScratchEngine{}.NewSource(ctx, fpath)
+		},
 	}
 	grips := driver.NewGrips(th.Registry(), th.Files(), nil, scratch)
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
@@ -186,9 +189,11 @@ func TestQueryFuncClassCachedSQL(t *testing.T) {
 func TestQueryFuncClassCachedDocument(t *testing.T) {
 	th := testh.New(t)
 	coll := th.NewCollection(sakila.CSVActor)
-	newScratch := sqlite3.NewScratchSource
-	scratch := func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
-		return newScratch(ctx, fpath)
+	var engine driver.ScratchEngine = sqlite3.ScratchEngine{}
+	scratch := testh.ScratchEngine{
+		NewSourceFn: func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
+			return engine.NewSource(ctx, fpath)
+		},
 	}
 	reg := driver.NewRegistry(th.Log())
 	reg.AddProvider(drivertype.SQLite, th.Registry().ProviderFor(drivertype.SQLite))
@@ -202,7 +207,7 @@ func TestQueryFuncClassCachedDocument(t *testing.T) {
 	// The cached CSV still runs on SQLite, where total is an aggregate.
 	_, err := th.QuerySLQWithContext(sakila.CSVActor+".data | count", qc)
 	require.NoError(t, err)
-	newScratch = duckdb.NewScratchSource
+	engine = duckdb.ScratchEngine{}
 	fresh, err := grips.OpenEphemeral(th.Context)
 	require.NoError(t, err)
 	require.Equal(t, drivertype.DuckDB, fresh.SQLDriver().Dialect().Type)
