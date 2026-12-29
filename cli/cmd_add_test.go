@@ -2394,6 +2394,44 @@ func TestCmdAdd_InvalidLocation(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_InvalidLocation_DetectedDriver verifies that sq add checks the location once it has
+// detected the driver, even with --skip-verify, and that the error shows the handle and no secrets.
+func TestCmdAdd_InvalidLocation_DetectedDriver(t *testing.T) {
+	const envar = "SQ_TEST_ADD_INVALID_LOCATION"
+	db := proj.Abs(sakila.PathSL3)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, db)
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct{ loc, val, want string }{
+		{srv.URL + "/x.db", "", "invalid sqlite3 location: doesn't start with 'sqlite3://'"},
+		{"${env:" + envar + "}", srv.URL + "/x.db", "invalid sqlite3 location: doesn't start with 'sqlite3://'"},
+		{"${env:" + envar + "}", "oracle://alice:hunter2@h/svc", "invalid oracle location: "},
+	} {
+		for _, args := range [][]string{nil, {"--skip-verify"}} {
+			t.Run(tu.Name(tc.loc, tc.val, len(args)), func(t *testing.T) {
+				t.Setenv(envar, tc.val)
+				tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+				err := tr.Exec(append([]string{"add", tc.loc, "--handle", "@h"}, args...)...)
+				require.ErrorContains(t, err, tc.want)
+				require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+				require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+			})
+		}
+	}
+}
+
+// TestCmdAdd_UnsupportedDriver verifies that a wrong driver name is the error, not a location that
+// the driver can't read.
+func TestCmdAdd_UnsupportedDriver(t *testing.T) {
+	for _, typ := range []string{"mssql", "postgresql", "sqlite", "mariadb"} {
+		tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+		err := tr.Exec("add", "--driver", typ, "sqlserver://alice:hunter2@127.0.0.1:1/d")
+		require.EqualError(t, err, "unsupported driver type {"+typ+"}")
+	}
+}
+
 // TestInvalidLocation_StaysInConfig verifies that a source whose location sq can't read doesn't get
 // in the way of other commands, and that its location isn't changed.
 func TestInvalidLocation_StaysInConfig(t *testing.T) {

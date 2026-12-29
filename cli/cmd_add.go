@@ -322,6 +322,26 @@ func checkAddLocation(cmd *cobra.Command, loc string) (hasPlaceholder bool, err 
 	return false, location.Parse(driverFlagType(cmd), loc).Err()
 }
 
+// checkDriverType returns an error if there's no driver for typ.
+func checkDriverType(ru *run.Run, typ drivertype.Type) error {
+	if ru.DriverRegistry.ProviderFor(typ) == nil {
+		return errz.Errorf("unsupported driver type {%s}", source.RedactArg(typ.String()))
+	}
+	return nil
+}
+
+// checkResolvedLocation returns an error if sq can't read resolved, the value of a location that has
+// a placeholder. The error doesn't quote it.
+func checkResolvedLocation(typ drivertype.Type, resolved string) error {
+	if typ == drivertype.Databricks { // It can have other forms until it's munged.
+		var err error
+		if resolved, err = location.MungeForDriver(typ, resolved); err != nil {
+			return err
+		}
+	}
+	return location.ParseLiteral(typ, resolved).Err()
+}
+
 // checkAddPlaceholder returns true if loc has a placeholder. That points at an
 // external store, so it's an error to use it with a flag that only applies when
 // sq owns the secret: --store, or --password.
@@ -363,6 +383,12 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 			entries.rollBack(ctx)
 		}
 	}()
+
+	if typ := driverFlagType(cmd); typ != drivertype.None {
+		if err = checkDriverType(ru, typ); err != nil {
+			return err // The location can't be checked without the driver.
+		}
+	}
 
 	loc := wrapBareSecretURI(strings.TrimSpace(args[0]))
 	// Check placeholder syntax on the location as typed. The Databricks
@@ -418,8 +444,14 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if ru.DriverRegistry.ProviderFor(typ) == nil {
-		return errz.Errorf("unsupported driver type {%s}", source.RedactArg(typ.String()))
+	if err = checkDriverType(ru, typ); err != nil {
+		return err
+	}
+	if !hasPlaceholder {
+		// Check it again, now that the driver is known, and before it's changed.
+		if err = location.Parse(typ, loc).Err(); err != nil {
+			return err
+		}
 	}
 
 	// Check the option flags as soon as the driver type is known, so that an
@@ -951,6 +983,12 @@ func resolveDriverType(
 					"or pass --%s",
 				shown, shown, flag.AddDriver,
 			)
+		}
+		if err = checkDriverType(ru, typ); err != nil {
+			return "", err
+		}
+		if err = checkResolvedLocation(typ, resolved); err != nil {
+			return "", err
 		}
 		return typ, nil
 	}

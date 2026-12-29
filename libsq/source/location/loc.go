@@ -158,7 +158,7 @@ func (p parsed) invalid() error {
 	switch {
 	case p.syntax == syntaxHTTP && hasHTTPScheme(p.shape):
 		return errz.Errorf("invalid HTTP location: %s", p.err.reason())
-	case p.typ == drivertype.None:
+	case isUnknown(p.typ): // It isn't shown, because the user can have typed a location in its place.
 		return errz.Errorf("invalid location: %s", p.err.reason())
 	default:
 		return errz.Errorf("invalid %s location: %s", p.typ, p.err.reason())

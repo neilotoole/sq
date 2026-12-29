@@ -117,7 +117,7 @@ past drivers shipped without some of them. Work through the list.
      has them too: dburl knows the scheme, but can't parse a project such as `example.com:my-proj`.
    - `sq` rejects a location that the driver's grammar can't read, before it calls the driver. A
      driver with no grammar gets that of a document, which rejects a URL that isn't HTTP. So with no
-     grammar, `mydb://h/d` gives `invalid mydb location: unsupported scheme`.
+     grammar, `mydb://h/d` gives `invalid location: unsupported scheme`.
    - A parse error must not show any part of the location that could hold a password, and neither
      must the error it wraps ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's
      paths leaking them). `net/url` errors quote the whole URL, and their cause can quote part of a
