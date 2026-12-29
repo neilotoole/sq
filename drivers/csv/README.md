@@ -14,9 +14,9 @@ doesn't fit its column, such as `actor_id` above numbers, marks a header.
 
 The hard case is a file where every column is text. Any value fits a text column, so comparing types
 tells you nothing. `sq` then assumes a header, unless a value in the first row looks like data: it's
-blank, a null marker, longer than 100 characters, repeated in its column, or a number, date, email address, URL or
-similar. See `isTextHeader`, and [#2458](https://github.com/neilotoole/sq/issues/2458) for the
-background.
+blank, a null marker, longer than 100 characters, repeated in its column, or a number, date, email
+address, URL or similar. See `isTextHeader`, and
+[#2458](https://github.com/neilotoole/sq/issues/2458) for the background.
 
 ### How well it works
 
@@ -25,7 +25,7 @@ We ran the rule on the CSV files in [fivethirtyeight/data][fte] and [Rdatasets][
 
 | Files                              | Count | Header missed | Data read as a header |
 | ---------------------------------- | ----- | ------------- | --------------------- |
-| Every column is text               | 35    | 11            | 12                    |
+| Every column is text               | 34    | 11            | 12                    |
 | All files, using only text columns | 2,534 | 50 (2%)       | 349 (14%)             |
 
 - Before this rule, `sq` missed the header of every all-text file, and never read data as a header.

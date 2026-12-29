@@ -94,6 +94,10 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"date_over_datetimes", [][]string{{"2024-01-01"}, {"2024-01-02T10:00:00Z"}, {"2024-01-03T10:00:00Z"}}, true},
 		{"true_over_ones_zeros", [][]string{{"true"}, {"1"}, {"0"}}, true},
 
+		// A cell with only spaces is blank, so it's no evidence.
+		{"spaces_over_ints", [][]string{{"  ", "x"}, {"1", "a"}, {"2", "b"}}, false},
+		{"text_over_ints_and_spaces", [][]string{{"id", "2024"}, {"12", "open"}, {" ", "pending"}}, true},
+
 		// Header: the first row doesn't fit some column below it.
 		{"text_over_ints", [][]string{{"id", "name"}, {"1", "Alice"}, {"2", "Bob"}}, true},
 		{"text_over_mixed_numeric", [][]string{{"x"}, {"3"}, {"1.5"}}, true},
@@ -123,6 +127,7 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"text_na", [][]string{{"alice", "n/a"}, {"bob", "Oslo"}}, false},
 		{"text_backslash_n", [][]string{{"alice", `\N`}, {"bob", "Oslo"}}, false},
 		{"text_repeat_padded", [][]string{{"France ", "Paris"}, {"Peru", "Lima"}, {"France", "Lyon"}}, false},
+		{"text_repeat_padded_below", [][]string{{"France", "Paris"}, {"Peru", "Lima"}, {"France ", "Lyon"}}, false},
 		{"text_only_spaces_below", [][]string{{"Alice", "Paris"}, {" ", " "}}, false},
 		{"text_len_101", [][]string{{long101}, {"alice"}, {"bob"}}, false},
 		{"text_blank", [][]string{{"alice", ""}, {"bob", "Oslo"}, {"carol", "Rome"}}, false},
@@ -227,7 +232,6 @@ func TestDetectHeaderRow_TextDates(t *testing.T) {
 		{"3:04\u202fPM", false}, // Narrow no-break space, as some locales use.
 		{"3:04:05 pm", false},
 		{"3:04 p.m.", false},
-		{"3 PM", false},
 		{"15:04 UTC", false},
 		{"1/2/24 3 PM", false},
 		{"Tue, 01/02/2024", false},
@@ -242,11 +246,27 @@ func TestDetectHeaderRow_TextDates(t *testing.T) {
 		{"02-JAN-2024 10.30.00 AM", false},
 		{"Jan  2 2024 10:30:00:000AM", false},
 		{"20240102T100000Z", false},
+		{"2024-01-02 10:00:00 +0000 UTC", false}, // As time.Time.String formats it.
+		{"2 Jan 2024 10:00:00 +0000 UTC", false},
+		{"2024-01-02 10:00:00 America/New_York", false},
+		{"2024-01-02T10:00:00+01:00[Europe/Paris]", false},
+		{"2024-01-02 10:00:00 BRT", false},
+		{"2024-01-02 10:00:00 INFO started", false},
+		{"2024-01-02 10:00 +0000 UTC", false},
+		{"2024-01-02 10:00 America/New_York", false},
+		{"2024-01-02 10:00 BRT", false},
+		{"Jan 2, 2024 at 3:04 PM", false},
+		{"January 2, 2024 at 3:04:05 PM GMT+1", false},
 		{"Wed Jan 03 2024 15:04:05 GMT+0000 (Coordinated Universal Time)", false},
 
 		{"2024-01-02 10:00 to 11:00", true},
 		{"Jan 3 15:04 Failover Status", true},
 		{"10:00 open", true},
+		{"09:00 UTC (Orders)", true},
+		{"2024-01-02 10:00 (Orders)", true},
+		{"9am", true}, // A bare hour, as in a timetable.
+		{"3 PM", true},
+		{"Mon 9 AM", true},
 		{"2024 May 10-12", true},
 		// Known limit: only English month names are recognized.
 		{"2 janvier 2024", true},

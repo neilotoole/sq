@@ -51,6 +51,9 @@ func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
 			detectors = append(detectors, kind.NewHeaderDetector())
 		}
 		for i, v := range row {
+			if strings.TrimSpace(v) == "" {
+				v = "" // Only spaces: blank, rather than text.
+			}
 			detectors[i].Sample(v)
 		}
 	}
@@ -106,7 +109,7 @@ func DetectHeaderRow(rows [][]string) (bool, error) {
 
 	for c := range all {
 		if c >= len(first) || c >= len(below) || below[c] == kind.Text ||
-			rows[0][c] == "" || !hasValueBelow(rows, c) {
+			strings.TrimSpace(rows[0][c]) == "" || !hasValueBelow(rows, c) {
 			// A text column below fits any first value, and a blank column
 			// gives no evidence.
 			continue
@@ -190,10 +193,13 @@ var (
 )
 
 // newDateRegex returns a regex for dates and times that contain letters, in
-// layouts that the kind detector doesn't know, and so takes for text. It
-// matches the whole value, so a name that only starts with a date doesn't
-// match. Nor does a month and a year alone, such as "Jan 2024", as that's a
-// common column name. Only English names of months and weekdays are known.
+// layouts that the kind detector doesn't know, and so takes for text.
+//
+// A date and a time with seconds is a timestamp, whatever follows it, such as
+// a time zone or a log message. Otherwise, the whole value must match, so
+// "2024-01-02 10:00 to 11:00" doesn't. These don't match either, as they're
+// common column names: a month and a year, such as "Jan 2024", and an hour,
+// such as "9am". Only English names of months and weekdays are known.
 func newDateRegex() *regexp.Regexp {
 	const (
 		weekday = `((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?[ ,]+)?`
@@ -201,30 +207,37 @@ func newDateRegex() *regexp.Regexp {
 			`sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?`
 		day  = `\d{1,2}(st|nd|rd|th)?`
 		year = `(\d{4}|\d{2})`
-		zone = `( ?(z|((utc|gmt)?[+-]\d{1,2}(:?\d{2})?)|utc|gmt|[ecmp][sd]t|ak[sd]t|hst|bst|ist|wet|west|` +
-			`cet|cest|eet|eest|msk|sgt|hkt|jst|kst|ae[sd]t|nz[sd]t)( \([^)]*\))?)?`
-		// 15:04, 3:04:05 PM, 10.30.00.000000 AM, 3 PM.
-		clock = `(\d{1,2}([:.]\d{2}){1,2}([:.,]\d+)?( ?[ap]\.?m\.?)?|\d{1,2} ?[ap]\.?m\.?)` + zone
-		date  = `(` +
+		date = `(` +
 			`\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|` + // 01/02/2024
 			day + `[ ./-]*` + month + `[ ,/-]*` + year + `|` + // 1 Jan 2024, 02JAN24
 			month + `[ /-]+` + day + `[ ,/-]+` + year + `|` + // January 2, 2024
 			`\d{4}[ ./-]*` + month + `[ ./-]*` + day + // 2024-Jan-02
 			`)`
+		dateTimeSep = `([ ,:t]+| at )`
+
+		clock  = `\d{1,2}([:.]\d{2}){1,2}([:.,]\d+)?( ?[ap]\.?m\.?)?` // 15:04, 3:04:05 PM
+		hour   = `\d{1,2} ?[ap]\.?m\.?`                               // 3 PM
+		offset = `(utc|gmt)?[+-]\d{1,2}(:?\d{2})?`
+		// After a date, any abbreviation in capitals is taken for a zone.
+		zone = `( ?` + offset + `)?( ?(z|(?-i:[A-Z]{2,5})|[a-z]+(/[a-z_]+)+))?`
+		// On its own, a time is more likely to be part of a name, such as
+		// "09:00 MON", so only the best-known zones count.
+		clockZone = `( ?(z|` + offset + `|utc|gmt|[ecmp][sd]t))?`
 	)
 
-	return regexp.MustCompile(`^(?i:` + weekday + `(` +
-		date + `([ ,:t]+` + clock + `)?|` +
-		month + ` +\d{1,2} +` + clock + `( \d{4})?|` + // Jan 3 15:04:05 UTC 2024
-		clock + `|` +
-		`\d{8}t\d{4,6}(\.\d+)?` + zone + // 20240102T100000Z
-		`))$`)
+	return regexp.MustCompile(`^(?i:` +
+		weekday + date + dateTimeSep + `\d{1,2}[:.]\d{2}[:.]\d{2}(\D.*)?|` +
+		weekday + date + `(` + dateTimeSep + `(` + clock + `|` + hour + `)` + zone + `)?|` +
+		weekday + month + ` +\d{1,2} +` + clock + zone + `( \d{4})?|` + // Jan 3 15:04:05 UTC 2024
+		clock + clockZone + `|` +
+		`\d{8}t\d{4,6}(\.\d+)?(z|` + offset + `)?` + // 20240102T100000Z
+		`)$`)
 }
 
 // isDataValue reports whether s is more likely to be data than a column name:
 // it is of a kind other than text (UUID included), is a date or time in another
-// layout, is a null marker such as "NULL" or "N/A", is an email address or a URL, or has no letters, such as
-// "01/02/2024", "$5.00" or a phone number.
+// layout, is a null marker such as "NULL" or "N/A", is an email address or a
+// URL, or has no letters, such as "01/02/2024", "$5.00" or a phone number.
 func isDataValue(s string) (bool, error) {
 	if !strings.ContainsFunc(s, unicode.IsLetter) ||
 		emailRegex.MatchString(s) || urlRegex.MatchString(s) || expNumRegex.MatchString(s) ||
@@ -345,8 +358,9 @@ The fields available in the template are:
 
 For a unique column name, e.g. "first_name" above, ".Recurrence" will be 0.
 For duplicate column names, ".Recurrence" will be 0 for the first instance,
-then 1 for the next instance, and so on. If the resulting name is already
-taken by another column, ".Recurrence" increases until the name is free.`,
+then 1 for the next instance, and so on. If another column already has the
+resulting name, ".Recurrence" increases until the name is free. It increases
+at most as many times as there are columns.`,
 	options.TagSource,
 	options.TagIngestMutate,
 )

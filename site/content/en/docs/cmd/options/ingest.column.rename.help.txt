@@ -20,5 +20,6 @@ The fields available in the template are:
 
 For a unique column name, e.g. "first_name" above, ".Recurrence" will be 0.
 For duplicate column names, ".Recurrence" will be 0 for the first instance,
-then 1 for the next instance, and so on. If the resulting name is already
-taken by another column, ".Recurrence" increases until the name is free.
+then 1 for the next instance, and so on. If another column already has the
+resulting name, ".Recurrence" increases until the name is free. It increases
+at most as many times as there are columns.
