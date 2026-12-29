@@ -123,6 +123,9 @@ func requestErr(err error, urlErr *url.Error) error {
 		// It's from sq, which supplies the body of an upload.
 		return newAPIError(err, "", "request failed: "+urlErr.Err.Error())
 	}
+	if isLoginTimeout(urlErr.Err) {
+		return newAPIError(err, "", "login failed: no answer")
+	}
 	if cause := safeCause(urlErr.Err); cause != nil {
 		return newAPIError(err, "", "request failed: "+cause.Error())
 	}
@@ -341,26 +344,46 @@ func isRetryable(err error) bool {
 	if isContextErr(err) || errz.Has[*auth.Error](err) || errz.Has[*fs.PathError](err) {
 		return false
 	}
+	if errz.Has[*tls.CertificateVerificationError](err) {
+		return false
+	}
 	cause := safeCause(err)
 	if cause == nil {
 		return false
 	}
-	// A dropped connection, or another failure of the network. But if a proxy asks for a login,
-	// it will again.
-	return statusOfText(cause.Error()) != http.StatusProxyAuthRequired
+	switch code := statusOfText(cause.Error()); code {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return true
+	default:
+		// A dropped connection, or another failure of the network. But if a proxy refuses to
+		// connect, such as because it needs a login, it will again.
+		return code/100 != 4
+	}
 }
 
 // isContextErr returns true if err is a context's error, or wraps one. Unlike errz.IsErrContext,
-// it returns false for the error of a connection that timed out, which package net makes match
-// context.DeadlineExceeded.
-//
-// Google's client can return a context's error together with that of the last try. It unwraps to
-// the latter, so that's the one that counts.
+// it returns false for the errors that only match context.DeadlineExceeded: that of a connection
+// that timed out, from package net, and that of an http.Client with a time limit.
 func isContextErr(err error) bool {
+	err = rootCause(err)
+	return err == context.Canceled || err == context.DeadlineExceeded //nolint:errorlint // See above.
+}
+
+// isLoginTimeout returns true if err is due to a login server that didn't answer. To sign in,
+// Google's library uses an http.Client with a time limit, whose error has no exported type. The
+// client for BigQuery's own requests has no such limit.
+func isLoginTimeout(err error) bool {
+	return errors.Is(rootCause(err), context.DeadlineExceeded) && !isContextErr(err) && !errz.Has[*net.OpError](err)
+}
+
+// rootCause returns the innermost error that err wraps. Google's client can return a context's
+// error together with that of the last try. It unwraps to the latter, so that's the one that
+// counts.
+func rootCause(err error) error {
 	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
 		err = next
 	}
-	return err == context.Canceled || err == context.DeadlineExceeded //nolint:errorlint // See above.
+	return err
 }
 
 // outcomeError is the error of a job, with what it says about the job's rows.

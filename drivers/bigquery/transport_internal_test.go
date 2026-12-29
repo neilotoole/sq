@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"cloud.google.com/go/bigquery"
 	"github.com/stretchr/testify/require"
 	bq "google.golang.org/api/bigquery/v2"
 	"google.golang.org/api/option"
@@ -69,6 +69,14 @@ func (l *stallListener) Close() error {
 		_ = conn.Close()
 	}
 	return l.Listener.Close()
+}
+
+// requireStalled requires that l stalls n connections. It waits, because a client can connect,
+// and give up, before the server has accepted the connection.
+func (l *stallListener) requireStalled(t *testing.T, n int64) {
+	t.Helper()
+	require.Eventually(t, func() bool { return l.stalled.Load() >= n }, 10*time.Second, time.Millisecond)
+	require.Equal(t, n, l.stalled.Load())
 }
 
 // startStallTLS starts srv with TLS. The handshakes of its first n connections stall.
@@ -182,7 +190,7 @@ func TestHandshakeRetrier(t *testing.T) {
 		require.ErrorContains(t, err, "TLS handshake timeout")
 		require.True(t, isRetryable(err))
 		require.EqualError(t, errw(err), "bigquery: request failed: TLS handshake timeout")
-		require.EqualValues(t, handshakeTries, lis.stalled.Load())
+		lis.requireStalled(t, handshakeTries)
 		require.Empty(t, *bodies)
 	})
 
@@ -192,7 +200,7 @@ func TestHandshakeRetrier(t *testing.T) {
 		// The struct hides the reader's type, so the request has no GetBody.
 		_, err := post(t, t.Context(), c, srvURL, struct{ io.Reader }{strings.NewReader("ping")})
 		require.ErrorContains(t, err, "TLS handshake timeout")
-		require.EqualValues(t, 1, lis.stalled.Load())
+		lis.requireStalled(t, 1)
 	})
 
 	t.Run("canceled", func(t *testing.T) {
@@ -538,11 +546,11 @@ func TestUnavailable_Quick(t *testing.T) {
 	}
 }
 
-// openVia returns the DB of an open source, whose requests go through tr from then on.
-func openVia(t *testing.T, f *fakeBQ, tr http.RoundTripper) (*sql.DB, *connector) {
+// openVia returns the DB of an open source, whose requests go to endpoint through tr.
+func openVia(t *testing.T, f *fakeBQ, endpoint string, tr http.RoundTripper) (*sql.DB, *connector) {
 	t.Helper()
 	db, c := openFake(t, f, testConfig())
-	c.opts = append(c.opts, option.WithHTTPClient(&http.Client{Transport: tr}))
+	c.opts = append(c.opts, option.WithEndpoint(endpoint), option.WithHTTPClient(&http.Client{Transport: tr}))
 	client, rest, err := c.newClients(t.Context())
 	require.NoError(t, err)
 	c.client, c.rest = client, rest
@@ -585,7 +593,7 @@ func TestConnectTimeout(t *testing.T) {
 					return d.DialContext(ctx, network, addr)
 				}}
 				t.Cleanup(tr.CloseIdleConnections)
-				db, c := openVia(t, f, tr)
+				db, c := openVia(t, f, f.srv.URL, tr)
 				if !always {
 					require.NoError(t, tc.do(t.Context(), db))
 					require.EqualValues(t, 2, dials.Load())
@@ -601,31 +609,80 @@ func TestConnectTimeout(t *testing.T) {
 	}
 }
 
-// TestProxyLogin verifies that sq gives up at once if a proxy asks for a login.
-func TestProxyLogin(t *testing.T) {
+// TestNoRetry verifies that sq gives up at once if a connection fails in a way that won't pass.
+func TestNoRetry(t *testing.T) {
 	t.Parallel()
-	for _, tc := range quickCalls {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var hits atomic.Int64
-			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				hits.Add(1)
-				w.WriteHeader(http.StatusProxyAuthRequired)
+	proxy := func(status int) func(t *testing.T) (*http.Transport, string) {
+		return func(t *testing.T) (*http.Transport, string) {
+			t.Helper()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
 			}))
-			t.Cleanup(proxy.Close)
-			proxyURL, err := url.Parse(proxy.URL)
+			t.Cleanup(srv.Close)
+			proxyURL, err := url.Parse(srv.URL)
 			require.NoError(t, err)
-			db, c := openVia(t, newFakeBQ(t), &http.Transport{Proxy: http.ProxyURL(proxyURL)})
-			// Only for HTTPS does the proxy get a CONNECT.
-			c.rest.BasePath = "https://bigquery.example.com/"
-			c.client, err = bigquery.NewClient(t.Context(), "p", append(c.opts, option.WithEndpoint(c.rest.BasePath))...)
-			require.NoError(t, err)
-
-			c.waits.retry = 3 * time.Second
-			require.ErrorContains(t, tc.do(t.Context(), db), "bigquery: request failed: Proxy Authentication Required")
-			require.EqualValues(t, 1, hits.Load())
-		})
+			return &http.Transport{Proxy: http.ProxyURL(proxyURL)}, "https://bigquery.example.com/"
+		}
 	}
+	for _, tc := range []struct {
+		setup func(t *testing.T) (tr *http.Transport, endpoint string)
+		name  string
+		want  string
+	}{
+		{proxy(http.StatusProxyAuthRequired), "proxy_login", "Proxy Authentication Required"},
+		{proxy(http.StatusForbidden), "proxy_forbids", "Forbidden"},
+		{func(t *testing.T) (*http.Transport, string) {
+			t.Helper()
+			srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+			srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+			srv.StartTLS()
+			t.Cleanup(srv.Close)
+			tr := srv.Client().Transport.(*http.Transport).Clone()
+			tr.TLSClientConfig.ServerName = "wrong.test"
+			return tr, srv.URL
+		}, "wrong_certificate", "tls: failed to verify certificate"},
+	} {
+		for _, call := range quickCalls {
+			t.Run(tc.name+"/"+call.name, func(t *testing.T) {
+				t.Parallel()
+				var dials atomic.Int64
+				tr, endpoint := tc.setup(t)
+				tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					dials.Add(1)
+					return (&net.Dialer{}).DialContext(ctx, network, addr)
+				}
+				t.Cleanup(tr.CloseIdleConnections)
+				db, c := openVia(t, newFakeBQ(t), endpoint, tr)
+				c.waits.retry = 3 * time.Second
+				require.ErrorContains(t, call.do(t.Context(), db), "bigquery: request failed: "+tc.want)
+				require.EqualValues(t, 1, dials.Load())
+			})
+		}
+	}
+}
+
+// TestLoginTimeout checks the error for a login server that stops answering. Google's library
+// uses an http.Client with a time limit to sign in, and only for that.
+func TestLoginTimeout(t *testing.T) {
+	t.Parallel()
+	ended := make(chan struct{})
+	login := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-ended }))
+	t.Cleanup(login.Close)
+	t.Cleanup(func() { close(ended) })
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, login.URL, nil)
+	require.NoError(t, err)
+	resp, err := (&http.Client{Timeout: 50 * time.Millisecond}).Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	require.ErrorContains(t, err, "Client.Timeout")
+
+	// The request to BigQuery fails with the login's error.
+	err = &url.Error{Op: "Get", URL: "https://bigquery.example.com/", Err: err}
+	require.EqualError(t, errw(err), "bigquery: login failed: no answer")
+	require.ErrorIs(t, errw(err), context.DeadlineExceeded)
+	require.True(t, isRetryable(err))
 }
 
 // TestListSchemas_SlowPages verifies that the limit on listing datasets is for each page.
