@@ -92,12 +92,13 @@ check_manifest() {
 
 # reusable_manifest: print a manifest for this release that points at the newest
 # earlier release's archive, or nothing if that archive can't be reused. Call it as
-# a plain command, so that set -e stops the script on a registry error.
+# a plain command, so that set -e stops the script on a Git or registry error.
 reusable_manifest() {
-  local release=${tag%-full-source} releases candidate found=missing manifest commit inputs earlier_inputs
+  local release=${tag%-full-source} tags releases candidate found=missing manifest commit inputs earlier_inputs
   # Use Git's tags because a registry can truncate its tag list. Some releases have
   # no archive, so look for the newest one that does.
-  releases=$({ git tag --list 'v*'; echo "$release"; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' |
+  tags=$(git tag --list 'v*')
+  releases=$(printf '%s\n' "$tags" "$release" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' |
     sort -Vru | awk -v release="$release" 'earlier { print } $0 == release { earlier = 1 }')
   for candidate in $releases; do
     found=$(scripts/docker-publish.sh resolve "$image:$candidate-full-source")

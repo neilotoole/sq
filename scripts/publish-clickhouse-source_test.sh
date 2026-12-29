@@ -9,7 +9,8 @@
 #           are logged to $tmp/writes. A file $tmp/fail.VERB.TAG (VERB is head, get
 #           or put) makes that call fail as if the registry were unreachable.
 #   git     the real git, except that "git clone" is logged to $tmp/clones and
-#           copies a small fake ClickHouse checkout.
+#           copies a small fake ClickHouse checkout. "git tag" fails if there's a
+#           file $tmp/fail.git-tag.
 #   tar     prints fixed content, since the script needs GNU tar.
 set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX RUNNER_TEMP
@@ -114,6 +115,10 @@ if [ "\$1" = clone ]; then
   echo "\$*" >>"\$tmp/clones"
   exec cp -R "$shared/ClickHouse" "\${!#}"
 fi
+if [ "\$1" = tag ] && [ -e "\$tmp/fail.git-tag" ]; then
+  echo "fatal: can't list tags" >&2
+  exit 128
+fi
 exec "$(command -v git)" "\$@"
 STUB
 
@@ -191,7 +196,8 @@ edit_pins() {
 rc=0
 run() {
   rc=0
-  (cd "$repo" && PATH="$shared/bin:$PATH" bash scripts/publish-clickhouse-source.sh "$image" "$1-full-source") \
+  (cd "$repo" && PATH="$shared/bin:$PATH" REGCTL="$shared/bin/regctl" \
+    bash scripts/publish-clickhouse-source.sh "$image" "$1-full-source") \
     >"$tmp/out" 2>"$tmp/err" || rc=$?
 }
 
@@ -222,13 +228,14 @@ assert_reused() {
   assert_eq "$2" "$(field "$1" '.layers[0].digest')" "$3: layer"
 }
 
-# assert_failed MSG: the script failed without cloning or publishing.
+# assert_failed MSG ERROR: the script failed without cloning or publishing, and
+# reported ERROR.
 assert_failed() {
   [ "$rc" -ne 0 ] || fail "$1: expected a failure"
   assert_eq "" "$(cat "$tmp/out")" "$1: stdout"
   assert_eq "" "$(cat "$tmp/clones")" "$1: clones"
   assert_eq "" "$(cat "$tmp/writes")" "$1: writes"
-  grep -q "connection refused" "$tmp/err" || fail "$1: the registry's error isn't reported"
+  grep -qF "$2" "$tmp/err" || fail "$1: want an error with [$2]"
 }
 
 test_first_archive_is_packed() {
@@ -317,7 +324,15 @@ test_registry_error_fails() {
   release v1.10.0
   touch "$tmp/fail.$1-full-source"
   run v1.10.0
-  assert_failed "error on $1"
+  assert_failed "error on $1" "connection refused"
+}
+
+test_tag_list_error_fails() {
+  seed v1.9.0 "$layer_a"
+  release v1.10.0
+  touch "$tmp/fail.git-tag"
+  run v1.10.0
+  assert_failed "error listing tags" "can't list tags"
 }
 
 test_rerun_reuses_own_tag() {
@@ -360,12 +375,14 @@ start test_newest_earlier_archive_is_used
 start test_only_newest_earlier_archive_is_compared
 start test_unknown_commit_is_packed
 for filter in 'del(.annotations)' '.artifactType = "other"' '.layers += .layers' \
+  '.layers[0].mediaType = "other"' \
   '.annotations["org.opencontainers.image.revision"] = "other"'; do
   start test_unexpected_manifest_is_packed "$filter"
 done
 for call in head.v1.10.0 head.v1.9.0 get.v1.9.0 put.v1.10.0; do
   start test_registry_error_fails "$call"
 done
+start test_tag_list_error_fails
 start test_rerun_reuses_own_tag
 start test_own_tag_for_another_commit_fails
 
