@@ -39,9 +39,10 @@ func TestHeaderDetectKind(t *testing.T) {
 }
 
 // TestDetectHeaderRow verifies the header row rule that the CSV and XLSX
-// drivers share: the first row is a header only if, in some column, its
-// value is a different kind from the values below it and doesn't fit them.
-// See #2078.
+// drivers share. The first row is a header if, in some column, its value is
+// a different kind from the values below it and doesn't fit them (#2078). It
+// is also a header if every column is text, unless the first row looks like
+// data (#2458).
 func TestDetectHeaderRow(t *testing.T) {
 	const (
 		uuid1 = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
@@ -52,6 +53,8 @@ func TestDetectHeaderRow(t *testing.T) {
 	// text, but sampling "1e3" first rules out decimal, so the whole column
 	// reads as float. Nothing fails to fit a text column, so "1e3" is data.
 	huge := "17976931348623158079" + strings.Repeat("0", 289)
+
+	long100, long101 := strings.Repeat("x", 100), strings.Repeat("x", 101)
 
 	testCases := []struct {
 		name string
@@ -68,7 +71,6 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"typed_over_blanks", [][]string{{"1", "Alice"}, {"", "Bob"}, {"", "Cara"}}, false},
 		{"int_over_decimal", [][]string{{"3", "1"}, {"4", "1.5"}, {"5", "2.25"}}, false},
 		{"decimal_over_int", [][]string{{"3", "1.5"}, {"4", "1"}, {"5", "2"}}, false},
-		{"text_over_uuids", [][]string{{"local-key"}, {uuid1}, {uuid2}}, false},
 		{"uuid_over_text", [][]string{{uuid1}, {"freeform"}, {"other"}}, false},
 		{"two_rows_number_text", [][]string{{"1"}, {"foo"}}, false},
 		{"zero_rows", nil, false},
@@ -97,6 +99,36 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"two_rows_header", [][]string{{"a", "b"}, {"1", "2"}}, true},
 		{"ragged_rows", [][]string{{"id"}, {"1", "extra"}, {"2"}}, true},
 		{"empty_second_row", [][]string{{"id"}, nil, {"1"}}, true},
+		{"text_over_uuids", [][]string{{"local-key"}, {uuid1}, {uuid2}}, true},
+
+		// All text: a header, unless the first row looks like data. See #2458.
+		{"text_header", [][]string{{"name", "city"}, {"alice", "Paris"}, {"bob", "Oslo"}}, true},
+		{"text_header_title_case", [][]string{{"First Name", "City"}, {"Alice", "Paris"}, {"Bob", "Oslo"}}, true},
+		{"text_header_one_data_row", [][]string{{"name", "city"}, {"alice", "Paris"}}, true},
+		{"text_header_dup_names", [][]string{{"name", "city", "name"}, {"alice", "Paris", "bob"}}, true},
+		{"text_header_over_blank_col", [][]string{{"name", "notes"}, {"alice", ""}, {"bob", ""}}, true},
+		{"text_header_over_uuids", [][]string{{"id", "name"}, {uuid1, "Alice"}, {uuid2, "Bob"}}, true},
+		{"text_len_100", [][]string{{long100}, {"alice"}, {"bob"}}, true},
+		{"text_len_100_multibyte", [][]string{{strings.Repeat("é", 100)}, {"alice"}, {"bob"}}, true},
+
+		{"text_number_overflow", [][]string{{"1e309", "Alice"}, {"", "Bob"}, {"", "Carol"}}, false},
+		{"text_padded_email", [][]string{{"a@x.com ", "Paris"}, {"b@x.com", "Oslo"}}, false},
+		{"text_slash_date", [][]string{{"01/02/2024", "web"}, {"02/03/2024", "db"}}, false},
+		{"text_thousands", [][]string{{"1,234", "web"}, {"5,678", "db"}}, false},
+		{"text_phone", [][]string{{"555-1234", "Al"}, {"555-9876", "Bo"}}, false},
+		{"text_len_101", [][]string{{long101}, {"alice"}, {"bob"}}, false},
+		{"text_blank", [][]string{{"alice", ""}, {"bob", "Oslo"}, {"carol", "Rome"}}, false},
+		{"text_spaces", [][]string{{"alice", "  "}, {"bob", "Oslo"}, {"carol", "Rome"}}, false},
+		{"text_missing_cell", [][]string{{"alice"}, {"bob", "Oslo"}, {"carol", "Rome"}}, false},
+		{"text_repeat", [][]string{{"alice", "Paris"}, {"bob", "Oslo"}, {"carol", "Paris"}}, false},
+		{"text_email", [][]string{{"a@x.com"}, {"b@x.com"}, {"c@x.com"}}, false},
+		{"text_url", [][]string{{"https://x.com/1"}, {"https://x.com/2"}}, false},
+		{"text_time", [][]string{{"11:30:00", "a"}, {"later", "b"}}, false},
+		{"typed_col_fits", [][]string{{"alice", "1"}, {"bob", "2"}, {"carol", "3"}}, false},
+
+		// Known limits of the all-text rule.
+		{"text_headerless_plain", [][]string{{"Afghanistan"}, {"Algeria"}, {"Angola"}}, true},
+		{"text_header_trailing_delim", [][]string{{"name", "city", ""}, {"alice", "Paris", ""}}, false},
 	}
 
 	for _, tc := range testCases {

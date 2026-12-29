@@ -2,7 +2,11 @@ package driver
 
 import (
 	"context"
+	"regexp"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -61,19 +65,25 @@ func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
 }
 
 // DetectHeaderRow reports whether the first of the sample rows is a header
-// row. It is, if in some column the first row's value is a different kind
-// from the values below it, and doesn't fit them: including it changes the
-// kind of the column. These columns give no evidence either way: one whose
-// first cell is blank, one that is blank below the first row, and one that
-// is text (or UUID) below the first row, as any value fits text. A missing
-// cell in a ragged row counts as blank. The CSV and XLSX drivers use this
-// rule.
+// row. The CSV and XLSX drivers use this rule.
+//
+// It is, if in some column the first row's value is a different kind from the
+// values below it, and doesn't fit them: including it changes the kind of the
+// column. These columns give no evidence either way: one whose first cell is
+// blank, one that is blank below the first row, and one that is text (or UUID)
+// below the first row, as any value fits text. A missing cell in a ragged row
+// counts as blank.
 //
 // So a text value over numbers marks a header, while a number over text
 // doesn't, as the number fits a text column. Nor does a date in a layout
-// that differs from the dates below it, as it is still a date. A real header
-// whose values fit the columns below, such as the name "no" (a bool) over
-// text, isn't detected; the user can set OptIngestHeader.
+// that differs from the dates below it, as it is still a date.
+//
+// If every column that has values below the first row is text, there's nothing
+// to compare. The first row is then taken for a header unless it looks like
+// data; see isTextHeader. That can be wrong either way: the first row of
+// headerless data such as country names is taken for a header, and a real
+// header with a blank name, or a name such as "2024" or "no" (a bool), isn't
+// detected. The user can set OptIngestHeader.
 func DetectHeaderRow(rows [][]string) (bool, error) {
 	if len(rows) < 2 || len(rows[0]) == 0 {
 		return false, nil
@@ -104,7 +114,82 @@ func DetectHeaderRow(rows [][]string) (bool, error) {
 		}
 	}
 
-	return false, nil
+	return isTextHeader(rows, below)
+}
+
+// maxHeaderNameLen is the length in characters above which isTextHeader takes
+// a value for data rather than a column name.
+const maxHeaderNameLen = 100
+
+// isTextHeader reports whether the first of rows is a header, for a table
+// whose columns are all text below the first row. The arg below has the kinds
+// of those columns, from DetectHeaderKinds, which counts UUIDs as text. A
+// column with no values below the first row is ignored here, but if there are
+// no other columns, or any column isn't text, the result is false.
+//
+// The first row is a header unless one of its values looks like data: it is
+// blank or missing, is longer than maxHeaderNameLen, appears again in the same
+// column, or satisfies isDataValue. Duplicate names are allowed, as they're
+// common in the output of a join.
+func isTextHeader(rows [][]string, below []kind.Kind) (bool, error) {
+	var hasText bool
+	for c := range below {
+		if !hasValueBelow(rows, c) {
+			continue
+		}
+		if below[c] != kind.Text {
+			return false, nil
+		}
+		hasText = true
+	}
+	if !hasText || len(rows[0]) < len(below) {
+		return false, nil
+	}
+
+	for c, v := range rows[0] {
+		name := strings.TrimSpace(v)
+		if name == "" || utf8.RuneCountInString(name) > maxHeaderNameLen || repeatsBelow(rows, c) {
+			return false, nil
+		}
+		if isData, err := isDataValue(name); err != nil || isData {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// repeatsBelow reports whether the first row's value in column c appears
+// again in that column.
+func repeatsBelow(rows [][]string, c int) bool {
+	return slices.ContainsFunc(rows[1:], func(row []string) bool {
+		return c < len(row) && row[c] == rows[0][c]
+	})
+}
+
+var (
+	emailRegex = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
+	urlRegex   = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.\-]*://\S+$`)
+	// expNumRegex matches a number with an exponent. The kind detector returns
+	// text for one that overflows float64, such as "1e309".
+	expNumRegex = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)[eE][+-]?\d+$`)
+)
+
+// isDataValue reports whether s is more likely to be data than a column name:
+// it is of a kind other than text (UUID included), is an email address or a
+// URL, or has no letters, such as "01/02/2024", "$5.00" or a phone number.
+func isDataValue(s string) (bool, error) {
+	if !strings.ContainsFunc(s, unicode.IsLetter) ||
+		emailRegex.MatchString(s) || urlRegex.MatchString(s) || expNumRegex.MatchString(s) {
+		return true, nil
+	}
+
+	d := kind.NewHeaderDetector()
+	d.Sample(s)
+	k, _, err := d.Detect()
+	if err != nil {
+		return false, err
+	}
+	return k != kind.Text, nil
 }
 
 // hasValueBelow reports whether any row after the first has a non-blank
@@ -119,13 +204,13 @@ func hasValueBelow(rows [][]string, c int) bool {
 }
 
 // HeaderDetectKind returns the kind that header row detection compares in
-// place of k. Some kinds differ without the first row being a header:
-// kind.UUID counts as kind.Text, and kind.Int and kind.Decimal count as
-// kind.Float. Otherwise a headerless first row with free text where the
-// rows below have UUIDs, or a decimal where the rows below have whole
-// numbers, would look like a header and be lost. Every other kind is
-// returned as is. The result is for comparison only; it is not a column's
-// ingest kind.
+// place of k. kind.UUID counts as kind.Text, and kind.Int and kind.Decimal
+// count as kind.Float. Otherwise a decimal in a headerless first row, where
+// the rows below have whole numbers, would look like a header and be lost.
+// Likewise, a UUID column on its own isn't evidence that free text above it is
+// a header; DetectHeaderRow treats it as it would any text column. Every other
+// kind is returned as is. The result is for comparison only; it is not a
+// column's ingest kind.
 func HeaderDetectKind(k kind.Kind) kind.Kind {
 	switch k { //nolint:exhaustive
 	case kind.UUID:
