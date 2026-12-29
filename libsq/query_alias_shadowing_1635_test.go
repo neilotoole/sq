@@ -1,6 +1,7 @@
 package libsq_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -85,6 +86,64 @@ func TestClickHouseSelectAliasShadowing1635(t *testing.T) {
 	}
 }
 
+// TestDuckDBHavingResultExprShadowing1635 checks a having that names a result
+// column whose alias differs only by case from another's. DuckDB gets the column's
+// expression, in which a name is the input's column, although a result column has
+// that name too. SQLite reads the name so by itself, so the rows must be the same.
+func TestDuckDBHavingResultExprShadowing1635(t *testing.T) {
+	t.Parallel()
+
+	const (
+		join  = ".payment | join(.customer, .customer_id) | "
+		byKey = " | group_by(.k, .customer.store_id) | having(.k > 3)"
+	)
+	for _, tc := range []struct {
+		name string
+		in   string
+		// want is the number of rows.
+		want int
+	}{
+		{name: "col", in: join + ".amount:k, .customer.store_id:amount, count:K" + byKey, want: 26},
+		{name: "col_no_case_clash", in: join + ".amount:k, .customer.store_id:amount, count:n" + byKey, want: 26},
+		{name: "parens", in: join + "(.amount):k, .customer.store_id:amount, count:K" + byKey, want: 26},
+		{name: "expr", in: join + "(.amount+1):k, .customer.store_id:amount, count:K" + byKey, want: 28},
+		{name: "func", in: join + "_abs(.amount):k, .customer.store_id:amount, count:K" + byKey, want: 26},
+		{
+			name: "aggregate",
+			in: join + ".customer.store_id:amount, max(.amount):k, count:K" +
+				" | group_by(.customer.store_id) | having(.k > 11.5)",
+			want: 2,
+		},
+		{
+			name: "one_table",
+			in: ".payment | (.amount+1):k, .staff_id:amount, count:K" +
+				" | group_by(.k, .staff_id) | having(.k > 3)",
+			want: 28,
+		},
+		{
+			name: "subquery",
+			in: ".payment | unique | .amount:k, .staff_id:amount, count:K" +
+				" | group_by(.k, .staff_id) | having(.k > 3)",
+			want: 26,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			var got [2][]string
+			for i, handle := range []string{sakila.SL3, sakila.Duck} {
+				sink, err := th.QuerySLQ(handle+tc.in, nil)
+				require.NoError(t, err)
+				for _, rec := range sink.Recs {
+					got[i] = append(got[i], fmt.Sprint(rec...))
+				}
+			}
+			require.Len(t, got[0], tc.want)
+			require.ElementsMatch(t, got[0], got[1])
+		})
+	}
+}
+
 // TestHavingArgShadowing_scratch checks a name in the arguments of a HAVING's
 // function, if a scratch database executes the query: DuckDB must return what
 // SQLite does. The driver of the query's source doesn't tell how the name is bound,
@@ -162,6 +221,19 @@ func TestHavingArgShadowing_scratch(t *testing.T) {
 				" | group_by(.customer.last_name) | having(max(.customer_id) > 1)",
 			wantErr: "column {.customer_id} is ambiguous: a result column has that name, " +
 				"and so does a column of both {data} and {customer}",
+		},
+		{
+			// DuckDB gets the expression of k, whose alias differs only by case from K.
+			name: "cross-source-result-expr",
+			in: join + "(.amount+1):k, .customer.store_id:amount, count:K" +
+				" | group_by(.k, .customer.store_id) | having(.k > 3)",
+			want: 28,
+		},
+		{
+			name: "document-result-expr",
+			in: pay + " | (.amount+1):k, .staff_id:amount, count:K" +
+				" | group_by(.k, .staff_id) | having(.k > 3)",
+			want: 28,
 		},
 		{
 			name:    "staged-alias",
