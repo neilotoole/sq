@@ -35,8 +35,8 @@ func (s *script) classify(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 	s.hasBegin = s.hasBegin || stmt.Verb == "BEGIN"
 
 	class := driver.StmtClass{Query: returnsRows(stmt), ChangesRows: stmt.Verb == "INSERT"}
-	if !class.Query || class.ChangesRows {
-		return class, nil
+	if !class.Query || class.ChangesRows || stmt.Verb == "EXPLAIN" {
+		return class, nil // An EXPLAIN doesn't run the query that it's for.
 	}
 	// Only ClickHouse's own client writes the file. The server ignores the clause. Without a
 	// string after it, it's something else, as in "SELECT into outfile FROM t".
@@ -46,11 +46,18 @@ func (s *script) classify(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 	}
 	for i := 2; i < len(toks); i++ {
 		if strings.EqualFold(toks[i-2], "INTO") && strings.EqualFold(toks[i-1], "OUTFILE") &&
-			sqlsplit.IsClickHouseString(toks[i]) {
+			isString(toks[i]) {
 			return class, sqlsplit.NewClientDataError("INTO OUTFILE is not supported")
 		}
 	}
 	return class, nil
+}
+
+// isString returns true if tok, from sqlsplit.Tokens, is a string, and not a quoted name.
+// It can be in dollar quotes, but "$" can also be in a name.
+func isString(tok string) bool {
+	return strings.HasPrefix(tok, "'") || strings.HasPrefix(tok, "‘") ||
+		(len(tok) > 1 && strings.HasPrefix(tok, "$") && strings.HasSuffix(tok, "$"))
 }
 
 // txOpen implements driver.ScriptSupport.TxOpen. A server has transactions only if

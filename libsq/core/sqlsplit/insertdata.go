@@ -194,28 +194,40 @@ type inputScanner struct {
 	// prev has the previous two tokens, with the last one first.
 	prev [2]string
 
+	// inWith has a value for each open parenthesis, and one for the statement itself. It's
+	// true in the list of a WITH clause, where each query has a name.
+	inWith []bool
+
 	// found is true if there's a call.
 	found bool
 }
 
-// token is given each token of the statement. The name can also be that of a query, as in
-// "WITH input (a) AS (SELECT 1)", or of a user-defined function, as in "SELECT input(1)".
-// So it counts only where a table is, or if its argument is a string. The latter is for
-// other places that a table function can be in, such as "FROM loop(input('a Int8'))".
+// token is given each token of the statement. A call of a user-defined function named
+// input counts too, because it isn't always clear which one it is, and ClickHouse waits
+// for the data of the other.
 func (i *inputScanner) token(tok string) {
-	isCall := func(name, paren string) bool {
-		return paren == "(" && strings.EqualFold(unquoteName(name), "INPUT")
+	if i.inWith == nil {
+		i.inWith = []bool{false}
 	}
-	i.found = i.found ||
-		(isCall(i.prev[0], tok) && isAnyOf(i.prev[1], "FROM", "JOIN")) ||
-		(isCall(i.prev[1], i.prev[0]) && IsClickHouseString(tok))
+	last := len(i.inWith) - 1
+	if tok == "(" && strings.EqualFold(unquoteName(i.prev[0]), "INPUT") {
+		// It's a name in "WITH input (a) AS (SELECT 1)", and in "INSERT INTO input (a)".
+		isName := isAnyOf(i.prev[1], "INTO", "TABLE", ".") ||
+			(i.inWith[last] && isAnyOf(i.prev[1], "WITH", "RECURSIVE", ","))
+		i.found = i.found || !isName
+	}
 	i.prev = [2]string{tok, i.prev[0]}
-}
 
-// IsClickHouseString returns true if tok, from Tokens with the rules of ClickHouse, is a
-// string, and not a quoted name.
-func IsClickHouseString(tok string) bool {
-	return strings.HasPrefix(tok, "'") || strings.HasPrefix(tok, "‘") || strings.HasPrefix(tok, "$")
+	switch {
+	case tok == "(":
+		i.inWith = append(i.inWith, false)
+	case tok == ")" && last > 0:
+		i.inWith = i.inWith[:last]
+	case isAnyOf(tok, "WITH"):
+		i.inWith[last] = true
+	case isAnyOf(tok, "SELECT", "FROM", "INSERT"):
+		i.inWith[last] = false
+	}
 }
 
 // unquoteName returns the name that tok has in quotes. If tok isn't a quoted name,

@@ -42,6 +42,7 @@ func TestScript_Classify(t *testing.T) {
 		"SELECT into outfile FROM (SELECT 1 AS into)":        {Query: true},
 		"WITH 1 AS into SELECT into outfile":                 {Query: true},
 		"EXPLAIN AST INSERT INTO outfile SELECT 1":           {Query: true},
+		"EXPLAIN AST SELECT 1 INTO OUTFILE 'a.csv'":          {Query: true}, // It doesn't run the query.
 	} {
 		s, err := sqlsplit.New(strings.NewReader(stmt), sqlsplit.ClickHouse()).Next()
 		require.NoError(t, err, stmt)

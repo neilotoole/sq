@@ -45,15 +45,14 @@ func CopyTarget(stmt Stmt, rules *Rules) (intoTable, toStdout bool, err error) {
 	}
 	var depth int
 	for i, tok := range toks {
-		if i > 0 && toks[i-1] == "." {
-			continue // It's a name, as in "COPY s.from TO STDOUT".
-		}
 		switch {
 		case tok == "(":
 			depth++
 		case tok == ")":
 			depth--
 		case depth > 0:
+		case i > 0 && toks[i-1] == ".":
+			// It's a name, as in "COPY s.from TO STDOUT".
 		case strings.EqualFold(tok, "FROM"):
 			return true, false, nil
 		case strings.EqualFold(tok, "TO"):
