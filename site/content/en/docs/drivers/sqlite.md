@@ -120,6 +120,20 @@ If the file goes missing later, some commands create it again, and others fail:
 | [`sq sql`](/docs/cmd/sql)                         | Creates it, except with `--readonly`, `--src.schema`, or `--insert` into another source. |
 | An SLQ query, `sq inspect` or `sq ping`           | Fails with `database file does not exist`.                                               |
 
+## Schema
+
+The tables in a SQLite file are in the schema `main`, which is the default. You rarely need to set
+another with `--src.schema`, or the source's `schema` field. If you do, SLQ queries, `--insert` and the
+`sq tbl` commands use only that schema, and fail if it doesn't exist. `sq tbl` doesn't have the
+`--src.schema` flag, but it uses the `schema` field.
+
+Native SQL doesn't change. SQLite
+[looks for a table name without a schema](https://www.sqlite.org/lang_naming.html) in `temp`, then in
+`main`, and then in any attached databases.
+
+SQLite deletes the tables in its `temp` schema when the connection closes, so `--insert` doesn't create
+a table there.
+
 ## Extensions
 
 The SQLite driver has several

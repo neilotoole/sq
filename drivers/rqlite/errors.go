@@ -13,12 +13,37 @@ import (
 
 	"github.com/rqlite/gorqlite"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
+
+var _ driver.ExecErrClassifierProvider = (*driveri)(nil)
+
+// ExecErrClassifier implements driver.ExecErrClassifierProvider.
+func (d *driveri) ExecErrClassifier() driver.ExecErrClassifier {
+	return classifyExecErr
+}
+
+// classifyExecErr implements driver.ExecErrClassifier. If the server reports that a
+// statement failed, it wrote nothing: gorqlite sends each write as a transaction,
+// so rqlite rolls back even an INSERT that SQLite would leave partly done, such as
+// one that fails on a constraint with ON CONFLICT FAIL.
+func classifyExecErr(err error, submitted bool) driver.ExecErrClass {
+	if !submitted || errors.Is(err, sl3shared.ErrTempTable) {
+		return driver.ExecErrLocal
+	}
+	if isUnconfirmedWrite(err) {
+		return driver.ExecErrUnconfirmed
+	}
+	if _, ok := errors.AsType[gorqlite.StatementErrors](err); ok {
+		return driver.ExecErrRejected
+	}
+	return driver.ExecErrUnconfirmed
+}
 
 // errw wraps any error from the db. It should be called at every
 // interaction with the db. If err is nil, nil is returned. Certain errors

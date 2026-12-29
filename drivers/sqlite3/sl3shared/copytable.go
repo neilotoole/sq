@@ -64,7 +64,7 @@ func BuildCopyTableDDL(ctx context.Context, db sqlz.DB, fromTbl, toTbl tablefq.T
 func buildCreateTableStmt(ctx context.Context, db sqlz.DB, fromTbl, toTbl tablefq.T,
 ) (srcName, stmt string, err error) {
 	q := fmt.Sprintf("SELECT name, sql FROM %s WHERE type='table' AND name = ? COLLATE NOCASE",
-		masterTable(fromTbl.Schema))
+		MasterTable(fromTbl.Schema))
 	var ogStmt string
 	if err = db.QueryRowContext(ctx, q, fromTbl.Table).Scan(&srcName, &ogStmt); err != nil {
 		return "", "", errz.Wrapf(err, "read DDL of {%s}", fromTbl.Table)
@@ -132,7 +132,7 @@ func buildCompanionDDL(ctx context.Context, db sqlz.DB, fromTbl tablefq.T, srcNa
 ) ([]string, error) {
 	q := fmt.Sprintf("SELECT name, type, sql FROM %s WHERE tbl_name = ? COLLATE NOCASE "+
 		"AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name",
-		masterTable(fromTbl.Schema))
+		MasterTable(fromTbl.Schema))
 	rows, err := db.QueryContext(ctx, q, srcName)
 	if err != nil {
 		return nil, errz.Wrapf(err, "read companions of {%s}", srcName)
@@ -189,9 +189,9 @@ func companionIdent(toTbl tablefq.T, name string) string {
 		Render(stringz.DoubleQuote)
 }
 
-// masterTable returns the rendered name of schema's sqlite_master table.
+// MasterTable returns the rendered name of schema's sqlite_master table.
 // If schema is empty, the table is unqualified, which SQLite resolves in
 // the main schema.
-func masterTable(schema string) string {
+func MasterTable(schema string) string {
 	return tablefq.T{Schema: schema, Table: "sqlite_master"}.Render(stringz.DoubleQuote)
 }

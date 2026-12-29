@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -96,7 +97,7 @@ func (ScratchEngine) NewSource(ctx context.Context, fpath string) (src *source.S
 // no declared type, so SQLite stores each value as it is. With a declared type,
 // it could change the text '001' to the number 1, or the reverse. See gh1629.
 func (ScratchEngine) CreateCopyTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-	return execCreateTable(ctx, db, buildCreateTableStmtWithUntypedUnknown(tblDef, true))
+	return execCreateTable(ctx, db, buildCreateTableStmtWithUntypedUnknown(tablefq.New(tblDef.Name), tblDef, true))
 }
 
 // Literal implements driver.ScratchEngine.
