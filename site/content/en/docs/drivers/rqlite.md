@@ -139,6 +139,21 @@ By default, the driver asks the node it connects to for the addresses of the oth
 cluster. It uses them to follow the leader and to fail over, so you can connect through any node.
 This works when your machine can resolve the nodes' hostnames, typically through internal DNS.
 
+If a node fails, or doesn't answer within the [`timeout`](#timeout), `sq` sends a query to the next
+node. It does that with a write, such as an `INSERT`, only if the first node can't have started it, so
+that `sq` doesn't run the write twice. Otherwise, `sq` reports an error, and rqlite may still complete
+the write:
+
+```text
+rqlite: can't tell whether the write completed: request to 127.0.0.1:14001 timed out
+```
+
+In a script, a `PRAGMA` counts as a write.
+
+A node passes a write on to the leader. If it gets no reply, some versions of rqlite send the write
+to the leader again, so it can still run more than once. That affects rqlite 7.16 to 8.17, and 10.0
+to 10.6.
+
 ### Single-node localhost
 
 If you run a single rqlite node in Docker and connect to it from your host, discovery gets in the
@@ -202,6 +217,52 @@ HTTP. Usually set automatically at add time: see
 `true` or `false` (the default). Skip TLS certificate verification.
 Valid only in combination with `tls=true`. See
 [Self-signed certificates](#self-signed-certificates).
+
+## SQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script:
+
+```shell
+$ cat people.sql
+CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT);
+INSERT INTO person (name) VALUES ('Alice'), ('Bob') RETURNING id;
+SELECT * FROM person;
+
+$ sq sql --src @rq --script people.sql
+id
+1
+2
+id  name
+1   Alice
+2   Bob
+3 statements executed, 2 rows affected
+```
+
+rqlite runs each statement in its own transaction, so if a statement fails, what ran before it stays.
+A script can't have `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` or `RELEASE`. The `sqlite3` tool's
+`.dump` command writes a `BEGIN TRANSACTION` and a `COMMIT`, so remove them from a dump before you run
+it:
+
+```text
+sq: sql: dump.sql:2: statement 2 failed (1 completed): BEGIN is not supported: rqlite runs each statement in its own transaction
+```
+
+- If a statement takes longer than 10 seconds, `sq` stops waiting for it, and the script fails. To
+  allow more time, use the [`timeout`](#timeout) parameter.
+- If `sq` stops waiting for a statement, or is interrupted, rqlite can still complete it.
+- Each statement is a request to the server, so it's faster to insert many rows with each `INSERT`.
+- `PRAGMA foreign_keys` doesn't change whether rqlite enforces foreign keys. Start the server with its
+  `-fk` option to enforce them.
+- Temporary tables, and some `PRAGMA` settings, such as `case_sensitive_like`, apply to the rest of
+  the script. They're shared with the server's other clients, and stay after the script ends.
+- After a `PRAGMA` or `CREATE TEMP`, the script's queries run where its writes do. Until such a query
+  ends, the server can't do any other writes.
+- In a script, `random()` gives the same value for every row of a statement's result on rqlite before
+  10.10, which replaces the function with a value before it runs the statement.
+- If a `RETURNING` clause has a new line or a tab right after the word `RETURNING`, rqlite before 10.10
+  makes the changes, but doesn't return the rows. `sq` reports that as an error. Use a space there.
+- A script needs rqlite 7.18 or later. If the server requires a login, the user needs both the `query`
+  and `execute` permissions, even for a script that only has queries.
 
 ## Writes
 
@@ -267,9 +328,18 @@ endpoints, SQLite pragmas, and `sqlite_master`.
 | `schema`     | same as `name`                                                             |
 | `catalog`    | hardcoded `default` (SQLite has no catalog concept)                        |
 | `user`       | not populated by this driver                                               |
-| `db_product` | `"rqlite (SQLite " + db_version + ")"`                                     |
-| `db_version` | `sqlite_version()` reported by the rqlite leader                           |
+| `db_product` | `rqlite` followed by the server version when available                     |
+| `db_version` | rqlite server version from the `X-Rqlite-Version` response header          |
+| `db_semver`  | canonical form of the rqlite version, when available                       |
+| `db_dialect` | SQLite and its version from `sqlite_version()`                             |
 | `size`       | not reported. rqlite does not expose a single-file size over its HTTP API. |
+
+The server version is for the node named in the source location. With cluster discovery, another
+node may run the SQL. If the version header is unavailable, `db_version` is empty and `db_semver`
+is omitted. `db_dialect` still identifies SQLite.
+
+`--dbprops` and verbose JSON or YAML report SQLite pragmas over the rqlite query API. Each pragma
+is read separately. Unsupported pragmas are omitted.
 
 ### Per-table fields
 
@@ -319,7 +389,7 @@ example script. Note that the script requires the `rqlited` binary
 platforms):
 
 ```shell
-curl -fsSL -o sakila-start-rqlite-cluster.sh \
+$ curl -fsSL -o sakila-start-rqlite-cluster.sh \
     https://raw.githubusercontent.com/neilotoole/sq/master/drivers/rqlite/sakila-start-rqlite-cluster.sh \
     && chmod +x sakila-start-rqlite-cluster.sh
 ```

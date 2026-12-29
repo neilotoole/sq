@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/core/templatez"
 	"github.com/neilotoole/sq/libsq/core/uuidz"
 )
@@ -342,8 +343,8 @@ const Comma = ", "
 // driver-specific syntax from drvr. numRows specifies
 // how many rows of values are inserted by each execution of
 // the insert statement (1 row being the prototypical usage).
-func PrepareInsertStmt(ctx context.Context, drvr SQLDriver, db sqlz.Preparer, destTbl string, destCols []string,
-	numRows int,
+func PrepareInsertStmt(ctx context.Context, drvr SQLDriver, db sqlz.Preparer, destTbl tablefq.T,
+	destCols []string, numRows int,
 ) (stmt *sql.Stmt, err error) {
 	query, err := InsertSQL(drvr, destTbl, destCols, numRows)
 	if err != nil {
@@ -357,7 +358,7 @@ func PrepareInsertStmt(ctx context.Context, drvr SQLDriver, db sqlz.Preparer, de
 // InsertSQL returns the INSERT statement that PrepareInsertStmt prepares:
 // an insert of numRows rows of values to destCols in destTbl, using
 // driver-specific syntax from drvr.
-func InsertSQL(drvr SQLDriver, destTbl string, destCols []string, numRows int) (string, error) {
+func InsertSQL(drvr SQLDriver, destTbl tablefq.T, destCols []string, numRows int) (string, error) {
 	const stmtTpl = `INSERT INTO %s (%s) VALUES %s`
 
 	if numRows <= 0 {
@@ -365,7 +366,7 @@ func InsertSQL(drvr SQLDriver, destTbl string, destCols []string, numRows int) (
 	}
 
 	dialect := drvr.Dialect()
-	tblNameQuoted := dialect.Enquote(destTbl)
+	tblNameQuoted := destTbl.Render(dialect.Enquote)
 	colNamesQuoted := langz.Apply(destCols, dialect.Enquote)
 	colsJoined := strings.Join(colNamesQuoted, Comma)
 	placeholders := dialect.Placeholders(len(colNamesQuoted), numRows)
@@ -495,17 +496,16 @@ The fields available in the template are:
   .Name         column name
   .Index        zero-based index of the column in the result set
   .Alpha        alphabetical index of the column, i.e. [A, B ... Z, AA, AB]
-  .Recurrence   nth recurrence of the colum name in the result set
+  .Recurrence   nth recurrence of the column name in the result set
 
 For a unique column name, e.g. "first_name" above, ".Recurrence" will be 0. For
 duplicate column names, ".Recurrence" will be 0 for the first instance, then 1
 for the next instance, and so on.
 
-Note that this option only applies when the result set contains duplicates. To
-rename result columns generally, use a column alias. Note also that this option
-applies globally; it cannot be set on a per-source basis. This is because it's
-ambiguous what would happen on a join where each source had a different renaming
-template.
+The template is executed on every column name, not only on duplicates. To rename
+a column in one query, use a column alias. Note also that this option applies
+globally; it cannot be set on a per-source basis. This is because it's ambiguous
+what would happen on a join where each source had a different renaming template.
 
 The default template renames the columns to:
 
@@ -540,10 +540,11 @@ func MungeResultColNames(ctx context.Context, ogColNames []string) (colNames []s
 		return nil, errz.Wrap(err, "config: ")
 	}
 
-	return doMungeColNames(tpl, ogColNames)
+	return renderColNames(tpl, newColumnRenameData(ogColNames))
 }
 
-func doMungeColNames(tpl *template.Template, ogColNames []string) (colNames []string, err error) {
+// newColumnRenameData returns the template data for each of ogColNames.
+func newColumnRenameData(ogColNames []string) []columnRenameTemplateData {
 	cols := make([]columnRenameTemplateData, len(ogColNames))
 
 	for i := range ogColNames {
@@ -567,6 +568,11 @@ func doMungeColNames(tpl *template.Template, ogColNames []string) (colNames []st
 		cols[i] = data
 	}
 
+	return cols
+}
+
+// renderColNames returns the name that tpl gives each of cols.
+func renderColNames(tpl *template.Template, cols []columnRenameTemplateData) (colNames []string, err error) {
 	colNames = make([]string, len(cols))
 	buf := &bytes.Buffer{}
 	for i := range cols {

@@ -691,7 +691,8 @@ jobs:
     # this one job, not each job it needs, means a PR that skips them (a
     # Markdown or site-only PR, or test-windows-full on most PRs) still gets a
     # result, and jobs can be added or renamed without changing the settings.
-    # A skipped job counts as passing; a failed or cancelled one fails ci-ok.
+    # A skipped job counts as passing. Any other result except success fails
+    # ci-ok, including ones GitHub doesn't document, such as "abandoned".
     #
     # !cancelled(), not always(): when a run is cancelled, such as by a newer
     # push to the PR, GitHub marks ci-ok cancelled, or it reports nothing if
@@ -716,8 +717,8 @@ jobs:
         run: |
           set -eo pipefail
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
-          if jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' <<< "$RESULTS" >/dev/null; then
-            echo "A job that ci-ok needs failed or was cancelled." >&2
+          if ! jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$RESULTS" >/dev/null; then
+            echo "A job that ci-ok needs didn't succeed and wasn't skipped." >&2
             exit 1
           fi
 

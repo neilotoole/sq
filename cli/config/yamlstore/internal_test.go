@@ -3,7 +3,9 @@ package yamlstore
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -21,9 +23,14 @@ import (
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -52,6 +59,8 @@ func Test_getConfigDirFromFlag(t *testing.T) {
 		{in: []string{"sq", "--" + flag.Config, "/home"}, wantOK: true, want: "/home"},
 		{in: []string{"sq", "some", "args"}, wantOK: false, want: ""},
 		{in: []string{"sq", "--some=value", "args"}, wantOK: false, want: ""},
+		{in: []string{"sq", "-h"}, wantOK: false, want: ""},
+		{in: []string{"sq", "-Ch", "--" + flag.Config, "/home"}, wantOK: true, want: "/home"},
 	}
 
 	for i, tc := range testCases {
@@ -83,6 +92,133 @@ func writeTestConfig(t *testing.T, content string) (cfgDir, cfgPath string) {
 	cfgPath = filepath.Join(cfgDir, "sq.yml")
 	require.NoError(t, os.WriteFile(cfgPath, []byte(content), 0o644))
 	return cfgDir, cfgPath
+}
+
+// TestLoad_configDirIsFile verifies that Load returns an error if the config
+// dir is a file, such as sq.yml itself, or is below one, instead of using an
+// empty config.
+func TestLoad_configDirIsFile(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	cfgDir, cfgPath := writeTestConfig(t, "config.version: v0.54.0\n")
+	sep := string(filepath.Separator)
+
+	// The default config dir is below the home dir.
+	home := tu.TempDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(config.EnvarConfig, "")
+	t.Setenv(config.EnvarConfigDir, "")
+
+	requireDir := func(t *testing.T, wantDir string, args ...string) {
+		t.Helper()
+		_, store, err := Load(ctx, append([]string{"sq"}, args...), &options.Registry{}, nil)
+		require.NoError(t, err)
+		require.Equal(t, wantDir, store.Location())
+	}
+	requireErr := func(t *testing.T, wantErr string, args ...string) {
+		t.Helper()
+		_, _, err := Load(ctx, append([]string{"sq"}, args...), &options.Registry{}, nil)
+		require.EqualError(t, err, wantErr)
+	}
+
+	t.Run("dir", func(t *testing.T) {
+		requireDir(t, cfgDir, "--config", cfgDir)
+		requireDir(t, cfgDir, "--config", cfgDir+sep)
+		newDir := filepath.Join(cfgDir, "a", "b")
+		requireDir(t, newDir, "--config", newDir)
+	})
+
+	t.Run("flag", func(t *testing.T) {
+		wantErr := "--config must be a directory, not a file: " + cfgPath
+		requireErr(t, wantErr, "--config", cfgPath)
+		requireErr(t, wantErr, "--config", cfgPath+sep)
+		// Dir "nowhere" doesn't exist, but the store's path is a clean path.
+		requireErr(t, wantErr, "--config", cfgDir+sep+"nowhere"+sep+".."+sep+"sq.yml")
+	})
+
+	t.Run("below_file", func(t *testing.T) {
+		for _, dir := range []string{filepath.Join(cfgPath, "a"), filepath.Join(cfgPath, "a", "b")} {
+			requireErr(t, "--config must be a directory: "+dir+": "+cfgPath+" is a file", "--config", dir)
+		}
+	})
+
+	t.Run("envar", func(t *testing.T) {
+		t.Setenv(config.EnvarConfigDir, cfgPath)
+		requireErr(t, "SQ_CONFIGDIR must be a directory, not a file: "+cfgPath)
+
+		// SQ_CONFIG overrides SQ_CONFIGDIR, and the flag overrides both.
+		t.Setenv(config.EnvarConfig, cfgDir)
+		requireDir(t, cfgDir)
+		t.Setenv(config.EnvarConfig, cfgPath)
+		requireErr(t, "SQ_CONFIG must be a directory, not a file: "+cfgPath)
+		requireDir(t, cfgDir, "--config", cfgDir)
+	})
+
+	t.Run("default", func(t *testing.T) {
+		defaultDir := filepath.Join(home, ".config", "sq")
+		requireDir(t, defaultDir)
+		require.NoError(t, os.MkdirAll(filepath.Dir(defaultDir), 0o700))
+		require.NoError(t, os.WriteFile(defaultDir, nil, 0o600))
+		requireErr(t, "config path must be a directory, not a file: "+defaultDir)
+	})
+
+	t.Run("null_device", func(t *testing.T) {
+		// The null device isn't a directory either, but it's a well-known way to
+		// ask for no config.
+		_, _, err := Load(ctx, []string{"sq", "--config", os.DevNull}, &options.Registry{}, nil)
+		require.NoError(t, err)
+	})
+}
+
+// TestStore_dirNotWritable verifies the message for the user when the config dir
+// isn't writable, and the store has to write to it.
+func TestStore_dirNotWritable(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	const notWritable = "config directory isn't writable: "
+
+	t.Run("save", func(t *testing.T) {
+		dir, cfgPath := writeTestConfig(t, "config.version: v0.54.0\n")
+		tu.MakeDirReadOnly(t, dir)
+		err := (&Store{Path: cfgPath, OptionsRegistry: &options.Registry{}}).Save(ctx, config.New())
+		require.ErrorContains(t, err, "failed to save config file: ")
+		require.ErrorIs(t, err, fs.ErrPermission)
+		require.Equal(t, notWritable+dir, errz.HumanMessage(err))
+	})
+
+	t.Run("upgrade", func(t *testing.T) {
+		dir, cfgPath := writeTestConfig(t, "config.version: v0.1.0\n")
+		tu.MakeDirReadOnly(t, dir)
+		upgrades := UpgradeRegistry{
+			"v0.2.0": func(_ context.Context, before []byte) ([]byte, error) { return before, nil },
+		}
+		_, err := (&Store{Path: cfgPath, OptionsRegistry: &options.Registry{}, UpgradeRegistry: upgrades}).Load(ctx)
+		require.ErrorIs(t, err, fs.ErrPermission)
+		require.Equal(t, "failed to upgrade config: "+notWritable+dir, errz.HumanMessage(err))
+	})
+
+	t.Run("repair", func(t *testing.T) {
+		dir, cfgPath := writeTestConfig(t, "config.version: v0.54.0\ncollection:\n  active.source: '@ghost'\n")
+		tu.MakeDirReadOnly(t, dir)
+		_, err := (&Store{Path: cfgPath, OptionsRegistry: &options.Registry{}}).Load(ctx)
+		require.ErrorIs(t, err, fs.ErrPermission)
+		// The message still says what's wrong with config.
+		require.Contains(t, errz.HumanMessage(err), "@ghost")
+		require.Contains(t, errz.HumanMessage(err), "; failed to repair config: "+notWritable+dir)
+	})
+}
+
+func Test_combineHuman(t *testing.T) {
+	err1, err2 := errz.New("bad config"), errz.New("full error")
+
+	got := combineHuman(err1, err2)
+	require.EqualError(t, got, "bad config; full error")
+	require.Equal(t, got.Error(), errz.HumanMessage(got))
+
+	got = combineHuman(err1, wrapHuman(errz.WithHuman(err2, "short error"), "failed to repair config"))
+	require.EqualError(t, got, "bad config; failed to repair config: full error")
+	require.Equal(t, "bad config; failed to repair config: short error", errz.HumanMessage(got))
+	require.ErrorIs(t, got, err1)
+	require.ErrorIs(t, got, err2)
 }
 
 // requireNoBackupFiles asserts that dir contains no ".bak." files.
@@ -1063,6 +1199,44 @@ func Test_Store_Load_RejectsBrokenConfig(t *testing.T) {
 	}
 }
 
+// Test_Store_Load_BrokenConfigOmitsPassword verifies that the error for a config
+// with invalid YAML doesn't show the lines around the problem, which can have a
+// source's password.
+func Test_Store_Load_BrokenConfigOmitsPassword(t *testing.T) {
+	setBuildVersion(t, "v0.55.0")
+	noop := func(_ context.Context, b []byte) ([]byte, error) { return b, nil }
+
+	const cfgContent = `config.version: v0.34.0
+collection:
+  sources:
+    - handle: "@pg"
+      driver: postgres
+      location: postgres://alice:hunter2@db/sakila
+      %s
+`
+	testCases := []struct {
+		name    string
+		line    string
+		wantErr string
+	}{
+		{"syntax", `catalog: "sakila`, "[7:16]"},
+		{"type", "options: 7", "[7:16]"},
+	}
+
+	for _, tc := range testCases {
+		for _, registry := range []UpgradeRegistry{nil, {"v0.34.0": noop}} {
+			t.Run(tu.Name(tc.name, registry != nil), func(t *testing.T) {
+				_, cfgPath := writeTestConfig(t, fmt.Sprintf(cfgContent, tc.line))
+				store := &Store{Path: cfgPath, OptionsRegistry: &options.Registry{}, UpgradeRegistry: registry}
+
+				_, err := store.Load(lg.NewContext(context.Background(), lgt.New(t)))
+				require.ErrorContains(t, err, tc.wantErr)
+				require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+			})
+		}
+	}
+}
+
 // Test_Store_Load_RepairsDanglingActiveSource verifies doLoad's integrity
 // repair path: a config whose active.source references a missing handle is
 // repaired (active source unset) and persisted, and a re-load then
@@ -1408,4 +1582,39 @@ collection:
 	require.NoError(t, err)
 	require.Contains(t, string(data), "ingest.sample-size: 0", "the saved config keeps the value")
 	require.Contains(t, string(data), "conn.max-idle-time: 5 minutes", "the saved config keeps the value")
+}
+
+// TestStore_Save_EncodeError verifies that a config can't be encoded other than
+// through its record, which would write a file without the sources, and that a
+// save that fails to encode leaves the file as it was.
+func TestStore_Save_EncodeError(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+
+	cfg := config.New()
+	require.NoError(t, cfg.Collection.Add(&source.Source{
+		Handle: "@pg", Location: location.Parse(drivertype.Pg, "postgres://u:hunter2@h/d"),
+	}))
+
+	noColl := config.New()
+	noColl.Collection = nil
+	for _, v := range []any{cfg, *cfg, noColl, *noColl} {
+		_, err := json.Marshal(v)
+		require.Error(t, err)
+		_, err = ioz.MarshalYAML(v)
+		require.Error(t, err)
+	}
+
+	store := &Store{Path: filepath.Join(tu.TempDir(t), "sq.yml"), OptionsRegistry: &options.Registry{}}
+	require.NoError(t, store.save(ctx, cfg, false))
+	before, err := os.ReadFile(store.Path)
+	require.NoError(t, err)
+	require.Contains(t, string(before), "postgres://u:hunter2@h/d")
+
+	// A channel can't be encoded. The options aren't validated, so that the
+	// value reaches the encoder.
+	cfg.Options["unencodable"] = make(chan int)
+	require.Error(t, store.save(ctx, cfg, false))
+	after, err := os.ReadFile(store.Path)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after))
 }

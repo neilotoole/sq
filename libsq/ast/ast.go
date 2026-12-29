@@ -42,7 +42,7 @@ func parse(input string, catalogSchema bool) (*AST, error) {
 		return nil, err
 	}
 
-	if err = verify(ast); err != nil {
+	if err = verify(ast, catalogSchema); err != nil {
 		return nil, err
 	}
 
@@ -66,6 +66,10 @@ func buildAST(log *slog.Logger, query slq.IQueryContext) (*AST, error) {
 		return nil, err.(error)
 	}
 
+	if err := verifySegments(tree.ast); err != nil {
+		return nil, err
+	}
+
 	visitors := []struct {
 		typ reflect.Type
 		fn  nodeVisitorFn
@@ -87,14 +91,23 @@ func buildAST(log *slog.Logger, query slq.IQueryContext) (*AST, error) {
 }
 
 // verify performs additional checks on the state of the built AST.
-func verify(ast *AST) error {
+func verify(ast *AST, catalogSchema bool) error {
 	selCount := NewInspector(ast).CountNodes(typeSelectorNode)
 	if selCount != 0 {
 		return errorf("AST should have zero nodes of type %T but found %d",
 			(*SelectorNode)(nil), selCount)
 	}
 
-	// TODO: Lots more checks could go here
+	// ParseCatalogSchema uses a two-part selector for catalog.schema, not a table.
+	if catalogSchema {
+		return nil
+	}
+
+	for _, tbl := range FindNodes[*TblSelectorNode](ast) {
+		if tbl.name1 != "" {
+			return errorf("table selector %s must have only one name", tbl.Text())
+		}
+	}
 
 	return nil
 }

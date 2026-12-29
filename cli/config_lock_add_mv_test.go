@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -47,7 +48,9 @@ func checkConfigLockScope(t *testing.T, tr *testrun.TestRun) *lockCheckStore {
 // under the config lock, and releases the lock before it writes output, which
 // can block on a secret. See #2206.
 func TestCmdMv_ConfigLock(t *testing.T) {
-	newSrc := source.Source{Handle: "@prod/new", Type: drivertype.Pg, Location: "postgres://localhost/new"}
+	newSrc := source.Source{
+		Handle: "@prod/new", Location: location.Parse(drivertype.Pg, "postgres://localhost/new"),
+	}
 
 	testCases := []struct {
 		name string
@@ -69,7 +72,9 @@ func TestCmdMv_ConfigLock(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := noLockWaitContext(t)
-			src := source.Source{Handle: tc.handle, Type: drivertype.Pg, Location: "postgres://localhost/dev"}
+			src := source.Source{
+				Handle: tc.handle, Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),
+			}
 			if src.Handle == "" {
 				src.Handle = "@dev/db"
 			}
@@ -171,23 +176,24 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 		require.Equal(t, "@actor", coll.ActiveHandle(), "the first source added stays active")
 	})
 
-	// Another run changes the active group, so that the handle suggested from
-	// the reloaded config is reserved.
+	// Another run changes the active group, so that the name suggested from the
+	// reloaded config is reserved, and another must be used.
 	t.Run("handle_reserved", func(t *testing.T) {
 		activeCSV := filepath.Join(tu.TempDir(t), "active.csv")
 		require.NoError(t, os.WriteFile(activeCSV, []byte("id,name\n1,alice\n"), 0o600))
 
 		ctx := noLockWaitContext(t)
 		tr := testrun.New(ctx, t, nil).Add(
-			source.Source{Handle: "@dev/db", Type: drivertype.Pg, Location: "postgres://localhost/dev"},
+			source.Source{
+				Handle: "@dev/db", Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),
+			},
 		)
 		require.NoError(t, testrun.New(ctx, t, tr).Exec("group", "dev"))
 		stale := testrun.New(ctx, t, tr)
 		require.NoError(t, testrun.New(ctx, t, tr).Exec("group", "/"))
 
-		err := stale.Exec("add", activeCSV)
-		require.ErrorContains(t, err, "handle reserved for system use: @active")
-		require.Equal(t, []string{"@dev/db"}, testrun.New(ctx, t, tr).Run.Config.Collection.Handles())
+		require.NoError(t, stale.Exec("add", activeCSV))
+		require.Equal(t, []string{"@dev/db", "@active2"}, testrun.New(ctx, t, tr).Run.Config.Collection.Handles())
 	})
 
 	t.Run("handle_taken", func(t *testing.T) {
@@ -209,7 +215,22 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 
 		src, err := testrun.New(ctx, t, tr).Run.Config.Collection.Get("@x")
 		require.NoError(t, err)
-		require.Equal(t, csvPath, src.Location)
+		require.Equal(t, csvPath, src.Location.Reveal())
+	})
+
+	// Another run adds a source whose handle differs only by case. A new sq can't
+	// add @Csv, but an older one can.
+	t.Run("handle_taken_in_other_case", func(t *testing.T) {
+		ctx := noLockWaitContext(t)
+		tr := testrun.New(ctx, t, nil)
+		stale := testrun.New(ctx, t, tr)
+		testrun.New(ctx, t, tr).Add(
+			source.Source{Handle: "@Csv", Location: location.Parse(drivertype.CSV, csvPath)},
+		)
+
+		err := stale.Exec("add", csvPath, "--handle", "@csv")
+		require.ErrorContains(t, err, "differs only by case from existing handle @Csv")
+		require.Equal(t, []string{"@Csv"}, testrun.New(ctx, t, tr).Run.Config.Collection.Handles())
 	})
 
 	// A handle that can't be added is rejected before the ping, which creates a
@@ -217,12 +238,18 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 	t.Run("conflict_before_ping", func(t *testing.T) {
 		ctx := noLockWaitContext(t)
 		tr := testrun.New(ctx, t, nil).Add(
-			source.Source{Handle: "@prod/db", Type: drivertype.Pg, Location: "postgres://localhost/prod"},
+			source.Source{
+				Handle: "@prod/db", Location: location.Parse(drivertype.Pg, "postgres://localhost/prod"),
+			},
 		)
 		dbPath := filepath.Join(tu.TempDir(t), "new.db")
 
 		err := testrun.New(ctx, t, tr).Exec("add", "sqlite3://"+filepath.ToSlash(dbPath), "--handle", "@prod")
 		require.ErrorContains(t, err, "clashes with existing group")
+		require.NoFileExists(t, dbPath)
+
+		err = testrun.New(ctx, t, tr).Exec("add", "sqlite3://"+filepath.ToSlash(dbPath), "--handle", "@New")
+		require.ErrorContains(t, err, "must be lowercase")
 		require.NoFileExists(t, dbPath)
 	})
 

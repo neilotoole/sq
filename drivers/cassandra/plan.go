@@ -483,8 +483,12 @@ func (p *readPlanner) usesLimit(stmt *readStmt) bool {
 		(p.read.Limit >= 0 && p.read.CountAs == "" && p.appliesAll(stmt) && p.maxRows() <= math.MaxInt32)
 }
 
-// maxRows returns the number of rows to read for the read's limit.
+// maxRows returns the number of rows to read for the read's limit, which must
+// not be negative.
 func (p *readPlanner) maxRows() int64 {
+	if p.read.Offset > math.MaxInt-p.read.Limit {
+		return math.MaxInt64
+	}
 	return int64(p.read.Offset) + int64(p.read.Limit)
 }
 
@@ -625,6 +629,19 @@ func (p *readPlanner) renderCols(stmt *readStmt) string {
 	return strings.Join(cols, driver.Comma)
 }
 
+// onlyOrderNeedsScan returns true if a read that needs a scan of the whole table
+// wouldn't need one without its ordering, since Cassandra could apply its limit.
+// It's false for a read that isn't the whole query, whose ordering p can't see.
+func (p *readPlanner) onlyOrderNeedsScan() bool {
+	if len(p.read.OrderBy) == 0 {
+		return false
+	}
+	read := *p.read
+	read.OrderBy = nil
+	unordered := &readPlanner{read: &read, cols: p.cols}
+	return unordered.usesLimit(&readStmt{})
+}
+
 // refuse returns the error for a read that needs a scan of the whole table.
 func (p *readPlanner) refuse(handle, semver string) error {
 	var key []string
@@ -634,8 +651,13 @@ func (p *readPlanner) refuse(handle, semver string) error {
 		}
 	}
 	tbl := p.read.Table.Table
-	lines := []string{"The query has to read every row of " + tbl + ", but doesn't return every row. " +
-		"It has no usable filter on the partition key (" + strings.Join(key, driver.Comma) + ") or an indexed column."}
+	columns := "usable filter on the partition key (" + strings.Join(key, driver.Comma) + ") or an indexed column."
+	reason := "The query has to read every row of " + tbl + ", but doesn't return every row. It has no " + columns
+	if p.onlyOrderNeedsScan() {
+		reason = "The query has to read every row of " + tbl + " to sort them, but doesn't return every row. " +
+			"Cassandra sorts only the rows of a partition, and the query has no " + columns
+	}
+	lines := []string{reason}
 	lines = append(lines, p.notes...)
 
 	return errz.Err(&driver.FeatureUnavailableError{

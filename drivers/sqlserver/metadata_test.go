@@ -41,7 +41,7 @@ func TestInspect_CheckConstraints_SQLServer(t *testing.T) {
 		CONSTRAINT `+checkName+` CHECK (age >= 0)
 	)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, tblName)
 	require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestInspect_Triggers_SQLServer(t *testing.T) {
 	require.NoError(t, err)
 	// Trigger is dropped automatically when its parent table is dropped;
 	// no separate trigger cleanup is needed.
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	_, err = db.ExecContext(th.Context, `CREATE TRIGGER `+trigName+`
 ON `+tblName+` AFTER INSERT
@@ -181,7 +181,7 @@ func TestInspect_HiddenDefinitions_SQLServer(t *testing.T) {
 // can't reset a session that is impersonating.
 func openAs(t *testing.T, src *source.Source, principalType, name string) *sql.DB {
 	t.Helper()
-	connector, err := mssql.NewConnector(src.Location)
+	connector, err := mssql.NewConnector(src.Location.Reveal())
 	require.NoError(t, err)
 	connector.SessionInitSQL = "EXECUTE AS " + principalType + " = '" + name + "'"
 	db := sql.OpenDB(connector)
@@ -202,8 +202,11 @@ func TestInspect_UnreadableView_SQLServer(t *testing.T) {
 
 	th, src, _, _, db := testh.NewWith(t, sakila.MS)
 	tblName := stringz.UniqTableName("gh2286_vw")
-	partial, denied, user := tblName+"_partial", tblName+"_denied", tblName+"_user"
-	otherDB, dmv := tblName+"_otherdb", tblName+"_dmv"
+	user := tblName + "_user"
+	// The unique suffix must come last, so that a test of another package that
+	// counts the views leaves these out.
+	partial, denied := stringz.UniqTableName("gh2286_partial"), stringz.UniqTableName("gh2286_denied")
+	otherDB, dmv := stringz.UniqTableName("gh2286_otherdb"), stringz.UniqTableName("gh2286_dmv")
 	views := []string{partial, denied, otherDB, dmv}
 
 	t.Cleanup(func() {
@@ -249,6 +252,47 @@ func TestInspect_UnreadableView_SQLServer(t *testing.T) {
 			require.NotEmpty(t, md.Columns, name)
 		}
 	}
+}
+
+// TestInspect_ViewCountError_SQLServer checks that inspect succeeds, and
+// reports an unknown row count, for a view whose COUNT_BIG(*) fails with an
+// error such as divide-by-zero. The view must stay visible alongside the
+// rest of the source. See gh2302.
+func TestInspect_ViewCountError_SQLServer(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, src, _, _, db := testh.NewWith(t, sakila.MS)
+	tblName := stringz.UniqTableName("gh2302_tbl")
+	viewName := stringz.UniqTableName("gh2302_view")
+
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			"DROP VIEW IF EXISTS " + viewName,
+			"DROP TABLE IF EXISTS " + tblName,
+		} {
+			_, err := db.ExecContext(th.Context, stmt)
+			assert.NoError(t, err)
+		}
+	})
+	for _, stmt := range []string{
+		"CREATE TABLE " + tblName + " (qty INT, amount INT)",
+		"INSERT INTO " + tblName + " (qty, amount) VALUES (0, 10)",
+		"CREATE VIEW " + viewName + " AS SELECT DISTINCT amount / qty AS price FROM " + tblName,
+	} {
+		_, err := db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	grip := th.Open(src)
+	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+	fromSrc := srcMeta.Table(viewName)
+	require.NotNil(t, fromSrc, "view must appear in source metadata")
+	require.Equal(t, int64(-1), fromSrc.RowCount, "unknown row count for an uncountable view")
+
+	fromTbl, err := grip.TableMetadata(th.Context, viewName)
+	require.NoError(t, err)
+	require.Equal(t, int64(-1), fromTbl.RowCount, "unknown row count for an uncountable view")
 }
 
 // TestInspect_PartitionedIndexColumns_SQLServer checks that an index on a
@@ -319,7 +363,7 @@ func TestInspect_ViewInsteadOfTrigger_SQLServer(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		`CREATE TABLE `+baseTbl+` (id INT NOT NULL PRIMARY KEY)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(baseTbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(baseTbl)) })
 
 	_, err = db.ExecContext(th.Context,
 		`CREATE VIEW `+viewName+` AS SELECT id FROM `+baseTbl)
@@ -365,7 +409,7 @@ func TestInspect_ViewDefinition_SQLServer(t *testing.T) {
 	require.NoError(t, err)
 	// Register base-table cleanup FIRST so that LIFO ordering drops
 	// the view (registered second) before the base table.
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(baseTbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(baseTbl)) })
 
 	_, err = db.ExecContext(th.Context,
 		`CREATE VIEW `+viewName+` AS SELECT id, val FROM `+baseTbl)
@@ -404,12 +448,12 @@ func TestForeignKey_CompositeOrdering_SQLServer(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (b, a))")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		"CREATE TABLE "+child+" (x INT NOT NULL, y INT NOT NULL, "+
 			"FOREIGN KEY (x, y) REFERENCES "+parent+" (b, a))")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)
@@ -440,13 +484,13 @@ func TestForeignKey_OnDeleteOnUpdate_SQLServer(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (id INT NOT NULL PRIMARY KEY)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		"CREATE TABLE "+child+" (parent_id INT, "+
 			"FOREIGN KEY (parent_id) REFERENCES "+parent+
 			" (id) ON DELETE CASCADE ON UPDATE SET NULL)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)
@@ -479,12 +523,12 @@ func TestForeignKey_SameCatalog_SQLServer(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		"CREATE TABLE "+parent+" (id INT NOT NULL PRIMARY KEY)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 	_, err = db.ExecContext(th.Context,
 		"CREATE TABLE "+child+" (parent_id INT, "+
 			"FOREIGN KEY (parent_id) REFERENCES "+parent+" (id))")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, child)
 	require.NoError(t, err)

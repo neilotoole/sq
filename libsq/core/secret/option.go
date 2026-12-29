@@ -26,9 +26,9 @@ var OptSecretsStore = options.NewString(
 	},
 	"Default secret storage for sq add",
 	`Default secret storage backend used by "sq add" when the source URL
-carries a password.
+has a password or other secret, such as an access token.
 
-  inline   Store the URL verbatim in the YAML config (password and all).
+  inline   Store the URL verbatim in the YAML config (secret and all).
            Historical default.
   keyring  Write the full DSN to the OS keyring at a fresh opaque ID
            and store a bare "${keyring:<id>}" placeholder as the YAML

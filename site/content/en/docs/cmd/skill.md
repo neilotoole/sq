@@ -15,8 +15,8 @@ url: /docs/cmd/skill
 You can read driver references by topic without [installing the skill](/docs/cmd/skill-install).
 
 ```shell
-sq skill clickhouse
-sq skill postgres
+$ sq skill clickhouse
+$ sq skill postgres
 ```
 
 ## List topics

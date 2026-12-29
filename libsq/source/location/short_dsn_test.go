@@ -31,7 +31,7 @@ func TestShortForDriver_Password(t *testing.T) {
 		{
 			"pg punctuation", drivertype.Pg,
 			`application_name=report;batch=nightly host=db password=synthetic;tail&more=1`,
-			"synthetic;tail&more=1", `application_name=report;batch=nightly host=db password=xxxxx`,
+			"synthetic;tail&more=1", `application_name=xxxxx host=db password=xxxxx`,
 		},
 		{
 			"pg adjacent", drivertype.Pg,
@@ -61,7 +61,7 @@ func TestShortForDriver_Password(t *testing.T) {
 		{
 			"ado double quote", drivertype.MSSQL,
 			`Server=db;App Name="report;Password=preview";Pwd="synthetic"";tail"`,
-			`synthetic";tail`, `Server=db;App Name="report;Password=preview";Pwd=xxxxx`,
+			`synthetic";tail`, `Server=db;App Name=xxxxx;Pwd=xxxxx`,
 		},
 		{
 			"ado brace before encryption setting", drivertype.MSSQL,
@@ -76,22 +76,23 @@ func TestShortForDriver_Password(t *testing.T) {
 		{
 			"odbc braces", drivertype.MSSQL,
 			`odbc:server=db;App Name={report;Password=preview};Password={synthetic}};tail}`,
-			"synthetic};tail", `odbc:server=db;App Name={report;Password=preview};Password=xxxxx`,
+			"synthetic};tail", `odbc:server=db;App Name=xxxxx;Password=xxxxx`,
 		},
+		// sq can't connect with go-sql-driver's own format, so it has no grammar.
 		{
 			"mysql slash", drivertype.MySQL,
 			`reader:synthetic/part@tcp(localhost:3306)/reports?token=hidden`,
-			"synthetic/part", `reader:xxxxx@tcp(localhost:3306)/reports?token=xxxxx`,
+			"synthetic/part", `xxxxx`,
 		},
 		{
 			"mysql email username", drivertype.MySQL,
 			`alice@example.com:synthetic/part@tcp(db:3306)/reports`,
-			"synthetic/part", `alice@example.com:xxxxx@tcp(db:3306)/reports`,
+			"synthetic/part", `xxxxx`,
 		},
 		{
 			"mysql keyword username", drivertype.MySQL,
 			`corp;user=alice:synthetic@tcp(db:3306)/reports`,
-			"synthetic", `corp;user=alice:xxxxx@tcp(db:3306)/reports`,
+			"synthetic", `xxxxx`,
 		},
 		{
 			"odbc bare key", drivertype.MSSQL,
@@ -117,9 +118,11 @@ func TestShortForDriver_Password(t *testing.T) {
 			default:
 				t.Fatalf("no test parser for %s", tc.typ)
 			}
-			for _, literal := range []bool{false, true} {
-				require.Equal(t, tc.want, location.ShortForDriver(tc.loc, tc.typ, literal))
-				require.NotContains(t, location.ShortForDriver(tc.loc, drivertype.None, literal), "synthetic")
+			for _, loc := range []location.Loc{
+				location.Parse(tc.typ, tc.loc), location.ParseLiteral(tc.typ, tc.loc),
+			} {
+				require.Equal(t, tc.want, loc.Short())
+				require.NotContains(t, loc.WithType(drivertype.None).Short(), "synthetic")
 			}
 		})
 	}
@@ -133,7 +136,7 @@ func TestShortForDriver_Template(t *testing.T) {
 	}{
 		{
 			"pg leading fragment", drivertype.Pg,
-			`${env:PG_DSN} sslmode=disable`, `${env:PG_DSN} sslmode=disable`,
+			`${env:PG_DSN} sslmode=disable`, `${env:PG_DSN}xxxxx`,
 		},
 		{
 			"pg trailing fragment", drivertype.Pg,
@@ -146,7 +149,15 @@ func TestShortForDriver_Template(t *testing.T) {
 		{
 			"pg URL with query", drivertype.Pg,
 			`${env:DATABASE_URL}?sslmode=require&password=synthetic`,
-			`${env:DATABASE_URL}?sslmode=require&password=xxxxx`,
+			`${env:DATABASE_URL}xxxxx`,
+		},
+		{
+			"no driver, trailing fragment", drivertype.None,
+			`host=db password= synthetic ${env:PGOPTS}`, `host=db password= xxxxx ${env:PGOPTS}`,
+		},
+		{
+			"no driver, malformed", drivertype.None,
+			`host=db =x password=synthetic`, `xxxxx`,
 		},
 		{
 			"odbc fragment", drivertype.MSSQL,
@@ -159,7 +170,7 @@ func TestShortForDriver_Template(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, location.ShortForDriver(tc.loc, tc.typ, false))
+			require.Equal(t, tc.want, location.Parse(tc.typ, tc.loc).Short())
 		})
 	}
 }

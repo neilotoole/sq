@@ -30,6 +30,10 @@ func TestRowRange(t *testing.T) {
 		{".actor | .[0:3]", true, 0, 3},
 		{".actor | .[:3]", true, 0, 3},
 		{".actor | .[2:]", true, 2, -1},
+		// A range that ends before it starts has no rows.
+		{".actor | .[2:2]", true, 2, 0},
+		{".actor | .[2:1]", true, 2, 0},
+		{".actor | .[5:2]", true, 5, 0},
 	}
 
 	for i, tc := range testCases {
@@ -76,4 +80,38 @@ func TestRowRange_LeadingZeros(t *testing.T) {
 			require.Equal(t, tc.wantMsg, pe.First().Msg)
 		})
 	}
+}
+
+// TestRowRange_Args verifies that a query variable can be any bound of a row
+// range, and that Resolve sets the offset and limit from its value.
+func TestRowRange_Args(t *testing.T) {
+	testCases := []struct {
+		in         string
+		wantOffset int
+		wantLimit  int
+	}{
+		{".actor | .[$two]", 2, 1},
+		{".actor | .[$two:]", 2, -1},
+		{".actor | .[:$two]", 0, 2},
+		{".actor | .[$two:$five]", 2, 3},
+		{".actor | .[1:$five]", 1, 4},
+		{".actor | .[$two:3]", 2, 1},
+		{".actor | .[ $two : $five ]", 2, 3},
+		{".actor | .[$five:$two]", 5, 0},
+	}
+
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
+			rrs := FindNodes[*RowRangeNode](mustParse(t, tc.in))
+			require.Len(t, rrs, 1)
+			require.NoError(t, rrs[0].Resolve(func(arg *ArgNode) (int, error) {
+				return map[string]int{"two": 2, "five": 5}[arg.Key()], nil
+			}))
+			require.Equal(t, tc.wantOffset, rrs[0].Offset)
+			require.Equal(t, tc.wantLimit, rrs[0].Limit)
+		})
+	}
+
+	_, err := Parse(lg.Discard(), ".actor | .[$two+1]")
+	require.ErrorContains(t, err, "unexpected '+'")
 }

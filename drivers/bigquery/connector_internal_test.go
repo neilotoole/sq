@@ -282,6 +282,7 @@ func TestLoginError_AfterOpen(t *testing.T) {
 	})
 	c := newConnector(cfg, option.WithEndpoint(f.srv.URL))
 	c.waits = testWaits
+	c.waits.finalState = shortWait
 	db := sql.OpenDB(c)
 	defer func() { require.NoError(t, db.Close()) }()
 	conn, err := db.Conn(t.Context())
@@ -655,6 +656,9 @@ func TestRunJob_Outcome(t *testing.T) {
 		// from get, or, if insert is set, while submitting.
 		cancel bool
 
+		// givesUp is true if the driver looks for the job's state until the limit.
+		givesUp bool
+
 		noLocation bool
 		wantText   string
 		want       driver.ExecErrClass
@@ -688,12 +692,12 @@ func TestRunJob_Outcome(t *testing.T) {
 		},
 		{
 			// The first attempt may have started the job, which isn't visible yet.
-			name: "503_then_400_not_found", insert: insertErr(503, 400), get: getErr(404),
+			name: "503_then_400_not_found", givesUp: true, insert: insertErr(503, 400), get: getErr(404),
 			want: driver.ExecErrUnconfirmed, wantText: "refused",
 		},
 		{name: "503_then_400_found", insert: insertErr(503, 400), get: getJob("DONE", nil), want: success},
 		{
-			name: "drop_then_400_not_found",
+			name: "drop_then_400_not_found", givesUp: true,
 			insert: func(r *fakeReq) fakeResp {
 				if r.N == 1 {
 					// The client tries again after an "unexpected EOF".
@@ -705,13 +709,13 @@ func TestRunJob_Outcome(t *testing.T) {
 		},
 		{
 			// The job exists, wherever it is.
-			name: "409_not_found", insert: insertErr(409), get: getErr(404), want: driver.ExecErrUnconfirmed,
+			name: "409_not_found", givesUp: true, insert: insertErr(409), get: getErr(404), want: driver.ExecErrUnconfirmed,
 		},
 		{
-			name: "5xx_not_found", insert: insertErr(501), get: getErr(404),
+			name: "5xx_not_found", givesUp: true, insert: insertErr(501), get: getErr(404),
 			want: driver.ExecErrUnconfirmed, wantText: "refused",
 		},
-		{name: "drop_not_found", insert: insertDrop, get: getErr(404), want: driver.ExecErrUnconfirmed},
+		{name: "drop_not_found", givesUp: true, insert: insertDrop, get: getErr(404), want: driver.ExecErrUnconfirmed},
 		{
 			// The job takes a moment to be visible.
 			name: "drop_found_late", insert: insertDrop,
@@ -738,9 +742,9 @@ func TestRunJob_Outcome(t *testing.T) {
 			},
 			want: success,
 		},
-		{name: "get_429", get: getErr(429), want: driver.ExecErrUnconfirmed},
+		{name: "get_429", givesUp: true, get: getErr(429), want: driver.ExecErrUnconfirmed},
 		{
-			name: "cancel_still_running", cancel: true, get: getJob("RUNNING", nil),
+			name: "cancel_still_running", givesUp: true, cancel: true, get: getJob("RUNNING", nil),
 			want: driver.ExecErrUnconfirmed, wantCancel: true, wantText: "context canceled",
 		},
 		{name: "cancel_too_late", cancel: true, get: getJob("DONE", nil), want: success, wantCancel: true},
@@ -762,7 +766,7 @@ func TestRunJob_Outcome(t *testing.T) {
 			want: driver.ExecErrRejected, wantCancel: true,
 		},
 		{
-			name: "cancel_submit_not_found", cancel: true, insert: insertDrop, get: getErr(404),
+			name: "cancel_submit_not_found", givesUp: true, cancel: true, insert: insertDrop, get: getErr(404),
 			want: driver.ExecErrUnconfirmed, wantText: "context canceled",
 		},
 	}
@@ -804,8 +808,15 @@ func TestRunJob_Outcome(t *testing.T) {
 			client, err := c.open(t.Context())
 			require.NoError(t, err)
 
+			w := testWaits
+			if tc.givesUp {
+				w.finalState = shortWait
+				if !tc.cancel {
+					w.retry = shortWait // Until a cancel, it's this that limits reading the status.
+				}
+			}
 			start := time.Now()
-			st, err := testWaits.runJob(ctx, client, "job1", func(ctx context.Context) (*bigquery.Job, error) {
+			st, err := w.runJob(ctx, client, "job1", func(ctx context.Context) (*bigquery.Job, error) {
 				q := client.Query("INSERT INTO a VALUES (1)")
 				q.JobID = "job1"
 				return q.Run(ctx)
@@ -814,7 +825,7 @@ func TestRunJob_Outcome(t *testing.T) {
 				start = canceledAt
 			}
 			// The client's own retry of a submission waits for up to a second.
-			require.Less(t, time.Since(start), testWaits.finalState+2*time.Second)
+			require.Less(t, time.Since(start), w.finalState+2*time.Second)
 
 			for _, r := range f.requests(routeGet) {
 				require.Equal(t, "job1", r.ID)
@@ -852,8 +863,8 @@ func TestRunJob_CancelDeadline(t *testing.T) {
 	// The time to find the job and the time to wait for it have one limit, which
 	// starts with the cancel.
 	w := testWaits
-	w.finalState = time.Second
-	const visibleAfter = 700 * time.Millisecond
+	w.finalState = 2 * time.Second
+	const visibleAfter = time.Second
 
 	f := newFakeBQ(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1024,7 +1035,11 @@ func TestRunJob_UploadAttempts(t *testing.T) {
 			client, err := newConnector(testConfig(), f.clientOpts()...).open(t.Context())
 			require.NoError(t, err)
 
-			_, err = testWaits.runJob(t.Context(), client, "job1", func(ctx context.Context) (*bigquery.Job, error) {
+			w := testWaits
+			if tc.want == driver.ExecErrUnconfirmed {
+				w.finalState = shortWait
+			}
+			_, err = w.runJob(t.Context(), client, "job1", func(ctx context.Context) (*bigquery.Job, error) {
 				data := io.LimitReader(zeros{}, 2*chunkSize+1)
 				l := client.Dataset("ds").Table("t").LoaderFrom(bigquery.NewReaderSource(data))
 				l.JobID = "job1"

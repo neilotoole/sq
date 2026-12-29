@@ -112,9 +112,8 @@ func (d *driveri) Dialect() dialect.Dialect {
 		// A BIGNUMERIC has at least 38 digits on either side of the point.
 		IngestDecimal: kind.DecimalRange{IntegerDigits: 38, FractionalDigits: 38},
 
-		Catalog:        true,
-		CatalogConnect: true,
-		TxSupport:      dialect.TxNone,
+		Catalog:   true,
+		TxSupport: dialect.TxNone,
 		StableRead: dialect.StableRead{
 			OrderByColumns: true,
 			Unsortable:     unsortableType,
@@ -182,22 +181,22 @@ func (d *driveri) ExecErrClassifier() driver.ExecErrClassifier {
 // an absolute credentials_file path: see canonicalLocation. A location that's
 // wholly a placeholder is checked when the source is opened.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != Type {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	if src.Type() != Type {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
 
-	if spans, err := secret.RefSpans(src.Location); err == nil && len(spans) == 1 &&
-		spans[0] == [2]int{0, len(src.Location)} {
+	if spans, err := secret.RefSpans(src.Location.Reveal()); err == nil && len(spans) == 1 &&
+		spans[0] == [2]int{0, len(src.Location.Reveal())} {
 		return src, nil
 	}
 
-	loc, err := canonicalLocation(src.Location, os.UserHomeDir, os.Getwd)
+	loc, err := canonicalLocation(src.Location.Reveal(), os.UserHomeDir, os.Getwd)
 	if err != nil {
 		return nil, err
 	}
 
 	src = src.Clone()
-	src.Location = loc
+	src.Location = src.Location.WithText(loc)
 	return src, nil
 }
 
@@ -209,7 +208,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 // not the billing project. The location's dataset belongs to its own project,
 // so with a catalog alone there's no default dataset.
 func (d *driveri) configFor(ctx context.Context, src *source.Source) (config, error) {
-	info, err := parseLocation(src.Location)
+	info, err := parseLocation(src.Location.Reveal())
 	if err != nil {
 		return config{}, errz.Wrapf(err, "open %s", src.Handle)
 	}

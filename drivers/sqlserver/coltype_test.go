@@ -495,7 +495,7 @@ func TestColumnTypes_ROWVERSION(t *testing.T) {
 	_, err = db.ExecContext(th.Context,
 		"CREATE TABLE "+tbl+" (row_id INT NOT NULL PRIMARY KEY, col_val INT NULL, col_rowversion ROWVERSION)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 	_, err = db.ExecContext(th.Context, "INSERT INTO "+tbl+" (row_id) VALUES (1), (2)")
 	require.NoError(t, err)
 

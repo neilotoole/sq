@@ -116,6 +116,32 @@ func TestCmdX(t *testing.T) {
 	require.ErrorContains(t, tr.Exec("x", "lock-configg"), `unknown command "lock-configg"`)
 }
 
+// TestExecute_headerShorthand checks that -h means --header. pflag treats -h
+// as a request for help in a flag set that doesn't define it, which made the
+// startup code that reads --config and the log flags fail.
+func TestExecute_headerShorthand(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
+	t.Setenv(config.EnvarConfigDir, tu.TempDir(t))
+	t.Setenv(config.EnvarLogEnabled, "false")
+	stdin, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, stdin.Close()) })
+
+	exec := func(args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		require.NoError(t, cli.Execute(t.Context(), stdin, &stdout, &stderr, args), "args: %q", args)
+		return stdout.String()
+	}
+
+	// Turn the header off, so that only the flag prints it.
+	exec("config", "set", "header", "false")
+	require.Equal(t, "1\n", exec("1:n", "--csv"))
+	require.Equal(t, "n\n1\n", exec("1:n", "--csv", "--header"))
+	require.Equal(t, "n\n1\n", exec("1:n", "--csv", "-h"))
+	require.Equal(t, "n\n1\n", exec("1:n", "-Ch"))
+}
+
 func TestExecute_groupedOutputFlag(t *testing.T) {
 	t.Chdir(tu.TempDir(t))
 
@@ -170,7 +196,6 @@ func TestCmdHelp_topic(t *testing.T) {
 		{"config", "keyring"},
 		{"config", "set"},
 		{"slq"},
-		{"scratch"},
 		{"man"},
 		{"x", "progress"},
 	} {
@@ -289,7 +314,7 @@ func TestCreateTable_bytes(t *testing.T) {
 			data := []any{fixt.GopherFilename, fBytes}
 
 			require.Equal(t, int64(1), th.CreateTable(true, src, tblDef, data))
-			th.DropTable(src, tablefq.From(tblDef.Name))
+			th.DropTable(src, tablefq.New(tblDef.Name))
 		})
 	}
 }
@@ -322,7 +347,7 @@ func TestOutputRaw(t *testing.T) {
 			t.Parallel()
 
 			th, src, _, _, _ := testh.NewWith(t, handle)
-			tu.SkipIf(t, src.Type == drivertype.ClickHouse,
+			tu.SkipIf(t, src.Type() == drivertype.ClickHouse,
 				"ClickHouse: kind.Bytes roundtrips as kind.Text (see drivers/clickhouse/README.md Known Limitation #4)")
 
 			// Sanity check
@@ -340,7 +365,7 @@ func TestOutputRaw(t *testing.T) {
 			// Create the table and insert data
 			insertRow := []any{fixt.GopherFilename, wantBytes}
 			require.Equal(t, int64(1), th.CreateTable(true, src, tblDef, insertRow))
-			defer th.DropTable(src, tablefq.From(tblDef.Name))
+			defer th.DropTable(src, tablefq.New(tblDef.Name))
 
 			// 1. Query and check that libsq is returning bytes correctly.
 			query := fmt.Sprintf("SELECT col_bytes FROM %s WHERE col_name = '%s'",

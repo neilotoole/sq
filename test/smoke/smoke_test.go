@@ -39,12 +39,12 @@ func TestWindowsSmoke(t *testing.T) {
 		// so this is the only place the C:\ drive-path parse is checked on
 		// Windows. Do not "dedupe" it away.
 		// Cross-platform cases.
-		got, err := location.Parse("/path/to/sakila.xlsx")
+		got, err := location.ParseFields("/path/to/sakila.xlsx")
 		require.NoError(t, err)
 		require.Equal(t, "sakila", got.Name)
 		require.Equal(t, ".xlsx", got.Ext)
 
-		got, err = location.Parse("https://server:8080/path/to/sakila.xlsx")
+		got, err = location.ParseFields("https://server:8080/path/to/sakila.xlsx")
 		require.NoError(t, err)
 		require.Equal(t, "https", got.Scheme)
 		require.Equal(t, "server", got.Hostname)
@@ -56,7 +56,7 @@ func TestWindowsSmoke(t *testing.T) {
 			return
 		}
 
-		got, err = location.Parse(`sqlite3://C:\path\to\sakila.sqlite`)
+		got, err = location.ParseFields(`sqlite3://C:\path\to\sakila.sqlite`)
 		require.NoError(t, err)
 		require.Equal(t, drivertype.SQLite, got.DriverType)
 		require.Equal(t, "sqlite3", got.Scheme)

@@ -163,3 +163,62 @@ SELECT count(*) FROM c, data`
 	require.Equal(t, "sq: canceled\n", stderr.String())
 	require.Empty(t, sqTempDirs(t, tmpDir))
 }
+
+// TestInterruptIdleStdin verifies that an interrupt ends sq promptly while it
+// waits for more input from a pipe whose writer is still running (gh2310).
+// The same goes for a piped password (gh2321).
+func TestInterruptIdleStdin(t *testing.T) {
+	t.Parallel()
+
+	// Each input is shorter than the ingest sample, so that sq is still
+	// reading the sample when it's interrupted.
+	testCases := []struct {
+		name  string
+		input string
+		args  []string
+	}{
+		{"json", `[{"a":1},{"a":2}`, []string{"--ingest.driver=json", ".data"}},
+		{"jsonl", "{\"a\":1}\n{\"a\":2}\n", []string{"--ingest.driver=jsonl", ".data"}},
+		{"jsona", "[1]\n[2]\n", []string{"--ingest.driver=jsona", ".data"}},
+		{"csv", "a,b\n1,2\n", []string{"--ingest.driver=csv", ".data"}},
+		{"xlsx", "PK\x03\x04", []string{"--ingest.driver=xlsx", ".data"}},
+		{"detect_type", "a,b\n1,2\n", []string{".data"}},
+		// Enough input that only the CSV detector is still reading.
+		{"detect_type_csv", "a,b\n" + strings.Repeat("1,"+strings.Repeat("x", 2000)+"\n", 70), []string{".data"}},
+		{"add_password", "secret", []string{"add", "postgres://alice@localhost/db", "--skip-verify", "-p"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tmpDir := tu.TempDir(t)
+			cmd := newSQCmd(t, tmpDir, "", tc.args...)
+			cmd.Stdin = nil // Use StdinPipe instead.
+			stdin, err := cmd.StdinPipe()
+			require.NoError(t, err)
+			defer stdin.Close()
+			stderr := &bytes.Buffer{}
+			cmd.Stderr = stderr
+			require.NoError(t, cmd.Start())
+			_, err = stdin.Write([]byte(tc.input))
+			require.NoError(t, err)
+
+			require.Eventually(t, func() bool {
+				return len(sqTempDirs(t, tmpDir)) > 0
+			}, 2*time.Minute, 10*time.Millisecond, "sq did not create its temp dir")
+			// Give sq time to read the input and wait for more.
+			time.Sleep(500 * time.Millisecond)
+			require.NoError(t, cmd.Process.Signal(os.Interrupt))
+
+			start := time.Now()
+			err = cmd.Wait()
+			t.Logf("sq exited %s after the interrupt", time.Since(start))
+			exitErr, ok := errors.AsType[*exec.ExitError](err)
+			require.True(t, ok, "want *exec.ExitError, got: %v", err)
+			require.Equal(t, 1, exitErr.ExitCode(), "stderr: %s", stderr.String())
+			require.Equal(t, "sq: canceled\n", stderr.String())
+			require.Empty(t, sqTempDirs(t, tmpDir))
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package libsq_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/testh"
@@ -35,7 +37,7 @@ func TestWriteCopyTable_readFailureRollsBack(t *testing.T) {
 	require.NotEmpty(t, qsink.Recs)
 
 	// A fresh single-writer SQLite join DB as the copy destination.
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 
 	buf := libsq.NewCopyBuffer(1024)
@@ -94,7 +96,7 @@ func TestExecuteCopyTasksFanIn_sameSourceNoDeadlock(t *testing.T) {
 	require.NoError(t, err)
 	srcDB.SetMaxOpenConns(1)
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 
 	// Two large same-source tables, each with far more rows than the record
@@ -128,6 +130,92 @@ func TestExecuteCopyTasksFanIn_sameSourceNoDeadlock(t *testing.T) {
 	}
 }
 
+// TestWriteCopyTable_preservesKindsAtOpen verifies that the join destination
+// table is created from the source column kinds as they were when the reader
+// opened the writer, before row conversion sets unknown kinds. Otherwise an
+// untyped column holding '001' after a first row holding 1 is created as an
+// integer column and the text is stored as 1 (sq#1629).
+func TestWriteCopyTable_preservesKindsAtOpen(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
+	require.NoError(t, err)
+
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "id", Kind: kind.Int}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "x", Kind: kind.Unknown}, ""),
+	}
+	buf := libsq.NewCopyBuffer(8)
+	recCh, _, err := buf.Open(ctx, func() {}, recMeta)
+	require.NoError(t, err)
+
+	// QuerySQL converts the first row after Open, setting the unknown kind to
+	// the kind of that row's value.
+	record.SetKindIfUnknown(recMeta, 1, kind.Int)
+
+	recCh <- record.Record{int64(1), int64(1)}
+	recCh <- record.Record{int64(2), "001"}
+	close(recCh)
+	buf.FinishRead(nil)
+
+	task := libsq.NewJoinCopyTask(srcGrip, tablefq.New("lhs"), destGrip, tablefq.New("copy_target"))
+	require.NoError(t, libsq.WriteCopyTable(ctx, task, buf))
+
+	db, err := destGrip.DB(ctx)
+	require.NoError(t, err)
+	rows, err := db.QueryContext(ctx, `SELECT id, x, typeof(x) FROM copy_target ORDER BY id`)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rows.Close() })
+	var gotIDs []int64
+	var gotVals, gotTypes []string
+	for rows.Next() {
+		var id int64
+		var x, typ string
+		require.NoError(t, rows.Scan(&id, &x, &typ))
+		gotIDs = append(gotIDs, id)
+		gotVals = append(gotVals, x)
+		gotTypes = append(gotTypes, typ)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []int64{1, 2}, gotIDs)
+	require.Equal(t, []string{"1", "001"}, gotVals)
+	require.Equal(t, []string{"integer", "text"}, gotTypes)
+}
+
+// TestCopyTask_errorName verifies that the error of a failed write to a scratch
+// database has the name of the copy, and not that of the table in the source.
+// The write fails because the scratch database already has the table.
+func TestCopyTask_errorName(t *testing.T) {
+	for _, tc := range []struct {
+		copyFn func(context.Context, *libsq.JoinCopyTask) error
+		name   string
+	}{
+		{name: "single", copyFn: libsq.ExecuteCopyTask},
+		{name: "fan_in", copyFn: func(ctx context.Context, task *libsq.JoinCopyTask) error {
+			return libsq.ExecuteCopyTasksFanIn(ctx, []*libsq.JoinCopyTask{task})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			destGrip, err := th.Grips().OpenEphemeral(th.Context)
+			require.NoError(t, err)
+			destDB, err := destGrip.DB(th.Context)
+			require.NoError(t, err)
+			_, err = destDB.ExecContext(th.Context, "CREATE TABLE actor_copy (n INTEGER)")
+			require.NoError(t, err)
+
+			fromTbl := tablefq.T{Schema: "main", Table: sakila.TblActor}
+			err = tc.copyFn(th.Context, libsq.NewJoinCopyTask(
+				th.Open(th.Source(sakila.SL3)), fromTbl, destGrip, tablefq.New("actor_copy"),
+			))
+			require.ErrorContains(t, err, fmt.Sprintf(`insert %s."actor_copy" failed`, destGrip.Source().Handle))
+			require.NotContains(t, err.Error(), `"main"`)
+		})
+	}
+}
+
 // TestWriteCopyTable_writerErrorReported verifies that when the DBWriter fails
 // while the copy is still forwarding records, the writer's error is reported.
 // The DBWriter cancels its ctx when it fails, so forwarding can stop with a
@@ -141,7 +229,7 @@ func TestWriteCopyTable_writerErrorReported(t *testing.T) {
 	srcGrip := th.Open(src)
 	sink, err := th.QuerySQL(src, nil, "SELECT * FROM actor LIMIT 5")
 	require.NoError(t, err)
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 
 	for i := range 50 {

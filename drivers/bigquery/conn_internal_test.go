@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // queryLabelOf returns the sq_query_id label of the latest query, which is a
@@ -215,7 +216,9 @@ func TestDatasetProject(t *testing.T) {
 			f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("job1", schema, "", rawRowOf("1")) })
 			f.handle(routeResults, func(r *fakeReq) fakeResp { return resultPage(r.ID, schema, "", rawRowOf("1")) })
 
-			src := &source.Source{Handle: "@bq", Type: Type, Location: tc.loc, Catalog: tc.catalog, Schema: tc.schema}
+			src := &source.Source{
+				Handle: "@bq", Location: location.Parse(Type, tc.loc), Catalog: tc.catalog, Schema: tc.schema,
+			}
 			cfg, err := newTestDriver(f).configFor(t.Context(), src)
 			require.NoError(t, err)
 			db, _ := openFake(t, f, cfg)
@@ -499,6 +502,7 @@ func TestQuery_StartRetried(t *testing.T) {
 		f.handle(routeGet, func(r *fakeReq) fakeResp { return respOK(queryJob(r.ID, "RUNNING", 0, nil)) })
 		cfg := billedConfig()
 		cfg.Dataset = ""
+		f.waits.finalState = shortWait
 		db, _ := openFake(t, f, cfg)
 		ctx, log := logContext(t)
 
@@ -716,12 +720,13 @@ func TestQuery_CancelFails(t *testing.T) {
 				return fakeResp{drop: true}
 			})
 			f.handle(routeList, tc.list)
+			f.waits.findQuery = time.Second // Enough for a second try.
 			db, _ := openFake(t, f, testConfig())
 
 			start := time.Now()
 			_, err := db.QueryContext(ctx, "SELECT 1")
 			require.ErrorIs(t, err, context.Canceled)
-			require.Less(t, time.Since(start), testWaits.findQuery+time.Second)
+			require.Less(t, time.Since(start), f.waits.findQuery+time.Second)
 			require.Empty(t, f.canceled())
 			require.Contains(t, log.String(), "level=WARN")
 			require.Contains(t, log.String(), queryLabelOf(t, f))
@@ -884,7 +889,7 @@ func TestQuery_RawRead_Retry(t *testing.T) {
 				}
 				return resultPage("job1", schema, "", row)
 			})
-			db, _ := openFake(t, f, testConfig())
+			db, c := openFake(t, f, testConfig())
 			rows, err := db.QueryContext(t.Context(), "SELECT 1")
 			if !tc.retry {
 				require.ErrorContains(t, err, "server says no")
@@ -896,10 +901,11 @@ func TestQuery_RawRead_Retry(t *testing.T) {
 
 			// The retries end, even if the context doesn't.
 			f.handle(routeResults, func(*fakeReq) fakeResp { return tc.resp })
+			c.waits.retry = shortWait
 			start := time.Now()
 			_, err = db.QueryContext(t.Context(), "SELECT 1")
 			require.Error(t, err)
-			require.Less(t, time.Since(start), testWaits.retry+2*time.Second)
+			require.Less(t, time.Since(start), shortWait+2*time.Second)
 		})
 	}
 }
@@ -1106,14 +1112,14 @@ func TestExec_NeverRan(t *testing.T) {
 
 func TestJobLocation(t *testing.T) {
 	// BigQuery finds a job outside the US and EU only by its location.
-	const location = "asia-south1"
+	const jobLoc = "asia-south1"
 	row := rawRowOf("-0-1 0 0:0:0")
 	schema := schemaOf(col("iv", "INTERVAL"))
 
 	newDB := func(t *testing.T) (*fakeBQ, *sql.DB) {
 		t.Helper()
 		f := newFakeBQ(t)
-		f.location = location
+		f.location = jobLoc
 		f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("mine", schema, "page2", row) })
 		handleExec(t, f, 1)
 		db, _ := openFake(t, f, testConfig())
@@ -1131,13 +1137,17 @@ func TestJobLocation(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		f.handle(routeGet, func(r *fakeReq) fakeResp {
-			cancel()
-			return respOK(queryJob(r.ID, "RUNNING", 0, nil))
+			if r.N == 1 {
+				cancel()
+				return respOK(queryJob(r.ID, "RUNNING", 0, nil))
+			}
+			stopped := &bq.ErrorProto{Reason: "stopped", Message: "Job execution was cancelled"}
+			return respOK(queryJob(r.ID, "DONE", 0, stopped))
 		})
 		_, err := db.ExecContext(ctx, "DELETE FROM a WHERE TRUE")
 		require.ErrorIs(t, err, context.Canceled)
 		require.Len(t, f.canceled(), 1)
-		require.Equal(t, location, f.requests(routeCancel)[0].Query.Get("location"))
+		require.Equal(t, jobLoc, f.requests(routeCancel)[0].Query.Get("location"))
 	})
 
 	t.Run("raw_read_and_cancel", func(t *testing.T) {
@@ -1159,7 +1169,7 @@ func TestJobLocation(t *testing.T) {
 		require.ErrorIs(t, rows.Err(), context.Canceled)
 		_ = rows.Close()
 		require.Equal(t, []string{"mine"}, f.canceled())
-		require.Equal(t, location, f.requests(routeCancel)[0].Query.Get("location"))
+		require.Equal(t, jobLoc, f.requests(routeCancel)[0].Query.Get("location"))
 	})
 }
 

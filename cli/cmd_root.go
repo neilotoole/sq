@@ -153,6 +153,7 @@ See docs and more: https://sq.io`,
 	// options. It's the flag that tells us where to find the config file,
 	// thus it can't be an option stored in the config file.
 	cmd.PersistentFlags().String(flag.Config, "", flag.ConfigUsage)
+	panicOn(cmd.MarkPersistentFlagDirname(flag.Config))
 
 	addOptionFlag(cmd.PersistentFlags(), OptLogEnabled)
 	panicOn(cmd.RegisterFlagCompletionFunc(OptLogEnabled.Flag().Name, completeBool))

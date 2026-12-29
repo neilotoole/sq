@@ -32,6 +32,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
@@ -113,8 +114,7 @@ func TestSakila_query(t *testing.T) {
 					th := testh.New(t)
 					src := th.Add(&source.Source{
 						Handle:   "@" + tc.file,
-						Type:     drvr,
-						Location: filepath.Join("testdata", "sakila-"+drvr.String(), tc.file+"."+drvr.String()),
+						Location: location.Parse(drvr, filepath.Join("testdata", "sakila-"+drvr.String(), tc.file+"."+drvr.String())),
 					})
 
 					sink, err := th.QuerySLQ(src.Handle+".data", nil)
@@ -439,14 +439,9 @@ func TestIngest_DuckDBDecimal(t *testing.T) {
 	for _, size := range []string{"100", "1"} {
 		t.Run(size, func(t *testing.T) {
 			ctx := t.Context()
-			tr := testrun.New(ctx, t, nil).Hush()
-			db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
-			require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
-			tr = testrun.New(ctx, t, tr).Hush()
-			require.NoError(t, tr.Exec("scratch", "@duck"))
-			run := testrun.New(ctx, t, tr).Hush()
-			require.NoError(t, run.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
-			run = testrun.New(ctx, t, run).Hush().PipeStdin("a,b\n1,1.5\n12345678901234567890123,0.1234567890123456789\n0,1.5\n")
+			tr := testrun.New(ctx, t, nil).Hush().UseDuckDBScratch()
+			require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
+			run := testrun.New(ctx, t, tr).Hush().PipeStdin("a,b\n1,1.5\n12345678901234567890123,0.1234567890123456789\n0,1.5\n")
 			require.NoError(t, run.Exec("--ingest.driver", "csv", "--ingest.header", "--csv", "--header=false",
 				".data | sum(.a), min(.b), max(.b)"))
 			require.Equal(t, [][]string{{"12345678901234567890124", "0.1234567890123456789", "1.5"}}, run.BindCSV())
@@ -1116,8 +1111,7 @@ func TestIngest_Kind_Timestamp(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
-				Type:     drivertype.TSV,
-				Location: filepath.Join("testdata", tc.file+".tsv"),
+				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)
 
@@ -1179,8 +1173,7 @@ func TestIngest_Kind_Date(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
-				Type:     drivertype.TSV,
-				Location: filepath.Join("testdata", tc.file+".tsv"),
+				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)
 
@@ -1230,8 +1223,7 @@ func TestIngest_Kind_Time(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
-				Type:     drivertype.TSV,
-				Location: filepath.Join("testdata", tc.file+".tsv"),
+				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)
 
@@ -1377,12 +1369,7 @@ func TestIngest_LateUUIDDuckDB(t *testing.T) {
 	const uuid = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
 	const input = "id,late,name\n" + uuid + ",,Alice\n," + uuid + ",Bob\n,,Carol\n"
 	ctx := t.Context()
-	tr := testrun.New(ctx, t, nil).Hush()
-	db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
-	require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
-	tr = testrun.New(ctx, t, tr).Hush()
-	require.NoError(t, tr.Exec("scratch", "@duck"))
-	tr = testrun.New(ctx, t, tr).Hush()
+	tr := testrun.New(ctx, t, nil).Hush().UseDuckDBScratch()
 	require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), "1"))
 
 	tr = testrun.New(ctx, t, tr).Hush().PipeStdin(input)
@@ -1393,6 +1380,81 @@ func TestIngest_LateUUIDDuckDB(t *testing.T) {
 	require.Nil(t, tr.JQ(".[0].late"))
 	require.Equal(t, uuid, tr.JQ(".[1].late"))
 	require.Nil(t, tr.JQ(".[2].late"))
+}
+
+// TestIngest_Header_AllText verifies that the header row of a CSV or TSV file
+// is detected when every column is text, unless the first row looks like data,
+// and that --ingest.header overrides detection. See #2458.
+func TestIngest_Header_AllText(t *testing.T) {
+	testCases := []struct {
+		name    string
+		content string
+		addArgs []string
+		want    [][]string
+	}{
+		{
+			name:    "header",
+			content: "name,city\nalice,Paris\nbob,Oslo\ncarol,Rome\n",
+			want:    [][]string{{"name", "city"}, {"alice", "Paris"}, {"bob", "Oslo"}, {"carol", "Rome"}},
+		},
+		{
+			name:    "dup_names",
+			content: "name,city,name\nalice,Paris,bob\n",
+			want:    [][]string{{"name", "city", "name_1"}, {"alice", "Paris", "bob"}},
+		},
+		{
+			name:    "dup_name_collision",
+			content: "name,name,name_1\nalice,bob,carol\n",
+			want:    [][]string{{"name", "name_2", "name_1"}, {"alice", "bob", "carol"}},
+		},
+		{
+			name:    "emails",
+			content: "a@x.com,https://x.com/1\nb@x.com,https://x.com/2\n",
+			want:    [][]string{{"A", "B"}, {"a@x.com", "https://x.com/1"}, {"b@x.com", "https://x.com/2"}},
+		},
+		{
+			name:    "override_false",
+			content: "name,city\nalice,Paris\n",
+			addArgs: []string{"--ingest.header=false"},
+			want:    [][]string{{"A", "B"}, {"name", "city"}, {"alice", "Paris"}},
+		},
+	}
+
+	for _, format := range []string{"csv", "tsv"} {
+		for _, tc := range testCases {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				content := tc.content
+				if format == "tsv" {
+					content = strings.ReplaceAll(content, ",", "\t")
+				}
+				fp := filepath.Join(tu.TempDir(t), "data."+format)
+				require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
+
+				tr := testrun.New(ctx, t, nil).Hush()
+				args := append([]string{"add", fp, "--handle", "@txt", "--driver", format}, tc.addArgs...)
+				require.NoError(t, tr.Exec(args...))
+
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", ".data"))
+				require.Equal(t, tc.want, tr.BindCSV())
+
+				if tc.name != "header" {
+					return
+				}
+
+				// These queries gave wrong results, without an error, when the
+				// header was read as data.
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", "--header=false", ".data | count"))
+				require.Equal(t, [][]string{{"3"}}, tr.BindCSV())
+
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", "--header=false", `.data | where(.city == "Oslo") | .name`))
+				require.Equal(t, [][]string{{"bob"}}, tr.BindCSV())
+			})
+		}
+	}
 }
 
 // TestIngest_Kind_UUID_NoHeader verifies that a UUID column doesn't make a
@@ -1490,9 +1552,9 @@ func TestIngest_Kind_UUID_StaleCache(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, oldDB.Close())
 
-	sum, err := checksum.ForFile(src.Location)
+	sum, err := checksum.ForFile(src.Location.Reveal())
 	require.NoError(t, err)
-	require.NoError(t, checksum.WriteFile(filepath.Join(leafDir, "checksums.txt"), sum, src.Location))
+	require.NoError(t, checksum.WriteFile(filepath.Join(leafDir, "checksums.txt"), sum, src.Location.Reveal()))
 
 	require.Equal(t, kind.UUID, inspectColKind(t, tr, handle, "id"))
 
