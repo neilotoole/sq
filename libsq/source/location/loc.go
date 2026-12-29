@@ -1,8 +1,11 @@
 package location
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -132,8 +135,8 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 	return secret.ExtractRefs(d.text)
 }
 
-// Err returns why l doesn't parse, without quoting it, or nil if it does. It's
-// also nil if sq has no grammar for l's driver.
+// Err returns why l doesn't parse, without quoting it, or nil if it does. It's also nil if sq
+// has no grammar for l. It has one for Postgres, SQL Server, MySQL, ClickHouse and Oracle.
 //
 // If l isn't resolved, its placeholders can supply what's missing, so an error
 // doesn't mean that it can't be used.
@@ -142,15 +145,63 @@ func (l Loc) Err() error {
 	if !ok || p.err == nil {
 		return nil
 	}
-	if p.err.offset < 0 {
-		return errz.Errorf("invalid %s location: %s", drivertype.Pg, p.err.problem)
+	return errz.Errorf("invalid %s location: %s", p.typ, p.err.reason())
+}
+
+// InvalidReason returns why the library of l's driver can't parse l, which is resolved, or "" if
+// sq can't tell. It never quotes l, other than the name of a param. Arg libErr is the library's
+// error, which can quote a secret, and accepts returns true if the library can parse text.
+//
+// If libErr's text is one of known, that's the reason. Otherwise, if l doesn't parse, it's the
+// reason that Err gives. Otherwise, it's "invalid param {name}" for the first param without which
+// the library accepts l. If libErr is about a file, the reason that the OS gives is added.
+//
+// A param isn't named if it has no "=", or if l is Ambiguous, because its name can then be part of
+// a password.
+func (l Loc) InvalidReason(libErr error, accepts func(text string) bool, known ...string) string {
+	if libErr != nil && slices.Contains(known, libErr.Error()) {
+		return libErr.Error()
 	}
-	return errz.Errorf("invalid %s location: %s at byte %d", drivertype.Pg, p.err.problem, p.err.offset+1)
+	d := l.data()
+	p, ok := d.parse()
+	switch {
+	case !ok:
+		return ""
+	case p.err != nil:
+		return p.err.reason()
+	case p.ambiguous():
+		return ""
+	}
+
+	for _, pt := range p.parts {
+		if pt.kind != partParam || pt.bare || !accepts(d.text[:pt.whole.start]+d.text[pt.whole.end:]) {
+			continue
+		}
+		name, _, _ := strings.Cut(d.text[pt.whole.start:pt.whole.end], "=")
+		reason := "invalid param {" + strings.TrimSpace(name) + "}"
+		if pathErr, ok := errors.AsType[*fs.PathError](libErr); ok {
+			reason += ": " + pathErr.Err.Error() // Not all of it, which has the path.
+		}
+		return reason
+	}
+	return ""
 }
 
 // Kind returns the kind of location, as KindOf does.
 func (l Loc) Kind() Kind {
 	return KindOf(l.data().text)
+}
+
+// IsURL returns true if the grammar of l's driver reads l as a URL. The rest of it can be
+// invalid, but not its start: for MySQL, "MYSQL://h/d" isn't a URL. IsURL returns false if
+// there's no grammar for l, or if l starts with a placeholder.
+func (l Loc) IsURL() bool {
+	p, ok := l.data().parse()
+	if !ok || p.prefix > 0 {
+		return false
+	}
+	// Any text of a driver that has only URLs is syntaxURL.
+	return p.syntax == syntaxPostgresURL || p.syntax == syntaxURL && p.authority.start > 0
 }
 
 // Scheme returns l's URL scheme if sq knows it, as the function Scheme does.
@@ -186,9 +237,9 @@ func (l Loc) Ambiguous() bool {
 	return isAmbiguous(d.text)
 }
 
-// String returns the location for errors and logs. It's the same as Display,
-// except that an HTTP URL retains at most its scheme, host and port, because its
-// path and query can carry credentials.
+// String returns the location for errors and logs. It's the same as Display, except that
+// an HTTP URL, other than ClickHouse's, retains at most its scheme, host and port, because
+// its path and query can carry credentials.
 func (l Loc) String() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {
@@ -208,18 +259,18 @@ func (l Loc) LogValue() slog.Value {
 }
 
 // Display returns the location to show to the user, with each secret masked as
-// "xxxxx". If any part of l could be the password, that's the whole location, other
-// than the scheme of a Postgres URL. For Postgres, the value of a param is shown only
-// if ClassifyParam says that it's safe and there's no login or "=" in it, and all that
-// follows a placeholder at the start is masked.
+// "xxxxx". If any part of l could be the password, that's the whole location.
+//
+// If sq has a grammar for l (see Err), a URL scheme that sq knows is still shown then. The
+// value of a param is shown only if ClassifyParam says that it's safe and there's no login
+// or "=" in it, and all that follows a placeholder at the start is masked.
 //
 // A placeholder isn't a secret, so it's kept, except in the password position,
 // or where a secret is part placeholder and part literal text. If l is resolved,
 // text shaped like a placeholder is masked like any other secret.
 //
-// The masking can miss part of a quoted password in a SQL Server connection
-// string: password={hunter;2} becomes password=xxxxx;2}. See
-// https://github.com/neilotoole/sq/issues/2359.
+// If l has no driver type, the masking can miss part of a quoted password in a
+// keyword string: password={hunter;2} becomes password=xxxxx;2}.
 func (l Loc) Display() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {
@@ -235,8 +286,7 @@ func (l Loc) Display() string {
 // data.xlsx, or user@host[:port]/db for a database URL, which leaves out the
 // password. For Databricks it's host/catalog[.schema], and for BigQuery it's
 // project/dataset. Any other form, such as a keyword connection string, isn't
-// shortened, only masked. As with Display, the masking can miss part of a quoted
-// password in a SQL Server string. If Display masks all of l, so does Short.
+// shortened, only masked. If Display masks all of l, so does Short.
 func (l Loc) Short() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {
@@ -250,13 +300,13 @@ func (l Loc) Short() string {
 // placeholder that's a whole secret is kept, unless l is resolved: then text shaped
 // like one is removed like any other secret.
 //
-// For Postgres, it removes what Display masks, which can be more than a secret:
-// "host=db;user=alice" gives an empty host, because pgx reads all of it as the host.
-// It's also empty if Display masks all that follows a placeholder at the start, as in
-// "${env:BASE}/x", or if Display would mask all of the result.
+// If sq has a grammar for l (see Err), it removes what Display masks, which can be more
+// than a secret: for Postgres, "host=db;user=alice" gives an empty host, because pgx reads
+// all of it as the host. It's also empty if Display masks all that follows a placeholder at
+// the start, as in "${env:BASE}/x", or if Display would mask all of the result.
 //
-// For any other driver, it removes only the password and the secret query params of
-// a URL: another form, such as a keyword connection string, keeps its password.
+// Otherwise, it removes only the password and the secret query params of a URL: another
+// form, such as a keyword connection string with no driver type, keeps its password.
 func (l Loc) Stripped() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {

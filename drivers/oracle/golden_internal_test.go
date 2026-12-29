@@ -19,7 +19,7 @@ func TestConnect_Golden(t *testing.T) {
 
 // connectRecord returns the golden entry of src, whose secrets are resolved.
 func connectRecord(src *source.Source) string {
-	dsn, err := connInput(src)
+	dsn, _, err := connInput(src)
 	if err != nil {
 		return golden.ErrText(err)
 	}

@@ -1108,16 +1108,18 @@ func TestSource_Location_Display_BareDollarBraceFallsThrough(t *testing.T) {
 	// secrets (not return the location verbatim). We construct a URL that
 	// parses (so we get an observable masking), with the malformed ${ in the
 	// query string:
-	loc := "mysql://alice:hunter2@db/sakila?note=open${brace"
-	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.MySQL, loc)}
-	require.Equal(t, "mysql://alice:xxxxx@db/sakila?note=open${brace", src.Location.Display(),
+	loc := "cassandra://alice:hunter2@db/sakila?note=open${brace"
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.Cassandra, loc)}
+	require.Equal(t, "cassandra://alice:xxxxx@db/sakila?note=open${brace", src.Location.Display(),
 		"the malformed ${ should be passed through unchanged by Display")
 
-	// A Postgres location with a malformed placeholder doesn't parse, so it's
-	// masked in full.
-	loc = "postgres://alice:hunter2@db/sakila?note=open${brace"
-	src.Location = location.Parse(drivertype.Pg, loc)
-	require.Equal(t, "postgres://xxxxx", src.Location.Display())
+	// For a driver that has a grammar, a location with a malformed placeholder
+	// doesn't parse, so it's masked in full.
+	for _, typ := range []drivertype.Type{drivertype.Pg, drivertype.MySQL} {
+		scheme := string(typ) + "://"
+		src.Location = location.Parse(typ, scheme+"alice:hunter2@db/sakila?note=open${brace")
+		require.Equal(t, scheme+"xxxxx", src.Location.Display())
+	}
 }
 
 func TestTarget(t *testing.T) {

@@ -173,6 +173,21 @@ var parseTestCases = []struct {
 		},
 	},
 	{
+		// The fragment isn't part of the param.
+		loc: "sqlserver://sakila:p_ssW0rd@server?database=sakila#frag",
+		want: Fields{
+			DriverType: drivertype.MSSQL, Scheme: "sqlserver", User: dbuser, Pass: dbpass, Hostname: "server",
+			Name: "sakila", DSN: "sqlserver://sakila:p_ssW0rd@server?database=sakila#frag",
+		},
+	},
+	{
+		loc: "clickhouse://sakila:p_ssW0rd@server:9000?database=sakila#frag",
+		want: Fields{
+			DriverType: drivertype.ClickHouse, Scheme: "clickhouse", User: dbuser, Pass: dbpass, Hostname: "server", Port: 9000,
+			Name: "sakila", DSN: "clickhouse://sakila:p_ssW0rd@server:9000/?database=sakila#frag",
+		},
+	},
+	{
 		loc: "postgres://sakila:p_ssW0rd@localhost/sakila?sslmode=disable",
 		want: Fields{
 			DriverType: drivertype.Pg, Scheme: "postgres", User: dbuser, Pass: dbpass, Hostname: "localhost",
@@ -1121,15 +1136,15 @@ var secretPositions = []string{
 	"https://host/data.csv?x=1&%s",
 }
 
-// dsnPositions are scheme-less DSNs with "%s" in the password position. Only
-// Short reads them by their driver type, so FuzzLoc checks only Short.
+// dsnPositions are DSNs that only one driver reads, with "%s" in the position of a secret. For those
+// of SQL Server, see sqlServerPositions.
 var dsnPositions = []struct {
 	typ      drivertype.Type
 	position string
 }{
 	{drivertype.Pg, "host=db user=alice password=%s dbname=sakila"},
-	{drivertype.MSSQL, "server=db;user id=alice;password=%s;database=sakila"},
 	{drivertype.MySQL, "alice:%s@tcp(db:3306)/sakila"},
+	{drivertype.MySQL, "mysql://alice@db:3306/sakila%%3Fapp_token%%3D%s"},
 }
 
 // postgresPositions are Postgres locations with "%s" in a place where a password,
@@ -1164,10 +1179,48 @@ var postgresPositions = []struct {
 	{"postgres://h/d?user=u:%s", true},
 }
 
+// urlPrefixes are the starts of the URLs that parseURL reads.
+var urlPrefixes = []struct {
+	typ    drivertype.Type
+	prefix string
+}{
+	{drivertype.MSSQL, "sqlserver://"},
+	{drivertype.MySQL, "mysql://"},
+	{drivertype.ClickHouse, "clickhouse://"},
+	{drivertype.ClickHouse, "http://"},
+	{drivertype.ClickHouse, "//"},
+	{drivertype.Oracle, "oracle://"},
+	{drivertype.Oracle, "//"},
+}
+
+// urlPositions are like postgresPositions. Each goes after one of urlPrefixes.
+var urlPositions = []struct {
+	format string
+	whole  bool
+}{
+	{"alice:%s@h:1/d", true},
+	{"alice:%s", true},
+	{"alice:%s/d", true},
+	{"alice:%s:1/d", true},
+	{"alice:12?%s@h:1/d", false},
+	{"alice:12#%s@h:1/d", false},
+	{"alice:12/%s@h:1/d", false},
+	{"alice:12:%s@h:1/d", false},
+	{"alice/%s@h:1/d", false},
+	{"alice%%3A%s@h:1/d", false},
+	{"h:1?user=a&password=x@%s", false},
+	{"alice@h:1/d?foo=%s", true},
+	{"alice@h:1/d?password=%s", true},
+	{"alice@h:1/d?user=a;password=%s", true},
+	{"alice@h:1/d?a%%zz%s", false},
+	{"alice@h:1/d?0%s", false}, // With the "0", it isn't the name of a param.
+	{"alice@h:1/d#%s", true},
+	{"alice@h:1/d?a=b#password=%s", true},
+}
+
 // FuzzLoc checks that, with a password in any of secretPositions, a Loc's
 // String, Display, Short and Stripped don't contain it, whether the text is a
-// template or resolved. Short also mustn't contain the password of any of
-// dsnPositions. For postgresPositions, it checks Err and Format too.
+// template or resolved. For the other positions, it checks Err and Format too.
 //
 // It only tries passwords made of letters. Part of a password that has characters
 // such as ':', '@' or "${" can be shown in some forms of location.
@@ -1223,16 +1276,27 @@ func FuzzLoc(f *testing.F) {
 				check("Short", Loc.Short, typ, position)
 			}
 		}
-		for _, dsn := range dsnPositions {
-			check("Short", Loc.Short, dsn.typ, dsn.position)
-		}
-		for _, position := range postgresPositions {
+		checkAll := func(typ drivertype.Type, position string) {
 			for name, fn := range map[string]func(Loc) string{
 				"String": Loc.String, "Display": Loc.Display, "Short": Loc.Short, "Stripped": Loc.Stripped,
 				"Err": func(l Loc) string { return fmt.Sprintf("%+v", l.Err()) },
 				"%+v": func(l Loc) string { return fmt.Sprintf("%+v", l) },
 			} {
-				check(name, fn, drivertype.Pg, position.format)
+				check(name, fn, typ, position)
+			}
+		}
+		for _, dsn := range dsnPositions {
+			checkAll(dsn.typ, dsn.position)
+		}
+		for _, position := range postgresPositions {
+			checkAll(drivertype.Pg, position.format)
+		}
+		for _, position := range sqlServerPositions {
+			checkAll(drivertype.MSSQL, position.format)
+		}
+		for _, url := range urlPrefixes {
+			for _, position := range urlPositions {
+				checkAll(url.typ, url.prefix+position.format)
 			}
 		}
 	})

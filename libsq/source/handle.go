@@ -185,9 +185,9 @@ var handleTypeAliases = map[string]string{
 
 // SuggestHandle suggests a handle based on location and type.
 // If typ is TypeNone, the type will be inferred from loc.
-// If sq can't tell which part of loc is the password, or if typ is Postgres and loc
-// is neither a URL nor only a placeholder, the name is "source". The active group and
-// uniqueness suffix apply in either case.
+// If sq can't tell which part of loc is the password, or if it has a grammar for typ and
+// loc is neither one of typ's URLs nor only a placeholder, the name is "source". The active
+// group and uniqueness suffix apply in either case.
 //
 // If the base name (derived from loc) contains illegal handle runes,
 // those are replaced with underscore. If the handle starts with
@@ -204,10 +204,13 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 		return finalizeSuggestedHandle(coll, name), nil
 	}
 
-	if _, ok := barePlaceholder(loc); !ok && typ == drivertype.Pg && !location.IsPostgresURL(loc) {
-		// ParseFields would take it for a file path, and the name would have all of
-		// it, such as "host=db password=hunter2".
-		return finalizeSuggestedHandle(coll, "source"), nil
+	if _, ok := barePlaceholder(loc); !ok && location.HasGrammar(typ) {
+		// ParseFields would take a keyword string for a file path, and the name would have
+		// all of it, such as "host=db password=hunter2". It does the same with a URL that has
+		// no scheme, such as "//alice:hunter2@h", which ClickHouse and Oracle allow.
+		if !location.Parse(typ, loc).IsURL() || !strings.Contains(loc, "://") {
+			return finalizeSuggestedHandle(coll, "source"), nil
+		}
 	}
 
 	if location.Parse(typ, loc).Ambiguous() {

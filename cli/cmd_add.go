@@ -617,12 +617,10 @@ func requireKeyringEntries(ctx context.Context, loc location.Loc) error {
 	return nil
 }
 
-// driverForHandle returns the type to suggest a handle for: drivertype.Pg if that's
-// the value of --driver, or else drivertype.None, which leaves it to the location's
-// scheme. Only Postgres has a grammar, and with any other type, sq wouldn't use it to
-// check a Postgres URL for a password.
+// driverForHandle returns the type to suggest a handle for: the value of --driver if sq has a
+// grammar for its locations, or else drivertype.None, which leaves it to the location's scheme.
 func driverForHandle(cmd *cobra.Command) drivertype.Type {
-	if typ := driverFlagType(cmd); typ == drivertype.Pg {
+	if typ := driverFlagType(cmd); location.HasGrammar(typ) {
 		return typ
 	}
 	return drivertype.None
@@ -921,13 +919,13 @@ func resolveDriverType(
 		if err != nil {
 			return "", errz.Wrapf(err,
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
-				location.Parse(drivertype.None, loc), flag.AddDriver, flag.SkipVerify)
+				redactUntyped(loc), flag.AddDriver, flag.SkipVerify)
 		}
 		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
 			// Show a generic error with the redacted template.
-			shown := location.Parse(drivertype.None, loc)
+			shown := redactUntyped(loc)
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
@@ -963,6 +961,19 @@ func resolveDriverType(
 		return "", errz.Errorf("unable to determine driver type: use --%s flag", flag.AddDriver)
 	}
 	return typ, nil
+}
+
+// redactUntyped returns loc as an error can show it if sq doesn't know its driver. With no driver
+// type, the location package can miss part of a password, unless loc is a URL. So this masks all
+// of any other text that can have a login in it, which has a "=" or "@".
+func redactUntyped(loc string) string {
+	if location.Scheme(loc) == "" {
+		text, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "" })
+		if err != nil || strings.ContainsAny(text, "=@") {
+			return "xxxxx"
+		}
+	}
+	return location.Parse(drivertype.None, loc).String()
 }
 
 // driverTypeFromResolved infers a driver type from a placeholder's

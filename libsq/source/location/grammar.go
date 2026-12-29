@@ -1,6 +1,8 @@
 package location
 
 import (
+	"cmp"
+	"strconv"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -9,6 +11,18 @@ import (
 
 // span is a range of byte offsets in a location's text.
 type span struct{ start, end int }
+
+// syntax is the kind of text that a location is.
+type syntax uint8
+
+const (
+	syntaxNone syntax = iota // no grammar
+	syntaxPostgresURL
+	syntaxPostgresKeywords
+	syntaxURL  // read as net/url does
+	syntaxADO  // SQL Server's "server=db;password=..."
+	syntaxODBC // SQL Server's "odbc:server=db;password={...}"
+)
 
 // partKind is the kind of a part of a location.
 type partKind uint8
@@ -19,31 +33,39 @@ const (
 	partHost
 	partPort
 	partDatabase
-	partParam // a URL's param, or a field of a keyword string
+	partParam    // a URL's param, or a field of a keyword string
+	partFragment // what follows the "#" of a URL
 )
 
 // part is a part of a location. It can be empty, as the password is in
 // "postgres://alice:@h". A URL always has a host. It has any other part only if
 // it has the delimiter before or, for the user, after it.
 type part struct {
-	key    string // for a param or field, its decoded name, with "dbname" as "database"
-	span          // for a param or field, its value, including any quotes
-	whole  span   // for a param or field, all of it, including its name
+	// key is the decoded name of a param or field. But if that sets the user, password,
+	// host or database by another name, as "dbname" does, key is what it sets. It's empty
+	// for a bare part, unless sq knows its name.
+	key    string
+	span        // for a param or field, its value, including any quotes
+	whole  span // for a param or field, all of it, including its name
 	kind   partKind
-	quoted bool // the value is in single quotes
+	class  ParamClass // for a param or field, from its name
+	quoted bool       // the value is in quotes or braces, whichever the syntax has
+	bare   bool       // a param or field with no "=", or that the library drops. Its span is all of it
 }
 
 // parsed is a location's text, split into parts. If err is set, the rest can be
 // incomplete.
 type parsed struct {
+	typ       drivertype.Type // whose grammar this is, which can be known from the scheme
 	err       *syntaxError
 	shape     string // the text, with each byte of a placeholder as NUL
 	refs      []span // the placeholders
 	parts     []part // in order, without any placeholder that's a whole param or field
-	authority span   // a URL's userinfo and hosts
+	authority span   // a URL's userinfo and hosts. It's zero if the text isn't a URL
 	prefix    int    // the end of the placeholders that the text starts with, or 0
-	url       bool   // a URL, not a keyword string
-	userinfo  bool   // a URL that has an "@" before any "/"
+	syntax    syntax
+	userinfo  bool // a URL that has a user, which can be empty
+	bareIPv6  bool // a URL whose host is an IPv6 address without brackets
 
 	// hide is true if the text parses, but a host or port in it could be part of the
 	// password: a param replaces a bad host or port, only some hosts have an "@", or
@@ -58,24 +80,82 @@ type syntaxError struct {
 	offset  int // -1 if unknown
 }
 
+// reason returns the problem, and where it is, if that's known.
+func (e *syntaxError) reason() string {
+	if e.offset < 0 {
+		return e.problem
+	}
+	return e.problem + " at byte " + strconv.Itoa(e.offset+1)
+}
+
+// isURL returns true if p is a URL, not a keyword string.
+func (p parsed) isURL() bool {
+	return p.syntax == syntaxPostgresURL || p.syntax == syntaxURL
+}
+
+// HasGrammar returns true if sq has a grammar for the locations of driver typ.
+func HasGrammar(typ drivertype.Type) bool {
+	return locData{typ: typ}.grammarType() != drivertype.None
+}
+
+// grammarType returns the driver whose grammar reads d, or drivertype.None if there's
+// none. If d has no type, the scheme says which it is.
+func (d locData) grammarType() drivertype.Type {
+	switch d.typ { //nolint:exhaustive
+	case drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle:
+		return d.typ
+	case drivertype.None:
+		if IsPostgresURL(d.text) {
+			return drivertype.Pg
+		}
+		for typ := range urlGrammars {
+			if strings.HasPrefix(d.text, string(typ)+"://") {
+				return typ
+			}
+		}
+	default:
+	}
+	return drivertype.None
+}
+
 // parse splits d's text into parts, in the same way as the library that connects
 // to it. It returns false if there's no grammar for d.
 //
 // If the text starts with a placeholder, nothing after it is parsed, because the
 // placeholder can supply anything, including the scheme.
 func (d locData) parse() (parsed, bool) {
-	p := parsed{url: IsPostgresURL(d.text)}
-	if d.typ != drivertype.Pg && (d.typ != drivertype.None || !p.url) {
+	p := parsed{typ: d.grammarType()}
+	switch {
+	case p.typ == drivertype.None:
 		return parsed{}, false
+	case p.typ == drivertype.Pg && IsPostgresURL(d.text):
+		p.syntax = syntaxPostgresURL
+	case p.typ == drivertype.Pg:
+		p.syntax = syntaxPostgresKeywords
+	case p.typ != drivertype.MSSQL || strings.HasPrefix(d.text, "sqlserver://"):
+		p.syntax = syntaxURL
+	case strings.HasPrefix(d.text, odbcPrefix):
+		p.syntax = syntaxODBC
+	default:
+		p.syntax = syntaxADO
 	}
 
 	if p.err = p.setShape(d.text, d.resolved); p.err != nil || p.prefix > 0 {
 		return p, true
 	}
-	if p.url {
+	switch p.syntax {
+	case syntaxPostgresURL:
 		p.err = p.parsePostgresURL()
-	} else {
+	case syntaxPostgresKeywords:
 		p.err = p.parsePostgresKeywords()
+	case syntaxURL:
+		p.err = p.parseURL(urlGrammars[p.typ])
+	case syntaxADO:
+		p.parseADO()
+	case syntaxODBC:
+		p.err = p.parseODBC()
+	case syntaxNone:
+		// There's no grammar, so it returned above.
 	}
 	return p, true
 }
@@ -105,6 +185,33 @@ func (p *parsed) setShape(text string, resolved bool) *syntaxError {
 	}
 	p.shape = string(shape)
 	return nil
+}
+
+// addField adds a param of a URL, or a field of a keyword string.
+func (p *parsed) addField(name string, value, whole span, quoted bool) {
+	loginName := name
+	if p.typ != drivertype.Pg { // To pgx, "DBNAME" is another param.
+		loginName = strings.ToLower(name)
+	}
+	p.parts = append(p.parts, part{
+		kind:   partParam,
+		key:    cmp.Or(loginParams[p.typ][loginName], name),
+		class:  ClassifyParam(p.typ, name),
+		span:   value,
+		whole:  whole,
+		quoted: quoted,
+	})
+}
+
+// addBareField adds a param or field that's at sp and has no "=", or that the library drops. Arg
+// name is its name, if it has one.
+func (p *parsed) addBareField(name string, sp span) {
+	p.addField(name, sp, sp, false)
+	pt := &p.parts[len(p.parts)-1]
+	pt.bare = true
+	if pt.class == ParamUnlisted {
+		pt.key = "" // It can be a value, not a name.
+	}
 }
 
 // isPlaceholders returns true if s, which is part of a shape, is one or more

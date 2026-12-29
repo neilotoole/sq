@@ -102,8 +102,9 @@ past drivers shipped without some of them. Work through the list.
    connect. Pass `src.Location` itself to logs and errors. Lint allows `Reveal` everywhere in
    `drivers/`, so a review has to check where the text goes.
    [Source locations](./LOCATIONS.md) says which method to use where, and how to add a grammar.
-   Only Postgres has one so far. For a driver without one, parsing and masking are in
-   [`location.go`](../libsq/source/location/location.go):
+   Postgres, SQL Server, MySQL, ClickHouse and Oracle have one. If your driver's library parses URLs
+   with `net/url`, you don't have to write a parser. For a driver without a grammar, parsing and
+   masking are in [`location.go`](../libsq/source/location/location.go):
    - Add the URL scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`. Add a scheme to
      `fileDBSchemes` only if its bare `scheme:path` form names a database file.
      Network drivers use `scheme://...`.
@@ -632,18 +633,62 @@ can mask only the text that it knows is secret, so a driver has to do these itse
 - **Parse the location before connecting,** with the library's own parser. Then you can tell a
   parsing error from the errors that come later.
 - **Never show the library's parsing error.** It can quote any piece of the location, such as the
-  part of a password after an unescaped `@`. Return a fixed message, with a reason if you can
-  give one without quoting the location, and don't wrap the library's error.
+  part of a password after an unescaped `@`. If the driver has a
+  [grammar](./LOCATIONS.md#adding-a-grammar), return `driver.LocationError` instead, as below.
+  Otherwise, return a fixed message. Don't wrap the library's error.
 - **Add the password that the library reads to `Provider.Scrubber`.** It can come from outside the
   location, such as from an envar or a password file. Leave it out if it's the same as the user, a
   host, the database or the driver's name, because an error has to be able to name those. Set the
   field where the driver is registered, in `cli/run.go` and `testh/testh.go`.
 
-See `configParseError` in [`errors.go`](../drivers/postgres/errors.go) and `registerPassword` in
-[`postgres.go`](../drivers/postgres/postgres.go). Only Postgres does all of this so far. Some
-drivers, such as ClickHouse and SQL Server, still show their library's parsing error, with the
-secrets that `sq` knows masked. Changing that is part of the work on the location model in
-[#2101](https://github.com/neilotoole/sq/issues/2101).
+[`driver.LocationError`](../libsq/driver/location.go) finds the reason. MySQL's driver calls it like
+this:
+
+```go
+func locationError(src *source.Source, err error) error {
+	accepts := func(text string) bool {
+		dsn, parseErr := dsnFromText(text, true)
+		if parseErr == nil {
+			_, parseErr = mysql.ParseDSN(dsn)
+		}
+		return parseErr == nil
+	}
+	return driver.LocationError(src, err, accepts,
+		"interpolateParams cannot be used with unsafe charsets",
+		"invalid DSN: did you forget to escape a param value?",
+	)
+}
+```
+
+- `accepts` says if the library can parse a location. `LocationError` calls it with one param left
+  out at a time, so it must not connect, or change anything.
+- The strings at the end are errors of the library that have fixed text, with nothing from the
+  location in them.
+
+The error starts with `invalid source location for @h`. What follows is the first of these that
+applies:
+
+| If                                                                                  | Reason                                  |
+| ----------------------------------------------------------------------------------- | --------------------------------------- |
+| The library's error is one of those strings                                         | That string                             |
+| `sq`'s parser rejects the location too                                              | Its reason: `invalid port at byte 15`   |
+| The location is [ambiguous](./LOCATIONS.md#ambiguous-locations)                     | None                                    |
+| The library accepts the location without one of its params, and the param has a `=` | The param's name: `invalid param {tls}` |
+| Anything else, such as two bad params                                               | None                                    |
+
+- The name of a param is as it's typed, and its value is never shown. If the library's error is
+  about a file, the operating system's reason follows, as in
+  `invalid param {wallet}: no such file or directory`.
+- It's the first param without which the library accepts the location, so another one can be wrong.
+  If the `wallet password` of an Oracle location is wrong, the error names `wallet`.
+- If the library also reads an envar, check that first. A bad value of `MSSQL_USE_EPA` makes
+  go-mssqldb reject every location, so SQL Server's driver gives an error that names the envar.
+
+Postgres, SQL Server, MySQL, ClickHouse and Oracle do all of this. Postgres doesn't use
+`LocationError`, because pgx says which param is wrong: see `configParseError` in
+[`errors.go`](../drivers/postgres/errors.go). The others don't do all of it yet: rqlite and DuckDB,
+for example, can quote the value of a param, with the secrets that `sq` knows masked. That's part of
+the work on the location model in [#2101](https://github.com/neilotoole/sq/issues/2101).
 
 #### Optional hooks
 
