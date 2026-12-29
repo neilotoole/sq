@@ -66,7 +66,7 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
   `${a:b}`. Before, the value was shown. To show it, add `--reveal`. ([#2409], [#2493], [#2506])
 - [`location`](/docs/inspect/source#source-location) now shows a placeholder for a password, as in
   `postgres://alice:${env:PW}@db.acme.com/sales`. Before, it was `xxxxx`. If your script looks for
-  `xxxxx`, allow for a placeholder too. ([#PRNUM])
+  `xxxxx`, allow for a placeholder too. ([#2510])
 
 ### Table output
 
@@ -396,3 +396,4 @@ each revision.
 [#2474]: https://github.com/neilotoole/sq/pull/2474
 [#2493]: https://github.com/neilotoole/sq/pull/2493
 [#2506]: https://github.com/neilotoole/sq/pull/2506
+[#2510]: https://github.com/neilotoole/sq/pull/2510
