@@ -1039,14 +1039,14 @@ func TestIngestKindUUID(t *testing.T) {
 	require.Equal(t, [][]string{want[0], want[2]}, tr.BindCSV())
 }
 
-// TestIngestKindUUIDHeaderless verifies that a headerless sheet whose first
-// row has free text in a column where later rows have UUIDs is not taken to
-// have a header row. Header detection counts kind.UUID as kind.Text, so
-// the first data row is kept.
-func TestIngestKindUUIDHeaderless(t *testing.T) {
+// TestIngestKindUUIDTextFirstRow verifies that free text in the first row,
+// above a column of UUIDs, is taken for a header if the other columns are text
+// too. Header detection counts kind.UUID as kind.Text, and can't tell
+// "local-key" above UUIDs from a column name such as "id". See #2458.
+func TestIngestKindUUIDTextFirstRow(t *testing.T) {
 	const (
 		sheet  = "Sheet1"
-		handle = "@uuid_noheader_xlsx"
+		handle = "@uuid_text_first_xlsx"
 		uuid1  = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
 		uuid2  = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
 	)
@@ -1056,7 +1056,7 @@ func TestIngestKindUUIDHeaderless(t *testing.T) {
 	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{"local-key", "Alice"}))
 	require.NoError(t, xf.SetSheetRow(sheet, "A2", &[]any{uuid1, "Bob"}))
 	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{uuid2, "Cara"}))
-	fp := filepath.Join(tu.TempDir(t), "uuid_noheader.xlsx")
+	fp := filepath.Join(tu.TempDir(t), "uuid_text_first.xlsx")
 	require.NoError(t, xf.SaveAs(fp))
 
 	ctx := context.Background()
@@ -1066,12 +1066,48 @@ func TestIngestKindUUIDHeaderless(t *testing.T) {
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
 	want := [][]string{
-		{"A", "B"},
 		{"local-key", "Alice"},
 		{uuid1, "Bob"},
 		{uuid2, "Cara"},
 	}
 	require.Equal(t, want, tr.BindCSV())
+}
+
+// TestIngest_Header_AllText_Sheets verifies that header detection judges each
+// sheet of a workbook on its own when every column is text. See #2458.
+func TestIngest_Header_AllText_Sheets(t *testing.T) {
+	const handle = "@all_text_xlsx"
+
+	sheets := map[string][][]any{
+		"people": {{"name", "city"}, {"alice", "Paris"}, {"bob", "Oslo"}},
+		"emails": {{"a@x.com", "Paris"}, {"b@x.com", "Oslo"}},
+	}
+	want := map[string][][]string{
+		"people": {{"name", "city"}, {"alice", "Paris"}, {"bob", "Oslo"}},
+		"emails": {{"A", "B"}, {"a@x.com", "Paris"}, {"b@x.com", "Oslo"}},
+	}
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	for sheet, rows := range sheets {
+		_, err := xf.NewSheet(sheet)
+		require.NoError(t, err)
+		for i, row := range rows {
+			require.NoError(t, xf.SetSheetRow(sheet, "A"+strconv.Itoa(i+1), &row))
+		}
+	}
+	fp := filepath.Join(tu.TempDir(t), "all_text.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, fp))
+
+	for sheet := range sheets {
+		tr = testrun.New(ctx, t, tr).Hush()
+		require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
+		require.Equal(t, want[sheet], tr.BindCSV(), sheet)
+	}
 }
 
 // TestIngestKindUUIDFirstRowHeaderless verifies that a headerless sheet

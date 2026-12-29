@@ -1382,6 +1382,81 @@ func TestIngest_LateUUIDDuckDB(t *testing.T) {
 	require.Nil(t, tr.JQ(".[2].late"))
 }
 
+// TestIngest_Header_AllText verifies that the header row of a CSV or TSV file
+// is detected when every column is text, unless the first row looks like data,
+// and that --ingest.header overrides detection. See #2458.
+func TestIngest_Header_AllText(t *testing.T) {
+	testCases := []struct {
+		name    string
+		content string
+		addArgs []string
+		want    [][]string
+	}{
+		{
+			name:    "header",
+			content: "name,city\nalice,Paris\nbob,Oslo\ncarol,Rome\n",
+			want:    [][]string{{"name", "city"}, {"alice", "Paris"}, {"bob", "Oslo"}, {"carol", "Rome"}},
+		},
+		{
+			name:    "dup_names",
+			content: "name,city,name\nalice,Paris,bob\n",
+			want:    [][]string{{"name", "city", "name_1"}, {"alice", "Paris", "bob"}},
+		},
+		{
+			name:    "dup_name_collision",
+			content: "name,name,name_1\nalice,bob,carol\n",
+			want:    [][]string{{"name", "name_2", "name_1"}, {"alice", "bob", "carol"}},
+		},
+		{
+			name:    "emails",
+			content: "a@x.com,https://x.com/1\nb@x.com,https://x.com/2\n",
+			want:    [][]string{{"A", "B"}, {"a@x.com", "https://x.com/1"}, {"b@x.com", "https://x.com/2"}},
+		},
+		{
+			name:    "override_false",
+			content: "name,city\nalice,Paris\n",
+			addArgs: []string{"--ingest.header=false"},
+			want:    [][]string{{"A", "B"}, {"name", "city"}, {"alice", "Paris"}},
+		},
+	}
+
+	for _, format := range []string{"csv", "tsv"} {
+		for _, tc := range testCases {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				content := tc.content
+				if format == "tsv" {
+					content = strings.ReplaceAll(content, ",", "\t")
+				}
+				fp := filepath.Join(tu.TempDir(t), "data."+format)
+				require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
+
+				tr := testrun.New(ctx, t, nil).Hush()
+				args := append([]string{"add", fp, "--handle", "@txt", "--driver", format}, tc.addArgs...)
+				require.NoError(t, tr.Exec(args...))
+
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", ".data"))
+				require.Equal(t, tc.want, tr.BindCSV())
+
+				if tc.name != "header" {
+					return
+				}
+
+				// These queries gave wrong results, without an error, when the
+				// header was read as data.
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", "--header=false", ".data | count"))
+				require.Equal(t, [][]string{{"3"}}, tr.BindCSV())
+
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", "--header=false", `.data | where(.city == "Oslo") | .name`))
+				require.Equal(t, [][]string{{"bob"}}, tr.BindCSV())
+			})
+		}
+	}
+}
+
 // TestIngest_Kind_UUID_NoHeader verifies that a UUID column doesn't make a
 // headerless CSV or TSV file look like it has a header: the generated
 // column names, the row count, and the first row are as they were before
