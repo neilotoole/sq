@@ -21,11 +21,18 @@ var _ driver.TableAttacher = ScratchEngine{}
 //
 //   - One in a file that's open for writing, such as the destination of an
 //     insert. DuckDB doesn't attach a file that the process has open for writing.
-//   - A view, because it can depend on the connection. For example,
-//     current_database() would be the name of the scratch database.
+//   - A view, or a table with a generated column, because it can depend on the
+//     connection. For example, current_database() would be the name of the scratch
+//     database.
+//   - One with a column whose type isn't in attachableTypes, such as a list.
 //   - One of a source whose location has params other than access_mode, because
 //     ATTACH doesn't take DuckDB's settings.
 //   - One in another database than the source's own, such as system.
+//
+// It attaches what's at the file's path, and not what tbl.Grip has open. That's
+// another file if the path's file was replaced since tbl.Grip opened it. It also
+// doesn't see a temporary table of tbl.Grip that hides the table: sq creates
+// none in a source.
 func (ScratchEngine) AttachTables(ctx context.Context, db sqlz.DB, tbls []driver.AttachTable) (
 	attached []bool, err error,
 ) {
@@ -76,7 +83,7 @@ func attachTable(ctx context.Context, db sqlz.DB, dbNames map[string]string, tbl
 		}
 		dbNames[fpath] = from.Catalog
 	}
-	if ok, err = isBaseTable(ctx, db, from); err != nil || !ok {
+	if ok, err = isAttachableTable(ctx, db, from); err != nil || !ok {
 		return false, err
 	}
 	_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE VIEW %s AS SELECT * FROM %s",
@@ -121,12 +128,81 @@ func isOwnDatabase(ctx context.Context, grip driver.Grip, name string) (bool, er
 	return err == nil && identEqualFold(name, own), err
 }
 
-// isBaseTable returns true if tbl, which has a catalog and schema, is a table, and
-// not a view.
-func isBaseTable(ctx context.Context, db sqlz.DB, tbl tablefq.T) (ok bool, err error) {
-	// DuckDB ignores the case of a name.
-	const q = `SELECT count(*) > 0 FROM duckdb_tables()
+// attachableTypes are the types, without any params, of the columns that a table
+// can have and be attached. It leaves out the types whose text in sq isn't text
+// that DuckDB converts to the type: LIST, ARRAY, STRUCT, MAP, UNION and JSON. A
+// join of such a column with a text column of another source works only on a
+// copy, which has that text.
+var attachableTypes = map[string]bool{
+	"BIGINT":                   true,
+	"BIGNUM":                   true,
+	"BIT":                      true,
+	"BLOB":                     true,
+	"BOOLEAN":                  true,
+	"DATE":                     true,
+	"DECIMAL":                  true,
+	"DOUBLE":                   true,
+	"ENUM":                     true,
+	"FLOAT":                    true,
+	"HUGEINT":                  true,
+	"INTEGER":                  true,
+	"INTERVAL":                 true,
+	"SMALLINT":                 true,
+	"TIME":                     true,
+	"TIME WITH TIME ZONE":      true,
+	"TIMESTAMP":                true,
+	"TIMESTAMP WITH TIME ZONE": true,
+	"TIMESTAMP_MS":             true,
+	"TIMESTAMP_NS":             true,
+	"TIMESTAMP_S":              true,
+	"TINYINT":                  true,
+	"UBIGINT":                  true,
+	"UHUGEINT":                 true,
+	"UINTEGER":                 true,
+	"USMALLINT":                true,
+	"UTINYINT":                 true,
+	"UUID":                     true,
+	"VARCHAR":                  true,
+}
+
+// isAttachableType returns true if typ, which is a type's name in DuckDB's
+// catalog, is one of attachableTypes.
+func isAttachableType(typ string) bool {
+	if strings.HasSuffix(typ, "]") {
+		return false // It's a list or an array, such as "DECIMAL(5,2)[]".
+	}
+	name, _, _ := strings.Cut(typ, "(")
+	return attachableTypes[name]
+}
+
+// isAttachableTable returns true if tbl, which has a catalog and schema, is a
+// table, and not a view, and a query on it has the same result in db as in the
+// table's own database.
+func isAttachableTable(ctx context.Context, db sqlz.DB, tbl tablefq.T) (ok bool, err error) {
+	// Unlike DuckDB's names, lower also ignores the case of non-ASCII letters, so
+	// this can return the columns of several tables.
+	const q = `SELECT schema_name, table_name, c.data_type, c.is_generated
+FROM duckdb_tables() JOIN duckdb_columns() c USING (database_name, schema_name, table_name)
 WHERE database_name = ? AND lower(schema_name) = lower(?) AND lower(table_name) = lower(?)`
-	err = db.QueryRowContext(ctx, q, tbl.Catalog, tbl.Schema, tbl.Table).Scan(&ok)
-	return ok, errw(err)
+	rows, err := db.QueryContext(ctx, q, tbl.Catalog, tbl.Schema, tbl.Table)
+	if err != nil {
+		return false, errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	for rows.Next() {
+		var schma, name, typ string
+		var generated bool
+		if err = rows.Scan(&schma, &name, &typ, &generated); err != nil {
+			return false, errw(err)
+		}
+		if !identEqualFold(schma, tbl.Schema) || !identEqualFold(name, tbl.Table) {
+			continue
+		}
+		if generated || !isAttachableType(typ) {
+			return false, nil
+		}
+		ok = true
+	}
+	return ok, errw(rows.Err())
 }

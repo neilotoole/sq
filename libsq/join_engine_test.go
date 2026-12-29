@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
@@ -87,6 +88,17 @@ func TestJoinEngine_attach(t *testing.T) {
 		"CREATE TABLE sales.t AS SELECT 2 AS id, 'sales' AS v",
 		"CREATE TABLE sales.only_sales AS SELECT 3 AS id, 'only' AS v",
 		"CREATE TABLE sales.vw AS SELECT 3 AS id, 'a table, not the view' AS v",
+		"CREATE TABLE gen (id INTEGER, v VARCHAR GENERATED ALWAYS AS (current_database()))",
+		"INSERT INTO gen (id) VALUES (1), (2)",
+		// DuckDB ignores the case of only the ASCII letters in a name.
+		`CREATE TABLE "TÄ" AS SELECT 1 AS id, 'table' AS v`,
+		`CREATE VIEW "tä" AS SELECT 1 AS id, current_database() AS v`,
+		`CREATE VIEW "SALES_Ä" AS SELECT 1 AS id, 'view' AS v`,
+		`CREATE TABLE "sales_ä" AS SELECT 1 AS id, 'table' AS v`,
+		`CREATE SCHEMA "SÄ"`,
+		`CREATE TABLE "SÄ".t AS SELECT 1 AS id, 'table' AS v`,
+		`CREATE SCHEMA "sä"`,
+		`CREATE VIEW "sä".t AS SELECT 1 AS id, current_database() AS v`,
 	)
 	before, err := os.ReadFile(fpath)
 	require.NoError(t, err)
@@ -156,8 +168,25 @@ func TestJoinEngine_attach(t *testing.T) {
 			mode: driver.ModeReadOnly, wantCopied: []string{"a", "x"}, wantRows: 2,
 		},
 		{
+			// A generated column is computed when it's read.
+			name: "generated_column", in: `@d.gen:x` + joinActor + ` | where(.v == "my db")`,
+			mode: driver.ModeReadOnly, wantCopied: []string{"a", "x"}, wantRows: 2,
+		},
+		{
+			name: "view_named_as_table", in: `@d."tä":x` + joinActor,
+			mode: driver.ModeReadOnly, wantCopied: []string{"a", "x"}, wantRows: 1,
+		},
+		{
+			name: "table_named_as_view", in: `@d."Sales_ä":x` + joinActor,
+			mode: driver.ModeReadOnly, wantAttached: []string{"x"}, wantCopied: []string{"a"}, wantRows: 1,
+		},
+		{
 			name: "schema", in: "@d.t:x" + joinActor, schema: "SALES",
 			mode: driver.ModeReadOnly, wantAttached: []string{"x"}, wantCopied: []string{"a"}, wantRows: 1,
+		},
+		{
+			name: "view_in_schema_named_as_other", in: "@d.t:x" + joinActor, schema: "sä",
+			mode: driver.ModeReadOnly, wantCopied: []string{"a", "x"}, wantRows: 1,
 		},
 		{
 			name: "catalog", in: "@d.only_sales:x" + joinActor, catalog: "My DB", schema: "sales",
@@ -287,7 +316,6 @@ func TestJoin_duckDBAttachedValues(t *testing.T) {
 		{name: "nanos", typ: "TIMESTAMP_NS", vals: "(1, '2024-01-02 03:04:05.123456789'), (2, NULL), (3, NULL)"},
 		{name: "enum", typ: "mood", vals: "(1, 'happy'), (2, 'sad'), (3, 'ok')"},
 		{name: "nocase", typ: "VARCHAR COLLATE NOCASE", vals: "(1, 'a'), (2, 'B'), (3, 'c')"},
-		{name: "list", typ: "INTEGER[]", vals: "(1, [1, 2]), (2, []), (3, NULL)"},
 		{name: "float", typ: "FLOAT", vals: "(1, 1.1), (2, 2.5), (3, NULL)"},
 		{name: "decimal", typ: "DECIMAL(5,2)", vals: "(1, 1.50), (2, 2.25), (3, NULL)"},
 	}
@@ -332,6 +360,81 @@ func TestJoin_duckDBAttachedValues(t *testing.T) {
 	} {
 		require.Len(t, query(fmt.Sprintf(from, "")).Recs, wantRows, from)
 		require.Len(t, query(fmt.Sprintf(from, join)).Recs, wantRows, from)
+	}
+}
+
+// TestJoin_duckDBColumnText checks that a join on DuckDB of a DuckDB table with
+// another source matches a column of each type with the text that sq has for it.
+func TestJoin_duckDBColumnText(t *testing.T) {
+	const enum = "ENUM ('b)[]', 'a')"
+	testCases := []struct {
+		name, typ, vals string
+		wantAttached    bool
+	}{
+		{name: "varchar", typ: "VARCHAR", vals: "('a'), ('b')", wantAttached: true},
+		{name: "enum", typ: enum, vals: "('a'), ('b)[]')", wantAttached: true},
+		{name: "decimal", typ: "DECIMAL(5,2)", vals: "(1.50), (2.25)", wantAttached: true},
+		{name: "uuid", typ: "UUID", vals: "(uuid()), (uuid())", wantAttached: true},
+		{name: "bit", typ: "BIT", vals: "('101'), ('0011')", wantAttached: true},
+		{name: "interval", typ: "INTERVAL", vals: "(INTERVAL 90 MINUTE), (INTERVAL 1 MONTH)", wantAttached: true},
+		{name: "bignum", typ: "BIGNUM", vals: "('123456789012345678901234567890'), ('5')", wantAttached: true},
+		{name: "list", typ: "INTEGER[]", vals: "([1, 2]), ([3])"},
+		{name: "enum_list", typ: enum + "[]", vals: "(['a']), (['b)[]'])"},
+		{name: "array", typ: "INTEGER[2]", vals: "([1, 2]), ([3, 4])"},
+		{name: "struct", typ: "STRUCT(x INTEGER)", vals: "({'x': 1}), ({'x': 2})"},
+		{name: "map", typ: "MAP(VARCHAR, INTEGER)", vals: "(MAP {'a': 1}), (MAP {'b': 2})"},
+		{name: "union", typ: "UNION(a INTEGER, b VARCHAR)", vals: "(5), ('x')"},
+		{name: "json", typ: "JSON", vals: `('{"a": 1}'), ('{"b": 2}')`},
+	}
+	dir := filepath.ToSlash(tu.TempDir(t))
+	duckLoc := "duckdb://" + dir + "/d.duckdb"
+	var stmts []string
+	for _, tc := range testCases {
+		stmts = append(stmts, fmt.Sprintf(`CREATE TABLE "%s" (v %s)`, tc.name, tc.typ),
+			fmt.Sprintf(`INSERT INTO "%s" VALUES %s`, tc.name, tc.vals))
+	}
+	setupDuckDB(t, duckLoc, stmts...)
+
+	th := testh.New(t, testh.OptJoinEngine(duckdb.ScratchEngine{}))
+	coll := th.NewCollection()
+	for handle, loc := range map[string]string{"@d": duckLoc, "@text": "sqlite3://" + dir + "/text.db"} {
+		typ := drivertype.DuckDB
+		if handle == "@text" {
+			typ = drivertype.SQLite
+			require.NoError(t, os.WriteFile(dir+"/text.db", nil, 0o600))
+		}
+		require.NoError(t, coll.Add(&source.Source{Handle: handle, Location: location.Parse(typ, loc)}))
+	}
+	textGrip, err := th.Grips().Open(th.Context, lo.Must(coll.Get("@text")), driver.ModeReadWrite)
+	require.NoError(t, err)
+	textDB, err := textGrip.DB(th.Context)
+	require.NoError(t, err)
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips(), AccessMode: driver.ModeReadOnly}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sink, err := th.QuerySLQWithContext("@d."+tc.name+" | .v", qc)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 2)
+			_, err = textDB.ExecContext(th.Context, fmt.Sprintf(`CREATE TABLE "%s" (v TEXT)`, tc.name))
+			require.NoError(t, err)
+			for _, rec := range sink.Recs {
+				_, err = textDB.ExecContext(th.Context,
+					fmt.Sprintf(`INSERT INTO "%s" VALUES (?)`, tc.name), fmt.Sprint(rec[0]))
+				require.NoError(t, err)
+			}
+
+			var attached, copied []string
+			sink = &testh.RecordSink{}
+			recw := output.NewRecordWriterAdapter(th.Context, sink)
+			require.NoError(t, libsq.ExecSLQWithJoinEngine(th.Context, qc,
+				fmt.Sprintf("@d.%[1]s:x | join(@text.%[1]s:y, .x.v == .y.v) | .x.v", tc.name),
+				recw, loadedBy(libsq.LoadJoinReads, &attached, &copied)))
+			_, err = recw.Wait()
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 2)
+			require.Equal(t, tc.wantAttached, len(attached) == 1, "attached: %v", attached)
+		})
 	}
 }
 

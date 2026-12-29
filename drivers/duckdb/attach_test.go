@@ -15,6 +15,8 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/fixt"
+	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -45,6 +47,10 @@ func TestScratchEngine_AttachTables_fallback(t *testing.T) {
 		return fileGrip{src: &source.Source{Handle: "@x", Location: location.Parse(typ, loc)}}
 	}
 	bad := newGrip(drivertype.DuckDB, "duckdb://"+filepath.ToSlash(notDuck))
+
+	// If ATTACH had no TYPE, DuckDB would read this file with its sqlite extension,
+	// if that's installed.
+	sqliteFile := newGrip(drivertype.DuckDB, "duckdb://"+filepath.ToSlash(proj.Abs(fixt.BlobDBPath)))
 
 	// In this file, film_list is a table. In Sakila, it's a view.
 	other, err := th.Grips().Open(th.Context, &source.Source{Handle: "@other", Location: location.Parse(
@@ -82,10 +88,17 @@ func TestScratchEngine_AttachTables_fallback(t *testing.T) {
 		{Grip: other, From: tablefq.New("film_list"), To: tablefq.New("a9")},
 		{Grip: good, From: tablefq.New("film_list"), To: tablefq.New("a10")},
 		{Grip: fileGrip{src: other.Source(), writable: true}, From: tablefq.New("film_list"), To: tablefq.New("a11")},
+		{Grip: sqliteFile, From: tablefq.New("blobs"), To: tablefq.New("a12")},
 	}
 	attached, err := duckdb.ScratchEngine{}.AttachTables(th.Context, db, tbls)
 	require.NoError(t, err)
-	require.Equal(t, []bool{false, false, true, false, false, false, true, false, false, true, false, false}, attached)
+	var got []string
+	for i, tbl := range tbls {
+		if attached[i] {
+			got = append(got, tbl.To.Table)
+		}
+	}
+	require.Equal(t, []string{"a3", "a6", "a9"}, got)
 
 	for _, tbl := range []string{"a3", "a6"} {
 		var count int

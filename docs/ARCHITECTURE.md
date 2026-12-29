@@ -572,13 +572,21 @@ read-only, and creates a view with the name that the query has for the table. It
 
 - A table in a file that's open for writing, such as that of the `--insert` destination. DuckDB
   doesn't attach a file that the same process has open for writing.
-- A view, because its result can depend on the connection.
+- A view, or a table with a generated column, because its values can depend on the connection.
+- A table with a list, array, struct, map, union or JSON column. `sq` has its own text for these, which
+  DuckDB can't convert back to match a text column of another source. The types that can be attached
+  are in `attachableTypes`.
 - A table of a source whose location has params other than `access_mode`.
 - A table that DuckDB returns an error for. `sq` logs a warning.
 
 An attached table keeps its types, so the join sorts and compares its values as the source does. For
-example, an enum sorts in the order of its definition, and a copy of it sorts as text. DuckDB's
-`rowid` isn't available for an attached table.
+example, an enum sorts in the order of its definition, and a copy of it sorts as text. An integer
+column keeps its size, so `.length * 1000` is an error if `length` is a `SMALLINT` and the result
+doesn't fit in one, as in a query on the source. In a copy, every integer is 64-bit. DuckDB's `rowid`
+isn't available for an attached table.
+
+`sq` attaches what's at the file's path when the join starts. If another process replaces the file
+after `sq` opens the source, an attached table is from the new file, and a copied one is from the old.
 
 DuckDB's columns have strict types, and SQLite's don't. This is what each does with a copied value
 that doesn't fit:
