@@ -1005,6 +1005,7 @@ func TestIngestCellValues(t *testing.T) {
 		// numFmt is a built-in number format ID. It is used if custom is empty.
 		numFmt int
 		custom string
+		bold   bool
 		kind   kind.Kind
 	}{
 		{name: "general", value: 3.14159, want: "3.14159", kind: kind.Decimal},
@@ -1019,6 +1020,13 @@ func TestIngestCellValues(t *testing.T) {
 			value: 1234.567, want: "1234.567", kind: kind.Decimal,
 		},
 		{name: "custom_unit", custom: `0.0" days"`, value: 2.25, want: "2.25", kind: kind.Decimal},
+
+		// Excelize rounds a long number to 10 digits if its format is General.
+		{name: "long_int", numFmt: 1, value: 123456789012, want: "123456789012", kind: kind.Int},
+		{name: "long_places", numFmt: 2, value: 3.14159265358979, want: "3.14159265358979", kind: kind.Decimal},
+		{name: "long_thousands", numFmt: 4, value: 1234567890.12, want: "1234567890.12", kind: kind.Decimal},
+		{name: "long_custom", custom: "0000", value: 123456789012345, want: "123456789012345", kind: kind.Int},
+		{name: "long_general_bold", bold: true, value: 123456789012, want: "123456789012", kind: kind.Int},
 
 		{name: "short_date", numFmt: 14, value: birthday, want: "1950-04-03", kind: kind.Date},
 		{name: "day_month", numFmt: 16, value: birthday, want: "1950-04-03", kind: kind.Date},
@@ -1049,6 +1057,9 @@ func TestIngestCellValues(t *testing.T) {
 		style := &excelize.Style{NumFmt: tc.numFmt}
 		if tc.custom != "" {
 			style.CustomNumFmt = &tc.custom
+		}
+		if tc.bold {
+			style.Font = &excelize.Font{Bold: true}
 		}
 		styleID, err := xf.NewStyle(style)
 		require.NoError(t, err)
@@ -1109,6 +1120,89 @@ func TestIngestHeaderText(t *testing.T) {
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, tr.Exec("--csv", "@hdr."+sheet))
 	require.Equal(t, [][]string{{"name", "Jan-24", "50%"}, {"alice", "10", "20"}}, tr.BindCSV())
+}
+
+// TestIngestHeaderDisplayedText verifies that the header row is detected from
+// the text that Excel displays, and that this text names the columns only if it
+// comes from the first row that has values.
+func TestIngestHeaderDisplayedText(t *testing.T) {
+	const sheet = "Sheet1"
+
+	testCases := []struct {
+		name string
+		// numFmt is the custom number format of the first row, or of every row if
+		// allRows is true.
+		numFmt  string
+		allRows bool
+		rows    [][]any
+		addArgs []string
+		want    [][]string
+	}{
+		{
+			name:   "prefix",
+			numFmt: `"FY"0`,
+			rows:   [][]any{{2023, 2024}, {10, 20}, {30, 40}},
+			want:   [][]string{{"FY2023", "FY2024"}, {"10", "20"}, {"30", "40"}},
+		},
+		{
+			name:   "percent",
+			numFmt: "0%",
+			rows:   [][]any{{0.25, 0.5}, {1.5, 2.5}, {3.5, 4.5}},
+			want:   [][]string{{"25%", "50%"}, {"1.5", "2.5"}, {"3.5", "4.5"}},
+		},
+		{
+			// The first row is data: the rows below are displayed in the same way.
+			name:    "percent_no_header",
+			numFmt:  "0%",
+			allRows: true,
+			rows:    [][]any{{0.25, 0.5}, {1.5, 2.5}, {3.5, 4.5}},
+			want:    [][]string{{"A", "B"}, {"0.25", "0.5"}, {"1.5", "2.5"}, {"3.5", "4.5"}},
+		},
+		{
+			name:    "currency_no_header",
+			numFmt:  `"$"#,##0.00`,
+			allRows: true,
+			rows:    [][]any{{1234.5, 2}, {10.25, 20}, {30.75, 40}},
+			want:    [][]string{{"A", "B"}, {"1234.5", "2"}, {"10.25", "20"}, {"30.75", "40"}},
+		},
+		{
+			// Excel displays nothing for the first row, so the first text that it
+			// displays is in the second row, which is data.
+			name:    "blank_first_row",
+			numFmt:  ";;;",
+			rows:    [][]any{{1, 2}, {"alice", "x"}, {"bob", "y"}},
+			addArgs: []string{"--ingest.header=true"},
+			want:    [][]string{{"1", "2"}, {"alice", "x"}, {"bob", "y"}},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			for i, row := range tc.rows {
+				cell, err := excelize.CoordinatesToCellName(1, i+1)
+				require.NoError(t, err)
+				require.NoError(t, xf.SetSheetRow(sheet, cell, &row))
+			}
+			styleID, err := xf.NewStyle(&excelize.Style{CustomNumFmt: &tc.numFmt})
+			require.NoError(t, err)
+			lastRow := 1
+			if tc.allRows {
+				lastRow = len(tc.rows)
+			}
+			require.NoError(t, xf.SetCellStyle(sheet, "A1", fmt.Sprintf("B%d", lastRow), styleID))
+			fp := filepath.Join(tu.TempDir(t), "header_displayed.xlsx")
+			require.NoError(t, xf.SaveAs(fp))
+
+			ctx := context.Background()
+			tr := testrun.New(ctx, t, nil).Hush()
+			require.NoError(t, tr.Exec(append([]string{"add", "--handle", "@hdr", fp}, tc.addArgs...)...))
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("--csv", "@hdr."+sheet))
+			require.Equal(t, tc.want, tr.BindCSV())
+		})
+	}
 }
 
 // TestIngestKindUUID verifies that an XLSX column of UUIDs is detected as

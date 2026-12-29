@@ -1,17 +1,23 @@
 package xlsx
 
 import (
+	"context"
 	"regexp"
+	"slices"
 	"strings"
 
 	excelize "github.com/xuri/excelize/v2"
 
-	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
-// numFmtGeneral is the ID of Excel's General number format, which shows a
-// number without rounding it or adding symbols.
-const numFmtGeneral = 0
+// numFmtNone is a number format ID that no workbook defines. Excelize returns
+// the value of a cell unchanged if it doesn't know the cell's format. Excel's
+// General format (ID 0) isn't suitable, because excelize rounds a number of
+// more than 11 digits to 10 digits for that format.
+const numFmtNone = 1 << 30
 
 // Number formats that show the whole value of a date or time cell, in a layout
 // that kind.Detector recognizes. Excel's own short date format, by contrast,
@@ -96,7 +102,7 @@ func useCellValues(xfile *excelize.File) error {
 			continue
 		}
 
-		newID := numFmtGeneral
+		newID := numFmtNone
 		if isoFmt != "" {
 			var ok bool
 			if newID, ok = isoIDs[isoFmt]; !ok {
@@ -114,9 +120,10 @@ func useCellValues(xfile *excelize.File) error {
 	return nil
 }
 
-// isBuiltinNumberFmt returns true if id is a built-in format for numbers.
+// isBuiltinNumberFmt returns true if id is a built-in format for numbers,
+// including General.
 func isBuiltinNumberFmt(id int) bool {
-	return (id >= 1 && id <= 13) || (id >= 37 && id <= 44) || id == 48
+	return (id >= 0 && id <= 13) || (id >= 37 && id <= 44) || id == 48
 }
 
 // isoFmtFor returns the ISO format with the same fields (date, time or both) as
@@ -142,24 +149,43 @@ func isoFmtFor(code string) string {
 	}
 }
 
-// loadHeaderText sets xs.headerText. It must be called before useCellValues.
-func (xs *xSheet) loadHeaderText() error {
+// loadDisplayed sets xs.displayed. It must be called before useCellValues.
+func (xs *xSheet) loadDisplayed(ctx context.Context, srcIngestHeader *bool) error {
+	sampleSize := driver.OptIngestSampleSize.Get(options.FromContext(ctx))
+	if srcIngestHeader != nil {
+		// The other rows are only for detecting whether there's a header.
+		sampleSize = 1
+	}
+
 	rows, err := xs.file.Rows(xs.name)
 	if err != nil {
 		return errw(err)
 	}
+	defer lg.WarnIfCloseError(lg.FromContext(ctx), msgCloseRowIter, rows)
 
-	for rows.Next() {
-		cells, err := rows.Columns()
-		if err != nil {
-			_ = rows.Close()
-			return errw(err)
-		}
-		if strings.Join(cells, "") != "" {
-			xs.headerText = cells
-			break
+	xs.displayed = &xSheet{file: xs.file, name: xs.name}
+	return xs.displayed.loadSampleRows(rows, sampleSize)
+}
+
+// isFirstRowDisplayed returns true if the first row of xs.sampleRows is also the
+// first row of xs.displayed. It returns false if Excel displays the whole row as
+// blank, because xs.displayed then starts at a later row.
+func (xs *xSheet) isFirstRowDisplayed() bool {
+	return xs.displayed != nil && len(xs.displayed.sampleRows) > 0 &&
+		xs.displayed.firstSampleRow == xs.firstSampleRow
+}
+
+// firstRowText returns the first row of xs.sampleRows, with each cell as Excel
+// displays it, or the cell's value if Excel displays it as blank.
+func (xs *xSheet) firstRowText() []string {
+	row := slices.Clone(xs.sampleRows[0])
+	if !xs.isFirstRowDisplayed() {
+		return row
+	}
+	for i, text := range xs.displayed.sampleRows[0] {
+		if text != "" && i < len(row) {
+			row[i] = text
 		}
 	}
-
-	return errz.Wrap(rows.Close(), "excel: sheet iterator")
+	return row
 }
