@@ -57,3 +57,38 @@ builds:
 
 archives:
   - formats: [binary]
+
+# Sign the binaries with sq's Apple Developer ID certificate and have Apple
+# notarize them, so that Gatekeeper allows a binary downloaded with a browser.
+# Both happen during "goreleaser build", before the binaries-darwin job uploads
+# them. See "macOS signing and notarization" in docs/CI.md.
+#
+# Without MACOS_SIGN_P12, as in a local build, this is skipped. It's also
+# skipped if the secret is missing in CI, and if notarization takes longer than
+# the timeout, GoReleaser only logs it. scripts/check-darwin-signature.sh fails
+# the release in both cases.
+notarize:
+  macos:
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      ids:
+        - sq
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
+        # Notarization requires the hardened runtime, which sq can't run under
+        # without these exceptions. Don't add comments to the file itself:
+        # it's embedded in the signature as is, and macOS may fail to parse it.
+        #
+        # - allow-unsigned-executable-memory: go-graphviz, which renders ERD
+        #   images, uses wazero, which generates machine code when sq starts.
+        #   Without it, macOS kills sq on arm64. allow-jit isn't enough.
+        # - disable-library-validation: DuckDB extensions aren't signed by us,
+        #   and without it they fail to load.
+        entitlements: packages/macos/sq.entitlements
+      notarize:
+        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
+        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
+        key: "{{ .Env.MACOS_NOTARY_KEY }}"
+        wait: true
+        # The maximum. Apple says 98% of submissions finish within 15 minutes.
+        timeout: 20m

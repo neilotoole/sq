@@ -380,6 +380,36 @@ inside the zip, breaks Windows updates, and nothing on our side fails. If a chan
 [ScoopInstaller/Main](https://github.com/ScoopInstaller/Main) to update the manifest's
 `autoupdate` block when the release ships.
 
+### Renewing the Apple certificate
+
+The macOS binaries are [signed and notarized](./CI.md#macos-signing-and-notarization) with an Apple
+Developer ID certificate that lasts about a year. The current one expires on **January 28, 2028**.
+Once it expires, `binaries-darwin` fails and nothing can be released. Binaries that are already
+signed keep working, because their signatures are timestamped.
+
+The Apple Developer Program membership also has to be renewed every year.
+
+A few weeks before the certificate expires, the Apple account holder:
+
+1. Creates a certificate signing request in Keychain Access: **Certificate Assistant > Request a
+   Certificate From a Certificate Authority**, saved to disk.
+2. Creates a **Developer ID Application** certificate from it on Apple's
+   [certificates page](https://developer.apple.com/account/resources/certificates/add), and installs
+   the downloaded `.cer` in the login keychain. Don't revoke the old certificate: that would stop
+   the binaries it signed from running.
+3. Exports the certificate and its private key together from Keychain Access as a
+   password-protected `.p12`.
+4. Updates the secrets. The second command prompts for the `.p12` password:
+
+   ```shell
+   base64 -i sq-developer-id.p12 | gh secret set MACOS_SIGN_P12 -R neilotoole/sq
+   gh secret set MACOS_SIGN_PASSWORD -R neilotoole/sq
+   ```
+
+5. Updates the expiry date above.
+
+The notarization key doesn't expire.
+
 ### `install.sh`
 
 [sq.io/install.sh](https://sq.io/install.sh) redirects

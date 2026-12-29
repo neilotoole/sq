@@ -735,6 +735,13 @@ jobs:
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+          # Signing and notarization: see "macOS signing and notarization" in
+          # docs/CI.md.
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
 
       # Fails if the binaries' declared minimum macOS version (minos) differs
       # from Go's, so a runner image bump can't silently change it (#1435).
@@ -746,6 +753,10 @@ jobs:
             exit 1
           fi
           scripts/check-darwin-minos.sh "${bins[@]}"
+
+      # GoReleaser doesn't fail if signing is skipped or notarization times out.
+      - name: Check signature and notarization
+        run: scripts/check-darwin-signature.sh dist-darwin/*/sq
 
       - name: Upload assets (darwin)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
