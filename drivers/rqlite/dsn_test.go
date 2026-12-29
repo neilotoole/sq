@@ -271,3 +271,11 @@ func TestConnParams_HasTLSAndInsecure(t *testing.T) {
 	require.Contains(t, params, "insecure")
 	require.ElementsMatch(t, []string{"true", "false"}, params["insecure"])
 }
+
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	for key := range (&driveri{}).ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.Rqlite, key), key)
+	}
+}

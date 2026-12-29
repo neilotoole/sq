@@ -28,9 +28,9 @@ Check the keys and value types your scripts read from `--dbprops` on ClickHouse,
 SQLite and DuckDB. On rqlite, the server and SQLite versions now have separate fields. On SQL
 Server, check any script that adds up the row counts of views or reads the indexes of partitioned
 tables. On Oracle and ClickHouse, the database properties now match the schema you set, and a source
-whose saved schema doesn't exist is now an error. On Postgres, SQL Server, MySQL, ClickHouse and
-Oracle, check any script that reads connection parameters from `location`. For CSV, TSV and Excel
-files, check the column names and row counts of tables whose columns are all text.
+whose saved schema doesn't exist is now an error. Check any script that reads parameters from
+`location`. For CSV, TSV and Excel files, check the column names and row counts of tables whose
+columns are all text.
 
 ### All commands
 
@@ -52,6 +52,10 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
   that of Postgres's `options`, is now `xxxxx`. More locations are now masked in full, and such a URL
   now keeps its scheme, as in `mysql://xxxxx`. Before, it was `xxxxx`. To get the text, add
   `--reveal`. ([#2426], [#2493])
+- ☢️ rqlite, Cassandra, Databricks, BigQuery, SQLite and DuckDB:
+  [`location`](/docs/inspect/source#source-location) follows the same rule. For a file over HTTP, the
+  value of every URL parameter, and the text after a `#`, is now `xxxxx`. To get the text, add
+  `--reveal`. ([#2506])
 - rqlite's [`db_dialect`](/docs/inspect/source#source-db_dialect) now identifies SQLite. For the
   SQLite version, switch from `db_version` to `db_dialect.version`, or from `db_semver` to
   `db_dialect.semver`. ([#2357])
@@ -59,9 +63,7 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
   verbose JSON and YAML. Use `--overview -v` for the version and settings together. ([#2357])
 - With `--expand`, [`location`](/docs/inspect/source#source-location) now masks a secret parameter,
   such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as
-  `${a:b}`. Before, the value was shown. To show it, add `--reveal`. On databases other than
-  Postgres, SQL Server, MySQL, ClickHouse and Oracle, other expanded text of that shape can be
-  escaped, such as `$%7Ba:b%7D`, or the whole location can be masked as `xxxxx`. ([#2409], [#2493])
+  `${a:b}`. Before, the value was shown. To show it, add `--reveal`. ([#2409], [#2493], [#2506])
 
 ### Table output
 
@@ -390,3 +392,4 @@ each revision.
 [#2458]: https://github.com/neilotoole/sq/issues/2458
 [#2474]: https://github.com/neilotoole/sq/pull/2474
 [#2493]: https://github.com/neilotoole/sq/pull/2493
+[#2506]: https://github.com/neilotoole/sq/pull/2506

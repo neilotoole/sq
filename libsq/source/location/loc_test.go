@@ -262,7 +262,13 @@ func TestLoc_IsURL(t *testing.T) {
 		{drivertype.Oracle, "${env:BASE}/d", false},
 		{drivertype.None, "mysql://h/d", true},
 		{drivertype.None, "/data.csv", false},
-		{drivertype.Rqlite, "rqlite://h", false}, // There's no grammar for it.
+		{drivertype.Rqlite, "rqlite://h", true},
+		{drivertype.Rqlite, "RQLITE://h", false},
+		{drivertype.Cassandra, "CASSANDRA://h/ks", true},
+		{drivertype.Databricks, "databricks://h/sql", true},
+		{drivertype.Databricks, "jdbc:databricks://h", false},
+		{drivertype.BigQuery, "bigquery://p/d", true},
+		{drivertype.BigQuery, "https://p/d", false},
 	} {
 		require.Equal(t, tc.want, location.Parse(tc.typ, tc.text).IsURL(), "%s: %s", tc.typ, tc.text)
 	}

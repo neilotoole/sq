@@ -706,7 +706,9 @@ func parseRqlite(loc string, fields *Fields) (*Fields, error) {
 			return nil, portError(loc)
 		}
 	}
-	fields.Name = strings.TrimPrefix(u.Path, "/")
+	// ParseRequestURI reads a "#" as path text. A fragment can be a secret, and a name is shown.
+	name, _, _ := strings.Cut(u.Path, "#")
+	fields.Name = strings.TrimPrefix(name, "/")
 	return fields, nil
 }
 

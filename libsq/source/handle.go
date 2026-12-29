@@ -185,8 +185,9 @@ var handleTypeAliases = map[string]string{
 
 // SuggestHandle suggests a handle based on location and type.
 // If typ is TypeNone, the type will be inferred from loc.
-// If sq can't tell which part of loc is the password, or if it has a grammar for typ and
-// loc is neither one of typ's URLs nor only a placeholder, the name is "source". The active
+// If sq can't tell which part of loc is the password, or if typ is the driver of a server and
+// loc is neither one of typ's URLs nor only a placeholder, the name is "source". It's the same if
+// typ is TypeNone, and loc could be a connection string with a placeholder in it. The active
 // group and uniqueness suffix apply in either case.
 //
 // If the base name (derived from loc) contains illegal handle runes,
@@ -204,13 +205,17 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 		return finalizeSuggestedHandle(coll, name), nil
 	}
 
-	if _, ok := barePlaceholder(loc); !ok && location.HasGrammar(typ) {
+	if _, ok := barePlaceholder(loc); !ok && location.IsServer(typ) {
 		// ParseFields would take a keyword string for a file path, and the name would have
 		// all of it, such as "host=db password=hunter2". It does the same with a URL that has
 		// no scheme, such as "//alice:hunter2@h", which ClickHouse and Oracle allow.
 		if !location.Parse(typ, loc).IsURL() || !strings.Contains(loc, "://") {
 			return finalizeSuggestedHandle(coll, "source"), nil
 		}
+	}
+
+	if typ == drivertype.None && isConnTemplate(loc) {
+		return finalizeSuggestedHandle(coll, "source"), nil
 	}
 
 	if location.Parse(typ, loc).Ambiguous() {
@@ -342,6 +347,23 @@ func finalizeSuggestedHandle(coll *Collection, name string) string {
 			return candidate
 		}
 	}
+}
+
+// isConnTemplate returns true if loc has a placeholder and isn't a URL, but could be a server's
+// connection string, such as "${env:BASE}?user=alice&password=hunter2". ParseFields would take it
+// for a file path, and the name would have the password. An "@" in what starts like a path is
+// ordinary, as in "${env:DIR}/me@corp.com/actor.csv".
+func isConnTemplate(loc string) bool {
+	if strings.Contains(loc, "://") {
+		return false
+	}
+	var refs int
+	rest, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { refs++; return "" })
+	if err != nil || refs == 0 {
+		return false
+	}
+	isPath := strings.HasPrefix(rest, `\`) || strings.HasPrefix(rest, "/") && !strings.HasPrefix(rest, "//")
+	return strings.Contains(rest, "=") || strings.Contains(rest, "@") && !isPath
 }
 
 // suggestNameFromPlaceholder returns a handle-name candidate derived

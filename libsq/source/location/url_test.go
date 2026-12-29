@@ -67,6 +67,10 @@ func parseURL(t *testing.T, typ drivertype.Type, text string) (parts, params url
 		allowed = typ == drivertype.ClickHouse && slices.ContainsFunc(hosts, hasTextBeforeBracket)
 	case "NUL isn't allowed":
 		allowed = hasNULInFragment(text)
+	case "host has no port":
+		allowed = typ == drivertype.Databricks && hasNoPort(hosts[0])
+	case "fragment isn't allowed":
+		allowed = (typ == drivertype.Cassandra || typ == drivertype.Databricks) && hasFragment(text)
 	}
 	require.True(t, allowed, "%s: %q", err, text)
 	return nil, nil, false
@@ -289,6 +293,59 @@ func FuzzParseURL_Oracle(f *testing.F) {
 	})
 }
 
+// FuzzParseURL_NetURL is for the drivers of sq that parse a URL with net/url themselves, and for
+// the URL of a file.
+func FuzzParseURL_NetURL(f *testing.F) {
+	for _, typ := range []drivertype.Type{drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks} {
+		addCorpus(f, typ)
+		f.Add(string(typ) + "://alice:hun%40ter2@[fe80::1%25en0]:443/a%2Fb?c=d&e;f&%zz#")
+		f.Add(string(typ) + "://alice@h?a#b")
+	}
+	f.Add("CASSANDRA://alice:hunter2@h:1/ks")
+	addCorpus(f, drivertype.CSV)
+	f.Add("HTTPS://alice:hun%40ter2@[fe80::1%25en0]:443/a%2Fb.csv?c=d&e;f&%zz&c2VjcmV0==#g")
+	f.Fuzz(func(t *testing.T, text string) {
+		scheme, _, _ := strings.Cut(text, "://")
+		typ := drivertype.Type(scheme)
+		if strings.EqualFold(scheme, string(drivertype.Cassandra)) {
+			typ = drivertype.Cassandra // For the others, the scheme has to be in lower case.
+		}
+		pathPart := "database"
+		if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+			typ, pathPart = drivertype.CSV, "path"
+		}
+		switch typ { //nolint:exhaustive
+		case drivertype.Rqlite, drivertype.Databricks, drivertype.CSV:
+		case drivertype.Cassandra:
+			if strings.Contains(typedHosts(text), ",") {
+				return // The driver splits it into hosts.
+			}
+		default:
+			return
+		}
+		u, err := url.Parse(text)
+		if err != nil || u.Hostname() == "" {
+			return
+		}
+		parts, _, ok := parseURL(t, typ, text)
+		if !ok {
+			return
+		}
+
+		require.Equal(t, u.User != nil, parts.Has("user"))
+		require.Equal(t, u.User.Username(), parts.Get("user"))
+		password, hasPassword := u.User.Password()
+		require.Equal(t, hasPassword, parts.Has("password"))
+		require.Equal(t, password, parts.Get("password"))
+		require.Equal(t, u.Host, parts.Get("host")+parts.Get("port"))
+		urlPath := parts.Get(pathPart)
+		if parts.Has(pathPart) {
+			urlPath = "/" + urlPath
+		}
+		require.Equal(t, u.Path, urlPath)
+	})
+}
+
 // paramValues returns the values of each param whose name is upper, as go-ora compares them.
 func paramValues(params url.Values, upper string) [][]string {
 	var lists [][]string
@@ -325,6 +382,11 @@ func typedHosts(text string) string {
 	return authority[strings.LastIndexByte(authority, '@')+1:]
 }
 
+// hasNoPort returns true if host has no ":" before a port. The Databricks driver rejects it too.
+func hasNoPort(host string) bool {
+	return !strings.Contains(host[strings.LastIndexByte(host, ']')+1:], ":")
+}
+
 // hasLargePort returns true if the port of a host is over 65535, so nothing can connect to
 // it. The exception is that go-ora uses port 1521 if the number is too long for an integer.
 func hasLargePort(host string) bool {
@@ -351,6 +413,13 @@ func hasTextBeforeBracket(host string) bool {
 func hasNULInFragment(text string) bool {
 	_, fragment, _ := strings.Cut(text, "#")
 	return strings.Contains(fragment, "\x00")
+}
+
+// hasFragment returns true if there's text after the "#". The Cassandra and Databricks drivers
+// reject it too.
+func hasFragment(text string) bool {
+	_, fragment, _ := strings.Cut(text, "#")
+	return fragment != ""
 }
 
 // hasAtInPath returns true if there's an "@" in the path of a MySQL URL. dburl doesn't escape
