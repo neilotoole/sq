@@ -251,7 +251,8 @@ func TestWithPassword(t *testing.T) {
 func maskedInFull(loc string) string {
 	scheme, _, _ := strings.Cut(loc, "://")
 	switch scheme {
-	case "postgres", "sqlserver", "mysql", "clickhouse", "oracle", "rqlite", "cassandra", "databricks":
+	case "postgres", "sqlserver", "mysql", "clickhouse", "oracle", "rqlite", "cassandra", "databricks",
+		"bigquery":
 		return scheme + "://xxxxx"
 	default:
 		return "xxxxx"

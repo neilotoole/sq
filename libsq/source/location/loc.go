@@ -137,7 +137,7 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 
 // Err returns why l doesn't parse, without quoting it, or nil if it does. It's also nil if sq
 // has no grammar for l. It has one for Postgres, SQL Server, MySQL, ClickHouse, Oracle, rqlite,
-// Cassandra and Databricks.
+// Cassandra, Databricks and BigQuery.
 //
 // If l isn't resolved, its placeholders can supply what's missing, so an error
 // doesn't mean that it can't be used.
@@ -202,7 +202,8 @@ func (l Loc) IsURL() bool {
 		return false
 	}
 	// Any text of a driver that has only URLs is syntaxURL.
-	return p.syntax == syntaxPostgresURL || p.syntax == syntaxURL && p.authority.start > 0
+	return p.syntax == syntaxPostgresURL ||
+		(p.syntax == syntaxURL || p.syntax == syntaxBigQuery) && p.authority.start > 0
 }
 
 // Scheme returns l's URL scheme if sq knows it, as the function Scheme does.

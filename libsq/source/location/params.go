@@ -355,6 +355,10 @@ var paramClasses = map[drivertype.Type]map[string]ParamClass{ //nolint:exhaustiv
 		"usekernel":               ParamSafe,
 		"warehouseid":             ParamSafe,
 	},
+	drivertype.BigQuery: {
+		"billing_project":  ParamSafe,
+		"credentials_file": ParamSafe,
+	},
 }
 
 // loginParams has what a param sets, for one that sets the user, password, host or

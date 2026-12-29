@@ -24,10 +24,10 @@ func shortDSN(loc string, typ drivertype.Type, sentinels []string) (string, bool
 	case drivertype.CSV, drivertype.TSV, drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX,
 		drivertype.SQLite, drivertype.DuckDB:
 		return "", false
-	case drivertype.None, drivertype.BigQuery:
+	case drivertype.None:
 		// Check for native MySQL DSNs and unrecognized keyword strings below.
 	case drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
-		drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks:
+		drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks, drivertype.BigQuery:
 		// These have a grammar, so Loc.Short doesn't need this.
 	}
 

@@ -1194,6 +1194,7 @@ var urlPrefixes = []struct {
 	{drivertype.Rqlite, "rqlite://"},
 	{drivertype.Cassandra, "cassandra://"},
 	{drivertype.Databricks, "databricks://"},
+	{drivertype.BigQuery, "bigquery://"},
 }
 
 // urlPositions are like postgresPositions. Each goes after one of urlPrefixes.

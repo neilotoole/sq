@@ -299,6 +299,19 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			[]string{"bigquery://example.com:proj/ds1?credentials_file=/home/me@x/c.json"},
 			"example.com:proj ds1 me", "example.com:proj ds1 me",
 		},
+		{
+			drivertype.BigQuery, "bigquery://p/d?token=hunter2&x9zz", nil,
+			"p d hunter2 x9zz token", "p d xxxxx xxxxx token",
+		},
+		// An ambiguous location: the first word after the scheme isn't masked.
+		{
+			drivertype.BigQuery, "bigquery://alice:hunter2/sakila", nil,
+			"alice hunter2 sakila bigquery", "alice xxxxx xxxxx bigquery",
+		},
+		{
+			drivertype.BigQuery, "bigquery://user.name:hunter2/d?x@h9", nil,
+			"user.name hunter2 h9", "user.name xxxxx xxxxx",
+		},
 		// It looks like a login, but Display shows it.
 		{drivertype.SQLite, "sqlite3:exports/batch:2026@team.db", nil, "2026-12-28", "2026-12-28"},
 		{drivertype.CSV, "https://h.example/photos/a:beta@v2/x.csv", nil, "beta", "beta"},
@@ -1119,6 +1132,14 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.CSV, "https://h/x.csv?token=hunter2", true},
 		{drivertype.CSV, "https://h/x.csv?page=2", false},
 		{drivertype.CSV, "/data/x.csv", false},
+		{drivertype.BigQuery, "bigquery://p/d?credentials_file=/k.json", false},
+		{drivertype.BigQuery, "bigquery://p/d?token=hunter2", true},
+		{drivertype.BigQuery, "bigquery://alice:hunter2/d", true},
+		{drivertype.BigQuery, "${env:BASE}/d", false},
+		{drivertype.BigQuery, "${env:BASE}-proj/d", false},
+		{drivertype.BigQuery, "${env:BASE}?billing_project=b", false},
+		{drivertype.BigQuery, "${env:BASE}&billing_project=${file:/a/b}", false},
+		{drivertype.BigQuery, "${env:BASE}?token=hunter2", true},
 		{drivertype.None, "", false},
 
 		// Display masks part of this, but it's the path of a file.

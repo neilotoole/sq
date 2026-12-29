@@ -171,10 +171,10 @@ func TestBigQueryLocation_PasswordLikeProject(t *testing.T) {
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
 			require.True(t, location.Parse(drivertype.None, loc).Ambiguous())
-			require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Display())
-			require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
-			require.Equal(t, "xxxxx", location.Parse(drivertype.None, loc).Short())
-			require.Equal(t, "xxxxx", location.ParseLiteral(drivertype.None, loc).Short())
+			require.Equal(t, "bigquery://xxxxx", location.Parse(drivertype.None, loc).Display())
+			require.Equal(t, "bigquery://xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
+			require.Equal(t, "bigquery://xxxxx", location.Parse(drivertype.None, loc).Short())
+			require.Equal(t, "bigquery://xxxxx", location.ParseLiteral(drivertype.None, loc).Short())
 
 			handle, err := source.SuggestHandle(&source.Collection{}, drivertype.None, loc)
 			if err == nil {

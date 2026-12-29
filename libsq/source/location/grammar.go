@@ -19,9 +19,10 @@ const (
 	syntaxNone syntax = iota // no grammar
 	syntaxPostgresURL
 	syntaxPostgresKeywords
-	syntaxURL  // read as net/url does
-	syntaxADO  // SQL Server's "server=db;password=..."
-	syntaxODBC // SQL Server's "odbc:server=db;password={...}"
+	syntaxURL      // read as net/url does
+	syntaxADO      // SQL Server's "server=db;password=..."
+	syntaxODBC     // SQL Server's "odbc:server=db;password={...}"
+	syntaxBigQuery // "bigquery://project/dataset?params"
 )
 
 // partKind is the kind of a part of a location.
@@ -69,7 +70,7 @@ type parsed struct {
 
 	// hide is true if the text parses, but a host or port in it could be part of the
 	// password: a param replaces a bad host or port, only some hosts have an "@", or
-	// an "@" in the authority's hosts isn't encoded.
+	// an "@" in the authority's hosts isn't encoded. For BigQuery, see parseBigQuery.
 	hide bool
 }
 
@@ -90,7 +91,7 @@ func (e *syntaxError) reason() string {
 
 // isURL returns true if p is a URL, not a keyword string.
 func (p parsed) isURL() bool {
-	return p.syntax == syntaxPostgresURL || p.syntax == syntaxURL
+	return p.syntax == syntaxPostgresURL || p.syntax == syntaxURL || p.syntax == syntaxBigQuery
 }
 
 // HasGrammar returns true if sq has a grammar for the locations of driver typ.
@@ -103,11 +104,14 @@ func HasGrammar(typ drivertype.Type) bool {
 func (d locData) grammarType() drivertype.Type {
 	switch d.typ { //nolint:exhaustive
 	case drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
-		drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks:
+		drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks, drivertype.BigQuery:
 		return d.typ
 	case drivertype.None:
 		if IsPostgresURL(d.text) {
 			return drivertype.Pg
+		}
+		if hasScheme(d.text, string(drivertype.BigQuery), false) {
+			return drivertype.BigQuery
 		}
 		for typ, rules := range urlGrammars {
 			if hasScheme(d.text, string(typ), rules.anyCase) {
@@ -133,6 +137,8 @@ func (d locData) parse() (parsed, bool) {
 		p.syntax = syntaxPostgresURL
 	case p.typ == drivertype.Pg:
 		p.syntax = syntaxPostgresKeywords
+	case p.typ == drivertype.BigQuery:
+		p.syntax = syntaxBigQuery
 	case p.typ != drivertype.MSSQL || strings.HasPrefix(d.text, "sqlserver://"):
 		p.syntax = syntaxURL
 	case strings.HasPrefix(d.text, odbcPrefix):
@@ -155,6 +161,8 @@ func (d locData) parse() (parsed, bool) {
 		p.parseADO()
 	case syntaxODBC:
 		p.err = p.parseODBC()
+	case syntaxBigQuery:
+		p.err = p.parseBigQuery()
 	case syntaxNone:
 		// There's no grammar, so it returned above.
 	}

@@ -1624,3 +1624,5 @@ ca_param_1	cassandra	-	"cassandra://alice:hunter2@db.invalid:9042/sakila?tls=tru
 ca_bad_port_1	cassandra	-	"cassandra://db.invalid:hunter2/sakila"
 dbx_param_1	databricks	-	"databricks://token:hunter2@db.invalid:443/sql/1.0/warehouses/a?catalog=main&app_token=s3cret"
 dbx_bad_port_1	databricks	-	"databricks://db.invalid:hunter2/sql/1.0/warehouses/a"
+bq_param_1	bigquery	-	"bigquery://my-project/sakila?billing_project=other&app_token=s3cret"
+bq_bad_port_1	bigquery	-	"bigquery://alice:hunter2/sakila?billing_project=other"

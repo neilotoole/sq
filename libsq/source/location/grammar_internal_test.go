@@ -62,7 +62,7 @@ func TestParse_Grammar(t *testing.T) {
 		{drivertype.None, "odbc:server=h", false, false},
 		{drivertype.Rqlite, "rqlite://h", true, true},
 		{drivertype.Databricks, "jdbc:databricks://h", true, true},
-		{drivertype.BigQuery, "bigquery://p/d", false, false},
+		{drivertype.BigQuery, "bigquery://p/d", true, true},
 	} {
 		p, ok := locData{typ: tc.typ, text: tc.text}.parse()
 		require.Equal(t, tc.want, ok, "%s %q", tc.typ, tc.text)
@@ -95,7 +95,8 @@ func TestGrammarType(t *testing.T) {
 		{drivertype.None, "RQLITE://h", drivertype.None},
 		{drivertype.None, "databricks://h", drivertype.Databricks},
 		{drivertype.None, "jdbc:databricks://h", drivertype.None},
-		{drivertype.None, "bigquery://p/d", drivertype.None},
+		{drivertype.None, "bigquery://p/d", drivertype.BigQuery},
+		{drivertype.None, "BigQuery://p/d", drivertype.None},
 		{drivertype.None, "http://h", drivertype.None},
 		{drivertype.None, "//h", drivertype.None},
 		{drivertype.None, "/a/b.db", drivertype.None},
@@ -110,7 +111,7 @@ func TestGrammarType(t *testing.T) {
 		{drivertype.Oracle, "tcp://h", drivertype.Oracle},
 		{drivertype.Rqlite, "rqlite://h", drivertype.Rqlite},
 		{drivertype.Databricks, "https://h", drivertype.Databricks},
-		{drivertype.BigQuery, "bigquery://p/d", drivertype.None},
+		{drivertype.BigQuery, "bigquery://p/d", drivertype.BigQuery},
 		{drivertype.CSV, "mysql://h", drivertype.None},
 	} {
 		d := locData{typ: tc.typ, text: tc.text}

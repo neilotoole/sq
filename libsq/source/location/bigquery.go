@@ -1,7 +1,6 @@
 package location
 
 import (
-	"slices"
 	"strings"
 	"unicode"
 
@@ -11,6 +10,13 @@ import (
 )
 
 const bigQueryPrefix = "bigquery://"
+
+// The problems that splitBigQuery words differently.
+const (
+	problemBigQueryScheme = "doesn't start with '" + bigQueryPrefix + "'"
+	problemNoProject      = "no project"
+	problemNoDataset      = "no dataset"
+)
 
 // SplitBigQuery splits a BigQuery location of the form
 // "bigquery://project/dataset[?query]". A domain-scoped project such as
@@ -29,45 +35,99 @@ func SplitBigQuery(loc string) (project, dataset, rawQuery string, err error) {
 // splitBigQuery implements SplitBigQuery for a location whose placeholders
 // may have been swapped for sentinels (see withPlaceholdersPreserved).
 func splitBigQuery(loc string, sentinels []string) (project, dataset, rawQuery string, err error) {
-	rest, ok := strings.CutPrefix(loc, bigQueryPrefix)
-	if !ok {
-		return "", "", "", errz.Errorf("bigquery: location doesn't start with %q", bigQueryPrefix)
+	p, serr := readBigQuery(loc, sentinels)
+	if serr != nil {
+		switch serr.problem {
+		case problemBigQueryScheme:
+			err = errz.Errorf("bigquery: location doesn't start with %q", bigQueryPrefix)
+		case problemNoProject:
+			err = errz.New("bigquery: invalid location: missing project")
+		case problemNoDataset:
+			err = errz.New("bigquery: invalid location: missing dataset")
+		default:
+			err = errz.New("bigquery: invalid location: " + serr.problem)
+		}
+		return "", "", "", err
 	}
 
-	// The offsets in masked apply to rest. A malformed placeholder is
-	// literal text.
-	masked := rest
-	if s, err := MaskRefs(rest); err == nil {
+	for _, pt := range p.parts {
+		switch pt.kind { //nolint:exhaustive
+		case partHost:
+			project = loc[pt.start:pt.end]
+		case partDatabase:
+			dataset = loc[pt.start:pt.end]
+			rawQuery = loc[min(pt.end+1, len(loc)):]
+		}
+	}
+	return project, dataset, rawQuery, nil
+}
+
+// readBigQuery parses loc, whose placeholders may have been swapped for sentinels. Unlike
+// locData.parse, it takes a malformed placeholder for literal text.
+func readBigQuery(loc string, sentinels []string) (parsed, *syntaxError) {
+	p := parsed{typ: drivertype.BigQuery, syntax: syntaxBigQuery, shape: loc}
+	for _, sentinel := range sentinels {
+		// The parser takes a NUL for part of a placeholder.
+		p.shape = strings.ReplaceAll(p.shape, sentinel, strings.Repeat("\x00", len(sentinel)))
+	}
+	err := p.parseBigQuery()
+	return p, err
+}
+
+// parseBigQuery sets the parts of p, whose shape is a BigQuery location. The project is
+// the host, and the dataset is the database. It isn't read with net/url, because the colon
+// of a domain-scoped project isn't before a port.
+//
+// An "@" in the query, other than in the value of credentials_file, sets hide. A
+// "user.name:password" passes for a domain-scoped project, so the "@" can be the one
+// before a host.
+func (p *parsed) parseBigQuery() *syntaxError {
+	if !strings.HasPrefix(p.shape, bigQueryPrefix) {
+		return &syntaxError{problemBigQueryScheme, -1}
+	}
+
+	// A '/' or '?' in a placeholder doesn't split the location, even if it's resolved.
+	masked := p.shape
+	if s, err := MaskRefs(masked); err == nil {
 		masked = s
 	}
 
-	end := strings.IndexByte(masked, '?')
-	if end < 0 {
-		end = len(masked)
-	} else {
-		rawQuery = rest[end+1:]
-	}
-
-	slash := strings.IndexByte(masked[:end], '/')
-	if slash < 0 || slash == end-1 {
-		return "", "", "", errz.New("bigquery: invalid location: missing dataset")
-	}
-	project, dataset = rest[:slash], rest[slash+1:end]
-
+	start := len(bigQueryPrefix)
+	end := indexFrom(masked, start, "?")
+	slash := indexFrom(masked[:end], start, "/")
+	p.authority = span{start, slash}
+	project, maskedProject := p.shape[start:slash], masked[start:slash]
 	// The colon of a project that has a placeholder can't be checked.
-	templated := project != masked[:slash] ||
-		slices.ContainsFunc(sentinels, func(s string) bool { return strings.Contains(project, s) })
+	templated := project != maskedProject || strings.ContainsRune(project, 0)
 
 	switch {
-	case slash == 0:
-		return "", "", "", errz.New("bigquery: invalid location: missing project")
-	case hasInvalidBigQueryChar(masked[:slash], "@#%"), !templated && !validBigQueryColon(project):
-		return "", "", "", errz.New("bigquery: invalid location: invalid project")
+	case slash >= end-1:
+		return &syntaxError{problemNoDataset, min(slash+1, end)}
+	case slash == start:
+		return &syntaxError{problemNoProject, start}
+	case hasInvalidBigQueryChar(maskedProject, "@#%"), !templated && !validBigQueryColon(project):
+		return &syntaxError{"invalid project", start}
 	case hasInvalidBigQueryChar(masked[slash+1:end], "/@#%"):
-		return "", "", "", errz.New("bigquery: invalid location: invalid dataset")
+		return &syntaxError{"invalid dataset", slash + 1}
 	}
 
-	return project, dataset, rawQuery, nil
+	p.parts = append(p.parts,
+		part{kind: partHost, span: p.authority},
+		part{kind: partDatabase, span: span{slash + 1, end}},
+	)
+	// The driver reads the query with url.ParseQuery, which splits it as addURLParam does.
+	for i := end + 1; i < len(p.shape); {
+		param := span{i, indexFrom(p.shape, i, "&")}
+		p.addURLParam(param, urlRules{})
+		i = param.end + 1
+	}
+	for pair := range strings.SplitSeq(masked[min(end+1, len(masked)):], "&") {
+		name, _, hasValue := strings.Cut(pair, "=")
+		if containsAtSign(pair) && (name != "credentials_file" || !hasValue) {
+			p.hide = true
+		}
+	}
+	return nil
 }
 
 // MaskRefs returns s with each byte of each ${scheme:path} placeholder
@@ -103,25 +163,10 @@ func validBigQueryColon(project string) bool {
 }
 
 // isUnambiguousBigQuery reports whether loc is a BigQuery location that
-// can't be a mistyped "user:password@host". A "user.name:password" passes
-// for a domain-scoped project, so each '@', or "%40", in the query must be
-// in the value of credentials_file, the only param that can hold one.
+// can't be a mistyped "user:password@host".
 func isUnambiguousBigQuery(loc string, sentinels []string) bool {
-	_, _, rawQuery, err := splitBigQuery(loc, sentinels)
-	if err != nil {
-		return false
-	}
-	// A placeholder's text isn't a part of the query.
-	if masked, err := MaskRefs(rawQuery); err == nil {
-		rawQuery = masked
-	}
-	for pair := range strings.SplitSeq(rawQuery, "&") {
-		name, _, hasValue := strings.Cut(pair, "=")
-		if containsAtSign(pair) && (name != "credentials_file" || !hasValue) {
-			return false
-		}
-	}
-	return true
+	p, err := readBigQuery(loc, sentinels)
+	return err == nil && !p.hide
 }
 
 // parseBigQuery parses a bigquery:// location into fields. The project is

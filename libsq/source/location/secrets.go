@@ -59,7 +59,8 @@ func (l Loc) HasSecret() bool {
 }
 
 // withStart returns tail, which follows the placeholders that the location starts with, as if they
-// are the start of a URL, or of a keyword string if tail continues one.
+// are the start of a URL, or of a keyword string if tail continues one. A BigQuery location
+// needs a dataset, so one is added if tail doesn't have the "/" before it.
 func (p parsed) withStart(tail string) string {
 	next := tail[0]
 	switch {
@@ -71,6 +72,10 @@ func (p parsed) withStart(tail string) string {
 		tail = "?" + tail[1:]
 	}
 	start := string(p.typ) + "://h"
+	if path, _, _ := strings.Cut(p.shape[p.prefix:], "?"); p.typ == drivertype.BigQuery &&
+		!strings.Contains(path, "/") {
+		start += "/d"
+	}
 	if urlGrammars[p.typ].needsPort && strings.IndexByte("/?#&", next) >= 0 {
 		start += ":1"
 	}
@@ -199,7 +204,7 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 		if p.typ != drivertype.Pg {
 			values = append(values, p.secretValues(d.text, shown)...)
 		}
-		if p.syntax == syntaxURL {
+		if p.syntax == syntaxURL || p.syntax == syntaxBigQuery {
 			values = append(values, p.ambiguousURLSecrets(d.text)...)
 		} else {
 			values = append(values, p.ambiguousSecrets(d.text)...)
@@ -480,8 +485,6 @@ var (
 var paramNames = []string{
 	// Login.
 	"database", "fedauth", "password", "pwd", "server", "uid", "user", "user id", "userid", "username",
-	// BigQuery.
-	"billing_project", "credentials_file",
 	// DuckDB.
 	"access_mode", "default_null_order", "default_order", "enable_external_access",
 	"enable_object_cache", "memory_limit", "temp_directory", "threads", "wal_autocheckpoint",

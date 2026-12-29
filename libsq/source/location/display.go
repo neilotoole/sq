@@ -2,6 +2,7 @@ package location
 
 import (
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -43,7 +44,8 @@ func (p parsed) masked() bool {
 			// If a port isn't valid, err or hide is set.
 		}
 	}
-	return p.isURL() && p.hasLateAt()
+	// For BigQuery, parseBigQuery has its own rule, which sets hide.
+	return p.syntax != syntaxBigQuery && p.isURL() && p.hasLateAt()
 }
 
 // isNameRune returns true if r can be in the name of a param. NUL is part of a
@@ -119,7 +121,7 @@ func (p parsed) value(pt part) string {
 			text = text[1 : len(text)-1]
 		}
 		text = unescapePostgres(text)
-	case syntaxURL:
+	case syntaxURL, syntaxBigQuery:
 		decoded, err := decodeURL(p.shape, pt.span, pt.kind == partParam)
 		if err != nil { // net/url drops this param.
 			decoded = decodeEscapes(strings.ReplaceAll(text, "+", " "))
@@ -132,6 +134,9 @@ func (p parsed) value(pt part) string {
 	return text
 }
 
+// windowsDrive matches the drive at the start of a Windows path.
+var windowsDrive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+
 // hasLogin returns true if the value of pt has "://" in it, or a ":" with an "@"
 // after it. In a param or field, a user or host with a password after it, such as
 // "alice:hunter2", counts too. So does the user of a URL that has no password: in
@@ -140,6 +145,10 @@ func (p parsed) value(pt part) string {
 // the library takes what follows it for the password.
 func (p parsed) hasLogin(pt part) bool {
 	value := p.value(pt)
+	if p.typ == drivertype.BigQuery && pt.kind == partParam {
+		// The value of credentials_file can be a Windows path, such as "C:\Users\a@b.com".
+		value = windowsDrive.ReplaceAllString(value, "")
+	}
 	_, after, colon := strings.Cut(value, ":")
 	if strings.Contains(after, "@") || strings.Contains(value, "://") {
 		return true
@@ -333,7 +342,7 @@ func (p parsed) display(text string) string {
 	case p.syntax == syntaxPostgresURL:
 		scheme, _, _ := strings.Cut(text, "://")
 		return scheme + "://" + mask
-	case p.syntax == syntaxURL && Scheme(text) != "":
+	case (p.syntax == syntaxURL || p.syntax == syntaxBigQuery) && Scheme(text) != "":
 		return Scheme(text) + "://" + mask
 	case text == "":
 		return ""
