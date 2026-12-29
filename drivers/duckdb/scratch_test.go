@@ -16,9 +16,9 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestNewScratchSource verifies that the scratch source's DB can be written
+// TestScratchEngine_NewSource verifies that the scratch source's DB can be written
 // to, and that cleanup deletes its files, whether or not they exist.
-func TestNewScratchSource(t *testing.T) {
+func TestScratchEngine_NewSource(t *testing.T) {
 	th := testh.New(t)
 	dir := tu.TempDir(t)
 	if runtime.GOOS != "windows" {
@@ -29,7 +29,7 @@ func TestNewScratchSource(t *testing.T) {
 	}
 	fpath := filepath.Join(dir, "scratch.db")
 
-	src, clnup, err := duckdb.NewScratchSource(th.Context, fpath)
+	src, clnup, err := duckdb.ScratchEngine{}.NewSource(th.Context, fpath)
 	require.NoError(t, err)
 	require.Equal(t, drivertype.DuckDB, src.Type())
 	require.Equal(t, source.ScratchHandle, src.Handle)

@@ -119,7 +119,8 @@ func colorHelp(text string, pr *output.Printing) string {
 		line, newline := strings.CutSuffix(chunk, "\n")
 		switch line {
 		case "Usage:", "Aliases:", "Examples:", "Available Commands:", "Additional Commands:",
-			"Flags:", "Global Flags:", "Additional help topics:", "Commands:", "More help:":
+			"Flags:", "Global Flags:", "Additional help topics:", "Commands:", "More help:",
+			"Exit codes:":
 			section = line
 			line = pr.Header.Sprint(line)
 		default:
@@ -164,7 +165,7 @@ func colorHelpLine(line, section string, pr *output.Printing) string {
 		if strings.HasPrefix(line, "  sq ") {
 			return "  " + pr.Name.Sprint("sq") + line[4:]
 		}
-	case "Available Commands:", "Additional Commands:", "Additional help topics:":
+	case "Available Commands:", "Additional Commands:", "Additional help topics:", "Exit codes:":
 		if row, ok := strings.CutPrefix(line, "  "); ok {
 			name, _, _ := strings.Cut(row, " ")
 			return "  " + pr.Name.Sprint(name) + row[len(name):]

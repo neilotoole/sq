@@ -418,6 +418,9 @@
 ### ca_val_ref_1
 "sourceHash: f6155d34\ndownload dir: 5af4c6f3"
 
+### ch_fragment_1
+"sourceHash: b8809323\ndownload dir: 360f06b4"
+
 ### ch_http_1
 "sourceHash: 2a0ed719\ndownload dir: 29139071"
 
@@ -531,6 +534,9 @@
 
 ### ch_lit_9
 "sourceHash: 9174c124\ndownload dir: 86340d1d"
+
+### ch_one_slash_1
+"sourceHash: 55a093e\ndownload dir: 3983400c"
 
 ### ch_other_scheme_1
 "sourceHash: 9d528aed\ndownload dir: b7de4b1"
@@ -2068,6 +2074,15 @@
 ### ms_ado_1
 "sourceHash: 904d2863\ndownload dir: ee5b837b"
 
+### ms_ado_2
+"sourceHash: 8b3f7162\ndownload dir: 38316a50"
+
+### ms_ado_3
+"sourceHash: 24d35638\ndownload dir: f873a1bf"
+
+### ms_fragment_1
+"sourceHash: 998f936a\ndownload dir: 13181d7c"
+
 ### ms_j_1
 "sourceHash: ace005b0\ndownload dir: b968a6fb"
 
@@ -2227,6 +2242,9 @@
 ### ms_odbc_1
 "sourceHash: 80fad167\ndownload dir: baa3115f"
 
+### ms_odbc_2
+"sourceHash: 2595817a\ndownload dir: 9301a15d"
+
 ### ms_p_1
 "sourceHash: 22c382b\ndownload dir: 94caa1f4"
 
@@ -2289,6 +2307,12 @@
 
 ### ms_val_ref_1
 "sourceHash: 9e930706\ndownload dir: 2d9759d5"
+
+### my_dsn_slash_1
+"sourceHash: f7366915\ndownload dir: 4c621bab"
+
+### my_fragment_1
+"sourceHash: dbd07f85\ndownload dir: 56f92e4"
 
 ### my_j_1
 "sourceHash: b61d01e7\ndownload dir: 361c3765"
@@ -2469,6 +2493,9 @@
 
 ### my_lit_9
 "sourceHash: f5c00747\ndownload dir: 73ffc805"
+
+### my_no_host_1
+"sourceHash: 4d0e501f\ndownload dir: 955e66b1"
 
 ### my_pw_1
 "sourceHash: 68bcfcf8\ndownload dir: e5ef2da7"
@@ -2662,6 +2689,9 @@
 ### none_spec_1
 "sourceHash: c7f2ccfb\ndownload dir: 42d1e778"
 
+### or_fragment_1
+"sourceHash: bd4acb37\ndownload dir: fc914a6b"
+
 ### or_lit_1
 "sourceHash: a013ae1\ndownload dir: 13f74e52"
 
@@ -2760,6 +2790,9 @@
 
 ### or_pw_9
 "sourceHash: efd61e96\ndownload dir: 52e7143f"
+
+### or_query_1
+"sourceHash: 2bce453c\ndownload dir: 6364d356"
 
 ### or_server_location_1
 "sourceHash: e812e305\ndownload dir: 40ca32f7"

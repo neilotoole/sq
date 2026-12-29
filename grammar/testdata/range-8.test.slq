@@ -1,0 +1,5 @@
+@mydb1 | .user | .[$n]
+@mydb1 | .user | .[$n:]
+@mydb1 | .user | .[:$n]
+@mydb1 | .user | .[$a:$b]
+@mydb1 | .user | .[ 0 : $n ]

@@ -194,8 +194,8 @@ func (s *session) query(ctx context.Context, c *connector, q *bigquery.Query) (s
 	return newRows(ctx, c, it)
 }
 
-// longPoll implements waits.longPoll for a query. A script has many short statements, for
-// which the pauses would add up.
+// longPoll implements waits.longPoll for a query. Many statements are short, and in a script,
+// the pauses would add up.
 func (c *connector) longPoll(ctx context.Context, job *bigquery.Job) {
 	// If the job fails, so does the request. The job's status has the error.
 	_, _ = c.rest.Jobs.GetQueryResults(job.ProjectID(), job.ID()).

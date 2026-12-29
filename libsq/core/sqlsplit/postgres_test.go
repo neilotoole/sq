@@ -97,7 +97,7 @@ func TestSplitter_Postgres_restrict(t *testing.T) {
 	stmts, _, err := splitBothRules(t, input, sqlsplit.Postgres())
 	require.NoError(t, err)
 	require.Equal(t, []sqlsplit.Stmt{
-		{Text: "SELECT 1;", Verb: "SELECT", Line: 5, Ordinal: 1},
+		{Lead: "\n", Text: "SELECT 1;", Verb: "SELECT", Line: 5, Ordinal: 1},
 		{Text: "SELECT 2;", Verb: "SELECT", Line: 7, Ordinal: 2},
 	}, stmts)
 }

@@ -162,6 +162,21 @@ func TestPreview_Limit(t *testing.T) {
 	require.NotContains(t, m.content(), "limit reached")
 }
 
+func TestPreview_ErrorScrubbed(t *testing.T) {
+	m := widePreview(t)
+	// A short secret is matched only as a whole word, so it has to be masked
+	// before color codes are added around it.
+	scrubbing(m, "hunter2pass", "pw")
+	m.cfg.Pr.EnableColor(true)
+	m.Update(previewErrMsg{err: errors.New("pw rejected: hunter2pass")})
+	lines := m.previewView(80, 10)
+	require.Len(t, lines, 1)
+	require.Equal(t, "xxxxx rejected: xxxxx", ansi.Strip(lines[0]))
+
+	// Masked before truncation, so no part of the password is left.
+	require.NotContains(t, ansi.Strip(m.previewView(22, 10)[0]), "hunt")
+}
+
 func TestPreview_NarrowStatusAndCopy(t *testing.T) {
 	m := widePreview(t)
 	m.cfg.PreviewRows = 24

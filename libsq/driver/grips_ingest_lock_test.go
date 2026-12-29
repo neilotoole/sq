@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -97,7 +98,7 @@ func newRemoteIngester(cacheDir, tmpDir string) (context.Context, *files.Files, 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchSrcFn(nil))
+	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchEngine(nil))
 	return ctx, fs, gs, nil
 }
 
@@ -122,12 +123,12 @@ func readingIngestFn(fs *files.Files, src *source.Source) func(context.Context, 
 	}
 }
 
-// newScratchSrcFn returns a scratch source func whose sources create the
+// newScratchEngine returns a scratch engine whose sources create the
 // cache DB file, as a real ingest does, so that a later OpenIngest finds the
 // cache valid, and remove it on cleanup. If onCreate is non-nil, it's
 // called with each cache DB path.
-func newScratchSrcFn(onCreate func(name string)) driver.ScratchSrcFunc {
-	return func(_ context.Context, name string) (*source.Source, func() error, error) {
+func newScratchEngine(onCreate func(name string)) driver.ScratchEngine {
+	return testh.ScratchEngine{NewSourceFn: func(_ context.Context, name string) (*source.Source, func() error, error) {
 		if onCreate != nil {
 			onCreate(name)
 		}
@@ -138,7 +139,7 @@ func newScratchSrcFn(onCreate func(name string)) driver.ScratchSrcFunc {
 			Handle: "@scratch", Location: location.Parse(drivertype.SQLite, name),
 		}
 		return scratch, func() error { return os.Remove(name) }, nil
-	}
+	}}
 }
 
 // ingestTester opens ingest grips over a fake driver. Its scratch sources
@@ -172,8 +173,8 @@ func newIngestTester(t *testing.T) *ingestTester {
 	t.Cleanup(func() { require.NoError(t, fs.Close()) })
 	it.fs = fs
 
-	scratchSrcFn := newScratchSrcFn(func(name string) { it.dbPaths = append(it.dbPaths, name) })
-	it.gs = driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, scratchSrcFn)
+	engine := newScratchEngine(func(name string) { it.dbPaths = append(it.dbPaths, name) })
+	it.gs = driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, engine)
 	t.Cleanup(func() { require.NoError(t, it.gs.Close()) })
 
 	csvPath := filepath.Join(tu.TempDir(t, "data"), "data.csv")
@@ -722,7 +723,7 @@ func newDownloadCacheIngester(t *testing.T, cacheDir string, dlCache bool, onCre
 	fs, err := files.New(ctx, optReg, noopLock, tu.TempDir(t, "temp"), cacheDir)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, fs.Close()) })
-	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchSrcFn(onCreate))
+	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchEngine(onCreate))
 	t.Cleanup(func() { require.NoError(t, gs.Close()) })
 	return ctx, fs, gs
 }

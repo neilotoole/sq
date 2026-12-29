@@ -1,9 +1,11 @@
 package location
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 // CheckSpans returns an error if a span of l, a location that parses, isn't inside
@@ -11,7 +13,11 @@ import (
 // doesn't have its value at the end.
 func CheckSpans(l Loc) error {
 	p, _ := l.data().parse()
-	size := len(l.data().text)
+	return checkSpans(p)
+}
+
+func checkSpans(p parsed) error {
+	size := len(p.shape)
 	if a := p.authority; a.start < 0 || a.end < a.start || a.end > size {
 		return errz.Errorf("bad authority: %+v", a)
 	}
@@ -48,7 +54,7 @@ func PostgresSettings(l Loc) map[string]string {
 	for _, pt := range p.parts {
 		raw := p.shape[pt.start:pt.end]
 		val := unescapeKeyword(raw, pt.quoted)
-		if p.url {
+		if p.isURL() {
 			val, _ = decodePostgres(p.shape, pt.span)
 		}
 		switch pt.kind {
@@ -64,9 +70,11 @@ func PostgresSettings(l Loc) map[string]string {
 				settings[partKindNames[pt.kind]] = val
 			}
 		case partParam:
-			if p.url || pt.key != "user" || val != "" {
+			if p.isURL() || pt.key != "user" || val != "" {
 				settings[pt.key] = val
 			}
+		case partFragment:
+			// A Postgres URL has none.
 		}
 	}
 	return settings
@@ -87,4 +95,81 @@ func unescapeKeyword(raw string, quoted bool) string {
 		sb.WriteByte(raw[i])
 	}
 	return sb.String()
+}
+
+// parseURLText returns the parts of text, read by the URL grammar of typ.
+func parseURLText(typ drivertype.Type, text string, resolved bool) parsed {
+	p := parsed{typ: typ, syntax: syntaxURL}
+	if p.err = p.setShape(text, resolved); p.err == nil {
+		p.err = p.parseURL(urlGrammars[typ])
+	}
+	return p
+}
+
+// ParseURL returns the parts of text, which is resolved, read by the URL grammar of typ, and its
+// params by their exact name. All of them are decoded. A kind of part that text doesn't have
+// isn't in parts. There's one "host" and one "port" for each host, as net/url returns them: an IPv6
+// host has its brackets, and a port has its ":", or is empty if there isn't one. A param that
+// net/url drops isn't in params.
+func ParseURL(typ drivertype.Type, text string) (parts, params url.Values, err error) {
+	p := parseURLText(typ, text, true)
+	if p.err != nil {
+		return nil, nil, errz.Errorf("%s at offset %d", p.err.problem, p.err.offset)
+	}
+	if err = checkSpans(p); err != nil {
+		return nil, nil, err
+	}
+
+	parts, params = url.Values{}, url.Values{}
+	for _, pt := range p.parts {
+		value := p.value(pt)
+		switch pt.kind {
+		case partHost:
+			if text[pt.start-1] == '[' {
+				value = "[" + value + "]"
+			}
+			parts.Add("host", value)
+			parts.Add("port", "")
+		case partPort:
+			ports := parts["port"]
+			ports[len(ports)-1] = ":" + value
+		case partUser, partPassword, partDatabase, partFragment:
+			parts.Set(partKindNames[pt.kind], value)
+		case partParam:
+			name := span{pt.whole.start, pt.start - 1}
+			if pt.bare {
+				if name, value = pt.whole, ""; strings.ContainsAny(text[pt.start:pt.end], ";=") {
+					continue
+				}
+			}
+			if key, bad := decodeURL(text, name, true); bad == nil {
+				params.Add(key, value)
+			}
+		}
+	}
+	return parts, params, nil
+}
+
+// KeywordFields returns the name and value of each field of l, a keyword string of SQL Server, in
+// order. The value of a field with no "=" is empty. It returns an error if l doesn't parse, or if
+// CheckSpans does.
+func KeywordFields(l Loc) ([][2]string, error) {
+	if err := l.Err(); err != nil {
+		return nil, err
+	}
+	p, _ := l.data().parse()
+	if err := checkSpans(p); err != nil {
+		return nil, err
+	}
+
+	var fields [][2]string
+	for _, pt := range p.parts {
+		name, _, _ := strings.Cut(p.shape[pt.whole.start:pt.whole.end], "=")
+		value := ""
+		if !pt.bare {
+			value = p.value(pt)
+		}
+		fields = append(fields, [2]string{strings.TrimSpace(name), value})
+	}
+	return fields, nil
 }

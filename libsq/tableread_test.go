@@ -183,13 +183,14 @@ func (d *plannerDriver) PlanTableRead(_ context.Context, _ driver.Grip, read *dr
 // Sakila SQLite database with the driver drvr. It also has sakila.SL3.
 func newPlannerContext(t *testing.T, drvr *plannerDriver) (*testh.Helper, *libsq.QueryContext) {
 	t.Helper()
-	return newPlannerContextScratch(t, drvr, sqlite3.NewScratchSource)
+	return newPlannerContextWithEngine(t, drvr, sqlite3.ScratchEngine{})
 }
 
-// newPlannerContextScratch is newPlannerContext, with scratch databases from
-// scratchFn.
-func newPlannerContextScratch(t *testing.T, drvr *plannerDriver, scratchFn driver.ScratchSrcFunc,
-) (*testh.Helper, *libsq.QueryContext) {
+// newPlannerContextWithEngine is newPlannerContext, with engine for the scratch
+// databases.
+func newPlannerContextWithEngine(t *testing.T, drvr *plannerDriver, engine driver.ScratchEngine) (
+	*testh.Helper, *libsq.QueryContext,
+) {
 	t.Helper()
 	th := testh.New(t, testh.OptReadOnly())
 	sl3 := &sqlite3.Provider{Log: th.Log()}
@@ -201,7 +202,7 @@ func newPlannerContextScratch(t *testing.T, drvr *plannerDriver, scratchFn drive
 	reg.AddProvider(drivertype.SQLite, sl3)
 	reg.AddProvider(drivertype.DuckDB, th.Registry().ProviderFor(drivertype.DuckDB))
 	reg.AddProvider(plannerType, drvr)
-	grips := driver.NewGrips(reg, th.Files(), secret.NewRegistry(), scratchFn)
+	grips := driver.NewGrips(reg, th.Files(), secret.NewRegistry(), engine)
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 
 	src := th.Source(sakila.SL3).Clone()
@@ -268,6 +269,14 @@ func TestTableReadPlanner(t *testing.T) {
 			want: `SELECT "film_id" FROM "film" ` +
 				`WHERE ("film_id" = 1 OR "film_id" IS NULL) AND "original_language_id" IS NULL`,
 			wantReads: []string{`SELECT "film_id", "original_language_id" FROM "film"`},
+		},
+		{
+			// It can't be a filter, so SQLite executes it. Without the
+			// parentheses, no actor matched.
+			name:      "string-function-operand",
+			in:        `.actor | where(true == startswith(.first_name, "AN")) | .actor_id`,
+			want:      `SELECT "actor_id" FROM "actor" WHERE true = (substr("first_name", 1, 2) = 'AN')`,
+			wantReads: []string{`SELECT "actor_id", "first_name" FROM "actor"`},
 		},
 		{
 			name: "null-arg-is-not-a-filter",
@@ -600,6 +609,60 @@ func TestTableReadPlanner_errors(t *testing.T) {
 			th, qc := newPlannerContext(t, &tc.drvr)
 			_, err := th.QuerySLQWithContext(tc.in, qc)
 			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
+// yearEngine is the SQLite scratch engine, except that a kind.Datetime column
+// can't hold a time in notHeld.
+type yearEngine struct {
+	sqlite3.ScratchEngine
+	notHeld int
+}
+
+// Holds implements driver.ScratchEngine.
+func (e yearEngine) Holds(knd kind.Kind, val any) bool {
+	tm, ok := val.(time.Time)
+	return !ok || knd != kind.Datetime || tm.Year() != e.notHeld
+}
+
+// TestTableReadPlanner_notHeld checks that a query fails if the scratch database
+// can't hold a value that it reads, or that it compares a column with, given the
+// column's kind.
+func TestTableReadPlanner_notHeld(t *testing.T) {
+	t.Parallel()
+
+	const query = `.actor | where(.last_update != "2001-02-03T04:05:06Z") | .actor_id + 1, .last_update`
+	testCases := []struct {
+		name    string
+		wantErr string
+		notHeld int
+	}{
+		{name: "held", notHeld: 1999},
+		{
+			name: "record", notHeld: 2006,
+			wantErr: "@pl: column {last_update}: the scratch database (sqlite3) can't hold 2006-",
+		},
+		{
+			name: "operand", notHeld: 2001,
+			wantErr: "column {last_update}: the scratch database (sqlite3) can't exactly hold the value to compare it with",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			drvr := &plannerDriver{
+				kinds:       map[string]kind.Kind{"last_update": kind.Datetime},
+				skipFilters: []string{"last_update"},
+			}
+			th, qc := newPlannerContextWithEngine(t, drvr, yearEngine{notHeld: tc.notHeld})
+			sink, err := th.QuerySLQWithContext(query, qc)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, sakila.TblActorCount)
 		})
 	}
 }

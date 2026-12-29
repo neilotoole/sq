@@ -52,7 +52,7 @@ $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sq
 ```
 
 To keep the token off the command line, leave it out of the location and pass `-p`. `sq` reads the
-token from stdin, or prompts for it:
+token from `stdin`, or prompts for it:
 
 ```shell
 $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @dbx_p -p
@@ -468,7 +468,7 @@ sq: sql: open.sql: transaction not committed
 Databricks has a three-level namespace: `catalog.schema.table`. The location's `catalog` and
 `schema` parameters set the source's catalog and schema; without them, the warehouse's defaults
 apply. SLQ's [`catalog()`](/docs/query/functions#catalog) and [`schema()`](/docs/query/functions#schema) report them,
-and [`--src.schema`](/docs/source#source-override) overrides them for one command:
+and [`--src.schema`](/docs/source#override-the-schema) overrides them for one command:
 
 ```shell
 $ sq '@sakila/dbx | schema(), catalog()'
@@ -715,7 +715,7 @@ This is slower for a large result.
 
 One exception: the driver reads the `DATABRICKS_LOG_LEVEL` envar when `sq` starts, before `sq`
 takes over the driver's logging. Set to `info` or a more verbose level, or to a level the driver
-doesn't recognize, it prints one line to stderr:
+doesn't recognize, it prints one line to `stderr`:
 
 ```shell
 $ DATABRICKS_LOG_LEVEL=debug sq ping @sakila/dbx

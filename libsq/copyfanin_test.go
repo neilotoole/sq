@@ -9,8 +9,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/testh"
@@ -40,7 +42,8 @@ func TestWriteCopyTable_readFailureRollsBack(t *testing.T) {
 	require.NoError(t, err)
 
 	buf := libsq.NewCopyBuffer(1024)
-	task := libsq.NewJoinCopyTask(srcGrip, tablefq.New("actor"), destGrip, tablefq.New("actor_copy"))
+	task := libsq.NewJoinCopyTask(srcGrip, tablefq.New("actor"), destGrip, sqlite3.ScratchEngine{},
+		tablefq.New("actor_copy"))
 
 	// Simulate a source read that emits records and then fails, exactly what
 	// readCopyTable does when QuerySQL errors after streaming some rows.
@@ -102,8 +105,8 @@ func TestExecuteCopyTasksFanIn_sameSourceNoDeadlock(t *testing.T) {
 	// buffer (default 1024), so a reader that gets ahead blocks on backpressure
 	// while holding the connection: the deadlock precondition.
 	tasks := []*libsq.JoinCopyTask{
-		libsq.NewJoinCopyTask(srcGrip, tablefq.New("rental"), destGrip, tablefq.New("rental")),
-		libsq.NewJoinCopyTask(srcGrip, tablefq.New("payment"), destGrip, tablefq.New("payment")),
+		libsq.NewJoinCopyTask(srcGrip, tablefq.New("rental"), destGrip, sqlite3.ScratchEngine{}, tablefq.New("rental")),
+		libsq.NewJoinCopyTask(srcGrip, tablefq.New("payment"), destGrip, sqlite3.ScratchEngine{}, tablefq.New("payment")),
 	}
 
 	// Guard against a hang: fail fast rather than blocking the suite.
@@ -127,6 +130,61 @@ func TestExecuteCopyTasksFanIn_sameSourceNoDeadlock(t *testing.T) {
 		require.Greater(t, destN, int64(1024),
 			"table %s must exceed the record buffer to exercise backpressure", tbl)
 	}
+}
+
+// TestWriteCopyTable_preservesKindsAtOpen verifies that the join destination
+// table is created from the source column kinds as they were when the reader
+// opened the writer, before row conversion sets unknown kinds. Otherwise an
+// untyped column holding '001' after a first row holding 1 is created as an
+// integer column and the text is stored as 1 (sq#1629).
+func TestWriteCopyTable_preservesKindsAtOpen(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
+	require.NoError(t, err)
+
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "id", Kind: kind.Int}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "x", Kind: kind.Unknown}, ""),
+	}
+	buf := libsq.NewCopyBuffer(8)
+	recCh, _, err := buf.Open(ctx, func() {}, recMeta)
+	require.NoError(t, err)
+
+	// QuerySQL converts the first row after Open, setting the unknown kind to
+	// the kind of that row's value.
+	record.SetKindIfUnknown(recMeta, 1, kind.Int)
+
+	recCh <- record.Record{int64(1), int64(1)}
+	recCh <- record.Record{int64(2), "001"}
+	close(recCh)
+	buf.FinishRead(nil)
+
+	task := libsq.NewJoinCopyTask(srcGrip, tablefq.New("lhs"), destGrip, sqlite3.ScratchEngine{},
+		tablefq.New("copy_target"))
+	require.NoError(t, libsq.WriteCopyTable(ctx, task, buf))
+
+	db, err := destGrip.DB(ctx)
+	require.NoError(t, err)
+	rows, err := db.QueryContext(ctx, `SELECT id, x, typeof(x) FROM copy_target ORDER BY id`)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rows.Close() })
+	var gotIDs []int64
+	var gotVals, gotTypes []string
+	for rows.Next() {
+		var id int64
+		var x, typ string
+		require.NoError(t, rows.Scan(&id, &x, &typ))
+		gotIDs = append(gotIDs, id)
+		gotVals = append(gotVals, x)
+		gotTypes = append(gotTypes, typ)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []int64{1, 2}, gotIDs)
+	require.Equal(t, []string{"1", "001"}, gotVals)
+	require.Equal(t, []string{"integer", "text"}, gotTypes)
 }
 
 // TestCopyTask_errorName verifies that the error of a failed write to a scratch
@@ -153,7 +211,7 @@ func TestCopyTask_errorName(t *testing.T) {
 
 			fromTbl := tablefq.T{Schema: "main", Table: sakila.TblActor}
 			err = tc.copyFn(th.Context, libsq.NewJoinCopyTask(
-				th.Open(th.Source(sakila.SL3)), fromTbl, destGrip, tablefq.New("actor_copy"),
+				th.Open(th.Source(sakila.SL3)), fromTbl, destGrip, sqlite3.ScratchEngine{}, tablefq.New("actor_copy"),
 			))
 			require.ErrorContains(t, err, fmt.Sprintf(`insert %s."actor_copy" failed`, destGrip.Source().Handle))
 			require.NotContains(t, err.Error(), `"main"`)
@@ -179,7 +237,7 @@ func TestWriteCopyTable_writerErrorReported(t *testing.T) {
 
 	for i := range 50 {
 		buf := libsq.NewCopyBuffer(1024)
-		task := libsq.NewJoinCopyTask(srcGrip, tablefq.New("actor"), destGrip,
+		task := libsq.NewJoinCopyTask(srcGrip, tablefq.New("actor"), destGrip, sqlite3.ScratchEngine{},
 			tablefq.New(fmt.Sprintf("copy_%d", i)))
 
 		// The source keeps sending records until the copy stops.

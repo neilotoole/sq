@@ -79,6 +79,15 @@ func TestDriver_ConnParams(t *testing.T) {
 	require.Equal(t, []string{"disable", "false", "true"}, params["encrypt"])
 }
 
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	t.Parallel()
+	for key := range newDriver(t).ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.MSSQL, key), key)
+	}
+}
+
 func TestDriver_LocationShape(t *testing.T) {
 	t.Parallel()
 

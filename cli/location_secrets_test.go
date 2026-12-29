@@ -2,6 +2,8 @@ package cli_test
 
 import (
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -20,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/devlog"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -145,6 +148,136 @@ func TestLocationSecrets(t *testing.T) { //nolint:tparallel // MockInit changes 
 	require.Empty(t, testCases, "no such SQL driver in the registry")
 }
 
+// TestLocationSecrets_Invalid is like TestLocationSecrets, but for locations that the driver's
+// library rejects, or that are typed wrong. If the library accepts one, it connects to the port
+// that nothing listens on. When adding a location, check that the library doesn't read another
+// host or port from it, such as "alice" and 12 from "mysql://alice:12?x@127.0.0.1:1".
+func TestLocationSecrets_Invalid(t *testing.T) { //nolint:tparallel // MockInit changes global state.
+	const (
+		password = secretsPassword
+		invalid  = `invalid source location for @src`
+		netErr   = `refused|i/o timeout|deadline exceeded|timeout exceeded`
+	)
+	gokeyring.MockInit()
+
+	for i, tc := range []struct {
+		typ     drivertype.Type
+		loc     string
+		want    string // What "sq ls -v" shows.
+		wantErr string // Matches the error of inspect, ping and sql.
+	}{
+		// In a bad param.
+		{
+			drivertype.MSSQL, "sqlserver://alice@127.0.0.1:1?encrypt=password%3D" + password,
+			"sqlserver://alice@127.0.0.1:1?encrypt=xxxxx", invalid + `: invalid param \{encrypt\}`,
+		},
+		{
+			drivertype.MySQL, "mysql://alice@127.0.0.1:1/sakila?parseTime=password%3D" + password,
+			"mysql://alice@127.0.0.1:1/sakila?parseTime=xxxxx", invalid + `: invalid param \{parseTime\}`,
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@127.0.0.1:1/sakila?http_proxy=http://bob:" + password + "/proxy",
+			"clickhouse://alice@127.0.0.1:1/sakila?http_proxy=xxxxx", invalid + `: invalid param \{http_proxy\}`,
+		},
+		{
+			drivertype.Oracle, "oracle://alice@127.0.0.1:1/sakila?foo=" + password,
+			"oracle://alice@127.0.0.1:1/sakila?foo=xxxxx", invalid + `: invalid param \{foo\}`,
+		},
+
+		// In place of the port.
+		{
+			drivertype.MSSQL, "sqlserver://alice@127.0.0.1:" + password,
+			"sqlserver://xxxxx", invalid + `: invalid port at byte 29`,
+		},
+		{
+			drivertype.MySQL, "mysql://alice@127.0.0.1:" + password + "/sakila",
+			"mysql://xxxxx", invalid + `: invalid port at byte 25`,
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@127.0.0.1:" + password + "/sakila",
+			"clickhouse://xxxxx", invalid + `: invalid port at byte 30`,
+		},
+		{
+			drivertype.Oracle, "oracle://alice@127.0.0.1:" + password + "/sakila",
+			"oracle://xxxxx", invalid + `: invalid port at byte 26`,
+		},
+
+		// The "?" isn't encoded, so the library reads the start of the login as the host and port.
+		// That's why the user is 127.0.0.1, and the password starts with "1?".
+		{
+			drivertype.MSSQL, "sqlserver://127.0.0.1:1?" + password + "@127.0.0.1:1",
+			"sqlserver://xxxxx", netErr,
+		},
+		{
+			drivertype.MySQL, "mysql://127.0.0.1:1?" + password + "@127.0.0.1:1/sakila",
+			"mysql://xxxxx", netErr,
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://127.0.0.1:1?" + password + "@127.0.0.1:1/sakila",
+			"clickhouse://xxxxx", netErr,
+		},
+		{
+			drivertype.Oracle, "oracle://127.0.0.1:1?" + password + "@127.0.0.1:1/sakila",
+			"oracle://xxxxx", invalid,
+		},
+
+		// SQL Server's keyword strings.
+		{
+			drivertype.MSSQL, `server=127.0.0.1;port=1;user id=alice;encrypt=x;password="a;` + password + `"`,
+			"server=127.0.0.1;port=1;user id=alice;encrypt=x;password=xxxxx", invalid + `: invalid param \{encrypt\}`,
+		},
+		{
+			drivertype.MSSQL, `server=127.0.0.1;port=1;user id=alice;password="a;` + password,
+			"server=127.0.0.1;port=1;user id=alice;password=xxxxx", netErr,
+		},
+		{
+			drivertype.MSSQL, "server=127.0.0.1;port=1;user id=alice;password={a;" + password + "}",
+			"server=127.0.0.1;port=1;user id=alice;password=xxxxx;xxxxx", netErr,
+		},
+		{
+			drivertype.MSSQL, "odbc:server=127.0.0.1;port=1;uid=alice;encrypt=x;pwd={a}};" + password + "}",
+			"odbc:server=127.0.0.1;port=1;uid=alice;encrypt=x;pwd=xxxxx", invalid + `: invalid param \{encrypt\}`,
+		},
+		{
+			drivertype.MSSQL, "odbc:server=127.0.0.1;port=1;uid=alice;pwd={a;" + password,
+			"xxxxx", invalid + `: brace isn't closed at byte 44`,
+		},
+		{
+			drivertype.MSSQL, "odbc:server=127.0.0.1;port=1;uid=alice;pwd={x1}" + password,
+			"xxxxx", invalid + `: text after a closing brace at byte 48`,
+		},
+		{
+			drivertype.MSSQL, `odbc:server=127.0.0.1;port=1;uid=alice;pwd="a;` + password + `"`,
+			"odbc:server=127.0.0.1;port=1;uid=alice;pwd=xxxxx;xxxxx", netErr,
+		},
+	} {
+		for _, cmd := range secretsCmds {
+			for _, asJSON := range []bool{false, true} {
+				t.Run(tu.Name(i, tc.typ, cmd[0], "json", asJSON), func(t *testing.T) {
+					t.Parallel()
+
+					opts := options.Options{driver.OptConnOpenTimeout.Key(): 500 * time.Millisecond}
+					output, logs, err := execSecretsCmd(t, location.Parse(tc.typ, tc.loc), opts, asJSON, cmd...)
+					if cmd[0] == "ls" {
+						require.NoError(t, err)
+						want := tc.want
+						if asJSON {
+							data, err := json.Marshal(want)
+							require.NoError(t, err)
+							want = string(data)
+						}
+						require.Contains(t, output, want)
+						return
+					}
+					require.Error(t, err)
+					require.NotContains(t, fmt.Sprintf("%+v", err), password)
+					require.Regexp(t, tc.wantErr, output+logs)
+				})
+			}
+		}
+	}
+}
+
 // TestLocationSecrets_Connected is like TestLocationSecrets, but its databases
 // exist, so the commands succeed. That covers what's shown and logged after sq
 // connects, for the drivers that don't need a server.
@@ -209,5 +342,29 @@ func TestLocationSecrets_KeyringMigrate(t *testing.T) {
 			require.Contains(t, output, "${keyring:")
 			require.Contains(t, logs, "config keyring migrate") // The log has the command that ran.
 		})
+	}
+}
+
+// TestConnParams_NotMasked checks that if any part of a location could be the password, sq
+// still doesn't mask the name of a param that its driver suggests.
+func TestConnParams_NotMasked(t *testing.T) {
+	drvrs := testrun.New(t.Context(), t, nil).Run.DriverRegistry
+	for _, md := range drvrs.DriversMetadata() {
+		if !md.IsSQL {
+			continue
+		}
+		drvr, err := drvrs.SQLDriverFor(md.Type)
+		require.NoError(t, err)
+		params := drvr.ConnParams()
+		require.NotEmpty(t, params)
+
+		for name := range params {
+			loc := location.ParseLiteral(md.Type, "db://h:1/d?"+name+"=me@corp")
+			require.True(t, loc.Ambiguous())
+			s := &secret.Scrubber{}
+			loc.RegisterSecrets(s, nil)
+			require.Equal(t, name+" xxxxx", s.Scrub(name+" corp"),
+				"add %q, a param of %s, to paramNames in libsq/source/location/secrets.go", name, md.Type)
+		}
 	}
 }

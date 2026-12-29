@@ -243,12 +243,17 @@ that some "obvious" errors are caught at AST-build time, not parse time.
 | `.[10:15]`           | rows 10 to 14  | `LIMIT 5 OFFSET 10` |
 | `.[0:15]` / `.[:15]` | first 15 rows  | `LIMIT 15 OFFSET 0` |
 | `.[10:]`             | from row 10 on | `OFFSET 10`[^1]     |
+| `.[5:2]`             | no rows        | `LIMIT 0 OFFSET 5`  |
 
 [^1]: Rendered with `LIMIT 9223372036854775807` before the `OFFSET`, because MySQL requires a
-    `LIMIT` with an `OFFSET`.
+    `LIMIT` with an `OFFSET`. Databricks rejects a `LIMIT` that large, so it gets only the `OFFSET`.
 
-The grammar admits all five forms in a single rule; the conversion to
-`{offset, limit}` happens in [`VisitRowRange`](../libsq/ast/range.go).
+The grammar admits all of these forms in a single rule; the conversion to
+`{offset, limit}` happens in [`RowRangeNode`](../libsq/ast/range.go).
+
+Any number in a range can be a variable, as in `.[0:$n]`. The query plan depends on the offset and
+limit, so [`parseQuery`](../libsq/parse.go) sets them from the variables' values (see
+`RowRangeNode.Resolve`) before planning. The planner and the renderers see only numbers.
 
 ## Lexical layer
 

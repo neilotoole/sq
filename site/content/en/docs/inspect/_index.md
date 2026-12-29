@@ -347,8 +347,8 @@ $ sq inspect @sakila/pg --schemata --yaml
   active: true
 ```
 
-On some databases, such as Postgres and SQL Server, you can also list the schemas in another catalog.
-Use [`--src.schema`](/docs/source#source-override) with the catalog's name and a dot:
+On some databases, such as Postgres and SQL Server, you can also list the schemas in another
+catalog. Use [`--src.schema`](/docs/source#override-the-schema) with the catalog's name and a dot:
 
 ```shell
 $ sq inspect @sakila/pg --schemata --src.schema postgres.
@@ -359,7 +359,7 @@ See the [schemata reference](/docs/inspect/schemata) for the fields.
 ## Inspect another schema {#override-active-schema}
 
 `sq inspect` shows the tables in the source's active [schema](/docs/concepts#schema--catalog). To
-see the ones in another schema, use [`--src.schema`](/docs/source#source-override). For example,
+see the ones in another schema, use [`--src.schema`](/docs/source#override-the-schema). For example,
 this inspects Postgres's `information_schema`:
 
 ```shell

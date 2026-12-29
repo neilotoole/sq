@@ -47,11 +47,11 @@ in envar $SQ_EDITOR or $EDITOR.`,
   # Edit default options, but show additional help/context.
   $ sq config edit -v
 
-  # Edit config for source @sakila
-  $ sq config edit @sakila
+  # Edit config for source @sakila/pg
+  $ sq config edit @sakila/pg
 
   # Same as above, with additional help/context.
-  $ sq config edit @sakila -v
+  $ sq config edit @sakila/pg -v
 
   # Use a different editor
   $ SQ_EDITOR=nano sq config edit`,

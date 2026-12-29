@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	pgx "github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/xo/dburl"
@@ -29,6 +30,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -44,6 +46,10 @@ import (
 // Provider is the postgres implementation of driver.Provider.
 type Provider struct {
 	Log *slog.Logger
+
+	// Scrubber gets the password that pgx connects with, which can be from
+	// outside the location, such as from PGPASSWORD or ~/.pgpass. It can be nil.
+	Scrubber *secret.Scrubber
 }
 
 // DriverFor implements driver.Provider.
@@ -52,14 +58,15 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
 }
 
 var _ driver.SQLDriver = (*driveri)(nil)
 
 // driveri is the postgres implementation of driver.Driver.
 type driveri struct {
-	log *slog.Logger
+	log      *slog.Logger
+	scrubber *secret.Scrubber
 
 	// schema is the schema override of the source that the driver was opened
 	// for, or empty. The session's search_path has it first, but then has the
@@ -76,7 +83,7 @@ func (d *driveri) withSchema(schma string) *driveri {
 	if schma == d.schema {
 		return d
 	}
-	return &driveri{log: d.log, schema: schma}
+	return &driveri{log: d.log, scrubber: d.scrubber, schema: schma}
 }
 
 // qualify returns tbl with d's schema override, if tbl has no schema and d has
@@ -255,6 +262,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	// constraining precision or scale.
 	r.FunctionOverrides[ast.FuncNameSum] = render.FuncOverrideCastResult("NUMERIC")
 	render.RegisterILikeFamily(r)
+	r.QuoteString = quoteString
 	return r
 }
 
@@ -284,6 +292,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(d.scrubber, &poolCfg.ConnConfig.Config)
 
 	var opts []stdlib.OptionOpenDB
 	if src.Schema != "" {
@@ -317,6 +326,18 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
+}
+
+// registerPassword adds the password in cfg to s, unless it's the same as the
+// user, the database, a host or "postgres", because an error has to be able to
+// name those. pgx can get the password from outside the location, such as from
+// PGPASSWORD or ~/.pgpass.
+func registerPassword(s *secret.Scrubber, cfg *pgconn.Config) {
+	names := []string{cfg.User, cfg.Database, cfg.Host, string(drivertype.Pg)}
+	for _, fallback := range cfg.Fallbacks {
+		names = append(names, fallback.Host)
+	}
+	s.AddExcept(names, cfg.Password)
 }
 
 func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSearchPath, newSearchPath string) {
@@ -1139,17 +1160,13 @@ func rewriteUnparsed(text, catalog string,
 	return base, nil
 }
 
-// Postgres splits startup options on unescaped whitespace, then removes
-// backslash escapes. Decode only for matching so other arguments keep
-// their original escapes.
-var (
-	startupArg    = regexp.MustCompile(`(?s)(?:\\.|[^\\[:space:]])+`)
-	startupEscape = regexp.MustCompile(`(?s)\\(.)`)
-)
+// startupEscape matches a backslash escape in startup options. Decode only
+// for matching so other arguments keep their original escapes.
+var startupEscape = regexp.MustCompile(`(?s)\\(.)`)
 
 // withoutSearchPath removes search_path assignments from a URL's options.
 func withoutSearchPath(opts string) string {
-	args := startupArg.FindAllString(opts, -1)
+	args := location.SplitPostgresOptions(opts)
 	keep := args[:0]
 	for i := 0; i < len(args); i++ {
 		start := i

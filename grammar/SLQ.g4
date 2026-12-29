@@ -500,20 +500,25 @@ handle: HANDLE;
 //
 //     .[]         no range -- select all rows (no LIMIT, no OFFSET)
 //     .[10]       single row at index 10 -- LIMIT 1 OFFSET 10
-//     .[10:15]    rows 10 through 15 -- LIMIT (15-10) OFFSET 10
+//     .[10:15]    rows 10 through 14 -- LIMIT (15-10) OFFSET 10
 //     .[0:15]     first 15 rows -- LIMIT 15 OFFSET 0
 //     .[:15]      same as .[0:15]
 //     .[10:]      from row 10 onwards -- OFFSET 10, no LIMIT
+//     .[0:$n]     a variable can be any of the numbers
 //
 // The translation from slice form to {offset, limit} happens in
-// `libsq/ast.VisitRowRange`.
+// `libsq/ast.RowRangeNode`. A variable's value isn't known until after
+// parsing: see `RowRangeNode.Resolve`.
 rowRange:
 	'.[' (
-		NN COLON NN // [10:15]
-		| NN COLON // [10:]
-		| COLON NN // [:15]
-		| NN // [10]
+		rowRangeBound COLON rowRangeBound // [10:15]
+		| rowRangeBound COLON // [10:]
+		| COLON rowRangeBound // [:15]
+		| rowRangeBound // [10]
 	)? ']';
+
+// rowRangeBound is a number in a row range, or a variable that holds one.
+rowRangeBound: NN | arg;
 
 
 // -----------------------------------------------------------------------------

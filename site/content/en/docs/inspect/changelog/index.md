@@ -28,8 +28,9 @@ Check the keys and value types your scripts read from `--dbprops` on ClickHouse,
 SQLite and DuckDB. On rqlite, the server and SQLite versions now have separate fields. On SQL
 Server, check any script that adds up the row counts of views or reads the indexes of partitioned
 tables. On Oracle and ClickHouse, the database properties now match the schema you set, and a source
-whose saved schema doesn't exist is now an error. On Postgres, check any script that reads
-connection parameters from `location`.
+whose saved schema doesn't exist is now an error. On Postgres, SQL Server, MySQL, ClickHouse and
+Oracle, check any script that reads connection parameters from `location`. For CSV, TSV and Excel
+files, check the column names and row counts of tables whose columns are all text.
 
 ### All commands
 
@@ -45,10 +46,12 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
 
 - ☢️ rqlite's `db_version`, `db_semver` and `db_product` now describe the server. If the version is
   unavailable, allow for an empty `db_version` and a missing `db_semver`. ([#2357])
-- ☢️ Postgres: [`location`](/docs/inspect/source#source-location) now shows the value of a connection
-  parameter only if `sq` knows that it's safe to show, as for `sslmode`. Any other value, such as
-  that of `options`, is now `xxxxx`. A location that's masked in full is now `postgres://xxxxx`, not
-  `xxxxx`. To get the text, add `--reveal`. ([#2426])
+- ☢️ Postgres, SQL Server, MySQL, ClickHouse and Oracle:
+  [`location`](/docs/inspect/source#source-location) now shows the value of a connection parameter
+  only if `sq` knows that it's safe to show, as for Postgres's `sslmode`. Any other value, such as
+  that of Postgres's `options`, is now `xxxxx`. More locations are now masked in full, and such a URL
+  now keeps its scheme, as in `mysql://xxxxx`. Before, it was `xxxxx`. To get the text, add
+  `--reveal`. ([#2426], [#2493])
 - rqlite's [`db_dialect`](/docs/inspect/source#source-db_dialect) now identifies SQLite. For the
   SQLite version, switch from `db_version` to `db_dialect.version`, or from `db_semver` to
   `db_dialect.semver`. ([#2357])
@@ -57,8 +60,8 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
 - With `--expand`, [`location`](/docs/inspect/source#source-location) now masks a secret parameter,
   such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as
   `${a:b}`. Before, the value was shown. To show it, add `--reveal`. On databases other than
-  Postgres, other expanded text of that shape can be escaped, such as `$%7Ba:b%7D`, or the whole
-  location can be masked as `xxxxx`. ([#2409])
+  Postgres, SQL Server, MySQL, ClickHouse and Oracle, other expanded text of that shape can be
+  escaped, such as `$%7Ba:b%7D`, or the whole location can be masked as `xxxxx`. ([#2409], [#2493])
 
 ### Table output
 
@@ -74,6 +77,15 @@ These changes affect `sq inspect @sales.orders`, and each table listed by `sq in
 - SQL Server: `clause` of a [check constraint](/docs/inspect/table#check-constraints) can now be
   empty, and `definition` of a [trigger](/docs/inspect/table#triggers) can now be missing, if SQL
   Server hides them from the login. Before, `sq inspect` failed. ([#2288])
+- SQLite: a virtual table that `sq` can't read, such as one that needs a missing extension, is now
+  listed with an [`error`](/docs/inspect/table#table-error) and a
+  [`definition`](/docs/inspect/table#table-definition), and its `row_count` is `-1`. Before,
+  `sq inspect` failed for the whole source. If you need every table to be readable, check for
+  `error`. ([#2474])
+- ☢️ CSV, TSV and Excel: if every column is text, `sq` now takes the first row as the header, unless
+  it [looks like data](/docs/detect#header-row). The column names change from `A`, `B` to those in the
+  file, and the row count drops by one. If your file has no header, set `--ingest.header=false`.
+  ([#2458])
 
 ### DB props output
 
@@ -375,3 +387,6 @@ each revision.
 [#2357]: https://github.com/neilotoole/sq/pull/2357
 [#2409]: https://github.com/neilotoole/sq/pull/2409
 [#2426]: https://github.com/neilotoole/sq/pull/2426
+[#2458]: https://github.com/neilotoole/sq/issues/2458
+[#2474]: https://github.com/neilotoole/sq/pull/2474
+[#2493]: https://github.com/neilotoole/sq/pull/2493

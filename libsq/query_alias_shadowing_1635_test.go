@@ -97,11 +97,11 @@ func TestHavingArgShadowing_scratch(t *testing.T) {
 		join = pay + " | join(" + sakila.SL3 + ".customer, .customer_id) | "
 	)
 	scratches := []struct {
-		typ drivertype.Type
-		fn  driver.ScratchSrcFunc
+		typ    drivertype.Type
+		engine driver.ScratchEngine
 	}{
-		{typ: drivertype.SQLite, fn: sqlite3.NewScratchSource},
-		{typ: drivertype.DuckDB, fn: duckdb.NewScratchSource},
+		{typ: drivertype.SQLite, engine: sqlite3.ScratchEngine{}},
+		{typ: drivertype.DuckDB, engine: duckdb.ScratchEngine{}},
 	}
 
 	testCases := []struct {
@@ -185,9 +185,9 @@ func TestHavingArgShadowing_scratch(t *testing.T) {
 				var th *testh.Helper
 				var qc *libsq.QueryContext
 				if tc.planner {
-					th, qc = newPlannerContextScratch(t, &plannerDriver{}, scratch.fn)
+					th, qc = newPlannerContextWithEngine(t, &plannerDriver{}, scratch.engine)
 				} else {
-					th, qc = newScratchContext(t, scratch.fn)
+					th, qc = newScratchContext(t, scratch.engine)
 				}
 				sink, err := th.QuerySLQWithContext(tc.in, qc)
 				if tc.wantErr != "" {
@@ -204,17 +204,17 @@ func TestHavingArgShadowing_scratch(t *testing.T) {
 	}
 }
 
-// newScratchContext returns a query context whose scratch databases are from
-// scratchFn. It has the sources sakila.SL3, sakila.Duck, and @pay, which is the
+// newScratchContext returns a query context whose scratch databases are
+// from engine. It has the sources sakila.SL3, sakila.Duck, and @pay, which is the
 // payment table as a CSV file.
-func newScratchContext(t *testing.T, scratchFn driver.ScratchSrcFunc) (*testh.Helper, *libsq.QueryContext) {
+func newScratchContext(t *testing.T, engine driver.ScratchEngine) (*testh.Helper, *libsq.QueryContext) {
 	t.Helper()
 	th := testh.New(t, testh.OptReadOnly())
 	reg := driver.NewRegistry(th.Log())
 	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
 		reg.AddProvider(typ, th.Registry().ProviderFor(typ))
 	}
-	grips := driver.NewGrips(reg, th.Files(), nil, scratchFn)
+	grips := driver.NewGrips(reg, th.Files(), nil, engine)
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 	reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
 

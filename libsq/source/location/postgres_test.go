@@ -12,7 +12,6 @@ import (
 
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
-	"github.com/neilotoole/sq/testh/loccorpus"
 )
 
 func TestLoc_Err(t *testing.T) {
@@ -87,7 +86,13 @@ func TestLoc_Err(t *testing.T) {
 		require.EqualError(t, err, prefix+tc.want, "%q", tc.loc)
 	}
 
-	require.NoError(t, location.Parse(drivertype.MySQL, "mysql://alice:hunter2/x").Err())
+	require.EqualError(t, location.Parse(drivertype.MySQL, "mysql://alice:hunter2/x").Err(),
+		"invalid mysql location: invalid port at byte 15")
+	require.EqualError(t, location.Parse(drivertype.None, "sqlserver://alice:hunter2/x").Err(),
+		"invalid sqlserver location: invalid port at byte 19")
+	require.EqualError(t, location.Parse(drivertype.MySQL, "alice:hun/ter2@tcp(h:3306)/d").Err(),
+		"invalid mysql location: doesn't start with 'mysql://'")
+	require.NoError(t, location.Parse(drivertype.Rqlite, "rqlite://alice:hunter2/x").Err())
 	require.NoError(t, location.Loc{}.Err())
 	require.EqualError(t, location.Parse(drivertype.None, "postgresql://alice:hunter2/x").Err(),
 		prefix+"invalid port at byte 20")
@@ -101,16 +106,7 @@ func TestLoc_Err(t *testing.T) {
 // FuzzParsePostgres checks that sq accepts every location that pgx does, other
 // than one in which each host has an "@", and that both read it the same way.
 func FuzzParsePostgres(f *testing.F) {
-	reg := loccorpus.Setup(f)
-	for _, c := range loccorpus.Cases() {
-		if c.Type != drivertype.Pg {
-			continue
-		}
-		f.Add(c.Location)
-		if text, err := reg.Expand(f.Context(), c.Location); err == nil {
-			f.Add(text)
-		}
-	}
+	addCorpus(f, drivertype.Pg)
 
 	// What pgx uses if there's no user or host, and for an empty host in a list.
 	defaults, err := pgconn.ParseConfig("")

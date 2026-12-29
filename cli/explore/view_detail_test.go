@@ -1,6 +1,7 @@
 package explore
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -38,6 +39,17 @@ func TestDetails_NarrowField(t *testing.T) {
 	d := details{pr: m.cfg.Pr, width: 14}
 	d.field("Location", "/tmp/records/cities.csv", d.pr.Location)
 	require.Equal(t, []string{"Location:", "/tmp/records/", "cities.csv"}, d.lines)
+}
+
+func TestDetails_ProblemScrubbed(t *testing.T) {
+	m := newTestModel(t)
+	scrubbing(m, "hunter2pass")
+	// Narrow enough that wrapping would split the password, were it not masked first.
+	d := details{pr: m.cfg.Pr, width: 8}
+	d.problem(errors.New("cannot open hunter2pass"))
+	got := strings.Join(d.lines, "\n")
+	require.Contains(t, got, "xxxxx")
+	require.NotContains(t, got, "hunter")
 }
 
 func TestDetails_Table(t *testing.T) {
@@ -163,4 +175,13 @@ func TestPreviewLines(t *testing.T) {
 	require.True(t, strings.HasPrefix(lines[1], "▸ "))
 	require.LessOrEqual(t, ansi.StringWidth(strings.TrimPrefix(lines[1], "▸ ")), 40)
 	require.Equal(t, text, m.preview.rows[0][0])
+}
+
+func TestDetails_TableError(t *testing.T) {
+	m := newTestModel(t)
+	d := details{pr: m.cfg.Pr, width: 60}
+	d.table(&metadata.Table{
+		TableType: "virtual", RowCount: -1, Error: "no such module: sq_missing",
+	}, &schemaNode{kind: nodeTable})
+	require.Contains(t, strings.Join(d.lines, "\n"), "Error:        no such module: sq_missing")
 }

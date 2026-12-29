@@ -314,6 +314,9 @@ func (qp *queryPlan) inputHandles() []string {
 // is executed against it. Otherwise, the connection is obtained from grip.
 // The caller is responsible for closing grip (and db, if non-nil).
 //
+// The error can be for a statement that completed, if its result is bad all the
+// same. For example, Oracle creates a procedure that doesn't compile.
+//
 // See also: QuerySQL.
 func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	stmt string, args ...any,
@@ -341,6 +344,13 @@ func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		default:
 			return 0, err
 		}
+	}
+
+	if err = checkStmt(ctx, grip, db, stmt); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return 0, err
 	}
 
 	affected, err = result.RowsAffected()
@@ -393,6 +403,9 @@ type sqlQuery struct {
 	// hideSQL is set when text can contain inlined SLQ arguments.
 	hideSQL bool
 
+	// isStmt is set if the error should say that text is a statement, and not a query.
+	isStmt bool
+
 	// inScript is set for a statement of a script. If it fails to start, the
 	// error is the database's own: ScriptError says which statement it was.
 	inScript bool
@@ -427,16 +440,6 @@ func queryDB(ctx context.Context, grip driver.Grip, db sqlz.DB, recw RecordWrite
 		return db, nil
 	}
 	return grip.DB(ctx)
-}
-
-// queryDBSource returns the source of the database that grip's queries run
-// against. For a document source, that's the database that the document was
-// ingested into, and not grip.Source, which is the document.
-func queryDBSource(grip driver.Grip) *source.Source {
-	if bg, ok := grip.(driver.BackingGripper); ok {
-		return bg.BackingGrip().Source()
-	}
-	return grip.Source()
 }
 
 func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
@@ -673,7 +676,8 @@ func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw Rec
 	}
 
 	if w, ok := recw.(*DBWriter); ok {
-		if err = w.setQuery(grip.Source(), queryDBSource(grip), recMeta); err != nil {
+		dbSrc, _ := grip.BackingSource()
+		if err = w.setQuery(grip.Source(), dbSrc, recMeta); err != nil {
 			return err
 		}
 	}
@@ -776,6 +780,8 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 		err = errw(err)
 	case query.hideSQL:
 		err = errz.Wrapf(errw(err), "SQL query against %s failed", handle)
+	case query.isStmt:
+		err = errz.Wrapf(errw(err), "SQL stmt against %s failed: %s", handle, query.text)
 	default:
 		err = errz.Wrapf(errw(err), "SQL query against %s failed: %s", handle, query.text)
 	}

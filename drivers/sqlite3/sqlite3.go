@@ -28,7 +28,6 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
@@ -179,7 +178,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 		return nil, err
 	}
 
-	g := &grip{log: d.log, db: db, src: src, drvr: d}
+	g := &grip{log: d.log, db: db, src: src, drvr: d, readOnly: opensReadOnly(src, mode)}
 	g.semver.Prime(ver)
 	return g, nil
 }
@@ -192,6 +191,31 @@ func connInput(src *source.Source, mode driver.AccessMode) (string, error) {
 	}
 
 	return connDSN(src.Handle, dsn, mode)
+}
+
+// opensReadOnly returns true if doOpen opens src read-only: mode is
+// driver.ModeReadOnlyExplicit, or src's location has mode=ro or immutable=1. A
+// location with _query_only=1 doesn't count: SQL can turn that off again.
+func opensReadOnly(src *source.Source, mode driver.AccessMode) bool {
+	if mode == driver.ModeReadOnlyExplicit {
+		return true
+	}
+	dsn, err := connInput(src, mode)
+	if err != nil {
+		return false
+	}
+	if !strings.HasPrefix(dsn, "file:") {
+		// An in-memory database. SQLite reads the params only of a URI.
+		return false
+	}
+	uri, _, _ := strings.Cut(dsn, "#")
+	_, query, _ := strings.Cut(uri, "?")
+	params, _ := url.ParseQuery(query)
+	var lastMode string // SQLite uses the last one.
+	if modes := params["mode"]; len(modes) > 0 {
+		lastMode = modes[len(modes)-1]
+	}
+	return lastMode == "ro" || (lastMode != "memory" && isImmutable(params))
 }
 
 // doOpen opens src. SQLite creates a missing database file when it opens
@@ -836,8 +860,11 @@ func (d *driveri) DropSchema(ctx context.Context, db sqlz.DB, schemaName string)
 
 // CreateTable implements driver.SQLDriver.
 func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-	query := buildCreateTableStmt(tblDef)
+	return execCreateTable(ctx, db, buildCreateTableStmt(tblDef))
+}
 
+// execCreateTable executes query, a CREATE TABLE statement.
+func execCreateTable(ctx context.Context, db sqlz.DB, query string) error {
 	stmt, err := db.PrepareContext(ctx, query)
 	if err != nil {
 		return errw(err)
@@ -845,7 +872,7 @@ func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Ta
 
 	_, err = stmt.ExecContext(ctx)
 	if err != nil {
-		lg.WarnIfCloseError(d.log, lgm.CloseDBStmt, stmt)
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseDBStmt, stmt)
 		return errw(err)
 	}
 
@@ -1189,73 +1216,6 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 	}
 
 	return destCols, nil
-}
-
-var _ driver.ScratchSrcFunc = NewScratchSource
-
-// scratchConnParams is the "?key=val&..." connection-string suffix appended
-// to scratch (disposable) SQLite DB locations: the ingest cache DB for
-// document sources (CSV, Excel, JSON, etc.), join work DBs, and ephemeral
-// DBs. These DBs are never authoritative: each is rebuilt from its source if
-// it is missing, stale, or corrupt, so durability buys nothing.
-//
-// synchronous=OFF + journal_mode=MEMORY drops the per-write fsync that
-// otherwise dominates large ingests: with SQLite's defaults (synchronous=FULL,
-// rollback journal) every autocommit INSERT performs a full fsync. On a slow
-// filesystem that cost is brutal (gh #866: a 5,462-row JSONL ingest took ~408s
-// on Windows vs ~12s on Linux/macOS, one fsync per row). MEMORY is chosen over
-// WAL because the latter leaves -wal/-shm sidecar files that the scratch
-// cleanup would have to track, whereas an in-memory journal needs no on-disk
-// state. The only durability downside, a torn DB after a hard crash or power
-// loss, is self-healing: the cache is regenerated from source on next use.
-//
-// An in-memory rollback journal can in principle grow large enough to OOM,
-// but not for the ingest workload: ingest always targets a freshly-created
-// (empty) cache DB and the document drivers build no secondary indexes, so
-// inserts only append to the table's rowid b-tree. SQLite does not journal
-// pages allocated beyond the database's size at transaction start (rollback
-// just truncates), so the in-memory journal holds only the constant handful
-// of pre-existing pages that get modified, regardless of row count. CAVEAT:
-// if a future change maintains a secondary index (or otherwise rewrites many
-// pre-existing pages) inside a single ingest transaction, the in-memory
-// journal would grow with the data and this choice should be revisited (e.g.
-// switch to synchronous=NORMAL + journal_mode=WAL, whose journal is on disk).
-//
-// See gh #868.
-const scratchConnParams = "?_synchronous=OFF&_journal_mode=MEMORY"
-
-// NewScratchSource returns a new scratch src. The supplied fpath
-// must be the absolute path to the location to create the SQLite DB file,
-// typically in the user cache dir.
-// The returned clnup func will delete the dB file.
-func NewScratchSource(ctx context.Context, fpath string) (src *source.Source, clnup func() error, err error) {
-	log := lg.FromContext(ctx)
-	src = &source.Source{
-		Handle: source.ScratchHandle,
-		// The path isn't a template, even if it looks like it has a placeholder.
-		Location: location.ParseLiteral(drivertype.SQLite, Prefix+fpath+scratchConnParams),
-	}
-
-	clnup = func() error {
-		// SQLite's rollback journal for "<fpath>" is the sibling file
-		// "<fpath>-journal", not a "<fpath>/.db-journal" child path. Under
-		// scratchConnParams' journal_mode=MEMORY no on-disk journal is
-		// normally created, but remove a stale one defensively (e.g. left by
-		// an earlier abnormal exit before this DB's mode was applied).
-		if journal := fpath + "-journal"; ioz.FileAccessible(journal) {
-			lg.WarnIfError(log, "Delete sqlite3 db journal file", os.Remove(journal))
-		}
-
-		log.Debug("Delete sqlite3 scratchdb file", lga.Src, src, lga.Path, fpath)
-		if err := os.Remove(fpath); err != nil {
-			log.Warn("Delete sqlite3 scratchdb file", lga.Err, err)
-			return errz.Err(err)
-		}
-
-		return nil
-	}
-
-	return src, clnup, nil
 }
 
 // PathFromLocation returns the absolute file path from the source location,

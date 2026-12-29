@@ -450,28 +450,37 @@ func TestDisplayPostgres_NoType(t *testing.T) {
 // TestDisplayPostgres_Symbols checks that no part of a password is shown if it has
 // symbols in it, other than a part that pgx reads as the name of a param.
 func TestDisplayPostgres_Symbols(t *testing.T) {
+	for _, position := range postgresPositions {
+		if position.whole {
+			checkSymbols(t, drivertype.Pg, position.format)
+		}
+	}
+}
+
+// checkSymbols checks that no part of a password in format, a location of driver typ, is
+// shown, for each pair of symbols that the password can have in it. The name of a param is
+// shown.
+func checkSymbols(t *testing.T, typ drivertype.Type, format string) {
+	t.Helper()
 	symbols := []string{
 		"", ":", "@", "/", "?", "&", "=", "#", "%", "%40", "%3A", "%2F", "%5C", ";", "'", " ", "$", "{", "}",
-		",", `\`, "+", "[", "]", "://",
+		",", `\`, "+", "[", "]", "://", `"`,
 		// After the "@", what looks like the path of a socket.
 		"@%2F", "@C%3A%5C",
 	}
-	for _, position := range postgresPositions {
-		if !position.whole {
-			continue
-		}
-		for _, x := range symbols {
-			for _, y := range symbols {
-				text := fmt.Sprintf(position.format, "Qaa"+x+"Qbb"+y+"Qcc")
-				if position.format == "postgres://alice:%s/d" && strings.Contains(text, "@") {
-					continue // An ordinary URL: what follows the "@" is the host.
-				}
-				loc := Parse(drivertype.Pg, text)
-				for _, got := range []string{loc.Display(), loc.String(), loc.Short(), loc.Stripped()} {
-					for _, piece := range []string{"Qaa", "Qbb", "Qcc"} {
-						if strings.Contains(got, piece) && !isParamName(text, piece) {
-							t.Errorf("%q: %q is shown in %q", text, piece, got)
-						}
+	_, afterPassword, _ := strings.Cut(format, "alice:%s")
+	noHost := strings.Contains(format, "alice:%s") && !strings.Contains(afterPassword, "@")
+	for _, x := range symbols {
+		for _, y := range symbols {
+			text := fmt.Sprintf(format, "Qaa"+x+"Qbb"+y+"Qcc")
+			if noHost && strings.Contains(text, "@") {
+				continue // An ordinary URL: what follows the "@" is the host.
+			}
+			loc := Parse(typ, text)
+			for _, got := range []string{loc.Display(), loc.String(), loc.Short(), loc.Stripped()} {
+				for _, piece := range []string{"Qaa", "Qbb", "Qcc"} {
+					if strings.Contains(got, piece) && !isParamName(typ, text, piece) {
+						t.Errorf("%s %q: %q is shown in %q", typ, text, piece, got)
 					}
 				}
 			}
@@ -481,8 +490,11 @@ func TestDisplayPostgres_Symbols(t *testing.T) {
 
 // isParamName returns true if piece is between a delimiter of params, or of the
 // fields of a keyword string, and "=".
-func isParamName(text, piece string) bool {
-	if strings.HasPrefix(text, "postgres://") {
+func isParamName(typ drivertype.Type, text, piece string) bool {
+	switch p, _ := (locData{typ: typ, text: text}).parse(); {
+	case p.isSQLServerKeywords():
+		return strings.Contains(text, ";"+piece+"=")
+	case Scheme(text) != "" || strings.HasPrefix(text, "//"):
 		return strings.Contains(text, "&"+piece+"=")
 	}
 	return strings.Contains(text, " "+piece+"=") || strings.Contains(text, "'"+piece+"=")

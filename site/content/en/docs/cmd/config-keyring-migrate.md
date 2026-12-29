@@ -51,17 +51,25 @@ $ sq config keyring migrate @sakila/pg
 $ sq config keyring migrate --all
 ```
 
-Sources with nothing to move are skipped automatically, each with its reason
-shown in the output (skips are hidden unless you pass `-v`):
+`migrate` moves the location of each source that has a password or other secret in it, such as an
+access token. That's anything that [`sq ls -v`](/docs/cmd/ls) hides. It skips the other sources, for
+one of these reasons:
 
-- File or document sources with no embedded credentials, such as CSV, SQLite,
-  or Excel: `no credentials to migrate`.
-- A connection URL that carries no password: `no password to migrate`.
-- A location that already uses a `${...}` placeholder, so re-runs are
-  idempotent: `already has a placeholder`.
-- A malformed location or placeholder, surfaced rather than stamped into the
-  keyring: `malformed location: <reason>` or
-  `malformed placeholder syntax: <reason>`.
+- **`no secret to migrate`:** for example, the location is the path of a file, or a URL with no
+  password.
+- **`already has a placeholder`:** so you can run `migrate` again after you add more sources.
+- **`has both a secret and a placeholder`:** `migrate` puts the whole location in one keyring entry,
+  and `sq` doesn't look for placeholders inside an entry, so the placeholder would stop working. To
+  move only the secret, see
+  [Keep only the password in the keyring](/docs/secrets#keep-only-the-password-in-the-keyring).
+- **`malformed location`**, **`invalid postgres location`** or **`malformed placeholder syntax`:** the
+  output also says what's wrong.
+- **`file path isn't absolute, or has .. in it`:** the location of a SQLite or DuckDB source was edited
+  by hand, and could stop working if it moved to the keyring. It must have the full path of the file,
+  as in `sqlite3:///data/sales.db`.
+
+If a skipped source has a secret, the secret stays in `sq.yml`, so `migrate` always lists the
+source. It lists the others only if you use `-v` or, for JSON output, `--dry-run`.
 
 ## Preview, then confirm
 
@@ -82,8 +90,8 @@ $ sq config keyring migrate @sakila/pg --dry-run
 $ sq config keyring migrate --all --dry-run
 ```
 
-The output lists only the sources that will migrate. To see the skipped sources too, and why they're
-skipped, add `-v`. If there's nothing to migrate, `sq` says so and makes no changes:
+The output lists the sources that will migrate, and any that have a secret but can't. To see all of
+the skipped sources, add `-v`. If there's nothing to migrate, `sq` says so and makes no changes:
 
 ```text
 HANDLE            STATUS   DETAIL

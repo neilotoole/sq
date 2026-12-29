@@ -755,7 +755,8 @@ func TestGrip_SourceMetadata_OracleViewsAndCounts(t *testing.T) {
 }
 
 // TestSQLDriver_Oracle_TableExists_Objects verifies that TableExists reports
-// true for a view name and false for a name that doesn't exist.
+// true for the name of a view or a synonym, and false for a public synonym, or a
+// name that doesn't exist.
 func TestSQLDriver_Oracle_TableExists_Objects(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
@@ -776,4 +777,15 @@ func TestSQLDriver_Oracle_TableExists_Objects(t *testing.T) {
 	ok, err = drvr.TableExists(th.Context, db, "not_a_real_table_name_xyz999")
 	require.NoError(t, err)
 	require.False(t, ok)
+
+	syn := stringz.UniqTableName("synonym")
+	th.ExecSQL(th.Source(sakila.Ora), "CREATE SYNONYM "+syn+" FOR "+sakila.TblActor)
+	t.Cleanup(func() { th.ExecSQL(th.Source(sakila.Ora), "DROP SYNONYM "+syn) })
+	ok, err = drvr.TableExists(th.Context, db, syn)
+	require.NoError(t, err)
+	require.True(t, ok, "TableExists should be true for a synonym")
+
+	ok, err = drvr.TableExists(th.Context, db, "all_tables")
+	require.NoError(t, err)
+	require.False(t, ok, "TableExists should be false for a public synonym")
 }

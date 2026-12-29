@@ -92,6 +92,11 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, false
+}
+
 // QualifyTable implements driver.Grip.
 func (g *grip) QualifyTable(tblName string) tablefq.T {
 	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)

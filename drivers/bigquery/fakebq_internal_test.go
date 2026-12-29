@@ -60,6 +60,10 @@ type fakeBQ struct {
 	// before the first request.
 	location string
 
+	// waits are the limits of a connector that openFake returns. They're testWaits,
+	// unless a test sets them before that.
+	waits waits
+
 	reqs []*fakeReq
 	mu   sync.Mutex
 }
@@ -126,7 +130,7 @@ func respErr(code int, reason, msg string) fakeResp {
 // newFakeBQ starts a fake BigQuery server, which is closed when t ends.
 func newFakeBQ(t *testing.T) *fakeBQ {
 	t.Helper()
-	f := &fakeBQ{t: t, location: "US"}
+	f := &fakeBQ{t: t, location: "US", waits: testWaits}
 	f.handlers = map[string]fakeHandler{
 		routeDatasetGet: func(*fakeReq) fakeResp { return respOK(&bq.Dataset{Location: f.location}) },
 		routeCancel:     func(*fakeReq) fakeResp { return respOK(&bq.JobCancelResponse{}) },
@@ -389,17 +393,24 @@ func routeOf(r *http.Request) (route, id string) {
 	}
 }
 
-// testWaits are short, so that tests are fast.
+// testWaits have limits that a test reaches only if something is wrong, however slow the
+// computer is. A test in which the driver has to give up sets the limit that it's about to
+// shortWait, and leaves the others alone. The exception is interrupted, because the driver
+// always reaches it if the canceled statement doesn't end.
 var testWaits = waits{
-	findQuery:   300 * time.Millisecond,
-	finalState:  300 * time.Millisecond,
-	interrupted: 100 * time.Millisecond,
-	endSession:  300 * time.Millisecond,
-	rateLimit:   300 * time.Millisecond,
-	retry:       300 * time.Millisecond,
+	findQuery:   30 * time.Second,
+	finalState:  30 * time.Second,
+	interrupted: shortWait,
+	endSession:  30 * time.Second,
+	rateLimit:   30 * time.Second,
+	retry:       30 * time.Second,
 	pause:       5 * time.Millisecond,
 	maxPause:    20 * time.Millisecond,
 }
+
+// shortWait is a limit that a test waits for. On a slow computer, one request can take longer
+// than that, so the test can't expect any request to succeed within the limit.
+const shortWait = 300 * time.Millisecond
 
 // testConfig returns the config for bigquery://proj/ds.
 func testConfig() config {
@@ -422,7 +433,7 @@ func billedConfig() config {
 func openFake(t *testing.T, f *fakeBQ, cfg config) (*sql.DB, *connector) {
 	t.Helper()
 	c := newConnector(cfg, f.clientOpts()...)
-	c.waits = testWaits
+	c.waits = f.waits
 	db := sql.OpenDB(c)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	return db, c

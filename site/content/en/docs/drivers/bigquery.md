@@ -131,13 +131,13 @@ standard behavior: see
 ## Queries
 
 SLQ and [`sq sql`](/docs/cmd/sql) work as they do with other databases, and so do joins with other
-sources. If you give `sq sql` several statements, it returns the result of the last one. To see the
-result of each, use a [script](#sql-scripts).
+sources. If you give `sq sql` several statements, it runs them as a [script](#sql-scripts), and
+prints the result of each.
 
 ### Other datasets
 
 A project is `sq`'s [catalog](/docs/concepts#schema--catalog), and a dataset is its schema. To query
-another dataset without adding a source, use [`--src.schema`](/docs/source#source-override):
+another dataset without adding a source, use [`--src.schema`](/docs/source#override-the-schema):
 
 ```shell
 $ sq --src @usa_names --src.schema samples '.shakespeare | count'

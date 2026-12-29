@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -15,12 +15,12 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 )
 
@@ -36,14 +36,22 @@ func newConfigKeyringMigrateCmd() *cobra.Command {
 		Args:  cobra.RangeArgs(0, 1),
 		Short: "Migrate inline-credential sources to the keyring",
 		Long: `For each source (or one specified by handle), write its
-Location URL to the OS keyring at a fresh opaque ID and replace the
+Location to the OS keyring at a fresh opaque ID and replace the
 Location with a bare ${keyring:<id>} placeholder. The driver type stays
-in the driver: field; the keyring entry holds the entire DSN.
+in the driver: field; the keyring entry holds the entire Location.
+
+A source is migrated if its Location has a password or other secret, such
+as an access token. That's anything that "sq ls -v" masks.
 
 Sources skipped automatically:
-  - Non-URL locations (file paths, sqlite, Excel, etc.)
-  - URLs with no password component
+  - Locations with no secret, such as the path of a file
   - Locations that already contain a ${...} placeholder
+  - Malformed locations
+  - Locations with a file path that isn't absolute, or has ".." in it
+
+If a skipped source's Location has a secret, the secret stays in sq.yml,
+and the output always lists the source. Other skipped sources are listed
+only with --verbose or, for --json, with --dry-run.
 
 Use --dry-run to preview without making any changes. Use --yes to skip
 the confirmation prompt.`,
@@ -58,7 +66,7 @@ the confirmation prompt.`,
   $ sq config keyring migrate --all --yes
 
   # Migrate a single source
-  $ sq config keyring migrate @sakila`,
+  $ sq config keyring migrate @sakila/pg`,
 	}
 	cmd.Flags().Bool(flagMigrateAll, false, "Migrate every source")
 	cmd.Flags().Bool(flagMigrateDryRun, false, "Show planned changes, make no writes")
@@ -72,8 +80,19 @@ the confirmation prompt.`,
 }
 
 type migratePlan struct {
-	src    *source.Source
-	reason string // populated when skipped
+	src        *source.Source
+	reason     string // populated when skipped
+	secretLeft bool   // skipped, and there's a secret in the location
+}
+
+// skipRow returns the writer row for a plan that's skipped.
+func (p migratePlan) skipRow() output.KeyringMigrateRow {
+	return output.KeyringMigrateRow{
+		Handle:     p.src.Handle,
+		Status:     output.KeyringMigrateStatusSkip,
+		Reason:     p.reason,
+		SecretLeft: p.secretLeft,
+	}
 }
 
 func execConfigKeyringMigrate(cmd *cobra.Command, args []string) error {
@@ -103,6 +122,12 @@ func execConfigKeyringMigrate(cmd *cobra.Command, args []string) error {
 		// JSON: skip preview, skip confirmation prompt, apply directly.
 		// JSON callers are non-interactive; --yes is implied.
 		rows, err := applyMigratePlans(ctx, ru, plans)
+		for _, p := range plans {
+			// There was no preview to show these.
+			if p.secretLeft {
+				rows = append(rows, p.skipRow())
+			}
+		}
 		writerErr := ru.Writers.Keyring.Migrate(rows, false)
 		if err != nil {
 			return err
@@ -159,7 +184,12 @@ func selectMigrateSources(ru *run.Run, args []string) ([]*source.Source, error) 
 func buildMigratePlans(srcs []*source.Source) []migratePlan {
 	out := make([]migratePlan, 0, len(srcs))
 	for _, s := range srcs {
-		out = append(out, migratePlan{src: s, reason: migrateSkipReason(s.Location.Reveal())})
+		reason := migrateSkipReason(s.Location)
+		out = append(out, migratePlan{
+			src:        s,
+			reason:     reason,
+			secretLeft: reason != "" && s.Location.HasSecret(),
+		})
 	}
 	return out
 }
@@ -171,11 +201,7 @@ func planRowsForReport(plans []migratePlan) []output.KeyringMigrateRow {
 	rows := make([]output.KeyringMigrateRow, 0, len(plans))
 	for _, p := range plans {
 		if p.reason != "" {
-			rows = append(rows, output.KeyringMigrateRow{
-				Handle: p.src.Handle,
-				Status: output.KeyringMigrateStatusSkip,
-				Reason: p.reason,
-			})
+			rows = append(rows, p.skipRow())
 			continue
 		}
 		rows = append(rows, output.KeyringMigrateRow{
@@ -304,40 +330,40 @@ func outputFormatIsJSON(ru *run.Run) bool {
 // valid candidate. Skip rules, in order:
 //   - Malformed placeholder syntax (don't compound the broken state by
 //     stamping the Location into the keyring).
-//   - Already contains a ${...} placeholder (idempotent re-runs).
-//   - Not a URL (file paths, sqlite/Excel, etc. — nothing to migrate).
-//   - URL has no password component (no secret to relocate).
-func migrateSkipReason(loc string) string {
-	refs, refsErr := secret.ExtractRefs(loc)
+//   - Contains a ${...} placeholder. The keyring entry would hold it as
+//     literal text, because a resolved value isn't expanded again.
+//   - No secret in it.
+//   - Malformed location.
+//   - The path of a SQLite or DuckDB file isn't absolute, or has ".." in it.
+//     When the location is read from the keyring, sq makes the path absolute
+//     and removes the "..". That breaks "sqlite3://file:/data/x.db", and
+//     "/data/link/../x.db" becomes another file if link is a symlink. sq add
+//     doesn't save such a path, but sq.yml can be edited by hand.
+func migrateSkipReason(loc location.Loc) string {
+	refs, err := loc.Refs()
 	switch {
-	case refsErr != nil:
+	case err != nil:
 		// Surface the parse error explicitly rather than silently
 		// treating a malformed placeholder as "no placeholder" and
 		// proceeding to write the broken Location into the keyring.
-		return "malformed placeholder syntax: " + refsErr.Error()
+		return "malformed placeholder syntax: " + err.Error()
+	case len(refs) > 0 && loc.HasSecret():
+		return "has both a secret and a placeholder"
 	case len(refs) > 0:
 		return "already has a placeholder"
+	case !loc.HasSecret():
+		return "no secret to migrate"
 	}
-	u, err := url.Parse(loc)
-	if err != nil {
-		// A genuinely malformed DSN should not be silently treated as a
-		// credential-less source. Surface the parse error's reason so the
-		// user sees why the source was skipped. The error itself can quote
-		// any part of loc, including its password.
-		return "malformed location: " + httpz.URLErrorReason(err).Error()
+	if err = checkMalformedLocation(loc); err != nil {
+		return err.Error()
 	}
-	if u.Scheme == "" {
-		// Not a connection URL (a file path, document source, and so on):
-		// there are no inline credentials to relocate. A scheme-bearing URL
-		// with an empty host still falls through to the password checks below,
-		// so one that carries a password is migrated rather than skipped.
-		return "no credentials to migrate"
-	}
-	if u.User == nil {
-		return "no password to migrate"
-	}
-	if _, has := u.User.Password(); !has {
-		return "no password to migrate"
+	if typ := loc.Type(); typ == drivertype.SQLite || typ == drivertype.DuckDB {
+		text := secret.Unescape(loc.Reveal())
+		path, _, _ := strings.Cut(strings.TrimPrefix(text, typ.String()+"://"), "?")
+		munged, mungeErr := location.MungeForDriver(typ, text)
+		if mungeErr != nil || munged != text && (!filepath.IsAbs(path) || strings.Contains(path, "..")) {
+			return "file path isn't absolute, or has .. in it"
+		}
 	}
 	return ""
 }

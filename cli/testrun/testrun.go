@@ -80,7 +80,7 @@ func New(ctx context.Context, tb testing.TB, from *TestRun) *TestRun { //nolint:
 
 	tr.Run, tr.Out, tr.ErrOut = newRun(ctx, tb, cfgStore, cacheDir)
 	if from != nil {
-		tr.Run.ScratchSrcFn = from.Run.ScratchSrcFn
+		tr.Run.ScratchEngine = from.Run.ScratchEngine
 	}
 	o := options.Merge(options.FromContext(ctx), tr.Run.Config.Options)
 	tr.Context = options.NewContext(ctx, o)
@@ -194,9 +194,9 @@ func (tr *TestRun) Reset() *TestRun {
 // UseDuckDBScratch makes sq use DuckDB instead of SQLite for its scratch DBs in
 // this run, and in runs created from it. Those runs can query a given document
 // source only once, unless ingest caching is disabled: see
-// run.Run.ScratchSrcFn.
+// run.Run.ScratchEngine.
 func (tr *TestRun) UseDuckDBScratch() *TestRun {
-	tr.Run.ScratchSrcFn = duckdb.NewScratchSource
+	tr.Run.ScratchEngine = duckdb.ScratchEngine{}
 	return tr
 }
 

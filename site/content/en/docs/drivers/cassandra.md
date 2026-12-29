@@ -46,7 +46,7 @@ only host. Leave out the user and password if the cluster doesn't require them.
 `sq` connects only to the hosts in the location, as `cqlsh` does. It doesn't look for the cluster's
 other nodes, which may not be reachable from your machine, or may be in another data center.
 
-To query another keyspace, use [`--src.schema`](/docs/source#source-override):
+To query another keyspace, use [`--src.schema`](/docs/source#override-the-schema):
 
 ```shell
 $ sq '@shop.orders | .[0:10]' --src.schema archive
@@ -224,7 +224,8 @@ NULL             1798028627886443
 ```
 
 `sq sql` doesn't apply the full scan rule. To query a table of another keyspace, qualify the table's
-name, or use `--src.schema`. `USE` has an effect only in a [script](#cql-scripts).
+name, or use `--src.schema`. `USE` applies to the statements after it in the same argument or
+[script](#cql-scripts).
 
 ### CQL scripts
 

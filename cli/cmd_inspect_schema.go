@@ -75,9 +75,11 @@ func inspectContracts() []schemagen.Contract {
 			Root:        catalogs,
 		},
 		{
-			Mode:        flag.InspectDBProps,
-			Title:       "sq inspect @src --dbprops --json",
-			Description: "Driver-specific database properties.",
+			Mode:  flag.InspectDBProps,
+			Title: "sq inspect @src --dbprops --json",
+			Description: "Driver-specific database properties, keyed by name. The keys and value types vary by driver " +
+				"and database version. Values may be scalars, objects, arrays or null. Some drivers mask " +
+				"recognized credentials.",
 			Root: schemagen.RootOf[map[string]any]().
 				WithExamples(metadataExample(exampleDBProperties), map[string]any{}),
 		},

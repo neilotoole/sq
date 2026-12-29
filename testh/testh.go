@@ -62,6 +62,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret/file"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/core/secret/op"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -231,17 +232,17 @@ func (h *Helper) init() {
 		// Helper.Source (for harness helpers that bypass Grips, e.g. the
 		// file-copy logic and openNew).
 		h.secretReg = newSecretRegistry()
-		h.grips = driver.NewGrips(h.registry, h.files, h.secretReg, sqlite3.NewScratchSource)
+		h.grips = driver.NewGrips(h.registry, h.files, h.secretReg, sqlite3.ScratchEngine{})
 		h.Cleanup.AddC(h.grips)
 
 		h.registry.AddProvider(drivertype.SQLite, &sqlite3.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Rqlite, &rqlite.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.DuckDB, &duckdb.Provider{Log: h.Log()})
-		h.registry.AddProvider(drivertype.Pg, &postgres.Provider{Log: h.Log()})
-		h.registry.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: h.Log()})
-		h.registry.AddProvider(drivertype.MySQL, &mysql.Provider{Log: h.Log()})
-		h.registry.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: h.Log()})
-		h.registry.AddProvider(drivertype.Oracle, &oracle.Provider{Log: h.Log()})
+		h.registry.AddProvider(drivertype.Pg, &postgres.Provider{Log: h.Log(), Scrubber: h.secretReg.Scrubber()})
+		h.registry.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: h.Log(), Scrubber: h.secretReg.Scrubber()})
+		h.registry.AddProvider(drivertype.MySQL, &mysql.Provider{Log: h.Log(), Scrubber: h.secretReg.Scrubber()})
+		h.registry.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: h.Log(), Scrubber: h.secretReg.Scrubber()})
+		h.registry.AddProvider(drivertype.Oracle, &oracle.Provider{Log: h.Log(), Scrubber: h.secretReg.Scrubber()})
 		h.registry.AddProvider(drivertype.Databricks, &databricks.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.BigQuery, &bigquery.Provider{Log: h.Log()})
@@ -1095,6 +1096,23 @@ func (h *Helper) QuerySQL(src *source.Source, db sqlz.DB, query string, args ...
 		return nil, err
 	}
 	return sink, nil
+}
+
+// ExecStmt runs text, which has one statement, with libsq.ExecStmt. It returns a sink for
+// each result.
+func (h *Helper) ExecStmt(grip driver.Grip, text string) (res libsq.StmtResult, sinks []*RecordSink, err error) {
+	h.T.Helper()
+	scripter, ok := grip.SQLDriver().(driver.Scripter)
+	require.True(h.T, ok)
+	stmt, err := sqlsplit.New(strings.NewReader(text), scripter.ScriptSupport().Rules).Next()
+	require.NoError(h.T, err)
+
+	res, err = libsq.ExecStmt(h.Context, grip, stmt, func(int) (libsq.RecordWriter, error) {
+		sink := &RecordSink{}
+		sinks = append(sinks, sink)
+		return output.NewRecordWriterAdapter(h.Context, sink), nil
+	})
+	return res, sinks, err
 }
 
 // QuerySLQ executes the SLQ query. Args are predefined variables for

@@ -192,13 +192,13 @@ func TestDoOpen_Timeouts(t *testing.T) {
 			ctxTimeout  time.Duration
 			wantErr     bool
 		}{
-			{name: "open_timeout_connect", slowPath: "/status", openTimeout: 200 * time.Millisecond, wantErr: true},
-			{name: "open_timeout_connect_nodes", slowPath: "/nodes", openTimeout: 200 * time.Millisecond, wantErr: true},
-			{name: "open_timeout_not_query", slowPath: "/db/query", openTimeout: 200 * time.Millisecond},
-			{name: "ctx_connect", slowPath: "/status", ctxTimeout: 200 * time.Millisecond, wantErr: true},
+			{name: "open_timeout_connect", slowPath: "/status", openTimeout: 700 * time.Millisecond, wantErr: true},
+			{name: "open_timeout_connect_nodes", slowPath: "/nodes", openTimeout: 700 * time.Millisecond, wantErr: true},
+			{name: "open_timeout_not_query", slowPath: "/db/query", openTimeout: 700 * time.Millisecond},
+			{name: "ctx_connect", slowPath: "/status", ctxTimeout: 700 * time.Millisecond, wantErr: true},
 			{name: "param_connect", slowPath: "/status", params: "timeout=1", wantErr: true},
 			{name: "param_query", slowPath: "/db/query", params: "timeout=1", wantErr: true},
-			{name: "param_long_query", slowPath: "/db/query", params: "timeout=5", openTimeout: 200 * time.Millisecond},
+			{name: "param_long_query", slowPath: "/db/query", params: "timeout=5", openTimeout: 700 * time.Millisecond},
 			{name: "defaults", slowPath: "/status"},
 		} {
 			t.Run(fmt.Sprintf("%s/insecure_%v", tc.name, insecure), func(t *testing.T) {

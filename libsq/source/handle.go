@@ -47,6 +47,9 @@ func ValidHandle(handle string) error {
 
 // ValidNewHandle checks whether a user can assign handle to a source.
 // Reserved handles are valid references, but cannot be assigned by users.
+//
+// It doesn't check that handle is lowercase, because that depends on which
+// names already exist. See [Collection.ValidNewHandle].
 func ValidNewHandle(handle string) error {
 	if err := ValidHandle(handle); err != nil {
 		return err
@@ -182,14 +185,15 @@ var handleTypeAliases = map[string]string{
 
 // SuggestHandle suggests a handle based on location and type.
 // If typ is TypeNone, the type will be inferred from loc.
-// If sq can't tell which part of loc is the password, or if typ is Postgres and loc
-// is neither a URL nor only a placeholder, the name is "source". The active group and
-// uniqueness suffix apply in either case.
+// If sq can't tell which part of loc is the password, or if it has a grammar for typ and
+// loc is neither one of typ's URLs nor only a placeholder, the name is "source". The active
+// group and uniqueness suffix apply in either case.
 //
 // If the base name (derived from loc) contains illegal handle runes,
 // those are replaced with underscore. If the handle starts with
 // a number or underscore, it will be prefixed with "h" (for "handle").
-// Thus "123.xlsx" becomes "@h123_xlsx".
+// Thus "123.xlsx" becomes "@h123_xlsx". The name is always lowercase, but the
+// active group is used as it is.
 func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, error) {
 	// Bare-placeholder Locations (e.g. "${env:PBDSN}") don't have a
 	// DSN to parse for the database name. Derive the handle from the
@@ -200,10 +204,13 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 		return finalizeSuggestedHandle(coll, name), nil
 	}
 
-	if _, ok := barePlaceholder(loc); !ok && typ == drivertype.Pg && !location.IsPostgresURL(loc) {
-		// ParseFields would take it for a file path, and the name would have all of
-		// it, such as "host=db password=hunter2".
-		return finalizeSuggestedHandle(coll, "source"), nil
+	if _, ok := barePlaceholder(loc); !ok && location.HasGrammar(typ) {
+		// ParseFields would take a keyword string for a file path, and the name would have
+		// all of it, such as "host=db password=hunter2". It does the same with a URL that has
+		// no scheme, such as "//alice:hunter2@h", which ClickHouse and Oracle allow.
+		if !location.Parse(typ, loc).IsURL() || !strings.Contains(loc, "://") {
+			return finalizeSuggestedHandle(coll, "source"), nil
+		}
 	}
 
 	if location.Parse(typ, loc).Ambiguous() {
@@ -272,8 +279,8 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 
 // finalizeSuggestedHandle takes a raw name and produces the final
 // "@[group/]<name>[<n>]" handle: it sanitizes runes that are illegal in
-// a handle, applies the 'h'-prefix rule for non-letter starts, the
-// active-group prefix, and the uniqueness-suffix loop.
+// a handle, lowercases it, applies the 'h'-prefix rule for non-letter
+// starts, the active-group prefix, and the uniqueness-suffix loop.
 func finalizeSuggestedHandle(coll *Collection, name string) string {
 	// Sanitize: the handle grammar (see handlePattern) permits only
 	// ASCII [a-zA-Z0-9_] in a segment, so every other rune becomes
@@ -291,7 +298,7 @@ func finalizeSuggestedHandle(coll *Collection, name string) string {
 			rs[i] = '_'
 		}
 	}
-	name = string(rs)
+	name = strings.ToLower(string(rs))
 
 	// if the name is empty, we use "h" (for "handle"), e.g "@h".
 	if name == "" {
@@ -302,12 +309,11 @@ func finalizeSuggestedHandle(coll *Collection, name string) string {
 		name = "h" + name
 	}
 
-	g := coll.ActiveGroup()
-	switch g {
-	case "/", "":
-		g = ""
-	default:
-		g += "/"
+	// If the active group no longer exists, which an older sq could cause, use
+	// the root group.
+	var g string
+	if active := coll.ActiveGroup(); active != RootGroup && coll.IsExistingGroup(active) {
+		g = active + "/"
 	}
 
 	base := "@" + g + name
@@ -319,12 +325,20 @@ func finalizeSuggestedHandle(coll *Collection, name string) string {
 	//  @actor
 	//  @actor2
 	//  @actor3
+	//
+	// A reserved name counts as taken: active.csv becomes @active2. In a
+	// group, the name can't be reserved, only the group can, and then every
+	// candidate would be.
+	taken := coll.lowercaseNames()
 	candidate := base
 	for count := 1; ; count++ {
 		if count > 1 {
 			candidate = base + strconv.Itoa(count)
 		}
-		if !coll.IsExistingSource(candidate) && !coll.IsExistingGroup(candidate[1:]) {
+		if g == "" && IsReservedHandle(candidate) {
+			continue
+		}
+		if !taken[strings.ToLower(candidate[1:])] {
 			return candidate
 		}
 	}

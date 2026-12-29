@@ -13,7 +13,7 @@ Examples:
 
 Commands:
   Sources     add  ls  src  group  mv  rm  ping
-  Data        inspect  explore  sql  diff  tbl  db
+  Data        inspect  explore  sql  diff  tbl
   Settings    config  driver  cache
   Tools       completion  version  jsonschema  skill  help
 
@@ -24,6 +24,12 @@ Common flags:
   -o, --output FILE  Write output to a file
       --src @HANDLE  Override active source for this query
   -v, --verbose      Print verbose output
+
+Exit codes:
+  0    Success, including a query that finds no rows
+  1    Error. Also, a failed "sq ping", or a difference found by "sq diff"
+  2    Any error in "sq diff"
+  Any  If sq runs a program that fails, such as an editor, that program's code
 
 More help:
   sq help COMMAND           Get help for a command

@@ -1,6 +1,6 @@
 ---
 title: Sources
-description: Sources
+description: Add, group, list, change and check the databases and files that sq works with.
 lead: ""
 draft: false
 images: []
@@ -9,144 +9,172 @@ toc: true
 url: /docs/source
 ---
 
-A _source_ is an individual data source, such as a database connection, or
-a CSV or Excel document.
+A _source_ is a database or file that `sq` can query, such as a Postgres database or a CSV file.
+This page shows how to add sources, organize them into groups, and choose the one that `sq` uses by
+default. It also explains how `sq` reads [files](#document-source).
 
 ## Overview
 
-A source has three main elements:
+A source has three main parts:
 
-- _**driver:**_ a [driver](/docs/drivers) type such as `postgres`, or `csv`.
-- _**handle:**_ such as `@sakila/pg`. A handle always starts with `@`. The handle is used to refer
-  to the data source. In `@sakila/pg`, `sakila` is a [group](#groups). Groups are optional, and can
-  be nested, as in `@prod/sakila/pg`.
-- _**location:**_ such as `postgres://user:p_ssW0rd@localhost/sakila`. For
-  a document source, _location_ may just be a file path, e.g. `/Users/neilotoole/sakila.csv`.
+- **Driver**: the type of source, such as `postgres` or `csv`. See [drivers](/docs/drivers).
+- **Handle**: the name that you use for the source, such as `@sales_db` or `@sakila/pg`.
+- **Location**: where the source is. For a database, this is usually a URL, such as
+  `postgres://alice:hunter2@db.acme.com/sales`. For a file, it's a path, such as
+  `/Users/alice/data/actor.csv`, or an HTTP URL.
 
-In the `sq.yml` [config](/docs/config) file, these elements manifest as:
+`sq` stores your sources in its [config file](/docs/config), `sq.yml`, under `collection.sources`.
+This is one entry from that list:
 
 ```yaml
-- handle: "@sakila/pg"
+- handle: "@sales_db"
   driver: postgres
-  location: postgres://user:p_ssW0rd@localhost/sakila
+  location: ${keyring:e7cfd0nwf3}
 ```
 
-{{< alert icon="👉" >}}
-When `sq` prints a location containing security credentials (such as the password in the
-postgres string above), the password is redacted by default. Thus, that location string
-would be printed as `postgres://user:xxxxx@localhost/sakila`.
+This source was added with `--store keyring`, so its location, which includes a password, is in your
+operating system's keyring instead of in `sq.yml`. `${keyring:e7cfd0nwf3}` is a placeholder that
+tells `sq` where to find it. See [Passwords](#passwords).
 
-You can override this behavior via the global `--reveal` flag, or by setting
-the [`secrets.reveal`](/docs/config#secretsreveal) config option to `true`. See
-[Secrets](/docs/secrets) for the full picture.
-{{< /alert >}}
+### Handles
 
-A location can also contain `${scheme:path}` placeholders that fetch the
-real value at connect time from the OS keyring, an environment variable,
-or a file:
+A handle starts with `@`, and can be a single name, such as `@sales_db`. If you have a lot of
+sources, you can also put them in [groups](#groups). In `@sakila/pg`, `sakila` is the group. Groups
+are optional.
+
+Each name starts with a letter, and the rest can be letters, digits or underscores. Letters must be
+lowercase:
+
+```shell
+$ sq add ./actor.csv --handle @Actor
+sq: invalid handle "@Actor": new name "Actor" must be lowercase
+```
+
+Older versions of `sq` allowed uppercase letters. If you have a handle such as `@MyData`, it still
+works, and so does a group such as `Dev`: you can still add a source to it. To change one to
+lowercase, use [`sq mv`](#move), as in `sq mv @MyData @mydata` or `sq mv Dev dev`.
+
+A handle can't have the same name as a group. For example, if you have `@sakila/pg`, you can't add a
+source called `@sakila`:
+
+```shell
+$ sq add ./actor.csv --handle @sakila
+sq: conflict: handle @sakila clashes with existing group "sakila"
+```
+
+The same goes for names that differ only by case. If you have an old handle `@Actor`, you can't add
+`@actor`.
+
+A few handles, such as `@active` and `@stdin`, are reserved.
+
+### Passwords
+
+When `sq` prints a location, it hides the password: `postgres://alice:xxxxx@db.acme.com/sales`. To
+show it, use the `--reveal` flag, or set the [`secrets.reveal`](/docs/config#secretsreveal) option
+to `true`.
+
+By default, if you add a source with a password, `sq` saves the password in `sq.yml`. To keep it out
+of the file, use [`sq add --store keyring`](/docs/cmd/add#storing-secrets-in-the-os-keyring). It
+saves the whole location in the keyring, and puts a placeholder in `sq.yml`, as in the
+[example above](#overview). `sq` gets the real location when it connects.
+
+A placeholder can also read from an envar, a file or 1Password, and can be just part of the
+location:
 
 ```yaml
-location: postgres://alice:${keyring:j2k7m3pxtz}@db/sakila
-location: postgres://alice:${env:DB_PROD_PASSWORD}@db/sakila
-location: postgres://alice:${file:/run/secrets/db_pw}@db/sakila
+location: postgres://alice:${env:SALES_PASSWORD}@db.acme.com/sales
 ```
 
-See [Secrets](/docs/secrets#placeholders) for the placeholder
-grammar, the three shipped schemes, and how to migrate inline-credential
-sources to the keyring with
-[`sq add --store keyring`](/docs/cmd/add) or
-[`sq config keyring migrate`](/docs/cmd/config-keyring-migrate).
+For a location with a placeholder, `--reveal` shows only the placeholder. Add
+[`--expand`](/docs/secrets#expanding-placeholders) to see the real location.
 
-`sq` provides a set of commands to [add](#add), [list](#list-sources), [rename](#move)
-and [remove](#remove) sources.
+See [Secrets](/docs/secrets#placeholders) for more.
 
 ## Add
 
-To add a source, use `sq add`. The command packs in a lot of functionality:
-see the [docs](/docs/cmd/add) for detail.
+Use [`sq add`](/docs/cmd/add) to add a source. For a file, you usually need only the path:
 
 ```shell
-# Add a postgres database
-$ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila/pg
-@sakila/pg  postgres  sakila@localhost/sakila
-
-# Add a CSV source, specifying the handle.
-$ sq add ./actor.csv --handle @actor
-
-# Add a postgres database, storing the conn string in the OS keyring
-# instead of inline in sq.yml.
-$ sq add --store keyring postgres://alice:p_ssW0rd@localhost/sales --handle @sales
-@sales  postgres  ${keyring:j2k7m3pxtz}
+$ sq add ./actor.csv
+@actor  csv  actor.csv
 ```
 
-### Location completion
-
-It can be difficult to remember the format of database URLs (i.e. the source **location**).
-To make life easier, `sq` provides shell completion for the `sq add LOCATION` field. To
-use it, just press `TAB` after `$ sq add`.
-
-For location completion to work, do not enclose the location in single quotes. However,
-this does mean that the inputted location string must escape special shell characters
-such as `?` and `&`.
+`sq` worked out the driver, and made a handle from the file name. To choose your own handle, use
+`--handle`. For a database that needs a password, use `-p`, and `sq` prompts you for it. That keeps
+the password out of your shell history.
 
 ```shell
-# Location completion not available, because location is in quotes.
-$ sq add 'postgres://sakila@192.168.50.132/sakila?sslmode=disable'
-
-# Location completion available: note the escaped ?.
-$ sq add postgres://sakila@192.168.50.132/sakila\?sslmode=disable
+$ sq add postgres://alice@db.acme.com/sales --handle @sales_db -p
+Password: [ENTER]
+@sales_db  postgres  alice@db.acme.com/sales
 ```
 
-The location completion mechanism suggests usernames, hostnames (from history),
-database names, and even values for query params (e.g. `?sslmode=disable`) for
-each supported database. It never suggests passwords.
+`sq` connects to the database before it adds the source. If it can't connect, it doesn't add the
+source. To add it anyway, use `--skip-verify`.
 
-{{< asciicast src="/casts/src-add-location-completion-pg.cast" poster="npt:0:8" idleTimeLimit=0.5 rows=6 speed=1.5 >}}
+With `-p`, the password is still saved in `sq.yml`. To save the location in the OS keyring instead,
+use [`--store keyring`](/docs/cmd/add#storing-secrets-in-the-os-keyring).
 
-## List sources
+<span id="location-completion"></span>
 
-Use [`sq ls`](/docs/cmd/ls) to list sources.
+If you don't remember the format of a database URL, press `TAB` as you type it. See
+[location completion](/docs/cmd/add#location-completion).
+
+## Groups
+
+If you have a lot of sources, you can organize them into _groups_. A group is the part of the handle
+before the last `/`: `@prod/sales` is in the group `prod`. Groups work like directories, and handles
+like files.
+
+For example, here are two sources in each of the groups `dev` and `prod`. [`sq ls`](#list-sources)
+lists them all, or just one group:
 
 ```shell
 $ sq ls
 @dev/customer   csv  customer.csv
-@dev/sales      csv  sales.csv
+@dev/sales*     csv  sales.csv
 @prod/customer  csv  customer.csv
 @prod/sales     csv  sales.csv
-```
 
-In practice, colorization makes things a little easier to parse.
-
-![sq ls](/images/sq_ls.png)
-
-Note that the `@dev/sales` source is highlighted. This means that it's
-the [active source](#active-source) (you can get the active source
-at any time via `sq src`).
-
-Pass the `-v` (`--verbose`) flag to see more detail:
-
-```shell
-$ sq ls -v
-HANDLE          ACTIVE  DRIVER  LOCATION                                                                   OPTIONS
-@dev/customer           csv     /Users/neilotoole/sakila-csv/customer.csv
-@dev/sales      active  csv     /Users/neilotoole/sakila-csv/sales.csv
-@prod/customer          csv     /Users/neilotoole/sakila-csv/customer.csv
-@prod/sales             csv     /Users/neilotoole/sakila-csv/sales.csv
-```
-
-`sq ls` lists the sources in the active group. By default, this is the root group, `/`. To list the
-sources in another group, name the group:
-
-```shell
-# List sources in the "prod" group.
 $ sq ls prod
 @prod/customer  csv  customer.csv
 @prod/sales     csv  sales.csv
 ```
 
-## List groups
+There's no command to create a group. A group exists as long as it has a source in it. To rename or
+remove a group, use [`sq mv`](#move) or [`sq rm`](#remove), which act on every source in the group.
 
-Use `sq ls -g` (`--group`) to list [groups](#groups) instead of sources.
+Groups can be nested, as in `@acme/prod/europe/sales`.
+
+### Active group
+
+The _active group_ is the group that [`sq ls`](/docs/cmd/ls) lists by default. At first, that's the
+root group, `/`, which contains all your sources. Use [`sq group`](/docs/cmd/group) to get or set
+the active group:
+
+```shell
+$ sq group
+/
+
+$ sq group dev
+dev
+
+$ sq ls
+@dev/customer  csv  customer.csv
+@dev/sales*    csv  sales.csv
+```
+
+You can still list another group, as in `sq ls prod`. That doesn't change the active group.
+
+If you add a source without `--handle`, `sq` puts it in the active group. For example, if `dev` is
+active, `sq add ./actor.csv` adds `@dev/actor`.
+
+To go back to the root group, use `sq group /`.
+
+### List groups
+
+Use `sq ls -g` (`--group`) to list groups instead of sources. It starts at the root group, even if
+another group is active.
 
 ```shell
 $ sq ls -g
@@ -155,71 +183,99 @@ dev
 prod
 ```
 
-See more detail by adding `-v`:
+To list one group and its subgroups, name the group, as in `sq ls -g dev`.
 
-![sq ls -gv](/images/sq_ls_gv_short.png)
-
-Like the plain `sq ls` command, you can pass an argument to `ls -g` to
-see just the subgroups of the argument.
+Add `-v` to count the sources and subgroups:
 
 ```shell
-$ sq ls -gv prod
+$ sq ls -gv
 GROUP  SOURCES  TOTAL  SUBGROUPS  TOTAL  ACTIVE
+/               4      2          2      active
+dev    2        2
 prod   2        2
 ```
 
+`SOURCES` and `SUBGROUPS` count only what's directly in the group. The `TOTAL` after each one also
+counts what's in its subgroups. Here, the root group has no sources of its own, but there are four
+in `dev` and `prod`.
+
+## List sources
+
+Use [`sq ls`](/docs/cmd/ls) to list the sources in the [active group](#active-group). The `*` marks
+the [active source](#active-source).
+
+```shell
+$ sq ls
+@dev/customer   csv  customer.csv
+@dev/sales*     csv  sales.csv
+@prod/customer  csv  customer.csv
+@prod/sales     csv  sales.csv
+```
+
+Add `-v` (`--verbose`) to see the full locations, and any [options](#change) set on each source:
+
+```shell
+$ sq ls -v
+HANDLE          ACTIVE  DRIVER  LOCATION                        OPTIONS
+@dev/customer           csv     /Users/alice/data/customer.csv
+@dev/sales      active  csv     /Users/alice/data/sales.csv
+@prod/customer          csv     /Users/alice/data/customer.csv
+@prod/sales             csv     /Users/alice/data/sales.csv
+```
+
+To list another group, name it, as in `sq ls prod`. To list all your sources when another group is
+active, use `sq ls /`.
+
 ## Active source
 
-The _active source_ is the source upon which `sq` acts if no other source is specified.
-
-By default, `sq` requires that the first element of a query be the source handle:
+The _active source_ is the one that `sq` uses if you don't name a source. For example, this query
+names its source:
 
 ```shell
-$ sq '@sakila/pg | .actor | .first_name, .last_name'
+$ sq '@sakila/pg | .actor | .first_name, .last_name | .[0:2]'
+first_name  last_name
+PENELOPE    GUINESS
+NICK        WAHLBERG
 ```
 
-But if an active source is set, you can omit the handle:
+If `@sakila/pg` is the active source, you can leave out the handle:
 
 ```shell
-$ sq '.actor | .first_name, .last_name'
+$ sq '.actor | .first_name, .last_name | .[0:2]'
+first_name  last_name
+PENELOPE    GUINESS
+NICK        WAHLBERG
 ```
 
-{{< alert icon="👉" >}}
-Various other commands (such as [`sq ls`](/docs/cmd/ls) and [`sq ping`](/docs/cmd/ping)) also make
-use of the active source.
-{{< /alert >}}
+Other commands, such as [`sq inspect`](/docs/inspect) and [`sq ping`](#ping), also use the active
+source.
 
-Use [`sq src`](/docs/cmd/src) to get or set the active source.
+Use [`sq src`](/docs/cmd/src) to get or set the active source:
 
 ```shell
-# Get active source
+# Get the active source.
 $ sq src
 @sakila/sl3
 
-# Set active source
+# Set the active source.
 $ sq src @sakila/pg
 @sakila/pg
 ```
 
 {{< alert icon="👉" >}}
-If no active source is set (like when you first start using `sq`), and
-you `sq add` a source, that source becomes the active source.
-
-When you `sq rm` the active source, there will no longer be an active source.
+If there's no active source when you add a source, the new source becomes the active source. If you
+remove the active source, there's no active source until you add or choose another.
 {{< /alert >}}
-
-Like the active source, there is an [active group](#groups). Use
-the equivalent [`sq group`](/docs/cmd/group) command to get or set the active group.
 
 ### Source override
 
 Many commands accept a source handle as an argument. If you omit it, `sq` uses the active source.
 
 ```shell
-# Inspect the @sakila/pg source
+# Inspect the @sakila/pg source.
 $ sq inspect @sakila/pg
 
-# Inspect the active source
+# Inspect the active source.
 $ sq inspect
 ```
 
@@ -227,39 +283,54 @@ Other commands, such as `sq sql`, don't take a handle. Use `--src` to override t
 a single command.
 
 ```shell
-# Execute a SQL query against the active source
+# Execute a SQL query against the active source.
 $ sq sql 'SELECT * FROM actor'
 
-# Execute a SQL query against the @sakila/pg source
+# Execute a SQL query against the @sakila/pg source.
 $ sq sql 'SELECT * FROM actor' --src @sakila/pg
 ```
 
-#### Catalog and schema
+<span id="catalog-and-schema"></span>
+
+### Override the schema
 
 By default, `sq` uses the [catalog and schema](/docs/concepts#schema--catalog) in the source's
 location, or else the database's own defaults. For example, a [Postgres](/docs/drivers/postgres)
-source defaults to the `public` schema. Use `--src.schema` to override them for a single command.
+source defaults to the `public` schema. Use `--src.schema` to override them for a single command. In
+these examples, the active source is `@sakila/pg`:
 
 ```shell
-# Use the "public" schema in the source's default catalog.
-$ sq sql 'SELECT * FROM products' --src.schema public
+# Use the "information_schema" schema.
+$ sq sql 'SELECT current_database(), current_schema()' --src.schema information_schema
+current_database  current_schema
+sakila            information_schema
 
-# Use the "public" schema in the "inventory" catalog.
-$ sq sql 'SELECT * FROM products' --src.schema inventory.public
+# Use the "public" schema in the "postgres" catalog.
+$ sq sql 'SELECT current_database(), current_schema()' --src.schema postgres.public
+current_database  current_schema
+postgres          public
 
-# Use the default schema in the "inventory" catalog. Note the trailing period.
-$ sq sql 'SELECT * FROM products' --src.schema inventory.
-
-# Combine --src and --src.schema.
-$ sq sql 'SELECT * FROM products' --src @sakila/pg --src.schema inventory.public
+# Use the default schema in the "postgres" catalog. Note the trailing period.
+$ sq sql 'SELECT current_database(), current_schema()' --src.schema postgres.
+current_database  current_schema
+postgres          public
 ```
 
-The trailing period also lets you list the schemas in a catalog other than the default:
+The trailing period also lets you list the schemas in another catalog:
 
 ```shell
-# List the schemas in the "inventory" catalog of @sakila/pg.
-$ sq inspect @sakila/pg --schemata --src.schema=inventory.
+$ sq inspect @sakila/pg --schemata --src.schema=postgres.
+SCHEMA
+information_schema
+pg_catalog
+public
 ```
+
+On SQL Server, `--src.schema` doesn't change the schema for `sq sql`, so put the schema in the SQL
+instead. See [SQL Server](/docs/drivers/sqlserver#native-sql-and-the-default-schema). Some
+databases, such as MySQL, don't have catalogs.
+
+To change the schema permanently, set `schema` in the [source's config](#change).
 
 `--src.schema` applies to only one source:
 
@@ -269,20 +340,67 @@ $ sq inspect @sakila/pg --schemata --src.schema=inventory.
 | A query that reads one source, such as `@other.actor`         | That source                                                |
 | A query that joins sources, including the active source       | The [active source](#active-source)                        |
 | A query that joins sources, but not the active source         | None: `sq` returns an error, because the flag is ambiguous |
-| Any other command                                             | The active source                                          |
+| Any other command that has the flag                           | The active source                                          |
 
-A document source, such as CSV, JSON or Excel, has no schemas, so `sq` rejects `--src.schema`
-for it. That includes data piped into `sq`, which becomes the [`@stdin`](/docs/query#stdin) source.
+A document source, such as CSV, JSON or Excel, has no schemas, so `sq` rejects `--src.schema` for
+it. That includes a document that you pipe into `sq`. You can use the flag with a piped SQLite or
+DuckDB database. See [`@stdin`](/docs/query#stdin).
+
+## Change
+
+To change a source's location or options, use [`sq config edit`](/docs/cmd/config-edit). It opens
+the source's config in your editor:
+
+```shell
+$ sq config edit @dev/sales
+```
+
+If the location is in the keyring, the editor shows only the placeholder. To change the location
+itself, use [`sq config keyring update`](/docs/cmd/config-keyring-update).
+
+To set one option, use [`sq config set`](/docs/cmd/config-set) with `--src`. This tells `sq` that
+the first row of `sales.csv` is a header. `sq ls -v` then shows the option:
+
+```shell
+$ sq config set --src @dev/sales ingest.header true
+
+$ sq ls -v
+HANDLE          ACTIVE  DRIVER  LOCATION                        OPTIONS
+@dev/customer           csv     /Users/alice/data/customer.csv
+@dev/sales      active  csv     /Users/alice/data/sales.csv     ingest.header=true
+@prod/customer          csv     /Users/alice/data/customer.csv
+@prod/sales             csv     /Users/alice/data/sales.csv
+```
+
+An option set on a source overrides the default for that source only. See
+[Config](/docs/config) for the options. To change a source's handle, [move](#move) it.
+
+## Move
+
+Use [`sq mv`](/docs/cmd/mv) to move or rename sources and groups. It works like the UNIX `mv`
+command, where sources are files and [groups](#groups) are directories.
+
+```shell
+# Rename a source.
+$ sq mv @dev/sales @dev/europe/sales
+@dev/europe/sales  csv  sales.csv
+
+# Move a source into a group. The group doesn't have to exist.
+$ sq mv @dev/customer dev/europe
+@dev/europe/customer  csv  customer.csv
+
+# Rename a group, and so all of its sources.
+$ sq mv dev/europe dev/europa
+dev/europa
+
+# Move a source to the root group.
+$ sq mv @dev/europa/sales /
+@sales  csv  sales.csv
+```
 
 ## Remove
 
-Use [`sq rm`](/docs/cmd/rm) to remove a source (or [group](#groups) of sources).
-
-{{< alert icon="👉" >}}
-Rest assured, `sq rm` only removes the reference to the source
-from `sq`'s configuration.
-It doesn't do anything destructive to the source itself.
-{{< /alert >}}
+Use [`sq rm`](/docs/cmd/rm) to remove a source, or a [group](#groups) of sources.
 
 ```shell
 # Remove a single source.
@@ -298,171 +416,31 @@ $ sq rm dev
 $ sq rm @prod/customer staging
 ```
 
-## Move
+{{< alert icon="👉" >}}
+`sq rm` only removes the source from `sq`'s config. It doesn't delete the database or file.
 
-Use `sq mv` to move (rename) sources and groups. `sq mv` works analogously
-to the UNIX `mv` command, where source handles are equivalent to files,
-and [groups](#groups) are equivalent to directories.
-
-```shell
-# Rename a source
-$ sq mv @dev/sales @dev/europe/sales
-@dev/europe/sales  csv  sales.csv
-
-# Move a source into a group (the group need not exist beforehand).
-$ sq mv @dev/customer dev/europe
-@dev/europe/customer  csv  customer.csv
-
-# Rename a group (and by extension, rename all of the group's sources).
-$ sq mv dev/europe dev/europa
-dev/europa
-```
+If the source's location is in the keyring, that entry stays there too, including any password. To
+delete it, use [`sq config keyring rm`](/docs/cmd/config-keyring-rm).
+{{< /alert >}}
 
 ## Ping
 
-Use [`sq ping`](/docs/cmd/ping) to check the connection health of your sources.
-If invoked without arguments, `sq ping` pings the active source. Otherwise, supply
-a list of sources or groups to ping.
+Use [`sq ping`](/docs/cmd/ping) to check that `sq` can connect to your sources. By default, it pings
+the active source:
 
 ```shell
-# Ping the active source.
 $ sq ping
-
-# Ping all sources.
-$ sq ping /
-
-# Ping @sakila/my, and sources in the "prod" and "staging" groups
-$ sq ping @sakila/my prod staging
+@sakila/pg     130ms  pong
 ```
 
-![sq ping](/images/sq_ping_sakila.png)
-
-## Groups
-
-If you find yourself dealing with a large number of sources, `sq` provides a
-simple mechanism to structure groups of sources. A typical handle looks like `@sales`.
-But if you use a path structure in the handle like `@prod/sales`,
-`sq` interprets that `prod` path as a _group_.
-
-For example, let's say you had two databases, `customer` and `sales`, and two
-environments, `dev` and `prod`. You might naively add sources `@dev_customer`,
-`@dev_sales`, `@prod_customer`, and `@prod_sales`.
+You can also name sources and groups. Use `sq ping /` for all your sources. If any of them fail,
+`sq ping` prints the reason, and exits with code `1`:
 
 ```shell
-# This example is using a CSV data source, but it could be postgres, mysql, etc.
-$ sq ls
-@dev_customer   csv  customer.csv
-@dev_sales      csv  sales.csv
-@prod_customer  csv  customer.csv
-@prod_sales     csv  sales.csv
+$ sq ping sakila
+@sakila/my       2ms  fail  ping @sakila/my: dial tcp [::1]:3399: connect: connection refused
+@sakila/pg     186ms  pong
 ```
-
-Now, if you have dozens (or hundreds) of sources, interacting with them
-becomes burdensome. Enter the _groups_ mechanism. Let's add these sources instead:
-`@dev/customer`, `@dev/sales`, `@prod/customer`, `@prod/sales`.
-
-```shell
-$ sq ls
-@dev/customer   csv  customer.csv
-@dev/sales      csv  sales.csv
-@prod/customer  csv  customer.csv
-@prod/sales     csv  sales.csv
-```
-
-So, the `_` char has been replaced with `/`... what's the big difference you ask?
-
-`sq` interprets `/`-separated path values in the handle as groups. By default,
-you start out in the root group, represented by `/`. Use `sq group` to see
-the active group:
-
-```shell
-$ sq group
-/
-```
-
-Now, let's set the active group to `dev`, and note the different behavior of `sq ls`:
-
-```shell
-# Set the active group to "dev".
-$ sq group dev
-dev
-
-# Now "sq ls" will only list the sources under "dev".
-$ sq ls
-@dev/customer  csv  customer.csv
-@dev/sales     csv  sales.csv
-```
-
-You can use `sq group /` to reset the active group to the root group. But you can
-also list the sources in a group without changing the active group:
-
-```shell
-$ sq ls prod
-@prod/customer  csv  customer.csv
-@prod/sales     csv  sales.csv
-```
-
-If you want to list the groups (as opposed to listing sources), use `ls -g`:
-
-```shell
-# Equivalent to "sq ls --group"
-$ sq ls -g
-/
-dev
-prod
-```
-
-As you can see above, there are three groups: `/` (the root group), `dev`, and `prod`.
-
-You're not restricted to one level of grouping. A handle such as `@mom_corp/prod/europe/sales`
-is perfectly valid, and the commands work intuitively. For example, to list all the subgroups
-of `mom_corp/prod`:
-
-```shell
-$ sq ls -g mom_corp/prod
-mom_corp/prod/europe
-mom_corp/prod/na
-mom_corp/prod/africa
-```
-
-{{< alert icon="👉" >}}
-Groups effectively form a hierarchy, like a filesystem, where source handles
-are equivalent to files, and groups are equivalent to directories.
-{{< /alert >}}
-
-When you have lots of sources and groups, use `sq ls -gv` (`--group --verbose`)
-to see more detail on the hierarchical structure.
-
-```shell
-$ sq ls -gv
-GROUP  SOURCES  TOTAL  SUBGROUPS  TOTAL  ACTIVE
-/               4      2          2
-dev    2        2                        active
-prod   2        2
-```
-
-Here's a real-world example:
-
-![sq ls -gv](/images/sq_ls_gv.png)
-
-If you want to get really crazy, try the JSON output (`sq ls -gj`).
-
-{{< alert icon="👉" >}}
-You may have noticed by now that groups are _implicit_. A group "exists" when
-there exists a source that has the group's path in the handle. Thus, there
-is no command to "add a group". However, you can rename ([move](#move))
-and [remove](#remove) groups.
-
-```shell
-# Rename a group, i.e. rename all the sources in the group.
-$ sq mv old/group new/group
-
-# Remove a group, i.e. remove all the sources in the group.
-$ sq rm my/group
-```
-
-These commands are effectively batch operations on the sources in each group.
-{{< /alert >}}
 
 ## Document source
 
