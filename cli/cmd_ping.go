@@ -108,7 +108,7 @@ func execPing(cmd *cobra.Command, args []string) error {
 
 				srcs = append(srcs, groupSrcs...)
 			default:
-				return errz.Errorf("invalid arg: %s", arg)
+				return errz.Errorf("invalid arg: %s", source.RedactArg(arg))
 			}
 		}
 	}

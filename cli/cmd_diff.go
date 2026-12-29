@@ -227,12 +227,12 @@ func execDiff(cmd *cobra.Command, args []string) error {
 
 	handle1, table1, err := source.ParseTableHandle(args[0])
 	if err != nil {
-		return errz.Wrapf(err, "invalid input (1st arg): %s", args[0])
+		return errz.Wrapf(err, "invalid input (1st arg): %s", source.RedactArg(args[0]))
 	}
 
 	handle2, table2, err := source.ParseTableHandle(args[1])
 	if err != nil {
-		return errz.Wrapf(err, "invalid input (2nd arg): %s", args[1])
+		return errz.Wrapf(err, "invalid input (2nd arg): %s", source.RedactArg(args[1]))
 	}
 
 	o, err := getOptionsFromCmd(cmd)
