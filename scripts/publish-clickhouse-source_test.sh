@@ -13,7 +13,9 @@
 #           file $tmp/fail.git-tag.
 #   tar     prints fixed content, since the script needs GNU tar.
 set -euo pipefail
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX RUNNER_TEMP
+# Keep the scratch repos separate from any repo that the caller's envars name.
+# shellcheck disable=SC2046  # One name per word.
+unset RUNNER_TEMP $(git rev-parse --local-env-vars)
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
@@ -376,6 +378,7 @@ start test_only_newest_earlier_archive_is_compared
 start test_unknown_commit_is_packed
 for filter in 'del(.annotations)' '.artifactType = "other"' '.layers += .layers' \
   '.layers[0].mediaType = "other"' \
+  '.annotations["io.sq.packaging-revision"] = "HEAD"' \
   '.annotations["org.opencontainers.image.revision"] = "other"'; do
   start test_unexpected_manifest_is_packed "$filter"
 done

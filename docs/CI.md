@@ -684,8 +684,8 @@ ClickHouse takes over 15 minutes, so the script reuses an archive when it can:
   `io.sq.packaging-revision` annotation names the `sq` commit it was published for. If the inputs
   below are the same at that commit and at `HEAD`, the script uploads only a new manifest, which
   points at the existing archive and names the new release's commit.
-- If an input has changed, there is no earlier archive, or its inputs can't be determined, the
-  script clones and packs ClickHouse.
+- If an input has changed, there is no earlier archive, its inputs can't be determined, or its
+  manifest isn't what the script expects, the script clones and packs ClickHouse.
 - A registry error fails the step. It is never treated as a missing archive.
 
 The inputs are:
