@@ -636,22 +636,14 @@ func TestDBWriter_TxFull_Unchanged(t *testing.T) {
 // in a NOT NULL column doesn't, because the default munge func replaces it
 // with the column's zero value.
 //
-// The error states the rows written. ClickHouse's native batch inserter
-// counts a failed Send as unconfirmed unless the server rejected the batch
-// with an exception, as it does for a CHECK violation, so it reports no
-// unconfirmed rows. rqlite
-// uses the default batch inserter with the default classifier, which counts
-// the failed batch, whose statement was submitted, as unconfirmed.
+// The error states the rows written, and has no unconfirmed rows: both drivers
+// recognize the error for a CHECK violation as the server rejecting the batch.
 func TestDBWriter_NoOpPartialFailure(t *testing.T) {
 	const lastBatchRows = 5
 
 	testCases := []struct {
 		handle string
 		ddl    string
-
-		// wantUnconfirmed is the clause, if any, that the error has for the
-		// failed batch.
-		wantUnconfirmed string
 	}{
 		{
 			handle: sakila.CH,
@@ -659,9 +651,8 @@ func TestDBWriter_NoOpPartialFailure(t *testing.T) {
 ENGINE = MergeTree ORDER BY id`,
 		},
 		{
-			handle:          sakila.RQ,
-			ddl:             `CREATE TABLE %s (id INTEGER NOT NULL, v TEXT NOT NULL CHECK (v <> 'bad'))`,
-			wantUnconfirmed: fmt.Sprintf("; %d rows in an unconfirmed batch", lastBatchRows),
+			handle: sakila.RQ,
+			ddl:    `CREATE TABLE %s (id INTEGER NOT NULL, v TEXT NOT NULL CHECK (v <> 'bad'))`,
 		},
 	}
 
@@ -712,8 +703,7 @@ ENGINE = MergeTree ORDER BY id`,
 
 			written, err := waitWithin(t, w, time.Minute)
 			require.Error(t, err)
-			wantPrefix := fmt.Sprintf("insert into %s: %d rows written%s: ", tbl, 2*batchRows,
-				tc.wantUnconfirmed)
+			wantPrefix := fmt.Sprintf("insert into %s: %d rows written: ", tbl, 2*batchRows)
 			require.True(t, strings.HasPrefix(err.Error(), wantPrefix),
 				"want prefix %q, got: %s", wantPrefix, err.Error())
 			require.Equal(t, 1, strings.Count(err.Error(), "rows written"), err.Error())
