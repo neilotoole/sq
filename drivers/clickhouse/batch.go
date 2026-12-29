@@ -135,6 +135,9 @@ type batchRun struct {
 	// unconfirmed is the row count of a batch whose outcome is unknown.
 	unconfirmed *atomic.Int64
 
+	// pending is the current batch, if it has been neither sent nor aborted.
+	pending chdriver.Batch
+
 	// msg is the progress bar message, and target names the destination
 	// in the log.
 	msg, target string
@@ -142,9 +145,6 @@ type batchRun struct {
 	// numCols is the number of values in a record, and batchSize the rows
 	// in a full batch.
 	numCols, batchSize int
-
-	// pending is the current batch, if it has been neither sent nor aborted.
-	pending chdriver.Batch
 }
 
 // abort aborts r.pending, if any, which releases its connection. It's the cleanup

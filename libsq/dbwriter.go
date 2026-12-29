@@ -64,6 +64,10 @@ type DBWriter struct {
 	// every replacement batch.
 	biCancel context.CancelFunc
 
+	// overdue is non-nil if a step of cleanUp didn't return in time. It's closed
+	// once the last step that cleanUp was given returns.
+	overdue <-chan struct{}
+
 	errs []error
 
 	// preWriteHooks are run by the Open method before any records are
@@ -88,10 +92,6 @@ type DBWriter struct {
 
 	// panicWait is defaultPanicWait, except in tests.
 	panicWait time.Duration
-
-	// overdue is non-nil if a step of cleanUp didn't return in time. It's closed
-	// once the last step that cleanUp was given returns.
-	overdue <-chan struct{}
 }
 
 // defaultPanicWait is how long DBWriter waits, after a panic, for each step that
