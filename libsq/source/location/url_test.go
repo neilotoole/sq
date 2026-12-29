@@ -62,6 +62,8 @@ func parseURL(t *testing.T, typ drivertype.Type, text string) (parts, params url
 		allowed = slices.ContainsFunc(hosts, hasLargePort) || slices.ContainsFunc(hosts, hasColonInHost)
 		if addr, err := netip.ParseAddr(hosts[0]); err == nil && typ == drivertype.MSSQL {
 			allowed = addr.Zone() != "" // go-mssqldb can connect to it if it has no zone.
+		} else if err == nil && typ == drivertype.MySQL && addr.Is6() {
+			allowed = addr.Zone() != "" || strings.HasSuffix(hosts[0], ":") // sq adds the port to that.
 		}
 	case "invalid host":
 		allowed = typ == drivertype.ClickHouse && slices.ContainsFunc(hosts, hasTextBeforeBracket)
@@ -126,6 +128,7 @@ func FuzzParseURL_MySQL(f *testing.F) {
 	addCorpus(f, drivertype.MySQL)
 	f.Add("mysql://alice:hun%40ter2@[::1]:3306/a%20b?tls=skip-verify&a;b&parseTime=true#f")
 	f.Add("mysql://alice@./mysql.sock")
+	f.Add("mysql://alice:pw@2001:db8::1/d")
 	f.Add("mysql://alice:pw@h:3306/sales%3Fapp_token%3Dt0ken?x=1")
 	f.Add("mysql://alice:pw@h:3306/x)%2Fsales")
 	f.Fuzz(func(t *testing.T, text string) {
@@ -183,6 +186,9 @@ func FuzzParseURL_MySQL(f *testing.F) {
 			port = ":3306"
 		}
 		addr := host + port
+		if ip, err := netip.ParseAddr(typedHosts(text)); err == nil && ip.Is6() {
+			addr = net.JoinHostPort(host, "3306") // It has no brackets, so there's no port.
+		}
 		if _, _, err = net.SplitHostPort(addr); err != nil {
 			addr = net.JoinHostPort(addr, "3306")
 		}
@@ -396,8 +402,9 @@ func hasLargePort(host string) bool {
 }
 
 // hasColonInHost returns true if there's a ":" in a host that has no brackets. The libraries
-// take what's after the last one for the port, and then can't connect to the rest. It can be
-// part of the password, as in "alice:hunter2:3306/d".
+// take what's after the last one for the port, and then can't connect to the rest, unless all of it
+// is an IPv6 address, for SQL Server and MySQL. It can be part of the password, as in
+// "alice:hunter2:3306/d".
 func hasColonInHost(host string) bool {
 	return !strings.HasPrefix(host, "[") && strings.Count(host, ":") > 1
 }

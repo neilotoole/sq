@@ -1369,7 +1369,7 @@ func TestRedact_ImplausiblePort(t *testing.T) {
 		"postgres://alice@2001:db8::/sakila", // pgx needs brackets.
 		"mysql://alice:hunter2/sakila",
 		"mysql://alice@[::1]hunter2/sakila",
-		"mysql://alice@2001:db8::/sakila", // net/url needs them too.
+		"mysql://alice@2001:db8::/sakila", // sq would add the port to the address.
 		"sqlserver://alice:hunter2?database=sakila",
 		"clickhouse://alice:hunter2/sakila",
 		"cassandra://alice@2001:db8::/sakila",
@@ -1697,6 +1697,9 @@ func TestNoDriver(t *testing.T) {
 		{"reports/me@home.csv", "xxxxx", "xxxxx"},
 		{"C:/data/me@home.csv", "C:/data/me@home.csv", "me@home.csv"},
 		{"C:/pw@tcp(h:3306)/d", "xxxxx", "xxxxx"},
+		{"C:/pw@tcp4(h:3306)/d", "xxxxx", "xxxxx"},
+		{`C:\pw@tcp6(h:3306)/d`, "xxxxx", "xxxxx"},
+		{"C:/pw@(h:3306)/d", "xxxxx", "xxxxx"},
 		{"alice/pw@h:1521/d", "xxxxx", "xxxxx"},
 		{"alice:pw@tcp(h:3306)/d", "xxxxx", "xxxxx"},
 		{"host=h password=pw", "xxxxx", "xxxxx"},

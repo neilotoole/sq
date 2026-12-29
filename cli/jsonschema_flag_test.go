@@ -39,6 +39,7 @@ func TestJSONSchemaFlag(t *testing.T) {
 		{"add/add", "add --store keyring -p postgres://demo@localhost/db --jsonschema"},
 		{"add/add", "add --driver databricks --store keyring " +
 			"token:EXAMPLE@h.cloud.databricks.com:443/sql/1.0/warehouses/abc --jsonschema"},
+		{"add/add", "add --driver mydriver foo://h/d --jsonschema"},
 		{"mv/mv--source", "mv @old @new --jsonschema"},
 		{"mv/mv--source", "mv @old prod --jsonschema"},
 		{"mv/mv--source", "mv @old/db / --jsonschema"},

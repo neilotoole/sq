@@ -35,6 +35,12 @@ func isUnknown(typ drivertype.Type) bool {
 	}
 }
 
+// IsKnownDriver returns false if typ is a wrong name, or a driver that the user defines. It returns
+// true for drivertype.None.
+func IsKnownDriver(typ drivertype.Type) bool {
+	return typ == drivertype.None || !isUnknown(typ)
+}
+
 var (
 	// urlScheme matches the start of a URL. If there's only one letter before the ":", it's a
 	// Windows drive.
@@ -49,8 +55,12 @@ var (
 	hostStart = regexp.MustCompile(`://|(?:^|[/\\])[A-Za-z][A-Za-z0-9+.-]+:/{1,2}`)
 
 	// mysqlHost matches a Windows path, or a login, that has what's before the host in the connection
-	// string of MySQL's library.
-	mysqlHost = regexp.MustCompile(`^[A-Za-z]:[/\\].*@(?:tcp|unix)\(`)
+	// string of MySQL's library, such as "@tcp(" or "@tcp4(".
+	mysqlHost = regexp.MustCompile(`^[A-Za-z]:[/\\].*@\w*\(`)
+
+	// jdbcURL matches a JDBC URL that has a param. It can follow a directory, because "sq add" makes a
+	// path absolute.
+	jdbcURL = regexp.MustCompile(`(?i)(?:^|[/\\])jdbc:.*=`)
 
 	// urlLogin matches a login after "://", whose password is up to the last "@" before a delimiter,
 	// as net/url reads it.
@@ -138,7 +148,7 @@ func (p parsed) hasPathLogin() bool {
 			return true
 		}
 	}
-	if passwordField.MatchString(name) && loginField.MatchString(name) {
+	if jdbcURL.MatchString(p.shape[file.start:]) || passwordField.MatchString(name) && loginField.MatchString(name) {
 		return true
 	}
 	for rest := name; ; {

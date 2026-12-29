@@ -19,7 +19,7 @@ type urlRules struct {
 	scheme     string // the only scheme, or "" for any
 	hostList   bool   // the hosts are a list, separated by commas
 	needsPort  bool
-	bareIPv6   bool // the host can be an IPv6 address without brackets, if it has no port
+	bareIPv6   bool // the host can be an IPv6 address without brackets: see isBareIPv6
 	needsHost  bool // no host can be empty
 	noFragment bool // a "#" with text after it is an error
 	anyCase    bool // the scheme can have upper-case letters
@@ -29,7 +29,7 @@ type urlRules struct {
 // urlGrammars has the rules for each driver whose locations are read by parseURL.
 var urlGrammars = map[drivertype.Type]urlRules{ //nolint:exhaustive
 	drivertype.MSSQL:      {scheme: "sqlserver", bareIPv6: true},
-	drivertype.MySQL:      {scheme: "mysql"},
+	drivertype.MySQL:      {scheme: "mysql", bareIPv6: true},
 	drivertype.ClickHouse: {hostList: true},
 	drivertype.Oracle:     {needsPort: true},
 	drivertype.Rqlite:     {scheme: "rqlite", needsHost: true},
@@ -110,8 +110,8 @@ func (p *parsed) parseURL(rules urlRules) *syntaxError {
 		if rules.hostList {
 			host.end = indexFrom(s[:slash], i, ",")
 		}
-		if text := s[host.start:host.end]; rules.bareIPv6 && isIPv6(text) && !strings.Contains(text, "%") {
-			// go-mssqldb takes all of it for the host, even if the end looks like a port.
+		if text := s[host.start:host.end]; rules.bareIPv6 && isBareIPv6(p.typ, text) {
+			// The driver takes all of it for the host, even if the end looks like a port.
 			p.bareIPv6 = true
 			p.parts = append(p.parts, part{kind: partHost, span: host})
 		} else if err := p.addURLHost(host, rules); err != nil {
@@ -263,4 +263,16 @@ func decodeEscape(s string) (decoded string, size int) {
 		return "", 0
 	}
 	return string([]byte{byte(c)}), 3
+}
+
+// isBareIPv6 returns true if host, which has no brackets, is an IPv6 address that the driver for typ
+// can connect to. To net/url, the last group of the address is a port. For MySQL, that must be
+// decimal digits, because sq adds the default port to the address if there's nothing after the last
+// ":", as in "2001:db8::".
+func isBareIPv6(typ drivertype.Type, host string) bool {
+	if !isIPv6(host) || strings.Contains(host, "%") {
+		return false
+	}
+	last := host[strings.LastIndexByte(host, ':')+1:]
+	return typ != drivertype.MySQL || last != "" && strings.Trim(last, "0123456789") == ""
 }

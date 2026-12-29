@@ -271,7 +271,11 @@ func validateAddArgs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = checkAddLocation(cmd, loc); err != nil {
+	check := checkAddLocation
+	if !location.IsKnownDriver(driverFlagType(cmd)) {
+		check = checkAddPlaceholder // The config, which can define the driver, isn't loaded.
+	}
+	if _, err = check(cmd, loc); err != nil {
 		return err
 	}
 	if !cmdFlagChanged(cmd, flag.AddStore) {
