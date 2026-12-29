@@ -2270,6 +2270,48 @@ func TestCmdAdd_StoreKeyringConfig_Placeholder(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_StoreKeyring_Connects verifies that sq connects with the same secrets after sq add or
+// migrate moves them to the keyring.
+func TestCmdAdd_StoreKeyring_Connects(t *testing.T) {
+	const user, password, token = "alice", "p@ss/$$w%:1", "a b&c$$d"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUser, gotPassword, _ := r.BasicAuth()
+		if gotUser != user || gotPassword != password || r.URL.Query().Get("token") != token {
+			http.Error(w, "wrong login", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("name,city\nbob,oslo\n"))
+	}))
+	t.Cleanup(server.Close)
+	u, err := url.Parse(server.URL + "/x.csv")
+	require.NoError(t, err)
+	u.User = url.UserPassword(user, password)
+	u.RawQuery = url.Values{"token": {token}}.Encode()
+	loc := secret.Escape(u.String())
+
+	for _, migrate := range []bool{false, true} {
+		t.Run(tu.Name("migrate", migrate), func(t *testing.T) {
+			gokeyring.MockInit()
+			tr := testrun.New(testh.New(t).Context, t, nil)
+			if migrate {
+				tr.Add(source.Source{Handle: "@h", Location: location.Parse(drivertype.CSV, loc)})
+				require.NoError(t, tr.Exec("config", "keyring", "migrate", "@h", "--yes"))
+			} else {
+				require.NoError(t, tr.Exec("add", loc, "--handle", "@h", "--driver", "csv", "--store", "keyring"))
+			}
+			src, err := tr.Run.Config.Collection.Get("@h")
+			require.NoError(t, err)
+			_, values := keyringValues(t, src.Location.Reveal())
+			require.Equal(t, []string{user, password, url.QueryEscape(token)}, values)
+
+			tr = testrun.New(testh.New(t).Context, t, tr)
+			require.NoError(t, tr.Exec("@h.data", "--csv", "--no-cache"))
+			require.Equal(t, "name,city\nbob,oslo\n", tr.Out.String())
+		})
+	}
+}
+
 // TestCmdAdd_StoreKeyring_RollBack verifies that sq add deletes each keyring entry that it added if
 // it can't save the source.
 func TestCmdAdd_StoreKeyring_RollBack(t *testing.T) {
