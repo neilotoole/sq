@@ -239,7 +239,9 @@ type StmtResult struct {
 }
 
 // ErrStmtClass is the error of ExecStmt for a statement that
-// driver.ScriptSupport.Classify refuses. The statement hasn't run.
+// driver.ScriptSupport.Classify refuses, because it can't run in a script, or because it
+// can't be classified. The statement hasn't run, and could still be valid by itself. If
+// it isn't, the error is from sqlsplit.NewClientDataError, and isn't ErrStmtClass.
 var ErrStmtClass = errors.New("statement can't be classified")
 
 // ExecStmt runs stmt, which was split from its SQL with the Rules of the driver of grip,
@@ -263,6 +265,9 @@ func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
 	support := scripter.ScriptSupport()
 	class, err := support.Classify(stmt)
 	if err != nil {
+		if sqlsplit.IsClientDataError(err) {
+			return res, err
+		}
 		return res, errz.Err(errors.Join(ErrStmtClass, err))
 	}
 	class.Query = class.Query || class.QueryAlone

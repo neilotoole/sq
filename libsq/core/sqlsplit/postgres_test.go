@@ -88,6 +88,7 @@ func TestSplitter_Postgres(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			_, _, err := splitBothRules(t, input, sqlsplit.Postgres())
 			require.EqualError(t, err, want)
+			require.Equal(t, strings.HasPrefix(input, "COPY "), sqlsplit.IsClientDataError(err))
 		})
 	}
 }
@@ -178,6 +179,7 @@ func TestCopyData(t *testing.T) {
 		t.Run("unterminated", func(t *testing.T) {
 			stmts, failed, err := splitRules(strings.NewReader(script), sqlsplit.Postgres())
 			require.EqualError(t, err, "unterminated COPY data")
+			require.True(t, sqlsplit.IsClientDataError(err))
 			require.Equal(t, sqlsplit.Stmt{Line: 2, Ordinal: 1}, failed)
 
 			// The reader of the data gets the error too.

@@ -40,7 +40,7 @@ func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 	}
 	intoTable, toStdout, err := sqlsplit.CopyTarget(stmt, sqlsplit.Postgres())
 	if err == nil && toStdout {
-		err = errz.New("COPY ... TO STDOUT is not supported")
+		err = sqlsplit.NewClientDataError("COPY ... TO STDOUT is not supported")
 	}
 	return driver.StmtClass{ChangesRows: intoTable}, err
 }
