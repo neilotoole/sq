@@ -112,6 +112,9 @@ pre.chroma .btn-copy {
   }
 
   &:focus-visible {
+    // Center the icon and label in the outline, without moving them.
+    top: 4px;
+    padding: 0 10px;
     outline: 2px solid #88c0d0;
     // Keep the outline clear of the first line.
     outline-offset: -4px;
