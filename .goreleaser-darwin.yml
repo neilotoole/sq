@@ -63,10 +63,11 @@ archives:
 # Both happen during "goreleaser build", before the binaries-darwin job uploads
 # them. See "macOS signing and notarization" in docs/CI.md.
 #
-# Without MACOS_SIGN_P12, as in a local build, this is skipped. It's also
-# skipped if the secret is missing in CI, and if notarization takes longer than
-# the timeout, GoReleaser only logs it. scripts/check-darwin-signature.sh fails
-# the release in both cases.
+# Without MACOS_SIGN_P12, as in a local build, this is skipped. If only a
+# MACOS_NOTARY_* value is empty, the binaries are signed but not notarized.
+# GoReleaser succeeds in both cases, so in CI scripts/check-darwin-signature.sh
+# catches a missing secret. GoReleaser does fail if Apple rejects a binary, or
+# takes longer than the timeout.
 notarize:
   macos:
     - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
@@ -90,5 +91,7 @@ notarize:
         key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
         key: "{{ .Env.MACOS_NOTARY_KEY }}"
         wait: true
-        # The maximum. Apple says 98% of submissions finish within 15 minutes.
-        timeout: 20m
+        # Per binary. Apple says 98% of submissions finish within 15 minutes.
+        # GoReleaser's API token lasts two minutes longer than this, and Apple
+        # allows a token at most 20 minutes, so don't raise it.
+        timeout: 18m

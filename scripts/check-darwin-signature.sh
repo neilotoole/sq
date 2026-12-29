@@ -5,9 +5,9 @@
 #   check-darwin-signature.sh <binary>...
 #
 # Run by the binaries-darwin release job on the GoReleaser output, so that a bad
-# signature stops the release before anything is published. GoReleaser can't be
-# relied on for this: it skips signing if the certificate is missing, and only
-# logs a message if notarization times out.
+# signature stops the job before it uploads the binaries. GoReleaser can't be
+# relied on for this: it skips signing if the certificate is missing, and
+# notarization if one of the notary secrets is, and succeeds either way.
 #
 # For each binary, checks that:
 #   - it has a valid signature from sq's Developer ID Application certificate,
@@ -48,18 +48,20 @@ trap 'rm -rf "$tmp"' EXIT
 
 fail=0
 
-# err reports a failed check for the binary being checked.
+# err reports a failed check for the binary being checked. An annotation only
+# shows its first line, so a multi-line message is joined into one.
 err() {
-  echo "::error::$bin: $1"
+  echo "::error::$bin: ${1//$'\n'/ }"
   fail=1
 }
 
 # is_notarized asks Apple whether the binary at $1 is notarized. The ticket
-# can't be stapled to a bare binary, so this needs the network.
+# can't be stapled to a bare binary, so this needs the network. If it fails,
+# notarized_err is codesign's last error, which may be about the lookup.
 is_notarized() {
   local i
   for ((i = 1; i <= notarized_attempts; i++)); do
-    if codesign --verify --check-notarization -R="notarized" "$1" 2> /dev/null; then
+    if notarized_err="$(codesign --verify --check-notarization -R="notarized" "$1" 2>&1)"; then
       return 0
     fi
     if [ "$i" -lt "$notarized_attempts" ]; then
@@ -72,6 +74,12 @@ is_notarized() {
 plutil -convert xml1 -o "$tmp/want.plist" "$entitlements"
 
 for bin in "$@"; do
+  # Without a slash, bash would run the sq on PATH instead of this file.
+  case "$bin" in
+    */*) ;;
+    *) bin="./$bin" ;;
+  esac
+
   if ! out="$(codesign --verify --strict -R="$requirement" "$bin" 2>&1)"; then
     err "not validly signed with the Developer ID certificate of team $team: $out"
     # The remaining checks would only repeat this failure.
@@ -103,7 +111,7 @@ for bin in "$@"; do
   if is_notarized "$bin"; then
     echo "ok: $bin: notarized"
   else
-    err "not notarized by Apple. If notarization timed out, rerun the job"
+    err "couldn't confirm that Apple notarized it. Check the MACOS_NOTARY_* secrets and GoReleaser's log. codesign said: $notarized_err"
   fi
 
   if version="$("$bin" --config "$tmp/config" version 2>&1)"; then

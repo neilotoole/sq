@@ -384,8 +384,8 @@ inside the zip, breaks Windows updates, and nothing on our side fails. If a chan
 
 The macOS binaries are [signed and notarized](./CI.md#macos-signing-and-notarization) with an Apple
 Developer ID certificate that lasts about a year. The current one expires on **January 28, 2028**.
-Once it expires, `binaries-darwin` fails and nothing can be released. Binaries that are already
-signed keep working, because their signatures are timestamped.
+Once it expires, `binaries-darwin` fails, and only the Docker images can be released. Binaries that
+are already signed keep working, because their signatures are timestamped.
 
 The Apple Developer Program membership also has to be renewed every year.
 
@@ -398,15 +398,38 @@ A few weeks before the certificate expires, the Apple account holder:
    the downloaded `.cer` in the login keychain. Don't revoke the old certificate: that would stop
    the binaries it signed from running.
 3. Exports the certificate and its private key together from Keychain Access as a
-   password-protected `.p12`.
-4. Updates the secrets. The second command prompts for the `.p12` password:
+   password-protected `.p12`, kept outside the repo. The old and new certificates have the same name,
+   so check that this is the new one. Homebrew's `openssl` can't read the file, so use the system's:
 
    ```shell
-   base64 -i sq-developer-id.p12 | gh secret set MACOS_SIGN_P12 -R neilotoole/sq
+   /usr/bin/openssl pkcs12 -in ~/.private_keys/sq-developer-id.p12 -nokeys -clcerts \
+     | /usr/bin/openssl x509 -noout -enddate
+   ```
+
+4. Tests it with a local build, which Apple notarizes. Run this from the repo root. It needs
+   GoReleaser Pro and the notarization key, a `.p8` file. The key's two IDs are on the
+   [App Store Connect API page](https://appstoreconnect.apple.com/access/integrations/api):
+
+   ```shell
+   (
+     printf 'p12 password: '; read -rs MACOS_SIGN_PASSWORD; echo
+     export MACOS_SIGN_PASSWORD
+     export MACOS_SIGN_P12="$(base64 -i ~/.private_keys/sq-developer-id.p12)"
+     export MACOS_NOTARY_KEY="$(base64 -i ~/.private_keys/AuthKey_<key-id>.p8)"
+     export MACOS_NOTARY_KEY_ID=<key-id> MACOS_NOTARY_ISSUER_ID=<issuer-id>
+     goreleaser build --snapshot --clean --single-target -f .goreleaser-darwin.yml &&
+       scripts/check-darwin-signature.sh dist-darwin/*/*/sq
+   )
+   ```
+
+5. Updates the secrets. The second command prompts for the `.p12` password:
+
+   ```shell
+   base64 -i ~/.private_keys/sq-developer-id.p12 | gh secret set MACOS_SIGN_P12 -R neilotoole/sq
    gh secret set MACOS_SIGN_PASSWORD -R neilotoole/sq
    ```
 
-5. Updates the expiry date above.
+6. Updates the expiry date above.
 
 The notarization key doesn't expire.
 

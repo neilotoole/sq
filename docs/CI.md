@@ -602,8 +602,8 @@ CI doesn't run `sq` on older macOS (see [`scripts/compat/`](../scripts/compat/RE
 macOS Gatekeeper blocks a binary downloaded with a browser unless it's signed with an Apple
 Developer ID certificate and notarized, which means Apple has scanned it. `binaries-darwin` does
 both on a release tag, through the `notarize:` block in `.goreleaser-darwin.yml`. It runs during
-`goreleaser build`, so `publish` archives binaries that are already signed. Homebrew builds `sq`
-from source, so this doesn't affect it.
+`goreleaser build`, so `publish` archives binaries that are already signed. Homebrew makes its own
+builds of `sq`, so this doesn't affect it.
 
 The binaries are signed as `Developer ID Application: Neil O'Toole (KY4LAGE98R)`. The five
 `MACOS_*` secrets are in the [secrets inventory](#secrets-inventory). Without `MACOS_SIGN_P12`, as in
@@ -620,11 +620,20 @@ exceptions, in [`packages/macos/sq.entitlements`](../packages/macos/sq.entitleme
 A new dependency that generates code or loads libraries may need another one. Keep comments out of
 the entitlements file, because it's embedded in the signature as is.
 
-GoReleaser doesn't fail if signing is skipped or if notarization times out, so
+GoReleaser fails if Apple rejects a binary or takes over 18 minutes, but not if a missing secret
+makes it skip signing or notarization. So
 [`scripts/check-darwin-signature.sh`](../scripts/check-darwin-signature.sh) then checks each binary's
-signature, team, hardened runtime, timestamp, entitlements and notarization, and that it starts. A
-failure stops the release before anything is published. If Apple's notary service was slow or
-[down](https://developer.apple.com/system-status/), rerun the job.
+signature, team, hardened runtime, timestamp, entitlements and notarization, and that it starts.
+
+If `binaries-darwin` fails, `publish` doesn't run, so there's no GitHub release and no package
+[channel](#channels) is updated. The [Docker images](#docker-images) don't wait for it, so they may
+already be public, including `latest`:
+
+- If Apple's notary service was slow or [down](https://developer.apple.com/system-status/), or a
+  secret was wrong, rerun the job. The Docker images are still right.
+- If the fix needs a commit, check ghcr.io and Docker Hub for the version's images before you move
+  the tag. If they're there, release the fix as a new patch version instead. A version's image tag
+  is never replaced, so `docker-publish` would fail.
 
 Apple can't attach its notarization ticket to a bare binary, so Gatekeeper looks it up online the
 first time the binary runs. To check a published binary on a Mac:
