@@ -105,8 +105,10 @@ func TestDetectCSVOrTSV_TwoColumns(t *testing.T) {
 			wantScore: scoreProbably,
 		},
 		{
-			name:      "log",
-			input:     "2026-12-29 10:00:00 INFO started\n2026-12-29 10:00:01 INFO loaded, 3 rows\n2026-12-29 10:00:02 ERROR failed\n",
+			name: "log",
+			input: "2026-12-29 10:00:00 INFO started\n" +
+				"2026-12-29 10:00:01 INFO loaded, 3 rows\n" +
+				"2026-12-29 10:00:02 ERROR failed\n",
 			wantType:  drivertype.CSV,
 			wantScore: scoreProbably,
 		},
