@@ -662,7 +662,7 @@ func locationError(src *source.Source, err error) error {
 - The strings at the end are errors of the library that have fixed text, with nothing from the
   location in them.
 
-The error starts with `invalid source location for @h`. What follows is the first of these that
+The error starts with, for example, `source @h: invalid mysql location`. What follows is the first of these that
 applies:
 
 | If                                                                                  | Reason                                  |

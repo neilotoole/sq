@@ -419,7 +419,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	}
 
 	if ru.DriverRegistry.ProviderFor(typ) == nil {
-		return errz.Errorf("unsupported driver type {%s}", typ)
+		return errz.Errorf("unsupported driver type {%s}", source.RedactArg(typ.String()))
 	}
 
 	// Check the option flags as soon as the driver type is known, so that an

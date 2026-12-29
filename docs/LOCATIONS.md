@@ -34,7 +34,8 @@ it. So it has a parser for each driver:
 | CSV and other documents | Go's `net/http`                                                                                                      | [Paths, and HTTP URLs](#files)                                                            |
 
 A driver that `sq` doesn't know has the grammar of a document. That's one that the user defines, or a
-name that's misspelled in `sq.yml`.
+wrong name in `sq.yml`, such as `mssql`. As the location can then be in any form, it's masked as it is
+with [no driver](#no-driver).
 
 If there's no driver, as when `sq add` hasn't found it yet, the scheme decides: `mysql://` gets
 MySQL's grammar, and `https://` gets that of a file's URL. See [No driver](#no-driver) for other text.
@@ -604,7 +605,8 @@ http     = ("http" | "https") "://" ...     (* as in the URL grammar, with one h
 Text that has no driver, and no scheme that `sq` knows, is never used to connect. It's read only so
 that `sq add` and errors can show it:
 
-- If it's a URL, such as `foo://h/x`, it's shown, but if it has a login, it's masked in full.
+- If it's a URL, such as `foo://h/x`, it's shown. But if it has a login, or a `=` in its path, it's
+  masked in full.
 - Otherwise, it's read as a path, which ends at the first `?`. Params after that are masked as they
   are for a file.
 - A path that could be a connection string is masked in full. That's so if it has a `=` in it, or a
@@ -612,7 +614,8 @@ that `sq add` and errors can show it:
   `/data/a=b.csv` or `./me@work.csv`, is shown, unless it has `password=` or `pwd=` in it.
 
 `source.RedactArg` uses these rules for a location that the user types in place of a handle, as in
-`sq ping rqlite://alice:hunter2@db`. The error then has `rqlite://alice:xxxxx@db`.
+`sq ping rqlite://alice:hunter2@db`. The error then has `rqlite://alice:xxxxx@db`. But a name with
+only a `=`, such as `prod=eu`, is shown, unless it's like `password=hunter2`.
 
 ## Checking the parsers against the libraries
 

@@ -994,9 +994,9 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			want: "rqlites://host/data#xxxxx",
 		},
 		{
-			name: "query-shaped path unchanged in fallback",
+			name: "param in the path of an unknown scheme",
 			loc:  "rqlites://host/report;token=summary.csv",
-			want: "rqlites://host/report;token=summary.csv",
+			want: "xxxxx",
 		},
 		{
 			// By URL rules, the only key is "caption".
@@ -1652,6 +1652,31 @@ func TestRedact_ParamWithUserinfo(t *testing.T) {
 }
 
 // TestNoDriver tests locations whose driver isn't known.
+// TestUnknownDriver tests the location of a driver that isn't one of sq's own. In sq.yml, that can be
+// a wrong name for one that is.
+func TestUnknownDriver(t *testing.T) {
+	for _, tc := range []struct {
+		typ       drivertype.Type
+		loc, want string
+	}{
+		{"sqlite", "/w/a.db?_auth_user=a&_auth_pass=synthetic", "/w/a.db?_auth_user=xxxxx&_auth_pass=xxxxx"},
+		{"mssql", "server=h;token=synthetic", "xxxxx"},
+		{"mssql", "data source=h;password=synthetic", "xxxxx"},
+		{"postgresql", "dbname=x password=synthetic", "xxxxx"},
+		{"postgresql", "postgres://alice:synthetic@h/d", "postgres://xxxxx"},
+		{"ora", "alice/synthetic@h", "xxxxx"},
+		{"myxml", "/data/me@home.xml", "/data/me@home.xml"},
+		{"myxml", "https://h/a.xml?token=synthetic", "https://h/a.xml?token=xxxxx"},
+	} {
+		for _, loc := range []location.Loc{location.Parse(tc.typ, tc.loc), location.ParseLiteral(tc.typ, tc.loc)} {
+			require.Equal(t, tc.want, loc.Display(), tc.loc)
+			for _, got := range []string{loc.String(), loc.Short(), loc.Stripped()} {
+				require.NotContains(t, got, "synthetic", tc.loc)
+			}
+		}
+	}
+}
+
 func TestNoDriver(t *testing.T) {
 	for _, tc := range []struct{ loc, want, wantShort string }{
 		{"@stdin", "@stdin", "@stdin"},
@@ -1667,6 +1692,7 @@ func TestNoDriver(t *testing.T) {
 		{"foo://alice@h/a.csv", "xxxxx", "xxxxx"},
 		{"foo://h:pw/a.csv", "xxxxx", "xxxxx"},
 		{"foo://h/d;password=pw", "xxxxx", "xxxxx"},
+		{"foo://h/d;token=pw", "xxxxx", "xxxxx"},
 		{"year=2026/a.csv", "xxxxx", "xxxxx"},
 		{"reports/me@home.csv", "xxxxx", "xxxxx"},
 		{"C:/data/me@home.csv", "C:/data/me@home.csv", "me@home.csv"},

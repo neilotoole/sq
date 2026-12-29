@@ -187,9 +187,9 @@ func (d locData) parse() parsed {
 	case syntaxHTTP:
 		p.err = p.parseURL(urlRules{needsHost: hasHTTPScheme(d.text)})
 		if !hasHTTPScheme(d.text) {
-			// The scheme can be part of the login, as in "token123://pw@h". And sq doesn't know what can be
-			// in the path, as in "foo://h;password=x".
-			p.hide = p.userinfo || passwordField.MatchString(p.shape[:indexFrom(p.shape, 0, "?#")])
+			// The scheme can be part of the login, as in "token123://pw@h". And there can be params before
+			// the "?", as in "foo://h;token=x".
+			p.hide = p.userinfo || strings.Contains(p.shape[:indexFrom(p.shape, 0, "?#")], "=")
 		}
 	case syntaxADO:
 		p.parseADO()

@@ -111,12 +111,16 @@ func ValidGroup(group string) error {
 // RedactArg returns arg, which should be the name of a source, group or table, as an error can show
 // it. The user can have typed a location in its place, which can have a password.
 func RedactArg(arg string) string {
-	if !strings.ContainsAny(arg, ":=") {
-		return arg
-	}
 	// Some commands add an "@" to the start of what the user typed.
 	typed := strings.TrimPrefix(arg, "@")
-	if shown := location.Parse(drivertype.None, typed).Display(); shown != typed {
+	if !strings.ContainsAny(typed, ":@;&, ") {
+		// It's not a location, unless it's only a password. A name can be typed wrong, as in "prod=eu".
+		if key, _, _ := strings.Cut(typed, "="); key == typed || !location.IsSecretQueryParam(key) {
+			return arg
+		}
+	}
+	// String also leaves out the path of an HTTP URL, which can be a token.
+	if shown := location.Parse(drivertype.None, typed).String(); shown != typed {
 		return shown
 	}
 	return arg
@@ -506,6 +510,11 @@ func ParseTableHandle(input string) (handle, table string, err error) {
 		return "", "", errz.New("empty input")
 	}
 
+	if shown := RedactArg(trimmed); shown != trimmed {
+		// Check it before it's split, because an error about a part of it could have the password.
+		return "", "", errz.Errorf("invalid handle/table input: %s", shown)
+	}
+
 	if strings.Contains(trimmed, ".") {
 		if trimmed[0] == '.' {
 			// starts with a period; so it's only the table name
@@ -519,7 +528,7 @@ func ParseTableHandle(input string) (handle, table string, err error) {
 		// input contains both handle and table
 		parts := strings.Split(trimmed, ".")
 		if len(parts) != 2 {
-			return "", "", errz.Errorf("invalid handle/table input: %s", RedactArg(input))
+			return "", "", errz.Errorf("invalid handle/table input: %s", input)
 		}
 
 		err = ValidHandle(parts[0])

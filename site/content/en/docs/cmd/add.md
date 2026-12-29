@@ -56,6 +56,9 @@ sq: invalid mysql location: invalid port at byte 15
 The error doesn't show the location, because that has the password in it. Byte 15 is where the
 port starts: `sq` takes `hunt` for a port, because it's between a `:` and a `/`.
 
+If the location has a [placeholder](/docs/secrets#placeholders), `sq` can check it only when it gets
+the value. With both `--driver` and `--skip-verify`, that's when you first use the source.
+
 To add an Oracle data source (experimental):
 
 ```shell

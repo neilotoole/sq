@@ -23,6 +23,18 @@ func isDocument(typ drivertype.Type) bool {
 	return typ != drivertype.None && !IsServer(typ) && !isFileDB(typ)
 }
 
+// isUnknown returns true if typ is drivertype.None, or isn't one of sq's own drivers. It can be one
+// that the user defines, or a wrong name in sq.yml, such as "mssql" or "sqlite". So the location can
+// be in any form, and more of it is masked.
+func isUnknown(typ drivertype.Type) bool {
+	switch typ { //nolint:exhaustive
+	case drivertype.CSV, drivertype.TSV, drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX:
+		return false
+	default:
+		return !IsServer(typ) && !isFileDB(typ)
+	}
+}
+
 var (
 	// urlScheme matches the start of a URL. If there's only one letter before the ":", it's a
 	// Windows drive.
@@ -83,7 +95,7 @@ func (p *parsed) parseFile() *syntaxError {
 	switch {
 	case refsEnd > 0 && strings.HasPrefix(s[refsEnd:], "&"):
 		end = refsEnd
-	case refsEnd > 0, !isDocument(p.typ):
+	case refsEnd > 0, isFileDB(p.typ), isUnknown(p.typ):
 		end = indexFrom(s, start, "?")
 	}
 	p.parts = append(p.parts, part{kind: partPath, span: span{start, end}})
@@ -115,7 +127,7 @@ func (p parsed) hasPathLogin() bool {
 	file := p.parts[0]
 	name, params := p.shape[file.start:file.end], p.shape[file.end:]
 
-	if p.typ == drivertype.None {
+	if isUnknown(p.typ) {
 		// It can be the connection string of any driver, such as "server=h;token=x", or for Oracle,
 		// "alice/hunter2@h".
 		delim := strings.IndexAny(name, ":/")
