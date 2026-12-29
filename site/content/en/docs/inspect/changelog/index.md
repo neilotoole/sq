@@ -3,7 +3,7 @@ title: Inspect output changelog
 linkTitle: Output changelog
 description: Changes to sq inspect output by release, and how to update your scripts.
 weight: 1227
-preview_revision: rev4
+preview_revision: rev5
 toc: true
 url: /docs/inspect/changelog
 ---
@@ -22,7 +22,7 @@ a change that can break a script.
 
 <div class="inspect-changelog">
 
-## Unreleased {#unreleased}
+## v0.60.0 {#v0-60-0}
 
 Check the keys and value types your scripts read from `--dbprops` on ClickHouse, Oracle, rqlite,
 SQLite and DuckDB. On rqlite, the server and SQLite versions now have separate fields. On SQL
@@ -31,6 +31,10 @@ tables. On Oracle and ClickHouse, the database properties now match the schema y
 whose saved schema doesn't exist is now an error. Check any script that reads parameters from
 `location`. For CSV, TSV and Excel files, check the column names and row counts of tables whose
 columns are all text.
+
+Upgrading from `v0.59.0`
+· [Previous JSON Schemas (rev4)](https://sq.io/jsonschema/rev4/schemacatalog.json)
+· [Current JSON Schemas (rev5)](https://sq.io/jsonschema/rev5/schemacatalog.json)
 
 ### All commands
 
@@ -127,6 +131,14 @@ These changes affect `sq inspect @sales --catalogs` ([field reference](/docs/ins
   is now the one marked as `active`. ([#2351])
 - SQLite, rqlite and [document sources](/docs/concepts#document-source) such as CSV: the output now
   lists one catalog, `default`. Before, the command returned an error. ([#1938])
+
+### JSON Schema comparison
+
+If you validate the output, or generate code from the [JSON Schemas](/docs/jsonschema), these are all
+the structural changes. The **Before** and **After** links open the JSON Schema for that output in
+each revision.
+
+{{< readfile file="v0.60.0.diff.md" required="true" >}}
 
 ## v0.59.0 {#v0-59-0}
 
