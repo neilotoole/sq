@@ -482,6 +482,7 @@ func TestSuggestHandle_Grammar(t *testing.T) {
 		{drivertype.MSSQL, "sqlserver://alice:pw@h?database=sakila", "@sakila"},
 		{drivertype.MySQL, "mysql://alice:pw@h/sakila", "@sakila"},
 		{drivertype.MySQL, "mysql://alice:${env:PW}@h/sakila", "@sakila"},
+		{drivertype.MySQL, "mysql://${env:LOGIN}@h/sakila", "@sakila"},
 		{drivertype.ClickHouse, "clickhouse://alice:pw@h/sakila", "@sakila"},
 		{drivertype.ClickHouse, "http://alice:pw@h:8123/sakila", "@sakila"},
 		{drivertype.Oracle, "oracle://alice:pw@h:1521/sakila", "@sakila"},

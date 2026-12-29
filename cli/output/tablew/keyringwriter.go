@@ -198,13 +198,13 @@ func migrateStatusLabel(status string) string {
 	}
 }
 
-// migrateDetail returns the DETAIL cell for a migrate row: the target
-// placeholder for a plan, the new location for a success, the error for a
+// migrateDetail returns the DETAIL cell for a migrate row: a preview of the
+// new location for a plan, the new location for a success, the error for a
 // failure, or the skip reason.
 func migrateDetail(r output.KeyringMigrateRow) string {
 	switch r.Status {
 	case output.KeyringMigrateStatusPlanned:
-		return "${keyring:<new-id>}"
+		return r.Preview
 	case output.KeyringMigrateStatusMigrated:
 		return r.NewLocation
 	case output.KeyringMigrateStatusFailed:

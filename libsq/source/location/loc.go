@@ -142,8 +142,13 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 // If l isn't resolved, its placeholders can supply what's missing, so an error
 // doesn't mean that it can't be used.
 func (l Loc) Err() error {
-	p, ok := l.data().parse()
-	if !ok || p.err == nil {
+	p, _ := l.data().parse()
+	return p.invalid()
+}
+
+// invalid returns the error that Err returns.
+func (p parsed) invalid() error {
+	if p.err == nil {
 		return nil
 	}
 	kind := string(p.typ)

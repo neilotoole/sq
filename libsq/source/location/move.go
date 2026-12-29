@@ -101,7 +101,7 @@ func (p parsed) secretsToMove(text string) ([]part, error) {
 		}
 	}
 	if p.err != nil {
-		return nil, errz.Errorf("invalid location: %s", p.err.reason())
+		return nil, p.invalid()
 	}
 	if !isFile && p.masked() {
 		return nil, errz.New("can't tell which part of the location is the secret")
