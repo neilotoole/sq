@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	sqldriver "database/sql/driver"
+	"errors"
 	"io"
 	"net/url"
 	"reflect"
@@ -206,6 +207,10 @@ var (
 type scrubConn struct {
 	impl    sqldriver.Conn
 	secrets []string
+
+	// dropEmptyResult is true if QueryContext returns rows without any columns for a
+	// statement that has no result. See isEmptyResult.
+	dropEmptyResult bool
 }
 
 // Prepare implements sqldriver.Conn.
@@ -303,7 +308,18 @@ func (c *scrubConn) QueryContext(ctx context.Context, query string, args []sqldr
 	if err != nil {
 		return nil, scrub(err, c.secrets)
 	}
-	return &scrubRows{impl: rows, secrets: c.secrets}, nil
+	scrubbed := &scrubRows{impl: rows, secrets: c.secrets}
+	if !c.dropEmptyResult || !isEmptyResult(scrubbed) {
+		return scrubbed, nil
+	}
+	if err = scrubbed.peek(); errors.Is(err, io.EOF) {
+		return noRows{}, scrubbed.Close()
+	}
+	if err != nil {
+		_ = scrubbed.Close()
+		return nil, err
+	}
+	return scrubbed, nil
 }
 
 // ExecContext implements sqldriver.ExecerContext.
@@ -425,7 +441,41 @@ var (
 type scrubRows struct {
 	impl    sqldriver.Rows
 	secrets []string
+
+	// peeked is the first row, if peek has read it and Next hasn't returned it yet.
+	peeked []sqldriver.Value
 }
+
+// isEmptyResult returns true if rows have the column that the warehouse returns for a
+// statement without a result, such as a BEGIN ... END block without a query. There's
+// then no row either. With one, it's a query that named its column that way.
+func isEmptyResult(rows *scrubRows) bool {
+	cols := rows.Columns()
+	return len(cols) == 1 && cols[0] == "Result" && rows.ColumnTypeDatabaseTypeName(0) == "STRING"
+}
+
+// peek reads the first row, which Next then returns. The error is io.EOF if there's
+// none.
+func (r *scrubRows) peek() error {
+	row := make([]sqldriver.Value, len(r.Columns()))
+	if err := r.Next(row); err != nil {
+		return err
+	}
+	r.peeked = row
+	return nil
+}
+
+// noRows is a sqldriver.Rows without columns.
+type noRows struct{}
+
+// Columns implements sqldriver.Rows.
+func (noRows) Columns() []string { return nil }
+
+// Close implements sqldriver.Rows.
+func (noRows) Close() error { return nil }
+
+// Next implements sqldriver.Rows.
+func (noRows) Next([]sqldriver.Value) error { return io.EOF }
 
 // Columns implements sqldriver.Rows.
 func (r *scrubRows) Columns() []string {
@@ -440,6 +490,11 @@ func (r *scrubRows) Close() error {
 // Next implements sqldriver.Rows. The io.EOF that ends the rows is returned
 // unchanged.
 func (r *scrubRows) Next(dest []sqldriver.Value) error {
+	if r.peeked != nil {
+		copy(dest, r.peeked)
+		r.peeked = nil
+		return nil
+	}
 	return scrub(r.impl.Next(dest), r.secrets)
 }
 

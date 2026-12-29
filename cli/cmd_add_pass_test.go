@@ -35,8 +35,8 @@ func TestCmdAdd_Placeholder_Pass(t *testing.T) {
 
 			src, err := tr.Run.Config.Collection.Get("@sakila_pg")
 			require.NoError(t, err)
-			require.Equal(t, "${pass://db/sakila_pg}", src.Location)
-			require.Equal(t, drivertype.Pg, src.Type)
+			require.Equal(t, "${pass://db/sakila_pg}", src.Location.Reveal())
+			require.Equal(t, drivertype.Pg, src.Type())
 		})
 	}
 }
@@ -54,6 +54,6 @@ func TestCmdAdd_Placeholder_Pass_ExplicitDriver(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get("@sakila_pass")
 	require.NoError(t, err)
-	require.Equal(t, "${pass://db/sakila/dsn}", src.Location)
-	require.Equal(t, drivertype.Pg, src.Type)
+	require.Equal(t, "${pass://db/sakila/dsn}", src.Location.Reveal())
+	require.Equal(t, drivertype.Pg, src.Type())
 }

@@ -58,11 +58,11 @@ classDiagram
 
         class `source.Source` {
             +string Handle
-            +drivertype.Type Type
-            +string Location
+            +Loc Location
             +string Catalog
             +string Schema
             +options.Options Options
+            +Type() Type
         }
 
         class `drivertype.Type` {
@@ -104,7 +104,7 @@ classDiagram
             -map~gripCacheKey,Grip~ grips
             +Open(ctx, *Source, AccessMode) Grip
             +OpenIngest(ctx, *Source, ...) Grip
-            +OpenJoin(ctx, ...*Source) Grip
+            +NewScratch(ctx, ScratchRole) *Scratch
             +Close() error
         }
 
@@ -113,6 +113,8 @@ classDiagram
             +DB(ctx) *sql.DB
             +Source() *Source
             +SQLDriver() SQLDriver
+            +BackingSource() *Source, bool
+            +QualifyTable(tblName) tablefq.T
             +SourceMetadata(ctx, noSchema) *metadata.Source
             +Close() error
         }
@@ -450,9 +452,11 @@ The gaps that table papers over:
    in `drivers/json/ingest.go`.
 5. **Header row detection**: CSV, TSV and XLSX all use `driver.DetectHeaderRow` in
    `libsq/driver/ingest.go`. The first row is a header if, in some column, its value is a different
-   kind from the values below it and doesn't fit them. It builds on `driver.DetectHeaderKinds`,
-   which uses `driver.HeaderDetectKind` to count UUIDs as text and compare numeric kinds alike,
-   even when a column needs text storage to preserve integer precision.
+   kind from the values below it and doesn't fit them. If every column with values below the first
+   row is text, the first row is a header unless it looks like data (`isTextHeader`).
+   `DetectHeaderRow` builds on `driver.DetectHeaderKinds`, which uses `driver.HeaderDetectKind` to
+   count UUIDs as text and compare numeric kinds alike, even when a column needs text storage to
+   preserve integer precision.
 6. **Output writers**: the record writers under `cli/output/` that switch on kind, such as
    `tablew`, `xlsxw`, `xmlw` and `yamlw`.
 7. **Insert munging**: `DefaultInsertMungeFunc` and `mungeSetZeroValue` in
@@ -469,8 +473,8 @@ The gaps that table papers over:
 
 ## Driver Framework
 
-The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go) and
-[`grip.go`](../libsq/driver/grip.go):
+The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go),
+[`grip.go`](../libsq/driver/grip.go) and [`scratch.go`](../libsq/driver/scratch.go):
 
 - **`Provider`** is a factory: `DriverFor(drivertype.Type)` returns a `Driver`. One provider can
   serve several types (the CSV provider serves `csv` and `tsv`).
@@ -480,10 +484,17 @@ The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go) and
 - **`SQLDriver`** extends `Driver` with about thirty methods: the `Dialect` and `Renderer`, schema
   and catalog listing, `RecordMeta`, DDL (`CreateTable`, `AlterTableAddColumn`, `DropTable`, ...)
   and insert and update statements. Document drivers don't implement it.
-- **`Grip`** is an open source: its `*sql.DB`, its `SQLDriver` and its metadata. `driver.Grips`
-  caches connections by source handle, catalog and schema overrides, and access mode. It also
-  manages the scratch databases that document drivers ingest into (`OpenIngest`) and the join
-  database for cross-source queries (`OpenJoin`).
+- **`Grip`** is an open source: its `*sql.DB`, its `SQLDriver` and its metadata. Its `QualifyTable`
+  decides the name that a query uses for one of the source's tables. Its `BackingSource` says which
+  database holds the data, and whether that's open read-only. For a document source, that's the
+  database that the document was ingested into. `driver.Grips` caches connections by source handle,
+  catalog and schema overrides, and access mode. It also manages the scratch databases that document
+  drivers ingest into (`OpenIngest`), and those that execute queries, such as cross-source joins
+  (`NewScratch`).
+- **`ScratchEngine`** is a type of database that `sq` can use for its scratch databases. It
+  supplies the database's source, creates the tables that rows are copied to, writes a value as SQL,
+  and says whether a column can hold a value exactly. `sq` uses SQLite's, `sqlite3.ScratchEngine`.
+  DuckDB has one too, which only tests use so far.
 
 Every driver `sq` ships is registered with the `driver.Registry` in `FinishRunInit`, in
 [`cli/run.go`](../cli/run.go), which is the definitive list. SQL drivers' providers take only a
@@ -493,6 +504,30 @@ a scratch database rather than querying in place, and each registers a type dete
 too. The test harness registers the same providers in [`testh/testh.go`](../testh/testh.go).
 
 ## Query Building & Rendering
+
+A query is planned before it's executed. [`pipeline`](../libsq/pipeline.go) opens the sources,
+renders the SQL and returns a [`queryPlan`](../libsq/exec_plan.go), which has three parts:
+
+- **The target:** the database that the final query executes on. It's either a source or a new
+  scratch database: the join DB, or an ephemeral DB for a query that has no table.
+- **The reads:** how to read each table that the final query needs in the scratch database
+  (`driver.PlanTableRead`). There are none if the target is a source.
+- **The final query.**
+
+Planning creates no scratch database and doesn't read the rows of the query's tables. It can query a
+source for metadata, such as the names of a table's columns, and opening a document source can
+ingest it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the plan.
+
+`ExecSLQ` executes the plan:
+
+1. If the target is a scratch database, a [`joinEngine`](../libsq/join_engine.go) creates it, with
+   each read available as a table. `sq` has one engine, `copyEngine`, which copies the rows. The
+   interface leaves room for an engine that attaches a source's file instead.
+2. It executes the statements that have to come before the query on the same connection, if any. Some
+   are the caller's, such as those that start a transaction for `sq diff`. Others are from rendering
+   the query, such as MySQL's that set a variable. If planning needed that connection to check a
+   column, it has already executed the caller's.
+3. It executes the final query, and then any statements that clean up after it.
 
 [GRAMMAR.md](./GRAMMAR.md#how-slq-becomes-sql) covers the path from SLQ text to a typed
 [`ast.AST`](../libsq/ast/ast.go): a list of segments, each holding nodes such as
@@ -568,8 +603,8 @@ asks the driver how to read each table. [Planning](../libsq/tableread.go) ·
   driver plans all of it: the columns, filters, order, row range, `unique` or `count`. If that plan
   is complete, the source executes it.
 - **Staged.** Otherwise, the driver plans a read of each table, with the columns and filters that
-  the query needs. The pipeline copies the rows to the scratch database, which executes the SQL, as
-  for a cross-source join.
+  the query needs. The rows are copied to the scratch database, which executes the SQL, as for a
+  cross-source join.
 
 A term of the `where` is a filter only if every row of the result has to meet it. So it's a term of
 the top-level `&&`, and its table isn't one that an outer join pads with `NULL`s. The scratch

@@ -21,9 +21,24 @@ type LiteralNode struct {
 	baseNode
 }
 
+// NewLiteralNode returns a LiteralNode that isn't part of an AST. The text is
+// that of the literal in an SLQ query, such as "null", "-1.5" or "\"a\"".
+func NewLiteralNode(typ LiteralType, text string) *LiteralNode {
+	return &LiteralNode{typ: typ, baseNode: baseNode{text: text}}
+}
+
 // String returns a log/debug-friendly representation.
 func (n *LiteralNode) String() string {
 	return nodeString(n)
+}
+
+// Text implements ast.Node.
+func (n *LiteralNode) Text() string {
+	if n.ctx == nil {
+		// The node is from NewLiteralNode.
+		return n.text
+	}
+	return n.baseNode.Text()
 }
 
 // LiteralType returns the literal type (number, string, etc).

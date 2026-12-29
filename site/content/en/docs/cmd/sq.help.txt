@@ -88,7 +88,6 @@ Available Commands:
   sql         Execute DB-native SQL query or statement
   diff        BETA: Compare sources, or tables
   tbl         Useful table actions (copy, truncate, drop)
-  db          Useful database actions
   config      Manage config
   driver      Manage drivers
   cache       Manage cache
@@ -99,10 +98,12 @@ Available Commands:
   help        Show help or describe commands as JSON
 
 Query flags:
-      --src @HANDLE        Override active source for this query
-      --src.schema SCHEMA  Override the schema or catalog for this query
-      --render-sql         Render the SLQ to SQL without executing it
-      --arg NAME VALUE     Set a query variable to a string
+      --src @HANDLE         Override active source for this query
+      --src.schema SCHEMA   Override the schema or catalog for this query
+      --render-sql          Render the SLQ to SQL without executing it
+      --arg NAME VALUE      Set a query variable to a string
+      --argjson NAME VALUE  Set a query variable to a JSON number, boolean, null
+                            or string
 
 Output format flags:
   -f, --format NAME  Specify output format (default "text")
@@ -179,12 +180,12 @@ Display flags:
   -v, --verbose      Print verbose output
 
 Configuration flags:
-      --config PATH  Load config from here
-      --expand       Resolve ${scheme:path} placeholders to their underlying
-                     values
-      --no-redact    Don't redact passwords in output (deprecated, use --reveal)
-      --reveal       Show secret values in output (don't redact passwords; print
-                     keyring values)
+      --config DIR  Use the config in this directory
+      --expand      Resolve ${scheme:path} placeholders to their underlying
+                    values
+      --no-redact   Don't redact passwords in output (deprecated, use --reveal)
+      --reveal      Show secret values in output (don't redact passwords; print
+                    keyring values)
 
 Diagnostic flags:
       --debug.pprof MODE     pprof profiling mode (default "off")
@@ -203,10 +204,17 @@ General flags:
 
 Boolean flags accept =true or =false. For example, --verbose=false.
 
+Exit codes:
+  0    Success, including a query that finds no rows
+  1    Error. Also, a failed "sq ping", or a difference found by "sq diff"
+  2    Any error in "sq diff"
+  Any  If sq runs a program that fails, such as an editor, that program's code
+
 More help:
   sq help COMMAND           Get help for a command
   sq help flags             Browse all query and global flags
   sq help examples          See more examples
   sq help --all             Show the full reference
+  sq help --json            Describe all commands as JSON
 
 Documentation: https://sq.io

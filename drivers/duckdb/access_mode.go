@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // accessModeKey is the DuckDB DSN query-string key controlling open mode.
@@ -72,11 +73,11 @@ func parseLocation(loc string) (parts locationParts, ok bool) {
 // memory, because then there's nothing to protect. An unknown value, such as
 // READONLY, counts as READ_ONLY: DuckDB refuses it if it isn't ignored.
 func checkAccessMode(src *source.Source) error {
-	if filePathFromLocation(src.Location) == "" {
+	if filePathFromLocation(src.Location.Reveal()) == "" {
 		return nil
 	}
 
-	parts, _ := parseLocation(src.Location)
+	parts, _ := parseLocation(src.Location.Reveal())
 	for _, param := range strings.FieldsFunc(parts.ignored, func(r rune) bool {
 		return strings.ContainsRune("&;#?", r)
 	}) {
@@ -206,6 +207,21 @@ func ApplyReadOnlyToLocation(loc string, explicit bool) (out string, changed boo
 	return Prefix + parts.path + "?" + query + accessModeKey + "=READ_ONLY", true
 }
 
+// opensReadOnly returns true if doOpen, given src and mode, opens the database
+// read-only.
+func opensReadOnly(src *source.Source, mode driver.AccessMode) bool {
+	loc := src.Location.Reveal()
+	if mode.IsReadOnly() {
+		loc, _ = ApplyReadOnlyToLocation(loc, mode == driver.ModeReadOnlyExplicit)
+	}
+	parts, ok := parseLocation(loc)
+	if !ok || parts.hashInPath || filePathFromLocation(loc) == "" {
+		return false
+	}
+	_, accessMode, _ := accessModeParam(parts.params)
+	return strings.EqualFold(accessMode, "READ_ONLY")
+}
+
 // checkReadOnlyPath returns an error if src must be opened read-only but can't
 // be, because its file path contains "#", and so duckdb-go ignores its params
 // (see parseLocation). Escaping the "#" doesn't help: duckdb-go doesn't
@@ -213,7 +229,7 @@ func ApplyReadOnlyToLocation(loc string, explicit bool) (out string, changed boo
 // the location sets access_mode=READ_ONLY. For ModeReadOnly, which is only a
 // preference, checkReadOnlyPath returns nil, and the file is opened for writing.
 func checkReadOnlyPath(src *source.Source, mode driver.AccessMode) error {
-	parts, _ := parseLocation(src.Location)
+	parts, _ := parseLocation(src.Location.Reveal())
 	if !parts.hashInPath {
 		return nil
 	}
@@ -229,10 +245,10 @@ func checkReadOnlyPath(src *source.Source, mode driver.AccessMode) error {
 // location. This one asks DuckDB, in case that's wrong. It does nothing for an
 // in-memory database, which can't be read-only.
 func checkOpenedReadOnly(ctx context.Context, src *source.Source, db *sql.DB, mode driver.AccessMode) error {
-	if filePathFromLocation(src.Location) == "" {
+	if filePathFromLocation(src.Location.Reveal()) == "" {
 		return nil
 	}
-	accessMode, _ := ExplicitAccessMode(src.Location)
+	accessMode, _ := ExplicitAccessMode(src.Location.Reveal())
 	if mode != driver.ModeReadOnlyExplicit && !strings.EqualFold(accessMode, "READ_ONLY") {
 		return nil
 	}
@@ -257,8 +273,8 @@ var _ driver.ReadOnlyConflictDetector = (*driveri)(nil)
 // READ_ONLY by the driver when the request is explicit (see
 // ApplyReadOnlyToLocation), and READ_ONLY already agrees. The returned
 // descriptor echoes the access_mode value as the user typed it.
-func (d *driveri) DetectReadOnlyConflict(loc string) (conflict string, ok bool) {
-	parts, _ := parseLocation(loc)
+func (d *driveri) DetectReadOnlyConflict(loc location.Loc) (conflict string, ok bool) {
+	parts, _ := parseLocation(loc.Reveal())
 	key, mode, has := accessModeParam(parts.params)
 	if !has || !strings.EqualFold(mode, "READ_WRITE") {
 		return "", false
@@ -273,11 +289,12 @@ var _ driver.ReadOnlyReopener = (*driveri)(nil)
 // an in-memory database, for a location that sets access_mode=READ_WRITE, and
 // for a file path that contains "#" (see checkReadOnlyPath). It also returns
 // false if checkAccessMode refuses loc.
-func (d *driveri) CanReopenReadOnly(loc string) bool {
-	if filePathFromLocation(loc) == "" {
+func (d *driveri) CanReopenReadOnly(loc location.Loc) bool {
+	text := loc.Reveal()
+	if filePathFromLocation(text) == "" {
 		return false
 	}
-	if parts, _ := parseLocation(loc); parts.hashInPath {
+	if parts, _ := parseLocation(text); parts.hashInPath {
 		return false
 	}
 	if checkAccessMode(&source.Source{Location: loc}) != nil {

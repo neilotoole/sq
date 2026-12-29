@@ -41,6 +41,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/loccorpus"
 )
 
 // Exported variables for testing unexported functions from external test packages.
@@ -522,23 +524,22 @@ func TestParseSemver(t *testing.T) {
 	}
 }
 
-// TestInvalidLocation_OmitsCredentials checks the URL, the quoted parse
-// error cause and the opening debug log. No server is contacted.
+// TestInvalidLocation_OmitsCredentials checks the error and the opening debug
+// log. No server is contacted.
 func TestInvalidLocation_OmitsCredentials(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	d := &driveri{log: log}
 	src := &source.Source{
-		Handle:   "@ch",
-		Type:     Type,
-		Location: "clickhouse://alice:ChCanaryPassword@localhost:ChCanaryPort/sakila?sig=ChCanarySignature",
+		Handle: "@ch",
+		Location: location.Parse(Type,
+			"clickhouse://alice:%zzChCanaryPassword@127.0.0.1:1/sakila?sig=ChCanarySignature"),
 	}
 
 	_, validationErr := d.ValidateSource(src)
 	_, openErr := d.Open(lg.NewContext(context.Background(), log), src, driver.ModeReadOnly)
 	for _, err := range []error{validationErr, openErr} {
-		require.ErrorContains(t, err, "parse clickhouse location")
-		require.ErrorContains(t, err, "invalid port")
+		require.EqualError(t, err, "invalid source location for @ch: invalid percent-encoding at byte 20")
 	}
 	for _, msg := range []string{
 		validationErr.Error(), fmt.Sprintf("%+v", validationErr),
@@ -564,13 +565,13 @@ func TestValidateSource_DoesNotLogPassword(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@ch",
-		Type:     Type,
-		Location: "clickhouse://alice:" + passwd + "@localhost/sakila?secure=true&sig=FakeSignature",
+		Location: location.Parse(Type, "clickhouse://alice:"+passwd+"@localhost/sakila?secure=true&sig=FakeSignature"),
 	}
 
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
-	require.Equal(t, "clickhouse://alice:"+passwd+"@localhost:9440/sakila?secure=true&sig=FakeSignature", got.Location)
+	require.Equal(t, "clickhouse://alice:"+passwd+"@localhost:9440/sakila?secure=true&sig=FakeSignature",
+		got.Location.Reveal())
 	require.Contains(t, buf.String(), src.Handle)
 	require.Contains(t, buf.String(), `"default":9440`)
 	require.NotContains(t, buf.String(), "clickhouse://")
@@ -593,8 +594,7 @@ func TestDoOpen_DoesNotLogPassword(t *testing.T) {
 	d := &driveri{log: log}
 	src := &source.Source{
 		Handle:   "@ch",
-		Type:     Type,
-		Location: "clickhouse://alice:" + passwd + "@localhost/sakila?sig=FakeSignature",
+		Location: location.Parse(Type, "clickhouse://alice:"+passwd+"@localhost/sakila?sig=FakeSignature"),
 	}
 
 	// sql.Open is lazy, so this does not contact a server.
@@ -1018,8 +1018,7 @@ func TestValidateSource_MalformedPlaceholder(t *testing.T) {
 	d := &driveri{log: slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	src := &source.Source{
 		Handle:   "@ch",
-		Type:     Type,
-		Location: "clickhouse://alice:${ChCanary:path}@localhost/sakila",
+		Location: location.Parse(Type, "clickhouse://alice:${ChCanary:path}@localhost/sakila"),
 	}
 	_, err := d.ValidateSource(src)
 	require.ErrorContains(t, err, "invalid scheme")
@@ -1027,4 +1026,52 @@ func TestValidateSource_MalformedPlaceholder(t *testing.T) {
 	require.NotContains(t, err.Error(), "ChCanary")
 	require.NotContains(t, fmt.Sprintf("%+v", err), "ChCanary")
 	require.NotContains(t, buf.String(), "ChCanary")
+}
+
+// TestLocationWithDatabase verifies that clickhouse-go uses the database that
+// locationWithDatabase sets, whether loc names a database in its path, in its
+// "database" param, in both or not at all, and that nothing else changes.
+func TestLocationWithDatabase(t *testing.T) {
+	for _, loc := range []string{
+		"clickhouse://user:p%40ss@localhost:9000",
+		"clickhouse://user:p%40ss@localhost:9000/mydb",
+		"clickhouse://user:p%40ss@localhost:9000?database=mydb",
+		"clickhouse://user:p%40ss@localhost:9000/mydb?database=mydb2&secure=true&max_execution_time=60",
+	} {
+		t.Run(loc, func(t *testing.T) {
+			const dbName = "a b&c=`d`"
+			got, err := locationWithDatabase(loc, dbName)
+			require.NoError(t, err)
+
+			want, err := clickhouse.ParseDSN(loc)
+			require.NoError(t, err)
+			gotOpts, err := clickhouse.ParseDSN(got)
+			require.NoError(t, err)
+			require.Equal(t, dbName, gotOpts.Auth.Database)
+			require.Equal(t, want.Auth.Username, gotOpts.Auth.Username)
+			require.Equal(t, want.Auth.Password, gotOpts.Auth.Password)
+			require.Equal(t, want.Addr, gotOpts.Addr)
+			require.Equal(t, want.Settings, gotOpts.Settings)
+			require.Equal(t, want.TLS == nil, gotOpts.TLS == nil)
+		})
+	}
+
+	_, err := locationWithDatabase("clickhouse://user:secret@local host", "db")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "secret")
+}
+
+// TestConnInput_Errors checks the error for a location that the library can't parse, or that it would read
+// with another host or port than it seems to have. It doesn't connect.
+func TestConnInput_Errors(t *testing.T) {
+	const prefix = "invalid source location for @h"
+	testCases := []loccorpus.ErrorCase{
+		{Location: "clickhouse://a:hunter2/x@h:1/d", Want: prefix + ": invalid port at byte 16"},
+	}
+	check := func(t *testing.T, ctx context.Context, src *source.Source) error {
+		t.Helper()
+		_, _, err := connInput(ctx, src)
+		return err
+	}
+	loccorpus.CheckErrors(t, Type, testCases, check)
 }

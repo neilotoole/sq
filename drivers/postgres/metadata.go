@@ -204,8 +204,8 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db txDB, noSchem
 	md := &metadata.Source{
 		Handle:   src.Handle,
 		Location: src.Location,
-		Driver:   src.Type,
-		DBDriver: src.Type,
+		Driver:   src.Type(),
+		DBDriver: src.Type(),
 	}
 
 	var schema sql.NullString
@@ -238,11 +238,6 @@ current_setting('server_version'), version(), "current_user"()`
 	md.Catalog = md.Name
 	md.Schema = schema.String
 	md.FQName = md.Name + "." + schema.String
-
-	md.DBProperties, err = getPgSettings(ctx, db)
-	if err != nil {
-		return nil, err
-	}
 
 	if noSchema {
 		return md, nil

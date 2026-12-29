@@ -102,6 +102,9 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		PrintError(ctx, ru, err)
 	}()
 
+	// This does nothing if the output has been committed.
+	defer func() { ru.OutputFile.Discard() }()
+
 	rootCmd, _ := newCommandTree(ru)
 	rawArgs := args
 	completion := len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd)
@@ -118,7 +121,7 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		rootCmd.PersistentPreRun = guardCompletionDiagnostics
 	} else {
 		routingArgs = normalizeLeadingShortFlags(rootCmd, args)
-		// Combine --arg NAME VALUE before a bootstrap flag reader can
+		// Combine --arg NAME VALUE (or --argjson) before a bootstrap flag reader can
 		// interpret VALUE as a flag such as --config.
 		args, invokedCmd, argErr = prepareArgs(rootCmd, routingArgs)
 		bootstrapArgs = args
@@ -211,6 +214,12 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	}
 	lg.WarnIfCloseError(log, "Problem closing run", ru)
 
+	if err == nil && ru.OutputFile != nil {
+		// The output can replace a file that the command read, such as a CSV
+		// source. Closing the run closed that file: Windows can't replace an
+		// open file.
+		err = commitOutputFile(ctx, ru.OutputFile)
+	}
 	return err
 }
 
@@ -288,7 +297,6 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	addCmd(ru, rootCmd, newExploreCmd(registry))
 	addCmd(ru, rootCmd, newPingCmd())
 	addCmd(ru, rootCmd, newSQLCmd())
-	addCmd(ru, rootCmd, newScratchCmd())
 
 	tblCmd := addCmd(ru, rootCmd, newTblCmd())
 	addCmd(ru, tblCmd, newTblCopyCmd())
@@ -511,11 +519,10 @@ func joinShortFlagValue(flags *pflag.FlagSet, arg string) string {
 }
 
 func leadingFlagArgCount(flags *pflag.FlagSet, args []string) int {
-	const argFlag = "--" + flag.Arg
 	switch {
-	case strings.HasPrefix(args[0], argFlag+"="):
+	case isJoinedQueryVarFlag(args[0]):
 		return 1
-	case args[0] == argFlag:
+	case isQueryVarFlag(args[0]):
 		if len(args) > 1 && strings.Contains(args[1], ":") {
 			return 2
 		}
@@ -526,13 +533,15 @@ func leadingFlagArgCount(flags *pflag.FlagSet, args []string) int {
 }
 
 // findCommand locates the command invoked by args. It skips
-// leading "--arg NAME VALUE" bindings because cobra would take VALUE for
-// the command. Only slq accepts --arg, so for any other child command
-// cobra must also find that command in the original args.
+// leading "--arg NAME VALUE" and "--argjson NAME VALUE" bindings because
+// cobra would take VALUE for the command. Only slq accepts those flags, so
+// for any other child command cobra must also find that command in the
+// original args.
 func findCommand(root *cobra.Command, args []string) (*cobra.Command, error) {
-	const flg = "--" + flag.Arg
 	rawArgs := args
-	if slices.Contains(args, flg) {
+	varFlag := "--" + flag.Arg
+	if i := slices.IndexFunc(args, isQueryVarFlag); i >= 0 {
+		varFlag = args[i]
 		flags := root.LocalFlags()
 		trimmed := make([]string, 0, len(args))
 		for len(args) > 0 {
@@ -542,7 +551,7 @@ func findCommand(root *cobra.Command, args []string) (*cobra.Command, error) {
 			if n == 0 || n > len(args) {
 				break
 			}
-			if args[0] != flg || n != 3 {
+			if !isQueryVarFlag(args[0]) || n != 3 {
 				trimmed = append(trimmed, args[:n]...)
 			}
 			args = args[n:]
@@ -553,7 +562,7 @@ func findCommand(root *cobra.Command, args []string) (*cobra.Command, error) {
 	cmd, _, err := root.Find(args)
 	if err == nil && cmd != root && cmd.Name() != "slq" && len(args) != len(rawArgs) {
 		if rawCmd, _, rawErr := root.Find(rawArgs); rawErr != nil || rawCmd != cmd {
-			return root, errz.Errorf("flag --%s comes before command %q", flag.Arg, cmd.Name())
+			return root, errz.Errorf("flag %s comes before command %q", varFlag, cmd.Name())
 		}
 	}
 	return cmd, errz.Err(err)

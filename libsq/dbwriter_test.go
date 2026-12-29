@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -47,7 +48,7 @@ func TestDBWriter_cancelReleasesConnBeforeWait(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, qsink.Recs)
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 	destDB, err := destGrip.DB(ctx)
 	require.NoError(t, err)
@@ -265,8 +266,7 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 	// it scans the first row.
 	badSrc := &source.Source{
 		Handle:   "@bad_" + stringz.Uniq8(),
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db")),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db"))),
 	}
 	_, err := th.OpenDB(badSrc).ExecContext(ctx,
 		`CREATE TABLE src (x INTEGER); INSERT INTO src VALUES ('bad_int')`)
@@ -288,7 +288,7 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			destGrip, err := th.Grips().OpenJoin(ctx, src)
+			destGrip, err := th.Grips().OpenEphemeral(ctx)
 			require.NoError(t, err)
 
 			var opens int
@@ -340,9 +340,8 @@ func TestDBWriter_waitsForSQLiteWriter(t *testing.T) {
 				ctx := th.Context
 				destGrip := th.Open(&source.Source{
 					Handle: "@dest",
-					Type:   drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "dest.db") +
-						"?_busy_timeout=20000&_journal_mode=" + journalMode + tc.params,
+					Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "dest.db")+
+						"?_busy_timeout=20000&_journal_mode="+journalMode+tc.params),
 				})
 				destDB, err := destGrip.DB(ctx)
 				require.NoError(t, err)
@@ -427,7 +426,7 @@ func TestDBWriter_batchFailureStopsBlockedQuery(t *testing.T) {
 	src := th.Source(sakila.SL3)
 	srcGrip := th.Open(src)
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 	destDB, err := destGrip.DB(ctx)
 	require.NoError(t, err)
@@ -490,7 +489,7 @@ func TestDBWriter_duplicateColumnNames(t *testing.T) {
 	}
 	require.Equal(t, wantCols, qsink.RecMeta.MungedNames())
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 
 	writeOnce := func() {

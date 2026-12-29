@@ -209,7 +209,7 @@ func TestCopyTable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCopyFake(t, tc.typ)
 			db, _ := openFake(t, f, testConfig())
-			n, err := newTestDriver(f).CopyTable(t.Context(), db, tablefq.From("src"), tablefq.From("dest"), tc.copyData)
+			n, err := newTestDriver(f).CopyTable(t.Context(), db, tablefq.New("src"), tablefq.New("dest"), tc.copyData)
 			require.NoError(t, err)
 
 			jobs, wantRows := f.insertedJobs(), int64(200)
@@ -246,7 +246,7 @@ func TestCopyTable(t *testing.T) {
 		f := newCopyFake(t, "TABLE")
 		db, _ := openFake(t, f, testConfig())
 		_, err := newTestDriver(f).CopyTable(t.Context(), db,
-			tablefq.From("src"), tablefq.T{Schema: "ds2", Table: "dest"}, false)
+			tablefq.New("src"), tablefq.T{Schema: "ds2", Table: "dest"}, false)
 		require.NoError(t, err)
 		require.Equal(t, []string{"CREATE TABLE `proj`.`ds2`.`dest` LIKE `proj`.`ds`.`src`"}, f.statements())
 	})
@@ -260,7 +260,7 @@ func TestCopyTable_DestExists(t *testing.T) {
 			f := newFakeBQ(t) // It rejects any request to write.
 			f.handleTables(fakeTable("src", tc.typ), fakeTable("dest", "TABLE"))
 			db, _ := openFake(t, f, testConfig())
-			_, err := newTestDriver(f).CopyTable(t.Context(), db, tablefq.From("src"), tablefq.From("dest"), tc.copyData)
+			_, err := newTestDriver(f).CopyTable(t.Context(), db, tablefq.New("src"), tablefq.New("dest"), tc.copyData)
 			require.EqualError(t, err, "bigquery: {dest} already exists")
 			require.Len(t, f.requests(), len(f.requests(routeDatasetGet, routeTableGet)))
 			reqs := f.requests()
@@ -273,7 +273,7 @@ func TestCopyTable_Error(t *testing.T) {
 	copySrc := func(t *testing.T, f *fakeBQ, dest string) (int64, error) {
 		t.Helper()
 		db, _ := openFake(t, f, testConfig())
-		return newTestDriver(f).CopyTable(t.Context(), db, tablefq.From("src"), tablefq.From(dest), true)
+		return newTestDriver(f).CopyTable(t.Context(), db, tablefq.New("src"), tablefq.New(dest), true)
 	}
 
 	t.Run("no_source", func(t *testing.T) {
@@ -346,12 +346,12 @@ func TestDDL(t *testing.T) {
 	}{
 		{
 			"DropTable",
-			func(ctx context.Context, db sqlz.DB) error { return d.DropTable(ctx, db, tablefq.From("t"), false) },
+			func(ctx context.Context, db sqlz.DB) error { return d.DropTable(ctx, db, tablefq.New("t"), false) },
 			"DROP TABLE `proj`.`ds`.`t`",
 		},
 		{
 			"DropTable_if_exists",
-			func(ctx context.Context, db sqlz.DB) error { return d.DropTable(ctx, db, tablefq.From("t"), true) },
+			func(ctx context.Context, db sqlz.DB) error { return d.DropTable(ctx, db, tablefq.New("t"), true) },
 			"DROP TABLE IF EXISTS `proj`.`ds`.`t`",
 		},
 		{
@@ -448,7 +448,7 @@ func TestDDL_Error(t *testing.T) {
 		return respOK(withType(queryJob(r.ID, "DONE", 0, notFound), "DROP_TABLE"))
 	})
 	db, _ := openFake(t, f, testConfig())
-	err := newTestDriver(f).DropTable(t.Context(), db, tablefq.From("t"), false)
+	err := newTestDriver(f).DropTable(t.Context(), db, tablefq.New("t"), false)
 	require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
 	require.EqualError(t, err, "bigquery: Not found: Table proj:ds.t")
 	require.Equal(t, driver.ExecErrRejected, classifyExecErr(err, true))

@@ -26,6 +26,8 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -64,7 +66,7 @@ func ingestHelper() int {
 		return fail(err)
 	}
 	src := remoteSource(os.Getenv(envIngestURL))
-	g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readingIngestFn(fs, src))
+	g, err := gs.OpenIngest(ctx, src, true, readingIngestFn(fs, src))
 	if err != nil {
 		return fail(err)
 	}
@@ -96,13 +98,13 @@ func newRemoteIngester(cacheDir, tmpDir string) (context.Context, *files.Files, 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchSrcFn(nil))
+	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchEngine(nil))
 	return ctx, fs, gs, nil
 }
 
 // remoteSource returns a remote CSV source at url.
 func remoteSource(url string) *source.Source {
-	return &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: url}
+	return &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, url)}
 }
 
 // readingIngestFn returns an ingest func that reads src to the end, as a
@@ -121,21 +123,23 @@ func readingIngestFn(fs *files.Files, src *source.Source) func(context.Context, 
 	}
 }
 
-// newScratchSrcFn returns a scratch source func whose sources create the
+// newScratchEngine returns a scratch engine whose sources create the
 // cache DB file, as a real ingest does, so that a later OpenIngest finds the
 // cache valid, and remove it on cleanup. If onCreate is non-nil, it's
 // called with each cache DB path.
-func newScratchSrcFn(onCreate func(name string)) driver.ScratchSrcFunc {
-	return func(_ context.Context, name string) (*source.Source, func() error, error) {
+func newScratchEngine(onCreate func(name string)) driver.ScratchEngine {
+	return testh.ScratchEngine{NewSourceFn: func(_ context.Context, name string) (*source.Source, func() error, error) {
 		if onCreate != nil {
 			onCreate(name)
 		}
 		if err := os.WriteFile(name, nil, 0o600); err != nil {
 			return nil, nil, err
 		}
-		scratch := &source.Source{Handle: "@scratch", Type: drivertype.SQLite, Location: name}
+		scratch := &source.Source{
+			Handle: "@scratch", Location: location.Parse(drivertype.SQLite, name),
+		}
 		return scratch, func() error { return os.Remove(name) }, nil
-	}
+	}}
 }
 
 // ingestTester opens ingest grips over a fake driver. Its scratch sources
@@ -169,19 +173,19 @@ func newIngestTester(t *testing.T) *ingestTester {
 	t.Cleanup(func() { require.NoError(t, fs.Close()) })
 	it.fs = fs
 
-	scratchSrcFn := newScratchSrcFn(func(name string) { it.dbPaths = append(it.dbPaths, name) })
-	it.gs = driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, scratchSrcFn)
+	engine := newScratchEngine(func(name string) { it.dbPaths = append(it.dbPaths, name) })
+	it.gs = driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, engine)
 	t.Cleanup(func() { require.NoError(t, it.gs.Close()) })
 
 	csvPath := filepath.Join(tu.TempDir(t, "data"), "data.csv")
 	require.NoError(t, os.WriteFile(csvPath, []byte("a,b\n1,2\n"), 0o600))
-	it.src = &source.Source{Handle: "@csv", Type: drivertype.CSV, Location: csvPath}
+	it.src = &source.Source{Handle: "@csv", Location: location.Parse(drivertype.CSV, csvPath)}
 	return it
 }
 
 // open opens an ingest grip on src, counting the ingests.
 func (it *ingestTester) open(src *source.Source, allowCache bool) (driver.Grip, error) {
-	return it.gs.OpenIngest(it.ctx, src, driver.ModeReadOnly, allowCache, func(context.Context, driver.Grip) error {
+	return it.gs.OpenIngest(it.ctx, src, allowCache, func(context.Context, driver.Grip) error {
 		it.ingests++
 		return nil
 	})
@@ -202,7 +206,7 @@ func (it *ingestTester) leafLock(t *testing.T) string {
 // unchanged, on a filesystem with coarse timestamps.
 func (it *ingestTester) makeStale(t *testing.T) {
 	t.Helper()
-	require.NoError(t, os.WriteFile(it.src.Location, []byte("a,b\n3,4\n5,6\n"), 0o600))
+	require.NoError(t, os.WriteFile(it.src.Location.Reveal(), []byte("a,b\n3,4\n5,6\n"), 0o600))
 }
 
 // TestGrips_OpenIngest_holdsReadLock verifies that a grip on the ingest
@@ -237,7 +241,7 @@ func TestGrips_OpenIngest_exclusiveWhileIngesting(t *testing.T) {
 	lockPath := it.leafLock(t)
 
 	var heldExcl bool
-	g, err := it.gs.OpenIngest(it.ctx, it.src, driver.ModeReadOnly, true, func(context.Context, driver.Grip) error {
+	g, err := it.gs.OpenIngest(it.ctx, it.src, true, func(context.Context, driver.Grip) error {
 		heldExcl = lockfiletest.HeldExclusive(t, lockPath)
 		return nil
 	})
@@ -333,10 +337,10 @@ func TestGrips_OpenIngest_otherProcessIngestedWhileWaiting(t *testing.T) {
 	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
 	_, _, checksumsPath, err := it.fs.CachePaths(it.src)
 	require.NoError(t, err)
-	sum, err := checksum.ForFile(it.src.Location)
+	sum, err := checksum.ForFile(it.src.Location.Reveal())
 	require.NoError(t, err)
 	tmp := checksumsPath + ".tmp"
-	require.NoError(t, checksum.WriteFile(tmp, sum, it.src.Location))
+	require.NoError(t, checksum.WriteFile(tmp, sum, it.src.Location.Reveal()))
 	require.NoError(t, os.Rename(tmp, checksumsPath))
 
 	var res result
@@ -399,7 +403,7 @@ func TestGrips_OpenIngest_remoteTwoProcesses(t *testing.T) {
 		require.NoError(t, fs.Close())
 	})
 	src := remoteSource(srvr.URL)
-	g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readingIngestFn(fs, src))
+	g, err := gs.OpenIngest(ctx, src, true, readingIngestFn(fs, src))
 	require.NoError(t, err)
 
 	select {
@@ -445,12 +449,12 @@ func TestGrips_OpenIngest_remoteTwiceInProcess(t *testing.T) {
 				return ingest(ctx, dest)
 			}
 
-			g1, err := it.gs.OpenIngest(it.ctx, src, driver.ModeReadOnly, true, countingIngest)
+			g1, err := it.gs.OpenIngest(it.ctx, src, true, countingIngest)
 			require.NoError(t, err)
 			if closeFirst {
 				require.NoError(t, g1.Close())
 			}
-			g2, err := it.gs.OpenIngest(it.ctx, src, driver.ModeReadOnly, true, countingIngest)
+			g2, err := it.gs.OpenIngest(it.ctx, src, true, countingIngest)
 			require.NoError(t, err)
 			require.Equal(t, 1, ingests)
 			require.Equal(t, int32(1), requests.Load(), "the fresh download isn't requested again")
@@ -498,7 +502,7 @@ func TestGrips_OpenIngest_noCacheRemoteHoldsSourceLocks(t *testing.T) {
 
 		var leafHeld, leafHeldExcl bool
 		ingest := readingIngestFn(fs, src)
-		g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, false, func(ctx context.Context, dest driver.Grip) error {
+		g, err := gs.OpenIngest(ctx, src, false, func(ctx context.Context, dest driver.Grip) error {
 			if err := ingest(ctx, dest); err != nil {
 				return err
 			}
@@ -585,7 +589,7 @@ func TestGrips_OpenIngest_failedIngestReleasesLock(t *testing.T) {
 	for _, allowCache := range []bool{true, false} {
 		t.Run("allowCache="+map[bool]string{true: "true", false: "false"}[allowCache], func(t *testing.T) {
 			it := newIngestTester(t)
-			_, err := it.gs.OpenIngest(it.ctx, it.src, driver.ModeReadOnly, allowCache,
+			_, err := it.gs.OpenIngest(it.ctx, it.src, allowCache,
 				func(context.Context, driver.Grip) error {
 					return os.ErrInvalid
 				})
@@ -628,7 +632,7 @@ func TestGrips_OpenIngest_downloadCacheOff(t *testing.T) {
 	ingest := func(dlCache bool) (data, dbPath string) {
 		t.Helper()
 		ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, dlCache, func(name string) { dbPath = name })
-		g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, func(ctx context.Context, _ driver.Grip) error {
+		g, err := gs.OpenIngest(ctx, src, true, func(ctx context.Context, _ driver.Grip) error {
 			r, errReader := fs.NewReader(ctx, src, true)
 			if errReader != nil {
 				return errReader
@@ -719,7 +723,7 @@ func newDownloadCacheIngester(t *testing.T, cacheDir string, dlCache bool, onCre
 	fs, err := files.New(ctx, optReg, noopLock, tu.TempDir(t, "temp"), cacheDir)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, fs.Close()) })
-	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchSrcFn(onCreate))
+	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchEngine(onCreate))
 	t.Cleanup(func() { require.NoError(t, gs.Close()) })
 	return ctx, fs, gs
 }
@@ -753,7 +757,7 @@ func TestGrips_OpenIngest_downloadCacheSourceOption(t *testing.T) {
 			src := remoteSource(srvr.URL)
 			src.Options = options.Options{files.OptDownloadCache.Key(): tc.srcOn}
 
-			g, err := gs.OpenIngest(ctx, src, driver.ModeReadOnly, true, readingIngestFn(fs, src))
+			g, err := gs.OpenIngest(ctx, src, true, readingIngestFn(fs, src))
 			require.NoError(t, err)
 			require.NoError(t, g.Close())
 

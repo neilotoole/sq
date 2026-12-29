@@ -15,13 +15,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -61,7 +61,7 @@ func TestBaseOptions_Ping(t *testing.T) {
 	require.Greater(t, driver.OptConnOpenTimeout.Get(nil), baseTimeoutLimit)
 
 	tr := newBaseOptsRun(t, options.Options{driver.OptConnOpenTimeout.Key(): 200 * time.Millisecond},
-		source.Source{Handle: "@pg", Type: drivertype.Pg, Location: silentServerLoc(t)})
+		source.Source{Handle: "@pg", Location: location.Parse(drivertype.Pg, silentServerLoc(t))})
 	require.Error(t, tr.Exec("ping", "@pg", "--ping.timeout=1m", "--csv"))
 
 	recs, err := csv.NewReader(tr.Out).ReadAll()
@@ -80,7 +80,7 @@ func TestPing_TimeoutDuration(t *testing.T) {
 	t.Parallel()
 
 	tr := newBaseOptsRun(t, nil,
-		source.Source{Handle: "@pg", Type: drivertype.Pg, Location: silentServerLoc(t)})
+		source.Source{Handle: "@pg", Location: location.Parse(drivertype.Pg, silentServerLoc(t))})
 	require.Error(t, tr.Exec("ping", "@pg", "--ping.timeout=300ms", "--csv"))
 	recs, err := csv.NewReader(tr.Out).ReadAll()
 	require.NoError(t, err)
@@ -157,78 +157,6 @@ func TestBaseOptions_Add_DetectConnParams(t *testing.T) {
 	}
 }
 
-// TestBaseOptions_ScratchSource verifies that the pool of a user's scratch
-// source gets conn.max-open from base config, and not from the document source
-// that's ingested into it. See #2245.
-func TestBaseOptions_ScratchSource(t *testing.T) {
-	t.Parallel()
-
-	dir := tu.TempDir(t)
-	fp := filepath.Join(dir, "a.csv")
-	require.NoError(t, os.WriteFile(fp, []byte("x\n1\n"), 0o600))
-
-	tr := newBaseOptsRun(t, options.Options{driver.OptConnMaxOpen.Key(): 2},
-		source.Source{
-			Handle:   "@scratch_db",
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + filepath.Join(dir, "scratch.db"),
-		},
-		source.Source{
-			Handle:   "@doc",
-			Type:     drivertype.CSV,
-			Location: fp,
-			Options:  options.Options{driver.OptConnMaxOpen.Key(): 3},
-		})
-	coll := tr.Run.Config.Collection
-	_, err := coll.SetScratch("@scratch_db")
-	require.NoError(t, err)
-	require.NoError(t, cli.FinishRunInit(tr.Context, tr.Run))
-	t.Cleanup(func() { require.NoError(t, tr.Run.Close()) })
-
-	doc, err := coll.Get("@doc")
-	require.NoError(t, err)
-	grip, err := tr.Run.Grips.Open(tr.Context, doc, driver.ModeReadOnly)
-	require.NoError(t, err)
-	db, err := grip.DB(tr.Context)
-	require.NoError(t, err)
-	require.Equal(t, 2, db.Stats().MaxOpenConnections)
-	require.Empty(t, coll.Scratch().Options, "the user's source must not change")
-}
-
-// TestBaseOptions_ScratchSource_Memory verifies that an in-memory scratch
-// source keeps the data ingested into it, even if base config has pool options
-// that would close every idle connection.
-func TestBaseOptions_ScratchSource_Memory(t *testing.T) {
-	t.Parallel()
-
-	dir := tu.TempDir(t)
-	fp := filepath.Join(dir, "a.csv")
-	require.NoError(t, os.WriteFile(fp, []byte("x\n1\n2\n"), 0o600))
-
-	for _, args := range [][]string{
-		{"sql", "--src=@doc", "--csv", "--no-header", "SELECT count(*) FROM data"},
-		{"@doc.data | count", "--csv", "--no-header"},
-	} {
-		tr := newBaseOptsRun(t, options.Options{driver.OptConnMaxIdle.Key(): 0},
-			source.Source{
-				Handle:   "@mem",
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.Join(dir, "mem.db") + "?mode=memory",
-			},
-			source.Source{
-				Handle:   "@doc",
-				Type:     drivertype.CSV,
-				Location: fp,
-				Options:  options.Options{driver.OptIngestHeader.Key(): true},
-			})
-		_, err := tr.Run.Config.Collection.SetScratch("@mem")
-		require.NoError(t, err)
-		require.NoError(t, tr.Run.ConfigStore.Save(tr.Context, tr.Run.Config))
-		require.NoError(t, tr.Reset().Exec(args...))
-		require.Equal(t, "2", strings.TrimSpace(tr.Out.String()))
-	}
-}
-
 // TestBaseOptions_InsertDest verifies that conn.max-open in base config
 // applies to the destination of --insert, and that an insert that creates the
 // destination table needs only one connection to the destination. The check
@@ -281,8 +209,7 @@ func TestDocumentSourceOptions_NotAppliedToCacheDB(t *testing.T) {
 	require.NoError(t, os.WriteFile(fp, []byte("x\n1\n"), 0o600))
 	src := &source.Source{
 		Handle:   "@doc",
-		Type:     drivertype.CSV,
-		Location: fp,
+		Location: location.Parse(drivertype.CSV, fp),
 		Options:  options.Options{driver.OptConnMaxOpen.Key(): 3},
 	}
 

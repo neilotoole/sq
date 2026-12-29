@@ -2,6 +2,7 @@ package sqlserver
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"log/slog"
@@ -12,9 +13,13 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
+	"github.com/neilotoole/sq/testh/loccorpus"
 )
 
 func TestDoOpen_CatalogLogRedactsLiteralPassword(t *testing.T) {
@@ -22,9 +27,8 @@ func TestDoOpen_CatalogLogRedactsLiteralPassword(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ctx := lg.NewContext(t.Context(), log)
 	src := &source.Source{
-		Location:        "sqlserver://sa@localhost?password=${env:SYNTHETIC_MSSQL_PASSWORD}",
-		Catalog:         "reports",
-		SecretsResolved: true,
+		Location: location.ParseLiteral(drivertype.None, "sqlserver://sa@localhost?password=${env:SYNTHETIC_MSSQL_PASSWORD}"),
+		Catalog:  "reports",
 	}
 
 	drvr := &driveri{log: log}
@@ -305,4 +309,35 @@ func TestParseSemver(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// Test_buildUpdateStmt verifies that only the placeholders of the WHERE clause
+// are replaced, and not a question mark in a name.
+func Test_buildUpdateStmt(t *testing.T) {
+	got, err := buildUpdateStmt(tablefq.T{Schema: "s?", Table: "t?"}, []string{"a?", "b"}, "c = ? AND d = ?")
+	require.NoError(t, err)
+	require.Equal(t, `UPDATE "s?"."t?" SET "a?" = @p1, "b" = @p2 WHERE c = @p3 AND d = @p4`, got)
+
+	got, err = buildUpdateStmt(tablefq.New("t"), []string{"a"}, "")
+	require.NoError(t, err)
+	require.Equal(t, `UPDATE "t" SET "a" = @p1`, got)
+
+	_, err = buildUpdateStmt(tablefq.New("t"), nil, "")
+	require.Error(t, err)
+}
+
+// TestConnInput_Errors checks the error for a location that the library can't parse, or that it would read
+// with another host or port than it seems to have. It doesn't connect.
+func TestConnInput_Errors(t *testing.T) {
+	const prefix = "invalid source location for @h"
+	testCases := []loccorpus.ErrorCase{
+		{Location: "sqlserver://a:hunter2/x", Want: prefix + ": invalid port at byte 15"},
+		{Location: "server=h,hunter2", Want: prefix + ": invalid param {server}"},
+	}
+	check := func(t *testing.T, ctx context.Context, src *source.Source) error {
+		t.Helper()
+		_, _, err := connInput(ctx, src)
+		return err
+	}
+	loccorpus.CheckErrors(t, drivertype.MSSQL, testCases, check)
 }

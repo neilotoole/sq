@@ -17,11 +17,11 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -83,7 +83,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 }
 
 // Open implements driver.Driver.
-func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
+func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
 	log := lg.FromContext(ctx)
 	log.Debug(lgm.OpenSrc, lga.Src, src)
 
@@ -121,7 +121,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 	}
 
 	var err error
-	if g.impl, err = d.ingester.OpenIngest(ctx, src, mode, allowCache, ingestFn); err != nil {
+	if g.impl, err = d.ingester.OpenIngest(ctx, src, allowCache, ingestFn); err != nil {
 		return nil, err
 	}
 
@@ -130,8 +130,8 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != d.typ {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", d.typ, src.Type)
+	if src.Type() != d.typ {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", d.typ, src.Type())
 	}
 
 	return src, nil
@@ -166,11 +166,14 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
-var _ driver.BackingGripper = (*grip)(nil)
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.impl.BackingSource()
+}
 
-// BackingGrip implements driver.BackingGripper.
-func (g *grip) BackingGrip() driver.Grip {
-	return g.impl
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return g.impl.QualifyTable(tblName)
 }
 
 // TableMetadata implements driver.Grip.
@@ -202,9 +205,9 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 
 	md.Handle = g.src.Handle
 	md.Location = g.src.Location
-	md.Driver = g.src.Type
+	md.Driver = g.src.Type()
 
-	md.Name, err = location.Filename(g.src.Location)
+	md.Name, err = g.src.Location.Filename()
 	if err != nil {
 		return nil, err
 	}

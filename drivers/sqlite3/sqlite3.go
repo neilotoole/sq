@@ -28,7 +28,6 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
@@ -165,7 +164,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 	logSrc := src
 	if mode.IsReadOnly() {
 		logSrc = src.Clone()
-		logSrc.Location = stringz.Redacted
+		logSrc.Location = logSrc.Location.WithText(stringz.Redacted)
 	}
 	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, logSrc)
 
@@ -179,9 +178,44 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 		return nil, err
 	}
 
-	g := &grip{log: d.log, db: db, src: src, drvr: d}
+	g := &grip{log: d.log, db: db, src: src, drvr: d, readOnly: opensReadOnly(src, mode)}
 	g.semver.Prime(ver)
 	return g, nil
+}
+
+// connInput returns the DSN that doOpen passes to go-sqlite3.
+func connInput(src *source.Source, mode driver.AccessMode) (string, error) {
+	dsn, err := dsnFromLocation(src.Location.Reveal())
+	if err != nil {
+		return "", err
+	}
+
+	return connDSN(src.Handle, dsn, mode)
+}
+
+// opensReadOnly returns true if doOpen opens src read-only: mode is
+// driver.ModeReadOnlyExplicit, or src's location has mode=ro or immutable=1. A
+// location with _query_only=1 doesn't count: SQL can turn that off again.
+func opensReadOnly(src *source.Source, mode driver.AccessMode) bool {
+	if mode == driver.ModeReadOnlyExplicit {
+		return true
+	}
+	dsn, err := connInput(src, mode)
+	if err != nil {
+		return false
+	}
+	if !strings.HasPrefix(dsn, "file:") {
+		// An in-memory database. SQLite reads the params only of a URI.
+		return false
+	}
+	uri, _, _ := strings.Cut(dsn, "#")
+	_, query, _ := strings.Cut(uri, "?")
+	params, _ := url.ParseQuery(query)
+	var lastMode string // SQLite uses the last one.
+	if modes := params["mode"]; len(modes) > 0 {
+		lastMode = modes[len(modes)-1]
+	}
+	return lastMode == "ro" || (lastMode != "memory" && isImmutable(params))
 }
 
 // doOpen opens src. SQLite creates a missing database file when it opens
@@ -193,12 +227,8 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 // mode=ro, mode=rw or immutable=1. The location's params apply in every mode, so a
 // read-write open of a "?mode=ro" source can't write to it (gh2209).
 func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
-	dsn, err := dsnFromLocation(src.Location)
+	dsn, err := connInput(src, mode)
 	if err != nil {
-		return nil, err
-	}
-
-	if dsn, err = connDSN(src.Handle, dsn, mode); err != nil {
 		return nil, err
 	}
 
@@ -332,8 +362,8 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.SQLite {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.SQLite, src.Type)
+	if src.Type() != drivertype.SQLite {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.SQLite, src.Type())
 	}
 	return src, nil
 }
@@ -830,8 +860,11 @@ func (d *driveri) DropSchema(ctx context.Context, db sqlz.DB, schemaName string)
 
 // CreateTable implements driver.SQLDriver.
 func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-	query := buildCreateTableStmt(tblDef)
+	return execCreateTable(ctx, db, buildCreateTableStmt(tblDef))
+}
 
+// execCreateTable executes query, a CREATE TABLE statement.
+func execCreateTable(ctx context.Context, db sqlz.DB, query string) error {
 	stmt, err := db.PrepareContext(ctx, query)
 	if err != nil {
 		return errw(err)
@@ -839,7 +872,7 @@ func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Ta
 
 	_, err = stmt.ExecContext(ctx)
 	if err != nil {
-		lg.WarnIfCloseError(d.log, lgm.CloseDBStmt, stmt)
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseDBStmt, stmt)
 		return errw(err)
 	}
 
@@ -1003,7 +1036,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tablefq.New(destTbl), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -1059,17 +1092,17 @@ func (d *driveri) PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc
 
 // isSameFile returns true if a and b are SQLite sources for the same file.
 func isSameFile(a, b *source.Source) bool {
-	if a.Type != drivertype.SQLite || b.Type != drivertype.SQLite {
+	if a.Type() != drivertype.SQLite || b.Type() != drivertype.SQLite {
 		return false
 	}
-	if a.Location == b.Location {
+	if a.Location.Equal(b.Location) {
 		return true
 	}
-	aInfo, err := os.Stat(filePathFromLocation(a.Location))
+	aInfo, err := os.Stat(filePathFromLocation(a.Location.Reveal()))
 	if err != nil {
 		return false
 	}
-	bInfo, err := os.Stat(filePathFromLocation(b.Location))
+	bInfo, err := os.Stat(filePathFromLocation(b.Location.Reveal()))
 	return err == nil && os.SameFile(aInfo, bInfo)
 }
 
@@ -1185,92 +1218,22 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 	return destCols, nil
 }
 
-var _ driver.ScratchSrcFunc = NewScratchSource
-
-// scratchConnParams is the "?key=val&..." connection-string suffix appended
-// to scratch (disposable) SQLite DB locations: the ingest cache DB for
-// document sources (CSV, Excel, JSON, etc.), join work DBs, and ephemeral
-// DBs. These DBs are never authoritative: each is rebuilt from its source if
-// it is missing, stale, or corrupt, so durability buys nothing.
-//
-// synchronous=OFF + journal_mode=MEMORY drops the per-write fsync that
-// otherwise dominates large ingests: with SQLite's defaults (synchronous=FULL,
-// rollback journal) every autocommit INSERT performs a full fsync. On a slow
-// filesystem that cost is brutal (gh #866: a 5,462-row JSONL ingest took ~408s
-// on Windows vs ~12s on Linux/macOS, one fsync per row). MEMORY is chosen over
-// WAL because the latter leaves -wal/-shm sidecar files that the scratch
-// cleanup would have to track, whereas an in-memory journal needs no on-disk
-// state. The only durability downside, a torn DB after a hard crash or power
-// loss, is self-healing: the cache is regenerated from source on next use.
-//
-// An in-memory rollback journal can in principle grow large enough to OOM,
-// but not for the ingest workload: ingest always targets a freshly-created
-// (empty) cache DB and the document drivers build no secondary indexes, so
-// inserts only append to the table's rowid b-tree. SQLite does not journal
-// pages allocated beyond the database's size at transaction start (rollback
-// just truncates), so the in-memory journal holds only the constant handful
-// of pre-existing pages that get modified, regardless of row count. CAVEAT:
-// if a future change maintains a secondary index (or otherwise rewrites many
-// pre-existing pages) inside a single ingest transaction, the in-memory
-// journal would grow with the data and this choice should be revisited (e.g.
-// switch to synchronous=NORMAL + journal_mode=WAL, whose journal is on disk).
-//
-// See gh #868.
-const scratchConnParams = "?_synchronous=OFF&_journal_mode=MEMORY"
-
-// NewScratchSource returns a new scratch src. The supplied fpath
-// must be the absolute path to the location to create the SQLite DB file,
-// typically in the user cache dir.
-// The returned clnup func will delete the dB file.
-func NewScratchSource(ctx context.Context, fpath string) (src *source.Source, clnup func() error, err error) {
-	log := lg.FromContext(ctx)
-	src = &source.Source{
-		Type:     drivertype.SQLite,
-		Handle:   source.ScratchHandle,
-		Location: Prefix + fpath + scratchConnParams,
-		// The path is an internally constructed literal, not a
-		// placeholder template: mark it so resolution is a no-op.
-		SecretsResolved: true,
-	}
-
-	clnup = func() error {
-		// SQLite's rollback journal for "<fpath>" is the sibling file
-		// "<fpath>-journal", not a "<fpath>/.db-journal" child path. Under
-		// scratchConnParams' journal_mode=MEMORY no on-disk journal is
-		// normally created, but remove a stale one defensively (e.g. left by
-		// an earlier abnormal exit before this DB's mode was applied).
-		if journal := fpath + "-journal"; ioz.FileAccessible(journal) {
-			lg.WarnIfError(log, "Delete sqlite3 db journal file", os.Remove(journal))
-		}
-
-		log.Debug("Delete sqlite3 scratchdb file", lga.Src, src, lga.Path, fpath)
-		if err := os.Remove(fpath); err != nil {
-			log.Warn("Delete sqlite3 scratchdb file", lga.Err, err)
-			return errz.Err(err)
-		}
-
-		return nil
-	}
-
-	return src, clnup, nil
-}
-
 // PathFromLocation returns the absolute file path from the source location,
 // which must have the "sqlite3://" prefix. Any "?key=val&..." connection-string
 // suffix is stripped; callers that need the full DSN should use
 // dsnFromLocation instead.
 func PathFromLocation(src *source.Source) (string, error) {
-	if src.Type != drivertype.SQLite {
-		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.SQLite, src.Type)
+	if src.Type() != drivertype.SQLite {
+		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.SQLite, src.Type())
 	}
 
-	if !strings.HasPrefix(src.Location, Prefix) {
-		return "", errz.Errorf("sqlite3 source location must begin with {%s} but was: %s", Prefix, src.RedactedLocation())
+	if !strings.HasPrefix(src.Location.Reveal(), Prefix) {
+		return "", errz.Errorf("sqlite3 source location must begin with {%s} but was: %s", Prefix, src.Location.Display())
 	}
 
-	loc := filePathFromLocation(src.Location)
+	loc := filePathFromLocation(src.Location.Reveal())
 	if len(loc) < 2 {
-		return "", errz.Errorf("sqlite3 source location is too short: %s", src.RedactedLocation())
+		return "", errz.Errorf("sqlite3 source location is too short: %s", src.Location.Display())
 	}
 
 	return filepath.Clean(loc), nil
@@ -1572,8 +1535,8 @@ var _ driver.ReadOnlyReopener = (*driveri)(nil)
 // CanReopenReadOnly implements driver.ReadOnlyReopener. It returns false for
 // an in-memory database, and for an empty path, which is a temporary database
 // that SQLite deletes when it's closed.
-func (d *driveri) CanReopenReadOnly(loc string) bool {
-	dsn, err := dsnFromLocation(loc)
+func (d *driveri) CanReopenReadOnly(loc location.Loc) bool {
+	dsn, err := dsnFromLocation(loc.Reveal())
 	if err != nil {
 		return false
 	}

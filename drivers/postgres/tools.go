@@ -1,9 +1,14 @@
 package postgres
 
 import (
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/execz"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // REVISIT: DumpCatalogCmd and DumpClusterCmd could be methods on driver.SQLDriver.
@@ -21,6 +26,9 @@ import (
 //
 // Not every flag is applicable to all tools.
 type ToolParams struct {
+	// Scrubber gets the password that the tool connects with. It can be nil.
+	Scrubber *secret.Scrubber
+
 	// File is the path to the file.
 	File string
 
@@ -44,6 +52,14 @@ func (p *ToolParams) flag(name string) string {
 	return flagsShort[name]
 }
 
+// addConnString adds flagName and cfg's connection string to cmd's args, and tells
+// cmd that it's a location, so that logging cmd masks the password.
+func addConnString(cmd *execz.Cmd, flagName string, cfg *pgxpool.Config) {
+	connStr := cfg.ConnString()
+	cmd.Args = append(cmd.Args, flagName, connStr)
+	cmd.Locations = append(cmd.Locations, location.ParseLiteral(drivertype.Pg, connStr))
+}
+
 // DumpCatalogCmd returns the shell command to execute pg_dump for src.
 // Example output:
 //
@@ -64,6 +80,7 @@ func DumpCatalogCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "pg_dump"}
 
@@ -86,7 +103,7 @@ func DumpCatalogCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 		// special handling for --no-owner.
 		cmd.Args = append(cmd.Args, p.flag(flagNoACL))
 	}
-	cmd.Args = append(cmd.Args, p.flag(flagDBName), cfg.ConnString())
+	addConnString(cmd, p.flag(flagDBName), cfg)
 	if p.File != "" {
 		cmd.UsesOutputFile = p.File
 		cmd.Args = append(cmd.Args, p.flag(flagFile), p.File)
@@ -113,6 +130,7 @@ func RestoreCatalogCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "pg_restore", CmdDirPath: true}
 	if p.Verbose {
@@ -130,12 +148,10 @@ func RestoreCatalogCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 		p.flag(flagClean),
 		p.flag(flagIfExists),
 		p.flag(flagCreate),
-		p.flag(flagDBName),
-		cfg.ConnString(),
 	)
+	addConnString(cmd, p.flag(flagDBName), cfg)
 
 	if p.File != "" {
-		cmd.UsesOutputFile = p.File
 		cmd.Args = append(cmd.Args, p.File)
 	}
 
@@ -164,6 +180,7 @@ func DumpClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{
 		Name:       "pg_dumpall",
@@ -188,8 +205,8 @@ func DumpClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 		cmd.Args,
 		p.flag(flagNoPassword),
 		p.flag(flagDatabase), cfg.ConnConfig.Database,
-		p.flag(flagDBName), cfg.ConnString(),
 	)
+	addConnString(cmd, p.flag(flagDBName), cfg)
 
 	if p.File != "" {
 		cmd.Args = append(cmd.Args, p.flag(flagFile), p.File)
@@ -219,13 +236,14 @@ func RestoreClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "psql", CmdDirPath: true}
 	if p.Verbose {
 		cmd.ProgressFromStderr = true
 		cmd.Args = append(cmd.Args, p.flag(flagVerbose))
 	}
-	cmd.Args = append(cmd.Args, p.flag(flagDBName), cfg.ConnString())
+	addConnString(cmd, p.flag(flagDBName), cfg)
 	if p.File != "" {
 		cmd.Args = append(cmd.Args, p.flag(flagFile), p.File)
 	}
@@ -233,6 +251,9 @@ func RestoreClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 }
 
 type ExecToolParams struct {
+	// Scrubber gets the password that the tool connects with. It can be nil.
+	Scrubber *secret.Scrubber
+
 	// ScriptFile is the path to the script file.
 	// Only one of ScriptFile or CmdString will be set.
 	ScriptFile string
@@ -266,12 +287,13 @@ func ExecCmd(src *source.Source, p *ExecToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "psql"}
 	if !p.Verbose {
 		cmd.Args = append(cmd.Args, p.flag(flagQuiet))
 	}
-	cmd.Args = append(cmd.Args, p.flag(flagDBName), cfg.ConnString())
+	addConnString(cmd, p.flag(flagDBName), cfg)
 	if p.ScriptFile != "" {
 		cmd.Args = append(cmd.Args, p.flag(flagFile), p.ScriptFile)
 	}

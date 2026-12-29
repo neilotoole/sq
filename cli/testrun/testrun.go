@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -78,6 +79,9 @@ func New(ctx context.Context, tb testing.TB, from *TestRun) *TestRun { //nolint:
 	}
 
 	tr.Run, tr.Out, tr.ErrOut = newRun(ctx, tb, cfgStore, cacheDir)
+	if from != nil {
+		tr.Run.ScratchEngine = from.Run.ScratchEngine
+	}
 	o := options.Merge(options.FromContext(ctx), tr.Run.Config.Options)
 	tr.Context = options.NewContext(ctx, o)
 	return tr
@@ -184,6 +188,15 @@ func newRun(ctx context.Context, tb testing.TB,
 func (tr *TestRun) Reset() *TestRun {
 	tr2 := New(tr.Context, tr.T, tr)
 	*tr = *tr2
+	return tr
+}
+
+// UseDuckDBScratch makes sq use DuckDB instead of SQLite for its scratch DBs in
+// this run, and in runs created from it. Those runs can query a given document
+// source only once, unless ingest caching is disabled: see
+// run.Run.ScratchEngine.
+func (tr *TestRun) UseDuckDBScratch() *TestRun {
+	tr.Run.ScratchEngine = duckdb.ScratchEngine{}
 	return tr
 }
 

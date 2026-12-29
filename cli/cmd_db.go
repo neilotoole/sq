@@ -8,10 +8,13 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
+// newDBCmd returns the parent of the db commands. It's hidden because we don't
+// want to encourage its use, but the commands still work.
 func newDBCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "db",
 		Short:   "Useful database actions",
+		Hidden:  true,
 		Example: `  # TBD`,
 	}
 

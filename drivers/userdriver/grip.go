@@ -7,9 +7,9 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -35,11 +35,14 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
-var _ driver.BackingGripper = (*grip)(nil)
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.impl.BackingSource()
+}
 
-// BackingGrip implements driver.BackingGripper.
-func (g *grip) BackingGrip() driver.Grip {
-	return g.impl
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return g.impl.QualifyTable(tblName)
 }
 
 // TableMetadata implements driver.Grip.
@@ -56,7 +59,7 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 
 	md.Handle = g.src.Handle
 	md.Location = g.src.Location
-	md.Name, err = location.Filename(g.src.Location)
+	md.Name, err = g.src.Location.Filename()
 	if err != nil {
 		return nil, err
 	}

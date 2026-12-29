@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -399,7 +400,8 @@ func TestTinyInt1Bool(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := tinyInt1Bool(tc.loc, tc.o)
+			src := &source.Source{Handle: "@my", Location: location.ParseLiteral(drivertype.MySQL, tc.loc)}
+			got, err := tinyInt1Bool(src, tc.o)
 			if tc.wantErr {
 				require.Error(t, err)
 				require.NotContains(t, err.Error(), "p_ssW0rd")
@@ -753,18 +755,19 @@ func TestParseStringLiteral(t *testing.T) {
 
 // TestDoOpen_invalidTinyInt1IsBool checks that an invalid tinyInt1IsBool
 // parameter in a location fails the open with an error that doesn't hold the
-// password. It needs no database: the location fails to parse first.
+// password. It needs no database: the location fails to parse first. That's
+// also so if OptTinyint1As overrides the parameter, because go-sql-driver
+// checks its value.
 func TestDoOpen_invalidTinyInt1IsBool(t *testing.T) {
 	d := &driveri{}
 	for _, v := range []string{"maybe", "t"} {
 		src := &source.Source{
 			Handle:   "@my",
-			Type:     drivertype.MySQL,
-			Location: "mysql://sakila:p_ssW0rd@localhost:3306/sakila?tinyInt1IsBool=" + v,
+			Location: location.Parse(drivertype.MySQL, "mysql://sakila:p_ssW0rd@127.0.0.1:1/sakila?tinyInt1IsBool="+v),
 		}
-		_, _, err := d.doOpen(context.Background(), src)
-		require.Error(t, err, v)
-		require.NotContains(t, err.Error(), "p_ssW0rd", v)
-		require.Contains(t, err.Error(), "tinyInt1IsBool", v)
+		for _, src.Options = range []options.Options{nil, {OptTinyint1As.Key(): Tinyint1AsInt}} {
+			_, _, err := d.doOpen(context.Background(), src)
+			require.EqualError(t, err, "invalid source location for @my: invalid param {tinyInt1IsBool}", v)
+		}
 	}
 }

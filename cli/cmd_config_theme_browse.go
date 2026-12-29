@@ -47,9 +47,7 @@ func newConfigThemeBrowseCmd() *cobra.Command {
 with the arrow keys (or j and k; g and G for the first and last theme).
 Press enter to use the highlighted theme, the same as "sq config theme set",
 or q to quit without choosing one. If you have no themes of your own, press
-c on "none yet" to create one, personal.yml, from the example shown. Or
-press y to copy the example to the clipboard, in a terminal that supports
-OSC 52.
+c on "none yet" to create one, personal.yml, from the example shown.
 
 On a theme of your own, press e to open its file in your editor, from
 $SQ_EDITOR or $EDITOR. Without either envar set, there's no e key. The
@@ -103,12 +101,12 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 
 	// The terminal's own background, as used by a theme with separate dark
 	// and light colors.
-	term, termBg, depth := themeTerminal(ru, o, theme.Default(), nil)
-	status := "Terminal: " + term.Mode + " mode, " + term.Colors()
+	_, termBg, depth := themeTerminal(ru, o, theme.Default(), nil)
 	if startMode == nil {
 		startMode = &termBg
 	}
-	// The background of the example theme, when there are no user themes.
+	// The background of notices, and of the example theme when there are no
+	// user themes.
 	var termColor colorz.Color
 	if ru.ThemeBackground != nil {
 		termColor = ru.ThemeBackground.Color
@@ -172,7 +170,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			items[i] = list[i].item
 			loaded[i] = list[i].th
 		}
-		setDeleteNotes(items, loaded, OptTheme.Get(ru.Config.Options))
+		setDeleteNotes(pr, items, loaded, OptTheme.Get(ru.Config.Options))
 
 		return items, env.previewFunc(list), nil
 	}
@@ -184,29 +182,31 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	}
 	reload := func() ([]themebrowse.Item, themebrowse.PreviewFunc, error) {
 		rereadConfig(cmd.Context())
-		return load()
+		newItems, newPreview, loadErr := load()
+		return newItems, newPreview, withoutPath(loadErr, dir)
 	}
 	cfg := themebrowse.Config{
-		Items: items, Preview: preview, Mode: *startMode, Reload: reload, Pr: pr, Status: status, Editor: editor,
+		Items: items, Preview: preview, Mode: *startMode, Reload: reload, Pr: pr, Editor: editor,
+		NoticeShade:  shade,
 		NoUserThemes: noUserThemes(),
 		NoUserThemesBody: func(width int) string {
 			var shown string
 			if dir != "" {
 				shown = tildePath(home, dir)
 			}
-			return noUserThemesBody(pr, shade, shown, ownExample, dir != "", width)
+			return noUserThemesBody(pr, shade, shown, ownExample, dir != "", editor != nil, width)
 		},
-		Example: func() string { return ownExample },
 	}
 	if dir != "" {
 		cfg.State, cfg.LoadedState = func() string { return themeFilesState(dir) }, loadedState
 		cfg.Delete = func(it themebrowse.Item) (string, error) {
-			return deleteTheme(cmd.Context(), it.Name, it.DeletePath)
+			result, delErr := deleteTheme(cmd.Context(), pr, it.Name, it.DeletePath)
+			return result, withoutPath(delErr, it.DeletePath)
 		}
 		cfg.Create = func() (name, path string, err error) {
 			path, err = createOwnTheme(dir, ownExample)
 			if err != nil {
-				return "", "", err
+				return "", "", withoutPath(err, dir, filepath.Join(dir, ownThemeName+theme.Ext))
 			}
 			return ownThemeName, path, nil
 		}
@@ -308,7 +308,7 @@ func themeFilesState(dir string) string {
 // setDeleteNotes sets DeleteNote for each of items that can be deleted.
 // loaded is the items' themes, nil for a broken one, and inUse is the theme
 // that the config names.
-func setDeleteNotes(items []themebrowse.Item, loaded []*theme.Theme, inUse string) {
+func setDeleteNotes(pr *output.Printing, items []themebrowse.Item, loaded []*theme.Theme, inUse string) {
 	for i := range items {
 		path := items[i].DeletePath
 		if path == "" {
@@ -322,21 +322,22 @@ func setDeleteNotes(items []themebrowse.Item, loaded []*theme.Theme, inUse strin
 			}
 		}
 		name := items[i].Name
-		items[i].DeleteNote = deleteThemeNote(themeReplacement(name, path), name == inUse, extendedBy)
+		items[i].DeleteNote = deleteThemeNote(pr, themeReplacement(pr, name, path), name == inUse, extendedBy)
 	}
 }
 
 // themeReplacement returns what takes the place of user theme name if its
 // file, at path, is deleted: a .yaml file of the same name, or a built-in
-// theme. It returns the empty string if nothing does.
-func themeReplacement(name, path string) string {
+// theme. It returns the empty string if nothing does. The file's or theme's
+// name is styled for the theme browser's notice.
+func themeReplacement(pr *output.Printing, name, path string) string {
 	if base, ok := strings.CutSuffix(path, theme.Ext); ok {
 		if fi, err := os.Stat(base + theme.AltExt); err == nil && fi.Mode().IsRegular() {
-			return filepath.Base(base) + theme.AltExt
+			return pr.Location.Sprint(stringz.Printable(filepath.Base(base) + theme.AltExt))
 		}
 	}
 	if slices.Contains(theme.NewLoader("").Names(), name) {
-		return "the built-in " + name
+		return "the built-in " + pr.Name.Sprint(name)
 	}
 	return ""
 }
@@ -346,19 +347,20 @@ func themeReplacement(name, path string) string {
 // else. replacement is from themeReplacement: with one, the theme's name
 // still works. inUse is true if the config names the theme, and extendedBy
 // is the themes that extend it. The note is short because the question is
-// one row, which is cut if it doesn't fit.
-func deleteThemeNote(replacement string, inUse bool, extendedBy []string) string {
+// one row, which is cut if it doesn't fit. The names of themes in it are styled
+// as in the browser's list.
+func deleteThemeNote(pr *output.Printing, replacement string, inUse bool, extendedBy []string) string {
 	if replacement != "" {
 		return "It will be replaced by " + replacement + "."
 	}
 	var notes []string
 	if inUse {
-		notes = append(notes, "In use (switches to "+theme.DefaultName+").")
+		notes = append(notes, "In use (switches to "+pr.Name.Sprint(theme.DefaultName)+").")
 	}
 	switch len(extendedBy) {
 	case 0:
 	case 1:
-		notes = append(notes, "Breaks "+extendedBy[0]+".")
+		notes = append(notes, "Breaks "+pr.Name.Sprint(extendedBy[0])+".")
 	default:
 		notes = append(notes, fmt.Sprintf("Breaks %d themes.", len(extendedBy)))
 	}
@@ -398,9 +400,9 @@ const deleteThemeLockTimeout = time.Second
 
 // deleteTheme deletes user theme name, the file at path. If the config names
 // the theme, and nothing takes its place, the theme option is reset to the
-// default. It returns what else changed, for the theme browser's notice, or
-// the empty string. If path is a symlink, only the link is deleted.
-func deleteTheme(ctx context.Context, name, path string) (result string, err error) {
+// default. It returns what else changed, styled with pr for the theme browser's
+// notice, or the empty string. If path is a symlink, only the link is deleted.
+func deleteTheme(ctx context.Context, pr *output.Printing, name, path string) (result string, err error) {
 	ru := run.FromContext(ctx)
 
 	// The browser has the terminal, so there's no progress bar for the lock.
@@ -415,7 +417,7 @@ func deleteTheme(ctx context.Context, name, path string) (result string, err err
 	defer unlock()
 
 	log := lg.FromContext(ctx)
-	replacement := themeReplacement(name, path)
+	replacement := themeReplacement(pr, name, path)
 	reset := replacement == "" && OptTheme.Get(ru.Config.Options) == name
 
 	// Save the config first: that can be undone, but deleting the file can't.
@@ -445,10 +447,23 @@ func deleteTheme(ctx context.Context, name, path string) (result string, err err
 	case replacement != "":
 		return "replaced by " + replacement, nil
 	case reset:
-		return "sq now uses " + theme.DefaultName, nil
+		return "now using " + pr.Name.Sprint(theme.DefaultName), nil
 	default:
 		return "", nil
 	}
+}
+
+// withoutPath returns err, but if it's about a file at one of paths, without that
+// path: "permission denied", for example, instead of
+// "remove /home/alice/.config/sq/themes/mine.yml: permission denied". The theme
+// browser shows an error on one row, where a path can leave no room for the
+// reason. The result has err's text only: it doesn't wrap err.
+func withoutPath(err error, paths ...string) error {
+	var pathErr *fs.PathError
+	if !errors.As(err, &pathErr) || !slices.Contains(paths, pathErr.Path) {
+		return err
+	}
+	return errz.New(strings.Replace(err.Error(), pathErr.Error(), pathErr.Err.Error(), 1))
 }
 
 // ownThemeName is the name of the theme the browser's c key creates, from
@@ -994,10 +1009,12 @@ func boldKey(pr *output.Printing, key string) string {
 // noUserThemesBody returns the preview pane's body for noUserThemes, for a
 // pane width columns wide: a link to how to write a theme, where theme
 // files go, dir (if it's known), shown with a trailing separator so that it
-// reads as a dir, and example, the theme the c key creates if canCreate. The
-// example has YAML colors, and the background color shade (if it's not zero),
-// which sets it apart from the rest of the pane.
-func noUserThemesBody(pr *output.Printing, shade colorz.Color, dir, example string, canCreate bool, width int,
+// reads as a dir, and example, the theme the c key creates if canCreate, which
+// the e key can then edit if canEdit. The example has YAML colors, and the
+// background color shade (if it's not zero), which sets it apart from the rest
+// of the pane.
+func noUserThemesBody(pr *output.Printing, shade colorz.Color, dir, example string, canCreate, canEdit bool,
+	width int,
 ) string {
 	key := browse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
 	quiet := func(st *colorz.Style) func(string) string { return browse.Quiet(pr, st) }
@@ -1023,26 +1040,32 @@ func noUserThemesBody(pr *output.Printing, shade colorz.Color, dir, example stri
 		lines = append(lines, detailPath(key, "Theme dir", dir, quiet(pr.Location), "", nil, width)...)
 	}
 	lines = append(lines, "")
-	// The c key saves the example. The theme dir is above, so the file
-	// name is enough. The key is bold, as in the help line, and the file is
-	// styled like the dir, as a path.
-	const press = "Press c "
+	// The c key saves the example. The theme dir is above, so the file name is
+	// enough, which leaves room to say on one row that it can be edited next.
 	file := ownThemeName + theme.Ext
-	intro := press + "to create " + file + " in the theme dir:"
-	if !canCreate {
+	intro := "Press c to create " + file
+	switch {
+	case !canCreate:
 		intro = "For example, " + file + ":"
+	case canEdit:
+		intro += ", then e to edit it:"
+	default:
+		intro += ", then edit the file:"
 	}
+	// The keys are bold, as in the help line, and the file is styled like the
+	// dir, as a path.
 	for _, l := range strings.Split(ansi.Wrap(intro, width, ""), "\n") {
-		var lead string
-		if rest, ok := strings.CutPrefix(l, press); ok {
-			lead, l = key("Press ")+boldKey(pr, "c")+key(" "), rest
+		words := strings.Split(l, " ")
+		for i, word := range words {
+			if word == "c" || word == "e" {
+				words[i] = boldKey(pr, word)
+			} else if rest, ok := strings.CutPrefix(word, file); ok {
+				words[i] = quiet(pr.Location)(file) + key(rest)
+			} else {
+				words[i] = key(word)
+			}
 		}
-		before, after, ok := strings.Cut(l, file)
-		if !ok {
-			lines = append(lines, lead+key(l))
-			continue
-		}
-		lines = append(lines, lead+key(before)+quiet(pr.Location)(file)+key(after))
+		lines = append(lines, strings.Join(words, " "))
 	}
 	// An editor directive has to fit on one line. In a narrower terminal
 	// show the URL as an ordinary comment so the example is still YAML.

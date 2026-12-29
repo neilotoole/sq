@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/colorz"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/testh/tu"
@@ -53,8 +54,9 @@ func TestDetectBackgroundNow(t *testing.T) {
 }
 
 // TestNoUserThemes checks the browser's pane for when there are no user
-// themes: the c key is bold, the guide's link text is a URL, and the
-// example is a block of colored YAML on its own background.
+// themes: the guide's link text is a URL, the text above the example says how
+// to create it and edit it, and the example is a block of colored YAML on its
+// own background.
 func TestNoUserThemes(t *testing.T) {
 	t.Parallel()
 
@@ -66,14 +68,15 @@ func TestNoUserThemes(t *testing.T) {
 		const width = 62
 		example := ownThemeExample("gruvbox", []theme.Background{theme.Dark, theme.Light})
 		shade := browse.Shade(theme.Dark, colorz.DepthTrue)
-		body := noUserThemesBody(pr, shade, "~/.config/sq/themes", example, true, width)
+		body := noUserThemesBody(pr, shade, "~/.config/sq/themes", example, true, true, width)
 
 		// The example's block has spaces at the end of its rows.
 		plain := regexp.MustCompile(` +\n`).ReplaceAllString(ansi.Strip(body)+"\n", "\n")
 		sep := string(filepath.Separator)
 		require.Contains(t, plain, "Guide:       "+ownThemeText+"\nTheme dir:   ~/.config/sq/themes"+sep+"\n",
 			"the guide is above the theme dir")
-		require.Contains(t, plain, "\nPress c to create personal.yml in the theme dir:\n")
+		const intro = "\nPress c to create personal.yml, then e to edit it:\n"
+		require.Contains(t, plain, intro)
 		// The example is exactly as saved, including the editor directive,
 		// with two empty rows between it and the text that introduces it. Its
 		// block on the shade also has an empty row at the top and bottom.
@@ -83,7 +86,7 @@ func TestNoUserThemes(t *testing.T) {
 		}
 		indented := indent + strings.ReplaceAll(strings.TrimSuffix(example, "\n"), "\n", "\n"+indent)
 		require.Contains(t, indented, indent+"# $schema: https://sq.io/jsonschema/latest/theme.schema.json\n"+indent+"title:")
-		require.True(t, strings.HasSuffix(plain, " in the theme dir:\n\n\n"+edge+indented+"\n"+edge), "%s", plain)
+		require.True(t, strings.HasSuffix(plain, intro+"\n\n"+edge+indented+"\n"+edge), "%s", plain)
 		// An 80x24 terminal has 18 rows for the pane.
 		require.LessOrEqual(t, strings.Count(body, "\n")+1, 18)
 		// No line is wider than the theme browser shows in full at 80
@@ -94,8 +97,6 @@ func TestNoUserThemes(t *testing.T) {
 		require.Equal(t, "Create your own themes by adding YAML files to sq's themes directory.", item.Description)
 
 		if color {
-			require.Contains(t, body, colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint("c"),
-				"the c key is bold, as in the help line")
 			require.Contains(t, body, browse.Restyle(pr, pr.Key, 0, colorz.AttrBold)("title")+pr.Punc.Sprint(":")+
 				pr.String.Sprint(" Personal"), "the example has YAML colors, but its keys aren't bold")
 			require.Contains(t, body, pr.Muted.Sprint("# $schema: https://sq.io/jsonschema/latest/theme.schema.json"))
@@ -111,11 +112,55 @@ func TestNoUserThemes(t *testing.T) {
 				require.Regexp(t, ` \x1b\[(0|49)m$`, line, "it's on the shade to the end")
 				require.Equal(t, width, ansi.StringWidth(line), "%q", line)
 			}
-			require.Contains(t, body, browse.Quiet(pr, pr.Location)("personal.yml"),
-				"the file name is styled like the theme dir")
 			require.Contains(t, body, "\x1b]8;;"+ownThemeURL, "the link text links to the docs")
 		} else {
 			require.Equal(t, plain, body+"\n")
+		}
+	}
+}
+
+// TestNoUserThemes_intro checks the text above the example: what it says with
+// and without an editor, or if a theme can't be created; and its styles, also if
+// it wraps, with the keys bold, as in the help line, and the file name like the
+// theme dir.
+func TestNoUserThemes_intro(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	keyC, keyE, file := boldKey(pr, "c"), boldKey(pr, "e"), browse.Quiet(pr, pr.Location)("personal.yml")
+	for _, tc := range []struct {
+		want               []string
+		styled             []string
+		canCreate, canEdit bool
+		width              int
+	}{
+		{
+			canCreate: true, canEdit: true, width: 50,
+			want:   []string{"Press c to create personal.yml, then e to edit it:"},
+			styled: []string{" " + keyC + " ", " " + file, " " + keyE + " "},
+		},
+		{
+			canCreate: true, canEdit: true, width: 36,
+			want:   []string{"Press c to create personal.yml, then", "e to edit it:"},
+			styled: []string{" " + keyC + " ", " " + file, "\n" + keyE + " "},
+		},
+		{
+			canCreate: true, width: 62,
+			want:   []string{"Press c to create personal.yml, then edit the file:"},
+			styled: []string{" " + keyC + " ", " " + file},
+		},
+		{
+			canEdit: true, width: 62,
+			want:   []string{"For example, personal.yml:"},
+			styled: []string{" " + file},
+		},
+	} {
+		body := noUserThemesBody(pr, colorz.Color{}, "", "# directive\ntitle: x\n", tc.canCreate, tc.canEdit, tc.width)
+		_, body, _ = strings.Cut(body, "\n\n") // The guide's link.
+		intro, _, _ := strings.Cut(body, "\n\n")
+		require.Equal(t, tc.want, strings.Split(ansi.Strip(intro), "\n"), "%+v", tc)
+		for _, s := range tc.styled {
+			require.Contains(t, "\n"+intro, s, "%+v", tc)
 		}
 	}
 }
@@ -143,14 +188,14 @@ func TestNoUserThemes_shade(t *testing.T) {
 		{pad: "  ", width: 62, depth: colorz.Depth16},
 		{pad: "  ", width: 100, depth: colorz.Depth16},
 	} {
-		body := noUserThemesBody(pr, browse.Shade(theme.Light, tc.depth), "~/themes", example, true, tc.width)
+		body := noUserThemesBody(pr, browse.Shade(theme.Light, tc.depth), "~/themes", example, true, true, tc.width)
 		require.Equal(t, tc.shaded, strings.Contains(body, "\x1b[48;"), "%+v", tc)
 		first := tc.pad + directive
 		if tc.shaded {
 			first += tc.pad
 			first = strings.Repeat(" ", len(first)) + "\n" + first
 		}
-		require.Contains(t, ansi.Strip(body), " dir:\n\n\n"+first+"\n", "%+v", tc)
+		require.Contains(t, ansi.Strip(body), " edit it:\n\n\n"+first+"\n", "%+v", tc)
 	}
 }
 
@@ -193,9 +238,9 @@ func TestNoUserThemes_narrow(t *testing.T) {
 	pr.EnableColor(false)
 	const width = 42
 	example := ownThemeExample("default", []theme.Background{theme.Dark, theme.Light})
-	body := noUserThemesBody(pr, colorz.Color{}, "~/.config/sq/themes", example, true, width)
+	body := noUserThemesBody(pr, colorz.Color{}, "~/.config/sq/themes", example, true, true, width)
 	require.Contains(t, body, "Guide:\n  "+ownThemeText+"\n")
-	require.Contains(t, body, "\nPress c to create personal.yml in the\ntheme dir:\n")
+	require.Contains(t, body, "\nPress c to create personal.yml, then e to\nedit it:\n")
 	before, _, ok := strings.Cut(body, "\n  title:")
 	require.True(t, ok)
 	require.NotContains(t, before, "$schema:", "a partial directive would mislead editors")
@@ -203,7 +248,7 @@ func TestNoUserThemes_narrow(t *testing.T) {
 	for _, line := range strings.Split(before, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 	}
-	require.Contains(t, noUserThemesBody(pr, colorz.Color{}, "~/.config/sq/themes", example, true, 56),
+	require.Contains(t, noUserThemesBody(pr, colorz.Color{}, "~/.config/sq/themes", example, true, true, 56),
 		"Guide:       "+ownThemeText+"\n")
 }
 
@@ -219,7 +264,7 @@ func TestNoUserThemes_copy(t *testing.T) {
 			pr := output.NewPrinting()
 			pr.EnableColor(true)
 			shade := browse.Shade(theme.Dark, colorz.DepthTrue)
-			body := ansi.Strip(noUserThemesBody(pr, shade, "~/.config/sq/themes", example, true, width))
+			body := ansi.Strip(noUserThemesBody(pr, shade, "~/.config/sq/themes", example, true, true, width))
 			// A 48x24 terminal leaves 46 columns and 18 rows for the
 			// starter. Narrower terminals can need more rows.
 			if width >= 46 {
@@ -635,6 +680,34 @@ func TestBrokenThemePane_files(t *testing.T) {
 	}
 }
 
+// TestWithoutPath checks that an error about one of the given files loses its
+// path, and nothing else, and that any other error keeps it.
+func TestWithoutPath(t *testing.T) {
+	t.Parallel()
+	const mine, cfg = "/home/alice/.config/sq/themes/mine.yml", "/home/alice/.config/sq/sq.yml"
+	about := func(op, path string) error {
+		return errz.Err(&fs.PathError{Op: op, Path: path, Err: fs.ErrPermission})
+	}
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{about("remove", mine), "permission denied"},
+		{errz.Wrap(about("open", mine), "read themes dir"), "read themes dir: permission denied"},
+		{about("open", cfg), "open " + cfg + ": permission denied"},
+		{errz.Wrap(about("open", cfg), "reset theme option"), "reset theme option: open " + cfg + ": permission denied"},
+		// Both parts of a combined error stay.
+		{
+			errz.Combine(about("remove", mine), errz.Wrap(about("open", cfg), "restore theme option")),
+			"permission denied; restore theme option: open " + cfg + ": permission denied",
+		},
+		{errz.New("personal.yml already exists"), "personal.yml already exists"},
+	} {
+		require.EqualError(t, withoutPath(tc.err, "/home/alice/.config/sq/themes", mine), tc.want)
+	}
+	require.NoError(t, withoutPath(nil, mine))
+}
+
 // TestCreateOwnTheme checks that the browser's c key writes the example to
 // personal.yml, creating the themes dir if need be, and never replaces a
 // file, with either extension.
@@ -732,7 +805,7 @@ func TestNoUserThemes_noCreate(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 	example := ownThemeExample("default", []theme.Background{theme.Dark, theme.Light})
-	body := noUserThemesBody(pr, colorz.Color{}, "", example, false, 56)
+	body := noUserThemesBody(pr, colorz.Color{}, "", example, false, true, 56)
 	require.NotContains(t, body, "Theme dir")
 	require.NotContains(t, body, "Press c")
 	require.Contains(t, body, "For example, personal.yml:")
@@ -827,9 +900,13 @@ func TestThemeFilesState(t *testing.T) {
 	requireChange(true, "the symlink's target changed")
 }
 
-// TestDeleteThemeNote checks what the d key's question says about a theme.
+// TestDeleteThemeNote checks what the d key's question says about a theme, with
+// the names of other themes styled as in the browser's list.
 func TestDeleteThemeNote(t *testing.T) {
 	t.Parallel()
+	pr := output.NewPrinting()
+	name := pr.Name.Sprint
+	require.NotEqual(t, "a", name("a"))
 	for _, tc := range []struct {
 		replacement string
 		want        string
@@ -837,17 +914,39 @@ func TestDeleteThemeNote(t *testing.T) {
 		inUse       bool
 	}{
 		{},
-		{inUse: true, want: "In use (switches to default)."},
-		{extendedBy: []string{"a"}, want: "Breaks a."},
+		{inUse: true, want: "In use (switches to " + name("default") + ")."},
+		{extendedBy: []string{"a"}, want: "Breaks " + name("a") + "."},
 		{
 			inUse: true, extendedBy: []string{"a", "b"},
-			want: "In use (switches to default). Breaks 2 themes.",
+			want: "In use (switches to " + name("default") + "). Breaks 2 themes.",
 		},
 		{
 			replacement: "the built-in nord", inUse: true, extendedBy: []string{"a"},
 			want: "It will be replaced by the built-in nord.",
 		},
 	} {
-		require.Equal(t, tc.want, deleteThemeNote(tc.replacement, tc.inUse, tc.extendedBy))
+		require.Equal(t, tc.want, deleteThemeNote(pr, tc.replacement, tc.inUse, tc.extendedBy))
+	}
+}
+
+// TestThemeReplacement checks what takes the place of a deleted theme, styled:
+// a file as in the rest of the browser's notice, and a built-in theme as in the
+// list.
+func TestThemeReplacement(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	dir := tu.TempDir(t)
+	write := func(name string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte("extends: nord\n"), 0o600))
+		return path
+	}
+	require.Empty(t, themeReplacement(pr, "mine", write("mine.yml")))
+	require.Equal(t, "the built-in "+pr.Name.Sprint("nord"), themeReplacement(pr, "nord", write("nord.yml")))
+	write("mine.yaml")
+	require.Equal(t, pr.Location.Sprint("mine.yaml"), themeReplacement(pr, "mine", filepath.Join(dir, "mine.yml")))
+	if runtime.GOOS != "windows" { // It doesn't allow this in a file name.
+		write("a\nb.yaml")
+		require.Equal(t, pr.Location.Sprint("a·b.yaml"), themeReplacement(pr, "a\nb", write("a\nb.yml")))
 	}
 }

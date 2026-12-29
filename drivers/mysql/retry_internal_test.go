@@ -2,9 +2,11 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -403,6 +406,34 @@ func TestIsRetryable_userLimit(t *testing.T) {
 			require.Equal(t, tc.want, isRetryable(err))
 		})
 	}
+}
+
+type busyPropertiesDB struct{ sqlz.DB }
+
+func (busyPropertiesDB) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
+	return nil, &mysql.MySQLError{Number: errNumConCount, Message: "Too many connections"}
+}
+
+// TestDBPropertiesRetryInterval checks the same driver path used by inspect and diff.
+func TestDBPropertiesRetryInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := retryCtx(time.Second)
+		d := &driveri{}
+		for _, tc := range []struct {
+			opts options.Options
+			want time.Duration
+		}{
+			{options.Options{tuning.OptMaxRetryInterval.Key(): 5 * time.Millisecond}, 5 * time.Millisecond},
+			{nil, time.Second},
+		} {
+			g := &grip{drvr: d, src: &source.Source{Options: tc.opts}}
+			start := time.Now()
+			_, err := g.SQLDriver().DBProperties(ctx, busyPropertiesDB{})
+			require.Error(t, err)
+			require.True(t, hasErrCode(err, errNumConCount))
+			require.Equal(t, tc.want, time.Since(start))
+		}
+	})
 }
 
 // TestSourceOptionsContext checks that the metadata loaders' options, such

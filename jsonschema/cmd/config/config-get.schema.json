@@ -450,7 +450,7 @@
           ]
         },
         "retry.max-interval": {
-          "description": "Max interval between retries",
+          "description": "Max total time to spend retrying",
           "type": [
             "string",
             "null"

@@ -97,6 +97,28 @@ func TestRenderStringLiteral(t *testing.T) {
 	}
 }
 
+// TestRenderMatchOperand checks that a function that renders as LIKE is in
+// parentheses on either side of a comparison. Databricks rejects a LIKE b = c.
+func TestRenderMatchOperand(t *testing.T) {
+	d := &driveri{}
+	r := d.Renderer()
+	for slq, want := range map[string]string{
+		`.actor | where(true == contains(.a, "x"))`: "WHERE true = (`a` LIKE '%x%' ESCAPE '|')",
+		`.actor | where(like(.a, "x%") != true)`:    "WHERE (`a` LIKE 'x%') != true",
+	} {
+		t.Run(slq, func(t *testing.T) {
+			a, err := ast.Parse(lg.Discard(), slq)
+			require.NoError(t, err)
+			where := ast.FindFirstNode[*ast.WhereNode](a)
+			require.NotNil(t, where)
+			rc := &render.Context{Renderer: r, Dialect: d.Dialect(), Fragments: &render.Fragments{}}
+			got, err := r.Where(rc, where)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+		})
+	}
+}
+
 // TestRenderLiteralAndArg checks the backslash escaping of a string literal
 // and of an --arg value, outside a function call.
 func TestRenderLiteralAndArg(t *testing.T) {
@@ -120,7 +142,7 @@ func TestRenderLiteralAndArg(t *testing.T) {
 		Renderer:  r,
 		Dialect:   d.Dialect(),
 		Fragments: &render.Fragments{},
-		Args:      map[string]string{"name": `O'B\`},
+		Args:      map[string]any{"name": `O'B\`},
 	}
 	got, err = r.Expr(rc, expr)
 	require.NoError(t, err)
@@ -142,6 +164,28 @@ func TestQuoteString(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.in, func(t *testing.T) {
 			require.Equal(t, tc.want, quoteString(tc.in))
+		})
+	}
+}
+
+func TestRender_rowRange(t *testing.T) {
+	testCases := []struct {
+		name string
+		rr   *ast.RowRangeNode
+		want string
+	}{
+		{name: "none"},
+		{name: "rows", rr: &ast.RowRangeNode{Offset: 2, Limit: 3}, want: "LIMIT 3 OFFSET 2"},
+		{name: "empty", rr: &ast.RowRangeNode{Offset: 5}, want: "LIMIT 0 OFFSET 5"},
+		// Databricks rejects a LIMIT that's more than an int32.
+		{name: "no_end", rr: &ast.RowRangeNode{Offset: 2, Limit: -1}, want: "OFFSET 2"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := newRenderer().Range(nil, tc.rr)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
 		})
 	}
 }
