@@ -78,7 +78,7 @@ pre.chroma .btn-copy {
     display: flex;
     align-items: center;
     gap: 0.3rem;
-    padding: 8px 10px 0 0;
+    padding: 4px 10px 0 0;
     border: 0;
     border-radius: 0;
     box-shadow: none;
@@ -114,11 +114,11 @@ pre.chroma .btn-copy {
   &:focus-visible {
     // Center the icon and label in the outline, without moving them, and leave the same
     // space above the outline as to its right.
-    top: 4px;
-    right: 4px;
-    padding: 0 6px 0 7px;
+    top: 2px;
+    right: 2px;
+    padding: 0 8px 0 9px;
     outline: 2px solid #88c0d0;
-    // Draw the outline inside the button, so that it barely touches a long first line.
+    // Keep the outline clear of the first line.
     outline-offset: -4px;
     border-radius: $border-radius;
   }
