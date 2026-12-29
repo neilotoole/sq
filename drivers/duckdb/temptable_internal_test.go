@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
@@ -141,7 +142,7 @@ CREATE TABLE `+fq.String()+` (id INTEGER);
 CREATE TABLE `+stringz.DoubleQuote(tbl)+` (id INTEGER)`)
 	require.NoError(t, err)
 
-	appender, err := newAppender(conn, fq, []string{"id"})
+	appender, err := newAppender(lgt.New(t), conn, fq, []string{"id"})
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(any) error {
 		if err := appender.AppendRow(int32(1)); err != nil {

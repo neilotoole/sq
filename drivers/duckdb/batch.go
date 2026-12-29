@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"encoding/hex"
+	"log/slog"
 	"math"
 	"math/big"
 	"strconv"
@@ -19,7 +20,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
-	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -70,7 +70,10 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn
 	if err != nil {
 		return nil, err
 	}
-	appender, err := newAppender(conn, tbl, destMeta.Names())
+	appender, err := newAppender(log, conn, tbl, destMeta.Names())
+	if errz.Has[*errz.PanicError](err) {
+		return nil, err
+	}
 	if err != nil {
 		// For example, a column named twice. If the table can't be written at
 		// all, the INSERT returns DuckDB's usual error.
@@ -91,22 +94,30 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn
 		stmts:      map[int]*driver.StmtExecer{},
 	}
 
-	go func() {
-		defer close(errCh)
-		if err := bi.run(ctx, msg, recCh); err != nil {
-			errCh <- err
-		}
-	}()
+	insert := func() error { return bi.run(ctx, msg, recCh) }
+	cleanup := func() error { return bi.close(log) }
+	go driver.RunBatchInsert(log, errCh, insert, cleanup)
 
 	return driver.NewBatchInsert(recCh, errCh, bi.written, newInsertMungeFunc(destTbl, destMeta)), nil
+}
+
+// rawConn calls fn with the driver's connection behind conn, and returns an error
+// if fn panics. Always use it here in place of conn.Raw. If fn panics, conn.Raw
+// closes conn, in a defer, and that waits for the transaction to end. So the panic
+// must be recovered before conn.Raw sees it: anywhere else is too late, since
+// conn.Raw doesn't return.
+func rawConn(log *slog.Logger, conn *sql.Conn, desc string, fn func(driverConn any) error) error {
+	return conn.Raw(func(driverConn any) error {
+		return errz.Guard(log, "duckdb: "+desc, func() error { return fn(driverConn) })
+	})
 }
 
 // newAppender returns an Appender for cols of tbl. DuckDB finds tbl, which may
 // have a catalog and schema, as it does for the same name in SQL. A column that
 // isn't in cols gets its default.
-func newAppender(conn *sql.Conn, tbl tablefq.T, cols []string) (*duckdbdriver.Appender, error) {
+func newAppender(log *slog.Logger, conn *sql.Conn, tbl tablefq.T, cols []string) (*duckdbdriver.Appender, error) {
 	var appender *duckdbdriver.Appender
-	err := conn.Raw(func(driverConn any) error {
+	err := rawConn(log, conn, "create appender", func(driverConn any) error {
 		c, ok := driverConn.(sqldriver.Conn)
 		if !ok {
 			return errz.Errorf("unexpected DuckDB connection type: %T", driverConn)
@@ -138,20 +149,10 @@ type appendInserter struct {
 }
 
 // run writes the records received on recCh until recCh is closed, ctx is done,
-// or a write fails. It then releases the Appender and any statements.
-func (bi *appendInserter) run(ctx context.Context, msg string, recCh <-chan []any) (err error) {
+// or a write fails. The caller must then call close.
+func (bi *appendInserter) run(ctx context.Context, msg string, recCh <-chan []any) error {
 	pbar := progress.FromContext(ctx).NewUnitCounter(msg, "rec")
 	defer pbar.Stop()
-
-	defer func() {
-		if closeErr := bi.close(); closeErr != nil {
-			if err == nil {
-				err = closeErr
-				return
-			}
-			lg.WarnIfError(lg.FromContext(ctx), lgm.CloseDBStmt, closeErr)
-		}
-	}()
 
 	chunk := make([][]any, 0, appendChunkRows)
 	flush := func() error {
@@ -184,7 +185,7 @@ func (bi *appendInserter) run(ctx context.Context, msg string, recCh <-chan []an
 			}
 			chunk = append(chunk, rec)
 			if len(chunk) == appendChunkRows {
-				if err = flush(); err != nil {
+				if err := flush(); err != nil {
 					return err
 				}
 			}
@@ -233,7 +234,7 @@ func (bi *appendInserter) convertChunk(chunk [][]any) ([][]sqldriver.Value, bool
 func (bi *appendInserter) appendChunk(ctx context.Context, rows [][]sqldriver.Value) (appended bool, err error) {
 	// The Appender uses the connection directly, so hold the connection's
 	// lock, which Raw does.
-	err = bi.conn.Raw(func(any) error {
+	err = rawConn(lg.FromContext(ctx), bi.conn, "append rows", func(any) error {
 		for _, row := range rows {
 			// The Appender buffers a whole chunk in Go, so an error here is
 			// about a value. DuckDB hasn't seen any of the rows.
@@ -289,7 +290,7 @@ func (bi *appendInserter) insertChunk(ctx context.Context, chunk [][]any) (int64
 
 // close releases the Appender and the INSERT statements. It returns the first
 // error.
-func (bi *appendInserter) close() error {
+func (bi *appendInserter) close(log *slog.Logger) error {
 	var firstErr error
 	for _, stmt := range bi.stmts {
 		if err := stmt.Close(); err != nil && firstErr == nil {
@@ -297,7 +298,7 @@ func (bi *appendInserter) close() error {
 		}
 	}
 
-	err := bi.conn.Raw(func(any) error {
+	err := rawConn(log, bi.conn, "close appender", func(any) error {
 		// Close would write any rows still buffered after a failed flush, and
 		// return that flush's error again.
 		clearErr := bi.appender.Clear()

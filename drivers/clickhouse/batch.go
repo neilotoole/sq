@@ -101,9 +101,6 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 	}
 
 	go func() {
-		defer lg.WarnIfCloseError(log, "Close clickhouse native conn", conn)
-		defer close(errCh)
-
 		r := batchRun{
 			newBatch:    newBatch,
 			recCh:       recCh,
@@ -114,9 +111,11 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 			numCols:     len(destColNames),
 			batchSize:   batchSize,
 		}
-		if err := runBatches(ctx, r); err != nil {
-			errCh <- err
-		}
+		driver.RunBatchInsert(log, errCh, func() error { return runBatches(ctx, r) }, nil)
+
+		// The writer may have finished by now, so this can only be logged.
+		const closeMsg = "Close clickhouse native conn"
+		lg.WarnIfError(log, closeMsg, errz.Guard(log, closeMsg, conn.Close))
 	}()
 
 	return driver.NewBatchInsert(recCh, errCh, written, mungeFn).WithUnconfirmed(unconfirmed), nil
@@ -151,8 +150,10 @@ type batchRun struct {
 // batch to r.written. If a batch's Send fails, its rows may already have
 // gone out, so runBatches stores the batch's row count in r.unconfirmed,
 // unless the error is a clickhouse.Exception: the server rejected the
-// batch, so none of its rows were written. It returns the first error, or
-// ctx's error when ctx is done.
+// batch, so none of its rows were written. It does the same if Send panics.
+// If anything else panics, so does runBatches, but none of the current
+// batch's rows were written. It returns the first error, or ctx's error when
+// ctx is done.
 func runBatches(ctx context.Context, r batchRun) error {
 	newBatch, recCh, numCols, batchSize := r.newBatch, r.recCh, r.numCols, r.batchSize
 	written, unconfirmed := r.written, r.unconfirmed
@@ -169,7 +170,7 @@ func runBatches(ctx context.Context, r batchRun) error {
 
 	// send sends batch, and records the outcome.
 	send := func(final bool) error {
-		if sendErr := batch.Send(); sendErr != nil {
+		if sendErr := errz.Guard(log, "clickhouse batch send", batch.Send); sendErr != nil {
 			if _, rejected := errors.AsType[*chv2.Exception](sendErr); !rejected {
 				unconfirmed.Store(int64(rowCount))
 			}

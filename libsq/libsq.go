@@ -909,40 +909,5 @@ func (e *RowsLeakedError) Format(s fmt.State, verb rune) {
 // (gh1684, gh1750). After a panic in rows.Scan, the caller must not close
 // the rows: see QuerySQL.
 func guardQueryStep(log *slog.Logger, handle, name string, step func() error) error {
-	return guardStep(log, "query against "+handle+": "+name, step)
-}
-
-// guardStep runs step. If step panics, guardStep logs the panic, and returns
-// an error whose message starts with desc, which describes step.
-func guardStep(log *slog.Logger, desc string, step func() error) (err error) {
-	var finished bool
-	defer func() {
-		if finished {
-			return
-		}
-
-		// The recovered value is nil for panic(nil) under
-		// GODEBUG=panicnil=1. The step didn't finish all the same, so it's
-		// still an error: a nil error could read as success, such as a nil
-		// record that reads as the end of the results. The value is also nil
-		// for runtime.Goexit, but then the goroutine exits after this func
-		// anyway, and only the log line has an effect.
-		r := recover()
-
-		// The panic value is formatted, not wrapped. A wrapped value can
-		// mislead: a panic with context.Canceled would read as a canceled
-		// query. The error's stack trace still includes the frames that
-		// panicked, because this deferred func runs on top of them.
-		if r == nil {
-			err = errz.Errorf("%s: did not finish", desc)
-			log.Error("Step did not finish", lga.Err, err)
-			return
-		}
-		err = errz.Errorf("%s: panic: %v", desc, r)
-		log.Error("Recovered from panic", lga.Err, err)
-	}()
-
-	err = step()
-	finished = true
-	return err
+	return errz.Guard(log, "query against "+handle+": "+name, step)
 }

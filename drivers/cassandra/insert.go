@@ -13,6 +13,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/langz"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -137,12 +138,46 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 		written     = atomic.NewInt64(0)
 		unconfirmed = atomic.NewInt64(0)
 		idempotent  = dest.isIdempotent()
-		pbar        = progress.FromContext(ctx).NewUnitCounter(msg, "rec")
 	)
+	ins := &rowInserter{
+		exec: func(ctx context.Context, rec []any, timestamp int64) error {
+			vals := langz.Apply(rec, func(val any) any { return bindValue{val: val} })
+			return session.Query(query, vals...).WithTimestamp(timestamp).Idempotent(idempotent).ExecContext(ctx)
+		},
+		recCh:       recCh,
+		written:     written,
+		unconfirmed: unconfirmed,
+		pbar:        progress.FromContext(ctx).NewUnitCounter(msg, "rec"),
+	}
+	go driver.RunBatchInsert(lg.FromContext(ctx), errCh, func() error { return ins.run(ctx) }, nil)
 
-	g, gCtx := errgroup.WithContext(ctx)
+	return driver.NewBatchInsert(recCh, errCh, written, dest.munge).WithUnconfirmed(unconfirmed), nil
+}
+
+// rowInserter is the goroutine side of the BatchInsert returned by
+// driveri.NewBatchInsert.
+type rowInserter struct {
+	// exec executes the INSERT of the row rec, with the given write timestamp.
+	exec        func(ctx context.Context, rec []any, timestamp int64) error
+	recCh       <-chan []any
+	written     *atomic.Int64
+	unconfirmed *atomic.Int64
+	pbar        progress.Bar
+}
+
+// run inserts the records received on recCh until recCh is closed, ctx is done, or
+// an insert fails. It returns once every insert has ended, so that the counts are
+// final.
+func (ri *rowInserter) run(ctx context.Context) error {
+	defer ri.pbar.Stop()
+	log := lg.FromContext(ctx)
+
+	groupCtx, cancelGroup := context.WithCancel(ctx)
+	defer cancelGroup()
+	g, gCtx := errgroup.WithContext(groupCtx)
 	g.SetLimit(insertConcurrency)
 	execCtx, cancelExec := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelExec()
 	stopGrace := context.AfterFunc(gCtx, func() {
 		select {
 		case <-time.After(insertGrace):
@@ -150,55 +185,60 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 		case <-execCtx.Done():
 		}
 	})
+	defer stopGrace()
+
 	insert := func(rec []any, timestamp int64) error {
 		if gCtx.Err() != nil {
 			// An insert failed while this one waited for its turn.
 			return errz.Err(gCtx.Err())
 		}
-		vals := langz.Apply(rec, func(val any) any { return bindValue{val: val} })
-		err := session.Query(query, vals...).WithTimestamp(timestamp).Idempotent(idempotent).ExecContext(execCtx)
+		// If gocql panics, the outcome of the row is unknown.
+		err := errz.Guard(log, "insert row", func() error { return ri.exec(execCtx, rec, timestamp) })
 		if err != nil {
 			if classifyExecErr(err, true) == driver.ExecErrUnconfirmed {
-				unconfirmed.Inc()
+				ri.unconfirmed.Inc()
 			}
 			return errw(err)
 		}
-		written.Inc()
-		pbar.Incr(1)
+		ri.written.Inc()
+		ri.pbar.Incr(1)
 		return nil
 	}
 
-	go func() {
-		defer close(errCh)
-		defer pbar.Stop()
-		defer cancelExec()
-		defer stopGrace()
-
+	panicErr := errz.Guard(log, "insert rows", func() error {
 		var timestamp int64
 		for open := true; open; {
 			var rec []any
 			select {
 			case <-gCtx.Done():
 				open = false
-			case rec, open = <-recCh:
+			case rec, open = <-ri.recCh:
 				if open {
 					timestamp = max(time.Now().UnixMicro(), timestamp+1)
 					ts := timestamp
-					g.Go(func() error { return insert(rec, ts) })
+					// The errgroup doesn't recover a panic.
+					g.Go(func() error {
+						return errz.Guard(log, "insert row", func() error { return insert(rec, ts) })
+					})
 				}
 			}
 		}
-		// Wait for every insert, so that the counts are final.
-		err := g.Wait()
-		if err == nil {
-			err = errz.Err(ctx.Err())
-		}
-		if err != nil {
-			errCh <- err
-		}
-	}()
+		return nil
+	})
+	if panicErr != nil {
+		cancelGroup()
+	}
 
-	return driver.NewBatchInsert(recCh, errCh, written, dest.munge).WithUnconfirmed(unconfirmed), nil
+	// Wait for every insert, even after a panic, so that the counts are final.
+	err := g.Wait()
+	switch {
+	case panicErr != nil:
+		return panicErr
+	case err != nil:
+		return err
+	default:
+		return errz.Err(ctx.Err())
+	}
 }
 
 // sessionOf returns the gocql session of db.

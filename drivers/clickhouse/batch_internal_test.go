@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
@@ -104,6 +106,73 @@ func TestRunBatches_SendFailure(t *testing.T) {
 			require.Equal(t, tc.wantWritten, bi.Written())
 			require.Equal(t, tc.wantWritten, bi.Acknowledged())
 			require.Equal(t, tc.wantUnconfirmed, bi.Unconfirmed())
+		})
+	}
+}
+
+// panicBatch is a chdriver.Batch that panics in the method named by in, but only
+// for the second batch.
+type panicBatch struct {
+	fakeBatch
+	in string
+}
+
+func (b *panicBatch) Append(v ...any) error {
+	if b.in == "append" && b.sends.Load() == 1 {
+		panic("bug")
+	}
+	return b.fakeBatch.Append(v...)
+}
+
+func (b *panicBatch) Send() error {
+	if b.in == "send" && b.sends.Load() == 1 {
+		panic("bug")
+	}
+	return b.fakeBatch.Send()
+}
+
+// TestRunBatches_Panic verifies that a panic in clickhouse-go is reported as an
+// error, and that a batch's rows are counted as unconfirmed only if Send panicked.
+func TestRunBatches_Panic(t *testing.T) {
+	const batchSize, numRecs = 2, 5
+	for _, tc := range []struct {
+		in              string
+		wantUnconfirmed int64
+	}{
+		{in: "prepare"},
+		{in: "append"},
+		{in: "send", wantUnconfirmed: batchSize},
+	} {
+		t.Run(tc.in, func(t *testing.T) {
+			recCh := make(chan []any, numRecs)
+			for i := range numRecs {
+				recCh <- []any{int64(i)}
+			}
+			close(recCh)
+			errCh := make(chan error, 1)
+			sends, written, unconfirmed := atomic.NewInt64(0), atomic.NewInt64(0), atomic.NewInt64(0)
+			r := batchRun{
+				newBatch: func() (chdriver.Batch, error) {
+					if tc.in == "prepare" && sends.Load() == 1 {
+						panic("bug")
+					}
+					return &panicBatch{fakeBatch: fakeBatch{sends: sends}, in: tc.in}, nil
+				},
+				recCh:       recCh,
+				written:     written,
+				unconfirmed: unconfirmed,
+				numCols:     1,
+				batchSize:   batchSize,
+			}
+			driver.RunBatchInsert(lg.Discard(), errCh, func() error { return runBatches(t.Context(), r) }, nil)
+
+			err := <-errCh
+			require.ErrorContains(t, err, "panic: bug")
+			require.True(t, errz.Has[*errz.PanicError](err))
+			_, open := <-errCh
+			require.False(t, open)
+			require.EqualValues(t, batchSize, written.Load())
+			require.Equal(t, tc.wantUnconfirmed, unconfirmed.Load())
 		})
 	}
 }

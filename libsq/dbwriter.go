@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -59,8 +60,8 @@ type DBWriter struct {
 	// releaseConn.
 	conn *sql.Conn
 
-	// biCancel stops the batch inserter on the no-transaction and ingest
-	// paths. For ingest the same context spans every replacement batch.
+	// biCancel stops the batch inserter. For ingest the same context spans
+	// every replacement batch.
 	biCancel context.CancelFunc
 
 	errs []error
@@ -79,7 +80,22 @@ type DBWriter struct {
 	// never releases the tx's hold on its connection: see closeTxConn.
 	txEnding bool
 	txEnded  bool
+
+	// panicked is set if a panic failed the write: see checkPanic. Then the
+	// calls that end the tx and close the connection wait at most panicWait.
+	panicked bool
+
+	// panicWait is defaultPanicWait, except in tests.
+	panicWait time.Duration
 }
+
+// defaultPanicWait is how long DBWriter waits, after a panic, for the tx to roll
+// back, and for the connection to close. If the database driver panics while it
+// executes a statement, database/sql may never release its lock on the
+// connection, and then neither call returns. Without a panic there's no limit,
+// because a rollback can properly take a long time, such as when it waits for a
+// statement that's still running.
+const defaultPanicWait = 5 * time.Second
 
 // DBWriterPreWriteHook is invoked before DBWriter begins writing.
 type DBWriterPreWriteHook struct {
@@ -189,15 +205,17 @@ func NewLazyDBWriter(msg string, destSrc *source.Source, destDrvr driver.Driver,
 		openDest:      openDest,
 		destTbl:       destTbl,
 		recordCh:      make(chan record.Record, recChSize),
-		errCh:         make(chan error, 3),
+		errCh:         make(chan error, 4),
 		wg:            &sync.WaitGroup{},
 		preWriteHooks: preWriteHooks,
+		panicWait:     defaultPanicWait,
 	}
 
-	// Note: at most 2 errs are sent on errCh. Frequently only one err
+	// Note: at most 3 errs are sent on errCh. Frequently only one err
 	// is sent, but a rollback sends its cause err followed by any
 	// rollback err, e.g. when ctx is done, we send ctx.Err, then the
-	// rollback err. errCh has size 3 to leave a spare slot: a send to
+	// rollback err. If the batch inserter panicked too, that err goes in
+	// between. errCh has size 4 to leave a spare slot: a send to
 	// a full errCh blocks if nothing is reading it. Without real
 	// transactions, a failed write sends one err (see endFailure).
 }
@@ -299,7 +317,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	// The tx must end, and its connection be back in the pool, before Wait
 	// returns: a caller may close the DB and delete its file next, which on
 	// Windows fails while the file is still open (gh1463). The one exception is
-	// a tx that the database driver panicked while ending: see closeTxConn.
+	// a tx that can't end because the database driver panicked: see closeTxConn.
 	//
 	// So the tx is begun with a non-cancelable ctx, and the goroutine below is
 	// the only thing that ends it. With a cancelable ctx, database/sql's own
@@ -315,7 +333,15 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	//
 	// The tx runs on a dedicated conn so that the goroutine can close the
 	// conn, returning it to the pool, before it signals Wait.
-	conn, err := db.Conn(ctx)
+	//
+	// The database driver, or a hook, can panic in any of the steps from here
+	// on. The goroutine that cleans up hasn't started yet, so each step is
+	// guarded, and a panic is handled as any other error is.
+	var conn *sql.Conn
+	err = w.guard(ctx, "connect", func() (err error) {
+		conn, err = db.Conn(ctx)
+		return err
+	})
 	if err != nil {
 		return nil, nil, errz.Wrapf(err, "failed to get connection for %s.%s", w.destGrip.Source().Handle, w.destTbl)
 	}
@@ -324,59 +350,34 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		return w.openNoTx(ctx, conn, recMeta)
 	}
 
-	// From here on, use only conn, and not db: see InsertConnPreparer.
-	if p, ok := w.destGrip.SQLDriver().(driver.InsertConnPreparer); ok && w.querySrc != nil {
-		if err = p.PrepareInsertConn(ctx, conn, w.destGrip.Source(), w.querySrc); err != nil {
-			lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
-			return nil, nil, err
-		}
-	}
-
-	// All of the hooks' checks must run before the tx begins.
-	var hooks []DBWriterPreWriteHook
-	for _, hook := range w.preWriteHooks {
-		needed, checkErr := hook.needed(ctx, w.destGrip, conn)
-		if checkErr != nil {
-			lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
-			return nil, nil, checkErr
-		}
-		if needed {
-			hooks = append(hooks, hook)
-		}
-	}
-
-	// REVISIT: tx could potentially be passed to NewDBWriter?
-	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
+	var (
+		hooks []DBWriterPreWriteHook
+		tx    *sql.Tx
+	)
+	err = w.guard(ctx, "begin", func() (err error) {
+		hooks, tx, err = w.beginTx(ctx, conn)
+		return err
+	})
 	if err != nil {
-		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
-		return nil, nil, errz.Wrapf(err, "failed to open tx for %s.%s", w.destGrip.Source().Handle, w.destTbl)
-	}
-
-	for _, hook := range hooks {
-		_, err = hook.Write(ctx, recMeta, w.destGrip, tx)
-		if err != nil {
-			w.rollback(ctx, tx, err)
-			w.closeTxConn(ctx, conn)
-			return nil, nil, errz.Combine(w.errs...)
-		}
+		w.checkPanic(err)
+		w.closeConn(ctx, conn)
+		return nil, nil, err
 	}
 
 	// Ingest must be able to stop and join the inserter even if Open was
-	// given no cancelFn. BatchInsert.Cancel can be a no-op for a driver
-	// that supplies its own inserter.
-	biCtx := ctx
-	if w.ingest != nil {
-		biCtx, w.biCancel = context.WithCancel(ctx)
-	}
-	w.bi, err = w.destGrip.SQLDriver().NewBatchInsert(
-		biCtx,
-		w.msg,
-		conn,
-		tx,
-		w.destGrip.Source(),
-		w.destTbl,
-		writerColNames(recMeta),
-	)
+	// given no cancelFn, and so must stopInserter. BatchInsert.Cancel can be a
+	// no-op for a driver that supplies its own inserter.
+	biCtx, biCancel := context.WithCancel(ctx)
+	w.biCancel = biCancel
+	err = w.guard(ctx, "prepare", func() (err error) {
+		for _, hook := range hooks {
+			if _, err = hook.Write(ctx, recMeta, w.destGrip, tx); err != nil {
+				return err
+			}
+		}
+		w.bi, err = w.newBatchInsert(biCtx, conn, tx, recMeta)
+		return err
+	})
 	if err != nil {
 		w.rollback(ctx, tx, err)
 		w.closeTxConn(ctx, conn)
@@ -386,15 +387,12 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	w.wg.Add(1)
 	go func() {
 		defer func() {
-			if w.biCancel != nil {
-				w.biCancel()
-			}
+			w.biCancel()
 
 			// When the inserter goroutine finishes, the tx has been committed
-			// or rolled back, unless the database driver panicked while doing
-			// so. Then:
-			// - we return conn to the pool, or leave it open after such a
-			//   panic: see closeTxConn
+			// or rolled back, unless the database driver panicked. Then:
+			// - we return conn to the pool, or leave it open if the tx didn't
+			//   end: see closeTxConn
 			// - we close errCh (indicates that the DBWriter is done)
 			// - and mark wg as done, which the Wait method depends upon.
 			w.closeTxConn(ctx, conn)
@@ -414,6 +412,52 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	}()
 
 	return w.recordCh, w.errCh, nil
+}
+
+// beginTx prepares conn for the write, and begins the tx on it. It returns the
+// pre-write hooks whose Write must run in the tx.
+func (w *DBWriter) beginTx(ctx context.Context, conn *sql.Conn) ([]DBWriterPreWriteHook, *sql.Tx, error) {
+	// From here on, use only conn, and not the DB: see InsertConnPreparer.
+	if p, ok := w.destGrip.SQLDriver().(driver.InsertConnPreparer); ok && w.querySrc != nil {
+		if err := p.PrepareInsertConn(ctx, conn, w.destGrip.Source(), w.querySrc); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	// All of the hooks' checks must run before the tx begins.
+	var hooks []DBWriterPreWriteHook
+	for _, hook := range w.preWriteHooks {
+		needed, err := hook.needed(ctx, w.destGrip, conn)
+		if err != nil {
+			return nil, nil, err
+		}
+		if needed {
+			hooks = append(hooks, hook)
+		}
+	}
+
+	// REVISIT: tx could potentially be passed to NewDBWriter?
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		return nil, nil, errz.Wrapf(err, "failed to open tx for %s.%s", w.destGrip.Source().Handle, w.destTbl)
+	}
+	return hooks, tx, nil
+}
+
+// newBatchInsert returns the batch inserter for records with recMeta. Arg db is
+// conn, or the tx that was begun on it.
+func (w *DBWriter) newBatchInsert(biCtx context.Context, conn *sql.Conn, db sqlz.DB, recMeta record.Meta) (
+	*driver.BatchInsert, error,
+) {
+	return w.destGrip.SQLDriver().NewBatchInsert(
+		biCtx,
+		w.msg,
+		conn,
+		db,
+		w.destGrip.Source(),
+		w.destTbl,
+		writerColNames(recMeta),
+	)
 }
 
 // writeTx writes the records received on recordCh through tx, until recordCh
@@ -487,7 +531,7 @@ func (w *DBWriter) commit(ctx context.Context, tx *sql.Tx) {
 		return
 	}
 	lg.FromContext(ctx).Debug("Tx commit success",
-		lga.Target, source.Target(w.destGrip.Source(), w.destTbl))
+		lga.Target, w.target())
 }
 
 // openNoTx is Open's path for a destination without real transactions
@@ -500,45 +544,22 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 	chan<- record.Record, <-chan error, error,
 ) {
 	w.conn = conn
-	for _, hook := range w.preWriteHooks {
-		// There's no tx, so check right before the write: an earlier hook's
-		// write can change the result.
-		needed, err := hook.needed(ctx, w.destGrip, conn)
-		if err != nil {
-			w.endFailure(ctx, err)
-			return nil, nil, errz.Combine(w.errs...)
-		}
-		if !needed {
-			continue
-		}
-
-		created, hookErr := hook.Write(ctx, recMeta, w.destGrip, conn)
-		w.mayHaveCreated = w.mayHaveCreated || created
-		if hookErr != nil {
-			w.endFailure(ctx, hookErr)
-			return nil, nil, errz.Combine(w.errs...)
-		}
-	}
-
 	// The batch inserter gets its own ctx, so that endFailure can stop it
 	// when the write fails while ctx is still live, e.g. when a record fails
 	// to munge.
 	biCtx, biCancel := context.WithCancel(ctx)
 	w.biCancel = biCancel
-	bi, err := w.destGrip.SQLDriver().NewBatchInsert(
-		biCtx,
-		w.msg,
-		conn,
-		conn,
-		w.destGrip.Source(),
-		w.destTbl,
-		writerColNames(recMeta),
-	)
+	err := w.guard(ctx, "prepare", func() (err error) {
+		if err = w.runHooksNoTx(ctx, conn, recMeta); err != nil {
+			return err
+		}
+		w.bi, err = w.newBatchInsert(biCtx, conn, conn, recMeta)
+		return err
+	})
 	if err != nil {
 		w.endFailure(ctx, err)
 		return nil, nil, errz.Combine(w.errs...)
 	}
-	w.bi = bi
 
 	w.wg.Add(1)
 	go func() {
@@ -558,6 +579,31 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 	}()
 
 	return w.recordCh, w.errCh, nil
+}
+
+// runHooksNoTx runs the pre-write hooks on the no-transaction path.
+func (w *DBWriter) runHooksNoTx(ctx context.Context, conn *sql.Conn, recMeta record.Meta) error {
+	for _, hook := range w.preWriteHooks {
+		// There's no tx, so check right before the write: an earlier hook's
+		// write can change the result.
+		needed, err := hook.needed(ctx, w.destGrip, conn)
+		if err != nil {
+			return err
+		}
+		if !needed {
+			continue
+		}
+
+		// If Write panics, it may already have created the table.
+		mayHaveCreated := w.mayHaveCreated
+		w.mayHaveCreated = true
+		created, err := hook.Write(ctx, recMeta, w.destGrip, conn)
+		w.mayHaveCreated = mayHaveCreated || created
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // writeNoTx is writeTx for the no-transaction path. It ends the write with
@@ -623,7 +669,7 @@ func (w *DBWriter) endSuccess(ctx context.Context) {
 	}
 
 	lg.FromContext(ctx).Debug("Insert success",
-		lga.Target, source.Target(w.destGrip.Source(), w.destTbl))
+		lga.Target, w.target())
 	w.releaseConn(ctx)
 }
 
@@ -668,11 +714,12 @@ func (w *DBWriter) reportFailure(ctx context.Context, causes ...error) {
 			causes = append(causes, err)
 		}
 	}
+	w.checkPanic(causes...)
 
 	err := w.partialWriteErr(causes...)
 	if err != nil {
 		lg.FromContext(ctx).Error("failed to insert data",
-			lga.Target, source.Target(w.destGrip.Source(), w.destTbl),
+			lga.Target, w.target(),
 			lga.Err, err)
 		w.addErrs(err)
 	}
@@ -781,7 +828,7 @@ func (w *DBWriter) releaseConn(ctx context.Context) {
 		w.biCancel()
 	}
 	if w.conn != nil {
-		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, w.conn)
+		w.closeConn(ctx, w.conn)
 		w.conn = nil
 	}
 }
@@ -826,24 +873,52 @@ func (w *DBWriter) addErrs(errs ...error) {
 // the cancel stops that statement too.
 func (w *DBWriter) fail(ctx context.Context, tx *sql.Tx, err error) {
 	w.logRollback(ctx, err)
+	w.checkPanic(err)
 	w.addErrs(err)
 
 	if w.cancelFn != nil {
 		w.cancelFn()
 	}
 
+	w.addErrs(w.stopInserter())
 	w.addErrs(w.rollbackTx(ctx, tx))
 }
 
 // rollback rolls back tx, and then reports causeErrs, of which there's at
-// least one, and any rollback error. Note that rollback or commit of the tx
-// will close each of the tx's prepared statements, so we don't need to close
-// those manually.
+// least one, any panic in the batch inserter, and any rollback error. Note that
+// rollback or commit of the tx will close each of the tx's prepared statements,
+// so we don't need to close those manually.
 func (w *DBWriter) rollback(ctx context.Context, tx *sql.Tx, causeErrs ...error) {
 	w.logRollback(ctx, causeErrs[0])
+	w.checkPanic(causeErrs...)
+	panicErr := w.stopInserter()
 	rollbackErr := w.rollbackTx(ctx, tx)
 	w.addErrs(causeErrs...)
-	w.addErrs(rollbackErr)
+	w.addErrs(panicErr, rollbackErr)
+}
+
+// stopInserter stops the batch inserter, and waits for it to finish, before the
+// tx is rolled back (gh1463). If the inserter panicked, and the writer hadn't yet
+// received that error, stopInserter returns it. It ignores any other error: the
+// write has already failed, and the usual one is the cancellation.
+func (w *DBWriter) stopInserter() error {
+	w.biCancel()
+	if w.bi == nil {
+		return nil
+	}
+	var panicErr error
+	for err := range w.bi.ErrCh {
+		if errz.Has[*errz.PanicError](err) {
+			panicErr = err
+		}
+	}
+	w.checkPanic(panicErr)
+	return panicErr
+}
+
+// checkPanic sets w.panicked if any of errs is from a panic.
+func (w *DBWriter) checkPanic(errs ...error) {
+	w.panicked = w.panicked || slices.ContainsFunc(errs, errz.Has[*errz.PanicError])
 }
 
 // logRollback logs that the insert failed with cause, and that the tx will be
@@ -861,49 +936,66 @@ func (w *DBWriter) rollbackTx(ctx context.Context, tx *sql.Tx) error {
 	if w.txEnding {
 		return nil
 	}
-	if w.biCancel != nil {
-		// A read or munge error can leave the ingest batch running.
-		// Stop it before rolling back or returning the connection (gh1463).
-		w.biCancel()
-		if w.bi != nil {
-			for range w.bi.ErrCh {
-			}
-		}
-	}
 	rollbackErr := w.endTx(ctx, "rollback tx", tx.Rollback)
 	lg.WarnIfError(lg.FromContext(ctx), lgm.TxRollback, rollbackErr)
 	return rollbackErr
 }
 
 // endTx calls end, which is the tx's Commit or Rollback, and records that the
-// tx has ended. If end panics, endTx returns an error, but the tx hasn't ended.
+// tx has ended. If end panics, or if it doesn't return in time after an earlier
+// panic (see defaultPanicWait), endTx returns an error, but the tx hasn't ended.
 func (w *DBWriter) endTx(ctx context.Context, name string, end func() error) error {
 	w.txEnding = true
-	return w.guard(ctx, name, func() error {
+	var ended bool
+	returned, err := w.guardCleanup(ctx, name, func() error {
 		err := errz.Err(end())
-		w.txEnded = true
+		ended = true
 		return err
 	})
+	if returned { // Otherwise, end may still be running, and could set ended.
+		w.txEnded = ended
+	}
+	return err
 }
 
 // closeTxConn returns conn, on which the tx was begun, to the pool. It leaves
 // conn open if the tx didn't end, because closing it would wait forever. That
 // only follows a panic, and sq usually exits right after a failed write.
 func (w *DBWriter) closeTxConn(ctx context.Context, conn *sql.Conn) {
-	log := lg.FromContext(ctx)
 	if !w.txEnded {
-		log.Warn("Leaving DB connection open: its tx didn't end",
-			lga.Target, source.Target(w.destGrip.Source(), w.destTbl))
+		lg.FromContext(ctx).Warn("Leaving DB connection open: its tx didn't end",
+			lga.Target, w.target())
 		return
 	}
-	lg.WarnIfCloseError(log, lgm.CloseConn, conn)
+	w.closeConn(ctx, conn)
+}
+
+// closeConn returns conn to the pool, and logs any error. After a panic, it may
+// leave conn open: see defaultPanicWait.
+func (w *DBWriter) closeConn(ctx context.Context, conn *sql.Conn) {
+	_, err := w.guardCleanup(ctx, "close connection", conn.Close)
+	lg.WarnIfError(lg.FromContext(ctx), lgm.CloseConn, err)
+}
+
+// target returns the destination table, for logs and errors.
+func (w *DBWriter) target() string {
+	return source.Target(w.destGrip.Source(), w.destTbl)
 }
 
 // guard runs step, the part of a write that name describes, and returns an
-// error if step panics. See guardStep.
+// error if step panics. See errz.Guard.
 func (w *DBWriter) guard(ctx context.Context, name string, step func() error) error {
-	target := source.Target(w.destGrip.Source(), w.destTbl)
-	return guardStep(lg.FromContext(ctx), "insert into "+target+": "+name, step)
+	return errz.Guard(lg.FromContext(ctx), "insert into "+w.target()+": "+name, step)
+}
+
+// guardCleanup is like guard, but if the write failed with a panic, it waits at
+// most w.panicWait for step to return. If step doesn't, guardCleanup returns
+// false and an error. See errz.GuardWithin.
+func (w *DBWriter) guardCleanup(ctx context.Context, name string, step func() error) (returned bool, err error) {
+	if !w.panicked {
+		return true, w.guard(ctx, name, step)
+	}
+	return errz.GuardWithin(lg.FromContext(ctx), "insert into "+w.target()+": "+name, w.panicWait, step)
 }
 
 // flushBatch finishes the current batch and waits for its statements to

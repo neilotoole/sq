@@ -552,6 +552,15 @@ whether a failed `CREATE TABLE` may still have created the table (`driver.ExecEr
 A driver with its own batch inserter reports an unconfirmed batch through
 `BatchInsert.WithUnconfirmed`, as ClickHouse and BigQuery do.
 
+A driver with its own batch inserter must also report a panic. If the inserter's goroutine closes
+`ErrCh` without an error, the writer takes it that every record was inserted, and commits. So run
+the goroutine's work with `driver.RunBatchInsert`, which sends the panic on `ErrCh` as an
+`errz.PanicError` before it closes the channel. It can't recover a panic in another goroutine that
+the inserter starts, nor count the rows of the batch that panicked. For those, call `errz.Guard`
+yourself: Cassandra guards the goroutine of each row, and ClickHouse guards the batch's `Send`, so
+that its rows count as unconfirmed. Recover inside the func passed to `sql.Conn.Raw`, not outside it:
+after a panic, `Raw` waits for the transaction to end, as DuckDB's `rawConn` explains.
+
 A server that caps the combined size of a statement's parameters, whatever their count, needs
 `driver.BatchByteLimiter`: `MaxBatchParamBytes` gives the budget and `ParamSize` each value's
 size, and `DefaultNewBatchInsert` splits batches to stay under it. A single row over the budget

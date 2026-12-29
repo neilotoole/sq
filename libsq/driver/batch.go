@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"go.uber.org/atomic"
 
@@ -21,8 +22,8 @@ import (
 // batches (the final batch may be smaller). The caller must close recCh
 // to indicate that all records have been sent, or cancel the ctx passed
 // to NewBatchInsert (or call Cancel) to stop the insertion goroutine. Any
-// error is returned on errCh. Processing is complete when errCh is closed:
-// the caller must select on errCh.
+// error is returned on errCh, including a panic: see RunBatchInsert. Processing
+// is complete when errCh is closed: the caller must select on errCh.
 type BatchInsert struct {
 	// RecordCh is the channel that the caller sends records on. The
 	// caller must close RecordCh when done.
@@ -118,7 +119,8 @@ func (bi *BatchInsert) Munge(rec []any) error {
 // NewBatchInsert is the low-level constructor for BatchInsert. It assembles
 // a BatchInsert from pre-created channels, an atomic write counter, and a
 // munge function. The caller is responsible for starting a goroutine that
-// reads from recCh, writes errors to errCh, and closes errCh when done.
+// reads from recCh, writes errors to errCh, and closes errCh when done. The
+// goroutine should do its work via RunBatchInsert, which also reports a panic.
 //
 // This constructor exists because BatchInsert has unexported fields (written,
 // mungeFn) that external packages cannot set directly. Drivers that implement
@@ -146,6 +148,49 @@ func NewBatchInsert(recCh chan<- []any, errCh <-chan error,
 		unconfirmed: atomic.NewInt64(0),
 		inFlight:    atomic.NewBool(false),
 		mungeFn:     mungeFn,
+	}
+}
+
+// panicCleanupWait is how long RunBatchInsert waits for cleanup after a panic.
+const panicCleanupWait = 2 * time.Second
+
+// RunBatchInsert does the work of a BatchInsert's goroutine. It calls insert,
+// which writes the records, and then cleanup, if non-nil, which releases what
+// insert used. It then sends the first error on errCh, which must have room for
+// it, and closes errCh. If cleanup fails too, that error is only logged.
+//
+// If either func panics, that's an error too, which contains an
+// *errz.PanicError. The order matters: if errCh were closed without the error,
+// the writer would take it that every record was inserted, and commit. After a
+// panic in insert, the database driver may be in a bad state, in which cleanup
+// could block, so RunBatchInsert waits only a short time for it.
+//
+// RunBatchInsert can't recover a panic on another goroutine that insert starts.
+// The insert func must do that itself, with errz.Guard. If its counts depend on
+// whether a statement was executing, it must guard that statement too.
+func RunBatchInsert(log *slog.Logger, errCh chan<- error, insert, cleanup func() error) {
+	defer close(errCh)
+
+	err := errz.Guard(log, "batch insert", insert)
+	if cleanup != nil {
+		const desc = "batch insert: clean up"
+		var cleanupErr error
+		if errz.Has[*errz.PanicError](err) {
+			_, cleanupErr = errz.GuardWithin(log, desc, panicCleanupWait, cleanup)
+		} else {
+			cleanupErr = errz.Guard(log, desc, cleanup)
+		}
+
+		if err == nil {
+			err = cleanupErr
+		} else {
+			// The first error is the primary concern.
+			lg.WarnIfError(log, lgm.CloseDBStmt, cleanupErr)
+		}
+	}
+
+	if err != nil {
+		errCh <- err
 	}
 }
 
@@ -304,7 +349,7 @@ func (s *insertStmts) closeAll(log *slog.Logger) error {
 // DefaultExecErrClassifier. See BatchInsert.Unconfirmed. A failure before
 // Exec, such as preparing a batch's statement or a row over the
 // BatchByteLimiter budget, writes none of the batch's rows, and isn't
-// classified.
+// classified. A panic in Exec is always ExecErrUnconfirmed.
 //
 // See also: NewBatchInsert, SQLDriver.NewBatchInsert.
 //
@@ -380,11 +425,15 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 		}
 
 		rows := int64(len(vals) / rowLen)
+		var affected int64
 		bi.inFlight.Store(true)
-		affected, execErr := stmt.Exec(ctx, vals...)
+		execErr := errz.Guard(log, "batch insert", func() (err error) {
+			affected, err = stmt.Exec(ctx, vals...)
+			return err
+		})
 		bi.inFlight.Store(false)
 		if execErr != nil {
-			if noTx && classify(execErr, true) == ExecErrUnconfirmed {
+			if noTx && (errz.Has[*errz.PanicError](execErr) || classify(execErr, true) == ExecErrUnconfirmed) {
 				bi.unconfirmed.Store(rows)
 			}
 			return execErr
@@ -402,7 +451,9 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 		return nil
 	}
 
-	go func() {
+	insert := func() error {
+		defer pbar.Stop()
+
 		// vals holds rows of values as a single slice. That is, vals is
 		// a bunch of record fields appended to one big slice to pass
 		// as args to the INSERT statement
@@ -411,54 +462,29 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 		var rec []any
 		rowNum := 0 // The 1-based number of the latest row received.
 
-		defer func() {
-			pbar.Stop()
-
-			closeErr := stmts.closeAll(log)
-			if err == nil {
-				// If no pre-existing error, any close error becomes the
-				// error.
-				err = closeErr
-			} else {
-				// If there's already an error, we just log any close
-				// error: the pre-existing error is the primary concern.
-				lg.WarnIfError(log, lgm.CloseDBStmt, closeErr)
-			}
-
-			if err != nil {
-				errCh <- err
-			}
-
-			cancel() // Release the child ctx.
-			close(errCh)
-		}()
-
 		for {
 			rec = nil //nolint:wastedassign
 
 			select {
 			case <-ctx.Done():
-				err = ctx.Err()
-				return
+				return ctx.Err()
 			case rec = <-recCh:
 			}
 
 			if rec != nil {
 				if len(rec) != rowLen {
-					err = errz.Errorf("batch insert: record should have %d values but found %d", rowLen, len(rec))
-					return
+					return errz.Errorf("batch insert: record should have %d values but found %d", rowLen, len(rec))
 				}
 				rowNum++
 
 				if budget != nil {
 					flush, oversize := budget.add(rec)
 					if oversize {
-						err = errz.Errorf("row %d exceeds the server's parameter size limit", rowNum)
-						return
+						return errz.Errorf("row %d exceeds the server's parameter size limit", rowNum)
 					}
 					if flush {
-						if err = execBatch(vals); err != nil {
-							return
+						if err := execBatch(vals); err != nil {
+							return err
 						}
 						vals = vals[0:0]
 					}
@@ -469,18 +495,18 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 
 			if len(vals) == 0 {
 				// Nothing to do here, we're done
-				return
+				return nil
 			}
 
 			if len(vals)/rowLen == batchSize { // We've got a full batch to send
-				if err = execBatch(vals); err != nil {
-					return
+				if err := execBatch(vals); err != nil {
+					return err
 				}
 
 				if rec == nil {
 					// recCh is closed (coincidentally exactly on the
 					// batch size), so we're successfully done.
-					return
+					return nil
 				}
 
 				// reset vals for the next batch
@@ -500,16 +526,25 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 			// that row count is already prepared, we close the existing
 			// statements, and prepare one for the remaining records.
 			if !stmts.has(len(vals) / rowLen) {
-				if err = stmts.closeAll(log); err != nil {
-					return
+				if err := stmts.closeAll(log); err != nil {
+					return err
 				}
 			}
 
-			err = execBatch(vals)
-
 			// We're done
-			return
+			return execBatch(vals)
 		}
+	}
+
+	cleanup := func() error {
+		err := stmts.closeAll(log)
+		cancel() // Release the child ctx.
+		return err
+	}
+
+	go func() {
+		defer cancel() // In case cleanup panics or blocks.
+		RunBatchInsert(log, errCh, insert, cleanup)
 	}()
 
 	return bi, nil
