@@ -227,12 +227,16 @@ body a > code:not(.hljs) {
   text-decoration-style: dotted;
 }
 
+// In the TOC, code is plain text in a monospace font. Without the padding and margin reset, it
+// keeps the spacing of the pill that body text has, which leaves wide gaps around it.
 .page-links nav ul li a code {
   font-size: 0.8em;
   text-decoration: none;
   background-color: transparent;
   border: none;
   color: $body-color;
+  padding: 0;
+  margin: 0;
 }
 
 .page-links nav ul li a code:hover {
@@ -243,24 +247,15 @@ div.alert > div.w-100 {
   line-height: 1.6em;
 }
 
-h2 > code:not(.hljs) {
-  padding: 5px 0;
-  margin-bottom: 50px;
+// Code in an h2, h3 or h4 has the heading's color, and no pill: only the monospace font sets it
+// apart. It's a little smaller than the heading, because that font looks larger at the same size.
+h2 > code:not(.hljs),
+h3 > code:not(.hljs),
+h4 > code:not(.hljs) {
+  padding: 0;
+  margin: 0;
   font-size: 0.9em;
-  color: $code-color;
-
-  //border: 1px solid $code-border-color;
-  //background-color: $code-bg-color;
-}
-
-h3 > code:not(.hljs) {
-  padding: 5px 0;
-  margin-bottom: 50px;
-  font-size: 0.8em;
-  color: $code-color;
-
-  //border: 1px solid $code-border-color;
-  //background-color: $code-bg-color;
+  color: inherit;
 }
 
 [data-dark-mode] code,
@@ -299,19 +294,12 @@ h3 > code:not(.hljs) {
   color: $link-color-dark;
 }
 
-[data-dark-mode] h2 > code:not(.hljs) {
+[data-dark-mode] h2 > code:not(.hljs),
+[data-dark-mode] h3 > code:not(.hljs),
+[data-dark-mode] h4 > code:not(.hljs) {
   border: none;
   background-color: transparent;
-  font-size: 1em;
-
-  //border-color: $code-bg-color-dark;
-  //color: $code-color-dark;
-}
-
-[data-dark-mode] h3 > code:not(.hljs) {
-  border: none;
-  background-color: transparent;
-  font-size: 0.9em;
+  color: inherit;
 }
 
 [data-dark-mode] pre.chroma code {
@@ -796,8 +784,7 @@ main > ul > li {
 
 // The list of options on the Config page.
 .config-options {
-  // An option's name as a heading. By default, code in a small heading is smaller than the text
-  // around it.
+  // An option's name is the whole heading, so it has the heading's full size.
   h4 > code {
     font-size: 1rem;
   }

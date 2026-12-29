@@ -77,8 +77,8 @@ pre.chroma .btn-copy {
     z-index: 10;
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    padding: 0 0.5rem;
+    gap: 0.3rem;
+    padding: 4px 10px 0 0;
     border: 0;
     border-radius: 0;
     box-shadow: none;
@@ -102,6 +102,9 @@ pre.chroma .btn-copy {
 
   &::after {
     content: attr(data-label);
+    position: relative;
+    top: 1px;
+    word-spacing: -0.15em;
   }
 
   &:hover {
@@ -109,6 +112,11 @@ pre.chroma .btn-copy {
   }
 
   &:focus-visible {
+    // Center the icon and label in the outline, without moving them, and leave the same
+    // space above the outline as to its right.
+    top: 2px;
+    right: 2px;
+    padding: 0 8px 0 9px;
     outline: 2px solid #88c0d0;
     // Keep the outline clear of the first line.
     outline-offset: -4px;
@@ -151,6 +159,7 @@ pre.chroma .btn-copy.copied {
     &:active {
       // Center it on the first line, which is below the code's 1.25rem padding.
       top: calc(1.25rem + #{$font-size-sm * $line-height-base * 0.5} - 1.375rem);
+      right: 0;
       height: 2.75rem;
       padding: 0 0.8125rem 0 2rem;
       // Fade out a long first line under the icon.

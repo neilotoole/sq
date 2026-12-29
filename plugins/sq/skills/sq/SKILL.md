@@ -36,6 +36,8 @@ sq ping @pg
 sq rm @pg; sq mv @pg @prod/pg                              # remove; rename (groups: @group/name)
 ```
 
+New handles and groups must be lowercase: `@sales_db`, not `@Sales_DB`.
+
 `sq add` connects to the source before saving it, and fails if it can't reach
 it. `--skip-verify` saves the source without connecting.
 

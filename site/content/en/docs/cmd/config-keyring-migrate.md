@@ -58,8 +58,9 @@ one of these reasons:
 - **`no secret to migrate`:** for example, the location is the path of a file, or a URL with no
   password.
 - **`already has a placeholder`:** so you can run `migrate` again after you add more sources.
-- **`has both a secret and a placeholder`:** `sq` can't move the whole location, because it doesn't
-  expand a placeholder that's in the keyring. To move only the secret, see
+- **`has both a secret and a placeholder`:** `migrate` puts the whole location in one keyring entry,
+  and `sq` doesn't look for placeholders inside an entry, so the placeholder would stop working. To
+  move only the secret, see
   [Keep only the password in the keyring](/docs/secrets#keep-only-the-password-in-the-keyring).
 - **`malformed location`**, **`invalid postgres location`** or **`malformed placeholder syntax`:** the
   output also says what's wrong.

@@ -176,8 +176,8 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 		require.Equal(t, "@actor", coll.ActiveHandle(), "the first source added stays active")
 	})
 
-	// Another run changes the active group, so that the handle suggested from
-	// the reloaded config is reserved.
+	// Another run changes the active group, so that the name suggested from the
+	// reloaded config is reserved, and another must be used.
 	t.Run("handle_reserved", func(t *testing.T) {
 		activeCSV := filepath.Join(tu.TempDir(t), "active.csv")
 		require.NoError(t, os.WriteFile(activeCSV, []byte("id,name\n1,alice\n"), 0o600))
@@ -192,9 +192,8 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 		stale := testrun.New(ctx, t, tr)
 		require.NoError(t, testrun.New(ctx, t, tr).Exec("group", "/"))
 
-		err := stale.Exec("add", activeCSV)
-		require.ErrorContains(t, err, "handle reserved for system use: @active")
-		require.Equal(t, []string{"@dev/db"}, testrun.New(ctx, t, tr).Run.Config.Collection.Handles())
+		require.NoError(t, stale.Exec("add", activeCSV))
+		require.Equal(t, []string{"@dev/db", "@active2"}, testrun.New(ctx, t, tr).Run.Config.Collection.Handles())
 	})
 
 	t.Run("handle_taken", func(t *testing.T) {
@@ -219,6 +218,21 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 		require.Equal(t, csvPath, src.Location.Reveal())
 	})
 
+	// Another run adds a source whose handle differs only by case. A new sq can't
+	// add @Csv, but an older one can.
+	t.Run("handle_taken_in_other_case", func(t *testing.T) {
+		ctx := noLockWaitContext(t)
+		tr := testrun.New(ctx, t, nil)
+		stale := testrun.New(ctx, t, tr)
+		testrun.New(ctx, t, tr).Add(
+			source.Source{Handle: "@Csv", Location: location.Parse(drivertype.CSV, csvPath)},
+		)
+
+		err := stale.Exec("add", csvPath, "--handle", "@csv")
+		require.ErrorContains(t, err, "differs only by case from existing handle @Csv")
+		require.Equal(t, []string{"@Csv"}, testrun.New(ctx, t, tr).Run.Config.Collection.Handles())
+	})
+
 	// A handle that can't be added is rejected before the ping, which creates a
 	// SQLite file that doesn't exist.
 	t.Run("conflict_before_ping", func(t *testing.T) {
@@ -232,6 +246,10 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 
 		err := testrun.New(ctx, t, tr).Exec("add", "sqlite3://"+filepath.ToSlash(dbPath), "--handle", "@prod")
 		require.ErrorContains(t, err, "clashes with existing group")
+		require.NoFileExists(t, dbPath)
+
+		err = testrun.New(ctx, t, tr).Exec("add", "sqlite3://"+filepath.ToSlash(dbPath), "--handle", "@New")
+		require.ErrorContains(t, err, "must be lowercase")
 		require.NoFileExists(t, dbPath)
 	})
 
