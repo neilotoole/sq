@@ -781,10 +781,12 @@ These are optional, and only some drivers need them:
 - **Name resolution** in the `Renderer`, for an engine that gives a name another meaning than the
   default SQL expects. `HavingAlias` (MySQL, MariaDB and BigQuery) names a result column in a
   `HAVING` by its alias. `ResultColsFirst` (BigQuery) is for an engine where a result column hides a
-  column of the same name in a `GROUP BY` or `HAVING`. `FromAliasPrefix` (BigQuery) gives each table
-  an alias, for an engine where a table's name hides its column of the same name. `InputHasCol`
-  (MySQL, MariaDB and BigQuery) asks the database whether a column exists, when the query doesn't
-  show it.
+  column of the same name in a `GROUP BY` or `HAVING`. `HavingArgsPreferResult` (DuckDB) is for an
+  engine where it does so only in the arguments of a function in a `HAVING`. `SelectAliasesFirst`
+  (ClickHouse) is for an engine where an alias hides a column of the same name in the select list.
+  `FromAliasPrefix` (BigQuery) gives each table an alias, for an engine where a table's name hides
+  its column of the same name. `InputHasCol` (MySQL, MariaDB, BigQuery and DuckDB) asks the database
+  whether a column exists, when the query doesn't show it.
 
 #### SLQ rendering
 
