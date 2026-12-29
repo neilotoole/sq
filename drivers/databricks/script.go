@@ -60,9 +60,9 @@ func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 	case "INSERT", "UPDATE", "DELETE", "MERGE":
 		return driver.StmtClass{ChangesRows: true}, nil
 	case "GET", "PUT", "REMOVE":
-		// These are for files in a volume. The warehouse only returns a URL for the
-		// client to use, and databricks-sql-go needs to be told which local files it can
-		// access.
+		// These are for files in a volume. The warehouse only returns a URL, and the client
+		// then has to upload, download or delete the file. databricks-sql-go does that only
+		// if it's told which local files it can access, even for REMOVE, which uses none.
 		return driver.StmtClass{}, sqlsplit.NewClientDataError(stmt.Verb + " is not supported")
 	case "SET":
 		// "SET a = 1" returns the setting, which nobody needs for each one in a script.

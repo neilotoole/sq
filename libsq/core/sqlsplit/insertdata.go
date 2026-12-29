@@ -17,8 +17,12 @@ type insertScanner struct {
 	// the start of a query, or the name of a column. It's empty otherwise.
 	openWord string
 
-	prev  string // The previous token.
-	depth int    // Depth of nested parentheses, brackets and braces.
+	prev string // The previous token.
+
+	// input looks for a call of the function input, before or after INSERT.
+	input inputScanner
+
+	depth int // Depth of nested parentheses, brackets and braces.
 
 	// target is how much of the name of the table has been read.
 	target insertTarget
@@ -35,9 +39,6 @@ type insertScanner struct {
 
 	// returning is true if the statement has a RETURNING clause.
 	returning bool
-
-	// callsInput is true if the statement calls the function input, before INSERT.
-	callsInput bool
 
 	// hasValues is true if anything follows VALUES.
 	hasValues bool
@@ -70,10 +71,6 @@ func (i *insertScanner) token(kind tokenKind, tok string) (dataNext bool, err er
 	}
 	afterName := i.target == targetDot
 	i.target = targetEnd
-
-	if i.callsInput || (!afterName && isInputCall(prev, tok)) {
-		return false, NewClientDataError("INSERT with input() is not supported")
-	}
 
 	atOpen := i.atOpen
 	i.atOpen = false
@@ -191,21 +188,34 @@ func (i *insertScanner) findSource(kind tokenKind, prev, tok string, atOpen bool
 	return nil
 }
 
-// tokenBeforeInsert is given each token of the WITH clause that comes before
-// INSERT. Args depth and prev2 are the depth of nested parentheses and the token
-// before prev.
-func (i *insertScanner) tokenBeforeInsert(prev2, prev, tok string, depth int) {
-	// As in "WITH input (a) AS (SELECT 1)", it can be a name.
-	isName := depth == 0 && (prev2 == "," || isAnyOf(prev2, "WITH", "RECURSIVE"))
-	if isInputCall(prev, tok) && !isName {
-		i.callsInput = true
-	}
+// inputScanner finds a call of the table function input, as in "FROM input('a Int8')",
+// which returns the rows that the client sends.
+type inputScanner struct {
+	// prev has the previous two tokens, with the last one first.
+	prev [2]string
+
+	// found is true if there's a call.
+	found bool
 }
 
-// isInputCall returns true if prev and tok are the start of "input('a Int8')",
-// which returns the rows that the client sends.
-func isInputCall(prev, tok string) bool {
-	return tok == "(" && strings.EqualFold(unquoteName(prev), "INPUT")
+// token is given each token of the statement. The name can also be that of a query, as in
+// "WITH input (a) AS (SELECT 1)", or of a user-defined function, as in "SELECT input(1)".
+// So it counts only where a table is, or if its argument is a string. The latter is for
+// other places that a table function can be in, such as "FROM loop(input('a Int8'))".
+func (i *inputScanner) token(tok string) {
+	isCall := func(name, paren string) bool {
+		return paren == "(" && strings.EqualFold(unquoteName(name), "INPUT")
+	}
+	i.found = i.found ||
+		(isCall(i.prev[0], tok) && isAnyOf(i.prev[1], "FROM", "JOIN")) ||
+		(isCall(i.prev[1], i.prev[0]) && IsClickHouseString(tok))
+	i.prev = [2]string{tok, i.prev[0]}
+}
+
+// IsClickHouseString returns true if tok, from Tokens with the rules of ClickHouse, is a
+// string, and not a quoted name.
+func IsClickHouseString(tok string) bool {
+	return strings.HasPrefix(tok, "'") || strings.HasPrefix(tok, "‘") || strings.HasPrefix(tok, "$")
 }
 
 // unquoteName returns the name that tok has in quotes. If tok isn't a quoted name,
@@ -231,11 +241,12 @@ func (i *insertScanner) checkEnd() error {
 // an INSERT. If the statement's data comes next, it reads that, and sets
 // insert.hasData.
 func (s *Splitter) scanInsert(scan *verbScanner, insert *insertScanner, kind tokenKind, tok string) error {
-	if scan.verb == "WITH" {
-		insert.tokenBeforeInsert(scan.prev2, scan.prev, tok, scan.depth)
-	}
+	insert.input.token(tok)
 	if isVerb := scan.token(kind, tok); isVerb || scan.verb != "INSERT" {
 		return nil
+	}
+	if insert.input.found {
+		return NewClientDataError("INSERT with input() is not supported")
 	}
 	dataNext, err := insert.token(kind, tok)
 	if err != nil || !dataNext {

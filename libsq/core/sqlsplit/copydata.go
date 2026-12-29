@@ -45,6 +45,9 @@ func CopyTarget(stmt Stmt, rules *Rules) (intoTable, toStdout bool, err error) {
 	}
 	var depth int
 	for i, tok := range toks {
+		if i > 0 && toks[i-1] == "." {
+			continue // It's a name, as in "COPY s.from TO STDOUT".
+		}
 		switch {
 		case tok == "(":
 			depth++

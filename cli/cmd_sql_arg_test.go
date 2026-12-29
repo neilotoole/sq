@@ -136,11 +136,12 @@ func TestCmdSQL_Arg_Errors(t *testing.T) {
 
 // TestCmdSQL_Arg_ClientData verifies that sq refuses a statement whose data the client has
 // to send, or to save. If it's sent, the database can wait forever, or the data is lost.
-// None of these reach the database, or it would say that table nope doesn't exist.
+// If one that uses table nope were sent, the error would be that nope doesn't exist, so
+// the test can't hang.
 func TestCmdSQL_Arg_ClientData(t *testing.T) {
 	const (
 		noCopyOut = "sql: COPY ... TO STDOUT is not supported"
-		noOutfile = "sql: SELECT ... INTO OUTFILE is not supported"
+		noOutfile = "sql: INTO OUTFILE is not supported"
 		noInfile  = "sql: INSERT ... FROM INFILE is not supported"
 	)
 	for _, tc := range []struct {
@@ -150,6 +151,7 @@ func TestCmdSQL_Arg_ClientData(t *testing.T) {
 		want   string
 	}{
 		{"copy_out", sakila.Pg, "COPY nope TO STDOUT", noCopyOut},
+		{"copy_from_out", sakila.Pg, "COPY nope.from TO STDOUT", noCopyOut},
 		{"copy_query_out", sakila.Pg, "COPY (SELECT 1 AS a) TO STDOUT;", noCopyOut},
 		{"copy_in", sakila.Pg, "COPY nope FROM STDIN", "sql: unterminated COPY data"},
 		{"outfile", sakila.CH, "SELECT 1 AS a INTO OUTFILE 'a.csv'", noOutfile},
@@ -167,13 +169,20 @@ func TestCmdSQL_Arg_ClientData(t *testing.T) {
 				Handle:   "@dest",
 				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(destPath)),
 			}
-			tr := testrun.New(th.Context, t, nil).Hush().Add(*src, dest)
+			badDest := source.Source{
+				Handle:   "@bad_dest",
+				Location: location.Parse(drivertype.Pg, "postgres://u:p@127.0.0.1:invalid/sakila"),
+			}
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src, dest, badDest)
 			require.EqualError(t, tr.Exec("sql", "--src", src.Handle, tc.sql), tc.want)
 			require.Empty(t, tr.Out.String())
 			err := tr.Reset().Exec("sql", "--src", src.Handle, "--insert=@dest.out", tc.sql)
 			require.EqualError(t, err, tc.want)
 			_, err = os.Stat(destPath)
 			require.ErrorIs(t, err, os.ErrNotExist)
+			// This destination would be opened before the source, and that fails.
+			err = tr.Reset().Exec("sql", "--src", src.Handle, "--insert=@bad_dest.out", tc.sql)
+			require.EqualError(t, err, tc.want)
 		})
 	}
 }

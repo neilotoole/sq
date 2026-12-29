@@ -38,14 +38,16 @@ func (s *script) classify(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 	if !class.Query || class.ChangesRows {
 		return class, nil
 	}
-	// Only ClickHouse's own client writes the file. The server ignores the clause.
+	// Only ClickHouse's own client writes the file. The server ignores the clause. Without a
+	// string after it, it's something else, as in "SELECT into outfile FROM t".
 	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.ClickHouse())
 	if err != nil {
 		return class, err
 	}
-	for i, tok := range toks[1:] {
-		if strings.EqualFold(tok, "OUTFILE") && strings.EqualFold(toks[i], "INTO") {
-			return class, sqlsplit.NewClientDataError("SELECT ... INTO OUTFILE is not supported")
+	for i := 2; i < len(toks); i++ {
+		if strings.EqualFold(toks[i-2], "INTO") && strings.EqualFold(toks[i-1], "OUTFILE") &&
+			sqlsplit.IsClickHouseString(toks[i]) {
+			return class, sqlsplit.NewClientDataError("INTO OUTFILE is not supported")
 		}
 	}
 	return class, nil
