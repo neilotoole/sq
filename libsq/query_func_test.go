@@ -536,7 +536,18 @@ func TestQuery_func_schema(t *testing.T) {
 			name:         "sqlite-default",
 			in:           `@sakila | schema()`,
 			wantSQL:      `SELECT (SELECT name FROM pragma_database_list ORDER BY seq limit 1) AS "schema()"`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			onlyFor:      []drivertype.Type{drivertype.SQLite},
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkColName(0, "schema()"),
+				assertSinkColValue(0, "main"),
+			},
+		},
+		{
+			name:         "rqlite-default",
+			in:           `@sakila | schema()`,
+			wantSQL:      `SELECT (SELECT 'main') AS "schema()"`,
+			onlyFor:      []drivertype.Type{drivertype.Rqlite},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
 				assertSinkColName(0, "schema()"),

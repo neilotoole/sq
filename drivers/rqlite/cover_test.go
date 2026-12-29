@@ -38,8 +38,11 @@ func TestSchemaAndCatalogMethods(t *testing.T) {
 		require.NotContains(t, props, "sqlite_version")
 		require.NotEmpty(t, props["journal_mode"])
 		require.Positive(t, props["page_size"])
-		require.IsType(t, []any{}, props["compile_options"])
-		require.Greater(t, len(props["compile_options"].([]any)), 1)
+		// rqlite v10.11.2 and later don't let a query read compile_options.
+		if opts, ok := props["compile_options"]; ok {
+			require.IsType(t, []any{}, opts)
+			require.Greater(t, len(opts.([]any)), 1)
+		}
 	})
 
 	t.Run("CurrentSchema", func(t *testing.T) {

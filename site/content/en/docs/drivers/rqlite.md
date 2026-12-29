@@ -325,7 +325,7 @@ endpoints, SQLite pragmas, and `sqlite_master`.
 
 | Field        | Source                                                                     |
 | ------------ | -------------------------------------------------------------------------- |
-| `name`       | first row of `pragma_database_list` (typically `main`)                     |
+| `name`       | hardcoded `main` (rqlite has no other schemas)                             |
 | `schema`     | same as `name`                                                             |
 | `catalog`    | hardcoded `default` (SQLite has no catalog concept)                        |
 | `user`       | not populated by this driver                                               |
@@ -340,7 +340,8 @@ node may run the SQL. If the version header is unavailable, `db_version` is empt
 is omitted. `db_dialect` still identifies SQLite.
 
 `--dbprops` and verbose JSON or YAML report SQLite pragmas over the rqlite query API. Each pragma
-is read separately. Unsupported pragmas are omitted.
+is read separately. Pragmas that the server doesn't support, or doesn't let a query read, are omitted.
+rqlite v10.11.2 and later refuse some, such as `cache_size` and `compile_options`.
 
 ### Per-table fields
 
