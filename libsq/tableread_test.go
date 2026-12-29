@@ -200,6 +200,7 @@ func newPlannerContextWithEngine(t *testing.T, drvr *plannerDriver, engine drive
 
 	reg := driver.NewRegistry(th.Log())
 	reg.AddProvider(drivertype.SQLite, sl3)
+	reg.AddProvider(drivertype.DuckDB, th.Registry().ProviderFor(drivertype.DuckDB))
 	reg.AddProvider(plannerType, drvr)
 	grips := driver.NewGrips(reg, th.Files(), secret.NewRegistry(),
 		driver.ScratchEngines{Ingest: sqlite3.ScratchEngine{}, Join: engine})

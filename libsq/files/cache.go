@@ -448,7 +448,9 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     "ab" and "c", or "a" and "bc"), null isn't replaced with a generated
 //     number in a column named "", and there's no cached database without a
 //     table for a file of empty objects. Also the detection of a header row
-//     when every column is text (#2458), which merged before v5 was released.
+//     when every column is text (#2458), and reading the value of an XLSX
+//     number or date cell instead of the text that Excel displays (PR #2316),
+//     which merged before v5 was released.
 const (
 	cacheDBName        = "cache.v5.sqlite.db"
 	cacheChecksumsName = "checksums.v5.txt"
