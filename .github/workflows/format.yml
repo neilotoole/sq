@@ -89,7 +89,7 @@ jobs:
       # Checks that release notes can be generated from the newest CHANGELOG.md
       # section (Unreleased, or the version being released): a missing [#N]
       # link definition fails here instead of on the release tag. No other
-      # PR check does this: lint checks the release notes only on a tag.
+      # PR check does this: release-verify in main.yml runs only on a tag.
       - name: Check CHANGELOG release notes
         shell: bash
         run: |
