@@ -66,7 +66,7 @@ type openTimeout struct {
 
 	// location is the source's location, before any secret placeholders are
 	// resolved. A source with the same handle but another location is tried.
-	location string
+	location location.Loc
 }
 
 func newGripCacheKey(src *source.Source, mode AccessMode) gripCacheKey {
@@ -124,7 +124,7 @@ func (gs *Grips) Open(ctx context.Context, src *source.Source, mode AccessMode) 
 	src = SourceWithBaseOptions(src, options.FromContext(ctx))
 
 	key := newGripCacheKey(src, mode)
-	if failed, ok := gs.openTimeouts[key]; ok && failed.location == src.Location {
+	if failed, ok := gs.openTimeouts[key]; ok && failed.location.Equal(src.Location) {
 		return nil, failed.err
 	}
 

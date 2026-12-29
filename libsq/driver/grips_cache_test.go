@@ -345,7 +345,7 @@ func TestGrips_Open_ErrorNotCached(t *testing.T) {
 // unreachable source doesn't wait for the full timeout (gh #1574).
 func TestGrips_Open_TimeoutRemembered(t *testing.T) {
 	newSrc := func() *source.Source {
-		return &source.Source{Handle: "@fake", Type: drivertype.Pg, Location: "postgres://alice:pw@db/sakila"}
+		return &source.Source{Handle: "@fake", Location: location.Parse(drivertype.Pg, "postgres://alice:pw@db/sakila")}
 	}
 	// failFirst returns a Grips whose first Open has failed with openErr. The
 	// driver opens any source after that.
@@ -387,7 +387,7 @@ func TestGrips_Open_TimeoutRemembered(t *testing.T) {
 		testCases := map[string]func(src *source.Source){
 			"handle":   func(src *source.Source) { src.Handle = "@other" },
 			"schema":   func(src *source.Source) { src.Schema = "other" },
-			"location": func(src *source.Source) { src.Location = "postgres://alice:pw@other/sakila" },
+			"location": func(src *source.Source) { src.Location = src.Location.WithText("postgres://alice:pw@other/sakila") },
 		}
 		for name, change := range testCases {
 			t.Run(name, func(t *testing.T) {
