@@ -556,13 +556,14 @@ jobs:
         run: |
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
           # dedup stubs docker on PATH), the release notes generator, the docker-publish
-          # script, the Repology check (stubs gh), the CPE check, and the check that named Go
-          # tests passed.
+          # script, the ClickHouse source script (stubs regctl), the Repology check (stubs gh),
+          # the CPE check, and the check that named Go tests passed.
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
           bash scripts/release-notes_test.sh
           bash scripts/release-checks_test.sh
           bash scripts/docker-publish_test.sh
+          bash scripts/publish-clickhouse-source_test.sh
           bash scripts/docker-sbom_test.sh
           bash scripts/repology-check_test.sh
           bash scripts/cpe-check_test.sh
@@ -1168,10 +1169,11 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Publish the source artifact before the full image tag becomes public.
+      # This reuses the last release's archive if its inputs haven't changed.
       - name: Publish ClickHouse sources (ghcr.io)
         if: env.DOCKER_VARIANT == 'full'
         run: |
-          # The hosted runner needs room for both the checkout and archive.
+          # A full pack needs room for both the checkout and archive.
           # The Android and .NET SDKs are unused by this job.
           if [ "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -lt $((20 * 1024 * 1024)) ]; then
             sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet

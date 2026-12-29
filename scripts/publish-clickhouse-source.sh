@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Produce the same companion source bundle for both Linux architectures.
+# Publish the source for the full image's ClickHouse binaries as TAG in IMAGE, and
+# print its digest. One archive covers both Linux architectures.
+#
+# Usage: scripts/publish-clickhouse-source.sh IMAGE TAG
+#        scripts/publish-clickhouse-source.sh --bundle CHECKOUT ARCHIVE
+#
+# If TAG exists, it's checked and kept. Otherwise, the newest earlier release's
+# archive is published again under TAG if nothing that goes into it has changed.
+# Failing that, ClickHouse is cloned and packed. A registry error stops the script.
 pins=packages/docker/cli-tools.json
 version=$(jq -er '.clickhouse.version' "$pins")
 revision=$(jq -er '.clickhouse.revision' "$pins")
@@ -56,6 +64,69 @@ if [ "${1:-}" = --bundle ]; then
   exit
 fi
 
+log() {
+  echo "publish-clickhouse-source: $*" >&2
+}
+
+# pack_inputs COMMIT: print everything at COMMIT that determines the archive. The
+# pins file also covers other tools, so only its ClickHouse entry counts.
+pack_inputs() {
+  git ls-tree "$1" -- \
+    packages/docker/clickhouse-relink.md \
+    packages/docker/build-clickhouse-from-source.sh \
+    packages/docker/licenses/clickhouse \
+    scripts/publish-clickhouse-source.sh &&
+    git show "$1:$pins" | jq -eS .clickhouse
+}
+
+# check_manifest COMMIT: check that the manifest on stdin is a source archive for
+# the pinned ClickHouse revision, published for the sq commit COMMIT.
+check_manifest() {
+  jq -e --arg revision "$revision" --arg packaging "$1" '
+    .artifactType == "application/vnd.sq.clickhouse.source.v1" and
+    .annotations["org.opencontainers.image.revision"] == $revision and
+    .annotations["io.sq.packaging-revision"] == $packaging and
+    (.layers | length) == 1 and .layers[0].mediaType == "application/gzip"
+  ' > /dev/null
+}
+
+# reusable_manifest: print a manifest for this release that points at the newest
+# earlier release's archive, or nothing if that archive can't be reused. Call it as
+# a plain command, so that set -e stops the script on a Git or registry error.
+reusable_manifest() {
+  local release=${tag%-full-source} tags releases candidate found=missing manifest commit inputs earlier_inputs
+  # Use Git's tags because a registry can truncate its tag list. Some releases have
+  # no archive, so look for the newest one that does.
+  tags=$(git tag --list 'v*')
+  releases=$(printf '%s\n' "$tags" "$release" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' |
+    sort -Vru | awk -v release="$release" 'earlier { print } $0 == release { earlier = 1 }')
+  for candidate in $releases; do
+    found=$(scripts/docker-publish.sh resolve "$image:$candidate-full-source")
+    if [ "$found" != missing ]; then
+      break
+    fi
+  done
+  if [ "$found" = missing ]; then
+    log "no earlier release has an archive"
+    return
+  fi
+
+  manifest=$(regctl manifest get "$image@${found#found }" --format raw-body)
+  commit=$(jq -r '.annotations["io.sq.packaging-revision"] // ""' <<<"$manifest")
+  inputs=$(pack_inputs HEAD)
+  if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || ! earlier_inputs=$(pack_inputs "$commit"); then
+    log "can't tell what the $candidate archive was made from (commit [$commit])"
+  elif [ "$inputs" != "$earlier_inputs" ]; then
+    log "the archive's inputs have changed since $candidate"
+  elif ! check_manifest "$commit" <<<"$manifest"; then
+    log "the $candidate archive has an unexpected manifest"
+  else
+    log "reusing the $candidate archive"
+    jq -c --arg packaging "$packaging_revision" \
+      '.annotations["io.sq.packaging-revision"] = $packaging' <<<"$manifest"
+  fi
+}
+
 image=$1
 tag=$2
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-full-source$ ]]
@@ -64,25 +135,27 @@ lookup=$(scripts/docker-publish.sh resolve "$ref")
 if [ "$lookup" = missing ]; then
   workdir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sq-clickhouse.XXXXXXXX")
   trap 'rm -rf -- "$workdir"' EXIT
-  git clone --single-branch --branch "v${version}-stable" --depth 1 \
-    --filter=blob:none --also-filter-submodules \
-    --recurse-submodules --shallow-submodules --jobs 8 \
-    https://github.com/ClickHouse/ClickHouse.git "$workdir/ClickHouse" >&2
-  archive="$workdir/clickhouse-source.tar.gz"
-  bundle "$workdir/ClickHouse" "$archive"
-  regctl artifact put --artifact-type application/vnd.sq.clickhouse.source.v1 \
-    --annotation "org.opencontainers.image.revision=$revision" \
-    --annotation "io.sq.packaging-revision=$packaging_revision" \
-    --file-media-type application/gzip --file "$archive" "$ref" >&2
+  reusable_manifest > "$workdir/manifest.json"
+  if [ -s "$workdir/manifest.json" ]; then
+    # The archive is already in this repository, so only the manifest is uploaded.
+    regctl manifest put --content-type application/vnd.oci.image.manifest.v1+json \
+      "$ref" < "$workdir/manifest.json" >&2
+  else
+    log "cloning and packing ClickHouse $version"
+    git clone --single-branch --branch "v${version}-stable" --depth 1 \
+      --filter=blob:none --also-filter-submodules \
+      --recurse-submodules --shallow-submodules --jobs 8 \
+      https://github.com/ClickHouse/ClickHouse.git "$workdir/ClickHouse" >&2
+    archive="$workdir/clickhouse-source.tar.gz"
+    bundle "$workdir/ClickHouse" "$archive"
+    regctl artifact put --artifact-type application/vnd.sq.clickhouse.source.v1 \
+      --annotation "org.opencontainers.image.revision=$revision" \
+      --annotation "io.sq.packaging-revision=$packaging_revision" \
+      --file-media-type application/gzip --file "$archive" "$ref" >&2
+  fi
   lookup=$(scripts/docker-publish.sh resolve "$ref")
 fi
 [[ "$lookup" =~ ^found\ (sha256:[0-9a-f]{64})$ ]]
 digest=${BASH_REMATCH[1]}
-regctl manifest get "$image@$digest" --format raw-body |
-  jq -e --arg revision "$revision" --arg packaging "$packaging_revision" '
-    .artifactType == "application/vnd.sq.clickhouse.source.v1" and
-    .annotations["org.opencontainers.image.revision"] == $revision and
-    .annotations["io.sq.packaging-revision"] == $packaging and
-    (.layers | length) == 1 and .layers[0].mediaType == "application/gzip"
-  ' > /dev/null
+regctl manifest get "$image@$digest" --format raw-body | check_manifest "$packaging_revision"
 printf '%s\n' "$digest"
