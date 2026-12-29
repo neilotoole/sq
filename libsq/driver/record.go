@@ -540,10 +540,11 @@ func MungeResultColNames(ctx context.Context, ogColNames []string) (colNames []s
 		return nil, errz.Wrap(err, "config: ")
 	}
 
-	return doMungeColNames(tpl, ogColNames)
+	return renderColNames(tpl, newColumnRenameData(ogColNames))
 }
 
-func doMungeColNames(tpl *template.Template, ogColNames []string) (colNames []string, err error) {
+// newColumnRenameData returns the template data for each of ogColNames.
+func newColumnRenameData(ogColNames []string) []columnRenameTemplateData {
 	cols := make([]columnRenameTemplateData, len(ogColNames))
 
 	for i := range ogColNames {
@@ -567,6 +568,11 @@ func doMungeColNames(tpl *template.Template, ogColNames []string) (colNames []st
 		cols[i] = data
 	}
 
+	return cols
+}
+
+// renderColNames returns the name that tpl gives each of cols.
+func renderColNames(tpl *template.Template, cols []columnRenameTemplateData) (colNames []string, err error) {
 	colNames = make([]string, len(cols))
 	buf := &bytes.Buffer{}
 	for i := range cols {

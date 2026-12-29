@@ -378,7 +378,7 @@ func TestClassifyDatabricks_ORouting(t *testing.T) {
 
 // TestClassifyDatabricks_JDBCShort verifies the short form of a JDBC URL
 // after classification: the cluster path is dropped, a non-default port
-// written as "0443" is kept, and the "=" in the schema is escaped.
+// written as "0443" is kept, and the schema is masked because it has a "=" in it.
 func TestClassifyDatabricks_JDBCShort(t *testing.T) {
 	const in = "jdbc:spark://" + dbxHost + ":0443/default;httpPath=/sql/protocolv1/o/123/0123-456789-abcdefgh;" +
 		"ConnSchema=a=b;UID=token;PWD=" + dbxPAT
@@ -388,7 +388,7 @@ func TestClassifyDatabricks_JDBCShort(t *testing.T) {
 	require.True(t, ok)
 
 	short := location.Parse(drivertype.None, got).Short()
-	require.Equal(t, dbxWorkspace+":0443/?schema=a%3Db", short)
+	require.Equal(t, dbxWorkspace+":0443/?schema=xxxxx", short)
 	require.NotContains(t, short, dbxPAT)
 }
 

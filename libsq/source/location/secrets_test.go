@@ -249,7 +249,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{
 			drivertype.DuckDB, "duckdb:///x/postgres:/u:hunter2pass@h.example/d",
 			[]string{"postgres://u:hunter2pass@h.example/d"},
-			"/x/postgres:/u:hunter2pass@h.example/d", "/x/postgres:/u:xxxxx@h.example/d",
+			"/x/postgres:/u:hunter2pass@h.example/d", "/xxxxx@xxxxx/xxxxx",
 		},
 		{
 			drivertype.SQLite, "sqlite3:///data/x/app.db?_auth_pass=k3y",
@@ -264,7 +264,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.CSV, "/data/x/a.csv", []string{"/data/x"}, "/data/x/a.csv", "/data/x/a.csv"},
 		{
 			drivertype.CSV, "https://alice:hunter2@h.example/a.csv?token=tok12345", nil,
-			"alice hunter2 tok12345 a.csv", "alice xxxxx xxxxx a.csv",
+			"alice hunter2 tok12345 a.csv", "xxxxx xxxxx xxxxx a.csv",
 		},
 		{
 			drivertype.CSV, "https://h.example/a.csv?token=p%40tok!123", nil,
@@ -287,20 +287,48 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.CSV, "token:a1b2c3@h/u:d4e5f6@x", nil, "a1b2c3 d4e5f6", "xxxxx xxxxx"},
 		{
 			drivertype.DuckDB, "duckdb:///x/postgres:/u:hunter2pass@h/d", nil,
-			"/x/postgres:/u:hunter2pass@h/d", "/x/postgres:/u:xxxxx@h/d",
+			"/x/postgres:/u:hunter2pass@h/d", "/xxxxx@xxxxx/xxxxx",
 		},
 		{
 			drivertype.DuckDB, "duckdb:///x/postgres:/u:a%2Fb1@h/d",
 			[]string{"postgres://u:a%2Fb1@h/d"},
-			"u:a%2Fb1@h", "u:xxxxx@h",
+			"u:a%2Fb1@h", "xxxxx@xxxxx",
 		},
 		{
 			drivertype.BigQuery, "bigquery://example.com:proj/ds1?credentials_file=/home/me@x/c.json",
 			[]string{"bigquery://example.com:proj/ds1?credentials_file=/home/me@x/c.json"},
 			"example.com:proj ds1 me", "example.com:proj ds1 me",
 		},
+		{
+			drivertype.BigQuery, "bigquery://p/d?token=hunter2&x9zz", nil,
+			"p d hunter2 x9zz token", "p d xxxxx xxxxx token",
+		},
+		// An ambiguous location: the first word after the scheme isn't masked.
+		{
+			drivertype.BigQuery, "bigquery://alice:hunter2/sakila", nil,
+			"alice hunter2 sakila bigquery", "alice xxxxx xxxxx bigquery",
+		},
+		{
+			drivertype.BigQuery, "bigquery://user.name:hunter2/d?x@h9", nil,
+			"user.name hunter2 h9", "user.name xxxxx xxxxx",
+		},
+		{
+			drivertype.BigQuery, "bigquery://p/d?credentials_file=/keys/env=prod/k.json", nil,
+			"open /keys/env=prod/k.json: env prod", "open /keys/env=prod/k.json: env prod",
+		},
+		{
+			drivertype.BigQuery,
+			`bigquery://p/d?credentials_file={"client_id":"x1","client_secret":"hunter2"}`, nil,
+			"open: hunter2 x1", "open: xxxxx xxxxx",
+		},
+		{
+			drivertype.BigQuery,
+			"bigquery://p/d?credentials_file=%7B%22client_secret%22%3A%22hunter2%22%7D", nil,
+			"open: hunter2", "open: xxxxx",
+		},
+		// Display masks what looks like a login in the path of a file.
+		{drivertype.SQLite, "sqlite3:exports/batch:2026@team.db", nil, "2026-12-28", "xxxxx-12-28"},
 		// It looks like a login, but Display shows it.
-		{drivertype.SQLite, "sqlite3:exports/batch:2026@team.db", nil, "2026-12-28", "2026-12-28"},
 		{drivertype.CSV, "https://h.example/photos/a:beta@v2/x.csv", nil, "beta", "beta"},
 		{drivertype.CSV, "https://h.example/photos/a:béta@v2/x.csv", nil, "béta", "béta"},
 		{drivertype.CSV, "https://h.example/photos/a:p%40b9@v2/x.csv", nil, "p%40b9", "p%40b9"},
@@ -316,6 +344,13 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			"hun1 ter2x", "xxxxx xxxxx",
 		},
 		{drivertype.CSV, "https://h.example/a.csv?hunter2", nil, "hunter2", "xxxxx"},
+		{
+			drivertype.CSV, "https://h.example/a.csv?format=csv&year=2024&sig=x9&q=longervalue", nil,
+			"csv 2024 x9 longervalue", "csv 2024 xxxxx xxxxx",
+		},
+		{drivertype.CSV, "https://h.example/a.csv?page=", nil, "page", "page"},
+		{drivertype.CSV, "https://h.example/a.csv?c2VjcmV0==", nil, "c2VjcmV0==", "xxxxx"},
+		{drivertype.CSV, "https://h.example/a.csv#fr4gment", nil, "fr4gment", "xxxxx"},
 		{drivertype.CSV, "https://h.example/a.csv?1", nil, "1 row", "1 row"},
 		// Decoded, all but the last of these are ordinary.
 		{drivertype.CSV, "https://h.example/a.csv?%2E", nil, "dial tcp 127.0.0.1:1", "dial tcp 127.0.0.1:1"},
@@ -330,6 +365,15 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		},
 		{drivertype.MSSQL, "sqlserver://h.example:1433?user+id", nil, "user id", "user id"},
 		{drivertype.Rqlite, "rqlite://127.0.0.1:1?password=123", nil, "123", "xxxxx"},
+		{drivertype.Rqlite, "rqlite://h?Auth%5FToken=on&foo=123", nil, "on 123", "xxxxx 123"},
+		{drivertype.ClickHouse, "http://h:1/d?sig=123&foo=456", nil, "123 456", "xxxxx 456"},
+		{drivertype.MSSQL, "server=h;app_token=123;foo=456", nil, "123 456", "xxxxx 456"},
+		{drivertype.Databricks, "databricks://token:pw@h:443/sql?accessToken=123", nil, "123", "xxxxx"},
+		// With no password, the user is probably the token.
+		{drivertype.Databricks, "databricks://dapi1@h:443/sql", nil, "dapi1 h", "xxxxx h"},
+		{drivertype.Databricks, "databricks://dapi%2D1:@h:443/sql", nil, "dapi%2D1 dapi-1 h", "xxxxx xxxxx h"},
+		{drivertype.Databricks, "databricks://alice:pw9@h:443/sql", nil, "alice pw9", "alice xxxxx"},
+		{drivertype.Databricks, "databricks://token@h:443/sql", nil, "token h", "token h"},
 		// The "?" is part of a file's name.
 		{drivertype.CSV, "/data/what?me.csv", nil, "me.csv", "me.csv"},
 		// A URL in a param.
@@ -347,19 +391,48 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		},
 		{
 			drivertype.CSV, "https://h.example/a.csv?X-Amz-Date=20261228&X-Amz-Signature=abc123", nil,
-			"20261228 abc123", "20261228 xxxxx",
+			"20261228 abc123", "xxxxx xxxxx",
 		},
 		{drivertype.CSV, "https://h.example/a.csv?%74oken=a+b9", nil, "a b9", "xxxxx"},
-		{drivertype.CSV, "https://h.example/a.csv?token=p%40tok!1%zz", nil, "p@tok!1%zz", "xxxxx"},
+		{drivertype.CSV, "https://h.example/a.csv?token=p%40tok!1%zz", nil, "p@tok!1%zz", "xxxxx@xxxxx"},
 		// The value of a param ends at the "#", or doesn't, depending on who reads it.
 		{
 			drivertype.CSV, "https://h.example/a.csv?token=tok12#x9", nil,
-			"tok12 tok12#x9", "xxxxx xxxxx",
+			"tok12 tok12#x9", "xxxxx xxxxx#xxxxx",
 		},
 		// net/url rejects these two.
 		{
 			drivertype.CSV, "ftp://alice:hunter2%zz@h.example/a.csv", nil,
-			"open ftp://alice:hunter2%zz@h.example/a.csv", "open ftp://alice:xxxxx@h.example/a.csv",
+			"open ftp://alice:hunter2%zz@h.example/a.csv", "open ftp://alice:xxxxx@xxxxx/xxxxx",
+		},
+		// It isn't an HTTP URL, so sq can't tell where the password ends.
+		{
+			drivertype.CSV, "sftp://u:hun/ter2@h/a.csv", nil,
+			"open sftp:/u:hun/ter2@h: no hun or ter2", "open sftp:/u:xxxxx@xxxxx: no xxxxx or xxxxx",
+		},
+		// DuckDB's error has the decoded value.
+		{
+			drivertype.DuckDB,
+			"duckdb:///tmp/x.duckdb?allowed_directories=%5B'https%3A%2F%2Fu%3Ahunter2%40b.example%2Fy'%5D", nil,
+			"config: allowed_directories=['https://u:hunter2@b.example/y']: hunter2",
+			"config: allowed_directories=xxxxx: xxxxx",
+		},
+		{
+			drivertype.DuckDB, "duckdb:///x/a.duckdb?threads=4&temp_directory=/t/hunter2&foo=true", nil,
+			"/x/a.duckdb a 4 /t/hunter2 true", "/x/a.duckdb a 4 /t/hunter2 true",
+		},
+		{
+			drivertype.SQLite, "sqlite3:x.db?_auth_pass=p%40ss1&foo=hunter33#hunter4", nil,
+			"x.db p@ss1 p%40ss1 hunter33 hunter4", "x.db xxxxx xxxxx xxxxx xxxxx",
+		},
+		// The value of a param that sq doesn't know can be an ordinary word, unless it's long.
+		{
+			drivertype.DuckDB, "duckdb:///x/a.duckdb?schema=main&allowed_paths=/tmp/abc", nil,
+			"table main.t in /tmp/abc", "table main.t in xxxxx",
+		},
+		{
+			drivertype.SQLite, "sqlite3:x.db?key=k3y&_key=word&k4y&foo=u:h2@h", nil,
+			"k3y word k4y h2 u:h2@h", "xxxxx word xxxxx xxxxx xxxxx",
 		},
 		{
 			drivertype.SQLite, `sqlite3://C:\data\app.db?_auth_pass=k3y`, nil,
@@ -698,6 +771,19 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		},
 		{drivertype.Oracle, "oracle://alice:s1@h:1/d?service+name=s1&foo=sid&sid=x1", nil, "s1 sid x1", "s1 xxxxx x1"},
 		{drivertype.None, "oracle://alice:oracle@h:1/d", nil, "oracle", "oracle"},
+		{
+			drivertype.Databricks, "databricks://token:main@h.example:443/sql?catalog=main", nil,
+			"no such catalog: main", "no such catalog: main",
+		},
+		{
+			drivertype.Rqlite, "rqlite://alice:pw9@h.example?foo=hunter2x&level=strong", nil,
+			"foo hunter2x level strong", "foo xxxxx level strong",
+		},
+		// A Databricks location that isn't in sq's own form.
+		{
+			drivertype.Databricks, "jdbc:databricks://h.example:443/default;UID=token;PWD=dapi%2D1", nil,
+			"databricks: PWD=dapi%2D1 dapi-1", "databricks: xxxxx=xxxxx xxxxx",
+		},
 		// The login in the header of an HTTP request: "alice:p@?" and "alice:hunter2".
 		{
 			drivertype.Rqlite, "rqlite://alice:p%40%3F@h", nil,
@@ -901,6 +987,9 @@ func FuzzRegisterSecrets_URL(f *testing.F) {
 		{drivertype.ClickHouse, "//", "username", "password"},
 		{drivertype.Oracle, "oracle://", "user", "wallet+password"},
 		{drivertype.Oracle, "//", "user", "wallet+password"},
+		{drivertype.Rqlite, "rqlite://", "user", "password"},
+		{drivertype.Cassandra, "cassandra://", "user", "password"},
+		{drivertype.Databricks, "databricks://", "clientId", "accessToken"},
 	}
 	templates := []string{
 		"alice:PW@db.example/sakila",
@@ -927,6 +1016,13 @@ func FuzzRegisterSecrets_URL(f *testing.F) {
 		"alice@db.example/sakila?SECRET=u:PW@h/d",
 		"alice@db.example/sakila?http_path=PW",
 		"alice@db.example/sakila%3Fapp_token%3DPW",
+		// A Databricks URL must have a port.
+		"token:PW@db.example:443/sql?catalog=sakila",
+		"token:pw@db.example:443/sql?SECRET=PW",
+		"token:pw@db.example:443/sql?catalog=sakila;SECRET=PW",
+		"token:pw@db.example:443/sql;SECRET=PW",
+		"token:pw@db.example:443/sql?PW",
+		"token:pw@db.example:443/sql#PW",
 	}
 	keywordTemplates := []string{
 		"server=db.example;user id=alice;password=PW;database=sakila",
@@ -1034,6 +1130,24 @@ func quoteURL(typ drivertype.Type, text string) string {
 		path := url.URL{Host: "h", Path: opts.HttpUrlPath}
 		return path.String() + "\n" + quoteValues(values)
 
+	case drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks:
+		u, err := url.Parse(text)
+		if err != nil {
+			return err.Error()
+		}
+		password, _ := u.User.Password()
+		values = []string{u.User.Username(), password, u.Host, u.Path}
+		for param := range strings.SplitSeq(u.RawQuery, "&") { // As the Databricks driver reads it.
+			name, value, _ := strings.Cut(param, "=")
+			for _, v := range []string{name, value} {
+				if decoded, err := url.QueryUnescape(v); err == nil {
+					values = append(values, decoded)
+				}
+			}
+		}
+		u.Fragment, u.RawFragment = "", "" // The drivers don't use it.
+		return u.String() + "\n" + quoteValues(values)
+
 	default:
 		// The library reads the file that "wallet" names, and "connstr" replaces the rest.
 		if u, err := url.Parse(text); err == nil &&
@@ -1049,167 +1163,5 @@ func quoteURL(typ drivertype.Type, text string) string {
 			values = append(values, server.Addr)
 		}
 		return quoteValues(values)
-	}
-}
-
-func TestLoc_HasSecret(t *testing.T) {
-	testCases := []struct {
-		typ  drivertype.Type
-		text string
-		want bool
-	}{
-		{drivertype.Pg, "postgres://alice:hunter2@h/d", true},
-		{drivertype.Pg, "postgres://alice@h/d?password=hunter2", true},
-		{drivertype.Pg, "host=h user=alice password=hunter2", true},
-		{drivertype.Pg, "postgres://alice@h/d?sslmode=require", false},
-		{drivertype.None, "postgres://alice@h/d?password=hunter2", true},
-		{drivertype.MSSQL, "server=h;user id=alice;password=hunter2", true},
-		{drivertype.DuckDB, "duckdb:///x.duckdb?s3_secret_access_key=hunter2", true},
-		{drivertype.DuckDB, "duckdb:///x.duckdb?access_mode=read_only", false},
-		{drivertype.CSV, "https://h/x.csv?token=hunter2", true},
-		{drivertype.CSV, "https://h/x.csv?page=2", false},
-		{drivertype.CSV, "/data/x.csv", false},
-		{drivertype.None, "", false},
-
-		// Display masks part of this, but it's the path of a file.
-		{drivertype.CSV, "/data/10:30@home.csv", false},
-		{drivertype.SQLite, "sqlite3:///data/10:30@home.db", false},
-		{drivertype.SQLite, "/data/x.db?_auth_pass=hunter2", true},
-		// Display escapes the space.
-		{drivertype.CSV, "https://h/my data.csv", false},
-		// The username of an HTTP URL can be a token.
-		{drivertype.CSV, "https://hunter2@h/x.csv", true},
-		{drivertype.Pg, "postgres://alice:@h/d", false},
-
-		// A placeholder isn't a secret, but the rest of the location can have one.
-		{drivertype.Pg, "${keyring:x}", false},
-		{drivertype.Pg, "postgres://alice:${env:PW}@h/d", false},
-		{drivertype.Pg, "postgres://alice:${env:A}${env:B}@h/d", false},
-		{drivertype.Pg, "postgres://alice:hunter${env:PW}@h/d", true},
-		{drivertype.Pg, "postgres://${env:ORG}_admin@h:${env:PORT}/d", false},
-		{drivertype.Pg, "host=h password=${env:PW}", false},
-		{drivertype.MySQL, "mysql://alice:${env:PW}@h/d", false},
-		{drivertype.MySQL, "mysql://alice:${env:A}${env:B}@h:${env:PORT}/d", false},
-		{drivertype.MySQL, "mysql://alice:hunter${env:PW}@h/d", true},
-		{drivertype.MySQL, "mysql://alice:${env:PW}@h/d?token=hunter2", true},
-		{drivertype.MSSQL, "server=h;user id=alice;password=${env:PW}", false},
-		{drivertype.DuckDB, "duckdb:///x.duckdb?s3_secret_access_key=${env:KEY}", false},
-		{drivertype.CSV, "https://${env:TOKEN}@h/x.csv", false},
-		{drivertype.CSV, "https://h/x.csv?token=${env:TOKEN}", false},
-		{drivertype.Pg, "postgres://alice@${env:H}/d", false},
-		{drivertype.Pg, "postgres://alice:hunter2@${env:H}/d", true},
-		{drivertype.MySQL, "mysql://alice:hunter2@${env:H}/d", true},
-
-		// Display masks all that follows a placeholder at the start.
-		{drivertype.Pg, "${env:BASE}/d", false},
-		{drivertype.Pg, "${env:BASE}/d?sslmode=require", false},
-		{drivertype.Pg, "${env:LOGIN}@h/d", false},
-		{drivertype.Pg, "${env:BASE}?user=alice&password=hunter2", true},
-		{drivertype.Pg, "${env:USER}:hunter2@h/d", true},
-		{drivertype.Pg, "${env:BASE} password=hunter2", true},
-		{drivertype.Pg, "${env:SCHEME}://alice:hunter2@h/d", true},
-		{drivertype.Pg, "${env:BASE} user=alice", false},
-		{drivertype.Pg, "${env:BASE}user=alice", true},
-		{drivertype.Pg, "${env:BASE}&sslmode=require", false},
-		{drivertype.Pg, "${env:BASE}&password=hunter2", true},
-
-		// It's the same for the other drivers that have a grammar.
-		{drivertype.MySQL, "${env:BASE}/d", false},
-		{drivertype.MySQL, "${env:BASE}/d?tls=true", false},
-		{drivertype.MySQL, "${env:BASE}&tls=true", false},
-		{drivertype.MySQL, "${env:BASE}&password=hunter2", true},
-		{drivertype.MySQL, "${env:USER}:hunter2@h/d", true},
-		{drivertype.MySQL, "${env:SCHEME}://alice:hunter2@h/d", true},
-		{drivertype.ClickHouse, "${env:HOST}:9000/d?secure=true", false},
-		{drivertype.ClickHouse, "${env:BASE}?password=hunter2", true},
-		{drivertype.Oracle, "${env:BASE}/d", false},
-		{drivertype.Oracle, "${env:HOST}.example:1521/d", false},
-		{drivertype.Oracle, "${env:LOGIN}@h:1521/d", false},
-		{drivertype.Oracle, "${env:BASE}?SSL=true", false},
-		{drivertype.Oracle, "${env:BASE}/d?OS+PASS=hunter2", true},
-		{drivertype.Oracle, "${env:USER}:hunter2@h:1521/d", true},
-		{drivertype.MSSQL, "${env:BASE}?database=d", false},
-		{drivertype.MSSQL, "${env:BASE}?password=hunter2", true},
-		{drivertype.MSSQL, "${env:BASE};database=d", false},
-		{drivertype.MSSQL, "${env:BASE};password=hunter2", true},
-		{drivertype.MSSQL, "${env:BASE};password=${env:PW}", false},
-
-		// An empty password isn't a secret.
-		{drivertype.MySQL, "mysql://root:@h/d", false},
-		{drivertype.MySQL, "mysql://root:@${env:H}/d", false},
-		{drivertype.MySQL, "mysql://root:@h/d?token=hunter2", true},
-		{drivertype.MySQL, "mysql://alice:hunter2:@h/d", true},
-		{drivertype.MySQL, "mysql://root:@h/d?collation=a@b", false},
-		// The password starts with "@", or is only that.
-		{drivertype.MySQL, "mysql://alice:@hunter2@h/d", true},
-		{drivertype.MSSQL, "sqlserver://alice:@hunter2@h?database=d", true},
-		{drivertype.MySQL, "mysql://alice:@@h/d", true},
-		{drivertype.MSSQL, "server=h;user id=alice;password=;database=d", false},
-		{drivertype.CSV, "https://hunter2:@h/x.csv", true},
-
-		// If the password is a placeholder, the username isn't a token.
-		{drivertype.CSV, "https://alice:${env:PW}@h/x.csv", false},
-		{drivertype.CSV, "https://${env:USER}:${env:PW}@h/x.csv", false},
-		{drivertype.CSV, "https://alice:hunter2:${env:PW}@h/x.csv", true},
-		{drivertype.CSV, "https://alice:${env:PW}@h/x.csv?token=hunter2", true},
-
-		// The rest of the password follows the placeholder.
-		{drivertype.MySQL, "mysql://alice:${env:A}@hunter2@h/d", true},
-		{drivertype.MySQL, "alice:${env:PW}@tcp(h:3306)/d", true}, // It isn't valid, so sq can't tell.
-		{drivertype.MSSQL, "sqlserver://alice:${env:PW}@h?app name=a@b", false},
-
-		// A placeholder in quotes.
-		{drivertype.Pg, "host=h password='${env:PW}'", false},
-		{drivertype.MSSQL, "odbc:server=h;password={${env:PW}};database=d", false},
-		{drivertype.MSSQL, `server=h;password="${env:PW}";database=d`, false},
-		{drivertype.MSSQL, "odbc:server=h;password={${env:PW}hunter2};database=d", true},
-
-		// The secret has the text that masks a secret.
-		{drivertype.CSV, "https://h/x.csv?token=xxxxx", true},
-		{drivertype.CSV, "https://h/x.csv?token=xxxxxhunter2", true},
-		{drivertype.MySQL, "mysql://alice:xxxxx@h/d", true},
-		{drivertype.MySQL, "mysql://xxxxx@h/d", false},
-
-		// Only the path of a file can have a login in it. A server's keyword string can start
-		// with "/", because "sq add" takes it for a path.
-		{drivertype.CSV, "./data:10@home.csv", false},
-		{drivertype.CSV, "/data/what?token=summary.csv", false},
-		{drivertype.None, "/data/10:30@home.csv", false},
-		{drivertype.None, "sqlite3:x:1@home.db", false},
-		{drivertype.XLSX, `C:\data\10:30@home.xlsx`, false},
-		{drivertype.DuckDB, "./x.duckdb?s3_secret_access_key=hunter2", true},
-		{drivertype.SQLite, "x:1@home.db", false},
-		{drivertype.MSSQL, "/home/alice/server=h;user id=alice;password=hunter2", true},
-		{drivertype.None, "./x.duckdb?s3_secret_access_key=hunter2", true},
-	}
-	for _, tc := range testCases {
-		t.Run(tu.Name(tc.typ, tc.text), func(t *testing.T) {
-			require.Equal(t, tc.want, location.Parse(tc.typ, tc.text).HasSecret())
-		})
-	}
-}
-
-// TestLoc_HasSecret_Resolved verifies that text shaped like a placeholder is a secret if the
-// location is resolved.
-func TestLoc_HasSecret_Resolved(t *testing.T) {
-	const text = "mysql://alice:${env:PW}@h/d"
-	require.False(t, location.Parse(drivertype.MySQL, text).HasSecret())
-	require.True(t, location.ParseLiteral(drivertype.MySQL, text).HasSecret())
-	require.False(t, location.ParseLiteral(drivertype.MySQL, "mysql://alice@h/d").HasSecret())
-}
-
-// TestLoc_HasSecret_Corpus verifies that there's a secret only if Display masks something, and
-// that there is one if it does, for a location that has no placeholder.
-func TestLoc_HasSecret_Corpus(t *testing.T) {
-	for _, tc := range loccorpus.Cases() {
-		// Display shows this as it is if it isn't a secret.
-		tc.Location = strings.ReplaceAll(tc.Location, "xxxxx", "yyyyy")
-		loc := location.Parse(tc.Type, tc.Location)
-		masked := strings.Contains(loc.Display(), "xxxxx")
-		if loc.HasSecret() {
-			require.True(t, masked, "%s: %s", tc.Name, tc.Location)
-		} else if tc.Core && !strings.Contains(tc.Location, "${") {
-			require.False(t, masked, "%s: %s", tc.Name, tc.Location)
-		}
 	}
 }

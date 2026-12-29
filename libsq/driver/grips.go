@@ -27,9 +27,9 @@ import (
 // Note that at this time instances returned by Open are cached
 // and then closed by Close. This may be a bad approach.
 type Grips struct {
-	drvrs        Provider
-	closeErr     error
-	scratchSrcFn ScratchSrcFunc
+	drvrs    Provider
+	closeErr error
+	engines  ScratchEngines
 
 	files *files.Files
 
@@ -77,12 +77,12 @@ func newGripCacheKey(src *source.Source, mode AccessMode) gripCacheKey {
 // placeholders in source Locations at open time; it may be nil if no
 // source uses placeholders.
 func NewGrips(drvrs Provider, fs *files.Files, secretReg *secret.Registry,
-	scratchSrcFn ScratchSrcFunc,
+	engines ScratchEngines,
 ) *Grips {
 	return &Grips{
 		drvrs:        drvrs,
 		mu:           sync.Mutex{},
-		scratchSrcFn: scratchSrcFn,
+		engines:      engines,
 		files:        fs,
 		secretReg:    secretReg,
 		grips:        map[gripCacheKey]Grip{},
@@ -377,7 +377,7 @@ func (gs *Grips) openNewCacheGrip(ctx context.Context, src *source.Source, cache
 		return nil, nil, err
 	}
 
-	scratchSrc, cleanFn, err := gs.scratchSrcFn(ctx, srcCacheDBFilepath)
+	scratchSrc, cleanFn, err := gs.engines.Ingest.NewSource(ctx, srcCacheDBFilepath)
 	if err != nil {
 		// if err is non-nil, cleanup is guaranteed to be nil
 		return nil, nil, err

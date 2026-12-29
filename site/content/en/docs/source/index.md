@@ -29,12 +29,12 @@ This is one entry from that list:
 ```yaml
 - handle: "@sales_db"
   driver: postgres
-  location: ${keyring:e7cfd0nwf3}
+  location: postgres://alice:${keyring:e7cfd0nwf3}@db.acme.com/sales
 ```
 
-This source was added with `--store keyring`, so its location, which includes a password, is in your
-operating system's keyring instead of in `sq.yml`. `${keyring:e7cfd0nwf3}` is a placeholder that
-tells `sq` where to find it. See [Passwords](#passwords).
+This source was added with `--store keyring`, so its password is in your operating system's keyring
+instead of in `sq.yml`. `${keyring:e7cfd0nwf3}` is a placeholder that tells `sq` where to find it.
+See [Passwords](#passwords).
 
 ### Handles
 
@@ -75,18 +75,17 @@ to `true`.
 
 By default, if you add a source with a password, `sq` saves the password in `sq.yml`. To keep it out
 of the file, use [`sq add --store keyring`](/docs/cmd/add#storing-secrets-in-the-os-keyring). It
-saves the whole location in the keyring, and puts a placeholder in `sq.yml`, as in the
-[example above](#overview). `sq` gets the real location when it connects.
+saves the password in the keyring, and puts a placeholder in `sq.yml`, as in the
+[example above](#overview). `sq` gets the password when it connects.
 
-A placeholder can also read from an envar, a file or 1Password, and can be just part of the
-location:
+A placeholder can also read from an envar, a file or 1Password:
 
 ```yaml
 location: postgres://alice:${env:SALES_PASSWORD}@db.acme.com/sales
 ```
 
 For a location with a placeholder, `--reveal` shows only the placeholder. Add
-[`--expand`](/docs/secrets#expanding-placeholders) to see the real location.
+[`--expand`](/docs/secrets#expanding-placeholders) to see the password.
 
 See [Secrets](/docs/secrets#placeholders) for more.
 
@@ -112,8 +111,8 @@ Password: [ENTER]
 `sq` connects to the database before it adds the source. If it can't connect, it doesn't add the
 source. To add it anyway, use `--skip-verify`.
 
-With `-p`, the password is still saved in `sq.yml`. To save the location in the OS keyring instead,
-use [`--store keyring`](/docs/cmd/add#storing-secrets-in-the-os-keyring).
+With `-p`, the password is still saved in `sq.yml`. To save it in the OS keyring instead, use
+[`--store keyring`](/docs/cmd/add#storing-secrets-in-the-os-keyring).
 
 <span id="location-completion"></span>
 
@@ -355,8 +354,8 @@ the source's config in your editor:
 $ sq config edit @dev/sales
 ```
 
-If the location is in the keyring, the editor shows only the placeholder. To change the location
-itself, use [`sq config keyring update`](/docs/cmd/config-keyring-update).
+If the password is in the keyring, the editor shows a placeholder for it. To change the password, use
+[`sq config keyring update`](/docs/cmd/config-keyring-update).
 
 To set one option, use [`sq config set`](/docs/cmd/config-set) with `--src`. This tells `sq` that
 the first row of `sales.csv` is a header. `sq ls -v` then shows the option:
@@ -419,8 +418,7 @@ $ sq rm @prod/customer staging
 {{< alert icon="👉" >}}
 `sq rm` only removes the source from `sq`'s config. It doesn't delete the database or file.
 
-If the source's location is in the keyring, that entry stays there too, including any password. To
-delete it, use [`sq config keyring rm`](/docs/cmd/config-keyring-rm).
+If the source's password is in the keyring, it stays there too. To delete it, use [`sq config keyring rm`](/docs/cmd/config-keyring-rm).
 {{< /alert >}}
 
 ## Ping

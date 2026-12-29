@@ -508,7 +508,7 @@ func (sc *scratch) validate(ctx context.Context, toTbl tablefq.T, srcIndexes, tr
 func listSchemaObjects(ctx context.Context, db sqlz.DB, srcSchema string) ([]schemaObject, error) {
 	q := fmt.Sprintf("SELECT type, name, tbl_name, sql FROM %s "+
 		"WHERE type IN ('table', 'view', 'index') AND sql IS NOT NULL ORDER BY name",
-		masterTable(srcSchema))
+		MasterTable(srcSchema))
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
 		return nil, errz.Wrap(err, "read schema")
@@ -538,7 +538,7 @@ func standInColumns(ctx context.Context, db sqlz.DB, srcSchema, pragmaSchema str
 	q := fmt.Sprintf(`SELECT m.name, p.name FROM %s AS m
 JOIN pragma_table_xinfo(m.name, ?) AS p
 WHERE m.type IN ('table', 'view') AND m.sql NOT LIKE 'CREATE VIRTUAL%%'
-ORDER BY m.name, p.cid`, masterTable(srcSchema))
+ORDER BY m.name, p.cid`, MasterTable(srcSchema))
 
 	cols, err := queryColumns(ctx, db, q, pragmaSchema)
 	if err == nil {

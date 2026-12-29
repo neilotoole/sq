@@ -32,6 +32,15 @@ type Grip interface {
 	// change it: QualifyTable, for one, depends on it.
 	Source() *source.Source
 
+	// BackingSource returns the source of the database that holds the data, and
+	// that queries run against. That's Source, unless Source is a document, such
+	// as a CSV file. Then it's the database that the document was ingested into.
+	//
+	// The readOnly result is true if this Grip has that database open read-only,
+	// so that nothing can be written through it. A driver that ignores the
+	// AccessMode that it's opened with returns false.
+	BackingSource() (src *source.Source, readOnly bool)
+
 	// QualifyTable returns the name that a query uses for a table of this source.
 	// It adds the source's schema and catalog overrides to tblName, other than a
 	// catalog that the database doesn't accept, or doesn't need, in a name. A

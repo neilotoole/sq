@@ -389,9 +389,10 @@ type sqlQuery struct {
 	// rc is set for a rendered SLQ query, never for raw SQL.
 	rc *render.Context
 
-	// check, if non-nil, is called with each record. If it returns an error,
-	// the query fails with it.
-	check func(recMeta record.Meta, rec record.Record) error
+	// newCheck, if non-nil, is called with a result's metadata before any of its
+	// records are read. It returns a function that's called with each record. If
+	// that returns an error, the query fails with it.
+	newCheck func(recMeta record.Meta) (check func(rec record.Record) error)
 
 	// more, if non-nil, is for a query that can have more than one result. The
 	// recw arg of querySQL gets the first.
@@ -421,14 +422,6 @@ type moreResults interface {
 	next() (RecordWriter, error)
 }
 
-// checkRecord calls q.check, if set.
-func (q *sqlQuery) checkRecord(recMeta record.Meta, rec record.Record) error {
-	if q.check == nil {
-		return nil
-	}
-	return q.check(recMeta, rec)
-}
-
 // queryDB returns the DB that querySQL runs its query against: db, or grip's DB
 // if db is nil. It returns an error if the query would hold the only connection
 // that recw can use. See checkConnLimit.
@@ -440,16 +433,6 @@ func queryDB(ctx context.Context, grip driver.Grip, db sqlz.DB, recw RecordWrite
 		return db, nil
 	}
 	return grip.DB(ctx)
-}
-
-// queryDBSource returns the source of the database that grip's queries run
-// against. For a document source, that's the database that the document was
-// ingested into, and not grip.Source, which is the document.
-func queryDBSource(grip driver.Grip) *source.Source {
-	if bg, ok := grip.(driver.BackingGripper); ok {
-		return bg.BackingGrip().Source()
-	}
-	return grip.Source()
 }
 
 func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
@@ -606,6 +589,11 @@ func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw Rec
 		return errw(err)
 	}
 
+	var check func(record.Record) error
+	if query.newCheck != nil {
+		check = query.newCheck(recMeta)
+	}
+
 	// scanRow is used by rows.Scan to get the DB vals.
 	// It's relatively expensive to invoke NewScanRow, as it uses
 	// pkg reflect to build scanRow (and also some drivers munge
@@ -649,7 +637,10 @@ func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw Rec
 				i, recMeta[i].Name(), rec[i])
 		}
 
-		return rec, query.checkRecord(recMeta, rec)
+		if check != nil {
+			return rec, check(rec)
+		}
+		return rec, nil
 	}
 
 	// toRecord returns the row in scanRow as a Record. Every driver's row
@@ -686,7 +677,8 @@ func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw Rec
 	}
 
 	if w, ok := recw.(*DBWriter); ok {
-		if err = w.setQuery(grip.Source(), queryDBSource(grip), recMeta); err != nil {
+		dbSrc, _ := grip.BackingSource()
+		if err = w.setQuery(grip.Source(), dbSrc, recMeta); err != nil {
 			return err
 		}
 	}
@@ -916,7 +908,13 @@ func (e *RowsLeakedError) Format(s fmt.State, verb rune) {
 // instead of crashing sq. A driver can panic on a value it can't handle
 // (gh1684, gh1750). After a panic in rows.Scan, the caller must not close
 // the rows: see QuerySQL.
-func guardQueryStep(log *slog.Logger, handle, name string, step func() error) (err error) {
+func guardQueryStep(log *slog.Logger, handle, name string, step func() error) error {
+	return guardStep(log, "query against "+handle+": "+name, step)
+}
+
+// guardStep runs step. If step panics, guardStep logs the panic, and returns
+// an error whose message starts with desc, which describes step.
+func guardStep(log *slog.Logger, desc string, step func() error) (err error) {
 	var finished bool
 	defer func() {
 		if finished {
@@ -936,12 +934,12 @@ func guardQueryStep(log *slog.Logger, handle, name string, step func() error) (e
 		// query. The error's stack trace still includes the frames that
 		// panicked, because this deferred func runs on top of them.
 		if r == nil {
-			err = errz.Errorf("query against %s: %s: did not finish", handle, name)
-			log.Error("Query step did not finish", lga.Err, err)
+			err = errz.Errorf("%s: did not finish", desc)
+			log.Error("Step did not finish", lga.Err, err)
 			return
 		}
-		err = errz.Errorf("query against %s: %s: panic: %v", handle, name, r)
-		log.Error("Recovered from panic in query step", lga.Err, err)
+		err = errz.Errorf("%s: panic: %v", desc, r)
+		log.Error("Recovered from panic", lga.Err, err)
 	}()
 
 	err = step()

@@ -102,9 +102,9 @@ past drivers shipped without some of them. Work through the list.
    connect. Pass `src.Location` itself to logs and errors. Lint allows `Reveal` everywhere in
    `drivers/`, so a review has to check where the text goes.
    [Source locations](./LOCATIONS.md) says which method to use where, and how to add a grammar.
-   Postgres, SQL Server, MySQL, ClickHouse and Oracle have one. If your driver's library parses URLs
-   with `net/url`, you don't have to write a parser. For a driver without a grammar, parsing and
-   masking are in [`location.go`](../libsq/source/location/location.go):
+   Each driver has one, and a new driver needs one too. If your driver's library parses URLs with
+   `net/url`, you don't have to write a parser. Then, in
+   [`location.go`](../libsq/source/location/location.go):
    - Add the URL scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`. Add a scheme to
      `fileDBSchemes` only if its bare `scheme:path` form names a database file.
      Network drivers use `scheme://...`.
@@ -149,9 +149,7 @@ past drivers shipped without some of them. Work through the list.
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
    ([#741](https://github.com/neilotoole/sq/issues/741) was ClickHouse and Oracle missing it);
    and add the scheme to `locSchemes` in
-   [`cli/complete_location_test.go`](../cli/complete_location_test.go). If the driver has no
-   location grammar, also add its params to `paramNames` in
-   [`secrets.go`](../libsq/source/location/secrets.go), so that errors can name them.
+   [`cli/complete_location_test.go`](../cli/complete_location_test.go).
 6. **Tests** (see [Test handles](#test-handles)):
    - A handle constant in [`testh/sakila/sakila.go`](../testh/sakila/sakila.go), added on day one
      to the lists the shared suites loop over: `AllHandles()` and `SQLAll()`, plus
@@ -615,8 +613,8 @@ or `Schema` ([#652](https://github.com/neilotoole/sq/issues/652),
 #### Secret placeholders
 
 At `sq add`, `ValidateSource` may receive a location that still holds `${...}` secret
-references, such as `${env:PGPASS}`, or that is one whole reference, such as `${keyring:...}`
-from `sq add --store keyring`. Find references with `src.Location.Refs()` rather than looking for
+references, such as `${env:PGPASS}`, or `${keyring:...}` from `sq add --store keyring`. It can also be
+one whole reference. Find references with `src.Location.Refs()` rather than looking for
 `${`, since `$${` is an escape. Then either skip the checks that need the resolved text, as
 ClickHouse and rqlite do, or validate the template with each reference replaced by a stand-in, as
 Databricks and BigQuery do, deferring a whole-location reference to connect time. Otherwise
@@ -781,10 +779,12 @@ These are optional, and only some drivers need them:
 - **Name resolution** in the `Renderer`, for an engine that gives a name another meaning than the
   default SQL expects. `HavingAlias` (MySQL, MariaDB and BigQuery) names a result column in a
   `HAVING` by its alias. `ResultColsFirst` (BigQuery) is for an engine where a result column hides a
-  column of the same name in a `GROUP BY` or `HAVING`. `FromAliasPrefix` (BigQuery) gives each table
-  an alias, for an engine where a table's name hides its column of the same name. `InputHasCol`
-  (MySQL, MariaDB and BigQuery) asks the database whether a column exists, when the query doesn't
-  show it.
+  column of the same name in a `GROUP BY` or `HAVING`. `HavingArgsPreferResult` (DuckDB) is for an
+  engine where it does so only in the arguments of a function in a `HAVING`. `SelectAliasesFirst`
+  (ClickHouse) is for an engine where an alias hides a column of the same name in the select list.
+  `FromAliasPrefix` (BigQuery) gives each table an alias, for an engine where a table's name hides
+  its column of the same name. `InputHasCol` (MySQL, MariaDB, BigQuery and DuckDB) asks the database
+  whether a column exists, when the query doesn't show it.
 
 #### SLQ rendering
 
@@ -827,8 +827,8 @@ is ingested into. The document source's own overrides don't apply there, so don'
 `driver.DefaultQualifyTable` with it.
 
 The name is only for queries. A driver's methods that change a table, such as `DropTable`, get a plain
-name. If the table's schema has to be in the SQL, the driver adds it, as Postgres, SQL Server and DuckDB
-do.
+name. If the table's schema has to be in the SQL, the driver adds it, as Postgres, SQL Server, DuckDB,
+SQLite and rqlite do.
 
 #### Engines without SQL
 
@@ -924,6 +924,7 @@ Key considerations:
   scratch database. After the ingest, the scratch database is closed and reopened read-only, if
   its driver implements `driver.ReadOnlyReopener`, so that a query can't change the ingested data.
   An ingest func must not keep using the `Grip` that it's given after it returns.
+  The document's own `Grip` returns the scratch `Grip`'s `QualifyTable` and `BackingSource`.
   See `Open` in [`csv.go`](../drivers/csv/csv.go) and
   [`csv/ingest.go`](../drivers/csv/ingest.go).
 - **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It

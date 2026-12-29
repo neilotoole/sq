@@ -305,6 +305,7 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		secret.OptSecretsStore,
 		driver.OptIngestHeader,
 		driver.OptIngestCache,
+		driver.OptJoinEngine,
 		files.OptCacheLockTimeout,
 		driver.OptIngestColRename,
 		driver.OptIngestSampleSize,
@@ -379,11 +380,16 @@ func optForSrcType(typ drivertype.Type, opt options.Opt) options.Opt {
 }
 
 // addOptionFlag adds a flag derived from opt to flags, returning the
-// flag name used.
+// flag name used. The flag is hidden if opt is.
 func addOptionFlag(flags *pflag.FlagSet, opt options.Opt) (key string) {
 	flg := opt.Flag()
 	key = flg.Name
-	defer func() { panicOn(flags.SetAnnotation(key, annotationConfigKey, []string{opt.Key()})) }()
+	defer func() {
+		panicOn(flags.SetAnnotation(key, annotationConfigKey, []string{opt.Key()}))
+		if opt.HasTag(options.TagHidden) {
+			panicOn(flags.MarkHidden(key))
+		}
+	}()
 
 	switch opt := opt.(type) {
 	case options.Int:

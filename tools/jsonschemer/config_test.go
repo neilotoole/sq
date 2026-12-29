@@ -152,7 +152,8 @@ func TestSavedConfigSchema(t *testing.T) {
 		checkInstance(t, check, schema, input, true)
 	}
 	save()
-	for _, opt := range reg.Opts() {
+	// The schema leaves out the hidden options.
+	for _, opt := range reg.VisibleOpts(nil) {
 		cfg.Options[opt.Key()] = opt.DefaultAny()
 	}
 	require.NoError(t, cfg.Collection.Add(&source.Source{

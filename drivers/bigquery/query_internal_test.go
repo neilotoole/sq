@@ -66,7 +66,7 @@ func renderSLQ(t *testing.T, handler fakeHandler, slq string) (query string, ask
 	}
 	drvrs := driver.NewRegistry(lg.Discard())
 	drvrs.AddProvider(Type, providerFunc(func() driver.Driver { return newTestDriver(f) }))
-	grips := driver.NewGrips(drvrs, nil, nil, nil)
+	grips := driver.NewGrips(drvrs, nil, nil, driver.ScratchEngines{})
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 
 	src := testSource()
@@ -514,6 +514,30 @@ func TestQuery_GroupKeyTaken(t *testing.T) {
 			asks: []string{
 				"SELECT `amount` FROM `payment` AS `sq_tbl_payment` WHERE FALSE",
 			},
+		},
+		{
+			// BigQuery gets k's expression, in which amount is the payment table's.
+			name: "having_expr_join",
+			in: ".payment | join(.customer, .customer_id) | .customer.store_id:amount, max(.amount):k, count:K | " +
+				"group_by(.customer.store_id) | having(.k > 11.5)",
+			want: "SELECT `sq_tbl_customer`.`store_id` AS `amount`, max(`amount`) AS `k`, count(*) AS `K` FROM " +
+				"`payment` AS `sq_tbl_payment` INNER JOIN `customer` AS `sq_tbl_customer` ON " +
+				"`sq_tbl_payment`.`customer_id` = `sq_tbl_customer`.`customer_id` GROUP BY " +
+				"`sq_tbl_customer`.`store_id` HAVING (max(`sq_tbl_payment`.`amount`)) > 11.5",
+			asks: []string{
+				"SELECT `amount` FROM `payment` AS `sq_tbl_payment` WHERE FALSE",
+				"SELECT `amount` FROM `customer` AS `sq_tbl_customer` WHERE FALSE",
+			},
+		},
+		{
+			// BigQuery gets the alias of k, so sq doesn't ask for amount.
+			name: "having_alias_join",
+			in: ".payment | join(.customer, .customer_id) | .amount:k, .customer.store_id:amount, count:K | " +
+				"group_by(.k, .customer.store_id) | having(.k > 3)",
+			want: "SELECT `amount` AS `k`, `sq_tbl_customer`.`store_id` AS `amount`, count(*) AS `K` FROM " +
+				"`payment` AS `sq_tbl_payment` INNER JOIN `customer` AS `sq_tbl_customer` ON " +
+				"`sq_tbl_payment`.`customer_id` = `sq_tbl_customer`.`customer_id` GROUP BY `k`, " +
+				"`sq_tbl_customer`.`store_id` HAVING `k` > 3",
 		},
 		{
 			name: "having_expr",

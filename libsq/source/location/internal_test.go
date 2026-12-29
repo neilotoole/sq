@@ -1145,6 +1145,36 @@ var dsnPositions = []struct {
 	{drivertype.Pg, "host=db user=alice password=%s dbname=sakila"},
 	{drivertype.MySQL, "alice:%s@tcp(db:3306)/sakila"},
 	{drivertype.MySQL, "mysql://alice@db:3306/sakila%%3Fapp_token%%3D%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?motherduck_token=%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2&allowed_paths=%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?threads=2;%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?a%%zz%s"},
+	{drivertype.DuckDB, "duckdb:///x.duckdb?0%s"},
+	{drivertype.DuckDB, "duckdb:///a#b.duckdb?threads=2#%s"},
+	{drivertype.DuckDB, "duckdb://alice:12/%s@h/d"},
+	{drivertype.DuckDB, "duckdb://alice:12?threads=%s@h/d"},
+	{drivertype.DuckDB, "duckdb://https://alice:12/%s@h/x.duckdb"},
+	{drivertype.DuckDB, "duckdb://https://%s@h/x.duckdb"},
+	{drivertype.DuckDB, "duckdb://alice:12/%s%%40h/d"},
+	{drivertype.DuckDB, "/data/host=db password=%s"},
+	{drivertype.DuckDB, "postgres://alice:%s@h/d"},
+	{drivertype.SQLite, "sqlite3:///x.db?_auth_pass=%s"},
+	{drivertype.SQLite, "sqlite3:x.db?_AUTH_PASS=%s"},
+	{drivertype.SQLite, "/data/x.db?_auth_salt=%s"},
+	{drivertype.SQLite, "sqlite3:///data/alice:%s@h.db"},
+	{drivertype.CSV, "/data/alice:%s@h.csv"},
+	{drivertype.CSV, "sftp://alice:%s@h/a.csv"},
+	{drivertype.CSV, "sftp://alice:12/%s@h/a.csv"},
+	{drivertype.CSV, "${env:B}?sig=%s"},
+	{drivertype.CSV, "${env:B}/a.csv?0%s"},
+	{drivertype.CSV, "${env:B}&page=%s"},
+	{drivertype.CSV, "${env:B}%s@h/a.csv"},
+	{drivertype.CSV, "${env:B}/alice:%s@h.csv"},
+	{drivertype.CSV, "https://%s@h/a.csv"},
+	{drivertype.CSV, "https://h/a.csv?page=%s"},
+	{drivertype.CSV, "https://h/a.csv?%s="},
+	{drivertype.CSV, "h1,h2:9042?password=%s&username=alice"},
+	{drivertype.CSV, "AuthMech=3;UID=token;PWD=%s"},
 }
 
 // postgresPositions are Postgres locations with "%s" in a place where a password,
@@ -1191,6 +1221,12 @@ var urlPrefixes = []struct {
 	{drivertype.ClickHouse, "//"},
 	{drivertype.Oracle, "oracle://"},
 	{drivertype.Oracle, "//"},
+	{drivertype.Rqlite, "rqlite://"},
+	{drivertype.Cassandra, "cassandra://"},
+	{drivertype.Databricks, "databricks://"},
+	{drivertype.BigQuery, "bigquery://"},
+	{drivertype.CSV, "https://"},
+	{drivertype.None, "HTTP://"},
 }
 
 // urlPositions are like postgresPositions. Each goes after one of urlPrefixes.
@@ -1212,6 +1248,9 @@ var urlPositions = []struct {
 	{"alice@h:1/d?foo=%s", true},
 	{"alice@h:1/d?password=%s", true},
 	{"alice@h:1/d?user=a;password=%s", true},
+	{"alice@h:1/d?catalog=a;password=%s", true},
+	{"alice@h:1/d?accessToken=%s", true},
+	{"alice:%s@h1:1,h2:1/d", true},
 	{"alice@h:1/d?a%%zz%s", false},
 	{"alice@h:1/d?0%s", false}, // With the "0", it isn't the name of a param.
 	{"alice@h:1/d#%s", true},
@@ -1254,6 +1293,10 @@ func FuzzLoc(f *testing.F) {
 		parsers := []func(drivertype.Type, string) Loc{Parse, ParseLiteral}
 		check := func(name string, fn func(Loc) string, typ drivertype.Type, position string) {
 			loc, otherLoc := fmt.Sprintf(position, pw), fmt.Sprintf(position, other)
+			parsers := parsers
+			if strings.HasPrefix(position, "${") {
+				parsers = parsers[:1] // If it's resolved, "${env:B}?x=y" is the name of a file.
+			}
 			for _, parse := range parsers {
 				got := fn(parse(typ, loc))
 				leaks := strings.Contains(got, pw) && !strings.Contains(fn(parse(typ, otherLoc)), pw)
@@ -1296,6 +1339,9 @@ func FuzzLoc(f *testing.F) {
 		}
 		for _, url := range urlPrefixes {
 			for _, position := range urlPositions {
+				if position.format == "alice/%s@h:1/d" && hasHTTPScheme(url.prefix) && url.typ != drivertype.ClickHouse {
+					continue // In the URL of a file, it's an ordinary path.
+				}
 				checkAll(url.typ, url.prefix+position.format)
 			}
 		}

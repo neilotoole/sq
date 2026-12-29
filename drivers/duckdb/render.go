@@ -1,6 +1,7 @@
 package duckdb
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -27,10 +29,13 @@ func classifyFunc(name string, _ int) ast.FuncClass {
 	}
 }
 
+// ingestDecimal is the range of the DECIMAL columns that the driver creates.
+var ingestDecimal = kind.DecimalRange{IntegerDigits: 29, FractionalDigits: 9}
+
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
-		IngestDecimal:  kind.DecimalRange{IntegerDigits: 29, FractionalDigits: 9},
+		IngestDecimal:  ingestDecimal,
 		ClassifyFunc:   classifyFunc,
 		Type:           drivertype.DuckDB,
 		Placeholders:   placeholders,
@@ -94,6 +99,8 @@ func placeholders(numCols, numRows int) string {
 // Renderer implements driver.SQLDriver.
 func (d *driveri) Renderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
+	r.HavingArgsPreferResult = true
+	r.InputHasCol = inputHasCol
 	// DuckDB uses the same schema/catalog function names as Postgres.
 	r.FunctionNames[ast.FuncNameSchema] = "current_schema"
 	r.FunctionNames[ast.FuncNameCatalog] = "current_database"
@@ -110,4 +117,26 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.FunctionResultKinds[ast.FuncNameSum] = kind.Decimal
 	render.RegisterILikeFamily(r)
 	return r
+}
+
+// inputHasCol checks the input's column names without reading its rows.
+func inputHasCol(ctx context.Context, db sqlz.DB, from, name string) (bool, error) {
+	rows, err := db.QueryContext(ctx, "SELECT * "+from+" WHERE FALSE")
+	if err != nil {
+		return false, errw(err)
+	}
+	cols, err := rows.Columns()
+	if err != nil {
+		rows.Close()
+		return false, errw(err)
+	}
+	if err = rows.Close(); err != nil {
+		return false, errw(err)
+	}
+	for _, col := range cols {
+		if strings.EqualFold(col, name) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

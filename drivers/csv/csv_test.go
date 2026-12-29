@@ -706,6 +706,70 @@ func TestIngest_LateValueStdin(t *testing.T) {
 	require.Equal(t, []string{"foo"}, got[10])
 }
 
+// TestIngest_LateValueNewlineInHeader verifies that a value after the sample
+// can widen a column when a column name contains a newline, whether or not it's
+// the widened column.
+func TestIngest_LateValueNewlineInHeader(t *testing.T) {
+	testCases := []struct {
+		name     string
+		content  string
+		wantCols []string
+		wantData [][]string
+	}{
+		{
+			name:     "other_column",
+			content:  "id,\"na\nme\"\n1,x\n2,y\noops,z\n",
+			wantCols: []string{"id", "na\nme"},
+			wantData: [][]string{{"1", "x"}, {"2", "y"}, {"oops", "z"}},
+		},
+		{
+			name:     "widened_column",
+			content:  "\"i\nd\",name\n1,x\n2,y\noops,z\n",
+			wantCols: []string{"i\nd", "name"},
+			wantData: [][]string{{"1", "x"}, {"2", "y"}, {"oops", "z"}},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			handle := "@newline_" + stringz.Uniq8()
+			fp := filepath.Join(tu.TempDir(t), "data.csv")
+			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
+
+			tr := testrun.New(ctx, t, nil).Hush()
+			require.NoError(t, tr.Exec("add", fp, "--handle", handle, "--ingest.header"))
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("config", "set", "--src", handle,
+				driver.OptIngestSampleSize.Key(), "1"))
+
+			// A panic while widening the column hangs the ingest, and canceling
+			// ctx doesn't end it. So run it in a goroutine, and stop waiting.
+			tr = testrun.New(ctx, t, tr).Hush()
+			errCh := make(chan error, 1)
+			go func() { errCh <- tr.Exec("inspect", "--json", handle+".data") }()
+			select {
+			case err := <-errCh:
+				require.NoError(t, err)
+			case <-time.After(30 * time.Second):
+				require.FailNow(t, "ingest didn't finish")
+			}
+
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			require.Len(t, tblMeta.Columns, len(tc.wantCols))
+			for i, wantCol := range tc.wantCols {
+				require.Equal(t, wantCol, tblMeta.Columns[i].Name)
+				require.Equal(t, kind.Text, tblMeta.Columns[i].Kind)
+			}
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--csv", "--header=false", handle+".data"))
+			require.Equal(t, tc.wantData, tr.BindCSV())
+		})
+	}
+}
+
 // inventoryCSV is the example of #1886: IDs that look numeric, some of which
 // differ only by leading zeros.
 const inventoryCSV = `ExternalID,Quantity,Item
@@ -1380,6 +1444,81 @@ func TestIngest_LateUUIDDuckDB(t *testing.T) {
 	require.Nil(t, tr.JQ(".[0].late"))
 	require.Equal(t, uuid, tr.JQ(".[1].late"))
 	require.Nil(t, tr.JQ(".[2].late"))
+}
+
+// TestIngest_Header_AllText verifies that the header row of a CSV or TSV file
+// is detected when every column is text, unless the first row looks like data,
+// and that --ingest.header overrides detection. See #2458.
+func TestIngest_Header_AllText(t *testing.T) {
+	testCases := []struct {
+		name    string
+		content string
+		addArgs []string
+		want    [][]string
+	}{
+		{
+			name:    "header",
+			content: "name,city\nalice,Paris\nbob,Oslo\ncarol,Rome\n",
+			want:    [][]string{{"name", "city"}, {"alice", "Paris"}, {"bob", "Oslo"}, {"carol", "Rome"}},
+		},
+		{
+			name:    "dup_names",
+			content: "name,city,name\nalice,Paris,bob\n",
+			want:    [][]string{{"name", "city", "name_1"}, {"alice", "Paris", "bob"}},
+		},
+		{
+			name:    "dup_name_collision",
+			content: "name,name,name_1\nalice,bob,carol\n",
+			want:    [][]string{{"name", "name_2", "name_1"}, {"alice", "bob", "carol"}},
+		},
+		{
+			name:    "emails",
+			content: "a@x.com,https://x.com/1\nb@x.com,https://x.com/2\n",
+			want:    [][]string{{"A", "B"}, {"a@x.com", "https://x.com/1"}, {"b@x.com", "https://x.com/2"}},
+		},
+		{
+			name:    "override_false",
+			content: "name,city\nalice,Paris\n",
+			addArgs: []string{"--ingest.header=false"},
+			want:    [][]string{{"A", "B"}, {"name", "city"}, {"alice", "Paris"}},
+		},
+	}
+
+	for _, format := range []string{"csv", "tsv"} {
+		for _, tc := range testCases {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				content := tc.content
+				if format == "tsv" {
+					content = strings.ReplaceAll(content, ",", "\t")
+				}
+				fp := filepath.Join(tu.TempDir(t), "data."+format)
+				require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
+
+				tr := testrun.New(ctx, t, nil).Hush()
+				args := append([]string{"add", fp, "--handle", "@txt", "--driver", format}, tc.addArgs...)
+				require.NoError(t, tr.Exec(args...))
+
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", ".data"))
+				require.Equal(t, tc.want, tr.BindCSV())
+
+				if tc.name != "header" {
+					return
+				}
+
+				// These queries gave wrong results, without an error, when the
+				// header was read as data.
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", "--header=false", ".data | count"))
+				require.Equal(t, [][]string{{"3"}}, tr.BindCSV())
+
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", "--header=false", `.data | where(.city == "Oslo") | .name`))
+				require.Equal(t, [][]string{{"bob"}}, tr.BindCSV())
+			})
+		}
+	}
 }
 
 // TestIngest_Kind_UUID_NoHeader verifies that a UUID column doesn't make a

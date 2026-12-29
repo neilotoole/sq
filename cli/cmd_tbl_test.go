@@ -477,6 +477,104 @@ func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
 	}
 }
 
+// TestCmdTbl_SchemaOverride_SQLite is like TestCmdTbl_SchemaOverride, but for the
+// drivers whose databases are SQLite underneath. The commands used the table in
+// main if the source's schema didn't exist, or didn't have the table. See #2378.
+func TestCmdTbl_SchemaOverride_SQLite(t *testing.T) {
+	t.Parallel()
+
+	for _, handle := range []string{"@sl", sakila.RQ} {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			var src source.Source
+			if handle == sakila.RQ {
+				src = *th.Source(handle)
+			} else {
+				src = source.Source{
+					Handle: handle,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "t.db"))),
+				}
+			}
+			run := func(schma string, args ...string) (string, error) {
+				t.Helper()
+				src := src
+				src.Schema = schma
+				tr := testrun.New(th.Context, t, nil).Add(src)
+				err := tr.Exec(args...)
+				return strings.TrimSpace(tr.OutString()), err
+			}
+			requireOK := func(schma string, args ...string) {
+				t.Helper()
+				_, err := run(schma, args...)
+				require.NoError(t, err)
+			}
+
+			tbl := stringz.UniqTableName("gh2378_t")
+			tblCopy, tblNew := tbl+"_copy", tbl+"_new"
+			tblH, copyH, newH := handle+"."+tbl, handle+"."+tblCopy, handle+"."+tblNew
+			t.Cleanup(func() {
+				for _, name := range []string{tbl, tblCopy, tblNew} {
+					_, err := run("", "sql", "DROP TABLE IF EXISTS "+name)
+					assert.NoError(t, err)
+				}
+			})
+			// requireTables requires that these are the test's only tables.
+			requireTables := func(want ...string) {
+				t.Helper()
+				got, err := run("", "sql", "--csv", "--no-header",
+					"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '"+tbl+"%' ORDER BY name")
+				require.NoError(t, err)
+				require.Equal(t, want, strings.Fields(got))
+			}
+			requireCount := func(want, tbl string) {
+				t.Helper()
+				got, err := run("", "sql", "--csv", "--no-header", "SELECT count(*) FROM "+tbl)
+				require.NoError(t, err)
+				require.Equal(t, want, got, tbl)
+			}
+
+			requireOK("", "sql", "CREATE TABLE "+tbl+" (id INTEGER)")
+			requireOK("", "sql", "INSERT INTO "+tbl+" VALUES (1), (2)")
+
+			// Every SQLite connection has the temp schema.
+			for _, schma := range []string{"no_such_schema", "temp", "TEMP"} {
+				for _, args := range [][]string{
+					{tblH},
+					{"tbl", "truncate", tblH},
+					{"tbl", "copy", tblH, copyH},
+					{"tbl", "copy", "--data=false", tblH, copyH},
+					{"tbl", "drop", tblH},
+					{"sql", "--src", handle, "--insert", tblH, "SELECT 9 AS id"},
+					{"sql", "--src", handle, "--insert", newH, "SELECT 9 AS id"},
+				} {
+					_, err := run(schma, args...)
+					require.Error(t, err, "%s: %v", schma, args)
+					require.NotContains(t, err.Error(), "may have been created")
+					requireTables(tbl)
+					requireCount("2", tbl)
+				}
+			}
+
+			for _, schma := range []string{"main", "MAIN"} { // SQLite ignores case.
+				requireOK(schma, "sql", "--src", handle, "--insert", tblH, "SELECT 9 AS id")
+				requireCount("3", tbl)
+				requireOK(schma, "sql", "--src", handle, "--insert", newH, "SELECT 9 AS id")
+				requireCount("1", tblNew)
+				requireOK(schma, "tbl", "copy", tblH, copyH)
+				requireCount("3", tblCopy)
+				requireOK(schma, "tbl", "truncate", copyH)
+				requireCount("0", tblCopy)
+				requireOK(schma, "tbl", "drop", copyH, newH)
+				requireTables(tbl)
+				requireOK("", "sql", "DELETE FROM "+tbl+" WHERE id = 9")
+			}
+		})
+	}
+}
+
 // requireUnsupported requires that err matches errors.ErrUnsupported, as
 // sq's writes to a read-only source do.
 func requireUnsupported(t *testing.T, err error) {

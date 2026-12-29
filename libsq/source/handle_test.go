@@ -482,6 +482,7 @@ func TestSuggestHandle_Grammar(t *testing.T) {
 		{drivertype.MSSQL, "sqlserver://alice:pw@h?database=sakila", "@sakila"},
 		{drivertype.MySQL, "mysql://alice:pw@h/sakila", "@sakila"},
 		{drivertype.MySQL, "mysql://alice:${env:PW}@h/sakila", "@sakila"},
+		{drivertype.MySQL, "mysql://${env:LOGIN}@h/sakila", "@sakila"},
 		{drivertype.ClickHouse, "clickhouse://alice:pw@h/sakila", "@sakila"},
 		{drivertype.ClickHouse, "http://alice:pw@h:8123/sakila", "@sakila"},
 		{drivertype.Oracle, "oracle://alice:pw@h:1521/sakila", "@sakila"},
@@ -497,6 +498,25 @@ func TestSuggestHandle_Grammar(t *testing.T) {
 		{drivertype.ClickHouse, "${env:SAKILA}", "@sakila"},
 		{drivertype.Oracle, "${env:SAKILA}", "@sakila"},
 		{drivertype.Oracle, "${keyring:abc}", "@h__keyring_abc_"},
+
+		// It's the rest of a path, even though it has an "@".
+		{drivertype.CSV, "${env:DIR}/me@corp.com/actor.csv", "@actor"},
+		{drivertype.None, "${env:DIR}/me@corp.com/actor.csv", "@actor"},
+		{drivertype.CSV, "${env:BASE}ter2@h/a.csv", "@source"},
+		{drivertype.CSV, "/data/host=db password=hunter2", "@source"},
+		{drivertype.DuckDB, "duckdb://https://h/me@1.2/x.duckdb", "@x"},
+
+		{drivertype.None, placeholderURL, "@source"},
+		{drivertype.None, "host=db password=hunter2 dbname=${env:DB}", "@source"},
+		{drivertype.None, "alice:hunter2@${env:H}", "@source"},
+		{drivertype.None, "//alice:hunter2@${env:H}", "@source"},
+		{drivertype.None, "${env:DIR}/actor.csv", "@actor"},
+		{drivertype.None, "${env:DIR}\\me@corp.com/actor.csv", "@actor"},
+		{drivertype.None, "a=b.csv", "@a_b"},
+		{drivertype.Cassandra, "cassandra://h/ks", "@ks"},
+		{drivertype.Cassandra, "alice:hunter2@h/ks", "@source"},
+		{drivertype.Rqlite, "rqlite://h:4001/ks#hunter2", "@ks"},
+		{drivertype.Databricks, "databricks://token:x@h:443/sql?catalog=main#hunter2", "@source"},
 	} {
 		t.Run(tu.Name(tc.typ, tc.loc), func(t *testing.T) {
 			handle, err := source.SuggestHandle(&source.Collection{}, tc.typ, tc.loc)

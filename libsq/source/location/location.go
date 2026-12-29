@@ -706,7 +706,9 @@ func parseRqlite(loc string, fields *Fields) (*Fields, error) {
 			return nil, portError(loc)
 		}
 	}
-	fields.Name = strings.TrimPrefix(u.Path, "/")
+	// ParseRequestURI reads a "#" as path text. A fragment can be a secret, and a name is shown.
+	name, _, _ := strings.Cut(u.Path, "#")
+	fields.Name = strings.TrimPrefix(name, "/")
 	return fields, nil
 }
 
@@ -1820,7 +1822,8 @@ func isSecretURLParam(key string, httpURL bool) bool {
 		case "key", "api-key", "x-api-key", "subscription-key", "sig", "signature", "security-token",
 			"awsaccesskeyid", "x-amz-signature", "x-amz-credential", "x-amz-security-token", "x-amz-s3session-token",
 			"x-goog-signature", "x-goog-credential",
-			"x-oss-signature", "x-oss-credential", "x-oss-security-token":
+			"x-oss-signature", "x-oss-credential", "x-oss-security-token",
+			"auth", "authorization", "bearer", "code", "credential", "credentials", "hmac", "jwt", "pass", "pat", "session":
 			return true
 		}
 	}

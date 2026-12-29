@@ -1049,9 +1049,9 @@ func TestSource_Location_Display_Placeholders(t *testing.T) {
 			// Placeholder in password position is masked like any password
 			// would be. The placeholder text is lost in the redacted form
 			// (use `sq config keyring ls` to enumerate references).
-			name: "password placeholder masked",
+			name: "password placeholder shown",
 			loc:  "postgres://alice:${keyring:my_db_pw}@db/sakila",
-			want: "postgres://alice:xxxxx@db/sakila",
+			want: "postgres://alice:${keyring:my_db_pw}@db/sakila",
 		},
 		{
 			// Placeholder in HOST: inline password must still be masked.
@@ -1108,9 +1108,9 @@ func TestSource_Location_Display_BareDollarBraceFallsThrough(t *testing.T) {
 	// secrets (not return the location verbatim). We construct a URL that
 	// parses (so we get an observable masking), with the malformed ${ in the
 	// query string:
-	loc := "cassandra://alice:hunter2@db/sakila?note=open${brace"
-	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.Cassandra, loc)}
-	require.Equal(t, "cassandra://alice:xxxxx@db/sakila?note=open${brace", src.Location.Display(),
+	loc := "vertica://alice:hunter2@db/sakila?note=open${brace"
+	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.None, loc)}
+	require.Equal(t, "vertica://alice:xxxxx@db/sakila?note=open${brace", src.Location.Display(),
 		"the malformed ${ should be passed through unchanged by Display")
 
 	// For a driver that has a grammar, a location with a malformed placeholder

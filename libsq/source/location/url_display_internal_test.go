@@ -44,7 +44,7 @@ var displayURLTests = []struct {
 	{
 		drivertype.MSSQL,
 		"sqlserver://alice:${env:PW}@${env:H}:${env:P}?${env:MORE}&database=${env:DB}",
-		"sqlserver://alice:xxxxx@${env:H}:${env:P}?${env:MORE}&database=${env:DB}",
+		"sqlserver://alice:${env:PW}@${env:H}:${env:P}?${env:MORE}&database=${env:DB}",
 		"alice@${env:H}:${env:P}/${env:DB}",
 		"sqlserver://alice:${env:PW}@${env:H}:${env:P}?${env:MORE}&database=${env:DB}", false,
 	},
@@ -66,6 +66,75 @@ var displayURLTests = []struct {
 		drivertype.Oracle, "oracle://alice:hunter2@h:1521/svc?WALLET+PASSWORD=w&SSL=true&CONNSTR=x",
 		"oracle://alice:xxxxx@h:1521/svc?WALLET+PASSWORD=xxxxx&SSL=true&CONNSTR=xxxxx", "alice@h:1521/svc",
 		"oracle://alice@h:1521/svc?WALLET+PASSWORD=&SSL=true&CONNSTR=", false,
+	},
+
+	{
+		drivertype.Rqlite, "rqlite://alice:hunter2@h:4001?level=strong&foo=x9",
+		"rqlite://alice:xxxxx@h:4001?level=strong&foo=xxxxx", "alice@h:4001",
+		"rqlite://alice@h:4001?level=strong&foo=", false,
+	},
+	{drivertype.Rqlite, "rqlite://h/db?tls=true", "=", "h/db", "=", false},
+	// The path is empty.
+	{
+		drivertype.Rqlite, "rqlite://alice:pw@h:4001/?tls=true",
+		"rqlite://alice:xxxxx@h:4001/?tls=true", "alice@h:4001", "rqlite://alice@h:4001/?tls=true", false,
+	},
+	{drivertype.Rqlite, "rqlite://h/${env:DB}", "=", "h/${env:DB}", "=", false},
+	{drivertype.Cassandra, "cassandra://h1,h2/", "=", "h1,h2", "=", false},
+	{drivertype.MySQL, "mysql://alice@h/", "=", "alice@h/", "=", false},
+	{
+		drivertype.Cassandra, "Cassandra://alice:hunter2@h/ks",
+		"Cassandra://alice:xxxxx@h/ks", "alice@h/ks", "Cassandra://alice@h/ks", false,
+	},
+	{
+		drivertype.Cassandra, "cassandra://alice:hunter2@h1,h2:9042/ks?tls=true",
+		"cassandra://alice:xxxxx@h1,h2:9042/ks?tls=true", "alice@h1,h2:9042/ks",
+		"cassandra://alice@h1,h2:9042/ks?tls=true", false,
+	},
+	// A "=" in the path of a file isn't another field, unless it's after a "?".
+	{
+		drivertype.Cassandra, "cassandra://h/ks?tls_ca=/k/env=prod/ca.pem&tls_cert=/a%3Db&tls_key=/c=d",
+		"=", "h/ks", "=", false,
+	},
+	{
+		drivertype.Cassandra, "cassandra://h/ks?tls_key=/k.pem?token=hunter2",
+		"cassandra://h/ks?tls_key=xxxxx", "h/ks", "cassandra://h/ks?tls_key=", false,
+	},
+	{
+		drivertype.Databricks, "databricks://token:dapi1@h:443/sql/1.0/warehouses/a?catalog=main&schema=s",
+		"databricks://token:xxxxx@h:443/sql/1.0/warehouses/a?catalog=main&schema=s", "h/main.s",
+		"databricks://token@h:443/sql/1.0/warehouses/a?catalog=main&schema=s", false,
+	},
+	{
+		drivertype.Databricks, "databricks://token:p@h:443/sql?accessToken=dapi1",
+		"databricks://token:xxxxx@h:443/sql?accessToken=xxxxx", "h",
+		"databricks://token@h:443/sql?accessToken=", false,
+	},
+	// Part of the params is masked, or has a placeholder.
+	{
+		drivertype.Databricks, "databricks://token:p@h:443/sql?catalog=c;PWD%3Dhunter2&schema=${env:S}.x",
+		"databricks://token:xxxxx@h:443/sql?catalog=xxxxx&schema=${env:S}.x", "h/xxxxx.${env:S}%2Ex",
+		"databricks://token@h:443/sql?catalog=&schema=${env:S}.x", true,
+	},
+	// With no password, the user is probably the token.
+	{
+		drivertype.Databricks, "databricks://dapi1234@h:443/sql?catalog=c",
+		"databricks://xxxxx@h:443/sql?catalog=c", "xxxxx@h/c", "databricks://h:443/sql?catalog=c", false,
+	},
+	{
+		drivertype.Databricks, "databricks://dapi1234:@h:443/sql",
+		"databricks://xxxxx:xxxxx@h:443/sql", "xxxxx@h", "databricks://h:443/sql", false,
+	},
+	{
+		drivertype.Databricks, "databricks://${env:U}hunter2@h:443/sql",
+		"databricks://xxxxx@h:443/sql", "xxxxx@h", "databricks://h:443/sql", false,
+	},
+	{drivertype.Databricks, "databricks://${env:U}@h:443/sql", "=", "${env:U}@h", "=", false},
+	{drivertype.Databricks, "databricks://token@h:443/sql", "=", "h", "=", false},
+	{drivertype.Databricks, "databricks://t%6Fken@h:443/sql", "=", "h", "=", false},
+	{
+		drivertype.Databricks, "databricks://alice:${env:PW}@h:443/sql",
+		"databricks://alice:${env:PW}@h:443/sql", "alice@h", "databricks://alice:${env:PW}@h:443/sql", false,
 	},
 
 	// A MySQL URL with no host, or with ".", has the path of a socket.
@@ -237,6 +306,16 @@ var maskedURLs = []struct {
 	{drivertype.Oracle, "oracle://alice:pw@h/svc"},
 	{drivertype.ClickHouse, "clickhouse://alice:hunter2,h2/d"},
 
+	{drivertype.Rqlite, "rqlite://alice:hun/ter2@h"},
+	{drivertype.Rqlite, "rqlite://alice:hunter2"},
+	{drivertype.Cassandra, "cassandra://alice:9042?hunter2@h/ks"},
+	{drivertype.Cassandra, "CASSANDRA://alice:hunter2"},
+	{drivertype.Rqlite, "RQLITE://alice:hunter2@h"},
+	{drivertype.Databricks, "Databricks://token:hunter2@h:443/sql"},
+	{drivertype.Databricks, "databricks://token:12/dapi1@h:443/sql"},
+	{drivertype.Databricks, "databricks://token:hunter2@h/sql"},
+	{drivertype.Databricks, "databricks://token:p@h:443/default;PWD=hunter2"},
+
 	// The fragment counts as part of the path.
 	{drivertype.MySQL, "mysql://alice#hunter2@h/d"},
 	{drivertype.MySQL, "mysql://alice:pw@h/d#hunter2@h2"},
@@ -314,6 +393,8 @@ func TestDisplayURL(t *testing.T) {
 	requireMasked(drivertype.ClickHouse, "//alice:hunter2/d", "xxxxx")
 	requireMasked(drivertype.Oracle, "alice:hunter2@h:1521/svc", "xxxxx")
 	requireMasked(drivertype.Oracle, "//alice:12?hunter2@h:1521/svc", "xxxxx")
+	requireMasked(drivertype.Databricks, "jdbc:databricks://h:443/default;PWD=hunter2", "xxxxx")
+	requireMasked(drivertype.Databricks, "token:hunter2@h:443/sql", "xxxxx")
 }
 
 // TestDisplayURL_Symbols is like TestDisplayPostgres_Symbols.

@@ -96,6 +96,8 @@ func (g *fakeGrip) SQLDriver() driver.SQLDriver { return nil }
 
 func (g *fakeGrip) Source() *source.Source { return g.src }
 
+func (g *fakeGrip) BackingSource() (*source.Source, bool) { return g.src, false }
+
 func (g *fakeGrip) QualifyTable(tblName string) tablefq.T { return tablefq.New(tblName) }
 
 func (g *fakeGrip) SourceMetadata(_ context.Context, _ bool) (*metadata.Source, error) {
@@ -125,7 +127,7 @@ func (g *fakeGrip) isClosed() bool {
 
 func newFakeGrips(reg *secret.Registry) (*driver.Grips, *fakeDriver) {
 	drvr := &fakeDriver{}
-	return driver.NewGrips(&fakeProvider{drvr: drvr}, nil, reg, nil), drvr
+	return driver.NewGrips(&fakeProvider{drvr: drvr}, nil, reg, driver.ScratchEngines{}), drvr
 }
 
 func TestGrips_Reset(t *testing.T) {

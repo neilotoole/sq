@@ -275,13 +275,13 @@ The error tells you how many rows were written:
 
 ```shell
 $ sq @person.data --insert @rq.person
-sq: insert @rq.person failed: insert into person: 5000 rows written;
-1 row in an unconfirmed batch: there were 1 statement errors
+sq: insert @rq.person failed: insert into person: 5000 rows written: there were 1 statement errors
 UNIQUE constraint failed: person.id
 ```
 
-An _unconfirmed_ batch is one that failed, or that got no answer from the node, so its rows may not
-be in the table.
+`sq` writes the rows in batches. If rqlite rejects a batch, as here, none of that batch's rows are in
+the table. If `sq` doesn't get an answer for a batch, the error also says how many rows are in an
+_unconfirmed_ batch. Those rows may or may not be in the table.
 
 Other commands behave as follows:
 
@@ -313,7 +313,8 @@ a UUID stored as a 16-byte `BLOB` as base64 text.
 ### Schemas and catalogs
 
 SQLite has no schemas or catalogs that you can create, so neither does rqlite. `sq inspect` always
-shows the schema as `main` and the catalog as `default`.
+shows the schema as `main` and the catalog as `default`. If the source's `schema` field has a
+schema that doesn't exist, SLQ queries, `--insert` and the `sq tbl` commands fail.
 
 ## Inspect
 

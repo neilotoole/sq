@@ -209,7 +209,9 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 		ru.SecretRegistry.Register("file", file.NewResolver())
 		ru.SecretRegistry.Register("op", op.NewResolver())
 
-		if err = FinishRunInit(ctx, ru); err != nil {
+		// The options in ctx don't include those from flags.
+		initCtx := options.NewContext(ctx, options.Merge(options.FromContext(ctx), cmdOpts))
+		if err = FinishRunInit(initCtx, ru); err != nil {
 			return err
 		}
 	}
@@ -257,6 +259,9 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 // TODO: This run.Run initialization mechanism is a bit of a mess.
 // There's logic in initRun, preRun, FinishRunInit, as well as testh.Helper.init.
 // Surely the init logic can be consolidated.
+//
+// The options in ctx should include those from flags, because some of them
+// determine how ru is set up, such as driver.OptJoinEngine.
 func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	if ru.Cleanup == nil {
 		ru.Cleanup = cleanup.New()
@@ -264,9 +269,12 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 
 	cfg, log := ru.Config, lg.FromContext(ctx)
 
-	scratchSrcFn := ru.ScratchSrcFn
-	if scratchSrcFn == nil {
-		scratchSrcFn = sqlite3.NewScratchSource
+	engines := driver.ScratchEngines{Ingest: ru.IngestEngine, Join: sqlite3.ScratchEngine{}}
+	if engines.Ingest == nil {
+		engines.Ingest = sqlite3.ScratchEngine{}
+	}
+	if driver.OptJoinEngine.Get(options.FromContext(ctx)) == driver.JoinEngineDuckDB {
+		engines.Join = duckdb.ScratchEngine{}
 	}
 
 	var err error
@@ -319,7 +327,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	ru.DriverRegistry = driver.NewRegistry(log)
 	dr := ru.DriverRegistry
 
-	ru.Grips = driver.NewGrips(dr, ru.Files, ru.SecretRegistry, scratchSrcFn)
+	ru.Grips = driver.NewGrips(dr, ru.Files, ru.SecretRegistry, engines)
 	ru.Cleanup.AddC(ru.Grips)
 	ru.MDCache = mdcache.New(log, cfg.Collection, ru.Grips)
 	ru.Cleanup.AddC(ru.MDCache)

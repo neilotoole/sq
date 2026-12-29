@@ -17,6 +17,7 @@ var partKindNames = map[partKind]string{
 	partDatabase: "database",
 	partParam:    "param",
 	partFragment: "fragment",
+	partPath:     "path",
 }
 
 // partStrings returns each part of p as "kind=text", or "key=text" for a param.
@@ -60,7 +61,12 @@ func TestParse_Grammar(t *testing.T) {
 		{drivertype.MSSQL, "", true, false},
 		{drivertype.None, "server=h", false, false},
 		{drivertype.None, "odbc:server=h", false, false},
-		{drivertype.Rqlite, "rqlite://h", false, false},
+		{drivertype.Rqlite, "rqlite://h", true, true},
+		{drivertype.Databricks, "jdbc:databricks://h", true, true},
+		{drivertype.BigQuery, "bigquery://p/d", true, true},
+		{drivertype.CSV, "HTTPS://h/a.csv", true, true},
+		{drivertype.None, "http://h/a.csv", true, true},
+		{"ppl", "https://h/a.ppl", false, false},
 	} {
 		p, ok := locData{typ: tc.typ, text: tc.text}.parse()
 		require.Equal(t, tc.want, ok, "%s %q", tc.typ, tc.text)
@@ -87,7 +93,14 @@ func TestGrammarType(t *testing.T) {
 		{drivertype.None, "clickhouse://h", drivertype.ClickHouse},
 		{drivertype.None, "oracle://h", drivertype.Oracle},
 		{drivertype.None, "MySQL://h", drivertype.None},
-		{drivertype.None, "rqlite://h", drivertype.None},
+		{drivertype.None, "rqlite://h", drivertype.Rqlite},
+		{drivertype.None, "cassandra://h", drivertype.Cassandra},
+		{drivertype.None, "CASSANDRA://h", drivertype.Cassandra},
+		{drivertype.None, "RQLITE://h", drivertype.None},
+		{drivertype.None, "databricks://h", drivertype.Databricks},
+		{drivertype.None, "jdbc:databricks://h", drivertype.None},
+		{drivertype.None, "bigquery://p/d", drivertype.BigQuery},
+		{drivertype.None, "BigQuery://p/d", drivertype.None},
 		{drivertype.None, "http://h", drivertype.None},
 		{drivertype.None, "//h", drivertype.None},
 		{drivertype.None, "/a/b.db", drivertype.None},
@@ -100,14 +113,28 @@ func TestGrammarType(t *testing.T) {
 		{drivertype.MySQL, "", drivertype.MySQL},
 		{drivertype.ClickHouse, "http://h", drivertype.ClickHouse},
 		{drivertype.Oracle, "tcp://h", drivertype.Oracle},
-		{drivertype.Rqlite, "rqlite://h", drivertype.None},
-		{drivertype.CSV, "mysql://h", drivertype.None},
+		{drivertype.Rqlite, "rqlite://h", drivertype.Rqlite},
+		{drivertype.Databricks, "https://h", drivertype.Databricks},
+		{drivertype.BigQuery, "bigquery://p/d", drivertype.BigQuery},
+		{drivertype.None, "duckdb:///x", drivertype.DuckDB},
+		{drivertype.None, "sqlite3:///x", drivertype.SQLite},
+		{drivertype.None, "sqlite3:/x", drivertype.None},
+		{drivertype.None, "SQLITE3:///x", drivertype.None},
+		{drivertype.DuckDB, "mysql://h", drivertype.DuckDB},
+		{drivertype.SQLite, "/a/b.db", drivertype.SQLite},
+		{drivertype.CSV, "mysql://h", drivertype.CSV},
+		{drivertype.CSV, "/a.csv", drivertype.CSV},
+		{drivertype.CSV, "", drivertype.CSV},
+		{drivertype.CSV, "${env:URL}", drivertype.CSV},
+		{drivertype.JSONL, "HTTPS://h/a.jsonl", drivertype.JSONL},
+		{"ppl", "/a.xml", drivertype.None},
 	} {
 		d := locData{typ: tc.typ, text: tc.text}
 		require.Equal(t, tc.want, d.grammarType(), "%s %q", tc.typ, tc.text)
 
 		p, ok := d.parse()
-		require.Equal(t, tc.want != drivertype.None, ok, "%s %q", tc.typ, tc.text)
+		wantOK := tc.want != drivertype.None || tc.text == "http://h"
+		require.Equal(t, wantOK, ok, "%s %q", tc.typ, tc.text)
 		require.Equal(t, tc.want, p.typ, "%s %q", tc.typ, tc.text)
 	}
 }

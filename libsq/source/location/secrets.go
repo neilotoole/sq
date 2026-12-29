@@ -18,147 +18,27 @@ import (
 // This file has the rules for which parts of a location are secret, and so are masked in
 // errors and logs. In display.go are the rules for which parts of it are shown.
 
-// HasSecret returns true if there's a password or other secret in l's text. If that's the text
-// in sq.yml, the secret is in that file.
-//
-// It's anything that Display masks, except for a placeholder, an empty password, or part of a
-// file's path, such as "/data/10:30@home.csv". For a driver that has a grammar, Display also masks
-// some text that isn't a secret, because it can't tell, and then HasSecret returns true too.
-func (l Loc) HasSecret() bool {
-	d := l.data()
-	if p, ok := d.parse(); ok {
-		if p.err == nil && p.hasTail() {
-			// Display masks all that follows a placeholder at the start, even if it's only the
-			// name of the database, as in "${env:BASE}/sakila".
-			return Parse(p.typ, p.withStart(d.text[p.prefix:])).HasSecret()
-		}
-		return p.masked() || slices.ContainsFunc(p.secrets(), func(pt part) bool {
-			// Part of a user is masked only in case a placeholder has the ":" before a password.
-			return pt.kind != partUser && pt.start < pt.end && !isPlaceholders(p.shape[pt.start:pt.end])
-		})
-	}
-
-	mask := d.secretMask()
-	if mask == nil {
+// isSecretFileParam returns true if pt, a param of a file or its URL that display masks, probably
+// has a secret in it. Display masks each param that sq doesn't know, but most are ordinary, such as
+// "?schema=main". So is one with an empty value, such as "?page=".
+func (p parsed) isSecretFileParam(pt part) bool {
+	if name, ok := strings.CutSuffix(p.shape[pt.start:pt.end], "="); ok && pt.bare && p.syntax == syntaxHTTP &&
+		!strings.ContainsAny(name, ";%") {
 		return false
 	}
-
-	// Look for the mask in the result. Don't compare it with the text, because masking can also
-	// escape parts of a URL.
-	const masked = "xxxxx"
-	text := strings.ReplaceAll(d.text, masked, "yyyyy")
-	// An empty password is masked too.
-	if before, after, ok := strings.Cut(text, ":@"); ok && !passwordGoesOn(after) {
-		text = before + "@" + after
+	if pt.bare || pt.class == ParamSecret || isSecretURLParam(pt.key, true) {
+		return true // If it's bare, it can be the end of a password, or of another param.
 	}
-	if d.resolved {
-		return strings.Contains(mask(text, nil), masked)
-	}
-	return strings.Contains(withPlaceholdersPreserved(withoutPasswordRefs(text), mask), masked)
+	_, after, colon := strings.Cut(p.value(pt), ":")
+	return strings.Contains(after, "@") || colon && pt.key == "user"
 }
 
-// withStart returns tail, which follows the placeholders that the location starts with, as if they
-// are the start of a URL, or of a keyword string if tail continues one.
-func (p parsed) withStart(tail string) string {
-	next := tail[0]
-	switch {
-	case p.typ == drivertype.Pg && strings.IndexByte(pgSpace, next) >= 0:
-		return "host=h" + tail
-	case p.typ == drivertype.MSSQL && next == ';':
-		return "server=h" + tail
-	case next == '&': // The URL has params already.
-		tail = "?" + tail[1:]
-	}
-	start := string(p.typ) + "://h"
-	if urlGrammars[p.typ].needsPort && strings.IndexByte("/?#&", next) >= 0 {
-		start += ":1"
-	}
-	return start + tail
-}
-
-// secretMask returns the func that masks the text's secrets, for a driver that has no grammar.
-// It's nil if the text is the path of a document, which has no secrets.
-func (d locData) secretMask() func(text string, sentinels []string) string {
-	scheme, _, _ := strings.Cut(d.text, ":")
-	isAbs := filepath.IsAbs(d.text) || strings.HasPrefix(d.text, "/")
-	switch typ := string(d.typ); {
-	case isFileDBScheme(typ), d.typ == drivertype.None && (isFileDBScheme(scheme) || isAbs):
-		return maskSecretQueryParams // It's the path of a file, but it can have params.
-	case d.typ == drivertype.None:
-		return redactRaw
-	case !slices.Contains(dbSchemes, typ) && !hasURLScheme(d.text):
-		return nil
-	case isAbs:
-		// A server's keyword string that "sq add" took for a path: see isFpath. Display doesn't
-		// mask the password in it.
-		return redactBestEffortDisplay
-	default:
-		return redactRaw
-	}
-}
-
-// passwordGoesOn returns true if text, which follows the "@" after what could be all of a URL's
-// password, has the end of the password in it. For example, in "alice:@hunter2@h/d", the
-// password is "@hunter2".
-func passwordGoesOn(text string) bool {
-	if end := strings.IndexAny(text, "/?#"); end >= 0 {
-		text = text[:end]
-	}
-	return strings.Contains(text, "@")
-}
-
-// withoutPasswordRefs returns text without the placeholders that are masked because of where
-// they are, and not because there's a secret with them:
-//
-//   - A password that's only placeholders, with the ":" before it. In an HTTP URL, the username
-//     goes too, because it's masked in case it's a token, but here it isn't one.
-//   - The quotes or braces around a value that's only placeholders.
-//
-// For example, "mysql://alice:${env:PW}@h" becomes "mysql://alice@h".
-func withoutPasswordRefs(text string) string {
-	refs, err := secret.RefSpans(text)
-	if err != nil {
-		return text
-	}
-	var out string
-	pos := 0
-	for i := 0; i < len(refs); i++ {
-		start, end := refs[i][0], refs[i][1]
-		for i+1 < len(refs) && refs[i+1][0] == end {
-			i++
-			end = refs[i][1]
-		}
-		before, after := text[pos:start], text[end:]
-		if before == "" || after == "" {
-			continue
-		}
-		switch last := len(before) - 1; before[last:] + after[:1] {
-		case ":@":
-			if passwordGoesOn(after[1:]) {
-				continue
-			}
-			out = withoutHTTPUser(out + before[:last])
-			pos = end
-		case "{}", `""`, "''":
-			out += before[:last] + text[start:end]
-			pos = end + 1
-		}
-	}
-	return out + text[pos:]
-}
-
-// withoutHTTPUser returns text, which is a URL up to the end of its username, without the
-// username if it's an HTTP URL.
-func withoutHTTPUser(text string) string {
-	if !hasHTTPScheme(text) {
-		return text
-	}
-	scheme, user, _ := strings.Cut(text, "://")
-	literal, err := secret.ReplaceRefs(user, func(int, secret.Ref) string { return "" })
-	if err != nil || strings.ContainsAny(literal, ":/?#@") {
-		return text
-	}
-	return scheme + "://"
+// canRegister returns true if the value of pt, a param of a file or its URL that display masks, can
+// be masked in an error. A short one is left out if it doesn't look like a secret, because it can
+// be an ordinary word, such as the "main" in "?schema=main".
+func (p parsed) canRegister(pt part) bool {
+	const minLen = 8
+	return p.isSecretFileParam(pt) || len(p.value(pt)) >= minLen
 }
 
 // RegisterSecrets adds the secrets in l, which is resolved, to s. Arg refValues has the value of
@@ -198,7 +78,7 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 		if p.typ != drivertype.Pg {
 			values = append(values, p.secretValues(d.text, shown)...)
 		}
-		if p.syntax == syntaxURL {
+		if p.isURL() && p.syntax != syntaxPostgresURL || p.syntax == syntaxFile {
 			values = append(values, p.ambiguousURLSecrets(d.text)...)
 		} else {
 			values = append(values, p.ambiguousSecrets(d.text)...)
@@ -215,12 +95,18 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 		names = d.names()
 		values = append(values, d.maskedSecrets(shown)...)
 	}
-	if p.typ == drivertype.ClickHouse {
+	if p.typ == drivertype.ClickHouse || p.typ == drivertype.Rqlite { // They can use HTTP.
 		// Without the hosts, because net/url rejects a list of hosts that have ports.
 		authority := d.text[p.authority.start:p.authority.end]
 		hosts := p.authority.start + strings.LastIndexByte(authority, '@') + 1
 		noHosts := locData{typ: p.typ, text: d.text[:hosts] + d.text[p.authority.end:]}
 		values = append(values, noHosts.httpLogins()...)
+	}
+	if p.syntax == syntaxHTTP {
+		values = append(values, d.httpLogins()...)
+	}
+	if p.typ == drivertype.DuckDB {
+		values = append(values, d.duckDBProxyLogins()...)
 	}
 	if d.typ == drivertype.MSSQL {
 		// go-mssqldb changes the case of some values before it quotes them: "encrypt" to lower
@@ -261,7 +147,8 @@ func (t shownText) hasLogin(password string) bool {
 }
 
 // names returns the values in p that aren't masked, even if a secret is the same: the
-// driver, user, hosts and database. For SQL Server, that's also the instance.
+// driver, user, hosts and database. For SQL Server, that's also the instance, and for a file, its
+// name.
 func (p parsed) names() []string {
 	names := []string{string(p.typ)}
 	var hosts []string
@@ -270,8 +157,13 @@ func (p parsed) names() []string {
 		switch {
 		case pt.kind == partParam && (pt.bare || pt.class != ParamSafe || p.hasBadServerPort(pt)):
 			// It has no value, or display masks it.
+		case pt.kind == partUser && p.isTokenUser(pt.span):
+			// Display masks it.
 		case pt.kind == partHost:
 			hosts = append(hosts, value)
+		case pt.kind == partPath:
+			name := filepath.Base(value)
+			names = append(names, value, name, strings.TrimSuffix(name, filepath.Ext(name)))
 		case p.isServerField(pt):
 			host, instance, _ := splitServer(value)
 			names = append(names, value, host, instance)
@@ -293,19 +185,27 @@ func (p parsed) secretValues(text string, shown shownText) []string {
 	var values []string
 	for _, pt := range p.secrets() {
 		value := p.value(pt)
-		isLogin := pt.kind == partUser || pt.kind == partPassword
-		if !isLogin && pt.class == ParamUnlisted && isOrdinary(value) {
+		isLogin := pt.kind == partUser || pt.kind == partPassword || pt.kind == partPath
+		if !isLogin && pt.class == ParamUnlisted && isOrdinary(value) &&
+			!isSecretURLParam(pt.key, hasHTTPScheme(text)) {
+			continue
+		}
+		if (p.syntax == syntaxFile || p.syntax == syntaxHTTP) && pt.kind == partParam && !p.canRegister(pt) {
 			continue
 		}
 		typed := text[pt.start:pt.end]
 		if pt.quoted {
 			typed = typed[1 : len(typed)-1]
 		}
+		if pt.kind == partPath {
+			value = decodeEscapes(value) // An error can have it decoded if it's from a URL.
+		}
 		for _, v := range []string{value, typed} {
 			values = append(values, v)
 			values = append(values, urlPasswords(p.typ, v)...)
-			if pt.bare || pt.kind == partFragment {
-				values = append(values, pieces(p.typ, v)...) // It can have other params in it.
+			if pt.bare || pt.kind == partFragment || p.isPastedCredentials(pt) {
+				// It can have other params or values in it.
+				values = append(values, pieces(p.typ, v)...)
 			}
 			if p.isServerField(pt) {
 				values = append(values, serverSecrets(v)...)
@@ -386,7 +286,11 @@ func serverPieces(text string) []string {
 // the first word after the "//", so that an error can name the user or host. If there's no "//",
 // the first word can be anything, so it's not left out.
 func (p parsed) ambiguousURLSecrets(text string) []string {
-	text = text[p.authority.start:]
+	start := p.authority.start
+	if i := strings.Index(text, "://"); p.syntax == syntaxFile && i >= 0 {
+		start = i + len("://")
+	}
+	text = text[start:]
 	var values []string
 	for _, rest := range []string{
 		text, decodeEscapes(text),
@@ -394,7 +298,7 @@ func (p parsed) ambiguousURLSecrets(text string) []string {
 		// As in a param in the path of a MySQL URL, which is decoded twice.
 		decodeEscapes(strings.ReplaceAll(decodeEscapes(text), "+", " ")),
 	} {
-		if p.authority.start > 0 {
+		if start > 0 {
 			end := indexFrom(rest, 0, wordDelims+"%") // The "%" can be of an encoded ":".
 			rest = rest[min(end+1, len(rest)):]
 		}
@@ -476,24 +380,6 @@ var (
 var paramNames = []string{
 	// Login.
 	"database", "fedauth", "password", "pwd", "server", "uid", "user", "user id", "userid", "username",
-	// BigQuery.
-	"billing_project", "credentials_file",
-	// Cassandra.
-	"consistency", "page_size", "timeout", "tls", "tls_ca", "tls_cert", "tls_key", "tls_skip_verify",
-	// Databricks.
-	"ansi_mode", "catalog", "enablemetricviewmetadata", "enabletelemetry", "maxdownloadthreads",
-	"maxrows", "query_tags", "schema", "statement_timeout", "telemetry_flush_interval", "timezone",
-	"use_cached_result", "usearrownativedecimal", "useragententry", "usecloudfetch",
-	// DuckDB.
-	"access_mode", "default_null_order", "default_order", "enable_external_access",
-	"enable_object_cache", "memory_limit", "temp_directory", "threads", "wal_autocheckpoint",
-	// rqlite.
-	"disableclusterdiscovery", "insecure", "level",
-	// SQLite.
-	"_auth", "_auth_crypt", "_auth_pass", "_auth_salt", "_auth_user", "_auto_vacuum", "_busy_timeout",
-	"_cache_size", "_case_sensitive_like", "_defer_foreign_keys", "_foreign_keys",
-	"_ignore_check_constraints", "_journal_mode", "_loc", "_locking_mode", "_mutex", "_query_only",
-	"_recursive_triggers", "_secure_delete", "_synchronous", "_txlock", "cache", "immutable", "mode",
 }
 
 // isOrdinary returns true if value is only punctuation, a boolean, or a number of up to three
@@ -609,9 +495,6 @@ func (d locData) maskedSecrets(shown shownText) []string {
 // httpLogins returns the logins in a URL as an HTTP client sends them, because a server or
 // proxy can quote the header.
 func (d locData) httpLogins() []string {
-	if d.typ == drivertype.DuckDB {
-		return d.duckDBProxyLogins()
-	}
 	u, err := url.Parse(d.text)
 	if err != nil {
 		return nil
@@ -641,8 +524,8 @@ func (d locData) httpLogins() []string {
 	return logins
 }
 
-// duckDBProxyLogins is httpLogins for DuckDB, whose httpfs and azure extensions send a login to a
-// proxy. It's in two params, and case doesn't matter in their names.
+// duckDBProxyLogins is like httpLogins, for DuckDB, whose httpfs and azure extensions send a login
+// to a proxy. It's in two params, and case doesn't matter in their names.
 func (d locData) duckDBProxyLogins() []string {
 	_, query, _ := strings.Cut(d.text, "?")
 	query, _, _ = strings.Cut(query, "#")

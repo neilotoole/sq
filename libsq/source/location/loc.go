@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -136,16 +137,25 @@ func (l Loc) Refs() ([]secret.Ref, error) {
 }
 
 // Err returns why l doesn't parse, without quoting it, or nil if it does. It's also nil if sq
-// has no grammar for l. It has one for Postgres, SQL Server, MySQL, ClickHouse and Oracle.
+// has no grammar for l, which is so for a driver that the user defines.
 //
 // If l isn't resolved, its placeholders can supply what's missing, so an error
 // doesn't mean that it can't be used.
 func (l Loc) Err() error {
-	p, ok := l.data().parse()
-	if !ok || p.err == nil {
+	p, _ := l.data().parse()
+	return p.invalid()
+}
+
+// invalid returns the error that Err returns.
+func (p parsed) invalid() error {
+	if p.err == nil {
 		return nil
 	}
-	return errz.Errorf("invalid %s location: %s", p.typ, p.err.reason())
+	kind := string(p.typ)
+	if p.syntax == syntaxHTTP {
+		kind = "HTTP"
+	}
+	return errz.Errorf("invalid %s location: %s", kind, p.err.reason())
 }
 
 // InvalidReason returns why the library of l's driver can't parse l, which is resolved, or "" if
@@ -201,7 +211,7 @@ func (l Loc) IsURL() bool {
 		return false
 	}
 	// Any text of a driver that has only URLs is syntaxURL.
-	return p.syntax == syntaxPostgresURL || p.syntax == syntaxURL && p.authority.start > 0
+	return p.syntax == syntaxPostgresURL || p.isURL() && p.authority.start > 0
 }
 
 // Scheme returns l's URL scheme if sq knows it, as the function Scheme does.
@@ -243,6 +253,9 @@ func (l Loc) Ambiguous() bool {
 func (l Loc) String() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {
+		if p.syntax == syntaxHTTP && !p.masked() {
+			return httpz.RedactURLString(d.text)
+		}
 		return p.display(d.text)
 	}
 	return redactForDiagnostics(d.text, d.resolved)
@@ -263,11 +276,13 @@ func (l Loc) LogValue() slog.Value {
 //
 // If sq has a grammar for l (see Err), a URL scheme that sq knows is still shown then. The
 // value of a param is shown only if ClassifyParam says that it's safe and there's no login
-// or "=" in it, and all that follows a placeholder at the start is masked.
+// or "=" in it, and all that follows a placeholder at the start is masked. For a file, that's only
+// if there's an "@" in it, and it doesn't start with a slash. In the HTTP URL of a file, the
+// username, the value of every param, and the fragment are masked.
 //
-// A placeholder isn't a secret, so it's kept, except in the password position,
-// or where a secret is part placeholder and part literal text. If l is resolved,
-// text shaped like a placeholder is masked like any other secret.
+// A placeholder isn't a secret, so it's kept, except where a secret is part placeholder
+// and part literal text. If l is resolved, text shaped like a placeholder is masked like any
+// other secret. If sq has no grammar for l, a placeholder for the password of a URL is masked too.
 //
 // If l has no driver type, the masking can miss part of a quoted password in a
 // keyword string: password={hunter;2} becomes password=xxxxx;2}.
@@ -283,10 +298,11 @@ func (l Loc) Display() string {
 }
 
 // Short returns a short form of the location: the base name of a file, such as
-// data.xlsx, or user@host[:port]/db for a database URL, which leaves out the
+// data.xlsx, without any params, or user@host[:port]/db for a database URL, which leaves out the
 // password. For Databricks it's host/catalog[.schema], and for BigQuery it's
-// project/dataset. Any other form, such as a keyword connection string, isn't
-// shortened, only masked. If Display masks all of l, so does Short.
+// project/dataset. For the HTTP URL of a file that has no path, it's the host. Any other form, such
+// as a keyword connection string, isn't shortened, only masked. If Display masks all of l, so does
+// Short.
 func (l Loc) Short() string {
 	d := l.data()
 	if p, ok := d.parse(); ok {
@@ -303,7 +319,8 @@ func (l Loc) Short() string {
 // If sq has a grammar for l (see Err), it removes what Display masks, which can be more
 // than a secret: for Postgres, "host=db;user=alice" gives an empty host, because pgx reads
 // all of it as the host. It's also empty if Display masks all that follows a placeholder at
-// the start, as in "${env:BASE}/x", or if Display would mask all of the result.
+// the start, as in "${env:BASE}/x", if it masks part of a file's path, or if it would mask all of
+// the result.
 //
 // Otherwise, it removes only the password and the secret query params of a URL: another
 // form, such as a keyword connection string with no driver type, keeps its password.

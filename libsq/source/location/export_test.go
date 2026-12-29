@@ -73,8 +73,8 @@ func PostgresSettings(l Loc) map[string]string {
 			if p.isURL() || pt.key != "user" || val != "" {
 				settings[pt.key] = val
 			}
-		case partFragment:
-			// A Postgres URL has none.
+		case partFragment, partPath:
+			// A Postgres location has none.
 		}
 	}
 	return settings
@@ -97,11 +97,16 @@ func unescapeKeyword(raw string, quoted bool) string {
 	return sb.String()
 }
 
-// parseURLText returns the parts of text, read by the URL grammar of typ.
+// parseURLText returns the parts of text, read by the URL grammar of typ. That's of a file's URL if
+// typ is a document.
 func parseURLText(typ drivertype.Type, text string, resolved bool) parsed {
 	p := parsed{typ: typ, syntax: syntaxURL}
+	rules := urlGrammars[typ]
+	if isDocument(typ) {
+		p.syntax, rules = syntaxHTTP, httpRules
+	}
 	if p.err = p.setShape(text, resolved); p.err == nil {
-		p.err = p.parseURL(urlGrammars[typ])
+		p.err = p.parseURL(rules)
 	}
 	return p
 }
@@ -133,7 +138,7 @@ func ParseURL(typ drivertype.Type, text string) (parts, params url.Values, err e
 		case partPort:
 			ports := parts["port"]
 			ports[len(ports)-1] = ":" + value
-		case partUser, partPassword, partDatabase, partFragment:
+		case partUser, partPassword, partDatabase, partFragment, partPath:
 			parts.Set(partKindNames[pt.kind], value)
 		case partParam:
 			name := span{pt.whole.start, pt.start - 1}
@@ -172,4 +177,18 @@ func KeywordFields(l Loc) ([][2]string, error) {
 		fields = append(fields, [2]string{strings.TrimSpace(name), value})
 	}
 	return fields, nil
+}
+
+// PartValues returns the decoded value of each part of l, with its key. If l doesn't parse, or
+// there's no grammar for it, it returns the text.
+func PartValues(l Loc) []string {
+	p, ok := l.data().parse()
+	if !ok || p.err != nil {
+		return []string{l.Reveal()}
+	}
+	values := make([]string, len(p.parts))
+	for i, pt := range p.parts {
+		values[i] = pt.key + "=" + p.value(pt)
+	}
+	return values
 }
