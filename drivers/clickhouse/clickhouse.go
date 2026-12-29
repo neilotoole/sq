@@ -940,7 +940,7 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 // empty_result_for_aggregation_by_empty_set setting.
 func rowExists(ctx context.Context, db sqlz.DB, query string, args ...any) (bool, error) {
 	var n int64
-	err := db.QueryRowContext(ctx, query, args...).Scan(&n)
+	err := sqlz.ScanRow(ctx, db, query, args, &n)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return false, nil

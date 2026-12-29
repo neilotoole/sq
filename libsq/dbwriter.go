@@ -77,24 +77,30 @@ type DBWriter struct {
 
 	// txEnding is set when the tx's Commit or Rollback is called, and txEnded
 	// when it returns. If the database driver panics in between, database/sql
-	// never releases the tx's hold on its connection: see closeTxConn.
+	// never releases the tx's hold on its connection: see closeTxConn. Only a
+	// step of cleanUp may use txEnded.
 	txEnding bool
 	txEnded  bool
 
 	// panicked is set if a panic failed the write: see checkPanic. Then the
-	// calls that end the tx and close the connection wait at most panicWait.
+	// steps that end the write take at most panicWait each: see cleanUp.
 	panicked bool
 
 	// panicWait is defaultPanicWait, except in tests.
 	panicWait time.Duration
+
+	// overdue is non-nil if a step of cleanUp didn't return in time. It's closed
+	// once the last step that cleanUp was given returns.
+	overdue <-chan struct{}
 }
 
-// defaultPanicWait is how long DBWriter waits, after a panic, for the tx to roll
-// back, and for the connection to close. If the database driver panics while it
-// executes a statement, database/sql may never release its lock on the
-// connection, and then neither call returns. Without a panic there's no limit,
-// because a rollback can properly take a long time, such as when it waits for a
-// statement that's still running.
+// defaultPanicWait is how long DBWriter waits, after a panic, for each step that
+// ends the write: for the batch inserter to stop, the tx to roll back, and the
+// connection to close. If the database driver panics while it executes a
+// statement, database/sql may never release its lock on the connection, and then
+// the calls that need it never return. Without a panic there's no limit, because
+// a rollback can properly take a long time, such as when it waits for a statement
+// that's still running.
 const defaultPanicWait = 5 * time.Second
 
 // DBWriterPreWriteHook is invoked before DBWriter begins writing.
@@ -700,15 +706,17 @@ func (w *DBWriter) endFailure(ctx context.Context, causes ...error) {
 // stops the batch inserter, waits for it to finish, and records the one error
 // that partialWriteErr builds from causes.
 func (w *DBWriter) reportFailure(ctx context.Context, causes ...error) {
+	w.checkPanic(causes...)
 	if w.bi != nil {
 		w.biCancel()
-		for err := range w.bi.ErrCh {
+		for _, err := range w.drainInserter(ctx) {
 			// The inserter's error adds nothing if it's a cause already
 			// recorded, or the cancellation that stopped it.
 			if err == nil || slices.ContainsFunc(causes, func(c error) bool { return errors.Is(c, err) }) {
 				continue
 			}
-			if len(causes) > 0 && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			if len(causes) > 0 && !errz.Has[*errz.PanicError](err) &&
+				(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 				continue
 			}
 			causes = append(causes, err)
@@ -880,40 +888,58 @@ func (w *DBWriter) fail(ctx context.Context, tx *sql.Tx, err error) {
 		w.cancelFn()
 	}
 
-	w.addErrs(w.stopInserter())
+	w.addErrs(w.stopInserter(ctx))
 	w.addErrs(w.rollbackTx(ctx, tx))
 }
 
 // rollback rolls back tx, and then reports causeErrs, of which there's at
-// least one, any panic in the batch inserter, and any rollback error. Note that
+// least one, any error from stopInserter, and any rollback error. Note that
 // rollback or commit of the tx will close each of the tx's prepared statements,
 // so we don't need to close those manually.
 func (w *DBWriter) rollback(ctx context.Context, tx *sql.Tx, causeErrs ...error) {
 	w.logRollback(ctx, causeErrs[0])
 	w.checkPanic(causeErrs...)
-	panicErr := w.stopInserter()
+	stopErr := w.stopInserter(ctx)
 	rollbackErr := w.rollbackTx(ctx, tx)
 	w.addErrs(causeErrs...)
-	w.addErrs(panicErr, rollbackErr)
+	w.addErrs(stopErr, rollbackErr)
 }
 
 // stopInserter stops the batch inserter, and waits for it to finish, before the
-// tx is rolled back (gh1463). If the inserter panicked, and the writer hadn't yet
-// received that error, stopInserter returns it. It ignores any other error: the
-// write has already failed, and the usual one is the cancellation.
-func (w *DBWriter) stopInserter() error {
+// tx is rolled back (gh1463). It returns an error if the inserter didn't stop in
+// time after a panic. If the inserter panicked, and the writer hadn't yet received
+// that error, stopInserter returns it. It ignores any other error: the write has
+// already failed, and the usual one is the cancellation.
+func (w *DBWriter) stopInserter(ctx context.Context) error {
 	w.biCancel()
 	if w.bi == nil {
 		return nil
 	}
-	var panicErr error
-	for err := range w.bi.ErrCh {
-		if errz.Has[*errz.PanicError](err) {
-			panicErr = err
-		}
+	errs := w.drainInserter(ctx)
+	if w.overdue != nil {
+		return errz.Combine(errs...)
 	}
-	w.checkPanic(panicErr)
-	return panicErr
+	errs = slices.DeleteFunc(errs, func(err error) bool { return !errz.Has[*errz.PanicError](err) })
+	w.checkPanic(errs...)
+	return errz.Combine(errs...)
+}
+
+// drainInserter waits for the batch inserter to finish, once it's been told to
+// stop, and returns the errors that it sends. If it doesn't finish in time after a
+// panic, drainInserter returns only an error that says so: see cleanUp.
+func (w *DBWriter) drainInserter(ctx context.Context) []error {
+	var errs []error
+	errCh := w.bi.ErrCh
+	returned, err := w.cleanUp(ctx, "stop batch insert", func() error {
+		for err := range errCh {
+			errs = append(errs, err)
+		}
+		return nil
+	})
+	if !returned { // The step is still running, and could set errs.
+		return []error{err}
+	}
+	return errs
 }
 
 // checkPanic sets w.panicked if any of errs is from a panic.
@@ -942,19 +968,15 @@ func (w *DBWriter) rollbackTx(ctx context.Context, tx *sql.Tx) error {
 }
 
 // endTx calls end, which is the tx's Commit or Rollback, and records that the
-// tx has ended. If end panics, or if it doesn't return in time after an earlier
-// panic (see defaultPanicWait), endTx returns an error, but the tx hasn't ended.
+// tx has ended. If end panics, endTx returns an error, and the tx hasn't ended.
+// After an earlier panic, endTx may return before the tx has ended: see cleanUp.
 func (w *DBWriter) endTx(ctx context.Context, name string, end func() error) error {
 	w.txEnding = true
-	var ended bool
-	returned, err := w.guardCleanup(ctx, name, func() error {
+	_, err := w.cleanUp(ctx, name, func() error {
 		err := errz.Err(end())
-		ended = true
+		w.txEnded = true
 		return err
 	})
-	if returned { // Otherwise, end may still be running, and could set ended.
-		w.txEnded = ended
-	}
 	return err
 }
 
@@ -962,18 +984,21 @@ func (w *DBWriter) endTx(ctx context.Context, name string, end func() error) err
 // conn open if the tx didn't end, because closing it would wait forever. That
 // only follows a panic, and sq usually exits right after a failed write.
 func (w *DBWriter) closeTxConn(ctx context.Context, conn *sql.Conn) {
-	if !w.txEnded {
-		lg.FromContext(ctx).Warn("Leaving DB connection open: its tx didn't end",
-			lga.Target, w.target())
-		return
-	}
-	w.closeConn(ctx, conn)
+	_, err := w.cleanUp(ctx, "close connection", func() error {
+		if !w.txEnded {
+			lg.FromContext(ctx).Warn("Leaving DB connection open: its tx didn't end",
+				lga.Target, w.target())
+			return nil
+		}
+		return conn.Close()
+	})
+	lg.WarnIfError(lg.FromContext(ctx), lgm.CloseConn, err)
 }
 
-// closeConn returns conn to the pool, and logs any error. After a panic, it may
-// leave conn open: see defaultPanicWait.
+// closeConn returns conn to the pool, and logs any error. After a panic, conn may
+// still be open when it returns: see cleanUp.
 func (w *DBWriter) closeConn(ctx context.Context, conn *sql.Conn) {
-	_, err := w.guardCleanup(ctx, "close connection", conn.Close)
+	_, err := w.cleanUp(ctx, "close connection", conn.Close)
 	lg.WarnIfError(lg.FromContext(ctx), lgm.CloseConn, err)
 }
 
@@ -988,14 +1013,45 @@ func (w *DBWriter) guard(ctx context.Context, name string, step func() error) er
 	return errz.Guard(lg.FromContext(ctx), "insert into "+w.target()+": "+name, step)
 }
 
-// guardCleanup is like guard, but if the write failed with a panic, it waits at
-// most w.panicWait for step to return. If step doesn't, guardCleanup returns
-// false and an error. See errz.GuardWithin.
-func (w *DBWriter) guardCleanup(ctx context.Context, name string, step func() error) (returned bool, err error) {
+// cleanUp is like guard, but for the steps that end the write: stopping the batch
+// inserter, ending the tx, and closing the connection. If the write failed with a
+// panic, cleanUp waits at most w.panicWait for step to return. If step takes
+// longer, cleanUp returns false and an error, and step carries on in the
+// background.
+//
+// Each step must wait for the one before it. So once a step is overdue, cleanUp
+// only queues any later step to run in the background after it, and returns false
+// and no error. Thus, if the overdue step does return, the connection is still
+// released. If it never does, neither do the steps queued after it.
+//
+// If cleanUp returns false, the caller must not use anything that step writes to.
+func (w *DBWriter) cleanUp(ctx context.Context, name string, step func() error) (returned bool, err error) {
 	if !w.panicked {
 		return true, w.guard(ctx, name, step)
 	}
-	return errz.GuardWithin(lg.FromContext(ctx), "insert into "+w.target()+": "+name, w.panicWait, step)
+
+	done := make(chan struct{})
+	run := func() error {
+		defer close(done)
+		return step()
+	}
+
+	if overdue := w.overdue; overdue != nil {
+		w.overdue = done
+		log := lg.FromContext(ctx)
+		log.Warn("Step must wait for an overdue step", lga.Target, w.target(), "step", name)
+		go func() {
+			<-overdue
+			lg.WarnIfError(log, name, w.guard(ctx, name, run))
+		}()
+		return false, nil
+	}
+
+	returned, err = errz.GuardWithin(lg.FromContext(ctx), "insert into "+w.target()+": "+name, w.panicWait, run)
+	if !returned {
+		w.overdue = done
+	}
+	return returned, err
 }
 
 // flushBatch finishes the current batch and waits for its statements to

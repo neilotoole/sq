@@ -148,6 +148,7 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 		written:     written,
 		unconfirmed: unconfirmed,
 		pbar:        progress.FromContext(ctx).NewUnitCounter(msg, "rec"),
+		now:         time.Now,
 	}
 	go driver.RunBatchInsert(lg.FromContext(ctx), errCh, func() error { return ins.run(ctx) }, nil)
 
@@ -163,6 +164,9 @@ type rowInserter struct {
 	written     *atomic.Int64
 	unconfirmed *atomic.Int64
 	pbar        progress.Bar
+
+	// now is time.Now, except in tests.
+	now func() time.Time
 }
 
 // run inserts the records received on recCh until recCh is closed, ctx is done, or
@@ -214,7 +218,7 @@ func (ri *rowInserter) run(ctx context.Context) error {
 				open = false
 			case rec, open = <-ri.recCh:
 				if open {
-					timestamp = max(time.Now().UnixMicro(), timestamp+1)
+					timestamp = max(ri.now().UnixMicro(), timestamp+1)
 					ts := timestamp
 					// The errgroup doesn't recover a panic.
 					g.Go(func() error {

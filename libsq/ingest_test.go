@@ -635,3 +635,30 @@ func TestIngest_ScratchDecimal(t *testing.T) {
 		})
 	}
 }
+
+// TestWriteIngestRecords_ReadPanics verifies that a panic while reading the input
+// is reported as an error, and that the writer rolls back. It crashed sq.
+func TestWriteIngestRecords_ReadPanics(t *testing.T) {
+	for _, txSupport := range []dialect.TxSupport{dialect.TxFull, dialect.TxNone} {
+		t.Run(txSupport.String(), func(t *testing.T) {
+			grip, sdb, _ := newScripted(t, txSupport)
+			tbl := schema.NewTable(noTxTbl, []string{"a"}, []kind.Kind{kind.Int})
+			w := libsq.NewIngestWriter(libsq.MsgIngestRecords, grip, tbl, libsq.IngestOptions{
+				MungeFuncs: []kind.MungeFunc{nil},
+			})
+			var interrupted bool
+			_, err := libsq.WriteIngestRecords(t.Context(), w, tbl, func() { interrupted = true },
+				func(_ context.Context, send func(record.Record) error) error {
+					if err := send(record.Record{int64(1)}); err != nil {
+						return err
+					}
+					panic("bug")
+				})
+			require.True(t, errz.Has[*errz.PanicError](err), "got: %v", err)
+			require.ErrorContains(t, err, "ingest: read records: panic: bug")
+			require.False(t, interrupted, "the reader had already stopped")
+			require.Zero(t, sdb.commits.Load())
+			require.Zero(t, grip.db.Stats().InUse)
+		})
+	}
+}

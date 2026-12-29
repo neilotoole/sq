@@ -49,6 +49,11 @@ func TestRunBatchInsert(t *testing.T) {
 			wantErr: "batch insert: clean up: panic: bug", wantPanic: true,
 		},
 		{
+			// The writer must know about the panic, so it's not just logged.
+			name: "insert_fails_cleanup_panics", insert: fails(insertErr), cleanup: panics("bug"),
+			wantErr: "insert failed; batch insert: clean up: panic: bug", wantPanic: true,
+		},
+		{
 			name: "both_panic", insert: panics("bug"), cleanup: panics("other"),
 			wantErr: "batch insert: panic: bug", wantPanic: true,
 		},

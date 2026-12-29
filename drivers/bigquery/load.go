@@ -142,7 +142,7 @@ var errUploadStopped = errors.New("the upload has stopped")
 // sends that only if the pipe is closed without an error. So if the pipe wasn't,
 // nothing was written, and the error is an outcomeError that says so. If the pipe
 // was, but the client then panicked, it's an outcomeError that says that the
-// outcome is unknown.
+// outcome is unknown. So it is if the job starts before the upload has ended.
 func (ld *loader) upload(ctx context.Context, jobID string, first []any, recCh <-chan []any,
 ) (*bigquery.Job, int64, error) {
 	var (
@@ -159,9 +159,8 @@ func (ld *loader) upload(ctx context.Context, jobID string, first []any, recCh <
 		defer close(fed)
 		// A panic must be an error here: if the pipe were closed without one,
 		// BigQuery would load the rows that it has.
-		feedErr = errz.Guard(log, "upload rows", func() (err error) {
-			rows, err = ld.feed(ctx, pw, first, recCh, stop)
-			return err
+		feedErr = errz.Guard(log, "upload rows", func() error {
+			return ld.feed(ctx, pw, first, recCh, stop, &rows)
 		})
 		_ = pw.CloseWithError(feedErr) // If feedErr is nil, this ends the upload.
 	}()
@@ -188,10 +187,15 @@ func (ld *loader) upload(ctx context.Context, jobID string, first []any, recCh <
 	<-fed
 
 	switch {
+	case err == nil && feedErr != nil:
+		// The job has started, although the upload never ended. BigQuery shouldn't
+		// do that. The upload is incomplete, so this isn't a success, whatever the
+		// job does with the rows that it has.
+		return nil, rows, newOutcomeError(driver.ExecErrUnconfirmed, feedErr)
 	case feedErr == nil && errz.Has[*errz.PanicError](err):
 		// The job may have started. Report the panic now, whatever it did.
 		return nil, rows, newOutcomeError(driver.ExecErrUnconfirmed, err)
-	case err == nil || feedErr == nil:
+	case feedErr == nil:
 		return job, rows, err
 	case errors.Is(feedErr, errUploadStopped):
 		return nil, rows, newOutcomeError(driver.ExecErrLocal, err)
@@ -202,33 +206,34 @@ func (ld *loader) upload(ctx context.Context, jobID string, first []any, recCh <
 }
 
 // feed writes rec and then the records from recCh to w, until recCh is closed.
-// It returns the number of rows written. It returns an error if a record can't
-// be encoded, if ctx is done, or, matching errUploadStopped, if stop is closed
-// or w is.
+// It adds each row written to rows, which is right even if feed panics. It returns
+// an error if a record can't be encoded, if ctx is done, or, matching
+// errUploadStopped, if stop is closed or w is.
 //
 // The client ignores ctx while it reads, so feed must not.
 func (ld *loader) feed(ctx context.Context, w io.Writer, rec []any, recCh <-chan []any, stop <-chan struct{},
-) (rows int64, err error) {
+	rows *int64,
+) (err error) {
 	var line []byte
 	for {
 		if line, err = ld.enc.append(line[:0], rec); err != nil {
-			return rows, errz.Wrapf(err, "row %d", rows+1)
+			return errz.Wrapf(err, "row %d", *rows+1)
 		}
 		if _, err = w.Write(line); err != nil {
-			return rows, errz.Err(err)
+			return errz.Err(err)
 		}
-		rows++
+		*rows++
 		ld.pbar.Incr(1)
 
 		var ok bool
 		select {
 		case <-ctx.Done():
-			return rows, errz.Err(ctx.Err())
+			return errz.Err(ctx.Err())
 		case <-stop:
-			return rows, errz.Err(errUploadStopped)
+			return errz.Err(errUploadStopped)
 		case rec, ok = <-recCh:
 			if !ok {
-				return rows, errz.Err(ctx.Err()) // Nil, unless both happened.
+				return errz.Err(ctx.Err()) // Nil, unless both happened.
 			}
 		}
 	}

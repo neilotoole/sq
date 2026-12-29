@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	sqldriver "database/sql/driver"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,11 +14,14 @@ import (
 
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
 )
 
 // The tests in this file are for a panic in a database driver, called via
@@ -28,6 +33,7 @@ import (
 type scriptedDB struct {
 	exec     func() error
 	query    func() error
+	scan     func()
 	rollback func()
 	begin    func()
 
@@ -51,7 +57,33 @@ func (c scriptedConn) Begin() (sqldriver.Tx, error) {
 }
 
 func (c scriptedConn) QueryContext(context.Context, string, []sqldriver.NamedValue) (sqldriver.Rows, error) {
-	return nil, c.query()
+	return &scriptedRows{scriptedDB: c.scriptedDB}, c.query()
+}
+
+// scriptedRows is one row with one column, which holds a 1. It scans the value
+// itself, as pgx and the MySQL driver do.
+type scriptedRows struct {
+	*scriptedDB
+	read bool
+}
+
+func (*scriptedRows) Columns() []string            { return []string{"a"} }
+func (*scriptedRows) Close() error                 { return nil }
+func (*scriptedRows) Next([]sqldriver.Value) error { return io.EOF } // Not called.
+
+func (r *scriptedRows) NextRow() error {
+	if r.read {
+		return io.EOF
+	}
+	r.read = true
+	return nil
+}
+
+func (r *scriptedRows) ScanColumn(scanCtx sqldriver.ScanContext, _ int, dest any) error {
+	if r.scan != nil {
+		r.scan()
+	}
+	return sql.ConvertAssign(scanCtx, dest, int64(1))
 }
 
 type scriptedStmt struct{ *scriptedDB }
@@ -89,6 +121,11 @@ type scriptedDriver struct {
 	munge          func(record.Record) error
 	beforeExec     func()
 	newBatchInsert func()
+
+	// insert and cleanup, if insert is non-nil, are the args of
+	// driver.RunBatchInsert, instead of those of driver.DefaultNewBatchInsert.
+	insert  func(ctx context.Context, recCh <-chan []any) error
+	cleanup func(db sqlz.DB) error
 }
 
 func (d *scriptedDriver) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
@@ -97,7 +134,21 @@ func (d *scriptedDriver) NewBatchInsert(ctx context.Context, msg string, _ *sql.
 	if d.newBatchInsert != nil {
 		d.newBatchInsert()
 	}
-	return driver.DefaultNewBatchInsert(ctx, msg, d, db, tbl, cols)
+	if d.insert == nil {
+		return driver.DefaultNewBatchInsert(ctx, msg, d, db, tbl, cols)
+	}
+
+	recCh, errCh := make(chan []any), make(chan error, 1)
+	go driver.RunBatchInsert(lg.FromContext(ctx), errCh,
+		func() error { return d.insert(ctx, recCh) },
+		func() error { return d.cleanup(db) })
+	munge := func(rec record.Record) error {
+		if d.munge == nil {
+			return nil
+		}
+		return d.munge(rec)
+	}
+	return driver.NewBatchInsert(recCh, errCh, atomic.NewInt64(0), munge), nil
 }
 
 func (d *scriptedDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, _ string, _ []string, _ int) (
@@ -160,8 +211,15 @@ func openWithin(ctx context.Context, t *testing.T, w *libsq.DBWriter, cancel con
 	}
 }
 
-// blockedErr is part of the error for a rollback that never returns.
-const blockedErr = "rollback tx: did not return within"
+const (
+	// blockedErr is part of the error for a rollback that never returns.
+	blockedErr = "rollback tx: did not return within"
+
+	// stuckWait is the writer's limit in a test in which a step takes longer than
+	// that. The other steps must finish in time even on a busy machine. Where
+	// every step should finish, a test uses the default limit.
+	stuckWait = time.Second
+)
 
 // TestDBWriter_PanicInserter verifies that a panic in the goroutine of
 // driver.DefaultNewBatchInsert fails the write. It crashed sq. If the driver
@@ -198,7 +256,9 @@ func TestDBWriter_PanicInserter(t *testing.T) {
 			defer cancel()
 			ctx, logBuf := logCapture(ctx)
 			w := libsq.NewDBWriter("test", grip, noTxTbl, 1)
-			w.SetPanicWait(50 * time.Millisecond)
+			if tc.wantInUse > 0 {
+				w.SetPanicWait(stuckWait)
+			}
 			recCh, err := openWithin(ctx, t, w, cancel)
 			require.NoError(t, err)
 			recCh <- noTxRecord(0)
@@ -274,12 +334,17 @@ func TestDBWriter_PanicAfterOtherFailure(t *testing.T) {
 			grip, sdb, drvr := newScripted(t, dialect.TxFull)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			ctx, logBuf := logCapture(ctx)
 
-			entered, release := make(chan struct{}), make(chan struct{})
+			entered := make(chan struct{})
 			sdb.exec = func() error {
 				close(entered)
-				<-release
-				time.Sleep(20 * time.Millisecond) // Let the writer see the other failure first.
+				// Panic only once the writer has seen the other failure.
+				for start := time.Now(); time.Since(start) < 10*time.Second; time.Sleep(time.Millisecond) {
+					if strings.Contains(logBuf.String(), "tx will rollback") {
+						break
+					}
+				}
 				panic("late bug")
 			}
 			munged := 0
@@ -288,12 +353,11 @@ func TestDBWriter_PanicAfterOtherFailure(t *testing.T) {
 					return nil
 				}
 				<-entered
-				close(release)
 				return mungeErr
 			}
 
 			w := libsq.NewDBWriter("test", grip, noTxTbl, 2)
-			w.SetPanicWait(50 * time.Millisecond)
+			w.SetPanicWait(stuckWait)
 			recCh, err := openWithin(ctx, t, w, cancel)
 			require.NoError(t, err)
 			recCh <- noTxRecord(0)
@@ -304,7 +368,6 @@ func TestDBWriter_PanicAfterOtherFailure(t *testing.T) {
 			} else {
 				<-entered
 				cancel()
-				close(release)
 			}
 
 			_, err = waitWithin(t, w, 10*time.Second)
@@ -337,7 +400,7 @@ func TestDBWriter_PanicInDriver(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	w := libsq.NewDBWriter("test", grip, noTxTbl, 1, hook)
-	w.SetPanicWait(50 * time.Millisecond)
+	w.SetPanicWait(stuckWait)
 	recCh, err := openWithin(ctx, t, w, cancel)
 	require.NoError(t, err)
 	recCh <- noTxRecord(0)
@@ -440,7 +503,9 @@ func TestDBWriter_PanicInOpen(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				w := libsq.NewDBWriter("test", grip, noTxTbl, 1, hook)
-				w.SetPanicWait(50 * time.Millisecond)
+				if tc.wantInUse > 0 {
+					w.SetPanicWait(stuckWait)
+				}
 
 				_, err := openWithin(ctx, t, w, cancel)
 				require.True(t, errz.Has[*errz.PanicError](err), "got: %v", err)
@@ -483,4 +548,152 @@ func TestDBWriter_SlowRollback(t *testing.T) {
 	require.Equal(t, insertErr.Error(), err.Error())
 	require.EqualValues(t, 1, sdb.rollbacks.Load())
 	require.Zero(t, grip.db.Stats().InUse)
+}
+
+// TestDBWriter_PanicInScan verifies that the write fails with an error if the
+// driver panics in Rows.Scan, when a sq driver checks whether the destination
+// table exists. It hung, because Row.Scan closes the rows, which never returned.
+func TestDBWriter_PanicInScan(t *testing.T) {
+	t.Parallel()
+	reg := testh.New(t).Registry()
+	for _, typ := range []drivertype.Type{
+		drivertype.Pg, drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle, drivertype.SQLite,
+		drivertype.Rqlite, drivertype.DuckDB, drivertype.ClickHouse,
+	} {
+		t.Run(typ.String(), func(t *testing.T) {
+			t.Parallel()
+			drvr, err := reg.DriverFor(typ)
+			require.NoError(t, err)
+			sqlDrvr, ok := drvr.(driver.SQLDriver)
+			require.True(t, ok)
+			grip, sdb, _ := newScripted(t, dialect.TxFull)
+			grip.sqlDriver = sqlDrvr
+
+			exists, err := sqlDrvr.TableExists(t.Context(), grip.db, "a")
+			require.NoError(t, err)
+			require.True(t, exists || typ == drivertype.DuckDB) // It compares the name.
+
+			sdb.scan = func() { panic("bug") }
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			w := libsq.NewDBWriter("test", grip, noTxTbl, 1, libsq.DBWriterCreateTableIfNotExistsHook(noTxTbl))
+			w.SetPanicWait(stuckWait)
+			_, err = openWithin(ctx, t, w, cancel)
+			require.True(t, errz.Has[*errz.PanicError](err), "got: %v", err)
+			require.ErrorContains(t, err, "panic: bug")
+			require.Zero(t, sdb.commits.Load())
+		})
+	}
+}
+
+// TestDBWriter_PanicSlowInserter verifies that if the writer panics, it doesn't
+// wait forever for the batch inserter to stop, and that once the inserter does
+// stop, the tx is rolled back, and the connection released.
+func TestDBWriter_PanicSlowInserter(t *testing.T) {
+	t.Parallel()
+	for _, txSupport := range []dialect.TxSupport{dialect.TxFull, dialect.TxNone} {
+		t.Run(txSupport.String(), func(t *testing.T) {
+			t.Parallel()
+			grip, sdb, drvr := newScripted(t, txSupport)
+			release := make(chan struct{})
+			drvr.munge = func(record.Record) error { panic("bug") }
+			drvr.insert = func(ctx context.Context, _ <-chan []any) error {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			drvr.cleanup = func(sqlz.DB) error {
+				<-release
+				return nil
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			w := libsq.NewDBWriter("test", grip, noTxTbl, 1)
+			w.SetPanicWait(stuckWait)
+			recCh, err := openWithin(ctx, t, w, cancel)
+			require.NoError(t, err)
+			recCh <- noTxRecord(0)
+
+			_, err = waitWithin(t, w, 10*time.Second)
+			require.ErrorContains(t, err, "write records: panic: bug")
+			require.ErrorContains(t, err, "stop batch insert: did not return within")
+			require.Zero(t, sdb.rollbacks.Load(), "the tx must not end while the inserter uses it")
+			require.Equal(t, 1, grip.db.Stats().InUse)
+
+			close(release)
+			require.Eventually(t, func() bool { return grip.db.Stats().InUse == 0 }, 10*time.Second, time.Millisecond)
+			require.Equal(t, txSupport == dialect.TxFull, sdb.rollbacks.Load() == 1)
+			require.Zero(t, sdb.commits.Load())
+		})
+	}
+}
+
+// TestDBWriter_PanicSlowRollback verifies that the connection is released if the
+// rollback after a panic returns, but only after the limit.
+func TestDBWriter_PanicSlowRollback(t *testing.T) {
+	t.Parallel()
+	grip, sdb, drvr := newScripted(t, dialect.TxFull)
+	release := make(chan struct{})
+	sdb.rollback = func() { <-release }
+	drvr.munge = func(record.Record) error { panic("bug") }
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := libsq.NewDBWriter("test", grip, noTxTbl, 1)
+	w.SetPanicWait(stuckWait)
+	recCh, err := openWithin(ctx, t, w, cancel)
+	require.NoError(t, err)
+	recCh <- noTxRecord(0)
+
+	_, err = waitWithin(t, w, 10*time.Second)
+	require.ErrorContains(t, err, "write records: panic: bug")
+	require.ErrorContains(t, err, blockedErr)
+	require.Equal(t, 1, grip.db.Stats().InUse)
+
+	close(release)
+	require.Eventually(t, func() bool { return grip.db.Stats().InUse == 0 }, 10*time.Second, time.Millisecond)
+	require.EqualValues(t, 1, sdb.rollbacks.Load())
+}
+
+// TestDBWriter_PanicInCleanup verifies that the write doesn't hang if an insert
+// fails without a panic, or is canceled, and the inserter's cleanup then panics in
+// the database driver, which leaves the connection locked.
+func TestDBWriter_PanicInCleanup(t *testing.T) {
+	t.Parallel()
+	insertErr := errz.New("insert failed")
+	for _, txSupport := range []dialect.TxSupport{dialect.TxFull, dialect.TxNone} {
+		for _, wantErr := range []error{insertErr, context.Canceled} {
+			t.Run(txSupport.String()+"/"+wantErr.Error(), func(t *testing.T) {
+				t.Parallel()
+				grip, sdb, drvr := newScripted(t, txSupport)
+				sdb.query = func() error { panic("bug") }
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				drvr.insert = func(ctx context.Context, recCh <-chan []any) error {
+					<-recCh
+					if wantErr == insertErr { //nolint:errorlint
+						return insertErr
+					}
+					cancel()
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				drvr.cleanup = func(db sqlz.DB) error {
+					_, err := db.QueryContext(context.Background(), "SELECT 1") //nolint:sqlclosecheck,rowserrcheck
+					return err
+				}
+
+				w := libsq.NewDBWriter("test", grip, noTxTbl, 1)
+				w.SetPanicWait(stuckWait)
+				recCh, err := openWithin(ctx, t, w, cancel)
+				require.NoError(t, err)
+				recCh <- noTxRecord(0)
+
+				_, err = waitWithin(t, w, 10*time.Second)
+				require.ErrorIs(t, err, wantErr)
+				require.ErrorContains(t, err, "batch insert: clean up: panic: bug")
+				require.Zero(t, sdb.commits.Load())
+			})
+		}
+	}
 }

@@ -157,7 +157,9 @@ const panicCleanupWait = 2 * time.Second
 // RunBatchInsert does the work of a BatchInsert's goroutine. It calls insert,
 // which writes the records, and then cleanup, if non-nil, which releases what
 // insert used. It then sends the first error on errCh, which must have room for
-// it, and closes errCh. If cleanup fails too, that error is only logged.
+// it, and closes errCh. If cleanup fails too, that error is only logged, unless
+// it's the only one that's from a panic. Then the error sent contains both, because
+// after a panic the writer must not wait forever for the connection.
 //
 // If either func panics, that's an error too, which contains an
 // *errz.PanicError. The order matters: if errCh were closed without the error,
@@ -181,9 +183,12 @@ func RunBatchInsert(log *slog.Logger, errCh chan<- error, insert, cleanup func()
 			cleanupErr = errz.Guard(log, desc, cleanup)
 		}
 
-		if err == nil {
+		switch {
+		case err == nil:
 			err = cleanupErr
-		} else {
+		case errz.Has[*errz.PanicError](cleanupErr) && !errz.Has[*errz.PanicError](err):
+			err = errz.Combine(err, cleanupErr)
+		default:
 			// The first error is the primary concern.
 			lg.WarnIfError(log, lgm.CloseDBStmt, cleanupErr)
 		}

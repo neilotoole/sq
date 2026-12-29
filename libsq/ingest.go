@@ -7,6 +7,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -166,14 +167,17 @@ func WriteIngestRecords(ctx context.Context, w RecordWriter, tbl *schema.Table,
 		}
 	}()
 
-	readErr := read(ctx, func(rec record.Record) error {
+	send := func(rec record.Record) error {
 		select {
 		case <-ctx.Done():
 			return errz.Err(ctx.Err())
 		case ch <- rec:
 			return nil
 		}
-	})
+	}
+	// If read panics, handle that as any other read error, so that the writer
+	// rolls back, and releases its connection.
+	readErr := errz.Guard(lg.FromContext(ctx), "ingest: read records", func() error { return read(ctx, send) })
 	close(readDone)
 	cause := <-interrupted
 

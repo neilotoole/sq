@@ -733,7 +733,7 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA()) AND table_name = $1`
 
 	var count int64
-	err := db.QueryRowContext(ctx, query, tbl, d.schema).Scan(&count)
+	err := sqlz.ScanRow(ctx, db, query, []any{tbl, d.schema}, &count)
 	if err != nil {
 		return false, errw(err)
 	}
