@@ -908,7 +908,13 @@ func (e *RowsLeakedError) Format(s fmt.State, verb rune) {
 // instead of crashing sq. A driver can panic on a value it can't handle
 // (gh1684, gh1750). After a panic in rows.Scan, the caller must not close
 // the rows: see QuerySQL.
-func guardQueryStep(log *slog.Logger, handle, name string, step func() error) (err error) {
+func guardQueryStep(log *slog.Logger, handle, name string, step func() error) error {
+	return guardStep(log, "query against "+handle+": "+name, step)
+}
+
+// guardStep runs step. If step panics, guardStep logs the panic, and returns
+// an error whose message starts with desc, which describes step.
+func guardStep(log *slog.Logger, desc string, step func() error) (err error) {
 	var finished bool
 	defer func() {
 		if finished {
@@ -928,12 +934,12 @@ func guardQueryStep(log *slog.Logger, handle, name string, step func() error) (e
 		// query. The error's stack trace still includes the frames that
 		// panicked, because this deferred func runs on top of them.
 		if r == nil {
-			err = errz.Errorf("query against %s: %s: did not finish", handle, name)
-			log.Error("Query step did not finish", lga.Err, err)
+			err = errz.Errorf("%s: did not finish", desc)
+			log.Error("Step did not finish", lga.Err, err)
 			return
 		}
-		err = errz.Errorf("query against %s: %s: panic: %v", handle, name, r)
-		log.Error("Recovered from panic in query step", lga.Err, err)
+		err = errz.Errorf("%s: panic: %v", desc, r)
+		log.Error("Recovered from panic", lga.Err, err)
 	}()
 
 	err = step()
