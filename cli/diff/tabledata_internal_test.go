@@ -1802,3 +1802,18 @@ func TestCollate_CancelBeforeClose(t *testing.T) {
 		})
 	}
 }
+
+// TestErrTableNoMeta_ListedOrUnknown preserves coverage of #1563 for drivers
+// that still return no table metadata when a listed object's dependency is
+// missing. SQLite now returns partial metadata for such views (#2482).
+func TestErrTableNoMeta_ListedOrUnknown(t *testing.T) {
+	ctx := context.Background()
+	td := source.Table{Handle: "@src", Name: "broken"}
+	nfe := &driver.NotExistError{Name: "gone"}
+	require.ErrorContains(t, errTableNoMeta(ctx, td, nfe, listedPresent),
+		"matches a table in source metadata")
+	unknown := &sideListing{l: listingUnknown, err: errz.New("injected listing failure")}
+	require.ErrorContains(t, errTableNoMeta(ctx, td, nfe, unknown), "injected listing failure")
+	require.NoError(t, errTableNoMeta(ctx, td, nfe, listedAbsent))
+	require.NoError(t, errTableNoMeta(ctx, td, &driver.NotExistError{Name: "broken"}, unknown))
+}

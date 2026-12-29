@@ -457,11 +457,9 @@ func TestCache_fetch_driverError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestCache_SourceMeta_brokenView verifies that SourceMeta returns an error,
-// not nil metadata, when reading the source's metadata fails as not found.
-// The source here has a SQLite view whose underlying table was dropped, so
-// reading the view's metadata fails with "no such table". The source exists,
-// so nil metadata would present it as empty. See #1563.
+// TestCache_SourceMeta_brokenView verifies that SourceMeta preserves the
+// available metadata and the error of a SQLite view whose underlying table
+// was dropped. See #2482.
 func TestCache_SourceMeta_brokenView(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
@@ -482,9 +480,31 @@ func TestCache_SourceMeta_brokenView(t *testing.T) {
 	t.Cleanup(func() { _ = c.Close() })
 
 	md, err := c.SourceMeta(th.Context, src.Handle)
-	require.Error(t, err)
+	require.NoError(t, err)
+	require.NotNil(t, md)
+	view := md.Table("broken")
+	require.NotNil(t, view)
+	require.Equal(t, int64(-1), view.RowCount)
+	require.Contains(t, view.Error, "no such table: main.gone")
+	require.NotEmpty(t, view.ViewDefinition)
+}
+
+// TestCache_SourceMeta_notExist keeps the #1563 regression guard for a
+// source whose metadata query itself fails as not found.
+func TestCache_SourceMeta_notExist(t *testing.T) {
+	th := testh.New(t)
+	src := newFakeRqliteSrc(t, "@fake_rq", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"error":"no such table: sqlite_master"}]}`))
+	})
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(src))
+	c := mdcache.New(th.Log(), coll, th.Grips())
+	t.Cleanup(func() { _ = c.Close() })
+
+	md, err := c.SourceMeta(th.Context, src.Handle)
+	require.ErrorContains(t, err, "sqlite_master")
 	require.Nil(t, md)
-	require.Contains(t, err.Error(), "gone")
+	require.ErrorAs(t, err, new(*driver.NotExistError))
 }
 
 // A failed properties query on both sides must not make sq diff report equality.
@@ -587,6 +607,11 @@ func newFakeRqliteSrc(t *testing.T, handle string, catalogFn http.HandlerFunc) *
 		}
 		body, _ := io.ReadAll(r.Body)
 		query := r.URL.RawQuery + string(body)
+		if strings.Contains(query, "sqlite_version") && strings.Contains(query, "pragma_database_list") {
+			_, _ = w.Write([]byte(`{"results":[{"columns":["sqlite_version()","name"],` +
+				`"types":["text","text"],"values":[["3.50.0","main"]]}]}`))
+			return
+		}
 		if strings.Contains(query, "sqlite_master") || strings.Contains(query, "pragma_pragma_list") {
 			catalogFn(w, r)
 			return

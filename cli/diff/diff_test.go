@@ -2747,27 +2747,20 @@ func TestDiff_Data_QuotedTableNames(t *testing.T) {
 	require.Contains(t, out, "-11\n+21", "table %q not diffed", tblQuote)
 }
 
-// TestDiff_Source_ListedNotFound verifies that a source diff reports an error
-// (exit 2) when the source metadata lists a table, but the table can't be read
-// as it exists: its data query, or its table metadata, fails as not found.
-// Treating such a table as absent on both sides made the two sides compare
-// equal, so diff reported no differences and exited 0 without comparing the
-// table. See #1498 and #1563.
-//
-// The trigger here is a SQLite view whose underlying table was dropped: the
-// view is listed, but querying it fails with "no such table". That also fails
-// reading the source's metadata, which --overview compares. The original
-// trigger was a quoting bug in the data query (#1497), since fixed.
-func TestDiff_Source_ListedNotFound(t *testing.T) {
+// TestDiff_Source_UnreadableView verifies that a SQLite view whose underlying
+// table was dropped can be compared using its available metadata (#2482), but
+// that a data diff still reports the failed query rather than treating the
+// view as empty (#1498 and #1563).
+func TestDiff_Source_UnreadableView(t *testing.T) {
 	testCases := []struct {
 		name     string
 		flags    []string
-		wantView bool // the error names the view
+		wantExit int
 	}{
-		{name: "data", flags: []string{"--data"}, wantView: true},
-		{name: "schema", flags: []string{"--schema"}, wantView: true},
-		{name: "overview", flags: []string{"--overview"}},
-		{name: "default"},
+		{name: "data", flags: []string{"--data"}, wantExit: 2},
+		{name: "schema", flags: []string{"--schema"}},
+		{name: "overview", flags: []string{"--overview"}, wantExit: 1},
+		{name: "default", wantExit: 1},
 	}
 
 	for _, tc := range testCases {
@@ -2802,11 +2795,27 @@ func TestDiff_Source_ListedNotFound(t *testing.T) {
 			args = append(args, srcA.Handle, srcB.Handle)
 			err := tr.Exec(args...)
 			require.NoError(t, ctx.Err(), "diff must complete, not block")
-			require.Error(t, err, "listed table not found must not pass as no differences")
-			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
-			require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
-			if tc.wantView {
-				require.Contains(t, err.Error(), "broken")
+			if tc.wantExit == 0 {
+				require.NoError(t, err)
+				require.Empty(t, tr.OutString())
+			} else {
+				require.Error(t, err)
+				require.Equal(t, tc.wantExit, errz.ExitCode(err), "%v", err)
+				require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+				if tc.wantExit == 2 {
+					require.ErrorContains(t, err, "broken")
+				} else {
+					// The source handles and locations differ; this isn't a read error.
+					require.Contains(t, tr.OutString(), "@listed_a")
+					require.Contains(t, tr.OutString(), "@listed_b")
+				}
+			}
+			if tc.wantExit != 2 {
+				// Comparing a source to itself never fails on the unreadable view.
+				self := testrun.New(ctx, t, nil).Hush().Add(srcA)
+				selfArgs := append([]string{"diff"}, tc.flags...)
+				require.NoError(t, self.Exec(append(selfArgs, srcA.Handle, srcA.Handle)...))
+				require.Empty(t, self.OutString())
 			}
 		})
 	}
@@ -2969,31 +2978,30 @@ func TestDiff_Table_QueryableWithoutMeta(t *testing.T) {
 	}
 }
 
-// TestDiff_Table_ListedNotFound verifies that a table diff reports an error
-// when a named table is listed by its source's metadata, but its data query,
-// or its table metadata, fails as not found. Here the left table is a SQLite
-// view whose underlying table was dropped, and the right table exists but is
-// empty. Treating the view as empty would compare two empty sides and report
-// no differences, or in schema mode, report the right table as all added.
+// TestDiff_Table_UnreadableView verifies that a data diff reports an error
+// when a listed view's data query fails, rather than treating it as empty.
+// Schema comparisons use the view's known metadata and error (#2482); its
+// unknown row count is not compared. The other table exists but is empty.
 //
 // The view is named "Broken", and is also diffed as "broken" and "BROKEN":
 // SQLite resolves names case-insensitively, so each spelling names the same
 // listed view. See #1498 and #1563.
-func TestDiff_Table_ListedNotFound(t *testing.T) {
+func TestDiff_Table_UnreadableView(t *testing.T) {
 	testCases := []struct {
 		name     string
 		view     string
 		reversed bool     // the view is the right operand
 		flags    []string // nil means --data
+		wantExit int
 	}{
-		{name: "exact", view: "Broken"},
-		{name: "lower", view: "broken"},
-		{name: "upper", view: "BROKEN"},
-		{name: "lower_reversed", view: "broken", reversed: true},
-		{name: "lower_all", view: "broken", flags: []string{"--all"}},
-		{name: "default", view: "broken", flags: []string{}},
-		{name: "schema", view: "broken", flags: []string{"--schema"}},
-		{name: "schema_reversed", view: "broken", reversed: true, flags: []string{"--schema"}},
+		{name: "exact", view: "Broken", wantExit: 2},
+		{name: "lower", view: "broken", wantExit: 2},
+		{name: "upper", view: "BROKEN", wantExit: 2},
+		{name: "lower_reversed", view: "broken", reversed: true, wantExit: 2},
+		{name: "lower_all", view: "broken", flags: []string{"--all"}, wantExit: 2},
+		{name: "default", view: "broken", flags: []string{}, wantExit: 1},
+		{name: "schema", view: "broken", flags: []string{"--schema"}, wantExit: 1},
+		{name: "schema_reversed", view: "broken", reversed: true, flags: []string{"--schema"}, wantExit: 1},
 		{name: "counts", view: "broken", flags: []string{"--counts"}},
 	}
 
@@ -3039,28 +3047,38 @@ func TestDiff_Table_ListedNotFound(t *testing.T) {
 			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
 			err := tr.Exec(args...)
 			require.NoError(t, ctx.Err(), "diff must complete, not block")
-			require.Error(t, err, "listed table not found must not pass as no differences")
-			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error")
-			require.Contains(t, err.Error(), viewArg)
+			if tc.wantExit == 0 {
+				// The broken view's count is unknown, not zero.
+				require.NoError(t, err)
+				require.Empty(t, tr.OutString())
+			} else {
+				require.Error(t, err)
+				require.Equal(t, tc.wantExit, errz.ExitCode(err))
+				if tc.wantExit == 2 {
+					require.ErrorContains(t, err, viewArg)
+				} else {
+					require.Contains(t, tr.OutString(), "no such table: main.gone")
+					require.Contains(t, tr.OutString(), "view_definition:")
+				}
+			}
 		})
 	}
 }
 
-// TestDiff_Table_BothListedNoMeta verifies that a table diff of two listed
-// tables, neither of whose table metadata can be read, reports that the tables
-// can't be read, rather than that neither source has them. Each side is a
-// SQLite view whose underlying table was dropped: reading its metadata fails
-// as not found, which the metadata cache reports as no metadata. See #1563.
-func TestDiff_Table_BothListedNoMeta(t *testing.T) {
+// TestDiff_Table_BothUnreadableViews verifies that two identical unreadable
+// views compare equal in metadata-only modes (#2482), but still fail a data
+// diff rather than being treated as absent (#1563).
+func TestDiff_Table_BothUnreadableViews(t *testing.T) {
 	testCases := []struct {
-		name  string
-		flags []string
+		name    string
+		flags   []string
+		wantErr bool
 	}{
 		{name: "default"},
 		{name: "schema", flags: []string{"--schema"}},
 		{name: "counts", flags: []string{"--counts"}},
-		{name: "data", flags: []string{"--data"}},
-		{name: "all", flags: []string{"--all"}},
+		{name: "data", flags: []string{"--data"}, wantErr: true},
+		{name: "all", flags: []string{"--all"}, wantErr: true},
 	}
 
 	for _, tc := range testCases {
@@ -3095,10 +3113,15 @@ func TestDiff_Table_BothListedNoMeta(t *testing.T) {
 			args = append(args, srcA.Handle+".broken", srcB.Handle+".broken")
 			err := tr.Exec(args...)
 			require.NoError(t, ctx.Err(), "diff must complete, not block")
-			require.Error(t, err)
-			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
-			require.NotContains(t, err.Error(), "not found in either source")
-			require.Contains(t, err.Error(), "matches a table in source metadata")
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
+				require.NotContains(t, err.Error(), "not found in either source")
+				require.ErrorContains(t, err, "matches a table in source metadata")
+			} else {
+				require.NoError(t, err)
+				require.Empty(t, tr.OutString())
+			}
 		})
 	}
 }
