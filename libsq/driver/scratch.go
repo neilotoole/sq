@@ -39,12 +39,12 @@ type ScratchEngine interface {
 
 	// Literal returns val, a value of a record, as SQL. A column of a table from
 	// CreateCopyTable that holds val must be equal to the result. If there's no
-	// SQL for val, ok is false.
+	// SQL for val, ok is false. A date must be a time at midnight in UTC.
 	Literal(val any) (lit string, ok bool)
 
 	// Holds returns true if a column of kind knd, in a table from CreateCopyTable,
 	// can hold val, a value of a record, without changing it. A column of
-	// kind.Unknown can hold a number or a bool as its text.
+	// kind.Text or kind.Unknown can hold a number or a bool as its text.
 	Holds(knd kind.Kind, val any) bool
 
 	// ChecksCopies returns true if a copy of any table to the database fails if

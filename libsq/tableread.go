@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/samber/lo"
 
@@ -545,8 +546,13 @@ func scratchCheck(from, to driver.Grip, engine driver.ScratchEngine) func(record
 				if engine.Holds(kinds[i], val) {
 					continue
 				}
-				if _, ok := val.([]byte); ok {
+				switch v := val.(type) {
+				case []byte:
 					val = "binary data"
+				case string:
+					if !utf8.ValidString(v) {
+						val = "text that isn't UTF-8"
+					}
 				}
 				return errz.Errorf("%s: column {%s}: the scratch database (%s) can't hold %v exactly",
 					from.Source().Handle, recMeta[i].Name(), engineType, val)

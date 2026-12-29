@@ -531,31 +531,6 @@ ingest it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the p
    column, it has already executed the caller's.
 3. It executes the final query, and then any statements that clean up after it.
 
-### The `join.engine` option
-
-`driver.OptJoinEngine` is the engine of the join DB and the ephemeral DB: `sqlite` (the default) or
-`duckdb`. Documents are still ingested into SQLite with either.
-
-DuckDB is there to be compared with SQLite, and isn't ready for users, so the option is hidden. It
-has the tag `options.TagHidden`: `sq config set` and `sq config get` accept it, as does the
-`--join.engine` flag of `sq slq`, but `sq config ls`, `sq config edit` and shell completion show it
-only if it's set. Help and the published schemas never do, so an editor that checks `sq.yml` against its
-schema marks the option as an error. `sq` still accepts it.
-
-DuckDB's columns have strict types, and SQLite's don't. This is what each does with a value that
-doesn't fit:
-
-| Value                                                         | SQLite                  | DuckDB         |
-| ------------------------------------------------------------- | ----------------------- | -------------- |
-| Number or boolean in a column of unknown or mixed type        | Kept as it is           | Stored as text |
-| Binary data in a column of any other type, or of unknown type | Kept as it is           | Error          |
-| Time with nanoseconds, or in a column of unknown type         | Copied without checking | Error          |
-| Decimal with more digits than the column has                  | Copied without checking | Error          |
-
-The errors come from `ScratchEngine.Holds`, which is checked for each value that's copied if the
-engine's `ChecksCopies` is true. For SQLite that's false, and only the rows that a
-`driver.TableReadPlanner` reads are checked.
-
 [GRAMMAR.md](./GRAMMAR.md#how-slq-becomes-sql) covers the path from SLQ text to a typed
 [`ast.AST`](../libsq/ast/ast.go): a list of segments, each holding nodes such as
 `TblSelectorNode`, `ColSelectorNode`, `FuncNode`, `WhereNode`, `JoinNode`, `GroupByNode`,
@@ -578,6 +553,33 @@ set:
   [#839](https://github.com/neilotoole/sq/issues/839)).
 - `FunctionResultKinds` and `QuoteString`: see
   [DRIVERS.md](./DRIVERS.md#optional-hooks).
+
+### The `join.engine` option
+
+`driver.OptJoinEngine` is the engine of the join DB and the ephemeral DB: `sqlite` (the default) or
+`duckdb`. Documents are still ingested into SQLite with either.
+
+DuckDB is there to be compared with SQLite, and isn't ready for users, so the option is hidden. It
+has the tag `options.TagHidden`: `sq config set` and `sq config get` accept it, as does the
+`--join.engine` flag of `sq` and `sq slq`, but `sq config ls`, `sq config edit` and shell completion show it
+only if it's set. Help and the published schemas never do, so an editor that checks `sq.yml` against its
+schema marks the option as an error. `sq` still accepts it.
+
+DuckDB's columns have strict types, and SQLite's don't. This is what each does with a value that
+doesn't fit:
+
+| Value                                                                 | SQLite                  | DuckDB         |
+| --------------------------------------------------------------------- | ----------------------- | -------------- |
+| Number or boolean in a column of unknown or mixed type                | Kept as it is           | Stored as text |
+| Binary data in a column of any other type, or of unknown type         | Kept as it is           | Error          |
+| Time with nanoseconds, with a UTC offset (time of day), or `24:00:00` | Copied without checking | Error          |
+| Text that isn't a date or a time in a column of that type             | Copied without checking | Error          |
+| Decimal with more digits than the column has                          | Copied without checking | Error          |
+
+The errors come from `ScratchEngine.Holds`, which is checked for each value that's copied if the
+engine's `ChecksCopies` is true. DuckDB's returns false for any value that it doesn't know the
+column to hold. For SQLite, `ChecksCopies` is false, and only the rows that a
+`driver.TableReadPlanner` reads are checked.
 
 ### Pipeline planning and name resolution
 

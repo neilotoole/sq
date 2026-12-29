@@ -1,6 +1,9 @@
 package cli_test
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -59,12 +62,30 @@ func TestJoinEngine_ingest(t *testing.T) {
 	t.Parallel()
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil).Hush().Add(*th.Source(sakila.CSVActor), *th.Source(sakila.SL3))
+	var ingestDB os.FileInfo
 	for _, engine := range []string{"sqlite", "duckdb", "sqlite"} {
 		tr = tr.Reset()
 		require.NoError(t, tr.Exec("slq", "--csv", "--no-header", "--join.engine="+engine,
 			"@sakila_csv_actor.data | join(@sakila_sl3.actor, .actor_id) | count"))
 		require.Equal(t, "200\n", tr.Out.String(), engine)
 		require.NoError(t, tr.Reset().Exec("sql", "--src=@sakila_csv_actor", "SELECT sqlite_version()"))
+
+		// Another ingest would write a new file.
+		var got os.FileInfo
+		require.NoError(t, filepath.WalkDir(tr.Run.Files.CacheDir(), func(fpath string, d fs.DirEntry, err error) error {
+			if err != nil || filepath.Ext(fpath) != ".db" {
+				return err
+			}
+			require.Nil(t, got, "more than one ingest DB")
+			got, err = d.Info()
+			return err
+		}))
+		require.NotNil(t, got)
+		if ingestDB == nil {
+			ingestDB = got
+		}
+		require.True(t, os.SameFile(ingestDB, got), engine)
+		require.Equal(t, ingestDB.ModTime(), got.ModTime(), engine)
 	}
 }
 
@@ -112,6 +133,15 @@ func TestOpt_hidden(t *testing.T) {
 		for _, args := range [][]string{{"config", "get", "join"}, {"config", "set", "join"}} {
 			got := testComplete(t, tr.Reset(), args...)
 			require.Equal(t, want, len(got.values) > 0, args)
+		}
+	}
+
+	// The user names the option, so it's shown even if it isn't set.
+	for _, args := range [][]string{{"config", "get", "-v", key}, {"config", "set", "-D", "-v", key}} {
+		for _, format := range []string{"--text", "--json", "--yaml"} {
+			tr = tr.Reset()
+			require.NoError(t, tr.Exec(append(args, format)...))
+			require.Contains(t, tr.Out.String(), driver.JoinEngineSQLite, "%s %s", args, format)
 		}
 	}
 

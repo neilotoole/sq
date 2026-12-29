@@ -70,6 +70,16 @@ func TestJoin_duckDBInexact(t *testing.T) {
 		{name: "blob_last", tbl: "v", vals: "('a'), (x'ff00')", wantErr: "can't hold binary data exactly"},
 		{name: "blob_first", tbl: "v", vals: "(x'6162'), ('a')", wantErr: "can't hold binary data exactly"},
 		{name: "blob_column", tbl: "v BLOB", vals: "(x'ff00')", want: []any{[]byte{0xff, 0x00}}},
+		{name: "date_text", tbl: "v DATETIME(6)", vals: "('2024-1-2')", wantErr: "can't hold 2024-1-2 exactly"},
+		{name: "date_empty", tbl: "v DATETIME(6)", vals: "('')", wantErr: "@l: column {v}: the scratch database"},
+		{
+			name: "date_text_offset", tbl: "v DATETIME(6)", vals: "('2024-01-02 03:04:05+05')",
+			wantErr: "can't hold 2024-01-02 03:04:05+05 exactly",
+		},
+		{
+			name: "invalid_utf8", tbl: "v TEXT", vals: "(cast(x'ff61' AS TEXT))",
+			wantErr: "@l: column {v}: the scratch database (duckdb) can't hold text that isn't UTF-8 exactly",
+		},
 		{
 			name: "nanoseconds", tbl: "v DATETIME", vals: "('2024-01-02 03:04:05.123456789')",
 			wantErr: "@l: column {v}: the scratch database (duckdb) can't hold 2024-01-02 03:04:05.123456789",
@@ -132,4 +142,34 @@ func TestJoin_sqliteInexact(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sink.Recs, 1)
 	require.Nil(t, sink.Recs[0][0])
+}
+
+// TestJoin_duckDBTimeOffset checks that a join on DuckDB doesn't match times that
+// have different UTC offsets. The scratch column has no offset.
+func TestJoin_duckDBTimeOffset(t *testing.T) {
+	src := &source.Source{Handle: "@d", Location: location.Parse(drivertype.DuckDB,
+		"duckdb://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "d.duckdb")))}
+	for _, engine := range []driver.ScratchEngine{sqlite3.ScratchEngine{}, duckdb.ScratchEngine{}} {
+		th := testh.New(t, testh.OptJoinEngine(engine))
+		grips := th.Grips()
+		grip, err := grips.Open(th.Context, src, driver.ModeReadWrite)
+		require.NoError(t, err)
+		db, err := grip.DB(th.Context)
+		require.NoError(t, err)
+		_, err = db.ExecContext(th.Context, "CREATE OR REPLACE TABLE t AS SELECT * FROM "+
+			"(VALUES (1, '10:11:12+05'::TIMETZ), (2, '10:11:12+00'::TIMETZ)) x(id, v)")
+		require.NoError(t, err)
+
+		coll := th.NewCollection(sakila.SL3)
+		require.NoError(t, coll.Add(src))
+		sink, err := th.QuerySLQWithContext("@d.t:a | join(@sakila_sl3.actor:b, .a.id == .b.actor_id)"+
+			" | join(@d.t:c, .a.v == .c.v) | .a.id, .c.id", &libsq.QueryContext{Collection: coll, Grips: grips})
+		if engine == (duckdb.ScratchEngine{}) {
+			require.ErrorContains(t, err, "@d: column {v}: the scratch database (duckdb) can't hold")
+		} else {
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 2)
+		}
+		require.NoError(t, grips.Close())
+	}
 }
