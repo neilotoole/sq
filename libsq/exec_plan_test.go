@@ -47,7 +47,7 @@ func TestQueryPlan_scratch(t *testing.T) {
 				closed int
 			)
 			newGrips := func() *driver.Grips {
-				grips := driver.NewGrips(th.Registry(), th.Files(), nil, testh.ScratchEngine{
+				grips := driver.NewGrips(th.Registry(), th.Files(), nil, driver.ScratchEngines{Join: testh.ScratchEngine{
 					ScratchEngine: sqlite3.ScratchEngine{},
 					NewSourceFn: func(ctx context.Context, name string) (*source.Source, func() error, error) {
 						fpath = name
@@ -60,7 +60,7 @@ func TestQueryPlan_scratch(t *testing.T) {
 							return clnup()
 						}, err
 					},
-				})
+				}})
 				t.Cleanup(func() { _ = grips.Close() })
 				return grips
 			}

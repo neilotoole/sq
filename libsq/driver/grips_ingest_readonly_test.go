@@ -47,7 +47,7 @@ func newReopenTester(t *testing.T, drvr driver.Driver) *ingestTester {
 	t.Helper()
 	it := newIngestTester(t)
 	it.gs = driver.NewGrips(singleProvider{drvr: drvr}, it.fs, nil,
-		newScratchEngine(func(name string) { it.dbPaths = append(it.dbPaths, name) }))
+		driver.ScratchEngines{Ingest: newScratchEngine(func(name string) { it.dbPaths = append(it.dbPaths, name) })})
 	return it
 }
 

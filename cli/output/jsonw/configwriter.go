@@ -130,7 +130,7 @@ func (w *configWriter) Options(reg *options.Registry, o output.ConfigOptions) er
 		return writeJSON(w.out, w.pr, configValueJSON(map[string]any(o.Values)))
 	}
 
-	opts := reg.Opts()
+	opts := reg.VisibleOpts(o.Values)
 	m := map[string]commonw.VerboseOpt{}
 	for _, opt := range opts {
 		m[opt.Key()] = verboseOptJSON(commonw.NewVerboseOpt(opt, o))

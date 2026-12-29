@@ -11,6 +11,7 @@ import (
 	_ "github.com/neilotoole/sq/drivers" // Load drivers
 	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 func newRootCmd() *cobra.Command {
@@ -106,6 +107,7 @@ See docs and more: https://sq.io`,
 	// the flag because it's not added to the sql subcommand.
 	cmd.Flags().Bool(flag.RenderSQL, false, flag.RenderSQLUsage)
 	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
+	addOptionFlag(cmd.Flags(), driver.OptJoinEngine)
 
 	cmd.Flags().Bool(flag.Version, false, flag.VersionUsage)
 
