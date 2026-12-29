@@ -1323,6 +1323,33 @@ func TestSchemaOverride(t *testing.T) {
 	require.NoError(t, drvr.AlterTableRename(th.Context, db, tbl, tbl+"_new"))
 }
 
+// TestInsert_RejectedWritesNothing verifies that if the server reports that an
+// INSERT failed, none of its rows are written, and that the driver's classifier says
+// so. By itself, SQLite would keep the rows before the one that fails.
+func TestInsert_RejectedWritesNothing(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	drvr, db := th.Open(src).SQLDriver(), th.OpenDB(src)
+	tbl := "gh2378_" + stringz.Uniq8()
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
+	_, err := db.ExecContext(th.Context, fmt.Sprintf("CREATE TABLE %s (id INTEGER UNIQUE ON CONFLICT FAIL)", tbl))
+	require.NoError(t, err)
+
+	execer, err := drvr.PrepareInsertStmt(th.Context, db, tbl, []string{"id"}, 3)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, execer.Close()) })
+	_, err = execer.Exec(th.Context, 1, 2, 1)
+	require.ErrorContains(t, err, "UNIQUE constraint failed")
+	require.Equal(t, driver.ExecErrRejected, driver.ExecErrClassifierFor(drvr)(err, true))
+
+	var count int
+	require.NoError(t, db.QueryRowContext(th.Context, "SELECT count(*) FROM "+tbl).Scan(&count))
+	require.Zero(t, count)
+}
+
 // TestAlterTableColumnKinds_QuotedIdentifier reproduces gh752: a column
 // declared with any of SQLite's four legal identifier-quoting styles
 // (double-quote, single-quote, backtick, square brackets) used to fail the

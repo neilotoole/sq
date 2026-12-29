@@ -552,6 +552,7 @@ func TestCmdTbl_SchemaOverride_SQLite(t *testing.T) {
 				} {
 					_, err := run(schma, args...)
 					require.Error(t, err, "%s: %v", schma, args)
+					require.NotContains(t, err.Error(), "may have been created")
 					requireTables(tbl)
 					requireCount("2", tbl)
 				}

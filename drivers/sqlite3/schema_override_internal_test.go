@@ -123,8 +123,28 @@ func TestSchemaOverride(t *testing.T) {
 	require.Equal(t, 100, queryInt("SELECT seq FROM main.sqlite_sequence WHERE name = 't'"))
 }
 
+// TestTableExists_PragmaNamedTable verifies that a user's table that's named like
+// the pragma that TableExists reads isn't used instead of it.
+func TestTableExists_PragmaNamedTable(t *testing.T) {
+	ctx := context.Background()
+	src := &source.Source{
+		Handle:   "@sl",
+		Location: location.Parse(drivertype.SQLite, Prefix+filepath.ToSlash(filepath.Join(tu.TempDir(t), "t.db"))),
+	}
+	d := &driveri{log: lgt.New(t)}
+	db, err := d.doOpen(ctx, src, driver.ModeReadWrite)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	_, err = db.ExecContext(ctx, "CREATE TABLE pragma_database_list (name TEXT); CREATE TABLE t (id INTEGER)")
+	require.NoError(t, err)
+
+	exists, err := d.withSchema("main").TableExists(ctx, db, "t")
+	require.NoError(t, err)
+	require.True(t, exists)
+}
+
 // TestTruncate_SchemaOverride verifies that Truncate uses the schema of the
-// source, whatever the driver's own is, including to reset the sequence (gh2378).
+// source, whatever the driver's own is, and still resets the sequence (gh2378).
 func TestTruncate_SchemaOverride(t *testing.T) {
 	ctx := context.Background()
 	src := &source.Source{
