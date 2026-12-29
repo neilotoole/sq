@@ -47,6 +47,11 @@ table with a CSV file that you exported from it. For a CSV file, the table's nam
 $ sq diff @sakila/prod.actor @actor.data --data
 ```
 
+Use `--data` here, because the structure is almost always different. Some rows can also look different
+when they aren't: see [Files and other kinds of database](#files-and-other-kinds-of-database).
+
+Give `sq diff` two tables or two sources, and not one of each.
+
 {{< alert icon="🐥" >}}
 `sq diff` is in beta. If you find a problem, please
 [open an issue](https://github.com/neilotoole/sq/issues/new/choose).
@@ -54,19 +59,33 @@ $ sq diff @sakila/prod.actor @actor.data --data
 
 ## Choose what to compare
 
+<span id="--schema"></span><span id="--counts"></span><span id="--overview"></span><span id="--dbprops"></span><span id="--all"></span>
+
 | Flag         | Short | What it compares                                          | Tables | Sources |
 | ------------ | ----- | --------------------------------------------------------- | ------ | ------- |
-| `--schema`   | `-S`  | Structure, such as columns, types and view definitions    | Yes    | Yes     |
+| `--schema`   | `-S`  | Structure, such as columns and types                      | Yes    | Yes     |
 | `--counts`   | `-N`  | Number of rows in each table. Use it with `--schema`      | Yes    | Yes     |
 | `--data`     | `-d`  | [The rows themselves](#--data)                            | Yes    | Yes     |
 | `--overview` | `-O`  | Source details, such as its location and database version | No     | Yes     |
 | `--dbprops`  | `-B`  | Database and server settings                              | No     | Yes     |
-| `--all`      | `-a`  | All of the above. This can be slow, as it reads every row | Yes    | Yes     |
-
-You can combine the flags, except for `--all`. For example, `-SN` compares structure and row counts.
+| `--all`      | `-a`  | All of the above that apply. It can be slow               | Yes    | Yes     |
 
 If you don't use any of these flags, `sq diff` compares the structure and row counts and, for
 sources, the overview. It doesn't compare the rows.
+
+You can combine the flags, except for `--all`. For example, `-SN` compares structure and row counts.
+
+- **`--schema`** compares columns, check constraints, triggers, comments and view definitions. It
+  doesn't compare indexes, foreign keys or unique constraints. To see those, use
+  [`sq inspect`](/docs/inspect).
+- **`--all`** includes the rows, but still stops after 3 differences in each table. To see all of
+  them, use `--all --stop 0`.
+
+{{< alert icon="👉" >}}
+If no flag applies, `sq diff` compares nothing, and exits with `0` even if there are differences.
+This happens if you use `--overview` or `--dbprops` with two tables, or `--counts` without
+`--schema`.
+{{< /alert >}}
 
 ## Compare two tables {#default-behavior}
 
@@ -104,8 +123,8 @@ diff leaves out both. Use `--data` to compare the rows.
 
 ## Compare two databases
 
-To compare everything in two sources, leave out the table names. `sq diff` matches the tables by
-name, and prints a separate diff for each table that's different.
+To compare all the tables in two sources, leave out the table names. `sq diff` matches the tables by
+name, and prints a separate diff for each one that's different.
 
 ```shell {output=diff}
 $ sq diff @sakila/prod @sakila/staging --schema --counts -U1
@@ -143,13 +162,6 @@ sq diff @sakila/prod.staff_list @sakila/staging.staff_list
 The renamed column also shows up in two views that use it. [`-U1`](#--unified-lines) shows only one
 line around each change.
 
-{{< alert icon="👉" >}}
-Without flags, two sources always differ, because the overview includes their handles. With
-`--schema`, they also differ if the databases, or their schemas, have different names, because that
-name is part of each table's full name. To check in a script that two databases hold the same rows,
-use `--data` by itself.
-{{< /alert >}}
-
 To compare the settings of the two servers, use `--dbprops`:
 
 ```shell {output=diff}
@@ -164,10 +176,34 @@ sq diff --dbprops @sakila/prod @sakila/staging
  xmlbinary: base64
 ```
 
+### Check that a copy is complete
+
+Use `--schema` and `--data` together:
+
+```shell
+$ sq diff @sakila/prod @sakila/copy --schema --data
+```
+
+You need both. By itself, `--data` doesn't show that an empty table is missing, or that a column has
+another name. Even together, they don't check [indexes and some constraints](#choose-what-to-compare).
+
+If the databases match, `sq diff` prints nothing, and its [exit status](#exit-status) is `0`. But
+some differences don't mean that the copy is wrong:
+
+- **Handles:** the overview includes each source's handle, so two different sources always differ in
+  it. That's why the command above doesn't include the overview, as `sq diff` does by default.
+- **Database names:** for some databases, such as Postgres, each table's full name includes the name
+  of the database. If the two names differ, `--schema` shows every table as different.
+- **Row order:** if a table doesn't have an integer primary key, the same rows in another order show
+  as changes. See [Row matching](#row-matching).
+
 ## Compare rows {#--data}
 
 Use `--data` (`-d`) to compare the rows, as in the first example on this page. With two sources, it
 compares every table and view, which can be slow.
+
+Columns are compared in order, whatever their names. To find a column that was renamed or moved, use
+`--schema`.
 
 ### Limit the number of differences {#--stop}
 
@@ -244,6 +280,19 @@ $ sq diff @sakila/prod.event @sakila/staging.event --data
 Formats other than `text`, `csv` and `tsv` leave out the unchanged rows around such a change, and
 can sometimes leave out the changed row too. The [exit status](#exit-status) is still `1`.
 
+### Files and other kinds of database
+
+If you compare a table with a file, or with a table in another kind of database, the output can show
+changes that you don't expect:
+
+- **A file has no primary key,** so its rows are [matched by position](#matched-by-position). If one
+  row is missing from the file, every row after it can show as changed.
+- **The same value can be stored in different ways.** For example, one database has `true` where
+  another has `1`, and an empty string that you export to CSV comes back as `NULL`.
+- **Two values can look the same but have different types,** such as a decimal `1.5` and a
+  floating-point `1.5`. With `--format jsonl`, you can see the difference: the first is `"1.5"`, in
+  quotes.
+
 ### Row matching
 
 To compare two tables, `sq diff` first has to decide which rows go together:
@@ -311,19 +360,25 @@ There are some limits:
 
 ## Missing or unreadable tables
 
-| Table                                                                           | Result                                                                    |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| In only one source                                                              | Treats the missing table as empty: every row is shown as removed or added |
-| In neither source                                                               | Reports an error and exits `2`                                            |
-| Listed but unreadable, such as a SQLite view whose underlying table was dropped | Reports an error and exits `2`                                            |
+| Table                                                                                         | Comparing structure                                             | Comparing rows (`--data`)                                     |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- |
+| In only one source                                                                            | Its whole structure shows as removed or added                   | Its rows show as removed or added, up to the [limit](#--stop) |
+| In neither source                                                                             | Error                                                           | Error                                                         |
+| A SQLite view whose underlying table was dropped                                              | Error                                                           | Error                                                         |
+| A SQLite [virtual table](/docs/drivers/sqlite#unreadable-virtual-tables) that `sq` can't open | Compares its definition, and the reason that `sq` can't open it | Error                                                         |
+
+If there's an error, the [exit status](#exit-status) is `2`.
+
+A CSV or JSON file has only one table, `data`. If you compare its structure with a source that has
+other tables, that's an error too.
 
 If you don't have permission to read a table, it can look as if the table doesn't exist:
 
-| Database               | Comparing schemas (the default) | Comparing row data |
-| ---------------------- | ------------------------------- | ------------------ |
-| SQL Server, ClickHouse | Permission error                | Permission error   |
-| Postgres               | Treated as missing              | Permission error   |
-| Oracle                 | Treated as missing              | Treated as missing |
+| Database               | Comparing structure (the default) | Comparing row data |
+| ---------------------- | --------------------------------- | ------------------ |
+| SQL Server, ClickHouse | Permission error                  | Permission error   |
+| Postgres               | Treated as missing                | Permission error   |
+| Oracle                 | Treated as missing                | Treated as missing |
 
 ## Show more or fewer lines {#--unified-lines}
 
@@ -350,12 +405,15 @@ In a script, use the exit status to tell a difference from a failure. It's `0` i
 difference, `1` if there is one, and `2` if `sq diff` reports an error.
 
 ```shell
-sq diff @sakila/prod.actor @sakila/staging.actor --data > actor.diff
-case $? in
+status=0
+sq diff @sakila/prod.actor @sakila/staging.actor --data > actor.diff || status=$?
+case $status in
   0) echo "No differences" ;;
   1) echo "Rows differ: see actor.diff" ;;
   *) echo "The comparison failed" ;;
 esac
 ```
+
+The `|| status=$?` lets the script continue after a difference, even if it uses `set -e`.
 
 For other commands, see [Errors](/docs/errors).
