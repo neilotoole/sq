@@ -173,15 +173,47 @@ var (
 	// expNumRegex matches a number with an exponent. The kind detector returns
 	// text for one that overflows float64, such as "1e309".
 	expNumRegex = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)[eE][+-]?\d+$`)
+
+	// dateRegexes match dates and times that contain letters, in layouts that
+	// the kind detector doesn't know, and so takes for text. A month and a year
+	// alone, such as "Jan 2024", don't match, as that's a common column name.
+	dateRegexes = []*regexp.Regexp{
+		// 01/02/2024 3:04 PM, 2024-01-02 10:00:00 UTC.
+		regexp.MustCompile(`^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}[ T]+\d{1,2}:\d{2}`),
+		// 3:04 PM.
+		regexp.MustCompile(`(?i)^\d{1,2}:\d{2}(:\d{2})? ?[ap]\.?m\.?$`),
+		// 1 Jan 2024, 1-Jan-24, 10/Oct/2023:13:55:36 +0000.
+		regexp.MustCompile(`(?i)^` + weekdayPattern + `\d{1,2}(st|nd|rd|th)?[ /-]+` + monthPattern +
+			`[ ,/-]+(\d{4}|\d{2})([ ,:T]+\d{1,2}:\d{2}.*)?$`),
+		// Jan 2 2024, Wednesday, January 3, 2024.
+		regexp.MustCompile(`(?i)^` + weekdayPattern + monthPattern +
+			`[ /-]+\d{1,2}(st|nd|rd|th)?[ ,/-]+\d{4}([ ,:T]+\d{1,2}:\d{2}.*)?$`),
+		// Jan 3 15:04:05, Wed Jan 3 15:04:05 UTC 2024.
+		regexp.MustCompile(`(?i)^` + weekdayPattern + monthPattern + ` +\d{1,2} +\d{1,2}:\d{2}`),
+	}
+)
+
+const (
+	// weekdayPattern matches an optional weekday and the separator after it.
+	weekdayPattern = `((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?[ ,]+)?`
+	// monthPattern matches the name of a month, or its abbreviation.
+	monthPattern = `(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|` +
+		`sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?`
 )
 
 // isDataValue reports whether s is more likely to be data than a column name:
-// it is of a kind other than text (UUID included), is an email address or a
-// URL, or has no letters, such as "01/02/2024", "$5.00" or a phone number.
+// it is of a kind other than text (UUID included), is a date or time in another
+// layout, is an email address or a URL, or has no letters, such as
+// "01/02/2024", "$5.00" or a phone number.
 func isDataValue(s string) (bool, error) {
 	if !strings.ContainsFunc(s, unicode.IsLetter) ||
 		emailRegex.MatchString(s) || urlRegex.MatchString(s) || expNumRegex.MatchString(s) {
 		return true, nil
+	}
+	for _, re := range dateRegexes {
+		if re.MatchString(s) {
+			return true, nil
+		}
 	}
 
 	d := kind.NewHeaderDetector()
@@ -297,7 +329,8 @@ The fields available in the template are:
 
 For a unique column name, e.g. "first_name" above, ".Recurrence" will be 0.
 For duplicate column names, ".Recurrence" will be 0 for the first instance,
-then 1 for the next instance, and so on.`,
+then 1 for the next instance, and so on. If the resulting name is already
+taken by another column, ".Recurrence" increases until the name is free.`,
 	options.TagSource,
 	options.TagIngestMutate,
 )

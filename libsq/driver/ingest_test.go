@@ -174,3 +174,51 @@ func TestMungeIngestColNames_Collision(t *testing.T) {
 		})
 	}
 }
+
+// TestDetectHeaderRow_TextDates verifies that a date or time in the first row
+// marks it as data when every column is text, including in layouts that sq
+// doesn't ingest as a date, while names that merely mention a month or a
+// number stay a header.
+func TestDetectHeaderRow_TextDates(t *testing.T) {
+	testCases := []struct {
+		val  string
+		want bool
+	}{
+		{"01/02/2024 3:04 PM", false},
+		{"1/2/2024 3:04:05 PM", false},
+		{"2024-01-02 10:00:00 UTC", false},
+		{"2.1.2024 10:00 CET", false},
+		{"1 Jan 2024", false},
+		{"1-Jan-24", false},
+		{"1 Jan 2024 10:00:00 UTC", false},
+		{"2nd January 2024", false},
+		{"10/Oct/2023:13:55:36 +0000", false},
+		{"Jan 2 2024", false},
+		{"January 2, 2024", false},
+		{"Sept. 2, 2024", false},
+		{"Wed Jan 3 2024", false},
+		{"Wednesday, January 3, 2024", false},
+		{"Wed, 03 Jan 2024 15:04:05 GMT", false},
+		{"Wed Jan  3 15:04:05 UTC 2024", false},
+		{"Jan  3 15:04:05", false},
+		{"3:04 PM", false},
+
+		{"May", true},
+		{"March 2024", true},
+		{"Jan 2024 Sales", true},
+		{"1 Jan 2024 Sales", true},
+		{"Mark 1 2024", true},
+		{"Decision 1 2024", true},
+		{"Q1 2024", true},
+		{"2024-01-02 balance", true},
+		{"date", true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.val, func(t *testing.T) {
+			got, err := driver.DetectHeaderRow([][]string{{tc.val, "web"}, {"foo", "db"}, {"bar", "api"}})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
