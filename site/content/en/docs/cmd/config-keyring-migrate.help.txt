@@ -7,8 +7,8 @@ A secret is a password or an access token. For a database server, it's
 anything that "sq ls -v" masks.
 
 A source is skipped if its location has no secret. It's also skipped if
-sq can't tell which part of the location is the secret, or if sq would
-read the location differently with a placeholder in it. In those two
+sq can't tell if the location has a secret, or which part it is, or if
+sq would read the location differently with a placeholder in it. In those two
 cases the secret stays in sq.yml, and the output always lists the
 source. Other skipped sources are listed only with --verbose or, for
 --json, with --dry-run.

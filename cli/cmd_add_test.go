@@ -2270,6 +2270,20 @@ func TestCmdAdd_StoreKeyringConfig_Placeholder(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_StoreKeyringConfig_MissingEntry verifies that sq add can move a secret that's next to a
+// placeholder for an entry that doesn't exist, if it never reads that entry.
+func TestCmdAdd_StoreKeyringConfig_MissingEntry(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.Run.Config.Options["secrets.store"] = "keyring"
+	require.NoError(t, tr.Exec("add", "postgres://alice:hunter2@${keyring:nosuch}/sakila",
+		"--handle", "@h", "--driver", "postgres", "--skip-verify"))
+	src, err := tr.Run.Config.Collection.Get("@h")
+	require.NoError(t, err)
+	require.NotContains(t, src.Location.Reveal(), "hunter2")
+	require.Contains(t, src.Location.Reveal(), "@${keyring:nosuch}/sakila")
+}
+
 // TestCmdAdd_StoreKeyring_Connects verifies that sq connects with the same secrets after sq add or
 // migrate moves them to the keyring.
 func TestCmdAdd_StoreKeyring_Connects(t *testing.T) {

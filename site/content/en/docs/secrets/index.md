@@ -139,6 +139,10 @@ HANDLE       STATUS    DETAIL
 It moves each password or other secret, and leaves the rest of the location in `sq.yml`. For a
 database server, a secret is anything that `sq ls -v` [hides](#redaction).
 
+In the URL of a file, such as a CSV file, a param is a secret only if it has a name that's often used
+for one, such as `token`, `key` or `sig`. If your URL has a secret in another param, put a
+[placeholder](#placeholders) there yourself.
+
 If `sq` can't tell which part of a location is the secret, it lists the source as `skip`, and the
 secret stays in `sq.yml`. Here, the location of `@hr_db` is `mysql://carol:hunt/er2@db.acme.com/hr`.
 The `/` in the password isn't [encoded](#url-encoding), so `sq` can't read it. Correct the location
@@ -188,8 +192,9 @@ $ sq config keyring update j2k7m3pxtz -p
 Password: [ENTER]
 ```
 
-If the password is the user's password in a URL, as here, type the real password. If it's anywhere
-else, type it as the location needs it: see [URL encoding](#url-encoding).
+If the password is the user's password in a URL, as here, type the real password. But for
+[a few URLs](#encode-the-password), such as one with a Unix socket, you have to encode it. If the
+password is anywhere else, type it as the location needs it: see [URL encoding](#url-encoding).
 
 <span id="whole-location"></span>
 
@@ -335,7 +340,7 @@ location: postgres://alice:${keyring:sales_pw}@${env:DB_CLUSTER}.db.acme.com/sal
 ```
 
 Put the whole secret in the placeholder. Any part of it that you type next to the placeholder is
-saved in `sq.yml` as plain text.
+saved in `sq.yml` as plain text, unless [`secrets.store`](/docs/config#secretsstore) is `keyring`.
 
 `sq` doesn't look for placeholders inside a placeholder's value. If the value has `${…}` in it,
 that's ordinary text.
@@ -379,7 +384,14 @@ them depends on where the placeholder is:
   `host=db password=${env:SALES_PW}`, a value that has a space, a quote or a `;` in it can need
   quotes around it, and a `\` before some characters.
 
-There's one exception. In a URL with several servers, if one has a port and the last doesn't, as in `db1:5432,db2`, `sq` uses the user and password as they are too.
+<span id="encode-the-password"></span>
+
+There are some exceptions, where `sq` uses the user and password as they are too. So encode them if
+the URL has any of these:
+
+- Several servers, where one has a port and the last doesn't, as in `db1:5432,db2`.
+- A Unix socket for the server, as in `postgres://alice:${env:SALES_PW}@%2Fvar%2Frun%2Fpostgresql/sales`.
+- A user with a special character that isn't encoded, such as the `^` in `al^ice`.
 
 If you type the password at `sq add`'s `-p` prompt, `sq` always encodes it for you.
 

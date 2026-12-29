@@ -83,11 +83,12 @@ func (d locData) moveType() drivertype.Type {
 	}
 }
 
-const cantTell = "can't tell which part of the location is the secret"
+const cantTell = "can't tell if the location has a secret, or which part it is"
 
-// secretsToMove returns the parts of text, which p was parsed from, that MoveSecrets replaces. None
+// secretsToMove returns the parts of text, which q was parsed from, that MoveSecrets replaces. None
 // has a placeholder in it. It returns an error if it can't tell.
-func (p parsed) secretsToMove(text string) ([]part, error) {
+func (q parsed) secretsToMove(text string) ([]part, error) {
+	p := q
 	isFile := p.syntax == syntaxFile
 	var tail, shift int // The start of the text in p, and what to add to an offset in p.
 	if p.err == nil && p.prefix > 0 {
@@ -190,7 +191,8 @@ func (p parsed) prefixStandIn() string {
 // decode is true, the user or password of a URL is decoded.
 func (p parsed) valueToMove(text string, pt part, decode bool) string {
 	value := secret.Unescape(text[pt.start:pt.end])
-	if !decode || !p.isURL() && p.prefix == 0 || pt.kind != partUser && pt.kind != partPassword {
+	isLogin := pt.kind == partUser || pt.kind == partPassword
+	if !decode || !isLogin || !p.isURL() && p.prefix == 0 {
 		return value
 	}
 	decoded, err := decodeURL(value, span{0, len(value)}, false)

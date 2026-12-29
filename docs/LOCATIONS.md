@@ -259,8 +259,9 @@ function that the caller supplies, and puts the placeholder that this returns in
 - A secret is what `Display` masks. But an empty password isn't one, nor is part of a file's path, or
   a file's param that's probably ordinary, such as `?page=2`.
 - The user or password of a URL is decoded before it's saved, because `Registry.Expand` encodes it.
-  `Expand` can't do that if `net/url` rejects the URL, as it does for the hosts `h1:5432,h2`. So then
-  it's saved as it's typed, and so is any other value.
+  `Expand` can't do that if `net/url` rejects the URL, as it does for the hosts `h1:5432,h2`, a Unix
+  socket such as `%2Fvar%2Frun`, or a user such as `al^ice`. So then it's saved as it's typed, and so
+  is any other value.
 - If the location doesn't parse, or is masked in full, it returns an error and saves nothing.
 - Before it saves anything, it resolves the new location with stand-in values, as
   `ResolveSourceSecrets` would, and compares each part with that of the old one. If any is different,

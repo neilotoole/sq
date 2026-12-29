@@ -283,12 +283,32 @@ func validateAddArgs(cmd *cobra.Command, args []string) error {
 	}
 	if store == flag.AddStoreKeyring {
 		typ := driverFlagType(cmd)
-		if typ == drivertype.None && location.IsSQL(loc) {
-			typ = drivertype.Type(location.Scheme(loc))
+		if typ == drivertype.None {
+			typ = typeForKeyringCheck(loc)
+		}
+		// The path of a database is absolute when its secrets are moved.
+		if loc, err = location.MungeTemplateForDriver(typ, loc); err != nil {
+			return err
 		}
 		return validateKeyringLocation(location.Parse(typ, loc), cmdFlagIsSetTrue(cmd, flag.PasswordPrompt))
 	}
 	return nil
+}
+
+// typeForKeyringCheck returns the driver to read loc as, to check whether it has a secret, before
+// its driver is detected. The path of a file is read as a SQLite database, which can have params.
+func typeForKeyringCheck(loc string) drivertype.Type {
+	switch {
+	case location.IsSQL(loc):
+		return drivertype.Type(location.Scheme(loc))
+	case strings.HasPrefix(loc, string(drivertype.DuckDB)+":"):
+		return drivertype.DuckDB
+	case location.KindOf(secret.Unescape(loc)) == location.KindFile,
+		strings.HasPrefix(loc, string(drivertype.SQLite)+":"):
+		return drivertype.SQLite
+	default:
+		return drivertype.None
+	}
 }
 
 // checkAddPlaceholder returns true if loc has a placeholder. That points at an
@@ -487,7 +507,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		}
 	}
 
-	if err = saveAddedSource(cmd, src, typedLoc, len(entries.ids) > 0); err != nil {
+	if err = saveAddedSource(cmd, src, typedLoc, entries.ids); err != nil {
 		return err
 	}
 	entries.ids = nil // sq.yml refers to them now.
@@ -528,17 +548,28 @@ func pingAddedSource(ctx context.Context, ru *run.Run, drvr driver.Driver, src *
 // because another process may have taken the handle, or changed the active
 // group, since sq add started.
 //
-// Arg newEntries is true if there are keyring entries that were created for src.
-func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc string, newEntries bool) error {
+// Arg newIDs has the ID of each keyring entry that sq add created for src.
+func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc string, newIDs []string) error {
 	return lockUpdateConfig(cmd, func(cfg *config.Config) error {
 		// With both --skip-verify and --driver, sq add never reads an entry that
 		// the user refers to, so the entry doesn't need to exist. An entry that
 		// sq add created always does.
 		neverRead := cmdFlagIsSetTrue(cmd, flag.SkipVerify) && cmdFlagChanged(cmd, flag.AddDriver)
-		if newEntries || !neverRead {
-			if err := requireKeyringEntries(cmd.Context(), src.Location); err != nil {
+		ids := newIDs
+		if !neverRead {
+			refs, err := src.Location.Refs() // This includes newIDs.
+			if err != nil {
 				return err
 			}
+			ids = nil
+			for _, ref := range refs {
+				if ref.Scheme == "keyring" {
+					ids = append(ids, ref.Path)
+				}
+			}
+		}
+		if err := requireKeyringEntries(cmd.Context(), ids); err != nil {
+			return err
 		}
 
 		if !cmdFlagChanged(cmd, flag.Handle) {
@@ -574,27 +605,20 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc string, ne
 	})
 }
 
-// requireKeyringEntries returns an error if loc refers to a keyring entry that
+// requireKeyringEntries returns an error if any of the keyring entries in ids
 // doesn't exist. Until a source that refers to an entry is saved, the entry
 // looks like an orphan to "sq config keyring prune", which could have deleted
 // it since sq add created or verified it. Call requireKeyringEntries with the
 // config lock held: prune takes the lock too, so it can't delete the entry
 // between the check and the save.
-func requireKeyringEntries(ctx context.Context, loc location.Loc) error {
-	refs, err := loc.Refs()
-	if err != nil {
-		return err
-	}
-	for _, ref := range refs {
-		if ref.Scheme != "keyring" {
-			continue
-		}
-		ok, err := keyring.NewStore().Exists(ctx, ref.Path)
+func requireKeyringEntries(ctx context.Context, ids []string) error {
+	for _, id := range ids {
+		ok, err := keyring.NewStore().Exists(ctx, id)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return errz.Errorf("keyring entry was deleted before the source was saved: %s", ref.Path)
+			return errz.Errorf("keyring entry was deleted before the source was saved: %s", id)
 		}
 	}
 	return nil

@@ -61,8 +61,8 @@ anything that [`sq ls -v`](/docs/cmd/ls) hides. It skips a source for one of the
 - **`invalid postgres location`**, or the same for another driver: the output also says what's wrong.
   A common cause is a special character in the password that isn't
   [encoded](/docs/secrets#url-encoding).
-- **`can't tell which part of the location is the secret`:** this too is often a special character that
-  isn't encoded.
+- **`can't tell if the location has a secret, or which part it is`:** this too is often a special
+  character that isn't encoded.
 - **`the location would be read differently with a placeholder for its secret`:** for example, the
   location of a SQLite or DuckDB source was edited by hand, and doesn't have the full path of the
   file, as in `sqlite3:///data/sales.db`.

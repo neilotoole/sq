@@ -52,6 +52,16 @@ func TestLoc_MoveSecrets(t *testing.T) {
 			[]string{"p%40ss"},
 		},
 		{
+			drivertype.Pg, "postgres://alice:p%40ss@%2Fvar%2Frun/d",
+			"postgres://alice:${mock:0}@%2Fvar%2Frun/d",
+			[]string{"p%40ss"},
+		},
+		{
+			drivertype.Pg, "postgres://al^ice:p%40ss@h/d",
+			"postgres://al^ice:${mock:0}@h/d",
+			[]string{"p%40ss"},
+		},
+		{
 			drivertype.Pg, "postgres://alice:p%40ss@h1,h2/d", "postgres://alice:${mock:0}@h1,h2/d",
 			[]string{"p@ss"},
 		},
@@ -123,9 +133,22 @@ func TestLoc_MoveSecrets(t *testing.T) {
 			"duckdb://:memory:?motherduck_token=${mock:0}",
 			[]string{"hunter2"},
 		},
-		{drivertype.CSV, "https://h/x.csv?token=hunter2&page=2", "https://h/x.csv?token=${mock:0}&page=2", []string{"hunter2"}},
+		{
+			drivertype.CSV, "https://h/x.csv?token=hunter2&page=2",
+			"https://h/x.csv?token=${mock:0}&page=2",
+			[]string{"hunter2"},
+		},
+		{
+			drivertype.CSV, "https://h/x.csv?auth=hunter2&token=x9&page=2",
+			"https://h/x.csv?auth=${mock:0}&token=${mock:1}&page=2",
+			[]string{"hunter2", "x9"},
+		},
 		// Either can be the token.
-		{drivertype.CSV, "https://alice:hunter2@h/x.csv", "https://${mock:0}:${mock:1}@h/x.csv", []string{"alice", "hunter2"}},
+		{
+			drivertype.CSV, "https://alice:hunter2@h/x.csv",
+			"https://${mock:0}:${mock:1}@h/x.csv",
+			[]string{"alice", "hunter2"},
+		},
 		{drivertype.CSV, "https://hunter2@h/x.csv", "https://${mock:0}@h/x.csv", []string{"hunter2"}},
 		{drivertype.CSV, "https://h/x.csv?hunter2", "https://h/x.csv?${mock:0}", []string{"hunter2"}},
 		{"mydriver", "https://h/x.xml?token=hunter2", "https://h/x.xml?token=${mock:0}", []string{"hunter2"}},
@@ -182,22 +205,22 @@ func TestLoc_MoveSecrets(t *testing.T) {
 
 // requireMoved verifies that got, the result of loc.MoveSecrets, has the same value as loc once it's
 // resolved, and that it has no secret.
-func requireMoved(t testing.TB, loc, got location.Loc, store *moveStore) {
-	t.Helper()
+func requireMoved(tb testing.TB, loc, got location.Loc, store *moveStore) {
+	tb.Helper()
 	reg := secret.NewRegistry()
 	reg.Register("mock", store)
 	refs, err := loc.Refs()
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	for _, ref := range refs {
 		reg.Register(ref.Scheme, digitResolver{})
 	}
 	// As driver.ResolveSourceSecrets does.
 	resolve := func(template string) string {
 		text, err := reg.Expand(context.Background(), template)
-		require.NoError(t, err)
+		require.NoError(tb, err)
 		if text != template {
 			text, err = location.MungeForDriver(loc.Type(), text)
-			require.NoError(t, err)
+			require.NoError(tb, err)
 		}
 		return text
 	}
@@ -209,13 +232,13 @@ func requireMoved(t testing.TB, loc, got location.Loc, store *moveStore) {
 	}
 	// The texts can differ, because Expand and the user can encode different characters.
 	wantLoc, resolvedLoc := location.ParseLiteral(typ, want), location.ParseLiteral(typ, resolved)
-	require.Equal(t, location.PartValues(wantLoc), location.PartValues(resolvedLoc))
+	require.Equal(tb, location.PartValues(wantLoc), location.PartValues(resolvedLoc))
 
 	again, err := got.MoveSecrets(func(string) (string, error) {
 		return "", errz.New("there's a secret left")
 	})
-	require.NoError(t, err)
-	require.True(t, got.Equal(again))
+	require.NoError(tb, err)
+	require.True(tb, got.Equal(again))
 }
 
 // digitResolver is a secret.Resolver that has the value "7" for any placeholder.
@@ -225,7 +248,7 @@ func (digitResolver) Resolve(context.Context, string) (string, error) { return "
 
 func TestLoc_MoveSecrets_Error(t *testing.T) {
 	const (
-		cantTell = "can't tell which part of the location is the secret"
+		cantTell = "can't tell if the location has a secret, or which part it is"
 		differs  = "the location would be read differently with a placeholder for its secret"
 	)
 	testCases := []struct {
@@ -293,6 +316,8 @@ func TestLoc_MoveSecrets_Which(t *testing.T) {
 		{drivertype.CSV, "https://h/x.csv?format=longervalue", false},
 		{drivertype.CSV, "https://h/x.csv?filter=a%3D1", false},
 		{drivertype.CSV, "https://h/x.csv?sig=x9", true},
+		{drivertype.CSV, "https://h/x.csv?code=x9", true},
+		{drivertype.CSV, "https://h/x.csv?auth=x9", true},
 		{drivertype.CSV, "https://h/x.csv?hunter2", true},
 		{drivertype.CSV, "https://h/x.csv?page=", false},
 		{drivertype.CSV, "https://alice:12/hunter2@h/x.csv", true},
