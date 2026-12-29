@@ -22,6 +22,17 @@ a change that can break a script.
 
 <div class="inspect-changelog">
 
+## Unreleased {#unreleased}
+
+### Source output
+
+These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
+([field reference](/docs/inspect/source)).
+
+- [`location`](/docs/inspect/source#source-location) now shows a placeholder for a password, as in
+  `postgres://alice:${env:PW}@db.acme.com/sales`. Before, it was `xxxxx`. If your script looks for
+  `xxxxx`, allow for a placeholder too. ([#2510])
+
 ## v0.60.0 {#v0-60-0}
 
 Check the keys and value types your scripts read from `--dbprops` on ClickHouse, Oracle, rqlite,
@@ -68,9 +79,6 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
 - With `--expand`, [`location`](/docs/inspect/source#source-location) now masks a secret parameter,
   such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as
   `${a:b}`. Before, the value was shown. To show it, add `--reveal`. ([#2409], [#2493], [#2506])
-- [`location`](/docs/inspect/source#source-location) now shows a placeholder for a password, as in
-  `postgres://alice:${env:PW}@db.acme.com/sales`. Before, it was `xxxxx`. If your script looks for
-  `xxxxx`, allow for a placeholder too. ([#2510])
 
 ### Table output
 

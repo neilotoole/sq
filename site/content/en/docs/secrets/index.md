@@ -198,7 +198,7 @@ password is anywhere else, type it as the location needs it: see [URL encoding](
 
 <span id="whole-location"></span>
 
-In `sq` v0.59.0 and earlier, `--store keyring` and `migrate` put the whole location in the keyring.
+In `sq` v0.60.0 and earlier, `--store keyring` and `migrate` put the whole location in the keyring.
 Such a source still works. In `sq ls -v`, its location is only a placeholder,
 `${keyring:j2k7m3pxtz}`. To change its password, update the entry with the whole location, such as
 `postgres://alice:NEW_PASSWORD@db.acme.com/sales`. To see what's in the entry now, use
