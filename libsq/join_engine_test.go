@@ -124,7 +124,8 @@ func TestJoinEngine_attach(t *testing.T) {
 			for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
 				reg.AddProvider(typ, th.Registry().ProviderFor(typ))
 			}
-			grips := driver.NewGrips(reg, th.Files(), nil, duckdb.ScratchEngine{})
+			grips := driver.NewGrips(reg, th.Files(), nil,
+				driver.ScratchEngines{Ingest: duckdb.ScratchEngine{}, Join: duckdb.ScratchEngine{}})
 			t.Cleanup(func() { _ = grips.Close() })
 			reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
 
@@ -236,7 +237,10 @@ func TestScratchEngine_values(t *testing.T) {
 			kind: kind.UUID, val: "8F3E9C2A-0000-4000-8000-0000000000AB",
 			notHeld: []drivertype.Type{drivertype.DuckDB},
 		},
-		{kind: kind.Unknown, val: int64(7), notHeld: []drivertype.Type{drivertype.DuckDB}},
+		// DuckDB has no untyped column, so it holds these as text.
+		{kind: kind.Unknown, val: int64(math.MaxInt64)},
+		{kind: kind.Unknown, val: 2.5},
+		{kind: kind.Unknown, val: []byte("ab"), notHeld: []drivertype.Type{drivertype.DuckDB}},
 		{kind: kind.Bytes, val: []byte{0x00, 0xff, 'a', '\''}},
 		{kind: kind.Bytes, val: []byte{}},
 	}
@@ -245,7 +249,7 @@ func TestScratchEngine_values(t *testing.T) {
 		t.Run(e.typ.String(), func(t *testing.T) {
 			typ, engine := e.typ, e.engine
 			th := testh.New(t)
-			grips := driver.NewGrips(th.Registry(), th.Files(), nil, engine)
+			grips := driver.NewGrips(th.Registry(), th.Files(), nil, driver.ScratchEngines{Join: engine})
 			t.Cleanup(func() { require.NoError(t, grips.Close()) })
 			scratch, err := grips.NewScratch(th.Context, driver.ScratchJoin)
 			require.NoError(t, err)
@@ -310,6 +314,9 @@ func TestScratchEngine_values(t *testing.T) {
 // whatever its form.
 func requireSameValue(t *testing.T, want, got any) {
 	t.Helper()
+	if s, ok := got.(string); ok && s == fmt.Sprint(want) {
+		return
+	}
 	switch want := want.(type) {
 	case time.Time:
 		require.IsType(t, want, got)

@@ -388,3 +388,21 @@ func TestApplySourceEdit_UppercaseHandle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "/tmp/data2.csv", src2.Location.Reveal())
 }
+
+// TestGetOptionsEditableText_Hidden checks that the text to edit has a hidden
+// option only if it's set.
+func TestGetOptionsEditableText_Hidden(t *testing.T) {
+	reg := &options.Registry{}
+	RegisterDefaultOpts(reg)
+	key := driver.OptJoinEngine.Key()
+	for _, verbose := range []bool{false, true} {
+		got, err := getOptionsEditableText(reg, options.Options{}, verbose)
+		require.NoError(t, err)
+		require.Contains(t, got, driver.OptIngestCache.Key())
+		require.NotContains(t, got, key)
+
+		got, err = getOptionsEditableText(reg, options.Options{key: driver.JoinEngineDuckDB}, verbose)
+		require.NoError(t, err)
+		require.Contains(t, got, key+": "+driver.JoinEngineDuckDB)
+	}
+}

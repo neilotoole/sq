@@ -125,7 +125,8 @@ func (w *configWriter) doPrintOptions(reg *options.Registry, cfg output.ConfigOp
 
 	keys := o.Keys()
 	if pr.Verbose {
-		unset, _ := lo.Difference(reg.Keys(), keys)
+		visible := lo.Map(reg.VisibleOpts(o), func(opt options.Opt, _ int) string { return opt.Key() })
+		unset, _ := lo.Difference(visible, keys)
 		keys = append(keys, unset...)
 	}
 

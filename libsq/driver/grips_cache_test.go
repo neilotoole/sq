@@ -120,7 +120,7 @@ func (g *fakeGrip) isClosed() bool {
 
 func newFakeGrips(reg *secret.Registry) (*driver.Grips, *fakeDriver) {
 	drvr := &fakeDriver{}
-	return driver.NewGrips(&fakeProvider{drvr: drvr}, nil, reg, nil), drvr
+	return driver.NewGrips(&fakeProvider{drvr: drvr}, nil, reg, driver.ScratchEngines{}), drvr
 }
 
 func TestGrips_Reset(t *testing.T) {

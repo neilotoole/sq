@@ -28,8 +28,8 @@ import (
 
 var _ driver.ScratchEngine = ScratchEngine{}
 
-// ScratchEngine implements driver.ScratchEngine. sq uses SQLite for its scratch
-// databases. Only tests use DuckDB so far.
+// ScratchEngine implements driver.ScratchEngine. It's used to execute a query
+// that no single source can if driver.OptJoinEngine is driver.JoinEngineDuckDB.
 type ScratchEngine struct{}
 
 // NewSource implements driver.ScratchEngine. The fpath arg must be an absolute
@@ -90,7 +90,8 @@ func (ScratchEngine) Literal(val any) (lit string, ok bool) {
 	}
 }
 
-// Holds implements driver.ScratchEngine.
+// Holds implements driver.ScratchEngine. A column of kind.Unknown, which holds
+// text, holds a number or a bool as its text. See CreateCopyTable.
 func (ScratchEngine) Holds(knd kind.Kind, val any) bool {
 	switch val := val.(type) {
 	case nil:
@@ -111,9 +112,11 @@ func (ScratchEngine) Holds(knd kind.Kind, val any) bool {
 		default:
 			return true
 		}
+	case []byte:
+		// A text column would hold another form of the bytes.
+		return knd == kind.Bytes
 	default:
-		// See CreateCopyTable: a column of an unknown kind holds text.
-		return knd != kind.Unknown
+		return true
 	}
 }
 
@@ -138,3 +141,6 @@ func holdsTime(knd kind.Kind, t time.Time) bool {
 func holdsYear(t time.Time) bool {
 	return t.Year() >= -290307 && t.Year() <= 294246
 }
+
+// ChecksCopies implements driver.ScratchEngine.
+func (ScratchEngine) ChecksCopies() bool { return true }

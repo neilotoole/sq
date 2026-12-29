@@ -503,19 +503,29 @@ func (p *pipeline) checkScratch() error {
 	return nil
 }
 
-// scratchCheck returns a sqlQuery.check that fails a record of from with a
+// scratchCheck returns a sqlQuery.newCheck that fails a record of from with a
 // value that to, a scratch database whose engine is engine, can't store exactly.
 // The query would otherwise return, or compare, another value.
-func scratchCheck(from, to driver.Grip, engine driver.ScratchEngine) func(record.Meta, record.Record) error {
+func scratchCheck(from, to driver.Grip, engine driver.ScratchEngine) func(record.Meta) func(record.Record) error {
 	engineType := to.Source().Type()
-	return func(recMeta record.Meta, rec record.Record) error {
-		for i, val := range rec {
-			if !engine.Holds(recMeta[i].Kind(), val) {
+	return func(recMeta record.Meta) func(record.Record) error {
+		// These are the kinds that the scratch table is created with. The kind of a
+		// column in recMeta can change when a record is read: see
+		// record.SetKindIfUnknown.
+		kinds := recMeta.Kinds()
+		return func(rec record.Record) error {
+			for i, val := range rec {
+				if engine.Holds(kinds[i], val) {
+					continue
+				}
+				if _, ok := val.([]byte); ok {
+					val = "binary data"
+				}
 				return errz.Errorf("%s: column {%s}: the scratch database (%s) can't hold %v exactly",
 					from.Source().Handle, recMeta[i].Name(), engineType, val)
 			}
+			return nil
 		}
-		return nil
 	}
 }
 

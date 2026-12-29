@@ -46,6 +46,7 @@ func newSLQCmd() *cobra.Command {
 	// it runs the statement as given, with no full-scan check.
 	cmd.Flags().Bool(flag.RenderSQL, false, flag.RenderSQLUsage)
 	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
+	addOptionFlag(cmd.Flags(), driver.OptJoinEngine)
 
 	addQueryVarFlags(cmd)
 

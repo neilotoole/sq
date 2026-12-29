@@ -57,7 +57,7 @@ const scratchConnParams = "?_synchronous=OFF&_journal_mode=MEMORY"
 
 var _ driver.ScratchEngine = ScratchEngine{}
 
-// ScratchEngine implements driver.ScratchEngine. It's the engine that sq uses.
+// ScratchEngine implements driver.ScratchEngine. It's the default engine.
 type ScratchEngine struct{}
 
 // NewSource implements driver.ScratchEngine. The fpath arg must be an absolute
@@ -150,3 +150,7 @@ func (ScratchEngine) Holds(_ kind.Kind, val any) bool {
 		return true
 	}
 }
+
+// ChecksCopies implements driver.ScratchEngine. It returns false, because sq has
+// always let SQLite change some values. For example, it stores NaN as NULL.
+func (ScratchEngine) ChecksCopies() bool { return false }

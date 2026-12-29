@@ -493,8 +493,10 @@ The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go),
   (`NewScratch`).
 - **`ScratchEngine`** is a type of database that `sq` can use for its scratch databases. It
   supplies the database's source, creates the tables that rows are copied to, writes a value as SQL,
-  and says whether a column can hold a value exactly. `sq` uses SQLite's, `sqlite3.ScratchEngine`.
-  DuckDB has one too, which only tests use so far.
+  and says whether a column can hold a value exactly. SQLite and DuckDB have one each,
+  `sqlite3.ScratchEngine` and `duckdb.ScratchEngine`. `driver.ScratchEngines` says which one is used
+  for ingesting documents, and which one for executing queries. Both are SQLite's by default. The
+  [`join.engine`](#the-joinengine-option) option changes the second.
 
 Every driver `sq` ships is registered with the `driver.Registry` in `FinishRunInit`, in
 [`cli/run.go`](../cli/run.go), which is the definitive list. SQL drivers' providers take only a
@@ -528,6 +530,30 @@ ingest it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the p
    the query, such as MySQL's that set a variable. If planning needed that connection to check a
    column, it has already executed the caller's.
 3. It executes the final query, and then any statements that clean up after it.
+
+### The `join.engine` option
+
+`driver.OptJoinEngine` is the engine of the join DB and the ephemeral DB: `sqlite` (the default) or
+`duckdb`. Documents are still ingested into SQLite with either.
+
+DuckDB is there to be compared with SQLite, and isn't ready for users, so the option is hidden. It
+has the tag `options.TagHidden`: `sq config set` and `sq config get` accept it, as does the
+`--join.engine` flag of `sq slq`, but `sq config ls`, `sq config edit` and shell completion show it
+only if it's set. Help and the published schemas never do.
+
+DuckDB's columns have strict types, and SQLite's don't. This is what each does with a value that
+doesn't fit:
+
+| Value                                                         | SQLite                  | DuckDB         |
+| ------------------------------------------------------------- | ----------------------- | -------------- |
+| Number or boolean in a column of unknown or mixed type        | Kept as it is           | Stored as text |
+| Binary data in a column of any other type, or of unknown type | Kept as it is           | Error          |
+| Time with nanoseconds, or in a column of unknown type         | Copied without checking | Error          |
+| Decimal with more digits than the column has                  | Copied without checking | Error          |
+
+The errors come from `ScratchEngine.Holds`, which is checked for each value that's copied if the
+engine's `ChecksCopies` is true. For SQLite that's false, and only the rows that a
+`driver.TableReadPlanner` reads are checked.
 
 [GRAMMAR.md](./GRAMMAR.md#how-slq-becomes-sql) covers the path from SLQ text to a typed
 [`ast.AST`](../libsq/ast/ast.go): a list of segments, each holding nodes such as
