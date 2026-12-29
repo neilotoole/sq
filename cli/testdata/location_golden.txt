@@ -335,22 +335,22 @@
 "location: duckdb:///data/sakila.duckdb?motherduck_token=${env:LOC_REF}"
 
 ### add ms_ado_1
-"location: <cwd>/server=db.example;user id=alice;password=hunter2;database=sakila"
+"location: server=db.example;user id=alice;password=hunter2;database=sakila"
 
 ### add ms_ado_2
-"location: <cwd>/Server=tcp:db.example,1433;Initial Catalog=sakila;User ID=alice;Password=hunter2;Encrypt=True"
+"location: Server=tcp:db.example,1433;Initial Catalog=sakila;User ID=alice;Password=hunter2;Encrypt=True"
 
 ### add ms_ado_3
-"location: <cwd>/server=db.example;user id=alice;password=\"hun;ter2\";database=sakila"
+"location: server=db.example;user id=alice;password=\"hun;ter2\";database=sakila"
 
 ### add ms_fragment_1
 "location: sqlserver://alice:hunter2@db.example?database=sakila&app_token=s3cret#t0ken"
 
 ### add ms_odbc_1
-"location: <cwd>/odbc:server=db.example;user id=alice;password={hunter;2};database=sakila"
+"location: odbc:server=db.example;user id=alice;password={hunter;2};database=sakila"
 
 ### add ms_odbc_2
-"location: <cwd>/odbc:server=db.example;user id=alice;password={hun;t}}er2};database=sakila"
+"location: odbc:server=db.example;user id=alice;password={hun;t}}er2};database=sakila"
 
 ### add ms_pw_1
 "location: sqlserver://u:a#b@h:1/d"
@@ -395,7 +395,7 @@
 "location: sqlserver://h:1433?user id=me@corp"
 
 ### add ms_spec_2
-"location: <cwd>/server=.;password=hunter2"
+"location: server=.;password=hunter2"
 
 ### add ms_tmpl_pw_1
 "location: sqlserver://alice:${env:LOC_PW}@db.example?database=sakila"
@@ -623,19 +623,19 @@
 "location: postgres://alice@${env:HOSTPORT}/db"
 
 ### add pg_spec_20
-"location: <cwd>/host=h password=hunter2"
+"location: host=h password=hunter2"
 
 ### add pg_spec_21
 "location: postgres://localhost?user=alice&password=p@ss"
 
 ### add pg_spec_22
-"location: <cwd>/host=db;user=alice;password=hunter2"
+"location: host=db;user=alice;password=hunter2"
 
 ### add pg_spec_23
 "location: postgres://alice@h/sakila#password=hunter2"
 
 ### add pg_spec_24
-"location: <cwd>/password= user=alice host=h"
+"location: password= user=alice host=h"
 
 ### add pg_spec_3
 "location: postgres://alice@h/db?${env:PARAMS}"
@@ -677,10 +677,10 @@
 "location: postgresql://alice:hunter2@db.example/sakila"
 
 ### add pg_url_keyword_1
-"location: <cwd>/host=db.example port=5432 user=alice password=hunter2 dbname=sakila"
+"location: host=db.example port=5432 user=alice password=hunter2 dbname=sakila"
 
 ### add pg_url_keyword_2
-"location: <cwd>/host=db.example user=alice password='hunter 2' dbname=sakila sslmode=disable"
+"location: host=db.example user=alice password='hunter 2' dbname=sakila sslmode=disable"
 
 ### add pg_url_param_1
 "location: postgres://db.example/sakila?user=alice&password=hunter2"

@@ -358,7 +358,10 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	if loc, err = classifyDatabricksForAdd(cmd, loc, true); err != nil {
 		return err
 	}
-	loc = location.Abs(loc)
+	if !location.IsServer(driverFlagType(cmd)) {
+		// A server's connection string, such as "host=db user=alice", isn't a path.
+		loc = location.Abs(loc)
+	}
 	typedLoc := loc
 	handle, err := handleForAdd(cmd, ru.Config.Collection, loc)
 	if err != nil {
@@ -719,6 +722,9 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ dri
 	// Read password from stdin/prompt if -p was passed.
 	var passwd []byte
 	if cmdFlagIsSetTrue(cmd, flag.PasswordPrompt) {
+		if location.IsServer(typ) && !location.Parse(typ, loc).IsURL() {
+			return loc, "", errz.Errorf("--%s requires a URL location", flag.PasswordPrompt)
+		}
 		if passwd, err = readPassword(ctx, ru); err != nil {
 			return loc, "", err
 		}

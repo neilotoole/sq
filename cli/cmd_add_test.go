@@ -1308,8 +1308,7 @@ func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
 	}{
 		{"${env:PG_BASE}?user=alice&password=" + canary, true},
 		{"host=db user=alice password=" + canary + " dbname=${env:DB}", false},
-		// Without a placeholder, sq add makes it an absolute path.
-		{"host=db user=alice password=" + canary, true},
+		{"host=db user=alice password=" + canary, false},
 	} {
 		for _, format := range []string{"--text", "--verbose", "--json", "--yaml"} {
 			t.Run(tu.Name(tc.loc, format), func(t *testing.T) {
@@ -1321,7 +1320,7 @@ func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
 					require.NoError(t, tr.Reset().Exec("add", "--driver", "postgres", "--skip-verify", tc.loc, format))
 					src, err := tr.Run.Config.Collection.Get(handle)
 					require.NoError(t, err)
-					require.Contains(t, src.Location.Reveal(), tc.loc)
+					require.Equal(t, tc.loc, src.Location.Reveal())
 					require.Contains(t, tr.Out.String(), handle)
 					require.NotContains(t, tr.Out.String(), canary)
 					require.NotContains(t, tr.ErrOut.String(), canary)
@@ -1377,10 +1376,11 @@ func TestCmdAdd_HandleOmitsPassword(t *testing.T) {
 		{"mysql", "alice:hunter2@tcp(${env:H})/sakila", "@source"},
 		{"clickhouse", "//alice:hunter2@${env:H}", "@source"},
 
-		// Without a placeholder, sq add makes one of these an absolute path.
 		{"sqlserver", "server=db;user id=alice;password=hunter2", "@source"},
 		{"sqlserver", "odbc:server=db;password=hunter2", "@source"},
 		{"mysql", "alice:hunter2@tcp(h:3306)/sakila", "@source"},
+		{"sqlserver", "server=db;password=pa$$hunter2", "@source"},
+		{"postgres", "host=db.invalid user=alice password=hunter2", "@source"},
 
 		// With --skip-verify, sq add doesn't check the location.
 		{"sqlserver", "postgres://alice:hunter2@h/d", "@source"},
@@ -1398,10 +1398,39 @@ func TestCmdAdd_HandleOmitsPassword(t *testing.T) {
 			require.NoError(t, tr.Exec("add", "--skip-verify", "--driver", tc.driver, tc.loc))
 			src, err := tr.Run.Config.Collection.Get(tc.want)
 			require.NoError(t, err)
-			got := filepath.ToSlash(src.Location.Reveal()) // On Windows, a path has backslashes.
-			require.True(t, strings.HasSuffix(got, tc.loc), got)
+			require.Equal(t, tc.loc, src.Location.Reveal())
 			require.NotContains(t, tr.Out.String()+tr.ErrOut.String(), "hunter2")
 		})
+	}
+}
+
+// TestCmdAdd_ServerNotPath checks that the working directory is added only to the path of a file.
+func TestCmdAdd_ServerNotPath(t *testing.T) {
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--skip-verify", "--driver", "csv", "actor.csv"))
+	src, err := tr.Run.Config.Collection.Get("@actor")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(wd, "actor.csv"), src.Location.Reveal())
+
+	tr = testrun.New(t.Context(), t, nil).Hush()
+	err = tr.Exec("add", "--driver", "clickhouse", "jdbc:clickhouse://db.invalid/d")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), wd)
+	require.Empty(t, tr.Run.Config.Collection.Handles())
+}
+
+// TestCmdAdd_PasswordNeedsURL checks that sq add doesn't drop a password that it has nowhere to put.
+func TestCmdAdd_PasswordNeedsURL(t *testing.T) {
+	for _, store := range []string{"inline", "keyring"} {
+		tr := testrun.New(t.Context(), t, nil).Hush()
+		tr.PipeStdin("hunter2\n")
+		err := tr.Exec("add", "--skip-verify", "--driver", "postgres", "--store", store, "-p",
+			"host=db.invalid user=alice")
+		require.ErrorContains(t, err, "requires a URL location")
+		require.Empty(t, tr.Run.Config.Collection.Handles())
 	}
 }
 
