@@ -85,7 +85,7 @@ func TestLocationError(t *testing.T) {
 		},
 		{drivertype.Oracle, "oracle://a@h:1/d?wallet=/hunter2", fileErr, rejects("oracle"), ""},
 		{drivertype.Rqlite, "rqlite://a:hunter2@h/d?level=x", libErr, rejects("level"), "invalid param {level}"},
-		// sq has no grammar for these.
+		// The location has no param {level}, because the login can hide it, or there's no driver.
 		{drivertype.DuckDB, "duckdb://a:hunter2@h/d?level=x", libErr, rejects("level"), ""},
 		{drivertype.None, "a:hunter2", libErr, rejects("a"), ""},
 	}

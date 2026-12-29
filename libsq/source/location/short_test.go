@@ -78,7 +78,7 @@ func TestShort_Password(t *testing.T) {
 			`odbc:server=db;App Name={report;Password=preview};Password={synthetic}};tail}`,
 			"synthetic};tail", `odbc:server=db;App Name=xxxxx;Password=xxxxx`,
 		},
-		// sq can't connect with go-sql-driver's own format, so it has no grammar.
+		// sq can't connect with go-sql-driver's own format, so the grammar rejects it.
 		{
 			"mysql slash", drivertype.MySQL,
 			`reader:synthetic/part@tcp(localhost:3306)/reports?token=hidden`,

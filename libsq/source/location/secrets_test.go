@@ -221,7 +221,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		// pgx rejects this.
 		{pg, "postgres://alice@h/d?hunter2", nil, `"hunter2"`, `"xxxxx"`},
 
-		// Drivers with no grammar.
+		// Other forms of login.
 		{
 			drivertype.MySQL, "mysql://alice:p%40ss1@db.example/sales",
 			[]string{"p@ss1"},
