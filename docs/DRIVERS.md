@@ -102,7 +102,8 @@ past drivers shipped without some of them. Work through the list.
    connect. Pass `src.Location` itself to logs and errors. Lint allows `Reveal` everywhere in
    `drivers/`, so a review has to check where the text goes.
    [Source locations](./LOCATIONS.md) says which method to use where, and how to add a grammar.
-   Only Postgres has one so far. For a driver without one, parsing and masking are in
+   Each driver has one, and a new driver needs one too. If your driver's library parses URLs with
+   `net/url`, you don't have to write a parser. Then, in
    [`location.go`](../libsq/source/location/location.go):
    - Add the URL scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`. Add a scheme to
      `fileDBSchemes` only if its bare `scheme:path` form names a database file.
@@ -123,9 +124,9 @@ past drivers shipped without some of them. Work through the list.
      must the error it wraps ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's
      paths leaking them). `net/url` errors quote the whole URL, and their cause can quote part of a
      password as a port. Wrap `httpz.URLErrorReason(err)` instead of the `net/url` or dburl error.
-     If the driver's library parses the location itself, call `url.Parse` first, and if the driver
-     changes the location before passing it on, such as its scheme, mask the library's parse error
-     too.
+     If the driver's library parses the location itself, call `url.Parse` first, so that you can
+     give that reason. Don't show or wrap an error from the library's own parser: see
+     [Secrets in errors](#secrets-in-errors).
    - Add each form of location that the driver accepts to
      [`corpus.txt`](../testh/loccorpus/corpus.txt). For a SQL driver, also add a
      `TestConnect_Golden` that records what the driver passes to its library, as in
@@ -612,14 +613,80 @@ or `Schema` ([#652](https://github.com/neilotoole/sq/issues/652),
 #### Secret placeholders
 
 At `sq add`, `ValidateSource` may receive a location that still holds `${...}` secret
-references, such as `${env:PGPASS}`, or that is one whole reference, such as `${keyring:...}`
-from `sq add --store keyring`. Find references with `src.Location.Refs()` rather than looking for
+references, such as `${env:PGPASS}`, or `${keyring:...}` from `sq add --store keyring`. It can also be
+one whole reference. Find references with `src.Location.Refs()` rather than looking for
 `${`, since `$${` is an escape. Then either skip the checks that need the resolved text, as
 ClickHouse and rqlite do, or validate the template with each reference replaced by a stand-in, as
 Databricks and BigQuery do, deferring a whole-location reference to connect time. Otherwise
 `sq add --store keyring` breaks ([#766](https://github.com/neilotoole/sq/issues/766)). `sq`
 resolves references when it opens the source (`driver.ResolveSourceSecrets`), so a driver
 needn't.
+
+#### Secrets in errors
+
+`sq` masks a source's secrets in errors and logs, so a driver returns the errors from connecting or
+running a query as usual. [Errors and logs](./LOCATIONS.md#errors-and-logs) has the rules. But `sq`
+can mask only the text that it knows is secret, so a driver has to do these itself:
+
+- **Parse the location before connecting,** with the library's own parser. Then you can tell a
+  parsing error from the errors that come later.
+- **Never show the library's parsing error.** It can quote any piece of the location, such as the
+  part of a password after an unescaped `@`. If the driver has a
+  [grammar](./LOCATIONS.md#adding-a-grammar), return `driver.LocationError` instead, as below.
+  Otherwise, return a fixed message. Don't wrap the library's error.
+- **Add the password that the library reads to `Provider.Scrubber`.** It can come from outside the
+  location, such as from an envar or a password file. Leave it out if it's the same as the user, a
+  host, the database or the driver's name, because an error has to be able to name those. Set the
+  field where the driver is registered, in `cli/run.go` and `testh/testh.go`.
+
+[`driver.LocationError`](../libsq/driver/location.go) finds the reason. MySQL's driver calls it like
+this:
+
+```go
+func locationError(src *source.Source, err error) error {
+	accepts := func(text string) bool {
+		dsn, parseErr := dsnFromText(text, true)
+		if parseErr == nil {
+			_, parseErr = mysql.ParseDSN(dsn)
+		}
+		return parseErr == nil
+	}
+	return driver.LocationError(src, err, accepts,
+		"interpolateParams cannot be used with unsafe charsets",
+		"invalid DSN: did you forget to escape a param value?",
+	)
+}
+```
+
+- `accepts` says if the library can parse a location. `LocationError` calls it with one param left
+  out at a time, so it must not connect, or change anything.
+- The strings at the end are errors of the library that have fixed text, with nothing from the
+  location in them.
+
+The error starts with `invalid source location for @h`. What follows is the first of these that
+applies:
+
+| If                                                                                  | Reason                                  |
+| ----------------------------------------------------------------------------------- | --------------------------------------- |
+| The library's error is one of those strings                                         | That string                             |
+| `sq`'s parser rejects the location too                                              | Its reason: `invalid port at byte 15`   |
+| The location is [ambiguous](./LOCATIONS.md#ambiguous-locations)                     | None                                    |
+| The library accepts the location without one of its params, and the param has a `=` | The param's name: `invalid param {tls}` |
+| Anything else, such as two bad params                                               | None                                    |
+
+- The name of a param is as it's typed, and its value is never shown. If the library's error is
+  about a file, the operating system's reason follows, as in
+  `invalid param {wallet}: no such file or directory`.
+- It's the first param without which the library accepts the location, so another one can be wrong.
+  If the `wallet password` of an Oracle location is wrong, the error names `wallet`.
+- If the library also reads an envar, check that first. A bad value of `MSSQL_USE_EPA` makes
+  go-mssqldb reject every location, so SQL Server's driver gives an error that names the envar.
+
+Postgres, SQL Server, MySQL, ClickHouse and Oracle do all of this. Postgres doesn't use
+`LocationError`, because pgx says which param is wrong: see `configParseError` in
+[`errors.go`](../drivers/postgres/errors.go). The others don't do all of it yet: rqlite and DuckDB,
+for example, can quote the value of a param, with the secrets that `sq` knows masked. That's part of
+the work on the location model in [#2101](https://github.com/neilotoole/sq/issues/2101).
 
 #### Optional hooks
 
@@ -640,6 +707,9 @@ These are optional, and only some drivers need them:
   error code alone is ambiguous.
 - **[`driver.Scripter`](../libsq/driver/script.go)**: lets `sq sql --script` run SQL scripts.
   Without it, `--script` is an error. Every SQL driver implements it, in its `script.go`.
+  `sq sql` also uses it for its SQL argument. Several statements run as a script does. A single one
+  runs with `libsq.ExecStmt`, which calls neither `Start` nor `TxOpen`. If the argument can't be
+  split, or `Classify` returns an error, `sq` sends it to the database whole.
 
   `sq` runs a script as written. It sends the script's statements in order, on one connection,
   without changing them, and sends nothing of its own until the last one has completed. In
@@ -672,7 +742,14 @@ These are optional, and only some drivers need them:
     whose data is in the script. ClickHouse's `INSERT INTO t FORMAT CSV` doesn't need it: with
     `InsertData`, the data is part of the statement. `QueryArgs` is for a `database/sql` driver
     that needs options for the queries of a script. rqlite's chooses the server's endpoint. Leave them
-    nil otherwise.
+    nil otherwise. For a single statement, `sq` calls `QueryArgs` only if `Classify` sets
+    `StmtClass.QueryArgs`, for a query that doesn't work without the options.
+    `StmtClass.QueryAlone` is for a statement whose rows aren't printed in a script, but are for a
+    single statement, such as Databricks's `SET`.
+  - `IsPartial` is for a dialect where a statement can have semicolons in its body that the rules
+    split at, unless the script says otherwise. MySQL's returns true for the start of a
+    `CREATE PROCEDURE` with a `BEGIN ... END` body, which needs `DELIMITER` in a script. `sq` then
+    sends an SQL argument whole. Leave it nil otherwise.
   - `Affected` is for a database where one query can both change rows and return others. `ErrLine`
     finds the line of an error in a long statement. SQL Server uses both, because its statements are
     batches, and BigQuery because of its `BEGIN ... END` blocks. Leave them nil otherwise.
@@ -702,10 +779,12 @@ These are optional, and only some drivers need them:
 - **Name resolution** in the `Renderer`, for an engine that gives a name another meaning than the
   default SQL expects. `HavingAlias` (MySQL, MariaDB and BigQuery) names a result column in a
   `HAVING` by its alias. `ResultColsFirst` (BigQuery) is for an engine where a result column hides a
-  column of the same name in a `GROUP BY` or `HAVING`. `FromAliasPrefix` (BigQuery) gives each table
-  an alias, for an engine where a table's name hides its column of the same name. `InputHasCol`
-  (MySQL, MariaDB and BigQuery) asks the database whether a column exists, when the query doesn't
-  show it.
+  column of the same name in a `GROUP BY` or `HAVING`. `HavingArgsPreferResult` (DuckDB) is for an
+  engine where it does so only in the arguments of a function in a `HAVING`. `SelectAliasesFirst`
+  (ClickHouse) is for an engine where an alias hides a column of the same name in the select list.
+  `FromAliasPrefix` (BigQuery) gives each table an alias, for an engine where a table's name hides
+  its column of the same name. `InputHasCol` (MySQL, MariaDB, BigQuery and DuckDB) asks the database
+  whether a column exists, when the query doesn't show it.
 
 #### SLQ rendering
 
@@ -748,8 +827,8 @@ is ingested into. The document source's own overrides don't apply there, so don'
 `driver.DefaultQualifyTable` with it.
 
 The name is only for queries. A driver's methods that change a table, such as `DropTable`, get a plain
-name. If the table's schema has to be in the SQL, the driver adds it, as Postgres, SQL Server and DuckDB
-do.
+name. If the table's schema has to be in the SQL, the driver adds it, as Postgres, SQL Server, DuckDB,
+SQLite and rqlite do.
 
 #### Engines without SQL
 
@@ -845,6 +924,7 @@ Key considerations:
   scratch database. After the ingest, the scratch database is closed and reopened read-only, if
   its driver implements `driver.ReadOnlyReopener`, so that a query can't change the ingested data.
   An ingest func must not keep using the `Grip` that it's given after it returns.
+  The document's own `Grip` returns the scratch `Grip`'s `QualifyTable` and `BackingSource`.
   See `Open` in [`csv.go`](../drivers/csv/csv.go) and
   [`csv/ingest.go`](../drivers/csv/ingest.go).
 - **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It

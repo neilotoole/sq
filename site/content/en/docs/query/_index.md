@@ -192,13 +192,13 @@ alice  90
 bob    85
 ```
 
-As with any CSV or TSV data, `sq` can [miss a header row](/docs/detect#header-row), for example when
-every column is text. It then names the columns `A`, `B`, and so on. Add `--ingest.header` to use
-the first row as the header:
+As with any CSV or TSV data, `sq` can get the [header row](/docs/detect#header-row) wrong. If every
+column is text, it can take the first row of data for a header. If your data has no header, add
+`--ingest.header=false`, and `sq` names the columns `A`, `B`, and so on:
 
 ```shell
-$ printf 'name,city\nalice,Paris\nbob,Oslo\n' | sq --ingest.driver csv --ingest.header '.data'
-name   city
+$ printf 'alice,Paris\nbob,Oslo\n' | sq --ingest.driver csv --ingest.header=false '.data'
+A      B
 alice  Paris
 bob    Oslo
 ```

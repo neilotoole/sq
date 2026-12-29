@@ -42,7 +42,7 @@ on its own, it just prints help. Use one of its subcommands:
 | [`sq config keyring update`](/docs/cmd/config-keyring-update)   | Rotate the value at an existing `PATH`.                        |
 | [`sq config keyring get`](/docs/cmd/config-keyring-get)         | Check an entry exists; with `--reveal`, print its value.       |
 | [`sq config keyring rm`](/docs/cmd/config-keyring-rm)           | Delete an entry. Does not touch sources that reference it.     |
-| [`sq config keyring migrate`](/docs/cmd/config-keyring-migrate) | Move inline-password sources to the keyring in bulk.           |
+| [`sq config keyring migrate`](/docs/cmd/config-keyring-migrate) | Move the secrets in `sq.yml` to the keyring.                   |
 
 ## Orphaned and missing entries
 

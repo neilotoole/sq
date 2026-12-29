@@ -7,6 +7,8 @@ import (
 	gocql "github.com/apache/cassandra-gocql-driver/v2"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -75,5 +77,13 @@ func TestClusterConfig_errors(t *testing.T) {
 			require.ErrorContains(t, err, tc.wantErr)
 			require.NotContains(t, err.Error(), "s3cret")
 		})
+	}
+}
+
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	for key := range (&driveri{}).ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.Cassandra, key), key)
 	}
 }

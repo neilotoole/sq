@@ -108,6 +108,10 @@ func renderTableMeta2YAML(showRowCounts bool, tm *metadata.Table) (string, error
 		CheckConstraints []*metadata.CheckConstraint `json:"check_constraints,omitempty" yaml:"check_constraints,omitempty"`
 		Triggers         []*metadata.Trigger         `json:"triggers,omitempty" yaml:"triggers,omitempty"`
 		ViewDefinition   string                      `json:"view_definition,omitempty" yaml:"view_definition,omitempty"`
+		// Error and Definition are set only for a table that couldn't be read.
+		// Without them, any two such tables would compare as equal.
+		Error      string `json:"error,omitempty" yaml:"error,omitempty"`
+		Definition string `json:"definition,omitempty" yaml:"definition,omitempty"`
 	}
 
 	tmr := &tableMeta{
@@ -124,6 +128,8 @@ func renderTableMeta2YAML(showRowCounts bool, tm *metadata.Table) (string, error
 		CheckConstraints: tm.CheckConstraints,
 		Triggers:         tm.Triggers,
 		ViewDefinition:   tm.ViewDefinition,
+		Error:            tm.Error,
+		Definition:       tm.Definition,
 	}
 
 	if showRowCounts {

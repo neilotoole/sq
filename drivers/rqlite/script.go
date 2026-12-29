@@ -3,6 +3,7 @@ package rqlite
 import (
 	"context"
 	"database/sql"
+	"slices"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
@@ -55,5 +56,16 @@ func (s *script) classify(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 			"%s is not supported: rqlite runs each statement in its own transaction", stmt.Verb,
 		)
 	}
-	return driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor), nil
+	class := driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor)
+	// The /db/query endpoint refuses what writes. For another query, it's used if the query
+	// isn't in a script, because /db/request needs more permissions. See unifiedQuery.
+	class.QueryArgs = class.Query && class.ChangesRows
+	if stmt.Verb == "PRAGMA" {
+		toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.SQLite())
+		if err != nil {
+			return driver.StmtClass{}, err
+		}
+		class.QueryArgs = slices.Contains(toks, "=")
+	}
+	return class, nil
 }

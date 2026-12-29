@@ -65,11 +65,14 @@ func TestQueryFuncClassScratch(t *testing.T) {
 	// The join DB is DuckDB, although both sources aren't. Its max(x, n) is an
 	// aggregate.
 	opens := 0
-	scratch := func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
-		opens++
-		return duckdb.NewScratchSource(ctx, fpath)
+	scratch := testh.ScratchEngine{
+		ScratchEngine: duckdb.ScratchEngine{},
+		NewSourceFn: func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
+			opens++
+			return duckdb.ScratchEngine{}.NewSource(ctx, fpath)
+		},
 	}
-	grips := driver.NewGrips(th.Registry(), th.Files(), nil, scratch)
+	grips := driver.NewGrips(th.Registry(), th.Files(), nil, driver.ScratchEngines{Join: scratch})
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
 	q := sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id) | .[0:3] | _max(.film_id, 2)"
@@ -103,7 +106,7 @@ func TestQueryFuncClassValidation(t *testing.T) {
 	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
 		reg.AddProvider(typ, th.Registry().ProviderFor(typ))
 	}
-	grips := driver.NewGrips(reg, th.Files(), nil, nil)
+	grips := driver.NewGrips(reg, th.Files(), nil, driver.ScratchEngines{})
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
 	for _, suffix := range []string{
@@ -186,23 +189,19 @@ func TestQueryFuncClassCachedSQL(t *testing.T) {
 func TestQueryFuncClassCachedDocument(t *testing.T) {
 	th := testh.New(t)
 	coll := th.NewCollection(sakila.CSVActor)
-	newScratch := sqlite3.NewScratchSource
-	scratch := func(ctx context.Context, fpath string) (*source.Source, func() error, error) {
-		return newScratch(ctx, fpath)
-	}
 	reg := driver.NewRegistry(th.Log())
 	reg.AddProvider(drivertype.SQLite, th.Registry().ProviderFor(drivertype.SQLite))
 	reg.AddProvider(drivertype.DuckDB, th.Registry().ProviderFor(drivertype.DuckDB))
-	grips := driver.NewGrips(reg, th.Files(), nil, scratch)
+	grips := driver.NewGrips(reg, th.Files(), nil,
+		driver.ScratchEngines{Ingest: sqlite3.ScratchEngine{}, Join: duckdb.ScratchEngine{}})
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 	reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
 	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
 
-	// Ingest into SQLite, then change the type of scratch database.
-	// The cached CSV still runs on SQLite, where total is an aggregate.
+	// The CSV is ingested into SQLite, where total is an aggregate, although
+	// queries that no single source can execute run on DuckDB.
 	_, err := th.QuerySLQWithContext(sakila.CSVActor+".data | count", qc)
 	require.NoError(t, err)
-	newScratch = duckdb.NewScratchSource
 	fresh, err := grips.OpenEphemeral(th.Context)
 	require.NoError(t, err)
 	require.Equal(t, drivertype.DuckDB, fresh.SQLDriver().Dialect().Type)

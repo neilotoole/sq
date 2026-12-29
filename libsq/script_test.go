@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -922,4 +924,193 @@ func TestExecScript_ReadError(t *testing.T) {
 	_, err := libsq.ExecScript(st.th.Context, st.grip, r, st.opts())
 	require.ErrorIs(t, err, os.ErrPermission)
 	require.EqualError(t, err, "s.sql:2: statement 2 failed (1 completed): permission denied")
+}
+
+// execStmt runs text, which has one statement, with libsq.ExecStmt.
+func (st *scriptTest) execStmt(t *testing.T, grip driver.Grip, text string) (libsq.StmtResult, error) {
+	t.Helper()
+	rules := grip.SQLDriver().(driver.Scripter).ScriptSupport().Rules
+	stmt, err := sqlsplit.New(strings.NewReader(text), rules).Next()
+	require.NoError(t, err)
+	return libsq.ExecStmt(st.th.Context, grip, stmt, st.opts().NewRecordWriter)
+}
+
+func TestExecStmt(t *testing.T) {
+	for _, tc := range []struct {
+		stmt     string
+		wantErr  string
+		wantRecs []int // The number of records in each result.
+		affected int64
+		wantRows int64 // The number of rows in the table afterward.
+	}{
+		{stmt: "SELECT a FROM t", wantRecs: []int{2}, wantRows: 2},
+		{stmt: "SELECT a FROM t WHERE a > 5;", wantRecs: []int{0}, wantRows: 2},
+		{stmt: "DELETE FROM t WHERE a = 1 RETURNING a", wantRecs: []int{1}, affected: 1, wantRows: 1},
+		{stmt: "INSERT INTO t VALUES (3), (4)", affected: 2, wantRows: 4},
+		{stmt: "PRAGMA foreign_keys=1", wantRows: 2},
+		{stmt: "BEGIN", wantRows: 2},
+		{stmt: "SELECT nope", wantErr: "SQL query against @script failed: SELECT nope: no such column: nope", wantRows: 2},
+		{
+			stmt:     "INSERT INTO nope VALUES (1)",
+			wantErr:  "SQL stmt against @script failed: INSERT INTO nope VALUES (1): no such table: nope",
+			wantRows: 2,
+		},
+	} {
+		t.Run(tc.stmt, func(t *testing.T) {
+			st := newScriptTest(t)
+			_, err := st.exec("CREATE TABLE t(a); INSERT INTO t VALUES (1), (2);")
+			require.NoError(t, err)
+			got, err := st.execStmt(t, st.grip, tc.stmt)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tc.wantErr)
+			}
+			require.Equal(t, libsq.StmtResult{Results: len(tc.wantRecs), Affected: tc.affected}, got)
+			var recs []int
+			for _, sink := range st.sinks {
+				recs = append(recs, len(sink.Recs))
+			}
+			require.Equal(t, tc.wantRecs, recs)
+			require.Equal(t, tc.wantRows, st.rowCount(t))
+		})
+	}
+}
+
+// TestExecStmt_SendsOnlyStmt verifies that ExecStmt sends the statement as written,
+// with the comments before it, and that it doesn't call Start or TxOpen.
+// TestExecStmt_Unknown verifies that if a statement could have changed rows, but there's
+// no count of them, ExecStmt doesn't say that it's zero.
+func TestExecStmt_Unknown(t *testing.T) {
+	const unknown = dialect.RowsAffectedUnsupported
+	for _, tc := range []struct {
+		stmt  string // What Classify and ExecStmt go by.
+		class driver.StmtClass
+		want  int64
+	}{
+		{"SELECT 1 INTO x", driver.StmtClass{Query: true}, unknown},
+		{"CALL p()", driver.StmtClass{Query: true}, unknown},
+		{"CALL p()", driver.StmtClass{}, unknown},
+		{"EXECUTE p", driver.StmtClass{Query: true}, unknown},
+		{"BEGIN p(); END;", driver.StmtClass{Query: true}, unknown},
+		{"ALTER TABLE t REBUILD PARTITION p", driver.StmtClass{Query: true}, unknown},
+		{"ALTER TABLE t ADD a INT", driver.StmtClass{}, 0},
+		{"BEGIN;", driver.StmtClass{Query: true}, 0},
+		{"DROP TABLE t", driver.StmtClass{Query: true}, 0},
+		{"DELETE FROM t RETURNING a", driver.StmtClass{Query: true, ChangesRows: true}, 0},
+	} {
+		t.Run(tc.stmt, func(t *testing.T) {
+			st := newScriptTest(t)
+			grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
+				support.Rules = sqlsplit.Oracle()
+				if !strings.HasSuffix(tc.stmt, "END;") {
+					support.Rules = sqlsplit.SQLite()
+				}
+				support.Classify = func(sqlsplit.Stmt) (driver.StmtClass, error) { return tc.class, nil }
+			}}
+			rules := grip.SQLDriver().(driver.Scripter).ScriptSupport().Rules
+			stmt, err := sqlsplit.New(strings.NewReader(tc.stmt), rules).Next()
+			require.NoError(t, err)
+			stmt.Lead, stmt.Text = "", "PRAGMA foreign_keys=1 -- "+stmt.Text // It has no result.
+			got, err := libsq.ExecStmt(st.th.Context, grip, stmt, st.opts().NewRecordWriter)
+			require.NoError(t, err)
+			require.Equal(t, libsq.StmtResult{Affected: tc.want}, got)
+		})
+	}
+}
+
+// TestExecStmt_QueryAlone verifies that StmtClass.QueryAlone is for ExecStmt, and not
+// for a script.
+func TestExecStmt_QueryAlone(t *testing.T) {
+	st := newScriptTest(t)
+	grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
+		support.Classify = func(sqlsplit.Stmt) (driver.StmtClass, error) {
+			return driver.StmtClass{QueryAlone: true}, nil
+		}
+	}}
+	got, err := st.execStmt(t, grip, "SELECT 1")
+	require.NoError(t, err)
+	require.Equal(t, 1, got.Results)
+	res, err := libsq.ExecScript(st.th.Context, grip, strings.NewReader("SELECT 1"), st.opts())
+	require.NoError(t, err)
+	require.Zero(t, res.Results)
+}
+
+// TestExecStmt_ErrorText verifies that the error says "stmt" or "query" by what the
+// dialect says, and not by how the statement runs.
+func TestExecStmt_ErrorText(t *testing.T) {
+	st := newScriptTest(t)
+	grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
+		support.Classify = func(sqlsplit.Stmt) (driver.StmtClass, error) { return driver.StmtClass{Query: true}, nil }
+	}}
+	_, err := st.execStmt(t, grip, "DROP TABLE nope")
+	require.EqualError(t, err, "SQL stmt against @script failed: DROP TABLE nope: no such table: nope")
+}
+
+func TestExecStmt_SendsOnlyStmt(t *testing.T) {
+	for _, stmt := range []string{"/*+ a */ SELECT 1;", "/*+ a */ CREATE TABLE t(a);"} {
+		t.Run(stmt, func(t *testing.T) {
+			st := newScriptTest(t)
+			db, err := st.grip.DB(st.th.Context)
+			require.NoError(t, err)
+			rec := &recordingConnector{db: db}
+			recDB := sql.OpenDB(rec)
+			t.Cleanup(func() { require.NoError(t, recDB.Close()) })
+			grip := supportGrip{dbGrip{Grip: st.grip, db: recDB}, func(support *driver.ScriptSupport) {
+				support.Start = func(*sql.Conn) (func(context.Context), error) { return nil, errors.New("started") }
+				support.TxOpen = func(context.Context, *sql.Conn) (bool, error) { return true, nil }
+			}}
+			_, err = st.execStmt(t, grip, stmt+" -- b")
+			require.NoError(t, err)
+			require.Equal(t, []string{stmt}, rec.sent)
+		})
+	}
+}
+
+// TestExecStmt_ClassifyError verifies that the error says that nothing has run, and
+// whether the statement could run without ExecStmt.
+func TestExecStmt_ClassifyError(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+		want  bool // Whether it's an ErrStmtClass.
+	}{
+		{"not_in_script", errors.New("not in a script"), true},
+		{"client_data", sqlsplit.NewClientDataError("COPY is not supported"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScriptTest(t)
+			grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
+				support.Classify = func(sqlsplit.Stmt) (driver.StmtClass, error) { return driver.StmtClass{}, tc.cause }
+			}}
+			_, err := st.execStmt(t, grip, "CREATE TABLE t(a)")
+			require.ErrorIs(t, err, tc.cause)
+			require.Equal(t, tc.want, errors.Is(err, libsq.ErrStmtClass))
+			_, err = st.exec("CREATE TABLE t(a)")
+			require.NoError(t, err, "the statement must not have run")
+		})
+	}
+}
+
+// TestExecStmt_QueryArgs verifies that ScriptSupport.QueryArgs is used only for a
+// statement that needs it.
+func TestExecStmt_QueryArgs(t *testing.T) {
+	for _, needed := range []bool{false, true} {
+		t.Run(strconv.FormatBool(needed), func(t *testing.T) {
+			st := newScriptTest(t)
+			var called bool
+			grip := supportGrip{st.grip, func(support *driver.ScriptSupport) {
+				support.Classify = func(sqlsplit.Stmt) (driver.StmtClass, error) {
+					return driver.StmtClass{Query: true, QueryArgs: needed}, nil
+				}
+				support.QueryArgs = func(*sql.Conn) ([]any, error) {
+					called = true
+					return nil, nil
+				}
+			}}
+			_, err := st.execStmt(t, grip, "SELECT 1")
+			require.NoError(t, err)
+			require.Equal(t, needed, called)
+		})
+	}
 }

@@ -123,7 +123,9 @@ func (c redactingConnector) Connect(ctx context.Context) (sqldriver.Conn, error)
 
 // redactConnectError returns an error for err, a failure to connect, that has
 // none of err's text, and doesn't wrap err. It keeps what callers check for:
-// the code of a server error, and whether ctx ended.
+// the code of a server error, and whether ctx ended. If the cause is an error
+// from the operating system, it has the text for that error's number, which is
+// always the same.
 func redactConnectError(err error) error {
 	const msg = "failed to connect to PostgreSQL"
 	if err == nil {
@@ -153,7 +155,11 @@ func redactConnectError(err error) error {
 		reasons = append(reasons, "connection refused")
 	}
 	if len(reasons) == 0 {
-		return errz.New(msg)
+		errno, ok := errors.AsType[syscall.Errno](err)
+		if !ok {
+			return errz.New(msg)
+		}
+		reasons = append(reasons, errno.Error())
 	}
 	return errz.Errorf("%s: %s", msg, strings.Join(reasons, ", "))
 }

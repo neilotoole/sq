@@ -685,3 +685,45 @@ func TestTableWriter_UnknownRowCount(t *testing.T) {
 		})
 	}
 }
+
+// TestMetadataWriter_TableError verifies that a table that couldn't be read
+// shows the reason in its COLS cell, and that verbose output also shows the
+// table's declaration.
+func TestMetadataWriter_TableError(t *testing.T) {
+	const (
+		errText = "no such module: sq_missing"
+		ddl     = "CREATE VIRTUAL TABLE bad USING sq_missing(a)"
+	)
+	bad := &metadata.Table{
+		Name: "bad", TableType: "virtual", RowCount: -1, Error: errText,
+		Definition: strings.ReplaceAll(ddl, " USING", "\x1b USING"),
+	}
+	good := &metadata.Table{
+		Name: "good", TableType: "table", RowCount: 2,
+		Columns: []*metadata.Column{{Name: "id", ColumnType: "INTEGER"}},
+	}
+	src := &metadata.Source{Handle: "@test", Tables: []*metadata.Table{bad, good}}
+
+	for _, verbose := range []bool{false, true} {
+		t.Run(fmt.Sprintf("verbose=%v", verbose), func(t *testing.T) {
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			pr.Verbose = verbose
+
+			for name, write := range map[string]func(output.MetadataWriter) error{
+				"table":  func(w output.MetadataWriter) error { return w.TableMetadata(bad) },
+				"source": func(w output.MetadataWriter) error { return w.SourceMetadata(src, true) },
+			} {
+				buf := &bytes.Buffer{}
+				require.NoError(t, write(NewMetadataWriter(buf, pr)), name)
+				require.Regexp(t, `(?m)^bad +virtual +`+errText, buf.String(), name)
+				require.Equal(t, 1, strings.Count(buf.String(), errText), name)
+
+				// Control characters in the declaration don't reach the terminal.
+				wantDDL := "\nbad: " + strings.ReplaceAll(ddl, " USING", "· USING") + "\n"
+				require.Equal(t, verbose, strings.Contains(buf.String(), wantDDL), name)
+				require.NotContains(t, buf.String(), "\ngood: ", name)
+			}
+		})
+	}
+}

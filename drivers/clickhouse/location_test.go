@@ -6,7 +6,22 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/clickhouse"
+	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
+
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	p := &clickhouse.Provider{Log: lgt.New(t)}
+	drvr, err := p.DriverFor(drivertype.ClickHouse)
+	require.NoError(t, err)
+	for key := range drvr.(driver.SQLDriver).ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.ClickHouse, key), key)
+	}
+}
 
 // TestLocationWithDefaultPort tests that the default port is correctly applied
 // based on the connection URL's secure parameter.

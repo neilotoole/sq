@@ -38,7 +38,7 @@ func TestVerifySourceCatalogSchema_BaseOptions(t *testing.T) {
 	cfg.Options = options.Options{maxOpen: 5, maxIdle: 3}
 	ru := &run.Run{
 		Config: cfg,
-		Grips:  driver.NewGrips(fakePingProvider{drvr: drvr}, nil, nil, nil),
+		Grips:  driver.NewGrips(fakePingProvider{drvr: drvr}, nil, nil, driver.ScratchEngines{}),
 	}
 	src := &source.Source{
 		Handle:   "@fake",

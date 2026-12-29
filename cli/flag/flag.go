@@ -107,8 +107,8 @@ const (
 	// AddStore is the --store flag for sq add. It selects where the
 	// source's secret material lands when sq stores it. Valid values:
 	//   inline   — store the URL verbatim in the YAML config
-	//   keyring  — mint a keyring entry holding the full DSN, write a
-	//              bare ${keyring:<id>} placeholder as the YAML Location
+	//   keyring  — mint a keyring entry for each secret in the URL, and write
+	//              the URL to YAML with a ${keyring:<id>} placeholder for each
 	// Overrides the secrets.store config option for one invocation.
 	AddStore      = "store"
 	AddStoreUsage = "Where to store the source's secret: inline | keyring (overrides secrets.store)"
@@ -187,7 +187,7 @@ const (
 	ArgJSONUsage = "Set a JSON value to a variable: a number, boolean, null or string"
 
 	Config      = "config"
-	ConfigUsage = "Load config from here"
+	ConfigUsage = "Use the config in this directory"
 
 	ThemeMode      = "mode"
 	ThemeModeUsage = "Show the theme's dark or light mode colors"

@@ -246,13 +246,17 @@ func TestWithPassword(t *testing.T) {
 	}
 }
 
-// maskedInFull returns what's shown of loc if all of it is masked. Only a Postgres
-// location keeps its scheme.
+// maskedInFull returns what's shown of loc if all of it is masked. A location that has a
+// grammar keeps its scheme.
 func maskedInFull(loc string) string {
-	if strings.HasPrefix(loc, "postgres://") {
-		return "postgres://xxxxx"
+	scheme, _, _ := strings.Cut(loc, "://")
+	switch scheme {
+	case "postgres", "sqlserver", "mysql", "clickhouse", "oracle", "rqlite", "cassandra", "databricks",
+		"bigquery", "https":
+		return scheme + "://xxxxx"
+	default:
+		return "xxxxx"
 	}
-	return "xxxxx"
 }
 
 func TestAmbiguousUserinfo(t *testing.T) {
@@ -326,8 +330,7 @@ func TestShort(t *testing.T) {
 		{loc: "rqlite://sakila:p_ssW0rd@localhost:4001?tls=true", want: "sakila@localhost:4001"},
 		{loc: "rqlite://localhost:4001", want: "localhost:4001"},
 		{loc: "rqlite://sakila:p_ssW0rd@localhost:4001?level=strong", want: "sakila@localhost:4001"},
-		// rqlite that fails url.ParseRequestURI: best-effort redaction, no leak.
-		{loc: "rqlite://alice:secret@[::1", want: "xxxxx"},
+		{loc: "rqlite://alice:secret@[::1", want: "rqlite://xxxxx"},
 		// HTTP URL with no usable path component: fall back to hostname.
 		{loc: "https://acme.com", want: "acme.com"},
 		{loc: "https://acme.com/", want: "acme.com"},
@@ -970,7 +973,6 @@ func TestParse_ErrorOmitsLocation(t *testing.T) {
 		"alice:/s3cret@tcp(db)/sakila",
 		"alice:s3cret/pa55:/x@tcp(db)/sakila",
 		"sqlserver://alice@db?database=sakila&x=%zzs3cret",
-		"sqlserver://alice:1234#s3cret@db/sakila",
 		"rqlite://alice:1234#s3cret@db/sakila",
 		"file://alice/s3cret@db/sakila",
 	} {
@@ -1154,9 +1156,9 @@ func TestStripSecrets(t *testing.T) {
 			want: "sqlite3:///data/app.db?_auth_pass=",
 		},
 		{
-			name: "benign fragment after non-secret query param preserved",
+			name: "sqlite3 fragment after non-secret query param removed",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2&mode=ro#frag",
-			want: "sqlite3:///data/app.db?_auth_pass=&mode=ro#frag",
+			want: "sqlite3:///data/app.db?_auth_pass=&mode=ro",
 		},
 		{
 			name: "fragment no query",
@@ -1288,17 +1290,17 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 		{
 			name: "sqlite3 hash tail after secret query param masked",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2#frag",
-			want: "sqlite3:///data/app.db?_auth_pass=xxxxx",
+			want: "sqlite3:///data/app.db?_auth_pass=xxxxx#xxxxx",
 		},
 		{
-			name: "sqlite3 benign fragment after non-secret query param preserved",
+			name: "sqlite3 fragment after non-secret query param masked",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2&mode=ro#frag",
-			want: "sqlite3:///data/app.db?_auth_pass=xxxxx&mode=ro#frag",
+			want: "sqlite3:///data/app.db?_auth_pass=xxxxx&mode=ro#xxxxx",
 		},
 		{
 			name: "duckdb s3 secret key",
 			loc:  "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=AKIA1&s3_secret_access_key=hunter2",
-			want: "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=AKIA1&s3_secret_access_key=xxxxx",
+			want: "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=xxxxx&s3_secret_access_key=xxxxx",
 		},
 		{
 			name: "duckdb s3 secret key placeholder preserved",
@@ -1313,7 +1315,7 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 		{
 			name: "duckdb azure connection string unescaped",
 			loc:  "duckdb:///data/x.duckdb?azure_storage_connection_string=AccountName=x;AccountKey=hunter2",
-			want: "duckdb:///data/x.duckdb?azure_storage_connection_string=xxxxx",
+			want: "duckdb:///data/x.duckdb?xxxxx", // DuckDB doesn't read a param that has a ";".
 		},
 		{
 			name: "duckdb token query param",
@@ -1343,7 +1345,7 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 		{
 			name: "http url with token query param",
 			loc:  "https://acme.com/data.csv?token=abc&format=csv",
-			want: "https://acme.com/data.csv?token=xxxxx&format=csv",
+			want: "https://acme.com/data.csv?token=xxxxx&format=xxxxx",
 		},
 		{
 			name: "bare path with secret query param",
@@ -1443,9 +1445,9 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			want: "sqlite3:///data/app.db?_auth_pass=xxxxx",
 		},
 		{
-			name: "placeholder userinfo password still masked",
+			name: "placeholder userinfo password kept",
 			loc:  "postgres://alice:${keyring:pg-prod}@localhost/sakila?sslmode=require",
-			want: "postgres://alice:xxxxx@localhost/sakila?sslmode=require",
+			want: "postgres://alice:${keyring:pg-prod}@localhost/sakila?sslmode=require",
 		},
 		{
 			name: "placeholder in non-secret position untouched",
@@ -1772,7 +1774,7 @@ func TestScheme(t *testing.T) {
 func TestRedactSignedHTTPQuery(t *testing.T) {
 	const (
 		base = "https://example.test/data.csv?"
-		meta = "sv=2024-01-01&sp=r&X-Amz-Expires=300&part=a%2Fb"
+		meta = "sv=2024-01-01&part=a%2Fb"
 	)
 	for _, key := range []string{
 		"subscription-key", "security-token", "X-Amz-S3session-Token",
@@ -1783,20 +1785,15 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			prefix := base + meta + "&" + key + "="
 			loc := prefix + "SignedCanary%2Bvalue#top"
-			// A '#' doesn't end a secret value: see TestRedactAndStrip_FragmentSecrets.
-			require.Equal(t, prefix+"xxxxx", location.Parse(drivertype.None, loc).Display())
-			require.Equal(t, prefix+"xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
-			require.Equal(t, prefix, location.Parse(drivertype.None, loc).Stripped())
-
-			// The key is also found after a '#', but only in an HTTP URL.
-			frag := base + "part=1#top&" + key + "="
-			require.Equal(t, frag+"xxxxx", location.Parse(drivertype.None, frag+"SignedCanary").Display())
-			require.Equal(t, frag, location.Parse(drivertype.None, frag+"SignedCanary").Stripped())
+			masked := base + "sv=xxxxx&part=xxxxx&" + key + "=xxxxx#xxxxx"
+			require.Equal(t, masked, location.Parse(drivertype.None, loc).Display())
+			require.Equal(t, masked, location.ParseLiteral(drivertype.None, loc).Display())
+			require.Equal(t, base+"sv=&part=&"+key+"=", location.Parse(drivertype.None, loc).Stripped())
 		})
 	}
 
 	const mixed = "hTtPs://example.test/data.csv?sig=first&sig=second&key=&part=1"
-	require.Equal(t, "hTtPs://example.test/data.csv?sig=xxxxx&sig=xxxxx&key=&part=1",
+	require.Equal(t, "hTtPs://example.test/data.csv?sig=xxxxx&sig=xxxxx&xxxxx&part=xxxxx",
 		location.Parse(drivertype.None, mixed).Display())
 	const ref = base + "sig=${env:SIGNATURE}"
 	require.Equal(t, ref, location.Parse(drivertype.None, ref).Display())
@@ -1814,14 +1811,13 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 	require.Equal(t, "${env:ORIGIN}/data.csv?sig=xxxxx", location.Parse(drivertype.None, origin).Display())
 	require.Equal(t, "${env:ORIGIN}/data.csv?sig=", location.Parse(drivertype.None, origin).Stripped())
 	require.NotContains(t, location.Parse(drivertype.None, origin).Short(), "SignedCanary")
-	require.Equal(t, "data.csv?sig=xxxxx", location.Parse(drivertype.CSV, origin).Short())
+	require.Equal(t, "data.csv", location.Parse(drivertype.CSV, origin).Short())
 	const mysql = "${env:USER}:PasswordCanary?key=tail@tcp(db:3306)/reports"
-	const wantMySQL = "${env:USER}:xxxxx@tcp(db:3306)/reports"
-	require.Equal(t, wantMySQL, location.Parse(drivertype.MySQL, mysql).Short())
-	require.Equal(t, wantMySQL, location.Parse(drivertype.None, mysql).Short())
+	require.Equal(t, "${env:USER}xxxxx", location.Parse(drivertype.MySQL, mysql).Short())
+	require.Equal(t, "${env:USER}:xxxxx@tcp(db:3306)/reports", location.Parse(drivertype.None, mysql).Short())
 	for _, db := range []string{
-		"mysql://db.example.test/sakila?key=column",
-		"mysql://db.example.test/sakila?tls=true#key=column",
+		"vertica://db.example.test/sakila?key=column",
+		"vertica://db.example.test/sakila?tls=true#key=column",
 	} {
 		require.Equal(t, db, location.Parse(drivertype.None, db).Display())
 		require.Equal(t, db, location.Parse(drivertype.None, db).Stripped())
@@ -1902,51 +1898,51 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 		// The five above that are masked in full, and one with an empty value, with a
 		// driver that has no grammar.
 		{
-			name:       "MySQL credential param directly after hash",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=s3cret",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=",
+			name:       "no grammar, credential param directly after hash",
+			loc:        "vertica://alice@db.example.com/sales?sslmode=require#password=s3cret",
+			wantRedact: "vertica://alice@db.example.com/sales?sslmode=require#password=xxxxx",
+			wantStrip:  "vertica://alice@db.example.com/sales?sslmode=require#password=",
 		},
 		{
-			name:       "MySQL credential param after hash and semicolon",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
+			name:       "no grammar, credential param after hash and semicolon",
+			loc:        "vertica://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
+			wantRedact: "vertica://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
+			wantStrip:  "vertica://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
 		},
 		{
-			name:       "MySQL credential value after hash containing semicolon and question mark",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			name:       "no grammar, credential value after hash containing semicolon and question mark",
+			loc:        "vertica://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
+			wantRedact: "vertica://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
+			wantStrip:  "vertica://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
 		},
 		{
-			name:       "MySQL credential param after multiple hashes",
-			loc:        "mysql://alice@db.example.com/sales?foo#x#token=ab#cd",
-			wantRedact: "mysql://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?#x#token=",
+			name:       "no grammar, credential param after multiple hashes",
+			loc:        "vertica://alice@db.example.com/sales?foo#x#token=ab#cd",
+			wantRedact: "vertica://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
+			wantStrip:  "vertica://alice@db.example.com/sales?#x#token=",
 		},
 		{
-			name:       "MySQL credential param after non-secret param and second hash",
-			loc:        "mysql://alice@db.example.com/sales?foo#bar=1#token=s3cret",
-			wantRedact: "mysql://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?#bar=1#token=",
+			name:       "no grammar, credential param after non-secret param and second hash",
+			loc:        "vertica://alice@db.example.com/sales?foo#bar=1#token=s3cret",
+			wantRedact: "vertica://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
+			wantStrip:  "vertica://alice@db.example.com/sales?#bar=1#token=",
 		},
 		{
-			name:       "MySQL empty credential value after hash",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			name:       "no grammar, empty credential value after hash",
+			loc:        "vertica://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantRedact: "vertica://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+			wantStrip:  "vertica://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
 		},
 		{
 			name:       "sqlite3 auth_pass containing hash",
 			loc:        "sqlite3:///data/app.db?_auth_pass=ab#cd",
-			wantRedact: "sqlite3:///data/app.db?_auth_pass=xxxxx",
+			wantRedact: "sqlite3:///data/app.db?_auth_pass=xxxxx#xxxxx",
 			wantStrip:  "sqlite3:///data/app.db?_auth_pass=",
 		},
 		{
 			name:       "rqlite auth_token containing hash",
 			loc:        "rqlite://alice@localhost:4001/mydb?auth_token=ab#cd",
-			wantRedact: "rqlite://alice@localhost:4001/mydb?auth_token=xxxxx",
+			wantRedact: "rqlite://alice@localhost:4001/mydb?auth_token=xxxxx#xxxxx",
 			wantStrip:  "rqlite://alice@localhost:4001/mydb?auth_token=",
 		},
 		{
@@ -2032,28 +2028,28 @@ func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
 	}{
 		{
 			loc:        "https://alice:pw@example.com/data.csv#password=ab#cd",
-			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv#password=xxxxx",
-			wantStrip:  "https://example.com/data.csv#password=",
+			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv#xxxxx",
+			wantStrip:  "https://example.com/data.csv",
 		},
 		{
 			loc:        "https://example.com/data.csv#x&sig=s3cret",
-			wantRedact: "https://example.com/data.csv#x&sig=xxxxx",
-			wantStrip:  "https://example.com/data.csv#x&sig=",
+			wantRedact: "https://example.com/data.csv#xxxxx",
+			wantStrip:  "https://example.com/data.csv",
 		},
 		{
 			loc:        "rqlite://localhost:4001/mydb#auth_token=s3cret",
-			wantRedact: "rqlite://localhost:4001/mydb#auth_token=xxxxx",
-			wantStrip:  "rqlite://localhost:4001/mydb#auth_token=",
+			wantRedact: "rqlite://localhost:4001/mydb#xxxxx",
+			wantStrip:  "rqlite://localhost:4001/mydb",
 		},
 		{
-			loc:        "databricks://example.com/path#token=s3cret",
-			wantRedact: "databricks://example.com/path#token=xxxxx",
-			wantStrip:  "databricks://example.com/path#token=",
+			loc:        "databricks://example.com:443/path#token=s3cret",
+			wantRedact: "databricks://xxxxx",
+			wantStrip:  "",
 		},
 		{
 			loc:        "https://example.com/data.csv#top",
-			wantRedact: "https://example.com/data.csv#top",
-			wantStrip:  "https://example.com/data.csv#top",
+			wantRedact: "https://example.com/data.csv#xxxxx",
+			wantStrip:  "https://example.com/data.csv",
 		},
 		{
 			loc:        "https://example.com/a%23b.csv",
@@ -2072,7 +2068,7 @@ func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
 
 	t.Run("hash in username", func(t *testing.T) {
 		const loc = "https://al#ice:s3cret@example.com/data.csv"
-		require.Equal(t, "https://xxxxx:xxxxx@example.com/data.csv", location.Parse(drivertype.None, loc).Display())
+		require.Equal(t, "https://xxxxx", location.Parse(drivertype.None, loc).Display())
 	})
 }
 
@@ -2100,8 +2096,10 @@ func TestRedact_ImplausiblePort(t *testing.T) {
 		"postgres://alice@2001:db8::/sakila", // pgx needs brackets.
 		"mysql://alice:hunter2/sakila",
 		"mysql://alice@[::1]hunter2/sakila",
+		"mysql://alice@2001:db8::/sakila", // net/url needs them too.
 		"sqlserver://alice:hunter2?database=sakila",
 		"clickhouse://alice:hunter2/sakila",
+		"cassandra://alice@2001:db8::/sakila",
 		"rqlite://alice:hunter2",
 		"databricks://token:hunter2/sql/1.0/warehouses/abc",
 		"bigquery://alice:hunter2/sakila",
@@ -2136,7 +2134,6 @@ func TestRedact_PlausiblePort(t *testing.T) {
 		"postgres://alice@[::1]/sakila",
 		"postgres://alice@[::1]:5432/sakila",
 		"postgres://alice@[::1]:${env:PORT}/sakila",
-		"mysql://alice@2001:db8::/sakila",
 		"postgres:///sakila?host=/var/run",
 		"bigquery://example.com:my-proj/sakila",
 		"bigquery://${env:DOMAIN}:my-proj/sakila",
@@ -2191,8 +2188,8 @@ func TestRedact_HTTPUsername(t *testing.T) {
 		},
 		{
 			loc:        "https://t0ken:x-oauth-basic@example.com/data.csv?a=1",
-			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv?a=1",
-			wantStrip:  "https://example.com/data.csv?a=1",
+			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv?a=xxxxx",
+			wantStrip:  "https://example.com/data.csv?a=",
 		},
 		{
 			loc:        "https://t0ken%40corp@example.com/data.csv",
@@ -2211,7 +2208,7 @@ func TestRedact_HTTPUsername(t *testing.T) {
 		},
 		{
 			loc:        "https://${env:USR}:${env:PW}@example.com/data.csv",
-			wantRedact: "https://${env:USR}:xxxxx@example.com/data.csv",
+			wantRedact: "https://${env:USR}:${env:PW}@example.com/data.csv",
 			wantStrip:  "https://${env:USR}:${env:PW}@example.com/data.csv",
 		},
 		{
@@ -2222,8 +2219,8 @@ func TestRedact_HTTPUsername(t *testing.T) {
 		{
 			// An '@' in the path or query isn't userinfo.
 			loc:        "https://example.com/@alice/data.csv?by=@bob",
-			wantRedact: "https://example.com/@alice/data.csv?by=@bob",
-			wantStrip:  "https://example.com/@alice/data.csv?by=@bob",
+			wantRedact: "https://example.com/@alice/data.csv?by=xxxxx",
+			wantStrip:  "https://example.com/@alice/data.csv?by=",
 		},
 		{
 			// The username of a database is shown.
@@ -2241,7 +2238,7 @@ func TestRedact_HTTPUsername(t *testing.T) {
 	}
 
 	// In a resolved location, text shaped like a placeholder is literal.
-	require.Equal(t, "https://xxxxx:xxxxx@example.com/data.csv",
+	require.Equal(t, "https://xxxxx",
 		location.ParseLiteral(drivertype.None, "https://${env:TOKEN}@example.com/data.csv").Display())
 }
 
@@ -2260,18 +2257,18 @@ func TestRedact_ParamWithoutValue(t *testing.T) {
 		},
 		{
 			loc:        "https://example.com/data.csv?a=1&s3cret&b=2",
-			wantRedact: "https://example.com/data.csv?a=1&xxxxx&b=2",
-			wantStrip:  "https://example.com/data.csv?a=1&&b=2",
+			wantRedact: "https://example.com/data.csv?a=xxxxx&xxxxx&b=xxxxx",
+			wantStrip:  "https://example.com/data.csv?a=&&b=",
 		},
 		{
 			loc:        "https://example.com/data.csv?s3cret#top",
-			wantRedact: "https://example.com/data.csv?xxxxx#top",
-			wantStrip:  "https://example.com/data.csv?#top",
+			wantRedact: "https://example.com/data.csv?xxxxx#xxxxx",
+			wantStrip:  "https://example.com/data.csv?",
 		},
 		{
 			loc:        "https://example.com/data.csv?s3cret#token=s3cret",
-			wantRedact: "https://example.com/data.csv?xxxxx#token=xxxxx",
-			wantStrip:  "https://example.com/data.csv?#token=",
+			wantRedact: "https://example.com/data.csv?xxxxx#xxxxx",
+			wantStrip:  "https://example.com/data.csv?",
 		},
 		{
 			loc:        "clickhouse://alice@db:9000/sakila?s3cret",
@@ -2296,8 +2293,8 @@ func TestRedact_ParamWithoutValue(t *testing.T) {
 		},
 		{
 			loc:        "https://example.com/data.csv?a=1&",
-			wantRedact: "https://example.com/data.csv?a=1&",
-			wantStrip:  "https://example.com/data.csv?a=1&",
+			wantRedact: "https://example.com/data.csv?a=xxxxx&",
+			wantStrip:  "https://example.com/data.csv?a=&",
 		},
 		{
 			// A '?' can be part of a file's name.
@@ -2350,17 +2347,16 @@ func TestRedact_ParamWithUserinfo(t *testing.T) {
 		},
 		{
 			loc:        "https://example.com/get?from=https://bob:s3#cret@other.com/data.csv",
+			wantRedact: "https://xxxxx",
+		},
+		{
+			loc:        "https://example.com/get?from=https://other.com:8443/data.csv",
 			wantRedact: "https://example.com/get?from=xxxxx",
 			wantStrip:  "https://example.com/get?from=",
 		},
 		{
-			loc:        "https://example.com/get?from=https://other.com:8443/data.csv",
-			wantRedact: "https://example.com/get?from=https://other.com:8443/data.csv",
-			wantStrip:  "https://example.com/get?from=https://other.com:8443/data.csv",
-		},
-		{
 			loc:        "sqlserver://db:1433?user id=me@corp",
-			wantRedact: "xxxxx", // See Loc.Ambiguous.
+			wantRedact: "sqlserver://xxxxx", // See Loc.Ambiguous.
 		},
 		{
 			loc:        "sqlserver://db?user id=me@corp",

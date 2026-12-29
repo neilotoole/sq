@@ -139,7 +139,7 @@ The nightly DB runs skip Monday, because the weekly run is a superset of them.
 ```mermaid
 flowchart LR
   tag["push tag v*"] --> lint & rs[release-scripts] & tnix[test-nix full] & twin["test-windows-full ×3"] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & rv[release-verify]
-  lint & rv --> dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"] & dbb["db-release-bigquery"]
+  rv --> dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"] & dbb["db-release-bigquery"]
   lint & rs & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd & dbb --> publish
   lint & rs & tnix & twin & bamd & barm & dbr & dbd & dbb --> docker[docker-publish] & dfull[docker-publish-full]
   publish --> ti[test-install]
@@ -256,8 +256,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   doesn't start a run: the author pushes a commit, or a maintainer re-runs the job. If the API
   doesn't return the setting after three attempts, the job fails and says so.
 - `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`, `maintainer-edits`,
-  `release-scripts`, `test-nix`, `test-windows-smoke` and `test-windows-full`, and fails if any of
-  them failed or was cancelled. A skipped job counts as passing. If the run is cancelled, `ci-ok` comes out cancelled, or reports
+  `release-scripts`, `test-nix`, `test-windows-smoke` and `test-windows-full`, and fails unless each
+  of them succeeded or was skipped. If the run is cancelled, `ci-ok` comes out cancelled, or reports
   nothing if the run was still queued. Either way the required check isn't met, and a commit whose
   run a newer push cancelled isn't left with a failed `ci-ok`.
 - `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
@@ -267,10 +267,13 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   golangci-lint runs use the prebuilt binary that `golangci-lint-action` installs, and the action
   caches their results between runs. Vacuum is a prebuilt binary too. Compiling either tool from
   source adds minutes to the job.
-  On a `v*` tag it first generates the [release notes](#release-notes), so a bad CHANGELOG
-  section fails within seconds.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags (see
   [Why six GoReleaser configs](#why-six-goreleaser-configs)).
+- `release-verify`: on `v*` tags. It first generates the [release notes](#release-notes), so a bad
+  CHANGELOG section fails within seconds, then runs the
+  [JSON Schema release checks](#json-schema-release-checks). The `db-release*` jobs wait for it, but
+  not for `lint`, which takes several minutes longer. If `lint` fails on a tag, the database tests
+  may already be running, but nothing is published.
 - `db-release`, `db-release-databricks`, `db-release-bigquery`, `publish`, `release-provenance`, and
   the `docker-publish*` and `test-install*` jobs: see [Release](#release).
 
@@ -569,7 +572,7 @@ break), and appends the link definitions the section uses. `publish` passes the 
 `disable: true`, which would make it ignore `--release-notes` too.
 
 The script fails if the tag has no section or the section references an undefined `[#N]`. It runs
-in `format.yml` on any Markdown change, in `lint` on the tag, and in `publish`.
+in `format.yml` on any Markdown change, in `release-verify` on the tag, and in `publish`.
 `scripts/release-notes_test.sh` checks it against published release bodies.
 
 ### Minimum macOS version
@@ -649,9 +652,9 @@ gh release download "v$v" --repo neilotoole/sq --pattern checksums.txt \
 
 ### Docker images
 
-On a release tag such as `v0.58.0`, `docker-publish` and `docker-publish-full` build two multi-platform
+On a release tag such as `v0.58.1`, `docker-publish` and `docker-publish-full` build two multi-platform
 indexes of `linux/amd64` and `linux/arm64` for `ghcr.io/neilotoole/sq`.
-The slim variant uses `v0.58.0` and `latest`. The full variant uses `v0.58.0-full`
+The slim variant uses `v0.58.1` and `latest`. The full variant uses `v0.58.1-full`
 and `full`. Each release leg signs the index with keyless cosign, attests SLSA build
 provenance against the index, and scans each platform digest with Syft. It attests
 each platform's SPDX SBOM to that platform digest. `docker-publish-hub` mirrors
@@ -674,6 +677,32 @@ publishing the corresponding full image there. It contains the tagged ClickHouse
 source, its pinned submodules, and instructions for rebuilding with modified
 LGPL libraries. Keep each source tag available while its full image is available.
 Use the [source notice](../packages/docker/clickhouse-sources.md) to locate it.
+
+[`scripts/publish-clickhouse-source.sh`](../scripts/publish-clickhouse-source.sh) publishes the
+companion on ghcr.io, and `docker-publish-hub-full` copies it by digest. Cloning and packing
+ClickHouse takes over 15 minutes, so the script reuses an archive when it can:
+
+- A rerun keeps the release's own source tag.
+- A new release looks up the newest earlier release that has an archive. The archive's
+  `io.sq.packaging-revision` annotation names the `sq` commit it was published for. If the inputs
+  below are the same at that commit and at `HEAD`, the script uploads only a new manifest, which
+  points at the existing archive and names the new release's commit.
+- If an input has changed, there is no earlier archive, its inputs can't be determined, or its
+  manifest isn't what the script expects, the script clones and packs ClickHouse.
+- A registry error fails the step. It is never treated as a missing archive.
+
+The inputs are:
+
+- The `clickhouse` entry in `packages/docker/cli-tools.json`. The other tools' pins don't count.
+- `packages/docker/clickhouse-relink.md`
+- `packages/docker/build-clickhouse-from-source.sh`
+- `packages/docker/licenses/clickhouse/`
+- `scripts/publish-clickhouse-source.sh` itself, so the next release after any edit to the script
+  does a full pack.
+
+If you make something else affect the archive, add it to `pack_inputs` in the script.
+`scripts/publish-clickhouse-source_test.sh` covers these cases with a stubbed `regctl`, and runs in
+`make lint` and the `lint` job.
 
 The [Docker CLI installer](../packages/docker/alpine-cli-tools-install.sh) downloads
 full-image archives using the versions and checksums in
@@ -862,33 +891,41 @@ The `libsq` functions that parse user-supplied strings have Go native fuzz tests
 library, so these parsers must return a result or an error for any input string, never panic or
 hang. Each target checks that, plus the function's own invariants:
 
-| Package                 | Target                    | Checks, beyond no panic                                                                       |
-| ----------------------- | ------------------------- | --------------------------------------------------------------------------------------------- |
-| `libsq/ast`             | `FuzzParse`               | SLQ: an AST or an error; the `Inspector` queries libsq runs on a parsed query                 |
-| `libsq/ast`             | `FuzzParseCatalogSchema`  | `catalog.schema` round-trips when re-quoted                                                   |
-| `libsq/ast`             | `FuzzJoinQueryArgs`       | joining query args matches re-lexing the whole query for each arg                             |
-| `libsq/source/location` | `FuzzParse`               | no password, token or secret param in `ParseFields` errors, redacted or stripped output       |
-| `libsq/source/location` | `FuzzLoc`                 | no password in a `Loc`'s `String`, `Display`, `Short` or `Stripped`                           |
-| `libsq/source/location` | `FuzzParsePostgres`       | a Postgres location that pgx accepts is read the same way by `sq`                             |
-| `libsq/source`          | `FuzzHandle`              | validators agree; specific diagnoses; `ParseTableHandle` output round-trips                   |
-| `libsq/source`          | `FuzzSuggestHandle`       | the handle suggested for any location is valid and not taken                                  |
-| `libsq/core/secret`     | `FuzzPlaceholders`        | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders               |
-| `libsq/core/secret`     | `FuzzExpand`              | fails exactly on parse errors; a resolved userinfo value survives URL parsing intact          |
-| `libsq/core/sqlsplit`   | `FuzzSplitter`            | SQLite scripts: always ends; returns all of the script, in order, except gaps                 |
-| `libsq/core/sqlsplit`   | `FuzzSplitter_DuckDB`     | the same, for DuckDB                                                                          |
-| `libsq/core/sqlsplit`   | `FuzzSplitter_Postgres`   | the same, for Postgres, with the data of `COPY ... FROM STDIN`                                |
-| `libsq/core/sqlsplit`   | `FuzzSplitter_MySQL`      | the same, for MySQL and MariaDB, with `DELIMITER`                                             |
-| `libsq/core/sqlsplit`   | `FuzzSplitter_ClickHouse` | the same, for ClickHouse, with the data of `INSERT ... FORMAT`                                |
-| `libsq/core/sqlsplit`   | `FuzzSplitter_Cassandra`  | the same, for Cassandra, with batches                                                         |
-| `libsq/core/sqlsplit`   | `FuzzSplitter_Oracle`     | the same, for Oracle, with `/` lines                                                          |
-| `libsq/core/sqlsplit`   | `FuzzSplitter_Databricks` | the same, for Databricks                                                                      |
-| `libsq/core/sqlsplit`   | `FuzzSplitter_BigQuery`   | the same, for BigQuery                                                                        |
-| `libsq/core/sqlsplit`   | `FuzzSplitter_SQLServer`  | SQL Server scripts, split at `GO` lines: batches come in order, and none can be split further |
-| `libsq/core/stringz`    | `FuzzStringLiteral`       | SLQ string literal encoding round-trips                                                       |
-| `libsq/core/stringz`    | `FuzzParseBool`           | round-trips                                                                                   |
-| `libsq/core/timez`      | `FuzzParseTime`           | round-trips; `ParseDateOrTimestampUTC` agrees with the parser it delegates to                 |
-| `libsq/core/datasize`   | `FuzzParseString`         | round-trips; `Opt.Process` accepts exactly what `ParseString` accepts                         |
-| `libsq/core/options`    | `FuzzOptProcess`          | `Get` agrees on raw and processed values; processing again changes nothing                    |
+| Package                 | Target                       | Checks, beyond no panic                                                                       |
+| ----------------------- | ---------------------------- | --------------------------------------------------------------------------------------------- |
+| `libsq/ast`             | `FuzzParse`                  | SLQ: an AST or an error; the `Inspector` queries libsq runs on a parsed query                 |
+| `libsq/ast`             | `FuzzParseCatalogSchema`     | `catalog.schema` round-trips when re-quoted                                                   |
+| `libsq/ast`             | `FuzzJoinQueryArgs`          | joining query args matches re-lexing the whole query for each arg                             |
+| `libsq/source/location` | `FuzzParse`                  | no password, token or secret param in `ParseFields` errors, redacted or stripped output       |
+| `libsq/source/location` | `FuzzLoc`                    | no password in a `Loc`'s `String`, `Display`, `Short` or `Stripped`                           |
+| `libsq/source/location` | `FuzzParsePostgres`          | a Postgres location that pgx accepts is read the same way by `sq`                             |
+| `libsq/source/location` | `FuzzParseURL_SQLServer`     | a SQL Server URL that go-mssqldb accepts is read the same way by `sq`                         |
+| `libsq/source/location` | `FuzzParseURL_MySQL`         | the same, for MySQL, dburl and go-sql-driver                                                  |
+| `libsq/source/location` | `FuzzParseURL_ClickHouse`    | the same, for ClickHouse and clickhouse-go                                                    |
+| `libsq/source/location` | `FuzzParseURL_Oracle`        | the same, for Oracle and go-ora                                                               |
+| `libsq/source/location` | `FuzzParseURL_NetURL`        | the same, for the URLs of rqlite, Cassandra, Databricks and files, and Go's `net/url`         |
+| `libsq/source/location` | `FuzzParseSQLServerKeywords` | the same, for a SQL Server keyword string and go-mssqldb                                      |
+| `libsq/source/location` | `FuzzRegisterSecrets`        | no part of a Postgres password in text that quotes the location, once it's scrubbed           |
+| `libsq/source/location` | `FuzzRegisterSecrets_URL`    | the same, for SQL Server, MySQL, ClickHouse and Oracle                                        |
+| `libsq/source`          | `FuzzHandle`                 | validators agree; specific diagnoses; `ParseTableHandle` output round-trips                   |
+| `libsq/source`          | `FuzzSuggestHandle`          | the handle suggested for any location is valid and not taken                                  |
+| `libsq/core/secret`     | `FuzzPlaceholders`           | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders               |
+| `libsq/core/secret`     | `FuzzExpand`                 | fails exactly on parse errors; a resolved userinfo value survives URL parsing intact          |
+| `libsq/core/sqlsplit`   | `FuzzSplitter`               | SQLite scripts: always ends; returns all of the script, in order, except gaps                 |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_DuckDB`        | the same, for DuckDB                                                                          |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Postgres`      | the same, for Postgres, with the data of `COPY ... FROM STDIN`                                |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_MySQL`         | the same, for MySQL and MariaDB, with `DELIMITER`                                             |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_ClickHouse`    | the same, for ClickHouse, with the data of `INSERT ... FORMAT`                                |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Cassandra`     | the same, for Cassandra, with batches                                                         |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Oracle`        | the same, for Oracle, with `/` lines                                                          |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_Databricks`    | the same, for Databricks                                                                      |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_BigQuery`      | the same, for BigQuery                                                                        |
+| `libsq/core/sqlsplit`   | `FuzzSplitter_SQLServer`     | SQL Server scripts, split at `GO` lines: batches come in order, and none can be split further |
+| `libsq/core/stringz`    | `FuzzStringLiteral`          | SLQ string literal encoding round-trips                                                       |
+| `libsq/core/stringz`    | `FuzzParseBool`              | round-trips                                                                                   |
+| `libsq/core/timez`      | `FuzzParseTime`              | round-trips; `ParseDateOrTimestampUTC` agrees with the parser it delegates to                 |
+| `libsq/core/datasize`   | `FuzzParseString`            | round-trips; `Opt.Process` accepts exactly what `ParseString` accepts                         |
+| `libsq/core/options`    | `FuzzOptProcess`             | `Get` agrees on raw and processed values; processing again changes nothing                    |
 
 Each target sits next to the table test it is seeded from, sharing that test's case table, so
 `go test` runs every seed as an ordinary test case on every PR. Only the scheduled **Fuzz**
@@ -1047,10 +1084,10 @@ the skipping inside the workflow. To gate a PR on another Main Pipeline job, add
 `needs:`.
 
 On the release path, `publish`, `docker-publish`, and `docker-publish-full` depend on `lint`,
-`test-nix`, `test-windows-full`, their respective `binaries-*` jobs, `db-release`,
-`db-release-databricks` and `db-release-bigquery`. Each Docker Hub mirror depends on the GHCR job
-for its variant. `test-race`, `release-provenance`, the `test-install` jobs and the site publish
-gate nothing.
+`release-verify`, `release-scripts`, `test-nix`, `test-windows-full`, their respective `binaries-*`
+jobs, `db-release`, `db-release-databricks` and `db-release-bigquery`. Each Docker Hub mirror
+depends on the GHCR job for its variant. `test-race`, `release-provenance`, the `test-install` jobs
+and the site publish gate nothing.
 
 ## Troubleshooting
 

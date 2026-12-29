@@ -122,8 +122,34 @@ type StackTrace struct {
 	// Error is the error value that resulted in this stack trace.
 	Error error
 
+	// msg is the message that MapMessage set, or nil.
+	msg *string
+
 	// Frames is the ordered list of frames that make up this stack trace.
 	Frames Frames
+}
+
+// Message returns the message of st.Error, or what MapMessage changed it to.
+func (st *StackTrace) Message() string {
+	switch {
+	case st == nil:
+		return ""
+	case st.msg != nil:
+		return *st.msg
+	case st.Error == nil:
+		return ""
+	default:
+		return st.Error.Error()
+	}
+}
+
+// MapMessage returns a copy of st with its message changed by fn, or nil if st is nil.
+func (st *StackTrace) MapMessage(fn func(string) string) *StackTrace {
+	if st == nil {
+		return nil
+	}
+	msg := fn(st.Message())
+	return &StackTrace{Error: st.Error, Frames: st.Frames, msg: &msg}
 }
 
 // Frames is the ordered list of frames that make up a stack trace.

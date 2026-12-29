@@ -16,6 +16,8 @@ var partKindNames = map[partKind]string{
 	partPort:     "port",
 	partDatabase: "database",
 	partParam:    "param",
+	partFragment: "fragment",
+	partPath:     "path",
 }
 
 // partStrings returns each part of p as "kind=text", or "key=text" for a param.
@@ -49,12 +51,91 @@ func TestParse_Grammar(t *testing.T) {
 		{drivertype.None, "host=h", false, false},
 		{drivertype.None, "${env:DSN}", false, false},
 		{drivertype.None, "", false, false},
-		{drivertype.MySQL, "mysql://h/d", false, false},
-		{drivertype.MySQL, "postgres://h/d", false, false},
+		{drivertype.MySQL, "mysql://h/d", true, true},
+		{drivertype.MySQL, "alice:pw@tcp(h)/d", true, true},
+		{drivertype.None, "alice:pw@tcp(h)/d", false, false},
+		{drivertype.MSSQL, "sqlserver://h", true, true},
+		{drivertype.MSSQL, "server=h", true, false},
+		{drivertype.MSSQL, "odbc:server=h", true, false},
+		{drivertype.MSSQL, "postgres://h/d", true, false},
+		{drivertype.MSSQL, "", true, false},
+		{drivertype.None, "server=h", false, false},
+		{drivertype.None, "odbc:server=h", false, false},
+		{drivertype.Rqlite, "rqlite://h", true, true},
+		{drivertype.Databricks, "jdbc:databricks://h", true, true},
+		{drivertype.BigQuery, "bigquery://p/d", true, true},
+		{drivertype.CSV, "HTTPS://h/a.csv", true, true},
+		{drivertype.None, "http://h/a.csv", true, true},
+		{"ppl", "https://h/a.ppl", false, false},
 	} {
 		p, ok := locData{typ: tc.typ, text: tc.text}.parse()
 		require.Equal(t, tc.want, ok, "%s %q", tc.typ, tc.text)
-		require.Equal(t, tc.wantURL, p.url, "%s %q", tc.typ, tc.text)
+		require.Equal(t, tc.wantURL, p.isURL(), "%s %q", tc.typ, tc.text)
+	}
+}
+
+// TestGrammarType checks which driver's grammar reads a location.
+func TestGrammarType(t *testing.T) {
+	for _, tc := range []struct {
+		typ  drivertype.Type
+		text string
+		want drivertype.Type
+	}{
+		{drivertype.Pg, "postgres://h", drivertype.Pg},
+		{drivertype.Pg, "host=h", drivertype.Pg},
+		{drivertype.Pg, "mysql://h", drivertype.Pg},
+		{drivertype.Pg, "", drivertype.Pg},
+		{drivertype.None, "postgres://h", drivertype.Pg},
+		{drivertype.None, "postgresql://h", drivertype.Pg},
+		{drivertype.None, "host=h", drivertype.None},
+		{drivertype.None, "sqlserver://h", drivertype.MSSQL},
+		{drivertype.None, "mysql://h", drivertype.MySQL},
+		{drivertype.None, "clickhouse://h", drivertype.ClickHouse},
+		{drivertype.None, "oracle://h", drivertype.Oracle},
+		{drivertype.None, "MySQL://h", drivertype.None},
+		{drivertype.None, "rqlite://h", drivertype.Rqlite},
+		{drivertype.None, "cassandra://h", drivertype.Cassandra},
+		{drivertype.None, "CASSANDRA://h", drivertype.Cassandra},
+		{drivertype.None, "RQLITE://h", drivertype.None},
+		{drivertype.None, "databricks://h", drivertype.Databricks},
+		{drivertype.None, "jdbc:databricks://h", drivertype.None},
+		{drivertype.None, "bigquery://p/d", drivertype.BigQuery},
+		{drivertype.None, "BigQuery://p/d", drivertype.None},
+		{drivertype.None, "http://h", drivertype.None},
+		{drivertype.None, "//h", drivertype.None},
+		{drivertype.None, "/a/b.db", drivertype.None},
+		{drivertype.MSSQL, "sqlserver://h", drivertype.MSSQL},
+		{drivertype.MSSQL, "server=h", drivertype.MSSQL},
+		{drivertype.MSSQL, "odbc:server=h", drivertype.MSSQL},
+		{drivertype.MSSQL, "", drivertype.MSSQL},
+		{drivertype.MySQL, "mysql://h", drivertype.MySQL},
+		{drivertype.MySQL, "postgres://h", drivertype.MySQL},
+		{drivertype.MySQL, "", drivertype.MySQL},
+		{drivertype.ClickHouse, "http://h", drivertype.ClickHouse},
+		{drivertype.Oracle, "tcp://h", drivertype.Oracle},
+		{drivertype.Rqlite, "rqlite://h", drivertype.Rqlite},
+		{drivertype.Databricks, "https://h", drivertype.Databricks},
+		{drivertype.BigQuery, "bigquery://p/d", drivertype.BigQuery},
+		{drivertype.None, "duckdb:///x", drivertype.DuckDB},
+		{drivertype.None, "sqlite3:///x", drivertype.SQLite},
+		{drivertype.None, "sqlite3:/x", drivertype.None},
+		{drivertype.None, "SQLITE3:///x", drivertype.None},
+		{drivertype.DuckDB, "mysql://h", drivertype.DuckDB},
+		{drivertype.SQLite, "/a/b.db", drivertype.SQLite},
+		{drivertype.CSV, "mysql://h", drivertype.CSV},
+		{drivertype.CSV, "/a.csv", drivertype.CSV},
+		{drivertype.CSV, "", drivertype.CSV},
+		{drivertype.CSV, "${env:URL}", drivertype.CSV},
+		{drivertype.JSONL, "HTTPS://h/a.jsonl", drivertype.JSONL},
+		{"ppl", "/a.xml", drivertype.None},
+	} {
+		d := locData{typ: tc.typ, text: tc.text}
+		require.Equal(t, tc.want, d.grammarType(), "%s %q", tc.typ, tc.text)
+
+		p, ok := d.parse()
+		wantOK := tc.want != drivertype.None || tc.text == "http://h"
+		require.Equal(t, wantOK, ok, "%s %q", tc.typ, tc.text)
+		require.Equal(t, tc.want, p.typ, "%s %q", tc.typ, tc.text)
 	}
 }
 

@@ -198,3 +198,15 @@ func TestContext(t *testing.T) {
 	gotOpts = options.FromContext(ctx)
 	require.Equal(t, opts, gotOpts)
 }
+
+func TestRegistry_VisibleOpts(t *testing.T) {
+	shown := options.NewBool("shown", nil, false, "", "")
+	hidden := options.NewBool("hidden", nil, false, "", "", options.TagHidden)
+	reg := &options.Registry{}
+	reg.Add(shown, hidden)
+
+	require.Equal(t, []options.Opt{shown}, reg.VisibleOpts(nil))
+	require.Equal(t, []options.Opt{shown}, reg.VisibleOpts(options.Options{"shown": true}))
+	require.Equal(t, []options.Opt{shown, hidden}, reg.VisibleOpts(options.Options{"hidden": false}))
+	require.Equal(t, []options.Opt{shown, hidden}, reg.Opts())
+}

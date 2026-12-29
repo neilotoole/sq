@@ -589,7 +589,7 @@ func ParseFields(loc string) (*Fields, error) {
 	case "sqlserver":
 		fields.DriverType = drivertype.MSSQL
 
-		u2, err := url.ParseRequestURI(loc)
+		u2, err := url.Parse(loc)
 		if err != nil {
 			return nil, parseError(loc, err)
 		}
@@ -612,7 +612,7 @@ func ParseFields(loc string) (*Fields, error) {
 			// ClickHouse also supports specifying the database via the
 			// ?database= query parameter (e.g.
 			// "clickhouse://localhost:9000?database=mydb").
-			u2, err := url.ParseRequestURI(loc)
+			u2, err := url.Parse(loc)
 			if err == nil {
 				fields.Name = u2.Query().Get("database")
 			}
@@ -706,7 +706,9 @@ func parseRqlite(loc string, fields *Fields) (*Fields, error) {
 			return nil, portError(loc)
 		}
 	}
-	fields.Name = strings.TrimPrefix(u.Path, "/")
+	// ParseRequestURI reads a "#" as path text. A fragment can be a secret, and a name is shown.
+	name, _, _ := strings.Cut(u.Path, "#")
+	fields.Name = strings.TrimPrefix(name, "/")
 	return fields, nil
 }
 
@@ -1820,7 +1822,8 @@ func isSecretURLParam(key string, httpURL bool) bool {
 		case "key", "api-key", "x-api-key", "subscription-key", "sig", "signature", "security-token",
 			"awsaccesskeyid", "x-amz-signature", "x-amz-credential", "x-amz-security-token", "x-amz-s3session-token",
 			"x-goog-signature", "x-goog-credential",
-			"x-oss-signature", "x-oss-credential", "x-oss-security-token":
+			"x-oss-signature", "x-oss-credential", "x-oss-security-token",
+			"auth", "authorization", "bearer", "code", "credential", "credentials", "hmac", "jwt", "pass", "pat", "session":
 			return true
 		}
 	}

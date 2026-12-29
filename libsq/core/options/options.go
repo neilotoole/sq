@@ -133,6 +133,15 @@ func (r *Registry) Opts() []Opt {
 	return opts
 }
 
+// VisibleOpts returns each Opt registered with r, other than those that have
+// TagHidden and aren't set in o. Use it, and not Opts, to show options to the
+// user. The arg o may be nil.
+func (r *Registry) VisibleOpts(o Options) []Opt {
+	return slices.DeleteFunc(r.Opts(), func(opt Opt) bool {
+		return opt.HasTag(TagHidden) && !opt.IsSet(o)
+	})
+}
+
 // Process processes o, returning a new Options. Process should be invoked
 // after the Options has been loaded from config, but before it is used by the
 // program. Process iterates over the registered Opts, and invokes Process for

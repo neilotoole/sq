@@ -8,14 +8,16 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 )
 
+// OptMaxRetryInterval is the total time to spend retrying an operation. In spite
+// of its name, it isn't the interval between attempts, which package retry sets.
 var OptMaxRetryInterval = options.NewDuration(
 	"retry.max-interval",
 	nil,
 	time.Second*3,
-	"Max interval between retries",
-	`The maximum interval to wait between retries. If an operation is
-retryable (for example, if the DB has too many clients), repeated retry
-operations back off, typically using a Fibonacci backoff.`,
+	"Max total time to spend retrying",
+	`The maximum total time to spend retrying an operation. If an operation is
+retryable (for example, if the DB has too many clients), sq tries it again,
+waiting longer between attempts, until it succeeds or this time runs out.`,
 	options.TagSource,
 )
 

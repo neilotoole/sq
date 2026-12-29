@@ -176,7 +176,7 @@ func TestExecScript_Error(t *testing.T) {
 		{"no_data", "INSERT INTO t VALUES;", "s.sql:2: statement 3 failed (2 completed): INSERT has no data", 0, 0},
 		{
 			"outfile", "SELECT 1 INTO OUTFILE 'a.csv';",
-			"s.sql:2: statement 3 failed (2 completed): SELECT ... INTO OUTFILE is not supported", 0, 0,
+			"s.sql:2: statement 3 failed (2 completed): INTO OUTFILE is not supported", 0, 0,
 		},
 	}
 	for _, tc := range testCases {
@@ -411,5 +411,30 @@ func TestSplitter_MatchesClickHouse(t *testing.T) {
 		_, err := sp.Next()
 		require.True(t, errors.Is(err, io.EOF), "%q", script.String())
 		want = want[n:]
+	}
+}
+
+// TestExecStmt tests statements that run by themselves, and not in a script.
+func TestExecStmt(t *testing.T) {
+	tu.SkipShort(t, true)
+	st := newScriptTest(t)
+	for _, tc := range []struct {
+		stmt     string
+		affected int64
+		wantRecs []int // The number of records in each result.
+	}{
+		{"CREATE TABLE tbl(a Int32) ENGINE = MergeTree ORDER BY a", -1, nil},
+		{"INSERT INTO tbl VALUES (1), (2)", -1, nil},
+		{"INSERT INTO tbl FORMAT CSV\n3\n4\n", -1, nil},
+		{"(SELECT a FROM tbl)", -1, []int{4}},
+	} {
+		got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.schema+".t"))
+		require.NoError(t, err, tc.stmt)
+		require.Equal(t, libsq.StmtResult{Results: len(tc.wantRecs), Affected: tc.affected}, got, tc.stmt)
+		var recs []int
+		for _, sink := range sinks {
+			recs = append(recs, len(sink.Recs))
+		}
+		require.Equal(t, tc.wantRecs, recs, tc.stmt)
 	}
 }

@@ -374,9 +374,9 @@ func TestCmdAdd_DatabricksPasswordPrompt(t *testing.T) {
 		requireNoDBXSecret(t, tr)
 		src, err := tr.Run.Config.Collection.Get("@dbx")
 		require.NoError(t, err)
-		got, err := gokeyring.Get("sq", extractKeyringID(t, src.Location.Reveal()))
-		require.NoError(t, err)
-		require.Equal(t, dbxTestCanon, got)
+		got, values := keyringValues(t, src.Location.Reveal())
+		require.Equal(t, strings.Replace(dbxTestCanon, dbxTestPAT, "${keyring:ID}", 1), got)
+		require.Equal(t, []string{dbxTestPAT}, values)
 	})
 }
 

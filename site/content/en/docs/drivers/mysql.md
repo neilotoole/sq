@@ -65,6 +65,12 @@ n
 4 statements executed, 2 rows affected
 ```
 
+An argument to `sq sql` that's only one such statement doesn't need `DELIMITER`.
+
+If a script has an `INSERT` for each row, put them between `BEGIN;` and `COMMIT;`. That can be several
+times faster, because the server then saves the changes once, and not after every statement. It's
+faster still to put many rows in each `INSERT`, as `mysqldump` does.
+
 - MySQL and MariaDB commit the open transaction at
   [some statements](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html), such as
   `CREATE TABLE`. If the script then fails, what came before that statement is kept, even if the

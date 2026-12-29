@@ -36,6 +36,8 @@ sq ping @pg
 sq rm @pg; sq mv @pg @prod/pg                              # remove; rename (groups: @group/name)
 ```
 
+New handles and groups must be lowercase: `@sales_db`, not `@Sales_DB`.
+
 `sq add` connects to the source before saving it, and fails if it can't reach
 it. `--skip-verify` saves the source without connecting.
 
@@ -98,8 +100,9 @@ sq sql --src @pg 'SELECT COUNT(*) AS n FROM film'
 sq sql --src @pg --insert @local.recent 'SELECT * FROM rental WHERE rental_date > now() - interval '"'"'7 days'"'"''
 ```
 
-Pass exactly one statement as the argument. To run a SQL script, use `--script`, which all of the
-SQL databases support:
+The argument can have several statements. They run as a script does, and every result is printed.
+With `--insert`, it must be a single query. In v0.59.0 and earlier, pass exactly one
+statement. To run a SQL script, use `--script`, which all of the SQL databases support:
 
 ```shell
 sq sql --src @local --script schema.sql
@@ -151,9 +154,10 @@ Check the exit code before you use the output:
 See [Errors](https://sq.io/docs/errors/).
 
 Query results with `-j` are an array of row objects keyed by column name. `--insert` and
-statements run with `sq sql` print an object with `target` and `rows_affected` instead. A script run
-with `sq sql --script` prints an object with `target`, `statements` and `rows_affected`. If the
-script has queries, stdout has one array for each, and that object goes to stderr.
+a single statement run with `sq sql` print an object with `target` and `rows_affected` (-1 if it's
+not known) instead. A script, or an argument with several statements, prints an object with
+`target`, `statements` and `rows_affected`. If it has queries, stdout has one array for each, and
+that object goes to stderr.
 
 From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,
 `ls`, `src`, `add`, `mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`,
@@ -182,13 +186,16 @@ use `sq <command> --help` instead. See [JSON Schema](https://sq.io/docs/jsonsche
 `sq` reads a file from stdin and queries it as `.data` (by sheet for Excel, and by table for a
 SQLite or DuckDB file).
 Detection fails on a CSV or TSV with only one or two columns, and can pick CSV for a TSV whose
-values contain commas; name the driver with `--ingest.driver`. `sq` detects a header row only when
-a first-row value is a different type from the values below and doesn't fit them (UUIDs count as
-text), so for a CSV or TSV, add `--ingest.header` when the file has a header row whose values fit
-the columns below, such as when every column is text:
+values contain commas; name the driver with `--ingest.driver`. `sq` detects a header row when
+a first-row value is a different type from the values below and doesn't fit them. If every column is
+text (UUIDs count as text), it assumes a header unless a first-row value looks like data: blank,
+`NULL`, a number, date, email or URL, or repeated in its column. When you know the answer, say so
+with `--ingest.header` or `--ingest.header=false`. Without the latter, headerless all-text data can
+lose its first row to the column names:
 
 ```shell
-cat people.csv | sq --ingest.driver=csv --ingest.header '.data | .name, .email'
+cat people.csv | sq --ingest.driver=csv '.data | .name, .email'
+cat no_header.csv | sq --ingest.driver=csv --ingest.header=false '.data | .A, .B'
 cat data.xlsx | sq '.sheet1 | .[0:10]'
 ```
 

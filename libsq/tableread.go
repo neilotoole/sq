@@ -2,16 +2,13 @@ package libsq
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
+	"unicode/utf8"
 
 	"github.com/samber/lo"
-	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -23,8 +20,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/driver/dialect"
-	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 // This file plans queries on a source whose driver is a
@@ -94,13 +89,9 @@ func (p *pipeline) loadReads(ctx context.Context) error {
 	if !slices.ContainsFunc(tbls, func(tbl *ast.TblSelectorNode) bool { return p.isStaged(tbl.Handle()) }) {
 		return nil
 	}
-	for m := p.root; m != nil; m = m.Inner {
-		// The query can use a name that sq gives to a table.
-		if m.isCrossSource() {
-			if err := disambiguateTables(ctx, m.levelTables()); err != nil {
-				return err
-			}
-		}
+	// The query can use a name that sq gives to a table.
+	if err := p.root.disambiguateLevels(ctx); err != nil {
+		return err
 	}
 
 	p.reads = map[*ast.TblSelectorNode]*readTable{}
@@ -126,6 +117,37 @@ func (p *pipeline) loadReads(ctx context.Context) error {
 	}
 	p.otherCols = otherCols
 	return p.resolveReads()
+}
+
+// disambiguateLevels calls disambiguateTables for qm and each of its subqueries
+// that the scratch database joins the tables of.
+func (qm *queryModel) disambiguateLevels(ctx context.Context) error {
+	for m := qm; m != nil; m = m.Inner {
+		if m.isCrossSource() {
+			if err := disambiguateTables(ctx, m.levelTables()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// sourceColNames returns the names of the columns that tbl has in its source.
+func (p *pipeline) sourceColNames(ctx context.Context, tbl *ast.TblSelectorNode) ([]string, error) {
+	grip, err := p.openHandle(ctx, tbl.Handle())
+	if err != nil {
+		return nil, err
+	}
+	name := grip.QualifyTable(tbl.Table())
+	planner, ok := grip.SQLDriver().(driver.TableReadPlanner)
+	if !ok {
+		return colNames(ctx, grip, name)
+	}
+	cols, err := planner.TableReadCols(ctx, grip, name)
+	if err != nil {
+		return nil, err
+	}
+	return lo.Map(cols, func(col driver.TableReadCol, _ int) string { return col.Name }), nil
 }
 
 // openHandle returns the grip of the source named by handle.
@@ -468,6 +490,12 @@ func (p *pipeline) renderWhere(qm *queryModel) (string, error) {
 	return "WHERE " + strings.Join(exprs, " AND "), nil
 }
 
+// scratchOperand is a value that the scratch database compares a column with.
+type scratchOperand struct {
+	val  any
+	kind kind.Kind // The column's kind.
+}
+
 // checkScratch returns an error if the scratch database would have to order
 // values that it doesn't order as their source does (see
 // driver.TableReadCol.Unordered), or to compare a column with a value that it
@@ -476,7 +504,7 @@ func (p *pipeline) checkScratch() error {
 	if len(p.reads) == 0 {
 		return nil
 	}
-	dia := p.target.sqlDriver().Dialect()
+	engine, engineType := p.target.scratch.Engine(), p.target.scratch.Source().Type()
 	for m := p.root; m != nil; m = m.Inner {
 		for _, c := range p.clauses(m) {
 			if p.appliedTerms[c.node] {
@@ -487,15 +515,15 @@ func (p *pipeline) checkScratch() error {
 				for _, rc := range match.cols {
 					if rc.col.Unordered {
 						return errz.Errorf("%s: column {%s}: the scratch database (%s) doesn't order its values as the source does",
-							rc.table.grip.Source().Handle, rc.col.Name, dia.Type)
+							rc.table.grip.Source().Handle, rc.col.Name, engineType)
 					}
 				}
 			}
 			for _, cmp := range comparisonsIn(c.node) {
-				if val, ok := p.operands[cmp.operand]; ok && !scratchHolds(dia, val) {
+				if operand, ok := p.operands[cmp.operand]; ok && !engine.Holds(operand.kind, operand.val) {
 					// The value may be from --arg, so it isn't in the error.
 					return errz.Errorf("column {%s}: the scratch database (%s) can't exactly hold the value to compare it with",
-						selectorColName(cmp.sel), dia.Type)
+						selectorColName(cmp.sel), engineType)
 				}
 			}
 		}
@@ -503,36 +531,34 @@ func (p *pipeline) checkScratch() error {
 	return nil
 }
 
-// scratchHolds returns true if the scratch database, whose dialect is dia,
-// stores val, a value of a record, without changing it.
-func scratchHolds(dia dialect.Dialect, val any) bool {
-	switch val := val.(type) {
-	case decimal.Decimal:
-		return dia.IngestDecimal.Holds(val.String())
-	case float64:
-		// SQLite stores NaN as NULL.
-		return !math.IsNaN(val) || dia.Type != drivertype.SQLite
-	case time.Time:
-		// SQLite stores the text, and compares that.
-		return (val.Year() >= 0 && val.Year() <= 9999) || dia.Type != drivertype.SQLite
-	default:
-		return true
-	}
-}
-
-// scratchCheck returns a sqlQuery.check that fails a record of from with a
-// value that to's database can't store exactly. The query would otherwise
-// return, or compare, another value.
-func scratchCheck(from, to driver.Grip) func(record.Meta, record.Record) error {
-	dia := to.SQLDriver().Dialect()
-	return func(recMeta record.Meta, rec record.Record) error {
-		for i, val := range rec {
-			if !scratchHolds(dia, val) {
+// scratchCheck returns a sqlQuery.newCheck that fails a record of from with a
+// value that to, a scratch database whose engine is engine, can't store exactly.
+// The query would otherwise return, or compare, another value.
+func scratchCheck(from, to driver.Grip, engine driver.ScratchEngine) func(record.Meta) func(record.Record) error {
+	engineType := to.Source().Type()
+	return func(recMeta record.Meta) func(record.Record) error {
+		// These are the kinds that the scratch table is created with. The kind of a
+		// column in recMeta can change when a record is read: see
+		// record.SetKindIfUnknown.
+		kinds := recMeta.Kinds()
+		return func(rec record.Record) error {
+			for i, val := range rec {
+				if engine.Holds(kinds[i], val) {
+					continue
+				}
+				switch v := val.(type) {
+				case []byte:
+					val = "binary data"
+				case string:
+					if !utf8.ValidString(v) {
+						val = "text that isn't UTF-8"
+					}
+				}
 				return errz.Errorf("%s: column {%s}: the scratch database (%s) can't hold %v exactly",
-					from.Source().Handle, recMeta[i].Name(), dia.Type, val)
+					from.Source().Handle, recMeta[i].Name(), engineType, val)
 			}
+			return nil
 		}
-		return nil
 	}
 }
 
@@ -583,8 +609,8 @@ func (p *pipeline) stageTables(ctx context.Context, qm *queryModel) error {
 }
 
 // uniqueStagedName returns name, with a suffix if a table of the scratch
-// database already has it, and claims it. SQLite, the default scratch
-// database, compares names case-insensitively.
+// database already has it, and claims it. Scratch databases compare names
+// case-insensitively.
 func (p *pipeline) uniqueStagedName(name string) string {
 	if p.stagedNames == nil {
 		p.stagedNames = map[string]bool{}
@@ -612,43 +638,25 @@ func (p *pipeline) setTargetContext(ctx context.Context) {
 	if p.target.grip != nil {
 		p.rc.DBSemver = dbSemverOf(ctx, p.target.grip)
 	}
-	for node, val := range p.operands {
+	if p.target.scratch == nil {
+		return
+	}
+	for node, operand := range p.operands {
+		lit, ok := p.target.scratch.Engine().Literal(operand.val)
+		if !ok {
+			continue // Render the value as the query has it.
+		}
 		if p.rc.Operands == nil {
 			p.rc.Operands = map[ast.Node]string{}
 		}
-		switch val := val.(type) {
-		case string:
-			p.rc.Operands[node] = p.rc.Renderer.QuoteString(val)
-		case bool:
-			p.rc.Operands[node] = strconv.FormatBool(val)
-		case time.Time:
-			// As the SQLite driver stores it.
-			p.rc.Operands[node] = p.rc.Renderer.QuoteString(val.Format("2006-01-02 15:04:05.999999999-07:00"))
-		case int64:
-			p.rc.Operands[node] = strconv.FormatInt(val, 10)
-		case float64:
-			switch {
-			case math.IsInf(val, 1):
-				// SQLite has no literal for infinity, but reads this as one.
-				p.rc.Operands[node] = "9e999"
-			case math.IsInf(val, -1):
-				p.rc.Operands[node] = "-9e999"
-			default:
-				p.rc.Operands[node] = strconv.FormatFloat(val, 'g', -1, 64)
-			}
-		case decimal.Decimal:
-			// Without a trailing .0, which would make SQLite round a large number.
-			p.rc.Operands[node] = val.String()
-		case []byte:
-			p.rc.Operands[node] = "x'" + hex.EncodeToString(val) + "'"
-		}
+		p.rc.Operands[node] = lit
 	}
 }
 
 // setAggregateKinds sets the kind of each of qm's result columns that's the min
-// or max of a column of a readTable to that column's kind. SQLite reports no
-// type for the result of a function, so a time would be text, and a bool an
-// int.
+// or max of a column of a readTable to that column's kind. A scratch database
+// needn't report the type of a function's result. SQLite doesn't, so a time would
+// be text, and a bool an int.
 func (p *pipeline) setAggregateKinds(qm *queryModel) {
 	if len(p.reads) == 0 {
 		return

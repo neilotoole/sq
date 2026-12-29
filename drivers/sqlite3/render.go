@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
 // createTblKindDefaults is a mapping of Kind to the value
@@ -30,19 +31,26 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive // ignore 
 	kind.Unknown:  `DEFAULT ''`,
 }
 
-// buildCreateTableStmt builds a CREATE TABLE statement from tblDef. Identifiers
-// are quoted via stringz.DoubleQuote (sqlite3's dialect Enquote func), which
+// buildCreateTableStmt builds a CREATE TABLE statement from tblDef. The table is
+// named tbl, which may have a schema, rather than tblDef.Name. Identifiers are
+// quoted via stringz.DoubleQuote (sqlite3's dialect Enquote func), which
 // doubles any embedded quote char, so a name like `we"ird` cannot break out of
 // its quoting.
-func buildCreateTableStmt(tblDef *schema.Table) string {
+func buildCreateTableStmt(tbl tablefq.T, tblDef *schema.Table) string {
+	return buildCreateTableStmtWithUntypedUnknown(tbl, tblDef, false)
+}
+
+func buildCreateTableStmtWithUntypedUnknown(tbl tablefq.T, tblDef *schema.Table, untypedUnknown bool) string {
 	var buf *bytes.Buffer
 
 	cols := make([]string, len(tblDef.Cols))
 	for i, col := range tblDef.Cols {
 		buf = &bytes.Buffer{}
 		buf.WriteString(stringz.DoubleQuote(col.Name))
-		buf.WriteRune(' ')
-		buf.WriteString(DBTypeForKind(col.Kind))
+		if !untypedUnknown || col.Kind != kind.Unknown {
+			buf.WriteRune(' ')
+			buf.WriteString(DBTypeForKind(col.Kind))
+		}
 		if col.Kind == kind.UUID {
 			buf.WriteString(" COLLATE NOCASE")
 		}
@@ -109,7 +117,7 @@ func buildCreateTableStmt(tblDef *schema.Table) string {
 
 	buf = &bytes.Buffer{}
 	buf.WriteString(`CREATE TABLE `)
-	buf.WriteString(stringz.DoubleQuote(tblDef.Name))
+	buf.WriteString(tbl.Render(stringz.DoubleQuote))
 	buf.WriteString(" (\n")
 
 	for x := 0; x < len(cols)-1; x++ {
@@ -126,14 +134,14 @@ func buildCreateTableStmt(tblDef *schema.Table) string {
 	return buf.String()
 }
 
-func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
+func buildUpdateStmt(tbl tablefq.T, cols []string, where string) (string, error) {
 	if len(cols) == 0 {
 		return "", errz.Errorf("no columns provided")
 	}
 
 	buf := strings.Builder{}
 	buf.WriteString(`UPDATE `)
-	buf.WriteString(stringz.DoubleQuote(tbl))
+	buf.WriteString(tbl.Render(stringz.DoubleQuote))
 	buf.WriteString(` SET `)
 	for i, col := range cols {
 		if i > 0 {

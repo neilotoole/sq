@@ -115,6 +115,10 @@ The ClickHouse tags are exact ClickHouse releases (`YY.M`), which don't change o
 `sakiladb/clickhouse` also publishes `:YY` for each year's newest LTS release, which moves when
 that year's next LTS ships, so the matrix lists releases rather than `:YY`.
 
+The rqlite tag is an rqlite minor version, such as `10.11`. `sakiladb/rqlite` also publishes `:10`,
+which moves with each new minor. rqlite changes behavior in minor versions, so the matrix doesn't use
+`:10`.
+
 The Cassandra image has the 16 tables, and no views: a Cassandra view reads a single table. Its
 columns are in Cassandra's order, with the primary key first and then the rest by name.
 

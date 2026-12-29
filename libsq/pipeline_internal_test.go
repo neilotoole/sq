@@ -15,7 +15,9 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -173,10 +175,28 @@ func TestCopyReads_singleWriter(t *testing.T) {
 				reads[i] = &plannedRead{fromGrip: from, plan: &driver.TableReadPlan{}, fromTbl: tbl, toTbl: tbl}
 			}
 
-			require.ErrorIs(t, copyReads(t.Context(), to, reads), errCopyStub)
+			require.ErrorIs(t, copyReads(t.Context(), to, copyStubEngine{}, reads), errCopyStub)
 			require.Equal(t, tc.wantPeak, from.peak.Load())
 		})
 	}
+}
+
+// copyStubEngine is a ScratchEngine whose column of kind.Unknown holds nothing.
+type copyStubEngine struct{ driver.ScratchEngine }
+
+func (copyStubEngine) ChecksCopies() bool { return false }
+
+func (copyStubEngine) Holds(knd kind.Kind, _ any) bool { return knd != kind.Unknown }
+
+// TestScratchCheck_kinds checks that scratchCheck uses the kinds that the
+// scratch table is created with, although reading a record can change them.
+func TestScratchCheck_kinds(t *testing.T) {
+	grip := &copyStubGrip{src: &source.Source{Handle: "@from"}}
+	recMeta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{Name: "v", Kind: kind.Unknown}, "v")}
+	check := scratchCheck(grip, grip, copyStubEngine{})(recMeta)
+
+	record.SetKindIfUnknown(recMeta, 0, kind.Datetime)
+	require.ErrorContains(t, check(record.Record{time.Now()}), "@from: column {v}")
 }
 
 // TestPipeline_nameTable checks that a table keeps the name that it's given.

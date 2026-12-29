@@ -10,6 +10,25 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
+func TestLoc_WithoutLogin(t *testing.T) {
+	testCases := []struct {
+		typ        drivertype.Type
+		text, want string
+	}{
+		{drivertype.Pg, "postgres://alice:${env:PW}@h/d?sslmode=require", "postgres://h/d?sslmode=require"},
+		{drivertype.Pg, "postgres://${env:LOGIN}@h1,h2/d", "postgres://h1,h2/d"},
+		{drivertype.MySQL, "mysql://alice:p@ss@h/d", "mysql://h/d"},
+		{drivertype.CSV, "https://alice@h/x.csv", "https://h/x.csv"},
+		{drivertype.Pg, "postgres://h/d", "postgres://h/d"},
+		{drivertype.Pg, "host=h user=alice", "host=h user=alice"},
+		{drivertype.SQLite, "sqlite3:///data/a@b.db", "sqlite3:///data/a@b.db"},
+		{drivertype.MySQL, "mysql://alice:hunter2@h:x/d", "mysql://alice:hunter2@h:x/d"}, // It isn't valid.
+	}
+	for _, tc := range testCases {
+		require.Equal(t, tc.want, Parse(tc.typ, tc.text).WithoutLogin().Reveal())
+	}
+}
+
 func TestLoc_WithDatabase(t *testing.T) {
 	for _, tc := range []struct {
 		loc  string

@@ -560,3 +560,25 @@ func (g *stmtGen) blockStmt(depth int) string {
 		return start + "REPEAT" + body() + "UNTIL true END REPEAT" + end
 	}
 }
+
+// TestLive_ExecStmt tests statements that run by themselves, and not in a script.
+func TestLive_ExecStmt(t *testing.T) {
+	th, grip := openSakila(t)
+	for _, tc := range []struct {
+		stmt        string
+		wantResults int
+	}{
+		{"SELECT 1 AS x;", 1},
+		{"(SELECT 1 AS x)", 1},
+		{"BEGIN SELECT 1; SELECT 2; END", 1},
+		{"SET VAR nope = 1", 0},
+	} {
+		got, _, err := th.ExecStmt(grip, tc.stmt)
+		if tc.wantResults == 0 {
+			require.ErrorContains(t, dbxfixture.Redact(err), "nope", tc.stmt)
+			continue
+		}
+		require.NoError(t, dbxfixture.Redact(err), tc.stmt)
+		require.Equal(t, tc.wantResults, got.Results, tc.stmt)
+	}
+}

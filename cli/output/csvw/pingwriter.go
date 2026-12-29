@@ -13,15 +13,16 @@ import (
 )
 
 // NewPingWriter returns a new instance.
-func NewPingWriter(out io.Writer, sep rune) output.PingWriter {
+func NewPingWriter(out io.Writer, pr *output.Printing, sep rune) output.PingWriter {
 	csvw := csv.NewWriter(out)
 	csvw.Comma = sep
-	return &pingWriter{csvw: csvw}
+	return &pingWriter{csvw: csvw, pr: pr}
 }
 
 // pingWriter implements out.pingWriter.
 type pingWriter struct {
 	csvw *csv.Writer
+	pr   *output.Printing
 }
 
 // Open implements output.PingWriter.
@@ -39,7 +40,7 @@ func (p *pingWriter) Result(src *source.Source, d time.Duration, err error) erro
 			rec[2] = "timeout exceeded"
 		} else {
 			// Concise human form when available.
-			rec[2] = errz.HumanMessage(err)
+			rec[2] = p.pr.HumanErrText(err)
 		}
 	} else {
 		rec[2] = "pong"

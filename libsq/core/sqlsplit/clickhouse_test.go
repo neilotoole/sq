@@ -49,6 +49,14 @@ func TestSplitter_ClickHouse(t *testing.T) {
 		"INSERT INTO t RETURNING (SELECT 1) (SELECT 1) FORMAT CSV;",
 		"WITH 1 AS insert INSERT INTO t SELECT insert FORMAT CSV;",
 		"WITH input (a) AS (SELECT 1) INSERT INTO t SELECT a FROM input;",
+		"INSERT INTO t WITH input (a) AS (SELECT 1) SELECT a FROM input;",
+		"INSERT INTO t WITH b AS (SELECT 1), input(a) AS (SELECT 1) SELECT a FROM input;",
+		"INSERT INTO t WITH RECURSIVE input (a) AS (SELECT 1) SELECT a FROM input;",
+		"WITH input($a) AS (SELECT 1) INSERT INTO t SELECT $a FROM input;",
+		"INSERT INTO t WITH b AS (WITH c AS (SELECT 1) SELECT 1), input(a) AS (SELECT 1) SELECT a FROM input;",
+		"INSERT INTO t SELECT a FROM (WITH input(a) AS (SELECT 1) SELECT a FROM input);",
+		"INSERT INTO TABLE input (a) SELECT 1;",
+		"INSERT INTO d.input (a) SELECT 1;",
 		"WITH 1 AS insert SELECT insert FORMAT CSV;",
 		"EXECUTE AS bob INSERT INTO t VALUES (1);",
 		"SELECT * FROM t FORMAT CSV;",
@@ -64,29 +72,41 @@ func TestSplitter_ClickHouse(t *testing.T) {
 	}
 
 	for input, want := range map[string]string{
-		`SELECT 'a\';`:                               "unterminated quote",
-		"SELECT `a\\`;":                              "unterminated quote",
-		"SELECT ‘a;":                                 "unterminated quote",
-		"SELECT ‘a'”;":                               "unterminated quote",
-		"SELECT 1 /* /* */;":                         "unterminated comment",
-		"INSERT INTO t FORMAT CSV":                   "INSERT has no data",
-		"INSERT INTO t FORMAT CSV\n":                 "INSERT has no data",
-		"INSERT INTO t FORMAT CSV ; SELECT 1;":       "INSERT has no data",
-		"INSERT INTO t FORMAT Values;":               "INSERT has no data",
-		"INSERT INTO t VALUES":                       "INSERT has no data",
-		"INSERT INTO t VALUES -- a\n; SELECT 1;":     "INSERT has no data",
-		"INSERT INTO t FROM INFILE 'a' FORMAT CSV":   "INSERT ... FROM INFILE is not supported",
-		"INSERT INTO t SELECT a FROM input('a Int')": "INSERT with input() is not supported",
-		"INSERT INTO t SELECT a FROM “input”('a I')": "INSERT with input() is not supported",
-		"INSERT INTO t FORMAT CSV\n\n\nSELECT 1;":    "INSERT has no data",
-		"INSERT INTO t FORMAT CSV\r":                 "INSERT has no data",
-		"INSERT INTO t FORMAT CSV \r\n\n\nSELECT 1;": "INSERT has no data",
+		`SELECT 'a\';`:                                     "unterminated quote",
+		"SELECT `a\\`;":                                    "unterminated quote",
+		"SELECT ‘a;":                                       "unterminated quote",
+		"SELECT ‘a'”;":                                     "unterminated quote",
+		"SELECT 1 /* /* */;":                               "unterminated comment",
+		"INSERT INTO t FORMAT CSV":                         "INSERT has no data",
+		"INSERT INTO t FORMAT CSV\n":                       "INSERT has no data",
+		"INSERT INTO t FORMAT CSV ; SELECT 1;":             "INSERT has no data",
+		"INSERT INTO t FORMAT Values;":                     "INSERT has no data",
+		"INSERT INTO t VALUES":                             "INSERT has no data",
+		"INSERT INTO t VALUES -- a\n; SELECT 1;":           "INSERT has no data",
+		"INSERT INTO t FROM INFILE 'a' FORMAT CSV":         "INSERT ... FROM INFILE is not supported",
+		"INSERT INTO t SELECT a FROM input('a Int')":       "INSERT with input() is not supported",
+		"INSERT INTO t SELECT a FROM “input”('a I')":       "INSERT with input() is not supported",
+		"INSERT INTO t FROM input(b) SELECT a":             "INSERT with input() is not supported",
+		"INSERT INTO t SELECT a FROM u, input('a I')":      "INSERT with input() is not supported",
+		"INSERT INTO t SELECT a FROM u JOIN input(b)":      "INSERT with input() is not supported",
+		"INSERT INTO t SELECT a FROM loop(input($$a I$$))": "INSERT with input() is not supported",
+		"INSERT INTO t SELECT a FROM loop(input(‘a I’))":   "INSERT with input() is not supported",
+		"WITH a AS (SELECT * FROM loop(input('a I'))) INSERT INTO t SELECT * FROM a": "INSERT with input() is not supported",
+		"INSERT INTO t SELECT a FROM loop(input(concat('a', ' I')))":                 "INSERT with input() is not supported",
+		"INSERT INTO t SELECT a FROM u, input(concat('a', ' I'))":                    "INSERT with input() is not supported",
+		"INSERT INTO t WITH b AS (SELECT 1) SELECT a FROM u, input(b)":               "INSERT with input() is not supported",
+		"WITH b AS (SELECT 1) INSERT INTO t FROM u, input(b) SELECT a":               "INSERT with input() is not supported",
+		"INSERT INTO t WITH b AS (SELECT a FROM u, input(b)) SELECT a FROM b":        "INSERT with input() is not supported",
+		"INSERT INTO t FORMAT CSV\n\n\nSELECT 1;":                                    "INSERT has no data",
+		"INSERT INTO t FORMAT CSV\r":                                                 "INSERT has no data",
+		"INSERT INTO t FORMAT CSV \r\n\n\nSELECT 1;":                                 "INSERT has no data",
 		"WITH a AS (SELECT * FROM `input` /* b */ ('a I')) INSERT INTO t SELECT * FROM a": "INSERT with " +
 			"input() is not supported",
 	} {
 		t.Run(input, func(t *testing.T) {
 			stmts, _, err := splitBothRules(t, input, sqlsplit.ClickHouse())
 			require.EqualError(t, err, want)
+			require.Equal(t, strings.HasPrefix(want, "INSERT "), sqlsplit.IsClientDataError(err))
 			require.Empty(t, stmts)
 		})
 	}

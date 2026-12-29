@@ -159,7 +159,7 @@ var helpPlaceholders = map[string]string{
 	"stop": "N", "unified": "N", "ping.timeout": "DURATION",
 	flag.ExplorePreviewRows: "N",
 	"format":                "NAME", "output": "FILE", "src": "@HANDLE", "src.schema": "SCHEMA",
-	"insert": "@HANDLE.TABLE", "arg": "NAME VALUE", "argjson": "NAME VALUE", "config": "PATH", "theme": "NAME",
+	"insert": "@HANDLE.TABLE", "arg": "NAME VALUE", "argjson": "NAME VALUE", "config": "DIR", "theme": "NAME",
 	"log.file": "FILE", "log.level": "LEVEL", "log.format": "FORMAT", "error.format": "FORMAT",
 	"debug.pprof": "MODE", "ingest.driver": "DRIVER", "driver.csv.delim": "DELIM", "format.decimal": "TYPE",
 	"driver.csv.text-columns": "COLUMNS", "format.markdown.null": "TEXT", "format.html.null": "TEXT",

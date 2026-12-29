@@ -240,3 +240,36 @@ func TestLoc_Filename_ErrorOmitsSecret(t *testing.T) {
 	require.Error(t, err)
 	require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
 }
+
+func TestLoc_IsURL(t *testing.T) {
+	for _, tc := range []struct {
+		typ  drivertype.Type
+		text string
+		want bool
+	}{
+		{drivertype.Pg, "postgres://h/d", true},
+		{drivertype.Pg, "host=h", false},
+		{drivertype.MSSQL, "sqlserver://h", true},
+		{drivertype.MSSQL, "SQLSERVER://h", false}, // go-mssqldb reads it as a keyword string.
+		{drivertype.MSSQL, "server=h", false},
+		{drivertype.MySQL, "mysql://h:x/d", true}, // An invalid URL.
+		{drivertype.MySQL, "postgres://h/d", false},
+		{drivertype.MySQL, "alice:pw@tcp(h:3306)/d", false},
+		{drivertype.ClickHouse, "http://h:8123/d", true},
+		{drivertype.ClickHouse, "//h:9000/d", true},
+		{drivertype.Oracle, "oracle://h:1521/d", true},
+		{drivertype.Oracle, "alice/pw@h", false},
+		{drivertype.Oracle, "${env:BASE}/d", false},
+		{drivertype.None, "mysql://h/d", true},
+		{drivertype.None, "/data.csv", false},
+		{drivertype.Rqlite, "rqlite://h", true},
+		{drivertype.Rqlite, "RQLITE://h", false},
+		{drivertype.Cassandra, "CASSANDRA://h/ks", true},
+		{drivertype.Databricks, "databricks://h/sql", true},
+		{drivertype.Databricks, "jdbc:databricks://h", false},
+		{drivertype.BigQuery, "bigquery://p/d", true},
+		{drivertype.BigQuery, "https://p/d", false},
+	} {
+		require.Equal(t, tc.want, location.Parse(tc.typ, tc.text).IsURL(), "%s: %s", tc.typ, tc.text)
+	}
+}

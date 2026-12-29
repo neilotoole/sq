@@ -131,6 +131,12 @@ func FormatFunc(layout string) func(time.Time) string {
 		return doUnixMicro
 	case strings.ToUpper(unixNano):
 		return doUnixNano
+
+	// These layouts end in a literal "Z", so the time must be in UTC.
+	case iso8601z, rfc3339Z:
+		return func(t time.Time) string {
+			return t.UTC().Format(mNamedStdlibLayouts[lu])
+		}
 	}
 
 	if f, ok := mNamedStdlibLayouts[lu]; ok {

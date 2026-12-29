@@ -12,4 +12,4 @@ download.cache is false.
   $ sq config set ingest.cache false
 
   # Set ingest caching behavior for a specific source
-  $ sq config set --src @sakila ingest.cache false
+  $ sq config set --src @actor ingest.cache false
