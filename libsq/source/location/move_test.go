@@ -2,6 +2,7 @@ package location_test
 
 import (
 	"context"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,6 +35,10 @@ func (s *moveStore) Resolve(_ context.Context, path string) (string, error) {
 }
 
 func TestLoc_MoveSecrets(t *testing.T) {
+	dir := "/data" // This has to be an absolute path.
+	if runtime.GOOS == "windows" {
+		dir = "C:/data"
+	}
 	testCases := []struct {
 		typ     drivertype.Type
 		text    string
@@ -119,13 +124,13 @@ func TestLoc_MoveSecrets(t *testing.T) {
 		},
 		{drivertype.BigQuery, "bigquery://p/d?token=hunter2", "bigquery://p/d?token=${mock:0}", []string{"hunter2"}},
 		{
-			drivertype.SQLite, "sqlite3:///data/x.db?_auth_user=alice&_auth_pass=hunter2&mode=ro",
-			"sqlite3:///data/x.db?_auth_user=alice&_auth_pass=${mock:0}&mode=ro",
+			drivertype.SQLite, "sqlite3://" + dir + "/x.db?_auth_user=alice&_auth_pass=hunter2&mode=ro",
+			"sqlite3://" + dir + "/x.db?_auth_user=alice&_auth_pass=${mock:0}&mode=ro",
 			[]string{"hunter2"},
 		},
 		{
-			drivertype.DuckDB, "duckdb:///x.duckdb?motherduck_token=hunter2&schema=main",
-			"duckdb:///x.duckdb?motherduck_token=${mock:0}&schema=main",
+			drivertype.DuckDB, "duckdb://" + dir + "/x.duckdb?motherduck_token=hunter2&schema=main",
+			"duckdb://" + dir + "/x.duckdb?motherduck_token=${mock:0}&schema=main",
 			[]string{"hunter2"},
 		},
 		{
