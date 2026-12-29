@@ -523,8 +523,9 @@ ingest it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the p
 `ExecSLQ` executes the plan:
 
 1. If the target is a scratch database, a [`joinEngine`](../libsq/join_engine.go) creates it, with
-   each read available as a table. `sq` has one engine, `copyEngine`, which copies the rows. The
-   interface leaves room for an engine that attaches a source's file instead.
+   each read available as a table. There are two: `copyEngine`, for SQLite, copies the rows of every
+   read. `attachEngine`, for DuckDB, attaches what it can, and copies the rest: see
+   [below](#the-joinengine-option).
 2. It executes the statements that have to come before the query on the same connection, if any. Some
    are the caller's, such as those that start a transaction for `sq diff`. Others are from rendering
    the query, such as MySQL's that set a variable. If planning needed that connection to check a
@@ -565,8 +566,22 @@ has the tag `options.TagHidden`: `sq config set` and `sq config get` accept it, 
 only if it's set. Help and the published schemas never do, so an editor that checks `sq.yml` against its
 schema marks the option as an error. `sq` still accepts it.
 
-DuckDB's columns have strict types, and SQLite's don't. This is what each does with a value that
-doesn't fit:
+A `ScratchEngine` that also implements `driver.TableAttacher` can read a table where it is, instead
+of copying it. DuckDB's does so for the tables of a DuckDB source: it attaches the source's file
+read-only, and creates a view with the name that the query has for the table. It copies these:
+
+- A table in a file that's open for writing, such as that of the `--insert` destination. DuckDB
+  doesn't attach a file that the same process has open for writing.
+- A view, because its result can depend on the connection.
+- A table of a source whose location has params other than `access_mode`.
+- A table that DuckDB returns an error for. `sq` logs a warning.
+
+An attached table keeps its types, so the join sorts and compares its values as the source does. For
+example, an enum sorts in the order of its definition, and a copy of it sorts as text. DuckDB's
+`rowid` isn't available for an attached table.
+
+DuckDB's columns have strict types, and SQLite's don't. This is what each does with a copied value
+that doesn't fit:
 
 | Value                                                                 | SQLite                  | DuckDB         |
 | --------------------------------------------------------------------- | ----------------------- | -------------- |

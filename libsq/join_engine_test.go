@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,99 +20,156 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
-	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
-// attachingEngine is a joinEngine for a DuckDB scratch database. It attaches the
-// DuckDB files that the reads' sources have open read-only, and copies the
-// other reads. It checks that the joinEngine interface has what an engine that
-// attaches needs.
-type attachingEngine struct {
-	attached, copied []string // The names of the tables.
-}
-
-func (e *attachingEngine) open(ctx context.Context, scratch *driver.Scratch, reads []libsq.JoinRead) (
-	driver.Grip, error,
-) {
-	var (
-		copies []libsq.JoinRead
-		stmts  []string
-		dbs    = map[string]string{} // The names of attached databases, by file path.
-	)
-	for _, read := range reads {
-		src, readOnly := read.FromGrip().BackingSource()
-		from := read.FromTbl()
-		if src.Type() != drivertype.DuckDB || !readOnly || read.IsNative() || from.Catalog != "" {
-			copies = append(copies, read)
-			e.copied = append(e.copied, read.ToTbl().Table)
-			continue
-		}
-
-		fpath, err := duckdb.PathFromLocation(src)
+// loadedBy returns an engine that loads reads as load does, and then sets
+// attached and copied to the names of the tables in the DuckDB scratch database
+// that were attached and copied.
+func loadedBy(load libsq.JoinEngineFunc, attached, copied *[]string) libsq.JoinEngineFunc {
+	return func(ctx context.Context, scratch *driver.Scratch, reads []libsq.JoinRead) (driver.Grip, error) {
+		grip, err := load(ctx, scratch, reads)
 		if err != nil {
 			return nil, err
 		}
-		if dbs[fpath] == "" {
-			dbs[fpath] = fmt.Sprintf("src_%d", len(dbs))
-			stmts = append(stmts, fmt.Sprintf("ATTACH %s AS %s (READ_ONLY)", stringz.SingleQuote(fpath), dbs[fpath]))
-		}
-		from.Catalog = dbs[fpath]
-		if from.Schema == "" {
-			from.Schema = "main"
-		}
-		stmts = append(stmts, fmt.Sprintf("CREATE VIEW %s AS SELECT * FROM %s", read.ToTbl(), from))
-		e.attached = append(e.attached, read.ToTbl().Table)
-	}
-
-	grip, err := libsq.CopyJoinReads(ctx, scratch, copies)
-	if err != nil {
-		return nil, err
-	}
-	db, err := grip.DB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, stmt := range stmts {
-		if _, err = db.ExecContext(ctx, stmt); err != nil {
+		db, err := grip.DB(ctx)
+		if err != nil {
 			return nil, err
 		}
+		const where = " WHERE NOT internal AND database_name = current_database() ORDER BY 1"
+		if *attached, err = queryStrings(ctx, db, "SELECT view_name FROM duckdb_views()"+where); err != nil {
+			return nil, err
+		}
+		*copied, err = queryStrings(ctx, db, "SELECT table_name FROM duckdb_tables()"+where)
+		return grip, err
 	}
-	return grip, nil
 }
 
-// TestJoinEngine_attach executes a join of a CSV, a SQLite and a DuckDB source on
-// a DuckDB scratch database, with an engine that attaches the DuckDB files. One
-// of those is the database that the CSV is ingested into. The results must be
-// the same as when every table is copied.
-func TestJoinEngine_attach(t *testing.T) {
-	const query = sakila.CSVActor + ".data | join(" + sakila.SL3 + ".film_actor, .actor_id)" +
-		" | join(" + sakila.Duck + ".film, .film_id) | join(" + sakila.Duck + ".language, .language_id)" +
-		" | order_by(.data.actor_id, .film.film_id) | .first_name, .title, .name:lang | .[0:500]"
+// queryStrings returns the values of query's only column.
+func queryStrings(ctx context.Context, db sqlz.DB, query string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var vals []string
+	for rows.Next() {
+		var val string
+		if err = rows.Scan(&val); err != nil {
+			return nil, err
+		}
+		vals = append(vals, val)
+	}
+	return vals, rows.Err()
+}
 
+// TestJoinEngine_attach checks which tables a join on DuckDB attaches, and which
+// it copies, and that the results are the same as when it copies them all.
+func TestJoinEngine_attach(t *testing.T) {
+	// The path and names have characters that must be quoted.
+	dir := filepath.Join(tu.TempDir(t), "it's a dir")
+	require.NoError(t, os.Mkdir(dir, 0o750))
+	fpath := filepath.Join(dir, "my db.duckdb")
+	loc := "duckdb://" + filepath.ToSlash(fpath)
+	setupDuckDB(t, loc,
+		"CREATE TABLE t AS SELECT * FROM (VALUES (1, 'one'), (2, 'two'), (300, 'none')) x(id, v)",
+		`CREATE TABLE "a ""b"" c" AS SELECT * FROM t`,
+		"CREATE VIEW vw AS SELECT id, current_database() AS v FROM t",
+		"CREATE SCHEMA sales",
+		"CREATE TABLE sales.t AS SELECT 2 AS id, 'sales' AS v",
+		"CREATE TABLE sales.only_sales AS SELECT 3 AS id, 'only' AS v",
+		"CREATE TABLE sales.vw AS SELECT 3 AS id, 'a table, not the view' AS v",
+	)
+	before, err := os.ReadFile(fpath)
+	require.NoError(t, err)
+
+	const joinActor = " | join(" + sakila.SL3 + ".actor:a, .x.id == .a.actor_id)" +
+		" | .x.id, .x.v, .last_name | order_by(.x.id)"
 	testCases := []struct {
-		name         string
+		name string
+		in   string
+
+		// params, catalog and schema are those of the source @d.
+		params, catalog, schema string
+
+		writeHandle  string
 		wantAttached []string
 		wantCopied   []string
+		wantRows     int
 		mode         driver.AccessMode
 	}{
 		{
-			name:         "read_only",
+			// The database that the CSV is ingested into is a DuckDB file too.
+			name: "read_only",
+			in: sakila.CSVActor + ".data | join(" + sakila.SL3 + ".film_actor, .actor_id)" +
+				" | join(" + sakila.Duck + ".film, .film_id) | join(" + sakila.Duck + ".language, .language_id)" +
+				" | order_by(.data.actor_id, .film.film_id) | .first_name, .title, .name:lang | .[0:500]",
 			mode:         driver.ModeReadOnly,
 			wantAttached: []string{"data", "film", "language"},
 			wantCopied:   []string{"film_actor"},
+			wantRows:     500,
 		},
 		{
 			// DuckDB can't attach a file that's open for writing in the same process.
 			// The database that the CSV is ingested into is read-only in any mode.
-			name:         "read_write",
+			name: "read_write",
+			in: sakila.CSVActor + ".data | join(" + sakila.Duck + ".film_actor, .actor_id)" +
+				" | order_by(.data.actor_id, .film_id) | .first_name, .film_id | .[0:500]",
 			mode:         driver.ModeReadWrite,
 			wantAttached: []string{"data"},
-			wantCopied:   []string{"film_actor", "film", "language"},
+			wantCopied:   []string{"film_actor"},
+			wantRows:     500,
+		},
+		{
+			name: "only_duckdb", in: "@d.t:x | join(" + sakila.Duck + ".actor:a, .x.id == .a.actor_id) | .x.v, .a.last_name",
+			mode: driver.ModeReadOnly, wantAttached: []string{"a", "x"}, wantRows: 2,
+		},
+		{
+			name: "insert_dest", in: "@d.t:x" + joinActor, writeHandle: "@d",
+			mode: driver.ModeReadOnly, wantCopied: []string{"a", "x"}, wantRows: 2,
+		},
+		{
+			name: "same_table_twice",
+			in: "@d.t:x | join(@d.t:y, .x.id == .y.id) | join(" + sakila.SL3 + ".actor:a, .x.id == .a.actor_id)" +
+				" | .x.v, .y.v:w | order_by(.x.id)",
+			mode: driver.ModeReadOnly, wantAttached: []string{"x", "y"}, wantCopied: []string{"a"}, wantRows: 2,
+		},
+		{
+			name: "quoted_name", in: `@d."a \"b\" c":x` + joinActor,
+			mode: driver.ModeReadOnly, wantAttached: []string{"x"}, wantCopied: []string{"a"}, wantRows: 2,
+		},
+		{
+			name: "other_case", in: "@d.T:x" + joinActor,
+			mode: driver.ModeReadOnly, wantAttached: []string{"x"}, wantCopied: []string{"a"}, wantRows: 2,
+		},
+		{
+			// In an attached database, current_database() is the scratch database.
+			name: "view", in: "@d.vw:x" + joinActor,
+			mode: driver.ModeReadOnly, wantCopied: []string{"a", "x"}, wantRows: 2,
+		},
+		{
+			name: "schema", in: "@d.t:x" + joinActor, schema: "SALES",
+			mode: driver.ModeReadOnly, wantAttached: []string{"x"}, wantCopied: []string{"a"}, wantRows: 1,
+		},
+		{
+			name: "catalog", in: "@d.only_sales:x" + joinActor, catalog: "My DB", schema: "sales",
+			mode: driver.ModeReadOnly, wantAttached: []string{"x"}, wantCopied: []string{"a"}, wantRows: 1,
+		},
+		{
+			name: "access_mode_param", in: "@d.t:x" + joinActor, params: "?ACCESS_MODE=read_only",
+			mode: driver.ModeReadWrite, wantAttached: []string{"x"}, wantCopied: []string{"a"}, wantRows: 2,
+		},
+		{
+			name: "other_param", in: "@d.t:x" + joinActor, params: "?threads=2",
+			mode: driver.ModeReadOnly, wantCopied: []string{"a", "x"}, wantRows: 2,
 		},
 	}
 
@@ -129,34 +188,150 @@ func TestJoinEngine_attach(t *testing.T) {
 			t.Cleanup(func() { _ = grips.Close() })
 			reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
 
+			coll := th.NewCollection(sakila.CSVActor, sakila.SL3, sakila.Duck)
+			require.NoError(t, coll.Add(&source.Source{
+				Handle: "@d", Catalog: tc.catalog, Schema: tc.schema,
+				Location: location.Parse(drivertype.DuckDB, loc+tc.params),
+			}))
 			qc := &libsq.QueryContext{
-				Collection: th.NewCollection(sakila.CSVActor, sakila.SL3, sakila.Duck),
-				Grips:      grips,
-				AccessMode: tc.mode,
+				Collection: coll, Grips: grips, AccessMode: tc.mode, WriteHandle: tc.writeHandle,
 			}
 
+			var attached, copied []string
 			exec := func(engine libsq.JoinEngineFunc) *testh.RecordSink {
 				sink := &testh.RecordSink{}
 				recw := output.NewRecordWriterAdapter(ctx, sink)
-				require.NoError(t, libsq.ExecSLQWithJoinEngine(ctx, qc, query, recw, engine))
+				require.NoError(t, libsq.ExecSLQWithJoinEngine(ctx, qc, tc.in, recw, loadedBy(engine, &attached, &copied)))
 				_, err := recw.Wait()
 				require.NoError(t, err)
 				return sink
 			}
 
 			want := exec(libsq.CopyJoinReads)
-			require.Len(t, want.Recs, 500)
+			require.Empty(t, attached)
+			require.Len(t, want.Recs, tc.wantRows)
 
-			engine := &attachingEngine{}
-			got := exec(engine.open)
-			require.Equal(t, tc.wantAttached, engine.attached)
-			require.Equal(t, tc.wantCopied, engine.copied)
+			got := exec(libsq.LoadJoinReads)
+			require.Equal(t, tc.wantAttached, attached)
+			require.Equal(t, tc.wantCopied, copied)
 			require.Equal(t, want.Recs, got.Recs)
 			require.Equal(t, want.RecMeta.Kinds(), got.RecMeta.Kinds())
 
 			// The scratch database, which has the files attached, is closed first.
 			require.NoError(t, grips.Close())
 		})
+	}
+
+	after, err := os.ReadFile(fpath)
+	require.NoError(t, err)
+	require.Equal(t, before, after, "the source's file changed")
+}
+
+// attachRecorder is a DuckDB engine that records the tables that it's asked to
+// attach.
+type attachRecorder struct {
+	duckdb.ScratchEngine
+	asked *[]string
+}
+
+func (e attachRecorder) AttachTables(ctx context.Context, db sqlz.DB, tbls []driver.AttachTable) ([]bool, error) {
+	for _, tbl := range tbls {
+		*e.asked = append(*e.asked, tbl.Grip.Source().Handle+"."+tbl.From.Table)
+	}
+	return e.ScratchEngine.AttachTables(ctx, db, tbls)
+}
+
+// TestJoinEngine_attachPlanned checks that a read which the source's driver
+// planned is never attached. It can leave out rows that the query's where clause
+// excludes, and the join DB then doesn't evaluate that clause.
+func TestJoinEngine_attachPlanned(t *testing.T) {
+	var asked []string
+	th, qc := newPlannerContextWithEngine(t, &plannerDriver{}, attachRecorder{asked: &asked})
+	sink, err := th.QuerySLQWithContext("@pl.actor:a | join(@sakila_sl3.film_actor:f, .a.actor_id == .f.actor_id)"+
+		" | where(.a.actor_id == 1) | .a.last_name, .f.film_id", qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 19)
+	require.Equal(t, []string{"@sakila_sl3.film_actor"}, asked)
+}
+
+// setupDuckDB executes stmts on the DuckDB database at loc, creating it if it
+// doesn't exist, and closes it.
+func setupDuckDB(t *testing.T, loc string, stmts ...string) {
+	t.Helper()
+	th := testh.New(t)
+	drvr, err := th.Registry().DriverFor(drivertype.DuckDB)
+	require.NoError(t, err)
+	grip, err := drvr.Open(th.Context,
+		&source.Source{Handle: "@setup", Location: location.Parse(drivertype.DuckDB, loc)}, driver.ModeReadWrite)
+	require.NoError(t, err)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	for _, stmt := range stmts {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err, stmt)
+	}
+	require.NoError(t, grip.Close())
+}
+
+// TestJoin_duckDBAttachedValues checks that a join on DuckDB has the same values
+// from a DuckDB table as a query on the table's source has, and sorts and
+// compares them in the same way. A copy of the table fails on some of them, and
+// loses the type of others.
+func TestJoin_duckDBAttachedValues(t *testing.T) {
+	loc := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "d.duckdb"))
+	stmts := []string{"CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"}
+	columns := []struct{ name, typ, vals string }{
+		{name: "hugeint", typ: "HUGEINT", vals: "(1, 99999999999999999999999999999999999), (2, 1), (3, NULL)"},
+		{name: "time_max", typ: "TIME", vals: "(1, '24:00:00'), (2, '10:11:12.5'), (3, NULL)"},
+		{name: "timetz", typ: "TIMETZ", vals: "(1, '10:11:12+05'), (2, '10:11:12+00'), (3, NULL)"},
+		{name: "nanos", typ: "TIMESTAMP_NS", vals: "(1, '2024-01-02 03:04:05.123456789'), (2, NULL), (3, NULL)"},
+		{name: "enum", typ: "mood", vals: "(1, 'happy'), (2, 'sad'), (3, 'ok')"},
+		{name: "nocase", typ: "VARCHAR COLLATE NOCASE", vals: "(1, 'a'), (2, 'B'), (3, 'c')"},
+		{name: "list", typ: "INTEGER[]", vals: "(1, [1, 2]), (2, []), (3, NULL)"},
+		{name: "float", typ: "FLOAT", vals: "(1, 1.1), (2, 2.5), (3, NULL)"},
+		{name: "decimal", typ: "DECIMAL(5,2)", vals: "(1, 1.50), (2, 2.25), (3, NULL)"},
+	}
+	for _, col := range columns {
+		stmts = append(stmts,
+			fmt.Sprintf(`CREATE TABLE "%s" (id INTEGER, v %s)`, col.name, col.typ),
+			fmt.Sprintf(`INSERT INTO "%s" VALUES %s`, col.name, col.vals))
+	}
+	setupDuckDB(t, loc, stmts...)
+
+	th := testh.New(t, testh.OptJoinEngine(duckdb.ScratchEngine{}))
+	coll := th.NewCollection(sakila.SL3)
+	require.NoError(t, coll.Add(&source.Source{Handle: "@d", Location: location.Parse(drivertype.DuckDB, loc)}))
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips(), AccessMode: driver.ModeReadOnly}
+	query := func(slq string) *testh.RecordSink {
+		sink, err := th.QuerySLQWithContext(slq, qc)
+		require.NoError(t, err)
+		return sink
+	}
+
+	const join = " | join(@sakila_sl3.actor:a, .t.id == .a.actor_id)"
+	for _, col := range columns {
+		t.Run(col.name, func(t *testing.T) {
+			for _, rest := range []string{
+				" | .t.id, .t.v | order_by(.t.v, .t.id)",
+				" | max(.t.v):v",
+				" | count_unique(.t.v):n",
+			} {
+				from := "@d." + col.name + ":t"
+				want, got := query(from+rest), query(from+join+rest)
+				require.NotEmpty(t, want.Recs)
+				require.Equal(t, want.Recs, got.Recs, rest)
+				require.Equal(t, want.RecMeta.Kinds(), got.RecMeta.Kinds(), rest)
+			}
+		})
+	}
+
+	for from, wantRows := range map[string]int{
+		`@d.nocase:t%s | where(.t.v == "b") | .t.id`: 1,
+		`@d.float:t%s | where(.t.v == 1.1) | .t.id`:  1,
+		`@d.enum:t%s | where(.t.v == "x") | .t.id`:   0,
+	} {
+		require.Len(t, query(fmt.Sprintf(from, "")).Recs, wantRows, from)
+		require.Len(t, query(fmt.Sprintf(from, join)).Recs, wantRows, from)
 	}
 }
 
