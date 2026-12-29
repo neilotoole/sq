@@ -1,12 +1,14 @@
 package driver_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
@@ -134,6 +136,39 @@ func TestDetectHeaderRow(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := driver.DetectHeaderRow(tc.rows)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestMungeIngestColNames_Collision verifies that renaming a duplicate column
+// doesn't produce a name that another column already has, which would make the
+// ingest table invalid.
+func TestMungeIngestColNames_Collision(t *testing.T) {
+	testCases := []struct {
+		name string
+		tpl  string // zero value uses the default
+		in   []string
+		want []string
+	}{
+		{name: "no_dups", in: []string{"id", "name"}, want: []string{"id", "name"}},
+		{name: "dups", in: []string{"id", "id", "id"}, want: []string{"id", "id_1", "id_2"}},
+		{name: "later_name", in: []string{"id", "id", "id_1"}, want: []string{"id", "id_2", "id_1"}},
+		{name: "earlier_name", in: []string{"id_1", "id", "id"}, want: []string{"id_1", "id", "id_2"}},
+		{name: "later_dup", in: []string{"id", "id", "id_1", "id"}, want: []string{"id", "id_2", "id_1", "id_3"}},
+		{name: "case_insensitive", in: []string{"id", "ID", "Id_1"}, want: []string{"id", "ID_2", "Id_1"}},
+		{name: "tpl_no_recurrence", tpl: "{{.Name}}", in: []string{"id", "id"}, want: []string{"id", "id"}},
+		{name: "tpl_alpha", tpl: "{{.Alpha}}", in: []string{"id", "id"}, want: []string{"A", "B"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			if tc.tpl != "" {
+				ctx = options.NewContext(ctx, options.Options{driver.OptIngestColRename.Key(): tc.tpl})
+			}
+			got, err := driver.MungeIngestColNames(ctx, tc.in)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})

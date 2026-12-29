@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"text/template"
 	"unicode"
 	"unicode/utf8"
 
@@ -307,6 +308,7 @@ then 1 for the next instance, and so on.`,
 //
 // For example, given a CSV file with header [actor_id, first_name, actor_id],
 // the columns might be renamed to [actor_id, first_name, actor_id_1].
+// A renamed column doesn't take a name that another column already has.
 //
 // MungeIngestColNames should be invoked by each ingester impl that may
 // encounter duplicate col names in the ingest data.
@@ -326,7 +328,58 @@ func MungeIngestColNames(ctx context.Context, ogColNames []string) (colNames []s
 		return nil, errz.Wrap(err, "config: ")
 	}
 
-	return doMungeColNames(tpl, ogColNames)
+	cols := newColumnRenameData(ogColNames)
+	if colNames, err = renderColNames(tpl, cols); err != nil {
+		return nil, err
+	}
+	if err = resolveColNameCollisions(tpl, cols, colNames); err != nil {
+		return nil, err
+	}
+	return colNames, nil
+}
+
+// resolveColNameCollisions changes, in colNames, each renamed duplicate whose
+// new name another column already has. Given header [id, id, id_1], the default
+// template renames the second column to "id_1" too. Increasing the column's
+// Recurrence until its name is free gives [id, id_2, id_1]. Names are compared
+// without regard to case, as in newColumnRenameData. A column whose name can't
+// be made unique, such as when the template doesn't use Recurrence, is left as
+// it was.
+//
+// The args cols and colNames are parallel: colNames is cols rendered with tpl.
+func resolveColNameCollisions(tpl *template.Template, cols []columnRenameTemplateData, colNames []string) error {
+	// Columns that aren't duplicates keep their names, wherever they are.
+	taken := make(map[string]bool, len(cols))
+	for i := range cols {
+		if cols[i].Recurrence == 0 {
+			taken[strings.ToLower(colNames[i])] = true
+		}
+	}
+
+	for i := range cols {
+		if cols[i].Recurrence == 0 {
+			continue
+		}
+
+		// There are fewer than len(cols) other names to avoid, so if Recurrence
+		// changes the name, one of this many tries is free.
+		candidate := cols[i]
+		name := colNames[i]
+		for range cols {
+			if !taken[strings.ToLower(name)] {
+				colNames[i] = name
+				break
+			}
+			candidate.Recurrence++
+			names, err := renderColNames(tpl, []columnRenameTemplateData{candidate})
+			if err != nil {
+				return err
+			}
+			name = names[0]
+		}
+		taken[strings.ToLower(colNames[i])] = true
+	}
+	return nil
 }
 
 // IngestColChange describes a column whose kind changes during ingest.

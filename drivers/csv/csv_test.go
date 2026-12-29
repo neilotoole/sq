@@ -1403,6 +1403,11 @@ func TestIngest_Header_AllText(t *testing.T) {
 			want:    [][]string{{"name", "city", "name_1"}, {"alice", "Paris", "bob"}},
 		},
 		{
+			name:    "dup_name_collision",
+			content: "name,name,name_1\nalice,bob,carol\n",
+			want:    [][]string{{"name", "name_2", "name_1"}, {"alice", "bob", "carol"}},
+		},
+		{
 			name:    "emails",
 			content: "a@x.com,https://x.com/1\nb@x.com,https://x.com/2\n",
 			want:    [][]string{{"A", "B"}, {"a@x.com", "https://x.com/1"}, {"b@x.com", "https://x.com/2"}},
