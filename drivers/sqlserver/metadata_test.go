@@ -344,6 +344,68 @@ func TestInspect_PartitionedIndexColumns_SQLServer(t *testing.T) {
 	}, got)
 }
 
+// TestInspect_ColumnstoreAndViewIndexes_SQLServer checks both inspect paths.
+// The clustered columnstore includes the partitioning column. The nonclustered
+// one omits it and lists its columns in reverse table order. See gh2290.
+func TestInspect_ColumnstoreAndViewIndexes_SQLServer(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, _, _, grip, db := testh.NewWith(t, sakila.MS)
+	events := stringz.UniqTableName("gh2290_events")
+	orders := stringz.UniqTableName("gh2290_orders")
+	view := stringz.UniqTableName("gh2290_view")
+	pf, ps := events+"_pf", events+"_ps"
+
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			"DROP VIEW IF EXISTS dbo." + view,
+			"DROP TABLE IF EXISTS dbo." + events + ", dbo." + orders,
+			"IF EXISTS (SELECT 1 FROM sys.partition_schemes WHERE name = '" + ps + "') DROP PARTITION SCHEME " + ps,
+			"IF EXISTS (SELECT 1 FROM sys.partition_functions WHERE name = '" + pf + "') DROP PARTITION FUNCTION " + pf,
+		} {
+			_, err := db.ExecContext(th.Context, stmt)
+			assert.NoError(t, err)
+		}
+	})
+	on := " ON " + ps + " (region)"
+	for _, stmt := range []string{
+		"CREATE PARTITION FUNCTION " + pf + " (INT) AS RANGE LEFT FOR VALUES (10)",
+		"CREATE PARTITION SCHEME " + ps + " AS PARTITION " + pf + " ALL TO ([PRIMARY])",
+		"CREATE TABLE dbo." + events + " (id INT, region INT, kind INT)" + on,
+		"CREATE CLUSTERED COLUMNSTORE INDEX cci_events ON dbo." + events + on,
+		"CREATE TABLE dbo." + orders + " (id INT NOT NULL, region INT, total INT)" + on,
+		"CREATE NONCLUSTERED COLUMNSTORE INDEX ncci_orders ON dbo." + orders + " (total, id)" + on,
+		"CREATE INDEX ix_id ON dbo." + orders + " (id) INCLUDE (total)" + on,
+		"CREATE VIEW dbo." + view + " WITH SCHEMABINDING AS SELECT id FROM dbo." + orders,
+		"CREATE UNIQUE CLUSTERED INDEX ix_view ON dbo." + view + " (id)",
+	} {
+		_, err := db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+	for name, want := range map[string][]*metadata.Index{
+		events: {
+			{Name: "cci_events", Table: events, Type: "CLUSTERED COLUMNSTORE", Columns: []string{"id", "region", "kind"}},
+		},
+		orders: {
+			{Name: "ix_id", Table: orders, Type: "NONCLUSTERED", Columns: []string{"id"}},
+			{Name: "ncci_orders", Table: orders, Type: "NONCLUSTERED COLUMNSTORE", Columns: []string{"total", "id"}},
+		},
+		view: {
+			{Name: "ix_view", Table: view, Type: "CLUSTERED", Columns: []string{"id"}, Unique: true},
+		},
+	} {
+		fromTbl, err := grip.TableMetadata(th.Context, name)
+		require.NoError(t, err)
+		fromSrc := srcMeta.Table(name)
+		require.NotNil(t, fromSrc, name)
+		assert.Equal(t, want, fromTbl.Indexes, "table: %s", name)
+		assert.Equal(t, want, fromSrc.Indexes, "source: %s", name)
+	}
+}
+
 // TestInspect_ViewInsteadOfTrigger_SQLServer verifies that an INSTEAD OF
 // trigger on a view is returned by the per-table inspect path
 // (Grip.TableMetadata), matching the behavior of source-wide inspect.
