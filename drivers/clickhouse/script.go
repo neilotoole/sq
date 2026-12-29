@@ -7,7 +7,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -46,7 +45,7 @@ func (s *script) classify(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 	}
 	for i, tok := range toks[1:] {
 		if strings.EqualFold(tok, "OUTFILE") && strings.EqualFold(toks[i], "INTO") {
-			return class, errz.New("SELECT ... INTO OUTFILE is not supported")
+			return class, sqlsplit.NewClientDataError("SELECT ... INTO OUTFILE is not supported")
 		}
 	}
 	return class, nil

@@ -51,6 +51,7 @@ func TestScript_Classify(t *testing.T) {
 	require.NoError(t, err)
 	_, err = (&script{}).classify(s)
 	require.EqualError(t, err, "SELECT ... INTO OUTFILE is not supported")
+	require.True(t, sqlsplit.IsClientDataError(err))
 }
 
 func TestExecModeFor(t *testing.T) {

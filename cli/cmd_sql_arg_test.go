@@ -11,6 +11,8 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -128,6 +130,50 @@ func TestCmdSQL_Arg_Errors(t *testing.T) {
 			require.EqualError(t, tr.Exec("sql", tc.sql), tc.want)
 			require.NoError(t, tr.Reset().Exec("sql", "--csv", "SELECT a FROM t"))
 			require.Equal(t, tc.wantOut, tr.Out.String())
+		})
+	}
+}
+
+// TestCmdSQL_Arg_ClientData verifies that sq refuses a statement whose data the client has
+// to send, or to save. If it's sent, the database can wait forever, or the data is lost.
+// None of these reach the database, or it would say that table nope doesn't exist.
+func TestCmdSQL_Arg_ClientData(t *testing.T) {
+	const (
+		noCopyOut = "sql: COPY ... TO STDOUT is not supported"
+		noOutfile = "sql: SELECT ... INTO OUTFILE is not supported"
+		noInfile  = "sql: INSERT ... FROM INFILE is not supported"
+	)
+	for _, tc := range []struct {
+		name   string
+		handle string
+		sql    string
+		want   string
+	}{
+		{"copy_out", sakila.Pg, "COPY nope TO STDOUT", noCopyOut},
+		{"copy_query_out", sakila.Pg, "COPY (SELECT 1 AS a) TO STDOUT;", noCopyOut},
+		{"copy_in", sakila.Pg, "COPY nope FROM STDIN", "sql: unterminated COPY data"},
+		{"outfile", sakila.CH, "SELECT 1 AS a INTO OUTFILE 'a.csv'", noOutfile},
+		{"infile", sakila.CH, "INSERT INTO nope FROM INFILE 'a.csv' FORMAT CSV", noInfile},
+		{
+			"input", sakila.CH, "INSERT INTO nope SELECT a FROM input('a Int8') FORMAT CSV",
+			"sql: INSERT with input() is not supported",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(tc.handle)
+			destPath := filepath.Join(tu.TempDir(t), "dest.db")
+			dest := source.Source{
+				Handle:   "@dest",
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(destPath)),
+			}
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src, dest)
+			require.EqualError(t, tr.Exec("sql", "--src", src.Handle, tc.sql), tc.want)
+			require.Empty(t, tr.Out.String())
+			err := tr.Reset().Exec("sql", "--src", src.Handle, "--insert=@dest.out", tc.sql)
+			require.EqualError(t, err, tc.want)
+			_, err = os.Stat(destPath)
+			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	}
 }

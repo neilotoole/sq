@@ -4,8 +4,6 @@ import (
 	"errors"
 	"io"
 	"strings"
-
-	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 // insertScanner finds the data of an INSERT statement, for Rules.InsertData. It's
@@ -74,7 +72,7 @@ func (i *insertScanner) token(kind tokenKind, tok string) (dataNext bool, err er
 	i.target = targetEnd
 
 	if i.callsInput || (!afterName && isInputCall(prev, tok)) {
-		return false, errz.New("INSERT with input() is not supported")
+		return false, NewClientDataError("INSERT with input() is not supported")
 	}
 
 	atOpen := i.atOpen
@@ -166,7 +164,7 @@ func (i *insertScanner) findSource(kind tokenKind, prev, tok string, atOpen bool
 	word := strings.ToUpper(tok)
 	if i.afterFrom {
 		if word == "INFILE" {
-			return errz.New("INSERT ... FROM INFILE is not supported")
+			return NewClientDataError("INSERT ... FROM INFILE is not supported")
 		}
 		i.source = "SELECT" // As in "INSERT INTO t FROM u SELECT a".
 		return nil
@@ -224,7 +222,7 @@ func unquoteName(tok string) string {
 // checkEnd returns an error if the statement ends without the data that it needs.
 func (i *insertScanner) checkEnd() error {
 	if (i.source == "FORMAT" && !i.hasData) || (i.source == "VALUES" && !i.hasValues) {
-		return errz.Err(ErrInsertNoData)
+		return errInsertNoData()
 	}
 	return nil
 }
@@ -247,9 +245,9 @@ func (s *Splitter) scanInsert(scan *verbScanner, insert *insertScanner, kind tok
 	return s.readInsertData()
 }
 
-// ErrInsertNoData is the error for an INSERT whose data should follow it, but
+// errInsertNoData returns the error for an INSERT whose data should follow it, but
 // doesn't. If it's sent like that, ClickHouse waits for the data.
-var ErrInsertNoData = errors.New("INSERT has no data")
+func errInsertNoData() error { return NewClientDataError("INSERT has no data") }
 
 // readInsertData reads the data that follows a clause such as "FORMAT CSV", and
 // appends it to s.buf. It ends before a blank line, or else at the end of the
@@ -262,7 +260,7 @@ func (s *Splitter) readInsertData() error {
 		}
 	}
 	if s.peek(";") {
-		return errz.Err(ErrInsertNoData)
+		return errInsertNoData()
 	}
 	// The database skips these too, and then waits if there's nothing else.
 	for _, c := range []string{"\r", "\n"} {
@@ -287,7 +285,7 @@ func (s *Splitter) readInsertData() error {
 			s.buf = s.buf[:len(s.buf)-1]
 		}
 		if len(s.buf) == start {
-			return errz.Err(ErrInsertNoData)
+			return errInsertNoData()
 		}
 		return nil
 	}

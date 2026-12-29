@@ -1,7 +1,6 @@
 package sqlsplit_test
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -88,7 +87,7 @@ func TestSplitter_ClickHouse(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			stmts, _, err := splitBothRules(t, input, sqlsplit.ClickHouse())
 			require.EqualError(t, err, want)
-			require.Equal(t, want == "INSERT has no data", errors.Is(err, sqlsplit.ErrInsertNoData))
+			require.Equal(t, strings.HasPrefix(want, "INSERT "), sqlsplit.IsClientDataError(err))
 			require.Empty(t, stmts)
 		})
 	}

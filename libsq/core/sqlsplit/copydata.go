@@ -72,7 +72,7 @@ func (s *Splitter) startCopyData(line int) error {
 	s.buf = s.buf[:start]
 	// There can only be comments, and they have to end on the same line.
 	if toks, err := Tokens(rest, s.rules); err != nil || len(toks) > 0 {
-		return errz.New("text between a COPY statement and its data")
+		return NewClientDataError("text between a COPY statement and its data")
 	}
 	s.copyData = &CopyData{s: s, line: line}
 	return nil
@@ -116,7 +116,7 @@ func (d *CopyData) read(p []byte) (n int, err error) {
 		}
 		if _, err = r.Peek(1); err != nil {
 			if errors.Is(err, io.EOF) {
-				return n, errz.New("unterminated COPY data")
+				return n, NewClientDataError("unterminated COPY data")
 			}
 			return n, errz.Err(err)
 		}

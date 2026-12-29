@@ -25,7 +25,9 @@ type ScriptSupport struct {
 
 	// Classify says how to run stmt. An error is for a statement that can't run in
 	// a script. It isn't for invalid SQL: the database's own error for that is
-	// better. See DefaultStmtClass.
+	// better. If stmt can't run outside a script either, because the client has to
+	// send or save its data, the error is from sqlsplit.NewClientDataError. See
+	// DefaultStmtClass.
 	Classify func(stmt sqlsplit.Stmt) (StmtClass, error)
 
 	// IsPartial, if non-nil, returns true if stmt, which ends with the first semicolon in

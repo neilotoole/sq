@@ -269,6 +269,8 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	case errors.Is(err, libsq.ErrStmtClass):
 		lg.FromContext(ctx).Debug("SQL input can't be run like a statement of a script", lga.Err, err)
 		return execSQLUnsplit(ctx, ru, fromSrc, grip, input)
+	case sqlsplit.IsClientDataError(err):
+		return errz.Wrap(err, "sql")
 	case err != nil:
 		return err
 	case res.Results > 0:
@@ -296,7 +298,8 @@ type sqlArg struct {
 
 // splitSQLArg splits input into statements, by the rules of the database of drvr. If it
 // can't, that's not an error: input may still be valid, for example because of a setting
-// of the database. If it's not, the database's own error is better.
+// of the database. If it's not, the database's own error is better. The only error is for
+// a statement that must not be sent to the database: see sqlsplit.NewClientDataError.
 func splitSQLArg(drvr driver.SQLDriver, input string) (arg sqlArg, err error) {
 	scripter, ok := drvr.(driver.Scripter)
 	if !ok {
@@ -315,8 +318,7 @@ func splitSQLArg(drvr driver.SQLDriver, input string) (arg sqlArg, err error) {
 		}
 	}
 	switch {
-	case errors.Is(err, sqlsplit.ErrInsertNoData):
-		// The database would wait for the data.
+	case sqlsplit.IsClientDataError(err):
 		return sqlArg{}, err
 	case arg.stmt.Text == "" || !errors.Is(err, io.EOF):
 		return sqlArg{unsplit: true}, nil
@@ -428,11 +430,23 @@ func errDocumentSourceReadOnly(src *source.Source) error {
 }
 
 // checkInsertOneStmt returns an error if input, the SQL for --insert, has several
-// statements. Arg drvr is that of the database that they would run against.
+// statements, or has one that must not be sent to the database. Arg drvr is that of the
+// database that they would run against.
 func checkInsertOneStmt(drvr driver.SQLDriver, input string) error {
-	// An error is for a statement that isn't a query.
-	if arg, err := splitSQLArg(drvr, input); err == nil && arg.several {
+	arg, err := splitSQLArg(drvr, input)
+	switch {
+	case err != nil:
+		return errz.Wrap(err, "sql")
+	case arg.several:
 		return errz.Errorf("sql: --%s can't be used with several statements", flag.Insert)
+	case arg.unsplit:
+		return nil
+	}
+	if scripter, ok := drvr.(driver.Scripter); ok {
+		// Another error is for a statement that can still be valid.
+		if _, err = scripter.ScriptSupport().Classify(arg.stmt); sqlsplit.IsClientDataError(err) {
+			return errz.Wrap(err, "sql")
+		}
 	}
 	return nil
 }

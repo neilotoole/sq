@@ -63,7 +63,7 @@ func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 		// These are for files in a volume. The warehouse only returns a URL for the
 		// client to use, and databricks-sql-go needs to be told which local files it can
 		// access.
-		return driver.StmtClass{}, errz.Errorf("%s is not supported", stmt.Verb)
+		return driver.StmtClass{}, sqlsplit.NewClientDataError(stmt.Verb + " is not supported")
 	case "SET":
 		// "SET a = 1" returns the setting, which nobody needs for each one in a script.
 		assigns, err := isAssignment(stmt)
