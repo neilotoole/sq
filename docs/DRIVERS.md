@@ -827,8 +827,8 @@ is ingested into. The document source's own overrides don't apply there, so don'
 `driver.DefaultQualifyTable` with it.
 
 The name is only for queries. A driver's methods that change a table, such as `DropTable`, get a plain
-name. If the table's schema has to be in the SQL, the driver adds it, as Postgres, SQL Server and DuckDB
-do.
+name. If the table's schema has to be in the SQL, the driver adds it, as Postgres, SQL Server, DuckDB,
+SQLite and rqlite do.
 
 #### Engines without SQL
 

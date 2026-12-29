@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
 // createTblKindDefaults maps Kind to the DEFAULT clause emitted in a
@@ -34,8 +35,9 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive
 }
 
 // buildCreateTableStmt emits a CREATE TABLE statement for tblDef using
-// SQLite syntax (which rqlite executes verbatim).
-func buildCreateTableStmt(tblDef *schema.Table) string {
+// SQLite syntax (which rqlite executes verbatim). The table is named tbl, which
+// may have a schema, rather than tblDef.Name.
+func buildCreateTableStmt(tbl tablefq.T, tblDef *schema.Table) string {
 	var buf *bytes.Buffer
 
 	cols := make([]string, len(tblDef.Cols))
@@ -110,7 +112,7 @@ func buildCreateTableStmt(tblDef *schema.Table) string {
 
 	buf = &bytes.Buffer{}
 	buf.WriteString(`CREATE TABLE `)
-	buf.WriteString(stringz.DoubleQuote(tblDef.Name))
+	buf.WriteString(tbl.Render(stringz.DoubleQuote))
 	buf.WriteString(" (\n")
 
 	for x := 0; x < len(cols)-1; x++ {
@@ -129,14 +131,14 @@ func buildCreateTableStmt(tblDef *schema.Table) string {
 
 // buildUpdateStmt emits an UPDATE statement with placeholders for each
 // listed column. `where` is appended verbatim (must already be SQL).
-func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
+func buildUpdateStmt(tbl tablefq.T, cols []string, where string) (string, error) {
 	if len(cols) == 0 {
 		return "", errz.Errorf("no columns provided")
 	}
 
 	buf := strings.Builder{}
 	buf.WriteString(`UPDATE `)
-	buf.WriteString(stringz.DoubleQuote(tbl))
+	buf.WriteString(tbl.Render(stringz.DoubleQuote))
 	buf.WriteString(` SET `)
 	for i, col := range cols {
 		if i > 0 {

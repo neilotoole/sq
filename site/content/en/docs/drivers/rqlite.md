@@ -313,7 +313,8 @@ a UUID stored as a 16-byte `BLOB` as base64 text.
 ### Schemas and catalogs
 
 SQLite has no schemas or catalogs that you can create, so neither does rqlite. `sq inspect` always
-shows the schema as `main` and the catalog as `default`.
+shows the schema as `main` and the catalog as `default`. If the source's `schema` field has another
+schema, SLQ queries, `--insert` and the `sq tbl` commands fail.
 
 ## Inspect
 
