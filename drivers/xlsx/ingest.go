@@ -45,9 +45,15 @@ type sheetTable struct {
 
 // xSheet encapsulates access to a worksheet.
 type xSheet struct {
-	file       *excelize.File
+	file *excelize.File
+	// displayed holds the sample rows of the same sheet as Excel displays them,
+	// while sampleRows has the values. A header cell can be a number or date, and
+	// the user knows the column by the text that they see, such as "Jan-24".
+	displayed  *xSheet
 	name       string
 	sampleRows [][]string
+	// firstSampleRow is the index in the sheet of the first row in sampleRows.
+	firstSampleRow int
 	// sampleRowsMaxWidth is the width of the widest row in sampleRows.
 	sampleRowsMaxWidth int
 }
@@ -58,7 +64,7 @@ type xSheet struct {
 // doesn't have that many non-empty rows.
 func (xs *xSheet) loadSampleRows(iter rowIter, sampleSize int) error {
 	var err error
-	for len(xs.sampleRows) < sampleSize && iter.Next() {
+	for i := 0; len(xs.sampleRows) < sampleSize && iter.Next(); i++ {
 		var cells []string
 		if cells, err = iter.Columns(); err != nil {
 			return errw(err)
@@ -68,6 +74,9 @@ func (xs *xSheet) loadSampleRows(iter rowIter, sampleSize int) error {
 			continue
 		}
 
+		if len(xs.sampleRows) == 0 {
+			xs.firstSampleRow = i
+		}
 		xs.sampleRows = append(xs.sampleRows, cells)
 		if len(cells) > xs.sampleRowsMaxWidth {
 			xs.sampleRowsMaxWidth = len(cells)
@@ -90,13 +99,20 @@ func ingestXLSX(ctx context.Context, src *source.Source, destGrip driver.Grip, x
 
 	var sheets []*xSheet
 
+	srcIngestHeader := getSrcIngestHeader(src.Options)
 	sheetNames := xfile.GetSheetList()
 	sheets = make([]*xSheet, len(sheetNames))
 	for i := range sheetNames {
 		sheets[i] = &xSheet{file: xfile, name: sheetNames[i]}
+		if err := sheets[i].loadDisplayed(ctx, srcIngestHeader); err != nil {
+			return err
+		}
 	}
 
-	srcIngestHeader := getSrcIngestHeader(src.Options)
+	if err := useCellValues(xfile); err != nil {
+		return err
+	}
+
 	sheetTbls, err := buildSheetTables(ctx, srcIngestHeader, sheets, destGrip.SQLDriver().Dialect())
 	if err != nil {
 		return err
@@ -349,7 +365,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet,
 	// Set up the column names
 	if hasHeader {
 		firstDataRow = 1
-		copy(colNames, sheet.sampleRows[0])
+		copy(colNames, sheet.firstRowText())
 	} else {
 		for i := range maxCols {
 			colNames[i] = stringz.GenerateAlphaColName(i, false)
