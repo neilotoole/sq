@@ -108,6 +108,15 @@ const (
 	scoreNo       float32 = 0
 	scoreMaybe    float32 = 0.1
 	scoreProbably float32 = 0.2
+	// scoreTwoCols is above the files detection threshold (0.5) so that a
+	// consistent two-column CSV/TSV with several rows is detected, while
+	// staying below the score of structured formats such as JSON. Fewer rows
+	// still score scoreProbably, because a couple of lines with one comma
+	// each is common in prose.
+	scoreTwoCols float32 = 0.6
+	// minTwoColumnRows is the minimum number of records (including any
+	// header) needed to score a consistent two-column input as scoreTwoCols.
+	minTwoColumnRows = 3
 	// scoreYes is less than 1.0 because other detectors
 	// (e.g. XLSX) can be more confident.
 	scoreYes float32 = 0.9
@@ -174,6 +183,9 @@ func isCSV(ctx context.Context, cr *csv.Reader, maxRecords int) (score float32) 
 	case avgFields <= 1:
 		return scoreMaybe
 	case avgFields <= 2:
+		if consistent && recordCount >= minTwoColumnRows {
+			return scoreTwoCols
+		}
 		return scoreProbably
 	default:
 		// avgFields > 2
