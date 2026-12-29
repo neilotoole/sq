@@ -17,14 +17,15 @@ import (
 var _ driver.TableAttacher = ScratchEngine{}
 
 // AttachTables implements driver.TableAttacher. It attaches the files of DuckDB
-// sources. These tables have to be copied:
+// sources. A query on an attached table has the same result as on a copy of it:
+// see viewColumn. These tables have to be copied:
 //
 //   - One in a file that's open for writing, such as the destination of an
 //     insert. DuckDB doesn't attach a file that the process has open for writing.
 //   - A view, or a table with a generated column, because it can depend on the
 //     connection. For example, current_database() would be the name of the scratch
 //     database.
-//   - One with a column whose type isn't in attachableTypes, such as a list.
+//   - One with a column that viewColumn can't convert, such as a list.
 //   - One of a source whose location has params other than access_mode, because
 //     ATTACH doesn't take DuckDB's settings.
 //   - One in another database than the source's own, such as system.
@@ -83,11 +84,12 @@ func attachTable(ctx context.Context, db sqlz.DB, dbNames map[string]string, tbl
 		}
 		dbNames[fpath] = from.Catalog
 	}
-	if ok, err = isAttachableTable(ctx, db, from); err != nil || !ok {
+	cols, err := viewColumns(ctx, db, from)
+	if err != nil || len(cols) == 0 {
 		return false, err
 	}
-	_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE VIEW %s AS SELECT * FROM %s",
-		tbl.To.Render(stringz.DoubleQuote), from.Render(stringz.DoubleQuote)))
+	_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE VIEW %s AS SELECT %s FROM %s",
+		tbl.To.Render(stringz.DoubleQuote), strings.Join(cols, ", "), from.Render(stringz.DoubleQuote)))
 	return err == nil, errw(err)
 }
 
@@ -128,81 +130,78 @@ func isOwnDatabase(ctx context.Context, grip driver.Grip, name string) (bool, er
 	return err == nil && identEqualFold(name, own), err
 }
 
-// attachableTypes are the types, without any params, of the columns that a table
-// can have and be attached. It leaves out the types whose text in sq isn't text
-// that DuckDB converts to the type: LIST, ARRAY, STRUCT, MAP, UNION and JSON. A
-// join of such a column with a text column of another source works only on a
-// copy, which has that text.
-var attachableTypes = map[string]bool{
-	"BIGINT":                   true,
-	"BIGNUM":                   true,
-	"BIT":                      true,
-	"BLOB":                     true,
-	"BOOLEAN":                  true,
-	"DATE":                     true,
-	"DECIMAL":                  true,
-	"DOUBLE":                   true,
-	"ENUM":                     true,
-	"FLOAT":                    true,
-	"HUGEINT":                  true,
-	"INTEGER":                  true,
-	"INTERVAL":                 true,
-	"SMALLINT":                 true,
-	"TIME":                     true,
-	"TIME WITH TIME ZONE":      true,
-	"TIMESTAMP":                true,
-	"TIMESTAMP WITH TIME ZONE": true,
-	"TIMESTAMP_MS":             true,
-	"TIMESTAMP_NS":             true,
-	"TIMESTAMP_S":              true,
-	"TINYINT":                  true,
-	"UBIGINT":                  true,
-	"UHUGEINT":                 true,
-	"UINTEGER":                 true,
-	"USMALLINT":                true,
-	"UTINYINT":                 true,
-	"UUID":                     true,
-	"VARCHAR":                  true,
-}
-
-// isAttachableType returns true if typ, which is a type's name in DuckDB's
-// catalog, is one of attachableTypes.
-func isAttachableType(typ string) bool {
-	if strings.HasSuffix(typ, "]") {
-		return false // It's a list or an array, such as "DECIMAL(5,2)[]".
-	}
-	name, _, _ := strings.Cut(typ, "(")
-	return attachableTypes[name]
-}
-
-// isAttachableTable returns true if tbl, which has a catalog and schema, is a
-// table, and not a view, and a query on it has the same result in db as in the
-// table's own database.
-func isAttachableTable(ctx context.Context, db sqlz.DB, tbl tablefq.T) (ok bool, err error) {
+// viewColumns returns the columns to select from tbl, which has a catalog and
+// schema, for a view that's the same as a copy of tbl. It returns none if tbl
+// isn't a table, or has to be copied.
+func viewColumns(ctx context.Context, db sqlz.DB, tbl tablefq.T) (cols []string, err error) {
 	// Unlike DuckDB's names, lower also ignores the case of non-ASCII letters, so
 	// this can return the columns of several tables.
-	const q = `SELECT schema_name, table_name, c.data_type, c.is_generated
+	const q = `SELECT schema_name, table_name, c.column_name, c.data_type, c.is_generated
 FROM duckdb_tables() JOIN duckdb_columns() c USING (database_name, schema_name, table_name)
-WHERE database_name = ? AND lower(schema_name) = lower(?) AND lower(table_name) = lower(?)`
+WHERE database_name = ? AND lower(schema_name) = lower(?) AND lower(table_name) = lower(?)
+ORDER BY c.column_index`
 	rows, err := db.QueryContext(ctx, q, tbl.Catalog, tbl.Schema, tbl.Table)
 	if err != nil {
-		return false, errw(err)
+		return nil, errw(err)
 	}
 	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
 	for rows.Next() {
-		var schma, name, typ string
+		var schma, name, col, typ string
 		var generated bool
-		if err = rows.Scan(&schma, &name, &typ, &generated); err != nil {
-			return false, errw(err)
+		if err = rows.Scan(&schma, &name, &col, &typ, &generated); err != nil {
+			return nil, errw(err)
 		}
 		if !identEqualFold(schma, tbl.Schema) || !identEqualFold(name, tbl.Table) {
 			continue
 		}
-		if generated || !isAttachableType(typ) {
-			return false, nil
+		expr, ok := viewColumn(col, typ)
+		if generated || !ok {
+			return nil, nil
 		}
-		ok = true
+		cols = append(cols, expr)
 	}
-	return ok, errw(rows.Err())
+	return cols, errw(rows.Err())
+}
+
+// viewColumn returns an expression that converts the column name, whose type in
+// DuckDB's catalog is typ, to the type that the column has in a copy: see
+// CreateCopyTable. If the column kept its type, a join could have another result
+// than with a copy. For example, DuckDB rounds the text "1.501" to compare it
+// with a DECIMAL(5,2), and reads a TIMESTAMP in the session's time zone to compare
+// it with a TIMESTAMP WITH TIME ZONE.
+//
+// It returns false if there may be no such expression. That's so for a type that
+// it doesn't know, a type whose text in sq differs from DuckDB's, such as LIST or
+// INTERVAL, and a type with values that a copy can't hold, and that DuckDB would
+// change without an error, such as TIMESTAMP_NS.
+func viewColumn(name, typ string) (expr string, ok bool) {
+	if strings.HasSuffix(typ, "]") {
+		return "", false // It's a list or an array, such as "DECIMAL(5,2)[]".
+	}
+	col := stringz.DoubleQuote(name)
+	base, params, _ := strings.Cut(typ, "(")
+	switch base {
+	case "VARCHAR":
+		// The column can have a collation. The catalog's type doesn't show it, and
+		// a cast to VARCHAR keeps it.
+		expr = col + ` COLLATE "binary"`
+	case "TIMESTAMP WITH TIME ZONE":
+		expr = col + " AT TIME ZONE 'UTC'"
+	case "DECIMAL":
+		var precision, scale int
+		if _, err := fmt.Sscanf(params, "%d,%d)", &precision, &scale); err != nil ||
+			scale > ingestDecimal.FractionalDigits || precision-scale > ingestDecimal.IntegerDigits {
+			return "", false
+		}
+		fallthrough
+	case "BIGINT", "BLOB", "BOOLEAN", "DATE", "DOUBLE", "ENUM", "FLOAT", "HUGEINT", "INTEGER", "SMALLINT",
+		"TIME", "TIMESTAMP", "TIMESTAMP_MS", "TIMESTAMP_S", "TINYINT", "UBIGINT", "UHUGEINT", "UINTEGER",
+		"USMALLINT", "UTINYINT", "UUID":
+		// The cast is an error for a HUGEINT that a copy can't hold.
+		expr = fmt.Sprintf("CAST(%s AS %s)", col, dbTypeNameFromKind(kindFromDBTypeName(typ)))
+	default:
+		return "", false
+	}
+	return expr + " AS " + col, true
 }

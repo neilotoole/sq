@@ -59,7 +59,8 @@ type ScratchEngine interface {
 // database can read a table in the file of another database, which saves a copy.
 type TableAttacher interface {
 	// AttachTables makes each of tbls that it can available in db, a scratch
-	// database, as a view that reads the table where it is. The result has an
+	// database, as a view that reads the table where it is. A query must have the
+	// same result with the view as with a copy of the table. The result has an
 	// element for each of tbls, which is false if the caller has to copy the table.
 	// That includes a table that could be attached in principle, but for which
 	// the database returned an error. AttachTables itself returns an error only

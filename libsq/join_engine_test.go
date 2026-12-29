@@ -6,10 +6,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/samber/lo"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
@@ -302,139 +302,330 @@ func setupDuckDB(t *testing.T, loc string, stmts ...string) {
 	require.NoError(t, grip.Close())
 }
 
-// TestJoin_duckDBAttachedValues checks that a join on DuckDB has the same values
-// from a DuckDB table as a query on the table's source has, and sorts and
-// compares them in the same way. A copy of the table fails on some of them, and
-// loses the type of others.
-func TestJoin_duckDBAttachedValues(t *testing.T) {
-	loc := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "d.duckdb"))
-	stmts := []string{"CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"}
-	columns := []struct{ name, typ, vals string }{
-		{name: "hugeint", typ: "HUGEINT", vals: "(1, 99999999999999999999999999999999999), (2, 1), (3, NULL)"},
-		{name: "time_max", typ: "TIME", vals: "(1, '24:00:00'), (2, '10:11:12.5'), (3, NULL)"},
-		{name: "timetz", typ: "TIMETZ", vals: "(1, '10:11:12+05'), (2, '10:11:12+00'), (3, NULL)"},
-		{name: "nanos", typ: "TIMESTAMP_NS", vals: "(1, '2024-01-02 03:04:05.123456789'), (2, NULL), (3, NULL)"},
-		{name: "enum", typ: "mood", vals: "(1, 'happy'), (2, 'sad'), (3, 'ok')"},
-		{name: "nocase", typ: "VARCHAR COLLATE NOCASE", vals: "(1, 'a'), (2, 'B'), (3, 'c')"},
-		{name: "float", typ: "FLOAT", vals: "(1, 1.1), (2, 2.5), (3, NULL)"},
-		{name: "decimal", typ: "DECIMAL(5,2)", vals: "(1, 1.50), (2, 2.25), (3, NULL)"},
-	}
-	for _, col := range columns {
-		stmts = append(stmts,
-			fmt.Sprintf(`CREATE TABLE "%s" (id INTEGER, v %s)`, col.name, col.typ),
-			fmt.Sprintf(`INSERT INTO "%s" VALUES %s`, col.name, col.vals))
-	}
-	setupDuckDB(t, loc, stmts...)
+// TestJoinEngine_attachTypes checks that a query on an attached table with a
+// column of each DuckDB type has the same result as on a copy of the table. The
+// column is joined with a column of another source.
+func TestJoinEngine_attachTypes(t *testing.T) {
+	t.Parallel()
 
-	th := testh.New(t, testh.OptJoinEngine(duckdb.ScratchEngine{}))
-	coll := th.NewCollection(sakila.SL3)
-	require.NoError(t, coll.Add(&source.Source{Handle: "@d", Location: location.Parse(drivertype.DuckDB, loc)}))
-	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips(), AccessMode: driver.ModeReadOnly}
-	query := func(slq string) *testh.RecordSink {
-		sink, err := th.QuerySLQWithContext(slq, qc)
-		require.NoError(t, err)
-		return sink
-	}
-
-	const join = " | join(@sakila_sl3.actor:a, .t.id == .a.actor_id)"
-	for _, col := range columns {
-		t.Run(col.name, func(t *testing.T) {
-			for _, rest := range []string{
-				" | .t.id, .t.v | order_by(.t.v, .t.id)",
-				" | max(.t.v):v",
-				" | count_unique(.t.v):n",
-			} {
-				from := "@d." + col.name + ":t"
-				want, got := query(from+rest), query(from+join+rest)
-				require.NotEmpty(t, want.Recs)
-				require.Equal(t, want.Recs, got.Recs, rest)
-				require.Equal(t, want.RecMeta.Kinds(), got.RecMeta.Kinds(), rest)
-			}
-		})
-	}
-
-	for from, wantRows := range map[string]int{
-		`@d.nocase:t%s | where(.t.v == "b") | .t.id`: 1,
-		`@d.float:t%s | where(.t.v == 1.1) | .t.id`:  1,
-		`@d.enum:t%s | where(.t.v == "x") | .t.id`:   0,
-	} {
-		require.Len(t, query(fmt.Sprintf(from, "")).Recs, wantRows, from)
-		require.Len(t, query(fmt.Sprintf(from, join)).Recs, wantRows, from)
-	}
-}
-
-// TestJoin_duckDBColumnText checks that a join on DuckDB of a DuckDB table with
-// another source matches a column of each type with the text that sq has for it.
-func TestJoin_duckDBColumnText(t *testing.T) {
-	const enum = "ENUM ('b)[]', 'a')"
+	const enum = "ENUM ('sad', 'b)[]', 'happy')"
 	testCases := []struct {
-		name, typ, vals string
-		wantAttached    bool
+		name, typ string
+		// vals are the column's values.
+		vals []string
+
+		// otherTyp is the type of the other column in SQLite. The default is TEXT.
+		otherTyp string
+		// others are the other column's values. A column of text also has the text
+		// that sq has for each of vals, if that's text.
+		others []string
+		// wantMatches is the number of rows of the join.
+		wantMatches int
+
+		number       bool
+		wantAttached bool
 	}{
-		{name: "varchar", typ: "VARCHAR", vals: "('a'), ('b')", wantAttached: true},
-		{name: "enum", typ: enum, vals: "('a'), ('b)[]')", wantAttached: true},
-		{name: "decimal", typ: "DECIMAL(5,2)", vals: "(1.50), (2.25)", wantAttached: true},
-		{name: "uuid", typ: "UUID", vals: "(uuid()), (uuid())", wantAttached: true},
-		{name: "bit", typ: "BIT", vals: "('101'), ('0011')", wantAttached: true},
-		{name: "interval", typ: "INTERVAL", vals: "(INTERVAL 90 MINUTE), (INTERVAL 1 MONTH)", wantAttached: true},
-		{name: "bignum", typ: "BIGNUM", vals: "('123456789012345678901234567890'), ('5')", wantAttached: true},
-		{name: "list", typ: "INTEGER[]", vals: "([1, 2]), ([3])"},
-		{name: "enum_list", typ: enum + "[]", vals: "(['a']), (['b)[]'])"},
-		{name: "array", typ: "INTEGER[2]", vals: "([1, 2]), ([3, 4])"},
-		{name: "struct", typ: "STRUCT(x INTEGER)", vals: "({'x': 1}), ({'x': 2})"},
-		{name: "map", typ: "MAP(VARCHAR, INTEGER)", vals: "(MAP {'a': 1}), (MAP {'b': 2})"},
-		{name: "union", typ: "UNION(a INTEGER, b VARCHAR)", vals: "(5), ('x')"},
-		{name: "json", typ: "JSON", vals: `('{"a": 1}'), ('{"b": 2}')`},
+		// Unlike a copy, these types round text, or can't hold it.
+		{
+			name: "tinyint", typ: "TINYINT", vals: []string{"1", "100"}, others: []string{"'1'", "'1000'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "smallint", typ: "SMALLINT", vals: []string{"1", "86"}, others: []string{"'86'", "'100000'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "integer", typ: "INTEGER", vals: []string{"1", "2147483647"}, others: []string{"'1'", "'3000000000'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "bigint", typ: "BIGINT", vals: []string{"1", "3000000000"}, others: []string{"'1'", "'2'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "utinyint", typ: "UTINYINT", vals: []string{"1", "255"}, others: []string{"'1'", "'-1'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "usmallint", typ: "USMALLINT", vals: []string{"1", "65535"}, others: []string{"'1'", "'-1'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "uinteger", typ: "UINTEGER", vals: []string{"1", "4294967295"}, others: []string{"'1'", "'-1'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "ubigint", typ: "UBIGINT", vals: []string{"1", "18446744073709551615"}, others: []string{"'1'", "'-1'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "hugeint", typ: "HUGEINT", vals: []string{"5", "99999999999999999999"}, others: []string{"'5'", "'5.4'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "uhugeint", typ: "UHUGEINT", vals: []string{"5", "99999999999999999999"}, others: []string{"'5'", "'5.4'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "decimal", typ: "DECIMAL(5,2)", vals: []string{"1.50", "2.25"},
+			others: []string{"'1.50'", "'1.501'", "'123456.78'"}, number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "decimal_max", typ: "DECIMAL(38,9)", vals: []string{"1.50", "0.000000001"},
+			others: []string{"'1.50'", "'1.501'"}, number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "decimal_scale", typ: "DECIMAL(20,10)", vals: []string{"1.50", "2.25"},
+			others: []string{"'1.50'", "'1.501'"}, number: true, wantMatches: 1,
+		},
+		{
+			name: "decimal_digits", typ: "DECIMAL(38,8)", vals: []string{"1.50", "2.25"},
+			others: []string{"'1.50'", "'1.501'"}, number: true, wantMatches: 1,
+		},
+		{
+			name: "float", typ: "FLOAT", vals: []string{"1.1", "2.5"}, others: []string{"'1.1'", "'2.5'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "double", typ: "DOUBLE", vals: []string{"1.1", "2.5"}, others: []string{"'1.1'", "'2.6'"},
+			number: true, wantAttached: true, wantMatches: 1,
+		},
+
+		// The time zone isn't UTC.
+		{
+			name: "timestamp", typ: "TIMESTAMP", vals: []string{"'2024-01-02 03:04:05'", "'2024-01-02 10:04:05.5'"},
+			otherTyp: "DATETIME", others: []string{"'2024-01-02 03:04:05'", "'2024-01-02 10:04:05'"},
+			wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "timestamptz", typ: "TIMESTAMPTZ", vals: []string{"'2024-01-02 03:04:05+00'", "'2024-01-02 10:04:05-07'"},
+			otherTyp: "DATETIME", others: []string{"'2024-01-02 03:04:05'", "'2024-01-02 10:04:05'"},
+			wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "timestamptz_text", typ: "TIMESTAMPTZ", vals: []string{"'2024-01-02 03:04:05+00'", "'2024-01-02 10:04:05-07'"},
+			others: []string{"'2024-01-02 03:04:05'", "'2024-01-02 10:04:05'"}, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "timestamptz_date", typ: "TIMESTAMPTZ", vals: []string{"'2024-01-02 00:00:00+00'", "'2024-01-03 00:00:00-07'"},
+			otherTyp: "DATE", others: []string{"'2024-01-02'", "'2024-01-03'"}, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "timestamp_s", typ: "TIMESTAMP_S", vals: []string{"'2024-01-02 03:04:05'", "'2024-01-02 03:04:06'"},
+			others: []string{"'2024-01-02 03:04:05'", "'2024-01-02 03:04:05.4'"}, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "timestamp_ms", typ: "TIMESTAMP_MS", vals: []string{"'2024-01-02 03:04:05.123'", "'2024-01-02 03:04:06'"},
+			others:       []string{"'2024-01-02 03:04:05.123'", "'2024-01-02 03:04:05.1234'"},
+			wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "timestamp_ns", typ: "TIMESTAMP_NS", vals: []string{"'2024-01-02 03:04:05.123'", "'2024-01-02 03:04:06'"},
+			otherTyp: "DATETIME", others: []string{"'2024-01-02 03:04:06'", "'9999-12-31 00:00:00'"}, wantMatches: 1,
+		},
+		{
+			name: "date", typ: "DATE", vals: []string{"'2024-01-02'", "'2024-01-03'"},
+			otherTyp: "DATETIME", others: []string{"'2024-01-02 00:00:00'", "'2024-01-03 01:00:00'"},
+			wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "time", typ: "TIME", vals: []string{"'10:11:12'", "'10:11:12.5'"}, others: []string{"'10:11:12'"},
+			wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "timetz", typ: "TIMETZ", vals: []string{"'10:11:12+00'", "'01:02:03+00'"},
+			others: []string{"'10:11:12'", "'11:11:11'"}, wantMatches: 1,
+		},
+
+		// DuckDB sorts or compares these types in another way than text.
+		{
+			name: "enum", typ: enum, vals: []string{"'happy'", "'sad'"},
+			others: []string{"'x'"}, wantAttached: true, wantMatches: 2,
+		},
+		{
+			name: "nocase", typ: "VARCHAR COLLATE NOCASE", vals: []string{"'a'", "'B'"}, others: []string{"'A'"},
+			wantAttached: true, wantMatches: 2,
+		},
+		{
+			name: "interval", typ: "INTERVAL", vals: []string{"INTERVAL 1 MONTH", "INTERVAL 30 DAY"},
+			others: []string{"'x'"}, wantMatches: 2,
+		},
+		{name: "bit", typ: "BIT", vals: []string{"'101'", "'0011'"}, others: []string{"'x'"}, wantMatches: 2},
+		{
+			name: "bit_int", typ: "BIT", vals: []string{"'101'", "'0011'"},
+			otherTyp: "INTEGER", others: []string{"101"}, wantMatches: 1,
+		},
+		{
+			name: "bignum", typ: "BIGNUM", vals: []string{"'1'", "'30'"},
+			others: []string{"'1'", "'1.1'", "'x'"}, wantMatches: 1,
+		},
+		{
+			name: "uuid", typ: "UUID",
+			vals:         []string{"'6ba7b810-9dad-11d1-80b4-00c04fd430c8'", "'6ba7b811-9dad-11d1-80b4-00c04fd430c8'"},
+			wantAttached: true, wantMatches: 2,
+		},
+		{
+			name: "blob", typ: "BLOB", vals: []string{"'ab'::BLOB", "'\\x00\\xFF'::BLOB"},
+			otherTyp: "BLOB", others: []string{"x'00ff'", "x'01'"}, wantAttached: true, wantMatches: 1,
+		},
+		{
+			name: "boolean", typ: "BOOLEAN", vals: []string{"true", "false"},
+			otherTyp: "BOOLEAN", others: []string{"1"}, wantAttached: true, wantMatches: 1,
+		},
+
+		// The text that sq has for these types isn't DuckDB's.
+		{name: "list", typ: "INTEGER[]", vals: []string{"[1, 2]", "[3]"}, others: []string{"'x'"}, wantMatches: 2},
+		{
+			name: "enum_list", typ: enum + "[]", vals: []string{"['sad']", "['b)[]']"},
+			others: []string{"'x'"}, wantMatches: 2,
+		},
+		{
+			name: "array", typ: "INTEGER[2]", vals: []string{"[1, 2]", "[3, 4]"},
+			others: []string{"'x'"}, wantMatches: 2,
+		},
+		{
+			name: "struct", typ: "STRUCT(x INTEGER)", vals: []string{"{'x': 1}", "{'x': 2}"},
+			others: []string{"'x'"}, wantMatches: 2,
+		},
+		{
+			name: "map", typ: "MAP(VARCHAR, INTEGER)", vals: []string{"MAP {'a': 1}", "MAP {'b': 2}"}, others: []string{"'x'"},
+			wantMatches: 2,
+		},
+		{
+			name: "union", typ: "UNION(a INTEGER, b VARCHAR)", vals: []string{"5", "'x'"},
+			others: []string{"'y'"}, wantMatches: 2,
+		},
+		{
+			name: "json", typ: "JSON", vals: []string{`'{"a": 1}'`, `'{"b": 2}'`},
+			others: []string{"'x'"}, wantMatches: 2,
+		},
 	}
+
 	dir := filepath.ToSlash(tu.TempDir(t))
 	duckLoc := "duckdb://" + dir + "/d.duckdb"
 	var stmts []string
 	for _, tc := range testCases {
-		stmts = append(stmts, fmt.Sprintf(`CREATE TABLE "%s" (v %s)`, tc.name, tc.typ),
-			fmt.Sprintf(`INSERT INTO "%s" VALUES %s`, tc.name, tc.vals))
+		stmts = append(stmts, fmt.Sprintf(`CREATE TABLE "%s" (id INTEGER, v %s)`, tc.name, tc.typ))
+		for i, val := range append(tc.vals, "NULL") {
+			stmts = append(stmts, fmt.Sprintf(`INSERT INTO "%s" VALUES (%d, %s)`, tc.name, i+1, val))
+		}
 	}
+	stmts = append(stmts, "CREATE TABLE too_big AS SELECT 1 AS id, 99999999999999999999999999999999999::HUGEINT AS v")
 	setupDuckDB(t, duckLoc, stmts...)
+	require.NoError(t, os.WriteFile(dir+"/other.db", nil, 0o600))
 
 	th := testh.New(t, testh.OptJoinEngine(duckdb.ScratchEngine{}))
 	coll := th.NewCollection()
-	for handle, loc := range map[string]string{"@d": duckLoc, "@text": "sqlite3://" + dir + "/text.db"} {
-		typ := drivertype.DuckDB
-		if handle == "@text" {
-			typ = drivertype.SQLite
-			require.NoError(t, os.WriteFile(dir+"/text.db", nil, 0o600))
-		}
-		require.NoError(t, coll.Add(&source.Source{Handle: handle, Location: location.Parse(typ, loc)}))
+	require.NoError(t, coll.Add(&source.Source{Handle: "@d", Location: location.Parse(drivertype.DuckDB, duckLoc)}))
+	other := &source.Source{Handle: "@o", Location: location.Parse(drivertype.SQLite, "sqlite3://"+dir+"/other.db")}
+	require.NoError(t, coll.Add(other))
+	otherGrip, err := th.Grips().Open(th.Context, other, driver.ModeReadWrite)
+	require.NoError(t, err)
+	otherDB, err := otherGrip.DB(th.Context)
+	require.NoError(t, err)
+	exec := func(stmt string, args ...any) {
+		_, err := otherDB.ExecContext(th.Context, stmt, args...)
+		require.NoError(t, err, stmt)
 	}
-	textGrip, err := th.Grips().Open(th.Context, lo.Must(coll.Get("@text")), driver.ModeReadWrite)
-	require.NoError(t, err)
-	textDB, err := textGrip.DB(th.Context)
-	require.NoError(t, err)
+	exec("CREATE TABLE too_big AS SELECT 1 AS id")
 	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips(), AccessMode: driver.ModeReadOnly}
 
+	query := func(slq string, load libsq.JoinEngineFunc) (sink *testh.RecordSink, attached []string, err error) {
+		// Each open DuckDB database has its own threads, so close the join DB now.
+		grips := driver.NewGrips(th.Registry(), th.Files(), nil, driver.ScratchEngines{Join: duckdb.ScratchEngine{}})
+		defer func() { require.NoError(t, grips.Close()) }()
+		qc := &libsq.QueryContext{Collection: coll, Grips: grips, AccessMode: driver.ModeReadOnly}
+		sink = &testh.RecordSink{}
+		recw := output.NewRecordWriterAdapter(th.Context, sink)
+		var copied []string
+		load = loadedBy(load, &attached, &copied)
+		err = libsq.ExecSLQWithJoinEngine(th.Context, qc, slq, recw,
+			func(ctx context.Context, scratch *driver.Scratch, reads []libsq.JoinRead) (driver.Grip, error) {
+				grip, err := load(ctx, scratch, reads)
+				if err != nil {
+					return nil, err
+				}
+				db, err := grip.DB(ctx)
+				if err != nil {
+					return nil, err
+				}
+				_, err = db.ExecContext(ctx, "SET GLOBAL TimeZone = 'America/Denver'")
+				return grip, err
+			})
+		if err == nil {
+			_, err = recw.Wait()
+		}
+		return sink, attached, err
+	}
+
+	for i, tc := range testCases {
+		if tc.otherTyp == "" {
+			tc.otherTyp = "TEXT"
+			testCases[i].otherTyp = tc.otherTyp
+		}
+		exec(fmt.Sprintf(`CREATE TABLE "%s" (id INTEGER PRIMARY KEY, v %s)`, tc.name, tc.otherTyp))
+		for _, val := range tc.others {
+			exec(fmt.Sprintf(`INSERT INTO "%s" (v) VALUES (%s)`, tc.name, val))
+		}
+		if tc.otherTyp != "TEXT" {
+			continue
+		}
+		sink, err := th.QuerySLQWithContext("@d."+tc.name+" | .v", qc)
+		require.NoError(t, err)
+		for _, rec := range sink.Recs {
+			if text, ok := rec[0].(string); ok {
+				exec(fmt.Sprintf(`INSERT INTO "%s" (v) VALUES (?)`, tc.name), text)
+			}
+		}
+	}
+
+	limit := make(chan struct{}, 4) // Limit the number of DuckDB's threads.
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			sink, err := th.QuerySLQWithContext("@d."+tc.name+" | .v", qc)
-			require.NoError(t, err)
-			require.Len(t, sink.Recs, 2)
-			_, err = textDB.ExecContext(th.Context, fmt.Sprintf(`CREATE TABLE "%s" (v TEXT)`, tc.name))
-			require.NoError(t, err)
-			for _, rec := range sink.Recs {
-				_, err = textDB.ExecContext(th.Context,
-					fmt.Sprintf(`INSERT INTO "%s" VALUES (?)`, tc.name), fmt.Sprint(rec[0]))
-				require.NoError(t, err)
+			t.Parallel()
+			limit <- struct{}{}
+			defer func() { <-limit }()
+
+			const byID = ", .x.id == .y.id)"
+			cols, aggs := " | .x.id, .x.v", " | count_unique(.x.v):n"
+			if tc.typ != "BOOLEAN" {
+				aggs += ", max(.x.v):hi, min(.x.v):lo"
+			}
+			if tc.number {
+				cols += ", .x.v * 1000:r"
+				aggs += ", sum(.x.v):s, avg(.x.v):a"
+			}
+			queries := []string{
+				", .x.v == .y.v) | .x.id, .y.id, .x.v | order_by(.x.id, .y.id)",
+				byID + cols + " | order_by(.x.v, .x.id)",
+				byID + aggs,
+			}
+			if tc.otherTyp == "TEXT" && len(tc.others) > 1 {
+				queries = append(queries, byID+fmt.Sprintf(" | where(.x.v == %q) | .x.id", strings.Trim(tc.others[1], "'")))
 			}
 
-			var attached, copied []string
-			sink = &testh.RecordSink{}
-			recw := output.NewRecordWriterAdapter(th.Context, sink)
-			require.NoError(t, libsq.ExecSLQWithJoinEngine(th.Context, qc,
-				fmt.Sprintf("@d.%[1]s:x | join(@text.%[1]s:y, .x.v == .y.v) | .x.v", tc.name),
-				recw, loadedBy(libsq.LoadJoinReads, &attached, &copied)))
-			_, err = recw.Wait()
-			require.NoError(t, err)
-			require.Len(t, sink.Recs, 2)
-			require.Equal(t, tc.wantAttached, len(attached) == 1, "attached: %v", attached)
+			for i, q := range queries {
+				q = fmt.Sprintf("@d.%[1]s:x | join(@o.%[1]s:y%[2]s", tc.name, q)
+				want, attached, err := query(q, libsq.CopyJoinReads)
+				require.NoError(t, err, q)
+				require.Empty(t, attached)
+				got, attached, err := query(q, libsq.LoadJoinReads)
+				require.NoError(t, err, q)
+				require.Equal(t, tc.wantAttached, len(attached) == 1, "attached: %v", attached)
+				require.Equal(t, want.Recs, got.Recs, q)
+				require.Equal(t, want.RecMeta.Kinds(), got.RecMeta.Kinds(), q)
+				require.Equal(t, want.RecMeta.MungedNames(), got.RecMeta.MungedNames(), q)
+				if i == 0 {
+					require.Len(t, got.Recs, tc.wantMatches, q)
+				}
+			}
 		})
+	}
+
+	// A number that a copy can't hold is an error, and not another number.
+	for _, load := range []libsq.JoinEngineFunc{libsq.CopyJoinReads, libsq.LoadJoinReads} {
+		_, _, err = query("@d.too_big:x | join(@o.too_big:y, .x.id == .y.id) | .x.v", load)
+		require.Error(t, err)
 	}
 }
 

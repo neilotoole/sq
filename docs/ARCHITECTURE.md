@@ -573,17 +573,19 @@ read-only, and creates a view with the name that the query has for the table. It
 - A table in a file that's open for writing, such as that of the `--insert` destination. DuckDB
   doesn't attach a file that the same process has open for writing.
 - A view, or a table with a generated column, because its values can depend on the connection.
-- A table with a list, array, struct, map, union or JSON column. `sq` has its own text for these, which
-  DuckDB can't convert back to match a text column of another source. The types that can be attached
-  are in `attachableTypes`.
+- A table with a column that `viewColumn` can't convert to the type that a copy has. That's so for a
+  list, array, struct, map, union, JSON, `INTERVAL`, `BIT`, `BIGNUM`, `TIMETZ` or `TIMESTAMP_NS` column,
+  a `DECIMAL` that doesn't fit in `DECIMAL(38,9)`, and any type that `sq` doesn't know.
 - A table of a source whose location has params other than `access_mode`.
 - A table that DuckDB returns an error for. `sq` logs a warning.
 
-An attached table keeps its types, so the join sorts and compares its values as the source does. For
-example, an enum sorts in the order of its definition, and a copy of it sorts as text. An integer
-column keeps its size, so `.length * 1000` is an error if `length` is a `SMALLINT` and the result
-doesn't fit in one, as in a query on the source. In a copy, every integer is 64-bit. DuckDB's `rowid`
-isn't available for an attached table.
+A query has the same result with an attached table as with a copy of it. So the view converts each
+column to the type that the column has in a copy: an integer to `BIGINT`, an enum to `VARCHAR`, and a
+`TIMESTAMP WITH TIME ZONE` to a `TIMESTAMP` in UTC. If a column kept its type, DuckDB would convert the
+other side of a comparison to that type. For example, the text `1.501` would match a `DECIMAL(5,2)` of
+`1.50`. There are three differences. A value that a copy can't hold, such as a `HUGEINT` with more than 29
+digits, is an error only if the query uses its column. The `TIME` value `24:00:00` isn't an error.
+DuckDB's `rowid` isn't available for an attached table.
 
 `sq` attaches what's at the file's path when the join starts. If another process replaces the file
 after `sq` opens the source, an attached table is from the new file, and a copied one is from the old.
