@@ -442,8 +442,8 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 
 	oldHandle = src.Handle // The arg can be "@active".
 	if newHandle == oldHandle {
-		// no-op
-		return src, nil
+		// no-op, apart from the active group
+		return src, c.replaceMissingActiveGroup(false, RootGroup)
 	}
 
 	// The rename removes oldHandle, so src itself can't conflict: check
@@ -536,8 +536,8 @@ func (c *Collection) RenameGroup(oldGroup, newGroup string) ([]*Source, error) {
 	}
 
 	if newGroup == oldGroup {
-		// no-op
-		return srcs, nil
+		// no-op, apart from the active group
+		return srcs, c.replaceMissingActiveGroup(false, RootGroup)
 	}
 
 	// The sources move together, so they can't conflict with each other's old
@@ -586,7 +586,9 @@ func (c *Collection) RenameGroup(oldGroup, newGroup string) ([]*Source, error) {
 		c.data.ActiveSrc = activeSrc.Handle
 	}
 
-	if subgroup, ok := strings.CutPrefix(c.activeGroup()+"/", oldPrefix); ok {
+	// If the active group didn't exist, don't rename it: there could be an
+	// unrelated group with the new name.
+	if subgroup, ok := strings.CutPrefix(c.activeGroup()+"/", oldPrefix); ok && activeGroupExisted {
 		c.data.ActiveGroup = strings.TrimSuffix(newPrefix+subgroup, "/")
 		if c.data.ActiveGroup == "" {
 			c.data.ActiveGroup = "/"

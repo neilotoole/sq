@@ -56,7 +56,7 @@ invoking [`sq add`](/docs/cmd/add).
 ### Handle
 
 The _handle_ is how `sq` refers to a data source, such as `@sales` or `@customer_csv`. It must
-begin with `@`, and new handles [must be lowercase](/docs/source#handles). You can specify the
+begin with `@`, and new names in it [must be lowercase](/docs/source#handles). You can specify the
 handle when you add the source with [`sq add`](/docs/cmd/add).
 
 A handle can include a source [group](/docs/source#groups), such as `@prod/sales` or `@dev/sales`.

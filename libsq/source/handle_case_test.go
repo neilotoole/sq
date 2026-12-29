@@ -253,6 +253,10 @@ func TestCollection_Rename_case(t *testing.T) {
 			rename: renameSource("@PROD/x", "@prod/x"), want: []string{"@Prod", "@prod/x", "@PROD/y"},
 		},
 		{
+			name: "group_to_its_subgroup_with_case_conflict", existing: []string{"@A/B", "@a/b/x", "@a/y"},
+			rename: renameGroup("a", "a/b"), want: []string{"@A/B", "@a/b/b/x", "@a/b/y"},
+		},
+		{
 			name: "merge_groups_with_case_conflict", existing: []string{"@Dev/Csv", "@dev/csv"},
 			rename: renameGroup("Dev", "dev"), want: []string{"@dev/Csv", "@dev/csv"},
 		},
@@ -324,6 +328,10 @@ func TestSuggestHandle_case(t *testing.T) {
 		{name: "handle_differs_by_case", existing: []string{"@MyData"}, want: "@mydata2"},
 		{name: "group_differs_by_case", existing: []string{"@MyData/x"}, want: "@mydata2"},
 		{name: "in_uppercase_group", existing: []string{"@Dev/x"}, group: "Dev", want: "@Dev/mydata"},
+		{
+			name: "taken_in_uppercase_group", existing: []string{"@Dev/x", "@Dev/mydata"}, group: "Dev",
+			want: "@Dev/mydata2",
+		},
 		{name: "reserved", loc: "/tmp/active.csv", want: "@active2"},
 		{name: "reserved_uppercase", loc: "/tmp/STDIN.csv", want: "@stdin2"},
 		{name: "reserved_and_taken", existing: []string{"@active2"}, loc: "/tmp/active.csv", want: "@active3"},
@@ -492,6 +500,22 @@ func TestCollection_missingActiveGroup(t *testing.T) {
 			want: "/",
 		},
 		{
+			name: "rename_source_to_itself",
+			do: func(coll *source.Collection) error {
+				_, err := coll.RenameSource("@y", "@y")
+				return err
+			},
+			want: "/",
+		},
+		{
+			name: "rename_group_to_itself",
+			do: func(coll *source.Collection) error {
+				_, err := coll.RenameGroup("prod", "prod")
+				return err
+			},
+			want: "/",
+		},
+		{
 			name: "remove", want: "/",
 			do: func(coll *source.Collection) error { return coll.Remove("@y") },
 		},
@@ -509,6 +533,19 @@ func TestCollection_missingActiveGroup(t *testing.T) {
 			require.Equal(t, tc.want, coll.ActiveGroup())
 		})
 	}
+}
+
+// TestCollection_RenameGroup_missingActiveSubgroup verifies that renaming a group
+// doesn't turn a missing active group below it into another group that exists.
+func TestCollection_RenameGroup_missingActiveSubgroup(t *testing.T) {
+	coll := &source.Collection{}
+	require.NoError(t, coll.UnmarshalJSON([]byte(`{"active.group":"prod/gone","sources":[
+{"handle":"@prod/a","driver":"csv","location":"/tmp/a.csv"},
+{"handle":"@dest/gone/b","driver":"csv","location":"/tmp/b.csv"}]}`)))
+
+	_, err := coll.RenameGroup("prod", "dest")
+	require.NoError(t, err)
+	require.Equal(t, "/", coll.ActiveGroup())
 }
 
 // TestCollection_Rename_exactOverlap verifies that a source and a group with
@@ -532,6 +569,9 @@ func TestCollection_Rename_exactOverlap(t *testing.T) {
 
 	_, err = newColl().RenameGroup("Prod", "prod")
 	require.ErrorContains(t, err, `group "prod" differs only by case from existing handle @Prod`)
+
+	_, err = newColl().RenameGroup("Prod", "Prod")
+	require.NoError(t, err, "no-op")
 
 	coll := newColl()
 	_, err = coll.RenameSource("@Prod", "@prod2")
