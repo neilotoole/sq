@@ -35,8 +35,36 @@ func TestDisplayBigQuery(t *testing.T) {
 			"p/d", "bigquery://p/d?credentials_file=", false,
 		},
 		{
-			"bigquery://p/d?billing_project=alice:hunter2", "=", "p/d", "=", false,
+			"bigquery://p/d?billing_project=alice:hunter2", "bigquery://p/d?billing_project=xxxxx",
+			"p/d", "bigquery://p/d?billing_project=", false,
 		},
+		{
+			"bigquery://p/d?billing_project=alice%3Ahunter2", "bigquery://p/d?billing_project=xxxxx",
+			"p/d", "bigquery://p/d?billing_project=", false,
+		},
+		{"bigquery://p/d?billing_project=example.com:p", "=", "p/d", "=", false},
+		{"bigquery://p/d?billing_project=${env:DOMAIN}:p", "=", "p/d", "=", false},
+		// A "=" in the path of a file isn't another field, unless it's after a "?".
+		{"bigquery://p/d?credentials_file=/keys/env=prod/k.json", "=", "p/d", "=", false},
+		{"bigquery://p/d?credentials_file=/keys/env%3Dprod/k.json", "=", "p/d", "=", false},
+		{
+			"bigquery://p/d?credentials_file=/k.json?token=hunter2", "bigquery://p/d?credentials_file=xxxxx",
+			"p/d", "bigquery://p/d?credentials_file=", false,
+		},
+		// The credentials, not the path of their file.
+		{
+			`bigquery://p/d?credentials_file={"client_id":"x","client_secret":"hunter2","type":"a"}`,
+			"bigquery://p/d?credentials_file=xxxxx", "p/d", "bigquery://p/d?credentials_file=", false,
+		},
+		{
+			"bigquery://p/d?credentials_file=%7B%22client_secret%22%3A%22hunter2%22%7D",
+			"bigquery://p/d?credentials_file=xxxxx", "p/d", "bigquery://p/d?credentials_file=", false,
+		},
+		{
+			`bigquery://p/d?credentials_file="hunter2"`, "bigquery://p/d?credentials_file=xxxxx",
+			"p/d", "bigquery://p/d?credentials_file=", false,
+		},
+		{"bigquery://p/d?credentials%5Ffile=/k@b.json", "=", "p/d", "=", false},
 		{
 			"bigquery://p/d?token=hunter2&x", "bigquery://p/d?token=xxxxx&xxxxx", "p/d",
 			"bigquery://p/d?token=&", false,
@@ -57,6 +85,8 @@ func TestDisplayBigQuery(t *testing.T) {
 		{"bigquery://p/d#x", masked, masked, "", true},
 		{"bigquery://p/d/e", masked, masked, "", true},
 		{"bigquery://p=1/d", masked, masked, "", true},
+		{"bigquery://p/alice:hunter2", masked, masked, "", true},
+		{"bigquery://p/${env:D}:hunter2", masked, masked, "", true},
 		{"BigQuery://p/d", "BigQuery://xxxxx", "BigQuery://xxxxx", "", true},
 	} {
 		t.Run(tc.loc, func(t *testing.T) {

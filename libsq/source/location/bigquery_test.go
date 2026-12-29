@@ -44,6 +44,9 @@ func TestSplitBigQuery(t *testing.T) {
 		{in: "bigquery://example.com%3Apass/d", wantErr: true},
 		{in: "bigquery://p/d%2Fpass", wantErr: true},
 		{in: "bigquery://my pass/d", wantErr: true},
+		{in: "bigquery://p\x00/d", wantErr: true},
+		{in: "bigquery://alice:pass\x00/d", wantErr: true},
+		{in: "bigquery://p/d?credentials_file=pass\x00", wantErr: true},
 		{in: "bigquery://p/pass\td", wantErr: true},
 		{
 			in: "bigquery://${file:/a %b}/${file:/c %d}", project: "${file:/a %b}", dataset: "${file:/c %d}",

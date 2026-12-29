@@ -240,7 +240,25 @@ func (p parsed) hasMore(pt part) bool {
 // then it can have other fields in it. For example, pgx reads all of
 // "host=h;password=p" as the host. In a URL, the "=" is typed as "%3D".
 func (p parsed) hasFields(pt part) bool {
-	return strings.Contains(p.value(pt), "=")
+	value := p.value(pt)
+	if p.isFilePath(pt) {
+		_, value, _ = strings.Cut(value, "?") // A "=" before it is in the name of a directory.
+	}
+	return strings.Contains(value, "=")
+}
+
+// isFilePath returns true if pt is a param whose value is the path of a file.
+func (p parsed) isFilePath(pt part) bool {
+	switch p.typ { //nolint:exhaustive
+	case drivertype.BigQuery:
+		return strings.EqualFold(pt.key, "credentials_file")
+	case drivertype.Cassandra:
+		switch strings.ToLower(pt.key) {
+		case "tls_ca", "tls_cert", "tls_key":
+			return true
+		}
+	}
+	return false
 }
 
 // secrets returns the text to mask, if the whole location isn't masked. Each is a
@@ -311,7 +329,8 @@ func (p parsed) isSecret(pt part) bool {
 	if value == "" || isPlaceholders(value) {
 		return false
 	}
-	return pt.class != ParamSafe || p.hasMore(pt) || p.hasBadServerPort(pt)
+	return pt.class != ParamSafe || p.hasMore(pt) || p.hasBadServerPort(pt) ||
+		p.isBadBillingProject(pt) || p.isPastedCredentials(pt)
 }
 
 // isPortList returns true if the text at sp is a placeholder, or has only digits

@@ -312,6 +312,20 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			drivertype.BigQuery, "bigquery://user.name:hunter2/d?x@h9", nil,
 			"user.name hunter2 h9", "user.name xxxxx xxxxx",
 		},
+		{
+			drivertype.BigQuery, "bigquery://p/d?credentials_file=/keys/env=prod/k.json", nil,
+			"open /keys/env=prod/k.json: env prod", "open /keys/env=prod/k.json: env prod",
+		},
+		{
+			drivertype.BigQuery,
+			`bigquery://p/d?credentials_file={"client_id":"x1","client_secret":"hunter2"}`, nil,
+			"open: hunter2 x1", "open: xxxxx xxxxx",
+		},
+		{
+			drivertype.BigQuery,
+			"bigquery://p/d?credentials_file=%7B%22client_secret%22%3A%22hunter2%22%7D", nil,
+			"open: hunter2", "open: xxxxx",
+		},
 		// It looks like a login, but Display shows it.
 		{drivertype.SQLite, "sqlite3:exports/batch:2026@team.db", nil, "2026-12-28", "2026-12-28"},
 		{drivertype.CSV, "https://h.example/photos/a:beta@v2/x.csv", nil, "beta", "beta"},
@@ -1134,6 +1148,10 @@ func TestLoc_HasSecret(t *testing.T) {
 		{drivertype.CSV, "/data/x.csv", false},
 		{drivertype.BigQuery, "bigquery://p/d?credentials_file=/k.json", false},
 		{drivertype.BigQuery, "bigquery://p/d?token=hunter2", true},
+		{drivertype.BigQuery, "bigquery://p/d?credentials_file=/keys/env=prod/k.json", false},
+		{drivertype.BigQuery, "bigquery://p/d?credentials_file=/keys/env%3Dprod/k.json", false},
+		{drivertype.BigQuery, `bigquery://p/d?credentials_file={"client_secret":"hunter2"}`, true},
+		{drivertype.Cassandra, "cassandra://h/ks?tls_ca=/k/env=prod/ca.pem", false},
 		{drivertype.BigQuery, "bigquery://alice:hunter2/d", true},
 		{drivertype.BigQuery, "${env:BASE}/d", false},
 		{drivertype.BigQuery, "${env:BASE}-proj/d", false},

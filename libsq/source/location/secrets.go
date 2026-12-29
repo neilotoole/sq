@@ -313,8 +313,9 @@ func (p parsed) secretValues(text string, shown shownText) []string {
 		for _, v := range []string{value, typed} {
 			values = append(values, v)
 			values = append(values, urlPasswords(p.typ, v)...)
-			if pt.bare || pt.kind == partFragment {
-				values = append(values, pieces(p.typ, v)...) // It can have other params in it.
+			if pt.bare || pt.kind == partFragment || p.isPastedCredentials(pt) {
+				// It can have other params or values in it.
+				values = append(values, pieces(p.typ, v)...)
 			}
 			if p.isServerField(pt) {
 				values = append(values, serverSecrets(v)...)

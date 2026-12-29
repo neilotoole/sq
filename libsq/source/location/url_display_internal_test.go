@@ -91,6 +91,15 @@ var displayURLTests = []struct {
 		"cassandra://alice:xxxxx@h1,h2:9042/ks?tls=true", "alice@h1,h2:9042/ks",
 		"cassandra://alice@h1,h2:9042/ks?tls=true", false,
 	},
+	// A "=" in the path of a file isn't another field, unless it's after a "?".
+	{
+		drivertype.Cassandra, "cassandra://h/ks?tls_ca=/k/env=prod/ca.pem&tls_cert=/a%3Db&tls_key=/c=d",
+		"=", "h/ks", "=", false,
+	},
+	{
+		drivertype.Cassandra, "cassandra://h/ks?tls_key=/k.pem?token=hunter2",
+		"cassandra://h/ks?tls_key=xxxxx", "h/ks", "cassandra://h/ks?tls_key=", false,
+	},
 	{
 		drivertype.Databricks, "databricks://token:dapi1@h:443/sql/1.0/warehouses/a?catalog=main&schema=s",
 		"databricks://token:xxxxx@h:443/sql/1.0/warehouses/a?catalog=main&schema=s", "h/main.s",

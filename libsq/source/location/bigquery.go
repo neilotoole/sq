@@ -1,6 +1,8 @@
 package location
 
 import (
+	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -63,9 +65,13 @@ func splitBigQuery(loc string, sentinels []string) (project, dataset, rawQuery s
 }
 
 // readBigQuery parses loc, whose placeholders may have been swapped for sentinels. Unlike
-// locData.parse, it takes a malformed placeholder for literal text.
+// locData.parse, it takes a malformed placeholder for literal text. A NUL is an error,
+// unless it's the sentinel.
 func readBigQuery(loc string, sentinels []string) (parsed, *syntaxError) {
 	p := parsed{typ: drivertype.BigQuery, syntax: syntaxBigQuery, shape: loc}
+	if i := strings.IndexByte(loc, 0); i >= 0 && !slices.Contains(sentinels, "\x00") {
+		return p, &syntaxError{"NUL isn't allowed", i}
+	}
 	for _, sentinel := range sentinels {
 		// The parser takes a NUL for part of a placeholder.
 		p.shape = strings.ReplaceAll(p.shape, sentinel, strings.Repeat("\x00", len(sentinel)))
@@ -80,7 +86,7 @@ func readBigQuery(loc string, sentinels []string) (parsed, *syntaxError) {
 //
 // An "@" in the query, other than in the value of credentials_file, sets hide. A
 // "user.name:password" passes for a domain-scoped project, so the "@" can be the one
-// before a host.
+// before a host. A ":" in the dataset sets it too, because a dataset can't have one.
 func (p *parsed) parseBigQuery() *syntaxError {
 	if !strings.HasPrefix(p.shape, bigQueryPrefix) {
 		return &syntaxError{problemBigQueryScheme, -1}
@@ -97,20 +103,18 @@ func (p *parsed) parseBigQuery() *syntaxError {
 	slash := indexFrom(masked[:end], start, "/")
 	p.authority = span{start, slash}
 	project, maskedProject := p.shape[start:slash], masked[start:slash]
-	// The colon of a project that has a placeholder can't be checked.
-	templated := project != maskedProject || strings.ContainsRune(project, 0)
-
 	switch {
 	case slash >= end-1:
 		return &syntaxError{problemNoDataset, min(slash+1, end)}
 	case slash == start:
 		return &syntaxError{problemNoProject, start}
-	case hasInvalidBigQueryChar(maskedProject, "@#%"), !templated && !validBigQueryColon(project):
+	case hasInvalidBigQueryChar(maskedProject, "@#%"), !validBigQueryProject(project, maskedProject):
 		return &syntaxError{"invalid project", start}
 	case hasInvalidBigQueryChar(masked[slash+1:end], "/@#%"):
 		return &syntaxError{"invalid dataset", slash + 1}
 	}
 
+	p.hide = strings.Contains(masked[slash+1:end], ":")
 	p.parts = append(p.parts,
 		part{kind: partHost, span: p.authority},
 		part{kind: partDatabase, span: span{slash + 1, end}},
@@ -123,6 +127,9 @@ func (p *parsed) parseBigQuery() *syntaxError {
 	}
 	for pair := range strings.SplitSeq(masked[min(end+1, len(masked)):], "&") {
 		name, _, hasValue := strings.Cut(pair, "=")
+		if decoded, err := url.QueryUnescape(name); err == nil {
+			name = decoded // As the driver reads it.
+		}
 		if containsAtSign(pair) && (name != "credentials_file" || !hasValue) {
 			p.hide = true
 		}
@@ -160,6 +167,39 @@ func hasInvalidBigQueryChar(s, chars string) bool {
 func validBigQueryColon(project string) bool {
 	domain, id, ok := strings.Cut(project, ":")
 	return !ok || (strings.Contains(domain, ".") && id != "" && !strings.Contains(id, ":"))
+}
+
+// validBigQueryProject is validBigQueryColon for text that can have a placeholder, whose
+// colon can't be checked. Arg masked is text with its placeholders masked.
+func validBigQueryProject(text, masked string) bool {
+	return text != masked || strings.ContainsRune(text, 0) || validBigQueryColon(text)
+}
+
+// isBadBillingProject returns true if the value of pt is BigQuery's billing_project, and
+// has a colon that no project can have, as in "alice:hunter2".
+func (p parsed) isBadBillingProject(pt part) bool {
+	if p.typ != drivertype.BigQuery || !strings.EqualFold(pt.key, "billing_project") {
+		return false
+	}
+	value := p.value(pt)
+	return !validBigQueryProject(value, p.valueOutsideRefs(pt))
+}
+
+// isPastedCredentials returns true if the value of pt is BigQuery's credentials_file, and
+// has a "{" or a quote outside a placeholder. It's then probably the JSON of the
+// credentials, not the path of their file.
+func (p parsed) isPastedCredentials(pt part) bool {
+	return p.typ == drivertype.BigQuery && strings.EqualFold(pt.key, "credentials_file") &&
+		strings.ContainsAny(p.valueOutsideRefs(pt), `{"`)
+}
+
+// valueOutsideRefs is value with each placeholder masked, even in a resolved location.
+func (p parsed) valueOutsideRefs(pt part) string {
+	masked := p // A copy.
+	if s, err := MaskRefs(p.shape); err == nil {
+		masked.shape = s
+	}
+	return masked.value(pt)
 }
 
 // isUnambiguousBigQuery reports whether loc is a BigQuery location that
