@@ -539,7 +539,8 @@ ingest it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the p
 DuckDB is there to be compared with SQLite, and isn't ready for users, so the option is hidden. It
 has the tag `options.TagHidden`: `sq config set` and `sq config get` accept it, as does the
 `--join.engine` flag of `sq slq`, but `sq config ls`, `sq config edit` and shell completion show it
-only if it's set. Help and the published schemas never do.
+only if it's set. Help and the published schemas never do, so an editor that checks `sq.yml` against its
+schema marks the option as an error. `sq` still accepts it.
 
 DuckDB's columns have strict types, and SQLite's don't. This is what each does with a value that
 doesn't fit:
