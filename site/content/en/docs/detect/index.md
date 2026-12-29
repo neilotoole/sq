@@ -95,7 +95,18 @@ and `actor_no_header.csv`:
 
 `sq` looks at a sample of the data, and compares each value in the first row with the values below
 it. If a value doesn't fit its column, such as the text `actor_id` above a column of numbers, the
-first row is a header. Otherwise, `sq` reads the first row as data.
+first row is a header.
+
+If every column is text, or holds [UUIDs](#uuid-detection), there's no such mismatch to find. `sq`
+then takes the first row as a header, unless one of its values looks like data. That's a value that:
+
+- is blank,
+- is longer than 100 characters,
+- appears again in the same column of the sample,
+- is a number, boolean, date, time, UUID, email address or URL, or
+- has no letters, such as `01/02/2024` or `$5.00`.
+
+In any other case, `sq` reads the first row as data.
 
 - For `actor_header.csv`, `sq` takes the column names from the first row.
 - For `actor_no_header.csv`, `sq` generates the column names `A`, `B`, `C` and so on. You can
@@ -103,12 +114,16 @@ first row is a header. Otherwise, `sq` reads the first row as data.
 
 `sq` can miss a header row if:
 
-- every column is text, or holds [UUIDs](#uuid-detection),
-- a column name looks like a number or boolean, such as `2024` or `no`, above a column of text,
+- every column is text, and a column name is blank or also appears as a value in its column,
+- a column name looks like a number or boolean, such as `2024`, `no` or `Y`, above a column of text,
 - the columns are empty below the first row, or
 - there are only a few rows to sample.
 
-If that happens, tell `sq` whether there's a header row:
+`sq` can also take data for a header, if every column is text and nothing in the first row looks like
+data. For example, in a list of countries with no header, the first country becomes the column name,
+and is missing from the rows.
+
+If either happens, tell `sq` whether there's a header row:
 
 ```shell
 # Explicitly specify that a header row exists

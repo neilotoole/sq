@@ -451,7 +451,8 @@ The gaps that table papers over:
    in `drivers/json/ingest.go`.
 5. **Header row detection**: CSV, TSV and XLSX all use `driver.DetectHeaderRow` in
    `libsq/driver/ingest.go`. The first row is a header if, in some column, its value is a different
-   kind from the values below it and doesn't fit them. It builds on `driver.DetectHeaderKinds`,
+   kind from the values below it and doesn't fit them. If every column with values below the first
+   row is text, the first row is a header unless it looks like data (`isTextHeader`). It builds on `driver.DetectHeaderKinds`,
    which uses `driver.HeaderDetectKind` to count UUIDs as text and compare numeric kinds alike,
    even when a column needs text storage to preserve integer precision.
 6. **Output writers**: the record writers under `cli/output/` that switch on kind, such as

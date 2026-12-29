@@ -184,13 +184,16 @@ use `sq <command> --help` instead. See [JSON Schema](https://sq.io/docs/jsonsche
 `sq` reads a file from stdin and queries it as `.data` (by sheet for Excel, and by table for a
 SQLite or DuckDB file).
 Detection fails on a CSV or TSV with only one or two columns, and can pick CSV for a TSV whose
-values contain commas; name the driver with `--ingest.driver`. `sq` detects a header row only when
-a first-row value is a different type from the values below and doesn't fit them (UUIDs count as
-text), so for a CSV or TSV, add `--ingest.header` when the file has a header row whose values fit
-the columns below, such as when every column is text:
+values contain commas; name the driver with `--ingest.driver`. `sq` detects a header row when
+a first-row value is a different type from the values below and doesn't fit them. If every column is
+text (UUIDs count as text), it assumes a header unless a first-row value looks like data: blank, a
+number, date, email or URL, or repeated in its column. When you know the answer, say so with
+`--ingest.header` or `--ingest.header=false`. Without the latter, headerless all-text data can lose
+its first row to the column names:
 
 ```shell
-cat people.csv | sq --ingest.driver=csv --ingest.header '.data | .name, .email'
+cat people.csv | sq --ingest.driver=csv '.data | .name, .email'
+cat no_header.csv | sq --ingest.driver=csv --ingest.header=false '.data | .A, .B'
 cat data.xlsx | sq '.sheet1 | .[0:10]'
 ```
 
