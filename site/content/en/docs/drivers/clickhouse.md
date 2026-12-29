@@ -115,18 +115,23 @@ connect.
 ### Outer joins
 
 In a [left, right or full join](/docs/query/joins#join-types), some rows have no match in the other
-table. Most databases return null for the other table's columns. By default, ClickHouse returns the
-default value of the column's type instead, such as `0` or an empty string, unless the column's type
-is `Nullable`. So comparing with `null` doesn't find those rows
-([#2384](https://github.com/neilotoole/sq/issues/2384)).
-
-To get nulls, add ClickHouse's
+table. `sq` returns null for the other table's columns, as on other databases. ClickHouse's own
+default is the default value of the column's type, such as `0` or an empty string, so `sq` adds the
 [`join_use_nulls`](https://clickhouse.com/docs/operations/settings/settings#join_use_nulls) setting
-to the source's location:
+to the query. A column whose type can't be `Nullable`, such as an `Array`, still gets its default
+value.
+
+`sq` doesn't change native SQL, so [`sq sql`](/docs/cmd/sql) uses ClickHouse's default.
+
+To choose the behavior for both, set `join_use_nulls` in the source's location:
 
 ```shell
-$ sq add 'clickhouse://user:password@host:9000/database?join_use_nulls=1' --handle @ch
+$ sq add 'clickhouse://user:password@host:9000/database?join_use_nulls=0' --handle @ch
 ```
+
+A user with `readonly = 1` can't change settings, so ClickHouse refuses an outer join with
+`Cannot modify 'join_use_nulls' setting in readonly mode`. With `join_use_nulls=0` in the location,
+the query works, but returns default values instead of nulls.
 
 ### Table engine
 
