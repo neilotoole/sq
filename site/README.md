@@ -382,14 +382,19 @@ tab. To build the site in another color without editing the file, set `HUGO_PARA
 | [`assets/js/palette.js`](assets/js/palette.js)      | The search dialog                                                              |
 | [`assets/js/docs-rail.js`](assets/js/docs-rail.js)  | Marks the current section in the rail                                          |
 | [`data/docs_nav.toml`](data/docs_nav.toml)          | The groups and order of the docs pages, for the search dialog and `/docs`      |
-| [`data/formats.toml`](data/formats.toml)            | The logos and the output examples on the home page                             |
+| [`data/formats.toml`](data/formats.toml)            | The logos on the home page and the example for each one                        |
 | [`static/fonts/vendor/`](static/fonts/vendor)       | The fonts, [Geist and Geist Mono](https://vercel.com/font), with their license |
 
 #### Find a page
 
-On a docs page, the rail on the right lists the sections of that page. To go to another page, press ⌘K,
-Ctrl+K or `/`. The dialog lists every docs page by group, and searches the pages and their sections. It
-loads its index, `search.json`, the first time it opens.
+On a docs page, the rail on the right lists the sections of that page. A page with fewer than two
+sections doesn't have a rail. To go to another page, press ⌘K, Ctrl+K or `/`. The dialog lists every docs
+page by group, and searches the pages and their sections. It loads its index, `search.json`, the first
+time it opens.
+
+The front page of the docs, `/docs`, shows the same groups, with each page's `description`. Its layout is
+[`layouts/docs/home.html`](layouts/docs/home.html). Docs pages don't end with links to the previous and
+next pages. If a page has an obvious next step, link to it in the text.
 
 A section with `section_nav: true` in its `_index.md`, such as `/docs/inspect`, also shows its pages as
 tabs under the title.
@@ -400,9 +405,10 @@ The home page is Markdown. The `hero`, `formats`, `feature` and `block` shortcod
 [`layouts/shortcodes/`](layouts/shortcodes) lay it out, and a comment at the top of each one says how to
 use it.
 
-To add a source, add it to `sources` in [`data/formats.toml`](data/formats.toml), and put its logo in
-[`assets/images/logos/`](assets/images/logos) as an SVG that uses `currentColor`. The database logos are
-from [Simple Icons](https://simpleicons.org), except the `rqlite` logo, which is from
+The `formats` shortcode shows a row of logos, and an example for the logo that you point at or choose. To
+add one, add an entry to `items` in [`data/formats.toml`](data/formats.toml), and put its logo in
+[`assets/images/logos/`](assets/images/logos) as an SVG that uses `currentColor`. Use a real command and
+its output. The terminal fits about 15 lines, and scrolls if there are more. The database logos are from [Simple Icons](https://simpleicons.org), except the `rqlite` logo, which is from
 [rqlite.io](https://rqlite.io). They're trademarks of their owners.
 
 ### Asciinema

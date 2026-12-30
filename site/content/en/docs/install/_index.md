@@ -8,7 +8,6 @@ weight: 1020
 toc: true
 url: /docs/install
 sidebar_skip: true
-docs_navigation: true
 ---
 
 ## macOS
@@ -143,3 +142,8 @@ These are on a [separate page](/docs/install/other):
 - [MacPorts, FreeBSD, Alpine, Void and Chimera](/docs/install/other#other-packages)
 - [Docker variants and Kubernetes](/docs/install/other#docker)
 - [Build from source](/docs/install/other#source)
+
+## Next steps
+
+Follow the [tutorial](/docs/tutorial) to add a source and run your first queries. It takes three small
+files, and no database server.

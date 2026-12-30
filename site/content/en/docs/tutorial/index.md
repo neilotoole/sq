@@ -1,6 +1,6 @@
 ---
 title: Tutorial
-description: Learn sq by using it
+description: Learn sq by using it, with three small files.
 lead: ""
 draft: false
 images: []

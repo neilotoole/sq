@@ -100,7 +100,7 @@ when adding a release.
   - `inspect/` - Inspect command docs
   - `config/` - Configuration docs
   - `query/` - Query Guide, joins, functions and segment order
-  - `_index.md` (the Overview page, at `/docs`), `install/` - Key landing pages
+  - `_index.md` (the front page of the docs, at `/docs`), `install/` - Key landing pages
 
 **Hugo modules:**
 
@@ -280,7 +280,7 @@ already matches it.
 
 Groups are optional, so don't suggest that a handle needs one. Use a single name, such as
 `@sales_db`, in an example that introduces handles or adds a first source, and throughout the
-Overview and Tutorial pages.
+Tutorial page.
 
 Elsewhere, group related sources under one name, with the database after the slash: `@sakila/pg`,
 `@sakila/my`, `@sakila/sl3`. Use a standalone handle such as `@actor` for an independent file. Don't
@@ -325,13 +325,9 @@ In prose, put `stdin`, `stdout` and `stderr` in code format.
 
 ### Right-hand TOC
 
-Every docs page shows the right-hand "On this page" rail, so the layout is the same from
-page to page. Set `toc: true` in the front matter of a new page, even a short one such as a
-command page whose only heading is "Reference". Don't set `toc: false`.
-
-Section pages (`_index.md`) render through `layouts/docs/list.html`, which shows the rail only
-when the page sets `toc: true`. Set it on any section page with headings, such as
-`/docs/drivers`.
+A docs page with two or more sections shows the right-hand "On this page" rail. A page with fewer,
+such as a command page whose only heading is "Reference", has no rail. This is automatic, for section pages (`_index.md`) too, so a new page doesn't need
+`toc: true`. Don't set `toc: false`, which hides the rail.
 
 ### Mermaid diagrams
 

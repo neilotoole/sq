@@ -3,11 +3,12 @@
     after    HTML to put after the page's content, such as a list of the pages under it
     toc      the table of contents as a <ul>, if it isn't made from the page's own headings
 
-  The rail on the right lists the sections of this page. docs-rail.js follows the reader down the page.
-  The search dialog (palette.html) lists every page.
+  The rail on the right lists the sections of this page, if it has more than one. docs-rail.js follows
+  the reader down the page. The search dialog (palette.html) lists every page.
 */ -}}
 {{- $page := .page -}}
 {{- $toc := .toc | default (partial "theme/toc-list.html" $page) -}}
+{{- if lt (strings.Count "<li" $toc) 2 }}{{ $toc = "" }}{{ end -}}
 <div class="sq-main sq-container sq-docs">
   <main id="content" class="sq-docs-main">
     <header class="sq-docs-head">
@@ -29,20 +30,16 @@
       {{ .after | safeHTML }}
     </div>
     <footer class="sq-docs-foot">
-      {{ partial "main/docs-navigation.html" $page }}
-      <div class="sq-docs-meta">
-        {{ partial "main/last-modified.html" $page }}
-        {{ partial "main/edit-page.html" $page }}
-      </div>
+      {{ partial "main/last-modified.html" $page }}
+      {{ partial "main/edit-page.html" $page }}
     </footer>
   </main>
+  {{ with $toc -}}
   <aside class="sq-rail">
-    {{ with $toc -}}
     <nav aria-label="{{ i18n "on-this-page" }}">
       <a class="sq-rail-top" href="#content">{{ i18n "on-this-page" }}</a>
       {{ . | safeHTML }}
     </nav>
-    {{- end }}
-    <a class="sq-rail-all" href="/docs" data-palette>All docs <kbd data-palette-key aria-hidden="true">⌘K</kbd></a>
   </aside>
+  {{- end }}
 </div>

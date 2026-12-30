@@ -1,9 +1,3 @@
 {{ define "main" }}
-{{- /* /docs ends with a list of all the docs. */ -}}
-{{ if eq .RelPermalink "/docs/" -}}
-{{ $toc := partial "theme/toc-list.html" . | replaceRE `</ul>\s*$` `<li><a href="#every-page">Every page</a></li></ul>` -}}
-{{ partial "theme/docs-page.html" (dict "page" . "toc" $toc "after" (partial "theme/docs-index.html" .)) }}
-{{ else -}}
 {{ partial "theme/docs-page.html" (dict "page" .) }}
-{{ end -}}
 {{ end }}

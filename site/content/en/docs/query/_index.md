@@ -1,6 +1,6 @@
 ---
 title: Query Guide
-description: Guide to sq's query language
+description: The query language, from filters to joins.
 lead: ""
 draft: false
 images: []
@@ -9,7 +9,6 @@ toc: true
 tocEndLevel: 4
 url: /docs/query
 sidebar_skip: true
-docs_navigation: true
 section_nav: true
 section_nav_index: Query Guide
 ---

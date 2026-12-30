@@ -1,17 +1,13 @@
-# The docs, in groups, for the search dialog (layouts/partials/theme/palette.html) and the list at the
-# bottom of /docs.
+# The docs, in groups, for the search dialog (layouts/partials/theme/palette.html) and the list on /docs.
 #
 # A link with pages = true is followed by the pages in its section. A link can set name to replace the
 # page's title. The build fails if a url isn't a page, and prints a warning for a docs page that no
 # group has.
-#
-# To reorder the links, change the pages' weights too, so that the previous and next links at the
-# bottom of each page still match.
 
 [[groups]]
 title = "Get started"
 links = [
-  { url = "/docs", name = "Overview" },
+  { url = "/docs", name = "Docs home" },
   { url = "/docs/install", pages = true },
   { url = "/docs/tutorial" },
   { url = "/docs/concepts" },

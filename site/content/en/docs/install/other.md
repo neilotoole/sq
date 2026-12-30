@@ -8,7 +8,6 @@ weight: 1025
 toc: true
 url: /docs/install/other
 # Install links to this page. It isn't in the sidebar, or in the previous and next links.
-docs_navigation: false
 ---
 
 On macOS, Windows and the most common Linux distributions, use the commands on the

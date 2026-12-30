@@ -8,7 +8,6 @@ weight: 1310
 toc: true
 url: /docs/config
 sidebar_skip: true
-docs_navigation: true
 ---
 
 You can use `sq` without setting any options, but there are many available. They control things such

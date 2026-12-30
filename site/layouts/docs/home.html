@@ -1,0 +1,32 @@
+{{ define "main" }}
+{{- /* /docs: an introduction, then every docs page in groups, from data/docs_nav.toml. */ -}}
+{{ $logos := dict -}}
+{{ range site.Data.formats.items -}}
+  {{ $logos = merge (dict .url .logo) $logos -}}
+{{ end -}}
+<main id="content" class="sq-main sq-container sq-docs-home">
+  <header>
+    <h1>{{ .Title }}</h1>
+    <div class="sq-lead">{{ .Content }}</div>
+  </header>
+  {{ range partialCached "theme/docs-groups.html" . -}}
+  <section class="sq-docs-group">
+    <h2>{{ .title }}</h2>
+    {{ $isDrivers := eq .title "Drivers" -}}
+    <ul{{ if $isDrivers }} class="sq-docs-drivers"{{ end }}>
+      {{ range .links -}}
+      {{ if not (or (eq .url "/docs") (hasPrefix .url "/docs/cmd/")) -}}
+      <li>
+        <a href="{{ .url }}">
+          {{- if $isDrivers }}{{ with index $logos .url }}{{ (resources.Get (printf "images/logos/%s.svg" .)).Content | safeHTML }}{{ else }}{{ partial "theme/icon.html" "list" }}{{ end }}{{ end -}}
+          {{ .name }}</a>
+        {{- if not $isDrivers }}{{ with .text }}<p>{{ printf "%s." (strings.TrimSuffix "." (replace . "'" "’")) }}</p>{{ end }}{{ end }}
+      </li>
+      {{ end -}}
+      {{ end -}}
+    </ul>
+  </section>
+  {{ end -}}
+  <p class="sq-docs-help">Found a bug, or have an idea? <a href="{{ site.Params.docsRepo }}/issues">Open an issue</a>, or see the <a href="{{ site.Params.docsRepo }}/blob/{{ site.Params.docsRepoBranch }}/CONTRIBUTING.md">contributing guide</a>.</p>
+</main>
+{{ end }}
