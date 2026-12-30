@@ -28,7 +28,9 @@ const (
 )
 
 // DetectCSVOrTSV compares both delimiters. It samples more rows on a confident
-// tie, then prefers CSV if the scores are still equal.
+// tie, then prefers CSV if the scores are still equal. It prefers TSV if every
+// row has two fields with either delimiter, because commas are common in text,
+// and tabs aren't.
 func DetectCSVOrTSV(ctx context.Context, newRdrFn files.NewReaderFunc) (drivertype.Type, float32, error) {
 	csvScore, tsvScore, err := scoreDelimiters(ctx, newRdrFn, initialSampleRows)
 	if err != nil {
@@ -43,6 +45,8 @@ func DetectCSVOrTSV(ctx context.Context, newRdrFn files.NewReaderFunc) (driverty
 
 	switch {
 	case tsvScore > csvScore:
+		return drivertype.TSV, tsvScore, nil
+	case tsvScore == scoreTwoCols && csvScore == scoreTwoCols:
 		return drivertype.TSV, tsvScore, nil
 	case csvScore > 0:
 		return drivertype.CSV, csvScore, nil

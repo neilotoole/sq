@@ -93,6 +93,14 @@ func TestDetectCSVOrTSV_TwoColumns(t *testing.T) {
 			wantScore: scoreTwoCols,
 		},
 		{
+			// Every row has two fields with either delimiter. Commas are
+			// common in text, and tabs aren't, so it's TSV.
+			name:      "tsv_comma_in_every_row",
+			input:     "alice\tOslo, NO\nbob\tParis, FR\ncarl\tRome, IT\n",
+			wantType:  drivertype.TSV,
+			wantScore: scoreTwoCols,
+		},
+		{
 			name:      "csv_two_rows",
 			input:     "name,score\nalice,90\n",
 			wantType:  drivertype.CSV,
