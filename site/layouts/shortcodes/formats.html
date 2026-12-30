@@ -1,0 +1,14 @@
+{{- /* What sq reads and writes, as a row of cards. The links are in data/formats.toml. */ -}}
+<section class="sq-formats sq-grid">
+  {{ range site.Data.formats.groups -}}
+  <div class="sq-card">
+    <h2 id="{{ .title | anchorize }}">{{ .title }}</h2>
+    <p>{{ .text | $.Page.RenderString }}</p>
+    <ul class="sq-chips">
+      {{ range .links -}}
+      <li><a class="sq-chip" href="{{ .url }}">{{ .name }}{{ with .note }} <small>{{ . }}</small>{{ end }}</a></li>
+      {{ end -}}
+    </ul>
+  </div>
+  {{ end -}}
+</section>

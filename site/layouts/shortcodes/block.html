@@ -1,0 +1,11 @@
+{{- /*
+  Wraps Markdown in a div with a class: {{% block class="sq-aside" %}} ... {{% /block %}}
+
+  If any asciicast on a page is inside a shortcode, put them all inside one. Hugo runs those first,
+  and the first asciicast to run loads the player.
+*/ -}}
+<div class="{{ .Get "class" }}">
+
+{{ partial "theme/shortcode-inner.html" .Inner }}
+
+</div>

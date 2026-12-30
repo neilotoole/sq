@@ -1,0 +1,47 @@
+# What sq reads and writes, for the formats shortcode on the home page. Text can contain Markdown.
+
+[[groups]]
+title = "SQL Sources"
+text = "`sq` supports input from and output to common databases."
+links = [
+  { name = "Postgres", url = "/docs/drivers/postgres" },
+  { name = "SQLite", url = "/docs/drivers/sqlite" },
+  { name = "MySQL, MariaDB", url = "/docs/drivers/mysql" },
+  { name = "SQL Server", url = "/docs/drivers/sqlserver" },
+  { name = "ClickHouse", url = "/docs/drivers/clickhouse" },
+  { name = "Oracle", url = "/docs/drivers/oracle" },
+  { name = "DuckDB", url = "/docs/drivers/duckdb" },
+  { name = "rqlite", url = "/docs/drivers/rqlite" },
+  { name = "Databricks", url = "/docs/drivers/databricks" },
+  { name = "BigQuery", url = "/docs/drivers/bigquery" },
+  { name = "Cassandra", url = "/docs/drivers/cassandra" },
+]
+
+[[groups]]
+title = "Other Sources"
+text = "In addition to SQL sources, `sq` can import data from these formats:"
+links = [
+  { name = "Excel XLSX", url = "/docs/drivers/xlsx" },
+  { name = "CSV", url = "/docs/drivers/csv" },
+  { name = "TSV", url = "/docs/drivers/csv/#delimiters" },
+  { name = "JSON", url = "/docs/drivers/json/#json" },
+  { name = "JSONA", url = "/docs/drivers/json/#json-array", note = "JSON Array" },
+  { name = "JSONL", url = "/docs/drivers/json/#json-lines", note = "JSON Lines" },
+]
+
+[[groups]]
+title = "Output Formats"
+text = "`sq` can output to a plethora of [formats](/docs/output#formats), or [insert](/docs/output#insert) results directly to a database table."
+links = [
+  { name = "INSERT", url = "/docs/output#insert", note = "to SQL databases" },
+  { name = "Excel XLSX", url = "/docs/output#xlsx" },
+  { name = "CSV", url = "/docs/output#csv" },
+  { name = "TSV", url = "/docs/output#tsv" },
+  { name = "JSON", url = "/docs/output#json" },
+  { name = "JSONA", url = "/docs/output#jsona", note = "JSON Array" },
+  { name = "JSONL", url = "/docs/output#jsonl", note = "JSON Lines" },
+  { name = "XML", url = "/docs/output#xml" },
+  { name = "HTML", url = "/docs/output#html" },
+  { name = "Markdown", url = "/docs/output#markdown" },
+  { name = "Raw", url = "/docs/output#raw", note = "bytes" },
+]

@@ -9,7 +9,8 @@ toc: true
 url: /docs/install
 sidebar_skip: true
 docs_navigation: true
-layout: install-doc
+card_list: false
+newTheme: true
 ---
 
 ## macOS
