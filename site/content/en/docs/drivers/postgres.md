@@ -107,8 +107,11 @@ as a view, and lists it only if you have permission to read it.
 If a materialized view was created or refreshed `WITH NO DATA`, it isn't filled, and Postgres can't
 read it until you run `REFRESH MATERIALIZED VIEW`. Until then, `sq inspect` shows its columns, but its
 [`row_count`](/docs/inspect/table#table-row_count) is `-1`, which means unknown. The same goes for a
-view that reads it. [`sq diff --data`](/docs/diff#--data) can't compare a source that has one: it stops
-with an error.
+view that reads it.
+
+[`sq diff --data`](/docs/diff#--data) can't compare a source that has one: it stops with an error.
+With [`--counts`](/docs/diff#compare-row-counts) by itself, `sq diff` prints the other differences, and then an
+error for the unknown count.
 
 ## Foreign tables
 
