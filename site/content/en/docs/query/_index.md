@@ -183,13 +183,13 @@ sets the schema of that source.
 driver with `--ingest.driver`. The driver must be one that reads files: a document driver such as
 `csv` or `json`, or `sqlite3` or `duckdb`.
 
-For example, `sq` doesn't detect piped CSV or TSV data that has only one or two columns:
+For example, `sq` doesn't detect piped CSV or TSV data that has only one column, or only two
+columns with fewer than three rows:
 
 ```shell
-$ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'
+$ printf 'name,score\nalice,90\n' | sq --ingest.driver csv '.data'
 name   score
 alice  90
-bob    85
 ```
 
 As with any CSV or TSV data, `sq` can get the [header row](/docs/detect#header-row) wrong. If every
