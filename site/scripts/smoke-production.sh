@@ -19,22 +19,22 @@ pass() {
 
 HTML=$(curl -fsS "${BASE_URL}/") || fail "homepage fetch failed"
 
-if echo "${HTML}" | grep -q 'gh-stars\.min'; then
+if grep -q 'gh-stars\.min' <<<"${HTML}"; then
 	fail "homepage still references gh-stars.min.js"
 fi
 pass "no legacy gh-stars.min.js"
 
-if echo "${HTML}" | grep -q 'sq-version\.min'; then
+if grep -q 'sq-version\.min' <<<"${HTML}"; then
 	fail "homepage still references sq-version.min.js"
 fi
 pass "no legacy sq-version.min.js"
 
-if ! echo "${HTML}" | grep -qE 'navbar-version[^>]*>v[0-9]+\.[0-9]+\.[0-9]+'; then
+if ! grep -qE 'navbar-version[^>]*>v[0-9]+\.[0-9]+\.[0-9]+' <<<"${HTML}"; then
 	fail "baked version badge (navbar-version > vX.Y.Z) not found"
 fi
 pass "baked version badge present"
 
-if ! echo "${HTML}" | grep -qE 'gh-stars-count[^>]*>[0-9][0-9.]*k?'; then
+if ! grep -qE 'gh-stars-count[^>]*>[0-9][0-9.]*k?' <<<"${HTML}"; then
 	fail "baked star count (gh-stars-count) not found"
 fi
 pass "baked star count present"
