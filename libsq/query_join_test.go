@@ -133,6 +133,90 @@ func TestQuery_join_inner(t *testing.T) {
 			wantRecCount:  2,
 			repeatReplace: innerJoins,
 		},
+		// A column with its table name is compared with the same column of the
+		// other table.
+		{
+			name:    "single-selector-table/joined",
+			in:      `@sakila | .store | join(.address, .address.address_id)`,
+			wantSQL: `SELECT * FROM "store" INNER JOIN "address" ON "store"."address_id" = "address"."address_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `store` INNER JOIN `address` ON `store`.`address_id` = `address`.`address_id`",
+				drivertype.ClickHouse: "SELECT * FROM `store` INNER JOIN `address` ON `store`.`address_id` = `address`.`address_id`",
+			},
+			wantRecCount:  2,
+			repeatReplace: innerJoins,
+		},
+		{
+			name:    "single-selector-table/left",
+			in:      `@sakila | .store | join(.address, .store.address_id)`,
+			wantSQL: `SELECT * FROM "store" INNER JOIN "address" ON "store"."address_id" = "address"."address_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `store` INNER JOIN `address` ON `store`.`address_id` = `address`.`address_id`",
+				drivertype.ClickHouse: "SELECT * FROM `store` INNER JOIN `address` ON `store`.`address_id` = `address`.`address_id`",
+			},
+			wantRecCount:  2,
+			repeatReplace: innerJoins,
+		},
+		{
+			name:    "single-selector-table/joined-alias",
+			in:      `@sakila | .store:s | join(.address:a, .a.address_id)`,
+			wantSQL: `SELECT * FROM "store" AS "s" INNER JOIN "address" AS "a" ON "s"."address_id" = "a"."address_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `store` AS `s` INNER JOIN `address` AS `a` ON `s`.`address_id` = `a`.`address_id`",
+				drivertype.ClickHouse: "SELECT * FROM `store` AS `s` INNER JOIN `address` AS `a` ON `s`.`address_id` = `a`.`address_id`",
+			},
+			wantRecCount:  2,
+			repeatReplace: innerJoins,
+		},
+		{
+			name:    "single-selector-table/left-alias",
+			in:      `@sakila | .store:s | join(.address:a, .s.address_id)`,
+			wantSQL: `SELECT * FROM "store" AS "s" INNER JOIN "address" AS "a" ON "s"."address_id" = "a"."address_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `store` AS `s` INNER JOIN `address` AS `a` ON `s`.`address_id` = `a`.`address_id`",
+				drivertype.ClickHouse: "SELECT * FROM `store` AS `s` INNER JOIN `address` AS `a` ON `s`.`address_id` = `a`.`address_id`",
+			},
+			wantRecCount:  2,
+			repeatReplace: innerJoins,
+		},
+		{
+			name:    "single-selector-table/parens",
+			in:      `@sakila | .store | join(.address, ((.address.address_id)))`,
+			wantSQL: `SELECT * FROM "store" INNER JOIN "address" ON "store"."address_id" = "address"."address_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `store` INNER JOIN `address` ON `store`.`address_id` = `address`.`address_id`",
+				drivertype.ClickHouse: "SELECT * FROM `store` INNER JOIN `address` ON `store`.`address_id` = `address`.`address_id`",
+			},
+			wantRecCount:  2,
+			repeatReplace: innerJoins,
+		},
+		{
+			name:    "single-selector-table/parens-no-table",
+			in:      `@sakila | .store | join(.address, ((.address_id)))`,
+			wantSQL: `SELECT * FROM "store" INNER JOIN "address" ON "store"."address_id" = "address"."address_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `store` INNER JOIN `address` ON `store`.`address_id` = `address`.`address_id`",
+				drivertype.ClickHouse: "SELECT * FROM `store` INNER JOIN `address` ON `store`.`address_id` = `address`.`address_id`",
+			},
+			wantRecCount:  2,
+			repeatReplace: innerJoins,
+		},
+		{
+			name:    "single-selector-table/earlier-table",
+			in:      `@sakila | .customer | join(.rental, .customer_id) | join(.address, .customer.address_id) | .customer.customer_id, .address.address`,
+			wantSQL: `SELECT "customer"."customer_id", "address"."address" FROM "customer" INNER JOIN "rental" ON "customer"."customer_id" = "rental"."customer_id" INNER JOIN "address" ON "customer"."address_id" = "address"."address_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `customer`.`customer_id`, `address`.`address` FROM `customer` INNER JOIN `rental` ON `customer`.`customer_id` = `rental`.`customer_id` INNER JOIN `address` ON `customer`.`address_id` = `address`.`address_id`",
+				drivertype.ClickHouse: "SELECT `customer`.`customer_id`, `address`.`address` FROM `customer` INNER JOIN `rental` ON `customer`.`customer_id` = `rental`.`customer_id` INNER JOIN `address` ON `customer`.`address_id` = `address`.`address_id`",
+			},
+			wantRecCount:  16044,
+			repeatReplace: innerJoins,
+		},
+		{
+			name:         "single-selector-table/subquery",
+			in:           `@sakila | .customer | order_by(.customer_id) | .[0:5] | join(.address, .customer.address_id) | .address.address`,
+			wantRecCount: 5,
+		},
 		{
 			name:    "cross-join/n1/no-constraint",
 			in:      `@sakila | .store | cross_join(.address)`,
@@ -163,6 +247,26 @@ func TestQuery_join_inner(t *testing.T) {
 func TestQuery_join_multi_source(t *testing.T) {
 	t.Parallel()
 	testCases := []queryTestCase{
+		{
+			name:          "n1/single-selector-table/joined",
+			in:            fmt.Sprintf(`@sakila | .store | join(%s.address, .address.address_id)`, sakila.SL3),
+			wantSQL:       `SELECT * FROM "store" INNER JOIN "address" ON "store"."address_id" = "address"."address_id"`,
+			wantRecCount:  2,
+			repeatReplace: innerJoins,
+			sinkFns: []SinkTestFunc{
+				assertSinkColMungedNames(colsJoinStoreAddress...),
+			},
+		},
+		{
+			name:          "n1/single-selector-table/left",
+			in:            fmt.Sprintf(`@sakila | .store | join(%s.address, .store.address_id)`, sakila.SL3),
+			wantSQL:       `SELECT * FROM "store" INNER JOIN "address" ON "store"."address_id" = "address"."address_id"`,
+			wantRecCount:  2,
+			repeatReplace: innerJoins,
+			sinkFns: []SinkTestFunc{
+				assertSinkColMungedNames(colsJoinStoreAddress...),
+			},
+		},
 		{
 			name: "n1/equals-no-alias",
 			in: fmt.Sprintf(

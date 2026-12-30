@@ -43,13 +43,13 @@ store_id  first_name  last_name
 ```
 
 With more than two tables, a column on its own is compared with the table just before the join. If
-the column is in an earlier table, write the comparison. Here, `address_id` is in `customer`, not in
-`rental`:
+the column is in an earlier table, put that table's name before it. Here, `address_id` is in
+`customer`, not in `rental`:
 
 ```shell
 $ sq '.customer
     | join(.rental, .customer_id)
-    | join(.address, .customer.address_id == .address.address_id)
+    | join(.address, .customer.address_id)
     | count'
 count
 16044

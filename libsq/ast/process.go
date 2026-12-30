@@ -1,5 +1,7 @@
 package ast
 
+import "strings"
+
 // narrowTblSel takes a generic selector, and if appropriate, converts it
 // to an *ast.TblSelectorNode.
 func narrowTblSel(_ *Walker, node Node) error {
@@ -145,4 +147,87 @@ func narrowColSel(w *Walker, node Node) error {
 	}
 
 	return nil
+}
+
+// expandJoinCol handles a join whose condition is only a column with its table
+// name. Like a column alone, as in "join(.address, .address_id)", it means that
+// the column is equal in two tables. Without this, the column's value itself
+// would be the condition, which is true for nearly every pair of rows.
+//
+// If the column names the table that's being joined, the table name says
+// nothing more, so this:
+//
+//	.customer | join(.address, .address.address_id)
+//
+// becomes:
+//
+//	.customer | join(.address, .address_id)
+//
+// Otherwise, it names an earlier table, not always the one just before the join.
+// The condition becomes a comparison with the joined table's column, so this:
+//
+//	.customer | join(.rental, .customer_id) | join(.address, .customer.address_id)
+//
+// becomes:
+//
+//	.customer | join(.rental, .customer_id) | join(.address, .customer.address_id == .address.address_id)
+func expandJoinCol(_ *Walker, node Node) error {
+	join, ok := node.(*JoinNode)
+	if !ok {
+		return errorf("expected %T but got %T", join, node)
+	}
+	if join.Predicate() == nil || join.Table() == nil {
+		return nil
+	}
+
+	// If the column is in more than one pair of parentheses, remove the inner
+	// ones: the renderer looks for a column only at the top.
+	pred := join.Predicate()
+	expr := pred
+	for len(expr.Children()) == 1 {
+		inner, isExpr := expr.Children()[0].(*ExprNode)
+		if !isExpr {
+			break
+		}
+		expr = inner
+	}
+	if len(expr.Children()) != 1 {
+		return nil
+	}
+	child := expr.Children()[0]
+	switch child.(type) {
+	case *ColSelectorNode, *TblColSelectorNode:
+	default:
+		return nil
+	}
+	if expr != pred {
+		if err := pred.SetChildren([]Node{child}); err != nil {
+			return err
+		}
+		if err := child.SetParent(pred); err != nil {
+			return err
+		}
+	}
+
+	sel, ok := child.(*TblColSelectorNode)
+	if !ok {
+		return nil
+	}
+
+	tblName := join.Table().TblAliasOrName()
+	if strings.EqualFold(sel.TblName(), tblName) {
+		// The SelectorNode's names are the table and then the column.
+		colSel := *sel.SelectorNode
+		colSel.name0, colSel.name1 = sel.ColName(), ""
+		return nodeReplace(sel, &ColSelectorNode{SelectorNode: &colSel, colName: sel.ColName()})
+	}
+
+	joinedSel := *sel.SelectorNode
+	joinedSel.name0 = tblName
+	joined, err := newTblColSelectorNode(&joinedSel)
+	if err != nil {
+		return err
+	}
+	op := &OperatorNode{baseNode: baseNode{parent: pred, text: "=="}}
+	return pred.SetChildren([]Node{sel, op, joined})
 }
